@@ -49,7 +49,9 @@ async function consumerCounts(names) {
     page.on('pageerror', () => { pageErrors++; });
     page.on('websocket', socket => { if (new URL(socket.url()).pathname === '/stream') streamConnections++; });
     await page.goto(origin + '/');
-    await page.getByRole('heading', { name: /מרכז הבית/ }).waitFor();
+    await page.getByRole('heading', { name: 'מצלמות', exact: true }).waitFor();
+    assert.equal(await page.locator('.home-title, .sitebar').count(), 0);
+    assert.ok((await page.locator('.app-camera').boundingBox()).y < 40);
     assert.equal(await page.locator('.app-vacuum').getAttribute('href'), 'http://127.0.0.1:38731/');
     if (process.env.CAMERA_CAPTURE_LAYOUT) {
       await page.waitForFunction(() => document.querySelector('#camera-count').textContent.includes('וידאו'));
@@ -57,6 +59,11 @@ async function consumerCounts(names) {
     }
     await page.locator('.app-camera').click();
     await page.waitForFunction(count => document.querySelectorAll('.camera-card').length === count, cameras.length);
+    assert.equal(await page.locator('h1, #camera-summary, .back-link').count(), 0);
+    const toolbar = page.locator('.sitebar .toolbar');
+    assert.equal(await toolbar.locator('button, select').count(), 5);
+    assert.ok((await page.locator('.camera-card').first().boundingBox()).y < 85);
+    assert.ok((await toolbar.boundingBox()).x < (await page.getByRole('link', { name: 'דף הבית' }).boundingBox()).x);
     if (process.env.CAMERA_CAPTURE_LAYOUT) {
       await page.screenshot({ path: path.join(os.tmpdir(), 'camera-hub-grid.png') });
     }
@@ -140,8 +147,12 @@ async function consumerCounts(names) {
     assert.equal(await tile(1).locator('video').evaluate(video => video.muted), false);
     const connectionsBeforeFullscreen = streamConnections;
     const screen = tile(0).locator('.tile-screen');
+    const enterCursor = await screen.evaluate(node => getComputedStyle(node).cursor);
+    assert.ok(enterCursor.includes('data:image/svg+xml'));
     await screen.dblclick();
     await page.waitForFunction(id => document.fullscreenElement?.dataset.id === id, cameras[0].id);
+    const exitCursor = await screen.evaluate(node => getComputedStyle(node).cursor);
+    assert.ok(exitCursor.includes('data:image/svg+xml') && exitCursor !== enterCursor);
     await screen.dblclick();
     await page.waitForFunction(() => document.fullscreenElement === null);
     await waitVideo(1);
@@ -166,6 +177,7 @@ async function consumerCounts(names) {
 
     await page.setViewportSize({ width: 375, height: 780 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), true);
+    assert.ok((await page.locator('.camera-card').first().boundingBox()).y < 85);
     await page.setViewportSize({ width: 1366, height: 900 });
     await page.locator('#start-all').click();
     await waitVideo(1);

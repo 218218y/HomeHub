@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#111417">
-  <title>מצלמות | בית חכם</title>
+  <title>מצלמות</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/style.css">
   <script type="module" src="/assets/cameras.js"></script>
@@ -12,20 +12,10 @@
 <body class="cameras-page">
   <header class="sitebar">
     <div class="sitebar-inner">
-      <a class="brand" href="/" aria-label="בית חכם, דף הבית">
-        <span class="brand-mark"><svg aria-hidden="true"><use href="/assets/icons.svg#home"></use></svg></span>
-        בית חכם
+      <a class="brand-mark" href="/" aria-label="דף הבית" title="דף הבית">
+        <svg aria-hidden="true"><use href="/assets/icons.svg#home"></use></svg>
       </a>
-      <a class="back-link" href="/"><svg aria-hidden="true"><use href="/assets/icons.svg#arrow"></use></svg>כל האפליקציות</a>
-    </div>
-  </header>
-  <main class="cameras-main">
-    <div class="camera-heading">
-      <div>
-        <h1>מצלמות</h1>
-        <p id="camera-summary" role="status">טוען רשימת מצלמות…</p>
-      </div>
-      <div class="toolbar">
+      <div class="toolbar" role="group" aria-label="בקרי מצלמות">
         <button type="button" class="button primary" id="start-all" title="הפעל את כל הערוצים. כל שידור מתחבר בפעם הראשונה שהאריח מוצג." disabled>
           <svg aria-hidden="true"><use href="/assets/icons.svg#play"></use></svg>נגן הכול
         </button>
@@ -51,6 +41,9 @@
         </button>
       </div>
     </div>
+  </header>
+  <main class="cameras-main">
+    <p id="catalog-status" class="sr-only" role="status">טוען רשימת מצלמות…</p>
     <div id="reorder-hint" class="workspace-note" hidden>גררו את ידית הסידור או השתמשו בחצים כדי להזיז מצלמה.</div>
     <div id="focus-bar" class="focus-bar" hidden>
       <button type="button" class="button" id="leave-focus">

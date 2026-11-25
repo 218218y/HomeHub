@@ -85,10 +85,6 @@ function updateTile(camera) {
 
 function updateToolbar() {
   const all = Array.from(devices.values());
-  const active = all.filter(camera => camera.live).length;
-  let summary = all.length === 1 ? 'ערוץ אחד' : all.length + ' ערוצים';
-  if (all.length) summary += ' · ' + active + ' בשידור חי';
-  byId('camera-summary').textContent = engineOffline ? 'go2rtc אינו זמין כרגע' : summary;
   byId('start-all').disabled = engineOffline || !all.some(camera => !camera.wanted);
   byId('stop-all').disabled = !all.some(camera => camera.wanted);
   byId('refresh').disabled = refreshing;
@@ -433,6 +429,9 @@ function moveCamera(id, targetId) {
 async function refreshCatalog() {
   if (refreshing) return;
   refreshing = true;
+  const status = byId('catalog-status');
+  status.className = 'sr-only';
+  status.textContent = 'טוען רשימת מצלמות…';
   byId('refresh').disabled = true;
   try {
     const response = await fetch('/api/cameras', { signal: AbortSignal.timeout(4500) });
@@ -459,12 +458,15 @@ async function refreshCatalog() {
     const ordered = (order.length ? order : preferences.order).filter(id => available.has(id));
     order = Array.from(new Set([...ordered, ...available]));
     renderOrder();
+    status.textContent = '';
     if (focusId && !devices.has(focusId)) setFocus(undefined);
     byId('empty').hidden = !!order.length;
     byId('empty-title').textContent = 'אין ערוצים מוגדרים';
     byId('empty-detail').textContent = 'לאחר הוספת מצלמות ל־go2rtc, רעננו את הרשימה.';
   } catch {
     engineOffline = true;
+    status.className = order.length ? 'workspace-note' : 'sr-only';
+    status.textContent = order.length ? 'go2rtc אינו זמין כרגע' : '';
     byId('empty').hidden = !!order.length;
     byId('empty-title').textContent = 'לא ניתן להתחבר ל־go2rtc';
     byId('empty-detail').textContent = 'הפעילו את Start.cmd במחשב ונסו שוב.';
