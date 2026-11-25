@@ -13,7 +13,7 @@ type Props = {
   map?: MapData; live?: MapLive; deviceId: string; demo: boolean; scope: Scope;
   rooms: number[]; zone?: Bounds; toggleRoom: (id: number) => void; setZone: (zone?: Bounds) => void;
   maps: { id: string; name: string }[]; mapId: string; setMapId: (id: string) => void;
-  connection?: TextKey; metrics?: ReactNode; connect?: ReactNode; warning?: string; updated?: string; readOnly?: boolean;
+  connection?: TextKey; metrics?: ReactNode; connect?: ReactNode; warning?: ReactNode; updated?: string; readOnly?: boolean;
   canEdit: boolean; canSave: boolean; saveEdit: (edit: MapEdit) => Promise<boolean>;
   t: (key: TextKey) => string;
 };
@@ -253,7 +253,7 @@ export function MapView(props: Props) {
       </div>
       {props.metrics}
     </div>
-    {props.warning && <div className="map-warning" role="status">{props.warning}</div>}
+    {props.warning}
     {editTool && map && <div className="map-editor">
       <div className="map-editor-top">
         <div className="segments" role="group" aria-label={t('editTools')}>

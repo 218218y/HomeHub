@@ -16,6 +16,7 @@ import { Modal } from './Modal';
 import { RobotSettings } from './RobotSettings';
 import { CleaningHistory } from './CleaningHistory';
 import { Maintenance } from './Maintenance';
+import { FaultAlerts } from './FaultAlerts';
 
 type Page = 'control' | 'station' | 'history' | 'settings';
 type Bootstrap = { csrf: string; snapshot: Snapshot; devices: Device[] };
@@ -36,6 +37,7 @@ const routePaths: Record<Route, string> = {
 };
 const prefix = '/api/v1';
 const initialDemo = localStorage.getItem('dreame.mode') !== 'live';
+const transientNotices: ReadonlySet<TextKey> = new Set(['accepted', 'verified', 'submitted', 'editSaved', 'editAccepted']);
 
 async function read<T>(path: string, method = 'GET', data?: unknown, csrf?: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch(prefix + path, {
@@ -98,12 +100,18 @@ export function App() {
   const canControl = !authBusy && (demo || (available && !streamLost)) && snapshot.connection === 'online';
   const phase = snapshot.phase;
   const inactive = phase === 'docked' || phase === 'idle';
+  const faults = snapshot.faults ?? (snapshot.warning ? [{ code: snapshot.warning, meaning: snapshot.warning }] : []);
 
   useEffect(() => {
     document.documentElement.dir = lang === 'he' ? 'rtl' : 'ltr';
     document.documentElement.lang = lang;
     localStorage.setItem('dreame.lang', lang);
   }, [lang]);
+  useEffect(() => {
+    if (!notice || !transientNotices.has(notice)) return;
+    const timeout = window.setTimeout(() => setNotice(current => current === notice ? undefined : current), 5000);
+    return () => window.clearTimeout(timeout);
+  }, [notice]);
   useEffect(() => {
     const controller = new AbortController();
     let stream: EventSource | undefined;
@@ -269,7 +277,8 @@ export function App() {
       return receipt.status !== 'unknown';
     } catch (error) {
       if (sequence === noticeSequence.current) setNotice(error instanceof Error && error.message === 'conflict' ? 'conflict' :
-        data.kind === 'editMap' ? 'editError' : 'commandError');
+        data.kind === 'editMap' ? 'editError' : data.kind === 'wetness' && error instanceof Error && error.message === 'commandError' ?
+          'wetnessRejected' : 'commandError');
       return false;
     } finally {
       if (stop) { stopInProgress.current = false; setStopping(false); }
@@ -353,8 +362,9 @@ export function App() {
               zone={zone} toggleRoom={id => setRooms(current => current.includes(id) ? current.filter(x => x !== id) : [...current, id])}
               setZone={setZone} maps={snapshot.maps} mapId={mapId} setMapId={setFloor} t={t}
               connection={connection} updated={snapshot.updatedAt ? timeFormat.format(snapshot.updatedAt) : undefined}
-              warning={!demo && snapshot.warning ? `${t('fault')} ${snapshot.warning}` :
-                !demo && !available ? t('unavailable') : undefined}
+              warning={!demo && (!available && !faults.length ?
+                <div className="map-warning" role="status">{t('unavailable')}</div> :
+                <FaultAlerts key={deviceId} faults={faults} lang={lang} t={t}/>)}
               metrics={<div className="metrics" role="group" aria-label={t('metrics')}>
                 <Metric label={t('battery')} value={snapshot.battery == null ? undefined : `${snapshot.battery}%`} icon={<BatteryCharging size={17}/>}/>
                 <Metric label={t('area')} value={snapshot.area} unit={t('sqm')} icon={<ScanLine size={16}/>}/>
@@ -407,7 +417,7 @@ export function App() {
                         void command({ kind: 'suction', value: event.target.value as Snapshot['suctionLevels'][number] })}>
                         {!snapshot.suction && <option value="">—</option>}{snapshot.suctionLevels.map(value => <option key={value} value={value}>{t(value)}</option>)}
                       </select><ChevronDown size={14}/></span></label>}
-                    {snapshot.wetness !== undefined ? <label className="setting-line"><span><Droplet size={17}/>{t('wetness')}</span>
+                    {typeof snapshot.wetness === 'number' ? <label className="setting-line"><span><Droplet size={17}/>{t('wetness')}</span>
                       <span className="small-select"><select disabled={disabled || !inactive} value={snapshot.wetness} onChange={event =>
                         void command({ kind: 'wetness', value: Number(event.target.value) })}>
                         {Array.from({ length: 32 }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}

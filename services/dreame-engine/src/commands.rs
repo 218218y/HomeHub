@@ -8,6 +8,7 @@ use dreame_cloud::{PropId, RawValue};
 use dreame_map::model::Rect;
 use dreame_model::codec::auto_switch::{AutoSwitchSettings, keys};
 use dreame_model::codec::consumables::{Consumable, ConsumableLife};
+use dreame_model::codec::faults::{FaultFilter, Faults};
 use dreame_model::codec::station::StationOp;
 use dreame_model::enums::{
     ChargingStatus, CleanWaterTankStatus, CleaningMode, CodeEnum, DetergentStatus,
@@ -24,7 +25,7 @@ const WATER: PropId = PropId::new(4, 5);
 const MODE: PropId = PropId::new(4, 23);
 const ROUTE: PropId = PropId::new(4, 50);
 const STATION: PropId = PropId::new(4, 25);
-const WETNESS: PropId = PropId::new(28, 1);
+pub(crate) const WETNESS: PropId = PropId::new(28, 1);
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(
@@ -171,6 +172,78 @@ fn mode_key(mode: CleaningMode) -> &'static str {
     }
 }
 
+fn l20_variant(model: &str) -> Option<&str> {
+    match model.strip_prefix("dreame.vacuum.")? {
+        variant @ ("r2253" | "r2253b" | "r2253c" | "r2253d" | "r2253m" | "r2253t" | "r2253u"
+        | "r2253w") => Some(variant),
+        _ => None,
+    }
+}
+
+fn supported_wetness(model: &str, firmware: &str, discovered: bool, status: &Status) -> Option<u8> {
+    // Tasshack's DEVICE_INFO lists numeric wetness on these L20 variants from
+    // builds 1617/1618. The pinned discovery table does not list those models.
+    let listed = l20_variant(model).is_some_and(|variant| {
+        let first_build = if variant == "r2253" { 1617 } else { 1618 };
+        firmware
+            .rsplit_once('_')
+            .and_then(|(_, build)| build.parse::<u32>().ok())
+            .is_some_and(|build| build >= first_build)
+    });
+    let level = u8::try_from(status.wetness?).ok()?;
+    ((discovered || listed) && (1..=32).contains(&level)).then_some(level)
+}
+
+fn wetness_level(robot: &Robot, status: &Status) -> Option<u8> {
+    let device = &robot.cloud_link().device;
+    supported_wetness(
+        &device.model,
+        &device.firmware,
+        robot.has(Feature::Wetness) == Some(true),
+        status,
+    )
+}
+
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+struct FaultAlert {
+    code: i64,
+    meaning: i64,
+}
+
+fn visible_faults(status: &Status, model: &str, self_wash_base: bool) -> Vec<FaultAlert> {
+    let filter = FaultFilter {
+        legacy_warnings: status.ctx.legacy_warnings
+            || matches!(l20_variant(model), Some(variant) if variant != "r2253"),
+        charging: status
+            .charging
+            .is_some_and(|value| value.is(ChargingStatus::Charging)),
+        self_wash_base,
+        ..FaultFilter::default()
+    };
+    let visible = |code| {
+        let meaning = Faults { codes: vec![code] }.active(&filter).first()?.code();
+        Some(FaultAlert { code, meaning })
+    };
+    let mut seen = HashSet::new();
+    let mut faults: Vec<_> = status
+        .faults
+        .iter()
+        .flat_map(|faults| faults.codes.iter().copied())
+        .filter(|code| *code > 0 && seen.insert(*code))
+        .filter_map(visible)
+        .collect();
+    if faults.is_empty() {
+        faults.extend(
+            status
+                .error
+                .map(|error| error.code())
+                .filter(|code| *code > 0)
+                .and_then(visible),
+        );
+    }
+    faults
+}
+
 fn modes(robot: &Robot, status: &Status) -> Vec<CleaningMode> {
     supported_modes(
         &robot.cloud_link().device.model,
@@ -190,19 +263,7 @@ fn supported_modes(model: &str, discovered_sequence: bool, status: &Status) -> V
         modes.push(CleaningMode::SweepingAndMopping);
         // The pinned Dreame Control table omits R2253. Tasshack's public model
         // table declares MOPPING_AFTER_SWEEPING from build 1 for these variants.
-        let listed_l20 = matches!(
-            model.strip_prefix("dreame.vacuum."),
-            Some(
-                "r2253"
-                    | "r2253b"
-                    | "r2253c"
-                    | "r2253d"
-                    | "r2253m"
-                    | "r2253t"
-                    | "r2253u"
-                    | "r2253w"
-            )
-        );
+        let listed_l20 = l20_variant(model).is_some();
         if discovered_sequence
             || listed_l20
             || mode(status) == Some(CleaningMode::MoppingAfterSweeping)
@@ -330,21 +391,27 @@ pub fn snapshot(robot: &Robot, s: &Status) -> Value {
     } else {
         vec![]
     };
+    let wetness = wetness_level(robot, s);
     let water_levels: Vec<_> = [WaterVolume::Low, WaterVolume::Medium, WaterVolume::High]
         .into_iter()
-        .filter(|value| water_write(s, *value).is_ok())
+        .filter(|value| wetness.is_none() && water_write(s, *value).is_ok())
         .map(|value| value.label())
         .collect();
+    let faults = visible_faults(
+        s,
+        &robot.cloud_link().device.model,
+        robot.has(Feature::SelfWashBase) == Some(true) || s.station.self_wash_base.is_some(),
+    );
     json!({
         "phase": phase(s), "battery": s.battery.filter(|n| (0..=100).contains(n)),
         "charging": s.charging.map(|v| v.known() == Some(ChargingStatus::Charging)),
-        "warning": s.error.map(|e| e.code()).filter(|c| *c != 0),
+        "warning": faults.first().map(|fault| fault.code), "faults": faults,
         "area": s.cleaned_area_m2, "minutes": s.cleaning_time_min, "updatedAt": crate::timestamp(),
         "mode": mode(s).map(mode_key), "modes": modes(robot, s).into_iter().map(mode_key).collect::<Vec<_>>(),
         "suction": s.suction.and_then(|v| v.label()), "suctionLevels": levels,
-        "water": water_level(s).map(|value| value.label()),
+        "water": water_level(s).filter(|_| wetness.is_none()).map(|value| value.label()),
         "waterLevels": water_levels,
-        "wetness": s.wetness.filter(|v| robot.has(Feature::Wetness) == Some(true) && (1..=32).contains(v)),
+        "wetness": wetness,
         "route": current, "routes": routes.map(|r| r.options.iter().map(|p| p.0).collect::<Vec<_>>()).unwrap_or_default(),
         "station": station_options(robot, s),
         "stationStatus": s.station.self_wash_base.and_then(|v| v.known()).map(|value| match value {
@@ -560,15 +627,12 @@ async fn prepare(robot: &Robot, request: &Request) -> anyhow::Result<(Command, V
             property(wire::set_suction(parse_level::<SuctionLevel>(value)?))
         }
         Water { value } => {
-            anyhow::ensure!(
-                robot.has(Feature::Wetness) != Some(true),
-                "water unavailable"
-            );
+            anyhow::ensure!(wetness_level(robot, &status).is_none(), "water unavailable");
             property(water_write(&status, parse_level::<WaterVolume>(value)?)?)
         }
         Wetness { value } => {
             anyhow::ensure!(
-                robot.has(Feature::Wetness) == Some(true) && status.wetness.is_some(),
+                wetness_level(robot, &status).is_some(),
                 "wetness unavailable"
             );
             property(wire::set_wetness(*value)?)
@@ -856,6 +920,70 @@ mod tests {
         );
         s.update(MODE, &RawValue::Int(0x02_14_41));
         assert!(water_write(&s, WaterVolume::High).is_err());
+    }
+
+    #[test]
+    fn l20_numeric_wetness_requires_a_supported_build_and_a_reported_level() {
+        let mut status = Status::default();
+        let model = "dreame.vacuum.r2253w";
+        assert_eq!(supported_wetness(model, "4.3.6_1639", false, &status), None);
+        status.update(WETNESS, &RawValue::Int(32));
+        assert_eq!(
+            supported_wetness(model, "4.3.6_1639", false, &status),
+            Some(32)
+        );
+        assert_eq!(supported_wetness(model, "4.3.6_1617", false, &status), None);
+        assert_eq!(
+            supported_wetness("dreame.vacuum.other", "4.3.6_1639", false, &status),
+            None
+        );
+        assert_eq!(
+            supported_wetness("dreame.vacuum.other", "", true, &status),
+            Some(32)
+        );
+        status.update(WETNESS, &RawValue::Int(0));
+        assert_eq!(supported_wetness(model, "4.3.6_1639", false, &status), None);
+    }
+
+    #[test]
+    fn visible_faults_hide_station_mop_removal_and_keep_other_codes() {
+        let mut status = Status::default();
+        let error = PropId::new(2, 2);
+        let faults = PropId::new(4, 18);
+        let model = "dreame.vacuum.r2253w";
+        status.update(error, &RawValue::Int(68));
+        assert!(visible_faults(&status, model, true).is_empty());
+        assert_eq!(
+            visible_faults(&status, model, false),
+            vec![FaultAlert {
+                code: 68,
+                meaning: 68
+            }]
+        );
+        status.update(faults, &RawValue::Str("68,12,999,12,84".into()));
+        assert_eq!(
+            visible_faults(&status, model, true),
+            vec![
+                FaultAlert {
+                    code: 12,
+                    meaning: 12
+                },
+                FaultAlert {
+                    code: 999,
+                    meaning: 999
+                },
+                FaultAlert {
+                    code: 84,
+                    meaning: 85
+                },
+            ]
+        );
+        status.update(faults, &RawValue::Str("20,68".into()));
+        status.update(
+            PropId::new(3, 2),
+            &RawValue::Int(ChargingStatus::Charging.code()),
+        );
+        assert!(visible_faults(&status, model, true).is_empty());
     }
 
     #[test]

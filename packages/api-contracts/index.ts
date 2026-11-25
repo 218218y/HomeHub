@@ -17,6 +17,7 @@ export type Route = 'quick' | 'standard' | 'intensive' | 'slow';
 export type Level = 'quiet' | 'standard' | 'strong' | 'turbo' | 'max';
 export type Water = 'low' | 'medium' | 'high';
 export type Device = { id: string; name: string; model: string; firmware: string };
+export type FaultAlert = { code: number; meaning: number };
 export type DeviceSwitch = 'childLock' | 'carpetBoost' | 'resumeCleaning' | 'customizedCleaning' | 'selfClean';
 export type DeviceSettings = { volume?: number | null } & Partial<Record<DeviceSwitch, boolean | null>>;
 export type DeviceSetting = { kind: 'volume' | 'autoEmptyFrequency'; value: number } | { kind: DeviceSwitch; value: boolean };
@@ -28,9 +29,9 @@ export type MapEdit =
 export type Snapshot = {
   connection: 'signedOut' | 'selectDevice' | 'connecting' | 'online' | 'stale';
   device?: Device; devices?: Device[]; phase: Phase; battery?: number; charging?: boolean;
-  area?: number; minutes?: number; updatedAt?: number; warning?: number;
+  area?: number; minutes?: number; updatedAt?: number; warning?: number | null; faults?: FaultAlert[];
   mode?: Mode; modes: Mode[]; suction?: Level; suctionLevels: Level[];
-  water?: Water; waterLevels?: Water[]; wetness?: number; route?: Route; routes: Route[];
+  water?: Water | null; waterLevels?: Water[]; wetness?: number | null; route?: Route; routes: Route[];
   maps: { id: string; name: string; revision?: string }[]; activeMap?: string; live?: MapLive;
   station: ('wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry')[];
   stationStatus?: string; supplies?: { name: string; state: string }[];

@@ -679,6 +679,8 @@ async fn diagnostics(State(app): State<App>) -> Json<Value> {
         "supportedModes": status["modes"], "supportedRoutes": status["routes"], "reportedRoute": status["route"],
         "reportedWater": status["water"], "reportedWetness": status["wetness"],
         "mapsAvailable": live.geometry.len(), "stationActions": status["station"],
+        "rawFaultCode": live.robot.as_ref().and_then(|robot| robot.status().error.map(|code| code.code())),
+        "faults": status["faults"],
         "routeProbe": live.robot.as_ref().map(|robot| commands::route_probe(&robot.status())),
     }))
 }
@@ -868,6 +870,7 @@ async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
         entry.receipt = Some(receipt);
     }
     let updated_properties = match &input.command {
+        commands::Request::Wetness { .. } => vec![commands::WETNESS],
         commands::Request::Setting { setting } => vec![setting.property()],
         commands::Request::ResetConsumable { id } => {
             dreame_model::codec::consumables::Consumable::from_siid(*id)

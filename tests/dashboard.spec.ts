@@ -134,6 +134,69 @@ test('desktop dashboard panels share their top and bottom edges', async ({ page 
   }
 });
 
+test('live faults show short explanations and offer help, with a fallback for unfamiliar codes', async ({ page }) => {
+  const device = { id: 'fault-robot', name: 'Robot', model: 'test-model', firmware: '1.0' };
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    window.EventSource = class { close() {} } as unknown as typeof EventSource;
+  });
+  await page.route('**/api/v1/session', route => route.fulfill({ json: {
+    csrf: 'test-only', devices: [device], snapshot: {
+      ...emptySnapshot, device, connection: 'online', phase: 'error', warning: 12,
+      faults: [{ code: 12, meaning: 12 }, { code: 68, meaning: 68 }, { code: 999, meaning: 999 }],
+    },
+  } }));
+  await page.goto('/');
+  await expect(page.locator('.fault-banner', { hasText: 'קוד תקלה 12' })).toContainText('המברשת הראשית תקועה');
+  await expect(page.locator('.fault-banner', { hasText: 'קוד תקלה 68' })).toContainText('השטיפה הסתיימה');
+  await expect(page.locator('.fault-banner', { hasText: 'קוד תקלה 68' }).getByRole('button')).toHaveCount(0);
+  await page.getByRole('button', { name: 'פירוט ופתרון · קוד תקלה 12', exact: true }).click();
+  await expect(page.getByRole('dialog')).toContainText('הסירו שיער או חוטים');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'פירוט ופתרון · קוד תקלה 999', exact: true }).click();
+  await expect(page.getByRole('dialog')).toContainText('הקוד לא מזוהה');
+});
+
+test('mop water controls skip null wetness and normal receipts dismiss while a rejection stays visible', async ({ page }) => {
+  const device = { id: 'water-robot', name: 'Robot', model: 'test-model', firmware: '1.0' };
+  let wetness: number | null = null;
+  let reject = false;
+  await page.clock.install();
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    window.EventSource = class { close() {} } as unknown as typeof EventSource;
+  });
+  await page.route('**/api/v1/session', route => route.fulfill({ json: {
+    csrf: 'test-only', devices: [device], snapshot: {
+      ...emptySnapshot, device, connection: 'online', phase: 'docked',
+      wetness, water: wetness == null ? 'medium' : null, waterLevels: ['low', 'medium', 'high'],
+    },
+  } }));
+  await page.route('**/api/v1/commands', async route => {
+    expect(route.request().postDataJSON().command).toEqual(wetness == null ?
+      { kind: 'water', value: 'high' } : { kind: 'wetness', value: 22 });
+    await route.fulfill(reject ? { status: 422 } : { json: { status: 'accepted' } });
+  });
+  await page.goto('/');
+  await expect(page.getByLabel('רטיבות מגבים')).toHaveCount(0);
+  await page.getByLabel('כמות מים').selectOption('high');
+  const notice = page.locator('.notice');
+  await expect(notice).toContainText('השואב אישר קבלת פקודה');
+  await page.clock.fastForward(5500);
+  await expect(notice).toHaveCount(0);
+
+  wetness = 32;
+  reject = true;
+  await page.reload();
+  const selector = page.getByLabel('רטיבות מגבים');
+  await expect(selector).toHaveValue('32');
+  await expect(page.getByLabel('כמות מים')).toHaveCount(0);
+  await selector.selectOption('22');
+  await expect(notice).toContainText('השינוי ברטיבות המגבים נדחה');
+  await page.clock.fastForward(7000);
+  await expect(notice).toContainText('השינוי ברטיבות המגבים נדחה');
+});
+
 test('account settings switch robots and command payloads target the newly selected robot', async ({ page }) => {
   const first = { id: 'robot-one', name: 'First robot', model: 'first-model', firmware: '1.0' };
   const second = { id: 'robot-two', name: 'Second robot', model: 'second-model', firmware: '2.0' };
