@@ -2,6 +2,7 @@
 
 mod commands;
 mod device_settings;
+mod maintenance;
 mod maps;
 mod vault;
 
@@ -61,6 +62,7 @@ struct Live {
     snapshot: Value,
     geometry: HashMap<i64, Value>,
     robot: Option<Arc<Robot>>,
+    history: HashMap<Uuid, history::Job>,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -100,6 +102,7 @@ impl Bridge {
                 snapshot,
                 geometry: HashMap::new(),
                 robot: None,
+                history: HashMap::new(),
             }),
             publish,
             commands: Default::default(),
@@ -130,6 +133,7 @@ impl Bridge {
         let mut live = self.live.write().unwrap();
         live.epoch += 1;
         live.geometry.clear();
+        live.history.clear();
         live.robot = None;
         self.publish.send_replace(Arc::new(snapshot.to_string()));
         live.snapshot = snapshot;
@@ -247,7 +251,7 @@ async fn run_worker(app: &App, epoch: u64, client: Arc<CloudClient>, id: Uuid, i
         tokio::time::timeout(Duration::from_secs(35), robot.discover(&Default::default())).await;
     let mut reachable = matches!(discovery, Ok(Ok(_)));
     let robot = Arc::new(robot);
-    if let Ok(status) = robot.refresh().await {
+    if let Ok(status) = refresh_robot(&robot).await {
         reachable = status.state.is_some();
         publish_status(app, epoch, &robot, &status, reachable);
     }
@@ -299,7 +303,7 @@ async fn run_worker(app: &App, epoch: u64, client: Arc<CloudClient>, id: Uuid, i
                     let robot = Arc::clone(&robot);
                     let app = Arc::clone(app);
                     pending_status = Some(ScopedJob(tokio::spawn(async move {
-                        match robot.refresh().await {
+                        match refresh_robot(&robot).await {
                             Ok(status) if status.state.is_some() => publish_status(&app, epoch, &robot, &status, true),
                             _ => { app.update(epoch, |live| live.snapshot["connection"] = json!("stale")); }
                         }
@@ -356,7 +360,10 @@ async fn run_worker(app: &App, epoch: u64, client: Arc<CloudClient>, id: Uuid, i
                         tracker.push(*frame);
                         let pose = tracker.pose.map(|p| WorldPose { x: p.x, y: p.y, angle: p.angle });
                         let view = maps::live(id, pose, tracker.path(), &tracker.active_rooms);
-                        app.update(epoch, |live| live.snapshot["live"] = view);
+                        app.update(epoch, |live| {
+                            live.snapshot["live"] = view;
+                            live.snapshot["updatedAt"] = json!(timestamp());
+                        });
                     }
                 }
                 Some(Event::Connection(ConnectionState::Connected)) => {
@@ -373,6 +380,21 @@ async fn run_worker(app: &App, epoch: u64, client: Arc<CloudClient>, id: Uuid, i
             },
         }
     }
+}
+
+async fn refresh_robot(robot: &Robot) -> anyhow::Result<dreame_model::Status> {
+    let status = robot.refresh().await?;
+    if device_settings::auto_empty_frequency(&status).is_none()
+        && robot.has(dreame_model::Feature::AutoEmptyBase) == Some(true)
+        && let Ok(Ok(updated)) = tokio::time::timeout(
+            Duration::from_secs(2),
+            robot.read(&[device_settings::AUTO_EMPTY_FREQUENCY]),
+        )
+        .await
+    {
+        return Ok(updated);
+    }
+    Ok(status)
 }
 
 async fn next_event(events: &mut Option<dreame::Events>) -> Option<Event> {
@@ -630,31 +652,67 @@ async fn diagnostics(State(app): State<App>) -> Json<Value> {
 }
 
 async fn get_history(State(app): State<App>) -> Api<Vec<Value>> {
-    let robot = app
-        .live
-        .read()
-        .unwrap()
-        .robot
-        .clone()
-        .ok_or(StatusCode::CONFLICT)?;
+    let (robot, epoch) = {
+        let live = app.live.read().unwrap();
+        (live.robot.clone().ok_or(StatusCode::CONFLICT)?, live.epoch)
+    };
     let jobs = history::jobs(robot.cloud_link(), 40)
         .await
         .map_err(|_| StatusCode::BAD_GATEWAY)?;
-    Ok(Json(
-        jobs.iter()
-            .map(|job| {
-                let outcome = match history::outcome(&job.record) {
-                    "completed" => "complete",
-                    "failed" => "error",
-                    _ => "interrupted",
-                };
-                json!({
-                    "started": job.started(), "minutes": job.record.cleaning_time_min,
-                    "area": job.record.cleaned_area_m2, "outcome": outcome,
-                })
-            })
-            .collect(),
-    ))
+    let mut live = app.live.write().unwrap();
+    if live.epoch != epoch {
+        return Err(StatusCode::CONFLICT);
+    }
+    let mut latest = HashMap::new();
+    let records = jobs.into_iter().map(|job| {
+        let id = live.history.iter().find(|(id, other)| !latest.contains_key(*id) && *other == &job)
+            .map_or_else(Uuid::new_v4, |(id, _)| *id);
+        let outcome = match history::outcome(&job.record) {
+            "completed" => "complete",
+            "failed" => "error",
+            _ => "interrupted",
+        };
+        let record = json!({ "id": id, "started": job.started(), "minutes": job.record.cleaning_time_min,
+            "area": job.record.cleaned_area_m2, "outcome": outcome });
+        latest.insert(id, job);
+        record
+    }).collect();
+    // Keep an older list usable in another open tab when a new job finishes.
+    if live.history.len() + latest.len() > 160 {
+        live.history.retain(|id, _| latest.contains_key(id));
+    }
+    live.history.extend(latest);
+    Ok(Json(records))
+}
+
+async fn get_history_map(State(app): State<App>, Path(id): Path<Uuid>) -> Api<Value> {
+    let (robot, job, epoch) = {
+        let live = app.live.read().unwrap();
+        (
+            live.robot.clone().ok_or(StatusCode::CONFLICT)?,
+            live.history
+                .get(&id)
+                .cloned()
+                .ok_or(StatusCode::NOT_FOUND)?,
+            live.epoch,
+        )
+    };
+    let name = job.started().map(history::utc).unwrap_or_default();
+    let map = maps::historical_map(&robot, &job)
+        .await
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    if app.live.read().unwrap().epoch != epoch {
+        return Err(StatusCode::CONFLICT);
+    }
+    Ok(Json(map.map_or(Value::Null, |map| {
+        let path = maps::path_svg(&map.path);
+        let floor = maps::Floor {
+            id: i64::from(map.map_id),
+            name,
+            map,
+        };
+        json!({ "map": maps::geometry(floor), "path": path })
+    })))
 }
 
 #[derive(Deserialize)]
@@ -764,11 +822,25 @@ async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
     if let Some(entry) = app.receipts.lock().unwrap().back_mut() {
         entry.receipt = Some(receipt);
     }
+    let updated_properties = match &input.command {
+        commands::Request::Setting { setting } => vec![setting.property()],
+        commands::Request::ResetConsumable { id } => {
+            dreame_model::codec::consumables::Consumable::from_siid(*id)
+                .map_or_else(Vec::new, |part| vec![part.percent_prop(), part.time_prop()])
+        }
+        _ => Vec::new(),
+    };
     drop(_gate);
     let app = Arc::clone(app);
     tokio::spawn(async move {
-        if let Ok(Ok(status)) = tokio::time::timeout(Duration::from_secs(3), robot.refresh()).await
-        {
+        let read_after = async {
+            if updated_properties.is_empty() {
+                robot.refresh().await
+            } else {
+                robot.read(&updated_properties).await
+            }
+        };
+        if let Ok(Ok(status)) = tokio::time::timeout(Duration::from_secs(3), read_after).await {
             publish_status(&app, epoch, &robot, &status, false);
         }
     });
@@ -830,6 +902,7 @@ fn routes(app: App) -> Router {
         .route("/api/v1/device", post(select_device))
         .route("/api/v1/maps/{id}", get(get_map))
         .route("/api/v1/history", get(get_history))
+        .route("/api/v1/history/{id}/map", get(get_history_map))
         .route("/api/v1/diagnostics", get(diagnostics))
         .route("/api/v1/commands", post(issue))
         .fallback(web)

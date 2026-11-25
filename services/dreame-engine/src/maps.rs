@@ -95,6 +95,23 @@ pub fn map_version(robot: &Robot) -> u8 {
     }
 }
 
+pub async fn historical_map(
+    robot: &Robot,
+    job: &dreame::history::Job,
+) -> anyhow::Result<Option<Map>> {
+    let version = map_version(robot);
+    let link = robot.cloud_link();
+    if version == mapedit::MAP_VERSION {
+        return dreame::history::job_map(link, job).await;
+    }
+    let Some(object) = &job.record.log_object else {
+        return Ok(None);
+    };
+    let text = dreame::cloud::download_object(&link.client, &link.device, &object.object).await?;
+    let frame = Frame::decode(&text, object.key.as_deref(), None)?;
+    Ok(Some(Map::from_frame(&frame, version, false)?))
+}
+
 async fn live_frame(robot: &Robot) -> anyhow::Result<Frame> {
     let link = robot.cloud_link();
     let pointer = link.live_pointer().await?;
@@ -302,6 +319,12 @@ pub fn geometry(floor: Floor) -> Value {
     let tf = grid.transform();
     let mut paths = BTreeMap::<u32, String>::new();
     let mut carpets = Vec::new();
+    let mut content = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
     for y in 0..grid.height {
         let mut x = 0;
         while x < grid.width {
@@ -319,6 +342,10 @@ pub fn geometry(floor: Floor) -> Value {
             let (left, bottom) = tf.grid_to_world(start as f64, y as f64);
             let width = (x - start) as f64 * tf.grid_size;
             let height = tf.grid_size;
+            content[0] = content[0].min(left);
+            content[1] = content[1].min(bottom);
+            content[2] = content[2].max(left + width);
+            content[3] = content[3].max(bottom + height);
             let path = paths.entry(id).or_default();
             let _ = write!(path, "M{left} {bottom}h{width}v{height}h{}Z", -width);
             if pixel.carpet {
@@ -363,6 +390,7 @@ pub fn geometry(floor: Floor) -> Value {
     json!({
         "id": floor.id.to_string(), "name": name, "rotation": map.rotation,
         "revision": map_revision(&map), "bounds": tf.bounds(), "rooms": rooms,
+        "contentBounds": content.iter().all(|n| n.is_finite()).then_some(content),
         "shapes": paths.into_iter().map(|(id, d)| json!({"id":id,"d":d})).collect::<Vec<_>>(),
         "carpet": carpets, "noGo": no_go, "noMop": no_mop,
         "walls": map.restrictions.virtual_walls.iter().map(|line| [line.a.x, line.a.y, line.b.x, line.b.y]).collect::<Vec<_>>(),
@@ -376,6 +404,10 @@ pub fn live(
     path: &dreame_map::path::Path,
     rooms: &[u32],
 ) -> Value {
+    json!({ "id": id.to_string(), "robot": robot.map(pose), "path": path_svg(path), "activeRooms": rooms })
+}
+
+pub fn path_svg(path: &dreame_map::path::Path) -> String {
     let mut data = String::new();
     for point in &path.points {
         let tag = if point.connected && !data.is_empty() {
@@ -385,7 +417,7 @@ pub fn live(
         };
         let _ = write!(data, "{tag}{} {}", point.x, point.y);
     }
-    json!({ "id": id.to_string(), "robot": robot.map(pose), "path": data, "activeRooms": rooms })
+    data
 }
 
 #[cfg(test)]

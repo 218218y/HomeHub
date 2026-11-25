@@ -5,15 +5,17 @@ import {
   Gauge, Globe2, House, LayoutGrid, ListOrdered, LogIn, PanelLeftClose, Pause, Play, Plug, ScanLine, Settings2,
   Square, Waves, Wind, X,
 } from 'lucide-react';
-import type { Bounds, Command, Device, History, MapData, MapEdit, Receipt, Route, Snapshot } from '../../../packages/api-contracts';
+import type { Bounds, Command, Device, History, HistoryMap, MapData, MapEdit, Receipt, Route, Snapshot } from '../../../packages/api-contracts';
 import { emptySnapshot } from '../../../packages/api-contracts';
 import { translations } from '../../../packages/i18n';
 import type { Language, TextKey } from '../../../packages/i18n';
-import { demoHistory, demoMaps, demoSnapshot, editDemoMap, runDemo } from './demo';
+import { demoHistory, demoHistoryMaps, demoMaps, demoSnapshot, editDemoMap, runDemo } from './demo';
 import { localizedRoom, MapView } from './MapView';
 import type { Scope } from './MapView';
 import { Modal } from './Modal';
 import { RobotSettings } from './RobotSettings';
+import { CleaningHistory } from './CleaningHistory';
+import { Maintenance } from './Maintenance';
 
 type Page = 'control' | 'station' | 'history' | 'settings';
 type Bootstrap = { csrf: string; snapshot: Snapshot; devices: Device[] };
@@ -45,6 +47,10 @@ async function read<T>(path: string, method = 'GET', data?: unknown, csrf?: stri
     response.status === 401 ? 'loginError' : response.status >= 500 ? 'unavailable' : 'commandError');
   return response.json();
 }
+
+const loadHistoryMap = (id: string, signal: AbortSignal) =>
+  read<HistoryMap | null>(`/history/${encodeURIComponent(id)}/map`, 'GET', undefined, undefined, signal);
+const loadDemoHistoryMap = async (id: string) => demoHistoryMaps[id as keyof typeof demoHistoryMaps] ?? null;
 
 function RobotMark() {
   return <span className="robot-mark" aria-hidden="true"><span><i/></span></span>;
@@ -275,8 +281,9 @@ export function App() {
   const disabled = pending || stopping || !canControl;
   const name = snapshot.device?.name || 'Dreame L20 Ultra';
   const linked = demo || snapshot.device;
-  const dateFormat = new Intl.DateTimeFormat(lang === 'he' ? 'he-IL' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' });
-  const timeFormat = new Intl.DateTimeFormat(lang === 'he' ? 'he-IL' : 'en-GB', { timeStyle: 'short' });
+  const locale = lang === 'he' ? 'he-IL' : 'en-GB';
+  const dateFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Jerusalem' });
+  const timeFormat = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Jerusalem' });
   const connection = demo ? 'demo' : streamLost ? 'stale' : snapshot.connection;
   const connectionAction = realState.device ? 'liveMode' : realState.connection === 'selectDevice' ? 'selectDevice' : 'connect';
   const recorded = demo ? demoHistory : history;
@@ -319,13 +326,14 @@ export function App() {
     </aside>
 
     <main>
-      <div className="content">
-        {page === 'control' ? <>
+      <div className="content" data-page={page}>
+        {page === 'control' ?
           <div className={`dashboard ${collapsed ? 'collapsed' : ''}`}>
             <MapView map={map} live={live} deviceId={snapshot.device?.id ?? 'none'} demo={demo} scope={scope} rooms={rooms}
               zone={zone} toggleRoom={id => setRooms(current => current.includes(id) ? current.filter(x => x !== id) : [...current, id])}
               setZone={setZone} maps={snapshot.maps} mapId={mapId} setMapId={setFloor} t={t}
-              connection={connection} warning={!demo && snapshot.warning ? `${t('fault')} ${snapshot.warning}` :
+              connection={connection} updated={snapshot.updatedAt ? timeFormat.format(snapshot.updatedAt) : undefined}
+              warning={!demo && snapshot.warning ? `${t('fault')} ${snapshot.warning}` :
                 !demo && !available ? t('unavailable') : undefined}
               metrics={<div className="metrics" role="group" aria-label={t('metrics')}>
                 <Metric label={t('battery')} value={snapshot.battery == null ? undefined : `${snapshot.battery}%`} icon={<BatteryCharging size={17}/>}/>
@@ -340,12 +348,15 @@ export function App() {
               {actions}
             </div> :
               <section className="panel controls" aria-label={t('controls')}>
-                <div className="controls-header"><span className="small-icon"><Settings2 size={18}/></span>
-                  <div><h2>{t('controls')}</h2>{linked && <span className="control-state">{t(phase)}</span>}</div>
-                  <button className="icon-button collapse-button" title={t('collapse')} aria-label={t('collapse')} onClick={() => setCollapsed(true)}><PanelLeftClose size={17}/></button>
-                </div>
                 <div className="control-body">
-                  <div className="control-group"><h3>{t('scope')}</h3><div className="segments">
+                  <div className="control-group"><div className="scope-header">
+                    <h2>{t('scope')}</h2>
+                    <div className="scope-status">
+                      {linked && <span className="control-state" data-phase={phase}>{t(phase)}</span>}
+                      <button className="icon-button collapse-button" title={t('collapse')} aria-label={t('collapse')}
+                        onClick={() => setCollapsed(true)}><PanelLeftClose size={15}/></button>
+                    </div>
+                  </div><div className="segments">
                     {scopeItems.map(([value, Icon]) => <button key={value} aria-pressed={scope === value} disabled={value !== 'all' && !map}
                       onClick={() => selectScope(value)}><Icon size={15}/>{t(value)}</button>)}
                   </div></div>
@@ -392,18 +403,11 @@ export function App() {
                   </div>
                 </div>
                 {actions}
-                <button type="button" className="settings-link" onClick={() => setPage('settings')}>
-                  <Settings2 size={15}/>{t('robotSettings')}
-                </button>
               </section>}
           </div>
-          <div className="dashboard-footer">
-            <span><Activity size={14}/>{demo ? t('demoNotice') : snapshot.updatedAt ? `${t('lastUpdate')} · ${timeFormat.format(snapshot.updatedAt)}` : t(connection)}</span>
-            {demo && <span><Clock3 size={14}/>{t('lastUpdate')} · {t('justNow')}</span>}
-          </div>
-        </> : <>
-          <header className="page-title"><h1>{t(page)}</h1><p>{t(page === 'station' ? 'stationInfo' : page === 'history' ? 'historyInfo' : 'deviceSettings')}</p></header>
-          {page === 'station' && <div className="secondary-content">
+        : <>
+          <header className="page-title"><h1>{t(page)}</h1></header>
+          {page === 'station' && <div className="secondary-content station-layout">
             <section className="panel detail"><h2>{t('station')}</h2>
               {snapshot.stationStatus && <p dir="auto">{t(snapshot.stationStatus as TextKey)}</p>}
               {Boolean(snapshot.supplies?.length) && <dl>{snapshot.supplies?.map(item =>
@@ -412,19 +416,21 @@ export function App() {
                 disabled={disabled} onClick={() => void command({ kind: action })}>
                 {action === 'empty' ? <Wind size={18}/> : <Waves size={18}/>} {t(action)}</button>)}</div>
               {!snapshot.station.length && <p>{t('noStation')}</p>}
+              {snapshot.autoEmptyFrequency != null && <label className="setting-line station-frequency">
+                <span>{t('emptyFrequency')}</span>
+                <span className="small-select"><select value={snapshot.autoEmptyFrequency} disabled={disabled || !inactive}
+                  onChange={event => void command({ kind: 'setting', setting: { kind: 'autoEmptyFrequency', value: Number(event.target.value) } })}>
+                  {snapshot.autoEmptyFrequency === 0 && <option value="0" disabled>—</option>}
+                  {Array.from({ length: 10 }, (_, index) => <option key={index + 1}>{index + 1}</option>)}
+                </select><ChevronDown size={14}/></span>
+              </label>}
             </section>
-            <section className="panel detail"><h2>{t('consumables')}</h2>
-              {snapshot.consumables.length ? snapshot.consumables.map(item => <div className="life" key={item.name}>
-                <span>{t(item.name as TextKey)}</span><progress value={item.percent} max="100"/><b dir="ltr">{item.percent}%</b>
-              </div>) : <p>{t('unknown')}</p>}
-            </section></div>}
-          {page === 'history' && <section className="panel detail"><h2>{t('history')}</h2>
-            {recorded?.length ? <div className="history-scroll"><table><thead><tr>{(['date','area','time','completion'] as const).map(key => <th key={key}>{t(key)}</th>)}</tr></thead>
-              <tbody>{recorded.map((row, index) => <tr key={index}>
-                <td>{row.started ? dateFormat.format(row.started * 1000) : '—'}</td><td>{row.area ?? '—'} {t('sqm')}</td>
-                <td>{row.minutes ?? '—'} {t('mins')}</td><td>{t(row.outcome as TextKey)}</td>
-              </tr>)}</tbody></table></div> : <p>{t(recorded || !snapshot.device ? 'noHistory' : 'loading')}</p>}
-          </section>}
+            <Maintenance key={snapshot.device?.id ?? 'none'} parts={snapshot.consumables} disabled={disabled} idle={inactive}
+              reset={id => command({ kind: 'resetConsumable', id })} t={t}/>
+          </div>}
+          {page === 'history' && <CleaningHistory key={snapshot.device?.id ?? 'none'} records={recorded}
+            demo={demo} waiting={!recorded && Boolean(snapshot.device)} dateFormat={dateFormat}
+            load={demo ? loadDemoHistoryMap : loadHistoryMap} t={t}/>}
           {page === 'settings' && <div className="settings-page">
             <RobotSettings key={snapshot.device?.id ?? 'none'} settings={snapshot.deviceSettings} disabled={disabled} idle={inactive} t={t}
               save={setting => command({ kind: 'setting', setting })}/>

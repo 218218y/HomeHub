@@ -1,4 +1,5 @@
 use crate::device_settings::{self, DeviceSetting};
+use crate::maintenance;
 use crate::maps;
 use dreame::Robot;
 use dreame::control::{self, CleanOptions};
@@ -6,6 +7,7 @@ use dreame::robot::Link;
 use dreame_cloud::{PropId, RawValue};
 use dreame_map::model::Rect;
 use dreame_model::codec::auto_switch::{AutoSwitchSettings, keys};
+use dreame_model::codec::consumables::{Consumable, ConsumableLife};
 use dreame_model::codec::station::StationOp;
 use dreame_model::enums::{
     ChargingStatus, CleanWaterTankStatus, CleaningMode, CodeEnum, DetergentStatus,
@@ -71,6 +73,9 @@ pub enum Request {
     },
     Setting {
         setting: DeviceSetting,
+    },
+    ResetConsumable {
+        id: u32,
     },
     EditMap {
         map_id: i64_string::Id,
@@ -313,21 +318,6 @@ fn station_supplies(s: &Status) -> Vec<Value> {
 }
 
 pub fn snapshot(robot: &Robot, s: &Status) -> Value {
-    use dreame_model::codec::consumables::Consumable;
-    let consumables: Vec<_> = s
-        .consumables
-        .iter()
-        .filter_map(|(item, life)| {
-            let name = match item {
-                Consumable::MainBrush => "mainBrush",
-                Consumable::SideBrush => "sideBrush",
-                Consumable::Filter => "filter",
-                Consumable::MopPad => "mopPad",
-                _ => return None,
-            };
-            Some(json!({ "name": name, "percent": life.percent?.clamp(0, 100) }))
-        })
-        .collect();
     let routes = route_options(s);
     let current = routes.as_ref().and_then(|r| {
         r.options
@@ -366,7 +356,7 @@ pub fn snapshot(robot: &Robot, s: &Status) -> Value {
             _ => "stationReturning",
         }),
         "supplies": station_supplies(s), "deviceSettings": device_settings::values(s),
-        "consumables": consumables,
+        "consumables": maintenance::report(s), "autoEmptyFrequency": device_settings::auto_empty_frequency(s),
     })
 }
 
@@ -385,6 +375,7 @@ enum Verify {
     Property(PropId, RawValue),
     Route(&'static str, i64, Status),
     MapEdit(i64, dreame::mapedit::Edit),
+    Consumable(Consumable, ConsumableLife),
     Ack,
 }
 
@@ -403,6 +394,28 @@ async fn prepare(robot: &Robot, request: &Request) -> anyhow::Result<(Command, V
         Mode { .. } | Route { .. } => fresh(robot, &[STATE, MODE, ROUTE, WATER, WETNESS]).await?,
         Zone { .. } => fresh(robot, &[STATE, MODE, SUCTION, WATER, WETNESS]).await?,
         Setting { setting } => fresh(robot, &[STATE, setting.property()]).await?,
+        ResetConsumable { id } => {
+            let part =
+                Consumable::from_siid(*id).ok_or_else(|| anyhow::anyhow!("unknown consumable"))?;
+            let current = fresh(robot, &[STATE, part.percent_prop(), part.time_prop()]).await?;
+            anyhow::ensure!(
+                matches!(phase(&current), "idle" | "docked"),
+                "robot is cleaning"
+            );
+            let before = *current
+                .consumables
+                .get(&part)
+                .ok_or_else(|| anyhow::anyhow!("counter unavailable"))?;
+            anyhow::ensure!(
+                before.percent.is_some_and(|n| (0..=100).contains(&n))
+                    || before.time_left.is_some_and(|n| n >= 0),
+                "counter unavailable"
+            );
+            return Ok((
+                wire::reset_consumable(part),
+                Verify::Consumable(part, before),
+            ));
+        }
         request => {
             let properties: &[_] = match request {
                 Suction { .. } => &[STATE, SUCTION],
@@ -584,7 +597,7 @@ async fn prepare(robot: &Robot, request: &Request) -> anyhow::Result<(Command, V
             };
             (cmd, Verify::Ack)
         }
-        Stop => unreachable!(),
+        Stop | ResetConsumable { .. } => unreachable!(),
     };
     Ok(action)
 }
@@ -732,6 +745,13 @@ async fn verify_after(robot: &Robot, verify: Verify) -> anyhow::Result<Verificat
                 }
             }
             verified
+        }
+        Verify::Consumable(part, before) => {
+            let current = fresh(robot, &[part.percent_prop(), part.time_prop()]).await?;
+            current
+                .consumables
+                .get(&part)
+                .is_some_and(|after| maintenance::counter_refreshed(before, *after))
         }
     };
     Ok(if verified {

@@ -26,7 +26,8 @@ test('Hebrew demo switches routes without changing water, and drives the cleanin
   await expect(metrics.getByText('משך ניקיון')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Dreame L20 Ultra' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'מסך מלא' })).toHaveCount(0);
-  await expect(page.getByText('התצוגה משתמשת בנתוני הדגמה')).toBeVisible();
+  await expect(page.locator('.map-label')).toHaveText('מצב הדגמה');
+  await expect(page.locator('.map-footer time')).toHaveText(/\d\d:\d\d/);
   const sequence = page.getByRole('button', { name: 'שטיפה אחרי שאיבה', exact: true });
   await sequence.click();
   await expect(sequence).toHaveAttribute('aria-pressed', 'true');
@@ -109,7 +110,7 @@ test('closing the settings panel leaves cleaning actions accessible', async ({ p
   await page.getByRole('button', { name: 'התחל ניקיון' }).click();
   await expect(page.getByRole('button', { name: 'השהה ניקיון' })).toBeVisible();
   await page.getByRole('button', { name: 'הצג הגדרות ניקיון' }).click();
-  await expect(page.getByRole('heading', { name: 'הגדרות ניקיון' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'איפה לנקות?' })).toBeVisible();
 });
 
 test('Asia Pacific sends SG and a sign-in completed in another tab opens the device picker', async ({ page }) => {
@@ -168,9 +169,13 @@ test('map edits preview, confirm and update names and restrictions in the demo',
   await expect(page.locator('.map-canvas .no-mop')).toBeVisible();
 });
 
-test('robot settings are reachable from cleaning settings and persist in the demo', async ({ page }) => {
+test('robot settings fit the desktop and persist in the demo', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 600 });
   await page.goto('/');
-  await page.getByRole('button', { name: 'הגדרות השואב' }).click();
+  const fits = () => page.evaluate(() => document.documentElement.scrollHeight <= innerHeight);
+  expect(await fits()).toBe(true);
+  await page.getByRole('button', { name: 'הגדרות', exact: true }).click();
+  expect(await fits()).toBe(true);
   const childLock = page.getByRole('switch', { name: 'נעילת ילדים' });
   await expect(childLock).toHaveAttribute('aria-checked', 'false');
   await childLock.click();
@@ -180,7 +185,61 @@ test('robot settings are reachable from cleaning settings and persist in the dem
   await volume.press('End');
   await page.getByRole('button', { name: 'שמירה', exact: true }).click();
   await page.getByRole('button', { name: 'לוח שליטה' }).click();
-  await page.getByRole('button', { name: 'הגדרות השואב' }).click();
+  await page.getByRole('button', { name: 'הגדרות', exact: true }).click();
   await expect(volume).toHaveValue('100');
   await expect(childLock).toHaveAttribute('aria-checked', 'true');
+});
+
+test('zoom and pan survive reopening and reset restores the fitted view', async ({ page }) => {
+  await page.goto('/');
+  const svg = page.locator('.map-canvas');
+  const groups = svg.locator(':scope > g').first();
+  await page.evaluate(() => document.fonts.ready);
+  await expect(svg).toBeVisible();
+  const original = await groups.getAttribute('transform');
+  await page.getByRole('button', { name: 'התקרבות' }).click();
+  const box = (await svg.boundingBox())!;
+  await page.mouse.move(box.x + box.width * .52, box.y + box.height * .53);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * .64, box.y + box.height * .60, { steps: 5 });
+  await page.mouse.up();
+  const custom = await groups.getAttribute('transform');
+  const stored = await page.evaluate(() => localStorage.getItem('dreame.mapView.demo.main'));
+  expect(custom).not.toBe(original);
+  expect(JSON.parse(stored!).zoom).toBeGreaterThan(1);
+  expect(JSON.parse(stored!).offset[0]).toBeGreaterThan(0);
+  await page.reload();
+  await page.evaluate(() => document.fonts.ready);
+  await expect.poll(async () => {
+    const attributes = (await groups.getAttribute('transform'))!.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
+    const expected = custom!.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
+    return Math.max(...attributes.map((value, index) => Math.abs(value - expected[index])));
+  }).toBeLessThan(1.5);
+  expect(await page.evaluate(() => localStorage.getItem('dreame.mapView.demo.main'))).toBe(stored);
+  await page.getByRole('button', { name: 'איפוס תצוגה' }).click();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dreame.mapView.demo.main')!)))
+    .toEqual({ zoom: 1, rotation: 0, offset: [0, 0] });
+});
+
+test('maintenance resets only the confirmed counter and history shows each job path', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'תחנת עגינה', exact: true }).click();
+  const sensors = page.locator('.life').filter({ hasText: 'חיישנים' });
+  await expect(sensors).toContainText('8 שעות נותרו');
+  await expect(page.locator('.life').filter({ hasText: 'יוני כסף' })).toContainText('65%');
+  await page.getByRole('button', { name: 'איפוס מונה · חיישנים' }).click();
+  const confirm = page.getByRole('dialog');
+  await expect(confirm).toContainText('חיישנים');
+  await confirm.getByRole('button', { name: 'איפוס מונה', exact: true }).click();
+  await expect(sensors).toContainText('100%');
+  await expect(page.locator('.life').filter({ hasText: 'יוני כסף' })).toContainText('65%');
+  await page.getByRole('button', { name: 'היסטוריית ניקיון', exact: true }).click();
+  const jobs = page.getByRole('button', { name: /הצגת הניקיון/ });
+  await jobs.first().click();
+  await expect(page.getByRole('heading', { name: 'מפת הניקיון' })).toBeVisible();
+  const path = page.locator('.history-map .clean-path');
+  const first = await path.getAttribute('d');
+  await jobs.nth(1).click();
+  await expect(path).toBeVisible();
+  await expect(path).not.toHaveAttribute('d', first!);
 });

@@ -13,6 +13,17 @@ pub enum DeviceSetting {
     ResumeCleaning { value: bool },
     CustomizedCleaning { value: bool },
     SelfClean { value: bool },
+    AutoEmptyFrequency { value: u8 },
+}
+
+pub const AUTO_EMPTY_FREQUENCY: PropId = PropId::new(15, 2);
+
+pub fn auto_empty_frequency(status: &Status) -> Option<i64> {
+    status
+        .raw
+        .get(&AUTO_EMPTY_FREQUENCY)
+        .and_then(RawValue::as_i64)
+        .filter(|count| (0..=10).contains(count))
 }
 
 impl DeviceSetting {
@@ -24,6 +35,7 @@ impl DeviceSetting {
             Self::ResumeCleaning { value } => Setting::ResumeCleaning(value),
             Self::CustomizedCleaning { value } => Setting::CustomizedCleaning(value),
             Self::SelfClean { value } => Setting::SelfClean(value),
+            Self::AutoEmptyFrequency { value } => Setting::AutoEmptyFrequency(value),
         }
     }
 
@@ -40,6 +52,8 @@ impl DeviceSetting {
         let reported = status.raw.get(&id).and_then(RawValue::as_i64);
         let range = if matches!(self, Self::Volume { .. }) {
             0..=100
+        } else if matches!(self, Self::AutoEmptyFrequency { .. }) {
+            0..=10
         } else {
             0..=1
         };

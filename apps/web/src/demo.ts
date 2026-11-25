@@ -46,12 +46,25 @@ export const demoSnapshot: Snapshot = {
   station: ['wash', 'dry', 'empty', 'stopWash', 'stopDry'],
   stationStatus: 'stationIdle', supplies: [{name: 'cleanTank', state: 'installed'}, {name: 'dirtyTank', state: 'installed'}, {name: 'dustBag', state: 'installed'}],
   deviceSettings: { volume: 55, childLock: false, carpetBoost: true, resumeCleaning: true, customizedCleaning: false, selfClean: true },
-  consumables: [{ name: 'mainBrush', percent: 84 }, { name: 'sideBrush', percent: 68 }, { name: 'filter', percent: 91 }, { name: 'mopPad', percent: 76 }],
+  autoEmptyFrequency: 1,
+  consumables: [
+    { id: 9, name: 'mainBrush', percent: 84, hours: 252, canReset: true },
+    { id: 10, name: 'sideBrush', percent: 68, hours: 136, canReset: true },
+    { id: 11, name: 'filter', percent: 0, hours: 0, canReset: true },
+    { id: 16, name: 'sensors', percent: 27, hours: 8, canReset: true },
+    { id: 18, name: 'mopPad', percent: 76, hours: 60, canReset: true },
+    { id: 19, name: 'silverIon', percent: 65, hours: 240, canReset: true },
+    { id: 20, name: 'detergent', percent: 0, hours: 0, canReset: true },
+  ],
 };
 export const demoHistory: History[] = [
-  { started: Math.floor(Date.now() / 1000) - 3600, minutes: 38, area: 24, outcome: 'complete' },
-  { started: Math.floor(Date.now() / 1000) - 86400, minutes: 31, area: 20, outcome: 'complete' },
+  { id: 'recent', started: Math.floor(Date.now() / 1000) - 3600, minutes: 38, area: 24, outcome: 'complete' },
+  { id: 'yesterday', started: Math.floor(Date.now() / 1000) - 86400, minutes: 31, area: 20, outcome: 'complete' },
 ];
+export const demoHistoryMaps = {
+  recent: { map: demoMaps.main, path: demoPath },
+  yesterday: { map: demoMaps.upper, path: 'M 560 160 H 710 V 139 H 560 V 118 H 710 V 97 H 560' },
+};
 
 export function runDemo(snapshot: Snapshot, command: Command): Snapshot {
   const next = { ...snapshot, updatedAt: Date.now() };
@@ -64,7 +77,11 @@ export function runDemo(snapshot: Snapshot, command: Command): Snapshot {
     case 'dock': return { ...next, phase: 'docked', charging: true };
     case 'mode': case 'suction': case 'route': case 'water': case 'wetness':
       return { ...next, [command.kind]: command.value };
-    case 'setting': return { ...next, deviceSettings: { ...next.deviceSettings, [command.setting.kind]: command.setting.value } };
+    case 'setting': return command.setting.kind === 'autoEmptyFrequency'
+      ? { ...next, autoEmptyFrequency: command.setting.value }
+      : { ...next, deviceSettings: { ...next.deviceSettings, [command.setting.kind]: command.setting.value } };
+    case 'resetConsumable': return { ...next, consumables: next.consumables.map(part =>
+      part.id === command.id ? { ...part, percent: 100, hours: undefined } : part) };
     case 'editMap': return next;
     case 'stopWash': case 'stopDry': return { ...next, stationStatus: 'stationIdle' };
     case 'wash': return { ...next, stationStatus: 'stationWashing' };

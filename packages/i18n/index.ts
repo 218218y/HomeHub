@@ -17,7 +17,7 @@ const he = {
   route: 'יסודיות מסלול השטיפה', routeNote: 'צפיפות המסלול בזמן שטיפה', routeUnavailable: 'ממתין לזיהוי יכולות מסלול השטיפה',
   quick: 'מהירה', intensive: 'יסודית', slow: 'יסודית ואיטית', start: 'התחל ניקיון', pause: 'השהה ניקיון',
   resume: 'המשך ניקיון', stop: 'עצור', dock: 'חזרה לעמדה', wash: 'שטיפת מגבים', dry: 'ייבוש מגבים',
-  empty: 'ריקון אבק', stopWash: 'עצירת שטיפה', stopDry: 'עצירת ייבוש', lastUpdate: 'עדכון אחרון',
+  empty: 'ריקון אבק', stopWash: 'עצירת שטיפה', stopDry: 'עצירת ייבוש', lastUpdate: 'זמן עדכון אחרון',
   justNow: 'עכשיו', demoNotice: 'התצוגה משתמשת בנתוני הדגמה', collapse: 'כיווץ הגדרות',
   expand: 'הצג הגדרות ניקיון', living: 'סלון', kitchen: 'מטבח', dining: 'פינת אוכל',
   bedroom: 'חדר שינה', study: 'חדר עבודה', hall: 'מסדרון', bathroom: 'חדר רחצה', room: 'חדר',
@@ -65,6 +65,16 @@ const he = {
   customizedCleaning: 'ניקיון מותאם לחדרים', customizedCleaningHint: 'שימוש בהגדרות שנשמרו לכל חדר',
   selfClean: 'שטיפת מגבים במהלך ניקיון', selfCleanHint: 'חזרה לתחנה לשטיפת המגבים במהלך המשימה',
   saveSetting: 'שמירה', settingsWhenIdle: 'הגדרות הניקיון זמינות לשינוי כשהשואב פנוי.',
+  sensors: 'חיישנים', tankFilter: 'מסנן מיכל', silverIon: 'יוני כסף', squeegee: 'מגב גומי',
+  dirtyWaterChannel: 'תעלת מים מלוכלכים', onboardDirtyWaterTank: 'מיכל מים מלוכלכים בשואב',
+  deodorizer: 'מנטרל ריחות', wheel: 'גלגלים', scaleInhibitor: 'מונע אבנית', fluffingRoller: 'גליל לסיבים',
+  rollerMopFilter: 'מסנן גליל שטיפה', waterOutletFilter: 'מסנן פתח מים', track: 'רצועת גלגל',
+  washboard: 'מגש שטיפה', dockFilter: 'מסנן תחנה', hoursLeft: 'שעות נותרו',
+  resetCounter: 'איפוס מונה', confirmCounter: 'לאפס את מונה התחזוקה?', counterHelp: 'אפסו אחרי ניקוי או החלפה של החלק.',
+  countersIdle: 'איפוס מונים זמין כשהשואב פנוי.', emptyFrequency: 'ריקון אבק אחרי מספר ניקיונות',
+  historyMap: 'מפת הניקיון', historyPath: 'מסלול הניקיון', historyNoMap: 'לא נשמרה מפה לניקיון הזה',
+  historyNoPath: 'הרשומה כוללת מפה ללא מסלול שמור', historyMapError: 'מפת הניקיון לא נטענה. אפשר לנסות שוב.',
+  retry: 'ניסיון חוזר', viewCleaning: 'הצגת הניקיון',
 };
 const en: Record<keyof typeof he, string> = {
   workspace: 'Control workspace', control: 'Dashboard', station: 'Dock station', history: 'Cleaning history',
@@ -133,6 +143,16 @@ const en: Record<keyof typeof he, string> = {
   customizedCleaning: 'Room-specific cleaning', customizedCleaningHint: 'Use settings saved for each room',
   selfClean: 'Wash pads during cleaning', selfCleanHint: 'Return to the station to wash the pads during the job',
   saveSetting: 'Save', settingsWhenIdle: 'Cleaning preferences can be changed when the robot is idle.',
+  sensors: 'Sensors', tankFilter: 'Tank filter', silverIon: 'Silver ion', squeegee: 'Squeegee',
+  dirtyWaterChannel: 'Dirty water channel', onboardDirtyWaterTank: 'Onboard dirty water tank',
+  deodorizer: 'Deodorizer', wheel: 'Wheels', scaleInhibitor: 'Scale inhibitor', fluffingRoller: 'Fluffing roller',
+  rollerMopFilter: 'Roller mop filter', waterOutletFilter: 'Water outlet filter', track: 'Track',
+  washboard: 'Washboard', dockFilter: 'Dock filter', hoursLeft: 'h left',
+  resetCounter: 'Reset counter', confirmCounter: 'Reset the maintenance counter?', counterHelp: 'Reset after cleaning or replacing the part.',
+  countersIdle: 'Counters can be reset when the robot is idle.', emptyFrequency: 'Empty dust bin after this many cleanings',
+  historyMap: 'Cleaning map', historyPath: 'Cleaning path', historyNoMap: 'No map was saved for this cleaning',
+  historyNoPath: 'This job has a map without a saved path', historyMapError: 'The cleaning map could not be loaded. Try again.',
+  retry: 'Retry', viewCleaning: 'View cleaning',
 };
 export type Language = 'he' | 'en';
 export type TextKey = keyof typeof he;

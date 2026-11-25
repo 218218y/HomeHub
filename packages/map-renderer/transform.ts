@@ -18,7 +18,7 @@ export function mapTransform(bounds: Bounds, angles: number, size: Point, zoom: 
   const quarterTurn = normalize(angles) % 180 !== 0;
   const width = Math.max(1, x1 - x0);
   const height = Math.max(1, y1 - y0);
-  const pad = Math.min(50, size[0] * .09);
+  const pad = Math.max(10, Math.min(24, Math.min(...size) * .032));
   const scale = Math.max(.0001, Math.min(
     (size[0] - pad * 2) / (quarterTurn ? height : width),
     (size[1] - pad * 2) / (quarterTurn ? width : height),

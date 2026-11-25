@@ -13,7 +13,7 @@ type Props = {
   map?: MapData; live?: MapLive; deviceId: string; demo: boolean; scope: Scope;
   rooms: number[]; zone?: Bounds; toggleRoom: (id: number) => void; setZone: (zone?: Bounds) => void;
   maps: { id: string; name: string }[]; mapId: string; setMapId: (id: string) => void;
-  connection: TextKey; metrics: ReactNode; connect?: ReactNode; warning?: string;
+  connection?: TextKey; metrics?: ReactNode; connect?: ReactNode; warning?: string; updated?: string; readOnly?: boolean;
   canEdit: boolean; canSave: boolean; saveEdit: (edit: MapEdit) => Promise<boolean>;
   t: (key: TextKey) => string;
 };
@@ -28,6 +28,23 @@ const minZoom = .65;
 const maxZoom = 4;
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 const colorFor = (id: number) => palette[((id - 1) % palette.length + palette.length) % palette.length];
+
+type View = { zoom: number; offset: Point; rotation: number };
+const defaultView: View = { zoom: 1, offset: [0, 0], rotation: 0 };
+function readView(key: string, legacy: string): View {
+  try {
+    const rotation = Number(localStorage.getItem(legacy) ?? 0);
+    const raw: Partial<View> | null = JSON.parse(localStorage.getItem(key) ?? 'null');
+    const angle = raw?.rotation ?? rotation;
+    const offset = raw?.offset;
+    return {
+      rotation: Number.isFinite(angle) ? normalize(angle) : 0,
+      zoom: Number.isFinite(raw?.zoom) ? clamp(raw!.zoom!, minZoom, maxZoom) : 1,
+      offset: Array.isArray(offset) && offset.length === 2 && offset.every(n => typeof n === 'number' && Number.isFinite(n))
+        ? [clamp(offset[0], -2, 2), clamp(offset[1], -2, 2)] : [0, 0],
+    };
+  } catch { return defaultView; }
+}
 
 export function localizedRoom(room: MapData['rooms'][number], demo: boolean, t: Props['t']) {
   if (demo && room.type !== 0) return t(demoRoomKeys[room.id]);
@@ -71,9 +88,12 @@ export function MapView(props: Props) {
   const { map, live, scope, t } = props;
   const surface = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState<Point>([640, 510]);
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState<Point>([0, 0]);
-  const [rotation, setRotation] = useState(0);
+  const legacyKey = `dreame.rotation.${props.deviceId}.${props.mapId}`;
+  const mapKey = `dreame.mapView.${props.deviceId}.${props.mapId}`;
+  const [savedView, setSavedView] = useState(() => ({ key: mapKey, value: props.readOnly ? defaultView : readView(mapKey, legacyKey) }));
+  const view = savedView.key === mapKey ? savedView.value : props.readOnly ? defaultView : readView(mapKey, legacyKey);
+  const { zoom, rotation, offset } = view;
+  const pan: Point = [offset[0] * size[0], offset[1] * size[1]];
   const [draft, setDraft] = useState<Bounds>();
   const [editTool, setEditTool] = useState<MapEdit['kind']>();
   const [editRoom, setEditRoom] = useState(0);
@@ -81,12 +101,11 @@ export function MapView(props: Props) {
   const [editMark, setEditMark] = useState<Bounds>();
   const [confirm, setConfirm] = useState<MapEdit>();
   const [saving, setSaving] = useState(false);
-  const drag = useRef<{ start: Point; world: Point; pan: Point; room?: number; id: number }>(null);
-  const mapKey = `dreame.rotation.${props.deviceId}.${props.mapId}`;
+  const drag = useRef<{ start: Point; world: Point; offset: Point; room?: number; id: number }>(null);
 
   useEffect(() => {
-    setRotation(normalize(Number(localStorage.getItem(mapKey) ?? 0)));
-    setPan([0, 0]); setZoom(1); setDraft(undefined);
+    setDraft(undefined);
+    drag.current = null;
   }, [mapKey]);
   useEffect(() => {
     if (!surface.current) return;
@@ -100,18 +119,24 @@ export function MapView(props: Props) {
   }, [mapKey, map?.revision]);
 
   const angle = normalize((map?.rotation ?? 0) + rotation);
-  const transform = useMemo(() => mapTransform(map?.bounds ?? [0, 0, 1, 1], angle, size, zoom, pan),
-    [map?.bounds, angle, size, zoom, pan]);
+  const bounds = map?.contentBounds ?? map?.bounds;
+  const transform = useMemo(() => mapTransform(bounds ?? [0, 0, 1, 1], angle, size, zoom, [offset[0] * size[0], offset[1] * size[1]]),
+    [bounds, angle, size, zoom, offset]);
   const place = transform.worldToScreen;
   const inverse = transform.screenToWorld;
   const drawing = !!editTool && editTool !== 'renameRoom' || !editTool && scope === 'zone';
 
+  function updateView(next: View, persist = true) {
+    setSavedView({ key: mapKey, value: next });
+    if (persist && !props.readOnly) localStorage.setItem(mapKey, JSON.stringify(next));
+  }
   function zoomAt(next: number, anchor: Point) {
     next = clamp(next, minZoom, maxZoom);
     const ratio = next / zoom;
-    setPan([anchor[0] + (size[0] / 2 + pan[0] - anchor[0]) * ratio - size[0] / 2,
-      anchor[1] + (size[1] / 2 + pan[1] - anchor[1]) * ratio - size[1] / 2]);
-    setZoom(next);
+    updateView({ ...view, zoom: next, offset: [
+      clamp((anchor[0] + (size[0] / 2 + pan[0] - anchor[0]) * ratio - size[0] / 2) / Math.max(1, size[0]), -2, 2),
+      clamp((anchor[1] + (size[1] / 2 + pan[1] - anchor[1]) * ratio - size[1] / 2) / Math.max(1, size[1]), -2, 2),
+    ] });
   }
   useEffect(() => {
     const svg = surface.current;
@@ -124,15 +149,14 @@ export function MapView(props: Props) {
     };
     svg.addEventListener('wheel', handleWheel, { passive: false });
     return () => svg.removeEventListener('wheel', handleWheel);
-  }, [map, zoom, pan, size]);
+  }, [map, view, size]);
 
   function rotate(amount: number) {
-    const next = normalize(rotation + amount);
-    setRotation(next); setPan([0, 0]);
-    localStorage.setItem(mapKey, String(next));
+    updateView({ ...view, rotation: normalize(rotation + amount), offset: [0, 0] });
   }
   function reset() {
-    setRotation(0); setPan([0, 0]); setZoom(1); localStorage.removeItem(mapKey);
+    updateView(defaultView);
+    if (!props.readOnly) localStorage.removeItem(legacyKey);
   }
   function cursor(event: ReactPointer): Point {
     const rect = surface.current!.getBoundingClientRect();
@@ -155,7 +179,7 @@ export function MapView(props: Props) {
     const start = cursor(event);
     const target = event.target as SVGElement;
     const room = Number(target.closest('[data-room-shape]')?.getAttribute('data-room-shape'));
-    drag.current = { start, world: bounded(inverse(start)), pan, room, id: event.pointerId };
+    drag.current = { start, world: bounded(inverse(start)), offset, room, id: event.pointerId };
     event.currentTarget.setPointerCapture(event.pointerId);
   }
   function pointerMove(event: ReactPointer<SVGSVGElement>) {
@@ -164,7 +188,7 @@ export function MapView(props: Props) {
     const next = cursor(event);
     if (drawing) setDraft(selection(current.world, bounded(inverse(next))));
     else if (Math.hypot(next[0] - current.start[0], next[1] - current.start[1]) > 3) {
-      setPan([current.pan[0] + next[0] - current.start[0], current.pan[1] + next[1] - current.start[1]]);
+      updateView({ ...view, offset: panOffset(current.start, next, current.offset) }, false);
     }
   }
   function pointerEnd(event: ReactPointer<SVGSVGElement>) {
@@ -179,10 +203,18 @@ export function MapView(props: Props) {
         if (editTool) setEditMark(shape);
         else props.setZone(shape);
       }
+    } else if (!drawing && moved > 5) {
+      updateView({ ...view, offset: panOffset(current.start, next, current.offset) });
     } else if (moved <= 5 && current.room) {
       if (editTool === 'renameRoom') chooseRoom(current.room);
       else if (!editTool && scope === 'rooms') props.toggleRoom(current.room);
     }
+  }
+  function panOffset(start: Point, end: Point, original: Point): Point {
+    return [
+      clamp(original[0] + (end[0] - start[0]) / Math.max(1, size[0]), -2, 2),
+      clamp(original[1] + (end[1] - start[1]) / Math.max(1, size[1]), -2, 2),
+    ];
   }
 
   function selectEdit(kind?: MapEdit['kind']) {
@@ -213,10 +245,11 @@ export function MapView(props: Props) {
   const dock = map?.dock;
   const area = drawing ? draft ?? (editTool ? editMark : props.zone) : undefined;
   const selected = editTool ? editRoom ? [editRoom] : [] : props.rooms;
-  return <section className="map-card panel" aria-label={t('map')}>
+  const heading = props.readOnly ? 'historyMap' : 'map';
+  return <section className={`map-card panel ${props.readOnly ? 'history-map' : ''}`} aria-label={t(heading)}>
     <div className="map-header">
       <div className="map-title"><span className="small-icon"><MapIcon size={18}/></span>
-        <div><h2>{t('map')}</h2><span className="map-label" data-state={props.connection}><i/>{t(props.connection)}</span></div>
+        <div><h2>{t(heading)}</h2>{props.connection && <span className="map-label" data-state={props.connection}><i/>{t(props.connection)}</span>}</div>
       </div>
       {props.metrics}
     </div>
@@ -246,7 +279,7 @@ export function MapView(props: Props) {
     <div className={`map-stage ${drawing ? 'drawing' : ''}`}>
       {!map ? <div className="empty map-empty"><ScanLine size={36}/><p>{t('mapEmpty')}</p></div> : <>
         <div className="orientation" dir="ltr"><span>↑</span><b>{angle}°</b></div>
-        <svg ref={surface} className="map-canvas" role="img" aria-label={t('map')} direction="ltr"
+        <svg ref={surface} className="map-canvas" role="img" aria-label={t(heading)} direction="ltr"
           onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd}
           onPointerCancel={() => { drag.current = null; setDraft(undefined); }}>
           <g transform={transform.svg}>
@@ -284,9 +317,10 @@ export function MapView(props: Props) {
         </div>
       </>}
     </div>
-    <div className="map-footer">
+    {!props.readOnly && <div className="map-footer">
       <div className="map-footer-info">
-        {!editTool && map && <span>{t(scope === 'zone' ? 'draw' : 'pan')}</span>}
+        {props.updated && <span>{t('lastUpdate')} · <time dir="ltr">{props.updated}</time></span>}
+        {!editTool && map && scope === 'zone' && !props.zone && <span>{t('draw')}</span>}
         {!editTool && scope === 'zone' && props.zone && <button className="text-button" onClick={() => props.setZone(undefined)}>{t('clear')}</button>}
         {!editTool && scope === 'rooms' && props.rooms.length > 0 && <b>{props.rooms.length} {t('selected')}</b>}
       </div>
@@ -299,7 +333,7 @@ export function MapView(props: Props) {
         {!editTool && props.canEdit && <button type="button" className="secondary-button edit-map-button" onClick={() => selectEdit('renameRoom')}>
           <PencilLine size={15}/>{t('editMap')}</button>}
       </div>
-    </div>
+    </div>}
     {confirm && <Modal title={t('confirmEdit')} closeLabel={t('close')} close={() => { if (!saving) setConfirm(undefined); }}>
       <div className="edit-confirm">
         <p>{t(props.demo ? 'demoEditCopy' : 'liveEditCopy')}</p>

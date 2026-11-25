@@ -6,6 +6,7 @@ export type Room = {
 };
 export type MapData = {
   id: string; name: string; revision?: string; rotation: number; bounds: Bounds; rooms: Room[];
+  contentBounds?: Bounds;
   shapes: { id: number; d: string }[]; carpet: Bounds[]; noGo: Bounds[]; noMop?: Bounds[];
   walls: [number, number, number, number][]; dock?: Pose; savedRobot?: Pose;
 };
@@ -18,7 +19,8 @@ export type Water = 'low' | 'medium' | 'high';
 export type Device = { id: string; name: string; model: string; firmware: string };
 export type DeviceSwitch = 'childLock' | 'carpetBoost' | 'resumeCleaning' | 'customizedCleaning' | 'selfClean';
 export type DeviceSettings = { volume?: number | null } & Partial<Record<DeviceSwitch, boolean | null>>;
-export type DeviceSetting = { kind: 'volume'; value: number } | { kind: DeviceSwitch; value: boolean };
+export type DeviceSetting = { kind: 'volume' | 'autoEmptyFrequency'; value: number } | { kind: DeviceSwitch; value: boolean };
+export type Consumable = { id: number; name: string; percent?: number | null; hours?: number | null; canReset: boolean };
 export type MapEdit =
   | { kind: 'renameRoom'; roomId: number; name: string }
   | { kind: 'noGo' | 'noMop'; bounds: Bounds }
@@ -33,7 +35,7 @@ export type Snapshot = {
   station: ('wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry')[];
   stationStatus?: string; supplies?: { name: string; state: string }[];
   deviceSettings?: DeviceSettings;
-  consumables: { name: string; percent: number }[];
+  consumables: Consumable[]; autoEmptyFrequency?: number | null;
 };
 export type Command =
   | { kind: 'start' | 'pause' | 'resume' | 'stop' | 'dock' | 'wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry' }
@@ -43,9 +45,11 @@ export type Command =
   | { kind: 'suction'; value: Level } | { kind: 'water'; value: Water }
   | { kind: 'wetness'; value: number }
   | { kind: 'setting'; setting: DeviceSetting }
+  | { kind: 'resetConsumable'; id: number }
   | { kind: 'editMap'; mapId: string; revision: string; edit: MapEdit };
 export type Receipt = { id: string; status: 'accepted' | 'verified' | 'unknown' | 'submitted' | 'settingsChanged' };
-export type History = { started?: number; minutes?: number; area?: number; outcome: string };
+export type History = { id: string; started?: number; minutes?: number; area?: number; outcome: string };
+export type HistoryMap = { map: MapData; path: string };
 export const emptySnapshot: Snapshot = {
   connection: 'signedOut', phase: 'unknown', modes: [], suctionLevels: [], routes: [],
   maps: [], station: [], consumables: [],
