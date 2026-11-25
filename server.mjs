@@ -1,0 +1,175 @@
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { createServer, request } from 'node:http';
+
+const host = '127.0.0.1';
+const port = Number(process.env.CAMERA_HUB_PORT || 38732);
+const origin = 'http://' + host + ':' + port;
+const engine = 'http://127.0.0.1:1984';
+const assets = new Map([
+  ['/', ['home.html', 'text/html']],
+  ['/cameras/', ['cameras.html', 'text/html']],
+  ['/assets/style.css', ['style.css', 'text/css']],
+  ['/assets/icons.svg', ['icons.svg', 'image/svg+xml']],
+  ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
+  ['/assets/home.js', ['home.js', 'text/javascript']],
+  ['/assets/cameras.js', ['cameras.js', 'text/javascript']],
+]);
+const securityHeaders = {
+  'Cache-Control': 'no-store',
+  'Content-Security-Policy': [
+    "default-src 'none'", "script-src 'self'", "style-src 'self'",
+    "img-src 'self' data:", "font-src 'self'", "media-src 'self' blob:",
+    "connect-src 'self' ws://" + host + ':' + port, "frame-ancestors 'none'",
+    "base-uri 'none'", "form-action 'none'",
+  ].join('; '),
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'Referrer-Policy': 'no-referrer',
+  'X-Content-Type-Options': 'nosniff',
+};
+
+let catalog = new Map();
+let catalogTime = 0;
+let catalogRequest;
+
+function send(res, status, type = 'text/plain', content = '') {
+  res.writeHead(status, { ...securityHeaders, 'Content-Type': type + '; charset=utf-8' });
+  res.end(content);
+}
+
+async function fetchEngine(path) {
+  const response = await fetch(engine + path, { signal: AbortSignal.timeout(3000), redirect: 'error' });
+  if (!response.ok) throw new Error('go2rtc is unavailable');
+  return response;
+}
+
+function getCatalog(force = false) {
+  if (catalogRequest) return catalogRequest;
+  if (!force && Date.now() - catalogTime < 5000) return Promise.resolve(catalog);
+
+  catalogRequest = (async () => {
+    const response = await fetchEngine('/api/streams');
+    const configured = await response.json();
+    if (!configured || typeof configured !== 'object' || Array.isArray(configured)) {
+      throw new Error('Unexpected go2rtc catalog');
+    }
+
+    catalog = new Map(Object.keys(configured).map(name => {
+      const id = createHash('sha256').update(name).digest('hex').slice(0, 24);
+      return [id, name];
+    }));
+    catalogTime = Date.now();
+    return catalog;
+  })().finally(() => { catalogRequest = undefined; });
+
+  return catalogRequest;
+}
+
+function isLocalRequest(req) {
+  return req.headers.host === host + ':' + port &&
+    (!req.headers.origin || req.headers.origin === origin) &&
+    (!['cross-site', 'same-site'].includes(req.headers['sec-fetch-site']) ||
+      (req.method === 'GET' && req.headers['sec-fetch-mode'] === 'navigate' &&
+        ['/', '/cameras', '/cameras/'].includes(req.url)));
+}
+
+const server = createServer(async (req, res) => {
+  if (!isLocalRequest(req)) return send(res, 403);
+  if (!['GET', 'HEAD'].includes(req.method)) return send(res, 405);
+  try {
+    const path = new URL(req.url, origin).pathname;
+    if (path === '/health') return send(res, 200, 'application/json', '{"service":"camera-hub"}');
+    if (path === '/cameras') {
+      res.writeHead(308, { ...securityHeaders, Location: '/cameras/' }).end();
+      return;
+    }
+    if (path === '/api/cameras') {
+      const list = await getCatalog(true);
+      return send(res, 200, 'application/json', JSON.stringify({
+        cameras: Array.from(list, ([id, name]) => ({ id, name })),
+      }));
+    }
+    if (path === '/engine/video-rtc.js') {
+      const response = await fetchEngine('/video-rtc.js');
+      return send(res, 200, 'text/javascript', await response.text());
+    }
+    const asset = assets.get(path);
+    if (!asset) return send(res, 404);
+    const [file, type] = asset;
+    return send(res, 200, type, await readFile(new URL('./public/' + file, import.meta.url)));
+  } catch {
+    return send(res, 503, 'application/json', '{"error":"unavailable"}');
+  }
+});
+
+function rejectUpgrade(socket, status) {
+  if (!socket.destroyed) socket.end('HTTP/1.1 ' + status + '\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+}
+
+server.on('upgrade', async (req, socket, head) => {
+  let upstream;
+  let peer;
+  socket.on('error', () => socket.destroy());
+  socket.on('close', () => {
+    upstream?.destroy();
+    peer?.destroy();
+  });
+  if (!isLocalRequest(req) || req.headers.origin !== origin) return rejectUpgrade(socket, '403 Forbidden');
+  if (!req.url?.startsWith('/stream?')) return rejectUpgrade(socket, '400 Bad Request');
+  const url = new URL(req.url, origin);
+  const id = url.searchParams.get('id');
+  if (url.pathname !== '/stream' || !/^[0-9a-f]{24}$/.test(id ?? '') ||
+      req.headers.upgrade?.toLowerCase() !== 'websocket' ||
+      req.headers['sec-websocket-version'] !== '13' ||
+      !/^[A-Za-z0-9+/]{22}==$/.test(req.headers['sec-websocket-key'] ?? '')) {
+    return rejectUpgrade(socket, '400 Bad Request');
+  }
+
+  let name;
+  try {
+    name = (await getCatalog()).get(id);
+  } catch {
+    return rejectUpgrade(socket, '503 Service Unavailable');
+  }
+  if (!name) return rejectUpgrade(socket, '404 Not Found');
+  if (socket.destroyed) return;
+
+  const target = new URL('/api/ws', engine);
+  target.searchParams.set('src', name);
+  upstream = request(target, {
+    headers: {
+      Connection: 'Upgrade',
+      Upgrade: 'websocket',
+      Origin: engine,
+      'Sec-WebSocket-Key': req.headers['sec-websocket-key'],
+      'Sec-WebSocket-Version': '13',
+    },
+  });
+
+  upstream.setTimeout(5000, () => upstream.destroy());
+  upstream.on('error', () => rejectUpgrade(socket, '502 Bad Gateway'));
+  upstream.on('response', response => {
+    response.resume();
+    rejectUpgrade(socket, '502 Bad Gateway');
+  });
+  upstream.on('upgrade', (response, stream, upstreamHead) => {
+    peer = stream;
+    peer.on('error', () => socket.destroy());
+    peer.on('close', () => socket.destroy());
+    if (socket.destroyed) return peer.destroy();
+    peer.setTimeout(0);
+    const accept = response.headers['sec-websocket-accept'];
+    if (typeof accept !== 'string') {
+      rejectUpgrade(socket, '502 Bad Gateway');
+      return peer.destroy();
+    }
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\n' +
+      'Upgrade: websocket\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+    if (upstreamHead.length) socket.write(upstreamHead);
+    if (head.length) peer.write(head);
+    socket.pipe(peer).pipe(socket);
+  });
+  upstream.end();
+});
+
+server.listen(port, host, () => process.stdout.write('Camera Hub ' + origin + '/\n'));

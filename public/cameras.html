@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111417">
+  <title>מצלמות | בית חכם</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/style.css">
+  <script type="module" src="/assets/cameras.js"></script>
+</head>
+<body class="cameras-page">
+  <header class="sitebar">
+    <div class="sitebar-inner">
+      <a class="brand" href="/" aria-label="בית חכם, דף הבית">
+        <span class="brand-mark"><svg aria-hidden="true"><use href="/assets/icons.svg#home"></use></svg></span>
+        בית חכם
+      </a>
+      <a class="back-link" href="/"><svg aria-hidden="true"><use href="/assets/icons.svg#arrow"></use></svg>כל האפליקציות</a>
+    </div>
+  </header>
+  <main class="cameras-main">
+    <div class="camera-heading">
+      <div>
+        <h1>מצלמות</h1>
+        <p id="camera-summary" role="status">טוען רשימת מצלמות…</p>
+      </div>
+      <div class="toolbar">
+        <button type="button" class="button primary" id="start-all" title="הפעל את כל הערוצים. הווידאו מתחבר כשהחלון מוצג." disabled>
+          <svg aria-hidden="true"><use href="/assets/icons.svg#play"></use></svg>נגן הכול
+        </button>
+        <button type="button" class="button" id="stop-all" disabled>
+          <svg aria-hidden="true"><use href="/assets/icons.svg#stop"></use></svg>עצור הכול
+        </button>
+        <span class="toolbar-divider" aria-hidden="true"></span>
+        <label class="layout-select" title="מספר מצלמות בשורה">
+          <svg aria-hidden="true"><use href="/assets/icons.svg#grid"></use></svg>
+          <select id="columns" aria-label="מצלמות בשורה">
+            <option value="auto">אוטומטי</option>
+            <option value="1">עמודה אחת</option>
+            <option value="2">2 עמודות</option>
+            <option value="3">3 עמודות</option>
+            <option value="4">4 עמודות</option>
+          </select>
+        </label>
+        <button type="button" class="icon-button toolbar-icon" id="reorder" aria-label="סידור מצלמות" title="סידור מצלמות" aria-pressed="false">
+          <svg aria-hidden="true"><use href="/assets/icons.svg#grip"></use></svg>
+        </button>
+        <button type="button" class="icon-button toolbar-icon" id="refresh" aria-label="רענון רשימת מצלמות" title="רענון רשימת מצלמות">
+          <svg aria-hidden="true"><use href="/assets/icons.svg#refresh"></use></svg>
+        </button>
+      </div>
+    </div>
+    <div id="reorder-hint" class="workspace-note" hidden>גררו את ידית הסידור או השתמשו בחצים כדי להזיז מצלמה.</div>
+    <div id="focus-bar" class="focus-bar" hidden>
+      <button type="button" class="button" id="leave-focus">
+        <svg aria-hidden="true"><use href="/assets/icons.svg#grid"></use></svg>חזרה לכל המצלמות
+      </button>
+    </div>
+    <section class="camera-grid" id="camera-grid" aria-label="תצוגת מצלמות" data-columns="auto"></section>
+    <div class="empty-state" id="empty" hidden>
+      <span class="empty-icon"><svg aria-hidden="true"><use href="/assets/icons.svg#camera"></use></svg></span>
+      <h2 id="empty-title"></h2>
+      <p id="empty-detail"></p>
+      <button type="button" class="button" id="try-again">נסה שוב</button>
+    </div>
+    <p class="sr-only" id="layout-announcement" aria-live="polite"></p>
+  </main>
+  <template id="camera-template">
+    <article class="camera-card">
+      <div class="tile-header">
+        <div class="tile-name">
+          <svg class="tile-icon" aria-hidden="true"><use href="/assets/icons.svg#camera"></use></svg>
+          <h2 dir="auto"></h2>
+        </div>
+        <div class="tile-actions">
+          <button type="button" class="icon-button action-sound" data-action="sound"><svg aria-hidden="true"><use href="/assets/icons.svg#mute"></use></svg></button>
+          <button type="button" class="icon-button action-size" data-action="size"><svg aria-hidden="true"><use href="/assets/icons.svg#widen"></use></svg></button>
+          <button type="button" class="icon-button action-focus" data-action="focus"><svg aria-hidden="true"><use href="/assets/icons.svg#focus"></use></svg></button>
+          <button type="button" class="icon-button action-fullscreen" data-action="fullscreen"><svg aria-hidden="true"><use href="/assets/icons.svg#fullscreen"></use></svg></button>
+        </div>
+        <div class="order-actions">
+          <button type="button" class="icon-button" data-action="previous"><svg aria-hidden="true"><use href="/assets/icons.svg#up"></use></svg></button>
+          <button type="button" class="icon-button" data-action="next"><svg aria-hidden="true"><use href="/assets/icons.svg#down"></use></svg></button>
+          <span class="reorder-grip" draggable="true" title="גררו לשינוי סדר"><svg aria-hidden="true"><use href="/assets/icons.svg#grip"></use></svg></span>
+        </div>
+      </div>
+      <div class="tile-screen">
+        <div class="video-layer"></div>
+        <div class="tile-screen-status"><span class="status-dot"></span><span class="status-text"></span></div>
+        <div class="playback">
+          <button type="button" class="play-control" data-action="play"><svg aria-hidden="true"><use href="/assets/icons.svg#play"></use></svg></button>
+          <span class="playback-caption"></span>
+        </div>
+      </div>
+    </article>
+  </template>
+</body>
+</html>

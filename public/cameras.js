@@ -1,0 +1,434 @@
+const byId = id => document.getElementById(id);
+const grid = byId('camera-grid');
+const template = byId('camera-template');
+const devices = new Map();
+const storageKey = 'camera-hub.layout.v1';
+const columnOptions = new Set(['auto', '1', '2', '3', '4']);
+const preferences = readPreferences();
+let order = [];
+let focusId;
+let soundId;
+let dragId;
+let fullscreenId;
+let editing = false;
+let refreshing = false;
+let engineOffline = false;
+let pageActive = true;
+let queueTimer;
+let modulePromise;
+let moduleAttempt = 0;
+
+function readPreferences() {
+  try {
+    const layout = JSON.parse(localStorage.getItem(storageKey));
+    return {
+      columns: columnOptions.has(layout?.columns) ? layout.columns : 'auto',
+      order: Array.isArray(layout?.order) ? layout.order.filter(id => typeof id === 'string') : [],
+      large: new Set(Array.isArray(layout?.large) ? layout.large : []),
+    };
+  } catch {
+    return { columns: 'auto', order: [], large: new Set() };
+  }
+}
+
+function savePreferences() {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify({
+      columns: preferences.columns,
+      order: order.length ? order : preferences.order,
+      large: Array.from(preferences.large),
+    }));
+  } catch {
+    // Layout remains usable when browser storage is blocked.
+  }
+}
+
+function icon(button, name) {
+  button.querySelector('use').setAttribute('href', '/assets/icons.svg#' + name);
+}
+
+function label(button, text, name = '') {
+  button.title = text;
+  button.setAttribute('aria-label', name ? text + ' – ' + name : text);
+}
+
+function updateTile(camera) {
+  const { card, buttons, name, wanted, player, error, live } = camera;
+  const playable = wanted && !error;
+  const state = error ? 'error' : live ? 'live' : player ? 'loading' : playable ? 'waiting' : 'idle';
+  const stateLabels = {
+    error: 'החיבור נקטע', live: 'בשידור חי', loading: 'מתחבר…', waiting: 'ממתין לתצוגה', idle: 'מושהה',
+  };
+  card.dataset.state = state;
+  card.dataset.size = preferences.large.has(camera.id) ? 'large' : 'regular';
+  camera.status.textContent = stateLabels[state];
+  camera.caption.textContent = error || (playable ? 'השהה' : 'נגן');
+  icon(buttons.play, error ? 'refresh' : playable ? 'pause' : 'play');
+  label(buttons.play, error ? 'נסה לנגן שוב' : playable ? 'השהה' : 'נגן', name);
+  const hasSound = soundId === camera.id;
+  icon(buttons.sound, hasSound ? 'volume' : 'mute');
+  label(buttons.sound, hasSound ? 'השתק' : 'הפעל שמע', name);
+  buttons.sound.disabled = !live;
+  buttons.sound.setAttribute('aria-pressed', String(hasSound));
+  label(buttons.size, preferences.large.has(camera.id) ? 'הקטן חלון' : 'הגדל חלון', name);
+  icon(buttons.size, preferences.large.has(camera.id) ? 'narrow' : 'widen');
+  buttons.size.setAttribute('aria-pressed', String(preferences.large.has(camera.id)));
+  label(buttons.focus, focusId === camera.id ? 'חזרה לכל המצלמות' : 'מיקוד במצלמה', name);
+  label(buttons.fullscreen, fullscreenId === camera.id ? 'צא ממסך מלא' : 'מסך מלא', name);
+  icon(buttons.fullscreen, fullscreenId === camera.id ? 'fullscreen-exit' : 'fullscreen');
+  if (player?.video) player.video.muted = !hasSound;
+}
+
+function updateToolbar() {
+  const all = Array.from(devices.values());
+  const active = all.filter(camera => camera.live).length;
+  let summary = all.length === 1 ? 'ערוץ אחד' : all.length + ' ערוצים';
+  if (all.length) summary += ' · ' + active + ' בשידור חי';
+  byId('camera-summary').textContent = engineOffline ? 'go2rtc אינו זמין כרגע' : summary;
+  byId('start-all').disabled = engineOffline || !all.some(camera => !camera.wanted);
+  byId('stop-all').disabled = !all.some(camera => camera.wanted);
+  byId('refresh').disabled = refreshing;
+  byId('reorder').disabled = !all.length || !!focusId;
+}
+
+function canPlay(camera) {
+  const soloId = fullscreenId || focusId;
+  return camera.wanted && pageActive && !document.hidden && !engineOffline &&
+    (soloId ? soloId === camera.id : camera.inView);
+}
+
+function clearPlayback(camera) {
+  const player = camera.player;
+  camera.player = null;
+  camera.live = false;
+  clearTimeout(camera.streamTimer);
+  if (soundId === camera.id) soundId = undefined;
+  if (player) {
+    player.ondisconnect();
+    player.remove();
+  }
+  updateTile(camera);
+}
+
+function failPlayback(camera, player) {
+  if (camera.player !== player) return;
+  camera.wanted = false;
+  camera.error = 'אין וידאו זמין. לחצו לניסיון נוסף.';
+  clearPlayback(camera);
+  reconcile();
+}
+
+function loadPlayer() {
+  if (!modulePromise) {
+    modulePromise = import('/engine/video-rtc.js?load=' + moduleAttempt).then(({ VideoRTC }) => {
+      customElements.define('camera-stream', VideoRTC);
+    }).catch(error => {
+      moduleAttempt++;
+      modulePromise = undefined;
+      throw error;
+    });
+  }
+  return modulePromise;
+}
+
+async function mountPlayback(camera) {
+  camera.mounting = true;
+  try {
+    await loadPlayer();
+    if (!devices.has(camera.id) || !canPlay(camera)) return;
+    const player = camera.player = document.createElement('camera-stream');
+    player.mode = ('MediaSource' in window || 'ManagedMediaSource' in window) ? 'mse' : 'webrtc';
+    player.pcConfig.iceServers = [];
+    player.visibilityCheck = false;
+    player.DISCONNECT_TIMEOUT = 0;
+    camera.layer.append(player);
+    player.video.controls = false;
+    player.video.muted = true;
+    player.video.setAttribute('aria-label', camera.name);
+    const whenStalled = () => {
+      if (camera.player !== player || !camera.live) return;
+      camera.live = false;
+      clearTimeout(camera.streamTimer);
+      camera.streamTimer = setTimeout(() => failPlayback(camera, player), 12000);
+      updateTile(camera);
+      updateToolbar();
+    };
+    const whenPlaying = () => {
+      if (camera.player !== player) return;
+      clearTimeout(camera.streamTimer);
+      camera.live = true;
+      updateTile(camera);
+      updateToolbar();
+    };
+    player.video.addEventListener('playing', whenPlaying);
+    player.video.addEventListener('waiting', whenStalled);
+    player.video.addEventListener('error', () => failPlayback(camera, player));
+    camera.streamTimer = setTimeout(() => failPlayback(camera, player), 22000);
+    player.src = '/stream?id=' + camera.id;
+    updateTile(camera);
+  } catch {
+    if (canPlay(camera)) failPlayback(camera, camera.player);
+  } finally {
+    camera.mounting = false;
+    reconcile();
+  }
+}
+
+function reconcile() {
+  for (const camera of devices.values()) {
+    if (camera.player && !canPlay(camera)) clearPlayback(camera);
+  }
+  updateToolbar();
+  if (queueTimer || !order.some(id => {
+    const camera = devices.get(id);
+    return canPlay(camera) && !camera.player && !camera.mounting;
+  })) return;
+
+  queueTimer = setTimeout(() => {
+    queueTimer = undefined;
+    const camera = order.map(id => devices.get(id)).find(item =>
+      canPlay(item) && !item.player && !item.mounting);
+    if (camera) void mountPlayback(camera);
+    reconcile();
+  }, 160);
+}
+
+function setWanted(camera, wanted) {
+  camera.wanted = wanted;
+  camera.error = undefined;
+  updateTile(camera);
+}
+
+function setFocus(id) {
+  const previous = focusId;
+  focusId = id;
+  if (id) setWanted(devices.get(id), true);
+  byId('focus-bar').hidden = !id;
+  byId('reorder-hint').hidden = !editing || !!id;
+  grid.classList.toggle('is-focused', !!id);
+  for (const camera of devices.values()) {
+    camera.card.hidden = !!id && camera.id !== id;
+    updateTile(camera);
+  }
+  reconcile();
+  if (id) {
+    byId('leave-focus').focus({ preventScroll: true });
+    grid.scrollIntoView({ block: 'nearest' });
+  } else if (previous && devices.has(previous)) {
+    devices.get(previous).buttons.focus.focus();
+  }
+}
+
+async function toggleFullscreen(camera) {
+  try {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen();
+    } else {
+      await camera.card.requestFullscreen();
+      setWanted(camera, true);
+      reconcile();
+    }
+  } catch {
+    setFocus(camera.id);
+  }
+}
+
+const observer = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    const camera = devices.get(entry.target.dataset.id);
+    if (camera) camera.inView = entry.isIntersecting;
+  }
+  reconcile();
+}, { threshold: 0.01 });
+
+function buildCard(id, name) {
+  const card = template.content.firstElementChild.cloneNode(true);
+  const displayName = name.replaceAll('_', ' ');
+  const camera = {
+    id, name: displayName, card, wanted: false, live: false, inView: false, player: null,
+    layer: card.querySelector('.video-layer'),
+    status: card.querySelector('.status-text'),
+    caption: card.querySelector('.playback-caption'),
+    buttons: Object.fromEntries(Array.from(card.querySelectorAll('[data-action]'), button => [button.dataset.action, button])),
+  };
+  card.dataset.id = id;
+  const title = card.querySelector('h2');
+  title.textContent = displayName;
+  title.title = displayName;
+  if (!document.fullscreenEnabled) camera.buttons.fullscreen.hidden = true;
+  const { buttons } = camera;
+  buttons.play.addEventListener('click', () => {
+    setWanted(camera, !camera.wanted);
+    reconcile();
+  });
+  buttons.sound.addEventListener('click', () => {
+    const previous = devices.get(soundId);
+    soundId = soundId === id ? undefined : id;
+    if (previous) updateTile(previous);
+    updateTile(camera);
+  });
+  buttons.size.addEventListener('click', () => {
+    if (preferences.large.has(id)) preferences.large.delete(id);
+    else preferences.large.add(id);
+    savePreferences();
+    updateTile(camera);
+  });
+  buttons.focus.addEventListener('click', () => setFocus(focusId === id ? undefined : id));
+  buttons.fullscreen.addEventListener('click', () => void toggleFullscreen(camera));
+  label(buttons.previous, 'הזז לפני המצלמה הקודמת', displayName);
+  label(buttons.next, 'הזז אחרי המצלמה הבאה', displayName);
+  buttons.previous.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) - 1]));
+  buttons.next.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) + 1]));
+  card.querySelector('.reorder-grip').addEventListener('dragstart', event => {
+    dragId = id;
+    event.dataTransfer.setData('text/plain', id);
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setDragImage(card, 25, 25);
+    card.classList.add('dragging');
+  });
+  card.addEventListener('dragend', () => {
+    dragId = undefined;
+    card.classList.remove('dragging');
+    grid.querySelectorAll('.drop-target').forEach(tile => tile.classList.remove('drop-target'));
+  });
+  card.addEventListener('dragover', event => {
+    if (dragId && dragId !== id) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      card.classList.add('drop-target');
+    }
+  });
+  card.addEventListener('dragleave', event => {
+    if (!card.contains(event.relatedTarget)) card.classList.remove('drop-target');
+  });
+  card.addEventListener('drop', event => {
+    event.preventDefault();
+    card.classList.remove('drop-target');
+    moveCamera(dragId, id);
+  });
+  updateTile(camera);
+  observer.observe(card);
+  return camera;
+}
+
+function renderOrder() {
+  order.forEach((id, index) => {
+    const camera = devices.get(id);
+    const reference = grid.children[index] || null;
+    if (camera.card !== reference) {
+      if (camera.card.parentElement === grid && typeof grid.moveBefore === 'function') {
+        grid.moveBefore(camera.card, reference);
+      } else {
+        grid.insertBefore(camera.card, reference);
+      }
+    }
+    camera.buttons.previous.disabled = index === 0;
+    camera.buttons.next.disabled = index === order.length - 1;
+  });
+}
+
+function moveCamera(id, targetId) {
+  if (!devices.has(id) || !devices.has(targetId) || id === targetId) return;
+  const activeControl = document.activeElement;
+  const destination = order.indexOf(targetId);
+  order.splice(order.indexOf(id), 1);
+  order.splice(destination, 0, id);
+  savePreferences();
+  renderOrder();
+  if (activeControl instanceof HTMLButtonElement && activeControl.disabled) {
+    const { previous, next } = devices.get(id).buttons;
+    (activeControl === previous ? next : previous).focus();
+  }
+  byId('layout-announcement').textContent = devices.get(id).name + ' · מיקום ' + (destination + 1);
+}
+
+async function refreshCatalog() {
+  if (refreshing) return;
+  refreshing = true;
+  byId('refresh').disabled = true;
+  try {
+    const response = await fetch('/api/cameras', { signal: AbortSignal.timeout(4500) });
+    if (!response.ok) throw new Error('Catalog request failed');
+    const { cameras } = await response.json();
+    engineOffline = false;
+    const available = new Set(cameras.map(camera => camera.id));
+    for (const [id, camera] of devices) {
+      if (available.has(id)) continue;
+      observer.unobserve(camera.card);
+      clearPlayback(camera);
+      camera.card.remove();
+      devices.delete(id);
+    }
+    for (const { id, name } of cameras) {
+      if (!devices.has(id)) {
+        const camera = buildCard(id, name);
+        camera.card.hidden = !!focusId;
+        devices.set(id, camera);
+      }
+    }
+    const ordered = (order.length ? order : preferences.order).filter(id => available.has(id));
+    order = Array.from(new Set([...ordered, ...available]));
+    renderOrder();
+    if (focusId && !devices.has(focusId)) setFocus(undefined);
+    byId('empty').hidden = !!order.length;
+    byId('empty-title').textContent = 'אין ערוצים מוגדרים';
+    byId('empty-detail').textContent = 'לאחר הוספת מצלמות ל־go2rtc, רעננו את הרשימה.';
+  } catch {
+    engineOffline = true;
+    byId('empty').hidden = !!order.length;
+    byId('empty-title').textContent = 'לא ניתן להתחבר ל־go2rtc';
+    byId('empty-detail').textContent = 'הפעילו את Start.cmd במחשב ונסו שוב.';
+  } finally {
+    refreshing = false;
+    reconcile();
+  }
+}
+
+byId('columns').value = preferences.columns;
+grid.dataset.columns = preferences.columns;
+byId('columns').addEventListener('change', event => {
+  preferences.columns = event.target.value;
+  grid.dataset.columns = preferences.columns;
+  savePreferences();
+});
+byId('reorder').addEventListener('click', event => {
+  editing = !editing;
+  event.currentTarget.setAttribute('aria-pressed', String(editing));
+  event.currentTarget.title = editing ? 'סיום סידור מצלמות' : 'סידור מצלמות';
+  byId('reorder-hint').hidden = !editing;
+  grid.classList.toggle('is-editing', editing);
+});
+byId('start-all').addEventListener('click', () => {
+  if (focusId) setFocus(undefined);
+  for (const camera of devices.values()) setWanted(camera, true);
+  reconcile();
+});
+byId('stop-all').addEventListener('click', () => {
+  for (const camera of devices.values()) setWanted(camera, false);
+  reconcile();
+});
+byId('leave-focus').addEventListener('click', () => setFocus(undefined));
+byId('refresh').addEventListener('click', refreshCatalog);
+byId('try-again').addEventListener('click', refreshCatalog);
+document.addEventListener('visibilitychange', reconcile);
+document.addEventListener('fullscreenchange', () => {
+  fullscreenId = document.fullscreenElement?.dataset.id;
+  for (const camera of devices.values()) updateTile(camera);
+  reconcile();
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && focusId && !fullscreenId) setFocus(undefined);
+});
+window.addEventListener('pagehide', () => {
+  pageActive = false;
+  clearTimeout(queueTimer);
+  queueTimer = undefined;
+  for (const camera of devices.values()) {
+    if (camera.player) clearPlayback(camera);
+  }
+});
+window.addEventListener('pageshow', event => {
+  pageActive = true;
+  if (event.persisted) reconcile();
+});
+void refreshCatalog();
