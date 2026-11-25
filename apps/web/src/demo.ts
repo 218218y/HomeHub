@@ -39,7 +39,7 @@ export const demoPath = 'M 372 130 H 173 Q 158 130 158 143 V 149 Q 158 162 173 1
 export const demoSnapshot: Snapshot = {
   connection: 'online', device: { id: 'demo', name: 'Dreame L20 Ultra', model: 'L20 Ultra', firmware: '—' },
   phase: 'docked', battery: 100, charging: true, area: 24, minutes: 38, updatedAt: Date.now(),
-  mode: 'both', modes: ['sweep', 'mop', 'both'], suction: 'standard',
+  mode: 'both', modes: ['sweep', 'mop', 'both', 'sweepThenMop'], suction: 'standard',
   suctionLevels: ['quiet', 'standard', 'strong', 'turbo'], water: 'medium', route: 'standard',
   routes: ['standard', 'intensive', 'slow'], maps: [{ id: 'main', name: 'Main floor' }, { id: 'upper', name: 'Upper floor' }],
   activeMap: 'main', live: { id: 'main', robot: { x: 378, y: 115, angle: 90 }, path: demoPath, activeRooms: [] },

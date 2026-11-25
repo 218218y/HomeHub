@@ -158,18 +158,43 @@ fn mode_key(mode: CleaningMode) -> &'static str {
 }
 
 fn modes(robot: &Robot, status: &Status) -> Vec<CleaningMode> {
+    supported_modes(
+        &robot.cloud_link().device.model,
+        robot
+            .capabilities()
+            .is_some_and(|c| c.has_flag("MOPPING_AFTER_SWEEPING")),
+        status,
+    )
+}
+
+fn supported_modes(model: &str, discovered_sequence: bool, status: &Status) -> Vec<CleaningMode> {
     if mode(status).is_none() || !status.ctx.self_wash_base {
         return vec![];
     }
     let mut modes = vec![CleaningMode::Sweeping, CleaningMode::Mopping];
     if status.ctx.mop_pad_lifting {
         modes.push(CleaningMode::SweepingAndMopping);
-    }
-    if robot
-        .capabilities()
-        .is_some_and(|c| c.has_flag("MOPPING_AFTER_SWEEPING"))
-    {
-        modes.push(CleaningMode::MoppingAfterSweeping);
+        // The pinned Dreame Control table omits R2253. Tasshack's public model
+        // table declares MOPPING_AFTER_SWEEPING from build 1 for these variants.
+        let listed_l20 = matches!(
+            model.strip_prefix("dreame.vacuum."),
+            Some(
+                "r2253"
+                    | "r2253b"
+                    | "r2253c"
+                    | "r2253d"
+                    | "r2253m"
+                    | "r2253t"
+                    | "r2253u"
+                    | "r2253w"
+            )
+        );
+        if discovered_sequence
+            || listed_l20
+            || mode(status) == Some(CleaningMode::MoppingAfterSweeping)
+        {
+            modes.push(CleaningMode::MoppingAfterSweeping);
+        }
     }
     modes
 }
@@ -187,7 +212,10 @@ fn route_options(s: &Status) -> Option<RouteOptions> {
         return None;
     }
     if let Some(current @ 1..=4) = settings.get(keys::CLEAN_ROUTE) {
-        let options: &[_] = if mode == CleaningMode::Mopping {
+        let options: &[_] = if matches!(
+            mode,
+            CleaningMode::Mopping | CleaningMode::MoppingAfterSweeping
+        ) {
             &[("standard", 1), ("intensive", 2), ("slow", 3), ("quick", 4)]
         } else {
             &[("standard", 1), ("quick", 4)]
@@ -771,5 +799,31 @@ mod tests {
         );
         s.update(MODE, &RawValue::Int(0x02_14_41));
         assert!(water_write(&s, WaterVolume::High).is_err());
+    }
+
+    #[test]
+    fn l20_offers_native_vacuum_then_mop_and_keeps_wash_settings() {
+        let mut status = Status::new(DecodeContext::default());
+        status.update(MODE, &RawValue::Int(0x02_0a_00));
+        let sequence = CleaningMode::MoppingAfterSweeping;
+        assert!(supported_modes("dreame.vacuum.r2253w", false, &status).contains(&sequence));
+        assert!(!supported_modes("dreame.vacuum.unknown", false, &status).contains(&sequence));
+        assert_eq!(
+            wire::set_mop_mode(
+                &status.cleaning_mode.unwrap(),
+                sequence,
+                status.ctx.polarity
+            )
+            .unwrap(),
+            Command::write(MODE, RawValue::Int(0x02_0a_03)),
+        );
+        status.update(MODE, &RawValue::Int(2563));
+        status.update(
+            ROUTE,
+            &RawValue::Str(r#"[{"k":"CleanRoute","v":2}]"#.into()),
+        );
+        assert!(supported_modes("dreame.vacuum.unknown", false, &status).contains(&sequence));
+        let route = route_options(&status).unwrap();
+        assert!(route.options.contains(&("intensive", 2)));
     }
 }

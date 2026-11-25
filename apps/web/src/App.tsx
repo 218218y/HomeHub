@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import {
   Activity, BatteryCharging, Bolt, CalendarDays, Check, ChevronDown, CircleHelp, Clock3, Droplet,
-  Gauge, Globe2, House, LayoutGrid, LogIn, PanelLeftClose, Pause, Play, Plug, ScanLine, Settings2,
+  Gauge, Globe2, House, LayoutGrid, ListOrdered, LogIn, PanelLeftClose, Pause, Play, Plug, ScanLine, Settings2,
   Square, Waves, Wind, X,
 } from 'lucide-react';
 import type { Bounds, Command, Device, History, MapData, Receipt, Route, Snapshot } from '../../../packages/api-contracts';
@@ -20,6 +20,10 @@ const nav = [
   ['control', LayoutGrid], ['station', Plug], ['history', CalendarDays], ['settings', Settings2],
 ] as const;
 const scopeItems = [['all', House], ['rooms', LayoutGrid], ['zone', ScanLine]] as const;
+const accountRegions = [
+  ['us', 'regionAmericas'], ['eu', 'regionEurope'], ['sg', 'regionAsiaPacific'], ['cn', 'regionChina'],
+  ['ru', 'regionRussia'], ['kr', 'regionKorea'], ['by', 'regionBelarus'],
+] as const satisfies readonly (readonly [string, TextKey])[];
 const routePaths: Record<Route, string> = {
   quick: 'M4 6h17q3 0 3 3t-3 3H4 M4 23h20',
   standard: 'M4 6h17q3 0 3 3t-3 3H7q-3 0-3 3t3 3h17',
@@ -105,7 +109,7 @@ export function App() {
       try {
         const body = await read<Bootstrap>('/session', 'GET', undefined, undefined, controller.signal);
         if (controller.signal.aborted) return;
-        setCsrf(body.csrf); setRealState(body.snapshot); setDevices(body.devices); setAvailable(true);
+        applySession(body);
         stream = new EventSource(prefix + '/events');
         stream.onmessage = event => { setRealState(JSON.parse(event.data)); setStreamLost(false); };
         stream.onerror = () => {
@@ -154,10 +158,33 @@ export function App() {
     setDemo(enabled); setFloor(''); setNotice(undefined); setScope('all'); setRooms([]); setZone(undefined);
     setPage('control');
   }
-  function openConnection() {
-    if (demo && realState.device) changeMode(false);
-    else if (demo && realState.connection === 'connecting') changeMode(false);
-    else { setDialogError(undefined); setDialog(true); }
+  function applySession(session: Bootstrap) {
+    setCsrf(session.csrf);
+    setRealState(session.snapshot);
+    setDevices(session.devices);
+    setAvailable(true);
+  }
+  async function openConnection() {
+    if (demo && (realState.device || realState.connection === 'connecting')) {
+      changeMode(false);
+      return;
+    }
+    setDialogError(undefined);
+    setDialog(true);
+    if (realState.connection !== 'selectDevice' || devices.length) return;
+    setAuthBusy(true);
+    try {
+      const current = await read<Bootstrap>('/session');
+      applySession(current);
+      if (current.snapshot.device) {
+        changeMode(false);
+        setDialog(false);
+      }
+    } catch {
+      setDialogError('unavailable');
+    } finally {
+      setAuthBusy(false);
+    }
   }
   async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -170,7 +197,22 @@ export function App() {
       setDevices(found);
       if (!found.length) setDialogError('noDevices');
     } catch (error) {
-      setDialogError(error instanceof Error && error.message === 'unavailable' ? 'unavailable' : 'loginError');
+      if (error instanceof Error && error.message === 'conflict') {
+        try {
+          const current = await read<Bootstrap>('/session');
+          applySession(current);
+          if (current.snapshot.device) {
+            changeMode(false);
+            setDialog(false);
+          } else if (!current.devices.length) {
+            setDialogError('loginBusy');
+          }
+        } catch {
+          setDialogError('unavailable');
+        }
+      } else {
+        setDialogError(error instanceof Error && error.message === 'unavailable' ? 'unavailable' : 'loginError');
+      }
     } finally { setAuthBusy(false); }
   }
   async function chooseDevice(device: Device) {
@@ -228,11 +270,12 @@ export function App() {
   const dateFormat = new Intl.DateTimeFormat(lang === 'he' ? 'he-IL' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' });
   const timeFormat = new Intl.DateTimeFormat(lang === 'he' ? 'he-IL' : 'en-GB', { timeStyle: 'short' });
   const connection = demo ? 'demo' : streamLost ? 'stale' : snapshot.connection;
+  const connectionAction = realState.device ? 'liveMode' : realState.connection === 'selectDevice' ? 'selectDevice' : 'connect';
   const recorded = demo ? demoHistory : history;
   const actions = <div className="action-group">
     <button className="primary-button" disabled={linked ? disabled || !canStart : !available}
       onClick={linked ? start : openConnection}>{!linked ? <LogIn size={19}/> : phase === 'cleaning' ? <Pause size={19}/> : <Play size={19}/>}
-      {t(linked ? startLabel : 'connect')}</button>
+      {t(linked ? startLabel : connectionAction)}</button>
     <div className="secondary-row">
       <button className="secondary-button" disabled={disabled || !['idle', 'cleaning', 'paused', 'error'].includes(phase)}
         onClick={() => void command({ kind: 'dock' })}><House size={17}/>{t('dock')}</button>
@@ -273,7 +316,7 @@ export function App() {
         <div className="top-actions">
           <span className={`status-pill ${connection === 'stale' ? 'stale' : ''}`}><i/>{t(connection)}</span>
           {(!realState.device || demo) && <button className="connect-button" onClick={openConnection}>
-            <LogIn size={16}/>{t(realState.device ? 'liveMode' : 'connect')}</button>}
+            <LogIn size={16}/>{t(connectionAction)}</button>}
           {!demo && realState.device && <button className="icon-button" aria-label={t('settings')} onClick={() => setPage('settings')}><Settings2 size={17}/></button>}
           <button className="mobile-lang icon-button" aria-label={t('language')} onClick={() => setLang(lang === 'he' ? 'en' : 'he')}><Globe2 size={17}/></button>
         </div>
@@ -323,7 +366,7 @@ export function App() {
                   </label>}
                   <div className="control-group"><h3>{t('mode')}</h3><div className="segments mode-segments">
                     {snapshot.modes.length ? snapshot.modes.map(value => {
-                      const Icon = value === 'mop' ? Droplet : value === 'sweep' ? Wind : Waves;
+                      const Icon = value === 'mop' ? Droplet : value === 'sweep' ? Wind : value === 'sweepThenMop' ? ListOrdered : Waves;
                       return <button key={value} disabled={disabled || !inactive} aria-pressed={snapshot.mode === value}
                         onClick={() => void command({ kind: 'mode', value })}><Icon size={15}/>{t(value)}</button>;
                     }) : <span className="info-copy">{t('unknown')}</span>}
@@ -411,7 +454,7 @@ export function App() {
         <label>{t('email')}<input type="email" name="email" dir="ltr" required autoComplete="username" maxLength={254}/></label>
         <label>{t('password')}<input type="password" name="password" dir="ltr" required autoComplete="current-password" maxLength={256}/></label>
         <label>{t('region')}<select name="region"><option value="">{t('auto')}</option>
-          {['eu','us','sg','cn','ru','kr','by'].map(region => <option value={region} key={region}>{region.toUpperCase()}</option>)}</select></label>
+          {accountRegions.map(([code, label]) => <option value={code} key={code}>{t(label)}</option>)}</select></label>
         {dialogError && <p className="dialog-error" role="alert">{t(dialogError)}</p>}
         <button className="primary-button" disabled={authBusy}>{t(authBusy ? 'connecting' : 'signIn')}</button>
         <button type="button" className="text-button" disabled={authBusy} onClick={() => { changeMode(true); setDialog(false); }}>{t('demoEnter')}</button>

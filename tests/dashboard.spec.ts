@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { Bounds, Point } from '../packages/api-contracts';
+import { emptySnapshot } from '../packages/api-contracts';
 import { mapTransform, orderedBounds } from '../packages/map-renderer/transform';
 
 test('map transforms round-trip through each rotation, resize, zoom and pan', () => {
@@ -20,6 +21,9 @@ test('Hebrew demo switches routes without changing water, and drives the cleanin
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
   await expect(page.getByRole('heading', { name: 'Dreame L20 Ultra' })).toBeVisible();
   await expect(page.getByText('התצוגה משתמשת בנתוני הדגמה')).toBeVisible();
+  const sequence = page.getByRole('button', { name: 'שטיפה אחרי שאיבה', exact: true });
+  await sequence.click();
+  await expect(sequence).toHaveAttribute('aria-pressed', 'true');
   const water = page.getByLabel('כמות מים');
   await expect(water).toHaveValue('medium');
   await page.getByRole('button', { name: 'יסודית ואיטית', exact: true }).click();
@@ -98,4 +102,31 @@ test('closing the settings panel leaves cleaning actions accessible', async ({ p
   await expect(page.getByRole('button', { name: 'השהה ניקיון' })).toBeVisible();
   await page.getByRole('button', { name: 'הצג הגדרות ניקיון' }).click();
   await expect(page.getByRole('heading', { name: 'הגדרות ניקיון' })).toBeVisible();
+});
+
+test('Asia Pacific sends SG and a sign-in completed in another tab opens the device picker', async ({ page }) => {
+  let authenticated = false;
+  const device = { id: 'test-robot', name: 'Test robot', model: 'test.vacuum', firmware: '1.0' };
+  await page.route('**/api/v1/session', route => route.fulfill({
+    json: {
+      csrf: 'test-only',
+      snapshot: { ...emptySnapshot, connection: authenticated ? 'selectDevice' : 'signedOut' },
+      devices: authenticated ? [device] : [],
+    },
+  }));
+  await page.route('**/api/v1/events', route => route.fulfill({ status: 200, contentType: 'text/event-stream', body: ':ready\n\n' }));
+  await page.route('**/api/v1/login', async route => {
+    expect(route.request().postDataJSON().region).toBe('sg');
+    authenticated = true;
+    await route.fulfill({ status: 409 });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'חיבור שואב' }).click();
+  const region = page.getByLabel('אזור החשבון');
+  await region.selectOption({ label: 'אסיה–פסיפיק / סינגפור (SG)' });
+  await page.getByLabel('כתובת דוא״ל').fill('test@example.invalid');
+  await page.getByLabel('סיסמה').fill('synthetic-password');
+  await page.getByRole('button', { name: 'התחברות', exact: true }).click();
+  await expect(page.getByRole('dialog').getByRole('heading')).toHaveText('בחירת שואב');
+  await expect(page.getByRole('dialog').getByText('Test robot')).toBeVisible();
 });
