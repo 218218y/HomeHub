@@ -36,6 +36,7 @@ if ($null -eq (Test-ServiceJson $go2rtcUrl)) {
 }
 
 if ((Test-ServiceJson "$hubUrl/health").service -ne 'camera-hub') {
+    if (!$env:CAMERA_GO2RTC_CONFIG) { $env:CAMERA_GO2RTC_CONFIG = Join-Path $Go2RtcDirectory 'go2rtc.yaml' }
     $node = Get-Command node.exe -ErrorAction Stop
     $serverPath = Join-Path $PSScriptRoot 'server.mjs'
     $hub = Start-Process -FilePath $node.Source -WorkingDirectory $PSScriptRoot -ArgumentList ('"{0}"' -f $serverPath) -WindowStyle Hidden -PassThru

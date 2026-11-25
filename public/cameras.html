@@ -16,6 +16,7 @@
         <svg aria-hidden="true"><use href="/assets/icons.svg#home"></use></svg>
       </a>
       <div class="toolbar" role="group" aria-label="בקרי מצלמות">
+        <a class="button" id="open-recordings" href="/cameras/recordings/"><svg aria-hidden="true"><use href="/assets/icons.svg#sd-card"></use></svg>הקלטות</a>
         <button type="button" class="button primary" id="start-all" title="הפעל את כל הערוצים. כל שידור מתחבר בפעם הראשונה שהאריח מוצג." disabled>
           <svg aria-hidden="true"><use href="/assets/icons.svg#play"></use></svg>נגן הכול
         </button>
@@ -59,6 +60,66 @@
     </div>
     <p class="sr-only" id="layout-announcement" aria-live="polite"></p>
   </main>
+  <dialog class="archive-dialog" id="camera-archive" aria-labelledby="archive-title">
+    <header class="archive-header">
+      <span class="archive-icon"><svg aria-hidden="true"><use href="/assets/icons.svg#sd-card"></use></svg></span>
+      <div class="archive-heading">
+        <h2 id="archive-title">הקלטות מכרטיס הזיכרון</h2>
+        <p id="archive-camera" dir="auto"></p>
+      </div>
+      <button type="button" class="icon-button archive-close" aria-label="סגירת הקלטות" autofocus><svg aria-hidden="true"><use href="/assets/icons.svg#close"></use></svg></button>
+    </header>
+    <div class="archive-body">
+      <section class="archive-playback" aria-label="נגן הקלטות">
+        <div class="archive-screen">
+          <div class="archive-placeholder">
+            <svg aria-hidden="true"><use href="/assets/icons.svg#play"></use></svg>
+            <p>בחרו הקלטה כדי לצפות בה</p>
+          </div>
+          <video playsinline muted preload="none" hidden></video>
+        </div>
+        <div class="recording-controls" hidden>
+          <button class="icon-button recording-play" type="button" aria-label="נגן"><svg aria-hidden="true"><use href="/assets/icons.svg#play"></use></svg></button>
+          <div class="recording-progress" dir="ltr"><time class="recording-elapsed">0:00</time><input type="range" min="0" max="60" step="0.1" aria-label="מיקום בהקלטה"><time class="recording-total">1:00</time></div>
+          <button class="icon-button recording-audio" type="button" aria-label="הפעל שמע"><svg aria-hidden="true"><use href="/assets/icons.svg#mute"></use></svg></button>
+        </div>
+        <div class="archive-media-bar">
+          <p class="archive-player-status" role="status"></p>
+          <a class="button archive-download" hidden download><svg aria-hidden="true"><use href="/assets/icons.svg#download"></use></svg>הורדה</a>
+        </div>
+      </section>
+      <section class="archive-picker" aria-label="בחירת הקלטה">
+        <div class="archive-filters">
+          <div class="archive-date-controls">
+            <button type="button" class="icon-button archive-older" title="יום הקלטה קודם" aria-label="יום הקלטה קודם" disabled><svg aria-hidden="true"><use href="/assets/icons.svg#chevron-right"></use></svg></button>
+            <button type="button" class="button archive-date" aria-controls="archive-calendar" aria-expanded="false" disabled><svg aria-hidden="true"><use href="/assets/icons.svg#calendar"></use></svg><span>תאריך</span></button>
+            <button type="button" class="icon-button archive-newer" title="יום הקלטה הבא" aria-label="יום הקלטה הבא" disabled><svg aria-hidden="true"><use href="/assets/icons.svg#chevron-left"></use></svg></button>
+          </div>
+          <button type="button" class="icon-button archive-refresh" aria-label="רענון הקלטות" title="רענון הקלטות"><svg aria-hidden="true"><use href="/assets/icons.svg#refresh"></use></svg></button>
+        </div>
+        <div id="archive-calendar" class="archive-calendar" hidden>
+          <div class="calendar-nav">
+            <button type="button" class="icon-button calendar-older" aria-label="חודש קודם"><svg aria-hidden="true"><use href="/assets/icons.svg#chevron-right"></use></svg></button>
+            <strong class="calendar-month" aria-live="polite"></strong>
+            <button type="button" class="icon-button calendar-newer" aria-label="חודש הבא"><svg aria-hidden="true"><use href="/assets/icons.svg#chevron-left"></use></svg></button>
+          </div>
+          <div class="calendar-week" aria-hidden="true"><span>א׳</span><span>ב׳</span><span>ג׳</span><span>ד׳</span><span>ה׳</span><span>ו׳</span><span>ש׳</span></div>
+          <div class="calendar-days" role="group" aria-label="בחירת יום הקלטה"></div>
+        </div>
+        <div class="archive-time" hidden>
+          <div class="archive-time-header"><h3>שעת הקלטה</h3><button type="button" class="button archive-events" aria-pressed="false"><svg aria-hidden="true"><use href="/assets/icons.svg#event"></use></svg>אירועים בלבד</button></div>
+          <div class="archive-timeline" dir="ltr" role="group" aria-label="שעות עם הקלטות"></div>
+        </div>
+        <div class="archive-list-heading" hidden><h3>הקלטות</h3><span class="archive-hour" dir="ltr"></span></div>
+        <div class="archive-event-nav" role="group" aria-label="דילוג בין אירועים" hidden>
+          <button type="button" class="button archive-event-older"><svg aria-hidden="true"><use href="/assets/icons.svg#chevron-right"></use></svg>אירוע קודם</button>
+          <button type="button" class="button archive-event-newer">אירוע הבא<svg aria-hidden="true"><use href="/assets/icons.svg#chevron-left"></use></svg></button>
+        </div>
+        <p class="archive-status" role="status"></p>
+        <ul class="archive-list" aria-label="הקלטות בשעה שנבחרה"></ul>
+      </section>
+    </div>
+  </dialog>
   <template id="camera-template">
     <article class="camera-card">
       <div class="tile-header">
@@ -67,9 +128,9 @@
           <h2 dir="auto"></h2>
         </div>
         <div class="tile-actions">
+          <button type="button" class="icon-button action-device" data-action="archive" aria-haspopup="dialog" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#sd-card"></use></svg><span>הקלטות</span></button>
           <button type="button" class="icon-button action-sound" data-action="sound"><svg aria-hidden="true"><use href="/assets/icons.svg#mute"></use></svg></button>
           <button type="button" class="icon-button action-size" data-action="size"><svg aria-hidden="true"><use href="/assets/icons.svg#widen"></use></svg></button>
-          <button type="button" class="icon-button action-focus" data-action="focus"><svg aria-hidden="true"><use href="/assets/icons.svg#focus"></use></svg></button>
           <button type="button" class="icon-button action-fullscreen" data-action="fullscreen"><svg aria-hidden="true"><use href="/assets/icons.svg#fullscreen"></use></svg></button>
         </div>
         <div class="order-actions">
@@ -81,9 +142,19 @@
       <div class="tile-screen">
         <div class="video-layer"></div>
         <div class="tile-screen-status"><span class="status-dot"></span><span class="status-text"></span></div>
+        <button type="button" class="open-camera" data-action="focus"><svg aria-hidden="true"><use href="/assets/icons.svg#focus"></use></svg>פתח</button>
         <div class="playback">
           <button type="button" class="play-control" data-action="play"><svg aria-hidden="true"><use href="/assets/icons.svg#play"></use></svg></button>
           <span class="playback-caption"></span>
+        </div>
+        <div role="group" aria-label="כיוון המצלמה" class="ptz-controls" hidden>
+          <div class="ptz-arrows" dir="ltr">
+            <button class="icon-button" type="button" data-direction="up" aria-label="הזזה למעלה" title="הזזה למעלה"><svg aria-hidden="true"><use href="/assets/icons.svg#up"></use></svg></button>
+            <button class="icon-button" type="button" data-direction="left" aria-label="הזזה שמאלה" title="הזזה שמאלה"><svg aria-hidden="true"><use href="/assets/icons.svg#arrow"></use></svg></button>
+            <button class="icon-button" type="button" data-direction="right" aria-label="הזזה ימינה" title="הזזה ימינה"><svg aria-hidden="true"><use href="/assets/icons.svg#right"></use></svg></button>
+            <button class="icon-button" type="button" data-direction="down" aria-label="הזזה למטה" title="הזזה למטה"><svg aria-hidden="true"><use href="/assets/icons.svg#down"></use></svg></button>
+          </div>
+          <span class="ptz-status" role="status"></span>
         </div>
       </div>
     </article>

@@ -8,14 +8,14 @@ const liveMargin = 0.65;
 const maxLatency = 3;
 const seekInterval = 5000;
 
-export function createMsePlayer(Source, layer, path, visible, failed) {
+export function createMsePlayer(Source, layer, path, visible, failed, direct = false) {
   const video = document.createElement('video');
   video.playsInline = true;
   video.muted = true;
   const media = new Source();
   const address = new URL(path, location.href);
   address.protocol = address.protocol === 'https:' ? 'wss:' : 'ws:';
-  const socket = new WebSocket(address);
+  const socket = direct ? null : new WebSocket(address);
   const listeners = new AbortController();
   const options = { signal: listeners.signal };
   let sourceBuffer, objectUrl, closed, requested;
@@ -24,12 +24,13 @@ export function createMsePlayer(Source, layer, path, visible, failed) {
   let pending = [];
   let pendingBytes = 0;
   let quotaTrim = false;
+  const margin = direct ? 0.24 : liveMargin;
 
   function ondisconnect() {
     if (closed) return;
     closed = true;
     listeners.abort();
-    socket.close();
+    socket?.close();
     pending = [];
     video.pause();
     video.srcObject = null;
@@ -51,8 +52,8 @@ export function createMsePlayer(Source, layer, path, visible, failed) {
         const onscreen = visible();
         // Do not chase the live edge in the background or interrupt an in-flight seek.
         if (onscreen && !video.seeking && (desiredAlignment || performance.now() - lastSeek >= seekInterval)) {
-          if (end - start >= liveMargin && (time < start || time > end || end - time > maxLatency)) {
-            video.currentTime = Math.max(start, end - liveMargin);
+          if (end - start >= margin && (time < start || time > end || end - time > maxLatency)) {
+            video.currentTime = Math.max(start, end - margin);
             lastSeek = performance.now();
           }
           desiredAlignment = false;
@@ -86,34 +87,68 @@ export function createMsePlayer(Source, layer, path, visible, failed) {
     socket.send(JSON.stringify({ type: 'mse', value: supported.join() }));
   }
 
-  socket.binaryType = 'arraybuffer';
-  socket.addEventListener('open', negotiate, options);
-  socket.addEventListener('close', failed, options);
+  function addBuffer(type) {
+    if (sourceBuffer || !type) throw new Error('Missing video format');
+    sourceBuffer = media.addSourceBuffer(type);
+    sourceBuffer.addEventListener('updateend', drain, options);
+    sourceBuffer.addEventListener('error', failed, options);
+  }
+
+  function append(data) {
+    if (!sourceBuffer || pendingBytes + data.byteLength > maxPendingBytes) return failed();
+    pending.push(data);
+    pendingBytes += data.byteLength;
+    drain();
+  }
+
+  async function receive() {
+    try {
+      const response = await fetch(path, options);
+      if (!response.ok) throw new Error('Camera session unavailable');
+      if (closed) return;
+      addBuffer(response.headers.get('Content-Type'));
+      const reader = response.body.getReader();
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done || closed) break;
+          append(value);
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      if (!closed) failed();
+    } catch {
+      if (!closed) failed();
+    }
+  }
+
+  if (socket) {
+    socket.binaryType = 'arraybuffer';
+    socket.addEventListener('open', negotiate, options);
+    socket.addEventListener('close', failed, options);
+  }
   media.addEventListener('sourceopen', () => {
     if (objectUrl) {
       URL.revokeObjectURL(objectUrl);
       objectUrl = undefined;
     }
-    negotiate();
+    if (direct) void receive();
+    else negotiate();
   }, options);
-  socket.addEventListener('message', event => {
+  socket?.addEventListener('message', event => {
     if (typeof event.data === 'string') {
       try {
         const message = JSON.parse(event.data);
         if (message.type === 'error') return failed();
         if (message.type !== 'mse' || sourceBuffer) return;
-        sourceBuffer = media.addSourceBuffer(message.value);
-        sourceBuffer.addEventListener('updateend', drain, options);
-        sourceBuffer.addEventListener('error', failed, options);
+        addBuffer(message.value);
       } catch {
         failed();
       }
       return;
     }
-    if (!sourceBuffer || pendingBytes + event.data.byteLength > maxPendingBytes) return failed();
-    pending.push(event.data);
-    pendingBytes += event.data.byteLength;
-    drain();
+    append(event.data);
   }, options);
 
   if (Source === window.ManagedMediaSource) {

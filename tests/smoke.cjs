@@ -30,12 +30,16 @@ async function consumerCounts(names) {
   const catalogResponse = await fetch(origin + '/api/cameras');
   assert.equal(catalogResponse.ok, true);
   const { cameras } = await catalogResponse.json();
+  const capabilities = async () => (await (await fetch(origin + '/api/device-capabilities')).json()).devices;
+  const baselineCapabilities = await capabilities();
   assert.ok(cameras.length > 1);
   assert.ok(cameras.every(camera => /^[0-9a-f]{24}$/.test(camera.id) && Object.keys(camera).length === 2));
   assert.equal((await fetch(origin + '/api/streams')).status, 404);
   assert.equal((await fetch(origin + '/api/cameras', { headers: { Origin: 'https://example.com' } })).status, 403);
   assert.equal((await fetch(origin + '/api/cameras', { method: 'POST' })).status, 405);
-  assert.equal((await fetch('http://127.0.0.1:38731/', { redirect: 'manual' })).ok, true);
+  if (process.env.CAMERA_CHECK_DREAME !== '0') {
+    assert.equal((await fetch('http://127.0.0.1:38731/', { redirect: 'manual' })).ok, true);
+  }
 
   const names = cameras.map(camera => camera.name);
   const baseline = await consumerCounts(names);
@@ -67,7 +71,7 @@ async function consumerCounts(names) {
     if (process.env.CAMERA_CAPTURE_LAYOUT) {
       await page.screenshot({ path: path.join(os.tmpdir(), 'camera-hub-grid.png') });
     }
-    assert.equal(await page.locator('video').count(), 0);
+    assert.equal(await page.locator('.camera-grid video').count(), 0);
     await waitFor(backToBaseline);
 
     const tile = index => page.locator('.camera-card[data-id="' + cameras[index].id + '"]');
@@ -104,6 +108,7 @@ async function consumerCounts(names) {
       return counts[0] === baseline[0] + 1 && counts[1] === baseline[1] + 1;
     };
     await waitFor(bothAreConnected);
+    assert.deepEqual(await capabilities(), baselineCapabilities);
     const connectionsBeforeSwitching = streamConnections;
     await page.locator('#columns').selectOption('1');
     await tile(cameras.length - 1).evaluate(card => card.scrollIntoView({ block: 'end' }));
@@ -137,9 +142,10 @@ async function consumerCounts(names) {
     });
     await action(0, 'focus').click();
     await waitVideo(0);
-    await waitFor(bothAreConnected);
+    await waitFor(async () => (await consumerCounts(names))[1] === baseline[1] + 1);
     await page.locator('#leave-focus').click();
     await waitVideo(1);
+    await waitFor(bothAreConnected);
     await action(0, 'sound').click();
     assert.equal(await tile(0).locator('video').evaluate(video => video.muted), false);
     await action(1, 'sound').click();

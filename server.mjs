@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
+import { createDeviceService } from './device-service.mjs';
 
 const host = '127.0.0.1';
 const port = Number(process.env.CAMERA_HUB_PORT || 38732);
@@ -9,12 +10,17 @@ const engine = 'http://127.0.0.1:1984';
 const assets = new Map([
   ['/', ['home.html', 'text/html']],
   ['/cameras/', ['cameras.html', 'text/html']],
+  ['/cameras/recordings/', ['recordings.html', 'text/html']],
   ['/assets/style.css', ['style.css', 'text/css']],
   ['/assets/icons.svg', ['icons.svg', 'image/svg+xml']],
   ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
   ['/assets/home.js', ['home.js', 'text/javascript']],
   ['/assets/cameras.js', ['cameras.js', 'text/javascript']],
   ['/assets/mse-player.js', ['mse-player.js', 'text/javascript']],
+  ['/assets/camera-tools.js', ['camera-tools.js', 'text/javascript']],
+  ['/assets/recording-player.js', ['recording-player.js', 'text/javascript']],
+  ['/assets/video-zoom.js', ['video-zoom.js', 'text/javascript']],
+  ['/assets/recordings.js', ['recordings.js', 'text/javascript']],
 ]);
 const securityHeaders = {
   'Cache-Control': 'no-store',
@@ -44,6 +50,12 @@ async function fetchEngine(path) {
   return response;
 }
 
+const cameraId = name => createHash('sha256').update(name).digest('hex').slice(0, 24);
+const deviceService = createDeviceService({
+  streams: async () => (await fetchEngine('/api/streams')).json(),
+  cameraId, send, headers: securityHeaders, origin,
+});
+
 function getCatalog(force = false) {
   if (catalogRequest) return catalogRequest;
   if (!force && Date.now() - catalogTime < 5000) return Promise.resolve(catalog);
@@ -55,10 +67,7 @@ function getCatalog(force = false) {
       throw new Error('Unexpected go2rtc catalog');
     }
 
-    catalog = new Map(Object.keys(configured).map(name => {
-      const id = createHash('sha256').update(name).digest('hex').slice(0, 24);
-      return [id, name];
-    }));
+    catalog = new Map(Object.entries(configured).map(([name, stream]) => [cameraId(name), { name, stream }]));
     catalogTime = Date.now();
     return catalog;
   })().finally(() => { catalogRequest = undefined; });
@@ -71,23 +80,29 @@ function isLocalRequest(req) {
     (!req.headers.origin || req.headers.origin === origin) &&
     (!['cross-site', 'same-site'].includes(req.headers['sec-fetch-site']) ||
       (req.method === 'GET' && req.headers['sec-fetch-mode'] === 'navigate' &&
-        ['/', '/cameras', '/cameras/'].includes(req.url)));
+        ['/', '/cameras', '/cameras/', '/cameras/recordings', '/cameras/recordings/'].includes(req.url?.split('?')[0])));
 }
 
 const server = createServer(async (req, res) => {
   if (!isLocalRequest(req)) return send(res, 403);
-  if (!['GET', 'HEAD'].includes(req.method)) return send(res, 405);
   try {
-    const path = new URL(req.url, origin).pathname;
+    const url = new URL(req.url, origin);
+    const path = url.pathname;
+    if (await deviceService.handle(req, res, url)) return;
+    if (!['GET', 'HEAD'].includes(req.method)) return send(res, 405);
     if (path === '/health') return send(res, 200, 'application/json', '{"service":"camera-hub"}');
     if (path === '/cameras') {
       res.writeHead(308, { ...securityHeaders, Location: '/cameras/' }).end();
       return;
     }
+    if (path === '/cameras/recordings') {
+      res.writeHead(308, { ...securityHeaders, Location: '/cameras/recordings/' + url.search }).end();
+      return;
+    }
     if (path === '/api/cameras') {
       const list = await getCatalog(true);
       return send(res, 200, 'application/json', JSON.stringify({
-        cameras: Array.from(list, ([id, name]) => ({ id, name })),
+        cameras: Array.from(list, ([id, { name }]) => ({ id, name })),
       }));
     }
     if (path === '/engine/video-rtc.js') {
@@ -126,17 +141,21 @@ server.on('upgrade', async (req, socket, head) => {
     return rejectUpgrade(socket, '400 Bad Request');
   }
 
-  let name;
+  let channel;
   try {
-    name = (await getCatalog()).get(id);
+    channel = (await getCatalog()).get(id);
   } catch {
     return rejectUpgrade(socket, '503 Service Unavailable');
   }
-  if (!name) return rejectUpgrade(socket, '404 Not Found');
+  if (!channel) return rejectUpgrade(socket, '404 Not Found');
   if (socket.destroyed) return;
+  const release = await deviceService.holdLive(channel.name);
+  if (!release) return rejectUpgrade(socket, '409 Conflict');
+  if (socket.destroyed) { release(); return; }
+  socket.once('close', release);
 
   const target = new URL('/api/ws', engine);
-  target.searchParams.set('src', name);
+  target.searchParams.set('src', channel.name);
   upstream = request(target, {
     headers: {
       Connection: 'Upgrade',
