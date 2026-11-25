@@ -178,6 +178,37 @@ fn active_work(s: &Status) -> bool {
             .is_some_and(|value| matches!(value, RawValue::Bool(true)) || value.as_i64() == Some(1))
 }
 
+fn cleaning_job(s: &Status) -> bool {
+    matches!(phase(s), "cleaning" | "paused")
+        || s.task_status
+            .and_then(|value| value.known())
+            .is_some_and(|task| {
+                matches!(
+                    task,
+                    TaskStatus::AutoCleaning
+                        | TaskStatus::ZoneCleaning
+                        | TaskStatus::SegmentCleaning
+                        | TaskStatus::SpotCleaning
+                        | TaskStatus::AutoCleaningPaused
+                        | TaskStatus::ZoneCleaningPaused
+                        | TaskStatus::SegmentCleaningPaused
+                        | TaskStatus::SpotCleaningPaused
+                        | TaskStatus::MoppingPaused
+                        | TaskStatus::SegmentMoppingPaused
+                        | TaskStatus::ZoneMoppingPaused
+                        | TaskStatus::AutoMoppingPaused
+                        | TaskStatus::AutoDockingPaused
+                        | TaskStatus::SegmentDockingPaused
+                        | TaskStatus::ZoneDockingPaused
+                        | TaskStatus::AutoCleaningWashingPaused
+                        | TaskStatus::AreaCleaningWashingPaused
+                        | TaskStatus::CustomCleaningWashingPaused
+                        | TaskStatus::ReturningInstallMop
+                        | TaskStatus::ReturningRemoveMop
+                )
+            })
+}
+
 fn free_for_work(s: &Status) -> bool {
     matches!(phase(s), "idle" | "docked") && !active_work(s)
 }
@@ -539,7 +570,7 @@ pub fn snapshot(robot: &Robot, s: &Status) -> Value {
         "waterLevels": water_levels,
         "wetness": wetness,
         "route": current, "routes": routes.map(|r| r.options.iter().map(|p| p.0).collect::<Vec<_>>()).unwrap_or_default(),
-        "workActive": active_work(s), "canCancel": can_cancel(s),
+        "workActive": active_work(s), "canCancel": can_cancel(s), "cleaningJob": cleaning_job(s),
         "station": station_options(robot, s, false),
         "stationAfterCancel": if can_cancel(s) { station_options(robot, s, true) } else { vec![] },
         "stationStatus": if washing_paused(s) { Some("stationPaused") } else { station_state(s).map(|value| match value {

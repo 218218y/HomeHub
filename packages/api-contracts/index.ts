@@ -6,11 +6,12 @@ export type Room = {
 };
 export type MapData = {
   id: string; name: string; revision?: string; rotation: number; bounds: Bounds; rooms: Room[];
-  contentBounds?: Bounds;
+  contentBounds?: Bounds; gridSize?: number;
   shapes: { id: number; d: string }[]; carpet: Bounds[]; noGo: Bounds[]; noMop?: Bounds[];
   walls: [number, number, number, number][]; dock?: Pose; savedRobot?: Pose;
 };
-export type MapLive = { id: string; robot?: Pose; path: string; activeRooms: number[] };
+export type Coverage = { sweep: string; mop: string };
+export type MapLive = { id: string; robot?: Pose; path?: string; coverage?: Coverage; activeRooms: number[] };
 export type Phase = 'idle' | 'docked' | 'cleaning' | 'paused' | 'returning' | 'error' | 'stationBusy' | 'unknown';
 export type Mode = 'sweep' | 'mop' | 'both' | 'sweepThenMop';
 export type Route = 'quick' | 'standard' | 'intensive' | 'slow';
@@ -35,7 +36,7 @@ export type Snapshot = {
   water?: Water | null; waterLevels?: Water[]; wetness?: number | null; route?: Route; routes: Route[];
   maps: { id: string; name: string; revision?: string }[]; activeMap?: string; live?: MapLive;
   station: StationAction[]; stationAfterCancel?: StationAction[];
-  workActive?: boolean; canCancel?: boolean;
+  workActive?: boolean; canCancel?: boolean; cleaningJob?: boolean;
   stationStatus?: string; supplies?: { name: string; state: string }[];
   deviceSettings?: DeviceSettings;
   consumables: Consumable[]; autoEmptyFrequency?: number | null;
@@ -52,7 +53,7 @@ export type Command =
   | { kind: 'editMap'; mapId: string; revision: string; edit: MapEdit };
 export type Receipt = { id: string; status: 'accepted' | 'verified' | 'unknown' | 'submitted' | 'settingsChanged' | 'stopUnconfirmed' };
 export type History = { id: string; started?: number; minutes?: number; area?: number; outcome: string };
-export type HistoryMap = { map: MapData; path: string };
+export type HistoryMap = { map: MapData; path: string; coverage?: Coverage };
 export const emptySnapshot: Snapshot = {
   connection: 'signedOut', phase: 'unknown', modes: [], suctionLevels: [], routes: [],
   maps: [], station: [], consumables: [],

@@ -17,7 +17,6 @@ use axum::{Json, Router};
 use dreame::robot::ConnectionState;
 use dreame::{Event, Robot, history};
 use dreame_cloud::{CloudClient, CloudConfig, DeviceInfo, Region, TokenStore};
-use dreame_map::model::WorldPose;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
@@ -278,21 +277,46 @@ async fn run_worker(app: &App, epoch: u64, client: Arc<CloudClient>, id: Uuid, i
     });
     // Map downloads have their own cadence, so they never block MQTT event consumption.
     let (floor_sender, mut floor_receiver) = tokio::sync::mpsc::channel(1);
+    let (progress_sender, mut progress_receiver) = tokio::sync::mpsc::channel(1);
     let mut maps_tick = tokio::time::interval(Duration::from_secs(120));
     maps_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut progress_tick = tokio::time::interval(Duration::from_secs(20));
+    progress_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut refresh_tick = tokio::time::interval(Duration::from_secs(45));
     refresh_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     refresh_tick.tick().await;
-    let mut tracker = dreame::live::Tracker::new(maps::map_version(&robot));
+    let version = maps::map_version(&robot);
+    let mut tracker = maps::LiveMap::new(version);
     let mut active_id = None;
-    let mut live_frame_id = None;
+    let mut last_frame: Option<Instant> = None;
+    let mut cleaning_job = false;
+    let mut job_generation = 0;
     let mut pending_map: Option<ScopedJob> = None;
+    let mut pending_progress: Option<ScopedJob> = None;
     let mut pending_status: Option<ScopedJob> = None;
-    let mut map_attempt: Option<Instant> = None;
+    let mut last_floor_read: Option<Instant> = None;
     let mut requested_maps = app.map_updates.subscribe();
     let mut map_refresh_pending = false;
     let mut events = robot.events().ok();
     loop {
+        let current_job = app.live.read().unwrap().snapshot["cleaningJob"]
+            .as_bool()
+            .unwrap_or(false);
+        if current_job && !cleaning_job {
+            job_generation += 1;
+            tracker = maps::LiveMap::new(version);
+            last_frame = None;
+            pending_progress = None;
+            app.update(epoch, |live| {
+                if let Some(overlay) = live.snapshot["live"].as_object_mut() {
+                    overlay.remove("path");
+                    overlay.remove("coverage");
+                    overlay.insert("activeRooms".into(), json!([]));
+                }
+            });
+            progress_tick.reset_immediately();
+        }
+        cleaning_job = current_job;
         tokio::select! {
             Ok(()) = requested_maps.changed() => {
                 map_refresh_pending = true;
@@ -301,9 +325,9 @@ async fn run_worker(app: &App, epoch: u64, client: Arc<CloudClient>, id: Uuid, i
             _ = maps_tick.tick() => {
                 if pending_map.as_ref().is_none_or(|job| job.0.is_finished()) {
                     map_refresh_pending = false;
+                    last_floor_read = Some(Instant::now());
                     let robot = Arc::clone(&robot);
                     let send = floor_sender.clone();
-                    map_attempt = Some(Instant::now());
                     pending_map = Some(ScopedJob(tokio::spawn(async move {
                         if let Ok(floors) = maps::read_floors(&robot).await {
                             let _ = send.send(floors).await;
@@ -311,6 +335,21 @@ async fn run_worker(app: &App, epoch: u64, client: Arc<CloudClient>, id: Uuid, i
                     })));
                 } else if map_refresh_pending {
                     maps_tick.reset_after(Duration::from_secs(1));
+                }
+            }
+            _ = progress_tick.tick() => {
+                if let Some(floor) = active_id.filter(|_| cleaning_job)
+                    && pending_progress.as_ref().is_none_or(|job| job.0.is_finished())
+                    && (tracker.needs_full_frame() || last_frame.is_none_or(|time| time.elapsed() > Duration::from_secs(45)))
+                {
+                    let robot = Arc::clone(&robot);
+                    let send = progress_sender.clone();
+                    let generation = job_generation;
+                    pending_progress = Some(ScopedJob(tokio::spawn(async move {
+                        if let Ok(Ok(frame)) = tokio::time::timeout(Duration::from_secs(14), maps::refresh_live_frame(&robot)).await {
+                            let _ = send.send((floor, generation, frame)).await;
+                        }
+                    })));
                 }
             }
             _ = refresh_tick.tick() => {
@@ -327,16 +366,18 @@ async fn run_worker(app: &App, epoch: u64, client: Arc<CloudClient>, id: Uuid, i
                 }
             }
             Some(floors) = floor_receiver.recv() => {
-                if active_id != floors.active {
-                    tracker = dreame::live::Tracker::new(maps::map_version(&robot));
-                    live_frame_id = None;
+                let changed_floor = active_id != floors.active;
+                if changed_floor {
+                    tracker = maps::LiveMap::new(version);
+                    last_frame = None;
+                    pending_progress = None;
+                    progress_tick.reset_immediately();
                 }
                 active_id = floors.active;
-                if let Some(current) = &floors.current {
-                    live_frame_id = Some(current.map_id);
-                }
                 let listing = maps::listing(&floors);
-                let current = active_id.zip(floors.current.as_ref()).map(|(id, map)| maps::live(id, map.robot, &map.path, &map.active_rooms));
+                let applied = active_id.zip(floors.current).is_some_and(|(id, frame)| tracker.push(id, frame, true));
+                if applied { last_frame = Some(Instant::now()); }
+                let current = active_id.and_then(|id| tracker.view(id));
                 let mut changed = HashMap::new();
                 {
                     let live = app.live.read().unwrap();
@@ -354,30 +395,33 @@ async fn run_worker(app: &App, epoch: u64, client: Arc<CloudClient>, id: Uuid, i
                     live.geometry = changed;
                     live.snapshot["maps"] = json!(listing);
                     let id = active_id.map(|n| n.to_string());
-                    if live.snapshot["activeMap"] != json!(id) || live.snapshot["live"].is_null() {
+                    if changed_floor || applied {
                         live.snapshot["live"] = json!(current);
                     }
                     live.snapshot["activeMap"] = json!(id);
                 }) { break }
             }
+            Some((floor, generation, frame)) = progress_receiver.recv() => {
+                if generation == job_generation && active_id == Some(floor) && tracker.push(floor, frame, true) {
+                    last_frame = Some(Instant::now());
+                    app.update(epoch, |live| {
+                        live.snapshot["live"] = json!(tracker.view(floor));
+                        live.snapshot["updatedAt"] = json!(timestamp());
+                    });
+                }
+            }
             event = next_event(&mut events) => match event {
                 Some(Event::Status { status, .. }) => publish_status(app, epoch, &robot, &status, true),
                 Some(Event::MapFrame(frame)) => {
-                    let reported_floor = frame.trailer.curid.as_ref().map(|cur| cur.value);
-                    if reported_floor.is_some() && reported_floor == active_id {
-                        live_frame_id = Some(frame.header.map_id);
-                    }
-                    let frame_matches = reported_floor.is_none_or(|floor| Some(floor) == active_id)
-                        && live_frame_id == Some(frame.header.map_id);
-                    if !frame_matches && map_attempt.is_none_or(|last| last.elapsed() > Duration::from_secs(12)) {
+                    if frame.trailer.curid.as_ref().is_some_and(|id| Some(id.value) != active_id)
+                        && last_floor_read.is_none_or(|time| time.elapsed() > Duration::from_secs(12))
+                    {
                         maps_tick.reset_immediately();
                     }
-                    if let Some(id) = active_id.filter(|_| frame_matches) {
-                        tracker.push(*frame);
-                        let pose = tracker.pose.map(|p| WorldPose { x: p.x, y: p.y, angle: p.angle });
-                        let view = maps::live(id, pose, tracker.path(), &tracker.active_rooms);
+                    if let Some(id) = active_id && tracker.push(id, *frame, false) {
+                        last_frame = Some(Instant::now());
                         app.update(epoch, |live| {
-                            live.snapshot["live"] = view;
+                            live.snapshot["live"] = json!(tracker.view(id));
                             live.snapshot["updatedAt"] = json!(timestamp());
                         });
                     }
@@ -741,12 +785,13 @@ async fn get_history_map(State(app): State<App>, Path(id): Path<Uuid>) -> Api<Va
     }
     Ok(Json(map.map_or(Value::Null, |map| {
         let path = maps::path_svg(&map.path);
+        let coverage = maps::coverage(&map.path);
         let floor = maps::Floor {
             id: i64::from(map.map_id),
             name,
             map,
         };
-        json!({ "map": maps::geometry(floor), "path": path })
+        json!({ "map": maps::geometry(floor), "path": path, "coverage": coverage })
     })))
 }
 

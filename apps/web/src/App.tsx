@@ -391,6 +391,7 @@ export function App() {
         {page === 'control' ?
           <div className={`dashboard ${collapsed ? 'collapsed' : ''}`}>
             <MapView map={map} live={live} deviceId={snapshot.device?.id ?? 'none'} demo={demo} scope={scope} rooms={rooms}
+              cleaningJob={snapshot.cleaningJob ?? (phase === 'cleaning' || phase === 'paused')}
               zone={zone} toggleRoom={id => setRooms(current => current.includes(id) ? current.filter(x => x !== id) : [...current, id])}
               setZone={setZone} maps={snapshot.maps} mapId={mapId} setMapId={setFloor} t={t}
               connection={connection} updated={snapshot.updatedAt ? timeFormat.format(snapshot.updatedAt) : undefined}

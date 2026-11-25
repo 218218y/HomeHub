@@ -15,7 +15,7 @@ const shapes = [
 ];
 export const demoMaps: Record<string, MapData> = {
   main: {
-    id: 'main', name: 'Main floor', rotation: 0, bounds: [100, 8, 763, 578], shapes,
+    id: 'main', name: 'Main floor', rotation: 0, bounds: [100, 8, 763, 578], gridSize: 5, shapes,
     rooms: [
       { id: 1, name: 'Living room', center: [277, 224] },
       { id: 2, name: 'Kitchen', center: [544, 297] },
@@ -43,7 +43,8 @@ export const demoSnapshot: Snapshot = {
   mode: 'both', modes: ['sweep', 'mop', 'both', 'sweepThenMop'], suction: 'standard',
   suctionLevels: ['quiet', 'standard', 'strong', 'turbo'], water: 'medium', route: 'standard',
   routes: ['standard', 'intensive', 'slow'], maps: [{ id: 'main', name: 'Main floor' }, { id: 'upper', name: 'Upper floor' }],
-  activeMap: 'main', live: { id: 'main', robot: { x: 378, y: 115, angle: 90 }, path: demoPath, activeRooms: [] },
+  activeMap: 'main', live: { id: 'main', robot: { x: 378, y: 115, angle: 90 }, path: demoPath, activeRooms: [],
+    coverage: { sweep: demoPath, mop: 'M140 397H360 M140 420H360 M140 484H355 M140 508H276 M140 532H276' } },
   station: idleStation,
   stationStatus: 'stationIdle', supplies: [{name: 'cleanTank', state: 'installed'}, {name: 'dirtyTank', state: 'installed'}, {name: 'dustBag', state: 'installed'}],
   deviceSettings: { volume: 55, childLock: false, carpetBoost: true, resumeCleaning: true, customizedCleaning: false, selfClean: true },
@@ -71,7 +72,8 @@ export function runDemo(snapshot: Snapshot, command: Command): Snapshot {
   const next = { ...snapshot, updatedAt: Date.now() };
   switch (command.kind) {
     case 'start': case 'rooms': case 'zone':
-      return { ...next, phase: 'cleaning', charging: false, area: 0, minutes: 0, station: [], stationStatus: 'stationIdle' };
+      return { ...next, phase: 'cleaning', charging: false, area: 0, minutes: 0, station: [], stationStatus: 'stationIdle',
+        live: next.live && { ...next.live, activeRooms: command.kind === 'rooms' ? command.rooms : [] } };
     case 'resume': return { ...next, phase: 'cleaning' };
     case 'pause': return { ...next, phase: 'paused' };
     case 'stop': return next.phase === 'stationBusy'

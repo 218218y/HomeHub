@@ -2,7 +2,10 @@ use dreame::Robot;
 use dreame::mapedit::{self, Edit, MapAccess};
 use dreame_cloud::ActionId;
 use dreame_map::grid::PixelClass;
+use dreame_map::header::{FrameType, Pose};
+use dreame_map::merge::{MapState, PushOutcome};
 use dreame_map::model::{CarpetShape, Line, Rect, WorldPose};
+use dreame_map::path::{Path, PathMode};
 use dreame_map::{Frame, Map};
 use dreame_model::Command;
 use serde::Deserialize;
@@ -20,7 +23,108 @@ pub struct Floor {
 pub struct Floors {
     pub active: Option<i64>,
     pub entries: Vec<Floor>,
-    pub current: Option<Map>,
+    pub current: Option<Frame>,
+}
+
+pub struct LiveMap {
+    merged: MapState,
+    needs_full_frame: bool,
+    rooms: Vec<u32>,
+}
+
+impl LiveMap {
+    pub fn new(version: u8) -> Self {
+        Self {
+            merged: MapState::new(version),
+            needs_full_frame: true,
+            rooms: Vec::new(),
+        }
+    }
+
+    pub fn needs_full_frame(&self) -> bool {
+        self.needs_full_frame || self.merged.path().len() < 2
+    }
+
+    /// A cloud snapshot was read for this floor. Pushed frames must identify
+    /// the current floor or belong to the running frame sequence.
+    pub fn push(&mut self, floor: i64, mut frame: Frame, cloud_snapshot: bool) -> bool {
+        if frame.trailer.iscleanlog == Some(true)
+            || !matches!(frame.header.frame_type, FrameType::I | FrameType::P)
+        {
+            return false;
+        }
+        let reported = frame.trailer.curid.as_ref().map(|id| id.value);
+        let previous = self
+            .merged
+            .current()
+            .filter(|base| base.header.map_id == frame.header.map_id);
+        if reported.is_some_and(|id| id != floor) {
+            return false;
+        }
+        if !cloud_snapshot && reported.is_none() && previous.is_none() {
+            self.needs_full_frame = true;
+            return false;
+        }
+        if frame.header.frame_type == FrameType::I {
+            if previous.is_some_and(|base| {
+                frame.header.frame_id < base.header.frame_id
+                    || (frame.header.frame_id == base.header.frame_id
+                        && (!self.merged.path().is_empty()
+                            || frame.trailer.tr.as_deref().is_none_or(str::is_empty)))
+            }) {
+                return false;
+            }
+        } else if previous.is_none() || self.merged.queued() >= 32 {
+            self.needs_full_frame = true;
+            return false;
+        }
+
+        // Without a preceding stroke marker, a continuation does not tell us
+        // whether it was sweeping or washing. Start at the first typed stroke.
+        if (frame.header.frame_type == FrameType::I || self.merged.path().is_empty())
+            && let Some(trace) = frame.trailer.tr.as_deref()
+        {
+            frame.trailer.tr = trace
+                .find(['S', 'M', 'W'])
+                .map(|start| trace[start..].to_owned());
+        }
+        match self.merged.push(frame) {
+            Ok(PushOutcome::Applied { .. }) => {
+                self.needs_full_frame = self.merged.queued() > 0;
+                if let Some(rooms) = self
+                    .merged
+                    .current()
+                    .and_then(|frame| frame.trailer.sa.as_ref())
+                {
+                    self.rooms = rooms
+                        .iter()
+                        .filter_map(|entry| {
+                            u32::try_from(*entry.first()?).ok().filter(|id| *id > 0)
+                        })
+                        .collect();
+                }
+                true
+            }
+            Ok(PushOutcome::Queued) | Err(_) => {
+                self.needs_full_frame = true;
+                false
+            }
+            _ => false,
+        }
+    }
+
+    pub fn view(&self, floor: i64) -> Option<Value> {
+        let frame = self.merged.current()?;
+        let position = frame.header.robot;
+        let robot = (position != Pose::ABSENT).then(|| WorldPose {
+            x: position.x.into(),
+            y: position.y.into(),
+            angle: position.angle.into(),
+        });
+        let trace = self.merged.path();
+        Some(json!({ "id": floor.to_string(), "robot": robot.map(pose),
+            "path": path_svg(trace), "coverage": coverage(trace), "activeRooms": self.rooms }))
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -122,6 +226,42 @@ async fn live_frame(robot: &Robot) -> anyhow::Result<Frame> {
     )?)
 }
 
+pub async fn refresh_live_frame(robot: &Robot) -> anyhow::Result<Frame> {
+    // The map request reads the full live frame, including work done before
+    // this client opened. It does not start or change a cleaning task.
+    let command = dreame_model::commands::request_map_with(json!({
+        "req_type": 1, "frame_type": "I", "force_type": 1
+    }));
+    if let Ok(result) = robot.send(&command).await
+        && result["code"].as_i64() == Some(0)
+        && let Some(output) = result["out"].as_array()
+    {
+        let field = |id| {
+            output.iter().find_map(|entry| {
+                (entry["piid"].as_i64() == Some(id))
+                    .then(|| entry["value"].as_str())
+                    .flatten()
+                    .filter(|text| !text.trim().is_empty())
+            })
+        };
+        let legacy = field(13);
+        let object = field(3).or_else(|| legacy.and_then(|text| text.strip_prefix("1,")));
+        let inline = field(1).or_else(|| legacy.and_then(|text| text.strip_prefix("0,")));
+        if let Some(text) = inline
+            && let Ok(frame) = Frame::decode(text, None, None)
+        {
+            return Ok(frame);
+        }
+        if let Some(pointer) = object
+            && let Ok(text) = robot.cloud_link().live_envelope(pointer).await
+            && let Ok(frame) = Frame::decode(&text, None, None)
+        {
+            return Ok(frame);
+        }
+    }
+    live_frame(robot).await
+}
+
 pub async fn read_floors(robot: &Robot) -> anyhow::Result<Floors> {
     let (saved, live) = tokio::join!(robot.saved_maps(), live_frame(robot));
     let saved = saved?;
@@ -148,11 +288,10 @@ pub async fn read_floors(robot: &Robot) -> anyhow::Result<Floors> {
     if !entries.iter().any(|map| Some(map.id) == active) {
         active = None;
     }
-    let current = live.and_then(|frame| Map::from_frame(&frame, version, false).ok());
     Ok(Floors {
         active,
         entries,
-        current,
+        current: live,
     })
 }
 
@@ -390,6 +529,7 @@ pub fn geometry(floor: Floor) -> Value {
     json!({
         "id": floor.id.to_string(), "name": name, "rotation": map.rotation,
         "revision": map_revision(&map), "bounds": tf.bounds(), "rooms": rooms,
+        "gridSize": tf.grid_size,
         "contentBounds": content.iter().all(|n| n.is_finite()).then_some(content),
         "shapes": paths.into_iter().map(|(id, d)| json!({"id":id,"d":d})).collect::<Vec<_>>(),
         "carpet": carpets, "noGo": no_go, "noMop": no_mop,
@@ -398,13 +538,34 @@ pub fn geometry(floor: Floor) -> Value {
     })
 }
 
-pub fn live(
-    id: i64,
-    robot: Option<WorldPose>,
-    path: &dreame_map::path::Path,
-    rooms: &[u32],
-) -> Value {
-    json!({ "id": id.to_string(), "robot": robot.map(pose), "path": path_svg(path), "activeRooms": rooms })
+#[derive(Default, serde::Serialize)]
+pub struct Coverage {
+    sweep: String,
+    mop: String,
+}
+
+pub fn coverage(path: &Path) -> Coverage {
+    let mut result = Coverage::default();
+    for stroke in path
+        .strokes()
+        .into_iter()
+        .filter(|stroke| stroke.len() >= 2)
+    {
+        let mut svg = String::new();
+        for (index, point) in stroke.iter().enumerate() {
+            let tag = if index == 0 { 'M' } else { 'L' };
+            let _ = write!(svg, "{tag}{} {}", point.x, point.y);
+        }
+        match stroke[0].mode {
+            PathMode::Sweep => result.sweep.push_str(&svg),
+            PathMode::Mop => result.mop.push_str(&svg),
+            PathMode::SweepAndMop => {
+                result.sweep.push_str(&svg);
+                result.mop.push_str(&svg);
+            }
+        }
+    }
+    result
 }
 
 pub fn path_svg(path: &dreame_map::path::Path) -> String {
@@ -425,6 +586,73 @@ mod tests {
     use super::*;
     use dreame_map::Trailer;
     use dreame_map::header::{FrameType, Header, Pose};
+
+    #[test]
+    fn live_map_resumes_at_the_cached_frame_and_keeps_cleaning_modes_separate() {
+        let frame = |kind, number, trailer| Frame {
+            header: Header {
+                map_id: 14,
+                frame_id: number,
+                frame_type: kind,
+                grid_size: 50,
+                robot: Pose::new(50, 100, 90),
+                ..Header::default()
+            },
+            pixels: vec![],
+            trailer: Trailer::from_value(trailer).unwrap(),
+            aes: None,
+        };
+        let mut live = LiveMap::new(2);
+        assert!(live.push(
+            5,
+            frame(
+                FrameType::I,
+                42,
+                json!({"curid":5,"sa":[[3],[1]],"tr":"M0,0L75,50"})
+            ),
+            true
+        ));
+        assert!(live.push(
+            5,
+            frame(
+                FrameType::P,
+                43,
+                json!({"tr":"l100,50W0,100L75,50S0,200L120,0"})
+            ),
+            false
+        ));
+        let view = live.view(5).unwrap();
+        assert_eq!(view["activeRooms"], json!([3, 1]));
+        assert_eq!(view["coverage"]["mop"], "M0 0L75 50L100 50M0 100L75 150");
+        assert_eq!(view["coverage"]["sweep"], "M0 100L75 150M0 200L120 200");
+        assert!(!live.push(5, frame(FrameType::I, 42, json!({"curid":5})), true));
+        assert!(!live.push(
+            5,
+            frame(FrameType::P, 44, json!({"curid":6,"tr":"S10,10L25,25"})),
+            false
+        ));
+        assert_eq!(live.view(5).unwrap(), view);
+
+        let mut missing_baseline = LiveMap::new(2);
+        assert!(!missing_baseline.push(
+            5,
+            frame(FrameType::P, 40, json!({"curid":5,"tr":"l100,200L20,25"})),
+            false
+        ));
+        assert!(missing_baseline.needs_full_frame());
+        assert!(missing_baseline.push(
+            5,
+            frame(
+                FrameType::I,
+                41,
+                json!({"curid":5,"tr":"l100,200L20,25M0,0L50,0"})
+            ),
+            true
+        ));
+        let view = missing_baseline.view(5).unwrap();
+        assert_eq!(view["coverage"]["sweep"], "");
+        assert_eq!(view["coverage"]["mop"], "M0 0L50 0");
+    }
 
     #[test]
     fn restrictions_preserve_existing_vendor_fields_and_change_the_revision() {

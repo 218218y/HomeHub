@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointer, ReactNode } from 'react';
 import { Armchair, Bath, BedDouble, ChevronDown, DoorOpen, Laptop, Layers, LocateFixed,
   Map as MapIcon, Minus, PencilLine, Plus, RotateCcw, RotateCw, ScanLine, Soup, Utensils } from 'lucide-react';
@@ -10,7 +10,7 @@ import { Modal } from './Modal';
 
 export type Scope = 'all' | 'rooms' | 'zone';
 type Props = {
-  map?: MapData; live?: MapLive; deviceId: string; demo: boolean; scope: Scope;
+  map?: MapData; live?: MapLive; deviceId: string; demo: boolean; scope: Scope; cleaningJob?: boolean;
   rooms: number[]; zone?: Bounds; toggleRoom: (id: number) => void; setZone: (zone?: Bounds) => void;
   maps: { id: string; name: string }[]; mapId: string; setMapId: (id: string) => void;
   connection?: TextKey; metrics?: ReactNode; connect?: ReactNode; warning?: ReactNode; updated?: string; readOnly?: boolean;
@@ -59,12 +59,19 @@ export function localizedRoom(room: MapData['rooms'][number], demo: boolean, t: 
   return key ? t(key) + number : room.name;
 }
 
-const BaseMap = memo(function BaseMap({ map, selected, demo }: {map: MapData; selected: number[]; demo: boolean}) {
+const noRooms: number[] = [];
+const BaseMap = memo(function BaseMap({ map, selected, focused, demo }: {
+  map: MapData; selected: number[]; focused?: number[]; demo: boolean;
+}) {
   return <>
     {map.shapes.map(({ id, d }) => {
       const [fill, stroke] = colorFor(id);
-      return <path data-room-shape={id} key={id} d={d} fill={id ? fill : '#aebcb5'} stroke={id && demo ? stroke : undefined}
-        strokeWidth={demo ? 1.5 : .2} vectorEffect="non-scaling-stroke" data-selected={selected.includes(id) || undefined}
+      const picked = selected.includes(id);
+      const state = id && focused ? focused.includes(id) ? 'active' : 'muted' : undefined;
+      const outline = picked ? '#4680b2' : state === 'muted' ? '#c6ccd4' : stroke;
+      return <path data-room-shape={id} key={id} d={d} fill={id ? fill : '#aebcb5'} stroke={id && demo ? outline : undefined}
+        strokeWidth={picked ? 2 : 1.5} vectorEffect="non-scaling-stroke" data-selected={picked || undefined}
+        data-room-state={state}
         className="room-shape" />;
     })}
     {demo && map.id === 'main' && <g className="furniture" fill="none" strokeWidth="2.5" pointerEvents="none">
@@ -87,6 +94,7 @@ const BaseMap = memo(function BaseMap({ map, selected, demo }: {map: MapData; se
 export function MapView(props: Props) {
   const { map, live, scope, t } = props;
   const surface = useRef<SVGSVGElement>(null);
+  const floorClip = useId();
   const [size, setSize] = useState<Point>([640, 510]);
   const legacyKey = `dreame.rotation.${props.deviceId}.${props.mapId}`;
   const mapKey = `dreame.mapView.${props.deviceId}.${props.mapId}`;
@@ -244,7 +252,10 @@ export function MapView(props: Props) {
   const robot = live?.robot ?? map?.savedRobot;
   const dock = map?.dock;
   const area = drawing ? draft ?? (editTool ? editMark : props.zone) : undefined;
-  const selected = editTool ? editRoom ? [editRoom] : [] : props.rooms;
+  const focused = !editTool && props.cleaningJob && live?.activeRooms.length ? live.activeRooms : undefined;
+  const selected = editTool ? editRoom ? [editRoom] : noRooms : props.cleaningJob ? noRooms : props.rooms;
+  const coverage = editTool ? undefined : live?.coverage;
+  const typedPath = Boolean(coverage?.sweep || coverage?.mop);
   const heading = props.readOnly ? 'historyMap' : 'map';
   return <section className={`map-card panel ${props.readOnly ? 'history-map' : ''}`} aria-label={t(heading)}>
     <div className="map-header">
@@ -279,12 +290,24 @@ export function MapView(props: Props) {
     <div className={`map-stage ${drawing ? 'drawing' : ''}`}>
       {!map ? <div className="empty map-empty"><ScanLine size={36}/><p>{t('mapEmpty')}</p></div> : <>
         <div className="orientation" dir="ltr"><span>↑</span><b>{angle}°</b></div>
+        {typedPath && <div className="map-legend">
+          {coverage?.sweep && <span><i className="legend-sweep"/>{t('sweep')}</span>}
+          {coverage?.mop && <span><i className="legend-mop"/>{t('mop')}</span>}
+        </div>}
         <svg ref={surface} className="map-canvas" role="img" aria-label={t(heading)} direction="ltr"
           onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd}
           onPointerCancel={() => { drag.current = null; setDraft(undefined); }}>
           <g transform={transform.svg}>
-            <BaseMap map={map} selected={selected} demo={props.demo}/>
-            {!editTool && live?.path && <path d={live.path} className="clean-path" pointerEvents="none"/>}
+            <BaseMap map={map} selected={selected} focused={focused} demo={props.demo}/>
+            {typedPath && <g pointerEvents="none">
+              <defs><clipPath id={floorClip}>
+                {map.shapes.filter(shape => shape.id > 0).map(shape => <path key={shape.id} d={shape.d}/>)}
+              </clipPath></defs>
+              {coverage?.mop && <path d={coverage.mop} className="mop-coverage" clipPath={`url(#${floorClip})`}
+                strokeWidth={4 * (map.gridSize ?? 50)}/>}
+              {coverage?.sweep && <path d={coverage.sweep} className="clean-path sweep-coverage"/>}
+            </g>}
+            {!editTool && !typedPath && live?.path && <path d={live.path} className="clean-path" pointerEvents="none"/>}
             {area && (editTool === 'wall'
               ? <line x1={area[0]} y1={area[1]} x2={area[2]} y2={area[3]} className="wall-draft" pointerEvents="none"/>
               : <rect x={area[0]} y={area[1]} width={area[2] - area[0]} height={area[3] - area[1]} className={
@@ -295,11 +318,12 @@ export function MapView(props: Props) {
             {map.rooms.map(room => {
               const [x, y] = place(room.center);
               const Icon = roomIcons[(room.id - 1) % roomIcons.length] ?? DoorOpen;
-              const order = editTool ? 0 : props.rooms.indexOf(room.id) + 1 || (live?.activeRooms.indexOf(room.id) ?? -1) + 1;
+              const order = editTool ? 0 : (focused ?? selected).indexOf(room.id) + 1;
               const label = localizedRoom(room, props.demo, t);
-              return <g key={room.id} transform={`translate(${x} ${y})`} className="room-label">
+              return <g key={room.id} transform={`translate(${x} ${y})`} className="room-label"
+                data-muted={focused && !focused.includes(room.id) || undefined}>
                 {size[0] > 400 && <Icon x={-8} y={-23} size={16}/>}
-                <text textAnchor="middle" direction={/^[^\p{L}]*[\u0590-\u08FF]/u.test(label) ? 'rtl' : 'ltr'}
+                <text className="room-name" textAnchor="middle" direction={/^[^\p{L}]*[\u0590-\u08FF]/u.test(label) ? 'rtl' : 'ltr'}
                   unicodeBidi="plaintext" y={size[0] > 400 ? 9 : 4}>{label}</text>
                 {order > 0 && <g transform="translate(0 24)"><circle r="8"/><text y="3.5" textAnchor="middle">{order}</text></g>}
               </g>;

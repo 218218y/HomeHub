@@ -53,7 +53,7 @@ export function CleaningHistory({ records, waiting, demo, dateFormat, load, t }:
       </div>
       {details ? <>
         <MapView key={selected.id} map={details.map}
-          live={details.path ? { id: details.map.id, path: details.path, activeRooms: [] } : undefined}
+          live={details.path ? { id: details.map.id, path: details.path, coverage: details.coverage, activeRooms: [] } : undefined}
           demo={demo} readOnly scope="all" rooms={emptyRooms} toggleRoom={noop} setZone={noop} maps={[]} mapId={selected.id}
           setMapId={noop} deviceId="history" canEdit={false} canSave={false} saveEdit={noEdit} t={t}/>
         <p className="history-legend">{details.path && <i/>}{t(details.path ? 'historyPath' : 'historyNoPath')}</p>

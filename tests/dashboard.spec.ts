@@ -62,9 +62,29 @@ test('floor rotations survive reload independently and room selection follows th
   await page.locator('[data-room-shape="1"]').click();
   await expect(page.getByRole('button', { name: 'סלון' })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('[data-room-shape="1"]')).toHaveAttribute('data-selected', 'true');
+  await expect(page.locator('[data-room-shape="1"]')).toHaveCSS('fill', 'rgb(175, 207, 242)');
   await page.getByLabel('קומה ראשית').selectOption('upper');
   await expect(orientation).toHaveText('270°');
   await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeDisabled();
+});
+
+test('active rooms keep their colors while other rooms turn gray, with typed cleaning paths', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'חדרים', exact: true }).click();
+  await page.getByRole('button', { name: 'סלון', exact: true }).click();
+  await page.getByRole('button', { name: 'פינת אוכל', exact: true }).click();
+  await page.getByRole('button', { name: 'התחל ניקיון', exact: true }).click();
+  await expect(page.locator('[data-room-shape="1"]')).toHaveAttribute('data-room-state', 'active');
+  await expect(page.locator('[data-room-shape="3"]')).toHaveAttribute('data-room-state', 'active');
+  await expect(page.locator('[data-room-shape="2"]')).toHaveCSS('fill', 'rgb(225, 228, 232)');
+  await expect(page.locator('.sweep-coverage')).toBeVisible();
+  await expect(page.locator('.mop-coverage')).toBeVisible();
+  await page.getByRole('button', { name: 'כל הבית', exact: true }).click();
+  await expect(page.locator('[data-room-shape="1"]')).toHaveAttribute('data-room-state', 'active');
+  await expect(page.locator('.room-label', { hasText: 'פינת אוכל' })).toContainText('2');
+  await page.getByRole('button', { name: 'עצירה וביטול', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'עצירה וביטול', exact: true }).click();
+  await expect(page.locator('[data-room-state="muted"]')).toHaveCount(0);
 });
 
 test('area can be drawn on rotated map and the display resets independently', async ({ page }) => {
@@ -344,9 +364,22 @@ test('robot settings fit the desktop and persist in the demo', async ({ page }) 
   await childLock.click();
   await expect(childLock).toHaveAttribute('aria-checked', 'true');
   const volume = page.getByRole('slider', { name: /עוצמת קול/ });
+  const saveVolume = page.getByRole('button', { name: 'שמירה', exact: true });
   await expect(volume).toHaveValue('55');
+  await expect(saveVolume).toBeDisabled();
+  const track = (await volume.boundingBox())!;
+  await page.mouse.move(track.x + track.width * 0.28, track.y + track.height / 2);
+  await page.mouse.down();
+  await expect(saveVolume).toBeEnabled();
+  expect(await volume.boundingBox()).toEqual(track);
+  await page.mouse.move(track.x + track.width * 0.78, track.y + track.height / 2);
+  await page.mouse.up();
+  expect(await volume.boundingBox()).toEqual(track);
+  expect(Number(await volume.inputValue())).toBeGreaterThan(72);
+  expect(Number(await volume.inputValue())).toBeLessThan(85);
   await volume.press('End');
-  await page.getByRole('button', { name: 'שמירה', exact: true }).click();
+  await saveVolume.click();
+  await expect(saveVolume).toBeDisabled();
   await page.getByRole('button', { name: 'לוח שליטה' }).click();
   await page.getByRole('button', { name: 'הגדרות', exact: true }).click();
   await expect(volume).toHaveValue('100');
