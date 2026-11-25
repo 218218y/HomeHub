@@ -420,11 +420,12 @@ export function App() {
               warning={!demo && (!available && !faults.length ?
                 <div className="map-warning" role="status">{t('unavailable')}</div> :
                 <FaultAlerts key={deviceId} faults={faults} lang={lang} t={t}/>)}
-              metrics={<div className="map-summary"><div className="metrics" role="group" aria-label={t('metrics')}>
+              headerAction={statusControl}
+              metrics={<div className="metrics" role="group" aria-label={t('metrics')}>
                 <Metric label={t('battery')} value={snapshot.battery == null ? undefined : `${snapshot.battery}%`} icon={<BatteryCharging size={17}/>}/>
                 <Metric label={t('area')} value={snapshot.area} unit={t('sqm')} icon={<ScanLine size={16}/>}/>
                 <Metric label={t('time')} value={snapshot.minutes} unit={t('mins')} icon={<Clock3 size={16}/>}/>
-              </div>{statusControl}</div>}
+              </div>}
               connect={(!realState.device || demo) && <button className="secondary-button connect-button" onClick={openConnection}>
                 <LogIn size={15}/>{t(connectionAction)}</button>}
               canEdit={!!map && onActiveMap && canControl} canSave={inactive && !disabled} saveEdit={saveMapEdit}/>

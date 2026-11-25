@@ -13,7 +13,7 @@ type Props = {
   map?: MapData; live?: MapLive; deviceId: string; demo: boolean; scope: Scope; cleaningJob?: boolean;
   rooms: number[]; zone?: Bounds; toggleRoom: (id: number) => void; setZone: (zone?: Bounds) => void;
   maps: { id: string; name: string }[]; mapId: string; setMapId: (id: string) => void;
-  connection?: TextKey; metrics?: ReactNode; connect?: ReactNode; warning?: ReactNode; updated?: string; readOnly?: boolean;
+  connection?: TextKey; metrics?: ReactNode; headerAction?: ReactNode; connect?: ReactNode; warning?: ReactNode; updated?: string; readOnly?: boolean;
   canEdit: boolean; canSave: boolean; saveEdit: (edit: MapEdit) => Promise<boolean>;
   t: (key: TextKey) => string;
 };
@@ -262,7 +262,7 @@ export function MapView(props: Props) {
       <div className="map-title"><span className="small-icon"><MapIcon size={18}/></span>
         <div><h2>{t(heading)}</h2>{props.connection && <span className="map-label" data-state={props.connection}><i/>{t(props.connection)}</span>}</div>
       </div>
-      {props.metrics}
+      {props.headerAction}
     </div>
     {props.warning}
     {editTool && map && <div className="map-editor">
@@ -288,12 +288,15 @@ export function MapView(props: Props) {
       {!props.canSave && <p className="info-copy">{t('editWhenIdle')}</p>}
     </div>}
     <div className={`map-stage ${drawing ? 'drawing' : ''}`}>
-      {!map ? <div className="empty map-empty"><ScanLine size={36}/><p>{t('mapEmpty')}</p></div> : <>
-        <div className="orientation" dir="ltr"><span>↑</span><b>{angle}°</b></div>
-        {typedPath && <div className="map-legend">
+      {(props.metrics || (map && typedPath)) && <div className="map-overlay">
+        {props.metrics}
+        {map && typedPath && <div className="map-legend">
           {coverage?.sweep && <span><i className="legend-sweep"/>{t('sweep')}</span>}
           {coverage?.mop && <span><i className="legend-mop"/>{t('mop')}</span>}
         </div>}
+      </div>}
+      {!map ? <div className="empty map-empty"><ScanLine size={36}/><p>{t('mapEmpty')}</p></div> : <>
+        <div className="orientation" dir="ltr"><span>↑</span><b>{angle}°</b></div>
         <svg ref={surface} className="map-canvas" role="img" aria-label={t(heading)} direction="ltr"
           onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd}
           onPointerCancel={() => { drag.current = null; setDraft(undefined); }}>

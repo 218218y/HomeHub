@@ -24,6 +24,15 @@ test('Hebrew demo switches routes without changing water, and drives the cleanin
   await expect(metrics.getByText('100%')).toBeVisible();
   await expect(metrics.getByText('שטח ניקיון')).toBeVisible();
   await expect(metrics.getByText('משך ניקיון')).toBeVisible();
+  await expect(page.locator('.map-header .metrics')).toHaveCount(0);
+  const mapMetrics = page.locator('.map-stage .metrics .metric');
+  await expect(mapMetrics).toHaveCount(3);
+  const [battery, area, duration] = await Promise.all([0, 1, 2].map(index => mapMetrics.nth(index).boundingBox()));
+  expect(battery!.x).toBe(area!.x);
+  expect(area!.x).toBe(duration!.x);
+  expect(battery!.y).toBeLessThan(area!.y);
+  expect(area!.y).toBeLessThan(duration!.y);
+  await expect(page.locator('.map-header .map-status')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Dreame L20 Ultra' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'מסך מלא' })).toHaveCount(0);
   await expect(page.locator('.map-label')).toHaveText('מצב הדגמה');

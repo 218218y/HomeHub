@@ -734,6 +734,93 @@ async fn diagnostics(State(app): State<App>) -> Json<Value> {
     }))
 }
 
+async fn camera_diagnostics(State(app): State<App>) -> Api<Value> {
+    let (robot, epoch) = robot_context(&app)?;
+    let link = robot.cloud_link();
+    // STREAM_VENDOR is a property read. The camera is opened by a separate action.
+    let session = Uuid::new_v4().simple().to_string();
+    let properties = json!([
+        {"did": link.device.did, "siid": 10001, "piid": 11, "value": json!({"session": session}).to_string()},
+        {"did": link.device.did, "siid": 10001, "piid": 1}
+    ]);
+    let vendor_property = dreame_cloud::PropId::new(10001, 11);
+    let vendor_properties = [vendor_property];
+    let (reply, cached) = tokio::join!(
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            link.client
+                .send_command(&link.device, "get_properties", properties, true)
+        ),
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            link.client
+                .cached_properties(&link.device.did, &vendor_properties)
+        ),
+    );
+    if app.live.read().unwrap().epoch != epoch {
+        return Err(StatusCode::CONFLICT);
+    }
+    let cached = cached
+        .ok()
+        .and_then(Result::ok)
+        .and_then(|values| {
+            values
+                .into_iter()
+                .find(|property| property.id == vendor_property)
+        })
+        .map(|property| property.value.to_json());
+    let reply = match reply {
+        Ok(Ok(reply)) => reply,
+        _ if cached.is_some() => Value::Null,
+        Ok(Err(_)) => return Err(StatusCode::BAD_GATEWAY),
+        Err(_) => return Err(StatusCode::GATEWAY_TIMEOUT),
+    };
+    Ok(Json(camera_diagnostic_summary(&reply, cached.as_ref())))
+}
+
+fn camera_diagnostic_summary(reply: &Value, cached_vendor: Option<&Value>) -> Value {
+    let property = |id| {
+        reply
+            .pointer("/data/result")
+            .or_else(|| reply.get("result"))?
+            .as_array()?
+            .iter()
+            .find(|p| p["piid"].as_u64() == Some(id))
+    };
+    let vendor = property(11);
+    let value = vendor
+        .filter(|p| p["code"].as_i64() == Some(0))
+        .and_then(|p| p.get("value"));
+    let decode = |value: Option<&Value>| match value {
+        Some(Value::String(text)) => serde_json::from_str(text).ok(),
+        Some(value) => Some(value.clone()),
+        None => None,
+    };
+    let classify =
+        |decoded: Option<&Value>| match decoded.and_then(|value| value["vendor"].as_str()) {
+            Some("tx" | "tencent") => Some("tencent"),
+            Some("ali" | "alibaba") => Some("alibaba"),
+            Some("agora") => Some("agora"),
+            _ => None,
+        };
+    let live = decode(value);
+    let cached = decode(cached_vendor);
+    let (provider, source, decoded) = match classify(live.as_ref()) {
+        Some(provider) => (Some(provider), Some("robot"), live),
+        None => match classify(cached.as_ref()) {
+            Some(provider) => (Some(provider), Some("cloudCache"), cached),
+            None => (None, None, live),
+        },
+    };
+    json!({
+        "provider": provider,
+        "providerSource": source,
+        "providerReadCode": vendor.and_then(|p| p["code"].as_i64()),
+        "providerInitialized": decoded.as_ref().and_then(|value| value["initStatus"].as_i64()).map(|status| status == 1),
+        "cameraStatusReadable": property(1).is_some_and(|p| p["code"].as_i64() == Some(0)),
+    })
+}
+
 async fn get_history(State(app): State<App>) -> Api<Vec<Value>> {
     let (robot, epoch) = {
         let live = app.live.read().unwrap();
@@ -1223,6 +1310,7 @@ fn routes(app: App) -> Router {
         .route("/api/v1/obstacles", get(get_obstacle_photos))
         .route("/api/v1/obstacles/{id}/photo", get(get_obstacle_photo))
         .route("/api/v1/diagnostics", get(diagnostics))
+        .route("/api/v1/diagnostics/camera", get(camera_diagnostics))
         .route("/api/v1/commands", post(issue))
         .fallback(web)
         .layer(DefaultBodyLimit::max(8192))
@@ -1233,6 +1321,21 @@ fn routes(app: App) -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn camera_diagnostics_return_only_provider_and_read_status() {
+        let reply = json!({"data":{"result":[
+            {"piid":11,"code":-1},{"piid":1,"code":0,"value":{"session":"private"}},
+        ]}});
+        let cached = json!("{\"vendor\":\"ali\",\"initStatus\":1,\"session\":\"private\"}");
+        assert_eq!(
+            camera_diagnostic_summary(&reply, Some(&cached)),
+            json!({
+                "provider":"alibaba", "providerSource":"cloudCache", "providerReadCode":-1,
+                "providerInitialized":true, "cameraStatusReadable":true,
+            })
+        );
+    }
     use tower::ServiceExt;
 
     #[tokio::test]
