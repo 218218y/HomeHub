@@ -1,0 +1,228 @@
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import type { PointerEvent as ReactPointer } from 'react';
+import { Armchair, Bath, BedDouble, ChevronDown, DoorOpen, Laptop, Layers, LocateFixed,
+  Maximize, Minus, Plus, RotateCcw, RotateCw, ScanLine, Soup, Utensils, X } from 'lucide-react';
+import type { Bounds, MapData, MapLive, Point } from '../../../packages/api-contracts';
+import type { TextKey } from '../../../packages/i18n';
+import { mapTransform, normalize, orderedBounds } from '../../../packages/map-renderer/transform';
+import { demoRoomKeys } from './demo';
+
+export type Scope = 'all' | 'rooms' | 'zone';
+type Props = {
+  map?: MapData; live?: MapLive; deviceId: string; demo: boolean; scope: Scope;
+  rooms: number[]; zone?: Bounds; toggleRoom: (id: number) => void; setZone: (zone?: Bounds) => void;
+  maps: { id: string; name: string }[]; mapId: string; setMapId: (id: string) => void;
+  t: (key: TextKey) => string;
+};
+const palette = [
+  ['#c3dfd1', '#93bba9'], ['#c5dce7', '#a3bfcb'], ['#e1d6eb', '#c5b3d7'],
+  ['#dce6c6', '#b8c8a7'], ['#edddc4', '#cbb99b'], ['#dae3dd', '#b8c7bd'], ['#d1e4e6', '#a6c3c7'],
+];
+const roomIcons = [Armchair, Soup, Utensils, BedDouble, Laptop, DoorOpen, Bath];
+const mapNames: Record<string, TextKey> = { main: 'floor', upper: 'upperFloor' };
+const toolSize = 17;
+const minZoom = .65;
+const maxZoom = 4;
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+const colorFor = (id: number) => palette[((id - 1) % palette.length + palette.length) % palette.length];
+
+export function localizedRoom(room: MapData['rooms'][number], demo: boolean, t: Props['t']) {
+  if (demo) return t(demoRoomKeys[room.id]);
+  const keys: Record<string, TextKey> = {
+    'Living Room': 'living', 'Primary Bedroom': 'masterBedroom', Study: 'study',
+    Kitchen: 'kitchen', 'Dining Hall': 'dining', Bathroom: 'bathroom', Balcony: 'balcony',
+    Corridor: 'corridor', 'Utility Room': 'utility', 'Recreation Area': 'recreation',
+    'Secondary Bedroom': 'secondaryBedroom', Closet: 'closet', Office: 'study',
+  };
+  const number = room.nameIndex && room.nameIndex > 0 ? ` ${room.nameIndex + 1}` : '';
+  const key = room.type && keys[number ? room.name.slice(0, -number.length) : room.name];
+  return key ? t(key) + number : room.name;
+}
+
+const BaseMap = memo(function BaseMap({ map, selected, demo }: {map: MapData; selected: number[]; demo: boolean}) {
+  return <>
+    {map.shapes.map(({ id, d }) => {
+      const [fill, stroke] = colorFor(id);
+      return <path data-room-shape={id} key={id} d={d} fill={id ? fill : '#aebcb5'} stroke={id && demo ? stroke : undefined}
+        strokeWidth={demo ? 1.5 : .2} vectorEffect="non-scaling-stroke" data-selected={selected.includes(id) || undefined}
+        className="room-shape" />;
+    })}
+    {demo && map.id === 'main' && <g className="furniture" fill="none" strokeWidth="2.5" pointerEvents="none">
+      <rect x="121" y="184" width="33" height="113" rx="9"/><path d="M130 187V293 M130 223H154 M130 260H154"/>
+      <rect x="212" y="257" width="108" height="34" rx="6"/><path d="M254 259V289 M284 259V289"/>
+      <rect x="526" y="240" width="99" height="18" rx="3"/><path d="M601 242V255 M570 242V255"/>
+      <rect x="578" y="61" width="112" height="77" rx="7"/><path d="M578 109H690 M590 113H626V131H590Z M641 113H677V131H641Z"/>
+      <rect x="124" y="491" width="70" height="48" rx="17"/><path d="M138 487V477H181V487"/>
+      <rect x="687" y="484" width="52" height="32" rx="4"/><rect x="713" y="230" width="28" height="39" rx="8"/>
+    </g>}
+    {map.carpet.map(([x, y, x1, y1], i) => <rect key={i} x={x} y={y} width={x1 - x} height={y1 - y} className="carpet"/>)}
+    {map.noGo.map(([x, y, x1, y1], i) => <rect key={i} x={x} y={y} width={x1 - x} height={y1 - y} className="no-go"/>)}
+    {map.walls.map(([x1, y1, x2, y2], i) => <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} className="virtual-wall"/>)}
+  </>;
+});
+
+export function MapView(props: Props) {
+  const { map, live, scope, t } = props;
+  const surface = useRef<SVGSVGElement>(null);
+  const card = useRef<HTMLElement>(null);
+  const [size, setSize] = useState<Point>([640, 510]);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState<Point>([0, 0]);
+  const [rotation, setRotation] = useState(0);
+  const [draft, setDraft] = useState<Bounds>();
+  const [full, setFull] = useState(false);
+  const drag = useRef<{ start: Point; world: Point; pan: Point; room?: number; id: number }>(null);
+  const mapKey = `dreame.rotation.${props.deviceId}.${props.mapId}`;
+
+  useEffect(() => {
+    setRotation(normalize(Number(localStorage.getItem(mapKey) ?? 0)));
+    setPan([0, 0]); setZoom(1); setDraft(undefined);
+  }, [mapKey]);
+  useEffect(() => {
+    if (!surface.current) return;
+    const observer = new ResizeObserver(([entry]) => setSize([entry.contentRect.width, entry.contentRect.height]));
+    observer.observe(surface.current);
+    return () => observer.disconnect();
+  }, [Boolean(map)]);
+  useEffect(() => {
+    const update = () => setFull(document.fullscreenElement === card.current);
+    document.addEventListener('fullscreenchange', update);
+    return () => document.removeEventListener('fullscreenchange', update);
+  }, []);
+
+  const angle = normalize((map?.rotation ?? 0) + rotation);
+  const transform = useMemo(() => mapTransform(map?.bounds ?? [0, 0, 1, 1], angle, size, zoom, pan),
+    [map?.bounds, angle, size, zoom, pan]);
+  const place = transform.worldToScreen;
+  const inverse = transform.screenToWorld;
+
+  function zoomAt(next: number, anchor: Point) {
+    next = clamp(next, minZoom, maxZoom);
+    const ratio = next / zoom;
+    setPan([anchor[0] + (size[0] / 2 + pan[0] - anchor[0]) * ratio - size[0] / 2,
+      anchor[1] + (size[1] / 2 + pan[1] - anchor[1]) * ratio - size[1] / 2]);
+    setZoom(next);
+  }
+  useEffect(() => {
+    const svg = surface.current;
+    if (!svg) return;
+    const handleWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const rect = svg.getBoundingClientRect();
+      zoomAt(zoom * Math.exp(-event.deltaY * (event.deltaMode === 1 ? .035 : event.deltaMode === 2 ? .35 : .0015)),
+        [event.clientX - rect.left, event.clientY - rect.top]);
+    };
+    svg.addEventListener('wheel', handleWheel, { passive: false });
+    return () => svg.removeEventListener('wheel', handleWheel);
+  }, [map, zoom, pan, size]);
+
+  function rotate(amount: number) {
+    const next = normalize(rotation + amount);
+    setRotation(next); setPan([0, 0]);
+    localStorage.setItem(mapKey, String(next));
+  }
+  function reset() {
+    setRotation(0); setPan([0, 0]); setZoom(1); localStorage.removeItem(mapKey);
+  }
+  function cursor(event: ReactPointer): Point {
+    const rect = surface.current!.getBoundingClientRect();
+    return [event.clientX - rect.left, event.clientY - rect.top];
+  }
+  function bounded(point: Point): Point {
+    const [x0, y0, x1, y1] = map!.bounds;
+    return [clamp(point[0], x0, x1), clamp(point[1], y0, y1)];
+  }
+  function pointerDown(event: ReactPointer<SVGSVGElement>) {
+    if (!event.isPrimary || event.button !== 0) return;
+    const start = cursor(event);
+    const target = event.target as SVGElement;
+    const room = Number(target.closest('[data-room-shape]')?.getAttribute('data-room-shape'));
+    drag.current = { start, world: bounded(inverse(start)), pan, room, id: event.pointerId };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+  function pointerMove(event: ReactPointer<SVGSVGElement>) {
+    const current = drag.current;
+    if (current?.id !== event.pointerId) return;
+    const next = cursor(event);
+    if (scope === 'zone') setDraft(orderedBounds(current.world, bounded(inverse(next))));
+    else if (Math.hypot(next[0] - current.start[0], next[1] - current.start[1]) > 3) {
+      setPan([current.pan[0] + next[0] - current.start[0], current.pan[1] + next[1] - current.start[1]]);
+    }
+  }
+  function pointerEnd(event: ReactPointer<SVGSVGElement>) {
+    const current = drag.current;
+    if (current?.id !== event.pointerId) return;
+    drag.current = null; setDraft(undefined);
+    const next = cursor(event);
+    const moved = Math.hypot(next[0] - current.start[0], next[1] - current.start[1]);
+    if (scope === 'zone' && moved > 8) {
+      const zone = orderedBounds(current.world, bounded(inverse(next)));
+      if (zone[2] > zone[0] && zone[3] > zone[1]) props.setZone(zone);
+    } else if (scope === 'rooms' && moved <= 5 && current.room) props.toggleRoom(current.room);
+  }
+
+  const tool = (key: TextKey, Icon: typeof Plus, onClick: () => void) =>
+    <button type="button" className="icon-button" title={t(key)} aria-label={t(key)} onClick={onClick}><Icon size={toolSize}/></button>;
+  const robot = live?.robot ?? map?.savedRobot;
+  const dock = map?.dock;
+  const area = scope === 'zone' ? draft ?? props.zone : undefined;
+  const label = props.demo ? 'demoMap' : live ? 'live' : 'saved';
+  return <section className="map-card panel" ref={card} aria-label={t('map')}>
+    <div className="map-header">
+      <div className="map-title"><span className="small-icon"><Layers size={18}/></span>
+        <div><h2>{t('map')}</h2><span className="map-label"><i/>{t(label)}</span></div>
+      </div>
+      <div className="map-header-actions">
+        {props.maps.length > 0 && <label className="floor-picker"><Layers size={15}/>
+          <select aria-label={t('floor')} value={props.mapId} onChange={event => props.setMapId(event.target.value)}>
+            {props.maps.map(({ id, name }) => <option key={id} value={id}>{props.demo && mapNames[id] ? t(mapNames[id]) : name}</option>)}
+          </select><ChevronDown size={14}/></label>}
+        {map && tool(full ? 'exitFullscreen' : 'fullscreen', full ? X : Maximize,
+          () => void (full ? document.exitFullscreen() : card.current?.requestFullscreen())?.catch(() => {}))}
+      </div>
+    </div>
+    <div className={`map-stage ${scope === 'zone' ? 'drawing' : ''}`}>
+      {!map ? <div className="empty map-empty"><ScanLine size={36}/><p>{t('mapEmpty')}</p></div> : <>
+        <div className="orientation" dir="ltr"><span>↑</span><b>{angle}°</b></div>
+        <svg ref={surface} className="map-canvas" role="img" aria-label={t('map')} direction="ltr"
+          onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd}
+          onPointerCancel={() => { drag.current = null; setDraft(undefined); }}>
+          <g transform={transform.svg}>
+            <BaseMap map={map} selected={props.rooms} demo={props.demo}/>
+            {live?.path && <path d={live.path} className="clean-path" pointerEvents="none"/>}
+            {area && <rect x={area[0]} y={area[1]} width={area[2] - area[0]} height={area[3] - area[1]} className="zone-draft" pointerEvents="none"/>}
+          </g>
+          <g pointerEvents="none">
+            {map.rooms.map(room => {
+              const [x, y] = place(room.center);
+              const Icon = roomIcons[(room.id - 1) % roomIcons.length] ?? DoorOpen;
+              const order = props.rooms.indexOf(room.id) + 1 || (live?.activeRooms.indexOf(room.id) ?? -1) + 1;
+              const label = localizedRoom(room, props.demo, t);
+              return <g key={room.id} transform={`translate(${x} ${y})`} className="room-label">
+                {size[0] > 400 && <Icon x={-8} y={-23} size={16}/>}
+                <text textAnchor="middle" direction={/^[^\p{L}]*[\u0590-\u08FF]/u.test(label) ? 'rtl' : 'ltr'}
+                  unicodeBidi="plaintext" y={size[0] > 400 ? 9 : 4}>{label}</text>
+                {order > 0 && <g transform="translate(0 24)"><circle r="8"/><text y="3.5" textAnchor="middle">{order}</text></g>}
+              </g>;
+            })}
+            {dock && <g transform={`translate(${place([dock.x, dock.y]).join(' ')}) rotate(${angle + 90 - dock.angle})`} className="dock-marker"><rect x="-13" y="-5" width="26" height="13" rx="4"/><path d="M-4 3H4"/></g>}
+            {robot && <g transform={`translate(${place([robot.x, robot.y]).join(' ')}) rotate(${angle + 90 - robot.angle})`} className="robot-marker"><circle r="11"/><circle r="7"/><path d="M0 -8L-2.5 -4H2.5Z"/></g>}
+          </g>
+        </svg>
+        <div className="map-tools" aria-label={t('floorControls')} dir="ltr">
+          <div>{tool('zoomIn', Plus, () => zoomAt(zoom * 1.24, [size[0] / 2, size[1] / 2]))}
+            {tool('zoomOut', Minus, () => zoomAt(zoom / 1.24, [size[0] / 2, size[1] / 2]))}</div>
+          <div>{tool('rotateRight', RotateCw, () => rotate(90))}
+            {tool('rotateLeft', RotateCcw, () => rotate(-90))}</div>
+          <div>{tool('reset', LocateFixed, reset)}</div>
+        </div>
+      </>}
+    </div>
+    <div className="map-footer">
+      <span>{scope === 'zone' ? t('draw') : t('pan')}</span>
+      {scope === 'zone' && props.zone && <button className="text-button" onClick={() => props.setZone(undefined)}>{t('clear')}</button>}
+      {scope === 'rooms' && props.rooms.length > 0 && <b>{props.rooms.length} {t('selected')}</b>}
+      {scope === 'all' && <span className="map-legends"><i/>{t('dock')}<i/>{t('robot')}</span>}
+    </div>
+  </section>;
+}

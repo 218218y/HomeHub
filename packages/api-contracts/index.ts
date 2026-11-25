@@ -1,0 +1,42 @@
+export type Point = [number, number];
+export type Bounds = [number, number, number, number];
+export type Pose = { x: number; y: number; angle: number };
+export type Room = {
+  id: number; name: string; type?: number; nameIndex?: number; center: Point; order?: number;
+};
+export type MapData = {
+  id: string; name: string; revision?: string; rotation: number; bounds: Bounds; rooms: Room[];
+  shapes: { id: number; d: string }[]; carpet: Bounds[]; noGo: Bounds[];
+  walls: [number, number, number, number][]; dock?: Pose; savedRobot?: Pose;
+};
+export type MapLive = { id: string; robot?: Pose; path: string; activeRooms: number[] };
+export type Phase = 'idle' | 'docked' | 'cleaning' | 'paused' | 'returning' | 'error' | 'stationBusy' | 'unknown';
+export type Mode = 'sweep' | 'mop' | 'both' | 'sweepThenMop';
+export type Route = 'quick' | 'standard' | 'intensive' | 'slow';
+export type Level = 'quiet' | 'standard' | 'strong' | 'turbo' | 'max';
+export type Water = 'low' | 'medium' | 'high';
+export type Device = { id: string; name: string; model: string; firmware: string };
+export type Snapshot = {
+  connection: 'signedOut' | 'selectDevice' | 'connecting' | 'online' | 'stale';
+  device?: Device; phase: Phase; battery?: number; charging?: boolean;
+  area?: number; minutes?: number; updatedAt?: number; warning?: number;
+  mode?: Mode; modes: Mode[]; suction?: Level; suctionLevels: Level[];
+  water?: Water; waterLevels?: Water[]; wetness?: number; route?: Route; routes: Route[];
+  maps: { id: string; name: string; revision?: string }[]; activeMap?: string; live?: MapLive;
+  station: ('wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry')[];
+  stationStatus?: string; supplies?: { name: string; state: string }[];
+  consumables: { name: string; percent: number }[];
+};
+export type Command =
+  | { kind: 'start' | 'pause' | 'resume' | 'stop' | 'dock' | 'wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry' }
+  | { kind: 'rooms'; mapId: string; revision: string; rooms: number[]; passes?: number }
+  | { kind: 'zone'; mapId: string; revision: string; zone: Bounds; passes?: number }
+  | { kind: 'mode'; value: Mode } | { kind: 'route'; value: Route }
+  | { kind: 'suction'; value: Level } | { kind: 'water'; value: Water }
+  | { kind: 'wetness'; value: number };
+export type Receipt = { id: string; status: 'accepted' | 'verified' | 'unknown' | 'submitted' | 'settingsChanged' };
+export type History = { started?: number; minutes?: number; area?: number; outcome: string };
+export const emptySnapshot: Snapshot = {
+  connection: 'signedOut', phase: 'unknown', modes: [], suctionLevels: [], routes: [],
+  maps: [], station: [], consumables: [],
+};
