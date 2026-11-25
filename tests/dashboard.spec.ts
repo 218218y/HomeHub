@@ -115,15 +115,22 @@ test('closing the settings panel leaves cleaning actions accessible', async ({ p
   await expect(page.getByRole('heading', { name: 'איפה לנקות?' })).toBeVisible();
 });
 
-test('desktop scope choices start on the same line as the map', async ({ page }) => {
-  for (const width of [1024, 1366]) {
-    await page.setViewportSize({ width, height: 768 });
+test('desktop dashboard panels share their top and bottom edges', async ({ page }) => {
+  for (const viewport of [{ width: 1024, height: 768 }, { width: 1366, height: 768 }, { width: 1440, height: 930 }]) {
+    await page.setViewportSize(viewport);
     await page.goto('/');
     await page.evaluate(() => document.fonts.ready);
-    const map = await page.locator('.map-stage').boundingBox();
-    const scope = await page.locator('.scope-options').boundingBox();
-    expect(Math.abs(map!.y - scope!.y)).toBeLessThanOrEqual(1);
-    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(768);
+    const map = (await page.locator('.dashboard > .map-card').boundingBox())!;
+    const controls = page.locator('.dashboard > .controls');
+    const panel = (await controls.boundingBox())!;
+    expect(panel.y).toBeCloseTo(map.y, 0);
+    expect(panel.y + panel.height).toBeCloseTo(map.y + map.height, 0);
+    const header = (await controls.locator('.scope-header').boundingBox())!;
+    const scope = (await controls.locator('.scope-options').boundingBox())!;
+    expect(scope.y - header.y - header.height).toBeGreaterThan(0);
+    await expect(controls.locator('.action-group')).toBeInViewport({ ratio: 1 });
+    expect(await controls.evaluate(element => element.scrollHeight === element.clientHeight)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(viewport.height);
   }
 });
 
