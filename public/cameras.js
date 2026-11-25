@@ -4,6 +4,8 @@ const template = byId('camera-template');
 const devices = new Map();
 const storageKey = 'camera-hub.layout.v1';
 const columnOptions = new Set(['auto', '1', '2', '3', '4']);
+const playbackClickDelay = 500;
+const streamTimeout = 22000;
 const preferences = readPreferences();
 let order = [];
 let focusId;
@@ -91,17 +93,33 @@ function updateToolbar() {
   byId('reorder').disabled = !all.length || !!focusId;
 }
 
-function canPlay(camera) {
+function isDisplayed(camera) {
   const soloId = fullscreenId || focusId;
-  return camera.wanted && pageActive && !document.hidden && !engineOffline &&
-    (soloId ? soloId === camera.id : camera.inView);
+  return !document.hidden && (soloId ? soloId === camera.id : camera.inView);
+}
+
+function canStartPlayback(camera) {
+  return camera.wanted && pageActive && !engineOffline && isDisplayed(camera);
+}
+
+function updatePlaybackTimer(camera) {
+  if (!camera.player || camera.live || !isDisplayed(camera)) {
+    clearTimeout(camera.streamTimer);
+    camera.streamTimer = undefined;
+  } else if (!camera.streamTimer) {
+    const player = camera.player;
+    camera.streamTimer = setTimeout(() => {
+      camera.streamTimer = undefined;
+      if (isDisplayed(camera)) failPlayback(camera, player);
+    }, streamTimeout);
+  }
 }
 
 function clearPlayback(camera) {
   const player = camera.player;
   camera.player = null;
   camera.live = false;
-  clearTimeout(camera.streamTimer);
+  updatePlaybackTimer(camera);
   if (soundId === camera.id) soundId = undefined;
   if (player) {
     player.ondisconnect();
@@ -135,7 +153,7 @@ async function mountPlayback(camera) {
   camera.mounting = true;
   try {
     await loadPlayer();
-    if (!devices.has(camera.id) || !canPlay(camera)) return;
+    if (!devices.has(camera.id) || !canStartPlayback(camera)) return;
     const player = camera.player = document.createElement('camera-stream');
     player.mode = ('MediaSource' in window || 'ManagedMediaSource' in window) ? 'mse' : 'webrtc';
     player.pcConfig.iceServers = [];
@@ -148,26 +166,24 @@ async function mountPlayback(camera) {
     const whenStalled = () => {
       if (camera.player !== player || !camera.live) return;
       camera.live = false;
-      clearTimeout(camera.streamTimer);
-      camera.streamTimer = setTimeout(() => failPlayback(camera, player), 12000);
+      updatePlaybackTimer(camera);
       updateTile(camera);
       updateToolbar();
     };
     const whenPlaying = () => {
       if (camera.player !== player) return;
-      clearTimeout(camera.streamTimer);
       camera.live = true;
+      updatePlaybackTimer(camera);
       updateTile(camera);
       updateToolbar();
     };
     player.video.addEventListener('playing', whenPlaying);
     player.video.addEventListener('waiting', whenStalled);
     player.video.addEventListener('error', () => failPlayback(camera, player));
-    camera.streamTimer = setTimeout(() => failPlayback(camera, player), 22000);
     player.src = '/stream?id=' + camera.id;
     updateTile(camera);
   } catch {
-    if (canPlay(camera)) failPlayback(camera, camera.player);
+    if (canStartPlayback(camera)) failPlayback(camera, camera.player);
   } finally {
     camera.mounting = false;
     reconcile();
@@ -176,24 +192,26 @@ async function mountPlayback(camera) {
 
 function reconcile() {
   for (const camera of devices.values()) {
-    if (camera.player && !canPlay(camera)) clearPlayback(camera);
+    if (camera.player && (!camera.wanted || !pageActive)) clearPlayback(camera);
+    else updatePlaybackTimer(camera);
   }
   updateToolbar();
   if (queueTimer || !order.some(id => {
     const camera = devices.get(id);
-    return canPlay(camera) && !camera.player && !camera.mounting;
+    return canStartPlayback(camera) && !camera.player && !camera.mounting;
   })) return;
 
   queueTimer = setTimeout(() => {
     queueTimer = undefined;
     const camera = order.map(id => devices.get(id)).find(item =>
-      canPlay(item) && !item.player && !item.mounting);
+      canStartPlayback(item) && !item.player && !item.mounting);
     if (camera) void mountPlayback(camera);
     reconcile();
   }, 160);
 }
 
 function setWanted(camera, wanted) {
+  clearTimeout(camera.playClickTimer);
   camera.wanted = wanted;
   camera.error = undefined;
   updateTile(camera);
@@ -257,10 +275,29 @@ function buildCard(id, name) {
   title.title = displayName;
   if (!document.fullscreenEnabled) camera.buttons.fullscreen.hidden = true;
   const { buttons } = camera;
-  buttons.play.addEventListener('click', () => {
-    setWanted(camera, !camera.wanted);
-    reconcile();
+  buttons.play.addEventListener('click', event => {
+    const wanted = !camera.wanted;
+    const applyPlayback = () => {
+      setWanted(camera, wanted);
+      reconcile();
+    };
+    if (!document.fullscreenEnabled || event.detail === 0 || event.pointerType === 'touch') {
+      applyPlayback();
+    } else if (event.detail === 1) {
+      // Mouse double-clicks on the overlay belong to fullscreen.
+      clearTimeout(camera.playClickTimer);
+      camera.playClickTimer = setTimeout(applyPlayback, playbackClickDelay);
+    }
   });
+  const screen = camera.layer.parentElement;
+  if (document.fullscreenEnabled) {
+    screen.classList.add('fullscreen-gesture');
+    screen.addEventListener('dblclick', event => {
+      event.preventDefault();
+      clearTimeout(camera.playClickTimer);
+      void toggleFullscreen(camera);
+    });
+  }
   buttons.sound.addEventListener('click', () => {
     const previous = devices.get(soundId);
     soundId = soundId === id ? undefined : id;
@@ -355,6 +392,7 @@ async function refreshCatalog() {
     for (const [id, camera] of devices) {
       if (available.has(id)) continue;
       observer.unobserve(camera.card);
+      clearTimeout(camera.playClickTimer);
       clearPlayback(camera);
       camera.card.remove();
       devices.delete(id);
@@ -424,6 +462,7 @@ window.addEventListener('pagehide', () => {
   clearTimeout(queueTimer);
   queueTimer = undefined;
   for (const camera of devices.values()) {
+    clearTimeout(camera.playClickTimer);
     if (camera.player) clearPlayback(camera);
   }
 });

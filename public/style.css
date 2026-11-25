@@ -173,6 +173,8 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
     radial-gradient(circle, #8e9eab23 1px, transparent 1.4px) 50% 50% / 18px 18px, #12171c;
 }
 .camera-card[data-state="live"] .tile-screen { background: #080b0e; }
+.tile-screen.fullscreen-gesture { cursor: zoom-in; user-select: none; }
+.camera-card:fullscreen .tile-screen.fullscreen-gesture { cursor: zoom-out; }
 .video-layer, .video-layer camera-stream, .video-layer video { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .video-layer video { object-fit: contain; pointer-events: none; }
 .tile-screen-status {

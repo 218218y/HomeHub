@@ -42,9 +42,12 @@ async function consumerCounts(names) {
   const backToBaseline = async () => JSON.stringify(await consumerCounts(names)) === JSON.stringify(baseline);
   const browser = await chromium.launch({ executablePath: browserPath, headless: true });
   try {
-    const page = await browser.newPage({ viewport: { width: 1366, height: 900 } });
+    const context = await browser.newContext({ viewport: { width: 1366, height: 900 } });
+    const page = await context.newPage();
     let pageErrors = 0;
+    let streamConnections = 0;
     page.on('pageerror', () => { pageErrors++; });
+    page.on('websocket', socket => { if (new URL(socket.url()).pathname === '/stream') streamConnections++; });
     await page.goto(origin + '/');
     await page.getByRole('heading', { name: /מרכז הבית/ }).waitFor();
     assert.equal(await page.locator('.app-vacuum').getAttribute('href'), 'http://127.0.0.1:38731/');
@@ -88,6 +91,38 @@ async function consumerCounts(names) {
     await action(0, 'play').click();
     await action(1, 'play').click();
     await Promise.all([waitVideo(0), waitVideo(1)]);
+
+    const bothAreConnected = async () => {
+      const counts = await consumerCounts(names);
+      return counts[0] === baseline[0] + 1 && counts[1] === baseline[1] + 1;
+    };
+    await waitFor(bothAreConnected);
+    const connectionsBeforeSwitching = streamConnections;
+    await page.locator('#columns').selectOption('1');
+    await tile(cameras.length - 1).evaluate(card => card.scrollIntoView({ block: 'end' }));
+    assert.ok(await tile(0).evaluate(card => card.getBoundingClientRect().bottom <= 0));
+    await page.evaluate(() => {
+      // Playwright emulates focus in Chromium, even when another tab is selected.
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await new Promise(resolve => setTimeout(resolve, 5500));
+    assert.equal(await bothAreConnected(), true);
+    await page.evaluate(() => {
+      delete document.hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.locator('#columns').selectOption('auto');
+    await Promise.all([0, 1].map(async index => {
+      const previousTime = await tile(index).locator('video').evaluate(video => video.currentTime);
+      await page.waitForFunction(({ id, previousTime }) => {
+        const video = document.querySelector('.camera-card[data-id="' + id + '"] video');
+        return video?.currentTime > previousTime + 0.1;
+      }, { id: cameras[index].id, previousTime }, { timeout: 2500 });
+    }));
+    assert.equal(streamConnections, connectionsBeforeSwitching);
+
     await action(0, 'play').click();
     await waitFor(async () => {
       const counts = await consumerCounts(names);
@@ -95,10 +130,7 @@ async function consumerCounts(names) {
     });
     await action(0, 'focus').click();
     await waitVideo(0);
-    await waitFor(async () => {
-      const counts = await consumerCounts(names);
-      return counts[0] === baseline[0] + 1 && counts[1] === baseline[1];
-    });
+    await waitFor(bothAreConnected);
     await page.locator('#leave-focus').click();
     await waitVideo(1);
     await action(0, 'sound').click();
@@ -106,14 +138,15 @@ async function consumerCounts(names) {
     await action(1, 'sound').click();
     assert.equal(await tile(0).locator('video').evaluate(video => video.muted), true);
     assert.equal(await tile(1).locator('video').evaluate(video => video.muted), false);
-    await action(0, 'fullscreen').click();
+    const connectionsBeforeFullscreen = streamConnections;
+    const screen = tile(0).locator('.tile-screen');
+    await screen.dblclick();
     await page.waitForFunction(id => document.fullscreenElement?.dataset.id === id, cameras[0].id);
-    await waitFor(async () => {
-      const counts = await consumerCounts(names);
-      return counts[0] === baseline[0] + 1 && counts[1] === baseline[1];
-    });
-    await action(0, 'fullscreen').click();
+    await screen.dblclick();
+    await page.waitForFunction(() => document.fullscreenElement === null);
     await waitVideo(1);
+    await waitFor(bothAreConnected);
+    assert.equal(streamConnections, connectionsBeforeFullscreen);
     await page.locator('#stop-all').click();
     await waitFor(backToBaseline);
 
@@ -140,7 +173,7 @@ async function consumerCounts(names) {
     await waitFor(backToBaseline);
     assert.equal(pageErrors, 0);
     if (failed.length) process.exitCode = 1;
-    console.log('Navigation, isolated stop, focus, fullscreen, audio controls, layout persistence, mobile width and teardown passed.');
+    console.log('Scrolling, hidden-page events, fullscreen double-click, focus, audio controls, layout persistence and teardown passed.');
   } finally {
     await browser.close();
   }
