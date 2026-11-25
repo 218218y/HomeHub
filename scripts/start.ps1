@@ -1,4 +1,4 @@
-param([switch] $Background, [switch] $NoBrowser)
+param([switch] $Background, [switch] $NoBrowser, [switch] $Supervised)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $engine = Join-Path $PSScriptRoot 'DreameBridge.exe'
@@ -11,9 +11,21 @@ if ($port -lt 1 -or $port -gt 65535) { throw 'Invalid DREAME_PORT.' }
 $url = "http://127.0.0.1:$port/"
 function Test-Bridge {
     try {
-        $session = Invoke-RestMethod -Uri ($url + 'api/v1/session') -TimeoutSec 2
-        return [bool]($session.csrf -and $session.snapshot.connection)
-    } catch { return $false }
+        $health = Invoke-RestMethod -Uri ($url + 'health') -TimeoutSec 2
+        return $health.service -eq 'dreame-bridge' -and $health.apiVersion -eq 1
+    } catch {
+        try {
+            $session = Invoke-RestMethod -Uri ($url + 'api/v1/session') -TimeoutSec 2
+            return [bool]($session.csrf -and $session.snapshot.connection -and !$session.apiVersion)
+        } catch { return $false }
+    }
+}
+if ($Supervised) {
+    if (Test-Bridge) { exit 0 }
+    $env:DREAME_WEB_DIR = Join-Path (Split-Path $engine) 'dist'
+    if (!(Test-Path -LiteralPath $env:DREAME_WEB_DIR)) { $env:DREAME_WEB_DIR = Join-Path $root 'dist' }
+    & $engine
+    exit 1
 }
 if (-not (Test-Bridge)) {
     $env:DREAME_WEB_DIR = if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'dist\index.html')) {

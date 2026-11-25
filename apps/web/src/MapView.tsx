@@ -1,12 +1,13 @@
 import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointer, ReactNode } from 'react';
-import { Armchair, Bath, BedDouble, ChevronDown, DoorOpen, Laptop, Layers, LocateFixed,
-  Map as MapIcon, Minus, PencilLine, Plus, RotateCcw, RotateCw, ScanLine, Soup, Utensils } from 'lucide-react';
-import type { Bounds, MapData, MapEdit, MapLive, Point } from '../../../packages/api-contracts';
+import { Armchair, Bath, BedDouble, ChevronDown, DoorOpen, Laptop, Layers, LocateFixed, Maximize2, Minimize2,
+  Map as MapIcon, Minus, PencilLine, Plus, RotateCcw, RotateCw, ScanLine, Soup, Undo2, Utensils } from 'lucide-react';
+import type { Bounds, MapData, MapEdit, MapLive, MapPreference as View, Point, RestrictionKind } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 import { mapTransform, normalize, orderedBounds } from '../../../packages/map-renderer/transform';
 import { demoRoomKeys } from './demo';
 import { Modal } from './Modal';
+import { mapPreferencePath, read, saveMapPreference } from './api';
 
 export type Scope = 'all' | 'rooms' | 'zone';
 type Props = {
@@ -14,6 +15,8 @@ type Props = {
   rooms: number[]; zone?: Bounds; toggleRoom: (id: number) => void; setZone: (zone?: Bounds) => void;
   maps: { id: string; name: string }[]; mapId: string; setMapId: (id: string) => void;
   connection?: TextKey; metrics?: ReactNode; headerAction?: ReactNode; connect?: ReactNode; warning?: ReactNode; updated?: string; readOnly?: boolean;
+  mapState?: 'loading' | 'failed' | 'stale'; retryMap?: () => void;
+  csrf?: string;
   canEdit: boolean; canSave: boolean; saveEdit: (edit: MapEdit) => Promise<boolean>;
   t: (key: TextKey) => string;
 };
@@ -29,7 +32,6 @@ const maxZoom = 4;
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 const colorFor = (id: number) => palette[((id - 1) % palette.length + palette.length) % palette.length];
 
-type View = { zoom: number; offset: Point; rotation: number };
 const defaultView: View = { zoom: 1, offset: [0, 0], rotation: 0 };
 function readView(key: string, legacy: string): View {
   try {
@@ -94,27 +96,66 @@ const BaseMap = memo(function BaseMap({ map, selected, focused, demo }: {
 export function MapView(props: Props) {
   const { map, live, scope, t } = props;
   const surface = useRef<SVGSVGElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const [fullscreen, setFullscreen] = useState(false);
   const floorClip = useId();
   const [size, setSize] = useState<Point>([640, 510]);
   const legacyKey = `dreame.rotation.${props.deviceId}.${props.mapId}`;
   const mapKey = `dreame.mapView.${props.deviceId}.${props.mapId}`;
+  const viewPath = !props.demo && !props.readOnly && map?.id && props.csrf ? mapPreferencePath(props.deviceId, map.id) : undefined;
   const [savedView, setSavedView] = useState(() => ({ key: mapKey, value: props.readOnly ? defaultView : readView(mapKey, legacyKey) }));
   const view = savedView.key === mapKey ? savedView.value : props.readOnly ? defaultView : readView(mapKey, legacyKey);
   const { zoom, rotation, offset } = view;
-  const pan: Point = [offset[0] * size[0], offset[1] * size[1]];
   const [draft, setDraft] = useState<Bounds>();
   const [editTool, setEditTool] = useState<MapEdit['kind']>();
   const [editRoom, setEditRoom] = useState(0);
   const [editName, setEditName] = useState('');
+  const [removeIndex, setRemoveIndex] = useState(-1);
   const [editMark, setEditMark] = useState<Bounds>();
   const [confirm, setConfirm] = useState<MapEdit>();
   const [saving, setSaving] = useState(false);
   const drag = useRef<{ start: Point; world: Point; offset: Point; room?: number; id: number }>(null);
+  const touches = useRef(new Map<number, Point>());
+  const pinch = useRef<{ center: Point; span: number; initial: View; latest: View }>(null);
+  const viewChanges = useRef(0);
+  const viewWrite = useRef<{ path: string; view: View; csrf: string; timer: ReturnType<typeof setTimeout> }>(null);
+  const saveQueue = useRef(Promise.resolve());
 
+  function flushView(path?: string) {
+    const write = viewWrite.current;
+    if (!write || write.path !== path) return;
+    clearTimeout(write.timer);
+    viewWrite.current = null;
+    saveQueue.current = saveQueue.current.then(() => saveMapPreference(write.path, write.view, write.csrf)).catch(() => undefined);
+  }
+
+  useEffect(() => {
+    if (!viewPath) return;
+    const controller = new AbortController();
+    const version = viewChanges.current;
+    read<View | null>(viewPath, 'GET', undefined, undefined, controller.signal).then(remote => {
+      if (!remote || controller.signal.aborted || version !== viewChanges.current) return;
+      const valid = [0, 90, 180, 270].includes(remote.rotation) && remote.zoom >= minZoom && remote.zoom <= maxZoom
+        && Array.isArray(remote.offset) && remote.offset.length === 2 && remote.offset.every(n => Number.isFinite(n) && Math.abs(n) <= 2);
+      if (!valid) return;
+      setSavedView({ key: mapKey, value: remote });
+      try { localStorage.setItem(mapKey, JSON.stringify(remote)); } catch { /* Browser storage is optional. */ }
+    }).catch(() => undefined);
+    const flush = () => flushView(viewPath);
+    window.addEventListener('pagehide', flush);
+    return () => { controller.abort(); window.removeEventListener('pagehide', flush); flush(); };
+  }, [mapKey, viewPath]);
   useEffect(() => {
     setDraft(undefined);
     drag.current = null;
+    touches.current.clear();
+    pinch.current = null;
   }, [mapKey]);
+  useEffect(() => {
+    function onFullscreen() { setFullscreen(document.fullscreenElement === panel.current); }
+    document.addEventListener('fullscreenchange', onFullscreen);
+    return () => document.removeEventListener('fullscreenchange', onFullscreen);
+  }, []);
   useEffect(() => {
     if (!surface.current) return;
     const observer = new ResizeObserver(([entry]) => setSize([entry.contentRect.width, entry.contentRect.height]));
@@ -132,19 +173,32 @@ export function MapView(props: Props) {
     [bounds, angle, size, zoom, offset]);
   const place = transform.worldToScreen;
   const inverse = transform.screenToWorld;
-  const drawing = !!editTool && editTool !== 'renameRoom' || !editTool && scope === 'zone';
+  const drawing = !!editTool && editTool !== 'renameRoom' && editTool !== 'removeRestriction' || !editTool && scope === 'zone';
+  const restrictions = map && editTool === 'removeRestriction' ? ([
+    ['noGo', map.noGo], ['noMop', map.noMop ?? []], ['wall', map.walls],
+  ] as const).flatMap(([kind, items]) => items.map((points, index) => ({ kind: kind as RestrictionKind, index, points }))) : [];
+  const removal = restrictions[removeIndex];
 
   function updateView(next: View, persist = true) {
+    viewChanges.current++;
     setSavedView({ key: mapKey, value: next });
-    if (persist && !props.readOnly) localStorage.setItem(mapKey, JSON.stringify(next));
+    if (!persist || props.readOnly) return;
+    try { localStorage.setItem(mapKey, JSON.stringify(next)); } catch { /* Browser storage is optional. */ }
+    if (viewPath && props.csrf) {
+      if (viewWrite.current?.path !== viewPath) flushView(viewWrite.current?.path);
+      else clearTimeout(viewWrite.current.timer);
+      viewWrite.current = { path: viewPath, view: next, csrf: props.csrf, timer: setTimeout(() => flushView(viewPath), 500) };
+    }
+  }
+  function scaledView(initial: View, next: number, from: Point, to: Point): View {
+    const proportion = clamp(next, minZoom, maxZoom);
+    const ratio = proportion / initial.zoom;
+    const shift = (axis: 0 | 1) => clamp((to[axis] + (size[axis] / 2 + initial.offset[axis] * size[axis]
+      - from[axis]) * ratio - size[axis] / 2) / Math.max(1, size[axis]), -2, 2);
+    return { ...initial, zoom: proportion, offset: [shift(0), shift(1)] };
   }
   function zoomAt(next: number, anchor: Point) {
-    next = clamp(next, minZoom, maxZoom);
-    const ratio = next / zoom;
-    updateView({ ...view, zoom: next, offset: [
-      clamp((anchor[0] + (size[0] / 2 + pan[0] - anchor[0]) * ratio - size[0] / 2) / Math.max(1, size[0]), -2, 2),
-      clamp((anchor[1] + (size[1] / 2 + pan[1] - anchor[1]) * ratio - size[1] / 2) / Math.max(1, size[1]), -2, 2),
-    ] });
+    updateView(scaledView(view, next, anchor, anchor));
   }
   useEffect(() => {
     const svg = surface.current;
@@ -166,6 +220,10 @@ export function MapView(props: Props) {
     updateView(defaultView);
     if (!props.readOnly) localStorage.removeItem(legacyKey);
   }
+  function toggleFullscreen() {
+    const operation = fullscreen ? document.exitFullscreen() : panel.current?.requestFullscreen();
+    void operation?.catch(() => undefined);
+  }
   function cursor(event: ReactPointer): Point {
     const rect = surface.current!.getBoundingClientRect();
     return [event.clientX - rect.left, event.clientY - rect.top];
@@ -183,14 +241,37 @@ export function MapView(props: Props) {
     setEditName(room ? localizedRoom(room, props.demo, t) : '');
   }
   function pointerDown(event: ReactPointer<SVGSVGElement>) {
-    if (!event.isPrimary || event.button !== 0) return;
+    if (event.button !== 0) return;
     const start = cursor(event);
+    if (event.pointerType === 'touch') {
+      if (touches.current.size >= 2) return;
+      touches.current.set(event.pointerId, start);
+      if (touches.current.size === 2) {
+        const { center, span } = touchGeometry();
+        pinch.current = { center, span, initial: view, latest: view };
+        drag.current = null;
+        setDraft(undefined);
+        event.currentTarget.setPointerCapture(event.pointerId);
+        return;
+      }
+    }
+    if (!event.isPrimary) return;
     const target = event.target as SVGElement;
     const room = Number(target.closest('[data-room-shape]')?.getAttribute('data-room-shape'));
     drag.current = { start, world: bounded(inverse(start)), offset, room, id: event.pointerId };
     event.currentTarget.setPointerCapture(event.pointerId);
   }
   function pointerMove(event: ReactPointer<SVGSVGElement>) {
+    if (touches.current.has(event.pointerId)) {
+      touches.current.set(event.pointerId, cursor(event));
+      if (pinch.current && touches.current.size === 2) {
+        const gesture = pinch.current;
+        const { center, span } = touchGeometry();
+        gesture.latest = scaledView(gesture.initial, gesture.initial.zoom * span / gesture.span, gesture.center, center);
+        updateView(gesture.latest, false);
+        return;
+      }
+    }
     const current = drag.current;
     if (current?.id !== event.pointerId) return;
     const next = cursor(event);
@@ -200,6 +281,7 @@ export function MapView(props: Props) {
     }
   }
   function pointerEnd(event: ReactPointer<SVGSVGElement>) {
+    if (finishTouch(event.pointerId)) return;
     const current = drag.current;
     if (current?.id !== event.pointerId) return;
     drag.current = null; setDraft(undefined);
@@ -218,6 +300,17 @@ export function MapView(props: Props) {
       else if (!editTool && scope === 'rooms') props.toggleRoom(current.room);
     }
   }
+  function touchGeometry() {
+    const [a, b] = touches.current.values();
+    return { center: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as Point,
+      span: Math.max(1, Math.hypot(b[0] - a[0], b[1] - a[1])) };
+  }
+  function finishTouch(id: number) {
+    if (!touches.current.delete(id) || !pinch.current) return false;
+    updateView(pinch.current.latest);
+    pinch.current = null;
+    return true;
+  }
   function panOffset(start: Point, end: Point, original: Point): Point {
     return [
       clamp(original[0] + (end[0] - start[0]) / Math.max(1, size[0]), -2, 2),
@@ -227,12 +320,14 @@ export function MapView(props: Props) {
 
   function selectEdit(kind?: MapEdit['kind']) {
     setEditTool(kind); setEditMark(undefined); setDraft(undefined);
-    setEditRoom(0); setEditName(''); setConfirm(undefined);
+    setEditRoom(0); setEditName(''); setRemoveIndex(-1); setConfirm(undefined);
   }
   function prepareEdit() {
     if (editTool === 'renameRoom' && editRoom && editName.trim()) {
       setConfirm({ kind: editTool, roomId: editRoom, name: editName.trim() });
-    } else if (editTool && editTool !== 'renameRoom' && editMark) {
+    } else if (editTool === 'removeRestriction' && removal) {
+      setConfirm({ kind: editTool, restriction: removal.kind, index: removal.index });
+    } else if (editTool && editTool !== 'renameRoom' && editTool !== 'removeRestriction' && editMark) {
       setConfirm(editTool === 'wall' ? { kind: editTool, points: editMark } : { kind: editTool, bounds: editMark });
     }
   }
@@ -257,7 +352,7 @@ export function MapView(props: Props) {
   const coverage = editTool ? undefined : live?.coverage;
   const typedPath = Boolean(coverage?.sweep || coverage?.mop);
   const heading = props.readOnly ? 'historyMap' : 'map';
-  return <section className={`map-card panel ${props.readOnly ? 'history-map' : ''}`} aria-label={t(heading)}>
+  return <section ref={panel} className={`map-card panel ${props.readOnly ? 'history-map' : ''}`} aria-label={t(heading)}>
     <div className="map-header">
       <div className="map-title"><span className="small-icon"><MapIcon size={18}/></span>
         <div><h2>{t(heading)}</h2>{props.connection && <span className="map-label" data-state={props.connection}><i/>{t(props.connection)}</span>}</div>
@@ -268,7 +363,7 @@ export function MapView(props: Props) {
     {editTool && map && <div className="map-editor">
       <div className="map-editor-top">
         <div className="segments" role="group" aria-label={t('editTools')}>
-          {(['renameRoom', 'noGo', 'noMop', 'wall'] as const).map(kind =>
+          {(['renameRoom', 'noGo', 'noMop', 'wall', 'removeRestriction'] as const).map(kind =>
             <button type="button" key={kind} aria-pressed={editTool === kind} onClick={() => selectEdit(kind)}>{t(kind)}</button>)}
         </div>
         <button type="button" className="text-button" onClick={() => selectEdit()}>{t('cancelEdit')}</button>
@@ -281,9 +376,12 @@ export function MapView(props: Props) {
           </select>
           <input aria-label={t('roomName')} placeholder={t('roomName')} dir="auto" maxLength={32} value={editName}
             disabled={!editRoom} onChange={event => setEditName(event.target.value)}/>
-        </> : <span className="editor-hint">{t(editTool === 'wall' ? 'wallDraw' : 'drawRestriction')}</span>}
+        </> : editTool === 'removeRestriction' ? <select aria-label={t('pickRestriction')} value={removeIndex} onChange={event => setRemoveIndex(Number(event.target.value))}>
+          <option value="-1">{t(restrictions.length ? 'pickRestriction' : 'noRestrictions')}</option>
+          {restrictions.map((item, index) => <option key={item.kind + item.index} value={index}>{t(item.kind)} · {item.index + 1}</option>)}
+        </select> : <span className="editor-hint">{t(editTool === 'wall' ? 'wallDraw' : 'drawRestriction')}</span>}
         <button type="button" className="primary-button" onClick={prepareEdit} disabled={!props.canSave || saving ||
-          (editTool === 'renameRoom' ? !editRoom || !editName.trim() : !editMark)}>{t('saveEdit')}</button>
+          (editTool === 'renameRoom' ? !editRoom || !editName.trim() : editTool === 'removeRestriction' ? !removal : !editMark)}>{t('saveEdit')}</button>
       </div>
       {!props.canSave && <p className="info-copy">{t('editWhenIdle')}</p>}
     </div>}
@@ -295,13 +393,21 @@ export function MapView(props: Props) {
           {coverage?.mop && <span><i className="legend-mop"/>{t('mop')}</span>}
         </div>}
       </div>}
-      {!map ? <div className="empty map-empty"><ScanLine size={36}/><p>{t('mapEmpty')}</p></div> : <>
-        <div className="orientation" dir="ltr"><span>↑</span><b>{angle}°</b></div>
+      {!map ? <div className="empty map-empty"><ScanLine size={36}/>
+        <p role="status">{t(props.mapState === 'failed' ? 'mapLoadFailed' : props.mapState === 'loading' ? 'mapLoading' : 'mapEmpty')}</p>
+        {props.mapState === 'failed' && <button type="button" className="secondary-button" onClick={props.retryMap}>{t('retry')}</button>}
+      </div> : <>
+        <button type="button" className="orientation" dir="ltr" title={t('resetAngle')} aria-label={t('resetAngle')}
+          onClick={() => updateView({ ...view, rotation: 0 })}><span>↑</span><b>{angle}°</b></button>
         <svg ref={surface} className="map-canvas" role="img" aria-label={t(heading)} direction="ltr"
           onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd}
-          onPointerCancel={() => { drag.current = null; setDraft(undefined); }}>
+          onPointerCancel={event => { finishTouch(event.pointerId); drag.current = null; setDraft(undefined); }}>
           <g transform={transform.svg}>
             <BaseMap map={map} selected={selected} focused={focused} demo={props.demo}/>
+            {removal && (removal.kind === 'wall'
+              ? <line x1={removal.points[0]} y1={removal.points[1]} x2={removal.points[2]} y2={removal.points[3]} className="wall-draft" pointerEvents="none"/>
+              : <rect x={removal.points[0]} y={removal.points[1]} width={removal.points[2] - removal.points[0]}
+                height={removal.points[3] - removal.points[1]} className="zone-draft" pointerEvents="none"/>)}
             {typedPath && <g pointerEvents="none">
               <defs><clipPath id={floorClip}>
                 {map.shapes.filter(shape => shape.id > 0).map(shape => <path key={shape.id} d={shape.d}/>)}
@@ -340,12 +446,17 @@ export function MapView(props: Props) {
             {tool('zoomOut', Minus, () => zoomAt(zoom / 1.24, [size[0] / 2, size[1] / 2]))}</div>
           <div>{tool('rotateRight', RotateCw, () => rotate(90))}
             {tool('rotateLeft', RotateCcw, () => rotate(-90))}</div>
-          <div>{tool('reset', LocateFixed, reset)}</div>
+          <div>{tool('resetZoom', LocateFixed, () => updateView({ ...view, zoom: 1, offset: [0, 0] }))}
+            {tool('reset', Undo2, reset)}</div>
+          {document.fullscreenEnabled && <div>{tool(fullscreen ? 'exitFullscreen' : 'fullscreen',
+            fullscreen ? Minimize2 : Maximize2, toggleFullscreen)}</div>}
         </div>
       </>}
     </div>
     {!props.readOnly && <div className="map-footer">
       <div className="map-footer-info">
+        {map && props.mapState && <span className="map-stale" role="status">{t('mapStale')}</span>}
+        {map && props.mapState === 'failed' && <button type="button" className="text-button" onClick={props.retryMap}>{t('retry')}</button>}
         {props.updated && <span>{t('lastUpdate')} · <time dir="ltr">{props.updated}</time></span>}
         {!editTool && map && scope === 'zone' && !props.zone && <span>{t('draw')}</span>}
         {!editTool && scope === 'zone' && props.zone && <button className="text-button" onClick={() => props.setZone(undefined)}>{t('clear')}</button>}
@@ -364,7 +475,8 @@ export function MapView(props: Props) {
     {confirm && <Modal title={t('confirmEdit')} closeLabel={t('close')} close={() => { if (!saving) setConfirm(undefined); }}>
       <div className="edit-confirm">
         <p>{t(props.demo ? 'demoEditCopy' : 'liveEditCopy')}</p>
-        <strong>{confirm.kind === 'renameRoom' ? confirm.name : t(confirm.kind)}</strong>
+        <strong>{confirm.kind === 'renameRoom' ? confirm.name : confirm.kind === 'removeRestriction'
+          ? `${t(confirm.kind)} · ${t(confirm.restriction)} ${confirm.index + 1}` : t(confirm.kind)}</strong>
         <div className="edit-confirm-actions">
           <button type="button" className="primary-button" disabled={saving || !props.canSave} onClick={() => void confirmEdit()}>{t('saveEdit')}</button>
           <button type="button" className="secondary-button" disabled={saving} onClick={() => setConfirm(undefined)}>{t('cancelEdit')}</button>

@@ -135,10 +135,51 @@ impl LiveMap {
     deny_unknown_fields
 )]
 pub enum MapEdit {
-    RenameRoom { room_id: u32, name: String },
-    NoGo { bounds: [f64; 4] },
-    NoMop { bounds: [f64; 4] },
-    Wall { points: [f64; 4] },
+    RenameRoom {
+        room_id: u32,
+        name: String,
+    },
+    NoGo {
+        bounds: [f64; 4],
+    },
+    NoMop {
+        bounds: [f64; 4],
+    },
+    Wall {
+        points: [f64; 4],
+    },
+    RemoveRestriction {
+        restriction: RestrictionKind,
+        index: usize,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum RestrictionKind {
+    NoGo,
+    NoMop,
+    Wall,
+}
+
+impl RestrictionKind {
+    fn shapes(self, map: &Map) -> Vec<[i64; 4]> {
+        match self {
+            Self::NoGo => map.restrictions.no_go.iter().map(Rect::to_quad).collect(),
+            Self::NoMop => map.restrictions.no_mop.iter().map(Rect::to_quad).collect(),
+            Self::Wall => map
+                .restrictions
+                .virtual_walls
+                .iter()
+                .map(Line::to_quad)
+                .collect(),
+        }
+    }
+}
+
+pub enum VerifyEdit {
+    Applied(Edit),
+    Removed(RestrictionKind, Vec<[i64; 4]>),
 }
 
 impl MapEdit {
@@ -183,6 +224,11 @@ impl MapEdit {
                 );
                 Edit::AddWall(line)
             }
+            Self::RemoveRestriction { restriction, index } => match restriction {
+                RestrictionKind::NoGo => Edit::RemoveNoGo(*index),
+                RestrictionKind::NoMop => Edit::RemoveNoMop(*index),
+                RestrictionKind::Wall => Edit::RemoveWall(*index),
+            },
         };
         Ok(edit)
     }
@@ -335,7 +381,7 @@ pub async fn prepare_edit(
     id: i64,
     revision: &str,
     change: &MapEdit,
-) -> anyhow::Result<(Command, Edit)> {
+) -> anyhow::Result<(Command, VerifyEdit)> {
     let (map, live) = read_active(robot, id, revision).await?;
     let edit = change.normalized(&map)?;
     if !matches!(edit, Edit::RenameRoom { .. }) {
@@ -351,6 +397,15 @@ pub async fn prepare_edit(
         anyhow::ensure!(!edit_is_present(&map, &edit), "restriction already exists");
     }
     let payload = mapedit::build(&map, &edit)?;
+    let verification = match change {
+        MapEdit::RemoveRestriction { restriction, index } => {
+            let mut expected = restriction.shapes(&map);
+            anyhow::ensure!(*index < expected.len(), "unknown restriction");
+            expected.remove(*index);
+            VerifyEdit::Removed(*restriction, expected)
+        }
+        _ => VerifyEdit::Applied(edit),
+    };
     anyhow::ensure!(
         robot.cloud_link().busy().await?.is_none(),
         "robot task is active"
@@ -360,7 +415,7 @@ pub async fn prepare_edit(
             id: ActionId::new(6, 2),
             input: vec![payload.action_in()],
         },
-        edit,
+        verification,
     ))
 }
 
@@ -384,16 +439,17 @@ fn edit_is_present(map: &Map, edit: &Edit) -> bool {
     }
 }
 
-pub async fn verify_edit(robot: &Robot, id: i64, edit: &Edit) -> anyhow::Result<bool> {
+pub async fn verify_edit(robot: &Robot, id: i64, edit: &VerifyEdit) -> anyhow::Result<bool> {
     let saved = robot.saved_maps().await?;
     let map = saved
         .by_id(id)
         .ok_or_else(|| anyhow::anyhow!("map missing after edit"))?;
     let frame = Frame::decode(&map.envelope, None, None)?;
-    Ok(edit_is_present(
-        &Map::from_frame(&frame, map_version(robot), true)?,
-        edit,
-    ))
+    let map = Map::from_frame(&frame, map_version(robot), true)?;
+    Ok(match edit {
+        VerifyEdit::Applied(edit) => edit_is_present(&map, edit),
+        VerifyEdit::Removed(kind, expected) => kind.shapes(&map) == *expected,
+    })
 }
 
 pub fn map_revision(map: &Map) -> String {

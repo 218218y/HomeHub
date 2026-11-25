@@ -2,10 +2,13 @@
 
 mod commands;
 mod device_settings;
+mod journal;
 mod maintenance;
 mod maps;
+mod recovery;
 mod schedules;
 mod vault;
+mod views;
 
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path, Request, State};
@@ -44,6 +47,7 @@ struct Bridge {
     publish: watch::Sender<Arc<String>>,
     commands: tokio::sync::Mutex<()>,
     receipts: Mutex<VecDeque<Recorded>>,
+    journal: journal::Journal,
     stop: watch::Sender<u64>,
     map_updates: watch::Sender<u64>,
 }
@@ -101,6 +105,7 @@ impl Bridge {
         let (publish, _) = watch::channel(Arc::new(snapshot.to_string()));
         Arc::new(Self {
             addr,
+            journal: journal::Journal::new(&data_dir),
             data_dir,
             web_dir,
             cookie: Uuid::new_v4().to_string(),
@@ -160,7 +165,7 @@ fn empty(connection: &str) -> Value {
     json!({
         "connection": connection, "phase": "unknown", "modes": [],
         "suctionLevels": [], "routes": [], "maps": [], "station": [], "consumables": [],
-        "devices": [],
+        "devices": [], "freshness": {"http": "unknown", "mqtt": "unknown"},
     })
 }
 
@@ -218,24 +223,58 @@ async fn restore(app: App) {
     if vault.load().is_none() {
         return;
     }
-    let epoch = app.reset(empty("connecting"));
-    for delay in [0, 6, 20, 60] {
-        tokio::time::sleep(Duration::from_secs(delay)).await;
-        let Ok(mut account) = app.account.try_lock() else {
-            continue;
-        };
+    let epoch = {
+        let account = app.account.lock().await;
+        if account.client.is_some() || account.last_login.is_some() {
+            return;
+        }
+        app.reset(empty("connecting"))
+    };
+    let mut attempt = 0_u32;
+    let mut resumed_client = None;
+    loop {
+        let mut account = app.account.lock().await;
         if app.live.read().unwrap().epoch != epoch || account.client.is_some() {
             return;
         }
-        let client = match CloudClient::from_store(config(vault.clone())).await {
-            Ok(client) => Arc::new(client),
-            Err(dreame_cloud::Error::Auth(_)) => break,
-            Err(_) => continue,
+        let attempt_restore = async {
+            if resumed_client.is_none() {
+                resumed_client = Some(Arc::new(
+                    CloudClient::from_store(config(vault.clone())).await?,
+                ));
+            }
+            let client = resumed_client.as_ref().unwrap();
+            Ok::<_, dreame_cloud::Error>((client.clone(), client.list_devices().await?))
         };
-        let Ok(found) = client.list_devices().await else {
-            continue;
-        };
-        register(&mut account, client, found, vault);
+        let (client, found) =
+            match tokio::time::timeout(Duration::from_secs(25), attempt_restore).await {
+                Ok(Ok(found)) => found,
+                failure => {
+                    let reason = match failure {
+                        Ok(Err(error)) => recovery::failure(&error),
+                        _ => "network",
+                    };
+                    if reason == "authorization" {
+                        app.update(epoch, |live| {
+                            live.snapshot["connection"] = json!("reauthRequired")
+                        });
+                        return;
+                    }
+                    let entropy = Uuid::new_v4().as_u128() as u16;
+                    let delay = recovery::delay(attempt, entropy);
+                    attempt = attempt.saturating_add(1);
+                    app.update(epoch, |live| {
+                    live.snapshot["connection"] = json!("reconnecting");
+                    live.snapshot["recovery"] = json!({
+                        "reason": reason, "nextAttemptAt": timestamp() + delay.as_millis() as u64
+                    });
+                });
+                    drop(account);
+                    tokio::time::sleep(delay).await;
+                    continue;
+                }
+            };
+        register(&mut account, client, found, vault.clone());
         let previous = std::fs::read_to_string(app.data_dir.join("device"))
             .ok()
             .and_then(|id| id.parse::<Uuid>().ok());
@@ -251,9 +290,6 @@ async fn restore(app: App) {
         }
         return;
     }
-    app.update(epoch, |live| {
-        live.snapshot["connection"] = json!("signedOut")
-    });
 }
 
 fn config(vault: Arc<Vault>) -> CloudConfig {
@@ -265,19 +301,20 @@ fn config(vault: Arc<Vault>) -> CloudConfig {
 }
 
 async fn run_worker(app: &App, epoch: u64, client: Arc<CloudClient>, id: Uuid, info: DeviceInfo) {
-    let mut robot = Robot::cloud(client, info);
+    let mut robot = Robot::cloud(client.clone(), info.clone());
     let discovery =
         tokio::time::timeout(Duration::from_secs(35), robot.discover(&Default::default())).await;
     let mut reachable = matches!(discovery, Ok(Ok(_)));
-    let robot = Arc::new(robot);
+    let mut robot = Arc::new(robot);
     if let Ok(status) = refresh_robot(&robot).await {
         reachable = status.state.is_some();
-        publish_status(app, epoch, &robot, &status, reachable);
+        publish_status(app, epoch, &robot, &status, Some("http"));
     }
     app.update(epoch, |live| {
         live.robot = Some(robot.clone());
         live.snapshot["device"] = device(id, &robot.cloud_link().device);
         live.snapshot["connection"] = json!(if reachable { "online" } else { "stale" });
+        live.snapshot["freshness"]["capabilities"] = json!(robot.capabilities().is_some());
     });
     // Map downloads have their own cadence, so they never block MQTT event consumption.
     let (floor_sender, mut floor_receiver) = tokio::sync::mpsc::channel(1);
@@ -289,7 +326,7 @@ async fn run_worker(app: &App, epoch: u64, client: Arc<CloudClient>, id: Uuid, i
     let mut refresh_tick = tokio::time::interval(Duration::from_secs(45));
     refresh_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     refresh_tick.tick().await;
-    let version = maps::map_version(&robot);
+    let mut version = maps::map_version(&robot);
     let mut tracker = maps::LiveMap::new(version);
     let mut active_id = None;
     let mut last_frame: Option<Instant> = None;
@@ -298,14 +335,21 @@ async fn run_worker(app: &App, epoch: u64, client: Arc<CloudClient>, id: Uuid, i
     let mut pending_map: Option<ScopedJob> = None;
     let mut pending_progress: Option<ScopedJob> = None;
     let mut pending_status: Option<ScopedJob> = None;
+    let mut pending_discovery: Option<ScopedJob> = None;
+    let (discovery_tx, mut discovery_rx) = tokio::sync::mpsc::channel(1);
+    let mut next_discovery = Instant::now() + Duration::from_secs(90);
     let mut last_floor_read: Option<Instant> = None;
     let mut requested_maps = app.map_updates.subscribe();
     let mut map_refresh_pending = false;
     let mut events = robot.events().ok();
     loop {
-        let current_job = app.live.read().unwrap().snapshot["cleaningJob"]
-            .as_bool()
-            .unwrap_or(false);
+        let current_job = {
+            let live = app.live.read().unwrap();
+            if live.epoch != epoch || live.snapshot["connection"] == "reauthRequired" {
+                break;
+            }
+            live.snapshot["cleaningJob"].as_bool().unwrap_or(false)
+        };
         if current_job && !cleaning_job {
             job_generation += 1;
             tracker = maps::LiveMap::new(version);
@@ -357,16 +401,78 @@ async fn run_worker(app: &App, epoch: u64, client: Arc<CloudClient>, id: Uuid, i
                 }
             }
             _ = refresh_tick.tick() => {
+                let (mqtt, last_state) = {
+                    let live = app.live.read().unwrap();
+                    (live.snapshot["freshness"]["mqtt"] == "online",
+                     live.snapshot["freshness"]["robotAt"].as_u64())
+                };
+                let seconds = match (cleaning_job, mqtt) {
+                    (true, false) => 15,
+                    (true, true) => 30,
+                    (false, false) => 35,
+                    (false, true) => 65,
+                };
+                refresh_tick.reset_after(Duration::from_secs(seconds));
                 if events.is_none() { events = robot.events().ok(); }
+                if robot.capabilities().is_none() && Instant::now() >= next_discovery
+                    && last_state.is_some_and(|seen| timestamp().saturating_sub(seen) < 90_000)
+                    && pending_discovery.as_ref().is_none_or(|job| job.0.is_finished())
+                {
+                    next_discovery = Instant::now() + Duration::from_secs(180);
+                    let mut candidate = Robot::cloud(client.clone(), info.clone());
+                    let send = discovery_tx.clone();
+                    pending_discovery = Some(ScopedJob(tokio::spawn(async move {
+                        if matches!(tokio::time::timeout(Duration::from_secs(35), candidate.discover(&Default::default())).await, Ok(Ok(_))) {
+                            let _ = send.send(candidate).await;
+                        }
+                    })));
+                }
                 if pending_status.as_ref().is_none_or(|job| job.0.is_finished()) {
                     let robot = Arc::clone(&robot);
                     let app = Arc::clone(app);
                     pending_status = Some(ScopedJob(tokio::spawn(async move {
                         match refresh_robot(&robot).await {
-                            Ok(status) if status.state.is_some() => publish_status(&app, epoch, &robot, &status, true),
-                            _ => { app.update(epoch, |live| live.snapshot["connection"] = json!("stale")); }
+                            Ok(status) => publish_status(&app, epoch, &robot, &status, Some("http")),
+                            Err(error) => {
+                                app.update(epoch, |live| {
+                                    let failure = error.downcast_ref::<dreame_cloud::Error>().map(recovery::failure);
+                                    let no_ack = matches!(error.downcast_ref::<dreame_cloud::Error>(), Some(dreame_cloud::Error::NoAck));
+                                    live.snapshot["freshness"]["http"] = json!(if no_ack { "online" } else { failure.unwrap_or("cloud") });
+                                    if no_ack { live.snapshot["freshness"]["httpAt"] = json!(timestamp()); }
+                                    if failure == Some("authorization") {
+                                        live.snapshot["connection"] = json!("reauthRequired");
+                                    } else if live.snapshot["freshness"]["robotAt"].as_u64()
+                                        .is_none_or(|seen| timestamp().saturating_sub(seen) > 90_000)
+                                    {
+                                        live.snapshot["connection"] = json!("stale");
+                                    }
+                                });
+                            }
                         }
                     })));
+                }
+            }
+            Some(candidate) = discovery_rx.recv() => {
+                if let Ok(_gate) = app.commands.try_lock() {
+                    let candidate = Arc::new(candidate);
+                    let detected = maps::map_version(&candidate);
+                    if detected != version {
+                        version = detected;
+                        tracker = maps::LiveMap::new(version);
+                        last_frame = None;
+                        pending_progress = None;
+                        pending_map = None;
+                        maps_tick.reset_immediately();
+                    }
+                    pending_status = None;
+                    events = candidate.events().ok();
+                    robot = candidate;
+                    app.update(epoch, |live| {
+                        live.robot = Some(robot.clone());
+                        live.snapshot["freshness"]["capabilities"] = json!(true);
+                        live.snapshot["freshness"]["mqtt"] = json!("unknown");
+                    });
+                    refresh_tick.reset_immediately();
                 }
             }
             Some(floors) = floor_receiver.recv() => {
@@ -398,9 +504,11 @@ async fn run_worker(app: &App, epoch: u64, client: Arc<CloudClient>, id: Uuid, i
                 if !app.update(epoch, |live| {
                     live.geometry = changed;
                     live.snapshot["maps"] = json!(listing);
+                    live.snapshot["freshness"]["geometryAt"] = json!(timestamp());
                     let id = active_id.map(|n| n.to_string());
                     if changed_floor || applied {
                         live.snapshot["live"] = json!(current);
+                        live.snapshot["freshness"]["progressAt"] = if applied { json!(timestamp()) } else { Value::Null };
                     }
                     live.snapshot["activeMap"] = json!(id);
                 }) { break }
@@ -410,12 +518,12 @@ async fn run_worker(app: &App, epoch: u64, client: Arc<CloudClient>, id: Uuid, i
                     last_frame = Some(Instant::now());
                     app.update(epoch, |live| {
                         live.snapshot["live"] = json!(tracker.view(floor));
-                        live.snapshot["updatedAt"] = json!(timestamp());
+                        live.snapshot["freshness"]["progressAt"] = json!(timestamp());
                     });
                 }
             }
             event = next_event(&mut events) => match event {
-                Some(Event::Status { status, .. }) => publish_status(app, epoch, &robot, &status, true),
+                Some(Event::Status { status, .. }) => publish_status(app, epoch, &robot, &status, Some("mqtt")),
                 Some(Event::MapFrame(frame)) => {
                     if frame.trailer.curid.as_ref().is_some_and(|id| Some(id.value) != active_id)
                         && last_floor_read.is_none_or(|time| time.elapsed() > Duration::from_secs(12))
@@ -426,19 +534,20 @@ async fn run_worker(app: &App, epoch: u64, client: Arc<CloudClient>, id: Uuid, i
                         last_frame = Some(Instant::now());
                         app.update(epoch, |live| {
                             live.snapshot["live"] = json!(tracker.view(id));
-                            live.snapshot["updatedAt"] = json!(timestamp());
+                            live.snapshot["freshness"]["progressAt"] = json!(timestamp());
                         });
                     }
                 }
                 Some(Event::Connection(ConnectionState::Connected)) => {
+                    app.update(epoch, |live| live.snapshot["freshness"]["mqtt"] = json!("online"));
                     refresh_tick.reset_immediately();
                 }
                 Some(Event::Connection(ConnectionState::Waiting { .. } | ConnectionState::Stopped)) => {
-                    app.update(epoch, |live| live.snapshot["connection"] = json!("stale"));
+                    app.update(epoch, |live| live.snapshot["freshness"]["mqtt"] = json!("reconnecting"));
                 }
                 None => {
                     events = None;
-                    app.update(epoch, |live| live.snapshot["connection"] = json!("stale"));
+                    app.update(epoch, |live| live.snapshot["freshness"]["mqtt"] = json!("offline"));
                 }
                 _ => {}
             },
@@ -473,14 +582,20 @@ fn publish_status(
     epoch: u64,
     robot: &Robot,
     status: &dreame_model::Status,
-    connected: bool,
+    source: Option<&'static str>,
 ) {
     let fields = commands::snapshot(robot, status);
     app.update(epoch, |live| {
         if let (Some(target), Value::Object(fields)) = (live.snapshot.as_object_mut(), fields) {
             target.extend(fields);
-            if connected {
-                target.insert("connection".into(), json!("online"));
+        }
+        if let Some(source) = source {
+            live.snapshot["freshness"][source] = json!("online");
+            let seen = if source == "http" { "httpAt" } else { "mqttAt" };
+            live.snapshot["freshness"][seen] = json!(timestamp());
+            if status.state.is_some() && live.snapshot["connection"] != "reauthRequired" {
+                live.snapshot["freshness"]["robotAt"] = json!(timestamp());
+                live.snapshot["connection"] = json!("online");
             }
         }
     });
@@ -551,9 +666,11 @@ fn header_str(headers: &HeaderMap, key: axum::http::HeaderName) -> Option<&str> 
 
 async fn session(State(app): State<App>) -> Response {
     let snapshot = app.live.read().unwrap().snapshot.clone();
-    let mut response =
-        Json(json!({ "csrf": app.csrf, "devices": snapshot["devices"], "snapshot": snapshot }))
-            .into_response();
+    let mut response = Json(
+        json!({ "csrf": app.csrf, "devices": snapshot["devices"], "snapshot": snapshot,
+            "engineVersion": env!("CARGO_PKG_VERSION"), "apiVersion": 1 }),
+    )
+    .into_response();
     let cookie = format!(
         "dreame_local={}; HttpOnly; SameSite=Strict; Path=/api/v1",
         app.cookie
@@ -600,7 +717,9 @@ async fn login(State(app): State<App>, Json(input): Json<Credentials>) -> Api<Ve
         return Err(StatusCode::BAD_REQUEST);
     }
     let mut account = app.account.try_lock().map_err(|_| StatusCode::CONFLICT)?;
-    if account.client.is_some() {
+    if account.client.is_some()
+        && app.live.read().unwrap().snapshot["connection"] != "reauthRequired"
+    {
         return Err(StatusCode::CONFLICT);
     }
     if account
@@ -719,11 +838,43 @@ async fn get_map(State(app): State<App>, Path(id): Path<i64>) -> Api<Value> {
         .ok_or(StatusCode::NOT_FOUND)
 }
 
+fn known_view(app: &App, device: Uuid, id: i64) -> Result<(), StatusCode> {
+    let live = app.live.read().unwrap();
+    if live.selected_device() != Some(device) || !live.geometry.contains_key(&id) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    Ok(())
+}
+
+async fn get_view(
+    State(app): State<App>,
+    Path((device, id)): Path<(Uuid, i64)>,
+) -> Api<Option<views::View>> {
+    known_view(&app, device, id)?;
+    views::read(&app.data_dir, device, id)
+        .map(Json)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+async fn save_view(
+    State(app): State<App>,
+    Path((device, id)): Path<(Uuid, i64)>,
+    Json(view): Json<views::View>,
+) -> Api<views::View> {
+    known_view(&app, device, id)?;
+    if !view.valid() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    views::save(&app.data_dir, device, id, &view).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(view))
+}
+
 async fn diagnostics(State(app): State<App>) -> Json<Value> {
     let live = app.live.read().unwrap();
     let status = &live.snapshot;
     Json(json!({
         "engineVersion": env!("CARGO_PKG_VERSION"), "connection": status["connection"],
+        "freshness": status["freshness"], "recovery": status["recovery"],
         "model": status["device"]["model"], "firmware": status["device"]["firmware"],
         "supportedModes": status["modes"], "supportedRoutes": status["routes"], "reportedRoute": status["route"],
         "reportedWater": status["water"], "reportedWetness": status["wetness"],
@@ -775,7 +926,13 @@ async fn camera_diagnostics(State(app): State<App>) -> Api<Value> {
         Ok(Err(_)) => return Err(StatusCode::BAD_GATEWAY),
         Err(_) => return Err(StatusCode::GATEWAY_TIMEOUT),
     };
-    Ok(Json(camera_diagnostic_summary(&reply, cached.as_ref())))
+    let mut summary = camera_diagnostic_summary(&reply, cached.as_ref());
+    summary["model"] = json!(link.device.model);
+    summary["firmware"] = json!(link.device.firmware);
+    if summary["provider"].is_null() && link.device.model == "dreame.vacuum.r2253w" {
+        summary["candidateProvider"] = json!("alibaba");
+    }
+    Ok(Json(summary))
 }
 
 fn camera_diagnostic_summary(reply: &Value, cached_vendor: Option<&Value>) -> Value {
@@ -1112,11 +1269,43 @@ async fn issue(State(app): State<App>, Json(input): Json<CommandRequest>) -> Api
             return entry.receipt.unwrap_or(Err(StatusCode::CONFLICT)).map(Json);
         }
     }
+    if app
+        .journal
+        .get(input.id)
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .is_some()
+    {
+        return Err(StatusCode::CONFLICT);
+    }
     let guard = Arc::clone(&app);
     // Keep processing even if the initiating tab closed after the request was dispatched.
     tokio::spawn(async move { execute(&guard, input).await })
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+}
+
+async fn command_receipt(State(app): State<App>, Path(id): Path<Uuid>) -> Api<Value> {
+    let device = app.live.read().unwrap().selected_device();
+    let entry = app
+        .journal
+        .get(id)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .filter(|entry| Some(entry.device_id) == device)
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let status = if let Some(outcome) = entry.outcome {
+        json!(outcome)
+    } else if entry.rejected {
+        json!("rejected")
+    } else {
+        let pending = app
+            .receipts
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|item| item.id == id && item.receipt.is_none());
+        json!(if pending { "pending" } else { "unknown" })
+    };
+    Ok(Json(json!({ "id": id, "status": status })))
 }
 
 async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
@@ -1199,6 +1388,22 @@ async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
         {
             return Err(StatusCode::CONFLICT);
         }
+        app.journal
+            .reserve(
+                input.id,
+                &journal::Entry {
+                    device_id: input.device_id,
+                    outcome: None,
+                    rejected: false,
+                },
+            )
+            .map_err(|error| {
+                if error.kind() == std::io::ErrorKind::AlreadyExists {
+                    StatusCode::CONFLICT
+                } else {
+                    StatusCode::SERVICE_UNAVAILABLE
+                }
+            })?;
         receipts.push_back(Recorded {
             id: input.id,
             device_id: input.device_id,
@@ -1215,6 +1420,20 @@ async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
             status,
         })
         .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY);
+    if app
+        .journal
+        .finish(
+            input.id,
+            &journal::Entry {
+                device_id: input.device_id,
+                outcome: receipt.ok().map(|receipt| receipt.status),
+                rejected: receipt.is_err(),
+            },
+        )
+        .is_err()
+    {
+        eprintln!("Could not update the command receipt");
+    }
     if receipt.is_ok() && matches!(input.command, commands::Request::EditMap { .. }) {
         app.map_updates.send_modify(|n| *n += 1);
     }
@@ -1241,7 +1460,7 @@ async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
             }
         };
         if let Ok(Ok(status)) = tokio::time::timeout(Duration::from_secs(3), read_after).await {
-            publish_status(&app, epoch, &robot, &status, false);
+            publish_status(&app, epoch, &robot, &status, None);
         }
     });
     receipt.map(Json)
@@ -1295,12 +1514,16 @@ async fn web(State(app): State<App>, req: Request) -> Response {
 
 fn routes(app: App) -> Router {
     Router::new()
+        .route("/health", get(|| async { Json(json!({
+            "service": "dreame-bridge", "version": env!("CARGO_PKG_VERSION"), "apiVersion": 1
+        })) }))
         .route("/api/v1/session", get(session))
         .route("/api/v1/events", get(events))
         .route("/api/v1/login", post(login))
         .route("/api/v1/logout", post(logout))
         .route("/api/v1/device", post(select_device))
         .route("/api/v1/maps/{id}", get(get_map))
+        .route("/api/v1/devices/{device}/maps/{id}/view", get(get_view).post(save_view))
         .route("/api/v1/history", get(get_history))
         .route("/api/v1/history/{id}/map", get(get_history_map))
         .route(
@@ -1312,6 +1535,7 @@ fn routes(app: App) -> Router {
         .route("/api/v1/diagnostics", get(diagnostics))
         .route("/api/v1/diagnostics/camera", get(camera_diagnostics))
         .route("/api/v1/commands", post(issue))
+        .route("/api/v1/commands/{id}", get(command_receipt))
         .fallback(web)
         .layer(DefaultBodyLimit::max(8192))
         .layer(middleware::from_fn_with_state(app.clone(), protected))
@@ -1537,12 +1761,17 @@ async fn main() -> anyhow::Result<()> {
         web_dir.join("index.html").is_file(),
         "web assets are missing; run npm run build or specify DREAME_WEB_DIR"
     );
-    let data_dir = std::env::var_os("LOCALAPPDATA")
+    let data_dir = std::env::var_os("DREAME_DATA_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("DreameWebControl");
+        .unwrap_or_else(|| {
+            std::env::var_os("LOCALAPPDATA")
+                .map(PathBuf::from)
+                .unwrap_or_else(std::env::temp_dir)
+                .join("DreameWebControl")
+        });
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
     let app = Bridge::new(listener.local_addr()?.to_string(), web_dir, data_dir);
+    app.journal.prune();
     tokio::spawn(restore(Arc::clone(&app)));
     println!("Dreame Web Control available at http://{}", app.addr);
     axum::serve(listener, routes(app)).await?;

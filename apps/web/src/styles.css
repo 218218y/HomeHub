@@ -78,6 +78,8 @@ h1 { font-size: clamp(28px, 3.08vw, 47px); letter-spacing: -.047em; line-height:
 .dashboard.collapsed { grid-template-columns: minmax(0,1fr) 160px; }
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); min-width: 0; }
 .map-card, .controls { display: flex; flex-direction: column; }
+.map-card:fullscreen { width: 100%; height: 100%; padding: 10px; border-radius: 0; background: #fff; overflow: auto; }
+.map-stale { color: #8b5f22; }
 .map-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; }
 .map-status { display: grid; gap: 3px; }
 .map-status-caption { color: var(--muted); font-size: 10px; font-weight: 630; }
@@ -105,7 +107,8 @@ select { color: inherit; }
 .map-canvas:active { cursor: grabbing; }
 .drawing .map-canvas { cursor: crosshair; }
 .orientation { position: absolute; z-index: 1; right: 12px; top: 12px; display: flex; gap: 5px; align-items: center; justify-content: center;
-  background: #ffffffed; border: 1px solid #e4ebe3; border-radius: 7px; padding: 4px 7px; color: #456657; font-size: 11px; pointer-events: none; }
+  background: #ffffffed; border: 1px solid #e4ebe3; border-radius: 7px; padding: 4px 7px; color: #456657; font-size: 11px; cursor: pointer; }
+.orientation:hover { background: #f2f7f4; }
 .orientation span { font-size: 13px; }
 .map-tools { position: absolute; bottom: 12px; left: 12px; display: grid; gap: 6px; }
 .dashboard .map-card:has(.map-editor) .map-tools { left: auto; right: 12px; }
@@ -220,6 +223,8 @@ button.control-state[data-phase="paused"]:not(:disabled):hover { background: #f5
 .room-choices { display: flex; flex-wrap: wrap; gap: 5px; }
 .room-choices button { background: white; border: 1px solid var(--line); border-radius: 12px; font-size: 11px; padding: 3px 7px; }
 .room-choices button[aria-pressed="true"] { color: var(--green); border-color: #a4c9b1; background: var(--green-tint); }
+.room-choices button b { display: inline-block; margin-inline-end: 4px; font-size: 10px; min-width: 1ch; }
+.room-choices button[draggable="true"] { cursor: grab; }
 .action-group { display: grid; gap: 8px; padding: 12px 14px 14px; margin-top: auto; }
 .dashboard-station { display: grid; grid-template-columns: repeat(auto-fit, minmax(86px, 1fr)); gap: 5px; }
 .dashboard-station .secondary-button { min-height: 30px; padding: 4px 7px; font-size: 11px; }

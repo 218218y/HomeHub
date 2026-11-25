@@ -103,5 +103,9 @@ export function editDemoMap(map: MapData, edit: MapEdit): MapData {
     case 'noGo': return { ...map, noGo: [...map.noGo, edit.bounds] };
     case 'noMop': return { ...map, noMop: [...(map.noMop ?? []), edit.bounds] };
     case 'wall': return { ...map, walls: [...map.walls, edit.points] };
+    case 'removeRestriction': {
+      const key = edit.restriction === 'wall' ? 'walls' : edit.restriction;
+      return { ...map, [key]: (map[key] ?? []).filter((_, index) => index !== edit.index) };
+    }
   }
 }

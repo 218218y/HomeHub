@@ -1,6 +1,12 @@
 export type Point = [number, number];
 export type Bounds = [number, number, number, number];
 export type Pose = { x: number; y: number; angle: number };
+export type MapPreference = { zoom: number; offset: Point; rotation: number };
+export type CameraDiagnostic = {
+  model: string; firmware: string; provider: 'alibaba' | 'agora' | 'tencent' | null;
+  candidateProvider?: 'alibaba'; providerSource: 'robot' | 'cloudCache' | null;
+  providerReadCode: number | null; providerInitialized: boolean | null; cameraStatusReadable: boolean;
+};
 export type Room = {
   id: number; name: string; type?: number; nameIndex?: number; center: Point; order?: number;
 };
@@ -32,12 +38,17 @@ export type DeviceSwitch = 'childLock' | 'carpetBoost' | 'resumeCleaning' | 'cus
 export type DeviceSettings = { volume?: number | null } & Partial<Record<DeviceSwitch, boolean | null>>;
 export type DeviceSetting = { kind: 'volume' | 'autoEmptyFrequency'; value: number } | { kind: DeviceSwitch; value: boolean };
 export type Consumable = { id: number; name: string; percent?: number | null; hours?: number | null; canReset: boolean };
+export type RestrictionKind = 'noGo' | 'noMop' | 'wall';
 export type MapEdit =
   | { kind: 'renameRoom'; roomId: number; name: string }
   | { kind: 'noGo' | 'noMop'; bounds: Bounds }
-  | { kind: 'wall'; points: Bounds };
+  | { kind: 'wall'; points: Bounds }
+  | { kind: 'removeRestriction'; restriction: RestrictionKind; index: number };
 export type Snapshot = {
-  connection: 'signedOut' | 'selectDevice' | 'connecting' | 'online' | 'stale';
+  connection: 'signedOut' | 'selectDevice' | 'connecting' | 'online' | 'stale' | 'reconnecting' | 'reauthRequired';
+  recovery?: { reason: 'network' | 'cloud'; nextAttemptAt: number };
+  freshness?: { http: string; mqtt: string; httpAt?: number; mqttAt?: number; robotAt?: number;
+    geometryAt?: number; progressAt?: number | null; capabilities?: boolean };
   device?: Device; devices?: Device[]; phase: Phase; battery?: number; charging?: boolean;
   area?: number; minutes?: number; updatedAt?: number; warning?: number | null; faults?: FaultAlert[];
   mode?: Mode; modes: Mode[]; suction?: Level; suctionLevels: Level[];

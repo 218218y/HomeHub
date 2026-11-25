@@ -1,45 +1,159 @@
-param([switch] $Uninstall, [switch] $NoStartup, [switch] $NoLaunch)
+param(
+    [switch] $Uninstall, [switch] $Rollback, [switch] $NoStartup, [switch] $NoLaunch,
+    [switch] $NoIntegration, [switch] $RemoveAccountData
+)
 $ErrorActionPreference = 'Stop'
-$target = Join-Path $env:LOCALAPPDATA 'Programs\DreameWebControl'
+if (($Uninstall -and $Rollback) -or ($RemoveAccountData -and !$Uninstall)) {
+    throw 'Choose one operation. Account data can only be removed during uninstall.'
+}
+$programs = Join-Path $env:LOCALAPPDATA 'Programs'
+$target = Join-Path $programs 'DreameWebControl'
+$previous = Join-Path $programs 'DreameWebControl.previous'
+$stage = Join-Path $programs ('DreameWebControl.stage-' + [guid]::NewGuid().ToString('N'))
+$retired = Join-Path $programs ('DreameWebControl.retired-' + [guid]::NewGuid().ToString('N'))
+$engine = Join-Path $target 'DreameBridge.exe'
+$launcher = Join-Path $target 'start.ps1'
 $startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'Dreame Web Control.lnk'
 $desktop = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Dreame Web Control.lnk'
-$engine = Join-Path $target 'DreameBridge.exe'
-$source = Join-Path $PSScriptRoot 'DreameBridge.exe'
-if (-not $Uninstall -and (-not (Test-Path -LiteralPath $source) -or -not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'dist\index.html')))) {
-    throw 'Extract the complete Windows package before installing.'
-}
-if (-not $Uninstall -and $engine -eq $source) { throw 'Run Install.cmd from the extracted download, outside the installation folder.' }
-Get-Process -Name DreameBridge -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $engine } | Stop-Process
-if ($Uninstall) {
-    foreach ($file in $startup, $desktop) {
-        if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
-    }
-    if (Test-Path -LiteralPath $target) {
-        $folder = Get-Item -LiteralPath $target -Force
-        if ($folder.FullName -ne [IO.Path]::GetFullPath($target) -or ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            throw 'Unexpected installation directory.'
-        }
-        Set-Location -LiteralPath $env:LOCALAPPDATA
-        Remove-Item -LiteralPath $folder.FullName -Recurse -Force
-    }
-    Write-Host 'Dreame Web Control is stopped and its shortcuts were removed. The protected account data is in LocalAppData\DreameWebControl.'
-    return
-}
-New-Item -ItemType Directory -Path $target -Force | Out-Null
-foreach ($name in 'DreameBridge.exe', 'dist', 'licenses', 'docs', 'start.ps1', 'install.ps1', 'measure.ps1', 'Uninstall.cmd', 'README.md', 'config.example.env') {
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $target -Recurse -Force
-}
-$launcher = Join-Path $target 'start.ps1'
 $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$shell = New-Object -ComObject WScript.Shell
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$taskName = 'Dreame Web Control ' + $identity.User.Value
+
+function Assert-Child([string] $path, [string] $parent) {
+    $full = [IO.Path]::GetFullPath($path)
+    if ([IO.Path]::GetDirectoryName($full) -ne [IO.Path]::GetFullPath($parent)) {
+        throw 'Unexpected installation directory.'
+    }
+    if (Test-Path -LiteralPath $full) {
+        $item = Get-Item -LiteralPath $full -Force
+        if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Unexpected installation directory type.'
+        }
+    }
+}
+
+function Remove-Tree([string] $path, [string] $parent) {
+    Assert-Child $path $parent
+    if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+}
+
+function Move-Release([string] $from, [string] $to) {
+    Assert-Child $from $programs
+    Assert-Child $to $programs
+    if (Test-Path -LiteralPath $to) { throw 'Release destination already exists.' }
+    Move-Item -LiteralPath $from -Destination $to
+}
+
+function Stop-Bridge {
+    if (!$NoIntegration -and (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)) {
+        Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    }
+    $running = @(Get-Process -Name DreameBridge -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $engine })
+    foreach ($process in $running) {
+        Stop-Process -Id $process.Id -ErrorAction SilentlyContinue
+        if (!$process.WaitForExit(5000)) { throw 'The installed bridge did not stop.' }
+    }
+}
+
 function Write-Shortcut([string] $path, [string] $extra) {
+    $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut($path)
     $shortcut.TargetPath = $powershell
-    $shortcut.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$launcher`" -Background $extra"
+    $shortcut.Arguments = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}" -Background {1}' -f $launcher, $extra
     $shortcut.WorkingDirectory = $target
     $shortcut.Save()
 }
-Write-Shortcut $desktop ''
-if (-not $NoStartup) { Write-Shortcut $startup '-NoBrowser' }
-elseif (Test-Path -LiteralPath $startup) { Remove-Item -LiteralPath $startup -Force }
-if (-not $NoLaunch) { & $launcher -Background }
+
+New-Item -ItemType Directory -Path $programs -Force | Out-Null
+Assert-Child $programs $env:LOCALAPPDATA
+Assert-Child $target $programs
+Assert-Child $previous $programs
+Push-Location -LiteralPath $programs
+try {
+    if ($Uninstall) {
+        Stop-Bridge
+        if (!$NoIntegration) {
+            Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+            foreach ($file in $startup, $desktop) {
+                if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
+            }
+        }
+        Remove-Tree $target $programs
+        Remove-Tree $previous $programs
+        if ($RemoveAccountData) { Remove-Tree (Join-Path $env:LOCALAPPDATA 'DreameWebControl') $env:LOCALAPPDATA }
+        Write-Host 'Dreame Web Control was removed.'
+        return
+    }
+
+    if ($Rollback) {
+        if (!(Test-Path -LiteralPath (Join-Path $previous 'DreameBridge.exe'))) { throw 'No previous release is available.' }
+        Stop-Bridge
+        if (Test-Path -LiteralPath $target) { Move-Release $target $stage }
+        try {
+            Move-Release $previous $target
+        } catch {
+            if (Test-Path -LiteralPath $stage) { Move-Release $stage $target }
+            throw
+        }
+        if (Test-Path -LiteralPath $stage) { Move-Release $stage $previous }
+    } else {
+        if ($PSScriptRoot -eq $target) { throw 'Run Install.cmd from the extracted download.' }
+        $files = 'DreameBridge.exe', 'dist', 'licenses', 'docs', 'start.ps1', 'install.ps1', 'measure.ps1',
+            'Install.cmd', 'Uninstall.cmd', 'README.md', 'config.example.env'
+        if (!(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'dist\index.html'))) { throw 'Extract the complete Windows package.' }
+        New-Item -ItemType Directory -Path $stage | Out-Null
+        try {
+            foreach ($name in $files) {
+                Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $stage -Recurse
+            }
+            if (!(Test-Path -LiteralPath (Join-Path $stage 'DreameBridge.exe') -PathType Leaf)) {
+                throw 'The staged release is incomplete.'
+            }
+            Stop-Bridge
+            if (Test-Path -LiteralPath $previous) { Move-Release $previous $retired }
+            try {
+                if (Test-Path -LiteralPath $target) { Move-Release $target $previous }
+                Move-Release $stage $target
+            } catch {
+                if (!(Test-Path -LiteralPath $target) -and (Test-Path -LiteralPath $previous)) { Move-Release $previous $target }
+                if (Test-Path -LiteralPath $retired) { Move-Release $retired $previous }
+                throw
+            }
+            Remove-Tree $retired $programs
+        } finally {
+            Remove-Tree $stage $programs
+        }
+    }
+
+    $supervised = $false
+    if (!$NoIntegration) {
+        Write-Shortcut $desktop ''
+        if (!$NoStartup -and (Select-String -LiteralPath $launcher -Pattern '\$Supervised' -Quiet)) {
+            try {
+                $action = New-ScheduledTaskAction -Execute $powershell -WorkingDirectory $target -Argument (
+                    '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}" -Supervised -NoBrowser' -f $launcher)
+                $trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name
+                $principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Limited
+                $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) `
+                    -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+                Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+                $supervised = $true
+            } catch {
+                Write-Warning 'Task Scheduler was unavailable. The Startup shortcut will be used.'
+            }
+        }
+        if (!$supervised) { Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue }
+        if (!$NoStartup -and !$supervised) { Write-Shortcut $startup '-NoBrowser' }
+        elseif (Test-Path -LiteralPath $startup) { Remove-Item -LiteralPath $startup -Force }
+    }
+    if (!$NoLaunch) {
+        if ($supervised) {
+            Start-ScheduledTask -TaskName $taskName
+            Start-Sleep -Seconds 1
+        }
+        & $launcher -Background
+    }
+    if (Test-Path -LiteralPath $previous) {
+        Write-Host 'A previous release is available. Run install.ps1 -Rollback to restore it.'
+    }
+} finally { Pop-Location }

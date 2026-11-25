@@ -1,3 +1,4 @@
+param([ValidatePattern('^\d+\.\d+\.\d+$')][string] $Version)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $artifact = Join-Path $root 'artifacts'
@@ -17,7 +18,7 @@ try {
     foreach ($file in 'install.ps1','start.ps1','measure.ps1','Install.cmd','Uninstall.cmd') {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $stage
     }
-    $zip = Join-Path $artifact "$name.zip"
+    $zip = Join-Path $artifact $(if ($Version) { "$name-$Version.zip" } else { "$name.zip" })
     $draft = Join-Path $scratch "$name.zip"
     Compress-Archive -LiteralPath $stage -DestinationPath $draft
     Move-Item -LiteralPath $draft -Destination $zip -Force

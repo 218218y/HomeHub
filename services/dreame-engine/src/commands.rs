@@ -601,7 +601,7 @@ enum Verify {
     Station(SelfWashBaseStatus),
     Property(PropId, RawValue),
     Route(&'static str, i64, Status),
-    MapEdit(i64, dreame::mapedit::Edit),
+    MapEdit(i64, maps::VerifyEdit),
     Consumable(Consumable, ConsumableLife),
     Ack,
 }
@@ -913,7 +913,7 @@ fn property(command: Command) -> (Command, Verify) {
     (command, verify)
 }
 
-#[derive(Clone, Copy, serde::Serialize)]
+#[derive(Clone, Copy, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Outcome {
     Accepted,
@@ -937,11 +937,14 @@ pub async fn execute(
             "this command cannot replace a task"
         );
         // Validate the requested settings or map selection before ending any work.
-        tokio::time::timeout(Duration::from_secs(12), prepare(robot, request, true)).await??;
-        anyhow::ensure!(!stop.has_changed().unwrap_or(true), "interrupted by stop");
+        tokio::select! {
+            biased;
+            _ = stop.changed() => anyhow::bail!("interrupted by stop"),
+            result = tokio::time::timeout(Duration::from_secs(12), prepare(robot, request, true)) => { result??; }
+        }
     }
     if explicit_stop || interrupt {
-        let Some(stopped) = cancel_work(robot).await else {
+        let Some(stopped) = cancel_work(robot, (!explicit_stop).then_some(&mut stop)).await else {
             return Ok(Outcome::StopUnconfirmed);
         };
         if explicit_stop || (matches!(request, Request::Dock) && phase(&stopped) == "docked") {
@@ -980,6 +983,7 @@ pub async fn execute(
         3
     };
     let verification = tokio::select! {
+        biased;
         _ = stop.changed() => None,
         result = tokio::time::timeout(Duration::from_secs(verify_seconds), verify_after(robot, verify)) => result.ok(),
     };
@@ -1010,11 +1014,17 @@ fn cancel_action(s: &Status) -> Option<CancelAction> {
     }
 }
 
-async fn cancel_work(robot: &Robot) -> Option<Status> {
-    let status = tokio::time::timeout(Duration::from_secs(4), fresh(robot, ACTIVITY))
-        .await
-        .ok()?
-        .ok()?;
+async fn cancel_work(
+    robot: &Robot,
+    mut stop: Option<&mut tokio::sync::watch::Receiver<u64>>,
+) -> Option<Status> {
+    let status = until_stop(
+        &mut stop,
+        tokio::time::timeout(Duration::from_secs(4), fresh(robot, ACTIVITY)),
+    )
+    .await?
+    .ok()?
+    .ok()?;
     let observes_task = status.task_status.is_some() || robot.status().task_status.is_some();
     let observes_station =
         status.station.self_wash_base.is_some() || robot.status().station.self_wash_base.is_some();
@@ -1023,6 +1033,12 @@ async fn cancel_work(robot: &Robot) -> Option<Status> {
     let mut deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     let mut current = Some(status);
     loop {
+        if stop
+            .as_ref()
+            .is_some_and(|stop| stop.has_changed().unwrap_or(true))
+        {
+            return None;
+        }
         if let Some(status) = current {
             if free_for_work(&status)
                 && (!observes_task || status.task_status.is_some())
@@ -1056,12 +1072,45 @@ async fn cancel_work(robot: &Robot) -> Option<Status> {
         if tokio::time::Instant::now() >= deadline {
             return None;
         }
-        tokio::time::sleep(Duration::from_millis(650)).await;
-        current = tokio::time::timeout_at(deadline, fresh(robot, ACTIVITY))
-            .await
-            .ok()
-            .and_then(Result::ok);
+        current = until_stop(&mut stop, async {
+            tokio::time::sleep(Duration::from_millis(650)).await;
+            tokio::time::timeout_at(deadline, fresh(robot, ACTIVITY)).await
+        })
+        .await?
+        .ok()
+        .and_then(Result::ok);
     }
+}
+
+async fn until_stop<T>(
+    stop: &mut Option<&mut tokio::sync::watch::Receiver<u64>>,
+    work: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    match stop {
+        Some(stop) => tokio::select! {
+            biased;
+            _ = stop.changed() => None,
+            result = work => Some(result),
+        },
+        None => Some(work.await),
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn stop_preempts_a_pending_verification_read() {
+    let (sender, mut receiver) = tokio::sync::watch::channel(0_u64);
+    let task = tokio::spawn(async move {
+        until_stop(&mut Some(&mut receiver), std::future::pending::<()>()).await
+    });
+    sender.send_replace(1);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(1), task)
+            .await
+            .unwrap()
+            .unwrap(),
+        None
+    );
 }
 
 pub(crate) async fn send_once(robot: &Robot, command: &Command) -> anyhow::Result<Option<i64>> {

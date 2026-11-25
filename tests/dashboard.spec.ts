@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { Bounds, Point } from '../packages/api-contracts';
 import { emptySnapshot } from '../packages/api-contracts';
 import { mapTransform, orderedBounds } from '../packages/map-renderer/transform';
+import { demoMaps } from '../apps/web/src/demo';
 
 test('map transforms round-trip through each rotation, resize, zoom and pan', () => {
   const bounds: Bounds = [-6500, -10104, 3094, 8412];
@@ -34,7 +35,7 @@ test('Hebrew demo switches routes without changing water, and drives the cleanin
   expect(area!.y).toBeLessThan(duration!.y);
   await expect(page.locator('.map-header .map-status')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Dreame L20 Ultra' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'מסך מלא' })).toHaveCount(0);
+  await expect(page.locator('.map-header').getByRole('button', { name: 'מסך מלא' })).toHaveCount(0);
   await expect(page.locator('.map-label')).toHaveText('מצב הדגמה');
   await expect(page.locator('.map-footer time')).toHaveText(/\d\d:\d\d/);
   const sequence = page.getByRole('button', { name: 'שטיפה אחרי שאיבה', exact: true });
@@ -413,6 +414,13 @@ test('map edits preview, confirm and update names and restrictions in the demo',
   await dialog.getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
   await expect(page.locator('.zone-edit-draft')).toHaveCount(0);
   await expect(page.locator('.map-canvas .no-mop')).toBeVisible();
+  await page.getByRole('button', { name: 'עריכת מפה' }).click();
+  await page.getByRole('button', { name: 'מחיקת הגבלה' }).click();
+  await page.getByLabel('בחירת הגבלה למחיקה').selectOption({ label: 'אזור ללא שטיפה · 1' });
+  await expect(page.locator('.map-canvas .zone-draft')).toBeVisible();
+  await page.getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+  await dialog.getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+  await expect(page.locator('.map-canvas .no-mop')).toHaveCount(0);
 });
 
 test('robot settings fit the desktop and persist in the demo', async ({ page }) => {
@@ -478,6 +486,73 @@ test('zoom and pan survive reopening and reset restores the fitted view', async 
   await page.getByRole('button', { name: 'איפוס תצוגה' }).click();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dreame.mapView.demo.main')!)))
     .toEqual({ zoom: 1, rotation: 0, offset: [0, 0] });
+});
+
+test('a live map keeps the last revision visible during failed loads and retries safely', async ({ page }) => {
+  const device = { id: 'map-robot', name: 'Test robot', model: 'test-map', firmware: '1' };
+  const snapshot = (revision: string) => ({ ...emptySnapshot, device, connection: 'online', phase: 'docked', activeMap: '1',
+    maps: [{ id: '1', name: 'Floor', revision }] });
+  let allowRevision = 'a';
+  let working = true;
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    window.EventSource = class {
+      onmessage?: (event: MessageEvent) => void;
+      forward = (event: Event) => this.onmessage?.(event as MessageEvent);
+      constructor() { window.addEventListener('mock-map', this.forward); }
+      close() { window.removeEventListener('mock-map', this.forward); }
+    } as unknown as typeof EventSource;
+  });
+  await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot: snapshot('a') } }));
+  await page.route('**/api/v1/maps/1', route => working
+    ? route.fulfill({ json: { ...demoMaps.main, id: '1', revision: allowRevision } })
+    : route.fulfill({ status: 503 }));
+  await page.route('**/api/v1/devices/map-robot/maps/1/view', route => route.fulfill({ json: { zoom: 1.3, rotation: 90, offset: [0, 0] } }));
+  await page.goto('/');
+  await expect(page.locator('.map-canvas')).toBeVisible();
+  await expect(page.locator('.orientation')).toContainText(`${(demoMaps.main.rotation + 90) % 360}°`);
+  working = false;
+  await page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-map', { data: JSON.stringify(value) })), snapshot('b'));
+  await expect(page.locator('.map-canvas')).toBeVisible();
+  await expect(page.getByText('מפה שמורה · ייתכן שאינה מעודכנת')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'עריכת מפה' })).toHaveCount(0);
+  const retry = page.getByRole('button', { name: 'ניסיון חוזר' });
+  await expect(retry).toBeVisible();
+  working = true;
+  allowRevision = 'b';
+  await retry.click();
+  await expect(page.getByText('מפה שמורה · ייתכן שאינה מעודכנת')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'עריכת מפה' })).toBeVisible();
+});
+
+test('map has independent resets, fullscreen and two-finger zoom', async ({ page }) => {
+  await page.goto('/');
+  const svg = page.locator('.map-canvas');
+  const orientation = page.locator('.orientation');
+  const before = await orientation.textContent();
+  await page.getByRole('button', { name: 'סיבוב ימינה' }).click();
+  await page.getByRole('button', { name: 'התקרבות' }).click();
+  await page.getByRole('button', { name: 'איפוס זווית' }).click();
+  await expect(orientation).toHaveText(before!);
+  const readZoom = () => page.evaluate(() => JSON.parse(localStorage.getItem('dreame.mapView.demo.main')!).zoom);
+  expect(await readZoom()).toBeGreaterThan(1);
+  await page.getByRole('button', { name: 'איפוס זום ומיקום' }).click();
+  expect(await readZoom()).toBe(1);
+  await page.getByRole('button', { name: 'מסך מלא', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => Boolean(document.fullscreenElement?.matches('.map-card')))).toBe(true);
+  await page.getByRole('button', { name: 'יציאה ממסך מלא' }).click();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
+  const cdp = await page.context().newCDPSession(page);
+  const box = (await svg.boundingBox())!;
+  const y = box.y + box.height * .50;
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [
+    { x: box.x + box.width * .4, y, id: 1 }, { x: box.x + box.width * .6, y, id: 2 },
+  ] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [
+    { x: box.x + box.width * .33, y, id: 1 }, { x: box.x + box.width * .67, y, id: 2 },
+  ] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect.poll(readZoom).toBeGreaterThan(1.3);
 });
 
 test('maintenance resets only the confirmed counter and history shows each job path', async ({ page }) => {
