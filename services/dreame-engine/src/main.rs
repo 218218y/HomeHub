@@ -1484,6 +1484,10 @@ async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
     }
     let updated_properties = match &input.command {
         commands::Request::Wetness { .. } => vec![commands::WETNESS],
+        commands::Request::Mode { .. } | commands::Request::CleanGenius { .. } => {
+            vec![commands::MODE, commands::ROUTE]
+        }
+        commands::Request::CleanGeniusMode { .. } => vec![commands::GENIUS_MODE, commands::ROUTE],
         commands::Request::Setting { setting } => vec![setting.property()],
         commands::Request::ResetConsumable { id } => {
             dreame_model::codec::consumables::Consumable::from_siid(*id)

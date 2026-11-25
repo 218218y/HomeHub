@@ -23,9 +23,9 @@ use std::{collections::HashSet, time::Duration};
 const STATE: PropId = PropId::new(2, 1);
 const SUCTION: PropId = PropId::new(4, 4);
 const WATER: PropId = PropId::new(4, 5);
-const MODE: PropId = PropId::new(4, 23);
-const ROUTE: PropId = PropId::new(4, 50);
-const GENIUS_MODE: PropId = PropId::new(28, 5);
+pub(crate) const MODE: PropId = PropId::new(4, 23);
+pub(crate) const ROUTE: PropId = PropId::new(4, 50);
+pub(crate) const GENIUS_MODE: PropId = PropId::new(28, 5);
 const STATION: PropId = PropId::new(4, 25);
 const TASK: PropId = PropId::new(4, 7);
 const CLEANING_PAUSED: PropId = PropId::new(4, 17);
@@ -567,6 +567,13 @@ fn genius_key(code: i64) -> &'static str {
     }
 }
 
+fn genius_write(code: i64) -> Command {
+    Command::write(
+        ROUTE,
+        AutoSwitchSettings::encode_single(keys::SMART_HOST, code),
+    )
+}
+
 pub fn snapshot(robot: &Robot, s: &Status) -> Value {
     let routes = route_options(s);
     let current = routes.as_ref().and_then(|r| {
@@ -636,6 +643,11 @@ enum Verify {
     State(&'static str),
     Station(SelfWashBaseStatus),
     Property(PropId, RawValue),
+    Mode {
+        expected: RawValue,
+        genius: Option<i64>,
+        already_set: bool,
+    },
     Route(&'static str, i64, Status),
     MapEdit(i64, maps::VerifyEdit),
     Consumable(Consumable, ConsumableLife),
@@ -741,10 +753,7 @@ async fn prepare(
                 _ => anyhow::bail!("unsupported CleanGenius level"),
             };
             (
-                Command::write(
-                    ROUTE,
-                    AutoSwitchSettings::encode_single(keys::SMART_HOST, code),
-                ),
+                genius_write(code),
                 Verify::Route(keys::SMART_HOST, code, status),
             )
         }
@@ -862,11 +871,17 @@ async fn prepare(
                 .into_iter()
                 .find(|m| mode_key(*m) == value)
                 .ok_or_else(|| anyhow::anyhow!("unsupported mode"))?;
-            property(wire::set_mop_mode(
-                &status.cleaning_mode.unwrap(),
-                chosen,
-                status.ctx.polarity,
-            )?)
+            let command =
+                wire::set_mop_mode(&status.cleaning_mode.unwrap(), chosen, status.ctx.polarity)?;
+            let Command::SetProperty { value, .. } = &command else {
+                unreachable!()
+            };
+            let verify = Verify::Mode {
+                expected: value.clone(),
+                genius: genius(&status),
+                already_set: mode(&status) == Some(chosen),
+            };
+            (command, verify)
         }
         Route { value } => {
             let route =
@@ -1031,13 +1046,52 @@ pub async fn execute(
             return Ok(Outcome::Verified);
         }
     }
-    let (command, verify) = tokio::select! {
+    let (mut command, mut verify) = tokio::select! {
         biased;
         _ = stop.changed() => anyhow::bail!("interrupted by stop"),
         result = tokio::time::timeout(Duration::from_secs(12), prepare(robot, request, false)) => result??,
     };
     if stop.has_changed().unwrap_or(true) {
         anyhow::bail!("interrupted by stop");
+    }
+    let switched_from_genius = matches!(
+        verify,
+        Verify::Mode {
+            genius: Some(1 | 2),
+            ..
+        }
+    );
+    if switched_from_genius {
+        let off_result =
+            tokio::time::timeout(Duration::from_secs(10), send_once(robot, &genius_write(0))).await;
+        if let Ok(Ok(Some(code))) = off_result {
+            anyhow::ensure!(code == 0, "robot refused to turn off CleanGenius");
+        }
+        // Re-read the switch and rebuild the manual write from the latest packed value.
+        let next = tokio::select! {
+            biased;
+            _ = stop.changed() => return Ok(Outcome::Unknown),
+            result = tokio::time::timeout(Duration::from_secs(8), prepare(robot, request, false)) => result,
+        };
+        let Ok(Ok((
+            new_command,
+            new_verify @ Verify::Mode {
+                genius: Some(0),
+                already_set,
+                ..
+            },
+        ))) = next
+        else {
+            return Ok(Outcome::Unknown);
+        };
+        if stop.has_changed().unwrap_or(true) {
+            return Ok(Outcome::Unknown);
+        }
+        if already_set {
+            return Ok(Outcome::Verified);
+        }
+        command = new_command;
+        verify = new_verify;
     }
     // Once sending starts, transport errors and timeouts can both mean the command ran.
     let code = match tokio::time::timeout(Duration::from_secs(12), send_once(robot, &command)).await
@@ -1049,10 +1103,16 @@ pub async fn execute(
                 Some(dreame_cloud::Error::Api { .. })
             ) =>
         {
+            if switched_from_genius {
+                return Ok(Outcome::Unknown);
+            }
             return Err(error);
         }
         _ => return Ok(Outcome::Unknown),
     };
+    if switched_from_genius && code.is_some_and(|code| code != 0) {
+        return Ok(Outcome::Unknown);
+    }
     anyhow::ensure!(
         code.is_none_or(|code| code == 0),
         "robot rejected the command"
@@ -1231,6 +1291,18 @@ async fn verify_after(robot: &Robot, verify: Verify) -> anyhow::Result<Verificat
             .raw
             .get(&id)
             .is_some_and(|actual| actual.as_i64() == value.as_i64()),
+        Verify::Mode {
+            expected,
+            genius: old_genius,
+            ..
+        } => {
+            let status = fresh(robot, &[MODE, ROUTE]).await?;
+            status
+                .raw
+                .get(&MODE)
+                .is_some_and(|actual| actual.as_i64() == expected.as_i64())
+                && (old_genius != Some(0) || genius(&status) == Some(0))
+        }
         Verify::State(expected) => {
             let status = fresh(robot, &[STATE]).await?;
             phase(&status) == expected || expected == "returning" && phase(&status) == "docked"
@@ -1409,6 +1481,111 @@ mod tests {
         assert_eq!(zone_water(&status, Some(5)), Some(WaterVolume::Low));
         status.update(MODE, &RawValue::Int(0x02_0a_01));
         assert_eq!(zone_water(&status, Some(32)), Some(WaterVolume::Medium));
+    }
+
+    #[tokio::test]
+    async fn a_manual_mode_requires_confirmed_genius_shutdown_and_preserves_packed_values() {
+        use dreame_cloud::http::BoxFuture;
+        use dreame_cloud::{
+            CloudClient, CloudConfig, DeviceInfo, HttpRequest, HttpResponse, HttpTransport, Region,
+        };
+        use std::sync::{Arc, Mutex};
+
+        struct ModeTransport {
+            writes: Mutex<Vec<(i64, Value)>>,
+            applies_off: bool,
+        }
+        impl HttpTransport for ModeTransport {
+            fn send(&self, req: HttpRequest) -> BoxFuture<'_, dreame_cloud::Result<HttpResponse>> {
+                Box::pin(async move {
+                    let reply = if req.path().ends_with("/oauth/token") {
+                        json!({"access_token":"test-access","refresh_token":"test-refresh"})
+                    } else {
+                        let payload: Value = serde_json::from_slice(&req.body).unwrap();
+                        let data = &payload["data"];
+                        let mut writes = self.writes.lock().unwrap();
+                        let result = match data["method"].as_str().unwrap() {
+                            "get_properties" => {
+                                let off = self.applies_off && !writes.is_empty();
+                                let packed = writes
+                                    .last()
+                                    .filter(|(id, _)| *id == 23)
+                                    .and_then(|(_, value)| value.as_i64())
+                                    .unwrap_or(if off { 0x020b00 } else { 0x020a00 });
+                                json!([
+                                    {"siid":2,"piid":1,"code":0,"value":State::Charging.code()},
+                                    {"siid":4,"piid":7,"code":0,"value":TaskStatus::Completed.code()},
+                                    {"siid":4,"piid":25,"code":0,"value":SelfWashBaseStatus::Idle.code()},
+                                    {"siid":4,"piid":23,"code":0,"value":packed},
+                                    {"siid":4,"piid":50,"code":0,"value":format!("[{{\"k\":\"SmartHost\",\"v\":{}}}]", if off {0} else {2})},
+                                ])
+                            }
+                            "set_properties" => {
+                                let property = &data["params"][0];
+                                writes.push((
+                                    property["piid"].as_i64().unwrap(),
+                                    property["value"].clone(),
+                                ));
+                                json!([{"code":0}])
+                            }
+                            method => panic!("unexpected method: {method}"),
+                        };
+                        json!({"code":0,"success":true,"data":{"result":result}})
+                    };
+                    Ok(HttpResponse {
+                        status: 200,
+                        body: serde_json::to_vec(&reply).unwrap(),
+                    })
+                })
+            }
+        }
+        for (applies_off, value, mode_writes) in [
+            (false, "sweepThenMop", 0),
+            (true, "both", 0),
+            (true, "sweepThenMop", 1),
+        ] {
+            let transport = Arc::new(ModeTransport {
+                writes: Default::default(),
+                applies_off,
+            });
+            let config = CloudConfig::default().with_transport(transport.clone());
+            let client =
+                CloudClient::login_with(config, Region::Eu, "test@example.invalid", "test")
+                    .await
+                    .unwrap();
+            let robot = Robot::cloud(
+                Arc::new(client),
+                DeviceInfo {
+                    did: "test".into(),
+                    model: "dreame.vacuum.r2253w".into(),
+                    firmware: "4.3.6_1639".into(),
+                    ..Default::default()
+                },
+            );
+            let (_signal, stop) = tokio::sync::watch::channel(0);
+            let receipt = execute(
+                &robot,
+                &Request::Mode {
+                    value: value.into(),
+                },
+                false,
+                stop,
+            )
+            .await
+            .unwrap();
+            assert!(if applies_off {
+                matches!(receipt, Outcome::Verified)
+            } else {
+                matches!(receipt, Outcome::Unknown)
+            });
+            let writes = transport.writes.lock().unwrap();
+            assert_eq!(writes.len(), 1 + mode_writes);
+            assert_eq!(writes[0].0, 50);
+            assert!(writes[0].1.as_str().unwrap().contains("SmartHost"));
+            if mode_writes == 1 {
+                assert_eq!(writes[1], (23, json!(0x020b03)));
+            }
+        }
     }
 
     #[tokio::test]

@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import {
   Activity, BatteryCharging, Bolt, CalendarDays, CalendarClock, Camera, Check, ChevronDown, Clock3, Droplet,
-  Globe2, House, LayoutGrid, ListOrdered, LogIn, PanelLeftClose, Pause, Play, Plug, Repeat2, ScanLine, Settings2,
-  Square, Waves, Wind, X,
+  Globe2, House, Layers3, LayoutGrid, ListOrdered, LogIn, PanelLeftClose, Pause, Play, Plug, Repeat2, ScanLine, Settings2,
+  Sparkles, Square, Waves, Wind, X,
 } from 'lucide-react';
 import type { Bounds, Command, Device, History, HistoryMap, MapData, MapEdit, ObstaclePhoto, Receipt, Route, Schedule,
   ScheduleList, Snapshot, StationAction } from '../../../packages/api-contracts';
@@ -34,6 +34,7 @@ const nav = [
   ['control', LayoutGrid], ['station', Plug], ['history', CalendarDays], ['schedules', CalendarClock], ['photos', Camera], ['settings', Settings2],
 ] as const;
 const scopeItems = [['all', House], ['rooms', LayoutGrid], ['zone', ScanLine]] as const;
+const geniusOptions = [['routine', 'geniusRoutine', Sparkles], ['deep', 'geniusDeep', Layers3]] as const;
 const accountRegions = [
   ['us', 'regionAmericas'], ['eu', 'regionEurope'], ['sg', 'regionAsiaPacific'], ['cn', 'regionChina'],
   ['ru', 'regionRussia'], ['kr', 'regionKorea'], ['by', 'regionBelarus'],
@@ -520,21 +521,32 @@ export function App() {
                   <div className="control-group"><h3>{t('mode')}</h3><div className="segments mode-segments">
                     {snapshot.modes.length ? snapshot.modes.map(value => {
                       const Icon = value === 'mop' ? Droplet : value === 'sweep' ? Wind : value === 'sweepThenMop' ? ListOrdered : Waves;
-                      return <button key={value} disabled={settingsDisabled || geniusActive} aria-pressed={snapshot.mode === value}
-                        onClick={() => { if (snapshot.mode !== value) requestChange({ kind: 'mode', value }); }}><Icon size={15}/>{t(value)}</button>;
+                      return <button key={value} disabled={settingsDisabled} aria-pressed={!geniusActive && snapshot.mode === value}
+                        onClick={() => { if (geniusActive || snapshot.mode !== value) requestChange({ kind: 'mode', value }); }}>
+                        <Icon size={15} aria-hidden="true"/>{t(value)}
+                      </button>;
                     }) : <span className="info-copy">{t('unknown')}</span>}
                   </div></div>
-                  {genius && <div className="genius-controls">
-                    <label>{t('cleanGenius')}<select value={genius.level} disabled={disabled || !inactive}
-                      onChange={event => void command({ kind: 'cleanGenius', value: event.target.value as typeof genius.level })}>
-                      {(['off', 'routine', 'deep'] as const).map(level => <option value={level} key={level}>{t(level === 'off' ? 'geniusOff' : level === 'routine' ? 'geniusRoutine' : 'geniusDeep')}</option>)}
-                    </select></label>
-                    {geniusActive && genius.mode && <label>{t('mode')}<select value={genius.mode} disabled={disabled || !inactive}
-                      onChange={event => void command({ kind: 'cleanGeniusMode', value: event.target.value as 'both' | 'sweepThenMop' })}>
-                      <option value="both">{t('both')}</option><option value="sweepThenMop">{t('sweepThenMop')}</option>
-                    </select></label>}
+                  {genius && <div className="control-group genius-controls">
+                    <h3>{t('cleanGenius')}</h3>
+                    <div className="segments" role="group" aria-label={t('cleanGenius')}>
+                      {geniusOptions.map(([value, label, Icon]) => {
+                        const pressed = genius.level === value;
+                        return <button type="button" key={value} disabled={disabled || !inactive} aria-pressed={pressed}
+                          onClick={() => { if (!pressed) void command({ kind: 'cleanGenius', value }); }}>
+                          <Icon size={15} aria-hidden="true"/>{t(label)}
+                        </button>;
+                      })}
+                    </div>
                     {geniusActive && scope !== 'all' && <p className="info-copy" role="status">{t('geniusWholeHome')}</p>}
                   </div>}
+                  {geniusActive && genius?.mode && <label className="setting-line">
+                    <span>{t('geniusSequence')}</span>
+                    <span className="small-select"><select value={genius.mode} disabled={disabled || !inactive}
+                      onChange={event => void command({ kind: 'cleanGeniusMode', value: event.target.value as 'both' | 'sweepThenMop' })}>
+                      <option value="both">{t('both')}</option><option value="sweepThenMop">{t('sweepThenMop')}</option>
+                    </select></span>
+                  </label>}
                   <CleaningLevels key={deviceId} snapshot={snapshot} disabled={settingsDisabled || geniusActive} change={requestChange} t={t}/>
                   <div className="route-group"><h3>{t('route')}</h3><p>{t('routeNote')}</p>
                     {snapshot.routes.length ? <div className="route-choices">

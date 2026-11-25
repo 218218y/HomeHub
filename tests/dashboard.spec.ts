@@ -586,7 +586,7 @@ test('live room profiles and topology edits preserve device and map identity', a
     return route.fulfill({ json: { status: 'verified' } });
   });
   await page.goto('/');
-  await page.getByRole('combobox', { name: 'CleanGenius', exact: true }).selectOption('routine');
+  await page.getByRole('group', { name: 'CleanGenius', exact: true }).getByRole('button', { name: 'ניקיון שגרתי' }).click();
   await expect.poll(() => commands[0]?.command).toEqual({ kind: 'cleanGenius', value: 'routine' });
   await page.getByRole('button', { name: 'חדרים', exact: true }).click();
   await page.getByRole('button', { name: 'פרופילי חדרים' }).click();
@@ -621,6 +621,57 @@ test('live room profiles and topology edits preserve device and map identity', a
   await page.getByRole('dialog').getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
   await expect.poll(() => commands[3]?.command.edit).toMatchObject({ kind: 'splitRoom', roomId: a.id,
     points: [expect.any(Number), expect.any(Number), expect.any(Number), expect.any(Number)] });
+});
+
+test('CleanGenius offers two choices and a regular mode selection exits it', async ({ page }) => {
+  const device = { id: 'genius-robot', name: 'Robot', model: 'fixture', firmware: '1' };
+  const snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device,
+    mode: 'both', modes: ['sweep', 'mop', 'both', 'sweepThenMop'], cleanGenius: { level: 'off' },
+  };
+  const sent: { kind: string; value: string }[] = [];
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    window.EventSource = class {
+      onmessage?: (event: MessageEvent) => void;
+      forward = (event: Event) => this.onmessage?.(event as MessageEvent);
+      constructor() { window.addEventListener('mock-genius', this.forward); }
+      close() { window.removeEventListener('mock-genius', this.forward); }
+    } as unknown as typeof EventSource;
+  });
+  await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot } }));
+  await page.route('**/api/v1/commands', async route => {
+    const change = route.request().postDataJSON().command;
+    sent.push(change);
+    const reported = change.kind === 'mode'
+      ? { ...snapshot, mode: change.value }
+      : { ...snapshot, cleanGenius: { level: change.value } };
+    await route.fulfill({ json: { status: 'verified' } });
+    await page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-genius', { data: JSON.stringify(value) })), reported);
+  });
+  await page.goto('/');
+  const group = page.getByRole('group', { name: 'CleanGenius', exact: true });
+  const routine = group.getByRole('button', { name: 'ניקיון שגרתי' });
+  const deep = group.getByRole('button', { name: 'ניקיון יסודי' });
+  const manual = page.locator('.mode-segments button').filter({ hasText: /^שאיבה ושטיפה$/ });
+  await expect(group.getByRole('button')).toHaveCount(2);
+  await expect(routine).toHaveAttribute('aria-pressed', 'false');
+  await expect(deep).toHaveAttribute('aria-pressed', 'false');
+  await expect(manual).toHaveAttribute('aria-pressed', 'true');
+  await routine.click();
+  await expect(routine).toHaveAttribute('aria-pressed', 'true');
+  await expect(manual).toHaveAttribute('aria-pressed', 'false');
+  await routine.click();
+  await deep.click();
+  await expect(deep).toHaveAttribute('aria-pressed', 'true');
+  await expect(routine).toHaveAttribute('aria-pressed', 'false');
+  await manual.click();
+  await expect(manual).toHaveAttribute('aria-pressed', 'true');
+  await expect(deep).toHaveAttribute('aria-pressed', 'false');
+  expect(sent).toEqual([
+    { kind: 'cleanGenius', value: 'routine' },
+    { kind: 'cleanGenius', value: 'deep' },
+    { kind: 'mode', value: 'both' },
+  ]);
 });
 
 test('maintenance resets only the confirmed counter and history shows each job path', async ({ page }) => {
