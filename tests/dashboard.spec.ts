@@ -19,7 +19,13 @@ test('map transforms round-trip through each rotation, resize, zoom and pan', ()
 test('Hebrew demo switches routes without changing water, and drives the cleaning controls', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
-  await expect(page.getByRole('heading', { name: 'Dreame L20 Ultra' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'מפת הבית' })).toBeVisible();
+  const metrics = page.getByRole('group', { name: 'נתוני ניקיון' });
+  await expect(metrics.getByText('100%')).toBeVisible();
+  await expect(metrics.getByText('שטח ניקיון')).toBeVisible();
+  await expect(metrics.getByText('משך ניקיון')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Dreame L20 Ultra' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'מסך מלא' })).toHaveCount(0);
   await expect(page.getByText('התצוגה משתמשת בנתוני הדגמה')).toBeVisible();
   const sequence = page.getByRole('button', { name: 'שטיפה אחרי שאיבה', exact: true });
   await sequence.click();
@@ -84,7 +90,9 @@ test('mobile layout fits and English switches both direction and labels', async 
   await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeInViewport();
   const hasOverflow = () => page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
   expect(await hasOverflow()).toBe(false);
-  await page.getByRole('button', { name: 'שפת ממשק' }).click();
+  await page.getByRole('button', { name: 'הגדרות', exact: true }).click();
+  await page.getByRole('button', { name: 'English', exact: true }).click();
+  await page.getByRole('button', { name: 'Dashboard' }).click();
   await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
   await expect(page.getByRole('heading', { name: 'Home map' })).toBeVisible();
   expect(await hasOverflow()).toBe(false);
@@ -129,4 +137,50 @@ test('Asia Pacific sends SG and a sign-in completed in another tab opens the dev
   await page.getByRole('button', { name: 'התחברות', exact: true }).click();
   await expect(page.getByRole('dialog').getByRole('heading')).toHaveText('בחירת שואב');
   await expect(page.getByRole('dialog').getByText('Test robot')).toBeVisible();
+});
+
+test('map edits preview, confirm and update names and restrictions in the demo', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'עריכת מפה' }).click();
+  await page.getByLabel('בחרו חדר').selectOption('1');
+  await page.getByLabel('שם חדש לחדר').fill('סלון מרכזי');
+  await page.getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('סלון מרכזי')).toBeVisible();
+  await dialog.getByRole('button', { name: 'ביטול', exact: true }).click();
+  await expect(page.locator('.room-label').getByText('סלון מרכזי')).toHaveCount(0);
+  await page.getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+  await dialog.getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+  await expect(page.locator('.room-label').getByText('סלון מרכזי')).toBeVisible();
+
+  await page.getByRole('button', { name: 'עריכת מפה' }).click();
+  await page.getByRole('button', { name: 'אזור ללא שטיפה', exact: true }).click();
+  await page.getByRole('button', { name: 'סיבוב ימינה' }).click();
+  const box = (await page.locator('.map-canvas').boundingBox())!;
+  await page.mouse.move(box.x + box.width * .40, box.y + box.height * .40);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * .58, box.y + box.height * .58, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.locator('.zone-edit-draft')).toBeVisible();
+  await page.getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+  await dialog.getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+  await expect(page.locator('.zone-edit-draft')).toHaveCount(0);
+  await expect(page.locator('.map-canvas .no-mop')).toBeVisible();
+});
+
+test('robot settings are reachable from cleaning settings and persist in the demo', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'הגדרות השואב' }).click();
+  const childLock = page.getByRole('switch', { name: 'נעילת ילדים' });
+  await expect(childLock).toHaveAttribute('aria-checked', 'false');
+  await childLock.click();
+  await expect(childLock).toHaveAttribute('aria-checked', 'true');
+  const volume = page.getByRole('slider', { name: /עוצמת קול/ });
+  await expect(volume).toHaveValue('55');
+  await volume.press('End');
+  await page.getByRole('button', { name: 'שמירה', exact: true }).click();
+  await page.getByRole('button', { name: 'לוח שליטה' }).click();
+  await page.getByRole('button', { name: 'הגדרות השואב' }).click();
+  await expect(volume).toHaveValue('100');
+  await expect(childLock).toHaveAttribute('aria-checked', 'true');
 });

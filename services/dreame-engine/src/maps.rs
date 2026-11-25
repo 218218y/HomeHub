@@ -1,8 +1,11 @@
 use dreame::Robot;
-use dreame::mapedit::MapAccess;
+use dreame::mapedit::{self, Edit, MapAccess};
+use dreame_cloud::ActionId;
 use dreame_map::grid::PixelClass;
-use dreame_map::model::{CarpetShape, Rect, WorldPose};
+use dreame_map::model::{CarpetShape, Line, Rect, WorldPose};
 use dreame_map::{Frame, Map};
+use dreame_model::Command;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -18,6 +21,67 @@ pub struct Floors {
     pub active: Option<i64>,
     pub entries: Vec<Floor>,
     pub current: Option<Map>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum MapEdit {
+    RenameRoom { room_id: u32, name: String },
+    NoGo { bounds: [f64; 4] },
+    NoMop { bounds: [f64; 4] },
+    Wall { points: [f64; 4] },
+}
+
+impl MapEdit {
+    fn normalized(&self, map: &Map) -> anyhow::Result<Edit> {
+        let rect = |[x0, y0, x1, y1]: [f64; 4]| -> anyhow::Result<Rect> {
+            let rect = Rect::new(x0, y0, x1, y1);
+            anyhow::ensure!(
+                [x0, y0, x1, y1].iter().all(|n| n.is_finite())
+                    && rect.width() >= 100.0
+                    && rect.height() >= 100.0
+                    && map.bounds().contains_rect(&rect),
+                "invalid restriction area"
+            );
+            Ok(rect)
+        };
+        let edit = match self {
+            Self::RenameRoom { room_id, name } => {
+                let name = name.trim();
+                anyhow::ensure!(
+                    !name.is_empty()
+                        && name.chars().count() <= 32
+                        && !name.chars().any(char::is_control)
+                        && map.rooms.get(room_id).is_some_and(|room| !room.hidden),
+                    "invalid room name or room"
+                );
+                Edit::RenameRoom {
+                    id: *room_id,
+                    name: name.to_owned(),
+                }
+            }
+            Self::NoGo { bounds } => Edit::AddNoGo(rect(*bounds)?),
+            Self::NoMop { bounds } => Edit::AddNoMop(rect(*bounds)?),
+            Self::Wall {
+                points: [x0, y0, x1, y1],
+            } => {
+                let line = Line::new(*x0, *y0, *x1, *y1);
+                anyhow::ensure!(
+                    line.length() >= 100.0
+                        && map.bounds().contains(line.a)
+                        && map.bounds().contains(line.b),
+                    "invalid virtual wall"
+                );
+                Edit::AddWall(line)
+            }
+        };
+        Ok(edit)
+    }
 }
 
 pub fn map_version(robot: &Robot) -> u8 {
@@ -77,6 +141,18 @@ pub async fn read_floors(robot: &Robot) -> anyhow::Result<Floors> {
 
 /// Read the active floor and room settings together immediately before a targeted command.
 pub async fn read_target(robot: &Robot, id: i64, revision: &str) -> anyhow::Result<Map> {
+    let (mut map, live) = read_active(robot, id, revision).await?;
+    if let Some(settings) = &live.trailer.cleanset {
+        for room in map.rooms.values_mut() {
+            if let Some(values) = settings.value.get(&room.id) {
+                room.settings = Some(values.clone());
+            }
+        }
+    }
+    Ok(map)
+}
+
+async fn read_active(robot: &Robot, id: i64, revision: &str) -> anyhow::Result<(Map, Frame)> {
     let (saved, live) = tokio::try_join!(robot.saved_maps(), live_frame(robot))?;
     let active = live
         .trailer
@@ -93,16 +169,75 @@ pub async fn read_target(robot: &Robot, id: i64, revision: &str) -> anyhow::Resu
         None,
         None,
     )?;
-    let mut map = Map::from_frame(&frame, map_version(robot), true)?;
+    let map = Map::from_frame(&frame, map_version(robot), true)?;
     anyhow::ensure!(map_revision(&map) == revision, "map changed");
-    if let Some(settings) = &live.trailer.cleanset {
-        for room in map.rooms.values_mut() {
-            if let Some(values) = settings.value.get(&room.id) {
-                room.settings = Some(values.clone());
-            }
-        }
+    Ok((map, live))
+}
+
+pub async fn prepare_edit(
+    robot: &Robot,
+    id: i64,
+    revision: &str,
+    change: &MapEdit,
+) -> anyhow::Result<(Command, Edit)> {
+    let (map, live) = read_active(robot, id, revision).await?;
+    let edit = change.normalized(&map)?;
+    if !matches!(edit, Edit::RenameRoom { .. }) {
+        // The upstream command resends the whole restriction group. Refuse if the live map
+        // contains a different group so that a cached floor cannot wipe a newer edit.
+        anyhow::ensure!(
+            live.trailer
+                .vw
+                .as_ref()
+                .is_none_or(|walls| map.stored_vw.as_ref() == Some(walls)),
+            "map restrictions changed"
+        );
+        anyhow::ensure!(!edit_is_present(&map, &edit), "restriction already exists");
     }
-    Ok(map)
+    let payload = mapedit::build(&map, &edit)?;
+    anyhow::ensure!(
+        robot.cloud_link().busy().await?.is_none(),
+        "robot task is active"
+    );
+    Ok((
+        Command::Action {
+            id: ActionId::new(6, 2),
+            input: vec![payload.action_in()],
+        },
+        edit,
+    ))
+}
+
+fn edit_is_present(map: &Map, edit: &Edit) -> bool {
+    let rect_matches =
+        |areas: &[Rect], target: &Rect| areas.iter().any(|rect| rect.to_quad() == target.to_quad());
+    match edit {
+        Edit::RenameRoom { id, name } => {
+            map.rooms.get(id).and_then(|room| room.name.as_deref()) == Some(name)
+        }
+        Edit::AddNoGo(rect) => rect_matches(&map.restrictions.no_go, rect),
+        Edit::AddNoMop(rect) => rect_matches(&map.restrictions.no_mop, rect),
+        Edit::AddWall(line) => {
+            let [x0, y0, x1, y1] = line.to_quad();
+            map.restrictions.virtual_walls.iter().any(|wall| {
+                let quad = wall.to_quad();
+                quad == [x0, y0, x1, y1] || quad == [x1, y1, x0, y0]
+            })
+        }
+        _ => false,
+    }
+}
+
+pub async fn verify_edit(robot: &Robot, id: i64, edit: &Edit) -> anyhow::Result<bool> {
+    let saved = robot.saved_maps().await?;
+    let map = saved
+        .by_id(id)
+        .ok_or_else(|| anyhow::anyhow!("map missing after edit"))?;
+    let frame = Frame::decode(&map.envelope, None, None)?;
+    Ok(edit_is_present(
+        &Map::from_frame(&frame, map_version(robot), true)?,
+        edit,
+    ))
 }
 
 pub fn map_revision(map: &Map) -> String {
@@ -115,15 +250,25 @@ pub fn map_revision(map: &Map) -> String {
         map.grid.grid_size,
     )
         .hash(&mut hash);
+    map.map_id.hash(&mut hash);
     for pixel in &map.grid.pixels {
         pixel.class.code().hash(&mut hash);
         pixel.carpet.hash(&mut hash);
     }
     for room in map.rooms.values() {
-        (room.id, room.hidden).hash(&mut hash);
+        (room.id, room.hidden, &room.name, room.room_type, room.index).hash(&mut hash);
     }
     for rect in &map.restrictions.no_go {
         rect.to_quad().hash(&mut hash);
+    }
+    for rect in &map.restrictions.no_mop {
+        rect.to_quad().hash(&mut hash);
+    }
+    for line in &map.restrictions.virtual_walls {
+        line.to_quad().hash(&mut hash);
+    }
+    if let Some(walls) = &map.stored_vw {
+        serde_json::to_string(walls).ok().hash(&mut hash);
     }
     format!("{:016x}", hash.finish())
 }
@@ -201,19 +346,25 @@ pub fn geometry(floor: Floor) -> Value {
             )
         })
         .collect();
-    let mut no_go: Vec<_> = map
+    let no_go: Vec<_> = map
         .restrictions
         .no_go
         .iter()
         .copied()
         .map(coordinates)
         .collect();
-    no_go.extend(map.restrictions.no_mop.iter().copied().map(coordinates));
+    let no_mop: Vec<_> = map
+        .restrictions
+        .no_mop
+        .iter()
+        .copied()
+        .map(coordinates)
+        .collect();
     json!({
         "id": floor.id.to_string(), "name": name, "rotation": map.rotation,
         "revision": map_revision(&map), "bounds": tf.bounds(), "rooms": rooms,
         "shapes": paths.into_iter().map(|(id, d)| json!({"id":id,"d":d})).collect::<Vec<_>>(),
-        "carpet": carpets, "noGo": no_go,
+        "carpet": carpets, "noGo": no_go, "noMop": no_mop,
         "walls": map.restrictions.virtual_walls.iter().map(|line| [line.a.x, line.a.y, line.b.x, line.b.y]).collect::<Vec<_>>(),
         "dock": map.dock.map(pose), "savedRobot": map.robot.map(pose),
     })
@@ -235,4 +386,67 @@ pub fn live(
         let _ = write!(data, "{tag}{} {}", point.x, point.y);
     }
     json!({ "id": id.to_string(), "robot": robot.map(pose), "path": data, "activeRooms": rooms })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dreame_map::Trailer;
+    use dreame_map::header::{FrameType, Header, Pose};
+
+    #[test]
+    fn restrictions_preserve_existing_vendor_fields_and_change_the_revision() {
+        let map = Map::from_frame(
+            &Frame {
+                header: Header {
+                    map_id: 1,
+                    frame_id: 0,
+                    frame_type: FrameType::I,
+                    robot: Pose::new(0, 0, 0),
+                    charger: Pose::new(0, 0, 0),
+                    grid_size: 50,
+                    width: 20,
+                    height: 20,
+                    left: 25,
+                    top: 25,
+                },
+                pixels: vec![1; 400],
+                aes: None,
+                trailer: Trailer::from_value(
+                    json!({"vw":{"rect":[[50,50,200,200,0]],"vendorSetting":9}}),
+                )
+                .unwrap(),
+            },
+            2,
+            true,
+        )
+        .unwrap();
+        let new_area = MapEdit::NoMop {
+            bounds: [650.0, 650.0, 400.0, 400.0],
+        }
+        .normalized(&map)
+        .unwrap();
+        let command = mapedit::build(&map, &new_area).unwrap();
+        assert_eq!(command.value()["vw"]["mop"], json!([[400, 400, 650, 650]]));
+        assert_eq!(
+            command.value()["vw"]["rect"],
+            json!([[50, 50, 200, 200, 0]])
+        );
+        assert_eq!(command.value()["vw"]["vendorSetting"], 9);
+        assert!(!edit_is_present(&map, &new_area));
+        let mut after = map.clone();
+        after
+            .restrictions
+            .no_mop
+            .push(Rect::new(400., 400., 650., 650.));
+        assert!(edit_is_present(&after, &new_area));
+        assert_ne!(map_revision(&map), map_revision(&after));
+        assert!(
+            MapEdit::NoGo {
+                bounds: [-10., 0., 200., 200.]
+            }
+            .normalized(&map)
+            .is_err()
+        );
+    }
 }

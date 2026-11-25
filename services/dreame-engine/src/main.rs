@@ -1,6 +1,7 @@
 #![allow(non_snake_case)]
 
 mod commands;
+mod device_settings;
 mod maps;
 mod vault;
 
@@ -43,6 +44,7 @@ struct Bridge {
     commands: tokio::sync::Mutex<()>,
     receipts: Mutex<VecDeque<Recorded>>,
     stop: watch::Sender<u64>,
+    map_updates: watch::Sender<u64>,
 }
 
 #[derive(Default)]
@@ -103,6 +105,7 @@ impl Bridge {
             commands: Default::default(),
             receipts: Default::default(),
             stop: watch::channel(0).0,
+            map_updates: watch::channel(0).0,
         })
     }
 
@@ -266,11 +269,18 @@ async fn run_worker(app: &App, epoch: u64, client: Arc<CloudClient>, id: Uuid, i
     let mut pending_map: Option<ScopedJob> = None;
     let mut pending_status: Option<ScopedJob> = None;
     let mut map_attempt: Option<Instant> = None;
+    let mut requested_maps = app.map_updates.subscribe();
+    let mut map_refresh_pending = false;
     let mut events = robot.events().ok();
     loop {
         tokio::select! {
+            Ok(()) = requested_maps.changed() => {
+                map_refresh_pending = true;
+                maps_tick.reset_immediately();
+            }
             _ = maps_tick.tick() => {
                 if pending_map.as_ref().is_none_or(|job| job.0.is_finished()) {
+                    map_refresh_pending = false;
                     let robot = Arc::clone(&robot);
                     let send = floor_sender.clone();
                     map_attempt = Some(Instant::now());
@@ -279,6 +289,8 @@ async fn run_worker(app: &App, epoch: u64, client: Arc<CloudClient>, id: Uuid, i
                             let _ = send.send(floors).await;
                         }
                     })));
+                } else if map_refresh_pending {
+                    maps_tick.reset_after(Duration::from_secs(1));
                 }
             }
             _ = refresh_tick.tick() => {
@@ -746,6 +758,9 @@ async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
             status,
         })
         .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY);
+    if receipt.is_ok() && matches!(input.command, commands::Request::EditMap { .. }) {
+        app.map_updates.send_modify(|n| *n += 1);
+    }
     if let Some(entry) = app.receipts.lock().unwrap().back_mut() {
         entry.receipt = Some(receipt);
     }

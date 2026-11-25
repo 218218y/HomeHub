@@ -1,4 +1,4 @@
-import type { Command, History, MapData, Snapshot } from '../../../packages/api-contracts';
+import type { Command, History, MapData, MapEdit, Snapshot } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 
 export const demoRoomKeys: Record<number, TextKey> = {
@@ -45,6 +45,7 @@ export const demoSnapshot: Snapshot = {
   activeMap: 'main', live: { id: 'main', robot: { x: 378, y: 115, angle: 90 }, path: demoPath, activeRooms: [] },
   station: ['wash', 'dry', 'empty', 'stopWash', 'stopDry'],
   stationStatus: 'stationIdle', supplies: [{name: 'cleanTank', state: 'installed'}, {name: 'dirtyTank', state: 'installed'}, {name: 'dustBag', state: 'installed'}],
+  deviceSettings: { volume: 55, childLock: false, carpetBoost: true, resumeCleaning: true, customizedCleaning: false, selfClean: true },
   consumables: [{ name: 'mainBrush', percent: 84 }, { name: 'sideBrush', percent: 68 }, { name: 'filter', percent: 91 }, { name: 'mopPad', percent: 76 }],
 };
 export const demoHistory: History[] = [
@@ -63,9 +64,21 @@ export function runDemo(snapshot: Snapshot, command: Command): Snapshot {
     case 'dock': return { ...next, phase: 'docked', charging: true };
     case 'mode': case 'suction': case 'route': case 'water': case 'wetness':
       return { ...next, [command.kind]: command.value };
+    case 'setting': return { ...next, deviceSettings: { ...next.deviceSettings, [command.setting.kind]: command.setting.value } };
+    case 'editMap': return next;
     case 'stopWash': case 'stopDry': return { ...next, stationStatus: 'stationIdle' };
     case 'wash': return { ...next, stationStatus: 'stationWashing' };
     case 'dry': return { ...next, stationStatus: 'stationDrying' };
     case 'empty': return { ...next, stationStatus: 'empty' };
+  }
+}
+
+export function editDemoMap(map: MapData, edit: MapEdit): MapData {
+  switch (edit.kind) {
+    case 'renameRoom': return { ...map, rooms: map.rooms.map(room =>
+      room.id === edit.roomId ? { ...room, name: edit.name, type: 0 } : room) };
+    case 'noGo': return { ...map, noGo: [...map.noGo, edit.bounds] };
+    case 'noMop': return { ...map, noMop: [...(map.noMop ?? []), edit.bounds] };
+    case 'wall': return { ...map, walls: [...map.walls, edit.points] };
   }
 }

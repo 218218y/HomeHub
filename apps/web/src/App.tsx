@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import {
-  Activity, BatteryCharging, Bolt, CalendarDays, Check, ChevronDown, CircleHelp, Clock3, Droplet,
+  Activity, BatteryCharging, Bolt, CalendarDays, Check, ChevronDown, Clock3, Droplet,
   Gauge, Globe2, House, LayoutGrid, ListOrdered, LogIn, PanelLeftClose, Pause, Play, Plug, ScanLine, Settings2,
   Square, Waves, Wind, X,
 } from 'lucide-react';
-import type { Bounds, Command, Device, History, MapData, Receipt, Route, Snapshot } from '../../../packages/api-contracts';
+import type { Bounds, Command, Device, History, MapData, MapEdit, Receipt, Route, Snapshot } from '../../../packages/api-contracts';
 import { emptySnapshot } from '../../../packages/api-contracts';
 import { translations } from '../../../packages/i18n';
 import type { Language, TextKey } from '../../../packages/i18n';
-import { demoHistory, demoMaps, demoSnapshot, runDemo } from './demo';
+import { demoHistory, demoMaps, demoSnapshot, editDemoMap, runDemo } from './demo';
 import { localizedRoom, MapView } from './MapView';
 import type { Scope } from './MapView';
+import { Modal } from './Modal';
+import { RobotSettings } from './RobotSettings';
 
 type Page = 'control' | 'station' | 'history' | 'settings';
 type Bootstrap = { csrf: string; snapshot: Snapshot; devices: Device[] };
@@ -48,20 +50,12 @@ function RobotMark() {
   return <span className="robot-mark" aria-hidden="true"><span><i/></span></span>;
 }
 
-function Modal({ t, title, children, close }: {t: Translator; title: string; children: ReactNode; close: () => void}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { ref.current?.showModal(); }, []);
-  return <dialog className="modal" ref={ref} onCancel={event => { event.preventDefault(); close(); }} aria-labelledby="modal-title">
-    <div className="modal-header"><h2 id="modal-title">{title}</h2><button className="icon-button" onClick={close} aria-label={t('close')}><X size={19}/></button></div>
-    {children}
-  </dialog>;
-}
-
 export function App() {
   const [lang, setLang] = useState<Language>(localStorage.getItem('dreame.lang') === 'en' ? 'en' : 'he');
   const t: Translator = key => translations[lang][key] ?? key;
   const [demo, setDemo] = useState(initialDemo);
   const [demoState, setDemoState] = useState(demoSnapshot);
+  const [demoGeometry, setDemoGeometry] = useState(demoMaps);
   const [realState, setRealState] = useState<Snapshot>(emptySnapshot);
   const [available, setAvailable] = useState(true);
   const [devices, setDevices] = useState<Device[]>([]);
@@ -89,7 +83,7 @@ export function App() {
   const snapshot = demo ? demoState : realState;
   const mapId = snapshot.maps.some(map => map.id === floor) ? floor : snapshot.activeMap ?? snapshot.maps[0]?.id ?? '';
   const revision = snapshot.maps.find(map => map.id === mapId)?.revision ?? '';
-  const map = demo ? demoMaps[mapId] : geometry?.id === mapId && geometry.revision === revision ? geometry : undefined;
+  const map = demo ? demoGeometry[mapId] : geometry?.id === mapId && geometry.revision === revision ? geometry : undefined;
   const live = snapshot.live?.id === mapId ? snapshot.live : undefined;
   const onActiveMap = snapshot.activeMap === mapId;
   const canControl = (demo || (available && !streamLost)) && snapshot.connection === 'online';
@@ -232,24 +226,38 @@ export function App() {
   }
   async function command(data: Command) {
     const stop = data.kind === 'stop';
-    if (!canControl || stopInProgress.current || (commandInProgress.current && !stop)) return;
+    if (!canControl || stopInProgress.current || (commandInProgress.current && !stop)) return false;
     setNotice(undefined);
     if (demo) {
       setDemoState(current => runDemo(current, data));
-      return;
+      return true;
     }
     if (stop) { stopInProgress.current = true; setStopping(true); }
     else { commandInProgress.current = true; setPending(true); }
     const sequence = ++noticeSequence.current;
     try {
       const receipt = await read<Receipt>('/commands', 'POST', { id: crypto.randomUUID(), issuedAt: Date.now(), command: data }, csrf);
-      if (sequence === noticeSequence.current) setNotice(receipt.status === 'unknown' ? 'unknownReceipt' : receipt.status);
+      if (sequence === noticeSequence.current) setNotice(receipt.status === 'unknown' ? 'unknownReceipt' :
+        data.kind === 'editMap' && receipt.status === 'verified' ? 'editSaved' :
+        data.kind === 'editMap' && receipt.status === 'accepted' ? 'editAccepted' : receipt.status);
+      return receipt.status !== 'unknown';
     } catch (error) {
-      if (sequence === noticeSequence.current) setNotice(error instanceof Error && error.message === 'conflict' ? 'conflict' : 'commandError');
+      if (sequence === noticeSequence.current) setNotice(error instanceof Error && error.message === 'conflict' ? 'conflict' :
+        data.kind === 'editMap' ? 'editError' : 'commandError');
+      return false;
     } finally {
       if (stop) { stopInProgress.current = false; setStopping(false); }
       else { commandInProgress.current = false; setPending(false); }
     }
+  }
+  async function saveMapEdit(edit: MapEdit) {
+    if (!map || !onActiveMap || !inactive || !canControl || pending) return false;
+    if (demo) {
+      setDemoGeometry(current => ({ ...current, [mapId]: editDemoMap(current[mapId], edit) }));
+      setNotice('editSaved');
+      return true;
+    }
+    return command({ kind: 'editMap', mapId, revision, edit });
   }
 
   function selectScope(value: Scope) { setScope(value); setZone(undefined); setRooms([]); setPasses(value === 'rooms' ? 0 : 1); }
@@ -311,43 +319,29 @@ export function App() {
     </aside>
 
     <main>
-      <div className="topbar">
-        <div className="crumb"><House size={17}/><span>{t('home')}</span><span className="slash">/</span><strong>{t(page)}</strong></div>
-        <div className="top-actions">
-          <span className={`status-pill ${connection === 'stale' ? 'stale' : ''}`}><i/>{t(connection)}</span>
-          {(!realState.device || demo) && <button className="connect-button" onClick={openConnection}>
-            <LogIn size={16}/>{t(connectionAction)}</button>}
-          {!demo && realState.device && <button className="icon-button" aria-label={t('settings')} onClick={() => setPage('settings')}><Settings2 size={17}/></button>}
-          <button className="mobile-lang icon-button" aria-label={t('language')} onClick={() => setLang(lang === 'he' ? 'en' : 'he')}><Globe2 size={17}/></button>
-        </div>
-      </div>
       <div className="content">
         {page === 'control' ? <>
-          <header className="device-header">
-            <div className="device-title"><RobotMark/><div><span className="eyebrow">{t('robot')}</span>
-              <h1 dir="auto">{name}</h1><p><i/>{t(phase)}</p></div></div>
-            <div className="metrics">
-              <Metric label={t('battery')} value={snapshot.battery === undefined ? '—' : `${snapshot.battery}%`} icon={<BatteryCharging size={20}/>}/>
-              <Metric label={t('area')} value={snapshot.area} unit={t('sqm')} icon={<ScanLine size={19}/>}/>
-              <Metric label={t('time')} value={snapshot.minutes} unit={t('mins')} icon={<Clock3 size={19}/>}/>
-            </div>
-          </header>
-          {!demo && !linked && snapshot.connection !== 'connecting' && <div className="warning-bar">
-            <CircleHelp size={18}/><span>{available ? t('signInInfo') : t('unavailable')}</span>
-            {available && <button className="text-button" onClick={openConnection}>{t('connect')}</button>}
-          </div>}
-          {!demo && (snapshot.warning || connection === 'stale') && <div className="warning-bar" role="status"><CircleHelp size={18}/>
-            {connection === 'stale' ? t('stale') : `${t('fault')} ${snapshot.warning}`}</div>}
           <div className={`dashboard ${collapsed ? 'collapsed' : ''}`}>
             <MapView map={map} live={live} deviceId={snapshot.device?.id ?? 'none'} demo={demo} scope={scope} rooms={rooms}
               zone={zone} toggleRoom={id => setRooms(current => current.includes(id) ? current.filter(x => x !== id) : [...current, id])}
-              setZone={setZone} maps={snapshot.maps} mapId={mapId} setMapId={setFloor} t={t}/>
+              setZone={setZone} maps={snapshot.maps} mapId={mapId} setMapId={setFloor} t={t}
+              connection={connection} warning={!demo && snapshot.warning ? `${t('fault')} ${snapshot.warning}` :
+                !demo && !available ? t('unavailable') : undefined}
+              metrics={<div className="metrics" role="group" aria-label={t('metrics')}>
+                <Metric label={t('battery')} value={snapshot.battery == null ? undefined : `${snapshot.battery}%`} icon={<BatteryCharging size={17}/>}/>
+                <Metric label={t('area')} value={snapshot.area} unit={t('sqm')} icon={<ScanLine size={16}/>}/>
+                <Metric label={t('time')} value={snapshot.minutes} unit={t('mins')} icon={<Clock3 size={16}/>}/>
+              </div>}
+              connect={(!realState.device || demo) && <button className="secondary-button connect-button" onClick={openConnection}>
+                <LogIn size={15}/>{t(connectionAction)}</button>}
+              canEdit={!!map && onActiveMap && canControl} canSave={inactive && !disabled} saveEdit={saveMapEdit}/>
             {collapsed ? <div className="panel compact-controls">
               <button className="icon-button" onClick={() => setCollapsed(false)} aria-label={t('expand')} title={t('expand')}><Settings2 size={20}/></button>
               {actions}
             </div> :
               <section className="panel controls" aria-label={t('controls')}>
-                <div className="controls-header"><span className="small-icon"><Settings2 size={18}/></span><h2>{t('controls')}</h2>
+                <div className="controls-header"><span className="small-icon"><Settings2 size={18}/></span>
+                  <div><h2>{t('controls')}</h2>{linked && <span className="control-state">{t(phase)}</span>}</div>
                   <button className="icon-button collapse-button" title={t('collapse')} aria-label={t('collapse')} onClick={() => setCollapsed(true)}><PanelLeftClose size={17}/></button>
                 </div>
                 <div className="control-body">
@@ -398,6 +392,9 @@ export function App() {
                   </div>
                 </div>
                 {actions}
+                <button type="button" className="settings-link" onClick={() => setPage('settings')}>
+                  <Settings2 size={15}/>{t('robotSettings')}
+                </button>
               </section>}
           </div>
           <div className="dashboard-footer">
@@ -428,7 +425,10 @@ export function App() {
                 <td>{row.minutes ?? '—'} {t('mins')}</td><td>{t(row.outcome as TextKey)}</td>
               </tr>)}</tbody></table></div> : <p>{t(recorded || !snapshot.device ? 'noHistory' : 'loading')}</p>}
           </section>}
-          {page === 'settings' && <div className="secondary-content">
+          {page === 'settings' && <div className="settings-page">
+            <RobotSettings key={snapshot.device?.id ?? 'none'} settings={snapshot.deviceSettings} disabled={disabled} idle={inactive} t={t}
+              save={setting => command({ kind: 'setting', setting })}/>
+            <div className="secondary-content">
             <section className="panel detail"><h2>{t('deviceSettings')}</h2><dl>
               <dt>{t('model')}</dt><dd dir="auto">{snapshot.device?.model || '—'}</dd>
               <dt>{t('version')}</dt><dd dir="auto">{snapshot.device?.firmware || '—'}</dd>
@@ -441,6 +441,7 @@ export function App() {
               <button aria-pressed={lang === 'he'} onClick={() => setLang('he')}>{t('hebrew')}</button>
               <button aria-pressed={lang === 'en'} onClick={() => setLang('en')}>{t('english')}</button>
             </div></section>
+            </div>
           </div>}
         </>}
       </div>
@@ -448,7 +449,7 @@ export function App() {
         <span>{t(notice)}</span><button className="icon-button" onClick={() => setNotice(undefined)} aria-label={t('close')}><X size={16}/></button></div>}
     </main>
 
-    {dialog && <Modal title={t(devices.length ? 'selectDevice' : 'signInTitle')} t={t} close={() => { if (!authBusy) setDialog(false); }}>
+    {dialog && <Modal title={t(devices.length ? 'selectDevice' : 'signInTitle')} closeLabel={t('close')} close={() => { if (!authBusy) setDialog(false); }}>
       {!devices.length ? <form onSubmit={event => void login(event)}>
         <p>{t('signInInfo')}</p>
         <label>{t('email')}<input type="email" name="email" dir="ltr" required autoComplete="username" maxLength={254}/></label>
@@ -471,5 +472,5 @@ export function App() {
 
 function Metric({ label, value, unit, icon }: {label: string; value?: string | number; unit?: string; icon: ReactNode}) {
   return <div className="metric"><span className="metric-icon">{icon}</span><div><span>{label}</span>
-    <div className="metric-value"><b dir="ltr">{value ?? '—'}</b>{unit && <small>{unit}</small>}</div></div></div>;
+    <div className="metric-value"><b dir="ltr">{value ?? '—'}</b>{unit && value != null && <small>{unit}</small>}</div></div></div>;
 }

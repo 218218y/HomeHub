@@ -1,3 +1,4 @@
+use crate::device_settings::{self, DeviceSetting};
 use crate::maps;
 use dreame::Robot;
 use dreame::control::{self, CleanOptions};
@@ -67,6 +68,14 @@ pub enum Request {
     },
     Wetness {
         value: u8,
+    },
+    Setting {
+        setting: DeviceSetting,
+    },
+    EditMap {
+        map_id: i64_string::Id,
+        revision: String,
+        edit: maps::MapEdit,
     },
 }
 
@@ -356,7 +365,7 @@ pub fn snapshot(robot: &Robot, s: &Status) -> Value {
             SelfWashBaseStatus::CleanAddWater => "stationRinsing",
             _ => "stationReturning",
         }),
-        "supplies": station_supplies(s),
+        "supplies": station_supplies(s), "deviceSettings": device_settings::values(s),
         "consumables": consumables,
     })
 }
@@ -375,6 +384,7 @@ enum Verify {
     State(&'static str),
     Property(PropId, RawValue),
     Route(&'static str, i64, Status),
+    MapEdit(i64, dreame::mapedit::Edit),
     Ack,
 }
 
@@ -392,6 +402,7 @@ async fn prepare(robot: &Robot, request: &Request) -> anyhow::Result<(Command, V
         Stop => return Ok((wire::stop(), Verify::Ack)),
         Mode { .. } | Route { .. } => fresh(robot, &[STATE, MODE, ROUTE, WATER, WETNESS]).await?,
         Zone { .. } => fresh(robot, &[STATE, MODE, SUCTION, WATER, WETNESS]).await?,
+        Setting { setting } => fresh(robot, &[STATE, setting.property()]).await?,
         request => {
             let properties: &[_] = match request {
                 Suction { .. } => &[STATE, SUCTION],
@@ -411,6 +422,7 @@ async fn prepare(robot: &Robot, request: &Request) -> anyhow::Result<(Command, V
             Resume => phase == "paused",
             Dock => matches!(phase, "idle" | "cleaning" | "paused" | "error"),
             StopWash | StopDry | Wash | Dry | Empty => true,
+            Setting { setting } if setting.can_set_while_busy() => true,
             _ => free,
         },
         "action unavailable in current phase"
@@ -419,6 +431,15 @@ async fn prepare(robot: &Robot, request: &Request) -> anyhow::Result<(Command, V
         Start | Resume => (wire::start(), Verify::State("cleaning")),
         Pause => (wire::pause(), Verify::State("paused")),
         Dock => (wire::dock(), Verify::State("returning")),
+        Setting { setting } => property(setting.command(&status)?),
+        EditMap {
+            map_id,
+            revision,
+            edit,
+        } => {
+            let (action, change) = maps::prepare_edit(robot, map_id.0, revision, edit).await?;
+            (action, Verify::MapEdit(map_id.0, change))
+        }
         Rooms {
             map_id,
             revision,
@@ -638,9 +659,14 @@ pub async fn execute(
         code.is_none_or(|code| code == 0),
         "robot rejected the command"
     );
+    let verify_seconds = if matches!(verify, Verify::MapEdit(..)) {
+        6
+    } else {
+        3
+    };
     let verification = tokio::select! {
         _ = stop.changed(), if !matches!(request, Request::Stop) => None,
-        result = tokio::time::timeout(Duration::from_secs(3), verify_after(robot, verify)) => result.ok(),
+        result = tokio::time::timeout(Duration::from_secs(verify_seconds), verify_after(robot, verify)) => result.ok(),
     };
     Ok(match (verification, code) {
         (Some(Ok(Verification::Passed)), _) => Outcome::Verified,
@@ -695,6 +721,17 @@ async fn verify_after(robot: &Robot, verify: Verify) -> anyhow::Result<Verificat
         Verify::Route(key, code, before) => {
             let after = fresh(robot, &[ROUTE, MODE, WATER, WETNESS]).await?;
             return Ok(route_verification(key, code, &before, &after));
+        }
+        Verify::MapEdit(id, edit) => {
+            let mut verified = false;
+            for pause in [0, 500, 1000] {
+                tokio::time::sleep(Duration::from_millis(pause)).await;
+                if maps::verify_edit(robot, id, &edit).await.unwrap_or(false) {
+                    verified = true;
+                    break;
+                }
+            }
+            verified
         }
     };
     Ok(if verified {

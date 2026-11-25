@@ -6,7 +6,7 @@ export type Room = {
 };
 export type MapData = {
   id: string; name: string; revision?: string; rotation: number; bounds: Bounds; rooms: Room[];
-  shapes: { id: number; d: string }[]; carpet: Bounds[]; noGo: Bounds[];
+  shapes: { id: number; d: string }[]; carpet: Bounds[]; noGo: Bounds[]; noMop?: Bounds[];
   walls: [number, number, number, number][]; dock?: Pose; savedRobot?: Pose;
 };
 export type MapLive = { id: string; robot?: Pose; path: string; activeRooms: number[] };
@@ -16,6 +16,13 @@ export type Route = 'quick' | 'standard' | 'intensive' | 'slow';
 export type Level = 'quiet' | 'standard' | 'strong' | 'turbo' | 'max';
 export type Water = 'low' | 'medium' | 'high';
 export type Device = { id: string; name: string; model: string; firmware: string };
+export type DeviceSwitch = 'childLock' | 'carpetBoost' | 'resumeCleaning' | 'customizedCleaning' | 'selfClean';
+export type DeviceSettings = { volume?: number | null } & Partial<Record<DeviceSwitch, boolean | null>>;
+export type DeviceSetting = { kind: 'volume'; value: number } | { kind: DeviceSwitch; value: boolean };
+export type MapEdit =
+  | { kind: 'renameRoom'; roomId: number; name: string }
+  | { kind: 'noGo' | 'noMop'; bounds: Bounds }
+  | { kind: 'wall'; points: Bounds };
 export type Snapshot = {
   connection: 'signedOut' | 'selectDevice' | 'connecting' | 'online' | 'stale';
   device?: Device; phase: Phase; battery?: number; charging?: boolean;
@@ -25,6 +32,7 @@ export type Snapshot = {
   maps: { id: string; name: string; revision?: string }[]; activeMap?: string; live?: MapLive;
   station: ('wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry')[];
   stationStatus?: string; supplies?: { name: string; state: string }[];
+  deviceSettings?: DeviceSettings;
   consumables: { name: string; percent: number }[];
 };
 export type Command =
@@ -33,7 +41,9 @@ export type Command =
   | { kind: 'zone'; mapId: string; revision: string; zone: Bounds; passes?: number }
   | { kind: 'mode'; value: Mode } | { kind: 'route'; value: Route }
   | { kind: 'suction'; value: Level } | { kind: 'water'; value: Water }
-  | { kind: 'wetness'; value: number };
+  | { kind: 'wetness'; value: number }
+  | { kind: 'setting'; setting: DeviceSetting }
+  | { kind: 'editMap'; mapId: string; revision: string; edit: MapEdit };
 export type Receipt = { id: string; status: 'accepted' | 'verified' | 'unknown' | 'submitted' | 'settingsChanged' };
 export type History = { started?: number; minutes?: number; area?: number; outcome: string };
 export const emptySnapshot: Snapshot = {
