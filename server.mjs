@@ -14,6 +14,7 @@ const assets = new Map([
   ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
   ['/assets/home.js', ['home.js', 'text/javascript']],
   ['/assets/cameras.js', ['cameras.js', 'text/javascript']],
+  ['/assets/mse-player.js', ['mse-player.js', 'text/javascript']],
 ]);
 const securityHeaders = {
   'Cache-Control': 'no-store',

@@ -171,9 +171,26 @@ async function consumerCounts(names) {
     await waitVideo(1);
     await page.goto(origin + '/');
     await waitFor(backToBaseline);
+
+    let attempts = 0;
+    let firstConnection;
+    await page.routeWebSocket(url => url.pathname === '/stream', socket => {
+      socket.connectToServer();
+      if (++attempts === 1) firstConnection = socket;
+    });
+    await page.goto(origin + '/cameras/');
+    await action(1, 'play').click();
+    await waitVideo(1);
+    await firstConnection.close({ code: 1011 });
+    await waitFor(() => attempts === 2);
+    await waitVideo(1);
+    await page.locator('#stop-all').click();
+    await waitFor(backToBaseline);
+    assert.equal(attempts, 2);
+
     assert.equal(pageErrors, 0);
     if (failed.length) process.exitCode = 1;
-    console.log('Scrolling, hidden-page events, fullscreen double-click, focus, audio controls, layout persistence and teardown passed.');
+    console.log('Scrolling, hidden-page events, fullscreen, audio controls, layout persistence, transport recovery and teardown passed.');
   } finally {
     await browser.close();
   }

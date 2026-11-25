@@ -1,3 +1,5 @@
+import { createMsePlayer } from './mse-player.js';
+
 const byId = id => document.getElementById(id);
 const grid = byId('camera-grid');
 const template = byId('camera-template');
@@ -57,7 +59,7 @@ function label(button, text, name = '') {
 function updateTile(camera) {
   const { card, buttons, name, wanted, player, error, live } = camera;
   const playable = wanted && !error;
-  const state = error ? 'error' : live ? 'live' : player ? 'loading' : playable ? 'waiting' : 'idle';
+  const state = error ? 'error' : live ? 'live' : player || camera.retryTimer ? 'loading' : playable ? 'waiting' : 'idle';
   const stateLabels = {
     error: 'החיבור נקטע', live: 'בשידור חי', loading: 'מתחבר…', waiting: 'ממתין לתצוגה', idle: 'מושהה',
   };
@@ -99,7 +101,7 @@ function isDisplayed(camera) {
 }
 
 function canStartPlayback(camera) {
-  return camera.wanted && pageActive && !engineOffline && isDisplayed(camera);
+  return camera.wanted && !camera.retryTimer && pageActive && !engineOffline && isDisplayed(camera);
 }
 
 function updatePlaybackTimer(camera) {
@@ -110,29 +112,41 @@ function updatePlaybackTimer(camera) {
     const player = camera.player;
     camera.streamTimer = setTimeout(() => {
       camera.streamTimer = undefined;
-      if (isDisplayed(camera)) failPlayback(camera, player);
+      if (isDisplayed(camera)) recoverPlayback(camera, player);
     }, streamTimeout);
   }
 }
 
-function clearPlayback(camera) {
+function clearPlayback(camera, preserveSound = false) {
   const player = camera.player;
   camera.player = null;
   camera.live = false;
+  clearTimeout(camera.stallTimer);
+  clearTimeout(camera.stableTimer);
+  camera.stallTimer = undefined;
+  camera.stableTimer = undefined;
   updatePlaybackTimer(camera);
-  if (soundId === camera.id) soundId = undefined;
+  if (!preserveSound && soundId === camera.id) soundId = undefined;
   if (player) {
     player.ondisconnect();
-    player.remove();
+    player.remove?.();
   }
   updateTile(camera);
 }
 
-function failPlayback(camera, player) {
-  if (camera.player !== player) return;
-  camera.wanted = false;
-  camera.error = 'אין וידאו זמין. לחצו לניסיון נוסף.';
-  clearPlayback(camera);
+function recoverPlayback(camera, player) {
+  if (!camera.wanted || camera.player !== player) return;
+  const delay = [750, 2000][camera.retries++];
+  if (delay) {
+    camera.retryTimer = setTimeout(() => {
+      camera.retryTimer = undefined;
+      reconcile();
+    }, delay);
+  } else {
+    camera.wanted = false;
+    camera.error = 'אין וידאו זמין. לחצו לניסיון נוסף.';
+  }
+  clearPlayback(camera, Boolean(delay));
   reconcile();
 }
 
@@ -152,38 +166,64 @@ function loadPlayer() {
 async function mountPlayback(camera) {
   camera.mounting = true;
   try {
-    await loadPlayer();
+    const Mse = window.ManagedMediaSource || window.MediaSource;
+    if (!Mse) await loadPlayer();
     if (!devices.has(camera.id) || !canStartPlayback(camera)) return;
-    const player = camera.player = document.createElement('camera-stream');
-    player.mode = ('MediaSource' in window || 'ManagedMediaSource' in window) ? 'mse' : 'webrtc';
-    player.pcConfig.iceServers = [];
-    player.visibilityCheck = false;
-    player.DISCONNECT_TIMEOUT = 0;
-    camera.layer.append(player);
-    player.video.controls = false;
-    player.video.muted = true;
-    player.video.setAttribute('aria-label', camera.name);
+    const url = '/stream?id=' + camera.id;
+    const recover = () => recoverPlayback(camera, player);
+    const player = camera.player = Mse
+      ? createMsePlayer(Mse, camera.layer, url, () => isDisplayed(camera), recover)
+      : document.createElement('camera-stream');
+    if (!Mse) {
+      player.mode = 'webrtc';
+      player.pcConfig.iceServers = [];
+      player.visibilityCheck = false;
+      player.DISCONNECT_TIMEOUT = 0;
+      camera.layer.append(player);
+      player.video.controls = false;
+      player.video.muted = true;
+      player.src = url;
+    }
+    const { video } = player;
+    video.setAttribute('aria-label', camera.name);
     const whenStalled = () => {
-      if (camera.player !== player || !camera.live) return;
-      camera.live = false;
-      updatePlaybackTimer(camera);
-      updateTile(camera);
-      updateToolbar();
+      if (camera.player !== player || !camera.live || camera.stallTimer) return;
+      clearTimeout(camera.stableTimer);
+      camera.stableTimer = undefined;
+      camera.stallTimer = setTimeout(() => {
+        camera.stallTimer = undefined;
+        if (camera.player !== player) return;
+        camera.live = false;
+        updatePlaybackTimer(camera);
+        updateTile(camera);
+        updateToolbar();
+      }, 1600);
     };
     const whenPlaying = () => {
       if (camera.player !== player) return;
+      clearTimeout(camera.stallTimer);
+      camera.stallTimer = undefined;
+      if (!camera.stableTimer && camera.retries) {
+        camera.stableTimer = setTimeout(() => {
+          camera.stableTimer = undefined;
+          camera.retries = 0;
+        }, 8000);
+      }
+      if (camera.live) return;
       camera.live = true;
       updatePlaybackTimer(camera);
       updateTile(camera);
       updateToolbar();
     };
-    player.video.addEventListener('playing', whenPlaying);
-    player.video.addEventListener('waiting', whenStalled);
-    player.video.addEventListener('error', () => failPlayback(camera, player));
-    player.src = '/stream?id=' + camera.id;
+    video.addEventListener('playing', whenPlaying);
+    video.addEventListener('timeupdate', () => {
+      if (!video.paused && !video.seeking && video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) whenPlaying();
+    });
+    video.addEventListener('waiting', whenStalled);
+    video.addEventListener('error', recover);
     updateTile(camera);
   } catch {
-    if (canStartPlayback(camera)) failPlayback(camera, camera.player);
+    if (canStartPlayback(camera)) recoverPlayback(camera, camera.player);
   } finally {
     camera.mounting = false;
     reconcile();
@@ -193,7 +233,12 @@ async function mountPlayback(camera) {
 function reconcile() {
   for (const camera of devices.values()) {
     if (camera.player && (!camera.wanted || !pageActive)) clearPlayback(camera);
-    else updatePlaybackTimer(camera);
+    else {
+      const displayed = isDisplayed(camera);
+      if (displayed && !camera.displayed) camera.player?.resume?.();
+      camera.displayed = displayed;
+      updatePlaybackTimer(camera);
+    }
   }
   updateToolbar();
   if (queueTimer || !order.some(id => {
@@ -212,6 +257,12 @@ function reconcile() {
 
 function setWanted(camera, wanted) {
   clearTimeout(camera.playClickTimer);
+  if (!wanted || !camera.wanted) {
+    clearTimeout(camera.retryTimer);
+    camera.retryTimer = undefined;
+    camera.retries = 0;
+    if (!wanted && soundId === camera.id) soundId = undefined;
+  }
   camera.wanted = wanted;
   camera.error = undefined;
   updateTile(camera);
@@ -263,7 +314,7 @@ function buildCard(id, name) {
   const card = template.content.firstElementChild.cloneNode(true);
   const displayName = name.replaceAll('_', ' ');
   const camera = {
-    id, name: displayName, card, wanted: false, live: false, inView: false, player: null,
+    id, name: displayName, card, wanted: false, live: false, inView: false, player: null, retries: 0,
     layer: card.querySelector('.video-layer'),
     status: card.querySelector('.status-text'),
     caption: card.querySelector('.playback-caption'),
@@ -393,6 +444,7 @@ async function refreshCatalog() {
       if (available.has(id)) continue;
       observer.unobserve(camera.card);
       clearTimeout(camera.playClickTimer);
+      clearTimeout(camera.retryTimer);
       clearPlayback(camera);
       camera.card.remove();
       devices.delete(id);
@@ -449,6 +501,11 @@ byId('leave-focus').addEventListener('click', () => setFocus(undefined));
 byId('refresh').addEventListener('click', refreshCatalog);
 byId('try-again').addEventListener('click', refreshCatalog);
 document.addEventListener('visibilitychange', reconcile);
+window.addEventListener('focus', () => {
+  for (const camera of devices.values()) {
+    if (isDisplayed(camera)) camera.player?.resume?.();
+  }
+});
 document.addEventListener('fullscreenchange', () => {
   fullscreenId = document.fullscreenElement?.dataset.id;
   for (const camera of devices.values()) updateTile(camera);
@@ -463,6 +520,9 @@ window.addEventListener('pagehide', () => {
   queueTimer = undefined;
   for (const camera of devices.values()) {
     clearTimeout(camera.playClickTimer);
+    clearTimeout(camera.retryTimer);
+    camera.retryTimer = undefined;
+    camera.displayed = false;
     if (camera.player) clearPlayback(camera);
   }
 });

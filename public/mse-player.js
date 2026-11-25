@@ -1,0 +1,138 @@
+const codecs = [
+  'avc1.640029', 'avc1.64002A', 'avc1.640033', 'hvc1.1.6.L153.B0',
+  'mp4a.40.2', 'mp4a.40.5', 'flac', 'opus',
+];
+const maxPendingBytes = 8 * 1024 * 1024;
+const bufferSeconds = 8;
+const liveMargin = 0.65;
+const maxLatency = 3;
+const seekInterval = 5000;
+
+export function createMsePlayer(Source, layer, path, visible, failed) {
+  const video = document.createElement('video');
+  video.playsInline = true;
+  video.muted = true;
+  const media = new Source();
+  const address = new URL(path, location.href);
+  address.protocol = address.protocol === 'https:' ? 'wss:' : 'ws:';
+  const socket = new WebSocket(address);
+  const listeners = new AbortController();
+  const options = { signal: listeners.signal };
+  let sourceBuffer, objectUrl, closed, requested;
+  let desiredAlignment = true;
+  let lastSeek = -Infinity;
+  let pending = [];
+  let pendingBytes = 0;
+  let quotaTrim = false;
+
+  function ondisconnect() {
+    if (closed) return;
+    closed = true;
+    listeners.abort();
+    socket.close();
+    pending = [];
+    video.pause();
+    video.srcObject = null;
+    video.removeAttribute('src');
+    video.load();
+    video.remove();
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+
+  function drain() {
+    if (closed || !sourceBuffer || sourceBuffer.updating || media.readyState !== 'open') return;
+    try {
+      const ranges = video.buffered;
+      const latest = ranges.length - 1;
+      if (latest >= 0) {
+        const end = ranges.end(latest);
+        const start = ranges.start(latest);
+        const time = video.currentTime;
+        const onscreen = visible();
+        // Do not chase the live edge in the background or interrupt an in-flight seek.
+        if (onscreen && !video.seeking && (desiredAlignment || performance.now() - lastSeek >= seekInterval)) {
+          if (end - start >= liveMargin && (time < start || time > end || end - time > maxLatency)) {
+            video.currentTime = Math.max(start, end - liveMargin);
+            lastSeek = performance.now();
+          }
+          desiredAlignment = false;
+        }
+        const keep = quotaTrim ? 3 : bufferSeconds;
+        const trimTo = onscreen ? Math.min(end - keep, video.currentTime - 1) : end - keep;
+        if (trimTo - ranges.start(0) >= 2) {
+          sourceBuffer.remove(0, trimTo);
+          return;
+        }
+      }
+      if (!pending.length) return;
+      try {
+        sourceBuffer.appendBuffer(pending[0]);
+        pendingBytes -= pending.shift().byteLength;
+        quotaTrim = false;
+      } catch (error) {
+        if (error.name !== 'QuotaExceededError' || quotaTrim) throw error;
+        quotaTrim = true;
+        drain();
+      }
+    } catch {
+      failed();
+    }
+  }
+
+  function negotiate() {
+    if (requested || media.readyState !== 'open' || socket.readyState !== WebSocket.OPEN) return;
+    requested = true;
+    const supported = codecs.filter(codec => Source.isTypeSupported('video/mp4; codecs="' + codec + '"'));
+    socket.send(JSON.stringify({ type: 'mse', value: supported.join() }));
+  }
+
+  socket.binaryType = 'arraybuffer';
+  socket.addEventListener('open', negotiate, options);
+  socket.addEventListener('close', failed, options);
+  media.addEventListener('sourceopen', () => {
+    if (objectUrl) {
+      URL.revokeObjectURL(objectUrl);
+      objectUrl = undefined;
+    }
+    negotiate();
+  }, options);
+  socket.addEventListener('message', event => {
+    if (typeof event.data === 'string') {
+      try {
+        const message = JSON.parse(event.data);
+        if (message.type === 'error') return failed();
+        if (message.type !== 'mse' || sourceBuffer) return;
+        sourceBuffer = media.addSourceBuffer(message.value);
+        sourceBuffer.addEventListener('updateend', drain, options);
+        sourceBuffer.addEventListener('error', failed, options);
+      } catch {
+        failed();
+      }
+      return;
+    }
+    if (!sourceBuffer || pendingBytes + event.data.byteLength > maxPendingBytes) return failed();
+    pending.push(event.data);
+    pendingBytes += event.data.byteLength;
+    drain();
+  }, options);
+
+  if (Source === window.ManagedMediaSource) {
+    video.disableRemotePlayback = true;
+    video.srcObject = media;
+  } else {
+    objectUrl = URL.createObjectURL(media);
+    video.src = objectUrl;
+  }
+  layer.append(video);
+  void video.play().catch(() => {});
+
+  return {
+    video,
+    ondisconnect,
+    resume() {
+      desiredAlignment = true;
+      drain();
+      if (video.paused) void video.play().catch(() => {});
+    },
+  };
+}
