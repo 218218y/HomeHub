@@ -11,6 +11,7 @@
 | `POST /logout` | `{}`. מנתק את העובד ומוחק את הרשאת החידוש |
 | `GET /events` | SSE. הודעה ראשונה עם המצב האחרון, ולאחריה עדכוני מצב, רשימת שואבים, מסלול ומיקום |
 | `GET /maps/{id}` | גאומטריה ו־`revision` של מפה שמורה מתוך הרשימה |
+| `GET /maps/{id}/profiles?deviceId=…&revision=…` | פרופילי ניקיון שדווחו במפה הפעילה, טווח מים או רטיבות וגרסת הפרופילים |
 | `GET/POST /devices/{device}/maps/{id}/view` | קריאה או שמירה של `zoom`, `rotation` ו־`offset` לפי שואב וקומה. קריאה ראשונה מחזירה `null` בהיעדר העדפה |
 | `GET /history` | עד 40 רשומות מהשואב. תאריך התחלה בשניות Unix |
 | `GET /history/{id}/map` | המפה והמסלול לפי מזהה הרשומה. מחזיר `null` כשלא נשמרה מפה |
@@ -37,6 +38,10 @@
 פקודת `editMap` כוללת `mapId`, `revision` ו־`edit`. הפעולות הן `renameRoom` עם `roomId` ו־`name`, או `noGo` ו־`noMop` עם `bounds`, או `wall` עם `points` במילימטרים. המנוע קורא מחדש את המפה הפעילה ואת מצב המשימה לפני כתיבה, ובודק את השינוי מול המפה השמורה.
 
 `removeRestriction` מקבלת `restriction` מסוג `noGo`, `noMop` או `wall` ואת `index` מאפס ברשימת המפה שנקראה. האימות משווה את ההגבלות שנותרו לאחר המחיקה. לפני שליחה נבדקת התאמה לגרסת המפה הפעילה, לרבות ההגבלות ששמורות בשואב.
+
+`roomProfile` בתוך `editMap` מקבלת `roomId`, `profileRevision` ו־`values` עם `suction`, `water`, `passes` ו־`route` כשנתמך. גרסה עדכנית של המפה ושל הפרופילים נבדקת שוב לפני כתיבה. `mergeRooms` מקבלת `roomId` ו־`otherRoomId`. `splitRoom` מקבלת `roomId` וקו במילימטרים ב־`points`. השואב חייב להיות פנוי.
+
+`cleanGenius` מקבלת `off`, `routine` או `deep`. `cleanGeniusMode` מקבלת `both` או `sweepThenMop` כשהמאפיין מדווח. ניקיון חדרים או אזור דורש ש־CleanGenius יהיה כבוי.
 
 `snapshot.freshness` מכיל מצב HTTP ו־MQTT וכן `httpAt`, `mqttAt`, `robotAt`, `geometryAt` ו־`progressAt` במילישניות. חיבור SSE תקין מעיד על קישור לדפדפן. השדות מתארים בנפרד את הקשר לענן ולשואב. במהלך שחזור שמור, `recovery` מחזיר סיבה כללית ואת מועד הניסיון הבא.
 

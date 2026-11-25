@@ -11,7 +11,7 @@ mod vault;
 mod views;
 
 use axum::body::Body;
-use axum::extract::{DefaultBodyLimit, Path, Request, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
@@ -838,6 +838,46 @@ async fn get_map(State(app): State<App>, Path(id): Path<i64>) -> Api<Value> {
         .ok_or(StatusCode::NOT_FOUND)
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProfileQuery {
+    device_id: Uuid,
+    revision: String,
+}
+
+async fn get_room_profiles(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    Query(query): Query<ProfileQuery>,
+) -> Api<Value> {
+    let (robot, epoch) = robot_context(&app)?;
+    {
+        let live = app.live.read().unwrap();
+        if live.epoch != epoch
+            || live.selected_device() != Some(query.device_id)
+            || live.snapshot["activeMap"].as_str() != Some(id.to_string().as_str())
+            || live
+                .geometry
+                .get(&id)
+                .and_then(|map| map["revision"].as_str())
+                != Some(&query.revision)
+        {
+            return Err(StatusCode::CONFLICT);
+        }
+    }
+    let profiles = tokio::time::timeout(
+        Duration::from_secs(12),
+        maps::room_profiles(&robot, id, &query.revision),
+    )
+    .await
+    .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+    .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    if app.live.read().unwrap().epoch != epoch {
+        return Err(StatusCode::CONFLICT);
+    }
+    Ok(Json(profiles))
+}
+
 fn known_view(app: &App, device: Uuid, id: i64) -> Result<(), StatusCode> {
     let live = app.live.read().unwrap();
     if live.selected_device() != Some(device) || !live.geometry.contains_key(&id) {
@@ -879,6 +919,8 @@ async fn diagnostics(State(app): State<App>) -> Json<Value> {
         "supportedModes": status["modes"], "supportedRoutes": status["routes"], "reportedRoute": status["route"],
         "reportedWater": status["water"], "reportedWetness": status["wetness"],
         "mapsAvailable": live.geometry.len(), "stationActions": status["station"],
+        "cleanGenius": status["cleanGenius"],
+        "rawCleanTank": live.robot.as_ref().and_then(|robot| robot.status().station.clean_water_tank.map(|value| value.code())),
         "rawFaultCode": live.robot.as_ref().and_then(|robot| robot.status().error.map(|code| code.code())),
         "faults": status["faults"],
         "routeProbe": live.robot.as_ref().map(|robot| commands::route_probe(&robot.status())),
@@ -1523,6 +1565,7 @@ fn routes(app: App) -> Router {
         .route("/api/v1/logout", post(logout))
         .route("/api/v1/device", post(select_device))
         .route("/api/v1/maps/{id}", get(get_map))
+        .route("/api/v1/maps/{id}/profiles", get(get_room_profiles))
         .route("/api/v1/devices/{device}/maps/{id}/view", get(get_view).post(save_view))
         .route("/api/v1/history", get(get_history))
         .route("/api/v1/history/{id}/map", get(get_history_map))

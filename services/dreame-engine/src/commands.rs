@@ -25,6 +25,7 @@ const SUCTION: PropId = PropId::new(4, 4);
 const WATER: PropId = PropId::new(4, 5);
 const MODE: PropId = PropId::new(4, 23);
 const ROUTE: PropId = PropId::new(4, 50);
+const GENIUS_MODE: PropId = PropId::new(28, 5);
 const STATION: PropId = PropId::new(4, 25);
 const TASK: PropId = PropId::new(4, 7);
 const CLEANING_PAUSED: PropId = PropId::new(4, 17);
@@ -76,6 +77,12 @@ pub enum Request {
     },
     Wetness {
         value: u8,
+    },
+    CleanGenius {
+        value: String,
+    },
+    CleanGeniusMode {
+        value: String,
     },
     Setting {
         setting: DeviceSetting,
@@ -339,7 +346,7 @@ fn supported_wetness(model: &str, firmware: &str, discovered: bool, status: &Sta
     ((discovered || listed) && (1..=32).contains(&level)).then_some(level)
 }
 
-fn wetness_level(robot: &Robot, status: &Status) -> Option<u8> {
+pub(crate) fn wetness_level(robot: &Robot, status: &Status) -> Option<u8> {
     let device = &robot.cloud_link().device;
     supported_wetness(
         &device.model,
@@ -496,10 +503,11 @@ fn station_supplies(s: &Status) -> Vec<Value> {
         .clean_water_tank
         .and_then(|value| value.known())
         .map(|value| match value {
-            CleanWaterTankStatus::Installed => "installed",
+            // The dock uses 3 while checking the water level of a fitted tank.
+            // Tasshack groups 0 and 3 together and retains the explicit water and missing codes.
+            CleanWaterTankStatus::Installed | CleanWaterTankStatus::Checking => "installed",
             CleanWaterTankStatus::NotInstalled => "missing",
             CleanWaterTankStatus::LowWater => "lowSupply",
-            CleanWaterTankStatus::Checking => "checking",
         });
     let dirty = station
         .dirty_water_tank
@@ -533,6 +541,30 @@ fn station_supplies(s: &Status) -> Vec<Value> {
     .into_iter()
     .filter_map(|(name, state)| Some(json!({ "name": name, "state": state? })))
     .collect()
+}
+
+fn genius(status: &Status) -> Option<i64> {
+    status
+        .settings
+        .as_ref()?
+        .get(keys::SMART_HOST)
+        .filter(|code| (0..=2).contains(code))
+}
+
+fn genius_mode(status: &Status) -> Option<i64> {
+    status
+        .raw
+        .get(&GENIUS_MODE)?
+        .as_i64()
+        .filter(|code| matches!(code, 2 | 3))
+}
+
+fn genius_key(code: i64) -> &'static str {
+    match code {
+        1 => "routine",
+        2 => "deep",
+        _ => "off",
+    }
 }
 
 pub fn snapshot(robot: &Robot, s: &Status) -> Value {
@@ -582,6 +614,10 @@ pub fn snapshot(robot: &Robot, s: &Status) -> Value {
             _ => "stationReturning",
         }) },
         "supplies": station_supplies(s), "deviceSettings": device_settings::values(s),
+        "cleanGenius": genius(s).filter(|_| s.ctx.self_wash_base).map(|code| json!({
+            "level": genius_key(code),
+            "mode": genius_mode(s).map(|value| if value == 2 { "both" } else { "sweepThenMop" })
+        })),
         "consumables": maintenance::report(s), "autoEmptyFrequency": device_settings::auto_empty_frequency(s),
     })
 }
@@ -642,7 +678,10 @@ async fn prepare(
     use Request::*;
     let extras: &[PropId] = match request {
         Mode { .. } | Route { .. } => &[MODE, ROUTE, WATER, WETNESS],
-        Zone { .. } => &[MODE, SUCTION, WATER, WETNESS],
+        Zone { .. } => &[MODE, SUCTION, WATER, WETNESS, ROUTE],
+        Rooms { .. } => &[ROUTE],
+        CleanGenius { .. } => &[ROUTE, MODE, WATER, WETNESS],
+        CleanGeniusMode { .. } => &[ROUTE, GENIUS_MODE],
         Setting { setting } => &[setting.property()],
         ResetConsumable { id } => {
             let part =
@@ -690,6 +729,39 @@ async fn prepare(
         Pause => (wire::pause(), Verify::State("paused")),
         Dock => (wire::dock(), Verify::State("returning")),
         Setting { setting } => property(setting.command(&status)?),
+        CleanGenius { value } => {
+            anyhow::ensure!(
+                status.ctx.self_wash_base && genius(&status).is_some(),
+                "CleanGenius unavailable"
+            );
+            let code = match value.as_str() {
+                "off" => 0,
+                "routine" => 1,
+                "deep" => 2,
+                _ => anyhow::bail!("unsupported CleanGenius level"),
+            };
+            (
+                Command::write(
+                    ROUTE,
+                    AutoSwitchSettings::encode_single(keys::SMART_HOST, code),
+                ),
+                Verify::Route(keys::SMART_HOST, code, status),
+            )
+        }
+        CleanGeniusMode { value } => {
+            anyhow::ensure!(
+                status.ctx.self_wash_base
+                    && genius(&status).is_some()
+                    && genius_mode(&status).is_some(),
+                "CleanGenius mode unavailable"
+            );
+            let code = match value.as_str() {
+                "both" => 2,
+                "sweepThenMop" => 3,
+                _ => anyhow::bail!("unsupported CleanGenius mode"),
+            };
+            property(Command::write(GENIUS_MODE, RawValue::Int(code)))
+        }
         EditMap {
             map_id,
             revision,
@@ -704,6 +776,10 @@ async fn prepare(
             rooms,
             passes,
         } => {
+            anyhow::ensure!(
+                genius(&status).is_none_or(|code| code == 0),
+                "disable CleanGenius for room cleaning"
+            );
             valid_passes(*passes)?;
             anyhow::ensure!(
                 !rooms.is_empty()
@@ -738,6 +814,10 @@ async fn prepare(
             zone: [x0, y0, x1, y1],
             passes,
         } => {
+            anyhow::ensure!(
+                genius(&status).is_none_or(|code| code == 0),
+                "disable CleanGenius for zone cleaning"
+            );
             valid_passes(*passes)?;
             anyhow::ensure!(
                 [x0, y0, x1, y1]
@@ -1223,6 +1303,41 @@ fn route_verification(key: &str, code: i64, before: &Status, after: &Status) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clean_tank_checking_counts_as_fitted_but_explicit_warnings_remain() {
+        let clean = PropId::new(27, 1);
+        for (raw, expected) in [
+            (0, "installed"),
+            (1, "missing"),
+            (2, "lowSupply"),
+            (3, "installed"),
+        ] {
+            let mut status = Status::default();
+            status.update(clean, &RawValue::Int(raw));
+            assert_eq!(
+                station_supplies(&status),
+                vec![json!({ "name": "cleanTank", "state": expected })]
+            );
+        }
+    }
+
+    #[test]
+    fn clean_genius_requires_known_reported_values_and_verifies_the_setting() {
+        let mut before = Status::default();
+        before.update(ROUTE, &RawValue::Str(r#"[{"k":"SmartHost","v":0}]"#.into()));
+        before.update(GENIUS_MODE, &RawValue::Int(3));
+        assert_eq!(genius(&before), Some(0));
+        assert_eq!(genius_mode(&before), Some(3));
+        let mut after = before.clone();
+        after.update(ROUTE, &RawValue::Str(r#"[{"k":"SmartHost","v":2}]"#.into()));
+        assert_eq!(
+            route_verification(keys::SMART_HOST, 2, &before, &after),
+            Verification::Passed
+        );
+        after.update(ROUTE, &RawValue::Str(r#"[{"k":"SmartHost","v":8}]"#.into()));
+        assert_eq!(genius(&after), None);
+    }
     use dreame_model::DecodeContext;
     #[test]
     fn route_uses_one_key_and_water_is_part_of_verification() {

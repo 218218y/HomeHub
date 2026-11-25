@@ -174,14 +174,14 @@ test('dashboard can pause, resume and cancel station work and replace drying aft
   await expect(controls.getByRole('button', { name: 'התחל ניקיון', exact: true })).toBeEnabled();
 });
 
-test('room passes cycle from one to three and suction has four named buttons', async ({ page }) => {
+test('room passes use stored profiles by default and can cycle through three overrides', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('group', { name: 'עוצמת שאיבה' }).getByRole('button')).toHaveCount(4);
   await page.getByRole('button', { name: 'מרבית', exact: true }).click();
   await expect(page.getByRole('button', { name: 'מרבית', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'חדרים', exact: true }).click();
   const passes = page.locator('.passes-button');
-  for (const expected of [1, 2, 3, 1]) {
+  for (const expected of ['לפי החדר', 1, 2, 3, 'לפי החדר']) {
     await expect(passes).toContainText(String(expected));
     await passes.click();
   }
@@ -553,6 +553,74 @@ test('map has independent resets, fullscreen and two-finger zoom', async ({ page
   ] });
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   await expect.poll(readZoom).toBeGreaterThan(1.3);
+});
+
+test('live room profiles and topology edits preserve device and map identity', async ({ page }) => {
+  const device = { id: 'profile-robot', name: 'Robot', model: 'fixture', firmware: '1' };
+  const floor = { ...demoMaps.main, id: '1', revision: 'floor-revision', gridSize: 10,
+    rooms: demoMaps.main.rooms.map((room, index) => ({ ...room,
+      neighbours: index === 0 ? [demoMaps.main.rooms[1].id] : index === 1 ? [demoMaps.main.rooms[0].id] : [],
+    })) };
+  const [a, b] = floor.rooms;
+  let profileReads = 0;
+  const commands: any[] = [];
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    window.EventSource = class { close() {} } as unknown as typeof EventSource;
+  });
+  await page.route('**/api/v1/session', route => route.fulfill({ json: {
+    csrf: 'fixture', devices: [device], snapshot: { ...emptySnapshot, connection: 'online', phase: 'docked', device,
+      activeMap: floor.id, maps: [{ id: floor.id, revision: floor.revision, name: floor.name }], cleanGenius: { level: 'off', mode: 'both' },
+    },
+  } }));
+  await page.route('**/api/v1/maps/1', route => route.fulfill({ json: floor }));
+  await page.route('**/api/v1/maps/1/profiles?*', route => {
+    expect(new URL(route.request().url()).searchParams.get('deviceId')).toBe(device.id);
+    profileReads++;
+    return route.fulfill({ json: { profileRevision: 'settings-1', waterMin: 1, waterMax: 32,
+      profiles: [{ roomId: a.id, suction: 1, water: 18, passes: 1, route: 1, routes: [1, 4] }],
+    } });
+  });
+  await page.route('**/api/v1/commands', route => {
+    commands.push(route.request().postDataJSON());
+    return route.fulfill({ json: { status: 'verified' } });
+  });
+  await page.goto('/');
+  await page.getByRole('combobox', { name: 'CleanGenius', exact: true }).selectOption('routine');
+  await expect.poll(() => commands[0]?.command).toEqual({ kind: 'cleanGenius', value: 'routine' });
+  await page.getByRole('button', { name: 'חדרים', exact: true }).click();
+  await page.getByRole('button', { name: 'פרופילי חדרים' }).click();
+  const profiles = page.getByRole('dialog', { name: 'פרופילי חדרים' });
+  await profiles.getByLabel('רטיבות מגבים').fill('23');
+  await profiles.getByLabel('סבבים').selectOption('3');
+  await profiles.getByLabel('יסודיות מסלול השטיפה').selectOption('4');
+  await profiles.getByRole('button', { name: 'שמירת שינוי' }).click();
+  await expect.poll(() => profileReads).toBe(2);
+  expect(commands[1]).toMatchObject({ deviceId: device.id, command: { kind: 'editMap', mapId: floor.id, revision: floor.revision,
+    edit: { kind: 'roomProfile', roomId: a.id, profileRevision: 'settings-1', values: { suction: 1, water: 23, passes: 3, route: 4 } } } });
+  await profiles.getByRole('button', { name: 'סגירה' }).click();
+  await page.getByRole('button', { name: 'עריכת מפה' }).click();
+  await page.getByRole('button', { name: 'איחוד חדרים' }).click();
+  await page.getByLabel('בחרו חדר', { exact: true }).selectOption(String(a.id));
+  const other = page.getByLabel('בחירת חדר צמוד');
+  await expect(other.locator('option')).toHaveCount(2);
+  await other.selectOption(String(b.id));
+  await page.getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+  await expect.poll(() => commands[2]?.command.edit).toEqual({ kind: 'mergeRooms', roomId: a.id, otherRoomId: b.id });
+  await page.getByRole('button', { name: 'עריכת מפה' }).click();
+  await page.getByRole('button', { name: 'חלוקת חדר' }).click();
+  await page.getByLabel('בחרו חדר', { exact: true }).selectOption(String(a.id));
+  const box = (await page.locator('.map-canvas').boundingBox())!;
+  await page.mouse.move(box.x + box.width * .43, box.y + box.height * .35);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * .43, box.y + box.height * .62, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.locator('.wall-draft')).toHaveCount(1);
+  await page.getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+  await expect.poll(() => commands[3]?.command.edit).toMatchObject({ kind: 'splitRoom', roomId: a.id,
+    points: [expect.any(Number), expect.any(Number), expect.any(Number), expect.any(Number)] });
 });
 
 test('maintenance resets only the confirmed counter and history shows each job path', async ({ page }) => {

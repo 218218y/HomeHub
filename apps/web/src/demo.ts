@@ -88,6 +88,7 @@ export function runDemo(snapshot: Snapshot, command: Command): Snapshot {
     case 'resetConsumable': return { ...next, consumables: next.consumables.map(part =>
       part.id === command.id ? { ...part, percent: 100, hours: undefined } : part) };
     case 'editMap': return next;
+    case 'cleanGenius': case 'cleanGeniusMode': return next;
     case 'stopWash': return { ...next, phase: 'stationBusy', station: ['wash'], stationStatus: 'stationPaused' };
     case 'stopDry': return { ...next, phase: 'docked', station: idleStation, stationStatus: 'stationIdle' };
     case 'wash': return { ...next, phase: 'stationBusy', station: ['stopWash'], stationStatus: 'stationWashing' };
@@ -107,5 +108,6 @@ export function editDemoMap(map: MapData, edit: MapEdit): MapData {
       const key = edit.restriction === 'wall' ? 'walls' : edit.restriction;
       return { ...map, [key]: (map[key] ?? []).filter((_, index) => index !== edit.index) };
     }
+    case 'roomProfile': case 'mergeRooms': case 'splitRoom': return map;
   }
 }

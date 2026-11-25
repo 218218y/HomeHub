@@ -25,6 +25,7 @@ import { useLiveMap } from './useLiveMap';
 import { ApiError, markPending, pendingCommands, prefix, read } from './api';
 import { CameraDiagnostics } from './CameraDiagnostics';
 import { RoomSelection } from './RoomSelection';
+import { RoomProfiles } from './RoomProfiles';
 
 type Page = 'control' | 'station' | 'history' | 'schedules' | 'photos' | 'settings';
 type Bootstrap = { csrf: string; snapshot: Snapshot; devices: Device[]; engineVersion?: string; apiVersion?: number };
@@ -340,7 +341,9 @@ export function App() {
       }
       if (sequence === noticeSequence.current) setNotice(error instanceof Error && error.message === 'conflict' ? 'conflict' :
         data.kind === 'stop' ? 'stopUnconfirmed' : data.kind === 'zone' ? 'zoneRejected' :
-        data.kind === 'editMap' ? 'editError' : data.kind === 'wetness' && error instanceof Error && error.message === 'commandError' ?
+        data.kind === 'editMap' ? data.edit.kind === 'splitRoom' ? 'splitRoomRejected'
+          : data.edit.kind === 'mergeRooms' ? 'mergeRoomsRejected' : 'editError'
+        : data.kind === 'wetness' && error instanceof Error && error.message === 'commandError' ?
           'wetnessRejected' : 'commandError');
       return false;
     } finally {
@@ -365,7 +368,7 @@ export function App() {
     return command({ kind: 'editMap', mapId, revision, edit });
   }
 
-  function selectScope(value: Scope) { setScope(value); setZone(undefined); setRooms([]); setPasses(1); }
+  function selectScope(value: Scope) { setScope(value); setZone(undefined); setRooms([]); setPasses(value === 'rooms' ? 0 : 1); }
   const jobAction = phase === 'cleaning' ? 'pause' : phase === 'paused' ? 'resume' : undefined;
   function startNew() {
     if (scope === 'rooms') requestChange({ kind: 'rooms', rooms, mapId, revision, passes: passes || undefined });
@@ -373,7 +376,9 @@ export function App() {
     else if (scope === 'all') requestChange({ kind: 'start' });
   }
   const startLabel = jobAction ?? (active ? 'startNew' : 'start');
-  const readyScope = scope === 'all' || (mapCurrent && onActiveMap && (scope === 'rooms' ? rooms.length > 0 : Boolean(zone)));
+  const genius = snapshot.cleanGenius;
+  const geniusActive = Boolean(genius && genius.level !== 'off');
+  const readyScope = scope === 'all' || (!geniusActive && mapCurrent && onActiveMap && (scope === 'rooms' ? rooms.length > 0 : Boolean(zone)));
   const canStart = Boolean(jobAction) || ((inactive || canCancel) && readyScope);
   const disabled = pending || stopping || !canControl;
   const settingsDisabled = disabled || (!inactive && !canCancel);
@@ -503,21 +508,37 @@ export function App() {
                   {scope === 'rooms' && map && <RoomSelection rooms={map.rooms} selected={rooms} demo={demo}
                     disabled={!mapCurrent} change={setRooms} t={t}/>}
                   {scope !== 'all' && map && !onActiveMap && <p className="info-copy" role="status">{t('mapWarning')}</p>}
-                  {scope !== 'all' && onActiveMap && <button type="button" className="secondary-button passes-button"
-                    onClick={() => setPasses(current => current % 3 + 1)}>
-                    <Repeat2 size={16} aria-hidden="true"/>{t('passes')} <b>{passes}</b>
-                  </button>}
+                  {scope !== 'all' && onActiveMap && <div className="station-actions room-options">
+                    <button type="button" className="secondary-button passes-button"
+                      onClick={() => setPasses(current => scope === 'rooms' ? (current + 1) % 4 : current % 3 + 1)}>
+                      <Repeat2 size={16} aria-hidden="true"/>{t('passes')} <b>{passes || t('roomDefault')}</b>
+                    </button>
+                    {!demo && scope === 'rooms' && map && deviceId && mapCurrent &&
+                      <RoomProfiles key={deviceId + ':' + map.id + ':' + revision} map={map} device={deviceId}
+                        disabled={disabled || !inactive} selected={rooms} save={saveMapEdit} t={t}/>}
+                  </div>}
                   <div className="control-group"><h3>{t('mode')}</h3><div className="segments mode-segments">
                     {snapshot.modes.length ? snapshot.modes.map(value => {
                       const Icon = value === 'mop' ? Droplet : value === 'sweep' ? Wind : value === 'sweepThenMop' ? ListOrdered : Waves;
-                      return <button key={value} disabled={settingsDisabled} aria-pressed={snapshot.mode === value}
+                      return <button key={value} disabled={settingsDisabled || geniusActive} aria-pressed={snapshot.mode === value}
                         onClick={() => { if (snapshot.mode !== value) requestChange({ kind: 'mode', value }); }}><Icon size={15}/>{t(value)}</button>;
                     }) : <span className="info-copy">{t('unknown')}</span>}
                   </div></div>
-                  <CleaningLevels key={deviceId} snapshot={snapshot} disabled={settingsDisabled} change={requestChange} t={t}/>
+                  {genius && <div className="genius-controls">
+                    <label>{t('cleanGenius')}<select value={genius.level} disabled={disabled || !inactive}
+                      onChange={event => void command({ kind: 'cleanGenius', value: event.target.value as typeof genius.level })}>
+                      {(['off', 'routine', 'deep'] as const).map(level => <option value={level} key={level}>{t(level === 'off' ? 'geniusOff' : level === 'routine' ? 'geniusRoutine' : 'geniusDeep')}</option>)}
+                    </select></label>
+                    {geniusActive && genius.mode && <label>{t('mode')}<select value={genius.mode} disabled={disabled || !inactive}
+                      onChange={event => void command({ kind: 'cleanGeniusMode', value: event.target.value as 'both' | 'sweepThenMop' })}>
+                      <option value="both">{t('both')}</option><option value="sweepThenMop">{t('sweepThenMop')}</option>
+                    </select></label>}
+                    {geniusActive && scope !== 'all' && <p className="info-copy" role="status">{t('geniusWholeHome')}</p>}
+                  </div>}
+                  <CleaningLevels key={deviceId} snapshot={snapshot} disabled={settingsDisabled || geniusActive} change={requestChange} t={t}/>
                   <div className="route-group"><h3>{t('route')}</h3><p>{t('routeNote')}</p>
                     {snapshot.routes.length ? <div className="route-choices">
-                      {snapshot.routes.map(value => <button key={value} disabled={settingsDisabled || snapshot.mode === 'sweep'}
+                      {snapshot.routes.map(value => <button key={value} disabled={settingsDisabled || geniusActive || snapshot.mode === 'sweep'}
                         aria-pressed={snapshot.route === value} onClick={() => { if (snapshot.route !== value) requestChange({ kind: 'route', value }); }}>
                         <svg viewBox="0 0 28 24" width="28" height="24" aria-hidden="true"><path d={routePaths[value]}/></svg>{t(value)}
                       </button>)}

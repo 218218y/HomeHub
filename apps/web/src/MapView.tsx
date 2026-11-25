@@ -10,6 +10,7 @@ import { Modal } from './Modal';
 import { mapPreferencePath, read, saveMapPreference } from './api';
 
 export type Scope = 'all' | 'rooms' | 'zone';
+type CanvasEdit = Exclude<MapEdit, { kind: 'roomProfile' }>;
 type Props = {
   map?: MapData; live?: MapLive; deviceId: string; demo: boolean; scope: Scope; cleaningJob?: boolean;
   rooms: number[]; zone?: Bounds; toggleRoom: (id: number) => void; setZone: (zone?: Bounds) => void;
@@ -107,12 +108,13 @@ export function MapView(props: Props) {
   const view = savedView.key === mapKey ? savedView.value : props.readOnly ? defaultView : readView(mapKey, legacyKey);
   const { zoom, rotation, offset } = view;
   const [draft, setDraft] = useState<Bounds>();
-  const [editTool, setEditTool] = useState<MapEdit['kind']>();
+  const [editTool, setEditTool] = useState<CanvasEdit['kind']>();
   const [editRoom, setEditRoom] = useState(0);
+  const [otherRoom, setOtherRoom] = useState(0);
   const [editName, setEditName] = useState('');
   const [removeIndex, setRemoveIndex] = useState(-1);
   const [editMark, setEditMark] = useState<Bounds>();
-  const [confirm, setConfirm] = useState<MapEdit>();
+  const [confirm, setConfirm] = useState<CanvasEdit>();
   const [saving, setSaving] = useState(false);
   const drag = useRef<{ start: Point; world: Point; offset: Point; room?: number; id: number }>(null);
   const touches = useRef(new Map<number, Point>());
@@ -164,7 +166,7 @@ export function MapView(props: Props) {
   }, [Boolean(map)]);
   useEffect(() => {
     setEditTool(undefined); setConfirm(undefined); setEditMark(undefined);
-    setEditRoom(0); setEditName('');
+    setEditRoom(0); setOtherRoom(0); setEditName('');
   }, [mapKey, map?.revision]);
 
   const angle = normalize((map?.rotation ?? 0) + rotation);
@@ -173,7 +175,12 @@ export function MapView(props: Props) {
     [bounds, angle, size, zoom, offset]);
   const place = transform.worldToScreen;
   const inverse = transform.screenToWorld;
-  const drawing = !!editTool && editTool !== 'renameRoom' && editTool !== 'removeRestriction' || !editTool && scope === 'zone';
+  const lineTool = editTool === 'wall' || editTool === 'splitRoom';
+  const drawing = editTool === 'wall' || editTool === 'noGo' || editTool === 'noMop'
+    || editTool === 'splitRoom' && editRoom > 0 || !editTool && scope === 'zone';
+  const topological = !props.demo && Boolean(map?.gridSize) && Boolean(map?.rooms.length);
+  const neighbours = map?.rooms.filter(room => room.id !== editRoom &&
+    map.rooms.some(base => base.id === editRoom && base.neighbours?.includes(room.id))) ?? [];
   const restrictions = map && editTool === 'removeRestriction' ? ([
     ['noGo', map.noGo], ['noMop', map.noMop ?? []], ['wall', map.walls],
   ] as const).flatMap(([kind, items]) => items.map((points, index) => ({ kind: kind as RestrictionKind, index, points }))) : [];
@@ -233,11 +240,13 @@ export function MapView(props: Props) {
     return [clamp(point[0], x0, x1), clamp(point[1], y0, y1)];
   }
   function selection(start: Point, end: Point): Bounds {
-    return editTool === 'wall' ? [...start, ...end] : orderedBounds(start, end);
+    return lineTool ? [...start, ...end] : orderedBounds(start, end);
   }
   function chooseRoom(id: number) {
     const room = map?.rooms.find(item => item.id === id);
     setEditRoom(room?.id ?? 0);
+    setOtherRoom(0);
+    setEditMark(undefined);
     setEditName(room ? localizedRoom(room, props.demo, t) : '');
   }
   function pointerDown(event: ReactPointer<SVGSVGElement>) {
@@ -289,14 +298,18 @@ export function MapView(props: Props) {
     const moved = Math.hypot(next[0] - current.start[0], next[1] - current.start[1]);
     if (drawing && moved > 8) {
       const shape = selection(current.world, bounded(inverse(next)));
-      if (editTool === 'wall' || shape[2] > shape[0] && shape[3] > shape[1]) {
+      if (lineTool || shape[2] > shape[0] && shape[3] > shape[1]) {
         if (editTool) setEditMark(shape);
         else props.setZone(shape);
       }
     } else if (!drawing && moved > 5) {
       updateView({ ...view, offset: panOffset(current.start, next, current.offset) });
     } else if (moved <= 5 && current.room) {
-      if (editTool === 'renameRoom') chooseRoom(current.room);
+      if (editTool === 'renameRoom' || editTool === 'splitRoom') chooseRoom(current.room);
+      else if (editTool === 'mergeRooms') {
+        if (editRoom && neighbours.some(room => room.id === current.room)) setOtherRoom(current.room);
+        else chooseRoom(current.room);
+      }
       else if (!editTool && scope === 'rooms') props.toggleRoom(current.room);
     }
   }
@@ -318,17 +331,22 @@ export function MapView(props: Props) {
     ];
   }
 
-  function selectEdit(kind?: MapEdit['kind']) {
+  function selectEdit(kind?: CanvasEdit['kind']) {
     setEditTool(kind); setEditMark(undefined); setDraft(undefined);
-    setEditRoom(0); setEditName(''); setRemoveIndex(-1); setConfirm(undefined);
+    setEditRoom(0); setOtherRoom(0); setEditName(''); setRemoveIndex(-1); setConfirm(undefined);
   }
   function prepareEdit() {
     if (editTool === 'renameRoom' && editRoom && editName.trim()) {
       setConfirm({ kind: editTool, roomId: editRoom, name: editName.trim() });
     } else if (editTool === 'removeRestriction' && removal) {
       setConfirm({ kind: editTool, restriction: removal.kind, index: removal.index });
-    } else if (editTool && editTool !== 'renameRoom' && editTool !== 'removeRestriction' && editMark) {
-      setConfirm(editTool === 'wall' ? { kind: editTool, points: editMark } : { kind: editTool, bounds: editMark });
+    } else if (editTool === 'mergeRooms' && editRoom && otherRoom) {
+      setConfirm({ kind: editTool, roomId: editRoom, otherRoomId: otherRoom });
+    } else if (editTool === 'splitRoom' && editRoom && editMark) {
+      setConfirm({ kind: editTool, roomId: editRoom, points: editMark });
+    } else if (editMark) {
+      if (editTool === 'wall') setConfirm({ kind: editTool, points: editMark });
+      if (editTool === 'noGo' || editTool === 'noMop') setConfirm({ kind: editTool, bounds: editMark });
     }
   }
   async function confirmEdit() {
@@ -348,7 +366,7 @@ export function MapView(props: Props) {
   const dock = map?.dock;
   const area = drawing ? draft ?? (editTool ? editMark : props.zone) : undefined;
   const focused = !editTool && props.cleaningJob && live?.activeRooms.length ? live.activeRooms : undefined;
-  const selected = editTool ? editRoom ? [editRoom] : noRooms : props.cleaningJob ? noRooms : props.rooms;
+  const selected = editTool ? editRoom ? [editRoom, ...(otherRoom ? [otherRoom] : [])] : noRooms : props.cleaningJob ? noRooms : props.rooms;
   const coverage = editTool ? undefined : live?.coverage;
   const typedPath = Boolean(coverage?.sweep || coverage?.mop);
   const heading = props.readOnly ? 'historyMap' : 'map';
@@ -365,23 +383,33 @@ export function MapView(props: Props) {
         <div className="segments" role="group" aria-label={t('editTools')}>
           {(['renameRoom', 'noGo', 'noMop', 'wall', 'removeRestriction'] as const).map(kind =>
             <button type="button" key={kind} aria-pressed={editTool === kind} onClick={() => selectEdit(kind)}>{t(kind)}</button>)}
+          {topological && <button type="button" aria-pressed={editTool === 'splitRoom'} onClick={() => selectEdit('splitRoom')}>{t('splitRoom')}</button>}
+          {topological && map.rooms.some(room => room.neighbours?.length) &&
+            <button type="button" aria-pressed={editTool === 'mergeRooms'} onClick={() => selectEdit('mergeRooms')}>{t('mergeRooms')}</button>}
         </div>
         <button type="button" className="text-button" onClick={() => selectEdit()}>{t('cancelEdit')}</button>
       </div>
       <div className="map-editor-fields">
-        {editTool === 'renameRoom' ? <>
+        {editTool === 'renameRoom' || editTool === 'splitRoom' || editTool === 'mergeRooms' ? <>
           <select aria-label={t('pickRoom')} value={editRoom} onChange={event => chooseRoom(Number(event.target.value))}>
             <option value="0">{t('pickRoom')}</option>
             {map.rooms.map(room => <option key={room.id} value={room.id}>{localizedRoom(room, props.demo, t)}</option>)}
           </select>
-          <input aria-label={t('roomName')} placeholder={t('roomName')} dir="auto" maxLength={32} value={editName}
+          {editTool === 'renameRoom' ? <input aria-label={t('roomName')} placeholder={t('roomName')} dir="auto" maxLength={32} value={editName}
             disabled={!editRoom} onChange={event => setEditName(event.target.value)}/>
+            : editTool === 'splitRoom' ? <span className="editor-hint">{t('splitRoomDraw')}</span>
+            : <select aria-label={t('pickNeighbour')} value={otherRoom} disabled={!neighbours.length}
+              onChange={event => setOtherRoom(Number(event.target.value))}>
+              <option value="0">{t('pickNeighbour')}</option>
+              {neighbours.map(room => <option key={room.id} value={room.id}>{localizedRoom(room, props.demo, t)}</option>)}
+            </select>}
         </> : editTool === 'removeRestriction' ? <select aria-label={t('pickRestriction')} value={removeIndex} onChange={event => setRemoveIndex(Number(event.target.value))}>
           <option value="-1">{t(restrictions.length ? 'pickRestriction' : 'noRestrictions')}</option>
           {restrictions.map((item, index) => <option key={item.kind + item.index} value={index}>{t(item.kind)} · {item.index + 1}</option>)}
         </select> : <span className="editor-hint">{t(editTool === 'wall' ? 'wallDraw' : 'drawRestriction')}</span>}
         <button type="button" className="primary-button" onClick={prepareEdit} disabled={!props.canSave || saving ||
-          (editTool === 'renameRoom' ? !editRoom || !editName.trim() : editTool === 'removeRestriction' ? !removal : !editMark)}>{t('saveEdit')}</button>
+          (editTool === 'renameRoom' ? !editRoom || !editName.trim() : editTool === 'removeRestriction' ? !removal
+            : editTool === 'mergeRooms' ? !editRoom || !otherRoom : !editMark)}>{t('saveEdit')}</button>
       </div>
       {!props.canSave && <p className="info-copy">{t('editWhenIdle')}</p>}
     </div>}
@@ -417,7 +445,7 @@ export function MapView(props: Props) {
               {coverage?.sweep && <path d={coverage.sweep} className="clean-path sweep-coverage"/>}
             </g>}
             {!editTool && !typedPath && live?.path && <path d={live.path} className="clean-path" pointerEvents="none"/>}
-            {area && (editTool === 'wall'
+            {area && (lineTool
               ? <line x1={area[0]} y1={area[1]} x2={area[2]} y2={area[3]} className="wall-draft" pointerEvents="none"/>
               : <rect x={area[0]} y={area[1]} width={area[2] - area[0]} height={area[3] - area[1]} className={
                 editTool === 'noGo' ? 'no-go zone-edit-draft' : editTool === 'noMop' ? 'no-mop zone-edit-draft' : 'zone-draft'
@@ -475,6 +503,7 @@ export function MapView(props: Props) {
     {confirm && <Modal title={t('confirmEdit')} closeLabel={t('close')} close={() => { if (!saving) setConfirm(undefined); }}>
       <div className="edit-confirm">
         <p>{t(props.demo ? 'demoEditCopy' : 'liveEditCopy')}</p>
+        {(confirm.kind === 'mergeRooms' || confirm.kind === 'splitRoom') && <p>{t('topologyConfirmation')}</p>}
         <strong>{confirm.kind === 'renameRoom' ? confirm.name : confirm.kind === 'removeRestriction'
           ? `${t(confirm.kind)} · ${t(confirm.restriction)} ${confirm.index + 1}` : t(confirm.kind)}</strong>
         <div className="edit-confirm-actions">

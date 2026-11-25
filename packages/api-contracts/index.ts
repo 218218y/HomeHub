@@ -8,8 +8,13 @@ export type CameraDiagnostic = {
   providerReadCode: number | null; providerInitialized: boolean | null; cameraStatusReadable: boolean;
 };
 export type Room = {
-  id: number; name: string; type?: number; nameIndex?: number; center: Point; order?: number;
+  id: number; name: string; type?: number; nameIndex?: number; center: Point; order?: number; neighbours?: number[];
 };
+export type RoomProfileValues = { suction: number; water: number; passes: number; route?: number };
+export type RoomProfile = RoomProfileValues & { roomId: number; routes: number[] };
+export type RoomProfilesReport = { profileRevision?: string; waterMin?: number; waterMax?: number; profiles: RoomProfile[] };
+export type GeniusLevel = 'off' | 'routine' | 'deep';
+export type GeniusMode = 'both' | 'sweepThenMop';
 export type MapData = {
   id: string; name: string; revision?: string; rotation: number; bounds: Bounds; rooms: Room[];
   contentBounds?: Bounds; gridSize?: number;
@@ -43,7 +48,10 @@ export type MapEdit =
   | { kind: 'renameRoom'; roomId: number; name: string }
   | { kind: 'noGo' | 'noMop'; bounds: Bounds }
   | { kind: 'wall'; points: Bounds }
-  | { kind: 'removeRestriction'; restriction: RestrictionKind; index: number };
+  | { kind: 'removeRestriction'; restriction: RestrictionKind; index: number }
+  | { kind: 'roomProfile'; roomId: number; profileRevision: string; values: RoomProfileValues }
+  | { kind: 'mergeRooms'; roomId: number; otherRoomId: number }
+  | { kind: 'splitRoom'; roomId: number; points: Bounds };
 export type Snapshot = {
   connection: 'signedOut' | 'selectDevice' | 'connecting' | 'online' | 'stale' | 'reconnecting' | 'reauthRequired';
   recovery?: { reason: 'network' | 'cloud'; nextAttemptAt: number };
@@ -52,6 +60,7 @@ export type Snapshot = {
   device?: Device; devices?: Device[]; phase: Phase; battery?: number; charging?: boolean;
   area?: number; minutes?: number; updatedAt?: number; warning?: number | null; faults?: FaultAlert[];
   mode?: Mode; modes: Mode[]; suction?: Level; suctionLevels: Level[];
+  cleanGenius?: { level: GeniusLevel; mode?: GeniusMode | null } | null;
   water?: Water | null; waterLevels?: Water[]; wetness?: number | null; route?: Route; routes: Route[];
   maps: { id: string; name: string; revision?: string }[]; activeMap?: string; live?: MapLive;
   station: StationAction[]; stationAfterCancel?: StationAction[];
@@ -67,6 +76,8 @@ export type Command =
   | { kind: 'mode'; value: Mode } | { kind: 'route'; value: Route }
   | { kind: 'suction'; value: Level } | { kind: 'water'; value: Water }
   | { kind: 'wetness'; value: number }
+  | { kind: 'cleanGenius'; value: GeniusLevel }
+  | { kind: 'cleanGeniusMode'; value: GeniusMode }
   | { kind: 'setting'; setting: DeviceSetting }
   | { kind: 'resetConsumable'; id: number }
   | { kind: 'editMap'; mapId: string; revision: string; edit: MapEdit };

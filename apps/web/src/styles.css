@@ -206,6 +206,11 @@ button.control-state[data-phase="paused"]:not(:disabled):hover { background: #f5
 .wetness-controls .secondary-button { min-height: 29px; padding: 3px 7px; }
 .wetness-scale { display: flex; justify-content: space-between; color: var(--muted); font-size: 10px; }
 .passes-button { justify-self: start; min-height: 31px; }
+.room-options { margin-top: 0; gap: 6px; }
+.room-profile-button { min-height: 31px; }
+.genius-controls { display: grid; gap: 6px; border-block-start: 1px solid var(--line); padding-block-start: 8px; }
+.genius-controls label { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; }
+.genius-controls select { max-width: 60%; padding: 4px 7px; }
 .passes-button b { background: #ecf2f7; color: #285984; min-width: 22px; border-radius: 5px; padding: 1px 4px; font-variant-numeric: tabular-nums; }
 .setting-line { display: flex; align-items: center; justify-content: space-between; gap: 5px; font-size: 12px; font-weight: 650; min-height: 41px; }
 .setting-line + .setting-line { border-top: 1px solid #f0f2ef; }

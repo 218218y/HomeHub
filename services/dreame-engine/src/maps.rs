@@ -1,10 +1,11 @@
 use dreame::Robot;
 use dreame::mapedit::{self, Edit, MapAccess};
 use dreame_cloud::ActionId;
+use dreame_map::edit::RoomSettings;
 use dreame_map::grid::PixelClass;
 use dreame_map::header::{FrameType, Pose};
 use dreame_map::merge::{MapState, PushOutcome};
-use dreame_map::model::{CarpetShape, Line, Rect, WorldPose};
+use dreame_map::model::{CarpetShape, Line, Point, Rect, WorldPose};
 use dreame_map::path::{Path, PathMode};
 use dreame_map::{Frame, Map};
 use dreame_model::Command;
@@ -152,6 +153,28 @@ pub enum MapEdit {
         restriction: RestrictionKind,
         index: usize,
     },
+    MergeRooms {
+        room_id: u32,
+        other_room_id: u32,
+    },
+    SplitRoom {
+        room_id: u32,
+        points: [f64; 4],
+    },
+    RoomProfile {
+        room_id: u32,
+        profile_revision: String,
+        values: ProfileValues,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProfileValues {
+    suction: i64,
+    water: i64,
+    passes: i64,
+    route: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
@@ -180,6 +203,12 @@ impl RestrictionKind {
 pub enum VerifyEdit {
     Applied(Edit),
     Removed(RestrictionKind, Vec<[i64; 4]>),
+    Topology {
+        count: usize,
+        samples: [Point; 2],
+        merged: bool,
+    },
+    Profiles(Vec<(u32, Vec<i64>)>),
 }
 
 impl MapEdit {
@@ -229,6 +258,36 @@ impl MapEdit {
                 RestrictionKind::NoMop => Edit::RemoveNoMop(*index),
                 RestrictionKind::Wall => Edit::RemoveWall(*index),
             },
+            Self::MergeRooms {
+                room_id,
+                other_room_id,
+            } => {
+                anyhow::ensure!(
+                    [room_id, other_room_id]
+                        .into_iter()
+                        .all(|id| map.rooms.get(id).is_some_and(|room| !room.hidden)),
+                    "rooms must be visible"
+                );
+                Edit::MergeRooms(*room_id, *other_room_id)
+            }
+            Self::SplitRoom {
+                room_id,
+                points: [x0, y0, x1, y1],
+            } => {
+                let line = Line::new(*x0, *y0, *x1, *y1);
+                anyhow::ensure!(
+                    [x0, y0, x1, y1].iter().all(|n| n.is_finite())
+                        && line.length() >= 100.0
+                        && map.bounds().contains(line.a)
+                        && map.bounds().contains(line.b)
+                        && map.rooms.get(room_id).is_some_and(|room| !room.hidden),
+                    "invalid split line"
+                );
+                Edit::SplitRoom { id: *room_id, line }
+            }
+            Self::RoomProfile { .. } => {
+                anyhow::bail!("room profiles require a live settings frame")
+            }
         };
         Ok(edit)
     }
@@ -344,6 +403,11 @@ pub async fn read_floors(robot: &Robot) -> anyhow::Result<Floors> {
 /// Read the active floor and room settings together immediately before a targeted command.
 pub async fn read_target(robot: &Robot, id: i64, revision: &str) -> anyhow::Result<Map> {
     let (mut map, live) = read_active(robot, id, revision).await?;
+    attach_profiles(&mut map, &live);
+    Ok(map)
+}
+
+fn attach_profiles(map: &mut Map, live: &Frame) {
     if let Some(settings) = &live.trailer.cleanset {
         for room in map.rooms.values_mut() {
             if let Some(values) = settings.value.get(&room.id) {
@@ -351,7 +415,6 @@ pub async fn read_target(robot: &Robot, id: i64, revision: &str) -> anyhow::Resu
             }
         }
     }
-    Ok(map)
 }
 
 async fn read_active(robot: &Robot, id: i64, revision: &str) -> anyhow::Result<(Map, Frame)> {
@@ -363,6 +426,10 @@ async fn read_active(robot: &Robot, id: i64, revision: &str) -> anyhow::Result<(
         .map(|v| v.value)
         .or_else(|| saved.current_map().map(|map| map.map_id));
     anyhow::ensure!(active == Some(id), "map is not active");
+    anyhow::ensure!(
+        live.trailer.fsm.is_some() || !matches!(live.trailer.suw, Some(5 | 6)),
+        "temporary map"
+    );
     let frame = Frame::decode(
         &saved
             .by_id(id)
@@ -376,15 +443,204 @@ async fn read_active(robot: &Robot, id: i64, revision: &str) -> anyhow::Result<(
     Ok((map, live))
 }
 
+fn raw_profiles(map: &Map) -> anyhow::Result<Vec<(u32, Vec<i64>)>> {
+    let profiles: Vec<_> = map
+        .rooms
+        .values()
+        .filter_map(|room| {
+            room.settings
+                .as_ref()
+                .map(|settings| (room.id, settings.clone()))
+        })
+        .collect();
+    anyhow::ensure!(
+        !profiles.is_empty()
+            && map
+                .rooms
+                .values()
+                .all(|room| room.hidden || room.settings.is_some())
+            && profiles
+                .iter()
+                .all(|(_, values)| (3..=7).contains(&values.len())),
+        "unsupported room settings"
+    );
+    let _ = dreame_map::edit::room_settings(map, &RoomSettings::current(map))?;
+    Ok(profiles)
+}
+
+fn has_matching_profiles(map: &Map, live: &Frame) -> bool {
+    live.trailer
+        .cleanset
+        .as_ref()
+        .is_some_and(|profiles| profiles.value.keys().all(|id| map.rooms.contains_key(id)))
+}
+
+fn profile_revision(profiles: &[(u32, Vec<i64>)]) -> String {
+    let mut hash = DefaultHasher::new();
+    profiles.hash(&mut hash);
+    format!("{:016x}", hash.finish())
+}
+
+fn route_choices(robot: &Robot, settings: &RoomSettings) -> &'static [i64] {
+    if !robot
+        .status()
+        .settings
+        .as_ref()
+        .is_some_and(|status| status.get("CleanRoute").is_some())
+        || !settings
+            .mop_effect
+            .is_some_and(|effect| (0..=255).contains(&effect) && (1..=4).contains(&(effect & 15)))
+    {
+        return &[];
+    }
+    match settings.clean_type {
+        Some(1) => &[1, 2, 3, 4],
+        Some(2) => &[1, 4],
+        _ => &[],
+    }
+}
+
+fn water_bounds(robot: &Robot) -> (i64, i64) {
+    if crate::commands::wetness_level(robot, &robot.status()).is_some() {
+        (1, 32)
+    } else {
+        (2, 4)
+    }
+}
+
+pub async fn room_profiles(robot: &Robot, id: i64, revision: &str) -> anyhow::Result<Value> {
+    let (mut map, live) = read_active(robot, id, revision).await?;
+    if !has_matching_profiles(&map, &live) {
+        return Ok(json!({ "profiles": [] }));
+    }
+    attach_profiles(&mut map, &live);
+    let Ok(all) = raw_profiles(&map) else {
+        return Ok(json!({ "profiles": [] }));
+    };
+    let (minimum, maximum) = water_bounds(robot);
+    let profiles: Vec<_> = all.iter().filter_map(|(id, values)| {
+        let settings = RoomSettings::from_cleanset(*id, values)?;
+        if map.rooms[id].hidden || !(0..=3).contains(&settings.suction) || !(1..=3).contains(&settings.times)
+            || !(minimum..=maximum).contains(&settings.water) { return None }
+        let routes = route_choices(robot, &settings);
+        let route = settings.mop_effect.map(|effect| effect & 15).filter(|value| routes.contains(value));
+        Some(json!({
+            "roomId": id, "suction": settings.suction, "water": settings.water,
+            "passes": settings.times, "route": route, "routes": if route.is_some() { routes } else { &[] },
+        }))
+    }).collect();
+    Ok(
+        json!({ "profileRevision": profile_revision(&all), "waterMin": minimum, "waterMax": maximum, "profiles": profiles }),
+    )
+}
+
+fn apply_profile(
+    robot: &Robot,
+    map: &Map,
+    room: u32,
+    token: &str,
+    values: &ProfileValues,
+) -> anyhow::Result<(Edit, VerifyEdit)> {
+    let mut all = raw_profiles(map)?;
+    anyhow::ensure!(profile_revision(&all) == token, "room profiles changed");
+    anyhow::ensure!(
+        map.rooms.get(&room).is_some_and(|room| !room.hidden),
+        "room is not visible"
+    );
+    let entry = &mut all
+        .iter_mut()
+        .find(|(id, _)| *id == room)
+        .ok_or_else(|| anyhow::anyhow!("room missing"))?
+        .1;
+    let recorded = RoomSettings::from_cleanset(room, entry)
+        .ok_or_else(|| anyhow::anyhow!("room settings missing"))?;
+    let (minimum, maximum) = water_bounds(robot);
+    anyhow::ensure!(
+        (0..=3).contains(&values.suction)
+            && (minimum..=maximum).contains(&values.water)
+            && (minimum..=maximum).contains(&recorded.water)
+            && (1..=3).contains(&values.passes),
+        "invalid room profile"
+    );
+    let mop_effect = if let Some(route) = values.route {
+        anyhow::ensure!(
+            route_choices(robot, &recorded).contains(&route),
+            "route unavailable"
+        );
+        let effect = (recorded.mop_effect.unwrap() & !15) | route;
+        entry[5] = effect;
+        Some(effect)
+    } else {
+        None
+    };
+    entry[..3].copy_from_slice(&[values.suction, values.water, values.passes]);
+    Ok((
+        Edit::RoomSettings {
+            id: room,
+            suction: Some(values.suction),
+            water: Some(values.water),
+            times: Some(values.passes),
+            clean_type: None,
+            mop_effect,
+        },
+        VerifyEdit::Profiles(all),
+    ))
+}
+
+fn split_samples(map: &Map, room: u32, line: Line) -> anyhow::Result<[Point; 2]> {
+    let tf = map.transform();
+    let (mut left, mut right) = (None, None);
+    for y in 0..tf.height {
+        for x in 0..tf.width {
+            if !matches!(map.grid.get(x, y).class, PixelClass::Floor(id) if u32::from(id) == room) {
+                continue;
+            }
+            let (x, y) = tf.grid_to_world(x as f64 + 0.5, y as f64 + 0.5);
+            let side =
+                (line.b.x - line.a.x) * (y - line.a.y) - (line.b.y - line.a.y) * (x - line.a.x);
+            let slot = if side > 0.0 { &mut left } else { &mut right };
+            if side != 0.0
+                && slot
+                    .as_ref()
+                    .is_none_or(|(distance, _)| side.abs() > *distance)
+            {
+                *slot = Some((side.abs(), Point::new(x, y)));
+            }
+        }
+    }
+    let [Some((_, a)), Some((_, b))] = [left, right] else {
+        anyhow::bail!("line must cross the room")
+    };
+    Ok([a, b])
+}
+
 pub async fn prepare_edit(
     robot: &Robot,
     id: i64,
     revision: &str,
     change: &MapEdit,
 ) -> anyhow::Result<(Command, VerifyEdit)> {
-    let (map, live) = read_active(robot, id, revision).await?;
-    let edit = change.normalized(&map)?;
-    if !matches!(edit, Edit::RenameRoom { .. }) {
+    let (mut map, live) = read_active(robot, id, revision).await?;
+    let (edit, profile_verification) = if let MapEdit::RoomProfile {
+        room_id,
+        profile_revision,
+        values,
+    } = change
+    {
+        anyhow::ensure!(has_matching_profiles(&map, &live), "unknown room profile");
+        attach_profiles(&mut map, &live);
+        let (edit, verify) = apply_profile(robot, &map, *room_id, profile_revision, values)?;
+        (edit, Some(verify))
+    } else {
+        (change.normalized(&map)?, None)
+    };
+    if matches!(
+        change,
+        MapEdit::NoGo { .. }
+            | MapEdit::NoMop { .. }
+            | MapEdit::Wall { .. }
+            | MapEdit::RemoveRestriction { .. }
+    ) {
         // The upstream command resends the whole restriction group. Refuse if the live map
         // contains a different group so that a cached floor cannot wipe a newer edit.
         anyhow::ensure!(
@@ -397,6 +653,7 @@ pub async fn prepare_edit(
         anyhow::ensure!(!edit_is_present(&map, &edit), "restriction already exists");
     }
     let payload = mapedit::build(&map, &edit)?;
+    let count = map.rooms.values().filter(|room| !room.hidden).count();
     let verification = match change {
         MapEdit::RemoveRestriction { restriction, index } => {
             let mut expected = restriction.shapes(&map);
@@ -404,6 +661,36 @@ pub async fn prepare_edit(
             expected.remove(*index);
             VerifyEdit::Removed(*restriction, expected)
         }
+        MapEdit::MergeRooms {
+            room_id,
+            other_room_id,
+        } => {
+            let labels = map.label_points();
+            let points = (
+                *labels
+                    .get(room_id)
+                    .ok_or_else(|| anyhow::anyhow!("room missing"))?,
+                *labels
+                    .get(other_room_id)
+                    .ok_or_else(|| anyhow::anyhow!("room missing"))?,
+            );
+            VerifyEdit::Topology {
+                count: count - 1,
+                samples: [points.0, points.1],
+                merged: true,
+            }
+        }
+        MapEdit::SplitRoom { room_id, .. } => {
+            let Edit::SplitRoom { line, .. } = edit else {
+                unreachable!()
+            };
+            VerifyEdit::Topology {
+                count: count + 1,
+                samples: split_samples(&map, *room_id, line)?,
+                merged: false,
+            }
+        }
+        MapEdit::RoomProfile { .. } => profile_verification.unwrap(),
         _ => VerifyEdit::Applied(edit),
     };
     anyhow::ensure!(
@@ -440,6 +727,30 @@ fn edit_is_present(map: &Map, edit: &Edit) -> bool {
 }
 
 pub async fn verify_edit(robot: &Robot, id: i64, edit: &VerifyEdit) -> anyhow::Result<bool> {
+    if let VerifyEdit::Profiles(expected) = edit {
+        let frame = live_frame(robot).await?;
+        if frame
+            .trailer
+            .curid
+            .as_ref()
+            .is_some_and(|value| value.value != id)
+        {
+            return Ok(false);
+        }
+        let Some(actual) = frame.trailer.cleanset else {
+            return Ok(false);
+        };
+        return Ok(expected.iter().all(|(id, want)| {
+            actual.value.get(id).is_some_and(|value| {
+                value.len() == want.len()
+                    && value
+                        .iter()
+                        .zip(want)
+                        .enumerate()
+                        .all(|(i, (a, b))| i == 3 || a == b)
+            })
+        }));
+    }
     let saved = robot.saved_maps().await?;
     let map = saved
         .by_id(id)
@@ -449,6 +760,18 @@ pub async fn verify_edit(robot: &Robot, id: i64, edit: &VerifyEdit) -> anyhow::R
     Ok(match edit {
         VerifyEdit::Applied(edit) => edit_is_present(&map, edit),
         VerifyEdit::Removed(kind, expected) => kind.shapes(&map) == *expected,
+        VerifyEdit::Topology {
+            count,
+            samples,
+            merged,
+        } => {
+            map.rooms.values().filter(|room| !room.hidden).count() == *count
+                && map
+                    .room_at(samples[0])
+                    .zip(map.room_at(samples[1]))
+                    .is_some_and(|(a, b)| (a == b) == *merged)
+        }
+        VerifyEdit::Profiles(_) => unreachable!(),
     })
 }
 
@@ -564,7 +887,9 @@ pub fn geometry(floor: Floor) -> Value {
             let center = labels.get(&room.id)?;
             Some(
                 json!({ "id": room.id, "name": room.display_name(), "type": room.room_type,
-            "nameIndex": room.index, "center": [center.x, center.y], "order": room.order }),
+            "nameIndex": room.index, "center": [center.x, center.y], "order": room.order,
+            "neighbours": map.rooms.values().filter(|other| other.id != room.id && !other.hidden
+                && map.are_neighbours(room.id, other.id)).map(|other| other.id).collect::<Vec<_>>() }),
             )
         })
         .collect();
