@@ -36,6 +36,7 @@ export const demoMaps: Record<string, MapData> = {
   },
 };
 export const demoPath = 'M 372 130 H 173 Q 158 130 158 143 V 149 Q 158 162 173 162 H 388 Q 403 162 403 175 V 181 Q 403 194 388 194 H 173 Q 158 194 158 207 V 213 Q 158 226 173 226 H 388 Q 403 226 403 239 V 245 Q 403 258 388 258 H 173 Q 158 258 158 271 V 277 Q 158 290 173 290 H 388 Q 403 290 403 303 V 309 Q 403 322 388 322 H 175 M 140 397 H 360 M 140 420 H 360 M 140 484 H 355 M 140 508 H 276 M 140 532 H 276';
+const idleStation: Snapshot['station'] = ['wash', 'dry', 'empty'];
 export const demoSnapshot: Snapshot = {
   connection: 'online', device: { id: 'demo', name: 'Dreame L20 Ultra', model: 'L20 Ultra', firmware: '—' },
   phase: 'docked', battery: 100, charging: true, area: 24, minutes: 38, updatedAt: Date.now(),
@@ -43,7 +44,7 @@ export const demoSnapshot: Snapshot = {
   suctionLevels: ['quiet', 'standard', 'strong', 'turbo'], water: 'medium', route: 'standard',
   routes: ['standard', 'intensive', 'slow'], maps: [{ id: 'main', name: 'Main floor' }, { id: 'upper', name: 'Upper floor' }],
   activeMap: 'main', live: { id: 'main', robot: { x: 378, y: 115, angle: 90 }, path: demoPath, activeRooms: [] },
-  station: ['wash', 'dry', 'empty', 'stopWash', 'stopDry'],
+  station: idleStation,
   stationStatus: 'stationIdle', supplies: [{name: 'cleanTank', state: 'installed'}, {name: 'dirtyTank', state: 'installed'}, {name: 'dustBag', state: 'installed'}],
   deviceSettings: { volume: 55, childLock: false, carpetBoost: true, resumeCleaning: true, customizedCleaning: false, selfClean: true },
   autoEmptyFrequency: 1,
@@ -70,11 +71,13 @@ export function runDemo(snapshot: Snapshot, command: Command): Snapshot {
   const next = { ...snapshot, updatedAt: Date.now() };
   switch (command.kind) {
     case 'start': case 'rooms': case 'zone':
-      return { ...next, phase: 'cleaning', charging: false, area: 0, minutes: 0 };
+      return { ...next, phase: 'cleaning', charging: false, area: 0, minutes: 0, station: [], stationStatus: 'stationIdle' };
     case 'resume': return { ...next, phase: 'cleaning' };
     case 'pause': return { ...next, phase: 'paused' };
-    case 'stop': return { ...next, phase: 'idle' };
-    case 'dock': return { ...next, phase: 'docked', charging: true };
+    case 'stop': return next.phase === 'stationBusy'
+      ? { ...next, phase: 'docked', charging: true, station: idleStation, stationStatus: 'stationIdle' }
+      : { ...next, phase: 'idle', station: ['wash'], stationStatus: 'stationIdle' };
+    case 'dock': return { ...next, phase: 'docked', charging: true, station: idleStation, stationStatus: 'stationIdle' };
     case 'mode': case 'suction': case 'route': case 'water': case 'wetness':
       return { ...next, [command.kind]: command.value };
     case 'setting': return command.setting.kind === 'autoEmptyFrequency'
@@ -83,9 +86,10 @@ export function runDemo(snapshot: Snapshot, command: Command): Snapshot {
     case 'resetConsumable': return { ...next, consumables: next.consumables.map(part =>
       part.id === command.id ? { ...part, percent: 100, hours: undefined } : part) };
     case 'editMap': return next;
-    case 'stopWash': case 'stopDry': return { ...next, stationStatus: 'stationIdle' };
-    case 'wash': return { ...next, stationStatus: 'stationWashing' };
-    case 'dry': return { ...next, stationStatus: 'stationDrying' };
+    case 'stopWash': return { ...next, phase: 'stationBusy', station: ['wash'], stationStatus: 'stationPaused' };
+    case 'stopDry': return { ...next, phase: 'docked', station: idleStation, stationStatus: 'stationIdle' };
+    case 'wash': return { ...next, phase: 'stationBusy', station: ['stopWash'], stationStatus: 'stationWashing' };
+    case 'dry': return { ...next, phase: 'stationBusy', station: ['stopDry'], stationStatus: 'stationDrying' };
     case 'empty': return { ...next, stationStatus: 'empty' };
   }
 }

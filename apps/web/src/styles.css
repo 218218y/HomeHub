@@ -185,6 +185,13 @@ button.control-state[data-phase="paused"]:not(:disabled):hover { background: #f5
 .room-choices button { background: white; border: 1px solid var(--line); border-radius: 12px; font-size: 11px; padding: 3px 7px; }
 .room-choices button[aria-pressed="true"] { color: var(--green); border-color: #a4c9b1; background: var(--green-tint); }
 .action-group { display: grid; gap: 8px; padding: 12px 14px 14px; margin-top: auto; }
+.dashboard-station { display: flex; flex-wrap: wrap; gap: 5px; }
+.dashboard-station .secondary-button { min-height: 30px; padding: 4px 7px; font-size: 11px; }
+.compact-controls .dashboard-station { margin-inline: 14px; }
+.secondary-button.cancel-work { color: #953d33; border-color: #eddbd6; }
+.secondary-button.cancel-work:not(:disabled):hover { background: #faf0ed; }
+.primary-button.cancel-work-confirm { background: #934137; border-color: #934137; }
+.primary-button.cancel-work-confirm:not(:disabled):hover { background: #78332b; border-color: #78332b; }
 .primary-button, .secondary-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; border-radius: 9px; font-weight: 690; text-decoration: none; padding: 7px 9px; }
 .primary-button { background: #256248; border: 1px solid #256248; color: #fff; font-size: 15px; min-height: 43px; box-shadow: 0 3px 7px #2862482a; }
 .primary-button:not(:disabled):hover { background: #1a5039; }

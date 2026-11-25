@@ -16,6 +16,7 @@ export type Mode = 'sweep' | 'mop' | 'both' | 'sweepThenMop';
 export type Route = 'quick' | 'standard' | 'intensive' | 'slow';
 export type Level = 'quiet' | 'standard' | 'strong' | 'turbo' | 'max';
 export type Water = 'low' | 'medium' | 'high';
+export type StationAction = 'wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry';
 export type Device = { id: string; name: string; model: string; firmware: string };
 export type FaultAlert = { code: number; meaning: number };
 export type DeviceSwitch = 'childLock' | 'carpetBoost' | 'resumeCleaning' | 'customizedCleaning' | 'selfClean';
@@ -33,7 +34,8 @@ export type Snapshot = {
   mode?: Mode; modes: Mode[]; suction?: Level; suctionLevels: Level[];
   water?: Water | null; waterLevels?: Water[]; wetness?: number | null; route?: Route; routes: Route[];
   maps: { id: string; name: string; revision?: string }[]; activeMap?: string; live?: MapLive;
-  station: ('wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry')[];
+  station: StationAction[]; stationAfterCancel?: StationAction[];
+  workActive?: boolean; canCancel?: boolean;
   stationStatus?: string; supplies?: { name: string; state: string }[];
   deviceSettings?: DeviceSettings;
   consumables: Consumable[]; autoEmptyFrequency?: number | null;
@@ -48,7 +50,7 @@ export type Command =
   | { kind: 'setting'; setting: DeviceSetting }
   | { kind: 'resetConsumable'; id: number }
   | { kind: 'editMap'; mapId: string; revision: string; edit: MapEdit };
-export type Receipt = { id: string; status: 'accepted' | 'verified' | 'unknown' | 'submitted' | 'settingsChanged' };
+export type Receipt = { id: string; status: 'accepted' | 'verified' | 'unknown' | 'submitted' | 'settingsChanged' | 'stopUnconfirmed' };
 export type History = { id: string; started?: number; minutes?: number; area?: number; outcome: string };
 export type HistoryMap = { map: MapData; path: string };
 export const emptySnapshot: Snapshot = {

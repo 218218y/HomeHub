@@ -12,7 +12,8 @@ use dreame_model::codec::faults::{FaultFilter, Faults};
 use dreame_model::codec::station::StationOp;
 use dreame_model::enums::{
     ChargingStatus, CleanWaterTankStatus, CleaningMode, CodeEnum, DetergentStatus,
-    DirtyWaterTankStatus, DustBagStatus, SelfWashBaseStatus, State, SuctionLevel, WaterVolume,
+    DirtyWaterTankStatus, DustBagStatus, SelfWashBaseStatus, State, SuctionLevel, TaskStatus,
+    WaterVolume,
 };
 use dreame_model::{Command, Feature, Status, commands as wire};
 use serde::Deserialize;
@@ -25,6 +26,10 @@ const WATER: PropId = PropId::new(4, 5);
 const MODE: PropId = PropId::new(4, 23);
 const ROUTE: PropId = PropId::new(4, 50);
 const STATION: PropId = PropId::new(4, 25);
+const TASK: PropId = PropId::new(4, 7);
+const CLEANING_PAUSED: PropId = PropId::new(4, 17);
+const CHARGING: PropId = PropId::new(3, 2);
+const ACTIVITY: &[PropId] = &[STATE, TASK, CLEANING_PAUSED, CHARGING, STATION];
 pub(crate) const WETNESS: PropId = PropId::new(28, 1);
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -102,6 +107,18 @@ mod i64_string {
 pub fn phase(s: &Status) -> &'static str {
     use dreame::phase::Phase;
     let state = s.state.and_then(|value| value.known());
+    if washing_paused(s)
+        || matches!(
+            station_state(s),
+            Some(
+                SelfWashBaseStatus::Washing
+                    | SelfWashBaseStatus::Drying
+                    | SelfWashBaseStatus::CleanAddWater
+            )
+        )
+    {
+        return "stationBusy";
+    }
     match dreame::phase::phase(s) {
         Phase::Idle if state == Some(State::Idle) => "idle",
         Phase::Docked => "docked",
@@ -113,6 +130,103 @@ pub fn phase(s: &Status) -> &'static str {
         Phase::AtStation => "stationBusy",
         _ => "unknown",
     }
+}
+
+fn station_state(s: &Status) -> Option<SelfWashBaseStatus> {
+    let station = s.station.self_wash_base.and_then(|value| value.known());
+    if station.is_some_and(|value| value != SelfWashBaseStatus::Idle) {
+        return station;
+    }
+    match s.state.and_then(|value| value.known()) {
+        Some(State::Washing) => Some(SelfWashBaseStatus::Washing),
+        Some(State::Drying) => Some(SelfWashBaseStatus::Drying),
+        Some(State::WashingPaused) => Some(SelfWashBaseStatus::Paused),
+        Some(State::CleanAddWater) => Some(SelfWashBaseStatus::CleanAddWater),
+        _ => station,
+    }
+}
+
+fn washing_paused(s: &Status) -> bool {
+    match station_state(s) {
+        Some(SelfWashBaseStatus::Paused) => true,
+        Some(
+            SelfWashBaseStatus::Washing
+            | SelfWashBaseStatus::Drying
+            | SelfWashBaseStatus::CleanAddWater,
+        ) => false,
+        _ => s
+            .task_status
+            .and_then(|value| value.known())
+            .is_some_and(|value| {
+                matches!(
+                    value,
+                    TaskStatus::AutoCleaningWashingPaused
+                        | TaskStatus::AreaCleaningWashingPaused
+                        | TaskStatus::CustomCleaningWashingPaused
+                )
+            }),
+    }
+}
+
+fn active_work(s: &Status) -> bool {
+    matches!(
+        phase(s),
+        "cleaning" | "paused" | "returning" | "stationBusy"
+    ) || s.task_status.is_some_and(|task| task.code() > 0)
+        || s.raw
+            .get(&CLEANING_PAUSED)
+            .is_some_and(|value| matches!(value, RawValue::Bool(true)) || value.as_i64() == Some(1))
+}
+
+fn free_for_work(s: &Status) -> bool {
+    matches!(phase(s), "idle" | "docked") && !active_work(s)
+}
+
+fn can_cancel(s: &Status) -> bool {
+    active_work(s)
+        && !s
+            .state
+            .and_then(|value| value.known())
+            .is_some_and(|state| {
+                matches!(
+                    state,
+                    State::Draining
+                        | State::AutoWaterDraining
+                        | State::StationReset
+                        | State::WaterCheck
+                )
+            })
+}
+
+fn at_dock(s: &Status) -> bool {
+    s.charging
+        .and_then(|value| value.known())
+        .is_some_and(|value| {
+            matches!(
+                value,
+                ChargingStatus::Charging | ChargingStatus::ChargingCompleted
+            )
+        })
+        || s.state
+            .and_then(|value| value.known())
+            .is_some_and(|value| {
+                matches!(
+                    value,
+                    State::Charging
+                        | State::ChargingCompleted
+                        | State::SmartCharging
+                        | State::Washing
+                        | State::Drying
+                )
+            })
+        || matches!(
+            station_state(s),
+            Some(
+                SelfWashBaseStatus::Washing
+                    | SelfWashBaseStatus::Drying
+                    | SelfWashBaseStatus::CleanAddWater
+            )
+        )
 }
 
 fn mode(s: &Status) -> Option<CleaningMode> {
@@ -315,19 +429,31 @@ fn route_options(s: &Status) -> Option<RouteOptions> {
     None
 }
 
-fn station_options(robot: &Robot, s: &Status) -> Vec<&'static str> {
-    let docked = phase(s) == "docked";
+fn station_options(robot: &Robot, s: &Status, after_cancel: bool) -> Vec<&'static str> {
     let mut out = Vec::new();
     if robot.has(Feature::SelfWashBase) == Some(true) {
-        match s.station.self_wash_base.and_then(|v| v.known()) {
-            Some(SelfWashBaseStatus::Washing) => out.push("stopWash"),
-            Some(SelfWashBaseStatus::Drying) => out.push("stopDry"),
-            Some(SelfWashBaseStatus::Paused) => out.push("wash"),
-            Some(SelfWashBaseStatus::Idle) if docked => out.extend(["wash", "dry"]),
-            _ => {}
+        if !after_cancel {
+            match station_state(s) {
+                Some(SelfWashBaseStatus::Washing | SelfWashBaseStatus::CleanAddWater) => {
+                    return vec!["stopWash"];
+                }
+                Some(SelfWashBaseStatus::Drying) => return vec!["stopDry"],
+                _ if washing_paused(s) => return vec!["wash"],
+                _ => {}
+            }
+        }
+        if after_cancel || (free_for_work(s) && station_state(s) == Some(SelfWashBaseStatus::Idle))
+        {
+            out.push("wash");
+            if at_dock(s) {
+                out.push("dry");
+            }
         }
     }
-    if docked && robot.has(Feature::AutoEmptyBase) == Some(true) {
+    if at_dock(s)
+        && (after_cancel || free_for_work(s))
+        && robot.has(Feature::AutoEmptyBase) == Some(true)
+    {
         out.push("empty");
     }
     out
@@ -413,15 +539,17 @@ pub fn snapshot(robot: &Robot, s: &Status) -> Value {
         "waterLevels": water_levels,
         "wetness": wetness,
         "route": current, "routes": routes.map(|r| r.options.iter().map(|p| p.0).collect::<Vec<_>>()).unwrap_or_default(),
-        "station": station_options(robot, s),
-        "stationStatus": s.station.self_wash_base.and_then(|v| v.known()).map(|value| match value {
+        "workActive": active_work(s), "canCancel": can_cancel(s),
+        "station": station_options(robot, s, false),
+        "stationAfterCancel": if can_cancel(s) { station_options(robot, s, true) } else { vec![] },
+        "stationStatus": if washing_paused(s) { Some("stationPaused") } else { station_state(s).map(|value| match value {
             SelfWashBaseStatus::Idle => "stationIdle",
             SelfWashBaseStatus::Washing => "stationWashing",
             SelfWashBaseStatus::Drying => "stationDrying",
             SelfWashBaseStatus::Paused => "stationPaused",
             SelfWashBaseStatus::CleanAddWater => "stationRinsing",
             _ => "stationReturning",
-        }),
+        }) },
         "supplies": station_supplies(s), "deviceSettings": device_settings::values(s),
         "consumables": maintenance::report(s), "autoEmptyFrequency": device_settings::auto_empty_frequency(s),
     })
@@ -439,6 +567,7 @@ async fn fresh(robot: &Robot, ids: &[PropId]) -> anyhow::Result<Status> {
 
 enum Verify {
     State(&'static str),
+    Station(SelfWashBaseStatus),
     Property(PropId, RawValue),
     Route(&'static str, i64, Status),
     MapEdit(i64, dreame::mapedit::Edit),
@@ -454,21 +583,42 @@ fn valid_passes(passes: Option<u32>) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn prepare(robot: &Robot, request: &Request) -> anyhow::Result<(Command, Verify)> {
+impl Request {
+    pub fn can_replace_work(&self) -> bool {
+        matches!(
+            self,
+            Self::Start
+                | Self::Rooms { .. }
+                | Self::Zone { .. }
+                | Self::Dock
+                | Self::Mode { .. }
+                | Self::Route { .. }
+                | Self::Suction { .. }
+                | Self::Water { .. }
+                | Self::Wetness { .. }
+                | Self::Wash
+                | Self::Dry
+                | Self::Empty
+        )
+    }
+}
+
+async fn prepare(
+    robot: &Robot,
+    request: &Request,
+    after_cancel: bool,
+) -> anyhow::Result<(Command, Verify)> {
     use Request::*;
-    let status = match request {
-        Stop => return Ok((wire::stop(), Verify::Ack)),
-        Mode { .. } | Route { .. } => fresh(robot, &[STATE, MODE, ROUTE, WATER, WETNESS]).await?,
-        Zone { .. } => fresh(robot, &[STATE, MODE, SUCTION, WATER, WETNESS]).await?,
-        Setting { setting } => fresh(robot, &[STATE, setting.property()]).await?,
+    let extras: &[PropId] = match request {
+        Mode { .. } | Route { .. } => &[MODE, ROUTE, WATER, WETNESS],
+        Zone { .. } => &[MODE, SUCTION, WATER, WETNESS],
+        Setting { setting } => &[setting.property()],
         ResetConsumable { id } => {
             let part =
                 Consumable::from_siid(*id).ok_or_else(|| anyhow::anyhow!("unknown consumable"))?;
-            let current = fresh(robot, &[STATE, part.percent_prop(), part.time_prop()]).await?;
-            anyhow::ensure!(
-                matches!(phase(&current), "idle" | "docked"),
-                "robot is cleaning"
-            );
+            let properties = [ACTIVITY, &[part.percent_prop(), part.time_prop()]].concat();
+            let current = fresh(robot, &properties).await?;
+            anyhow::ensure!(free_for_work(&current), "robot is busy");
             let before = *current
                 .consumables
                 .get(&part)
@@ -483,27 +633,24 @@ async fn prepare(robot: &Robot, request: &Request) -> anyhow::Result<(Command, V
                 Verify::Consumable(part, before),
             ));
         }
-        request => {
-            let properties: &[_] = match request {
-                Suction { .. } => &[STATE, SUCTION],
-                Water { .. } => &[STATE, MODE, ROUTE, WATER, WETNESS],
-                Wetness { .. } => &[STATE, WETNESS],
-                Wash | Dry | Empty | StopWash | StopDry => &[STATE, STATION],
-                _ => &[STATE],
-            };
-            fresh(robot, properties).await?
-        }
+        Suction { .. } => &[SUCTION],
+        Water { .. } => &[MODE, ROUTE, WATER, WETNESS],
+        Wetness { .. } => &[WETNESS],
+        _ => &[],
     };
+    let status = fresh(robot, &[ACTIVITY, extras].concat()).await?;
     let phase = phase(&status);
-    let free = phase == "idle" || phase == "docked";
     anyhow::ensure!(
         match request {
             Pause => phase == "cleaning",
             Resume => phase == "paused",
-            Dock => matches!(phase, "idle" | "cleaning" | "paused" | "error"),
+            Dock =>
+                after_cancel
+                    || free_for_work(&status)
+                    || (phase == "error" && !active_work(&status)),
             StopWash | StopDry | Wash | Dry | Empty => true,
             Setting { setting } if setting.can_set_while_busy() => true,
-            _ => free,
+            _ => after_cancel || free_for_work(&status),
         },
         "action unavailable in current phase"
     );
@@ -571,14 +718,19 @@ async fn prepare(robot: &Robot, request: &Request) -> anyhow::Result<(Command, V
             );
             let map = maps::read_target(robot, map_id.0, revision).await?;
             let rect = Rect::new(*x0, *y0, *x1, *y1);
+            let minimum = 2.0 * map.grid.transform().grid_size;
+            anyhow::ensure!(
+                rect.width() > minimum && rect.height() > minimum,
+                "zone is too small"
+            );
             anyhow::ensure!(zone_has_floor(&map, rect), "area has no floor");
             let mode = mode(&status).ok_or_else(|| anyhow::anyhow!("cleaning mode unavailable"))?;
             let suction = status.suction.map(|value| value.code());
-            let water = water_level(&status).map(|value| value.code());
+            let water =
+                zone_water(&status, wetness_level(robot, &status)).map(|value| value.code());
             anyhow::ensure!(
                 (mode == CleaningMode::Mopping || suction.is_some())
-                    && (mode == CleaningMode::Sweeping
-                        || (status.wetness.is_none_or(|x| x == 0) && water.is_some())),
+                    && (mode == CleaningMode::Sweeping || water.is_some()),
                 "zone settings are unsupported on this firmware"
             );
             (
@@ -639,8 +791,8 @@ async fn prepare(robot: &Robot, request: &Request) -> anyhow::Result<(Command, V
         }
         Wash | Dry | Empty | StopWash | StopDry => {
             let (name, setting) = match request {
-                Wash if status.station.self_wash_base.and_then(|v| v.known())
-                    == Some(SelfWashBaseStatus::Paused) =>
+                Wash if !after_cancel
+                    && station_state(&status) == Some(SelfWashBaseStatus::Paused) =>
                 {
                     ("wash", StationOp::ResumeWashing)
                 }
@@ -651,19 +803,54 @@ async fn prepare(robot: &Robot, request: &Request) -> anyhow::Result<(Command, V
                 _ => ("empty", StationOp::ReturnAndWash),
             };
             anyhow::ensure!(
-                station_options(robot, &status).contains(&name),
+                station_options(robot, &status, after_cancel).contains(&name),
                 "station operation unavailable"
             );
             let cmd = if name == "empty" {
                 wire::start_auto_empty()
             } else {
-                wire::station(setting, robot.capabilities().and_then(|c| c.fw_build))
+                station_command(robot, setting)
             };
-            (cmd, Verify::Ack)
+            let verify = match request {
+                StopWash => Verify::Station(SelfWashBaseStatus::Paused),
+                StopDry => Verify::Station(SelfWashBaseStatus::Idle),
+                Dry => Verify::Station(SelfWashBaseStatus::Drying),
+                _ => Verify::Ack,
+            };
+            (cmd, verify)
         }
         Stop | ResetConsumable { .. } => unreachable!(),
     };
     Ok(action)
+}
+
+fn zone_water(status: &Status, wetness: Option<u8>) -> Option<WaterVolume> {
+    // The areas payload carries the three-level preset, even on models with
+    // a separate numeric wetness property. Match the reported wetness when
+    // the packed cleaning mode does not carry its own preset.
+    water_level(status).or_else(|| {
+        wetness.map(|level| match level {
+            1..=5 => WaterVolume::Low,
+            27..=32 => WaterVolume::High,
+            _ => WaterVolume::Medium,
+        })
+    })
+}
+
+fn station_command(robot: &Robot, operation: StationOp) -> Command {
+    let build = robot.capabilities().and_then(|c| c.fw_build).or_else(|| {
+        robot
+            .cloud_link()
+            .device
+            .firmware
+            .rsplit_once('_')
+            .and_then(|(_, build)| build.parse().ok())
+    });
+    match (build, operation) {
+        (Some(..=1037), StationOp::PauseWashing) => wire::pause(),
+        (Some(..=1037), StationOp::ResumeWashing) => wire::start(),
+        _ => wire::station(operation, build),
+    }
 }
 
 fn zone_has_floor(map: &dreame_map::Map, rect: Rect) -> bool {
@@ -703,19 +890,39 @@ pub enum Outcome {
     Unknown,
     Submitted,
     SettingsChanged,
+    StopUnconfirmed,
 }
 
 pub async fn execute(
     robot: &Robot,
     request: &Request,
+    interrupt: bool,
     mut stop: tokio::sync::watch::Receiver<u64>,
 ) -> anyhow::Result<Outcome> {
+    let explicit_stop = matches!(request, Request::Stop);
+    if interrupt {
+        anyhow::ensure!(
+            request.can_replace_work(),
+            "this command cannot replace a task"
+        );
+        // Validate the requested settings or map selection before ending any work.
+        tokio::time::timeout(Duration::from_secs(12), prepare(robot, request, true)).await??;
+        anyhow::ensure!(!stop.has_changed().unwrap_or(true), "interrupted by stop");
+    }
+    if explicit_stop || interrupt {
+        let Some(stopped) = cancel_work(robot).await else {
+            return Ok(Outcome::StopUnconfirmed);
+        };
+        if explicit_stop || (matches!(request, Request::Dock) && phase(&stopped) == "docked") {
+            return Ok(Outcome::Verified);
+        }
+    }
     let (command, verify) = tokio::select! {
         biased;
-        _ = stop.changed(), if !matches!(request, Request::Stop) => anyhow::bail!("interrupted by stop"),
-        result = tokio::time::timeout(Duration::from_secs(12), prepare(robot, request)) => result??,
+        _ = stop.changed() => anyhow::bail!("interrupted by stop"),
+        result = tokio::time::timeout(Duration::from_secs(12), prepare(robot, request, false)) => result??,
     };
-    if !matches!(request, Request::Stop) && stop.has_changed().unwrap_or(true) {
+    if stop.has_changed().unwrap_or(true) {
         anyhow::bail!("interrupted by stop");
     }
     // Once sending starts, transport errors and timeouts can both mean the command ran.
@@ -742,7 +949,7 @@ pub async fn execute(
         3
     };
     let verification = tokio::select! {
-        _ = stop.changed(), if !matches!(request, Request::Stop) => None,
+        _ = stop.changed() => None,
         result = tokio::time::timeout(Duration::from_secs(verify_seconds), verify_after(robot, verify)) => result.ok(),
     };
     Ok(match (verification, code) {
@@ -751,6 +958,79 @@ pub async fn execute(
         (_, Some(0)) => Outcome::Accepted,
         _ => Outcome::Submitted,
     })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum CancelAction {
+    Job,
+    Drying,
+}
+
+fn cancel_action(s: &Status) -> Option<CancelAction> {
+    if !can_cancel(s) {
+        return None;
+    }
+    if station_state(s) == Some(SelfWashBaseStatus::Drying)
+        || s.state.is_some_and(|state| state.is(State::Drying))
+    {
+        Some(CancelAction::Drying)
+    } else {
+        Some(CancelAction::Job)
+    }
+}
+
+async fn cancel_work(robot: &Robot) -> Option<Status> {
+    let status = tokio::time::timeout(Duration::from_secs(4), fresh(robot, ACTIVITY))
+        .await
+        .ok()?
+        .ok()?;
+    let observes_task = status.task_status.is_some() || robot.status().task_status.is_some();
+    let observes_station =
+        status.station.self_wash_base.is_some() || robot.status().station.self_wash_base.is_some();
+    let mut sent = HashSet::new();
+    let mut idle_reads = 0;
+    let mut deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let mut current = Some(status);
+    loop {
+        if let Some(status) = current {
+            if free_for_work(&status)
+                && (!observes_task || status.task_status.is_some())
+                && (!observes_station || station_state(&status) == Some(SelfWashBaseStatus::Idle))
+            {
+                idle_reads += 1;
+                if idle_reads == 2 {
+                    return Some(status);
+                }
+            } else {
+                idle_reads = 0;
+            }
+            if let Some(step) = cancel_action(&status).filter(|step| sent.insert(*step)) {
+                let command = match step {
+                    CancelAction::Job => wire::stop(),
+                    CancelAction::Drying => station_command(robot, StationOp::StopDrying),
+                };
+                if let Ok(Ok(Some(code))) =
+                    tokio::time::timeout(Duration::from_secs(8), send_once(robot, &command)).await
+                    && code != 0
+                {
+                    return None;
+                }
+                // An ended wash may turn into drying. Give each distinct
+                // operation time to settle without repeating either write.
+                deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+            }
+        } else {
+            idle_reads = 0;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(650)).await;
+        current = tokio::time::timeout_at(deadline, fresh(robot, ACTIVITY))
+            .await
+            .ok()
+            .and_then(Result::ok);
+    }
 }
 
 async fn send_once(robot: &Robot, command: &Command) -> anyhow::Result<Option<i64>> {
@@ -794,6 +1074,9 @@ async fn verify_after(robot: &Robot, verify: Verify) -> anyhow::Result<Verificat
         Verify::State(expected) => {
             let status = fresh(robot, &[STATE]).await?;
             phase(&status) == expected || expected == "returning" && phase(&status) == "docked"
+        }
+        Verify::Station(expected) => {
+            station_state(&fresh(robot, &[STATION]).await?) == Some(expected)
         }
         Verify::Route(key, code, before) => {
             let after = fresh(robot, &[ROUTE, MODE, WATER, WETNESS]).await?;
@@ -920,6 +1203,124 @@ mod tests {
         );
         s.update(MODE, &RawValue::Int(0x02_14_41));
         assert!(water_write(&s, WaterVolume::High).is_err());
+    }
+
+    #[test]
+    fn zone_uses_a_water_preset_for_numeric_wetness() {
+        let mut status = Status::default();
+        status.update(MODE, &RawValue::Int(2561));
+        assert_eq!(zone_water(&status, Some(32)), Some(WaterVolume::High));
+        assert_eq!(zone_water(&status, Some(16)), Some(WaterVolume::Medium));
+        assert_eq!(zone_water(&status, Some(5)), Some(WaterVolume::Low));
+        status.update(MODE, &RawValue::Int(0x02_0a_01));
+        assert_eq!(zone_water(&status, Some(32)), Some(WaterVolume::Medium));
+    }
+
+    #[tokio::test]
+    async fn replacement_waits_for_washing_and_drying_to_end() {
+        use dreame_cloud::http::BoxFuture;
+        use dreame_cloud::{
+            CloudClient, CloudConfig, DeviceInfo, HttpRequest, HttpResponse, HttpTransport, Region,
+        };
+        use std::sync::{Arc, Mutex};
+
+        struct StationTransport {
+            actions: Mutex<Vec<(i64, i64)>>,
+            reject_stop: bool,
+        }
+        impl HttpTransport for StationTransport {
+            fn send(&self, req: HttpRequest) -> BoxFuture<'_, dreame_cloud::Result<HttpResponse>> {
+                Box::pin(async move {
+                    let reply = if req.path().ends_with("/oauth/token") {
+                        json!({ "access_token": "test-access", "refresh_token": "test-refresh" })
+                    } else {
+                        let payload: Value = serde_json::from_slice(&req.body).unwrap();
+                        let data = &payload["data"];
+                        let mut actions = self.actions.lock().unwrap();
+                        let result = match data["method"].as_str().unwrap() {
+                            "get_properties" => {
+                                let (state, task, station) = match actions.len() {
+                                    0 => (
+                                        State::Washing,
+                                        TaskStatus::AreaCleaningWashingPaused,
+                                        SelfWashBaseStatus::Washing,
+                                    ),
+                                    1 => (
+                                        State::Drying,
+                                        TaskStatus::Completed,
+                                        SelfWashBaseStatus::Drying,
+                                    ),
+                                    2 => (
+                                        State::Charging,
+                                        TaskStatus::Completed,
+                                        SelfWashBaseStatus::Idle,
+                                    ),
+                                    _ => (
+                                        State::Sweeping,
+                                        TaskStatus::AutoCleaning,
+                                        SelfWashBaseStatus::Idle,
+                                    ),
+                                };
+                                json!([
+                                    {"siid":2,"piid":1,"code":0,"value":state.code()},
+                                    {"siid":4,"piid":7,"code":0,"value":task.code()},
+                                    {"siid":4,"piid":25,"code":0,"value":station.code()},
+                                ])
+                            }
+                            "action" => {
+                                let params = &data["params"];
+                                let action = (
+                                    params["siid"].as_i64().unwrap(),
+                                    params["aiid"].as_i64().unwrap(),
+                                );
+                                if action == (4, 4) {
+                                    assert_eq!(params["in"][0]["value"], "3,0");
+                                }
+                                actions.push(action);
+                                json!({"code":i64::from(self.reject_stop && action == (4, 2))})
+                            }
+                            method => panic!("unexpected method: {method}"),
+                        };
+                        json!({"code":0,"success":true,"data":{"result":result}})
+                    };
+                    Ok(HttpResponse {
+                        status: 200,
+                        body: serde_json::to_vec(&reply).unwrap(),
+                    })
+                })
+            }
+        }
+
+        for reject_stop in [false, true] {
+            let transport = Arc::new(StationTransport {
+                actions: Mutex::new(Vec::new()),
+                reject_stop,
+            });
+            let config = CloudConfig::default().with_transport(transport.clone());
+            let client =
+                CloudClient::login_with(config, Region::Eu, "test@example.invalid", "test")
+                    .await
+                    .unwrap();
+            let robot = Robot::cloud(
+                Arc::new(client),
+                DeviceInfo {
+                    did: "test".into(),
+                    model: "dreame.vacuum.r2253w".into(),
+                    firmware: "4.3.6_1639".into(),
+                    ..Default::default()
+                },
+            );
+            let (_signal, stop) = tokio::sync::watch::channel(0);
+            let receipt = execute(&robot, &Request::Start, true, stop).await.unwrap();
+            let actions = transport.actions.lock().unwrap();
+            if reject_stop {
+                assert!(matches!(receipt, Outcome::StopUnconfirmed));
+                assert_eq!(*actions, [(4, 2)]);
+            } else {
+                assert!(matches!(receipt, Outcome::Verified));
+                assert_eq!(*actions, [(4, 2), (4, 4), (2, 1)]);
+            }
+        }
     }
 
     #[test]

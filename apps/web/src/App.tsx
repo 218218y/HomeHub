@@ -5,7 +5,7 @@ import {
   Gauge, Globe2, House, LayoutGrid, ListOrdered, LogIn, PanelLeftClose, Pause, Play, Plug, ScanLine, Settings2,
   Square, Waves, Wind, X,
 } from 'lucide-react';
-import type { Bounds, Command, Device, History, HistoryMap, MapData, MapEdit, Receipt, Route, Snapshot } from '../../../packages/api-contracts';
+import type { Bounds, Command, Device, History, HistoryMap, MapData, MapEdit, Receipt, Route, Snapshot, StationAction } from '../../../packages/api-contracts';
 import { emptySnapshot } from '../../../packages/api-contracts';
 import { translations } from '../../../packages/i18n';
 import type { Language, TextKey } from '../../../packages/i18n';
@@ -82,6 +82,7 @@ export function App() {
   const [pending, setPending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [notice, setNotice] = useState<TextKey>();
+  const [confirmation, setConfirmation] = useState<{ data: Command; deviceId?: string; interrupt: boolean }>();
   const [collapsed, setCollapsed] = useState(false);
   const [streamLost, setStreamLost] = useState(false);
   const commandInProgress = useRef(false);
@@ -99,7 +100,9 @@ export function App() {
   const onActiveMap = snapshot.activeMap === mapId;
   const canControl = !authBusy && (demo || (available && !streamLost)) && snapshot.connection === 'online';
   const phase = snapshot.phase;
-  const inactive = phase === 'docked' || phase === 'idle';
+  const active = snapshot.workActive ?? ['cleaning', 'paused', 'returning', 'stationBusy'].includes(phase);
+  const canCancel = snapshot.canCancel ?? active;
+  const inactive = !active && (phase === 'docked' || phase === 'idle');
   const faults = snapshot.faults ?? (snapshot.warning ? [{ code: snapshot.warning, meaning: snapshot.warning }] : []);
 
   useEffect(() => {
@@ -152,7 +155,7 @@ export function App() {
     return () => controller.abort();
   }, [demo, mapId, revision, deviceId]);
   useEffect(() => {
-    setFloor(''); setScope('all'); setPasses(1); setNotice(undefined); noticeSequence.current++;
+    setFloor(''); setScope('all'); setPasses(1); setNotice(undefined); setConfirmation(undefined); noticeSequence.current++;
   }, [deviceId]);
   useEffect(() => {
     if (page !== 'history' || demo || !deviceId) return;
@@ -257,12 +260,12 @@ export function App() {
       setDevices([]); setRealState(emptySnapshot); setGeometry(undefined); changeMode(true);
     } catch { setNotice('unavailable'); }
   }
-  async function command(data: Command) {
+  async function command(data: Command, interrupt = false) {
     const stop = data.kind === 'stop';
     if (!canControl || stopInProgress.current || (commandInProgress.current && !stop)) return false;
     setNotice(undefined);
     if (demo) {
-      setDemoState(current => runDemo(current, data));
+      setDemoState(current => runDemo(interrupt ? runDemo(current, { kind: 'stop' }) : current, data));
       return true;
     }
     if (!deviceId) return false;
@@ -270,19 +273,29 @@ export function App() {
     else { commandInProgress.current = true; setPending(true); }
     const sequence = ++noticeSequence.current;
     try {
-      const receipt = await read<Receipt>('/commands', 'POST', { id: crypto.randomUUID(), deviceId, issuedAt: Date.now(), command: data }, csrf);
+      const receipt = await read<Receipt>('/commands', 'POST', {
+        id: crypto.randomUUID(), deviceId, issuedAt: Date.now(), command: data, ...(interrupt ? { interrupt } : {}),
+      }, csrf);
       if (sequence === noticeSequence.current) setNotice(receipt.status === 'unknown' ? 'unknownReceipt' :
         data.kind === 'editMap' && receipt.status === 'verified' ? 'editSaved' :
         data.kind === 'editMap' && receipt.status === 'accepted' ? 'editAccepted' : receipt.status);
-      return receipt.status !== 'unknown';
+      return receipt.status !== 'unknown' && receipt.status !== 'stopUnconfirmed';
     } catch (error) {
       if (sequence === noticeSequence.current) setNotice(error instanceof Error && error.message === 'conflict' ? 'conflict' :
+        data.kind === 'stop' ? 'stopUnconfirmed' : data.kind === 'zone' ? 'zoneRejected' :
         data.kind === 'editMap' ? 'editError' : data.kind === 'wetness' && error instanceof Error && error.message === 'commandError' ?
           'wetnessRejected' : 'commandError');
       return false;
     } finally {
       if (stop) { stopInProgress.current = false; setStopping(false); }
       else { commandInProgress.current = false; setPending(false); }
+    }
+  }
+  function requestChange(data: Command, interrupt = active) {
+    if (data.kind === 'stop' || interrupt) {
+      setConfirmation({ data, deviceId, interrupt: data.kind !== 'stop' });
+    } else {
+      void command(data);
     }
   }
   async function saveMapEdit(edit: MapEdit) {
@@ -297,17 +310,17 @@ export function App() {
 
   function selectScope(value: Scope) { setScope(value); setZone(undefined); setRooms([]); setPasses(value === 'rooms' ? 0 : 1); }
   const jobAction = phase === 'cleaning' ? 'pause' : phase === 'paused' ? 'resume' : undefined;
-  function start() {
-    if (jobAction) return void command({ kind: jobAction });
-    if (scope === 'rooms') return void command({ kind: 'rooms', rooms, mapId, revision, passes: passes || undefined });
-    if (scope === 'zone' && zone) return void command({ kind: 'zone', zone, mapId, revision, passes: passes || undefined });
-    if (scope === 'all') void command({ kind: 'start' });
+  function startNew() {
+    if (scope === 'rooms') requestChange({ kind: 'rooms', rooms, mapId, revision, passes: passes || undefined });
+    else if (scope === 'zone' && zone) requestChange({ kind: 'zone', zone, mapId, revision, passes: passes || undefined });
+    else if (scope === 'all') requestChange({ kind: 'start' });
   }
-  const startLabel = jobAction ?? 'start';
-  const canStart = (inactive || phase === 'cleaning' || phase === 'paused') &&
-    (!inactive || scope === 'all' || (onActiveMap && (scope === 'rooms' ? rooms.length > 0 : Boolean(zone))));
-  const stopVisible = phase === 'cleaning' || phase === 'paused' || phase === 'returning';
+  const startLabel = jobAction ?? (active ? 'startNew' : 'start');
+  const readyScope = scope === 'all' || (onActiveMap && (scope === 'rooms' ? rooms.length > 0 : Boolean(zone)));
+  const canStart = Boolean(jobAction) || ((inactive || canCancel) && readyScope);
   const disabled = pending || stopping || !canControl;
+  const settingsDisabled = disabled || (!inactive && !canCancel);
+  const stopPending = !canControl || stopping;
   const name = snapshot.device?.name || 'Dreame L20 Ultra';
   const linked = demo || snapshot.device;
   const locale = lang === 'he' ? 'he-IL' : 'en-GB';
@@ -316,16 +329,35 @@ export function App() {
   const connection = demo ? 'demo' : streamLost ? 'stale' : snapshot.connection;
   const connectionAction = realState.device ? 'liveMode' : realState.connection === 'selectDevice' ? 'selectDevice' : 'connect';
   const recorded = demo ? demoHistory : history?.deviceId === deviceId ? history?.records : undefined;
+  const directStation = snapshot.station;
+  const stationAfterCancel: StationAction[] = snapshot.stationAfterCancel ??
+    (demo && canCancel ? ['wash'] : []);
+  const stationActions = [...new Set([...directStation, ...stationAfterCancel.filter(action =>
+    !(action === 'wash' && directStation.includes('stopWash')) && !(action === 'dry' && directStation.includes('stopDry')))])].map(action => {
+    const label = action === 'wash' && snapshot.stationStatus === 'stationPaused' ? 'resumeWash' : action;
+    const Icon = action === 'empty' || action === 'dry' ? Wind : action === 'stopDry' ? Square : action === 'stopWash' ? Pause : Waves;
+    return <button type="button" key={action} className="secondary-button" disabled={disabled}
+      onClick={() => requestChange({ kind: action }, !directStation.includes(action))}><Icon size={15} aria-hidden="true"/>{t(label)}</button>;
+  });
+  const dashboardExtras = (stationActions.length > 0 || (canCancel && jobAction)) && <div className="dashboard-station"
+    role="group" aria-label={t('station')}>
+    {stationActions}
+    {canCancel && jobAction && <button type="button" className="secondary-button" disabled={disabled || !readyScope}
+      onClick={startNew}><Play size={15} aria-hidden="true"/>{t('startNew')}</button>}
+  </div>;
+  const cancelButton = canCancel && <button type="button" className="secondary-button cancel-work"
+    disabled={stopPending} onClick={() => requestChange({ kind: 'stop' })}><Square size={16}/>{t('cancelWork')}</button>;
+  const scopeStatus = phase === 'stationBusy' && snapshot.stationStatus && snapshot.stationStatus !== 'stationIdle'
+    ? t(snapshot.stationStatus as TextKey) : t(phase);
   const actions = <div className="action-group">
     <button className="primary-button" disabled={linked ? disabled || !canStart : !available}
-      onClick={linked ? start : openConnection}>{!linked ? <LogIn size={19}/> : phase === 'cleaning' ? <Pause size={19}/> : <Play size={19}/>}
+      onClick={linked ? jobAction ? () => void command({ kind: jobAction }) : startNew : openConnection}>
+      {!linked ? <LogIn size={19}/> : phase === 'cleaning' ? <Pause size={19}/> : <Play size={19}/>}
       {t(linked ? startLabel : connectionAction)}</button>
     <div className="secondary-row">
-      <button className="secondary-button" disabled={disabled || !['idle', 'cleaning', 'paused', 'error'].includes(phase)}
-        onClick={() => void command({ kind: 'dock' })}><House size={17}/>{t('dock')}</button>
-      {stopVisible ? <button className="secondary-button" disabled={!canControl || stopping} onClick={() => void command({ kind: 'stop' })}><Square size={16}/>{t('stop')}</button>
-        : snapshot.station.includes('wash') && <button className="secondary-button" disabled={disabled}
-          onClick={() => void command({ kind: 'wash' })}><Waves size={17}/>{t('wash')}</button>}
+      <button className="secondary-button" disabled={disabled || (!canCancel && !['idle', 'error'].includes(phase))}
+        onClick={() => requestChange({ kind: 'dock' })}><House size={17}/>{t('dock')}</button>
+      {cancelButton}
     </div>
   </div>;
 
@@ -375,6 +407,7 @@ export function App() {
               canEdit={!!map && onActiveMap && canControl} canSave={inactive && !disabled} saveEdit={saveMapEdit}/>
             {collapsed ? <div className="panel compact-controls">
               <button className="icon-button" onClick={() => setCollapsed(false)} aria-label={t('expand')} title={t('expand')}><Settings2 size={20}/></button>
+              {dashboardExtras}
               {actions}
             </div> :
               <section className="panel controls" aria-label={t('controls')}>
@@ -387,7 +420,7 @@ export function App() {
                         onClick={() => void command({ kind: jobAction })}>
                         {jobAction === 'pause' ? <Pause size={15} aria-hidden="true"/> : <Play size={15} aria-hidden="true"/>}
                         <span>{t(phase)}</span>
-                      </button> : <span className="control-state" data-phase={phase}>{t(phase)}</span>)}
+                      </button> : <span className="control-state" data-phase={phase}>{scopeStatus}</span>)}
                       <button className="icon-button collapse-button" title={t('collapse')} aria-label={t('collapse')}
                         onClick={() => setCollapsed(true)}><PanelLeftClose size={17}/></button>
                     </div>
@@ -407,35 +440,36 @@ export function App() {
                   <div className="control-group"><h3>{t('mode')}</h3><div className="segments mode-segments">
                     {snapshot.modes.length ? snapshot.modes.map(value => {
                       const Icon = value === 'mop' ? Droplet : value === 'sweep' ? Wind : value === 'sweepThenMop' ? ListOrdered : Waves;
-                      return <button key={value} disabled={disabled || !inactive} aria-pressed={snapshot.mode === value}
-                        onClick={() => void command({ kind: 'mode', value })}><Icon size={15}/>{t(value)}</button>;
+                      return <button key={value} disabled={settingsDisabled} aria-pressed={snapshot.mode === value}
+                        onClick={() => { if (snapshot.mode !== value) requestChange({ kind: 'mode', value }); }}><Icon size={15}/>{t(value)}</button>;
                     }) : <span className="info-copy">{t('unknown')}</span>}
                   </div></div>
                   <div className="settings-lines">
                     {snapshot.suctionLevels.length > 0 && <label className="setting-line"><span><Gauge size={17}/>{t('suction')}</span>
-                      <span className="small-select"><select disabled={disabled || !inactive} value={snapshot.suction ?? ''} onChange={event =>
-                        void command({ kind: 'suction', value: event.target.value as Snapshot['suctionLevels'][number] })}>
+                      <span className="small-select"><select disabled={settingsDisabled} value={snapshot.suction ?? ''} onChange={event =>
+                        requestChange({ kind: 'suction', value: event.target.value as Snapshot['suctionLevels'][number] })}>
                         {!snapshot.suction && <option value="">—</option>}{snapshot.suctionLevels.map(value => <option key={value} value={value}>{t(value)}</option>)}
                       </select><ChevronDown size={14}/></span></label>}
                     {typeof snapshot.wetness === 'number' ? <label className="setting-line"><span><Droplet size={17}/>{t('wetness')}</span>
-                      <span className="small-select"><select disabled={disabled || !inactive} value={snapshot.wetness} onChange={event =>
-                        void command({ kind: 'wetness', value: Number(event.target.value) })}>
+                      <span className="small-select"><select disabled={settingsDisabled} value={snapshot.wetness} onChange={event =>
+                        requestChange({ kind: 'wetness', value: Number(event.target.value) })}>
                         {Array.from({ length: 32 }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}
                       </select><ChevronDown size={14}/></span></label> : snapshot.water && <label className="setting-line"><span><Droplet size={17}/>{t('water')}</span>
-                      <span className="small-select"><select disabled={disabled || !inactive || snapshot.waterLevels?.length === 0} value={snapshot.water} onChange={event =>
-                        void command({ kind: 'water', value: event.target.value as NonNullable<Snapshot['water']> })}>
+                      <span className="small-select"><select disabled={settingsDisabled || snapshot.waterLevels?.length === 0} value={snapshot.water} onChange={event =>
+                        requestChange({ kind: 'water', value: event.target.value as NonNullable<Snapshot['water']> })}>
                         {(['low','medium','high'] as const).map(value => <option key={value} value={value}
                           disabled={snapshot.waterLevels && !snapshot.waterLevels.includes(value)}>{t(value)}</option>)}
                       </select><ChevronDown size={14}/></span></label>}
                   </div>
                   <div className="route-group"><h3>{t('route')}</h3><p>{t('routeNote')}</p>
                     {snapshot.routes.length ? <div className="route-choices">
-                      {snapshot.routes.map(value => <button key={value} disabled={disabled || !inactive || snapshot.mode === 'sweep'}
-                        aria-pressed={snapshot.route === value} onClick={() => void command({ kind: 'route', value })}>
+                      {snapshot.routes.map(value => <button key={value} disabled={settingsDisabled || snapshot.mode === 'sweep'}
+                        aria-pressed={snapshot.route === value} onClick={() => { if (snapshot.route !== value) requestChange({ kind: 'route', value }); }}>
                         <svg viewBox="0 0 28 24" width="28" height="24" aria-hidden="true"><path d={routePaths[value]}/></svg>{t(value)}
                       </button>)}
                     </div> : <p className="info-copy">{t('routeUnavailable')}</p>}
                   </div>
+                  {dashboardExtras}
                 </div>
                 {actions}
               </section>}
@@ -447,10 +481,8 @@ export function App() {
               {snapshot.stationStatus && <p dir="auto">{t(snapshot.stationStatus as TextKey)}</p>}
               {Boolean(snapshot.supplies?.length) && <dl>{snapshot.supplies?.map(item =>
                 <div className="supply-line" key={item.name}><dt>{t(item.name as TextKey)}</dt><dd>{t(item.state as TextKey)}</dd></div>)}</dl>}
-              <div className="station-actions">{snapshot.station.map(action => <button key={action} className="secondary-button"
-                disabled={disabled} onClick={() => void command({ kind: action })}>
-                {action === 'empty' ? <Wind size={18}/> : <Waves size={18}/>} {t(action)}</button>)}</div>
-              {!snapshot.station.length && <p>{t('noStation')}</p>}
+              {Boolean(stationActions.length || cancelButton) && <div className="station-actions">{stationActions}{cancelButton}</div>}
+              {!stationActions.length && !cancelButton && <p>{t('noStation')}</p>}
               {snapshot.autoEmptyFrequency != null && <label className="setting-line station-frequency">
                 <span>{t('emptyFrequency')}</span>
                 <span className="small-select"><select value={snapshot.autoEmptyFrequency} disabled={disabled || !inactive}
@@ -495,6 +527,19 @@ export function App() {
           </div>}
         </>}
       </div>
+      {confirmation && <Modal title={t(confirmation.interrupt ? 'replaceWorkTitle' : 'cancelWorkTitle')}
+        closeLabel={t('close')} close={() => setConfirmation(undefined)}>
+        <div className="edit-confirm"><p>{t(confirmation.interrupt ? 'replaceWorkHelp' : 'cancelWorkHelp')}</p>
+          <div className="edit-confirm-actions">
+            <button type="button" className="secondary-button" autoFocus onClick={() => setConfirmation(undefined)}>{t('keepWork')}</button>
+            <button type="button" className="primary-button cancel-work-confirm" disabled={stopPending || (confirmation.interrupt && pending)}
+              onClick={() => {
+                setConfirmation(undefined);
+                if (confirmation.deviceId === deviceId) void command(confirmation.data, confirmation.interrupt);
+              }}>{t(confirmation.interrupt ? 'confirmReplace' : 'cancelWork')}</button>
+          </div>
+        </div>
+      </Modal>}
       {notice && <div className="notice" role="status">{notice === 'verified' || notice === 'accepted' ? <Check size={17}/> : <Bolt size={17}/>}
         <span>{t(notice)}</span><button className="icon-button" onClick={() => setNotice(undefined)} aria-label={t('close')}><X size={16}/></button></div>}
     </main>

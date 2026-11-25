@@ -41,7 +41,8 @@ test('Hebrew demo switches routes without changing water, and drives the cleanin
   await expect(page.getByRole('button', { name: 'המשך ניקיון', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'הניקיון הושהה · המשך ניקיון', exact: true }).click();
   await expect(page.getByRole('button', { name: 'השהה ניקיון', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'עצור', exact: true }).click();
+  await page.getByRole('button', { name: 'עצירה וביטול', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'עצירה וביטול', exact: true }).click();
   await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeEnabled();
 });
 
@@ -113,6 +114,32 @@ test('closing the settings panel leaves cleaning actions accessible', async ({ p
   await expect(page.getByRole('button', { name: 'השהה ניקיון' })).toBeVisible();
   await page.getByRole('button', { name: 'הצג הגדרות ניקיון' }).click();
   await expect(page.getByRole('heading', { name: 'איפה לנקות?' })).toBeVisible();
+});
+
+test('dashboard can pause, resume and cancel station work and replace drying after confirmation', async ({ page }) => {
+  await page.goto('/');
+  const controls = page.locator('.dashboard .controls');
+  await controls.getByRole('button', { name: 'שטיפת מגבים', exact: true }).click();
+  await expect(controls.locator('.control-state')).toHaveText('המגבים נשטפים');
+  await controls.getByRole('button', { name: 'השהיית שטיפת מגבים' }).click();
+  await expect(controls.locator('.control-state')).toHaveText('שטיפת המגבים הושהתה');
+  await controls.getByRole('button', { name: 'המשך שטיפת מגבים' }).click();
+  await expect(controls.locator('.control-state')).toHaveText('המגבים נשטפים');
+  await controls.getByRole('button', { name: 'עצירה וביטול' }).click();
+  await page.getByRole('button', { name: 'השאר את הפעולה הקיימת' }).click();
+  await expect(controls.locator('.control-state')).toHaveText('המגבים נשטפים');
+  await controls.getByRole('button', { name: 'עצירה וביטול' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'עצירה וביטול' }).click();
+  await expect(controls.getByRole('button', { name: 'התחל ניקיון', exact: true })).toBeEnabled();
+  await controls.getByRole('button', { name: 'ייבוש מגבים', exact: true }).click();
+  await expect(controls.getByRole('button', { name: 'עצירת ייבוש', exact: true })).toBeVisible();
+  await controls.getByRole('button', { name: 'התחל ניקיון חדש', exact: true }).click();
+  await page.getByRole('button', { name: 'בטל את הפעולה והמשך' }).click();
+  await expect(controls.locator('.control-state')).toHaveText('מנקה כעת');
+  await controls.getByRole('button', { name: 'שטיפה אחרי שאיבה', exact: true }).click();
+  await page.getByRole('button', { name: 'בטל את הפעולה והמשך' }).click();
+  await expect(controls.getByRole('button', { name: 'שטיפה אחרי שאיבה', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(controls.getByRole('button', { name: 'התחל ניקיון', exact: true })).toBeEnabled();
 });
 
 test('desktop dashboard panels share their top and bottom edges', async ({ page }) => {

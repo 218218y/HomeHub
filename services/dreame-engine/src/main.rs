@@ -80,6 +80,7 @@ struct Receipt {
 struct Recorded {
     id: Uuid,
     device_id: Uuid,
+    interrupt: bool,
     command: commands::Request,
     receipt: Option<Result<Receipt, StatusCode>>,
     time: Instant,
@@ -756,6 +757,8 @@ struct CommandRequest {
     id: Uuid,
     device_id: Uuid,
     issued_at: u64,
+    #[serde(default)]
+    interrupt: bool,
     command: commands::Request,
 }
 
@@ -763,7 +766,10 @@ async fn issue(State(app): State<App>, Json(input): Json<CommandRequest>) -> Api
     {
         let receipts = app.receipts.lock().unwrap();
         if let Some(entry) = receipts.iter().find(|item| item.id == input.id) {
-            if entry.device_id != input.device_id || entry.command != input.command {
+            if entry.device_id != input.device_id
+                || entry.command != input.command
+                || entry.interrupt != input.interrupt
+            {
                 return Err(StatusCode::CONFLICT);
             }
             return entry.receipt.unwrap_or(Err(StatusCode::CONFLICT)).map(Json);
@@ -821,7 +827,10 @@ async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
             receipts.pop_front();
         }
         if let Some(entry) = receipts.iter().find(|item| item.id == input.id) {
-            if entry.device_id != input.device_id || entry.command != input.command {
+            if entry.device_id != input.device_id
+                || entry.command != input.command
+                || entry.interrupt != input.interrupt
+            {
                 return Err(StatusCode::CONFLICT);
             }
             return entry.receipt.unwrap_or(Err(StatusCode::CONFLICT)).map(Json);
@@ -843,7 +852,12 @@ async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
             .any(|item| {
                 item.device_id == input.device_id
                     && item.command == input.command
-                    && item.receipt.is_some_and(|result| result.is_ok())
+                    && item.interrupt == input.interrupt
+                    && item.receipt.is_some_and(|result| {
+                        result.is_ok_and(|receipt| {
+                            !matches!(receipt.status, commands::Outcome::StopUnconfirmed)
+                        })
+                    })
             })
         {
             return Err(StatusCode::CONFLICT);
@@ -851,12 +865,13 @@ async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
         receipts.push_back(Recorded {
             id: input.id,
             device_id: input.device_id,
+            interrupt: input.interrupt,
             command: input.command.clone(),
             receipt: None,
             time: Instant::now(),
         });
     }
-    let receipt = commands::execute(&robot, &input.command, stop_signal)
+    let receipt = commands::execute(&robot, &input.command, input.interrupt, stop_signal)
         .await
         .map(|status| Receipt {
             id: input.id,
@@ -1125,6 +1140,7 @@ mod tests {
                     id: Uuid::new_v4(),
                     device_id: first,
                     issued_at: timestamp(),
+                    interrupt: false,
                     command,
                 },
             )
