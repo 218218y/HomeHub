@@ -1,0 +1,101 @@
+import { expect, test } from '@playwright/test';
+import type { Bounds, Point } from '../packages/api-contracts';
+import { mapTransform, orderedBounds } from '../packages/map-renderer/transform';
+
+test('map transforms round-trip through each rotation, resize, zoom and pan', () => {
+  const bounds: Bounds = [-6500, -10104, 3094, 8412];
+  const a: Point = [-2350, -3981], b: Point = [1428, 2110];
+  for (const angle of [0, 90, 180, 270]) {
+    for (const size of [[921, 504], [380, 325]] as Point[]) {
+      const tx = mapTransform(bounds, angle, size, 1.67, [53, -27]);
+      const [pa, pb] = [a, b].map(p => tx.screenToWorld(tx.worldToScreen(p)));
+      [pa, pb].flat().forEach((v, index) => expect(v).toBeCloseTo([a, b].flat()[index], 7));
+      orderedBounds(pa, pb).forEach((v, index) => expect(v).toBeCloseTo(orderedBounds(a, b)[index], 7));
+    }
+  }
+});
+
+test('Hebrew demo switches routes without changing water, and drives the cleaning controls', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+  await expect(page.getByRole('heading', { name: 'Dreame L20 Ultra' })).toBeVisible();
+  await expect(page.getByText('התצוגה משתמשת בנתוני הדגמה')).toBeVisible();
+  const water = page.getByLabel('כמות מים');
+  await expect(water).toHaveValue('medium');
+  await page.getByRole('button', { name: 'יסודית ואיטית', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'יסודית ואיטית', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(water).toHaveValue('medium');
+  await page.getByRole('button', { name: 'התחל ניקיון' }).click();
+  await page.getByRole('button', { name: 'השהה ניקיון' }).click();
+  await page.getByRole('button', { name: 'המשך ניקיון' }).click();
+  await page.getByRole('button', { name: 'עצור', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeEnabled();
+});
+
+test('floor rotations survive reload independently and room selection follows the shape', async ({ page }) => {
+  await page.goto('/');
+  const rotate = page.getByRole('button', { name: 'סיבוב ימינה' });
+  const orientation = page.locator('.orientation b');
+  await rotate.click();
+  await expect(orientation).toHaveText('90°');
+  await page.getByLabel('קומה ראשית').selectOption('upper');
+  await expect(orientation).toHaveText('0°');
+  await page.getByRole('button', { name: 'סיבוב שמאלה' }).click();
+  await expect(orientation).toHaveText('270°');
+  await page.reload();
+  await expect(orientation).toHaveText('90°');
+  await page.getByRole('button', { name: 'חדרים', exact: true }).click();
+  await page.locator('[data-room-shape="1"]').click();
+  await expect(page.getByRole('button', { name: 'סלון' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-room-shape="1"]')).toHaveAttribute('data-selected', 'true');
+  await page.getByLabel('קומה ראשית').selectOption('upper');
+  await expect(orientation).toHaveText('270°');
+  await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeDisabled();
+});
+
+test('area can be drawn on rotated map and the display resets independently', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'אזור', exact: true }).click();
+  await page.getByRole('button', { name: 'סיבוב ימינה' }).click();
+  await page.getByRole('button', { name: 'התקרבות' }).click();
+  const box = (await page.locator('.map-canvas').boundingBox())!;
+  await page.mouse.move(box.x + box.width * .41, box.y + box.height * .40);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * .62, box.y + box.height * .61, { steps: 6 });
+  await page.mouse.up();
+  await expect(page.locator('.zone-draft')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeEnabled();
+  const width = await page.locator('.zone-draft').getAttribute('width');
+  await page.getByRole('button', { name: 'איפוס תצוגה' }).click();
+  await expect(page.locator('.orientation b')).toHaveText('0°');
+  await expect(page.locator('.zone-draft')).toHaveAttribute('width', width!);
+  await page.getByRole('button', { name: 'ניקוי בחירה' }).click();
+  await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeDisabled();
+});
+
+test('mobile layout fits and English switches both direction and labels', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'מפת הבית' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeInViewport();
+  const hasOverflow = () => page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
+  expect(await hasOverflow()).toBe(false);
+  await page.getByRole('button', { name: 'שפת ממשק' }).click();
+  await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
+  await expect(page.getByRole('heading', { name: 'Home map' })).toBeVisible();
+  expect(await hasOverflow()).toBe(false);
+  await page.getByRole('button', { name: 'Dock station' }).click();
+  await expect(page.getByRole('heading', { name: 'Consumables' })).toBeVisible();
+  await page.getByRole('button', { name: 'Cleaning history' }).click();
+  await expect(page.getByRole('table')).toBeVisible();
+});
+
+test('closing the settings panel leaves cleaning actions accessible', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'כיווץ הגדרות' }).click();
+  await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeInViewport();
+  await page.getByRole('button', { name: 'התחל ניקיון' }).click();
+  await expect(page.getByRole('button', { name: 'השהה ניקיון' })).toBeVisible();
+  await page.getByRole('button', { name: 'הצג הגדרות ניקיון' }).click();
+  await expect(page.getByRole('heading', { name: 'הגדרות ניקיון' })).toBeVisible();
+});
