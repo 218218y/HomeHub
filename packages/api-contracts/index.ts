@@ -20,6 +20,14 @@ export type Water = 'low' | 'medium' | 'high';
 export type StationAction = 'wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry';
 export type Device = { id: string; name: string; model: string; firmware: string };
 export type FaultAlert = { code: number; meaning: number };
+export type Schedule = { id: number; time: string; days: boolean[]; weekly: boolean; enabled: boolean; rooms: number[] | null };
+export type ScheduleList = { supported: boolean; items: Schedule[] };
+export type ScheduleDraft = {
+  floor: string; rooms: number[]; time: string; days: boolean[]; weekly: boolean;
+  passes: number; suction: number; mode: number; wetness: number;
+};
+export type ScheduleChange = { kind: 'add'; draft: ScheduleDraft } | { kind: 'toggle'; id: number; enabled: boolean } | { kind: 'delete'; id: number };
+export type ObstaclePhoto = { id: string; pet: boolean };
 export type DeviceSwitch = 'childLock' | 'carpetBoost' | 'resumeCleaning' | 'customizedCleaning' | 'selfClean';
 export type DeviceSettings = { volume?: number | null } & Partial<Record<DeviceSwitch, boolean | null>>;
 export type DeviceSetting = { kind: 'volume' | 'autoEmptyFrequency'; value: number } | { kind: DeviceSwitch; value: boolean };

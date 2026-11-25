@@ -4,6 +4,7 @@ mod commands;
 mod device_settings;
 mod maintenance;
 mod maps;
+mod schedules;
 mod vault;
 
 use axum::body::Body;
@@ -62,6 +63,7 @@ struct Live {
     geometry: HashMap<i64, Value>,
     robot: Option<Arc<Robot>>,
     history: HashMap<Uuid, history::Job>,
+    obstacle_photos: HashMap<Uuid, dreame_map::obstacle::PhotoRef>,
 }
 
 impl Live {
@@ -110,6 +112,7 @@ impl Bridge {
                 geometry: HashMap::new(),
                 robot: None,
                 history: HashMap::new(),
+                obstacle_photos: HashMap::new(),
             }),
             publish,
             commands: Default::default(),
@@ -141,6 +144,7 @@ impl Bridge {
         live.epoch += 1;
         live.geometry.clear();
         live.history.clear();
+        live.obstacle_photos.clear();
         live.robot = None;
         self.publish.send_replace(Arc::new(snapshot.to_string()));
         live.snapshot = snapshot;
@@ -795,6 +799,207 @@ async fn get_history_map(State(app): State<App>, Path(id): Path<Uuid>) -> Api<Va
     })))
 }
 
+async fn get_schedules(State(app): State<App>) -> Api<Value> {
+    let (robot, epoch) = robot_context(&app)?;
+    let items = schedules::read(&robot)
+        .await
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    if app.live.read().unwrap().epoch != epoch {
+        return Err(StatusCode::CONFLICT);
+    }
+    Ok(Json(items.map_or_else(
+        || json!({"supported": false, "items": []}),
+        |list| {
+            let mut value = list.value();
+            value["supported"] = json!(true);
+            value
+        },
+    )))
+}
+
+fn robot_context(app: &App) -> Result<(Arc<Robot>, u64), StatusCode> {
+    let live = app.live.read().unwrap();
+    if live.snapshot["connection"] != "online" {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    Ok((
+        live.robot.clone().ok_or(StatusCode::SERVICE_UNAVAILABLE)?,
+        live.epoch,
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum ScheduleChange {
+    Add {
+        device_id: Uuid,
+        draft: schedules::Draft,
+    },
+    Toggle {
+        device_id: Uuid,
+        id: i64,
+        enabled: bool,
+    },
+    Delete {
+        device_id: Uuid,
+        id: i64,
+    },
+}
+
+async fn change_schedule(State(app): State<App>, Json(change): Json<ScheduleChange>) -> Api<Value> {
+    tokio::spawn(async move {
+        let _gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+        let (robot, epoch) = robot_context(&app)?;
+        let id = match &change {
+            ScheduleChange::Add { device_id, .. }
+            | ScheduleChange::Toggle { device_id, .. }
+            | ScheduleChange::Delete { device_id, .. } => *device_id,
+        };
+        if app.live.read().unwrap().selected_device() != Some(id) {
+            return Err(StatusCode::CONFLICT);
+        }
+        let schedules = schedules::read(&robot)
+            .await
+            .map_err(|_| StatusCode::BAD_GATEWAY)?
+            .ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+        let invalid = StatusCode::UNPROCESSABLE_ENTITY;
+        let mut added = None;
+        let wire = match &change {
+            ScheduleChange::Add { draft, .. } => {
+                let live = app.live.read().unwrap();
+                // The room format in 8.2 on wetness-level firmware addresses
+                // segment ids on the current map.
+                if !live.snapshot["wetness"].is_number()
+                    || live.snapshot["activeMap"].as_str() != Some(&draft.floor)
+                {
+                    return Err(invalid);
+                }
+                let room_id = draft.floor.parse().map_err(|_| invalid)?;
+                let rooms = live
+                    .geometry
+                    .get(&room_id)
+                    .and_then(|map| map["rooms"].as_array())
+                    .ok_or(invalid)?;
+                let mut seen = std::collections::HashSet::new();
+                if !draft.rooms.iter().all(|&id| {
+                    seen.insert(id)
+                        && rooms
+                            .iter()
+                            .any(|room| room["id"].as_u64() == Some(id.into()))
+                }) {
+                    return Err(invalid);
+                }
+                let slot = draft
+                    .slot(schedules.next_id().ok_or(invalid)?)
+                    .map_err(|_| invalid)?;
+                let command = schedules.add(&slot);
+                added = Some(slot);
+                command
+            }
+            ScheduleChange::Toggle { id, enabled, .. } if schedules.has(*id) => {
+                schedules.toggle(*id, *enabled)
+            }
+            ScheduleChange::Delete { id, .. } if schedules.has(*id) => schedules::delete(*id),
+            _ => return Err(StatusCode::NOT_FOUND),
+        };
+        let sent = commands::send_once(&robot, &wire).await;
+        if matches!(sent, Ok(Some(code)) if code != 0) {
+            return Err(invalid);
+        }
+        for delay in [400, 1000, 1800] {
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+            if let Ok(Some(after)) = schedules::read(&robot).await {
+                let verified = match &change {
+                    ScheduleChange::Add { .. } => {
+                        added.as_ref().is_some_and(|slot| after.matches(slot))
+                    }
+                    ScheduleChange::Toggle { id, enabled, .. } => {
+                        after.enabled(*id) == Some(*enabled)
+                    }
+                    ScheduleChange::Delete { id, .. } => !after.has(*id),
+                };
+                if verified && app.live.read().unwrap().epoch == epoch {
+                    return Ok(Json(after.value()));
+                }
+            }
+        }
+        Err(StatusCode::BAD_GATEWAY)
+    })
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+}
+
+async fn get_obstacle_photos(State(app): State<App>) -> Api<Value> {
+    let (robot, epoch) = robot_context(&app)?;
+    let obstacles = robot
+        .obstacles()
+        .await
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let mut live = app.live.write().unwrap();
+    if live.epoch != epoch {
+        return Err(StatusCode::CONFLICT);
+    }
+    let namespace = Uuid::parse_str(&app.cookie).unwrap().as_u128() ^ u128::from(epoch);
+    let namespace = Uuid::from_u128(namespace);
+    live.obstacle_photos.clear();
+    let items: Vec<_> = obstacles
+        .into_iter()
+        .filter_map(|obstacle| {
+            let kind = obstacle.kind;
+            let photo = obstacle
+                .photo
+                .filter(|p| !p.upload_failed() && p.upload_status != Some(1))?;
+            let id = Uuid::new_v5(&namespace, photo.object().as_bytes());
+            live.obstacle_photos
+                .insert(id, photo)
+                .is_none()
+                .then(|| json!({"id": id, "pet": kind == dreame_map::obstacle::PET}))
+        })
+        .take(100)
+        .collect();
+    Ok(Json(json!(items)))
+}
+
+async fn get_obstacle_photo(
+    State(app): State<App>,
+    Path(id): Path<Uuid>,
+) -> Result<Response, StatusCode> {
+    let (robot, epoch) = robot_context(&app)?;
+    let photo = {
+        let live = app.live.read().unwrap();
+        if live.epoch != epoch {
+            return Err(StatusCode::CONFLICT);
+        }
+        live.obstacle_photos
+            .get(&id)
+            .cloned()
+            .ok_or(StatusCode::NOT_FOUND)?
+    };
+    let bytes = robot
+        .obstacle_photo(&photo)
+        .await
+        .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    if app.live.read().unwrap().epoch != epoch {
+        return Err(StatusCode::CONFLICT);
+    }
+    if !bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        return Err(StatusCode::BAD_GATEWAY);
+    }
+    Ok((
+        [
+            (header::CONTENT_TYPE, "image/jpeg"),
+            (header::CACHE_CONTROL, "private, no-store"),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 #[serde(rename_all = "camelCase")]
@@ -1011,6 +1216,12 @@ fn routes(app: App) -> Router {
         .route("/api/v1/maps/{id}", get(get_map))
         .route("/api/v1/history", get(get_history))
         .route("/api/v1/history/{id}/map", get(get_history_map))
+        .route(
+            "/api/v1/schedules",
+            get(get_schedules).post(change_schedule),
+        )
+        .route("/api/v1/obstacles", get(get_obstacle_photos))
+        .route("/api/v1/obstacles/{id}/photo", get(get_obstacle_photo))
         .route("/api/v1/diagnostics", get(diagnostics))
         .route("/api/v1/commands", post(issue))
         .fallback(web)

@@ -31,11 +31,11 @@ test('Hebrew demo switches routes without changing water, and drives the cleanin
   const sequence = page.getByRole('button', { name: 'שטיפה אחרי שאיבה', exact: true });
   await sequence.click();
   await expect(sequence).toHaveAttribute('aria-pressed', 'true');
-  const water = page.getByLabel('כמות מים');
-  await expect(water).toHaveValue('medium');
+  const water = page.getByRole('group', { name: 'כמות מים' }).getByRole('button', { name: 'בינונית' });
+  await expect(water).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'יסודית ואיטית', exact: true }).click();
   await expect(page.getByRole('button', { name: 'יסודית ואיטית', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(water).toHaveValue('medium');
+  await expect(water).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'התחל ניקיון' }).click();
   await page.getByRole('button', { name: 'מנקה כעת · השהה ניקיון', exact: true }).click();
   await expect(page.getByRole('button', { name: 'המשך ניקיון', exact: true })).toBeVisible();
@@ -131,7 +131,7 @@ test('closing the settings panel leaves cleaning actions accessible', async ({ p
   await page.getByRole('button', { name: 'כיווץ הגדרות' }).click();
   await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeInViewport();
   await page.getByRole('button', { name: 'התחל ניקיון' }).click();
-  await expect(page.getByRole('button', { name: 'השהה ניקיון' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'השהה ניקיון', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'הצג הגדרות ניקיון' }).click();
   await expect(page.getByRole('heading', { name: 'איפה לנקות?' })).toBeVisible();
 });
@@ -140,26 +140,79 @@ test('dashboard can pause, resume and cancel station work and replace drying aft
   await page.goto('/');
   const controls = page.locator('.dashboard .controls');
   await controls.getByRole('button', { name: 'שטיפת מגבים', exact: true }).click();
-  await expect(controls.locator('.control-state')).toHaveText('המגבים נשטפים');
+  const status = page.locator('.map-status .control-state');
+  await expect(status).toHaveText('המגבים נשטפים');
   await controls.getByRole('button', { name: 'השהיית שטיפת מגבים' }).click();
-  await expect(controls.locator('.control-state')).toHaveText('שטיפת המגבים הושהתה');
+  await expect(status).toHaveText('שטיפת המגבים הושהתה');
   await controls.getByRole('button', { name: 'המשך שטיפת מגבים' }).click();
-  await expect(controls.locator('.control-state')).toHaveText('המגבים נשטפים');
+  await expect(status).toHaveText('המגבים נשטפים');
   await controls.getByRole('button', { name: 'עצירה וביטול' }).click();
   await page.getByRole('button', { name: 'השאר את הפעולה הקיימת' }).click();
-  await expect(controls.locator('.control-state')).toHaveText('המגבים נשטפים');
+  await expect(status).toHaveText('המגבים נשטפים');
   await controls.getByRole('button', { name: 'עצירה וביטול' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'עצירה וביטול' }).click();
   await expect(controls.getByRole('button', { name: 'התחל ניקיון', exact: true })).toBeEnabled();
   await controls.getByRole('button', { name: 'ייבוש מגבים', exact: true }).click();
-  await expect(controls.getByRole('button', { name: 'עצירת ייבוש', exact: true })).toBeVisible();
+  await expect(controls.getByRole('button', { name: 'עצירת ייבוש', exact: true })).toHaveAttribute('data-active-action', 'true');
+  await expect(status).toHaveText('המגבים מתייבשים');
   await controls.getByRole('button', { name: 'התחל ניקיון חדש', exact: true }).click();
   await page.getByRole('button', { name: 'בטל את הפעולה והמשך' }).click();
-  await expect(controls.locator('.control-state')).toHaveText('מנקה כעת');
+  await expect(status).toHaveText('מנקה כעת');
   await controls.getByRole('button', { name: 'שטיפה אחרי שאיבה', exact: true }).click();
   await page.getByRole('button', { name: 'בטל את הפעולה והמשך' }).click();
   await expect(controls.getByRole('button', { name: 'שטיפה אחרי שאיבה', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(controls.getByRole('button', { name: 'התחל ניקיון', exact: true })).toBeEnabled();
+});
+
+test('room passes cycle from one to three and suction has four named buttons', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('group', { name: 'עוצמת שאיבה' }).getByRole('button')).toHaveCount(4);
+  await page.getByRole('button', { name: 'מרבית', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'מרבית', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'חדרים', exact: true }).click();
+  const passes = page.locator('.passes-button');
+  for (const expected of [1, 2, 3, 1]) {
+    await expect(passes).toContainText(String(expected));
+    await passes.click();
+  }
+});
+
+test('creates an explicitly confirmed room schedule and opens an uploaded obstacle photo', async ({ page }) => {
+  const device = { id: 'robot', name: 'Robot', model: 'test-model', firmware: '1.0' };
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    window.EventSource = class { close() {} } as unknown as typeof EventSource;
+  });
+  await page.route('**/api/v1/session', route => route.fulfill({ json: {
+    csrf: 'test', devices: [device], snapshot: { ...emptySnapshot, connection: 'online', phase: 'docked',
+      device, activeMap: '7', maps: [{ id: '7', name: 'Ground floor' }], wetness: 20, mode: 'mop' },
+  } }));
+  await page.route('**/api/v1/maps/7', route => route.fulfill({ json: {
+    id: '7', name: 'Ground floor', rotation: 0, bounds: [0,0,200,200], shapes: [], carpet: [], walls: [], noGo: [],
+    rooms: [{ id: 2, name: 'המטבח', center: [50,50] }],
+  } }));
+  await page.route('**/api/v1/schedules', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { supported: true, items: [] } });
+    expect(route.request().postDataJSON()).toMatchObject({
+      kind: 'add', deviceId: device.id, draft: { floor: '7', rooms: [2], time: '15:20', mode: 1, wetness: 20 },
+    });
+    return route.fulfill({ json: { items: [{ id: 1, time: '15:20', days: Array(7).fill(true), weekly: true, enabled: true, rooms: [2] }] } });
+  });
+  await page.route('**/api/v1/obstacles', route => route.fulfill({ json: [{ id: 'server-selected-id', pet: false }] }));
+  await page.route('**/api/v1/obstacles/server-selected-id/photo', route => route.fulfill({
+    contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQI12NgYGBgAAAABQABXvMqOgAAAABJRU5ErkJggg==', 'base64'),
+  }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'תזמון', exact: true }).click();
+  await page.getByRole('button', { name: 'תזמן ניקיון' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('שעת התחלה').fill('15:20');
+  await dialog.getByRole('button', { name: 'המטבח' }).click();
+  await dialog.getByRole('button', { name: 'שמירה' }).click();
+  await expect(page.locator('.schedule-list')).toContainText('15:20');
+  await page.getByRole('button', { name: 'תמונות', exact: true }).click();
+  await page.getByRole('button', { name: 'תמונת מכשול 1' }).click();
+  await expect(page.getByRole('dialog').getByRole('img', { name: 'תמונת מכשול' })).toBeVisible();
 });
 
 test('desktop dashboard panels share their top and bottom edges', async ({ page }) => {
@@ -190,17 +243,17 @@ test('live faults show short explanations and offer help, with a fallback for un
   await page.route('**/api/v1/session', route => route.fulfill({ json: {
     csrf: 'test-only', devices: [device], snapshot: {
       ...emptySnapshot, device, connection: 'online', phase: 'error', warning: 12,
-      faults: [{ code: 12, meaning: 12 }, { code: 68, meaning: 68 }, { code: 999, meaning: 999 }],
+      faults: [{ code: 12, meaning: 12 }, { code: 114, meaning: 114 }, { code: 999, meaning: 999 }],
     },
   } }));
   await page.goto('/');
-  await expect(page.locator('.fault-banner', { hasText: 'קוד תקלה 12' })).toContainText('המברשת הראשית תקועה');
-  await expect(page.locator('.fault-banner', { hasText: 'קוד תקלה 68' })).toContainText('השטיפה הסתיימה');
-  await expect(page.locator('.fault-banner', { hasText: 'קוד תקלה 68' }).getByRole('button')).toHaveCount(0);
-  await page.getByRole('button', { name: 'פירוט ופתרון · קוד תקלה 12', exact: true }).click();
+  await expect(page.locator('.fault-banner').filter({ hasText: 'קוד תקלה' })).toHaveCount(0);
+  await expect(page.locator('.fault-banner[data-note]')).toContainText('השטיפה הסתיימה');
+  await expect(page.locator('.fault-banner[data-note]').getByRole('button')).toHaveCount(0);
+  await page.getByRole('button', { name: 'פירוט ופתרון · המברשת הראשית תקועה', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('הסירו שיער או חוטים');
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'פירוט ופתרון · קוד תקלה 999', exact: true }).click();
+  await page.getByRole('button', { name: 'פירוט ופתרון · הקוד לא מזוהה עבור השואב', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('הקוד לא מזוהה');
 });
 
@@ -226,7 +279,7 @@ test('mop water controls skip null wetness and normal receipts dismiss while a r
   });
   await page.goto('/');
   await expect(page.getByLabel('רטיבות מגבים')).toHaveCount(0);
-  await page.getByLabel('כמות מים').selectOption('high');
+  await page.getByRole('group', { name: 'כמות מים' }).getByRole('button', { name: 'גבוהה' }).click();
   const notice = page.locator('.notice');
   await expect(notice).toContainText('השואב אישר קבלת פקודה');
   await page.clock.fastForward(5500);
@@ -235,10 +288,11 @@ test('mop water controls skip null wetness and normal receipts dismiss while a r
   wetness = 32;
   reject = true;
   await page.reload();
-  const selector = page.getByLabel('רטיבות מגבים');
+  const selector = page.getByRole('slider', { name: 'רטיבות מגבים' });
   await expect(selector).toHaveValue('32');
   await expect(page.getByLabel('כמות מים')).toHaveCount(0);
-  await selector.selectOption('22');
+  await selector.fill('22');
+  await page.getByRole('button', { name: 'שמירה', exact: true }).click();
   await expect(notice).toContainText('השינוי ברטיבות המגבים נדחה');
   await page.clock.fastForward(7000);
   await expect(notice).toContainText('השינוי ברטיבות המגבים נדחה');

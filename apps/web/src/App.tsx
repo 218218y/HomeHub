@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import {
-  Activity, BatteryCharging, Bolt, CalendarDays, Check, ChevronDown, Clock3, Droplet,
-  Gauge, Globe2, House, LayoutGrid, ListOrdered, LogIn, PanelLeftClose, Pause, Play, Plug, ScanLine, Settings2,
+  Activity, BatteryCharging, Bolt, CalendarDays, CalendarClock, Camera, Check, ChevronDown, Clock3, Droplet,
+  Globe2, House, LayoutGrid, ListOrdered, LogIn, PanelLeftClose, Pause, Play, Plug, Repeat2, ScanLine, Settings2,
   Square, Waves, Wind, X,
 } from 'lucide-react';
-import type { Bounds, Command, Device, History, HistoryMap, MapData, MapEdit, Receipt, Route, Snapshot, StationAction } from '../../../packages/api-contracts';
+import type { Bounds, Command, Device, History, HistoryMap, MapData, MapEdit, ObstaclePhoto, Receipt, Route, Schedule,
+  ScheduleList, Snapshot, StationAction } from '../../../packages/api-contracts';
 import { emptySnapshot } from '../../../packages/api-contracts';
 import { translations } from '../../../packages/i18n';
 import type { Language, TextKey } from '../../../packages/i18n';
@@ -17,12 +18,15 @@ import { RobotSettings } from './RobotSettings';
 import { CleaningHistory } from './CleaningHistory';
 import { Maintenance } from './Maintenance';
 import { FaultAlerts } from './FaultAlerts';
+import { CleaningLevels } from './CleaningLevels';
+import { Schedules } from './Schedules';
+import { ObstaclePhotos } from './ObstaclePhotos';
 
-type Page = 'control' | 'station' | 'history' | 'settings';
+type Page = 'control' | 'station' | 'history' | 'schedules' | 'photos' | 'settings';
 type Bootstrap = { csrf: string; snapshot: Snapshot; devices: Device[] };
 type Translator = (key: TextKey) => string;
 const nav = [
-  ['control', LayoutGrid], ['station', Plug], ['history', CalendarDays], ['settings', Settings2],
+  ['control', LayoutGrid], ['station', Plug], ['history', CalendarDays], ['schedules', CalendarClock], ['photos', Camera], ['settings', Settings2],
 ] as const;
 const scopeItems = [['all', House], ['rooms', LayoutGrid], ['zone', ScanLine]] as const;
 const accountRegions = [
@@ -53,6 +57,11 @@ async function read<T>(path: string, method = 'GET', data?: unknown, csrf?: stri
 const loadHistoryMap = (id: string, signal: AbortSignal) =>
   read<HistoryMap | null>(`/history/${encodeURIComponent(id)}/map`, 'GET', undefined, undefined, signal);
 const loadDemoHistoryMap = async (id: string) => demoHistoryMaps[id as keyof typeof demoHistoryMaps] ?? null;
+const loadSchedules = (signal: AbortSignal) => read<ScheduleList>('/schedules', 'GET', undefined, undefined, signal);
+const loadScheduleFloor = (id: string, signal: AbortSignal) =>
+  read<MapData>(`/maps/${encodeURIComponent(id)}`, 'GET', undefined, undefined, signal);
+const loadPhotos = (signal: AbortSignal) => read<ObstaclePhoto[]>('/obstacles', 'GET', undefined, undefined, signal);
+const noDemoPhotos = async () => [];
 
 function RobotMark() {
   return <span className="robot-mark" aria-hidden="true"><span><i/></span></span>;
@@ -308,7 +317,7 @@ export function App() {
     return command({ kind: 'editMap', mapId, revision, edit });
   }
 
-  function selectScope(value: Scope) { setScope(value); setZone(undefined); setRooms([]); setPasses(value === 'rooms' ? 0 : 1); }
+  function selectScope(value: Scope) { setScope(value); setZone(undefined); setRooms([]); setPasses(1); }
   const jobAction = phase === 'cleaning' ? 'pause' : phase === 'paused' ? 'resume' : undefined;
   function startNew() {
     if (scope === 'rooms') requestChange({ kind: 'rooms', rooms, mapId, revision, passes: passes || undefined });
@@ -336,7 +345,8 @@ export function App() {
     !(action === 'wash' && directStation.includes('stopWash')) && !(action === 'dry' && directStation.includes('stopDry')))])].map(action => {
     const label = action === 'wash' && snapshot.stationStatus === 'stationPaused' ? 'resumeWash' : action;
     const Icon = action === 'empty' || action === 'dry' ? Wind : action === 'stopDry' ? Square : action === 'stopWash' ? Pause : Waves;
-    return <button type="button" key={action} className="secondary-button" disabled={disabled}
+    const activeAction = directStation.includes(action) && (action === 'stopDry' || action === 'stopWash' || label === 'resumeWash');
+    return <button type="button" key={action} className="secondary-button" data-active-action={activeAction || undefined} disabled={disabled}
       onClick={() => requestChange({ kind: action }, !directStation.includes(action))}><Icon size={15} aria-hidden="true"/>{t(label)}</button>;
   });
   const dashboardExtras = (stationActions.length > 0 || (canCancel && jobAction)) && <div className="dashboard-station"
@@ -349,6 +359,18 @@ export function App() {
     disabled={stopPending} onClick={() => requestChange({ kind: 'stop' })}><Square size={16}/>{t('cancelWork')}</button>;
   const scopeStatus = phase === 'stationBusy' && snapshot.stationStatus && snapshot.stationStatus !== 'stationIdle'
     ? t(snapshot.stationStatus as TextKey) : t(phase);
+  const statusAction = jobAction ?? (directStation.includes('stopDry') ? 'stopDry' : directStation.includes('stopWash') ? 'stopWash' :
+    directStation.includes('wash') && snapshot.stationStatus === 'stationPaused' ? 'resumeWash' : undefined);
+  const StatusIcon = statusAction === 'stopDry' ? Square : statusAction === 'pause' || statusAction === 'stopWash' ? Pause :
+    statusAction ? Play : Activity;
+  const statusControl = linked && <div className="map-status">
+    <span className="map-status-caption">{t('robotState')}</span>
+    {statusAction ? <button type="button" className="control-state" data-phase={phase} disabled={disabled}
+      aria-label={`${scopeStatus} · ${t(statusAction)}`} title={t(statusAction)}
+      onClick={() => void command({ kind: statusAction === 'resumeWash' ? 'wash' : statusAction })}>
+      <StatusIcon size={15} aria-hidden="true"/><span>{scopeStatus}</span>
+    </button> : <span className="control-state" data-phase={phase}><StatusIcon size={15} aria-hidden="true"/>{scopeStatus}</span>}
+  </div>;
   const actions = <div className="action-group">
     <button className="primary-button" disabled={linked ? disabled || !canStart : !available}
       onClick={linked ? jobAction ? () => void command({ kind: jobAction }) : startNew : openConnection}>
@@ -398,11 +420,11 @@ export function App() {
               warning={!demo && (!available && !faults.length ?
                 <div className="map-warning" role="status">{t('unavailable')}</div> :
                 <FaultAlerts key={deviceId} faults={faults} lang={lang} t={t}/>)}
-              metrics={<div className="metrics" role="group" aria-label={t('metrics')}>
+              metrics={<div className="map-summary"><div className="metrics" role="group" aria-label={t('metrics')}>
                 <Metric label={t('battery')} value={snapshot.battery == null ? undefined : `${snapshot.battery}%`} icon={<BatteryCharging size={17}/>}/>
                 <Metric label={t('area')} value={snapshot.area} unit={t('sqm')} icon={<ScanLine size={16}/>}/>
                 <Metric label={t('time')} value={snapshot.minutes} unit={t('mins')} icon={<Clock3 size={16}/>}/>
-              </div>}
+              </div>{statusControl}</div>}
               connect={(!realState.device || demo) && <button className="secondary-button connect-button" onClick={openConnection}>
                 <LogIn size={15}/>{t(connectionAction)}</button>}
               canEdit={!!map && onActiveMap && canControl} canSave={inactive && !disabled} saveEdit={saveMapEdit}/>
@@ -416,12 +438,6 @@ export function App() {
                   <div className="control-group"><div className="scope-header">
                     <h2>{t('scope')}</h2>
                     <div className="scope-status">
-                      {linked && (jobAction ? <button type="button" className="control-state" data-phase={phase}
-                        disabled={disabled} aria-label={`${t(phase)} · ${t(jobAction)}`} title={t(jobAction)}
-                        onClick={() => void command({ kind: jobAction })}>
-                        {jobAction === 'pause' ? <Pause size={15} aria-hidden="true"/> : <Play size={15} aria-hidden="true"/>}
-                        <span>{t(phase)}</span>
-                      </button> : <span className="control-state" data-phase={phase}>{scopeStatus}</span>)}
                       <button className="icon-button collapse-button" title={t('collapse')} aria-label={t('collapse')}
                         onClick={() => setCollapsed(true)}><PanelLeftClose size={17}/></button>
                     </div>
@@ -433,11 +449,10 @@ export function App() {
                     <button key={room.id} type="button" aria-pressed={rooms.includes(room.id)} onClick={() => setRooms(current =>
                       current.includes(room.id) ? current.filter(id => id !== room.id) : [...current, room.id])}>{localizedRoom(room, demo, t)}</button>)}</div>}
                   {scope !== 'all' && map && !onActiveMap && <p className="info-copy" role="status">{t('mapWarning')}</p>}
-                  {scope !== 'all' && onActiveMap && <label className="setting-line"><span><Activity size={16}/>{t('passes')}</span>
-                    <span className="small-select"><select value={passes} onChange={event => setPasses(Number(event.target.value))}>
-                      {scope === 'rooms' && <option value="0">{t('roomDefault')}</option>}<option>1</option><option>2</option>
-                    </select><ChevronDown size={14}/></span>
-                  </label>}
+                  {scope !== 'all' && onActiveMap && <button type="button" className="secondary-button passes-button"
+                    onClick={() => setPasses(current => current % 3 + 1)}>
+                    <Repeat2 size={16} aria-hidden="true"/>{t('passes')} <b>{passes}</b>
+                  </button>}
                   <div className="control-group"><h3>{t('mode')}</h3><div className="segments mode-segments">
                     {snapshot.modes.length ? snapshot.modes.map(value => {
                       const Icon = value === 'mop' ? Droplet : value === 'sweep' ? Wind : value === 'sweepThenMop' ? ListOrdered : Waves;
@@ -445,23 +460,7 @@ export function App() {
                         onClick={() => { if (snapshot.mode !== value) requestChange({ kind: 'mode', value }); }}><Icon size={15}/>{t(value)}</button>;
                     }) : <span className="info-copy">{t('unknown')}</span>}
                   </div></div>
-                  <div className="settings-lines">
-                    {snapshot.suctionLevels.length > 0 && <label className="setting-line"><span><Gauge size={17}/>{t('suction')}</span>
-                      <span className="small-select"><select disabled={settingsDisabled} value={snapshot.suction ?? ''} onChange={event =>
-                        requestChange({ kind: 'suction', value: event.target.value as Snapshot['suctionLevels'][number] })}>
-                        {!snapshot.suction && <option value="">—</option>}{snapshot.suctionLevels.map(value => <option key={value} value={value}>{t(value)}</option>)}
-                      </select><ChevronDown size={14}/></span></label>}
-                    {typeof snapshot.wetness === 'number' ? <label className="setting-line"><span><Droplet size={17}/>{t('wetness')}</span>
-                      <span className="small-select"><select disabled={settingsDisabled} value={snapshot.wetness} onChange={event =>
-                        requestChange({ kind: 'wetness', value: Number(event.target.value) })}>
-                        {Array.from({ length: 32 }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}
-                      </select><ChevronDown size={14}/></span></label> : snapshot.water && <label className="setting-line"><span><Droplet size={17}/>{t('water')}</span>
-                      <span className="small-select"><select disabled={settingsDisabled || snapshot.waterLevels?.length === 0} value={snapshot.water} onChange={event =>
-                        requestChange({ kind: 'water', value: event.target.value as NonNullable<Snapshot['water']> })}>
-                        {(['low','medium','high'] as const).map(value => <option key={value} value={value}
-                          disabled={snapshot.waterLevels && !snapshot.waterLevels.includes(value)}>{t(value)}</option>)}
-                      </select><ChevronDown size={14}/></span></label>}
-                  </div>
+                  <CleaningLevels key={deviceId} snapshot={snapshot} disabled={settingsDisabled} change={requestChange} t={t}/>
                   <div className="route-group"><h3>{t('route')}</h3><p>{t('routeNote')}</p>
                     {snapshot.routes.length ? <div className="route-choices">
                       {snapshot.routes.map(value => <button key={value} disabled={settingsDisabled || snapshot.mode === 'sweep'}
@@ -499,6 +498,11 @@ export function App() {
           {page === 'history' && <CleaningHistory key={snapshot.device?.id ?? 'none'} records={recorded}
             demo={demo} waiting={!recorded && Boolean(snapshot.device)} dateFormat={dateFormat}
             load={demo ? loadDemoHistoryMap : loadHistoryMap} t={t}/>}
+          {page === 'schedules' && <Schedules key={deviceId ?? 'none'} snapshot={snapshot} demo={demo} t={t}
+            load={loadSchedules} loadFloor={loadScheduleFloor}
+            save={async change => (await read<{ items: Schedule[] }>('/schedules', 'POST', { ...change, deviceId }, csrf)).items}/>}
+          {page === 'photos' && <ObstaclePhotos key={deviceId ?? 'none'} online={demo || canControl}
+            load={demo ? noDemoPhotos : loadPhotos} t={t}/>}
           {page === 'settings' && <div className="settings-page">
             <RobotSettings key={snapshot.device?.id ?? 'none'} settings={snapshot.deviceSettings} disabled={disabled} idle={inactive} t={t}
               save={setting => command({ kind: 'setting', setting })}/>

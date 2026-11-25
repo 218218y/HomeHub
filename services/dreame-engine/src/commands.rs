@@ -608,7 +608,7 @@ enum Verify {
 
 fn valid_passes(passes: Option<u32>) -> anyhow::Result<()> {
     anyhow::ensure!(
-        passes.is_none_or(|n| (1..=2).contains(&n)),
+        passes.is_none_or(|n| (1..=3).contains(&n)),
         "invalid pass count"
     );
     Ok(())
@@ -1064,7 +1064,7 @@ async fn cancel_work(robot: &Robot) -> Option<Status> {
     }
 }
 
-async fn send_once(robot: &Robot, command: &Command) -> anyhow::Result<Option<i64>> {
+pub(crate) async fn send_once(robot: &Robot, command: &Command) -> anyhow::Result<Option<i64>> {
     match command {
         Command::Action { .. } => Ok(control::result_code(&robot.link().send(command).await?)),
         Command::SetProperty { id, value } => {
