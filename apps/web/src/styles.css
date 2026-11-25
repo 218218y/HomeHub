@@ -68,14 +68,14 @@ h1 { font-size: clamp(28px, 3.08vw, 47px); letter-spacing: -.047em; line-height:
 .metric-value small { font-size: 11px; }
 .map-warning { border: 1px solid #ecdcb9; background: #fffaed; color: #71582c; padding: 7px 10px;
   border-radius: 8px; margin: 0 10px 8px; font-size: 12px; }
-.dashboard { display: grid; grid-template-columns: minmax(0,1fr) minmax(290px, 332px); gap: 14px; align-items: start; }
+.dashboard { --dashboard-header-size: 60px; display: grid; grid-template-columns: minmax(0,1fr) minmax(290px, 332px); gap: 14px; align-items: start; }
 .dashboard.collapsed { grid-template-columns: minmax(0,1fr) 160px; }
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); min-width: 0; }
 .map-card, .controls { display: flex; flex-direction: column; }
 .map-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px; }
 .map-title { display: flex; align-items: center; gap: 9px; }
 .map-title h2 { font-size: 19px; letter-spacing: -.015em; font-weight: 730; line-height: 1.25; }
-.map-label, .control-state { display: flex; align-items: center; gap: 5px; color: #607067; font-size: 11px; line-height: 1.25; margin-top: 3px; }
+.map-label { display: flex; align-items: center; gap: 5px; color: #607067; font-size: 11px; line-height: 1.25; margin-top: 3px; }
 .map-label[data-state="online"] { color: #387052; }
 .map-label[data-state="stale"] i { background: #b0782e; }
 .map-label[data-state="signedOut"] i { background: #a4ada6; }
@@ -143,9 +143,13 @@ select { color: inherit; }
 .scope-header { justify-content: space-between; margin-bottom: 7px; }
 .scope-header h2 { font-size: 14px; font-weight: 730; }
 .scope-status { margin-inline-start: auto; }
-.scope-status .control-state { margin: 0; color: #486251; background: #f0f5ef; padding: 3px 6px; border-radius: 6px; text-align: end; }
-.scope-status .control-state[data-phase="cleaning"] { color: #275f46; background: #e8f4e9; }
-.collapse-button { width: 29px; height: 29px; }
+.control-state { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 4px 9px; border: 1px solid transparent;
+  color: #486251; background: #f0f5ef; border-radius: 8px; font-size: 12px; font-weight: 630; line-height: 1.2; }
+button.control-state { color: #275f46; background: #e8f4e9; border-color: #d4e6d6; }
+button.control-state:not(:disabled):hover { background: #d9eddd; border-color: #adcdb4; }
+button.control-state[data-phase="paused"] { color: #6d5126; background: #fbf3e4; border-color: #ebddbf; }
+button.control-state[data-phase="paused"]:not(:disabled):hover { background: #f5e9d1; border-color: #dec798; }
+.collapse-button { width: 35px; height: 35px; }
 .compact-controls { display: flex; flex-direction: column; }
 .compact-controls > .icon-button { margin: 13px 14px; color: #376651; }
 .compact-controls .secondary-row { grid-auto-flow: row; }
@@ -194,6 +198,9 @@ select { color: inherit; }
 .station-actions { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px; }
 .settings-page { display: grid; grid-template-columns: minmax(0,1.65fr) minmax(270px,1fr); gap: 14px; align-items: start; }
 .settings-page > .secondary-content { grid-template-columns: minmax(0,1fr); }
+.device-picker { display: grid; gap: 4px; font-size: 13px; color: var(--muted); font-weight: 630; }
+.device-picker select { width: 100%; min-height: 36px; padding: 4px 8px; border: 1px solid #dfe9e0;
+  border-radius: 8px; background: #f7faf6; color: #28382e; font-weight: 680; }
 .robot-settings-title { display: flex; align-items: center; gap: 9px; margin-bottom: 9px; }
 .robot-settings-title h2 { margin: 0; }
 .robot-setting-row { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 8px;
@@ -258,6 +265,9 @@ th, td { text-align: start; padding: 9px; border-bottom: 1px solid var(--line); 
 .modal .dialog-error { color: #8b4536; }
 @media (min-width: 741px) {
   .dashboard { min-height: 390px; height: calc(100dvh - 24px); }
+  .dashboard > .map-card > .map-header { min-block-size: var(--dashboard-header-size); padding-block: 8px; }
+  .dashboard .control-body { padding-block-start: 0; }
+  .dashboard .scope-header { min-block-size: var(--dashboard-header-size); margin-bottom: 0; }
   .dashboard > .map-card { height: 100%; min-height: 0; }
   .dashboard > .controls { max-height: 100%; overflow-y: auto; }
   .history-layout-selected .history-scroll { max-height: calc(100dvh - 106px); }

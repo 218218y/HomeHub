@@ -75,8 +75,8 @@ export function App() {
   const [zone, setZone] = useState<Bounds>();
   const [passes, setPasses] = useState(1);
   const [floor, setFloor] = useState('');
-  const [geometry, setGeometry] = useState<MapData>();
-  const [history, setHistory] = useState<History[]>();
+  const [geometry, setGeometry] = useState<{ deviceId: string; map: MapData }>();
+  const [history, setHistory] = useState<{ deviceId: string; records: History[] }>();
   const [pending, setPending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [notice, setNotice] = useState<TextKey>();
@@ -89,10 +89,13 @@ export function App() {
   const snapshot = demo ? demoState : realState;
   const mapId = snapshot.maps.some(map => map.id === floor) ? floor : snapshot.activeMap ?? snapshot.maps[0]?.id ?? '';
   const revision = snapshot.maps.find(map => map.id === mapId)?.revision ?? '';
-  const map = demo ? demoGeometry[mapId] : geometry?.id === mapId && geometry.revision === revision ? geometry : undefined;
+  const deviceId = snapshot.device?.id;
+  const liveGeometry = geometry?.deviceId === deviceId ? geometry?.map : undefined;
+  const matchingMap = liveGeometry?.id === mapId && liveGeometry.revision === revision ? liveGeometry : undefined;
+  const map = demo ? demoGeometry[mapId] : matchingMap;
   const live = snapshot.live?.id === mapId ? snapshot.live : undefined;
   const onActiveMap = snapshot.activeMap === mapId;
-  const canControl = (demo || (available && !streamLost)) && snapshot.connection === 'online';
+  const canControl = !authBusy && (demo || (available && !streamLost)) && snapshot.connection === 'online';
   const phase = snapshot.phase;
   const inactive = phase === 'docked' || phase === 'idle';
 
@@ -111,7 +114,12 @@ export function App() {
         if (controller.signal.aborted) return;
         applySession(body);
         stream = new EventSource(prefix + '/events');
-        stream.onmessage = event => { setRealState(JSON.parse(event.data)); setStreamLost(false); };
+        stream.onmessage = event => {
+          const next: Snapshot = JSON.parse(event.data);
+          setRealState(next);
+          if (next.devices) setDevices(next.devices);
+          setStreamLost(false);
+        };
         stream.onerror = () => {
           setStreamLost(true);
           stream?.close();
@@ -128,20 +136,25 @@ export function App() {
   }, []);
   useEffect(() => {
     setRooms([]); setZone(undefined);
-    if (demo || !mapId) return;
+    if (demo || !mapId || !deviceId) return;
     const controller = new AbortController();
     read<MapData>(`/maps/${encodeURIComponent(mapId)}`, 'GET', undefined, undefined, controller.signal)
-      .then(setGeometry).catch(() => { if (!controller.signal.aborted) setGeometry(undefined); });
+      .then(map => { if (!controller.signal.aborted) setGeometry({ deviceId, map }); })
+      .catch(() => { if (!controller.signal.aborted) setGeometry(undefined); });
     return () => controller.abort();
-  }, [demo, mapId, revision, snapshot.device?.id]);
+  }, [demo, mapId, revision, deviceId]);
   useEffect(() => {
-    if (page !== 'history' || demo || !snapshot.device) return;
+    setFloor(''); setScope('all'); setPasses(1); setNotice(undefined); noticeSequence.current++;
+  }, [deviceId]);
+  useEffect(() => {
+    if (page !== 'history' || demo || !deviceId) return;
     const controller = new AbortController();
     setHistory(undefined);
-    read<History[]>('/history', 'GET', undefined, undefined, controller.signal).then(setHistory)
-      .catch(() => { if (!controller.signal.aborted) setHistory([]); });
+    read<History[]>('/history', 'GET', undefined, undefined, controller.signal)
+      .then(records => { if (!controller.signal.aborted) setHistory({ deviceId, records }); })
+      .catch(() => { if (!controller.signal.aborted) setHistory({ deviceId, records: [] }); });
     return () => controller.abort();
-  }, [page, demo, snapshot.device?.id]);
+  }, [page, demo, deviceId]);
   useEffect(() => {
     if (!demo || demoState.phase !== 'cleaning') return;
     const interval = window.setInterval(() => setDemoState(current => {
@@ -153,10 +166,10 @@ export function App() {
     return () => clearInterval(interval);
   }, [demo, demoState.phase]);
 
-  function changeMode(enabled: boolean) {
+  function changeMode(enabled: boolean, nextPage: Page = 'control') {
     localStorage.setItem('dreame.mode', enabled ? 'demo' : 'live');
     setDemo(enabled); setFloor(''); setNotice(undefined); setScope('all'); setRooms([]); setZone(undefined);
-    setPage('control');
+    setPage(nextPage);
   }
   function applySession(session: Bootstrap) {
     setCsrf(session.csrf);
@@ -215,12 +228,18 @@ export function App() {
       }
     } finally { setAuthBusy(false); }
   }
-  async function chooseDevice(device: Device) {
+  async function chooseDevice(id: string, fromSettings = false) {
+    if (authBusy || pending || stopping || !csrf) return;
     setAuthBusy(true); setDialogError(undefined);
     try {
-      const result = await read<Snapshot>('/device', 'POST', { id: device.id }, csrf);
-      setRealState(result); changeMode(false); setDialog(false);
-    } catch { setDialogError('unavailable'); }
+      const result = await read<Snapshot>('/device', 'POST', { id }, csrf);
+      setRealState(current => current.device?.id === result.device?.id && current.connection === 'online' ? current : result);
+      changeMode(false, fromSettings ? 'settings' : 'control'); setDialog(false);
+    } catch (error) {
+      const message = error instanceof Error && error.message === 'conflict' ? 'conflict' : 'deviceSwitchError';
+      if (fromSettings) setNotice(message);
+      else setDialogError(message);
+    }
     finally { setAuthBusy(false); }
   }
   async function disconnect() {
@@ -238,11 +257,12 @@ export function App() {
       setDemoState(current => runDemo(current, data));
       return true;
     }
+    if (!deviceId) return false;
     if (stop) { stopInProgress.current = true; setStopping(true); }
     else { commandInProgress.current = true; setPending(true); }
     const sequence = ++noticeSequence.current;
     try {
-      const receipt = await read<Receipt>('/commands', 'POST', { id: crypto.randomUUID(), issuedAt: Date.now(), command: data }, csrf);
+      const receipt = await read<Receipt>('/commands', 'POST', { id: crypto.randomUUID(), deviceId, issuedAt: Date.now(), command: data }, csrf);
       if (sequence === noticeSequence.current) setNotice(receipt.status === 'unknown' ? 'unknownReceipt' :
         data.kind === 'editMap' && receipt.status === 'verified' ? 'editSaved' :
         data.kind === 'editMap' && receipt.status === 'accepted' ? 'editAccepted' : receipt.status);
@@ -267,14 +287,14 @@ export function App() {
   }
 
   function selectScope(value: Scope) { setScope(value); setZone(undefined); setRooms([]); setPasses(value === 'rooms' ? 0 : 1); }
+  const jobAction = phase === 'cleaning' ? 'pause' : phase === 'paused' ? 'resume' : undefined;
   function start() {
-    if (phase === 'cleaning') return void command({ kind: 'pause' });
-    if (phase === 'paused') return void command({ kind: 'resume' });
+    if (jobAction) return void command({ kind: jobAction });
     if (scope === 'rooms') return void command({ kind: 'rooms', rooms, mapId, revision, passes: passes || undefined });
     if (scope === 'zone' && zone) return void command({ kind: 'zone', zone, mapId, revision, passes: passes || undefined });
     if (scope === 'all') void command({ kind: 'start' });
   }
-  const startLabel = phase === 'cleaning' ? 'pause' : phase === 'paused' ? 'resume' : 'start';
+  const startLabel = jobAction ?? 'start';
   const canStart = (inactive || phase === 'cleaning' || phase === 'paused') &&
     (!inactive || scope === 'all' || (onActiveMap && (scope === 'rooms' ? rooms.length > 0 : Boolean(zone))));
   const stopVisible = phase === 'cleaning' || phase === 'paused' || phase === 'returning';
@@ -286,7 +306,7 @@ export function App() {
   const timeFormat = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Jerusalem' });
   const connection = demo ? 'demo' : streamLost ? 'stale' : snapshot.connection;
   const connectionAction = realState.device ? 'liveMode' : realState.connection === 'selectDevice' ? 'selectDevice' : 'connect';
-  const recorded = demo ? demoHistory : history;
+  const recorded = demo ? demoHistory : history?.deviceId === deviceId ? history?.records : undefined;
   const actions = <div className="action-group">
     <button className="primary-button" disabled={linked ? disabled || !canStart : !available}
       onClick={linked ? start : openConnection}>{!linked ? <LogIn size={19}/> : phase === 'cleaning' ? <Pause size={19}/> : <Play size={19}/>}
@@ -352,11 +372,16 @@ export function App() {
                   <div className="control-group"><div className="scope-header">
                     <h2>{t('scope')}</h2>
                     <div className="scope-status">
-                      {linked && <span className="control-state" data-phase={phase}>{t(phase)}</span>}
+                      {linked && (jobAction ? <button type="button" className="control-state" data-phase={phase}
+                        disabled={disabled} aria-label={`${t(phase)} · ${t(jobAction)}`} title={t(jobAction)}
+                        onClick={() => void command({ kind: jobAction })}>
+                        {jobAction === 'pause' ? <Pause size={15} aria-hidden="true"/> : <Play size={15} aria-hidden="true"/>}
+                        <span>{t(phase)}</span>
+                      </button> : <span className="control-state" data-phase={phase}>{t(phase)}</span>)}
                       <button className="icon-button collapse-button" title={t('collapse')} aria-label={t('collapse')}
-                        onClick={() => setCollapsed(true)}><PanelLeftClose size={15}/></button>
+                        onClick={() => setCollapsed(true)}><PanelLeftClose size={17}/></button>
                     </div>
-                  </div><div className="segments">
+                  </div><div className="segments scope-options">
                     {scopeItems.map(([value, Icon]) => <button key={value} aria-pressed={scope === value} disabled={value !== 'all' && !map}
                       onClick={() => selectScope(value)}><Icon size={15}/>{t(value)}</button>)}
                   </div></div>
@@ -435,7 +460,16 @@ export function App() {
             <RobotSettings key={snapshot.device?.id ?? 'none'} settings={snapshot.deviceSettings} disabled={disabled} idle={inactive} t={t}
               save={setting => command({ kind: 'setting', setting })}/>
             <div className="secondary-content">
-            <section className="panel detail"><h2>{t('deviceSettings')}</h2><dl>
+            <section className="panel detail"><h2>{t('deviceSettings')}</h2>
+              {devices.length > 1 && <label className="device-picker">
+                <span>{t('switchRobot')}</span>
+                <select value={demo ? '' : realState.device?.id ?? ''} disabled={authBusy || pending || stopping || !available || !csrf}
+                  onChange={event => void chooseDevice(event.target.value, true)}>
+                  {(demo || !realState.device) && <option value="" disabled>{t('selectDevice')}</option>}
+                  {devices.map(device => <option key={device.id} value={device.id} dir="auto">{device.name}</option>)}
+                </select>
+              </label>}
+              <dl>
               <dt>{t('model')}</dt><dd dir="auto">{snapshot.device?.model || '—'}</dd>
               <dt>{t('version')}</dt><dd dir="auto">{snapshot.device?.firmware || '—'}</dd>
             </dl><div className="station-actions">{!realState.device && <button className="secondary-button" onClick={openConnection}>{t('connect')}</button>}
@@ -466,7 +500,7 @@ export function App() {
         <button className="primary-button" disabled={authBusy}>{t(authBusy ? 'connecting' : 'signIn')}</button>
         <button type="button" className="text-button" disabled={authBusy} onClick={() => { changeMode(true); setDialog(false); }}>{t('demoEnter')}</button>
       </form> : <div className="choose-devices">
-        {devices.map(device => <button className="secondary-button" key={device.id} disabled={authBusy} onClick={() => void chooseDevice(device)}>
+        {devices.map(device => <button className="secondary-button" key={device.id} disabled={authBusy} onClick={() => void chooseDevice(device.id)}>
           <RobotMark/><span><b dir="auto">{device.name}</b><small dir="ltr">{device.model} · {device.firmware || '—'}</small></span><span>{t('choose')}</span>
         </button>)}
         {dialogError && <p className="dialog-error" role="alert">{t(dialogError)}</p>}

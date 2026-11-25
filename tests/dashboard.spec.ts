@@ -37,8 +37,10 @@ test('Hebrew demo switches routes without changing water, and drives the cleanin
   await expect(page.getByRole('button', { name: 'יסודית ואיטית', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(water).toHaveValue('medium');
   await page.getByRole('button', { name: 'התחל ניקיון' }).click();
-  await page.getByRole('button', { name: 'השהה ניקיון' }).click();
-  await page.getByRole('button', { name: 'המשך ניקיון' }).click();
+  await page.getByRole('button', { name: 'מנקה כעת · השהה ניקיון', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'המשך ניקיון', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'הניקיון הושהה · המשך ניקיון', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'השהה ניקיון', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'עצור', exact: true }).click();
   await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeEnabled();
 });
@@ -111,6 +113,70 @@ test('closing the settings panel leaves cleaning actions accessible', async ({ p
   await expect(page.getByRole('button', { name: 'השהה ניקיון' })).toBeVisible();
   await page.getByRole('button', { name: 'הצג הגדרות ניקיון' }).click();
   await expect(page.getByRole('heading', { name: 'איפה לנקות?' })).toBeVisible();
+});
+
+test('desktop scope choices start on the same line as the map', async ({ page }) => {
+  for (const width of [1024, 1366]) {
+    await page.setViewportSize({ width, height: 768 });
+    await page.goto('/');
+    await page.evaluate(() => document.fonts.ready);
+    const map = await page.locator('.map-stage').boundingBox();
+    const scope = await page.locator('.scope-options').boundingBox();
+    expect(Math.abs(map!.y - scope!.y)).toBeLessThanOrEqual(1);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(768);
+  }
+});
+
+test('account settings switch robots and command payloads target the newly selected robot', async ({ page }) => {
+  const first = { id: 'robot-one', name: 'First robot', model: 'first-model', firmware: '1.0' };
+  const second = { id: 'robot-two', name: 'Second robot', model: 'second-model', firmware: '2.0' };
+  const online = { ...emptySnapshot, connection: 'online', phase: 'docked' };
+  let restoring = true;
+  let selected = first;
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    window.EventSource = class {
+      onmessage?: (event: MessageEvent) => void;
+      forward = (event: Event) => this.onmessage?.(event as MessageEvent);
+      constructor() {
+        window.addEventListener('mock-snapshot', this.forward);
+        document.documentElement.dataset.mockEventSource = 'ready';
+      }
+      close() { window.removeEventListener('mock-snapshot', this.forward); }
+    } as unknown as typeof EventSource;
+  });
+  await page.route('**/api/v1/session', route => route.fulfill({ json: {
+    csrf: 'test-only', devices: restoring ? [] : [first, second],
+    snapshot: restoring ? { ...emptySnapshot, connection: 'connecting' } : { ...online, device: selected },
+  } }));
+  await page.route('**/api/v1/device', async route => {
+    expect(route.request().postDataJSON()).toEqual({ id: second.id });
+    selected = second;
+    await route.fulfill({ json: { ...online, device: selected } });
+  });
+  await page.route('**/api/v1/commands', async route => {
+    expect(route.request().postDataJSON()).toMatchObject({ deviceId: second.id, command: { kind: 'start' } });
+    await route.fulfill({ json: { status: 'accepted' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'הגדרות', exact: true }).click();
+  const picker = page.getByLabel('מעבר בין השואבים');
+  await expect(page.locator('html')).toHaveAttribute('data-mock-event-source', 'ready');
+  restoring = false;
+  await page.evaluate(snapshot => window.dispatchEvent(new MessageEvent('mock-snapshot', {
+    data: JSON.stringify(snapshot),
+  })), { ...online, device: first, devices: [first, second] });
+  await expect(picker).toHaveValue(first.id);
+  await picker.selectOption(second.id);
+  await expect(picker).toHaveValue(second.id);
+  await expect(page.getByText(second.model, { exact: true })).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'הגדרות', exact: true }).click();
+  await expect(picker).toHaveValue(second.id);
+  await page.getByRole('button', { name: 'לוח שליטה', exact: true }).click();
+  const sent = page.waitForRequest(request => request.url().endsWith('/api/v1/commands'));
+  await page.getByRole('button', { name: 'התחל ניקיון', exact: true }).click();
+  expect((await sent).postDataJSON()).toMatchObject({ deviceId: second.id });
 });
 
 test('Asia Pacific sends SG and a sign-in completed in another tab opens the device picker', async ({ page }) => {

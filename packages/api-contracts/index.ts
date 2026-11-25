@@ -27,7 +27,7 @@ export type MapEdit =
   | { kind: 'wall'; points: Bounds };
 export type Snapshot = {
   connection: 'signedOut' | 'selectDevice' | 'connecting' | 'online' | 'stale';
-  device?: Device; phase: Phase; battery?: number; charging?: boolean;
+  device?: Device; devices?: Device[]; phase: Phase; battery?: number; charging?: boolean;
   area?: number; minutes?: number; updatedAt?: number; warning?: number;
   mode?: Mode; modes: Mode[]; suction?: Level; suctionLevels: Level[];
   water?: Water; waterLevels?: Water[]; wetness?: number; route?: Route; routes: Route[];

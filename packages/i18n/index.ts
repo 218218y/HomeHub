@@ -75,6 +75,7 @@ const he = {
   historyMap: 'מפת הניקיון', historyPath: 'מסלול הניקיון', historyNoMap: 'לא נשמרה מפה לניקיון הזה',
   historyNoPath: 'הרשומה כוללת מפה ללא מסלול שמור', historyMapError: 'מפת הניקיון לא נטענה. אפשר לנסות שוב.',
   retry: 'ניסיון חוזר', viewCleaning: 'הצגת הניקיון',
+  switchRobot: 'מעבר בין השואבים', deviceSwitchError: 'לא ניתן לעבור לשואב שנבחר. נסו שוב.',
 };
 const en: Record<keyof typeof he, string> = {
   workspace: 'Control workspace', control: 'Dashboard', station: 'Dock station', history: 'Cleaning history',
@@ -153,6 +154,7 @@ const en: Record<keyof typeof he, string> = {
   historyMap: 'Cleaning map', historyPath: 'Cleaning path', historyNoMap: 'No map was saved for this cleaning',
   historyNoPath: 'This job has a map without a saved path', historyMapError: 'The cleaning map could not be loaded. Try again.',
   retry: 'Retry', viewCleaning: 'View cleaning',
+  switchRobot: 'Switch robot', deviceSwitchError: 'Could not switch to the selected robot. Try again.',
 };
 export type Language = 'he' | 'en';
 export type TextKey = keyof typeof he;

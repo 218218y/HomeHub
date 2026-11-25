@@ -65,6 +65,12 @@ struct Live {
     history: HashMap<Uuid, history::Job>,
 }
 
+impl Live {
+    fn selected_device(&self) -> Option<Uuid> {
+        self.snapshot["device"]["id"].as_str()?.parse().ok()
+    }
+}
+
 #[derive(Clone, Copy, Serialize)]
 struct Receipt {
     id: Uuid,
@@ -73,6 +79,7 @@ struct Receipt {
 
 struct Recorded {
     id: Uuid,
+    device_id: Uuid,
     command: commands::Request,
     receipt: Option<Result<Receipt, StatusCode>>,
     time: Instant,
@@ -149,6 +156,7 @@ fn empty(connection: &str) -> Value {
     json!({
         "connection": connection, "phase": "unknown", "modes": [],
         "suctionLevels": [], "routes": [], "maps": [], "station": [], "consumables": [],
+        "devices": [],
     })
 }
 
@@ -162,6 +170,12 @@ fn devices(account: &Account) -> Vec<Value> {
         .iter()
         .map(|(id, info)| device(*id, info))
         .collect()
+}
+
+fn account_snapshot(connection: &str, account: &Account) -> Value {
+    let mut snapshot = empty(connection);
+    snapshot["devices"] = json!(devices(account));
+    snapshot
 }
 
 fn register(
@@ -180,13 +194,14 @@ fn register(
         .collect();
 }
 
-fn begin_worker(app: &App, account: &mut Account, id: Uuid, info: DeviceInfo) {
-    if let Some(worker) = account.worker.take() {
-        worker.abort();
-    }
-    let mut snapshot = empty("connecting");
+async fn begin_worker(app: &App, account: &mut Account, id: Uuid, info: DeviceInfo) {
+    let mut snapshot = account_snapshot("connecting", account);
     snapshot["device"] = device(id, &info);
     let epoch = app.reset(snapshot);
+    if let Some(worker) = account.worker.take() {
+        worker.abort();
+        let _ = worker.await;
+    }
     let app = Arc::clone(app);
     let client = account.client.clone().expect("worker requires an account");
     account.worker = Some(tokio::spawn(async move {
@@ -226,9 +241,9 @@ async fn restore(app: App) {
             .find(|(id, _)| previous == Some(*id))
             .cloned()
         {
-            begin_worker(&app, &mut account, id, info);
+            begin_worker(&app, &mut account, id, info).await;
         } else {
-            app.reset(empty("selectDevice"));
+            app.reset(account_snapshot("selectDevice", &account));
         }
         return;
     }
@@ -486,15 +501,10 @@ fn header_str(headers: &HeaderMap, key: axum::http::HeaderName) -> Option<&str> 
 }
 
 async fn session(State(app): State<App>) -> Response {
-    let known = app
-        .account
-        .try_lock()
-        .ok()
-        .map(|account| devices(&account))
-        .unwrap_or_default();
     let snapshot = app.live.read().unwrap().snapshot.clone();
     let mut response =
-        Json(json!({ "csrf": app.csrf, "snapshot": snapshot, "devices": known })).into_response();
+        Json(json!({ "csrf": app.csrf, "devices": snapshot["devices"], "snapshot": snapshot }))
+            .into_response();
     let cookie = format!(
         "dreame_local={}; HttpOnly; SameSite=Strict; Path=/api/v1",
         app.cookie
@@ -571,7 +581,7 @@ async fn login(State(app): State<App>, Json(input): Json<Credentials>) -> Api<Ve
                 }
                 app.reset(empty("signedOut"));
             } else {
-                app.reset(empty("selectDevice"));
+                app.reset(account_snapshot("selectDevice", &account));
             }
             Ok(Json(devices(&account)))
         }
@@ -589,22 +599,44 @@ struct Selection {
 }
 
 async fn select_device(State(app): State<App>, Json(selection): Json<Selection>) -> Api<Value> {
+    tokio::spawn(async move { switch_device(&app, selection.id).await })
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+}
+
+async fn switch_device(app: &App, target: Uuid) -> Api<Value> {
     let mut account = app.account.try_lock().map_err(|_| StatusCode::CONFLICT)?;
     let _command = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
-    if account.worker.is_some() {
-        return Err(StatusCode::CONFLICT);
-    }
     let (id, info) = account
         .devices
         .iter()
-        .find(|(id, _)| *id == selection.id)
+        .find(|(id, _)| *id == target)
         .cloned()
         .ok_or(StatusCode::NOT_FOUND)?;
-    std::fs::create_dir_all(&app.data_dir)
-        .and_then(|()| std::fs::write(app.data_dir.join("device"), id.to_string()))
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    begin_worker(&app, &mut account, id, info);
+    if account
+        .worker
+        .as_ref()
+        .is_some_and(|job| !job.is_finished())
+    {
+        let live = app.live.read().unwrap();
+        if live.selected_device() == Some(id) {
+            return Ok(Json(live.snapshot.clone()));
+        }
+    }
+    persist_device(&app.data_dir, id).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    begin_worker(app, &mut account, id, info).await;
     Ok(Json(app.live.read().unwrap().snapshot.clone()))
+}
+
+fn persist_device(dir: &std::path::Path, id: Uuid) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let draft = dir.join(format!("device-{}.pending", Uuid::new_v4()));
+    let result = std::fs::write(&draft, id.to_string())
+        .and_then(|()| std::fs::rename(&draft, dir.join("device")));
+    if result.is_err() {
+        let _ = std::fs::remove_file(draft);
+    }
+    result
 }
 
 async fn logout(State(app): State<App>) -> Api<Value> {
@@ -720,6 +752,7 @@ async fn get_history_map(State(app): State<App>, Path(id): Path<Uuid>) -> Api<Va
 #[serde(rename_all = "camelCase")]
 struct CommandRequest {
     id: Uuid,
+    device_id: Uuid,
     issued_at: u64,
     command: commands::Request,
 }
@@ -728,7 +761,7 @@ async fn issue(State(app): State<App>, Json(input): Json<CommandRequest>) -> Api
     {
         let receipts = app.receipts.lock().unwrap();
         if let Some(entry) = receipts.iter().find(|item| item.id == input.id) {
-            if entry.command != input.command {
+            if entry.device_id != input.device_id || entry.command != input.command {
                 return Err(StatusCode::CONFLICT);
             }
             return entry.receipt.unwrap_or(Err(StatusCode::CONFLICT)).map(Json);
@@ -748,7 +781,13 @@ async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
     let stop = matches!(input.command, commands::Request::Stop);
     let stop_signal = app.stop.subscribe();
     let _gate = if stop {
-        app.stop.send_modify(|count| *count += 1);
+        {
+            let live = app.live.read().unwrap();
+            if live.selected_device() != Some(input.device_id) {
+                return Err(StatusCode::CONFLICT);
+            }
+            app.stop.send_modify(|count| *count += 1);
+        }
         tokio::time::timeout(Duration::from_secs(13), app.commands.lock())
             .await
             .map_err(|_| StatusCode::CONFLICT)?
@@ -762,6 +801,9 @@ async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
         let live = app.live.read().unwrap();
         if live.snapshot["connection"] != "online" {
             return Err(StatusCode::SERVICE_UNAVAILABLE);
+        }
+        if live.selected_device() != Some(input.device_id) {
+            return Err(StatusCode::CONFLICT);
         }
         (
             live.robot.clone().ok_or(StatusCode::SERVICE_UNAVAILABLE)?,
@@ -777,7 +819,7 @@ async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
             receipts.pop_front();
         }
         if let Some(entry) = receipts.iter().find(|item| item.id == input.id) {
-            if entry.command != input.command {
+            if entry.device_id != input.device_id || entry.command != input.command {
                 return Err(StatusCode::CONFLICT);
             }
             return entry.receipt.unwrap_or(Err(StatusCode::CONFLICT)).map(Json);
@@ -797,13 +839,16 @@ async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
             .rev()
             .take_while(|item| item.time.elapsed() < Duration::from_secs(7))
             .any(|item| {
-                item.command == input.command && item.receipt.is_some_and(|result| result.is_ok())
+                item.device_id == input.device_id
+                    && item.command == input.command
+                    && item.receipt.is_some_and(|result| result.is_ok())
             })
         {
             return Err(StatusCode::CONFLICT);
         }
         receipts.push_back(Recorded {
             id: input.id,
+            device_id: input.device_id,
             command: input.command.clone(),
             receipt: None,
             time: Instant::now(),
@@ -977,7 +1022,7 @@ mod tests {
         let body = |issued_at| {
             Body::from(
                 json!({
-                    "id": Uuid::new_v4(), "issuedAt": issued_at, "command": { "kind": "start" },
+                    "id": Uuid::new_v4(), "deviceId": Uuid::nil(), "issuedAt": issued_at, "command": { "kind": "start" },
                 })
                 .to_string(),
             )
@@ -1003,6 +1048,93 @@ mod tests {
                 .unwrap();
             assert_eq!(response.status(), expected);
         }
+    }
+
+    #[tokio::test]
+    async fn switches_saved_device_and_rejects_commands_for_the_previous_device() {
+        use dreame_cloud::http::BoxFuture;
+        use dreame_cloud::{HttpRequest, HttpResponse, HttpTransport};
+
+        struct LocalTransport;
+        impl HttpTransport for LocalTransport {
+            fn send(&self, req: HttpRequest) -> BoxFuture<'_, dreame_cloud::Result<HttpResponse>> {
+                Box::pin(async move {
+                    if !req.path().ends_with("/oauth/token") {
+                        return Err(dreame_cloud::Error::Http("test transport".into()));
+                    }
+                    Ok(HttpResponse {
+                        status: 200,
+                        body: br#"{"access_token":"test-access","refresh_token":"test-refresh"}"#
+                            .to_vec(),
+                    })
+                })
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!("dreame-switch-{}", Uuid::new_v4()));
+        let app = Bridge::new("127.0.0.1:38731".into(), PathBuf::new(), dir.clone());
+        let cfg = CloudConfig::default().with_transport(Arc::new(LocalTransport));
+        let client = CloudClient::login_with(cfg, Region::Eu, "test@example.invalid", "test")
+            .await
+            .unwrap();
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        {
+            let mut account = app.account.lock().await;
+            account.client = Some(Arc::new(client));
+            account.devices = vec![
+                (
+                    first,
+                    DeviceInfo {
+                        did: "first".into(),
+                        ..Default::default()
+                    },
+                ),
+                (
+                    second,
+                    DeviceInfo {
+                        did: "second".into(),
+                        ..Default::default()
+                    },
+                ),
+            ];
+        }
+        assert_eq!(
+            switch_device(&app, first).await.unwrap().0["device"]["id"],
+            json!(first)
+        );
+        let previous = app.live.read().unwrap().epoch;
+        assert_eq!(
+            switch_device(&app, second).await.unwrap().0["device"]["id"],
+            json!(second)
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("device")).unwrap(),
+            second.to_string()
+        );
+        assert!(!app.update(previous, |_| panic!("old worker continued publishing")));
+        let epoch = app.live.read().unwrap().epoch;
+        app.update(epoch, |live| live.snapshot["connection"] = json!("online"));
+        for command in [commands::Request::Start, commands::Request::Stop] {
+            let result = execute(
+                &app,
+                CommandRequest {
+                    id: Uuid::new_v4(),
+                    device_id: first,
+                    issued_at: timestamp(),
+                    command,
+                },
+            )
+            .await;
+            assert!(matches!(result, Err(StatusCode::CONFLICT)));
+        }
+        assert_eq!(*app.stop.borrow(), 0);
+        if let Some(worker) = app.account.lock().await.worker.take() {
+            worker.abort();
+            let _ = worker.await;
+        }
+        std::fs::remove_file(dir.join("device")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 }
 
