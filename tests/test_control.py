@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from aioswitcher.api import Command
 from aioswitcher.device import DeviceState, DeviceType, SwitcherPowerPlug
+from aioswitcher.device.tools import seconds_to_duration_string
 from fastapi.testclient import TestClient
 
 from application import create_app
@@ -144,6 +145,26 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result, wanted)
             self.assertEqual(calls, [("get_schedules", ()), ("set_schedule_enabled", (original, True)),
                                      ("get_schedules", ())])
+
+    async def test_auto_shutdown_verifies_short_and_disabled_settings(self):
+        seconds = 3660
+        writes = []
+
+        async def call(live, method, *args):
+            nonlocal seconds
+            if method == "get_state":
+                return SimpleNamespace(auto_shutdown=seconds_to_duration_string(seconds))
+            writes.append((method, args))
+            seconds = args[0] * 60
+            raise TimeoutError
+
+        with patch.object(self.control, "call", call):
+            self.assertEqual(await self.control.auto_shutdown(self.uid), {"seconds": 3660})
+            with self.assertRaisesRegex(DeviceError, "auto_shutdown_changed"):
+                await self.control.auto_shutdown(self.uid, 1, 3600)
+            self.assertEqual(await self.control.auto_shutdown(self.uid, 1, 3660), {"result": "verified", "seconds": 60})
+            self.assertEqual(await self.control.auto_shutdown(self.uid, 0, 60), {"result": "verified", "seconds": 0})
+            self.assertEqual(writes, [("set_plug_auto_shutdown", (1,)), ("set_plug_auto_shutdown", (0,))])
 
     def test_address_changes_and_stale_state(self):
         self.control.observe(plug(ip="192.168.1.88", state=DeviceState.ON))

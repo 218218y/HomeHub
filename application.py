@@ -63,6 +63,11 @@ class ScheduleState(ScheduleRevision):
     enabled: StrictBool
 
 
+class AutoShutdown(Body):
+    minutes: Annotated[StrictInt, Field(ge=0, le=1440)]
+    expected_seconds: Annotated[StrictInt, Field(ge=0, le=0xffffffff)]
+
+
 def create_app(database, port=PORT, token=None, control_factory=Control):
     authority = f"127.0.0.1:{port}"
     origin = f"http://{authority}"
@@ -152,6 +157,14 @@ def create_app(database, port=PORT, token=None, control_factory=Control):
     async def power(uid: Uid, body: Power):
         result = await app.state.control.power(uid, body.on, body.minutes)
         return {"result": result}
+
+    @app.get("/api/devices/{uid}/auto-shutdown")
+    async def get_auto_shutdown(uid: Uid):
+        return await app.state.control.auto_shutdown(uid)
+
+    @app.patch("/api/devices/{uid}/auto-shutdown")
+    async def set_auto_shutdown(uid: Uid, body: AutoShutdown):
+        return await app.state.control.auto_shutdown(uid, body.minutes, body.expected_seconds)
 
     @app.get("/api/devices/{uid}/schedules")
     async def schedules(uid: Uid):

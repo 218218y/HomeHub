@@ -14,6 +14,8 @@ const errors = {
   schedule_read: 'קריאת התזמונים מהמתג נכשלה.',
   schedule_changed: 'רשימת התזמונים השתנתה. יש לרענן אותה לפני ביצוע פעולה.',
   schedule_duplicate: 'תזמון עם הימים והשעות האלה כבר קיים.',
+  auto_shutdown_read: 'קריאת זמן הכיבוי מהשקע נכשלה.',
+  auto_shutdown_changed: 'זמן הכיבוי השתנה בשקע. יש לרענן לפני שמירה.',
   invalid: 'בדקו שהשדות מלאים והערכים תקינים.',
   network: 'לא ניתן לקבל תשובה מהשירות המקומי.',
 };
@@ -23,7 +25,8 @@ const results = {
 };
 const actionLabels = { on: 'הפעלה', off: 'כיבוי', timer: 'הפעלה עם טיימר',
   schedule_add: 'הוספת תזמון למכשיר', schedule_delete: 'מחיקת תזמון מהמכשיר',
-  schedule_enable: 'הפעלת תזמון במכשיר', schedule_disable: 'השבתת תזמון במכשיר' };
+  schedule_enable: 'הפעלת תזמון במכשיר', schedule_disable: 'השבתת תזמון במכשיר',
+  auto_shutdown_set: 'הגדרת כיבוי אוטומטי בשקע', auto_shutdown_disable: 'ביטול כיבוי אוטומטי בשקע' };
 let state = { devices: [], discovery: 'starting' };
 let connected = false;
 let filter = 'all';
@@ -116,6 +119,73 @@ function edit(device) {
     panel.close();
   }));
   panelBody.append(form);
+  if (device.auto_shutdown) autoShutdown(device);
+}
+
+function autoShutdown(device) {
+  const container = element('fieldset', undefined, 'auto-shutdown');
+  container.append(element('legend', 'כיבוי אוטומטי אחרי הדלקה'));
+  panelBody.append(container);
+  const form = element('form', undefined, 'fields');
+  const report = element('p', 'קורא את ההגדרה מהשקע…', 'setting-state');
+  report.setAttribute('role', 'status');
+  const toggle = element('label', undefined, 'check');
+  const enabled = element('input');
+  enabled.type = 'checkbox';
+  toggle.append(enabled, 'כיבוי אוטומטי פעיל');
+  form.append(report, toggle);
+  const minutes = field(form, 'דקות מהדלקה', 'number', 61);
+  minutes.required = true;
+  minutes.min = 1;
+  minutes.max = 1440;
+  minutes.step = 1;
+  const actions = element('div', undefined, 'schedule-actions');
+  const save = element('button', 'שמירה בשקע', 'primary');
+  const refresh = element('button', 'רענון');
+  refresh.type = 'button';
+  actions.append(save, refresh);
+  form.append(actions);
+  container.append(form);
+  const endpoint = `devices/${device.id}/auto-shutdown`;
+  let seconds;
+  function render(reported) {
+    seconds = reported;
+    const known = Number.isInteger(reported);
+    enabled.disabled = save.disabled = !known;
+    enabled.checked = known && reported > 0;
+    if (enabled.checked) minutes.value = Math.ceil(reported / 60);
+    minutes.disabled = !enabled.checked;
+    report.textContent = !known ? 'מצב הכיבוי טרם נקרא' : reported === 0 ? 'ללא הגבלת זמן' :
+      `מוגדר בשקע · ${Math.floor(reported / 60)} דקות${reported % 60 ? ' ו־' + reported % 60 + ' שניות' : ''}`;
+  }
+  async function refreshSetting() {
+    render(null);
+    report.textContent = 'קורא את ההגדרה מהשקע…';
+    refresh.disabled = true;
+    try {
+      render((await api(endpoint)).seconds);
+    } catch (error) {
+      report.textContent = error.message;
+    } finally { refresh.disabled = false; }
+  }
+  enabled.onchange = () => { minutes.disabled = !enabled.checked; };
+  refresh.onclick = refreshSetting;
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!Number.isInteger(seconds) || save.disabled) return;
+    const value = enabled.checked ? minutes.valueAsNumber : 0;
+    enabled.disabled = minutes.disabled = save.disabled = refresh.disabled = true;
+    message(panelNote);
+    try {
+      const response = await api(endpoint, 'PATCH', { minutes: value, expected_seconds: seconds });
+      render(response.seconds);
+      if (container.isConnected) message(panelNote, results[response.result], response.result !== 'verified');
+    } catch (error) {
+      render(null);
+      report.textContent = error.message;
+    } finally { refresh.disabled = false; }
+  });
+  void refreshSetting();
 }
 
 function field(form, title, type, value = '', maxLength) {

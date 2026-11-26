@@ -106,6 +106,9 @@ dialog::backdrop { background: #080c09bd; }
 .panel-header h2 { text-align: right; }
 .fields { display: grid; gap: 12px; }
 .fields label { display: grid; gap: 5px; }
+.auto-shutdown { min-width: 0; margin: 17px 0 0; padding: 12px; }
+.auto-shutdown legend { color: var(--accent); font-weight: 650; }
+.setting-state { color: var(--muted); margin: 0; font-size: .88rem; }
 input:not([type="checkbox"]) { width: 100%; min-height: 40px; padding: 6px 10px; border: 1px solid var(--edge); border-radius: 8px; color: var(--text); background: var(--raised); }
 .fields .check, fieldset label { display: flex; align-items: center; gap: 6px; }
 fieldset { border: 1px solid var(--edge); border-radius: 8px; }

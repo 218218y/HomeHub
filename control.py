@@ -65,7 +65,7 @@ def revision(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:24]
 
 
-class ScheduleApi(SwitcherApi):
+class DeviceApi(SwitcherApi):
     async def set_schedule_enabled(self, record, enabled):
         # 0x07 updates a slot in place. Preserve the day, recurrence and timestamps
         # byte for byte, including the date of a one-time schedule.
@@ -76,9 +76,19 @@ class ScheduleApi(SwitcherApi):
         packet = UPDATE_SCHEDULE_PACKET.format(login.session_id, timestamp, self._device_id, data.hex())
         return SwitcherBaseResponse(await self._send_packet("update schedule", packet))
 
+    async def set_plug_auto_shutdown(self, minutes):
+        # The Power Plug accepts shorter durations and zero even though the
+        # upstream encoder restricts this command to 1–24 hours.
+        timestamp, login = await self._login()
+        if not login.successful:
+            return login
+        seconds = (minutes * 60).to_bytes(4, "little").hex()
+        packet = packets.SET_AUTO_OFF_SET_PACKET.format(login.session_id, timestamp, self._device_id, seconds)
+        return SwitcherBaseResponse(await self._send_packet("set auto shutdown", packet))
+
 
 class Control:
-    def __init__(self, store, token=None, api_factory=ScheduleApi, bridge_factory=SwitcherBridge):
+    def __init__(self, store, token=None, api_factory=DeviceApi, bridge_factory=SwitcherBridge):
         self.store, self.token, self.api_factory = store, token, api_factory
         self.live = {}
         self.bridge = bridge_factory(self.observe)
@@ -135,7 +145,7 @@ class Control:
         for view in devices:
             live = self.live.get(view["id"])
             view.update(online=False, busy=False, state=None, watts=None, remaining=None,
-                        power=False, timer=False, schedules=False, auth_required=False, age=None)
+                        power=False, timer=False, schedules=False, auto_shutdown=False, auth_required=False, age=None)
             if live is None:
                 continue
             online = now - live.seen < STALE_AFTER
@@ -148,6 +158,7 @@ class Control:
                         power=controllable and not auth_required, auth_required=bool(auth_required),
                         timer=category in TIMED and not auth_required,
                         schedules=category in SCHEDULED and not auth_required,
+                        auto_shutdown=category is DeviceCategory.POWER_PLUG and not auth_required,
                         age=int(now - live.seen))
         return {"discovery": self.discovery, "devices": devices}
 
@@ -217,6 +228,49 @@ class Control:
             self.store.record(uid, action, result)
             self.notify()
 
+    async def auto_shutdown(self, uid, minutes=None, expected=None):
+        live = self.target(uid)
+        if live.device.device_type.category is not DeviceCategory.POWER_PLUG:
+            raise DeviceError("unsupported")
+        live.busy = True
+        self.notify()
+
+        async def read():
+            reported = await self.call(live, "get_state")
+            return duration_seconds(reported.auto_shutdown)
+
+        try:
+            try:
+                before = await read()
+            except (*TRANSPORT_ERRORS, DeviceError) as error:
+                raise DeviceError("auto_shutdown_read", 502) from error
+            if minutes is None:
+                return {"seconds": before}
+            if before != expected:
+                raise DeviceError("auto_shutdown_changed")
+            if before == minutes * 60:
+                return {"result": "verified", "seconds": before}
+
+            try:
+                await self.call(live, "set_plug_auto_shutdown", minutes)
+            except (*TRANSPORT_ERRORS, DeviceError):
+                pass
+            after = None
+            for delay in (0.2, 0.5):
+                await asyncio.sleep(delay)
+                try:
+                    after = await read()
+                except (*TRANSPORT_ERRORS, DeviceError):
+                    continue
+                if after == minutes * 60:
+                    break
+            result = "verified" if after == minutes * 60 else "unverified"
+            self.store.record(uid, "auto_shutdown_set" if minutes else "auto_shutdown_disable", result)
+            return {"result": result, "seconds": after}
+        finally:
+            live.busy = False
+            self.notify()
+
     async def schedules(self, uid, expected=None, new=None, delete=None, toggle=None):
         live = self.target(uid)
         if live.device.device_type.category not in SCHEDULED:
@@ -284,12 +338,18 @@ class Control:
             self.notify()
 
 
+def duration_seconds(value):
+    hours, minutes, seconds = map(int, value.split(":"))
+    if hours < 0 or not 0 <= minutes < 60 or not 0 <= seconds < 60:
+        raise ValueError("invalid device duration")
+    return 3600 * hours + 60 * minutes + seconds
+
+
 def timer_matches(value, minutes):
     if not value:
         return False
     try:
-        hours, mins, seconds = map(int, value.split(":"))
+        remaining = duration_seconds(value)
     except ValueError:
         return False
-    remaining = 3600 * hours + 60 * mins + seconds
     return max(1, minutes * 60 - 15) <= remaining <= minutes * 60
