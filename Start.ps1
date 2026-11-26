@@ -1,0 +1,45 @@
+[CmdletBinding()]
+param([switch]$NoBrowser, [switch]$Stop)
+
+$ErrorActionPreference = 'Stop'
+$url = 'http://127.0.0.1:38735/'
+$data = Join-Path $env:LOCALAPPDATA 'SwitcherLocal'
+$mutex = [Threading.Mutex]::new($false, 'Local\SwitcherLocalLaunch')
+$locked = $false
+
+function Test-Switcher {
+    try { (Invoke-RestMethod -Uri "${url}health" -TimeoutSec 1).service -eq 'switcher-local' }
+    catch { $false }
+}
+
+try {
+    try { $locked = $mutex.WaitOne(15000) }
+    catch [Threading.AbandonedMutexException] { $locked = $true }
+    if (!$locked) { throw 'A Switcher launch is already in progress.' }
+    if ($Stop) {
+        $pidFile = Join-Path $data 'engine.pid'
+        if (!(Test-Path -LiteralPath $pidFile -PathType Leaf)) { return }
+        $engine = Get-Content -LiteralPath $pidFile -Raw
+        if ($engine -notmatch '^\d+$' -or !(Get-Process -Id ([int]$engine) -ErrorAction SilentlyContinue)) { return }
+        Set-Content -LiteralPath (Join-Path $data 'stop') -Value $engine -Encoding Ascii
+        for ($attempt = 0; $attempt -lt 50; $attempt++) {
+            if (!(Test-Path -LiteralPath $pidFile)) { return }
+            Start-Sleep -Milliseconds 250
+        }
+        throw 'Switcher did not stop within the waiting period.'
+    }
+    if (!(Test-Switcher)) {
+        $python = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
+        if (!(Test-Path -LiteralPath $python -PathType Leaf)) { throw 'Run Install.cmd first.' }
+        $process = Start-Process -FilePath $python -WorkingDirectory $PSScriptRoot -ArgumentList 'run.py' -WindowStyle Hidden -PassThru
+        for ($attempt = 0; $attempt -lt 25 -and !$process.HasExited; $attempt++) {
+            if (Test-Switcher) { break }
+            Start-Sleep -Milliseconds 200
+        }
+        if (!(Test-Switcher)) { throw "Switcher did not start. Check $data\service.log and port 38735." }
+    }
+} finally {
+    if ($locked) { $mutex.ReleaseMutex() }
+    $mutex.Dispose()
+}
+if (!$NoBrowser) { Start-Process $url }
