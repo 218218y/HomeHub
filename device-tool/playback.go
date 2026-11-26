@@ -8,10 +8,7 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/h264"
-	"github.com/AlexxIT/go2rtc/pkg/h264/annexb"
 	"github.com/AlexxIT/go2rtc/pkg/h265"
-	"github.com/AlexxIT/go2rtc/pkg/mp4"
-	"github.com/pion/rtp"
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/stream"
 )
 
@@ -91,6 +88,22 @@ func videoCodec(codec int32, sample []byte) *core.Codec {
 	return nil
 }
 
+type recordingOutput struct {
+	writer io.Writer
+	err    error
+}
+
+func (w *recordingOutput) send(kind byte, _ uint32, data []byte) {
+	if w.err != nil {
+		return
+	}
+	if kind == packetFormat {
+		_, w.err = fmt.Fprintln(w.writer, string(data))
+	} else if kind == packetMedia {
+		_, w.err = w.writer.Write(data)
+	}
+}
+
 func playRecording(session *stream.Session, req request, channel int, out io.Writer) (started bool, err error) {
 	firstFrame := time.AfterFunc(14*time.Second, session.Close)
 	defer firstFrame.Stop()
@@ -120,70 +133,36 @@ func playRecording(session *stream.Session, req request, channel int, out io.Wri
 		reply.Lens != nil && *reply.Lens != channel {
 		return false, errors.New("clipMissing")
 	}
-	var mux mp4.Muxer
-	var previous, timestamp int64
-	var codec int32
 	duration := req.Duration
 	if reply.Duration > 0 && reply.Duration <= 900 {
 		duration = int64(reply.Duration)
 	}
-	clock := recordingClock{lastLive: live.PTS, begin: req.Start * 1000, length: duration * 1000}
+	clip := newRecording(1, req.Start, duration, live.PTS, 0)
+	output := &recordingOutput{writer: out}
 	finished := func() (bool, error) {
-		if codec == 0 || previous < clock.length-1500 {
-			return codec != 0, errIncomplete
+		clip.flushVideo(output)
+		started := clip.mux.videoCodec != nil
+		if output.err != nil || !started || clip.mux.previous < clip.clock.length-1500 {
+			return started, errIncomplete
 		}
 		return true, nil
 	}
 	for {
-		frame, err := nextVideo(session)
+		frame, err := session.Read()
 		if err != nil {
 			return finished()
 		}
-		pts, belongs := clock.offset(frame.PTS)
-		if !belongs {
-			if codec != 0 {
-				return finished()
-			}
-			continue
+		started := clip.mux.videoCodec != nil
+		if clip.accept(output, frame) {
+			return finished()
 		}
-		sample := annexb.EncodeToAVCC(frame.Data)
-		if codec == 0 {
-			if !frame.Keyframe {
-				continue
-			}
-			video := videoCodec(frame.Codec, sample)
-			if video == nil {
-				continue
-			}
-			mux.AddTrack(video)
-			init, err := mux.GetInit()
-			if err != nil {
-				return false, errIncomplete
-			}
-			codec = frame.Codec
+		if output.err != nil {
+			return clip.mux.videoCodec != nil, errIncomplete
+		}
+		if !started && clip.mux.videoCodec != nil {
 			firstFrame.Stop()
 			deadline := time.AfterFunc(time.Duration(duration+10)*time.Second, session.Close)
 			defer deadline.Stop()
-			if _, err := fmt.Fprintf(out, "%s\t%d\n", mp4.ContentType([]*core.Codec{video}), pts); err != nil {
-				return true, errIncomplete
-			}
-			if _, err := out.Write(init); err != nil {
-				return true, errIncomplete
-			}
-			timestamp = 60
-		} else {
-			if pts < previous-1000 || frame.Codec != codec {
-				return finished()
-			}
-			if pts <= previous || len(sample) == 0 {
-				continue
-			}
-			timestamp += pts - previous
-		}
-		previous = pts
-		packet := &rtp.Packet{Header: rtp.Header{Timestamp: uint32(timestamp * 90)}, Payload: sample}
-		if _, err := out.Write(mux.GetPayload(0, packet)); err != nil {
-			return true, errIncomplete
 		}
 	}
 }

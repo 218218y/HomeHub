@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { existsSync } = require('node:fs');
-const { chromium } = require(process.env.PLAYWRIGHT_PATH || '../../dreame/node_modules/playwright');
+const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
 
 const origin = 'http://127.0.0.1:' + (process.env.CAMERA_HUB_PORT || 38732);
 const browserPath = process.env.BROWSER_PATH || [
@@ -26,7 +26,8 @@ const motorCamera = Number(process.env.CAMERA_MOTOR_TEST || 0);
 
   const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--autoplay-policy=no-user-gesture-required'] });
   try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     const archiveConflicts = [];
@@ -159,14 +160,30 @@ const motorCamera = Number(process.env.CAMERA_MOTOR_TEST || 0);
       await page.waitForFunction(({ liveVideo, lastLiveFrame }) => liveVideo.isConnected &&
         liveVideo.getVideoPlaybackQuality().totalVideoFrames > lastLiveFrame + 5,
       { liveVideo, lastLiveFrame }, { timeout: 16000 });
+      const recordings = await context.newPage();
+      try {
+        const connected = recordings.waitForResponse(response => {
+          const url = new URL(response.url());
+          return url.pathname.endsWith('/' + archive.id + '/session') && url.searchParams.get('mode') === 'archive';
+        });
+        await recordings.goto(origin + '/cameras/recordings/?camera=' + archive.id);
+        assert.equal((await connected).status(), 200);
+        assert.equal(await tile(archive.id).locator('.status-text').textContent(), 'מושהה לצפייה בהקלטות');
+      } finally {
+        await recordings.close();
+      }
+      await page.bringToFront();
+      await page.waitForFunction(id =>
+        document.querySelector('.camera-card[data-id="' + id + '"]')?.dataset.state === 'live',
+      archive.id, { timeout: 16000 });
     }
     assert.deepEqual(errors, []);
     assert.deepEqual(archiveConflicts, []);
     await page.locator('#leave-focus').click();
-    await tile(motor.id).locator('.tile-screen').dblclick();
+    await tile(motor.id).locator('.tile-screen').dblclick({ position: { x: 35, y: 65 } });
     await page.waitForFunction(() => document.fullscreenElement !== null);
     await tile(motor.id).locator('.ptz-controls').waitFor();
-    await tile(motor.id).locator('.tile-screen').dblclick();
+    await tile(motor.id).locator('.tile-screen').dblclick({ position: { x: 35, y: 65 } });
     await page.waitForFunction(() => document.fullscreenElement === null);
     assert.equal(await tile(motor.id).locator('.ptz-controls').isVisible(), false);
     console.log(archiveCamera ? 'Archive loaded and decoded from the actual camera' : 'Camera device controls passed');

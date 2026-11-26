@@ -1,4 +1,5 @@
-import { cameraErrors as errors, checked, recordingPlayer } from './recording-player.js';
+import { cameraErrors as errors, checked, recordingConnection, recordingPlayer } from './recording-player.js';
+import { adjacentClip, archiveTimeline, coveringClip, localParts, localSeconds } from './archive-timeline.js';
 
 export function bindMove(camera) {
   const pad = camera.pad;
@@ -40,7 +41,7 @@ export function bindMove(camera) {
   });
 }
 
-export function createArchive(dialog, setArchiveGroup) {
+export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
   const element = selector => dialog.querySelector(selector);
   const cameraName = element('#archive-camera');
   const status = element('.archive-status');
@@ -61,13 +62,14 @@ export function createArchive(dialog, setArchiveGroup) {
   const listHeading = element('.archive-list-heading');
   const list = element('.archive-list');
   const refresh = element('.archive-refresh');
+  const gapNext = element('.archive-gap-next');
   const dateLabel = new Intl.DateTimeFormat('he-IL', { dateStyle: 'long', timeZone: 'UTC' });
   const monthLabel = new Intl.DateTimeFormat('he-IL', { month: 'long', year: 'numeric', timeZone: 'UTC' });
   const secondsLabel = new Intl.NumberFormat('he-IL', { style: 'unit', unit: 'second', unitDisplay: 'short' });
   let camera;
   let loading;
   let selected;
-  let queuedClip;
+  let selection;
   let clipsByHour;
   let dayClips = [];
   let days = [];
@@ -76,29 +78,89 @@ export function createArchive(dialog, setArchiveGroup) {
   let month;
   let activeHour;
   let time;
+  let gapDestination;
+  const connection = recordingConnection();
+
+  const rail = archiveTimeline(element('.archive-day-rail'), {
+    onSeek: seekDay,
+    onDate(day, hour) { void loadDay(day, false, 0, localSeconds(day, hour)); },
+  });
 
   const player = recordingPlayer({
     screen: element('.archive-screen'), controls: element('.recording-controls'),
     status: element('.archive-player-status'), download: element('.archive-download'),
+    onSeek: seekDay,
+    onPosition(instant) { rail.position(instant); },
+    onEnded(end) {
+      const next = adjacentClip(dayClips, end);
+      if (next) {
+        void playClip(next, Math.max(0, end - next.start), true);
+        return true;
+      }
+      else if (currentDay && localParts(end).date !== currentDay) void loadDay(localParts(end).date, false, 0, end);
+      else if (showNext(end)) element('.archive-player-status').textContent = 'הקטע הסתיים. יש פער עד ההקלטה הבאה.';
+    },
   });
 
   function resetPlayer() {
-    clearTimeout(queuedClip);
+    selection = undefined;
     selected = undefined;
+    gapNext.hidden = true;
     player.reset();
   }
 
-  function playClip(clip) {
+  function showNext(instant) {
+    gapDestination = dayClips.find(clip => clip.start > instant)?.start;
+    if (!gapDestination && days.some(day => day > currentDay)) {
+      gapDestination = days.findLast(day => day > currentDay);
+    }
+    gapNext.hidden = !gapDestination;
+    return Boolean(gapDestination);
+  }
+
+  function seekDay(instant) {
+    if (player.seekBuffered(instant)) {
+      selection = undefined;
+      return;
+    }
+    rail.position(instant);
+    const clip = coveringClip(dayClips, instant);
+    if (clip) {
+      if (clipsByHour.has(hourOf(clip)) && activeHour !== hourOf(clip)) chooseHour(hourOf(clip));
+      playClip(clip, instant - clip.start, true);
+    } else {
+      resetPlayer();
+      element('.archive-player-status').textContent = 'אין הקלטה בשעה שנבחרה.';
+      showNext(instant);
+    }
+  }
+
+  function reopenArchive(active) {
+    releaseArchiveLive(active);
+    return connection.open(active.id, active.features.group, true);
+  }
+
+  async function playClip(clip, offset = 0, continuous = false) {
+    const active = camera;
+    const operation = selection = {};
     selected = clip.start;
+    gapNext.hidden = true;
+    rail.position(clip.start + offset);
     syncEventNavigation();
     for (const entry of list.querySelectorAll('button')) {
       entry.setAttribute('aria-pressed', String(Number(entry.dataset.start) === selected));
     }
-    clearTimeout(queuedClip);
-    queuedClip = setTimeout(() => {
-      const path = '/api/devices/' + camera.id + '/archive/' + clip.start;
-      void player.play(clip, path + (camera.native ? '?view=' + camera.owner : ''));
-    }, 140);
+    try {
+      const query = new URLSearchParams();
+      if (active.archivePaused) query.set('view', active.owner);
+      else if (active.features.direct) query.set('view', await connection.open(active.id, active.features.group));
+      if (selection !== operation) return;
+      const path = '/api/devices/' + active.id + '/archive/' + clip.start;
+      if (continuous) query.set('continuous', '1');
+      void player.play(clip, path + '?' + query, offset, active.features.direct ? () => reopenArchive(active) : undefined);
+    } catch (error) {
+      if (selection === operation) element('.archive-player-status').textContent = error.message;
+    }
   }
 
   function labelHour(hour) {
@@ -241,9 +303,10 @@ export function createArchive(dialog, setArchiveGroup) {
     syncEventNavigation();
   }
 
-  async function loadDay(day, recheck = false, eventDirection = 0) {
+  async function loadDay(day, recheck = false, eventDirection = 0, destination) {
     loading?.abort();
     resetPlayer();
+    rail.hide();
     const request = loading = new AbortController();
     closeCalendar();
     setDayControls(true);
@@ -254,8 +317,19 @@ export function createArchive(dialog, setArchiveGroup) {
       const query = new URLSearchParams();
       if (day) query.set('date', day);
       if (recheck) query.set('refresh', '1');
-      if (camera.native) query.set('view', camera.owner);
-      const response = await checked(await fetch('/api/devices/' + camera.id + '/archive?' + query, { signal: request.signal }));
+      const active = camera;
+      if (active.archivePaused) query.set('view', active.owner);
+      else if (active.features.direct) query.set('view', await connection.open(active.id, active.features.group));
+      request.signal.throwIfAborted();
+      const lookup = () => checked(fetch('/api/devices/' + active.id + '/archive?' + query, { signal: request.signal }));
+      let response;
+      try {
+        response = await lookup();
+      } catch (error) {
+        if (error.code !== 'sessionExpired' || !active.features.direct || request.signal.aborted) throw error;
+        query.set('view', await reopenArchive(active));
+        response = await lookup();
+      }
       const data = await response.json();
       if (request !== loading || !camera) return;
       time = new Intl.DateTimeFormat('en-GB', { timeZone: data.timeZone, hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -267,7 +341,12 @@ export function createArchive(dialog, setArchiveGroup) {
       if (!dayClips.some(clip => clip.event)) eventsOnly.setAttribute('aria-pressed', 'false');
       status.textContent = data.clips.length ? '' : 'אין הקלטות זמינות בכרטיס.';
       showTimeline();
+      if (destination === 'first') {
+        destination = dayClips.length ? Math.max(localSeconds(currentDay, '00:00:00'), dayClips[0].start) : undefined;
+      }
+      rail.setDay({ ...data, date: currentDay }, destination);
       if (eventDirection) selectEvent(eventDirection);
+      else if (destination !== undefined && localParts(destination).date === currentDay) seekDay(destination);
     } catch (error) {
       if (request === loading) status.textContent = error.message;
     } finally {
@@ -284,8 +363,9 @@ export function createArchive(dialog, setArchiveGroup) {
     loading?.abort();
     loading = undefined;
     resetPlayer();
+    connection.close();
     if (dialog.open) dialog.close();
-    setArchiveGroup(undefined);
+    setArchiveCamera(undefined);
     previous.buttons.archive.focus({ preventScroll: true });
   }
 
@@ -313,6 +393,10 @@ export function createArchive(dialog, setArchiveGroup) {
   });
   eventOlder.addEventListener('click', () => selectEvent(-1));
   eventNewer.addEventListener('click', () => selectEvent(1));
+  gapNext.addEventListener('click', () => {
+    if (typeof gapDestination === 'number') seekDay(gapDestination);
+    else if (gapDestination) void loadDay(gapDestination, false, 0, 'first');
+  });
   element('.archive-close').addEventListener('click', close);
   dialog.addEventListener('cancel', event => {
     event.preventDefault();
@@ -332,7 +416,7 @@ export function createArchive(dialog, setArchiveGroup) {
       dayClips = [];
       currentDay = undefined;
       eventsOnly.setAttribute('aria-pressed', 'false');
-      setArchiveGroup(next.features.group);
+      setArchiveCamera(next);
       dialog.showModal();
       void loadDay();
     },

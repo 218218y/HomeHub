@@ -89,6 +89,7 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
 
   function addBuffer(type) {
     if (sourceBuffer || !type) throw new Error('Missing video format');
+    if (!Source.isTypeSupported(type)) throw new DOMException('Unsupported camera format', 'NotSupportedError');
     sourceBuffer = media.addSourceBuffer(type);
     sourceBuffer.addEventListener('updateend', drain, options);
     sourceBuffer.addEventListener('error', failed, options);
@@ -118,8 +119,8 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
         reader.releaseLock();
       }
       if (!closed) failed();
-    } catch {
-      if (!closed) failed();
+    } catch (error) {
+      if (!closed) failed(error.name === 'NotSupportedError' ? 'format' : undefined);
     }
   }
 
@@ -140,11 +141,14 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
     if (typeof event.data === 'string') {
       try {
         const message = JSON.parse(event.data);
-        if (message.type === 'error') return failed();
+        if (message.type === 'error') {
+          const unsupported = typeof message.value === 'string' && /codec|format/i.test(message.value);
+          return failed(unsupported ? 'format' : undefined);
+        }
         if (message.type !== 'mse' || sourceBuffer) return;
         addBuffer(message.value);
-      } catch {
-        failed();
+      } catch (error) {
+        failed(error.name === 'NotSupportedError' ? 'format' : undefined);
       }
       return;
     }

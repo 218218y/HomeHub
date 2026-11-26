@@ -17,11 +17,11 @@
       </a>
       <div class="toolbar" role="group" aria-label="בקרי מצלמות">
         <a class="button" id="open-recordings" href="/cameras/recordings/"><svg aria-hidden="true"><use href="/assets/icons.svg#sd-card"></use></svg>הקלטות</a>
-        <button type="button" class="button primary" id="start-all" title="הפעל את כל הערוצים. כל שידור מתחבר בפעם הראשונה שהאריח מוצג." disabled>
-          <svg aria-hidden="true"><use href="/assets/icons.svg#play"></use></svg>נגן הכול
+        <button type="button" class="button primary" id="start-all" aria-label="נגן הכול" title="הפעל את כל הערוצים. כל שידור מתחבר בפעם הראשונה שהאריח מוצג." disabled>
+          <svg aria-hidden="true"><use href="/assets/icons.svg#play"></use></svg><span>נגן הכול</span>
         </button>
-        <button type="button" class="button" id="stop-all" disabled>
-          <svg aria-hidden="true"><use href="/assets/icons.svg#stop"></use></svg>עצור הכול
+        <button type="button" class="button" id="stop-all" aria-label="עצור הכול" title="עצור הכול" disabled>
+          <svg aria-hidden="true"><use href="/assets/icons.svg#stop"></use></svg><span>עצור הכול</span>
         </button>
         <span class="toolbar-divider" aria-hidden="true"></span>
         <label class="layout-select" title="מספר מצלמות בשורה">
@@ -40,6 +40,34 @@
         <button type="button" class="icon-button toolbar-icon" id="refresh" aria-label="רענון רשימת מצלמות" title="רענון רשימת מצלמות">
           <svg aria-hidden="true"><use href="/assets/icons.svg#refresh"></use></svg>
         </button>
+        <details class="view-settings">
+          <summary class="icon-button toolbar-icon" aria-label="הגדרות תצוגה" title="הגדרות תצוגה">
+            <svg aria-hidden="true"><use href="/assets/icons.svg#settings"></use></svg>
+          </summary>
+          <div class="view-options">
+            <label for="stream-policy">שידורים ברקע</label>
+            <select id="stream-policy">
+              <option value="balanced">חיסכון במיקוד ובהקלטות</option>
+              <option value="keep">שמירה על שידורים פתוחים</option>
+              <option value="economy">השהיה גם אחרי דקה ברקע</option>
+            </select>
+            <label for="live-volume">עוצמת שמע חי</label>
+            <input id="live-volume" type="range" min="0" max="100" value="100">
+            <label class="resume-selection"><input id="resume-selection" type="checkbox"> הפעל את המצלמות שבחרתי בפתיחה הבאה</label>
+            <button type="button" class="button" id="reset-layout">איפוס פריסה</button>
+            <label for="saved-layouts">פריסות שמורות</label>
+            <select id="saved-layouts">
+              <option value="">בחרו פריסה</option>
+            </select>
+            <button type="button" class="button" id="delete-layout" disabled>מחק פריסה שמורה</button>
+            <form id="save-layout" class="save-layout">
+              <input type="text" maxlength="32" id="layout-name" aria-label="שם לפריסה" placeholder="שם לפריסה חדשה" required>
+              <button type="submit" class="button">שמור</button>
+            </form>
+            <button type="button" class="button" id="check-service">בדיקת שירותים</button>
+            <output id="service-status" role="status" hidden></output>
+          </div>
+        </details>
       </div>
     </div>
   </header>
@@ -50,6 +78,9 @@
       <button type="button" class="button" id="leave-focus">
         <svg aria-hidden="true"><use href="/assets/icons.svg#grid"></use></svg>חזרה לכל המצלמות
       </button>
+      <button type="button" class="icon-button" id="focus-previous" aria-label="מצלמה קודמת" title="מצלמה קודמת">‹</button>
+      <button type="button" class="icon-button" id="focus-next" aria-label="מצלמה הבאה" title="מצלמה הבאה">›</button>
+      <button type="button" class="button" id="retry-direct" hidden>חבר שליטה בכיוון</button>
     </div>
     <section class="camera-grid" id="camera-grid" aria-label="תצוגת מצלמות" data-columns="auto"></section>
     <div class="empty-state" id="empty" hidden>
@@ -83,6 +114,8 @@
           <div class="recording-progress" dir="ltr"><time class="recording-elapsed">0:00</time><input type="range" min="0" max="60" step="0.1" aria-label="מיקום בהקלטה"><time class="recording-total">1:00</time></div>
           <button class="icon-button recording-audio" type="button" aria-label="הפעל שמע"><svg aria-hidden="true"><use href="/assets/icons.svg#mute"></use></svg></button>
         </div>
+        <section class="archive-day-rail" aria-label="ציר זמן יומי" hidden></section>
+        <button type="button" class="button archive-gap-next" hidden>המשך להקלטה הבאה</button>
         <div class="archive-media-bar">
           <p class="archive-player-status" role="status"></p>
           <a class="button archive-download" hidden download><svg aria-hidden="true"><use href="/assets/icons.svg#download"></use></svg>הורדה</a>

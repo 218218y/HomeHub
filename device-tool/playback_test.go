@@ -1,6 +1,66 @@
 package main
 
-import "testing"
+import (
+	"bytes"
+	"encoding/base64"
+	"strings"
+	"testing"
+
+	"github.com/spec8472/xiaomi-viewer/bridge/internal/recordings"
+	"github.com/spec8472/xiaomi-viewer/bridge/internal/stream"
+)
+
+func TestContinuousRecordingClock(t *testing.T) {
+	const start = 1794434100
+	for _, tc := range []struct {
+		name string
+		wire int64
+	}{
+		{"relative", 40}, {"epoch", (start+60)*1000 + 40},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clip := newRecording(1, start, 60, (start+3600)*1000, 0)
+			clip.setFollowing([]recordings.Clip{{Start: start + 60, Duration: 60}, {Start: start + 135, Duration: 60}})
+			if len(clip.following) != 1 || clip.runEnd != (start+120)*1000 {
+				t.Fatal("run crossed a gap")
+			}
+			if _, ok := clip.advance(&stream.Frame{Keyframe: true, PTS: tc.wire}, 51000); ok {
+				t.Fatal("advanced across a truncated clip")
+			}
+			if pts, ok := clip.advance(&stream.Frame{Keyframe: true, PTS: tc.wire}, 59960); !ok || pts != 60040 {
+				t.Fatalf("boundary mapped to (%d, %v)", pts, ok)
+			}
+			if clip.segmentEnd() != 120000 || len(clip.following) != 0 {
+				t.Fatal("incorrect second segment end")
+			}
+		})
+	}
+}
+
+func TestRecordingIncludesAudioThatArrivesAfterFirstKeyframe(t *testing.T) {
+	const start = 1794434100
+	clip := newRecording(1, start, 60, (start+3600)*1000, 0)
+	var data bytes.Buffer
+	out := &recordingOutput{writer: &data}
+	var keyframe []byte
+	for _, encoded := range []string{"Z2QAH6wkhAFAFuwEQAAAAwBAAAAMI8YMkg==", "aO4yyLA=", "ZYiE"} {
+		nalu, err := base64.StdEncoding.DecodeString(encoded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keyframe = append(keyframe, 0, 0, 0, 1)
+		keyframe = append(keyframe, nalu...)
+	}
+	clip.accept(out, &stream.Frame{Kind: stream.KindVideo, Codec: stream.CodecH264, Keyframe: true, PTS: start * 1000, Data: keyframe})
+	if data.Len() != 0 {
+		t.Fatal("published MP4 before probing for audio")
+	}
+	clip.accept(out, &stream.Frame{Kind: stream.KindAudio, Codec: stream.CodecOpus, SampleRate: 48000, PTS: start*1000 + 30, Data: []byte{0xF8, 0xFF, 0xFE}})
+	format, err := data.ReadString('\n')
+	if err != nil || !strings.Contains(format, ",opus") || clip.mux.audioTime == 0 {
+		t.Fatalf("late audio missing from MP4: %q (%v)", format, err)
+	}
+}
 
 func TestRelativeRecordingSwitchRejectsOutgoingClip(t *testing.T) {
 	clock := recordingClock{lastLive: 120000, priorClip: 730, length: 60000}
@@ -47,5 +107,52 @@ func TestEpochRecordingRejectsActiveLiveFrames(t *testing.T) {
 	}
 	if _, ok := clock.offset(start + 60000); ok {
 		t.Fatal("accepted a frame past the end of the clip")
+	}
+}
+
+func TestArchiveSeekUsesProvenModelAndKeyframePreroll(t *testing.T) {
+	for _, tc := range []struct {
+		model                  string
+		offset, duration, want int64
+	}{
+		{"isa.camera.hlc7", 34300, 60, 30},
+		{"isa.camera.hlc7", 3000, 60, 0},
+		{"isa.camera.hlc7", 60000, 60, 0},
+		{"isa.camera.hlc9a", 34300, 60, 30},
+		{"chuangmi.camera.061a03", 6700, 25, 6},
+		{"chuangmi.camera.046c04", 6700, 25, 6},
+		{"mxiang.camera.c500os", 35100, 60, 35},
+	} {
+		if got := planArchiveSeek(tc.model, tc.offset, tc.duration).seconds; got != tc.want {
+			t.Errorf("%s at %d/%ds: got %d, want %d", tc.model, tc.offset, tc.duration, got, tc.want)
+		}
+	}
+	const start = 1794434100
+	clip := newRecording(1, start, 60, (start+3600)*1000, 0)
+	clip.seek = planArchiveSeek("isa.camera.hlc7", 34300, 60)
+	for _, stale := range []int64{15230, 40123} {
+		clip.accept(nil, &stream.Frame{Kind: stream.KindVideo, Keyframe: true, PTS: start*1000 + stale})
+	}
+	if clip.clock.started || len(clip.queued) != 0 {
+		t.Fatal("accepted a keyframe outside the seek window")
+	}
+	clip.accept(nil, &stream.Frame{Kind: stream.KindVideo, Keyframe: true, PTS: start*1000 + 31500})
+	if !clip.clock.started || clip.latestVideoPTS() != 31500 {
+		t.Fatal("lost the timestamp of the first frame after seeking")
+	}
+}
+
+func TestArchiveSeekRejectsFramesFromPreviousRelativeRecording(t *testing.T) {
+	const start = 1794434100
+	clip := newRecording(1, start, 25, 560000, 2400)
+	clip.seek = planArchiveSeek("chuangmi.camera.061a03", 6700, 25)
+	clip.outgoing = videoCursor{pts: 3000, sequence: 57, valid: true}
+	clip.accept(nil, &stream.Frame{Kind: stream.KindVideo, Keyframe: true, PTS: 3200, Sequence: 60})
+	if clip.clock.started {
+		t.Fatal("accepted an outgoing keyframe inside the selected time window")
+	}
+	clip.accept(nil, &stream.Frame{Kind: stream.KindVideo, Keyframe: true, PTS: 3101, Sequence: 60})
+	if !clip.clock.started || clip.latestVideoPTS() != 3101 {
+		t.Fatal("discarded the keyframe of the newly selected recording")
 	}
 }

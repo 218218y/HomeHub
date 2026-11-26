@@ -1,4 +1,6 @@
-import { checked, recordingPlayer } from './recording-player.js';
+import { checked, recordingConnection, recordingPlayer } from './recording-player.js';
+import { adjacentClip, archiveTimeline, localParts, localSeconds } from './archive-timeline.js';
+import { claimArchive } from './archive-presence.js';
 
 const element = selector => document.querySelector(selector);
 const camera = element('#review-camera');
@@ -8,40 +10,45 @@ const message = element('#review-message');
 const position = element('#review-position');
 const available = element('#review-available');
 const hours = available.querySelector('.archive-timeline');
-const formatter = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit',
-  day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+const gapNext = element('.archive-gap-next');
 let request;
 let instant;
 let editedTime = false;
-let reviewConnection;
-let directCameras = new Set();
+const connection = recordingConnection(claimArchive);
+let directCameras = new Map();
+let dayData;
+let gapDestination;
 
-function localParts(seconds) {
-  const parts = Object.fromEntries(formatter.formatToParts(new Date(seconds * 1000)).map(part => [part.type, part.value]));
-  return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}:${parts.second}` };
-}
-
-function localSeconds(day, clock) {
-  const wanted = clock.length === 5 ? clock + ':00' : clock;
-  const wall = Date.parse(day + 'T' + wanted + 'Z');
-  if (!Number.isFinite(wall)) return;
-  // Sampling on both sides also covers the repeated or missing DST hour.
-  const candidates = [-86400000, 0, 86400000].map(delta => {
-    const sample = wall + delta;
-    const local = localParts(sample / 1000);
-    return (wall + sample - Date.parse(local.date + 'T' + local.time + 'Z')) / 1000;
-  }).sort((a, b) => a - b);
-  return candidates.find(candidate => {
-    const local = localParts(candidate);
-    return local.date === day && local.time === wanted;
-  });
-}
+const rail = archiveTimeline(element('.archive-day-rail'), {
+  onSeek: seek,
+  onDate(day, hour) { void showAt(localSeconds(day, hour) ?? localSeconds(day, '00:00:00')); },
+});
 
 const player = recordingPlayer({
   screen: element('.archive-screen'), controls: element('.recording-controls'), status: element('.archive-player-status'),
   download: element('.archive-download'),
-  onPosition(value) { position.textContent = localParts(Math.floor(value)).time; },
+  onSeek: seek,
+  onPosition(value) { position.textContent = localParts(Math.floor(value)).time; rail.position(value); },
+  onEnded(end) {
+    const next = adjacentClip(dayData?.clips ?? [], end);
+    if (next) {
+      void showAt(Math.max(end, next.start));
+      return true;
+    }
+    else if (dayData && localParts(end).date !== dayData.date) void showAt(end);
+    else if (offerNext(dayData?.clips.find(clip => clip.start > end)?.start ?? dayData?.next?.start, end)) {
+      message.textContent = 'הקטע הסתיים. יש פער עד ההקלטה הבאה.';
+    } else if (dayData?.days?.some(day => day > dayData.date)) void showAt(end);
+  },
 });
+
+function offerNext(at, from) {
+  gapDestination = at > from ? at : undefined;
+  gapNext.hidden = gapDestination === undefined;
+  return !gapNext.hidden;
+}
+
+gapNext.addEventListener('click', () => { if (gapDestination) void showAt(gapDestination); });
 
 function showHours(clips, selected) {
   const entries = new Map();
@@ -74,41 +81,17 @@ function setInstant(value) {
   position.textContent = local.time;
 }
 
-function closeConnection() {
-  reviewConnection?.controller.abort();
-  reviewConnection = undefined;
-}
-
-async function openConnection(id) {
-  if (!directCameras.has(id)) return;
-  if (reviewConnection?.id === id) return reviewConnection.ready;
-  closeConnection();
-  const controller = new AbortController();
-  const owner = crypto.randomUUID();
-  const state = reviewConnection = { id, controller, owner };
-  state.ready = (async () => {
-    try {
-      const result = await fetch('/api/devices/' + id + '/session?view=' + owner + '&mode=archive', { signal: controller.signal });
-      if (!result.ok) throw new Error('Review session unavailable');
-      void result.text().catch(() => {}).finally(() => {
-        if (reviewConnection === state) reviewConnection = undefined;
-      });
-      return owner;
-    } catch {
-      if (reviewConnection === state) closeConnection();
-      return undefined;
-    }
-  })();
-  return state.ready;
+function seek(at) {
+  if (!player.seekBuffered(at)) void showAt(at);
+  else request?.abort();
 }
 
 async function showAt(value) {
   setInstant(Math.floor(value));
   const requested = instant;
   const id = camera.value;
-  player.reset();
-  if (reviewConnection?.id !== id) closeConnection();
-  available.hidden = true;
+  player.prepareSeek();
+  gapNext.hidden = true;
   request?.abort();
   const controller = request = new AbortController();
   const state = new URLSearchParams({ camera: id, at: String(requested) });
@@ -116,19 +99,53 @@ async function showAt(value) {
   message.textContent = 'בודק הקלטות בשעה שנבחרה…';
   const path = '/api/devices/' + id + '/archive';
   try {
-    const query = '?at=' + requested + (reviewConnection ? '&view=' + reviewConnection.owner : '');
-    const data = await (await checked(fetch(path + query, { signal: controller.signal }))).json();
+    const reopen = directCameras.has(id) ? () => connection.open(id, directCameras.get(id), true) : undefined;
+    let owner = reopen ? await connection.open(id, directCameras.get(id)) : undefined;
+    controller.signal.throwIfAborted();
+    const lookup = () => checked(fetch(path + '?at=' + requested + (owner ? '&view=' + owner : ''), { signal: controller.signal }));
+    let response;
+    try {
+      response = await lookup();
+    } catch (error) {
+      if (error.code !== 'sessionExpired' || !reopen || controller.signal.aborted) throw error;
+      owner = await reopen();
+      response = await lookup();
+    }
+    const data = await response.json();
     if (request !== controller) return;
+    dayData = data;
+    rail.setDay({ ...data, date: data.date ?? localParts(requested).date, days: data.days ?? [] }, requested);
     showHours(data.clips, requested);
     if (!data.match) {
+      player.reset();
       message.textContent = 'אין הקלטה במצלמה הזו ברגע שנבחר.';
+      offerNext(data.next?.start, requested);
       return;
     }
-    message.textContent = 'פותח את ההקלטה…';
-    const owner = await openConnection(id);
-    if (request !== controller) return;
     message.textContent = '';
-    void player.play(data.match, path + '/' + data.match.start + (owner ? '?view=' + owner : ''), requested - data.match.start);
+    const playback = new URLSearchParams({ continuous: '1' });
+    if (owner) playback.set('view', owner);
+    void player.play(data.match, path + '/' + data.match.start + '?' + playback, requested - data.match.start, reopen);
+  } catch (error) {
+    if (request === controller && !controller.signal.aborted) message.textContent = error.message;
+  }
+}
+
+async function previewDay() {
+  const controller = request = new AbortController();
+  try {
+    const id = camera.value;
+    const owner = directCameras.has(id) ? await connection.open(id, directCameras.get(id)) : undefined;
+    const path = '/api/devices/' + id + '/archive' + (owner ? '?view=' + owner : '');
+    const result = await checked(fetch(path, { signal: controller.signal }));
+    const data = await result.json();
+    if (request !== controller || !data.date) return;
+    dayData = data;
+    const start = localParts(instant).date === data.date ? instant : data.clips[0]?.start ?? localSeconds(data.date, '00:00:00');
+    if (!editedTime) setInstant(start);
+    rail.setDay(data, start);
+    showHours(data.clips, start);
+    message.textContent = '';
   } catch (error) {
     if (request === controller && !controller.signal.aborted) message.textContent = error.message;
   }
@@ -143,9 +160,14 @@ element('#review-time-form').addEventListener('submit', event => {
 for (const input of [date, time]) input.addEventListener('input', () => { editedTime = true; });
 camera.addEventListener('change', () => {
   const requested = editedTime ? localSeconds(date.value, time.value) : undefined;
-  void showAt(requested > 0 && requested <= 0xffffffff ? requested : player.instant ?? instant);
+  const at = requested > 0 && requested <= 0xffffffff ? requested : player.instant ?? instant;
+  player.reset();
+  rail.hide();
+  dayData = undefined;
+  available.hidden = true;
+  void showAt(at);
 });
-window.addEventListener('pagehide', () => { request?.abort(); player.reset(); closeConnection(); });
+window.addEventListener('pagehide', () => { request?.abort(); player.reset(); connection.close(); });
 
 async function load() {
   try {
@@ -153,7 +175,7 @@ async function load() {
     const [catalog, capabilities] = await Promise.all(['/api/cameras', '/api/device-capabilities'].map(async path =>
       (await checked(fetch(path, { signal: AbortSignal.timeout(8000) }))).json()));
     const supported = new Set(capabilities.devices.filter(item => item.recordings).map(item => item.id));
-    directCameras = new Set(capabilities.devices.filter(item => item.direct).map(item => item.id));
+    directCameras = new Map(capabilities.devices.filter(item => item.direct).map(item => [item.id, item.group]));
     camera.replaceChildren(...catalog.cameras.filter(item => supported.has(item.id)).map(item =>
       new Option(item.name.replaceAll('_', ' '), item.id)));
     if (!camera.options.length) { message.textContent = 'אין מצלמות זמינות עם גישה לכרטיס זיכרון.'; return; }
@@ -165,6 +187,7 @@ async function load() {
     camera.disabled = date.disabled = time.disabled = element('#review-show').disabled = false;
     message.textContent = '';
     if (requested !== undefined) void showAt(requested);
+    else void previewDay();
   } catch (error) {
     message.textContent = error.message;
   }

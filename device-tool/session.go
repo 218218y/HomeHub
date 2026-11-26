@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"strconv"
 	"time"
@@ -26,14 +28,21 @@ const (
 )
 
 type sessionCommand struct {
-	ID        uint32 `json:"id"`
-	Operation string `json:"operation"`
-	Direction string `json:"direction"`
-	Start     int64  `json:"start"`
-	Duration  int64  `json:"duration"`
+	ID        uint32            `json:"id"`
+	Operation string            `json:"operation"`
+	Direction string            `json:"direction"`
+	Start     int64             `json:"start"`
+	Duration  int64             `json:"duration"`
+	Offset    int64             `json:"offset"`
+	Following []recordings.Clip `json:"following"`
+	context   context.Context
 }
 
 type sessionOutput struct{ io.Writer }
+
+type mediaOutput interface {
+	send(kind byte, id uint32, data []byte)
+}
 
 func (w sessionOutput) send(kind byte, id uint32, data []byte) {
 	var header [9]byte
@@ -48,6 +57,7 @@ func (w sessionOutput) send(kind byte, id uint32, data []byte) {
 type sessionMux struct {
 	mux          mp4.Muxer
 	videoCodec   *core.Codec
+	videoFormat  int32
 	audioCodec   *core.Codec
 	audioFormat  int32
 	audioEncoder core.HandlerFunc
@@ -55,14 +65,18 @@ type sessionMux struct {
 	videoTime    uint32
 	audioTime    uint32
 	needKey      bool
+	runEnd       int64
 }
 
-func (m *sessionMux) feed(w sessionOutput, id uint32, frame *stream.Frame, pts int64) {
+func (m *sessionMux) feed(w mediaOutput, id uint32, frame *stream.Frame, pts int64) {
 	if frame.Kind == stream.KindAudio {
 		m.audio(w, id, frame)
 		return
 	}
 	if m.needKey && !frame.Keyframe {
+		return
+	}
+	if m.videoCodec != nil && m.videoFormat != frame.Codec {
 		return
 	}
 	sample := annexb.EncodeToAVCC(frame.Data)
@@ -85,9 +99,13 @@ func (m *sessionMux) feed(w sessionOutput, id uint32, frame *stream.Frame, pts i
 			return
 		}
 		m.videoCodec = codec
+		m.videoFormat = frame.Codec
 		typeLine := mp4.ContentType(tracks)
 		if id != 0 {
 			typeLine += "\t" + strconv.FormatInt(pts, 10)
+			if m.runEnd > 0 {
+				typeLine += "\t" + strconv.FormatInt(m.runEnd, 10)
+			}
 		}
 		w.send(packetFormat, id, []byte(typeLine))
 		w.send(packetMedia, id, init)
@@ -103,7 +121,7 @@ func (m *sessionMux) feed(w sessionOutput, id uint32, frame *stream.Frame, pts i
 	w.send(packetMedia, id, m.mux.GetPayload(0, packet))
 }
 
-func (m *sessionMux) audio(w sessionOutput, id uint32, frame *stream.Frame) {
+func (m *sessionMux) audio(w mediaOutput, id uint32, frame *stream.Frame) {
 	if len(frame.Data) == 0 || (frame.SampleRate <= 0 && frame.Codec != stream.CodecOpus) {
 		return
 	}
@@ -159,10 +177,210 @@ func (m *sessionMux) audio(w sessionOutput, id uint32, frame *stream.Frame) {
 }
 
 type sessionRecording struct {
-	id      uint32
-	clock   recordingClock
-	mux     sessionMux
-	expires time.Time
+	id           uint32
+	clock        recordingClock
+	mux          sessionMux
+	expires      time.Time
+	firstVideoAt time.Time
+	queued       []timedFrame
+	queuedBytes  int
+	origin       int64
+	following    []recordings.Clip
+	runEnd       int64
+	segmentShift int64
+	seek         archiveSeek
+	outgoing     videoCursor
+	lastWire     videoCursor
+	nextClip     int64
+	lastVideoAt  time.Time
+}
+
+type timedFrame struct {
+	frame *stream.Frame
+	pts   int64
+}
+
+type videoCursor struct {
+	pts      int64
+	sequence uint32
+	valid    bool
+}
+
+func positionOf(frame *stream.Frame) videoCursor {
+	return videoCursor{pts: frame.PTS, sequence: frame.Sequence, valid: true}
+}
+
+func (c videoCursor) follows(frame *stream.Frame) bool {
+	step := frame.Sequence - c.sequence
+	return c.valid && step > 0 && step <= 6 && frame.PTS >= c.pts && frame.PTS-c.pts <= 500
+}
+
+func newRecording(id uint32, start, duration, lastLive, priorClip int64) *sessionRecording {
+	return &sessionRecording{id: id, mux: sessionMux{needKey: true},
+		origin: start * 1000, runEnd: (start + duration) * 1000,
+		clock: recordingClock{lastLive: lastLive, priorClip: priorClip, begin: start * 1000, length: duration * 1000}}
+}
+
+func (r *sessionRecording) setFollowing(clips []recordings.Clip) {
+	for _, clip := range clips {
+		begin, length := clip.Start*1000, int64(clip.Duration)*1000
+		end := begin + length
+		if begin <= r.clock.begin || length < 1000 || length > 900000 || end <= r.runEnd ||
+			begin-r.runEnd > 1500 || r.runEnd-begin > 1500 || end-r.origin > 600000 {
+			break
+		}
+		r.following = append(r.following, clip)
+		r.runEnd = end
+	}
+	if len(r.following) > 0 {
+		r.mux.runEnd = r.runEnd / 1000
+	}
+}
+
+func (r *sessionRecording) segmentEnd() int64 { return r.clock.begin + r.clock.length - r.origin }
+
+func (r *sessionRecording) advance(frame *stream.Frame, previous int64) (int64, bool) {
+	if len(r.following) == 0 || previous < r.segmentEnd()-1800 {
+		return 0, false
+	}
+	next := r.following[0]
+	pts := frame.PTS
+	absolute := pts >= epochMillis
+	if absolute {
+		pts -= next.Start * 1000
+	}
+	if pts < 0 || pts > 1800 || pts >= int64(next.Duration)*1000 {
+		return 0, false
+	}
+	if absolute && frame.PTS < r.clock.begin+r.clock.length-1500 {
+		return 0, false
+	}
+	r.following = r.following[1:]
+	r.clock.begin, r.clock.length = next.Start*1000, int64(next.Duration)*1000
+	if !absolute {
+		r.mux.needKey = true
+	}
+	abs := r.clock.begin - r.origin + pts
+	r.segmentShift = max(0, previous+1-abs)
+	return abs + r.segmentShift, true
+}
+
+func (r *sessionRecording) flushVideo(out mediaOutput) {
+	for _, item := range r.queued {
+		r.mux.feed(out, r.id, item.frame, item.pts)
+	}
+	r.queued = nil
+	r.queuedBytes = 0
+	r.firstVideoAt = time.Time{}
+}
+
+func (r *sessionRecording) latestVideoPTS() int64 {
+	if len(r.queued) > 0 {
+		return r.queued[len(r.queued)-1].pts
+	}
+	return r.mux.previous
+}
+
+// accept accepts only frames attributable to the selected recording. Before
+// emitting the MP4 init, give a late audio track a bounded chance to appear.
+func (r *sessionRecording) accept(out mediaOutput, frame *stream.Frame) (boundary bool) {
+	if frame.Kind == stream.KindAudio {
+		pts := frame.PTS
+		if pts >= epochMillis {
+			pts -= r.clock.begin
+		}
+		if r.clock.started && pts >= 0 && pts < r.clock.length {
+			r.mux.audio(out, r.id, frame)
+			if r.mux.audioCodec != nil && len(r.queued) > 0 {
+				r.flushVideo(out)
+				r.mux.audio(out, r.id, frame)
+			}
+		}
+		return false
+	}
+	if r.seek.known && !r.clock.started {
+		// The command reply can overtake the final packets of the previous
+		// clip, particularly when both clips use a zero-based clock.
+		if r.outgoing.follows(frame) {
+			r.outgoing = positionOf(frame)
+			return false
+		}
+		pts, absolute := frame.PTS, frame.PTS >= epochMillis
+		if absolute {
+			pts -= r.clock.begin
+		}
+		if absolute != r.seek.absolute || !frame.Keyframe || pts < r.seek.first ||
+			pts > r.seek.last || pts < 0 || pts >= r.clock.length ||
+			(absolute && r.clock.lastLive >= epochMillis && frame.PTS >= r.clock.lastLive-1000) {
+			return false
+		}
+		r.clock.started = true
+	}
+	pts, belongs := r.clock.offset(frame.PTS)
+	pts += r.clock.begin - r.origin + r.segmentShift
+	if r.mux.videoCodec != nil && r.mux.videoFormat != frame.Codec {
+		return true
+	}
+	previous := r.latestVideoPTS()
+	if r.mux.videoCodec != nil || len(r.queued) > 0 {
+		if !belongs || pts+1000 < previous {
+			if next, ok := r.advance(frame, previous); ok {
+				pts, belongs = next, true
+			} else {
+				r.flushVideo(out)
+				return true
+			}
+		}
+		if pts <= previous {
+			return false
+		}
+	}
+	if !belongs {
+		return false
+	}
+	r.lastWire = positionOf(frame)
+	r.lastVideoAt = time.Now()
+	if r.mux.videoCodec != nil {
+		r.mux.feed(out, r.id, frame, pts)
+		return false
+	}
+	if len(r.queued) == 0 {
+		if !frame.Keyframe {
+			return false
+		}
+		r.firstVideoAt = time.Now()
+	}
+	r.queued = append(r.queued, timedFrame{frame, pts})
+	r.queuedBytes += len(frame.Data)
+	if r.mux.audioCodec != nil || r.queuedBytes >= 2*1024*1024 ||
+		pts-r.queued[0].pts >= 500 || time.Since(r.firstVideoAt) >= 600*time.Millisecond {
+		r.flushVideo(out)
+	}
+	return false
+}
+
+type archiveSeek struct {
+	seconds, first, last int64
+	known, absolute      bool
+}
+
+func planArchiveSeek(model string, offset, duration int64) archiveSeek {
+	if duration <= 0 || offset < 0 || offset >= duration*1000 {
+		return archiveSeek{}
+	}
+	switch model {
+	case "isa.camera.hlc7", "isa.camera.hlc9a":
+		// These cameras return the keyframe at or after the requested point.
+		seconds := max(0, offset/1000-4)
+		return archiveSeek{seconds: seconds, first: seconds*1000 - 100, last: seconds*1000 + 4500,
+			known: true, absolute: model == "isa.camera.hlc7"}
+	case "chuangmi.camera.061a03", "chuangmi.camera.046c04", "mxiang.camera.c301", "mxiang.camera.moc006", "mxiang.camera.c500os":
+		// These cameras go back to the preceding keyframe when necessary.
+		seconds := offset / 1000
+		return archiveSeek{seconds: seconds, first: seconds*1000 - 3500, last: seconds*1000 + 350, known: true}
+	default:
+		return archiveSeek{}
+	}
 }
 
 func serveSession(session *stream.Session, model string, channel uint32, review bool, input *json.Decoder, stdout io.Writer) {
@@ -171,12 +389,34 @@ func serveSession(session *stream.Session, model string, channel uint32, review 
 	frames := make(chan *stream.Frame)
 	done := make(chan struct{})
 	defer close(done)
+	lifetime, stop := context.WithCancel(context.Background())
+	defer stop()
 	go func() {
 		defer close(commands)
+		defer stop()
+		var pendingID uint32
+		var cancel context.CancelFunc
+		defer func() {
+			if cancel != nil {
+				cancel()
+			}
+		}()
 		for {
 			var cmd sessionCommand
 			if input.Decode(&cmd) != nil {
 				return
+			}
+			switch cmd.Operation {
+			case "play":
+				if cancel != nil {
+					cancel()
+				}
+				cmd.context, cancel = context.WithCancel(lifetime)
+				pendingID = cmd.ID
+			case "cancel":
+				if pendingID == cmd.ID && cancel != nil {
+					cancel()
+				}
 			}
 			select {
 			case commands <- cmd:
@@ -220,19 +460,22 @@ func serveSession(session *stream.Session, model string, channel uint32, review 
 	var resumeFrom time.Time
 	var cancelPending time.Time
 	var priorClip int64
+	var outgoing videoCursor
 	var lastLiveAt time.Time
 	ready := false
 
 	resume := func() error {
 		cancelPending = time.Time{}
-		priorClip = 0
 		live.needKey = true
 		resumeFloor = lastLive
 		resumeFrom = time.Now()
 		return session.StopPlayback()
 	}
-	finish := func(failure string) {
+	finish := func(failure string, next int64) {
 		id := playing.id
+		if playing.lastWire.valid {
+			outgoing = playing.lastWire
+		}
 		playing = nil
 		if err := resume(); err != nil && failure == "" {
 			failure = "cameraUnavailable"
@@ -243,9 +486,84 @@ func serveSession(session *stream.Session, model string, channel uint32, review 
 		if failure != "" {
 			w.send(packetError, id, []byte(failure))
 		} else {
-			w.send(packetEnd, id, nil)
+			var continuation []byte
+			if next > 0 {
+				continuation = []byte(strconv.FormatInt(next, 10))
+			}
+			w.send(packetEnd, id, continuation)
 		}
 	}
+	finishRecording := func() {
+		if playing.mux.previous < playing.segmentEnd()-1500 {
+			// The HLC7 can omit the tail of a segment when reading the
+			// card. Restart the next indexed file on the existing session.
+			if playing.nextClip > 0 && playing.mux.previous >= playing.segmentEnd()-8000 {
+				finish("", playing.nextClip)
+				return
+			}
+			finish("clipIncomplete", 0)
+			return
+		}
+		next := playing.nextClip
+		if len(playing.following) > 0 {
+			next = playing.following[0].Start
+		}
+		finish("", next)
+	}
+	beginRecording := func(cmd sessionCommand, seek archiveSeek) (*sessionRecording, string) {
+		var lenses []int
+		if model == "mxiang.camera.c500os" {
+			lenses = []int{int(channel)}
+		}
+		end := cmd.Start + 6*60*60
+		if model == "isa.camera.hlc7" {
+			// Reading each indexed file directly avoids the holes this
+			// firmware produced when auto-advancing after a native seek.
+			end = cmd.Start + cmd.Duration
+		}
+		reply, err := session.PlayArchive(cmd.context, cmd.Start, end, seek.seconds, lenses)
+		if err != nil {
+			switch {
+			case errors.Is(err, context.Canceled):
+				return nil, "cameraCancelled"
+			case errors.Is(err, context.DeadlineExceeded):
+				return nil, "timedOut"
+			default:
+				return nil, "sessionExpired"
+			}
+		}
+		if !reply.Found() || reply.Start != 0 && reply.Start != cmd.Start ||
+			reply.Lens != nil && *reply.Lens != int(channel) {
+			return nil, "clipMissing"
+		}
+		duration := cmd.Duration
+		if reply.Duration > 0 && reply.Duration <= 900 {
+			duration = int64(reply.Duration)
+		}
+		current := newRecording(cmd.ID, cmd.Start, duration, lastLive, priorClip)
+		if model == "isa.camera.hlc7" && len(cmd.Following) > 0 {
+			current.nextClip = cmd.Following[0].Start
+		} else {
+			current.setFollowing(cmd.Following)
+		}
+		current.seek = seek
+		current.outgoing = outgoing
+		current.expires = time.Now().Add(7 * time.Second)
+		if seek.seconds > 0 {
+			current.expires = time.Now().Add(3 * time.Second)
+		}
+		return current, ""
+	}
+	cancelPlayback := func(id uint32) {
+		if playing != nil && playing.lastWire.valid {
+			outgoing = playing.lastWire
+			priorClip = playing.lastWire.pts
+		}
+		playing = nil
+		cancelPending = time.Now().Add(500 * time.Millisecond)
+		w.send(packetError, id, []byte("cameraCancelled"))
+	}
+	var playRequest sessionCommand
 	timer := time.NewTicker(125 * time.Millisecond)
 	defer timer.Stop()
 	for {
@@ -273,16 +591,13 @@ func serveSession(session *stream.Session, model string, channel uint32, review 
 				}(cmd.ID)
 			case "cancel":
 				if filePending == cmd.ID {
+					// File replies do not carry the playback request ID.
+					// Closing this transport prevents its remaining bytes
+					// from being attached to the next request.
 					return
 				}
 				if playing != nil && playing.id == cmd.ID {
-					priorClip = playing.clock.priorClip
-					if playing.clock.started {
-						priorClip = max(priorClip, playing.mux.previous)
-					}
-					playing = nil
-					cancelPending = time.Now().Add(500 * time.Millisecond)
-					w.send(packetError, cmd.ID, []byte("cameraCancelled"))
+					cancelPlayback(cmd.ID)
 				}
 			case "play":
 				if playing != nil || catalogPending || filePending != 0 {
@@ -293,25 +608,19 @@ func serveSession(session *stream.Session, model string, channel uint32, review 
 				// clip. Only arm another when leaving this recording.
 				resumeFrom = time.Time{}
 				cancelPending = time.Time{}
-				var lenses []int
-				if model == "mxiang.camera.c500os" {
-					lenses = []int{int(channel)}
+				playRequest = cmd
+				seek := planArchiveSeek(model, cmd.Offset, cmd.Duration)
+				var failure string
+				playing, failure = beginRecording(cmd, seek)
+				if failure == "clipMissing" && seek.seconds > 0 {
+					playing, failure = beginRecording(cmd, planArchiveSeek(model, 0, cmd.Duration))
 				}
-				// Matches the native seek. Clip boundaries are enforced below.
-				reply, err := session.Play(cmd.Start, cmd.Start+6*60*60, lenses)
-				if err != nil || !reply.Found() || reply.Start != 0 && reply.Start != cmd.Start ||
-					reply.Lens != nil && *reply.Lens != int(channel) {
+				if failure == "cameraCancelled" {
+					cancelPlayback(cmd.ID)
+				} else if failure != "" {
 					_ = resume()
-					w.send(packetError, cmd.ID, []byte("clipMissing"))
-					continue
+					w.send(packetError, cmd.ID, []byte(failure))
 				}
-				duration := cmd.Duration
-				if reply.Duration > 0 && reply.Duration <= 900 {
-					duration = int64(reply.Duration)
-				}
-				playing = &sessionRecording{id: cmd.ID, mux: sessionMux{needKey: true},
-					clock:   recordingClock{lastLive: lastLive, priorClip: priorClip, begin: cmd.Start * 1000, length: duration * 1000},
-					expires: time.Now().Add(7 * time.Second)}
 			}
 		case reply := <-catalogs:
 			catalogPending = false
@@ -337,20 +646,48 @@ func serveSession(session *stream.Session, model string, channel uint32, review 
 			if !cancelPending.IsZero() && time.Now().After(cancelPending) {
 				_ = resume()
 			}
+			if playing != nil && playing.mux.videoCodec != nil && playing.nextClip > 0 &&
+				playing.mux.previous >= playing.segmentEnd()-8000 &&
+				!playing.lastVideoAt.IsZero() && time.Since(playing.lastVideoAt) >= 3500*time.Millisecond {
+				finishRecording()
+				continue
+			}
+			if playing != nil && playing.mux.videoCodec != nil &&
+				!playing.lastVideoAt.IsZero() && time.Since(playing.lastVideoAt) >= 5500*time.Millisecond {
+				finishRecording()
+				continue
+			}
 			if playing != nil && time.Now().After(playing.expires) {
 				if playing.mux.videoCodec != nil {
-					finish("clipIncomplete")
+					finishRecording()
 					continue
 				}
 				id, start := playing.id, playing.clock.begin/1000
-				finish("retryFile")
+				if playing.seek.seconds > 0 {
+					if playing.lastWire.valid {
+						outgoing = playing.lastWire
+					}
+					var failure string
+					playing, failure = beginRecording(playRequest, planArchiveSeek(model, 0, playRequest.Duration))
+					if playing != nil {
+						continue
+					}
+					if failure == "cameraCancelled" {
+						cancelPlayback(id)
+					} else {
+						_ = resume()
+						w.send(packetError, id, []byte(failure))
+					}
+					continue
+				}
+				finish("retryFile", 0)
 				filePending = id
 				go func() {
 					file, err := session.FetchRecording(start, channel)
 					files <- fileReply{id, file, err}
 				}()
 			}
-			if !resumeFrom.IsZero() && time.Since(resumeFrom) > 8*time.Second {
+			if !review && !resumeFrom.IsZero() && time.Since(resumeFrom) > 8*time.Second {
 				return
 			}
 		case frame, ok := <-frames:
@@ -359,7 +696,8 @@ func serveSession(session *stream.Session, model string, channel uint32, review 
 			}
 			if playing == nil {
 				if !cancelPending.IsZero() {
-					if priorClip > 0 && frame.Kind == stream.KindVideo && frame.PTS < epochMillis {
+					if frame.Kind == stream.KindVideo && outgoing.follows(frame) {
+						outgoing = positionOf(frame)
 						priorClip = max(priorClip, frame.PTS)
 					}
 					continue
@@ -370,6 +708,8 @@ func serveSession(session *stream.Session, model string, channel uint32, review 
 						continue
 					}
 					resumeFrom = time.Time{}
+					priorClip = 0
+					outgoing = videoCursor{}
 				}
 				if frame.Kind == stream.KindVideo {
 					lastLive = frame.PTS
@@ -384,34 +724,11 @@ func serveSession(session *stream.Session, model string, channel uint32, review 
 				}
 				continue
 			}
-			if frame.Kind == stream.KindAudio {
-				if playing.clock.started {
-					pts := frame.PTS
-					if pts >= epochMillis {
-						pts -= playing.clock.begin
-					}
-					if pts >= 0 && pts < playing.clock.length {
-						playing.mux.audio(w, playing.id, frame)
-					}
-				}
-				continue
-			}
-			pts, belongs := playing.clock.offset(frame.PTS)
-			if playing.mux.videoCodec != nil && (!belongs || pts+1000 < playing.mux.previous) {
-				if playing.mux.previous >= playing.clock.length-1500 {
-					finish("")
-				} else {
-					finish("clipIncomplete")
-				}
-			} else if belongs {
-				if playing.mux.videoCodec == nil {
-					playing.mux.feed(w, playing.id, frame, pts)
-					if playing.mux.videoCodec != nil {
-						playing.expires = time.Now().Add(time.Duration(playing.clock.length+10000) * time.Millisecond)
-					}
-				} else if pts > playing.mux.previous {
-					playing.mux.feed(w, playing.id, frame, pts)
-				}
+			started := playing.mux.videoCodec != nil
+			if playing.accept(w, frame) {
+				finishRecording()
+			} else if !started && playing.mux.videoCodec != nil {
+				playing.expires = time.Now().Add(time.Duration(playing.runEnd-playing.origin+10000) * time.Millisecond)
 			}
 		}
 	}

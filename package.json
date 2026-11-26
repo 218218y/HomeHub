@@ -1,0 +1,11 @@
+{
+  "name": "camera-hub",
+  "private": true,
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "test:recordings": "node tests/recordings.cjs",
+    "test:smoke": "node tests/smoke.cjs"
+  },
+  "devDependencies": { "playwright": "1.65.1" }
+}

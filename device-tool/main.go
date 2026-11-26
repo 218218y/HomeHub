@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/cloud"
@@ -23,6 +24,7 @@ type request struct {
 	Model     string `json:"model"`
 	Lens      string `json:"lens"`
 	Host      string `json:"host"`
+	Connect   string `json:"connect"`
 	Direction string `json:"direction"`
 	Start     int64  `json:"start"`
 	Duration  int64  `json:"duration"`
@@ -53,10 +55,26 @@ func sourceValues(entry yaml.Node) []*yaml.Node {
 }
 
 type inventoryEntry struct {
-	DID   string `json:"did"`
-	Model string `json:"model"`
-	Lens  string `json:"lens"`
-	Host  string `json:"host"`
+	DID          string `json:"did"`
+	Model        string `json:"model"`
+	Lens         string `json:"lens"`
+	Host         string `json:"host"`
+	Recordings   bool   `json:"recordings"`
+	Move         bool   `json:"move"`
+	SingleSource bool   `json:"singleSource"`
+}
+
+func supportsRecordings(model, lens string) bool {
+	return (lens == "" || lens == "0" || (lens == "1" && model == "mxiang.camera.c500os")) && slices.Contains([]string{
+		"isa.camera.hlc7", "isa.camera.hlc9a", "chuangmi.camera.061a03", "chuangmi.camera.046c04",
+		"mxiang.camera.c301", "mxiang.camera.moc006", "mxiang.camera.c500os",
+	}, model)
+}
+
+func supportsMove(model, lens string) bool {
+	return (lens == "" || lens == "0") && slices.Contains([]string{
+		"chuangmi.camera.061a03", "chuangmi.camera.046c04", "mxiang.camera.c500os", "mxiang.camera.moc006", "mxiang.camera.c301",
+	}, model)
 }
 
 func inventory() {
@@ -84,7 +102,11 @@ func inventory() {
 			if model == "mxiang.camera.c500os" && channel == "2" {
 				lens = "1"
 			}
-			result[name] = inventoryEntry{did, model, lens, u.Hostname()}
+			result[name] = inventoryEntry{
+				DID: did, Model: model, Lens: lens, Host: u.Hostname(),
+				Recordings: supportsRecordings(model, lens), Move: supportsMove(model, lens),
+				SingleSource: len(sourceValues(entry)) == 1 && !strings.Contains(source.Value, "{input}"),
+			}
 			break
 		}
 	}
@@ -130,7 +152,7 @@ func main() {
 	var req request
 	input := json.NewDecoder(os.Stdin)
 	input.DisallowUnknownFields()
-	if input.Decode(&req) != nil || !slices.Contains([]string{"catalog", "play", "step", "session", "inventory"}, req.Operation) {
+	if input.Decode(&req) != nil || !slices.Contains([]string{"catalog", "play", "step", "session", "inventory", "locate"}, req.Operation) {
 		stop("invalidRequest")
 	}
 	if req.Operation == "inventory" {
@@ -141,23 +163,25 @@ func main() {
 	if ip == nil || !ip.IsPrivate() {
 		stop("invalidCamera")
 	}
+	if req.Connect != "" {
+		ip = net.ParseIP(req.Connect)
+		if ip == nil || !ip.IsPrivate() {
+			stop("invalidCamera")
+		}
+	}
 	lens := req.Lens
 	if lens == "0" {
 		lens = ""
 	}
 	motor := map[string]int{"left": miss.MotorPanPlus, "right": miss.MotorPanMinus, "up": miss.MotorTiltMinus, "down": miss.MotorTiltPlus}
 	switch req.Operation {
+	case "locate":
 	case "step":
-		if motor[req.Direction] == 0 || lens != "" || !slices.Contains([]string{
-			"chuangmi.camera.061a03", "chuangmi.camera.046c04", "mxiang.camera.c500os", "mxiang.camera.moc006", "mxiang.camera.c301",
-		}, req.Model) {
+		if motor[req.Direction] == 0 || !supportsMove(req.Model, req.Lens) {
 			stop("unsupported")
 		}
 	default:
-		if !slices.Contains([]string{
-			"isa.camera.hlc7", "chuangmi.camera.061a03", "chuangmi.camera.046c04",
-			"mxiang.camera.c301", "mxiang.camera.moc006", "mxiang.camera.c500os",
-		}, req.Model) || lens != "" && (req.Model != "mxiang.camera.c500os" || lens != "1") {
+		if !supportsRecordings(req.Model, req.Lens) {
 			stop("unsupported")
 		}
 	}
@@ -169,6 +193,10 @@ func main() {
 	if err != nil {
 		stop("profileSignIn")
 	}
+	if req.Operation == "locate" {
+		locateCamera(account, req)
+		return
+	}
 	keys, err := account.MissVendor(req.DID)
 	if err != nil {
 		stop("cameraUnavailable")
@@ -177,7 +205,7 @@ func main() {
 		stop("unsupported")
 	}
 	base := miss.Config{
-		Host: req.Host, Model: req.Model,
+		Host: ip.String(), Model: req.Model,
 		DevicePublic: keys.DevicePublic, ClientPublic: keys.ClientPublic,
 		ClientPrivate: keys.ClientPrivate, Sign: keys.Sign,
 	}
@@ -205,15 +233,19 @@ func main() {
 	p := stream.Config{
 		Host: base.Host, Model: base.Model, Transport: "tcp",
 		DevicePublic: base.DevicePublic, ClientPublic: base.ClientPublic, ClientPrivate: base.ClientPrivate,
-		Sign: base.Sign, Channel: lens, Quality: "sd", Audio: false,
+		Sign: base.Sign, Channel: lens, Quality: "sd", Audio: req.Operation != "catalog",
 	}
 	if req.Operation == "session" {
 		p.Quality, p.Audio = "hd", true
-		if req.Model == "chuangmi.camera.046c04" {
-			// This C200 succeeds with CS2 transport negotiation (and UDP) at
-			// full quality. Forcing TCP can prevent the session from opening.
-			p.Transport = ""
-		}
+	}
+	if req.Model == "chuangmi.camera.046c04" {
+		// CS2 transport negotiation works on this C200 in both live and archive modes.
+		p.Transport = ""
+	}
+	if req.Model == "isa.camera.hlc9a" {
+		// Match the native SD viewer on this firmware. TCP and a fixed video
+		// profile do not reliably open the transport used by the card.
+		p.Transport, p.Quality, p.Audio = "udp", "auto", true
 	}
 	var session *stream.Session
 	if req.Operation == "session" && req.Model == "mxiang.camera.c500os" {
@@ -224,7 +256,7 @@ func main() {
 		session, err = stream.Open(p)
 	}
 	if err != nil {
-		stop("cameraBusy")
+		stop("cameraUnavailable")
 	}
 	if req.Operation == "session" {
 		defer session.Close()
@@ -252,7 +284,7 @@ func main() {
 	// a fresh transport for the native viewer's complete-file operation.
 	session, err = stream.Open(p)
 	if err != nil {
-		stop("cameraBusy")
+		stop("cameraUnavailable")
 	}
 	file, err := session.FetchRecording(req.Start, channel)
 	session.Close()

@@ -7,6 +7,7 @@ export const cameraErrors = {
   profileUnavailable: 'לא נמצאה הגדרת חיבור עבור המצלמה.',
   profileSignIn: 'החיבור לחשבון Xiaomi דורש אימות מחדש.',
   cameraUnavailable: 'החיבור למצלמה הסתיים. אפשר לנסות שוב.',
+  sessionExpired: 'החיבור להקלטות הסתיים. אפשר לנסות שוב.',
   unsupported: 'הפעולה אינה נתמכת במצלמה הזאת.',
   archiveUnavailable: 'כרטיס הזיכרון אינו זמין כרגע. בדקו שהוא מותקן ושההקלטה פעילה.',
   clipMissing: 'הקטע אינו זמין. רעננו את רשימת ההקלטות ונסו שוב.',
@@ -18,10 +19,42 @@ export async function checked(response) {
   response = await response;
   if (response.ok) return response;
   const { error } = await response.json().catch(() => ({}));
-  throw new Error(cameraErrors[error] || 'החיבור למציג אינו זמין. נסו שוב.');
+  throw Object.assign(new Error(cameraErrors[error] || 'החיבור למציג אינו זמין. נסו שוב.'), { code: error });
 }
 
-async function* mediaChunks(body, framed) {
+export function recordingConnection(claim = () => {}) {
+  const owner = crypto.randomUUID();
+  let connection;
+  function close() {
+    const previous = connection;
+    connection = undefined;
+    previous?.controller.abort();
+    if (previous) claim(undefined);
+  }
+  return {
+    close,
+    open(id, group, replace = false) {
+      if (connection?.id === id) {
+        if (!replace) return connection.ready;
+        connection.controller.abort();
+      } else close();
+      const controller = new AbortController();
+      const current = connection = { id, controller };
+      claim(group);
+      const path = '/api/devices/' + id + '/session?view=' + owner + '&mode=archive';
+      const released = () => { if (connection === current) close(); };
+      return current.ready = checked(fetch(path, { signal: controller.signal })).then(response => {
+        void response.text().catch(() => {}).finally(released);
+        return owner;
+      }, error => {
+        released();
+        throw error;
+      });
+    },
+  };
+}
+
+async function* mediaChunks(body, framed, completion) {
   let pending = new Uint8Array();
   let finished = false;
   for await (const chunk of body) {
@@ -46,7 +79,13 @@ async function* mediaChunks(body, framed) {
       const payload = bytes.subarray(cursor, cursor + size);
       cursor += size;
       if (kind === 77) { parts.push(payload); length += size; }
-      else if (kind === 88 && size === 0) finished = true;
+      else if (kind === 68 && size === 0) completion.downloadable = true;
+      else if (kind === 88) {
+        const next = size ? new TextDecoder().decode(payload) : '';
+        if (size && !/^\d{1,10}$/.test(next)) throw new Error(cameraErrors.clipIncomplete);
+        finished = true;
+        completion.next = next ? Number(next) : undefined;
+      }
       else if (kind === 69) { finished = true; failure = new TextDecoder().decode(payload); }
       else throw new Error(cameraErrors.clipIncomplete);
     }
@@ -83,7 +122,7 @@ function elapsed(value) {
   return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
 }
 
-export function recordingPlayer({ screen, controls, status, download, onPosition = () => {} }) {
+export function recordingPlayer({ screen, controls, status, download, onSeek, onPosition = () => {}, onEnded = () => false }) {
   const video = screen.querySelector('video');
   const placeholder = screen.querySelector('.archive-placeholder');
   const progress = controls.querySelector('input');
@@ -91,27 +130,60 @@ export function recordingPlayer({ screen, controls, status, download, onPosition
   const totalLabel = controls.querySelector('.recording-total');
   const playPause = controls.querySelector('.recording-play');
   const sound = controls.querySelector('.recording-audio');
+  const volume = document.createElement('input');
+  volume.type = 'range';
+  volume.className = 'recording-volume';
+  volume.min = '0';
+  volume.max = '100';
+  volume.value = String(Math.round(video.volume * 100));
+  volume.hidden = true;
+  volume.setAttribute('aria-label', 'עוצמת השמע בהקלטה');
+  sound.after(volume);
+  volume.addEventListener('input', () => { video.volume = Number(volume.value) / 100; });
   const zoom = attachZoom(screen, video, () => !video.hidden && video.videoWidth > 0);
-  let request, clip, objectUrl, pendingSeek;
+  let request, clip, objectUrl, pendingSeek, previewOffset, completed;
   let startOffset = 0;
-  let autoplay = true;
+  let wantsPlay = true;
   let readyToPlay = false;
+  let waitingTimer;
+  const waitingMessage = 'ממתין להמשך ההקלטה…';
+  const initialPrompt = placeholder.querySelector('p').textContent;
 
   function currentOffset() { return pendingSeek ?? (video.currentTime + startOffset); }
 
+  function renderIntent() {
+    const label = wantsPlay ? 'השהה' : 'נגן';
+    if (playPause.getAttribute('aria-label') === label) return;
+    playPause.setAttribute('aria-label', label);
+    playPause.querySelector('use').setAttribute('href', '/assets/icons.svg#' + (wantsPlay ? 'pause' : 'play'));
+  }
+
   function update() {
     if (!clip) return;
-    const offset = Math.min(currentOffset(), clip.duration);
-    if (document.activeElement !== progress || pendingSeek === undefined) progress.value = offset;
+    const offset = Math.min(previewOffset ?? currentOffset(), clip.duration);
+    progress.value = offset;
     elapsedLabel.textContent = elapsed(offset);
     progress.setAttribute('aria-valuetext', elapsed(offset) + ' מתוך ' + elapsed(clip.duration));
     const end = video.buffered.length ? video.buffered.end(video.buffered.length - 1) + startOffset : 0;
     progress.style.setProperty('--received', Math.min(100, 100 * end / clip.duration) + '%');
     progress.style.setProperty('--played', 100 * offset / clip.duration + '%');
-    const label = video.paused || video.ended ? 'נגן' : 'השהה';
-    playPause.setAttribute('aria-label', label);
-    playPause.querySelector('use').setAttribute('href', '/assets/icons.svg#' + (label === 'נגן' ? 'play' : 'pause'));
-    if (readyToPlay && pendingSeek === undefined) onPosition(clip.start + offset);
+    if (readyToPlay && pendingSeek === undefined && previewOffset === undefined) onPosition(clip.start + offset);
+  }
+
+  function showFrame() {
+    if (!readyToPlay || video.seeking || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+    video.hidden = false;
+    placeholder.hidden = true;
+  }
+
+  function playVideo() {
+    const current = request;
+    void video.play().catch(error => {
+      if (request === current && error.name === 'NotAllowedError' && wantsPlay && readyToPlay) {
+        wantsPlay = false;
+        renderIntent();
+      }
+    });
   }
 
   function applySeek() {
@@ -120,20 +192,25 @@ export function recordingPlayer({ screen, controls, status, download, onPosition
     for (let i = 0; i < video.buffered.length; i++) {
       const start = video.buffered.start(i);
       const end = video.buffered.end(i);
-      if (wanted < start - 0.3 || wanted > end - 0.025) continue;
+      const lead = completed || pendingSeek > clip.duration - 0.5 ? 0.025 : 0.3;
+      if (wanted < start - 0.3 || wanted > end - lead) continue;
       pendingSeek = undefined;
       readyToPlay = true;
-      video.currentTime = Math.max(start, wanted);
+      const target = Math.max(start, wanted);
+      if (Math.abs(video.currentTime - target) > 0.015) video.currentTime = target;
       status.textContent = '';
-      if (autoplay) void video.play().catch(() => {});
+      showFrame();
+      if (wantsPlay && video.paused) playVideo();
       return;
     }
   }
 
   function reset() {
+    clearTimeout(waitingTimer);
     request?.abort();
-    request = clip = pendingSeek = undefined;
+    request = clip = pendingSeek = previewOffset = completed = undefined;
     readyToPlay = false;
+    wantsPlay = true;
     video.pause();
     video.hidden = true;
     if (video.hasAttribute('src') || video.srcObject) {
@@ -145,45 +222,76 @@ export function recordingPlayer({ screen, controls, status, download, onPosition
     objectUrl = undefined;
     zoom.reset();
     placeholder.hidden = false;
+    placeholder.querySelector('p').textContent = initialPrompt;
     controls.hidden = download.hidden = true;
     download.removeAttribute('href');
     status.textContent = '';
   }
 
-  async function play(next, path, offset = 0) {
+  function prepareSeek() {
+    const intent = video.ended || wantsPlay;
+    reset();
+    wantsPlay = intent;
+    placeholder.querySelector('p').textContent = 'טוען את נקודת הזמן שנבחרה…';
+  }
+
+  async function play(next, path, offset = 0, reopen) {
+    const intent = video.ended || wantsPlay;
     reset();
     const controller = request = new AbortController();
     clip = next;
     pendingSeek = Math.min(Math.max(0, offset), next.duration - 0.15);
     startOffset = 0;
-    autoplay = true;
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout((Math.max(next.duration + 25, 85) + 6) * 1000)]);
+    wantsPlay = intent;
+    renderIntent();
     const url = new URL(path, location.href);
+    const continuous = url.searchParams.get('continuous') === '1';
+    const signal = AbortSignal.any([controller.signal,
+      AbortSignal.timeout((Math.max(next.duration + 25, continuous ? 330 : 85) + 6) * 1000)]);
     url.searchParams.set('stream', '1');
+    url.searchParams.set('receipt', '1');
+    if (offset > 0) url.searchParams.set('offset', Math.floor(offset * 1000));
     status.textContent = 'טוען הקלטה מהכרטיס…';
+    placeholder.querySelector('p').textContent = 'טוען את נקודת הזמן שנבחרה…';
     controls.hidden = false;
     progress.max = next.duration;
     totalLabel.textContent = elapsed(next.duration);
     update();
     let source;
-    let length = 0;
+    const completion = {};
     try {
-      const response = await checked(fetch(url, { signal }));
+      let response;
+      try {
+        response = await checked(fetch(url, { signal }));
+      } catch (error) {
+        if (error.code !== 'sessionExpired' || !reopen || signal.aborted) throw error;
+        status.textContent = 'מחדש את החיבור להקלטות…';
+        const owner = await reopen();
+        signal.throwIfAborted();
+        url.searchParams.set('view', owner);
+        response = await checked(fetch(url, { signal }));
+      }
+      signal.throwIfAborted();
+      completion.downloadable = response.headers.get('X-Camera-Download') === '1';
       startOffset = Number(response.headers.get('X-Camera-Start-Offset') || 0) / 1000;
+      const runEnd = Number(response.headers.get('X-Camera-Run-End'));
+      if (runEnd > next.start + next.duration && runEnd - next.start <= 300) {
+        clip = { ...next, duration: runEnd - next.start };
+        progress.max = clip.duration;
+        totalLabel.textContent = elapsed(clip.duration);
+      }
       const framed = Boolean(response.headers.get('X-Camera-Video-Type'));
       const type = response.headers.get('X-Camera-Video-Type') || response.headers.get('Content-Type');
       const Source = window.MediaSource || window.ManagedMediaSource;
       if (type === 'video/mp4') {
         const chunks = [];
-        for await (const chunk of mediaChunks(response.body, framed)) chunks.push(chunk);
+        for await (const chunk of mediaChunks(response.body, framed, completion)) chunks.push(chunk);
         signal.throwIfAborted();
         const file = new Blob(chunks, { type });
         if (!file.size) throw new Error(cameraErrors.clipIncomplete);
-        length = file.size;
         objectUrl = URL.createObjectURL(file);
         video.src = objectUrl;
-        video.hidden = false;
-        placeholder.hidden = true;
+        completed = { end: next.start + next.duration };
         applySeek();
       } else {
         if (!type || !Source?.isTypeSupported(type)) throw new Error('הדפדפן אינו תומך בפורמט ההקלטה.');
@@ -192,24 +300,24 @@ export function recordingPlayer({ screen, controls, status, download, onPosition
         video.disableRemotePlayback = true;
         if (Source === window.ManagedMediaSource) video.srcObject = source;
         else { objectUrl = URL.createObjectURL(source); video.src = objectUrl; }
-        video.hidden = false;
-        placeholder.hidden = true;
         await opened;
         const buffer = source.addSourceBuffer(type);
-        source.duration = Math.max(0.1, next.duration - startOffset);
-        for await (const chunk of mediaChunks(response.body, framed)) {
+        source.duration = Math.max(0.1, clip.duration - startOffset);
+        for await (const chunk of mediaChunks(response.body, framed, completion)) {
           signal.throwIfAborted();
           const appended = until(buffer, 'updateend', signal);
           buffer.appendBuffer(chunk);
           await appended;
-          length += chunk.length;
           applySeek();
           update();
         }
+        signal.throwIfAborted();
+        completed = { end: completion.next ?? clip.start + clip.duration };
         if (source.readyState === 'open') source.endOfStream();
+        applySeek();
         if (pendingSeek !== undefined) status.textContent = 'נקודת הזמן שבחרת נמצאת מעבר לחלק שהתקבל.';
       }
-      if (length && length <= 16 * 1024 * 1024) {
+      if (completion.downloadable) {
         url.search = '?download=1';
         download.href = url;
         download.hidden = false;
@@ -220,6 +328,11 @@ export function recordingPlayer({ screen, controls, status, download, onPosition
         try { source.endOfStream(); } catch { /* An append may be ending. */ }
       }
       controller.abort();
+      if (!readyToPlay) {
+        wantsPlay = false;
+        renderIntent();
+        placeholder.querySelector('p').textContent = 'ההקלטה לא נטענה';
+      }
       status.textContent = error.name === 'TimeoutError' ? cameraErrors.timedOut
         : error instanceof TypeError ? cameraErrors.clipIncomplete : error.message;
     }
@@ -227,24 +340,83 @@ export function recordingPlayer({ screen, controls, status, download, onPosition
 
   progress.addEventListener('input', () => {
     if (!clip) return;
-    if (pendingSeek === undefined) autoplay = !video.paused;
-    pendingSeek = Math.min(Number(progress.value), clip.duration - 0.12);
-    video.pause();
+    previewOffset = Math.min(Number(progress.value), clip.duration - 0.12);
+    update();
+  });
+  progress.addEventListener('change', () => {
+    if (!clip) return;
+    const value = previewOffset ?? Number(progress.value);
+    previewOffset = undefined;
+    if (seekBuffered(clip.start + value)) return;
+    const position = clip.start + value;
+    onSeek(position);
+  });
+  progress.addEventListener('blur', () => {
+    if (previewOffset === undefined) return;
+    previewOffset = undefined;
+    update();
+  });
+
+  function seekBuffered(instant) {
+    if (!clip || !request || request.signal.aborted || instant < clip.start || instant >= clip.start + clip.duration) return false;
+    const offset = Math.min(instant - clip.start, clip.duration - 0.12);
+    const target = offset - startOffset;
+    const buffered = video.buffered;
+    const end = buffered.length ? buffered.end(buffered.length - 1) : 0;
+    const covered = Array.from({ length: buffered.length }, (_, i) => i).some(i =>
+      target >= buffered.start(i) - 0.015 && target <= buffered.end(i) - 0.025);
+    if (!covered && (completed || !buffered.length || target < end || target > end + 2)) return false;
+    pendingSeek = offset;
+    readyToPlay = false;
+    if (!covered) video.pause();
     status.textContent = 'טוען את נקודת הזמן…';
     applySeek();
     update();
-  });
+    return true;
+  }
+
   playPause.addEventListener('click', () => {
-    if (pendingSeek !== undefined) { autoplay = !autoplay; return; }
-    if (video.paused) { autoplay = true; void video.play().catch(() => {}); }
-    else { autoplay = false; video.pause(); }
+    if (!readyToPlay && request?.signal.aborted && clip) {
+      wantsPlay = true;
+      renderIntent();
+      onSeek(clip.start + currentOffset());
+      return;
+    }
+    wantsPlay = !wantsPlay;
+    renderIntent();
+    if (!wantsPlay) video.pause();
+    else if (readyToPlay) playVideo();
   });
   sound.addEventListener('click', () => {
     video.muted = !video.muted;
+    volume.hidden = video.muted;
     sound.setAttribute('aria-label', video.muted ? 'הפעל שמע' : 'השתק');
     sound.querySelector('use').setAttribute('href', '/assets/icons.svg#' + (video.muted ? 'mute' : 'volume'));
   });
   for (const event of ['timeupdate', 'play', 'pause', 'ended']) video.addEventListener(event, update);
-  for (const event of ['loadeddata', 'progress', 'canplay']) video.addEventListener(event, () => { applySeek(); update(); });
-  return { play, reset, get instant() { return clip ? clip.start + currentOffset() : undefined; } };
+  video.addEventListener('waiting', () => {
+    clearTimeout(waitingTimer);
+    waitingTimer = setTimeout(() => {
+      if (wantsPlay && readyToPlay && !status.textContent && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) {
+        status.textContent = waitingMessage;
+      }
+    }, 450);
+  });
+  for (const event of ['playing', 'pause']) video.addEventListener(event, () => {
+    clearTimeout(waitingTimer);
+    if (status.textContent === waitingMessage) status.textContent = '';
+  });
+  video.addEventListener('ended', () => {
+    const result = completed;
+    completed = undefined;
+    if (!result || !onEnded(result.end)) {
+      wantsPlay = false;
+      renderIntent();
+    }
+  });
+  for (const event of ['loadeddata', 'progress', 'canplay', 'seeked']) video.addEventListener(event, () => { applySeek(); showFrame(); update(); });
+  return {
+    play, prepareSeek, reset, seekBuffered,
+    get instant() { return clip ? clip.start + currentOffset() : undefined; },
+  };
 }

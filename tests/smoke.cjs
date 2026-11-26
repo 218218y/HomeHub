@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const os = require('node:os');
 const { existsSync } = require('node:fs');
-const { chromium } = require(process.env.PLAYWRIGHT_PATH || '../../dreame/node_modules/playwright');
+const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
 
 const origin = 'http://127.0.0.1:' + (process.env.CAMERA_HUB_PORT || 38732);
 const go2rtc = 'http://127.0.0.1:1984';
@@ -33,7 +33,8 @@ async function consumerCounts(names) {
   const capabilities = async () => (await (await fetch(origin + '/api/device-capabilities')).json()).devices;
   const baselineCapabilities = await capabilities();
   assert.ok(cameras.length > 1);
-  assert.ok(cameras.every(camera => /^[0-9a-f]{24}$/.test(camera.id) && Object.keys(camera).length === 2));
+  assert.ok(cameras.every(camera => /^[0-9a-f]{24}$/.test(camera.id) &&
+    /^(?:device-)?[0-9a-f]{24}$/.test(camera.layoutId) && Object.keys(camera).length === 3));
   assert.equal((await fetch(origin + '/api/streams')).status, 404);
   assert.equal((await fetch(origin + '/api/cameras', { headers: { Origin: 'https://example.com' } })).status, 403);
   assert.equal((await fetch(origin + '/api/cameras', { method: 'POST' })).status, 405);
@@ -65,7 +66,7 @@ async function consumerCounts(names) {
     await page.waitForFunction(count => document.querySelectorAll('.camera-card').length === count, cameras.length);
     assert.equal(await page.locator('h1, #camera-summary, .back-link').count(), 0);
     const toolbar = page.locator('.sitebar .toolbar');
-    assert.equal(await toolbar.locator('button, select').count(), 5);
+    assert.equal(await toolbar.locator('button:visible, select:visible').count(), 5);
     assert.ok((await page.locator('.camera-card').first().boundingBox()).y < 85);
     assert.ok((await toolbar.boundingBox()).x < (await page.getByRole('link', { name: 'דף הבית' }).boundingBox()).x);
     if (process.env.CAMERA_CAPTURE_LAYOUT) {
@@ -142,24 +143,30 @@ async function consumerCounts(names) {
     });
     await action(0, 'focus').click();
     await waitVideo(0);
-    await waitFor(async () => (await consumerCounts(names))[1] === baseline[1] + 1);
+    await waitFor(async () => (await consumerCounts(names))[1] === baseline[1]);
     await page.locator('#leave-focus').click();
     await waitVideo(1);
+    assert.equal(await tile(0).locator('video').count(), 0);
+    await action(0, 'play').click();
+    await waitVideo(0);
     await waitFor(bothAreConnected);
     await action(0, 'sound').click();
     assert.equal(await tile(0).locator('video').evaluate(video => video.muted), false);
     await action(1, 'sound').click();
     assert.equal(await tile(0).locator('video').evaluate(video => video.muted), true);
     assert.equal(await tile(1).locator('video').evaluate(video => video.muted), false);
+    await page.locator('.view-settings summary').click();
+    await page.locator('#stream-policy').selectOption('keep');
+    await page.locator('.view-settings summary').click();
     const connectionsBeforeFullscreen = streamConnections;
     const screen = tile(0).locator('.tile-screen');
     const enterCursor = await screen.evaluate(node => getComputedStyle(node).cursor);
     assert.ok(enterCursor.includes('data:image/svg+xml'));
-    await screen.dblclick();
+    await screen.dblclick({ position: { x: 35, y: 65 } });
     await page.waitForFunction(id => document.fullscreenElement?.dataset.id === id, cameras[0].id);
     const exitCursor = await screen.evaluate(node => getComputedStyle(node).cursor);
     assert.ok(exitCursor.includes('data:image/svg+xml') && exitCursor !== enterCursor);
-    await screen.dblclick();
+    await screen.dblclick({ position: { x: 35, y: 65 } });
     await page.waitForFunction(() => document.fullscreenElement === null);
     await waitVideo(1);
     await waitFor(bothAreConnected);
@@ -180,6 +187,11 @@ async function consumerCounts(names) {
     assert.equal(await page.locator('.camera-card').first().getAttribute('data-id'), cameras[1].id);
     assert.equal(await tile(0).getAttribute('data-size'), 'large');
     assert.equal(await page.locator('#columns').inputValue(), '2');
+    await page.locator('.view-settings summary').click();
+    await page.locator('#reset-layout').click();
+    await page.locator('.view-settings summary').click();
+    assert.equal(await page.locator('.camera-card').first().getAttribute('data-id'), cameras[0].id);
+    assert.equal(await page.locator('#columns').inputValue(), 'auto');
 
     await page.setViewportSize({ width: 375, height: 780 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), true);

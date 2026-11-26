@@ -19,6 +19,8 @@ const assets = new Map([
   ['/assets/mse-player.js', ['mse-player.js', 'text/javascript']],
   ['/assets/camera-tools.js', ['camera-tools.js', 'text/javascript']],
   ['/assets/recording-player.js', ['recording-player.js', 'text/javascript']],
+  ['/assets/archive-timeline.js', ['archive-timeline.js', 'text/javascript']],
+  ['/assets/archive-presence.js', ['archive-presence.js', 'text/javascript']],
   ['/assets/video-zoom.js', ['video-zoom.js', 'text/javascript']],
   ['/assets/recordings.js', ['recordings.js', 'text/javascript']],
 ]);
@@ -53,21 +55,52 @@ async function fetchEngine(path) {
 const cameraId = name => createHash('sha256').update(name).digest('hex').slice(0, 24);
 const deviceService = createDeviceService({
   streams: async () => (await fetchEngine('/api/streams')).json(),
+  async updateSource(name, source) {
+    const query = new URLSearchParams({ name, src: source });
+    const response = await fetch(engine + '/api/streams?' + query, {
+      method: 'PATCH', signal: AbortSignal.timeout(3000), redirect: 'error',
+    });
+    if (!response.ok) throw new Error('go2rtc rejected a camera address update');
+    await response.body?.cancel();
+  },
   cameraId, send, headers: securityHeaders, origin,
 });
+
+async function serviceHealth() {
+  const [go2rtc, device, manifest] = await Promise.all([
+    fetchEngine('/api').then(response => response.json()).then(info => {
+      const version = /^v?\d+(?:\.\d+){1,3}(?:[-+][\w.]+)?$/.test(info.version) ? info.version : null;
+      return { available: Boolean(version), version };
+    }).catch(() => ({ available: false, version: null })),
+    deviceService.health(),
+    readFile(new URL('./local/camera-device.json', import.meta.url), 'utf8')
+      .then(data => JSON.parse(data.replace(/^\uFEFF/, ''))).catch(() => null),
+  ]);
+  return { service: 'camera-hub', ready: go2rtc.available && device.available, go2rtc, device,
+    build: manifest ? { sha256: manifest.sha256, go: manifest.go, bridgeRevision: manifest.bridgeRevision } : null };
+}
 
 function getCatalog(force = false) {
   if (catalogRequest) return catalogRequest;
   if (!force && Date.now() - catalogTime < 5000) return Promise.resolve(catalog);
 
   catalogRequest = (async () => {
-    const response = await fetchEngine('/api/streams');
+    const [response, identities] = await Promise.all([fetchEngine('/api/streams'), deviceService.identities()]);
     const configured = await response.json();
     if (!configured || typeof configured !== 'object' || Array.isArray(configured)) {
       throw new Error('Unexpected go2rtc catalog');
     }
 
-    catalog = new Map(Object.entries(configured).map(([name, stream]) => [cameraId(name), { name, stream }]));
+    const counts = new Map();
+    for (const name of Object.keys(configured)) {
+      const stable = identities.get(name);
+      if (stable) counts.set(stable, (counts.get(stable) || 0) + 1);
+    }
+    catalog = new Map(Object.entries(configured).map(([name, stream]) => {
+      const id = cameraId(name);
+      const stable = identities.get(name);
+      return [id, { name, stream, layoutId: counts.get(stable) === 1 ? stable : id }];
+    }));
     catalogTime = Date.now();
     return catalog;
   })().finally(() => { catalogRequest = undefined; });
@@ -90,7 +123,7 @@ const server = createServer(async (req, res) => {
     const path = url.pathname;
     if (await deviceService.handle(req, res, url)) return;
     if (!['GET', 'HEAD'].includes(req.method)) return send(res, 405);
-    if (path === '/health') return send(res, 200, 'application/json', '{"service":"camera-hub"}');
+    if (path === '/health') return send(res, 200, 'application/json', JSON.stringify(await serviceHealth()));
     if (path === '/cameras') {
       res.writeHead(308, { ...securityHeaders, Location: '/cameras/' }).end();
       return;
@@ -102,7 +135,7 @@ const server = createServer(async (req, res) => {
     if (path === '/api/cameras') {
       const list = await getCatalog(true);
       return send(res, 200, 'application/json', JSON.stringify({
-        cameras: Array.from(list, ([id, { name }]) => ({ id, name })),
+        cameras: Array.from(list, ([id, { name, layoutId }]) => ({ id, name, layoutId })),
       }));
     }
     if (path === '/engine/video-rtc.js') {
@@ -149,7 +182,9 @@ server.on('upgrade', async (req, socket, head) => {
   }
   if (!channel) return rejectUpgrade(socket, '404 Not Found');
   if (socket.destroyed) return;
-  const release = await deviceService.holdLive(channel.name);
+  let release;
+  try { release = await deviceService.holdLive(channel.name); }
+  catch { return rejectUpgrade(socket, '503 Service Unavailable'); }
   if (!release) return rejectUpgrade(socket, '409 Conflict');
   if (socket.destroyed) { release(); return; }
   socket.once('close', release);
