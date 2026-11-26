@@ -6,6 +6,7 @@ $url = 'http://127.0.0.1:38735/'
 $data = Join-Path $env:LOCALAPPDATA 'SwitcherLocal'
 $mutex = [Threading.Mutex]::new($false, 'Local\SwitcherLocalLaunch')
 $locked = $false
+$process = $null
 
 function Test-Switcher {
     try { (Invoke-RestMethod -Uri "${url}health" -TimeoutSec 1).service -eq 'switcher-local' }
@@ -31,7 +32,13 @@ try {
     if (!(Test-Switcher)) {
         $python = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
         if (!(Test-Path -LiteralPath $python -PathType Leaf)) { throw 'Run Install.cmd first.' }
-        $process = Start-Process -FilePath $python -WorkingDirectory $PSScriptRoot -ArgumentList 'run.py' -WindowStyle Hidden -PassThru
+        $start = New-Object Diagnostics.ProcessStartInfo
+        $start.FileName = $python
+        $start.WorkingDirectory = $PSScriptRoot
+        $start.Arguments = 'run.py'
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $process = [Diagnostics.Process]::Start($start)
         for ($attempt = 0; $attempt -lt 25 -and !$process.HasExited; $attempt++) {
             if (Test-Switcher) { break }
             Start-Sleep -Milliseconds 200
@@ -41,5 +48,6 @@ try {
 } finally {
     if ($locked) { $mutex.ReleaseMutex() }
     $mutex.Dispose()
+    if ($process) { $process.Dispose() }
 }
 if (!$NoBrowser) { Start-Process $url }
