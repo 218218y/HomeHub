@@ -1,0 +1,55 @@
+[CmdletBinding(PositionalBinding=$false)]
+param(
+    [Parameter(Position=0)][string]$Operation = 'status',
+    [string]$CustomInstallRoot,
+    [string]$CustomDataRoot,
+    [Parameter(ValueFromRemainingArguments)][string[]]$Arguments
+)
+if ($CustomInstallRoot) { $env:HOMEHUB_INSTALL = $CustomInstallRoot }
+if ($CustomDataRoot) { $env:HOMEHUB_DATA = $CustomDataRoot }
+. "$PSScriptRoot/Common.ps1"
+
+if ($Operation -eq 'doctor') {
+    if (Test-Path -LiteralPath $Node) { InvokeHomeHub 'doctor'; return }
+    $sourcePlatform = Join-Path $RootDirectory 'platform'
+    if (!(Test-Path -LiteralPath "$sourcePlatform/cli.mjs")) { throw 'Install HomeHub to use the offline Doctor.' }
+    $env:HOMEHUB_REGISTRY = Join-Path $RootDirectory 'config/apps.json'
+    & (Get-Command node.exe).Source --no-warnings "$sourcePlatform/cli.mjs" doctor
+    exit $LASTEXITCODE
+}
+if ($Operation -eq 'autostart') {
+    if (!(Test-Path -LiteralPath $Node)) { throw 'Run Install.cmd first.' }
+    if ($Arguments -eq 'on') { EnableHomeHubStartup }
+    elseif ($Arguments -eq 'off') {
+        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        Disable-ScheduledTask -TaskName "HomeHub $sid" | Out-Null
+    } else { throw 'Use autostart on or autostart off.' }
+    return
+}
+if ($Operation -eq 'open') {
+    StartHomeHubSupervisor
+    $url = InvokeHomeHub 'wait-hub'
+    Start-Process $url
+    return
+}
+if ($Operation -eq 'supervise') {
+    if (!(Test-Path -LiteralPath $Node)) { throw 'Run Install.cmd first.' }
+    & (Join-Path $Platform 'Watch.ps1') -InstallRoot $InstallRoot -DataRoot $DataRoot
+    exit $LASTEXITCODE
+}
+if ($Operation -eq 'events') { InvokeHomeHub 'events-offline'; return }
+if ($Operation -eq 'shutdown') { InvokeHomeHub 'shutdown'; return }
+if ($Operation -eq 'migrate') {
+    if ($Arguments.Length -lt 1) { throw 'Use migrate COMPONENT [DATA_DIRECTORY] [GO2RTC_YAML].' }
+    $component = $Arguments[0]
+    if ($component -cnotmatch '^(camera|dreame|climate|lighting|switcher)$') { throw 'Unknown migration component.' }
+    $package = PackagePath $component
+    $items = @($component, $package)
+    if ($Arguments.Length -gt 1) { $items += @($Arguments | Select-Object -Skip 1) }
+    InstallPlatform
+    StartHomeHubSupervisor
+    InvokeHomeHub 'migrate' $items
+    return
+}
+StartHomeHubSupervisor
+InvokeHomeHub $Operation $Arguments

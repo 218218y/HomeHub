@@ -8,7 +8,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$hubPort = if ($env:CAMERA_HUB_PORT) { [int]$env:CAMERA_HUB_PORT } else { 38732 }
+$hubPort = if ($env:CAMERA_HUB_PORT) { [int]$env:CAMERA_HUB_PORT } else { 38737 }
 $hubUrl = "http://127.0.0.1:$hubPort"
 $go2rtcUrl = 'http://127.0.0.1:38736'
 $logDirectory = Join-Path $env:LOCALAPPDATA 'CameraHub'
@@ -141,49 +141,8 @@ function Start-CameraEngines {
     }
 }
 
-function Start-HomeApps {
-    if ($CamerasOnly) { return $true }
-    $success = $true
-    $powershell = Join-Path $PSHOME 'powershell.exe'
-    if (!(Test-Path -LiteralPath $powershell)) { $powershell = (Get-Process -Id $PID).Path }
-    $launchers = [ordered]@{
-        dreame = Join-Path $env:LOCALAPPDATA 'Programs\DreameWebControl\start.ps1'
-        climate = Join-Path (Split-Path -Parent $PSScriptRoot) 'climate\Start.ps1'
-        lighting = Join-Path (Split-Path -Parent $PSScriptRoot) 'lighting\Start.ps1'
-        switcher = Join-Path (Split-Path -Parent $PSScriptRoot) 'switcher\Start.ps1'
-    }
-    $running = foreach ($app in $launchers.Keys) {
-        $launcher = $launchers[$app]
-        if (!(Test-Path -LiteralPath $launcher -PathType Leaf)) { continue }
-        $options = switch ($app) { dreame { ' -Background' }; switcher { ' -Managed' }; default { '' } }
-        try {
-            $process = Start-WithoutConsole $powershell (Split-Path -Parent $launcher) (
-                '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -NoBrowser{1}' -f $launcher, $options)
-            @{ name = $app; process = $process; timer = [Diagnostics.Stopwatch]::StartNew() }
-        } catch {
-            $success = $false
-            Write-StartupFailure $app $_.Exception.Message
-        }
-    }
-    foreach ($launch in $running) {
-        try {
-            $left = [Math]::Max(0, 25000 - $launch.timer.ElapsedMilliseconds)
-            if (!$launch.process.WaitForExit([int]$left)) {
-                $launch.process.Kill()
-                throw 'The launcher exceeded its 25 second deadline.'
-            }
-            if ($launch.process.ExitCode -ne 0) { throw "The launcher exited with code $($launch.process.ExitCode)." }
-        } catch {
-            $success = $false
-            Write-StartupFailure $launch.name $_.Exception.Message
-        } finally { $launch.process.Dispose() }
-    }
-    return $success
-}
-
 $ready = Start-CameraEngines
-$homeReady = Start-HomeApps
-if (!$NoBrowser -and (Test-Hub)) { Start-Process "$hubUrl/" }
+if (!$NoBrowser -and (Test-Hub)) { Start-Process "$hubUrl/cameras/" }
 if ($Watch) {
     $monitor = New-Object Threading.Mutex($false, "Local\CameraHubWatch-$hubPort")
     $owned = $false
@@ -194,12 +153,11 @@ if ($Watch) {
         while ($true) {
             Start-Sleep -Seconds 60
             Start-CameraEngines | Out-Null
-            Start-HomeApps | Out-Null
         }
     } finally {
         if ($owned) { $monitor.ReleaseMutex() }
         $monitor.Dispose()
     }
 }
-if ($Managed -and (!$ready -or !$homeReady)) { exit 1 }
-Write-Output "$hubUrl/"
+if ($Managed -and !$ready) { exit 1 }
+Write-Output "$hubUrl/cameras/"

@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([ValidatePattern('^\.update-[0-9a-f]{32}$')][string]$StageName)
+param([ValidatePattern('^\.update-[0-9a-f]{32}$')][string]$StageName, [string]$BundleDirectory)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $python = Join-Path $project '.venv/Scripts/python.exe'
@@ -12,7 +12,8 @@ try {
     try { $held = $buildLock.WaitOne(0) }
     catch [Threading.AbandonedMutexException] { $held = $true }
     if (!$held) { throw 'Another climate build is already in progress.' }
-    if ($StageName) {
+    if ($BundleDirectory) { $release = [IO.Path]::GetFullPath($BundleDirectory) }
+    elseif ($StageName) {
         $release = Join-Path $release $StageName
     } else {
         $exe = Join-Path $release 'TadiranClimate\TadiranClimate.exe'
@@ -21,11 +22,9 @@ try {
         }
     }
     if (-not (Test-Path -LiteralPath $python)) { py -3 -m venv (Join-Path $project '.venv'); CheckExit }
-    & $python (Join-Path $project 'packages/local_home/verify_snapshot.py')
-    CheckExit
     & $python -m pip install -r requirements.txt pyinstaller==6.22.3
     CheckExit
-    & $python -m pip install (Join-Path $project 'packages/local_home')
+    & $python -m pip install (Join-Path $project '../../shared/python/local_home')
     CheckExit
     $version = & $python -c 'from backend.app import VERSION; print(VERSION)'
     CheckExit
@@ -44,7 +43,7 @@ try {
     CheckExit
     $bundle = Join-Path $release 'TadiranClimate'
     $deliverables = @("$PSScriptRoot/install.ps1", "$PSScriptRoot/Install.cmd", "$PSScriptRoot/Uninstall.cmd", "$project/README.md", "$project/RESEARCH.md")
-    Copy-Item $deliverables -Destination $bundle
+    if (!$BundleDirectory) { Copy-Item $deliverables -Destination $bundle }
     Set-Content -LiteralPath (Join-Path $bundle 'release-version.txt') -Value $version -Encoding ASCII
     $licenses = Join-Path $bundle 'licenses'
     New-Item -ItemType Directory -Force -Path $licenses | Out-Null
@@ -56,6 +55,7 @@ try {
             Copy-Item (Join-Path $meta.FullName 'licenses') -Destination (Join-Path $licenses $meta.BaseName) -Recurse
         }
     }
+    if ($BundleDirectory) { return }
     New-Item -ItemType Directory -Force artifacts | Out-Null
     Compress-Archive -Path $bundle -DestinationPath ("artifacts/TadiranSmartClimate-{0}-win-x64.zip" -f $version) -Force
 }

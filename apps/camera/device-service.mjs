@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { connectDeviceSession } from './device-session.mjs';
 import { archiveFiles, archiveReport, coversClip, probeArchiveFile } from './archive-files.mjs';
 import { applyCameraAddress, cameraAddresses, privateAddress } from './camera-addresses.mjs';
+import { dataDirectory } from './runtime-paths.mjs';
 
 const executable = fileURLToPath(new URL('./local/camera-device.exe', import.meta.url));
 const config = process.env.CAMERA_GO2RTC_CONFIG || 'C:/go2rtc_win64/go2rtc.yaml';
@@ -319,11 +320,11 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
   const recentErrors = [];
   const addressAttempts = new Map();
   const addressProjection = new Map();
-  const addresses = cameraAddresses(new URL('./local/', import.meta.url));
+  const addresses = cameraAddresses(dataDirectory);
   const indexes = new Map();
   const archiveQueue = new Map();
   let archiveTurns = 0;
-  const files = archiveFiles(fileURLToPath(new URL('./local/archive-cache/', import.meta.url)));
+  const files = archiveFiles(fileURLToPath(new URL('archive-cache/', dataDirectory)));
 
   function keepIndex(key, index) {
     clearTimeout(index.timer);

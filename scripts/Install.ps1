@@ -1,0 +1,26 @@
+[CmdletBinding()]
+param([string]$Component = 'all', [switch]$AutoStart, [switch]$PackagesOnly)
+. "$PSScriptRoot/Common.ps1"
+$ids = @('hub','camera','dreame','climate','lighting','switcher')
+$target = if ($Component -eq 'all') { $ids } elseif ($Component -ne 'platform') { @($Component.ToLowerInvariant()) }
+foreach ($id in $target) { if ($ids -notcontains $id) { throw "Unknown component $id." } }
+if (!$PackagesOnly -and (Test-Path -LiteralPath "$PSScriptRoot/Build.ps1")) {
+    foreach ($id in @('platform') + @($target)) {
+        if (!(Test-Path -LiteralPath "$RootDirectory/artifacts/$id.latest") -and
+            !($id -eq 'platform' -and (Test-Path -LiteralPath $Node))) {
+            & "$PSScriptRoot/Build.ps1" -Component $id
+        }
+    }
+}
+foreach ($id in $target) { PackagePath $id | Out-Null }
+InstallPlatform
+if ($Component -eq 'platform') { return }
+StartHomeHubSupervisor
+$failed = @()
+foreach ($id in $target) {
+    try { InvokeHomeHub 'install' @($id, (PackagePath $id)) }
+    catch { Write-Warning "$id installation failed."; $failed += $id }
+}
+if ($failed.Count) { throw ("Installation incomplete for " + ($failed -join ', ')) }
+if ($target -contains 'hub') { InstallHomeHubShortcut }
+if ($AutoStart) { EnableHomeHubStartup }

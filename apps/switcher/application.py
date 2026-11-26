@@ -84,7 +84,7 @@ class AutoShutdown(Body):
     expected_seconds: Annotated[StrictInt, Field(ge=0, le=0xffffffff)]
 
 
-def create_app(database, port=PORT, token=None, control_factory=Control):
+def create_app(database, port=PORT, token=None, control_factory=Control, *, preflight=False):
     authority = f"127.0.0.1:{port}"
     origin = f"http://{authority}"
 
@@ -92,7 +92,7 @@ def create_app(database, port=PORT, token=None, control_factory=Control):
     async def lifespan(app):
         store = Store(database)
         app.state.control = control_factory(store, token)
-        listener = asyncio.create_task(app.state.control.listen())
+        listener = asyncio.create_task(asyncio.sleep(86_400) if preflight else app.state.control.listen())
         app.state.listener = listener
         app.state.writes = set()
         app.state.stream_count = 0
@@ -122,6 +122,8 @@ def create_app(database, port=PORT, token=None, control_factory=Control):
         api = request.url.path.startswith("/api/")
         if headers.get("host") != authority:
             return JSONResponse({"detail": "host"}, status_code=403)
+        if preflight and request.url.path != "/health" and request.method not in {"GET", "HEAD"}:
+            return JSONResponse({"detail": "preflight"}, status_code=403)
         if api and (
             headers.get("origin") not in {None, origin}
             or headers.get("sec-fetch-site") not in {None, "same-origin", "none"}
@@ -173,7 +175,7 @@ def create_app(database, port=PORT, token=None, control_factory=Control):
         control = app.state.control
         discovery = "stopped" if app.state.listener.done() else control.discovery
         return {"service": "switcher-local", "version": VERSION, "discovery": discovery,
-                "ready": discovery == "listening", "storage_error": control.storage_error,
+                "ready": discovery == "listening" or preflight, "storage_error": control.storage_error,
                 "discovery_restarts": control.discovery_restarts}
 
     @app.get("/api/devices")

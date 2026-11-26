@@ -146,8 +146,9 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
         controller.changed()
 
     @app.get("/api/health")
+    @app.get("/health/homehub", include_in_schema=False)
     async def health():
-        return {"version": VERSION, "timezone": "Asia/Jerusalem", **service_health(store, workers),
+        return {"service": "tadiran-climate", "version": VERSION, "timezone": "Asia/Jerusalem", **service_health(store, workers),
                 "online": sum(d["online"] for d in controller.devices()), "websocket_clients": len(clients)}
 
     @app.get("/api/overview")

@@ -5,19 +5,22 @@ import { createDeviceService } from './device-service.mjs';
 import { cameraPresentation, presentationInput, saveCameraPresentation } from './camera-presentation.mjs';
 
 const host = '127.0.0.1';
-const port = Number(process.env.CAMERA_HUB_PORT || 38732);
+const port = Number(process.env.CAMERA_HUB_PORT || 38737);
 const origin = 'http://' + host + ':' + port;
-const engine = 'http://127.0.0.1:38736';
+const engine = 'http://127.0.0.1:' + Number(process.env.CAMERA_GO2RTC_PORT || 38736);
+const home = 'http://127.0.0.1:' + Number(process.env.HOMEHUB_PORT || 38732);
+const version = process.env.HOMEHUB_RELEASE_VERSION || '1.0.0';
 const assets = new Map([
-  ['/', ['home.html', 'text/html']],
   ['/cameras/', ['cameras.html', 'text/html']],
   ['/cameras/recordings/', ['recordings.html', 'text/html']],
   ['/assets/style.css', ['style.css', 'text/css']],
+  ['/assets/base.css', ['base.css', 'text/css']],
+  ['/assets/theme.js', ['theme.js', 'text/javascript']],
   ['/assets/icons.svg', ['icons.svg', 'image/svg+xml']],
   ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
-  ['/assets/home.js', ['home.js', 'text/javascript']],
   ['/assets/cameras.js', ['cameras.js', 'text/javascript']],
   ['/assets/camera-theme.js', ['camera-theme.js', 'text/javascript']],
+  ['/assets/browser-state.js', ['browser-state.js', 'text/javascript']],
   ['/assets/mse-player.js', ['mse-player.js', 'text/javascript']],
   ['/assets/camera-tools.js', ['camera-tools.js', 'text/javascript']],
   ['/assets/recording-player.js', ['recording-player.js', 'text/javascript']],
@@ -31,7 +34,7 @@ const securityHeaders = {
   'Content-Security-Policy': [
     "default-src 'none'", "script-src 'self'", "style-src 'self'",
     "img-src 'self' data:", "font-src 'self'", "media-src 'self' blob:",
-    "connect-src 'self' ws://" + host + ':' + port, "frame-ancestors 'none'",
+    "connect-src 'self' ws://" + host + ':' + port, 'frame-src ' + home, "frame-ancestors 'none'",
     "base-uri 'none'", "form-action 'none'",
   ].join('; '),
   'Cross-Origin-Resource-Policy': 'same-origin',
@@ -79,7 +82,7 @@ async function serviceHealth() {
     deviceService.health(),
   ]);
   const ready = go2rtc.available && streamsReadable && device.available && device.manifestVerified;
-  return { service: 'camera-hub', ready, status: ready ? 'ready' : 'degraded',
+  return { service: 'camera-hub', version, processId: process.pid, ready, status: ready ? 'ready' : 'degraded',
     go2rtc: { ...go2rtc, streamsReadable }, device, build };
 }
 
@@ -138,6 +141,13 @@ const server = createServer(async (req, res) => {
     if (!['GET', 'HEAD'].includes(req.method)) return send(res, 405);
     if (path === '/health/live') return send(res, 200, 'application/json', JSON.stringify({ service: 'camera-hub' }));
     if (path === '/health') return send(res, 200, 'application/json', JSON.stringify(await serviceHealth()));
+    if (path === '/assets/runtime.js') {
+      return send(res, 200, 'text/javascript', 'export const home = ' + JSON.stringify(home) + ';');
+    }
+    if (path === '/') {
+      res.writeHead(302, { ...securityHeaders, Location: home + '/' }).end();
+      return;
+    }
     if (path === '/cameras') {
       res.writeHead(308, { ...securityHeaders, Location: '/cameras/' }).end();
       return;
@@ -159,7 +169,13 @@ const server = createServer(async (req, res) => {
     const asset = assets.get(path);
     if (!asset) return send(res, 404);
     const [file, type] = asset;
-    return send(res, 200, type, await readFile(new URL('./public/' + file, import.meta.url)));
+    const content = await readFile(new URL('./public/' + file, import.meta.url)).catch(error => {
+      if (error.code === 'ENOENT' && ['base.css', 'theme.js'].includes(file)) {
+        return readFile(new URL('../../shared/ui/' + file, import.meta.url));
+      }
+      throw error;
+    });
+    return send(res, 200, type, content);
   } catch {
     return send(res, 503, 'application/json', '{"error":"unavailable"}');
   }

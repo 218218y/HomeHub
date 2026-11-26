@@ -4,8 +4,9 @@ const os = require('node:os');
 const { existsSync } = require('node:fs');
 const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
 
-const origin = 'http://127.0.0.1:' + (process.env.CAMERA_HUB_PORT || 38732);
-const go2rtc = 'http://127.0.0.1:38736';
+const origin = 'http://127.0.0.1:' + (process.env.CAMERA_HUB_PORT || 38737);
+const go2rtc = 'http://127.0.0.1:' + (process.env.CAMERA_GO2RTC_PORT || 38736);
+const home = 'http://127.0.0.1:' + (process.env.HOMEHUB_PORT || 38732);
 const browserPath = process.env.BROWSER_PATH || [
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -54,16 +55,16 @@ async function consumerCounts(names) {
     let streamConnections = 0;
     page.on('pageerror', () => { pageErrors++; });
     page.on('websocket', socket => { if (new URL(socket.url()).pathname === '/stream') streamConnections++; });
-    await page.goto(origin + '/');
+    await page.goto(home + '/');
     await page.getByRole('heading', { name: 'מצלמות', exact: true }).waitFor();
     assert.equal(await page.locator('.home-title, .sitebar').count(), 0);
     assert.ok((await page.locator('.app-camera').boundingBox()).y < 40);
-    assert.equal(await page.locator('.app-vacuum').getAttribute('href'), 'http://127.0.0.1:38731/');
+    assert.equal(await page.locator('.app-vacuum').getAttribute('href'), '/apps/dreame');
     await page.getByRole('button', { name: 'מעבר למצב בהיר' }).click();
     await page.reload();
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
     if (process.env.CAMERA_CAPTURE_LAYOUT) {
-      await page.waitForFunction(() => document.querySelector('#camera-count').textContent.includes('וידאו'));
+      await page.waitForFunction(() => document.querySelector('.app-camera .home-status').textContent.length > 0);
       await page.screenshot({ path: path.join(os.tmpdir(), 'camera-hub-home.png') });
     }
     await page.locator('.app-camera').click();

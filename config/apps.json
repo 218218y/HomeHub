@@ -1,0 +1,14 @@
+{
+  "apiVersion": 1,
+  "node": { "version": "24.22.2", "sha256": "1c331340fa6cac5e4294725959070a143fa0507195a78ad77eed7943f719aac9" },
+  "ports": { "hub": 38732, "camera": 38737, "dreame": 38731, "climate": 38733, "lighting": 38734, "switcher": 38735, "go2rtc": 38736, "rtsp": 8554, "webrtc": 8555 },
+  "apps": {
+    "hub": { "label": "מרכז הבית", "adapter": "node", "entry": "server.mjs", "page": "/", "health": "/health", "service": "homehub" },
+    "camera": { "label": "מצלמות", "adapter": "node", "entry": "server.mjs", "page": "/cameras/", "health": "/health", "service": "camera-hub", "ready": "ready" },
+    "dreame": { "label": "Dreame", "adapter": "rust", "entry": "DreameBridge.exe", "page": "/", "health": "/health", "service": "dreame-bridge" },
+    "climate": { "label": "מזגנים", "adapter": "python", "entry": "TadiranClimate.exe", "page": "/", "health": "/health/homehub", "service": "tadiran-climate", "ready": "running", "database": "climate.sqlite3" },
+    "lighting": { "label": "תאורה", "adapter": "python", "entry": "HomeLighting.exe", "page": "/", "health": "/health", "service": "lighting-diagnostics", "ready": "running", "database": "lighting.sqlite3" },
+    "switcher": { "label": "Switcher", "adapter": "python", "entry": "SwitcherLocal.exe", "page": "/", "health": "/health", "service": "switcher-local", "ready": "ready", "database": "switcher.sqlite3" }
+  },
+  "go2rtc": { "version": "1.9.15", "sha256": "994aa42768d2d6e1bbcf561c85bf9c46cafa705a90a13537cd38be2faee287de", "entry": "go2rtc.exe" }
+}

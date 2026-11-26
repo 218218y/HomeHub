@@ -35,11 +35,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/build.ps1
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File Start.ps1
 ```
 
-הפקודות רצות מתיקיית `climate` העצמאית. הקובץ הארוז נוצר תחת `artifacts`, והאריח בדף הבית משתמש באותה כתובת HTTP. הבנייה מאמתת את מניפסט התזמונים לפני התקנת החבילה. המקור המוסמך נמצא בפרויקט המזגנים תחת packages/local_home. אחרי שינוי בחבילה והעלאת גרסתה, הריצו את הסנכרון מתוך פרויקט המזגנים והכניסו את השינויים לשני המאגרים.
-
-```powershell
-.\.venv\Scripts\python.exe packages/local_home/verify_snapshot.py --sync-lighting
-```
+הפקודות רצות מתוך תיקיית האפליקציה במאגר HomeHub. מקור חבילת התזמונים נמצא ב־../../shared/python/local_home ומשותף למזגנים ולתאורה.
 
 להרצת הבדיקות התקינו `httpx==0.28.1` בסביבת הפיתוח והריצו `.venv/Scripts/python.exe -m unittest discover -s tests -v`.
 

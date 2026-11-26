@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 
-const directory = new URL('./local/', import.meta.url);
+import { dataDirectory as directory } from './runtime-paths.mjs';
 const file = new URL('camera-presentation.json', directory);
 const text = value => typeof value === 'string' && value.length <= 80 && !/[\u0000-\u001f\u007f]/u.test(value);
 let writes = Promise.resolve();

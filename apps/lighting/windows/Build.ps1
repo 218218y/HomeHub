@@ -1,9 +1,9 @@
 [CmdletBinding()]
-param([ValidatePattern('^\.update-[0-9a-f]{32}$')][string]$StageName)
+param([ValidatePattern('^\.update-[0-9a-f]{32}$')][string]$StageName, [string]$BundleDirectory)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$common = Join-Path $root 'packages\local_home'
+$common = Join-Path $root '../../shared/python/local_home'
 $python = Join-Path $root '.venv\Scripts\python.exe'
 $release = Join-Path $root 'dist'
 $work = Join-Path $root 'build'
@@ -13,7 +13,8 @@ try {
     try { $held = $buildLock.WaitOne(0) }
     catch [Threading.AbandonedMutexException] { $held = $true }
     if (!$held) { throw 'Another lighting build is already in progress.' }
-    if ($StageName) { $release = Join-Path $release $StageName }
+    if ($BundleDirectory) { $release = [IO.Path]::GetFullPath($BundleDirectory) }
+    elseif ($StageName) { $release = Join-Path $release $StageName }
     else {
         $exe = Join-Path $release 'HomeLighting\HomeLighting.exe'
         if (Get-Process -Name HomeLighting -ErrorAction SilentlyContinue | Where-Object Path -eq $exe) {
@@ -25,8 +26,6 @@ try {
         python -m venv (Join-Path $root '.venv')
         if ($LASTEXITCODE) { throw 'Could not create the Python environment.' }
     }
-    & $python (Join-Path $common 'verify_snapshot.py')
-    if ($LASTEXITCODE) { throw 'The scheduler source snapshot failed verification.' }
     & $python -m pip install -r (Join-Path $root 'requirements.txt') $common pyinstaller==6.22.3 pywin32==312
     if ($LASTEXITCODE) { throw 'Could not install build dependencies.' }
     $version = & $python -c "import sys; sys.path.insert(0, sys.argv[1]); from run import VERSION; print(VERSION)" $root
@@ -38,7 +37,7 @@ try {
     & $python -m PyInstaller @arguments
     if ($LASTEXITCODE) { throw 'Could not build Home Lighting.' }
     $bundle = Join-Path $release 'HomeLighting'
-    Copy-Item (Join-Path $PSScriptRoot 'Install.ps1'), (Join-Path $PSScriptRoot 'Install.cmd'), (Join-Path $root 'README.md'), (Join-Path $root 'COMPATIBILITY.md') -Destination $bundle
+    if (!$BundleDirectory) { Copy-Item (Join-Path $PSScriptRoot 'Install.ps1'), (Join-Path $PSScriptRoot 'Install.cmd'), (Join-Path $root 'README.md'), (Join-Path $root 'COMPATIBILITY.md') -Destination $bundle }
     Set-Content -LiteralPath (Join-Path $bundle 'release-version.txt') -Value $version -Encoding ASCII
     $licenses = Join-Path $bundle 'licenses'
     New-Item -ItemType Directory -Force -Path $licenses | Out-Null
@@ -46,6 +45,7 @@ try {
         $source = Join-Path $metadata.FullName 'licenses'
         if (Test-Path $source) { Copy-Item -LiteralPath $source -Destination (Join-Path $licenses $metadata.BaseName) -Recurse -Force }
     }
+    if ($BundleDirectory) { return }
     $archive = Join-Path (Join-Path $root 'dist') ('HomeLighting-{0}-win-x64.zip' -f $version)
     Compress-Archive -Path $bundle -DestinationPath $archive -Force
     Write-Output $archive

@@ -3,6 +3,7 @@ import { attachZoom } from './video-zoom.js';
 import { bindMove, createArchive } from './camera-tools.js';
 import { checked } from './recording-player.js';
 import { claimArchive, watchArchives } from './archive-presence.js';
+import { browserState } from './browser-state.js';
 
 const byId = id => document.getElementById(id);
 const grid = byId('camera-grid');
@@ -17,6 +18,7 @@ const policies = new Set(['balanced', 'keep', 'economy']);
 const defaultPreferences = () => ({ columns: 'auto', order: [], large: new Set(), policy: 'balanced', volume: 100,
   resumeSelection: false, selected: new Set(), layouts: [] });
 const layoutLimit = 6;
+await browserState;
 const preferences = readPreferences();
 let order = [];
 let focusId;

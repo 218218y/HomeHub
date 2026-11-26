@@ -1,0 +1,98 @@
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { rpc } from './rpc.mjs';
+
+const port = Number(process.env.HOMEHUB_PORT || 38732);
+const origin = 'http://127.0.0.1:' + port;
+const cameraOrigin = 'http://127.0.0.1:' + Number(process.env.HOMEHUB_CAMERA_PORT || 38737);
+const routes = {
+  '/': ['index.html', 'text/html'],
+  '/manage/': ['manage.html', 'text/html'],
+  '/assets/style.css': ['style.css', 'text/css'],
+  '/assets/base.css': ['base.css', 'text/css'],
+  '/assets/manage.css': ['manage.css', 'text/css'],
+  '/assets/icons.svg': ['icons.svg', 'image/svg+xml'],
+  '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
+  '/assets/theme.js': ['theme.js', 'text/javascript'],
+  '/assets/home.js': ['home.js', 'text/javascript'],
+  '/assets/manage.js': ['manage.js', 'text/javascript'],
+  '/camera-browser-state': ['camera-browser-state.html', 'text/html'],
+  '/assets/camera-browser-state.js': ['camera-browser-state.js', 'text/javascript'],
+};
+const defaults = { dreame: 38731, climate: 38733, lighting: 38734, switcher: 38735 };
+const appPorts = { ...defaults, ...JSON.parse(process.env.HOMEHUB_APP_PORTS || '{}') };
+const pageRequests = new Set(['/', '/manage/', '/cameras', '/cameras/', '/cameras/recordings', '/cameras/recordings/']);
+const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
+  "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors ";
+const headers = {
+  'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+  'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': csp + "'none'",
+};
+
+function json(res, code, value) {
+  res.writeHead(code, { ...headers, 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(value));
+}
+function redirect(res, target) {
+  res.writeHead(302, { ...headers, Location: target }).end();
+}
+function call(command, args, timeout = 10000) {
+  return rpc(process.env.HOMEHUB_PIPE, process.env.HOMEHUB_WEB_TOKEN, command, args, timeout);
+}
+
+createServer(async (req, res) => {
+  const get = req.method === 'GET' || req.method === 'HEAD';
+  let url;
+  try { url = new URL(req.url, origin); }
+  catch { return json(res, 400, { error: 'invalidUrl' }); }
+  const path = url.pathname;
+  const appLink = /^\/apps\/(dreame|climate|lighting|switcher)$/.exec(path);
+  const foreign = ['cross-site', 'same-site'].includes(req.headers['sec-fetch-site']);
+  const transfer = (path === '/camera-browser-state' && get && req.headers['sec-fetch-dest'] === 'iframe') ||
+    (path === '/assets/camera-browser-state.js' && get && req.headers['sec-fetch-dest'] === 'script');
+  if (req.headers.host !== '127.0.0.1:' + port ||
+      (req.headers.origin && req.headers.origin !== origin) ||
+      (foreign && !transfer && !(get && req.headers['sec-fetch-mode'] === 'navigate' && (pageRequests.has(path) || appLink)))) {
+    return json(res, 403, { error: 'forbidden' });
+  }
+  try {
+    if (get && path === '/health') {
+      return json(res, 200, {
+        service: 'homehub', processId: process.pid, version: process.env.HOMEHUB_RELEASE_VERSION || '1.0.0',
+      });
+    }
+    if (get && path.startsWith('/cameras') && pageRequests.has(path)) {
+      const destination = path.startsWith('/cameras/recordings') ? '/cameras/recordings/' : '/cameras/';
+      return redirect(res, cameraOrigin + destination + url.search);
+    }
+    if (get && appLink) return redirect(res, 'http://127.0.0.1:' + appPorts[appLink[1]] + '/');
+    if (get && path === '/api/v1/system/status') return json(res, 200, await call('status', []));
+    if (get && path === '/api/v1/system/apps') {
+      const result = await call('status', []);
+      return json(res, 200, { apiVersion: 1, apps: result.apps.map(({ id, label, url }) => ({ id, label, url })) });
+    }
+    if (get && path === '/api/v1/system/events') return json(res, 200, await call('events', []));
+    if (get && path === '/api/v1/system/backups') return json(res, 200, await call('backups', []));
+    const action = /^\/api\/v1\/system\/apps\/(camera|dreame|climate|lighting|switcher)\/(start|stop|restart|rollback)$/.exec(path);
+    const restore = /^\/api\/v1\/system\/backups\/([a-f0-9]{32})\/(camera|dreame|climate|lighting|switcher)\/restore$/.exec(path);
+    if (req.method === 'POST' && (action || restore || path === '/api/v1/system/backups')) {
+      if (req.headers.origin !== origin || req.headers['x-homehub-client'] !== 'management') {
+        return json(res, 403, { error: 'forbidden' });
+      }
+      const result = action ? await call(action[2], [action[1]], 120000)
+        : restore ? await call('restore', [restore[2], restore[1]], 120000)
+        : await call('backup', ['all'], 120000);
+      return json(res, 200, result);
+    }
+    if (!get || !Object.hasOwn(routes, path)) return json(res, 404, { error: 'notFound' });
+    const [file, type] = routes[path];
+    const asset = await readFile(new URL('./frontend/' + file, import.meta.url));
+    res.writeHead(200, {
+      ...headers, ...(path === '/camera-browser-state' ? { 'Content-Security-Policy': csp + cameraOrigin } : {}),
+      'Content-Type': type + '; charset=utf-8',
+    });
+    res.end(req.method === 'HEAD' ? undefined : asset);
+  } catch {
+    return json(res, 503, { error: 'unavailable' });
+  }
+}).listen(port, '127.0.0.1');

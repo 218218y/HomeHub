@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111417">
+  <title>ניהול מערכת | מרכז הבית</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/base.css">
+  <link rel="stylesheet" href="/assets/style.css">
+  <link rel="stylesheet" href="/assets/manage.css">
+  <script type="module" src="/assets/theme.js"></script>
+  <script type="module" src="/assets/manage.js"></script>
+</head>
+<body class="home-page">
+  <main class="system-main">
+    <header class="system-header">
+      <div><a href="/">מרכז הבית</a><h1>ניהול מערכת</h1></div>
+      <button type="button" class="icon-button theme-toggle" aria-label="מעבר למצב בהיר"><svg aria-hidden="true"><use href="/assets/icons.svg#sun"></use></svg></button>
+    </header>
+    <p id="feedback" role="status"></p>
+    <section aria-labelledby="services-title">
+      <h2 id="services-title">רכיבים</h2>
+      <div id="services" class="system-grid"><p>טוען מצב רכיבים…</p></div>
+    </section>
+    <div class="system-grid system-details">
+      <section class="system-panel" aria-labelledby="backups-title">
+        <h2 id="backups-title">גיבויים</h2>
+        <button class="button" id="backup" type="button">גבה את המערכת</button>
+        <ul class="system-feed" id="backups"></ul>
+      </section>
+      <section class="system-panel" aria-labelledby="events-title">
+        <h2 id="events-title">יומן פעולות</h2>
+        <ul class="system-feed" id="events"></ul>
+      </section>
+    </div>
+    <a href="/api/v1/system/status" download="homehub-status.json">הורדת מצב המערכת</a>
+  </main>
+  <template id="service-template">
+    <article class="system-panel">
+      <div class="panel-title"><h3><a></a></h3><span class="status-text"></span></div>
+      <dl class="service-meta"></dl>
+      <div class="service-actions">
+        <button type="button" class="button" data-action="start">הפעל</button>
+        <button type="button" class="button" data-action="stop">עצור</button>
+        <button type="button" class="button" data-action="restart">הפעל מחדש</button>
+        <button type="button" class="button" data-action="rollback">חזור לגרסה הקודמת</button>
+      </div>
+    </article>
+  </template>
+</body>
+</html>

@@ -1,0 +1,8 @@
+/artifacts/
+/homehub.local.json
+/.test-state/
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+/apps/switcher/build/

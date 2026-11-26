@@ -39,6 +39,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=PORT)
     parser.add_argument("--data", type=Path, default=Path(os.environ["LOCALAPPDATA"]) / "SwitcherLocal")
+    parser.add_argument("--homehub-preflight", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     args.data.mkdir(parents=True, exist_ok=True)
     with (args.data / "engine.lock").open("a+b") as lock:
@@ -47,7 +48,8 @@ def main():
         handler = RotatingFileHandler(args.data / "service.log", maxBytes=512 * 1024, backupCount=2, encoding="utf-8")
         logging.basicConfig(level=logging.INFO, handlers=[handler])
         logging.getLogger("aioswitcher").setLevel(logging.WARNING)
-        app = create_app(args.data / "switcher.sqlite3", args.port, os.environ.get("SWITCHER_TOKEN"))
+        app = create_app(args.data / "switcher.sqlite3", args.port, os.environ.get("SWITCHER_TOKEN"),
+                         preflight=args.homehub_preflight)
         server = uvicorn.Server(uvicorn.Config(
             app, host="127.0.0.1", port=args.port, workers=1, proxy_headers=False,
             log_config=None, access_log=False, ws="none", timeout_graceful_shutdown=14,

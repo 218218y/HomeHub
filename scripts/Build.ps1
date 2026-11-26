@@ -1,0 +1,125 @@
+[CmdletBinding()]
+param(
+    [string]$Component = 'all',
+    [string]$Go2RtcBinary = $env:HOMEHUB_GO2RTC_BINARY,
+    [string]$NodeBinary
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$registry = Get-Content -LiteralPath "$root/config/apps.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$apps = @($registry.apps.PSObject.Properties.Name)
+$components = if ($Component -eq 'all') { @('platform') + $apps } else { @($Component) }
+if (!$NodeBinary) { $NodeBinary = (Get-Command node.exe).Source }
+$NodeBinary = (Resolve-Path -LiteralPath $NodeBinary).Path
+$nodeVersion = & $NodeBinary -p 'process.platform==="win32" && process.arch==="x64" && /^24\./.test(process.versions.node) && process.versions.node'
+if ($LASTEXITCODE -or $nodeVersion -eq 'false') { throw 'Use Node.js 24 for Windows x64.' }
+$artifacts = Join-Path $root 'artifacts'
+New-Item -ItemType Directory -Path $artifacts -Force | Out-Null
+
+function CheckExit([string]$step) {
+    if ($LASTEXITCODE) { throw "$step exited with $LASTEXITCODE." }
+}
+foreach ($id in $components) {
+    if (($id -ne 'platform') -and ($apps -notcontains $id)) { throw "Unknown component $id." }
+    $id = $id.ToLowerInvariant()
+    $mutex = [Threading.Mutex]::new($false, "Local\HomeHub-build-$id")
+    $locked = $false
+    try {
+        try { $locked = $mutex.WaitOne(0) }
+        catch [Threading.AbandonedMutexException] { $locked = $true }
+        if (!$locked) { throw "A build for $id is already running." }
+        $build = [guid]::NewGuid().ToString('N')
+        $stage = Join-Path $artifacts ".build-$id-$build"
+        $bundle = Join-Path $stage $id
+        New-Item -ItemType Directory -Path $bundle -Force | Out-Null
+        $source = Join-Path $root "apps/$id"
+        $version = '1.0.0'
+        switch ($id) {
+            'platform' {
+                if (($nodeVersion -ne $registry.node.version) -or
+                    ((Get-FileHash -LiteralPath $NodeBinary -Algorithm SHA256).Hash -ne $registry.node.sha256)) {
+                    throw "The platform bundle requires the pinned official Node.js $($registry.node.version) binary."
+                }
+                Copy-Item -LiteralPath $NodeBinary -Destination (Join-Path $bundle 'node.exe')
+                Copy-Item -Path "$root/platform/*.mjs" -Exclude 'seal-build.mjs' -Destination $bundle
+                Copy-Item -LiteralPath "$root/config/apps.json","$root/scripts/Watch.ps1","$root/shared/licenses/node-LICENSE.txt" -Destination $bundle
+                Set-Content -LiteralPath (Join-Path $bundle 'node-version.txt') -Value $nodeVersion -Encoding ASCII
+            }
+            'hub' {
+                Copy-Item -LiteralPath "$root/hub/server.mjs","$root/hub/frontend","$root/platform/rpc.mjs" -Destination $bundle -Recurse
+                Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/theme.js","$root/apps/camera/public/icons.svg","$root/apps/camera/public/favicon.svg" -Destination "$bundle/frontend"
+            }
+            'camera' {
+                if (!$Go2RtcBinary) { throw 'Set HOMEHUB_GO2RTC_BINARY or supply -Go2RtcBinary with the pinned go2rtc executable.' }
+                $Go2RtcBinary = (Resolve-Path -LiteralPath $Go2RtcBinary).Path
+                if ((Get-FileHash -LiteralPath $Go2RtcBinary -Algorithm SHA256).Hash -ne $registry.go2rtc.sha256) {
+                    throw 'go2rtc SHA256 does not match config/apps.json.'
+                }
+                $binaryDir = Join-Path $stage 'camera-tool'
+                & "$source/Build-DeviceTool.ps1" -RuntimeDirectory $binaryDir
+                New-Item -ItemType Directory -Path "$bundle/build","$bundle/local" | Out-Null
+                Copy-Item -Path "$source/*.mjs" -Destination $bundle
+                Copy-Item -LiteralPath "$source/public" -Destination $bundle -Recurse
+                Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/theme.js" -Destination "$bundle/public"
+                Copy-Item -LiteralPath "$source/build/bridge-source.json" -Destination "$bundle/build"
+                Copy-Item -LiteralPath "$binaryDir/camera-device.exe","$binaryDir/camera-device.json" -Destination "$bundle/local"
+                Copy-Item -LiteralPath $Go2RtcBinary -Destination "$bundle/$($registry.go2rtc.entry)"
+                Copy-Item -LiteralPath "$root/shared/licenses/go2rtc-LICENSE.txt","$root/shared/licenses/XiaomiViewer-LICENSE.txt" -Destination $bundle
+            }
+            'dreame' {
+                & "$source/scripts/build.ps1"
+                $bridge = Join-Path $source 'target/release/DreameBridge.exe'
+                $version = & $bridge --version
+                CheckExit 'Dreame version'
+                Copy-Item -LiteralPath $bridge,"$source/dist","$source/licenses" -Destination $bundle -Recurse
+            }
+            { $_ -in 'climate','lighting','switcher' } {
+                $freeze = Join-Path $stage 'freeze'
+                $builder = if ($id -eq 'switcher') { "$source/Build.ps1" } else { "$source/windows/Build.ps1" }
+                & $builder -BundleDirectory $freeze
+                $python = Join-Path $source '.venv/Scripts/python.exe'
+                Push-Location $source
+                try {
+                    $module = @{ climate = 'backend.app'; lighting = 'run'; switcher = 'application' }[$id]
+                    $version = & $python -c "from $module import VERSION; print(VERSION)"
+                    CheckExit 'Python application version'
+                } finally { Pop-Location }
+                $entry = $registry.apps.$id.entry -replace '\.exe$',''
+                Get-ChildItem -LiteralPath "$freeze/$entry" -Force | Copy-Item -Destination $bundle -Recurse
+                if ($id -eq 'switcher') {
+                    New-Item -ItemType Directory -Path "$bundle/licenses" | Out-Null
+                    Get-ChildItem -Path "$source/.venv/Lib/site-packages" -Directory -Filter '*.dist-info' | ForEach-Object {
+                        $license = Join-Path $_.FullName 'licenses'
+                        if (Test-Path -LiteralPath $license) {
+                            Copy-Item -LiteralPath $license -Destination (Join-Path "$bundle/licenses" $_.Name) -Recurse
+                        }
+                    }
+                }
+            }
+        }
+        if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid build version for $id." }
+        & $NodeBinary "$root/platform/seal-build.mjs" $id $version $build $bundle
+        CheckExit 'Package manifest'
+        $releasePath = Join-Path $artifacts "$id-$build"
+        Move-Item -LiteralPath $bundle -Destination $releasePath
+        $archive = "$releasePath.zip"
+        & tar.exe -a -cf "$stage/package.zip" -C $releasePath .
+        CheckExit 'Package archive'
+        Move-Item -LiteralPath "$stage/package.zip" -Destination $archive
+        $archiveHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+        [IO.File]::WriteAllText("$archive.sha256", "$archiveHash  $(Split-Path -Leaf $archive)" + [Environment]::NewLine)
+        $pointer = Join-Path $artifacts "$id.latest"
+        [IO.File]::WriteAllText("$stage/latest", (Split-Path -Leaf $releasePath))
+        if (Test-Path -LiteralPath $pointer) { [IO.File]::Replace("$stage/latest", $pointer, [NullString]::Value) }
+        else { [IO.File]::Move("$stage/latest", $pointer) }
+        $scratch = Get-Item -LiteralPath $stage
+        if ($scratch.Parent.FullName -eq [IO.Path]::GetFullPath($artifacts) -and
+            $scratch.Name -ceq ".build-$id-$build" -and !($scratch.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            Remove-Item -LiteralPath $scratch.FullName -Recurse -Force
+        }
+        Write-Output "Built $id $version at $archive"
+    } finally {
+        if ($locked) { $mutex.ReleaseMutex() }
+        $mutex.Dispose()
+    }
+}

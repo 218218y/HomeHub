@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { existsSync } = require('node:fs');
 const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
 
-const origin = 'http://127.0.0.1:' + (process.env.CAMERA_HUB_PORT || 38732);
+const origin = 'http://127.0.0.1:' + (process.env.CAMERA_HUB_PORT || 38737);
 const executablePath = process.env.BROWSER_PATH || [
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
