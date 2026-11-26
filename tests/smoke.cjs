@@ -5,7 +5,7 @@ const { existsSync } = require('node:fs');
 const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
 
 const origin = 'http://127.0.0.1:' + (process.env.CAMERA_HUB_PORT || 38732);
-const go2rtc = 'http://127.0.0.1:1984';
+const go2rtc = 'http://127.0.0.1:38736';
 const browserPath = process.env.BROWSER_PATH || [
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',

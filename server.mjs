@@ -6,7 +6,7 @@ import { createDeviceService } from './device-service.mjs';
 const host = '127.0.0.1';
 const port = Number(process.env.CAMERA_HUB_PORT || 38732);
 const origin = 'http://' + host + ':' + port;
-const engine = 'http://127.0.0.1:1984';
+const engine = 'http://127.0.0.1:38736';
 const assets = new Map([
   ['/', ['home.html', 'text/html']],
   ['/cameras/', ['cameras.html', 'text/html']],
@@ -123,6 +123,7 @@ const server = createServer(async (req, res) => {
     const path = url.pathname;
     if (await deviceService.handle(req, res, url)) return;
     if (!['GET', 'HEAD'].includes(req.method)) return send(res, 405);
+    if (path === '/health/live') return send(res, 200, 'application/json', JSON.stringify({ service: 'camera-hub' }));
     if (path === '/health') return send(res, 200, 'application/json', JSON.stringify(await serviceHealth()));
     if (path === '/cameras') {
       res.writeHead(308, { ...securityHeaders, Location: '/cameras/' }).end();

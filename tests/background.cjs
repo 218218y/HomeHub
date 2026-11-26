@@ -58,7 +58,7 @@ async function assertContinuous(page, ids) {
     const page = context.pages()[0];
     session = await context.newCDPSession(page);
     const { cameras } = await (await fetch(origin + '/api/cameras')).json();
-    const streams = await (await fetch('http://127.0.0.1:1984/api/streams')).json();
+    const streams = await (await fetch('http://127.0.0.1:38736/api/streams')).json();
     const ids = cameras.filter(camera => !streams[camera.name]?.consumers?.length).slice(0, 3).map(camera => camera.id);
     assert.ok(ids.length, 'No idle camera available for a background playback check');
     let connections = 0;
