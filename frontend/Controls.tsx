@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, ArrowUp, ArrowUpLeft, CircleDot, CircleGauge, Clock3, Droplet, Fan, GripVertical, Headphones, Leaf, Minus, MoveHorizontal, MoveVertical, Plus, Power, Snowflake, Sparkles, Star, Sun, Thermometer, X, Zap } from 'lucide-react';
+import { ArrowUpLeft, CircleGauge, Clock3, Crosshair, Droplet, Fan, GripVertical, Headphones, Leaf, Minus, MoveHorizontal, MoveVertical, Plus, Power, ScanLine, Snowflake, Sparkles, Star, Sun, Thermometer, X, Zap } from 'lucide-react';
 import { actionLabel, clock, fans, modes, type Action, type Device, type Schedule } from './api';
 
 export function Modal({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
@@ -24,6 +24,9 @@ export function DeviceCard({ device: d, list, pending, power, show, showSchedule
   const unit = d.state.fahrenheit ? '°F' : '°';
   return <article className={`device-card ${list ? 'compact' : ''} ${!d.online ? 'offline' : ''}`}
     data-tone={active && d.online ? d.state.mode === 4 ? 'warm' : 'cool' : 'idle'}
+    onClick={event => {
+      if (event.target instanceof Element && !event.target.closest('button, a')) show();
+    }}
     onDragOver={e => { if (reorder) e.preventDefault(); }} onDrop={reorder?.drop}>
     <div className="device-top">
       <button className="device-name" onClick={show}>
@@ -41,7 +44,7 @@ export function DeviceCard({ device: d, list, pending, power, show, showSchedule
     <div className="device-readings">
       <button className="temperature" onClick={show} title="טמפרטורת יעד"><bdi>{d.state.temperature === undefined ? '—' : `${d.state.temperature}${unit}`}</bdi><small>טמפרטורת יעד</small></button>
       <div className="reading-details">
-        <span><ModeIcon size={15} />{active ? modes[Number(d.state.mode)] || 'פועל' : d.state.power === 0 ? 'כבוי' : 'מצב לא ידוע'}</span>
+        <span><ModeIcon size={15} />{active ? modes[Number(d.state.mode)] || 'פועל' : d.state.power === 0 ? 'מיזוג כבוי' : 'מצב לא ידוע'}</span>
         {d.state.room !== undefined && <span><Thermometer size={15} /><bdi>{String(d.state.room)}°</bdi> בחדר</span>}
         {d.state.fan !== undefined && <span><Fan size={15} />{fans[Number(d.state.fan)] || '—'}</span>}
       </div>
@@ -61,33 +64,39 @@ const switches = { sleep: 'שינה', display: 'תצוגה', energy: 'חיסכו
 const horizontal = ['ברירת מחדל', 'תנועה מלאה', 'שמאל קיצוני', 'שמאל', 'מרכז', 'ימין', 'ימין קיצוני'];
 const vertical = ['ברירת מחדל', 'תנועה מלאה', 'עליון', 'עליון־אמצעי', 'מרכז', 'תחתון־אמצעי', 'תחתון',
   'תנועה עליונה', 'תנועה מרכזית־עליונה', 'תנועה מרכזית', 'תנועה מרכזית־תחתונה', 'תנועה תחתונה'];
-const angles = [-56, -28, 0, 28, 56];
 
 function SwingPicker({ axis, selected, disabled, change }: {
   axis: 'vertical' | 'horizontal'; selected: number; disabled: boolean; change: (value: number) => void;
 }) {
   const isVertical = axis === 'vertical';
   const labels = isVertical ? vertical : horizontal;
-  const directions = (values: number[]) => values.map((value, index) => {
-    const Icon = isVertical ? ArrowRight : ArrowUp;
-    return <button type="button" key={value} title={labels[value]} aria-label={labels[value]} aria-pressed={selected === value} onClick={() => change(value)}>
-      {value >= 7
-        ? <span className="range-icon" aria-hidden="true"><ArrowRight size={12} style={{ rotate: `${angles[index] - 19}deg` }} /><ArrowRight size={12} style={{ rotate: `${angles[index] + 19}deg` }} /></span>
-        : <Icon size={18} aria-hidden="true" style={{ rotate: `${angles[index]}deg` }} />}
-    </button>;
-  });
   const Swing = isVertical ? MoveVertical : MoveHorizontal;
+  const selection = !labels[selected] ? -1 : selected < 2 ? selected : selected < 7 ? 2 : 3;
+  const modes = [
+    { label: 'ברירת מחדל', icon: Minus, value: 0 },
+    { label: 'סריקה מלאה', icon: Swing, value: 1 },
+    { label: 'זווית קבועה', icon: Crosshair, value: selection === 3 ? selected - 5 : 4 },
+    { label: 'סריקה חלקית', icon: ScanLine, value: selection === 2 ? selected + 5 : 9 },
+  ];
+  const first = selection === 3 ? 7 : 2;
   return <fieldset className="mode-picker swing-picker" disabled={disabled}>
     <legend>{isVertical ? 'תריס אנכי' : 'תריס אופקי'}</legend>
-    <div className="swing-options">
-      <div className="choice-row">
-        <button type="button" aria-pressed={selected === 0} title={labels[0]} aria-label={labels[0]} onClick={() => change(0)}><CircleDot size={18} aria-hidden="true" /></button>
-        <button type="button" aria-pressed={selected === 1} title={labels[1]} aria-label={labels[1]} onClick={() => change(1)}><Swing size={19} aria-hidden="true" /></button>
-      </div>
-      <div className="choice-row" dir="ltr">{directions([2, 3, 4, 5, 6])}</div>
-      {isVertical && <div className="choice-row" dir="ltr">{directions([7, 8, 9, 10, 11])}</div>}
+    <div className="swing-modes" data-axis={axis}>
+      {modes.slice(0, isVertical ? 4 : 3).map(({ label, icon: Icon, value }, index) =>
+        <button type="button" key={label} aria-pressed={selection === index} onClick={() => {
+          if (selection !== index) change(value);
+        }}><Icon size={17} aria-hidden="true" />{label}</button>)}
     </div>
-    <small className="swing-selection">{labels[selected] ?? 'מצב לא ידוע'}</small>
+    {selection >= 2 && labels[selected] && <div className="swing-position">
+      <div className="swing-steps" role="group" aria-label={selection === 3 ? 'טווח סריקה' : 'זווית התריס'} dir="ltr">
+        {labels.slice(first, first + 5).map((label, index) => {
+          const value = first + index;
+          return <button type="button" key={value} aria-pressed={selected === value} title={label} aria-label={label}
+            onClick={() => { if (selected !== value) change(value); }}><span aria-hidden="true" /></button>;
+        })}
+      </div>
+      <div className="swing-labels" dir="ltr"><span>{isVertical ? 'למעלה' : 'שמאל'}</span><b dir="auto">{labels[selected]}</b><span>{isVertical ? 'למטה' : 'ימין'}</span></div>
+    </div>}
   </fieldset>;
 }
 
@@ -134,10 +143,12 @@ export function DeviceControl({ d, pending, feedback, control, save, close }: {
       axis={axis} selected={Number(d.state[axis])} disabled={disabled} change={value => control({ [axis]: value })} />)}
     {(supports('health') || supports('clean') || Object.keys(switches).some(supports)) && <fieldset className="mode-picker" disabled={disabled}><legend>פונקציות נוספות</legend>
       {supports('health') && <button aria-pressed={d.state.health === 1} onClick={() => control({ health: d.state.health ? 0 : 1 })}><Leaf size={17} aria-hidden="true" />מצב בריאות</button>}
-      {supports('clean') && <button aria-pressed={d.state.clean === 1} onClick={() => control({ clean: d.state.clean ? 0 : 1 })}><Sparkles size={17} aria-hidden="true" />ניקוי עצמי</button>}
+      {supports('clean') && <button onClick={() => control({ clean: d.state.clean === 1 ? 0 : 1 })}>
+        <Sparkles size={17} aria-hidden="true" />{d.state.clean === 1 ? 'ביטול בקשת ניקוי' : 'בקשת ניקוי עצמי'}</button>}
       {Object.entries(switches).filter(([key]) => supports(key)).map(([key, label]) =>
         <button key={key} aria-pressed={Boolean(d.state[key])} onClick={() => control({ [key]: d.state[key] ? 0 : 1 })}>{label}</button>)}
     </fieldset>}
+    {supports('clean') && <p className="note">מצב מחזור <bdi>CL</bdi> שהופעל מהשלט אינו מופיע בדיווח הרשת שנבדק.</p>}
     <p className="note" role="status">{pending ? 'שולח פקודה וממתין לאימות…' : feedback}</p>
     {(d.state.timer_on || d.state.timer_off) ? <p className="note">טיימר פנימי פעיל
       {d.state.timer_on && d.state.timer_on_minutes ? ` · הפעלה בעוד ${d.state.timer_on_minutes} דקות` : ''}
