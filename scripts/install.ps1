@@ -17,6 +17,7 @@ $quietLauncher = Join-Path $target 'StartHidden.vbs'
 $startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'Dreame Web Control.lnk'
 $desktop = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Dreame Web Control.lnk'
 $scriptHost = Join-Path $env:SystemRoot 'System32\wscript.exe'
+$windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $taskName = 'Dreame Web Control ' + $identity.User.Value
 $port = if ($env:DREAME_PORT) { [int]$env:DREAME_PORT } else { 38731 }
@@ -81,6 +82,58 @@ function Write-Shortcut([string] $path, [string] $extra) {
     $shortcut.Save()
 }
 
+function Set-Integration {
+    if ($NoIntegration) { return }
+    if (!(Test-Path -LiteralPath $quietLauncher -PathType Leaf)) {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'StartHidden.vbs') -Destination $quietLauncher
+    }
+    Write-Shortcut $desktop ''
+    if (!$NoStartup -and (Select-String -LiteralPath $launcher -Pattern '\$Supervised' -Quiet)) {
+        try {
+            # The scheduled action owns the PowerShell supervisor process so stopping
+            # the task stops retries before an upgrade or uninstall replaces the files.
+            $action = New-ScheduledTaskAction -Execute $windowsPowerShell -WorkingDirectory $target -Argument (
+                '-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}" -Supervised -NoBrowser' -f $launcher)
+            $trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name
+            $principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Limited
+            $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) `
+                -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+            Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+            $registered = Get-ScheduledTask -TaskName $taskName
+            if ($registered.Actions.Execute -ne $windowsPowerShell -or $registered.Actions.Arguments -ne $action.Arguments -or
+                $registered.State -eq 'Disabled') { throw 'The registered task does not match the launcher.' }
+            if (!$NoLaunch) {
+                Start-ScheduledTask -TaskName $taskName
+                $supervised = $false
+                for ($attempt = 0; $attempt -lt 24; $attempt++) {
+                    $health = Invoke-RestMethod -Uri ($url + 'health') -TimeoutSec 2
+                    $task = Get-ScheduledTask -TaskName $taskName
+                    if ($task.State -eq 'Running' -and ($health.supervised -or
+                        $null -eq $health.PSObject.Properties['supervised'])) {
+                        $supervised = $true
+                        break
+                    }
+                    Start-Sleep -Milliseconds 250
+                }
+                if (!$supervised) { throw 'The task did not adopt the bridge.' }
+            }
+            if (Test-Path -LiteralPath $startup) { Remove-Item -LiteralPath $startup -Force }
+            return
+        } catch {
+            Write-Warning "Task Scheduler did not provide supervision. Using Startup: $($_.Exception.Message)"
+        }
+    }
+    if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
+        Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+        try { Unregister-ScheduledTask -TaskName $taskName -Confirm:$false }
+        catch { Write-Warning "Could not remove the old task: $($_.Exception.Message)" }
+    }
+    if (!$NoStartup) {
+        Write-Shortcut $startup '/quiet'
+        if (!(Test-Path -LiteralPath $startup -PathType Leaf)) { throw 'The Startup fallback could not be created.' }
+    } elseif (Test-Path -LiteralPath $startup) { Remove-Item -LiteralPath $startup -Force }
+}
+
 New-Item -ItemType Directory -Path $programs -Force | Out-Null
 Assert-Child $programs $env:LOCALAPPDATA
 Assert-Child $target $programs
@@ -109,12 +162,19 @@ try {
         try {
             Move-Release $previous $target
             if (!$NoLaunch) { Start-VerifiedRelease }
+            Set-Integration
         } catch {
             if ((Test-Path -LiteralPath $target) -and !(Test-Path -LiteralPath $previous)) {
                 Stop-Bridge
                 Move-Release $target $previous
             }
-            if (Test-Path -LiteralPath $stage) { Move-Release $stage $target }
+            if (Test-Path -LiteralPath $stage) {
+                Move-Release $stage $target
+                if (!$NoLaunch) {
+                    try { Start-VerifiedRelease; Set-Integration }
+                    catch { Write-Warning 'The previous files were restored. Restart the previous release after resolving the startup failure.' }
+                }
+            }
             throw
         }
         if (Test-Path -LiteralPath $stage) { Move-Release $stage $previous }
@@ -142,6 +202,7 @@ try {
                 Move-Release $stage $target
                 $placed = $true
                 if (!$NoLaunch) { Start-VerifiedRelease }
+                Set-Integration
             } catch {
                 $failure = $_
                 if ($placed) {
@@ -157,9 +218,7 @@ try {
                 if ($restored -and !$NoLaunch) {
                     try {
                         Start-VerifiedRelease
-                        if (!$NoIntegration -and (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)) {
-                            Start-ScheduledTask -TaskName $taskName
-                        }
+                        Set-Integration
                         Write-Warning 'The previous release was restored and is serving requests.'
                     } catch { Write-Warning 'The previous files were restored. Restart the previous release after resolving the startup failure.' }
                 }
@@ -171,32 +230,7 @@ try {
         }
     }
 
-    $supervised = $false
-    if (!$NoIntegration) {
-        if (!(Test-Path -LiteralPath $quietLauncher -PathType Leaf)) {
-            Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'StartHidden.vbs') -Destination $quietLauncher
-        }
-        Write-Shortcut $desktop ''
-        if (!$NoStartup -and (Select-String -LiteralPath $launcher -Pattern '\$Supervised' -Quiet)) {
-            try {
-                $action = New-ScheduledTaskAction -Execute $scriptHost -WorkingDirectory $target -Argument (
-                    '//B //Nologo "{0}" /supervised' -f $quietLauncher)
-                $trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name
-                $principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Limited
-                $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) `
-                    -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-                Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
-                $supervised = $true
-            } catch {
-                Write-Warning 'Task Scheduler was unavailable. The Startup shortcut will be used.'
-            }
-        }
-        if (!$supervised) { Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue }
-        if (!$NoStartup -and !$supervised) { Write-Shortcut $startup '/quiet' }
-        elseif (Test-Path -LiteralPath $startup) { Remove-Item -LiteralPath $startup -Force }
-    }
     if (!$NoLaunch) {
-        if ($supervised) { Start-ScheduledTask -TaskName $taskName }
         if (!$NoBrowser) { Start-Process $url }
     }
     if (Test-Path -LiteralPath $previous) {

@@ -10,11 +10,12 @@ const days = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 const modes = ['sweep', 'mop', 'both'] as const;
 const suction = ['quiet', 'standard', 'suctionTurbo', 'max'] as const;
 
-export function Schedules({ snapshot, demo, t, load, loadFloor, save }: {
+export function Schedules({ snapshot, demo, t, load, loadFloor, save, openJournal }: {
   snapshot: Snapshot; demo: boolean; t: (key: TextKey) => string;
   load: (signal: AbortSignal) => Promise<ScheduleList>;
   loadFloor: (id: string, signal: AbortSignal) => Promise<MapData>;
   save: (change: ScheduleChange, revision: string) => Promise<Receipt | undefined>;
+  openJournal: () => void;
 }) {
   const [list, setList] = useState<ScheduleList | undefined>(() => demo ? { supported: true, items: [] } : undefined);
   const [floor, setFloor] = useState<MapData>();
@@ -52,6 +53,7 @@ export function Schedules({ snapshot, demo, t, load, loadFloor, save }: {
   const map = demo ? demoMaps[active ?? ''] : floor;
   const rooms = map?.id === active && (demo || (Boolean(revision) && map?.revision === revision)) ? map?.rooms ?? [] : [];
   const names = new Map(rooms.map(room => [room.id, localizedRoom(room, demo, t)]));
+  const blocked = Boolean(list?.blocked);
   const canAdd = (demo || (typeof snapshot.wetness === 'number' && snapshot.freshness?.geometry !== 'stale')) && rooms.length > 0;
   function reload() {
     if (demo) return;
@@ -73,6 +75,7 @@ export function Schedules({ snapshot, demo, t, load, loadFloor, save }: {
         });
       } else {
         if (!list?.revision || (await save(change, list.revision))?.status !== 'verified') {
+          reload();
           setFailed(true);
           return;
         }
@@ -96,12 +99,16 @@ export function Schedules({ snapshot, demo, t, load, loadFloor, save }: {
 
   return <section className="panel detail schedule-panel">
     <div className="feature-toolbar">
-      <button type="button" className="primary-button" disabled={!online || !list?.supported || !canAdd || busy || failed}
+      <button type="button" className="primary-button" disabled={!online || !list?.supported || !canAdd || busy || failed || blocked}
         onClick={add}><CalendarPlus size={17}/>{t('scheduleNew')}</button>
       <button type="button" className="secondary-button" disabled={!online || busy} onClick={reload}>
         <RefreshCw size={15}/>{t('refreshList')}</button>
     </div>
     {failed && <p role="alert" className="feature-error">{t('scheduleError')}</p>}
+    {!demo && list?.supported && <p>{t('scheduleExperimental')}</p>}
+    {blocked && <div role="status"><p>{t('scheduleBlocked')}</p>
+      <button type="button" className="secondary-button" onClick={openJournal}>{t('commandJournal')}</button>
+    </div>}
     {!online || list?.supported === false ? <p>{t('scheduleUnavailable')}</p> : !list && !failed ? <p role="status">{t('loading')}</p> : null}
     {list?.supported && list.items.length === 0 && <p>{t('scheduleEmpty')}</p>}
     {list?.supported && !canAdd && <p>{t('scheduleNeedsMap')}</p>}
@@ -110,12 +117,12 @@ export function Schedules({ snapshot, demo, t, load, loadFloor, save }: {
         <span className="small-icon"><Clock3 size={17}/></span>
         <div><strong dir="ltr">{item.time}</strong>
           <span>{t(item.weekly ? 'scheduleWeekly' : 'scheduleOnce')} · {days.filter((_, i) => item.days[i]).map(t).join(' ')}</span>
-          <span>{item.rooms?.map(room => names.get(room) ?? `#${room}`).join(' · ') || t('scheduleOther')}</span></div>
+          <span>{item.rooms?.map(room => demo ? names.get(room) ?? `#${room}` : `#${room}`).join(' · ') || t('scheduleOther')}</span></div>
         <button type="button" className="settings-switch" role="switch" aria-checked={item.enabled}
           aria-label={`${t(item.enabled ? 'scheduleDisable' : 'scheduleEnable')} ${item.time}`}
-          disabled={busy || failed} onClick={() => void write({ kind: 'toggle', id: item.id, enabled: !item.enabled })}><span/></button>
+          disabled={busy || failed || blocked} onClick={() => void write({ kind: 'toggle', id: item.id, enabled: !item.enabled })}><span/></button>
         <button type="button" className="icon-button" aria-label={`${t('scheduleDelete')} ${item.time}`}
-          disabled={busy || failed} onClick={() => setDeleteId(item.id)}><Trash2 size={16}/></button>
+          disabled={busy || failed || blocked} onClick={() => setDeleteId(item.id)}><Trash2 size={16}/></button>
       </li>)}
     </ul>
     {draft && <Modal title={t('scheduleNew')} closeLabel={t('close')} close={() => setDraft(undefined)}>
@@ -123,10 +130,10 @@ export function Schedules({ snapshot, demo, t, load, loadFloor, save }: {
         <div className="schedule-fields">
           <label>{t('scheduleTime')}<input type="time" required value={draft.time}
             onChange={e => setDraft({ ...draft, time: e.target.value })}/></label>
-          <label>{t('scheduleDays')}<select value={String(draft.weekly)}
+          {demo && <label>{t('scheduleDays')}<select value={String(draft.weekly)}
             onChange={e => setDraft({ ...draft, weekly: e.target.value === 'true' })}>
             <option value="true">{t('scheduleWeekly')}</option><option value="false">{t('scheduleOnce')}</option>
-          </select></label>
+          </select></label>}
         </div>
         <div className="schedule-week" role="group" aria-label={t('scheduleDays')}>
           {days.map((day, index) => <button type="button" className="secondary-button" key={day} aria-pressed={draft.days[index]}

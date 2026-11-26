@@ -268,6 +268,12 @@ button.control-state[data-phase="paused"]:not(:disabled):hover { background: #f5
   border-block-start: 1px solid var(--line); padding-block: 10px; }
 .schedule-list li > div { display: grid; gap: 2px; justify-items: start; }
 .schedule-list li > div span { color: var(--muted); font-size: 12px; }
+#command-journal .schedule-list li, .shortcut-list li { grid-template-columns: minmax(0, 1fr) auto; }
+#command-journal .schedule-list li > div, .shortcut-list li > div { overflow-wrap: anywhere; }
+#command-journal .schedule-list .feature-toolbar, .shortcut-list .feature-toolbar { justify-items: end; }
+.modal fieldset { min-inline-size: 0; border: 1px solid var(--line); border-radius: 8px; }
+.modal fieldset input { width: 100%; }
+.modal details + details, .modal details + .primary-button { margin-top: 12px; }
 .schedule-form { display: grid; gap: 10px; }
 .schedule-fields { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; }
 .schedule-fields label { display: grid; gap: 3px; font-size: 12px; }
@@ -351,7 +357,9 @@ th, td { text-align: start; padding: 9px; border-bottom: 1px solid var(--line); 
 @media (min-width: 741px) {
   .dashboard { min-height: 390px; height: calc(100dvh - 24px); grid-template-rows: minmax(0, 1fr); }
   .dashboard > :is(.map-card, .controls) { align-self: stretch; min-height: 0; }
-  .dashboard > .controls { overflow-y: auto; }
+  .dashboard > .controls { overflow: hidden; }
+  .controls > .control-body { min-height: 0; overflow-y: auto; }
+  .controls > .action-group { flex-shrink: 0; }
   .history-layout-selected .history-scroll { max-height: calc(100dvh - 106px); }
   .history-scroll thead { position: sticky; top: 0; background: white; }
 }

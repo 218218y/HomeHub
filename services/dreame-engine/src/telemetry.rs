@@ -18,6 +18,12 @@ pub struct Telemetry {
 }
 
 impl Telemetry {
+    pub fn is_stale(&self, id: PropId) -> bool {
+        self.observed
+            .get(&id)
+            .is_none_or(|at| at.elapsed() >= ROBOT_MAX_AGE)
+    }
+
     pub fn merge(&mut self, report: &Status, observed: Instant, changed: Option<&[PropId]>) {
         if self.status.ctx != report.ctx {
             self.status = Status::from_values(self.status.raw.iter(), report.ctx);

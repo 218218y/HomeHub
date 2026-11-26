@@ -52,7 +52,6 @@ test('Hebrew demo switches routes without changing water, and drives the cleanin
   await page.getByRole('button', { name: 'הניקיון הושהה · המשך ניקיון', exact: true }).click();
   await expect(page.getByRole('button', { name: 'השהה ניקיון', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'עצירה וביטול', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'עצירה וביטול', exact: true }).click();
   await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeEnabled();
 });
 
@@ -93,7 +92,6 @@ test('active rooms keep their colors while other rooms turn gray, with typed cle
   await expect(page.locator('[data-room-shape="1"]')).toHaveAttribute('data-room-state', 'active');
   await expect(page.locator('.room-label', { hasText: 'פינת אוכל' })).toContainText('2');
   await page.getByRole('button', { name: 'עצירה וביטול', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'עצירה וביטול', exact: true }).click();
   await expect(page.locator('[data-room-state="muted"]')).toHaveCount(0);
 });
 

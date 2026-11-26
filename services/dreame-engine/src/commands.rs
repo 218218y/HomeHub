@@ -322,6 +322,29 @@ pub fn route_probe(s: &Status) -> Value {
     })
 }
 
+pub async fn read_hardware_probe(robot: &Robot) -> anyhow::Result<Value> {
+    let status = fresh(
+        robot,
+        &[
+            STATE,
+            MODE,
+            ROUTE,
+            WATER,
+            WETNESS,
+            SUCTION,
+            PropId::new(3, 1),
+        ],
+    )
+    .await?;
+    anyhow::ensure!(status.state.is_some(), "robot state unreadable");
+    Ok(json!({
+        "phase": phase(&status), "battery": status.battery,
+        "mode": mode(&status).map(mode_key), "cleanGenius": genius(&status),
+        "suction": status.raw.get(&SUCTION).and_then(RawValue::as_i64),
+        "routeProbe": route_probe(&status),
+    }))
+}
+
 fn mode_key(mode: CleaningMode) -> &'static str {
     match mode {
         CleaningMode::Sweeping => "sweep",
@@ -659,6 +682,85 @@ enum Verify {
     MapEdit(i64, maps::VerifyEdit),
     Consumable(Consumable, ConsumableLife),
     Ack,
+}
+
+#[derive(Deserialize, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Check {
+    Property {
+        siid: u32,
+        piid: u32,
+        expected: i64,
+        manual: bool,
+    },
+    Route {
+        key: String,
+        expected: i64,
+    },
+    Map {
+        id: i64,
+        expected: maps::CheckEdit,
+    },
+}
+
+impl Verify {
+    fn check(&self) -> Option<Check> {
+        let (id, value, manual) = match self {
+            Self::Property(id, value) => (*id, value, false),
+            Self::Mode {
+                expected, genius, ..
+            } => (MODE, expected, *genius == Some(0)),
+            Self::Route(key, code, _) => {
+                return Some(Check::Route {
+                    key: (*key).into(),
+                    expected: *code,
+                });
+            }
+            Self::MapEdit(id, edit) => {
+                return edit
+                    .check()
+                    .map(|expected| Check::Map { id: *id, expected });
+            }
+            _ => return None,
+        };
+        Some(Check::Property {
+            siid: id.siid,
+            piid: id.piid,
+            expected: value.as_i64()?,
+            manual,
+        })
+    }
+}
+
+impl Check {
+    pub async fn observe(&self, robot: &Robot) -> anyhow::Result<Option<bool>> {
+        Ok(match self {
+            Self::Property {
+                siid,
+                piid,
+                expected,
+                manual,
+            } => {
+                let id = PropId::new(*siid, *piid);
+                let ids = if *manual { vec![id, ROUTE] } else { vec![id] };
+                let status = fresh(robot, &ids).await?;
+                status
+                    .raw
+                    .get(&id)
+                    .and_then(RawValue::as_i64)
+                    .and_then(|value| {
+                        let mode_matches = if *manual { genius(&status)? == 0 } else { true };
+                        Some(value == *expected && mode_matches)
+                    })
+            }
+            Self::Route { key, expected } => fresh(robot, &[ROUTE])
+                .await?
+                .settings
+                .and_then(|settings| settings.get(key))
+                .map(|value| value == *expected),
+            Self::Map { id, expected } => expected.observe(robot, *id).await?,
+        })
+    }
 }
 
 fn valid_passes(passes: Option<u32>) -> anyhow::Result<()> {
@@ -1104,6 +1206,21 @@ impl Dispatch<'_> {
         }
         self.check(stop)
     }
+
+    fn record_check(
+        &mut self,
+        verify: &Verify,
+        stop: &tokio::sync::watch::Receiver<u64>,
+    ) -> anyhow::Result<()> {
+        self.check(Some(stop))?;
+        self.entry.check = verify.check();
+        if self.entry.dispatched == Some(true) {
+            self.journal
+                .finish(self.id, self.entry)
+                .map_err(|_| Failure(StatusCode::SERVICE_UNAVAILABLE))?;
+        }
+        self.before_send(Some(stop))
+    }
 }
 
 pub async fn execute(
@@ -1167,11 +1284,23 @@ pub async fn execute(
         }
     );
     if switched_from_genius {
-        dispatch.before_send(Some(&stop))?;
+        if let Err(error) = dispatch.before_send(Some(&stop)) {
+            return if partial {
+                Ok(Outcome::Partial)
+            } else {
+                Err(error)
+            };
+        }
         let off_result =
             tokio::time::timeout(Duration::from_secs(8), send_once(robot, &genius_write(0))).await;
         if let Ok(Ok(Some(code))) = off_result {
-            anyhow::ensure!(code == 0, "robot refused to turn off CleanGenius");
+            if code != 0 {
+                return if partial {
+                    Ok(Outcome::Partial)
+                } else {
+                    Err(Failure(StatusCode::UNPROCESSABLE_ENTITY).into())
+                };
+            }
         }
         // Re-read the switch and rebuild the manual write from the latest packed value.
         let next = tokio::select! {
@@ -1201,7 +1330,7 @@ pub async fn execute(
         command = new_command;
         verify = new_verify;
     }
-    if let Err(error) = dispatch.before_send(Some(&stop)) {
+    if let Err(error) = dispatch.record_check(&verify, &stop) {
         return if partial {
             Ok(Outcome::Partial)
         } else {
@@ -1277,9 +1406,10 @@ async fn cancel_work(
     dispatch: &mut Dispatch<'_>,
 ) -> anyhow::Result<Option<Status>> {
     let explicit = stop.is_none();
+    let initial_read = Duration::from_secs(if explicit { 2 } else { 3 });
     let status = until_stop(
         &mut stop,
-        tokio::time::timeout(Duration::from_secs(3), fresh(robot, ACTIVITY)),
+        tokio::time::timeout(initial_read, fresh(robot, ACTIVITY)),
     )
     .await
     .and_then(Result::ok)
@@ -1536,8 +1666,7 @@ mod tests {
             kind: None,
             issued_at: 0,
             dispatched: Some(false),
-            schedule_revision: None,
-            schedule_removed_id: None,
+            ..Entry::default()
         };
         journal.reserve(id, &entry).unwrap();
         let result = execute(

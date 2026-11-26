@@ -1,7 +1,7 @@
 export type Point = [number, number];
 export type Bounds = [number, number, number, number];
 export type Pose = { x: number; y: number; angle: number };
-export type MapPreference = { zoom: number; offset: Point; rotation: number };
+export type MapPreference = { zoom: number; offset: Point; rotation: number; changedAt?: number };
 export type CameraDiagnostic = {
   model: string; firmware: string; provider: 'alibaba' | 'agora' | 'tencent' | null;
   candidateProvider?: 'alibaba'; providerSource: 'robot' | 'cloudCache' | null;
@@ -35,7 +35,7 @@ export type StationAction = 'wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry';
 export type Device = { id: string; name: string; model: string; firmware: string };
 export type FaultAlert = { code: number; meaning: number };
 export type Schedule = { id: number; time: string; days: boolean[]; weekly: boolean; enabled: boolean; rooms: number[] | null };
-export type ScheduleList = { supported: boolean; revision?: string; items: Schedule[] };
+export type ScheduleList = { supported: boolean; blocked?: boolean; revision?: string; items: Schedule[] };
 export type ScheduleDraft = {
   floor: string; mapRevision: string; rooms: number[]; time: string; days: boolean[]; weekly: boolean;
   passes: number; suction: number; mode: number; wetness: number;
@@ -60,7 +60,7 @@ export type Snapshot = {
   recovery?: { reason: 'network' | 'cloud'; nextAttemptAt: number };
   freshness?: { http: string; mqtt: string; httpAt?: number; mqttAt?: number; robotAt?: number;
     geometryAt?: number; progressAt?: number | null; capabilities?: boolean;
-    robot?: string; httpData?: string; mqttData?: string; geometry?: string; progress?: string };
+    robot?: string; httpData?: string; mqttData?: string; geometry?: string; progress?: string; stationSettingsStale?: boolean };
   device?: Device; devices?: Device[]; phase: Phase; battery?: number; charging?: boolean;
   area?: number; minutes?: number; updatedAt?: number; warning?: number | null; faults?: FaultAlert[];
   mode?: Mode; modes: Mode[]; suction?: Level; suctionLevels: Level[];
@@ -89,7 +89,10 @@ export type Command =
 export const receiptStatuses = ['accepted', 'verified', 'unknown', 'submitted', 'settingsChanged', 'stopUnconfirmed', 'partial'] as const;
 export type Receipt = { id: string; status: typeof receiptStatuses[number] };
 export const receiptRecordStatuses = [...receiptStatuses, 'preparing', 'pending', 'notDispatched', 'rejected'] as const;
-export type ReceiptRecord = { id: string; status: typeof receiptRecordStatuses[number]; kind?: string | null; issuedAt?: number };
+export type ReceiptRecord = {
+  id: string; status: typeof receiptRecordStatuses[number]; kind?: string | null; issuedAt?: number;
+  reviewed?: boolean; scheduleBlocked?: boolean; scheduleRevision?: string; observation?: 'matches' | 'differs' | 'unavailable';
+};
 export type History = { id: string; started?: number; minutes?: number; area?: number; outcome: string };
 export type HistoryMap = { map: MapData; path: string; coverage?: Coverage };
 export const emptySnapshot: Snapshot = {

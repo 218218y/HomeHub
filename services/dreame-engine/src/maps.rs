@@ -211,6 +211,72 @@ pub enum VerifyEdit {
     Profiles(Vec<(u32, Vec<i64>)>),
 }
 
+#[derive(Deserialize, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum CheckEdit {
+    Profiles { revision: String },
+    RoomName { room: u32, hash: uuid::Uuid },
+}
+
+fn room_name_hash(name: &str) -> uuid::Uuid {
+    uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, name.as_bytes())
+}
+
+fn profile_check_revision(mut profiles: Vec<(u32, Vec<i64>)>) -> String {
+    profiles.sort_unstable_by_key(|(id, _)| *id);
+    // The cloud clears the deprecated cleaning mode slot in the cleanset.
+    for (_, values) in &mut profiles {
+        if let Some(mode) = values.get_mut(3) {
+            *mode = 0;
+        }
+    }
+    profile_revision(&profiles)
+}
+
+impl VerifyEdit {
+    pub fn check(&self) -> Option<CheckEdit> {
+        match self {
+            Self::Profiles(profiles) => Some(CheckEdit::Profiles {
+                revision: profile_check_revision(profiles.clone()),
+            }),
+            Self::Applied(Edit::RenameRoom { id, name }) => Some(CheckEdit::RoomName {
+                room: *id,
+                hash: room_name_hash(name),
+            }),
+            _ => None,
+        }
+    }
+}
+
+impl CheckEdit {
+    pub async fn observe(&self, robot: &Robot, map_id: i64) -> anyhow::Result<Option<bool>> {
+        match self {
+            Self::Profiles { revision } => {
+                let frame = live_frame(robot).await?;
+                if frame.trailer.curid.as_ref().map(|value| value.value) != Some(map_id) {
+                    return Ok(None);
+                }
+                Ok(frame.trailer.cleanset.map(|values| {
+                    profile_check_revision(values.value.into_iter().collect()) == *revision
+                }))
+            }
+            Self::RoomName { room, hash } => {
+                let floors = robot.saved_maps().await?;
+                let Some(floor) = floors.by_id(map_id) else {
+                    return Ok(None);
+                };
+                let frame = Frame::decode(&floor.envelope, None, None)?;
+                let map = Map::from_frame(&frame, map_version(robot), true)?;
+                Ok(map
+                    .rooms
+                    .get(room)
+                    .and_then(|room| room.name.as_deref())
+                    .map(|name| room_name_hash(name) == *hash))
+            }
+        }
+    }
+}
+
 impl MapEdit {
     fn normalized(&self, map: &Map) -> anyhow::Result<Edit> {
         let rect = |[x0, y0, x1, y1]: [f64; 4]| -> anyhow::Result<Rect> {

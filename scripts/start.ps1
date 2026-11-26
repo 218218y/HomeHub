@@ -1,4 +1,7 @@
-param([switch] $Background, [switch] $NoBrowser, [switch] $Supervised)
+param(
+    [switch] $Background, [switch] $NoBrowser, [switch] $Supervised,
+    [ValidateRange(2,600)][int] $SupervisorRetrySeconds = 120
+)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $engine = Join-Path $PSScriptRoot 'DreameBridge.exe'
@@ -43,11 +46,27 @@ function Start-QuietBridge {
 $existing = Get-HealthyProcess
 $env:DREAME_WEB_DIR = $web
 if ($Supervised) {
-    $owner = if ($existing) { $existing } else {
-        Start-QuietBridge
+    $data = if ($env:DREAME_DATA_DIR) { $env:DREAME_DATA_DIR } else { Join-Path $env:LOCALAPPDATA 'DreameWebControl' }
+    New-Item -ItemType Directory -Path $data -Force | Out-Null
+    $heartbeat = Join-Path $data 'supervisor-heartbeat'
+    $owner = $existing
+    for ($attempt = 0; $attempt -le 5; $attempt++) {
+        if ($attempt -gt 0) { Start-Sleep -Seconds $SupervisorRetrySeconds }
+        try {
+            if (!$owner) { $owner = Get-HealthyProcess }
+            if (!$owner) { $owner = Start-QuietBridge }
+            $runTime = [Diagnostics.Stopwatch]::StartNew()
+            # Also adopt a healthy process when a shortcut won the launch race.
+            while (!$owner.HasExited) {
+                [IO.File]::WriteAllText($heartbeat, "$($owner.Id) $([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())")
+                if ($owner.WaitForExit(15000)) { break }
+            }
+            if ($runTime.Elapsed.TotalMinutes -ge 30) { $attempt = 0 }
+        } catch {
+            Write-Warning "Supervisor attempt failed: $($_.Exception.Message)"
+        }
+        $owner = $null
     }
-    # Task Scheduler remains responsible even when a desktop launch won the race.
-    $owner.WaitForExit()
     exit 1
 }
 if (!$existing) {

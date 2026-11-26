@@ -29,7 +29,7 @@ test('stop stays available with stale robot data and waits for verification', as
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Stop and cancel' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Stop and cancel' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByText('Stop requested. Waiting to verify the robot state.')).toBeVisible();
   reply();
   await expect(page.getByText(/yet to confirm that it stopped/)).toBeVisible();
@@ -49,14 +49,19 @@ test('unverified receipts are available after reloading and can be checked', asy
   await mockBridge(page);
   const record = { id: 'existing-command', status: 'unknown', kind: 'scheduleAdd', issuedAt: Date.now() };
   await page.route('**/api/v1/commands', route => route.fulfill({ json: [record] }));
-  await page.route('**/api/v1/commands/existing-command', route => route.fulfill({ json: { ...record, status: 'verified' } }));
+  await page.route('**/api/v1/commands/existing-command', route => route.fulfill({
+    json: route.request().method() === 'POST' ? { ...record, reviewed: true } : { ...record, observation: 'matches' },
+  }));
   await page.goto('/');
   await page.reload();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const journal = page.getByRole('region', { name: 'Operations awaiting verification' });
   await expect(journal.getByText('Schedule cleaning')).toBeVisible();
   await journal.getByRole('button', { name: 'Check receipt' }).click();
-  await expect(journal.getByRole('status')).toHaveText(/verified/i);
+  await expect(journal.getByText(/current value matches the request/i)).toBeVisible();
+  await expect(journal.getByText(/No acknowledgment/)).toBeVisible();
+  await journal.getByRole('button', { name: 'Mark as reviewed' }).click();
+  await expect(journal.getByText('Reviewed manually')).toBeVisible();
 });
 
 test('failed map preference saves survive a reload and retry the newer rotation', async ({ page }) => {
@@ -80,6 +85,59 @@ test('failed map preference saves survive a reload and retry the newer rotation'
   fail = false;
   await retry.click();
   await expect.poll(() => remote.rotation).toBe(90);
+});
+
+test('an older map view arriving after a newer edit adopts the newer view', async ({ page, context }) => {
+  const second = await context.newPage();
+  const snapshot = { activeMap: '1', maps: [{ id: '1', name: 'Main', revision: 'a' }] };
+  await mockBridge(page, snapshot);
+  await mockBridge(second, snapshot);
+  await context.route('**/api/v1/maps/1', route => route.fulfill({ json: { ...demoMaps.main, id: '1', revision: 'a', rotation: 0 } }));
+  let remote = { zoom: 1, rotation: 0, offset: [0, 0], changedAt: 0 };
+  let release!: () => void;
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  await context.route('**/api/v1/devices/test-robot/maps/1/view', async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: remote });
+    const next = route.request().postDataJSON();
+    if (next.rotation === 90) await delayed;
+    if (next.changedAt <= remote.changedAt) return route.fulfill({ status: 409, json: remote });
+    remote = next;
+    return route.fulfill({ json: remote });
+  });
+  await Promise.all([page.goto('/'), second.goto('/')]);
+  await page.getByRole('button', { name: 'Rotate clockwise' }).click();
+  await second.getByRole('button', { name: 'Rotate counterclockwise' }).click();
+  await expect.poll(() => remote.rotation).toBe(270);
+  release();
+  await expect(page.getByText('Loaded a newer view from another window.')).toBeVisible();
+  await expect(page.locator('.orientation')).toContainText('270°');
+});
+
+test('hardware validation captures separate read-only comparisons and exports observations', async ({ page }) => {
+  await mockBridge(page);
+  let reads = 0;
+  await page.route('**/api/v1/diagnostics/hardware', route => {
+    expect(route.request().method()).toBe('GET');
+    return route.fulfill({ json: { model: 'L20', firmware: 'test', phase: 'docked',
+      routeProbe: { cleanRoute: ++reads, wetness: 24 } } });
+  });
+  await page.route('**/api/v1/commands', route => {
+    expect(route.request().method()).toBe('GET');
+    return route.fulfill({ json: [] });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Hardware validation' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('group', { name: 'Baseline' }).getByRole('button', { name: 'Read robot values' }).click();
+  await expect(dialog.getByText(/CleanRoute 1/)).toBeVisible();
+  await dialog.getByRole('group', { name: 'Comparison' }).getByRole('button', { name: 'Read robot values' }).click();
+  await expect(dialog.getByText(/CleanRoute 2/)).toBeVisible();
+  await dialog.getByText('Physical test results').click();
+  await dialog.getByLabel('Model, firmware and status read').selectOption('passed');
+  const download = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Export diagnostic report' }).click();
+  expect((await download).suggestedFilename()).toBe('dreame-hardware-validation.json');
 });
 
 test('history read failure can be retried and remains distinct from an empty history', async ({ page }) => {
@@ -121,6 +179,50 @@ test('a saved room group restores selection and passes before a separate start a
   await dialog.getByRole('button', { name: 'ערב', exact: true }).click();
   await expect(page.getByRole('button', { name: /סלון/ }).filter({ hasText: 'סלון' }).first()).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('button', { name: 'התחל ניקיון', exact: true })).toBeEnabled();
+});
+
+test('a service-backed shortcut survives a room rename and is blocked when its room disappears', async ({ page }) => {
+  const floor = { id: '1', name: 'Main floor', revision: 'a' };
+  const snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device,
+    activeMap: '1', maps: [floor] };
+  const map = { ...demoMaps.main, id: '1', revision: 'a', rooms: [...demoMaps.main.rooms] };
+  await mockBridge(page);
+  await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'test', devices: [device], snapshot } }));
+  await page.route('**/api/v1/maps/1', route => route.fulfill({ json: map }));
+  let shortcuts: unknown[] = [];
+  await page.route('**/api/v1/devices/test-robot/maps/1/shortcuts', route => {
+    if (route.request().method() === 'POST') {
+      const change = route.request().postDataJSON();
+      expect(change.kind).toBe('save');
+      shortcuts = [change.shortcut];
+    }
+    return route.fulfill({ json: shortcuts });
+  });
+  await page.route('**/api/v1/commands', () => { throw new Error('A shortcut must not send a robot command'); });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Rooms', exact: true }).click();
+  await page.locator('.room-choices button').first().click();
+  const shortcut = page.getByRole('button', { name: 'Saved room groups' });
+  await shortcut.click();
+  await page.getByRole('dialog').getByLabel('Group name').fill('Evening');
+  await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  floor.revision = map.revision = 'b';
+  map.rooms[0] = { ...map.rooms[0], name: 'Renamed living area' };
+  await page.reload();
+  await page.getByRole('button', { name: 'Rooms', exact: true }).click();
+  await shortcut.click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Evening', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  floor.revision = map.revision = 'c';
+  map.rooms = map.rooms.slice(1);
+  await page.reload();
+  await page.getByRole('button', { name: 'Rooms', exact: true }).click();
+  await shortcut.click();
+  await expect(page.getByRole('dialog').getByText(/rooms changed/i)).toBeVisible();
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Evening', exact: true })).toBeDisabled();
 });
 
 test('SettingsChanged is displayed as an action-required warning', async ({ page }) => {

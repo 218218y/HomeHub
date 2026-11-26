@@ -25,6 +25,7 @@ import { useLiveMap } from './useLiveMap';
 import { ApiError, isReceipt, isSnapshot, prefix, read, readReceipt } from './api';
 import { CommandJournal } from './CommandJournal';
 import { CameraDiagnostics } from './CameraDiagnostics';
+import { HardwareValidation } from './HardwareValidation';
 import { RoomSelection } from './RoomSelection';
 import { RoomProfiles } from './RoomProfiles';
 import { DashboardResize, readDashboardWidth } from './DashboardResize';
@@ -76,6 +77,21 @@ export function App() {
   const [devices, setDevices] = useState<Device[]>([]);
   const [csrf, setCsrf] = useState('');
   const [page, setPage] = useState<Page>('control');
+  const [supervised, setSupervised] = useState<boolean>();
+  useEffect(() => {
+    if (demo || page !== 'settings' || !available || !engineVersion) return;
+    const abort = new AbortController();
+    const refresh = async () => {
+      try {
+        const response = await fetch('/health', { cache: 'no-store', signal: AbortSignal.any([abort.signal, AbortSignal.timeout(3000)]) });
+        const health = await response.json();
+        if (!abort.signal.aborted && response.ok && health.service === 'dreame-bridge') setSupervised(health.supervised);
+      } catch { /* The service connection has its own status indicator. */ }
+    };
+    void refresh();
+    const timer = setInterval(() => void refresh(), 30_000);
+    return () => { abort.abort(); clearInterval(timer); };
+  }, [available, demo, engineVersion, page]);
   const [dialog, setDialog] = useState(false);
   const [dialogError, setDialogError] = useState<TextKey>();
   const [authBusy, setAuthBusy] = useState(false);
@@ -337,7 +353,7 @@ export function App() {
           prior?.status === 'notDispatched' ? 'notDispatched' : stop ? 'stopUnconfirmed' : 'unknownReceipt');
         return;
       }
-      if (sequence === noticeSequence.current) setNotice([403, 408, 409, 429].includes(error.status) ? error.message as TextKey :
+      if (sequence === noticeSequence.current) setNotice([403, 408, 409, 423, 429].includes(error.status) ? error.message as TextKey :
         data.kind === 'zone' ? 'zoneRejected' :
         data.kind === 'editMap' ? data.edit.kind === 'splitRoom' ? 'splitRoomRejected'
           : data.edit.kind === 'mergeRooms' ? 'mergeRoomsRejected' : 'editError'
@@ -347,8 +363,17 @@ export function App() {
       else { commandInProgress.current = false; setPending(false); }
     }
   }
+  function openJournal() {
+    setPage('settings');
+    setNotice(undefined);
+    requestAnimationFrame(() => {
+      const journal = document.getElementById('command-journal');
+      journal?.focus({ preventScroll: true });
+      journal?.scrollIntoView({ block: 'start' });
+    });
+  }
   function requestChange(data: Command, interrupt = active) {
-    if (data.kind === 'stop' || interrupt) {
+    if (data.kind === 'stop' ? snapshot.phase === 'stationBusy' : interrupt) {
       setConfirmation({ data, deviceId, interrupt: data.kind !== 'stop' });
     } else {
       void command(data);
@@ -523,8 +548,7 @@ export function App() {
                         disabled={disabled || !inactive} selected={rooms} save={saveMapEdit} t={t}/>}
                   </div>}
                   {scope === 'rooms' && onActiveMap && map && mapCurrent && deviceId &&
-                    <RoomShortcuts key={`${deviceId}:${mapId}:${revision}`}
-                      storageKey={`dreame.shortcuts.${deviceId}.${mapId}.${revision}`}
+                    <RoomShortcuts key={`${deviceId}:${mapId}`} device={deviceId} csrf={csrf}
                       map={map} rooms={rooms} passes={passes} demo={demo} disabled={mapIsStale}
                       load={(selected, count) => { setRooms(selected); setPasses(count); }} t={t}/>}
                   <div className="control-group"><h3>{t('mode')}</h3><div className="segments mode-segments">
@@ -587,6 +611,9 @@ export function App() {
                   {Array.from({ length: 10 }, (_, index) => <option key={index + 1}>{index + 1}</option>)}
                 </select><ChevronDown size={14}/></span>
               </label>}
+              {snapshot.autoEmptyFrequency != null && snapshot.freshness?.stationSettingsStale && <p className="info-copy" role="status">
+                {t('stationSettingAged')}
+              </p>}
             </section>
             <Maintenance key={snapshot.device?.id ?? 'none'} parts={snapshot.consumables} disabled={disabled} idle={inactive}
               reset={id => command({ kind: 'resetConsumable', id })} t={t}/>
@@ -597,6 +624,7 @@ export function App() {
             load={demo ? loadDemoHistoryMap : loadHistoryMap} t={t}/>}
           {page === 'schedules' && <Schedules key={deviceId ?? 'none'} snapshot={snapshot} demo={demo} t={t}
             load={loadSchedules} loadFloor={loadScheduleFloor}
+            openJournal={openJournal}
             save={(change, revision) => command({ kind: 'schedule', revision, change })}/>}
           {page === 'photos' && <ObstaclePhotos key={deviceId ?? 'none'} online={demo || canControl}
             load={demo ? noDemoPhotos : loadPhotos} t={t}/>}
@@ -617,6 +645,8 @@ export function App() {
               <dt>{t('model')}</dt><dd dir="auto">{snapshot.device?.model || '—'}</dd>
               <dt>{t('version')}</dt><dd dir="auto">{snapshot.device?.firmware || '—'}</dd>
               {engineVersion && <><dt>{t('engineVersion')}</dt><dd dir="ltr">{engineVersion}</dd></>}
+              {!demo && supervised != null && <><dt>{t('supervisor')}</dt>
+                <dd>{t(supervised ? 'supervisorActive' : 'supervisorInactive')}</dd></>}
               {!demo && snapshot.freshness && <>
                 <dt>{t('robotLastData')}</dt><dd>{snapshot.freshness.robotAt ? dateFormat.format(snapshot.freshness.robotAt) : '—'}</dd>
                 <dt>{t('geometryLastData')}</dt><dd>{snapshot.freshness.geometryAt ? dateFormat.format(snapshot.freshness.geometryAt) : '—'}</dd>
@@ -628,8 +658,10 @@ export function App() {
               <button className="secondary-button" onClick={() => changeMode(!demo)}>{t(demo ? 'liveMode' : 'demoEnter')}</button>
               {!demo && available && <a className="secondary-button" href={prefix + '/diagnostics'} download="dreame-diagnostics.json">{t('diagnostics')}</a>}
               {!demo && deviceId && canControl && <CameraDiagnostics key={deviceId} t={t}/>}
+              {!demo && snapshot.device && <HardwareValidation key={deviceId + ':' + snapshot.device.firmware}
+                device={snapshot.device} enabled={canControl && !pending && !stopping} t={t}/>}
             </div></section>
-            {!demo && deviceId && available && csrf && <CommandJournal key={deviceId} busy={pending || stopping} dateFormat={dateFormat} t={t}/>}
+            {!demo && deviceId && available && csrf && <CommandJournal key={deviceId} busy={pending || stopping} csrf={csrf} dateFormat={dateFormat} t={t}/>}
             <section className="panel detail"><h2>{t('language')}</h2><div className="segments">
               <button aria-pressed={lang === 'he'} onClick={() => setLang('he')}>{t('hebrew')}</button>
               <button aria-pressed={lang === 'en'} onClick={() => setLang('en')}>{t('english')}</button>
@@ -652,7 +684,10 @@ export function App() {
         </div>
       </Modal>}
       {notice && <div className="notice" role="status">{notice === 'verified' || notice === 'accepted' ? <Check size={17}/> : <Bolt size={17}/>}
-        <span>{t(notice)}</span><button className="icon-button" onClick={() => setNotice(undefined)} aria-label={t('close')}><X size={16}/></button></div>}
+        <span>{t(notice)}</span>
+        {!demo && ['accepted', 'submitted', 'unknownReceipt', 'stopUnconfirmed', 'partial', 'settingsChanged', 'scheduleBlocked'].includes(notice) &&
+          <button className="secondary-button" onClick={openJournal}>{t('commandJournal')}</button>}
+        <button className="icon-button" onClick={() => setNotice(undefined)} aria-label={t('close')}><X size={16}/></button></div>}
     </main>
 
     {dialog && <Modal title={t(devices.length && !needsLogin ? 'selectDevice' : 'signInTitle')} closeLabel={t('close')} close={() => { if (!authBusy) setDialog(false); }}>

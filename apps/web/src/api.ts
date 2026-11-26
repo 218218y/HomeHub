@@ -16,7 +16,7 @@ export async function read<T>(path: string, method = 'GET', data?: unknown, csrf
     body: data === undefined ? undefined : JSON.stringify(data),
   });
   if (!response.ok) {
-    const message = response.status === 409 ? 'conflict' : response.status === 401 ? 'loginError' :
+    const message = response.status === 423 ? 'scheduleBlocked' : response.status === 409 ? 'conflict' : response.status === 401 ? 'loginError' :
       response.status === 403 ? 'requestForbidden' : response.status === 408 ? 'requestExpired' :
         response.status === 429 ? 'rateLimited' : response.status >= 500 ? 'unavailable' : 'commandError';
     throw new ApiError(response.status, message);
@@ -34,7 +34,9 @@ export async function saveMapPreference(path: string, view: MapPreference, csrf:
     headers: { 'Content-Type': 'application/json', 'X-Dreame-CSRF': csrf },
     body: JSON.stringify(view),
   });
+  if (response.status === 409) return await response.json() as MapPreference;
   if (!response.ok) throw new Error('map preference was not saved');
+  return undefined;
 }
 
 export function isSnapshot(value: unknown): value is Snapshot {

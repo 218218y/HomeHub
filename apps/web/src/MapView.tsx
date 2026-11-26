@@ -44,6 +44,7 @@ function readView(key: string, legacy: string): View {
     return {
       rotation: Number.isFinite(angle) ? normalize(angle) : 0,
       zoom: Number.isFinite(raw?.zoom) ? clamp(raw!.zoom!, minZoom, maxZoom) : 1,
+      changedAt: Number.isSafeInteger(raw?.changedAt) ? raw?.changedAt : undefined,
       offset: Array.isArray(offset) && offset.length === 2 && offset.every(n => typeof n === 'number' && Number.isFinite(n))
         ? [clamp(offset[0], -2, 2), clamp(offset[1], -2, 2)] : [0, 0],
     };
@@ -122,6 +123,9 @@ export function MapView(props: Props) {
   const pinch = useRef<{ center: Point; span: number; initial: View; latest: View }>(null);
   const viewChanges = useRef(0);
   const [saveFailure, setSaveFailure] = useState<string>();
+  const [viewConflict, setViewConflict] = useState<string>();
+  const [savingView, setSavingView] = useState<string>();
+  const lastChange = useRef(0);
   const pendingViews = useRef(new Map<string, string>());
   const viewWrite = useRef<{ path: string; view: View; csrf: string; key: string; token: string; timer: ReturnType<typeof setTimeout> }>(null);
   const saveQueue = useRef(Promise.resolve());
@@ -133,14 +137,27 @@ export function MapView(props: Props) {
     viewWrite.current = null;
     saveQueue.current = saveQueue.current.then(async () => {
       try {
-        await saveMapPreference(write.path, write.view, write.csrf);
-        if (pendingViews.current.get(write.key) === write.token) pendingViews.current.delete(write.key);
+        const newer = await saveMapPreference(write.path, write.view, write.csrf);
+        if (pendingViews.current.get(write.key) !== write.token) return;
+        pendingViews.current.delete(write.key);
         try {
-          if (localStorage.getItem(write.key + '.pending') === write.token) localStorage.removeItem(write.key + '.pending');
+          if (localStorage.getItem(write.key + '.pending') === write.token) {
+            localStorage.removeItem(write.key + '.pending');
+            if (newer) localStorage.setItem(write.key, JSON.stringify(newer));
+          }
         } catch { /* Browser storage is optional. */ }
+        if (newer) {
+          lastChange.current = Math.max(lastChange.current, newer.changedAt ?? 0);
+          setSavedView(current => current.key === write.key ? { key: write.key, value: newer } : current);
+          setViewConflict(write.key);
+        }
+        setSavingView(current => current === write.key ? undefined : current);
         setSaveFailure(current => current === write.key ? undefined : current);
       } catch {
-        setSaveFailure(write.key);
+        if (pendingViews.current.get(write.key) === write.token) {
+          setSavingView(current => current === write.key ? undefined : current);
+          setSaveFailure(write.key);
+        }
       }
     });
   }
@@ -161,7 +178,10 @@ export function MapView(props: Props) {
         && Array.isArray(remote.offset) && remote.offset.length === 2 && remote.offset.every(n => Number.isFinite(n) && Math.abs(n) <= 2);
       if (!valid) return;
       setSavedView({ key: mapKey, value: remote });
-      try { localStorage.setItem(mapKey, JSON.stringify(remote)); } catch { /* Browser storage is optional. */ }
+      lastChange.current = Math.max(lastChange.current, remote.changedAt ?? 0);
+      try {
+        if (!localStorage.getItem(mapKey + '.pending')) localStorage.setItem(mapKey, JSON.stringify(remote));
+      } catch { /* Browser storage is optional. */ }
     }).catch(() => undefined);
     const flush = () => flushView(viewPath);
     window.addEventListener('pagehide', flush);
@@ -206,8 +226,16 @@ export function MapView(props: Props) {
   ] as const).flatMap(([kind, items]) => items.map((points, index) => ({ kind: kind as RestrictionKind, index, points }))) : [];
   const removal = restrictions[removeIndex];
 
-  function updateView(next: View, persist = true) {
+  function updateView(next: View, persist = true, retry = false) {
     viewChanges.current++;
+    if (persist && viewPath && (!retry || next.changedAt === undefined)) {
+      lastChange.current = Math.max(lastChange.current + 1, Math.floor((performance.timeOrigin + performance.now()) * 1000));
+      next = { ...next, changedAt: lastChange.current };
+    }
+    if (persist && viewPath) {
+      setViewConflict(undefined);
+      setSavingView(mapKey);
+    }
     setSavedView({ key: mapKey, value: next });
     if (!persist || props.readOnly) return;
     try { localStorage.setItem(mapKey, JSON.stringify(next)); } catch { /* Browser storage is optional. */ }
@@ -498,8 +526,6 @@ export function MapView(props: Props) {
             {tool('zoomOut', Minus, () => zoomAt(zoom / 1.24, [size[0] / 2, size[1] / 2]))}</div>
           <div>{tool('rotateRight', RotateCw, () => rotate(90))}
             {tool('rotateLeft', RotateCcw, () => rotate(-90))}</div>
-          {saveFailure === mapKey && <button type="button" className="secondary-button"
-            onClick={() => updateView(view)}>{t('retryMapPreference')}</button>}
           <div>{tool('resetZoom', LocateFixed, () => updateView({ ...view, zoom: 1, offset: [0, 0] }))}
             {tool('reset', Undo2, reset)}</div>
           {document.fullscreenEnabled && <div>{tool(fullscreen ? 'exitFullscreen' : 'fullscreen',
@@ -509,6 +535,10 @@ export function MapView(props: Props) {
     </div>
     {!props.readOnly && <div className="map-footer">
       <div className="map-footer-info">
+        {savingView === mapKey && <span role="status">{t('viewSaving')}</span>}
+        {viewConflict === mapKey && <span role="status">{t('viewNewer')}</span>}
+        {saveFailure === mapKey && <button type="button" className="text-button"
+          onClick={() => updateView(view, true, true)}>{t('retryMapPreference')}</button>}
         {map && props.mapState && <span className="map-stale" role="status">{t('mapStale')}</span>}
         {map && props.mapState === 'failed' && <button type="button" className="text-button" onClick={props.retryMap}>{t('retry')}</button>}
         {props.updated && <span>{t('lastUpdate')} · <time dir="ltr">{props.updated}</time></span>}

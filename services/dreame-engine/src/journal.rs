@@ -1,4 +1,4 @@
-use crate::commands::Outcome;
+use crate::commands::{Check, Outcome};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use uuid::Uuid;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct Entry {
     pub device_id: Uuid,
     pub outcome: Option<Outcome>,
@@ -22,6 +22,22 @@ pub struct Entry {
     pub schedule_revision: Option<Uuid>,
     #[serde(default)]
     pub schedule_removed_id: Option<i64>,
+    #[serde(default)]
+    pub schedule_resolved: bool,
+    #[serde(default)]
+    pub reviewed: bool,
+    #[serde(default)]
+    pub check: Option<Check>,
+}
+
+impl Entry {
+    pub fn blocks_schedule(&self) -> bool {
+        self.schedule_revision.is_some()
+            && self.dispatched == Some(true)
+            && !self.rejected
+            && !self.schedule_resolved
+            && !matches!(self.outcome, Some(Outcome::Verified))
+    }
 }
 
 pub struct Journal(PathBuf);
@@ -78,6 +94,15 @@ impl Journal {
                             .elapsed()
                             .is_ok_and(|age| age >= Duration::from_secs(7 * 86_400))
                     })
+                && file
+                    .path()
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .and_then(|stem| stem.parse().ok())
+                    .is_none_or(|id| {
+                        self.get(id)
+                            .is_ok_and(|entry| !entry.is_some_and(|entry| entry.blocks_schedule()))
+                    })
             {
                 let _ = fs::remove_file(file.path());
             }
@@ -112,21 +137,6 @@ impl Journal {
         entries.sort_unstable_by_key(|(_, entry)| std::cmp::Reverse(entry.issued_at));
         Ok(entries)
     }
-
-    pub fn has_unresolved_schedule(
-        &self,
-        id: Uuid,
-        device: Uuid,
-        expected: Uuid,
-    ) -> io::Result<bool> {
-        Ok(self.for_device(device)?.into_iter().any(|(other, entry)| {
-            other != id
-                && entry.schedule_revision == Some(expected)
-                && entry.dispatched == Some(true)
-                && !entry.rejected
-                && !matches!(entry.outcome, Some(Outcome::Verified))
-        }))
-    }
 }
 
 fn write_new(path: &Path, entry: &Entry) -> io::Result<()> {
@@ -151,8 +161,7 @@ mod tests {
             kind: Some("start".into()),
             issued_at: 1,
             dispatched: Some(false),
-            schedule_revision: None,
-            schedule_removed_id: None,
+            ..Entry::default()
         };
         Journal::new(&dir).reserve(id, &entry).unwrap();
         let reopened = Journal::new(&dir);

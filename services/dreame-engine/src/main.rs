@@ -51,6 +51,7 @@ struct Bridge {
     journal: journal::Journal,
     stop: watch::Sender<u64>,
     map_updates: watch::Sender<u64>,
+    map_views: Mutex<()>,
 }
 
 #[derive(Default)]
@@ -127,6 +128,7 @@ impl Bridge {
             receipts: Default::default(),
             stop: watch::channel(0).0,
             map_updates: watch::channel(0).0,
+            map_views: Mutex::new(()),
         })
     }
 
@@ -639,6 +641,10 @@ fn update_freshness(live: &mut Live) {
     freshness["mqttData"] = json!(mqtt);
     freshness["geometry"] = json!(geometry);
     freshness["progress"] = json!(progress);
+    freshness["stationSettingsStale"] = json!(
+        live.telemetry
+            .is_stale(device_settings::AUTO_EMPTY_FREQUENCY)
+    );
 }
 
 fn publish_status(
@@ -1001,13 +1007,48 @@ async fn save_view(
     State(app): State<App>,
     Path((device, id)): Path<(Uuid, i64)>,
     Json(view): Json<views::View>,
-) -> Api<views::View> {
+) -> Result<Response, StatusCode> {
+    let _gate = app.map_views.lock().unwrap();
     known_view(&app, device, id)?;
     if !view.valid() {
         return Err(StatusCode::BAD_REQUEST);
     }
+    if let Some(previous) =
+        views::read(&app.data_dir, device, id).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        && view.is_obsolete(&previous)
+    {
+        return Ok((StatusCode::CONFLICT, Json(previous)).into_response());
+    }
     views::save(&app.data_dir, device, id, &view).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(Json(view))
+    Ok(Json(view).into_response())
+}
+
+async fn get_shortcuts(
+    State(app): State<App>,
+    Path((device, id)): Path<(Uuid, i64)>,
+) -> Api<Vec<views::Shortcut>> {
+    known_view(&app, device, id)?;
+    views::shortcuts(&app.data_dir, device, id)
+        .map(Json)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+async fn save_shortcuts(
+    State(app): State<App>,
+    Path((device, id)): Path<(Uuid, i64)>,
+    Json(change): Json<views::ShortcutChange>,
+) -> Api<Vec<views::Shortcut>> {
+    let _gate = app.map_views.lock().unwrap();
+    known_view(&app, device, id)?;
+    views::update_shortcuts(&app.data_dir, device, id, change)
+        .map(Json)
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::InvalidInput {
+                StatusCode::UNPROCESSABLE_ENTITY
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
+        })
 }
 
 async fn diagnostics(State(app): State<App>) -> Json<Value> {
@@ -1088,6 +1129,30 @@ async fn camera_diagnostics(State(app): State<App>) -> Api<Value> {
         summary["candidateProvider"] = json!("alibaba");
     }
     Ok(Json(summary))
+}
+
+async fn hardware_probe(State(app): State<App>) -> Api<Value> {
+    let _gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+    let (robot, epoch) = robot_context(&app)?;
+    let mut stop = app.stop.subscribe();
+    let start = Instant::now();
+    let mut probe = tokio::select! {
+        biased;
+        _ = stop.changed() => return Err(StatusCode::CONFLICT),
+        read = tokio::time::timeout(Duration::from_secs(8), commands::read_hardware_probe(&robot)) => {
+            read.map_err(|_| StatusCode::GATEWAY_TIMEOUT)?.map_err(|_| StatusCode::BAD_GATEWAY)?
+        }
+    };
+    if app.live.read().unwrap().epoch != epoch {
+        return Err(StatusCode::CONFLICT);
+    }
+    let device = &robot.cloud_link().device;
+    probe["model"] = json!(device.model);
+    probe["firmware"] = json!(device.firmware);
+    probe["engineVersion"] = json!(env!("CARGO_PKG_VERSION"));
+    probe["observedAt"] = json!(timestamp());
+    probe["readMillis"] = json!(start.elapsed().as_millis());
+    Ok(Json(probe))
 }
 
 fn camera_diagnostic_summary(reply: &Value, cached_vendor: Option<&Value>) -> Value {
@@ -1226,11 +1291,24 @@ async fn get_schedules(State(app): State<App>) -> Api<Value> {
     if app.live.read().unwrap().epoch != epoch {
         return Err(StatusCode::CONFLICT);
     }
+    let device = app
+        .live
+        .read()
+        .unwrap()
+        .selected_device()
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let blocked = app
+        .journal
+        .for_device(device)
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .iter()
+        .any(|(_, entry)| entry.blocks_schedule());
     Ok(Json(items.map_or_else(
         || json!({"supported": false, "items": []}),
         |list| {
             let mut value = list.value();
             value["supported"] = json!(true);
+            value["blocked"] = json!(blocked);
             value
         },
     )))
@@ -1354,17 +1432,115 @@ async fn issue(State(app): State<App>, Json(input): Json<CommandRequest>) -> Api
 }
 
 async fn command_receipt(State(app): State<App>, Path(id): Path<Uuid>) -> Api<Value> {
+    let Ok(_gate) = app.commands.try_lock() else {
+        let entry = selected_receipt(&app, id)?;
+        return Ok(Json(receipt_value(&app, id, &entry)));
+    };
+    let mut entry = selected_receipt(&app, id)?;
+    let mut value = receipt_value(&app, id, &entry);
+    if entry.dispatched == Some(true)
+        && !entry.rejected
+        && !matches!(entry.outcome, Some(commands::Outcome::Verified))
+    {
+        if let Some(expected) = entry.schedule_revision {
+            let list = observe_receipt(&app, &entry, |robot| async move {
+                schedules::read(&robot).await
+            })
+            .await?
+            .ok_or(StatusCode::BAD_GATEWAY)?;
+            let matches = list.verifies(expected, entry.schedule_removed_id);
+            if matches && entry.blocks_schedule() {
+                entry.schedule_resolved = true;
+                save_receipt(&app, id, &entry)?;
+                value = receipt_value(&app, id, &entry);
+            }
+            value["observation"] = json!(if matches { "matches" } else { "differs" });
+            value["scheduleRevision"] = json!(list.revision());
+        } else if let Some(check) = &entry.check {
+            let observation =
+                observe_receipt(
+                    &app,
+                    &entry,
+                    |robot| async move { check.observe(&robot).await },
+                )
+                .await?;
+            value["observation"] = json!(match observation {
+                Some(true) => "matches",
+                Some(false) => "differs",
+                None => "unavailable",
+            });
+        }
+    }
+    Ok(Json(value))
+}
+
+fn selected_receipt(app: &Bridge, id: Uuid) -> Result<journal::Entry, StatusCode> {
     let device = app.live.read().unwrap().selected_device();
-    let entry = app
-        .journal
+    app.journal
         .get(id)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .filter(|entry| Some(entry.device_id) == device)
-        .ok_or(StatusCode::NOT_FOUND)?;
-    let entry = reconcile_schedule(&app, id, entry).await;
-    if app.live.read().unwrap().selected_device() != device {
+        .ok_or(StatusCode::NOT_FOUND)
+}
+
+async fn observe_receipt<T, F, Fut>(
+    app: &Bridge,
+    entry: &journal::Entry,
+    read: F,
+) -> Result<T, StatusCode>
+where
+    F: FnOnce(Arc<Robot>) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<T>>,
+{
+    let (robot, epoch) = robot_context(app)?;
+    let mut stop = app.stop.subscribe();
+    if app.live.read().unwrap().selected_device() != Some(entry.device_id) {
         return Err(StatusCode::CONFLICT);
     }
+    let result = tokio::select! {
+        biased;
+        _ = stop.changed() => return Err(StatusCode::CONFLICT),
+        result = tokio::time::timeout(Duration::from_secs(5), read(robot)) => {
+            result.map_err(|_| StatusCode::GATEWAY_TIMEOUT)?.map_err(|_| StatusCode::BAD_GATEWAY)?
+        }
+    };
+    if app.live.read().unwrap().epoch != epoch {
+        return Err(StatusCode::CONFLICT);
+    }
+    Ok(result)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReviewReceipt {
+    schedule_revision: Option<Uuid>,
+}
+
+fn save_receipt(app: &Bridge, id: Uuid, entry: &journal::Entry) -> Result<(), StatusCode> {
+    app.journal
+        .finish(id, entry)
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
+}
+
+async fn review_receipt(
+    State(app): State<App>,
+    Path(id): Path<Uuid>,
+    Json(review): Json<ReviewReceipt>,
+) -> Api<Value> {
+    let _gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+    let mut entry = selected_receipt(&app, id)?;
+    if let Some(revision) = review.schedule_revision {
+        let list = observe_receipt(&app, &entry, |robot| async move {
+            schedules::read(&robot).await
+        })
+        .await?;
+        if !list.is_some_and(|list| list.revision() == revision) || !entry.blocks_schedule() {
+            return Err(StatusCode::CONFLICT);
+        }
+        entry.schedule_resolved = true;
+    }
+    entry.reviewed = true;
+    save_receipt(&app, id, &entry)?;
     Ok(Json(receipt_value(&app, id, &entry)))
 }
 
@@ -1379,9 +1555,7 @@ fn pending_receipt(app: &Bridge, id: Uuid) -> bool {
 fn receipt_value(app: &Bridge, id: Uuid, entry: &journal::Entry) -> Value {
     let status = if let Some(outcome) = entry.outcome {
         json!(outcome)
-    } else if entry.rejected {
-        json!("rejected")
-    } else if pending_receipt(app, id) {
+    } else if !entry.rejected && pending_receipt(app, id) {
         json!(if entry.dispatched == Some(true) {
             "pending"
         } else {
@@ -1389,10 +1563,13 @@ fn receipt_value(app: &Bridge, id: Uuid, entry: &journal::Entry) -> Value {
         })
     } else if entry.dispatched == Some(false) {
         json!("notDispatched")
+    } else if entry.rejected {
+        json!("rejected")
     } else {
         json!("unknown")
     };
-    json!({ "id": id, "status": status, "kind": entry.kind, "issuedAt": entry.issued_at })
+    json!({ "id": id, "status": status, "kind": entry.kind, "issuedAt": entry.issued_at,
+        "reviewed": entry.reviewed, "scheduleBlocked": entry.blocks_schedule() && !pending_receipt(app, id) })
 }
 
 async fn recent_receipts(State(app): State<App>) -> Api<Vec<Value>> {
@@ -1402,10 +1579,11 @@ async fn recent_receipts(State(app): State<App>) -> Api<Vec<Value>> {
         .unwrap()
         .selected_device()
         .ok_or(StatusCode::NOT_FOUND)?;
-    let entries = app
+    let mut entries = app
         .journal
         .for_device(device)
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    entries.sort_by_key(|(_, entry)| !entry.blocks_schedule());
     Ok(Json(
         entries
             .iter()
@@ -1419,26 +1597,6 @@ async fn recent_receipts(State(app): State<App>) -> Api<Vec<Value>> {
             .take(40)
             .collect(),
     ))
-}
-
-async fn reconcile_schedule(app: &Bridge, id: Uuid, mut entry: journal::Entry) -> journal::Entry {
-    if let Some(expected) = entry.schedule_revision
-        && !entry.rejected
-        && !matches!(entry.outcome, Some(commands::Outcome::Verified))
-        && !pending_receipt(app, id)
-        && let Ok((robot, epoch)) = robot_context(app)
-        && app.live.read().unwrap().selected_device() == Some(entry.device_id)
-        && let Ok(Ok(Some(list))) =
-            tokio::time::timeout(Duration::from_secs(4), schedules::read(&robot)).await
-        && app.live.read().unwrap().epoch == epoch
-        && list.verifies(expected, entry.schedule_removed_id)
-    {
-        entry.outcome = Some(commands::Outcome::Verified);
-        if app.journal.finish(id, &entry).is_err() {
-            eprintln!("Could not reconcile the schedule receipt");
-        }
-    }
-    entry
 }
 
 async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
@@ -1490,8 +1648,7 @@ async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
         kind: Some(input.command.kind().into()),
         issued_at: input.issued_at,
         dispatched: Some(false),
-        schedule_revision: None,
-        schedule_removed_id: None,
+        ..journal::Entry::default()
     };
     {
         let mut receipts = app.receipts.lock().unwrap();
@@ -1683,11 +1840,23 @@ async fn web(State(app): State<App>, req: Request) -> Response {
     }
 }
 
+fn supervised(app: &Bridge) -> bool {
+    let Ok(status) = std::fs::read_to_string(app.data_dir.join("supervisor-heartbeat")) else {
+        return false;
+    };
+    let mut fields = status.split_whitespace();
+    fields.next().and_then(|field| field.parse::<u32>().ok()) == Some(std::process::id())
+        && fields
+            .next()
+            .and_then(|field| field.parse::<u64>().ok())
+            .is_some_and(|at| timestamp().abs_diff(at) < 45_000)
+}
+
 fn routes(app: App) -> Router {
     Router::new()
-        .route("/health", get(|| async { Json(json!({
+        .route("/health", get(|State(app): State<App>| async move { Json(json!({
             "service": "dreame-bridge", "version": env!("CARGO_PKG_VERSION"), "apiVersion": 1,
-            "processId": std::process::id()
+            "processId": std::process::id(), "supervised": supervised(&app)
         })) }))
         .route("/api/v1/session", get(session))
         .route("/api/v1/events", get(events))
@@ -1697,6 +1866,7 @@ fn routes(app: App) -> Router {
         .route("/api/v1/maps/{id}", get(get_map))
         .route("/api/v1/maps/{id}/profiles", get(get_room_profiles))
         .route("/api/v1/devices/{device}/maps/{id}/view", get(get_view).post(save_view))
+        .route("/api/v1/devices/{device}/maps/{id}/shortcuts", get(get_shortcuts).post(save_shortcuts))
         .route("/api/v1/history", get(get_history))
         .route("/api/v1/history/{id}/map", get(get_history_map))
         .route(
@@ -1707,8 +1877,9 @@ fn routes(app: App) -> Router {
         .route("/api/v1/obstacles/{id}/photo", get(get_obstacle_photo))
         .route("/api/v1/diagnostics", get(diagnostics))
         .route("/api/v1/diagnostics/camera", get(camera_diagnostics))
+        .route("/api/v1/diagnostics/hardware", get(hardware_probe))
         .route("/api/v1/commands", get(recent_receipts).post(issue))
-        .route("/api/v1/commands/{id}", get(command_receipt))
+        .route("/api/v1/commands/{id}", get(command_receipt).post(review_receipt))
         .fallback(web)
         .layer(DefaultBodyLimit::max(8192))
         .layer(middleware::from_fn_with_state(app.clone(), protected))

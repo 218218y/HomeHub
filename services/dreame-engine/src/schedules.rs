@@ -201,20 +201,13 @@ pub async fn execute(
     let plan = tokio::select! {
         biased;
         _ = stop.changed() => return Err(Failure(StatusCode::CONFLICT).into()),
-        result = tokio::time::timeout_at(dispatch.deadline, prepare(robot, base, change)) => {
+        result = tokio::time::timeout_at(dispatch.deadline, prepare(robot, change, dispatch)) => {
             result.map_err(|_| Failure(StatusCode::REQUEST_TIMEOUT))??
         }
     };
-    let Some((command, expected, removed_id)) = plan else {
+    let Some((command, expected, removed_id)) = plan.plan(base, change)? else {
         return Ok(Outcome::Verified);
     };
-    if dispatch
-        .journal
-        .has_unresolved_schedule(dispatch.id, dispatch.entry.device_id, expected)
-        .map_err(|_| Failure(StatusCode::SERVICE_UNAVAILABLE))?
-    {
-        return Err(Failure(StatusCode::CONFLICT).into());
-    }
     dispatch.entry.schedule_revision = Some(expected);
     dispatch.entry.schedule_removed_id = removed_id;
     dispatch.before_send(Some(&stop))?;
@@ -239,6 +232,8 @@ pub async fn execute(
     };
     Ok(if verified {
         Outcome::Verified
+    } else if matches!(reply, Ok(Ok(Some(0)))) {
+        Outcome::Accepted
     } else {
         Outcome::Unknown
     })
@@ -261,9 +256,9 @@ impl ScheduleList {
 
 async fn prepare(
     robot: &Robot,
-    base: Uuid,
     change: &Change,
-) -> anyhow::Result<Option<(Command, Uuid, Option<i64>)>> {
+    dispatch: &Dispatch<'_>,
+) -> anyhow::Result<ScheduleList> {
     if let Change::Add { draft } = change {
         let id = draft.floor.parse::<i64>()?;
         let (map, status) = tokio::try_join!(
@@ -292,7 +287,32 @@ async fn prepare(
         .await
         .map_err(|_| Failure(StatusCode::BAD_GATEWAY))?
         .ok_or(Failure(StatusCode::UNPROCESSABLE_ENTITY))?;
-    list.plan(base, change)
+    check_previous(&list, dispatch)?;
+    Ok(list)
+}
+
+fn check_previous(list: &ScheduleList, dispatch: &Dispatch<'_>) -> anyhow::Result<()> {
+    let entries = dispatch
+        .journal
+        .for_device(dispatch.entry.device_id)
+        .map_err(|_| Failure(StatusCode::SERVICE_UNAVAILABLE))?;
+    for (id, mut entry) in entries {
+        if id == dispatch.id || !entry.blocks_schedule() {
+            continue;
+        }
+        if !entry
+            .schedule_revision
+            .is_some_and(|expected| list.verifies(expected, entry.schedule_removed_id))
+        {
+            return Err(Failure(StatusCode::LOCKED).into());
+        }
+        entry.schedule_resolved = true;
+        dispatch
+            .journal
+            .finish(id, &entry)
+            .map_err(|_| Failure(StatusCode::SERVICE_UNAVAILABLE))?;
+    }
+    Ok(())
 }
 
 impl ScheduleList {
@@ -480,8 +500,7 @@ mod tests {
                 kind: Some("scheduleToggle".into()),
                 issued_at: 0,
                 dispatched: Some(false),
-                schedule_revision: None,
-                schedule_removed_id: None,
+                ..crate::journal::Entry::default()
             };
             journal.reserve(id, &entry).unwrap();
             let mut dispatch = Dispatch {
@@ -517,6 +536,52 @@ mod tests {
             }
             std::fs::remove_dir_all(dir).unwrap();
         }
+    }
+
+    #[test]
+    fn an_unresolved_write_blocks_a_different_plan_until_the_current_list_matches() {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let journal = crate::journal::Journal::new(&dir);
+        let previous = Uuid::new_v4();
+        let device = Uuid::new_v4();
+        let new_list = "4-1-09:00-1111100-1-0-2-2-opaque;6-0-18:00-0000011-1-0-1-3-0";
+        journal
+            .reserve(
+                previous,
+                &crate::journal::Entry {
+                    device_id: device,
+                    outcome: Some(Outcome::Unknown),
+                    dispatched: Some(true),
+                    schedule_revision: Some(revision(new_list)),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let mut entry = crate::journal::Entry {
+            device_id: device,
+            ..Default::default()
+        };
+        let dispatch = Dispatch {
+            id: Uuid::new_v4(),
+            journal: &journal,
+            entry: &mut entry,
+            deadline: tokio::time::Instant::now() + Duration::from_secs(2),
+        };
+        let list = |raw: &str| ScheduleList {
+            raw: raw.into(),
+            slots: schedule::decode(&RawValue::Str(raw.into())).unwrap(),
+        };
+        let external = new_list.replacen("18:00", "20:00", 1);
+        let error = check_previous(&list(&external), &dispatch).unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<Failure>().unwrap().0,
+            StatusCode::LOCKED
+        );
+        check_previous(&list(new_list), &dispatch).unwrap();
+        let recorded = journal.get(previous).unwrap().unwrap();
+        assert!(!recorded.blocks_schedule());
+        assert!(matches!(recorded.outcome, Some(Outcome::Unknown)));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
