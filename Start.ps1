@@ -14,6 +14,7 @@ function Test-Climate {
 
 $mutex = [Threading.Mutex]::new($false, 'Local\TadiranClimateLaunch')
 $locked = $false
+$process = $null
 try {
     try { $locked = $mutex.WaitOne(12000) }
     catch [Threading.AbandonedMutexException] { $locked = $true }
@@ -21,7 +22,12 @@ try {
     if (!(Test-Climate)) {
         $exe = Join-Path $PSScriptRoot 'dist\release\TadiranClimate\TadiranClimate.exe'
         if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Build the portable climate release first.' }
-        $process = Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -WindowStyle Hidden -PassThru
+        $start = New-Object Diagnostics.ProcessStartInfo
+        $start.FileName = $exe
+        $start.WorkingDirectory = Split-Path -Parent $exe
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $process = [Diagnostics.Process]::Start($start)
         for ($attempt = 0; $attempt -lt 25 -and !$process.HasExited; $attempt++) {
             if (Test-Climate) { break }
             Start-Sleep -Milliseconds 200
@@ -31,5 +37,6 @@ try {
 } finally {
     if ($locked) { $mutex.ReleaseMutex() }
     $mutex.Dispose()
+    if ($process) { $process.Dispose() }
 }
 if (!$NoBrowser) { Start-Process $url }
