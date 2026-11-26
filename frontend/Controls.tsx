@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowUpLeft, CircleGauge, Clock3, Crosshair, Droplet, Fan, GripVertical, Headphones, Leaf, Minus, MoveHorizontal, MoveVertical, Plus, Power, ScanLine, Snowflake, Sparkles, Star, Sun, Thermometer, X, Zap } from 'lucide-react';
+import { ArrowUpLeft, CircleGauge, Clock3, Crosshair, Droplet, Fan, GripVertical, Headphones, Leaf, Minus, MoveHorizontal, MoveVertical, Plus, Power, ScanLine, Snowflake, Star, Sun, Thermometer, X, Zap } from 'lucide-react';
 import { actionLabel, clock, fans, modes, type Action, type Device, type Schedule } from './api';
 
 export function Modal({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
@@ -141,14 +141,11 @@ export function DeviceControl({ d, pending, feedback, control, save, close }: {
     </fieldset>}
     {(['vertical', 'horizontal'] as const).filter(supports).map(axis => <SwingPicker key={axis}
       axis={axis} selected={Number(d.state[axis])} disabled={disabled} change={value => control({ [axis]: value })} />)}
-    {(supports('health') || supports('clean') || Object.keys(switches).some(supports)) && <fieldset className="mode-picker" disabled={disabled}><legend>פונקציות נוספות</legend>
+    {(supports('health') || Object.keys(switches).some(supports)) && <fieldset className="mode-picker" disabled={disabled}><legend>פונקציות נוספות</legend>
       {supports('health') && <button aria-pressed={d.state.health === 1} onClick={() => control({ health: d.state.health ? 0 : 1 })}><Leaf size={17} aria-hidden="true" />מצב בריאות</button>}
-      {supports('clean') && <button onClick={() => control({ clean: d.state.clean === 1 ? 0 : 1 })}>
-        <Sparkles size={17} aria-hidden="true" />{d.state.clean === 1 ? 'ביטול בקשת ניקוי' : 'בקשת ניקוי עצמי'}</button>}
       {Object.entries(switches).filter(([key]) => supports(key)).map(([key, label]) =>
         <button key={key} aria-pressed={Boolean(d.state[key])} onClick={() => control({ [key]: d.state[key] ? 0 : 1 })}>{label}</button>)}
     </fieldset>}
-    {supports('clean') && <p className="note">מצב מחזור <bdi>CL</bdi> שהופעל מהשלט אינו מופיע בדיווח הרשת שנבדק.</p>}
     <p className="note" role="status">{pending ? 'שולח פקודה וממתין לאימות…' : feedback}</p>
     {(d.state.timer_on || d.state.timer_off) ? <p className="note">טיימר פנימי פעיל
       {d.state.timer_on && d.state.timer_on_minutes ? ` · הפעלה בעוד ${d.state.timer_on_minutes} דקות` : ''}
