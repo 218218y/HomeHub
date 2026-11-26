@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string] $SourceDirectory = 'C:\XiaomiViewer-stage1-source',
+    [string] $SourceDirectory,
     [string] $RuntimeDirectory,
     [switch] $Rollback
 )
@@ -14,8 +14,102 @@ $metadata = Join-Path $runtime 'camera-device.json'
 $previousMetadata = Join-Path $runtime 'camera-device.previous.json'
 $build = Join-Path $PSScriptRoot 'build'
 $pin = Get-Content -LiteralPath (Join-Path $build 'bridge-source.json') -Raw | ConvertFrom-Json
-$bridge = if (!$Rollback) { Join-Path (Resolve-Path -LiteralPath $SourceDirectory).Path 'bridge' }
-if (!$Rollback) {
+$stage = Join-Path $runtime ('build-' + [guid]::NewGuid().ToString('N'))
+$commandDirectory = Join-Path $stage 'cmd\camera-hub'
+New-Item -ItemType Directory -Path $runtime -Force | Out-Null
+$lock = [IO.File]::Open((Join-Path $runtime 'camera-device.build.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+$preserveStage = $false
+
+function Assert-BuildPair([string]$Binary, [string]$Manifest) {
+    if (!(Test-Path -LiteralPath $Binary -PathType Leaf)) { throw 'Camera Device executable is missing.' }
+    if (!$Manifest -or !(Test-Path -LiteralPath $Manifest -PathType Leaf)) { return }
+    $record = Get-Content -LiteralPath $Manifest -Raw | ConvertFrom-Json
+    if ($record.sha256 -ne (Get-FileHash -LiteralPath $Binary -Algorithm SHA256).Hash) {
+        throw 'Camera Device executable does not match its manifest.'
+    }
+}
+
+function Set-BuildFile([string]$Destination, [string]$Source) {
+    if (!$Source) {
+        if (Test-Path -LiteralPath $Destination -PathType Leaf) { Remove-Item -LiteralPath $Destination }
+        return
+    }
+    $candidate = Join-Path $stage ('install-' + [guid]::NewGuid().ToString('N'))
+    Copy-Item -LiteralPath $Source -Destination $candidate
+    (Get-Item -LiteralPath $candidate).IsReadOnly = $false
+    $file = Get-Item -LiteralPath $Destination -ErrorAction SilentlyContinue
+    $readOnlyLicense = $file -and $file.IsReadOnly -and $file.Extension -eq '.txt'
+    if ($readOnlyLicense) { $file.IsReadOnly = $false }
+    try {
+        if ($file) { [IO.File]::Replace($candidate, $Destination, "$candidate.replaced") }
+        else { [IO.File]::Move($candidate, $Destination) }
+    } catch {
+        if ($readOnlyLicense -and (Test-Path -LiteralPath $Destination)) {
+            (Get-Item -LiteralPath $Destination).IsReadOnly = $true
+        }
+        throw "Could not replace $Destination. $($_.Exception.Message)"
+    }
+}
+
+function Install-Build([string]$Binary, [string]$Manifest, [hashtable]$Licenses) {
+    Assert-BuildPair $Binary $Manifest
+    $saved = @{}
+    $destinations = @($installed, $metadata, $previous, $previousMetadata) + @($Licenses.Keys)
+    $touched = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($file in $destinations) {
+        if (Test-Path -LiteralPath $file -PathType Leaf) {
+            $copy = Join-Path $stage ('saved-' + [IO.Path]::GetFileName($file))
+            Copy-Item -LiteralPath $file -Destination $copy
+            $saved[$file] = $copy
+        }
+    }
+    $changes = [ordered]@{}
+    $changes[$installed] = if ($saved.ContainsKey($Binary)) { $saved[$Binary] } else { $Binary }
+    $changes[$metadata] = if ($Manifest -and $saved.ContainsKey($Manifest)) { $saved[$Manifest] } else { $Manifest }
+    if ($saved[$installed]) {
+        $changes[$previous] = $saved[$installed]
+        $changes[$previousMetadata] = $saved[$metadata]
+    }
+    foreach ($file in $Licenses.Keys) {
+        if (!$saved[$file] -or (Get-FileHash -LiteralPath $saved[$file]).Hash -ne (Get-FileHash -LiteralPath $Licenses[$file]).Hash) {
+            $changes[$file] = $Licenses[$file]
+        }
+    }
+    try {
+        foreach ($file in $changes.Keys) {
+            Set-BuildFile $file $changes[$file]
+            $touched.Add($file)
+        }
+        Assert-BuildPair $installed $metadata
+        if ($saved[$installed]) { Assert-BuildPair $previous $previousMetadata }
+    } catch {
+        $failure = $_
+        for ($i = $touched.Count - 1; $i -ge 0; $i--) {
+            $file = $touched[$i]
+            try { Set-BuildFile $file $saved[$file] }
+            catch { $script:preserveStage = $true }
+        }
+        if ($script:preserveStage) { throw "Install failed and Windows blocked restoration. Backups are in $stage. $failure" }
+        throw $failure
+    }
+}
+
+try {
+    New-Item -ItemType Directory -Path $commandDirectory -Force | Out-Null
+    if ($Rollback) {
+        $rollbackManifest = if (Test-Path -LiteralPath $previousMetadata -PathType Leaf) { $previousMetadata }
+        Install-Build $previous $rollbackManifest @{}
+        return
+    }
+    if (!$SourceDirectory) {
+        $archive = Join-Path $build 'xiaomi-bridge-source.zip'
+        if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $pin.archiveSha256) {
+            throw 'The bundled Xiaomi source archive differs from the verified snapshot.'
+        }
+        $SourceDirectory = Join-Path $stage 'source'
+        Expand-Archive -LiteralPath $archive -DestinationPath $SourceDirectory
+    }
+    $bridge = Join-Path (Resolve-Path -LiteralPath $SourceDirectory).Path 'bridge'
     [string[]]$paths = @(Get-ChildItem -LiteralPath (Join-Path $bridge 'internal') -File -Recurse | ForEach-Object FullName)
     [Array]::Sort($paths, [StringComparer]::Ordinal)
     $lines = foreach ($file in $paths) {
@@ -25,63 +119,43 @@ if (!$Rollback) {
     try { $sourceHash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($lines -join "`n"))).Replace('-', '').ToLowerInvariant() }
     finally { $sha.Dispose() }
     if ($sourceHash -ne $pin.internalSha256) { throw 'The Xiaomi bridge source differs from the verified build. Use the recorded source snapshot.' }
-}
-$stage = Join-Path $runtime ('build-' + [guid]::NewGuid().ToString('N'))
-$commandDirectory = Join-Path $stage 'cmd\camera-hub'
-New-Item -ItemType Directory -Path $commandDirectory -Force | Out-Null
-Push-Location -LiteralPath $stage
-try {
-    if ($Rollback) {
-        if (!(Test-Path -LiteralPath $previous -PathType Leaf)) { throw 'No previous Camera Device build is available.' }
-        $rollbackFile = Join-Path $stage 'camera-device.exe'
-        Copy-Item -LiteralPath $previous -Destination $rollbackFile
-        if (Test-Path -LiteralPath $installed -PathType Leaf) { [IO.File]::Replace($rollbackFile, $installed, $previous) }
-        else { [IO.File]::Move($rollbackFile, $installed) }
-        if (Test-Path -LiteralPath $previousMetadata -PathType Leaf) {
-            $rollbackMetadata = Join-Path $stage 'camera-device.json'
-            Copy-Item -LiteralPath $previousMetadata -Destination $rollbackMetadata
-            if (Test-Path -LiteralPath $metadata -PathType Leaf) { [IO.File]::Replace($rollbackMetadata, $metadata, $previousMetadata) }
-            else { [IO.File]::Move($rollbackMetadata, $metadata) }
-        } elseif (Test-Path -LiteralPath $metadata -PathType Leaf) {
-            # Versions installed before the manifest was introduced have none.
-            [IO.File]::Move($metadata, $previousMetadata)
-        }
-        return
-    }
     Copy-Item -LiteralPath (Join-Path $build 'go.mod'),(Join-Path $build 'go.sum') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $bridge 'internal') -Destination $stage -Recurse
     Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'device-tool') -Filter '*.go' -File |
         Copy-Item -Destination $commandDirectory
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'device-tool\bridge\archive_position.go') -Destination (Join-Path $stage 'internal\stream')
-    $env:CGO_ENABLED = '0'
-    & go test -mod=readonly ./cmd/camera-hub
-    if ($LASTEXITCODE -ne 0) { throw 'Camera device tool tests failed.' }
-    & go build -mod=readonly -trimpath -o 'camera-device.exe' ./cmd/camera-hub
-    if ($LASTEXITCODE -ne 0) { throw 'Could not build the camera device tool.' }
-    $go2rtcModule = & go list -m -f '{{.Dir}}' github.com/AlexxIT/go2rtc
-    if ($LASTEXITCODE -ne 0) { throw 'Could not find the go2rtc license.' }
+    Push-Location -LiteralPath $stage
+    $previousCgo = $env:CGO_ENABLED
+    try {
+        $env:CGO_ENABLED = '0'
+        & go test -mod=readonly ./cmd/... ./internal/...
+        if ($LASTEXITCODE -ne 0) { throw 'Camera device tool tests failed.' }
+        & go build -mod=readonly -trimpath -buildvcs=false -o 'camera-device.exe' ./cmd/camera-hub
+        if ($LASTEXITCODE -ne 0) { throw 'Could not build the camera device tool.' }
+        $go2rtcModule = & go list -m -f '{{.Dir}}' github.com/AlexxIT/go2rtc
+        if ($LASTEXITCODE -ne 0) { throw 'Could not find the go2rtc license.' }
+        $goVersion = (& go version) -replace '^go version ', ''
+    } finally {
+        $env:CGO_ENABLED = $previousCgo
+        Pop-Location
+    }
     $built = Join-Path $stage 'camera-device.exe'
     $manifest = Join-Path $stage 'camera-device.json'
     [ordered]@{
         sha256 = (Get-FileHash -LiteralPath $built -Algorithm SHA256).Hash.ToLowerInvariant()
         bridgeRevision = $pin.revision
         bridgeSourceSha256 = $sourceHash
-        go = (& go version) -replace '^go version ', ''
+        go = $goVersion
         go2rtcLibrary = $pin.go2rtc
     } | ConvertTo-Json | Set-Content -LiteralPath $manifest -Encoding utf8
-    if (Test-Path -LiteralPath $installed -PathType Leaf) {
-        [IO.File]::Replace($built, $installed, $previous)
-    } else {
-        [IO.File]::Move($built, $installed)
-    }
-    if (Test-Path -LiteralPath $metadata -PathType Leaf) { [IO.File]::Replace($manifest, $metadata, $previousMetadata) }
-    else { [IO.File]::Move($manifest, $metadata) }
-    Copy-Item -LiteralPath (Join-Path $SourceDirectory 'LICENSE') -Destination (Join-Path $runtime 'XiaomiViewer-LICENSE.txt') -Force
-    Copy-Item -LiteralPath (Join-Path $go2rtcModule 'LICENSE') -Destination (Join-Path $runtime 'go2rtc-LICENSE.txt') -Force
+    $licenses = @{}
+    $licenses[(Join-Path $runtime 'XiaomiViewer-LICENSE.txt')] = Join-Path $SourceDirectory 'LICENSE'
+    $licenses[(Join-Path $runtime 'go2rtc-LICENSE.txt')] = Join-Path $go2rtcModule 'LICENSE'
+    Install-Build $built $manifest $licenses
 } finally {
-    Pop-Location
-    $item = Get-Item -LiteralPath $stage
-    if ($item.Parent.FullName -eq [IO.Path]::GetFullPath($runtime) -and
+    $lock.Dispose()
+    $item = Get-Item -LiteralPath $stage -ErrorAction SilentlyContinue
+    if (!$preserveStage -and $item -and $item.Parent.FullName -eq [IO.Path]::GetFullPath($runtime) -and
         $item.Name -match '^build-[a-f0-9]{32}$' -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         Remove-Item -LiteralPath $item.FullName -Recurse -Force
     }

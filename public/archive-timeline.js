@@ -8,19 +8,23 @@ export function localParts(seconds) {
   return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}:${parts.second}` };
 }
 
-export function localSeconds(day, clockTime) {
+export function localInstants(day, clockTime) {
   const wanted = clockTime.length === 5 ? clockTime + ':00' : clockTime;
   const wall = Date.parse(day + 'T' + wanted + 'Z');
-  if (!Number.isFinite(wall)) return;
+  if (!Number.isFinite(wall)) return [];
   const candidates = [-86400000, 0, 86400000].map(delta => {
     const sample = wall + delta;
     const local = localParts(sample / 1000);
     return (wall + sample - Date.parse(local.date + 'T' + local.time + 'Z')) / 1000;
   }).sort((a, b) => a - b);
-  return candidates.find(candidate => {
+  return [...new Set(candidates)].filter(candidate => {
     const local = localParts(candidate);
     return local.date === day && local.time === wanted;
   });
+}
+
+export function localSeconds(day, clockTime) {
+  return localInstants(day, clockTime)[0];
 }
 
 function dayBounds(day) {

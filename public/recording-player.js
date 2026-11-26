@@ -12,6 +12,9 @@ export const cameraErrors = {
   archiveUnavailable: 'כרטיס הזיכרון אינו זמין כרגע. בדקו שהוא מותקן ושההקלטה פעילה.',
   clipMissing: 'הקטע אינו זמין. רעננו את רשימת ההקלטות ונסו שוב.',
   clipIncomplete: 'המצלמה העבירה רק חלק מההקלטה. אפשר לנגן את החלק שהתקבל או לנסות שוב.',
+  clipTooLarge: 'הקובץ חורג ממגבלת 16 MiB של קריאת הקובץ הישירה מהמצלמה.',
+  archiveUnverified: 'לא ניתן לאמת שהקטע הגיע במלואו עם רצועות המדיה שלו. הקובץ לא נשמר.',
+  archiveCapacity: 'אין כרגע מקום פנוי להכנת הורדה. נסו שוב לאחר סיום הורדות אחרות.',
   timedOut: 'המצלמה לא הגיבה בזמן. נסו שוב.',
 };
 
@@ -80,6 +83,7 @@ async function* mediaChunks(body, framed, completion) {
       cursor += size;
       if (kind === 77) { parts.push(payload); length += size; }
       else if (kind === 68 && size === 0) completion.downloadable = true;
+      else if (kind === 65 && size <= 1024) completion.report = JSON.parse(new TextDecoder().decode(payload));
       else if (kind === 88) {
         const next = size ? new TextDecoder().decode(payload) : '';
         if (size && !/^\d{1,10}$/.test(next)) throw new Error(cameraErrors.clipIncomplete);
@@ -97,7 +101,7 @@ async function* mediaChunks(body, framed, completion) {
       for (const part of parts) { media.set(part, offset); offset += part.length; }
       yield media;
     }
-    if (failure) throw new Error(cameraErrors[failure] ?? cameraErrors.clipIncomplete);
+    if (failure) throw Object.assign(new Error(cameraErrors[failure] ?? cameraErrors.clipIncomplete), { code: failure });
   }
   if (framed && (!finished || pending.length)) throw new Error(cameraErrors.clipIncomplete);
 }
@@ -150,6 +154,10 @@ export function recordingPlayer({ screen, controls, status, download, onSeek, on
   volume.addEventListener('input', () => { video.volume = Number(volume.value) / 100; });
   const zoom = attachZoom(screen, video, () => !video.hidden && video.videoWidth > 0);
   let request, clip, objectUrl, pendingSeek, previewOffset, completed;
+  let downloadRequest, downloadClip;
+  const downloadStatus = download.parentElement.querySelector('.archive-download-status');
+  const downloadLabel = download.querySelector('span');
+  const megabytes = new Intl.NumberFormat('he-IL', { maximumFractionDigits: 1 });
   let startOffset = 0, firstClipEnd = 0;
   let mediaSpeed = 1, requestedSpeed = 1;
   let receivedStart, receivedAt, streamFinished;
@@ -159,6 +167,7 @@ export function recordingPlayer({ screen, controls, status, download, onSeek, on
   let waitingTimer;
   const waitingMessage = 'ממתין להמשך ההקלטה…';
   const scanMessage = 'מכין רצף לצפייה מהירה…';
+  const downloading = new DOMException('Download requested', 'AbortError');
   const initialPrompt = placeholder.querySelector('p').textContent;
 
   function currentOffset() { return pendingSeek ?? (video.currentTime * mediaSpeed + startOffset); }
@@ -271,7 +280,14 @@ export function recordingPlayer({ screen, controls, status, download, onSeek, on
     }
   }
 
-  function reset() {
+  function reset(keepDownload = false) {
+    if (!keepDownload || !downloadRequest) {
+      downloadRequest?.abort();
+      downloadRequest = undefined;
+      downloadStatus.textContent = '';
+      downloadLabel.textContent = 'הורדת קטע';
+    }
+    downloadClip = undefined;
     clearTimeout(waitingTimer);
     request?.abort();
     request = clip = pendingSeek = previewOffset = completed = receivedStart = receivedAt = streamFinished = undefined;
@@ -290,21 +306,21 @@ export function recordingPlayer({ screen, controls, status, download, onSeek, on
     zoom.reset();
     placeholder.hidden = false;
     placeholder.querySelector('p').textContent = initialPrompt;
-    controls.hidden = download.hidden = true;
-    download.removeAttribute('href');
+    controls.hidden = true;
+    download.hidden = !downloadRequest;
     status.textContent = '';
   }
 
   function prepareSeek() {
     const intent = video.ended || wantsPlay;
-    reset();
+    reset(true);
     wantsPlay = intent;
     placeholder.querySelector('p').textContent = 'טוען את נקודת הזמן שנבחרה…';
   }
 
   async function play(next, path, offset = 0, reopen) {
     const intent = video.ended || wantsPlay;
-    reset();
+    reset(true);
     const controller = request = new AbortController();
     clip = next;
     firstClipEnd = next.duration;
@@ -313,6 +329,8 @@ export function recordingPlayer({ screen, controls, status, download, onSeek, on
     wantsPlay = intent;
     renderIntent();
     const url = new URL(path, location.href);
+    downloadClip = { url, reopen, duration: next.duration };
+    download.hidden = false;
     requestedSpeed = Math.max(1, Number(speed.value));
     if (requestedSpeed > 1) {
       url.searchParams.set('speed', requestedSpeed);
@@ -401,16 +419,22 @@ export function recordingPlayer({ screen, controls, status, download, onSeek, on
         playVideo();
         if (pendingSeek !== undefined) status.textContent = 'נקודת הזמן שבחרת נמצאת מעבר לחלק שהתקבל.';
       }
-      if (completion.downloadable) {
-        url.search = '?download=1';
-        download.href = url;
-        download.hidden = false;
+      const report = completion.report;
+      if (report?.speed === 1 && (report.maxGapMs > 750 ||
+          clip.duration * 1000 - report.lastMs > 1500 || report.firstMs > offset * 1000 + 1500)) {
+        status.textContent = 'המצלמה העבירה קטע חלקי או עם פערים.';
       }
     } catch (error) {
       if (request !== controller) return;
       streamFinished = true;
       if (source?.readyState === 'open') {
         try { source.endOfStream(); } catch { /* An append may be ending. */ }
+      }
+      if (controller.signal.reason === downloading) {
+        if (readyToPlay) playVideo();
+        else { wantsPlay = false; renderIntent(); }
+        status.textContent = 'העברת ההקלטה הושהתה להכנת ההורדה.';
+        return;
       }
       controller.abort();
       if (!readyToPlay) {
@@ -422,6 +446,71 @@ export function recordingPlayer({ screen, controls, status, download, onSeek, on
         : error instanceof TypeError ? cameraErrors.clipIncomplete : error.message;
     }
   }
+
+  download.addEventListener('click', async () => {
+    if (downloadRequest) {
+      downloadRequest.abort();
+      return;
+    }
+    if (!downloadClip) return;
+    const { url: playback, reopen, duration } = downloadClip;
+    const playbackRequest = request;
+    const url = new URL(playback.pathname, playback);
+    url.searchParams.set('download', '1');
+    const view = playback.searchParams.get('view');
+    if (view) url.searchParams.set('view', view);
+    const controller = downloadRequest = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout((duration + 390) * 1000)]);
+    downloadLabel.textContent = 'ביטול הורדה';
+    downloadStatus.textContent = 'ממתין לחיבור למצלמה…';
+    async function prepare() {
+      signal.throwIfAborted();
+      const response = await checked(fetch(url, { method: 'POST', headers: { 'X-Camera-Action': 'download' }, signal }));
+      let pending = '';
+      for await (const part of response.body.pipeThrough(new TextDecoderStream())) {
+        pending += part;
+        const lines = pending.split('\n');
+        pending = lines.pop();
+        for (const line of lines) {
+          const update = JSON.parse(line);
+          if (update.ready) return;
+          if (update.error) throw Object.assign(new Error(cameraErrors[update.error] ?? cameraErrors.clipIncomplete), { code: update.error });
+          if (update.phase === 'waiting' && request === playbackRequest && !streamFinished) {
+            // The camera has one archive lane. Keep already buffered media
+            // playable while the original clip is fetched in that lane.
+            playbackRequest.abort(downloading);
+          }
+          if (update.phase === 'reading') downloadStatus.textContent = 'קורא מהכרטיס · ' + megabytes.format(update.bytes / 1048576) + ' MiB';
+          if (update.phase === 'verifying') downloadStatus.textContent = 'מאמת את הקובץ…';
+        }
+      }
+      throw new Error(cameraErrors.clipIncomplete);
+    }
+    try {
+      try { await prepare(); }
+      catch (error) {
+        if (error.code !== 'sessionExpired' || !reopen || signal.aborted) throw error;
+        url.searchParams.set('view', await reopen());
+        await prepare();
+      }
+      signal.throwIfAborted();
+      url.searchParams.delete('view');
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = '';
+      link.click();
+      downloadStatus.textContent = 'הקובץ אומת ונשלח להורדה.';
+    } catch (error) {
+      if (downloadRequest === controller) downloadStatus.textContent = controller.signal.aborted
+        ? 'הכנת ההורדה בוטלה.' : error.name === 'TimeoutError' ? cameraErrors.timedOut : error.message;
+    } finally {
+      if (downloadRequest === controller) {
+        downloadRequest = undefined;
+        download.hidden = !downloadClip;
+        downloadLabel.textContent = 'הורדת קטע';
+      }
+    }
+  });
 
   progress.addEventListener('input', () => {
     if (!clip) return;
@@ -461,7 +550,7 @@ export function recordingPlayer({ screen, controls, status, download, onSeek, on
   }
 
   playPause.addEventListener('click', () => {
-    if (!readyToPlay && request?.signal.aborted && clip) {
+    if ((!readyToPlay || video.ended) && request?.signal.aborted && clip) {
       wantsPlay = true;
       renderIntent();
       onSeek(clip.start + currentOffset());

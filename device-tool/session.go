@@ -24,6 +24,7 @@ const (
 	packetFormat = 'F'
 	packetMedia  = 'M'
 	packetJSON   = 'J'
+	packetReport = 'A'
 	packetError  = 'E'
 	packetEnd    = 'X'
 )
@@ -64,6 +65,8 @@ type sessionMux struct {
 	audioFormat  int32
 	audioEncoder core.HandlerFunc
 	previous     int64
+	firstVideo   int64
+	maxVideoGap  int64
 	videoTime    uint32
 	audioTime    uint32
 	needKey      bool
@@ -132,6 +135,7 @@ func (m *sessionMux) feed(w mediaOutput, id uint32, frame *stream.Frame, pts int
 		}
 		m.videoCodec = codec
 		m.videoFormat = frame.Codec
+		m.firstVideo = pts
 		typeLine := mp4.ContentType(tracks)
 		if id != 0 {
 			typeLine += "\t" + strconv.FormatInt(pts, 10)
@@ -153,6 +157,9 @@ func (m *sessionMux) feed(w mediaOutput, id uint32, frame *stream.Frame, pts int
 		return
 	}
 	delta := pts - m.previous
+	if !m.needKey {
+		m.maxVideoGap = max(m.maxVideoGap, delta)
+	}
 	if m.needKey || delta <= 0 || delta > 300 {
 		delta = 40
 	}
@@ -236,6 +243,36 @@ type sessionRecording struct {
 	nextClip     int64
 	lastVideoAt  time.Time
 	fastTail     int64
+	audioSeen    bool
+}
+
+type archiveReport struct {
+	Start     int64   `json:"start"`
+	FirstMs   int64   `json:"firstMs"`
+	LastMs    int64   `json:"lastMs"`
+	VideoMs   uint32  `json:"videoMs"`
+	AudioMs   *uint64 `json:"audioMs"`
+	AudioSeen bool    `json:"audioSeen"`
+	MaxGapMs  int64   `json:"maxGapMs"`
+	Speed     int     `json:"speed"`
+	Reason    string  `json:"reason"`
+}
+
+func (r *sessionRecording) report(out mediaOutput, reason string) {
+	if r.mux.videoCodec == nil {
+		return
+	}
+	report := archiveReport{
+		Start: r.origin / 1000, FirstMs: r.mux.firstVideo, LastMs: r.mux.previous,
+		VideoMs: r.mux.videoTime / 90, MaxGapMs: r.mux.maxVideoGap, AudioSeen: r.audioSeen,
+		Speed: max(1, r.mux.fast.rate), Reason: reason,
+	}
+	if r.mux.audioCodec != nil {
+		duration := uint64(r.mux.audioTime) * 1000 / uint64(r.mux.audioCodec.ClockRate)
+		report.AudioMs = &duration
+	}
+	data, _ := json.Marshal(report)
+	out.send(packetReport, r.id, data)
 }
 
 type timedFrame struct {
@@ -336,6 +373,7 @@ func (r *sessionRecording) accept(out mediaOutput, frame *stream.Frame) (boundar
 			pts -= r.clock.begin
 		}
 		if r.clock.started && pts >= 0 && pts < r.clock.length {
+			r.audioSeen = r.audioSeen || len(frame.Data) > 0
 			r.mux.audio(out, r.id, frame)
 			if r.mux.audioCodec != nil && len(r.queued) > 0 {
 				r.flushVideo(out)
@@ -540,6 +578,7 @@ func serveSession(session *stream.Session, model string, channel uint32, review 
 	}
 	finish := func(failure string, next int64) {
 		id := playing.id
+		finished := playing
 		if playing.lastWire.valid {
 			outgoing = playing.lastWire
 		}
@@ -550,6 +589,13 @@ func serveSession(session *stream.Session, model string, channel uint32, review 
 		if failure == "retryFile" {
 			return
 		}
+		reason := "finished"
+		if failure != "" {
+			reason = failure
+		} else if next > 0 {
+			reason = "continuation"
+		}
+		finished.report(w, reason)
 		if failure != "" {
 			w.send(packetError, id, []byte(failure))
 		} else {
@@ -709,7 +755,11 @@ func serveSession(session *stream.Session, model string, channel uint32, review 
 			}
 		case reply := <-files:
 			filePending = 0
-			if reply.err != nil || len(reply.file) == 0 || len(reply.file) > 16*1024*1024 {
+			if len(reply.file) > maxFetchedRecording {
+				w.send(packetError, reply.id, []byte("clipTooLarge"))
+				continue
+			}
+			if reply.err != nil || len(reply.file) == 0 {
 				w.send(packetError, reply.id, []byte("clipIncomplete"))
 				continue
 			}
@@ -770,6 +820,10 @@ func serveSession(session *stream.Session, model string, channel uint32, review 
 			}
 		case frame, ok := <-frames:
 			if !ok {
+				if playing != nil {
+					playing.report(w, "clipIncomplete")
+					w.send(packetError, playing.id, []byte("clipIncomplete"))
+				}
 				return
 			}
 			if playing == nil {

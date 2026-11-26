@@ -11,6 +11,7 @@ const executablePath = process.env.BROWSER_PATH || [
 (async () => {
   const ids = ['1'.repeat(24), '2'.repeat(24)];
   const queryTimes = [];
+  let preparations = 0;
   const lookup = Math.floor(Date.parse('2026-11-24T10:12:30+02:00') / 1000);
   const clip = { start: lookup - 8, duration: 60, event: true };
   const dates = ['2026-11-24', '2026-11-23'];
@@ -31,6 +32,20 @@ const executablePath = process.env.BROWSER_PATH || [
         next: Number(url.searchParams.get('at')) < clip.start ? clip : null } });
     });
     await page.route(/\/archive\/\d+/, async route => {
+      if (route.request().method() === 'POST') {
+        preparations++;
+        const { searchParams } = new URL(route.request().url());
+        assert.deepEqual([...searchParams], [['download', '1']]);
+        assert.equal(route.request().headers()['x-camera-action'], 'download');
+        if (preparations === 1) {
+          await new Promise(resolve => setTimeout(resolve, 750));
+          await route.abort().catch(() => {});
+        } else await route.fulfill({
+          contentType: 'application/x-ndjson',
+          body: '{"phase":"reading","bytes":8000}\n{"phase":"verifying"}\n{"error":"archiveUnverified"}\n',
+        });
+        return;
+      }
       await new Promise(resolve => setTimeout(resolve, 800));
       await route.fulfill({ status: 502, json: { error: 'clipMissing' } });
     });
@@ -53,6 +68,11 @@ const executablePath = process.env.BROWSER_PATH || [
       await speed.selectOption(rate);
       assert.equal(await page.locator('.archive-screen video').evaluate(video => video.playbackRate), Number(rate));
     }
+    await page.getByRole('button', { name: 'הורדת קטע' }).click();
+    await page.getByRole('button', { name: 'ביטול הורדה' }).click();
+    await page.getByText('הכנת ההורדה בוטלה.').waitFor();
+    await page.getByRole('button', { name: 'הורדת קטע' }).click();
+    await page.locator('.archive-download-status').getByText(/לא ניתן לאמת/).waitFor();
     assert.deepEqual(queryTimes, [lookup]);
     assert.equal(await page.locator('.recording-progress input').inputValue(), '8');
     assert.equal(await page.locator('#review-position').textContent(), '10:12:30');
@@ -98,6 +118,12 @@ const executablePath = process.env.BROWSER_PATH || [
       ];
     });
     assert.deepEqual(dstWidths, [23 * 3600, 25 * 3600]);
+    await page.locator('#review-date').fill('2026-10-25');
+    await page.locator('#review-time').fill('01:30:00');
+    await page.locator('#review-occurrence').selectOption('1');
+    await page.locator('#review-show').click();
+    await page.getByText('אין הקלטה במצלמה הזו ברגע שנבחר.').waitFor();
+    assert.equal(queryTimes.at(-1), Date.parse('2026-10-25T01:30:00+02:00') / 1000);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
     assert.deepEqual(errors, []);
     console.log('Shared recording time, fixed scale and missing recordings passed');

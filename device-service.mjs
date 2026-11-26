@@ -1,13 +1,14 @@
 import { spawn } from 'node:child_process';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { stat } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { connectDeviceSession } from './device-session.mjs';
-import { archiveFiles } from './archive-files.mjs';
-import { cameraAddresses, privateAddress, replacementSource } from './camera-addresses.mjs';
+import { archiveFiles, archiveReport, coversClip, probeArchiveFile } from './archive-files.mjs';
+import { applyCameraAddress, cameraAddresses, privateAddress } from './camera-addresses.mjs';
 
 const executable = fileURLToPath(new URL('./local/camera-device.exe', import.meta.url));
 const config = process.env.CAMERA_GO2RTC_CONFIG || 'C:/go2rtc_win64/go2rtc.yaml';
@@ -16,8 +17,8 @@ const calendar = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', m
 const directions = new Set(['up', 'down', 'left', 'right']);
 const workerErrors = new Set(['invalidRequest', 'invalidCamera', 'profileUnavailable', 'profileSignIn',
   'cameraUnavailable', 'unsupported', 'cameraBusy', 'archiveUnavailable', 'clipMissing', 'clipIncomplete', 'sessionExpired', 'timedOut',
-  'addressLookupFailed']);
-const errorStatuses = { cameraBusy: 409, clipMissing: 404, sessionExpired: 410, timedOut: 504 };
+  'addressLookupFailed', 'clipTooLarge']);
+const errorStatuses = { cameraBusy: 409, clipMissing: 404, sessionExpired: 410, timedOut: 504, clipTooLarge: 413 };
 const mediaQueueLimit = 16 * 1024 * 1024;
 const catalogLifetime = 15 * 60 * 1000;
 const groupKey = randomBytes(32);
@@ -31,21 +32,61 @@ class DeviceError extends Error {
 
 let sourceCatalog;
 let sourceRevision;
+let retryInventoryAt = 0;
+const emptySources = new Map();
 
-async function configuredCameras() {
-  const files = await Promise.all([stat(executable), stat(config)]).catch(() => null);
-  if (!files) return new Map();
-  const revision = files.map(file => file.mtimeMs).join(':');
-  if (sourceRevision !== revision) {
+async function cameraInventory() {
+  const [binary, settings] = await Promise.all([executable, config].map(path => stat(path).catch(() => null)));
+  if (!binary?.isFile()) return { sources: emptySources, executable: false, issue: 'missingExecutable' };
+  if (!settings?.isFile()) return { sources: emptySources, executable: null, issue: 'missingConfiguration' };
+  const revision = [binary, settings].map(file => [file.ino, file.size, file.mtimeMs, file.ctimeMs].join(':')).join(':');
+  if (sourceRevision !== revision || retryInventoryAt && retryInventoryAt <= Date.now()) {
     sourceRevision = revision;
+    retryInventoryAt = 0;
     sourceCatalog = runTool({}, 'inventory', {}, AbortSignal.timeout(4000))
-      .then(bytes => new Map(Object.entries(JSON.parse(bytes))))
-      .catch(() => {
-        if (sourceRevision === revision) sourceRevision = undefined;
-        return new Map();
+      .then(bytes => {
+        const inventory = JSON.parse(bytes);
+        if (!inventory || typeof inventory !== 'object' || Array.isArray(inventory)) throw new Error('Invalid inventory');
+        return { sources: new Map(Object.entries(inventory)), executable: true };
+      })
+      .catch(error => {
+        if (sourceRevision === revision) retryInventoryAt = Date.now() + 5000;
+        const profile = error.message === 'profileUnavailable';
+        return { sources: emptySources, executable: profile ? true : null, issue: profile
+          ? 'invalidConfiguration' : 'inventoryUnavailable' };
       });
   }
   return sourceCatalog;
+}
+
+async function configuredCameras() { return (await cameraInventory()).sources; }
+
+const manifestPath = new URL('./local/camera-device.json', import.meta.url);
+const buildPin = await readFile(new URL('./build/bridge-source.json', import.meta.url), 'utf8')
+  .then(JSON.parse).catch(() => null);
+let manifestStamp;
+let manifestCheck;
+
+async function verifyBuild() {
+  const [binary, manifest] = await Promise.all([executable, manifestPath].map(path => stat(path).catch(() => null)));
+  if (!binary?.isFile() || !manifest?.isFile() || manifest.size > 8192) {
+    return { build: null, verified: false };
+  }
+  const stamp = [binary, manifest].map(file => [file.ino, file.size, file.mtimeMs, file.ctimeMs].join(':')).join(':');
+  if (manifestStamp !== stamp) {
+    manifestStamp = stamp;
+    manifestCheck = (async () => {
+      const data = JSON.parse((await readFile(manifestPath, 'utf8')).replace(/^\uFEFF/, ''));
+      if (!/^[a-f0-9]{64}$/.test(data.sha256) || !/^[a-f0-9]{40}$/.test(data.bridgeRevision) ||
+          !/^go1\.\d+(?:\.\d+)? windows\/(?:amd64|arm64|386)$/.test(data.go)) return { build: null, verified: false };
+      const build = { sha256: data.sha256, go: data.go, bridgeRevision: data.bridgeRevision };
+      const hash = createHash('sha256');
+      for await (const part of createReadStream(executable)) hash.update(part);
+      return { build, verified: hash.digest('hex') === data.sha256 && data.bridgeRevision === buildPin?.revision &&
+        data.bridgeSourceSha256 === buildPin?.internalSha256 };
+    })().catch(() => ({ build: null, verified: false }));
+  }
+  return manifestCheck;
 }
 
 function targetFor(source) {
@@ -74,7 +115,9 @@ async function input(req) {
   }
 }
 
-function startTool(target, operation, extra, abort) {
+const workers = new Set();
+
+function startTool(target, operation, extra, abort, onReport) {
   const timeout = operation === 'play' ? Math.max(extra.duration + 24, 85) * 1000
     : operation === 'locate' ? 16000 : operation === 'step' ? 11000 : 55000;
   const signal = operation === 'session' ? undefined : AbortSignal.any([abort, AbortSignal.timeout(timeout)]);
@@ -82,6 +125,7 @@ function startTool(target, operation, extra, abort) {
     env: { ...process.env, CAMERA_GO2RTC_CONFIG: config },
     windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], signal,
   });
+  workers.add(worker);
   const done = new Promise(resolve => {
     let problem = '';
     let error;
@@ -91,16 +135,23 @@ function startTool(target, operation, extra, abort) {
       if (problem.length < 2048) problem += bytes.toString();
     });
     worker.on('close', code => {
+      workers.delete(worker);
       if (signal?.aborted) return resolve(new DeviceError('timedOut', 504));
       if (error) return resolve(error);
-      if (code === 0) return resolve(null);
-      try {
-        const kind = JSON.parse(problem).error;
-        if (workerErrors.has(kind)) return resolve(new DeviceError(kind, errorStatuses[kind]));
-      } catch {
-        // Only known error codes leave the worker.
+      let failure;
+      for (const line of problem.split('\n')) {
+        const report = onReport && archiveReport(line);
+        if (report) onReport(report);
+        else {
+          try {
+            const kind = JSON.parse(line).error;
+            if (workerErrors.has(kind)) failure = new DeviceError(kind, errorStatuses[kind]);
+          } catch {
+            // Only known error codes leave the worker.
+          }
+        }
       }
-      return resolve(new DeviceError('cameraUnavailable'));
+      resolve(code === 0 ? null : failure ?? new DeviceError('cameraUnavailable'));
     });
   });
   const { did, model, host, lens, connect } = target;
@@ -130,8 +181,8 @@ async function runTool(target, operation, extra, abort) {
   return Buffer.concat(chunks);
 }
 
-async function streamClip(target, start, duration, output, signal, capture) {
-  const { worker, done } = startTool(target, 'play', { start, duration }, signal);
+async function streamClip(target, start, duration, receive, signal, onReport) {
+  const { worker, done } = startTool(target, 'play', { start, duration }, signal, onReport);
   let prefix = Buffer.alloc(0);
   let length = 0;
   try {
@@ -142,13 +193,12 @@ async function streamClip(target, start, duration, output, signal, capture) {
         if (newline === -1 && prefix.length < 128) continue;
         const type = prefix.toString('ascii', 0, newline).trim();
         if (newline === -1) throw new DeviceError('clipIncomplete');
-        output.format(type);
+        await receive('F', Buffer.from(type));
         bytes = prefix.subarray(newline + 1);
         prefix = undefined;
       }
       length += bytes.length;
-      capture?.append(bytes);
-      if (!output.media(bytes)) await once(output.response, 'drain', { signal });
+      if (bytes.length) await receive('M', bytes);
     }
     const error = await done;
     if (error) throw error;
@@ -192,6 +242,9 @@ function archiveOutput(res, headers, framed, receipt) {
     media(bytes) {
       if (!bytes.length) return true;
       return framed ? packet('M', bytes) : res.write(bytes);
+    },
+    report(value) {
+      if (framed && value && res.headersSent && !res.destroyed) packet('A', Buffer.from(JSON.stringify(value)));
     },
     end(error, next, downloadable) {
       if (res.destroyed || res.writableEnded) return;
@@ -265,9 +318,11 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
   const motorTimes = new Map();
   const recentErrors = [];
   const addressAttempts = new Map();
+  const addressProjection = new Map();
   const addresses = cameraAddresses(new URL('./local/', import.meta.url));
   const indexes = new Map();
   const archiveQueue = new Map();
+  let archiveTurns = 0;
   const files = archiveFiles(fileURLToPath(new URL('./local/archive-cache/', import.meta.url)));
 
   function keepIndex(key, index) {
@@ -279,15 +334,76 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
   }
 
   async function archiveTurn(group, signal, task) {
-    const previous = archiveQueue.get(group);
-    const current = (previous ?? Promise.resolve()).then(() => {
-      signal.throwIfAborted();
-      return task();
+    signal.throwIfAborted();
+    const queue = archiveQueue.get(group) ?? [];
+    if (queue.length >= 3 || archiveTurns >= 12) throw new DeviceError('cameraBusy', 429);
+    const { promise, resolve, reject } = Promise.withResolvers();
+    const advance = () => {
+      const head = queue[0];
+      if (head) head();
+      else archiveQueue.delete(group);
+    };
+    const cancel = () => {
+      queue.splice(queue.indexOf(run), 1);
+      archiveTurns--;
+      reject(signal.reason);
+    };
+    const run = () => {
+      signal.removeEventListener('abort', cancel);
+      void Promise.resolve().then(() => {
+        signal.throwIfAborted();
+        return task();
+      }).then(resolve, reject).finally(() => {
+        queue.shift();
+        archiveTurns--;
+        advance();
+      });
+    };
+    archiveQueue.set(group, queue);
+    archiveTurns++;
+    queue.push(run);
+    if (queue.length === 1) run();
+    else signal.addEventListener('abort', cancel, { once: true });
+    return promise;
+  }
+
+  async function readClip(target, id, owner, clip, fields, signal, receive, onReport, drain) {
+    const current = sessions.get(target.group);
+    if (current?.id === id && current.owner === owner && !current.closing) {
+      const { speed } = fields;
+      // Delayed frames from another scan mode would share the same clock.
+      if (current.archiveSpeed !== undefined && (current.archiveSpeed !== speed ||
+          (speed > 1 && current.archiveInterrupted))) throw new DeviceError('sessionExpired', 410);
+      current.archiveSpeed = speed;
+      try {
+        return await current.command('play', { start: clip.start, duration: clip.duration, ...fields }, signal, (kind, part) => {
+          if (kind === 'A') onReport(archiveReport(part));
+          else receive(kind, part);
+        });
+      } finally {
+        current.archiveInterrupted = signal.aborted;
+      }
+    }
+    if (owner) throw new DeviceError('sessionExpired', 410);
+    return exclusive(target, signal, async () => {
+      await waitCamera(target.did, signal);
+      await streamClip(target, clip.start, clip.duration, async (kind, part) => {
+        if (receive(kind, part) === false) await drain();
+      }, signal, onReport);
     });
-    const settled = current.catch(() => {});
-    archiveQueue.set(group, settled);
-    try { return await current; }
-    finally { if (archiveQueue.get(group) === settled) archiveQueue.delete(group); }
+  }
+
+  async function saveCapture(capture, clip, format, offset, report, signal) {
+    if (!capture) return false;
+    return capture.commit({ type: format, offset }, async file => {
+      signal.throwIfAborted();
+      if (report) return coversClip(clip, report) && Number(offset) === report.firstMs;
+      if (format !== 'video/mp4') return false;
+      const evidence = await probeArchiveFile(file, signal);
+      signal.throwIfAborted();
+      return evidence && coversClip(clip, { ...evidence, start: clip.start, speed: 1, reason: 'finished',
+        audioSeen: evidence.audioMs !== null });
+    });
   }
 
   function writeVideo(response, kind, bytes) {
@@ -459,7 +575,8 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
   }
 
   async function holdLive(name) {
-    const source = (await configuredCameras()).get(name);
+    const configured = await configuredCameras();
+    const source = configured.get(name);
     if (!source) return () => {};
     const { did } = source;
     const target = targetFor(source);
@@ -473,8 +590,13 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
     };
     try {
       if (host) {
-        const replacement = replacementSource(source, (await streams())[name], host);
-        if (replacement?.changed) await updateSource(name, replacement.url);
+        let update = addressProjection.get(target.group);
+        if (!update) {
+          update = streams().then(state => applyCameraAddress(configured, state, target, host, source.host, updateSource))
+            .finally(() => addressProjection.delete(target.group));
+          addressProjection.set(target.group, update);
+        }
+        await update;
       }
       return release;
     } catch {
@@ -506,13 +628,22 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
     let output;
     try {
       const [, id, action, startText] = handler;
+      const download = action === 'archive' && startText !== undefined && url.searchParams.get('download') === '1';
+      const prepare = download && req.method === 'POST';
       if (action === 'step' || action === 'locate') {
         if (req.method !== 'POST' || req.headers.origin !== origin ||
             req.headers['x-camera-action'] !== action) throw new DeviceError('invalidRequest', 403);
+      } else if (prepare) {
+        if (req.headers.origin !== origin || req.headers['x-camera-action'] !== 'download') {
+          throw new DeviceError('invalidRequest', 403);
+        }
+        if (req.headers['transfer-encoding'] || Number(req.headers['content-length'] || 0) !== 0) {
+          throw new DeviceError('invalidRequest', 400);
+        }
       } else if (!(req.method === 'GET' || req.method === 'HEAD')) {
         throw new DeviceError('invalidRequest', 405);
       }
-      const [configured, inventory] = await Promise.all([configuredCameras(), streams()]);
+      const [{ sources: configured, issue }, inventory] = await Promise.all([cameraInventory(), streams()]);
       if (!id) {
         const devices = Object.keys(inventory).flatMap(name => {
           const target = targetFor(configured.get(name));
@@ -520,7 +651,7 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
           const { group, recordings, move, direct, singleSource } = target;
           return [{ id: cameraId(name), group, recordings, move, direct, locate: singleSource === true }];
         });
-        json({ devices });
+        json({ devices, inventoryAvailable: !issue });
         return true;
       }
       const name = Object.keys(inventory).find(name => cameraId(name) === id);
@@ -540,32 +671,13 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
           addressAttempts.set(target.group, Date.now());
           const { host } = JSON.parse(await runTool(target, 'locate', {}, abort.signal));
           if (!privateAddress(host)) throw new DeviceError('addressLookupFailed');
-          if (host === (target.connect || target.host)) return { changed: false };
           const currentSources = await streams();
-          const replacements = [];
-          for (const [channel, source] of configured) {
-            if (source.did !== target.did || source.model !== target.model || source.host !== target.host || !source.singleSource) continue;
-            const state = currentSources[channel];
-            if (!state) continue;
-            const replacement = replacementSource(source, state, host, target.connect);
-            if (!replacement) throw new DeviceError('addressLookupFailed');
-            if (replacement.changed) replacements.push({ channel, url: replacement.url, previous: state.producers[0].url });
-          }
-          if (!currentSources[name] || !replacements.length && !replacementSource(target, currentSources[name], host, target.connect)) {
-            throw new DeviceError('addressLookupFailed');
-          }
-          const applied = [];
+          const moved = host !== (target.connect || target.host);
           try {
-            for (const replacement of replacements) {
-              await updateSource(replacement.channel, replacement.url);
-              applied.push(replacement);
-            }
-            await addresses.save(target, host);
-          } catch (error) {
-            for (const entry of applied.reverse()) await updateSource(entry.channel, entry.previous).catch(() => {});
-            throw error;
-          }
-          return { changed: true };
+            const updated = await applyCameraAddress(configured, currentSources, target, host, target.connect, updateSource,
+              moved ? () => addresses.save(target, host) : undefined);
+            return { changed: moved || updated };
+          } catch { throw new DeviceError('addressLookupFailed'); }
         });
         json(result);
         return true;
@@ -609,18 +721,62 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
         const clip = index?.starts.get(start);
         if (!clip) throw new DeviceError('clipMissing', 404);
         keepIndex(indexKey, index);
-        const key = indexKey + ':' + start;
+        const key = indexKey + ':' + start + ':' + clip.duration;
         const cached = files.get(key);
-        if (url.searchParams.get('download') === '1') {
+        if (prepare) {
+          const notify = value => {
+            if (!res.destroyed) res.write(JSON.stringify(value) + '\n');
+          };
+          output = { end: error => {
+            notify(error ? { error } : { ready: true });
+            res.end();
+          } };
+          res.writeHead(200, { ...headers, 'Content-Type': 'application/x-ndjson' });
+          if (!cached) notify({ phase: 'waiting' });
+          if (!cached) await archiveTurn(target.group, abort.signal, async () => {
+            if (files.get(key)) return;
+            const capture = await files.begin(key);
+            if (!capture) throw new DeviceError('archiveCapacity', 503);
+            let format, report;
+            let offset = '0', bytes = 0, last = 0;
+            try {
+              await readClip(target, id, owner, clip, { speed: 1, offset: 0 }, abort.signal, (kind, part) => {
+                abort.signal.throwIfAborted();
+                if (kind === 'F') {
+                  [format, offset = '0'] = part.toString('ascii').split('\t');
+                  if (!videoType.test(format) || !/^\d{1,6}$/.test(offset)) throw new DeviceError('clipIncomplete');
+                } else if (kind === 'M' && format) {
+                  capture.append(part);
+                  bytes += part.length;
+                  if (Date.now() - last >= 350) {
+                    if (res.writableLength > 32768) throw new DeviceError('timedOut', 504);
+                    notify({ phase: 'reading', bytes });
+                    last = Date.now();
+                  }
+                }
+              }, value => { report = value; });
+              abort.signal.throwIfAborted();
+              notify({ phase: 'verifying' });
+              if (!await saveCapture(capture, clip, format, offset, report, abort.signal)) {
+                throw new DeviceError('archiveUnverified', 422);
+              }
+            } finally {
+              await capture.discard();
+            }
+          });
+          if (!abort.signal.aborted) output.end();
+          return true;
+        }
+        if (download) {
           if (!cached) throw new DeviceError('clipMissing', 404);
           await writeMedia(res, req, files, cached, start, name, headers, true, abort.signal);
           return true;
         }
         if (req.method !== 'GET') throw new DeviceError('invalidRequest', 405);
-        const continuous = url.searchParams.get('continuous') === '1' && url.searchParams.get('stream') === '1';
+        const continuous = Boolean(owner) && url.searchParams.get('continuous') === '1' && url.searchParams.get('stream') === '1';
         const speedText = url.searchParams.get('speed') ?? '1';
         if (!/^(1|4|16)$/.test(speedText)) throw new DeviceError('invalidRequest', 400);
-        const speed = Number(speedText);
+        const speed = owner ? Number(speedText) : 1;
         const offsetText = url.searchParams.get('offset') ?? '0';
         if (!/^\d{1,6}$/.test(offsetText) || Number(offsetText) >= clip.duration * 1000) {
           throw new DeviceError('invalidRequest', 400);
@@ -632,40 +788,26 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
         }
         output = archiveOutput(res, headers, url.searchParams.get('stream') === '1', url.searchParams.get('receipt') === '1');
         await archiveTurn(target.group, abort.signal, async () => {
-          const current = sessions.get(target.group);
           abort.signal.throwIfAborted();
-          const capture = speed === 1 && !continuous && !offset ? await files.begin(key) : null;
-          let continuation;
+          const capture = speed === 1 && !continuous && !offset && !files.get(key) ? await files.begin(key) : null;
+          const run = continuous ? archiveRun(index, clip) : null;
+          let report;
           try {
-            if (current?.id === id && current.owner === owner && !current.closing) {
-              // Frames can still arrive from a cancelled camera stream. A
-              // new transport isolates the clocks when changing scan modes
-              // or restarting an interrupted fast scan.
-              if (current.archiveSpeed !== undefined && (current.archiveSpeed !== speed ||
-                  (speed > 1 && current.archiveInterrupted))) throw new DeviceError('sessionExpired', 410);
-              current.archiveSpeed = speed;
-              const run = continuous ? archiveRun(index, clip) : null;
-              try {
-                continuation = await current.command('play', { start, duration: clip.duration, offset, speed, following: run?.following }, abort.signal, (kind, part) => {
-                  if (kind === 'F') { output.format(part.toString('ascii'), run?.end); return; }
-                  if (kind !== 'M') return;
-                  if (res.writableLength > mediaQueueLimit || res.destroyed) throw new DeviceError('cameraUnavailable');
-                  output.media(part);
-                  capture?.append(part);
-                });
-              } finally {
-                current.archiveInterrupted = abort.signal.aborted;
-              }
-            } else {
-              if (owner) throw new DeviceError('sessionExpired', 410);
-              await exclusive(target, abort.signal, async () => {
-                await waitCamera(target.did, abort.signal);
-                await streamClip(target, start, clip.duration, output, abort.signal, capture);
-              });
-            }
+            const continuation = await readClip(target, id, owner, clip, { offset, speed, following: run?.following },
+              abort.signal, (kind, part) => {
+                if (kind === 'F') { output.format(part.toString('ascii'), run?.end); return; }
+                if (kind !== 'M') return;
+                if (res.writableLength > mediaQueueLimit || res.destroyed) throw new DeviceError('cameraUnavailable');
+                capture?.append(part);
+                return output.media(part);
+              }, value => { report = value; }, () => once(res, 'drain', { signal: abort.signal }));
             abort.signal.throwIfAborted();
-            const downloadable = await capture?.commit({ offset: output.offset, type: output.type });
+            const downloadable = await saveCapture(capture, clip, output.type, output.offset, report, abort.signal);
+            output.report(report);
             output.end(undefined, continuation, downloadable);
+          } catch (error) {
+            output.report(report);
+            throw error;
           } finally {
             await capture?.discard();
           }
@@ -753,12 +895,13 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
   }
 
   async function health() {
-    const [available, sources] = await Promise.all([
-      stat(executable).then(info => info.isFile(), () => false), configuredCameras(),
-    ]);
+    const [{ executable, sources, issue }, { build, verified }] = await Promise.all([cameraInventory(), verifyBuild()]);
     return {
-      available, sessions: sessions.size, cameraLeases: busy.size,
+      available: !issue, executable, inventoryReadable: !issue, manifestVerified: verified, build,
+      issue: issue ?? (verified ? null : 'unverifiedBuild'),
+      sessions: sessions.size, processes: workers.size, cameraLeases: busy.size, archiveRequests: archiveTurns,
       configuredChannels: sources.size, liveClients: [...live.values()].reduce((sum, count) => sum + count, 0),
+      recentSignInFailure: recentErrors.findLast(error => error.code === 'profileSignIn')?.at ?? null,
       recentErrors: [...recentErrors],
     };
   }

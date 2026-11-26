@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { archiveFiles, mp4Boxes } from '../archive-files.mjs';
+import { archiveFiles, archiveReport, coversClip, mp4Boxes } from '../archive-files.mjs';
 
 const MiB = 1024 * 1024;
 function header(type, size) {
@@ -15,6 +15,21 @@ function header(type, size) {
 }
 const init = Buffer.concat([header('ftyp', 16), Buffer.alloc(8), header('moov', 12), Buffer.alloc(4)]);
 const metadata = { type: 'video/mp4', offset: '0' };
+
+test('a complete MP4 needs video coverage and any observed audio to be verified for export', () => {
+  const clip = { start: 1700000000, duration: 60 };
+  const report = { start: clip.start, firstMs: 100, lastMs: 59300, videoMs: 59200,
+    maxGapMs: 80, audioMs: 59000, audioSeen: true, speed: 1, reason: 'finished' };
+  assert.deepEqual(archiveReport(JSON.stringify(report)), report);
+  assert.equal(coversClip(clip, report), true);
+  for (const change of [
+    { firstMs: 2000 }, { lastMs: 58000 }, { videoMs: 58000 }, { maxGapMs: 800 },
+    { audioMs: 0 }, { audioMs: 56000 }, { audioMs: null }, { speed: 4 }, { reason: 'clipIncomplete' },
+    { start: clip.start + 1 },
+  ]) assert.equal(coversClip(clip, { ...report, ...change }), false, JSON.stringify(change));
+  assert.equal(coversClip(clip, { ...report, audioMs: null, audioSeen: false }), true);
+  assert.equal(archiveReport(JSON.stringify({ ...report, lastMs: 0 })), null);
+});
 
 test('checks fragmented and extended-size MP4 headers and rejects missing data', () => {
   const largeHeader = Buffer.alloc(16);
@@ -56,6 +71,10 @@ test('spools downloads above 16 MiB, retains earlier clips, and removes cancelle
   cancelled.append(Buffer.concat([init, header('mdat', 12), Buffer.alloc(1)]));
   assert.equal(await cancelled.commit(metadata), false);
   assert.equal(files.get('cancelled'), undefined);
+  const partial = await files.begin('partial');
+  partial.append(Buffer.concat([init, header('mdat', 12), Buffer.alloc(4)]));
+  assert.equal(await partial.commit(metadata, () => false), false);
+  assert.equal(files.get('partial'), undefined);
   assert.equal((await readdir(dir)).length, 2);
   const first = files.get('first');
   assert.equal(first.bytes, init.length + 8 + 18 * MiB);

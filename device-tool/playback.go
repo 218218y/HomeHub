@@ -12,6 +12,10 @@ import (
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/stream"
 )
 
+// The bridge assembles RDT file replies in memory with its own 16 MiB
+// message limit. Streamed playback does not use this fallback buffer.
+const maxFetchedRecording = 16 * 1024 * 1024
+
 var (
 	errIncomplete          = errors.New("clipIncomplete")
 	errPlaybackUnavailable = errors.New("archiveUnavailable")
@@ -90,6 +94,7 @@ func videoCodec(codec int32, sample []byte) *core.Codec {
 
 type recordingOutput struct {
 	writer io.Writer
+	report io.Writer
 	err    error
 }
 
@@ -101,10 +106,12 @@ func (w *recordingOutput) send(kind byte, _ uint32, data []byte) {
 		_, w.err = fmt.Fprintln(w.writer, string(data))
 	} else if kind == packetMedia {
 		_, w.err = w.writer.Write(data)
+	} else if kind == packetReport && w.report != nil {
+		_, w.err = fmt.Fprintln(w.report, string(data))
 	}
 }
 
-func playRecording(session *stream.Session, req request, channel int, out io.Writer) (started bool, err error) {
+func playRecording(session *stream.Session, req request, channel int, out, report io.Writer) (started bool, err error) {
 	firstFrame := time.AfterFunc(14*time.Second, session.Close)
 	defer firstFrame.Stop()
 	live, err := nextVideo(session)
@@ -138,13 +145,15 @@ func playRecording(session *stream.Session, req request, channel int, out io.Wri
 		duration = int64(reply.Duration)
 	}
 	clip := newRecording(1, req.Start, duration, live.PTS, 0)
-	output := &recordingOutput{writer: out}
+	output := &recordingOutput{writer: out, report: report}
 	finished := func() (bool, error) {
 		clip.flushVideo(output)
 		started := clip.mux.videoCodec != nil
 		if output.err != nil || !started || clip.mux.previous < clip.clock.length-1500 {
+			clip.report(output, "clipIncomplete")
 			return started, errIncomplete
 		}
+		clip.report(output, "finished")
 		return true, nil
 	}
 	for {

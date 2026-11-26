@@ -104,6 +104,44 @@ async function consumerCounts(names) {
     }
     console.log('Actual video and individual playback release:', started.length + '/' + testCameras);
     if (failed.length) console.log('Catalog positions without a confirmed video frame:', failed.join(', '));
+    assert.deepEqual(failed, []);
+
+    if (process.env.CAMERA_ALL) {
+      await page.setViewportSize({ width: 1560, height: 1550 });
+      const began = Date.now();
+      await page.locator('#start-all').click();
+      await Promise.all(cameras.map((_, index) => waitVideo(index)));
+      console.log('All channels playing together after', Date.now() - began, 'ms');
+      await page.locator('#stop-all').click();
+      await waitFor(backToBaseline);
+      await page.setViewportSize({ width: 1366, height: 900 });
+    }
+
+    const nonMotor = cameras.findIndex(camera => baselineCapabilities.some(device => device.id === camera.id &&
+      device.recordings && !device.move));
+    if (nonMotor >= 0) {
+      await action(nonMotor, 'play').click();
+      await waitVideo(nonMotor);
+      const player = await tile(nonMotor).locator('video').elementHandle();
+      const before = streamConnections;
+      await action(nonMotor, 'focus').click();
+      assert.equal(await tile(nonMotor).locator('video').evaluate((video, original) => video === original, player), true);
+      await page.locator('#leave-focus').click();
+      assert.equal(streamConnections, before);
+      const focusCycles = Number(process.env.CAMERA_FOCUS_CYCLES || 0);
+      await player.evaluate((video, count) => {
+        const card = video.closest('.camera-card');
+        for (let i = 0; i < count; i++) {
+          card.querySelector('[data-action="focus"]').click();
+          document.querySelector('#leave-focus').click();
+          if (!video.isConnected) throw Error('Focus replaced the active player');
+        }
+      }, focusCycles);
+      assert.equal(streamConnections, before);
+      if (focusCycles) console.log('Verified focus and return with the same player for', focusCycles, 'cycles');
+      await page.locator('#stop-all').click();
+      await waitFor(backToBaseline);
+    }
 
     await page.evaluate(() => window.scrollTo(0, 0));
     await action(0, 'play').click();

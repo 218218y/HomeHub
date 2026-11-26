@@ -67,6 +67,7 @@
             </form>
             <button type="button" class="button" id="check-service">בדיקת שירותים</button>
             <output id="service-status" role="status" hidden></output>
+            <a class="button" id="save-service-report" href="/health" download="camera-hub-health.json" hidden>הורדת דוח אבחון</a>
           </div>
         </details>
         <button type="button" class="icon-button toolbar-icon theme-toggle" aria-label="מעבר למצב בהיר"><svg aria-hidden="true"><use href="/assets/icons.svg#sun"></use></svg></button>
@@ -133,7 +134,8 @@
         <button type="button" class="button archive-gap-next" hidden>המשך להקלטה הבאה</button>
         <div class="archive-media-bar">
           <p class="archive-player-status" role="status"></p>
-          <a class="button archive-download" hidden download><svg aria-hidden="true"><use href="/assets/icons.svg#download"></use></svg>הורדה</a>
+          <p class="archive-download-status" role="status"></p>
+          <button type="button" class="button archive-download" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#download"></use></svg><span>הורדת קטע</span></button>
         </div>
       </section>
       <section class="archive-picker" aria-label="בחירת הקלטה">
@@ -177,6 +179,7 @@
         </div>
         <div class="tile-actions">
           <button type="button" class="icon-button" data-action="edit" aria-haspopup="dialog"><svg aria-hidden="true"><use href="/assets/icons.svg#edit"></use></svg></button>
+          <button type="button" class="icon-button" data-action="retry" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#refresh"></use></svg></button>
           <button type="button" class="icon-button action-device" data-action="archive" aria-haspopup="dialog" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#sd-card"></use></svg><span>הקלטות</span></button>
           <button type="button" class="icon-button action-sound" data-action="sound"><svg aria-hidden="true"><use href="/assets/icons.svg#mute"></use></svg></button>
           <button type="button" class="icon-button action-size" data-action="size"><svg aria-hidden="true"><use href="/assets/icons.svg#widen"></use></svg></button>

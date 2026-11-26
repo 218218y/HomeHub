@@ -379,9 +379,10 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
 .archive-screen video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #090b0d; }
 .archive-placeholder { display: grid; place-items: center; gap: 12px; color: var(--muted); font-size: 14px; }
 .archive-placeholder svg { width: 42px; height: 42px; padding: 10px; border-radius: 50%; color: var(--accent); background: #2f2821; }
-.archive-placeholder p, .archive-player-status { margin: 0; }
+.archive-placeholder p, .archive-player-status, .archive-download-status { margin: 0; }
 .archive-media-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 42px; margin-block-start: 8px; color: var(--muted); font-size: 13px; }
-.archive-media-bar:has(.archive-player-status:empty):has(.archive-download[hidden]) { display: none; }
+.archive-media-bar:has(.archive-player-status:empty):has(.archive-download-status:empty):has(.archive-download[hidden]),
+.archive-download-status:empty { display: none; }
 .archive-download { flex: none; }
 .recording-controls { display: flex; align-items: center; gap: 9px; margin-block-start: 8px; padding: 5px 7px; border: 1px solid var(--edge); border-radius: 9px; background: var(--raised); }
 .archive-day-rail { margin-block-start: 9px; padding: 8px; min-width: 0; border-radius: 10px; border: 1px solid var(--edge); background: #192027; }

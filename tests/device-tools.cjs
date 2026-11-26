@@ -23,6 +23,9 @@ const motorCamera = Number(process.env.CAMERA_MOTOR_TEST || 0);
   assert.equal((await fetch(origin + '/api/devices/' + motor.id + '/step', badMove)).status, 403);
   const wrongDirection = { ...badMove, headers: { ...badMove.headers, Origin: origin }, body: '{"direction":"diagonal"}' };
   assert.equal((await fetch(origin + '/api/devices/' + motor.id + '/step', wrongDirection)).status, 400);
+  const prepare = origin + '/api/devices/' + archive.id + '/archive/1700000000?download=1';
+  assert.equal((await fetch(prepare, { method: 'POST', headers: { 'X-Camera-Action': 'download' } })).status, 403);
+  assert.equal((await fetch(prepare, { method: 'POST', headers: { Origin: origin } })).status, 403);
 
   const browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--autoplay-policy=no-user-gesture-required'] });
   try {
@@ -157,9 +160,10 @@ const motorCamera = Number(process.env.CAMERA_MOTOR_TEST || 0);
     await page.keyboard.press('Escape');
     assert.equal(await dialog.isVisible(), false);
     if (archiveCamera) {
-      await page.waitForFunction(({ liveVideo, lastLiveFrame }) => liveVideo.isConnected &&
-        liveVideo.getVideoPlaybackQuality().totalVideoFrames > lastLiveFrame + 5,
-      { liveVideo, lastLiveFrame }, { timeout: 16000 });
+      await page.waitForFunction(({ id, liveVideo, lastLiveFrame }) => {
+        const video = document.querySelector('.camera-card[data-id="' + id + '"] video');
+        return video?.getVideoPlaybackQuality().totalVideoFrames > (video === liveVideo ? lastLiveFrame + 5 : 5);
+      }, { id: archive.id, liveVideo, lastLiveFrame }, { timeout: 16000 });
       const recordings = await context.newPage();
       try {
         const connected = recordings.waitForResponse(response => {

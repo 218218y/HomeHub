@@ -26,6 +26,7 @@ let fullscreenId;
 let editing = false;
 let refreshing = false;
 let engineOffline = false;
+let catalogRetry;
 let pageActive = true;
 let queueTimer;
 let modulePromise;
@@ -111,8 +112,7 @@ function samePhysical(camera, other) {
 
 function usesNative(camera) {
   const expanded = camera.id === (fullscreenId || focusId);
-  const needsSession = camera.id === focusId || camera.features?.move;
-  return Boolean(expanded && needsSession && camera.features?.direct && !camera.nativeFailed && !camera.useWebRTC &&
+  return Boolean(expanded && camera.features?.move && camera.features.direct && !camera.nativeFailed && !camera.useWebRTC &&
     (window.ManagedMediaSource || window.MediaSource));
 }
 
@@ -177,15 +177,14 @@ function updateTile(camera) {
     camera.zoomEnabled = expanded;
     camera.layer.parentElement.classList.toggle('zoom-enabled', expanded);
   }
-  const playable = wanted && !error;
-  const state = error ? 'error' : live ? 'live' : player || camera.retryTimer || camera.locating ? 'loading' : playable ? 'waiting' : 'idle';
+  const state = error ? 'error' : live ? 'live' : player || camera.retryTimer || camera.locating ? 'loading' : wanted ? 'waiting' : 'idle';
   const stateLabels = {
     error: 'החיבור נקטע', live: 'בשידור חי', loading: 'מתחבר…', waiting: 'ממתין לתצוגה', idle: 'מושהה',
   };
   card.dataset.state = state;
   card.dataset.size = preferences.large.has(camera.layoutId) ? 'large' : 'regular';
   camera.status.textContent = camera.locating ? 'בודק כתובת מצלמה…' : isArchived(camera) && wanted ? 'מושהה לצפייה בהקלטות'
-    : isSuspended(camera) && wanted ? 'מושהה זמנית' : stateLabels[state];
+    : isSuspended(camera) && wanted ? 'מושהה זמנית' : error || stateLabels[state];
   const showPad = Boolean(camera.features?.move && usesNative(camera));
   if (camera.pad.hidden !== !showPad) {
     camera.pad.hidden = !showPad;
@@ -193,9 +192,11 @@ function updateTile(camera) {
   }
   const disabled = !camera.native || !live;
   for (const direction of camera.pad.querySelectorAll('button')) direction.disabled = disabled;
-  camera.caption.textContent = error || (playable ? 'השהה' : 'נגן');
-  icon(buttons.play, error ? 'refresh' : playable ? 'pause' : 'play');
-  label(buttons.play, error ? 'נסה לנגן שוב' : playable ? 'השהה' : 'נגן', name);
+  camera.caption.textContent = wanted ? 'השהה' : 'נגן';
+  icon(buttons.play, wanted ? 'pause' : 'play');
+  label(buttons.play, wanted ? 'השהה' : 'נגן', name);
+  buttons.retry.hidden = !wanted || !error;
+  label(buttons.retry, 'נסה לנגן שוב', name);
   const hasSound = soundId === camera.id;
   icon(buttons.sound, hasSound ? 'volume' : 'mute');
   label(buttons.sound, hasSound ? 'השתק' : 'הפעל שמע', name);
@@ -232,7 +233,8 @@ function isDisplayed(camera) {
 }
 
 function canStartPlayback(camera) {
-  return camera.wanted && !camera.retryTimer && !camera.locating && !isArchived(camera) && !isSuspended(camera) && pageActive && !engineOffline && isDisplayed(camera);
+  return camera.wanted && !camera.recoveryBlocked && !camera.retryTimer && !camera.locating &&
+    !isArchived(camera) && !isSuspended(camera) && pageActive && !engineOffline && isDisplayed(camera);
 }
 
 function updatePlaybackTimer(camera) {
@@ -271,6 +273,19 @@ function clearPlayback(camera, preserveSound = false) {
   updateTile(camera);
 }
 
+function retryAfter(camera, delay) {
+  clearTimeout(camera.retryTimer);
+  camera.retryTimer = setTimeout(() => {
+    camera.retryTimer = undefined;
+    reconcile();
+  }, delay);
+}
+
+function waitForCamera(camera) {
+  camera.error = 'השידור נותק. המערכת תנסה להתחבר שוב.';
+  retryAfter(camera, Math.min(60000, 15000 * 2 ** Math.min(2, Math.max(0, camera.retries - 3))));
+}
+
 function recoverPlayback(camera, player, failure) {
   if (!camera.wanted || camera.player !== player) return;
   if (isArchived(camera)) {
@@ -280,44 +295,31 @@ function recoverPlayback(camera, player, failure) {
   if (camera.native) {
     camera.nativeFailed = true;
     clearPlayback(camera, true);
-    camera.retryTimer = setTimeout(() => {
-      camera.retryTimer = undefined;
-      reconcile();
-    }, 500);
+    retryAfter(camera, 500);
     return;
   }
   if (failure === 'format' && !camera.useWebRTC && window.RTCPeerConnection) {
     camera.useWebRTC = true;
     clearPlayback(camera, true);
-    camera.retryTimer = setTimeout(() => {
-      camera.retryTimer = undefined;
-      reconcile();
-    }, 500);
+    retryAfter(camera, 500);
     return;
   }
   const delay = [750, 2000][camera.retries++];
-  if (delay) {
-    camera.retryTimer = setTimeout(() => {
-      camera.retryTimer = undefined;
-      reconcile();
-    }, delay);
-  } else if (camera.features?.locate && !camera.addressChecked && isDisplayed(camera)) {
+  if (delay) retryAfter(camera, delay);
+  else if (camera.features?.locate && Date.now() >= (camera.nextLocateAt ?? 0) && canStartPlayback(camera)) {
     clearPlayback(camera, true);
     void locateCamera(camera);
     return;
-  } else {
-    camera.wanted = false;
-    camera.error = 'אין וידאו זמין. לחצו לניסיון נוסף.';
-  }
-  clearPlayback(camera, Boolean(delay));
+  } else waitForCamera(camera);
+  clearPlayback(camera, true);
   reconcile();
 }
 
 async function locateCamera(camera) {
   const controller = camera.locating = new AbortController();
-  camera.addressChecked = true;
+  camera.nextLocateAt = Date.now() + 120000;
   updateTile(camera);
-  let error = 'אין וידאו זמין. לחצו לניסיון נוסף.';
+  let signInError;
   let changed = false;
   try {
     const response = await checked(fetch('/api/devices/' + camera.id + '/locate', {
@@ -326,7 +328,7 @@ async function locateCamera(camera) {
     }));
     ({ changed } = await response.json());
   } catch (failure) {
-    if (failure.code === 'profileSignIn') error = failure.message;
+    if (failure.code === 'profileSignIn') signInError = failure.message;
   } finally {
     if (camera.locating === controller) {
       camera.locating = undefined;
@@ -334,10 +336,10 @@ async function locateCamera(camera) {
         camera.retries = 0;
         camera.nativeFailed = false;
         camera.useWebRTC = false;
-      } else {
-        camera.wanted = false;
-        camera.error = error;
-      }
+      } else if (signInError) {
+        camera.recoveryBlocked = true;
+        camera.error = signInError;
+      } else waitForCamera(camera);
       updateTile(camera);
       reconcile();
     }
@@ -409,6 +411,7 @@ async function mountPlayback(camera) {
       }
       if (camera.live) return;
       camera.live = true;
+      camera.error = undefined;
       updatePlaybackTimer(camera);
       updateTile(camera);
       updateToolbar();
@@ -453,14 +456,15 @@ function reconcile() {
   }, 160);
 }
 
-function setWanted(camera, wanted) {
-  if (!wanted || !camera.wanted) {
+function setWanted(camera, wanted, retry = false) {
+  if (wanted !== camera.wanted || retry) {
     camera.locating?.abort();
     camera.locating = undefined;
-    camera.addressChecked = false;
     clearTimeout(camera.retryTimer);
     camera.retryTimer = undefined;
     camera.retries = 0;
+    camera.recoveryBlocked = false;
+    camera.error = undefined;
     if (!wanted) {
       camera.useWebRTC = false;
       if (soundId === camera.id) soundId = undefined;
@@ -469,7 +473,6 @@ function setWanted(camera, wanted) {
     }
   }
   camera.wanted = wanted;
-  camera.error = undefined;
   updateTile(camera);
 }
 
@@ -597,6 +600,10 @@ function buildCard(id, name, layoutId, presentation) {
   if (!document.fullscreenEnabled) camera.buttons.fullscreen.hidden = true;
   const { buttons } = camera;
   buttons.edit.addEventListener('click', () => editPresentation(camera));
+  buttons.retry.addEventListener('click', () => {
+    setWanted(camera, true, true);
+    reconcile();
+  });
   buttons.play.addEventListener('click', event => {
     if (event.detail > 1) return;
     camera.focusAutoplay = false;
@@ -718,6 +725,8 @@ function moveCamera(id, targetId) {
 
 async function refreshCatalog() {
   if (refreshing) return;
+  clearTimeout(catalogRetry);
+  catalogRetry = undefined;
   refreshing = true;
   const status = byId('catalog-status');
   status.className = 'sr-only';
@@ -784,6 +793,7 @@ async function refreshCatalog() {
     byId('empty-detail').textContent = 'הפעילו את Start.cmd במחשב ונסו שוב.';
   } finally {
     refreshing = false;
+    if (engineOffline && pageActive && !document.hidden) catalogRetry = setTimeout(refreshCatalog, 15000);
     reconcile();
   }
 }
@@ -869,15 +879,27 @@ deleteLayout.addEventListener('click', () => {
 });
 byId('check-service').addEventListener('click', async () => {
   const status = byId('service-status');
+  const report = byId('save-service-report');
+  report.hidden = true;
   status.hidden = false;
   status.textContent = 'בודק שירותים…';
   try {
     const result = await fetch('/health', { signal: AbortSignal.timeout(4500) });
     if (!result.ok) throw new Error('Camera Hub health is unavailable');
     const health = await result.json();
-    const engine = health.go2rtc.available ? 'go2rtc ' + health.go2rtc.version : 'go2rtc אינו זמין';
-    const device = health.device.available ? 'מנוע המצלמות זמין' : 'מנוע המצלמות חסר';
-    status.textContent = engine + ' · ' + device + ' · ' + health.device.sessions + ' חיבורים ישירים';
+    const engine = !health.go2rtc.available ? 'go2rtc אינו זמין' : !health.go2rtc.streamsReadable
+      ? 'go2rtc פועל, רשימת הערוצים אינה זמינה' : 'go2rtc ' + health.go2rtc.version;
+    const issues = {
+      missingExecutable: 'מנוע ההקלטות חסר',
+      missingConfiguration: 'הגדרות המצלמות חסרות',
+      invalidConfiguration: 'מנוע ההקלטות לא הצליח לקרוא את ההגדרות',
+      inventoryUnavailable: 'מנוע ההקלטות לא השיב לבדיקת הקטלוג',
+      unverifiedBuild: 'גרסת מנוע ההקלטות אינה תואמת למניפסט',
+    };
+    const device = issues[health.device.issue] ?? 'מנוע ההקלטות זמין';
+    status.textContent = engine + ' · ' + device + ' · ' + health.device.sessions + ' חיבורים ישירים · ' +
+      health.device.processes + ' תהליכי מצלמות';
+    report.hidden = false;
   } catch {
     status.textContent = 'לא התקבל מענה מהשירות המקומי';
   }
@@ -919,7 +941,7 @@ byId('retry-direct').addEventListener('click', () => {
   camera.useWebRTC = false;
   clearTimeout(camera.retryTimer);
   camera.retryTimer = undefined;
-  setWanted(camera, true);
+  setWanted(camera, true, true);
   syncPresentation();
 });
 byId('refresh').addEventListener('click', refreshCatalog);
@@ -935,6 +957,10 @@ function syncVisibility() {
     }, 60000);
   }
   syncCameraSessions();
+  if (document.hidden) {
+    clearTimeout(catalogRetry);
+    catalogRetry = undefined;
+  } else if (engineOffline) void refreshCatalog();
 }
 document.addEventListener('visibilitychange', syncVisibility);
 window.addEventListener('focus', () => {
@@ -952,6 +978,8 @@ document.addEventListener('keydown', event => {
 window.addEventListener('pagehide', () => {
   pageActive = false;
   clearTimeout(hiddenTimer);
+  clearTimeout(catalogRetry);
+  catalogRetry = undefined;
   clearTimeout(queueTimer);
   queueTimer = undefined;
   for (const camera of devices.values()) {
@@ -965,6 +993,6 @@ window.addEventListener('pagehide', () => {
 });
 window.addEventListener('pageshow', event => {
   pageActive = true;
-  if (event.persisted) reconcile();
+  if (event.persisted) syncVisibility();
 });
 void refreshCatalog();

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
-import { cameraAddresses, replacementSource } from '../camera-addresses.mjs';
+import { applyCameraAddress, cameraAddresses, replacementSource } from '../camera-addresses.mjs';
 
 const source = { did: 'test-device', model: 'mxiang.camera.c500os', lens: '1', host: '192.168.7.12', singleSource: true };
 const moved = '192.168.7.19';
@@ -37,4 +37,28 @@ test('persists a verified address, shares it between the lenses, and removes sta
   assert.ok(!(await readFile(file, 'utf8')).includes(source.did));
   await cached.save(source, source.host);
   assert.equal(await cameraAddresses(folder).get(source), undefined);
+});
+
+test('both lenses are validated before a change and restored when a producer update fails', async () => {
+  const main = configuredURL.replace('channel=2', 'channel=1');
+  const configured = new Map([['main', { ...source, lens: '0' }], ['secondary', source]]);
+  const urls = new Map([['main', main], ['secondary', configuredURL]]);
+  const snapshot = () => Object.fromEntries([...urls].map(([name, url]) => [name, { producers: [{ url }] }]));
+  let attempts = 0;
+  let persisted = false;
+  async function update(name, url) {
+    urls.set(name, url);
+    if (++attempts === 2) throw Error('Connection interrupted after applying the second change');
+  }
+  const persist = () => { persisted = true; };
+  await assert.rejects(applyCameraAddress(configured, { main: snapshot().main }, source, moved, undefined, update, persist));
+  const mixed = new Map(configured).set('secondary', { ...source, singleSource: false });
+  await assert.rejects(applyCameraAddress(mixed, snapshot(), source, moved, undefined, update, persist));
+  assert.equal(attempts, 0);
+  await assert.rejects(applyCameraAddress(configured, snapshot(), source, moved, undefined, update, persist));
+  assert.deepEqual([...urls], [['main', main], ['secondary', configuredURL]]);
+  assert.equal(persisted, false);
+  assert.equal(await applyCameraAddress(configured, snapshot(), source, moved, undefined, update, persist), true);
+  assert.equal(persisted, true);
+  assert.deepEqual([...urls.values()], [main.replace(source.host, moved), configuredURL.replace(source.host, moved)]);
 });

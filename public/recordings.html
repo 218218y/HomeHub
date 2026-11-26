@@ -31,7 +31,8 @@
         <section class="archive-day-rail" aria-label="ציר זמן יומי" hidden></section>
         <div class="archive-media-bar">
           <p class="archive-player-status" role="status"></p>
-          <a class="button archive-download" hidden download><svg aria-hidden="true"><use href="/assets/icons.svg#download"></use></svg>הורדה</a>
+          <p class="archive-download-status" role="status"></p>
+          <button type="button" class="button archive-download" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#download"></use></svg><span>הורדת קטע</span></button>
         </div>
       </section>
       <aside class="review-navigation">
@@ -42,6 +43,12 @@
             <label>תאריך<input type="date" id="review-date" required disabled></label>
             <label>שעה<input type="time" id="review-time" step="1" required disabled></label>
           </div>
+          <label id="review-occurrence-field" hidden>מופע השעה
+            <select id="review-occurrence">
+              <option value="0">המופע הראשון (שעון קיץ)</option>
+              <option value="1">המופע השני (שעון חורף)</option>
+            </select>
+          </label>
           <button type="submit" class="button primary" id="review-show" disabled><svg aria-hidden="true"><use href="/assets/icons.svg#play"></use></svg>הצג בשעה שנבחרה</button>
         </form>
         <div class="review-position"><span>זמן צפייה</span><time id="review-position" dir="ltr">—</time></div>

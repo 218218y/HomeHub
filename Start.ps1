@@ -3,6 +3,7 @@ param(
     [switch]$NoBrowser,
     [switch]$Watch,
     [switch]$Managed,
+    [switch]$CamerasOnly,
     [string]$Go2RtcDirectory = 'C:\go2rtc_win64'
 )
 
@@ -12,6 +13,8 @@ $hubUrl = "http://127.0.0.1:$hubPort"
 $go2rtcUrl = 'http://127.0.0.1:38736'
 $logDirectory = Join-Path $env:LOCALAPPDATA 'CameraHub'
 $logPath = Join-Path $logDirectory 'startup.log'
+$ownedEngines = @{}
+$misses = @{}
 
 function Write-StartupFailure([string]$Name, [string]$Reason) {
     $line = '{0} {1}: {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Name, $Reason
@@ -43,13 +46,41 @@ function Start-WithoutConsole([string]$File, [string]$Directory, [string]$Argume
 
 function Wait-Service([scriptblock]$Check, [Diagnostics.Process]$Process, [string]$Name) {
     try {
-        for ($attempt = 0; $attempt -lt 24; $attempt++) {
-            if (& $Check) { return }
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        while ($clock.Elapsed.TotalSeconds -lt 12) {
+            if (& $Check) {
+                if ($Watch) { $ownedEngines[$Name] = $Process }
+                return
+            }
             if ($Process.HasExited) { throw "$Name exited with code $($Process.ExitCode)." }
             Start-Sleep -Milliseconds 250
         }
         throw "$Name did not become ready on its local port."
-    } finally { $Process.Dispose() }
+    } catch {
+        if (!$Process.HasExited) { $Process.Kill(); [void]$Process.WaitForExit(3000) }
+        throw
+    } finally {
+        if (!$ownedEngines.ContainsKey($Name)) { $Process.Dispose() }
+    }
+}
+
+function Test-EngineRecovery([scriptblock]$Check, [string]$Name) {
+    if (& $Check) {
+        $misses[$Name] = 0
+        return $false
+    }
+    $process = $ownedEngines[$Name]
+    if (!$process) { return $true }
+    if (!$process.HasExited) {
+        $misses[$Name]++
+        if ($misses[$Name] -lt 2) { return $false }
+        $process.Kill()
+        if (!$process.WaitForExit(3000)) { throw "$Name did not exit after failing two health checks." }
+    }
+    $process.Dispose()
+    $ownedEngines.Remove($Name)
+    $misses[$Name] = 0
+    return $true
 }
 
 function Assert-AvailablePort([int]$Port) {
@@ -67,7 +98,7 @@ function Test-Go2Rtc {
 }
 
 function Start-Go2Rtc {
-    if (Test-Go2Rtc) { return }
+    if (!(Test-EngineRecovery { Test-Go2Rtc } 'go2rtc')) { return }
     foreach ($port in 38736, 8554, 8555) { Assert-AvailablePort $port }
     $exe = Join-Path $Go2RtcDirectory 'go2rtc.exe'
     $config = Join-Path $Go2RtcDirectory 'go2rtc.yaml'
@@ -82,7 +113,7 @@ function Start-Go2Rtc {
 function Test-Hub { (Test-ServiceJson "$hubUrl/health/live").service -eq 'camera-hub' }
 
 function Start-Hub {
-    if (Test-Hub) { return }
+    if (!(Test-EngineRecovery { Test-Hub } 'Camera Hub')) { return }
     Assert-AvailablePort $hubPort
     if (!$env:CAMERA_GO2RTC_CONFIG) { $env:CAMERA_GO2RTC_CONFIG = Join-Path $Go2RtcDirectory 'go2rtc.yaml' }
     $node = Get-Command node.exe -ErrorAction Stop
@@ -90,31 +121,19 @@ function Start-Hub {
     Wait-Service { Test-Hub } $process 'Camera Hub'
 }
 
-function Start-HomeApps {
+function Start-CameraEngines {
     $lock = New-Object Threading.Mutex($false, "Local\CameraHubStart-$hubPort")
     $owned = $false
     $success = $true
     try {
         try { $owned = $lock.WaitOne(30000) }
         catch [Threading.AbandonedMutexException] { $owned = $true }
-        if (!$owned) { throw 'Another Home Hub launch is still in progress.' }
+        if (!$owned) { throw 'Another Camera Hub launch is still in progress.' }
         try { Start-Hub }
         catch { $success = $false; Write-StartupFailure 'Camera Hub' $_.Exception.Message }
         try { Start-Go2Rtc }
         catch { $success = $false; Write-StartupFailure 'go2rtc' $_.Exception.Message }
 
-        $dreame = Join-Path $env:LOCALAPPDATA 'Programs\DreameWebControl\start.ps1'
-        if (Test-Path -LiteralPath $dreame -PathType Leaf) {
-            try { & $dreame -Background -NoBrowser | Out-Null }
-            catch { $success = $false; Write-StartupFailure 'Dreame' $_.Exception.Message }
-        }
-        foreach ($app in 'climate', 'lighting', 'switcher') {
-            $launcher = Join-Path (Split-Path -Parent $PSScriptRoot) "$app\Start.ps1"
-            if (Test-Path -LiteralPath $launcher -PathType Leaf) {
-                try { & $launcher -NoBrowser | Out-Null }
-                catch { $success = $false; Write-StartupFailure $app $_.Exception.Message }
-            }
-        }
         return $success
     } finally {
         if ($owned) { $lock.ReleaseMutex() }
@@ -122,7 +141,48 @@ function Start-HomeApps {
     }
 }
 
-$ready = Start-HomeApps
+function Start-HomeApps {
+    if ($CamerasOnly) { return $true }
+    $success = $true
+    $powershell = Join-Path $PSHOME 'powershell.exe'
+    if (!(Test-Path -LiteralPath $powershell)) { $powershell = (Get-Process -Id $PID).Path }
+    $launchers = [ordered]@{
+        dreame = Join-Path $env:LOCALAPPDATA 'Programs\DreameWebControl\start.ps1'
+        climate = Join-Path (Split-Path -Parent $PSScriptRoot) 'climate\Start.ps1'
+        lighting = Join-Path (Split-Path -Parent $PSScriptRoot) 'lighting\Start.ps1'
+        switcher = Join-Path (Split-Path -Parent $PSScriptRoot) 'switcher\Start.ps1'
+    }
+    $running = foreach ($app in $launchers.Keys) {
+        $launcher = $launchers[$app]
+        if (!(Test-Path -LiteralPath $launcher -PathType Leaf)) { continue }
+        $options = switch ($app) { dreame { ' -Background' }; switcher { ' -Managed' }; default { '' } }
+        try {
+            $process = Start-WithoutConsole $powershell (Split-Path -Parent $launcher) (
+                '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -NoBrowser{1}' -f $launcher, $options)
+            @{ name = $app; process = $process; timer = [Diagnostics.Stopwatch]::StartNew() }
+        } catch {
+            $success = $false
+            Write-StartupFailure $app $_.Exception.Message
+        }
+    }
+    foreach ($launch in $running) {
+        try {
+            $left = [Math]::Max(0, 25000 - $launch.timer.ElapsedMilliseconds)
+            if (!$launch.process.WaitForExit([int]$left)) {
+                $launch.process.Kill()
+                throw 'The launcher exceeded its 25 second deadline.'
+            }
+            if ($launch.process.ExitCode -ne 0) { throw "The launcher exited with code $($launch.process.ExitCode)." }
+        } catch {
+            $success = $false
+            Write-StartupFailure $launch.name $_.Exception.Message
+        } finally { $launch.process.Dispose() }
+    }
+    return $success
+}
+
+$ready = Start-CameraEngines
+$homeReady = Start-HomeApps
 if (!$NoBrowser -and (Test-Hub)) { Start-Process "$hubUrl/" }
 if ($Watch) {
     $monitor = New-Object Threading.Mutex($false, "Local\CameraHubWatch-$hubPort")
@@ -133,6 +193,7 @@ if ($Watch) {
         if (!$owned) { return }
         while ($true) {
             Start-Sleep -Seconds 60
+            Start-CameraEngines | Out-Null
             Start-HomeApps | Out-Null
         }
     } finally {
@@ -140,5 +201,5 @@ if ($Watch) {
         $monitor.Dispose()
     }
 }
-if ($Managed -and !$ready) { exit 1 }
+if ($Managed -and (!$ready -or !$homeReady)) { exit 1 }
 Write-Output "$hubUrl/"

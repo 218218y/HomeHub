@@ -1,12 +1,81 @@
 import { randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, readdir, stat, statfs, unlink } from 'node:fs/promises';
 import { finished } from 'node:stream/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
 
 const MiB = 1024 * 1024;
 const limits = { size: 256 * MiB, total: 1024 * MiB, reserve: 128 * MiB, captures: 3, files: 12, ttl: 15 * 60000 };
 const cacheFile = /^clip-\d+-[0-9a-f-]{36}\.mp4$/;
+const probe = promisify(execFile);
+
+export function archiveReport(bytes) {
+  try {
+    const report = JSON.parse(bytes);
+    if (!['start', 'firstMs', 'lastMs', 'videoMs', 'maxGapMs'].every(key =>
+      Number.isSafeInteger(report[key]) && report[key] >= 0) ||
+      report.lastMs < report.firstMs || ![1, 4, 16].includes(report.speed) ||
+      !['finished', 'continuation', 'clipIncomplete', 'cameraUnavailable'].includes(report.reason) ||
+      typeof report.audioSeen !== 'boolean' ||
+      !(report.audioMs === null || Number.isSafeInteger(report.audioMs) && report.audioMs >= 0)) return null;
+    return report;
+  } catch { return null; }
+}
+
+// The SD index has whole-second precision. Allow small boundary differences,
+// with a tighter allowance for short clips, and reject large interior gaps.
+export function coversClip({ start, duration }, report) {
+  if (!report || report.start !== start || report.speed !== 1 || report.reason !== 'finished') return false;
+  const expected = duration * 1000;
+  const margin = Math.min(1500, Math.max(250, expected * 0.1));
+  return report.firstMs + Math.max(0, expected - report.lastMs) <= margin &&
+    report.videoMs >= expected - margin && report.videoMs <= expected + margin &&
+    report.maxGapMs <= 750 &&
+    (report.audioMs === null ? !report.audioSeen
+      : report.audioMs > 0 && Math.abs(report.audioMs - report.videoMs) <= margin);
+}
+
+// Whole-file fallback bypasses the worker mux and has no frame receipt.
+// Ask an installed ffprobe to walk the packets of the local file.
+export async function probeArchiveFile(file, signal) {
+  try {
+    const { stdout, stderr } = await probe(process.env.CAMERA_FFPROBE || 'ffprobe', [
+      '-v', 'error', '-protocol_whitelist', 'file', '-f', 'mov', '-show_packets',
+      '-show_entries', 'stream=index,codec_type:packet=stream_index,pts_time,duration_time,size', '-of', 'json', file,
+    ], { signal, timeout: 12000, windowsHide: true, maxBuffer: 16 * MiB });
+    if (stderr.trim()) return null;
+    const { streams, packets } = JSON.parse(stdout);
+    const video = streams.filter(track => track.codec_type === 'video');
+    const audio = streams.filter(track => track.codec_type === 'audio');
+    if (video.length !== 1 || audio.length > 1) return null;
+    const picture = packetCoverage(packets, video[0].index);
+    const sound = audio.length ? packetCoverage(packets, audio[0].index) : null;
+    if (!picture || audio.length && (!sound || sound.maxGapMs > 750)) return null;
+    return { firstMs: Math.max(0, picture.firstMs), lastMs: picture.lastMs, videoMs: picture.durationMs,
+      maxGapMs: picture.maxGapMs, audioMs: sound?.durationMs ?? null };
+  } catch { return null; }
+}
+
+function packetCoverage(packets, index) {
+  const ranges = packets.filter(packet => packet.stream_index === index).map(packet => {
+    const start = Number(packet.pts_time) * 1000;
+    const duration = Number(packet.duration_time) * 1000;
+    return [start, duration, Number(packet.size)];
+  });
+  if (!ranges.length || ranges.some(([start, duration, size]) =>
+    !Number.isFinite(start) || !Number.isFinite(duration) || duration <= 0 || !(size > 0))) return null;
+  ranges.sort(([a], [b]) => a - b);
+  const first = ranges[0][0];
+  let end = first, covered = 0, largestGap = 0;
+  for (const [start, duration] of ranges) {
+    largestGap = Math.max(largestGap, start - end);
+    covered += Math.max(0, start + duration - Math.max(start, end));
+    end = Math.max(end, start + duration);
+  }
+  return { firstMs: Math.round(first), lastMs: Math.round(end), durationMs: Math.round(covered), maxGapMs: Math.round(largestGap) };
+}
 
 // Validate the top-level ISO BMFF box sizes as the bytes arrive. Payloads can
 // be many megabytes, so keep at most the bytes of one box header in memory.
@@ -55,9 +124,13 @@ export function archiveFiles(directory) {
   function drop(entry) {
     if (files.get(entry.key) === entry) files.delete(entry.key);
     clearTimeout(entry.timer);
-    bytes -= entry.bytes;
     if (entry.readers) entry.retired = true;
-    else void remove(entry.file);
+    else retire(entry);
+  }
+
+  function retire(entry) {
+    bytes -= entry.bytes;
+    void remove(entry.file);
   }
 
   async function sweep() {
@@ -101,27 +174,30 @@ export function archiveFiles(directory) {
       failed = true;
       writer.destroy();
     }
-    async function settle(meta) {
+    async function settle(meta, verify) {
       if (settled) return false;
       settled = true;
       if (!meta || !boxes.complete || failed) stop();
       else writer.end();
-      const saved = await closed;
-      active--;
-      if (!saved || failed) {
-        await remove(file);
-        return false;
+      let retained = false;
+      try {
+        if (!(await closed) || failed || verify && !(await verify(file))) return false;
+        if (files.has(key)) return true;
+        while (bytes + length > limits.total || files.size >= limits.files) {
+          const expired = [...files.values()].find(entry => !entry.readers);
+          if (!expired) return false;
+          drop(expired);
+        }
+        const entry = { ...meta, key, file, bytes: length, readers: 0 };
+        entry.timer = setTimeout(() => drop(entry), limits.ttl).unref();
+        files.set(key, entry);
+        bytes += length;
+        retained = true;
+        return true;
+      } finally {
+        if (!retained) await remove(file);
+        active--;
       }
-      const current = files.get(key);
-      if (current) drop(current);
-      while (files.size && (bytes + length > limits.total || files.size >= limits.files)) {
-        drop(files.values().next().value);
-      }
-      const entry = { ...meta, key, file, bytes: length, readers: 0 };
-      entry.timer = setTimeout(() => drop(entry), limits.ttl).unref();
-      files.set(key, entry);
-      bytes += length;
-      return true;
     }
     return {
       append(part) {
@@ -140,7 +216,7 @@ export function archiveFiles(directory) {
     entry.readers++;
     const stream = createReadStream(entry.file, { start, end });
     stream.once('close', () => {
-      if (--entry.readers === 0 && entry.retired) void remove(entry.file);
+      if (--entry.readers === 0 && entry.retired) retire(entry);
     });
     return stream;
   }

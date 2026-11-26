@@ -272,7 +272,7 @@ func main() {
 		_ = json.NewEncoder(os.Stdout).Encode(list)
 		return
 	}
-	started, err := playRecording(session, req, int(channel), os.Stdout)
+	started, err := playRecording(session, req, int(channel), os.Stdout, os.Stderr)
 	session.Close()
 	if err == nil {
 		return
@@ -288,7 +288,10 @@ func main() {
 	}
 	file, err := session.FetchRecording(req.Start, channel)
 	session.Close()
-	if err != nil || len(file) == 0 || len(file) > 16*1024*1024 {
+	if len(file) > maxFetchedRecording {
+		stop("clipTooLarge")
+	}
+	if err != nil || len(file) == 0 {
 		stop("clipIncomplete")
 	}
 	_, _ = fmt.Fprintln(os.Stdout, "video/mp4")

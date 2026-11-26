@@ -69,17 +69,18 @@ const deviceService = createDeviceService({
 });
 
 async function serviceHealth() {
-  const [go2rtc, device, manifest] = await Promise.all([
+  const [go2rtc, streamsReadable, { build, ...device }] = await Promise.all([
     fetchEngine('/api').then(response => response.json()).then(info => {
       const version = /^v?\d+(?:\.\d+){1,3}(?:[-+][\w.]+)?$/.test(info.version) ? info.version : null;
       return { available: Boolean(version), version };
     }).catch(() => ({ available: false, version: null })),
+    fetchEngine('/api/streams').then(response => response.json())
+      .then(list => Boolean(list && typeof list === 'object' && !Array.isArray(list)), () => false),
     deviceService.health(),
-    readFile(new URL('./local/camera-device.json', import.meta.url), 'utf8')
-      .then(data => JSON.parse(data.replace(/^\uFEFF/, ''))).catch(() => null),
   ]);
-  return { service: 'camera-hub', ready: go2rtc.available && device.available, go2rtc, device,
-    build: manifest ? { sha256: manifest.sha256, go: manifest.go, bridgeRevision: manifest.bridgeRevision } : null };
+  const ready = go2rtc.available && streamsReadable && device.available && device.manifestVerified;
+  return { service: 'camera-hub', ready, status: ready ? 'ready' : 'degraded',
+    go2rtc: { ...go2rtc, streamsReadable }, device, build };
 }
 
 function getCatalog(force = false) {

@@ -1,11 +1,12 @@
 import { checked, recordingConnection, recordingPlayer } from './recording-player.js';
-import { adjacentClip, archiveTimeline, localParts, localSeconds } from './archive-timeline.js';
+import { adjacentClip, archiveTimeline, localInstants, localParts, localSeconds } from './archive-timeline.js';
 import { claimArchive } from './archive-presence.js';
 
 const element = selector => document.querySelector(selector);
 const camera = element('#review-camera');
 const date = element('#review-date');
 const time = element('#review-time');
+const occurrence = element('#review-occurrence');
 const message = element('#review-message');
 const position = element('#review-position');
 const available = element('#review-available');
@@ -78,7 +79,14 @@ function setInstant(value) {
   const local = localParts(value);
   date.value = local.date;
   time.value = local.time;
+  const choices = localInstants(local.date, local.time);
+  element('#review-occurrence-field').hidden = choices.length < 2;
+  occurrence.value = String(Math.max(0, choices.indexOf(value)));
   position.textContent = local.time;
+}
+
+function requestedInstant() {
+  return localInstants(date.value, time.value)[Number(occurrence.value)];
 }
 
 function seek(at) {
@@ -153,13 +161,19 @@ async function previewDay() {
 
 element('#review-time-form').addEventListener('submit', event => {
   event.preventDefault();
-  const requested = localSeconds(date.value, time.value);
+  const requested = requestedInstant();
   if (requested > 0 && requested <= 0xffffffff) void showAt(requested);
   else message.textContent = 'בחרו תאריך ושעה תקינים לפי שעון ישראל.';
 });
-for (const input of [date, time]) input.addEventListener('input', () => { editedTime = true; });
+for (const input of [date, time]) input.addEventListener('input', () => {
+  editedTime = true;
+  const ambiguous = localInstants(date.value, time.value).length > 1;
+  element('#review-occurrence-field').hidden = !ambiguous;
+  if (!ambiguous) occurrence.value = '0';
+});
+occurrence.addEventListener('change', () => { editedTime = true; });
 camera.addEventListener('change', () => {
-  const requested = editedTime ? localSeconds(date.value, time.value) : undefined;
+  const requested = editedTime ? requestedInstant() : undefined;
   const at = requested > 0 && requested <= 0xffffffff ? requested : player.instant ?? instant;
   player.reset();
   rail.hide();
@@ -174,6 +188,10 @@ async function load() {
     message.textContent = 'טוען מצלמות…';
     const [catalog, capabilities] = await Promise.all(['/api/cameras', '/api/device-capabilities'].map(async path =>
       (await checked(fetch(path, { signal: AbortSignal.timeout(8000) }))).json()));
+    if (capabilities.inventoryAvailable === false) {
+      message.textContent = 'מנוע ההקלטות לא הצליח לקרוא את קטלוג המצלמות. אפשר לבדוק את מצב השירותים במסך המצלמות.';
+      return;
+    }
     const supported = new Set(capabilities.devices.filter(item => item.recordings).map(item => item.id));
     directCameras = new Map(capabilities.devices.filter(item => item.direct).map(item => [item.id, item.group]));
     const items = catalog.cameras.filter(item => supported.has(item.id));

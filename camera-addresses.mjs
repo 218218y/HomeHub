@@ -32,6 +32,30 @@ export function replacementSource(source, stream, desired, known = source.host) 
   }
 }
 
+export async function applyCameraAddress(configured, streams, target, host, known, update, persist) {
+  const replacements = [];
+  for (const [name, source] of configured) {
+    if (source.did !== target.did || source.model !== target.model) continue;
+    if (source.host !== target.host || !source.singleSource) throw new Error('Cannot update all channels for this camera');
+    const state = streams[name];
+    const replacement = replacementSource(source, state, host, known);
+    if (!replacement) throw new Error('Cannot update all channels for this camera');
+    if (replacement.changed) replacements.push({ name, url: replacement.url, previous: state.producers[0].url });
+  }
+  const attempted = [];
+  try {
+    for (const entry of replacements) {
+      attempted.push(entry);
+      await update(entry.name, entry.url);
+    }
+    await persist?.();
+  } catch (error) {
+    for (const entry of attempted.reverse()) await update(entry.name, entry.previous).catch(() => {});
+    throw error;
+  }
+  return replacements.length > 0;
+}
+
 export function cameraAddresses(directory) {
   const filename = new URL('camera-addresses.json', directory);
   const loaded = readFile(filename, 'utf8').then(text => {
