@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { LockKeyhole, RotateCw, Settings2, SlidersHorizontal, Volume2, Waves, Wind } from 'lucide-react';
-import type { DeviceSetting, DeviceSettings } from '../../../packages/api-contracts';
+import type { Receipt, DeviceSetting, DeviceSettings } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 
 const switches = [
@@ -13,7 +13,7 @@ const switches = [
 
 export function RobotSettings({ settings, disabled, idle, t, save }: {
   settings?: DeviceSettings; disabled: boolean; idle: boolean;
-  t: (key: TextKey) => string; save: (setting: DeviceSetting) => Promise<boolean>;
+  t: (key: TextKey) => string; save: (setting: DeviceSetting) => Promise<Receipt | undefined>;
 }) {
   const [volumeDraft, setVolumeDraft] = useState<number>();
   const rows = switches.filter(([key]) => settings?.[key] != null);

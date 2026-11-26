@@ -5,14 +5,14 @@ import type { TextKey } from '../../../packages/i18n';
 import { MapView } from './MapView';
 
 type Props = {
-  records?: History[]; demo: boolean; waiting: boolean; dateFormat: Intl.DateTimeFormat;
+  records?: History[]; demo: boolean; waiting: boolean; failed: boolean; retry: () => void; dateFormat: Intl.DateTimeFormat;
   load: (id: string, signal: AbortSignal) => Promise<HistoryMap | null>; t: (key: TextKey) => string;
 };
 const emptyRooms: number[] = [];
 const noop = () => {};
-const noEdit = async () => false;
+const noEdit = async () => undefined;
 
-export function CleaningHistory({ records, waiting, demo, dateFormat, load, t }: Props) {
+export function CleaningHistory({ records, waiting, demo, failed, retry, dateFormat, load, t }: Props) {
   const [selected, setSelected] = useState<History>();
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ id: string; map?: HistoryMap | null; error?: boolean }>();
@@ -43,7 +43,10 @@ export function CleaningHistory({ records, waiting, demo, dateFormat, load, t }:
           <td>{record.area ?? '—'} {t('sqm')}</td><td>{record.minutes ?? '—'} {t('mins')}</td>
           <td>{t(record.outcome as TextKey)}</td>
         </tr>)}</tbody>
-      </table></div> : <p>{t(waiting ? 'loading' : 'noHistory')}</p>}
+      </table></div> : failed ? <>
+        <p role="alert">{t('historyError')}</p>
+        <button type="button" className="secondary-button" onClick={retry}>{t('retry')}</button>
+      </> : <p>{t(waiting ? 'loading' : 'noHistory')}</p>}
     </section>
     {selected && <section className="history-detail" aria-label={t('viewCleaning')}>
       <div className="panel history-summary"><strong>{date(selected)}</strong>

@@ -9,6 +9,13 @@ $engine = Join-Path $root 'target\release\DreameBridge.exe'
 if (-not (Test-Path -LiteralPath $engine)) { throw 'Build the release executable first.' }
 $dist = Join-Path $root 'dist'
 if (-not (Test-Path -LiteralPath (Join-Path $dist 'index.html'))) { throw 'Build the web assets first.' }
+$engineVersion = & $engine --version
+if ($LASTEXITCODE -ne 0 -or $engineVersion -notmatch '^\d+\.\d+\.\d+$') { throw 'Could not read the bridge version.' }
+$webVersion = Get-Content -LiteralPath (Join-Path $dist 'version.json') -Raw | ConvertFrom-Json
+if ($webVersion.version -ne $engineVersion -or $webVersion.apiVersion -ne 1 -or ($Version -and $Version -ne $engineVersion)) {
+    throw 'The bridge, web assets and package versions must match.'
+}
+if (!$Version) { $Version = $engineVersion }
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 try {
     Copy-Item -LiteralPath $engine -Destination $stage

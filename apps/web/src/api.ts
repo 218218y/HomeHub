@@ -1,4 +1,5 @@
-import type { MapPreference } from '../../../packages/api-contracts';
+import type { MapPreference, Receipt, ReceiptRecord, Snapshot } from '../../../packages/api-contracts';
+import { receiptRecordStatuses, receiptStatuses } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 
 export const prefix = '/api/v1';
@@ -8,8 +9,9 @@ export class ApiError extends Error {
 }
 
 export async function read<T>(path: string, method = 'GET', data?: unknown, csrf?: string, signal?: AbortSignal): Promise<T> {
+  const timeout = AbortSignal.timeout(method === 'GET' ? 12_000 : 55_000);
   const response = await fetch(prefix + path, {
-    method, cache: 'no-store', signal,
+    method, cache: 'no-store', signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
     headers: data === undefined ? undefined : { 'Content-Type': 'application/json', 'X-Dreame-CSRF': csrf ?? '' },
     body: data === undefined ? undefined : JSON.stringify(data),
   });
@@ -27,29 +29,39 @@ export function mapPreferencePath(device: string, id: string) {
 }
 
 export async function saveMapPreference(path: string, view: MapPreference, csrf: string) {
-  await fetch(prefix + path, {
-    method: 'POST', keepalive: true, cache: 'no-store',
+  const response = await fetch(prefix + path, {
+    method: 'POST', keepalive: true, cache: 'no-store', signal: AbortSignal.timeout(8000),
     headers: { 'Content-Type': 'application/json', 'X-Dreame-CSRF': csrf },
     body: JSON.stringify(view),
   });
+  if (!response.ok) throw new Error('map preference was not saved');
 }
 
-const pendingKey = 'dreame.pendingCommands';
-type PendingCommand = { device: string; id: string; submitted: number };
-
-export function pendingCommands(): PendingCommand[] {
-  try {
-    const saved = JSON.parse(sessionStorage.getItem(pendingKey) ?? '[]');
-    if (!Array.isArray(saved)) return [];
-    return saved.filter(item => item && typeof item.device === 'string' && typeof item.id === 'string'
-      && Date.now() - Number(item.submitted) <= 24 * 60 * 60 * 1000);
-  } catch { return []; }
+export function isSnapshot(value: unknown): value is Snapshot {
+  if (!value || typeof value !== 'object') return false;
+  const next = value as Snapshot;
+  return ['signedOut', 'selectDevice', 'connecting', 'online', 'stale', 'reconnecting', 'reauthRequired'].includes(next.connection)
+    && ['idle', 'docked', 'cleaning', 'paused', 'returning', 'error', 'stationBusy', 'unknown'].includes(next.phase)
+    && Array.isArray(next.maps) && next.maps.every(map => map && typeof map.id === 'string' && typeof map.name === 'string')
+    && Array.isArray(next.modes) && Array.isArray(next.suctionLevels) && Array.isArray(next.routes)
+    && Array.isArray(next.station) && Array.isArray(next.consumables)
+    && (next.devices === undefined || Array.isArray(next.devices));
 }
 
-export function markPending(device: string, id: string, pending: boolean) {
-  try {
-    const saved = pendingCommands().filter(item => item.id !== id);
-    if (pending) saved.push({ device, id, submitted: Date.now() });
-    sessionStorage.setItem(pendingKey, JSON.stringify(saved.slice(-8)));
-  } catch { /* The local bridge still stores its receipt. */ }
+export function isReceiptRecord(value: unknown): value is ReceiptRecord {
+  if (!value || typeof value !== 'object') return false;
+  const record = value as ReceiptRecord;
+  return typeof record.id === 'string' && receiptRecordStatuses.includes(record.status)
+    && (record.kind == null || typeof record.kind === 'string')
+    && (record.issuedAt === undefined || Number.isFinite(record.issuedAt));
+}
+
+export function isReceipt(value: unknown, id: string): value is Receipt {
+  return isReceiptRecord(value) && value.id === id && receiptStatuses.some(status => status === value.status);
+}
+
+export async function readReceipt(id: string, signal?: AbortSignal) {
+  const value = await read<unknown>('/commands/' + encodeURIComponent(id), 'GET', undefined, undefined, signal);
+  if (!isReceiptRecord(value) || value.id !== id) throw new Error('invalid command receipt');
+  return value;
 }

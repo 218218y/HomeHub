@@ -430,15 +430,12 @@ async fn read_active(robot: &Robot, id: i64, revision: &str) -> anyhow::Result<(
         live.trailer.fsm.is_some() || !matches!(live.trailer.suw, Some(5 | 6)),
         "temporary map"
     );
-    let frame = Frame::decode(
-        &saved
-            .by_id(id)
-            .ok_or_else(|| anyhow::anyhow!("map missing"))?
-            .envelope,
-        None,
-        None,
-    )?;
-    let map = Map::from_frame(&frame, map_version(robot), true)?;
+    let entry = saved
+        .by_id(id)
+        .ok_or_else(|| anyhow::anyhow!("map missing"))?;
+    let frame = Frame::decode(&entry.envelope, None, None)?;
+    let mut map = Map::from_frame(&frame, map_version(robot), true)?;
+    map.rotation = entry.angle;
     anyhow::ensure!(map_revision(&map) == revision, "map changed");
     Ok((map, live))
 }
@@ -481,9 +478,8 @@ fn profile_revision(profiles: &[(u32, Vec<i64>)]) -> String {
     format!("{:016x}", hash.finish())
 }
 
-fn route_choices(robot: &Robot, settings: &RoomSettings) -> &'static [i64] {
-    if !robot
-        .status()
+fn route_choices(status: &dreame_model::Status, settings: &RoomSettings) -> &'static [i64] {
+    if !status
         .settings
         .as_ref()
         .is_some_and(|status| status.get("CleanRoute").is_some())
@@ -500,8 +496,8 @@ fn route_choices(robot: &Robot, settings: &RoomSettings) -> &'static [i64] {
     }
 }
 
-fn water_bounds(robot: &Robot) -> (i64, i64) {
-    if crate::commands::wetness_level(robot, &robot.status()).is_some() {
+fn water_bounds(robot: &Robot, status: &dreame_model::Status) -> (i64, i64) {
+    if crate::commands::wetness_level(robot, status).is_some() {
         (1, 32)
     } else {
         (2, 4)
@@ -517,12 +513,13 @@ pub async fn room_profiles(robot: &Robot, id: i64, revision: &str) -> anyhow::Re
     let Ok(all) = raw_profiles(&map) else {
         return Ok(json!({ "profiles": [] }));
     };
-    let (minimum, maximum) = water_bounds(robot);
+    let status = profile_capabilities(robot).await?;
+    let (minimum, maximum) = water_bounds(robot, &status);
     let profiles: Vec<_> = all.iter().filter_map(|(id, values)| {
         let settings = RoomSettings::from_cleanset(*id, values)?;
         if map.rooms[id].hidden || !(0..=3).contains(&settings.suction) || !(1..=3).contains(&settings.times)
             || !(minimum..=maximum).contains(&settings.water) { return None }
-        let routes = route_choices(robot, &settings);
+        let routes = route_choices(&status, &settings);
         let route = settings.mop_effect.map(|effect| effect & 15).filter(|value| routes.contains(value));
         Some(json!({
             "roomId": id, "suction": settings.suction, "water": settings.water,
@@ -536,6 +533,7 @@ pub async fn room_profiles(robot: &Robot, id: i64, revision: &str) -> anyhow::Re
 
 fn apply_profile(
     robot: &Robot,
+    status: &dreame_model::Status,
     map: &Map,
     room: u32,
     token: &str,
@@ -554,7 +552,7 @@ fn apply_profile(
         .1;
     let recorded = RoomSettings::from_cleanset(room, entry)
         .ok_or_else(|| anyhow::anyhow!("room settings missing"))?;
-    let (minimum, maximum) = water_bounds(robot);
+    let (minimum, maximum) = water_bounds(robot, status);
     anyhow::ensure!(
         (0..=3).contains(&values.suction)
             && (minimum..=maximum).contains(&values.water)
@@ -564,7 +562,7 @@ fn apply_profile(
     );
     let mop_effect = if let Some(route) = values.route {
         anyhow::ensure!(
-            route_choices(robot, &recorded).contains(&route),
+            route_choices(status, &recorded).contains(&route),
             "route unavailable"
         );
         let effect = (recorded.mop_effect.unwrap() & !15) | route;
@@ -585,6 +583,10 @@ fn apply_profile(
         },
         VerifyEdit::Profiles(all),
     ))
+}
+
+async fn profile_capabilities(robot: &Robot) -> anyhow::Result<dreame_model::Status> {
+    crate::commands::fresh(robot, &[crate::commands::WETNESS, crate::commands::ROUTE]).await
 }
 
 fn split_samples(map: &Map, room: u32, line: Line) -> anyhow::Result<[Point; 2]> {
@@ -629,7 +631,9 @@ pub async fn prepare_edit(
     {
         anyhow::ensure!(has_matching_profiles(&map, &live), "unknown room profile");
         attach_profiles(&mut map, &live);
-        let (edit, verify) = apply_profile(robot, &map, *room_id, profile_revision, values)?;
+        let status = profile_capabilities(robot).await?;
+        let (edit, verify) =
+            apply_profile(robot, &status, &map, *room_id, profile_revision, values)?;
         (edit, Some(verify))
     } else {
         (change.normalized(&map)?, None)
@@ -786,12 +790,22 @@ pub fn map_revision(map: &Map) -> String {
     )
         .hash(&mut hash);
     map.map_id.hash(&mut hash);
+    map.rotation.hash(&mut hash);
     for pixel in &map.grid.pixels {
         pixel.class.code().hash(&mut hash);
         pixel.carpet.hash(&mut hash);
     }
     for room in map.rooms.values() {
-        (room.id, room.hidden, &room.name, room.room_type, room.index).hash(&mut hash);
+        (
+            room.id,
+            room.hidden,
+            &room.name,
+            room.room_type,
+            room.index,
+            room.order,
+            &room.neighbours,
+        )
+            .hash(&mut hash);
     }
     for rect in &map.restrictions.no_go {
         rect.to_quad().hash(&mut hash);
@@ -804,6 +818,14 @@ pub fn map_revision(map: &Map) -> String {
     }
     if let Some(walls) = &map.stored_vw {
         serde_json::to_string(walls).ok().hash(&mut hash);
+    }
+    for area in &map.carpet_areas {
+        if let CarpetShape::Rect(rect) = &area.shape {
+            rect.to_quad().hash(&mut hash);
+        }
+    }
+    if let Some(dock) = map.dock {
+        (dock.x.to_bits(), dock.y.to_bits(), dock.angle.to_bits()).hash(&mut hash);
     }
     format!("{:016x}", hash.finish())
 }

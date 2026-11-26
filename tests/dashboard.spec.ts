@@ -195,18 +195,26 @@ test('creates an explicitly confirmed room schedule and opens an uploaded obstac
   });
   await page.route('**/api/v1/session', route => route.fulfill({ json: {
     csrf: 'test', devices: [device], snapshot: { ...emptySnapshot, connection: 'online', phase: 'docked',
-      device, activeMap: '7', maps: [{ id: '7', name: 'Ground floor' }], wetness: 20, mode: 'mop' },
+      device, activeMap: '7', maps: [{ id: '7', name: 'Ground floor', revision: 'floor-v1' }], wetness: 20, mode: 'mop' },
   } }));
   await page.route('**/api/v1/maps/7', route => route.fulfill({ json: {
-    id: '7', name: 'Ground floor', rotation: 0, bounds: [0,0,200,200], shapes: [], carpet: [], walls: [], noGo: [],
+    id: '7', name: 'Ground floor', revision: 'floor-v1', rotation: 0, bounds: [0,0,200,200], shapes: [], carpet: [], walls: [], noGo: [],
     rooms: [{ id: 2, name: 'המטבח', center: [50,50] }],
   } }));
-  await page.route('**/api/v1/schedules', route => {
-    if (route.request().method() === 'GET') return route.fulfill({ json: { supported: true, items: [] } });
-    expect(route.request().postDataJSON()).toMatchObject({
-      kind: 'add', deviceId: device.id, draft: { floor: '7', rooms: [2], time: '15:20', mode: 1, wetness: 20 },
+  let created = false;
+  await page.route('**/api/v1/schedules', route => route.fulfill({ json: {
+    supported: true, revision: created ? 'list-v2' : 'list-v1',
+    items: created ? [{ id: 1, time: '15:20', days: Array(7).fill(true), weekly: true, enabled: true, rooms: [2] }] : [],
+  } }));
+  await page.route('**/api/v1/commands', route => {
+    const body = route.request().postDataJSON();
+    expect(body).toMatchObject({
+      deviceId: device.id, command: { kind: 'schedule', revision: 'list-v1', change: {
+        kind: 'add', draft: { floor: '7', mapRevision: 'floor-v1', rooms: [2], time: '15:20', mode: 1, wetness: 20 },
+      } },
     });
-    return route.fulfill({ json: { items: [{ id: 1, time: '15:20', days: Array(7).fill(true), weekly: true, enabled: true, rooms: [2] }] } });
+    created = true;
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
   });
   await page.route('**/api/v1/obstacles', route => route.fulfill({ json: [{ id: 'server-selected-id', pet: false }] }));
   await page.route('**/api/v1/obstacles/server-selected-id/photo', route => route.fulfill({
@@ -285,7 +293,7 @@ test('mop water controls skip null wetness and normal receipts dismiss while a r
   await page.route('**/api/v1/commands', async route => {
     expect(route.request().postDataJSON().command).toEqual(wetness == null ?
       { kind: 'water', value: 'high' } : { kind: 'wetness', value: 22 });
-    await route.fulfill(reject ? { status: 422 } : { json: { status: 'accepted' } });
+    await route.fulfill(reject ? { status: 422 } : { json: { id: route.request().postDataJSON().id, status: 'accepted' } });
   });
   await page.goto('/');
   await expect(page.getByLabel('רטיבות מגבים')).toHaveCount(0);
@@ -336,8 +344,9 @@ test('account settings switch robots and command payloads target the newly selec
     await route.fulfill({ json: { ...online, device: selected } });
   });
   await page.route('**/api/v1/commands', async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: [] });
     expect(route.request().postDataJSON()).toMatchObject({ deviceId: second.id, command: { kind: 'start' } });
-    await route.fulfill({ json: { status: 'accepted' } });
+    await route.fulfill({ json: { id: route.request().postDataJSON().id, status: 'accepted' } });
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'הגדרות', exact: true }).click();
@@ -583,7 +592,7 @@ test('live room profiles and topology edits preserve device and map identity', a
   });
   await page.route('**/api/v1/commands', route => {
     commands.push(route.request().postDataJSON());
-    return route.fulfill({ json: { status: 'verified' } });
+    return route.fulfill({ json: { id: route.request().postDataJSON().id, status: 'verified' } });
   });
   await page.goto('/');
   await page.getByRole('group', { name: 'CleanGenius', exact: true }).getByRole('button', { name: 'ניקיון שגרתי' }).click();
@@ -645,7 +654,7 @@ test('CleanGenius offers two choices and a regular mode selection exits it', asy
     const reported = change.kind === 'mode'
       ? { ...snapshot, mode: change.value }
       : { ...snapshot, cleanGenius: { level: change.value } };
-    await route.fulfill({ json: { status: 'verified' } });
+    await route.fulfill({ json: { id: route.request().postDataJSON().id, status: 'verified' } });
     await page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-genius', { data: JSON.stringify(value) })), reported);
   });
   await page.goto('/');

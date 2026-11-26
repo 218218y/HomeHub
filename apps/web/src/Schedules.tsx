@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { CalendarPlus, Clock3, RefreshCw, Trash2 } from 'lucide-react';
-import type { MapData, Schedule, ScheduleChange, ScheduleDraft, ScheduleList, Snapshot } from '../../../packages/api-contracts';
+import type { MapData, Receipt, ScheduleChange, ScheduleDraft, ScheduleList, Snapshot } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 import { localizedRoom } from './MapView';
 import { Modal } from './Modal';
@@ -14,7 +14,7 @@ export function Schedules({ snapshot, demo, t, load, loadFloor, save }: {
   snapshot: Snapshot; demo: boolean; t: (key: TextKey) => string;
   load: (signal: AbortSignal) => Promise<ScheduleList>;
   loadFloor: (id: string, signal: AbortSignal) => Promise<MapData>;
-  save: (change: ScheduleChange) => Promise<Schedule[]>;
+  save: (change: ScheduleChange, revision: string) => Promise<Receipt | undefined>;
 }) {
   const [list, setList] = useState<ScheduleList | undefined>(() => demo ? { supported: true, items: [] } : undefined);
   const [floor, setFloor] = useState<MapData>();
@@ -24,12 +24,14 @@ export function Schedules({ snapshot, demo, t, load, loadFloor, save }: {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const active = snapshot.activeMap;
+  const revision = snapshot.maps.find(item => item.id === active)?.revision;
   const online = snapshot.connection === 'online' && !!snapshot.device;
   useEffect(() => {
     if (demo || !online) return;
     const abort = new AbortController();
     setFailed(false);
     load(abort.signal).then(value => {
+      if (!Array.isArray(value.items) || (value.supported && typeof value.revision !== 'string')) throw new Error('invalid schedules');
       if (!abort.signal.aborted) setList(value);
     }).catch(() => {
       if (!abort.signal.aborted) setFailed(true);
@@ -45,12 +47,17 @@ export function Schedules({ snapshot, demo, t, load, loadFloor, save }: {
       if (!abort.signal.aborted) setFloor(undefined);
     });
     return () => abort.abort();
-  }, [loadFloor, demo, online, active, attempt]);
+  }, [loadFloor, demo, online, active, revision, attempt]);
 
   const map = demo ? demoMaps[active ?? ''] : floor;
-  const rooms = map?.id === active ? map?.rooms ?? [] : [];
+  const rooms = map?.id === active && (demo || (Boolean(revision) && map?.revision === revision)) ? map?.rooms ?? [] : [];
   const names = new Map(rooms.map(room => [room.id, localizedRoom(room, demo, t)]));
-  const canAdd = (demo || typeof snapshot.wetness === 'number') && rooms.length > 0;
+  const canAdd = (demo || (typeof snapshot.wetness === 'number' && snapshot.freshness?.geometry !== 'stale')) && rooms.length > 0;
+  function reload() {
+    if (demo) return;
+    setDraft(undefined); setDeleteId(undefined); setList(undefined);
+    setAttempt(value => value + 1);
+  }
   async function write(change: ScheduleChange) {
     setBusy(true);
     setFailed(false);
@@ -65,7 +72,11 @@ export function Schedules({ snapshot, demo, t, load, loadFloor, save }: {
           return { supported: true, items: [...items, { id, time, days, weekly, rooms, enabled: true }] };
         });
       } else {
-        setList({ supported: true, items: await save(change) });
+        if (!list?.revision || (await save(change, list.revision))?.status !== 'verified') {
+          setFailed(true);
+          return;
+        }
+        reload();
       }
       setDraft(undefined);
       setDeleteId(undefined);
@@ -77,7 +88,7 @@ export function Schedules({ snapshot, demo, t, load, loadFloor, save }: {
   }
   function add() {
     if (!active) return;
-    setDraft({ floor: active, rooms: [], time: '09:00', days: days.map(() => true), weekly: true, passes: 1,
+    setDraft({ floor: active, mapRevision: revision ?? '', rooms: [], time: '09:00', days: days.map(() => true), weekly: true, passes: 1,
       suction: Math.max(0, ['quiet', 'standard', 'strong', 'turbo'].indexOf(snapshot.suction ?? 'standard')),
       mode: Math.max(0, modes.indexOf(snapshot.mode === 'sweepThenMop' || !snapshot.mode ? 'both' : snapshot.mode)),
       wetness: snapshot.wetness ?? 16 });
@@ -87,7 +98,7 @@ export function Schedules({ snapshot, demo, t, load, loadFloor, save }: {
     <div className="feature-toolbar">
       <button type="button" className="primary-button" disabled={!online || !list?.supported || !canAdd || busy || failed}
         onClick={add}><CalendarPlus size={17}/>{t('scheduleNew')}</button>
-      <button type="button" className="secondary-button" disabled={!online || busy} onClick={() => setAttempt(n => n + 1)}>
+      <button type="button" className="secondary-button" disabled={!online || busy} onClick={reload}>
         <RefreshCw size={15}/>{t('refreshList')}</button>
     </div>
     {failed && <p role="alert" className="feature-error">{t('scheduleError')}</p>}
@@ -107,7 +118,7 @@ export function Schedules({ snapshot, demo, t, load, loadFloor, save }: {
           disabled={busy || failed} onClick={() => setDeleteId(item.id)}><Trash2 size={16}/></button>
       </li>)}
     </ul>
-    {draft && <Modal title={t('scheduleNew')} closeLabel={t('close')} close={() => { if (!busy) setDraft(undefined); }}>
+    {draft && <Modal title={t('scheduleNew')} closeLabel={t('close')} close={() => setDraft(undefined)}>
       <form className="schedule-form" onSubmit={event => { event.preventDefault(); void write({ kind: 'add', draft }); }}>
         <div className="schedule-fields">
           <label>{t('scheduleTime')}<input type="time" required value={draft.time}
@@ -137,13 +148,16 @@ export function Schedules({ snapshot, demo, t, load, loadFloor, save }: {
             onChange={e => setDraft({ ...draft, wetness: Number(e.target.value) })}/></label>
         </div>
         {failed && <p role="alert" className="feature-error">{t('scheduleError')}</p>}
-        <button className="primary-button" disabled={busy || failed || !online || !canAdd || draft.floor !== active || !draft.days.some(Boolean) || !draft.rooms.length}>
+        {failed && <button type="button" className="secondary-button" onClick={reload}>{t('refreshList')}</button>}
+        <button className="primary-button" disabled={busy || failed || !online || !canAdd || draft.floor !== active
+          || (!demo && draft.mapRevision !== revision) || !draft.days.some(Boolean) || !draft.rooms.length}>
           {t('saveSetting')}</button>
       </form>
     </Modal>}
-    {deleteId != null && <Modal title={t('scheduleDeleteTitle')} closeLabel={t('close')} close={() => { if (!busy) setDeleteId(undefined); }}>
+    {deleteId != null && <Modal title={t('scheduleDeleteTitle')} closeLabel={t('close')} close={() => setDeleteId(undefined)}>
       <div className="edit-confirm"><p>{t('scheduleDeleteText')}</p>
         {failed && <p role="alert" className="feature-error">{t('scheduleError')}</p>}
+        {failed && <button type="button" className="secondary-button" onClick={reload}>{t('refreshList')}</button>}
         <button type="button" className="primary-button cancel-work-confirm" disabled={busy || failed}
           onClick={() => void write({ kind: 'delete', id: deleteId })}>{t('scheduleDelete')}</button>
       </div>

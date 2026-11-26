@@ -2,42 +2,56 @@ param([switch] $Background, [switch] $NoBrowser, [switch] $Supervised)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $engine = Join-Path $PSScriptRoot 'DreameBridge.exe'
+$web = Join-Path $PSScriptRoot 'dist'
 if (-not (Test-Path -LiteralPath $engine)) {
     $engine = Join-Path $root 'target\release\DreameBridge.exe'
+    $web = Join-Path $root 'dist'
 }
 if (-not (Test-Path -LiteralPath $engine)) { throw 'DreameBridge.exe is missing. Run scripts\build.ps1 or use the Windows package.' }
+if (-not (Test-Path -LiteralPath (Join-Path $web 'index.html') -PathType Leaf)) { throw 'The web files are missing.' }
+$manifest = Join-Path $web 'version.json'
+$expectedVersion = if (Test-Path -LiteralPath $manifest -PathType Leaf) {
+    (Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json).version
+}
 $port = if ($env:DREAME_PORT) { [int]$env:DREAME_PORT } else { 38731 }
 if ($port -lt 1 -or $port -gt 65535) { throw 'Invalid DREAME_PORT.' }
 $url = "http://127.0.0.1:$port/"
-function Test-Bridge {
+function Get-BridgeHealth {
     try {
         $health = Invoke-RestMethod -Uri ($url + 'health') -TimeoutSec 2
-        return $health.service -eq 'dreame-bridge' -and $health.apiVersion -eq 1
-    } catch {
-        try {
-            $session = Invoke-RestMethod -Uri ($url + 'api/v1/session') -TimeoutSec 2
-            return [bool]($session.csrf -and $session.snapshot.connection -and !$session.apiVersion)
-        } catch { return $false }
-    }
+        if ($health.service -eq 'dreame-bridge' -and $health.apiVersion -eq 1) { return $health }
+    } catch { return $null }
 }
+function Get-HealthyProcess {
+    $health = Get-BridgeHealth
+    if (!$health) { return $null }
+    if ($expectedVersion -and $health.version -ne $expectedVersion) {
+        throw "Bridge version $($health.version) already serves $url. Expected $expectedVersion."
+    }
+    $owner = if ($health.processId) { Get-Process -Id $health.processId -ErrorAction SilentlyContinue }
+    if (!$owner -or $owner.Path -ne $engine) { throw "Another installation serves $url." }
+    $owner
+}
+$existing = Get-HealthyProcess
+$env:DREAME_WEB_DIR = $web
 if ($Supervised) {
-    if (Test-Bridge) { exit 0 }
-    $env:DREAME_WEB_DIR = Join-Path (Split-Path $engine) 'dist'
-    if (!(Test-Path -LiteralPath $env:DREAME_WEB_DIR)) { $env:DREAME_WEB_DIR = Join-Path $root 'dist' }
-    & $engine
+    $owner = if ($existing) { $existing } else {
+        Start-Process -FilePath $engine -WorkingDirectory (Split-Path $engine) -WindowStyle Hidden -PassThru
+    }
+    # Task Scheduler remains responsible even when a desktop launch won the race.
+    $owner.WaitForExit()
     exit 1
 }
-if (-not (Test-Bridge)) {
-    $env:DREAME_WEB_DIR = if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'dist\index.html')) {
-        Join-Path $PSScriptRoot 'dist'
-    } else { Join-Path $root 'dist' }
+if (!$existing) {
     if ($Background) {
         $process = Start-Process -FilePath $engine -WorkingDirectory (Split-Path $engine) -WindowStyle Hidden -PassThru
-        for ($attempt = 0; $attempt -lt 12; $attempt++) {
-            if ($process.HasExited -or (Test-Bridge)) { break }
+        for ($attempt = 0; $attempt -lt 24; $attempt++) {
+            $existing = Get-HealthyProcess
+            if ($existing -or $process.HasExited) { break }
             Start-Sleep -Milliseconds 250
         }
-        if (-not (Test-Bridge)) { throw "DreameBridge did not start on $url. Run this script without -Background to see the error." }
+        if (!$existing) { $existing = Get-HealthyProcess }
+        if (!$existing) { throw "DreameBridge did not start on $url. Run this script without -Background to see the error." }
     } else {
         Write-Host "Open $url after the service starts."
         & $engine

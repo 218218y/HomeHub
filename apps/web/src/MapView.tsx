@@ -1,5 +1,6 @@
 import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointer, ReactNode } from 'react';
+import type { Receipt } from '../../../packages/api-contracts';
 import { Armchair, Bath, BedDouble, ChevronDown, DoorOpen, Laptop, Layers, LocateFixed, Maximize2, Minimize2,
   Map as MapIcon, Minus, PencilLine, Plus, RotateCcw, RotateCw, ScanLine, Soup, Undo2, Utensils } from 'lucide-react';
 import type { Bounds, MapData, MapEdit, MapLive, MapPreference as View, Point, RestrictionKind } from '../../../packages/api-contracts';
@@ -18,7 +19,7 @@ type Props = {
   connection?: TextKey; metrics?: ReactNode; headerAction?: ReactNode; connect?: ReactNode; warning?: ReactNode; updated?: string; readOnly?: boolean;
   mapState?: 'loading' | 'failed' | 'stale'; retryMap?: () => void;
   csrf?: string;
-  canEdit: boolean; canSave: boolean; saveEdit: (edit: MapEdit) => Promise<boolean>;
+  canEdit: boolean; canSave: boolean; saveEdit: (edit: MapEdit) => Promise<Receipt | undefined>;
   t: (key: TextKey) => string;
 };
 const palette = [
@@ -120,7 +121,9 @@ export function MapView(props: Props) {
   const touches = useRef(new Map<number, Point>());
   const pinch = useRef<{ center: Point; span: number; initial: View; latest: View }>(null);
   const viewChanges = useRef(0);
-  const viewWrite = useRef<{ path: string; view: View; csrf: string; timer: ReturnType<typeof setTimeout> }>(null);
+  const [saveFailure, setSaveFailure] = useState<string>();
+  const pendingViews = useRef(new Map<string, string>());
+  const viewWrite = useRef<{ path: string; view: View; csrf: string; key: string; token: string; timer: ReturnType<typeof setTimeout> }>(null);
   const saveQueue = useRef(Promise.resolve());
 
   function flushView(path?: string) {
@@ -128,14 +131,31 @@ export function MapView(props: Props) {
     if (!write || write.path !== path) return;
     clearTimeout(write.timer);
     viewWrite.current = null;
-    saveQueue.current = saveQueue.current.then(() => saveMapPreference(write.path, write.view, write.csrf)).catch(() => undefined);
+    saveQueue.current = saveQueue.current.then(async () => {
+      try {
+        await saveMapPreference(write.path, write.view, write.csrf);
+        if (pendingViews.current.get(write.key) === write.token) pendingViews.current.delete(write.key);
+        try {
+          if (localStorage.getItem(write.key + '.pending') === write.token) localStorage.removeItem(write.key + '.pending');
+        } catch { /* Browser storage is optional. */ }
+        setSaveFailure(current => current === write.key ? undefined : current);
+      } catch {
+        setSaveFailure(write.key);
+      }
+    });
   }
 
   useEffect(() => {
     if (!viewPath) return;
     const controller = new AbortController();
     const version = viewChanges.current;
-    read<View | null>(viewPath, 'GET', undefined, undefined, controller.signal).then(remote => {
+    let token = pendingViews.current.get(mapKey);
+    try { token ??= localStorage.getItem(mapKey + '.pending') ?? undefined; } catch { /* Browser storage is optional. */ }
+    if (token && props.csrf) {
+      pendingViews.current.set(mapKey, token);
+      viewWrite.current = { path: viewPath, key: mapKey, token, view: view, csrf: props.csrf,
+        timer: setTimeout(() => flushView(viewPath), 0) };
+    } else read<View | null>(viewPath, 'GET', undefined, undefined, controller.signal).then(remote => {
       if (!remote || controller.signal.aborted || version !== viewChanges.current) return;
       const valid = [0, 90, 180, 270].includes(remote.rotation) && remote.zoom >= minZoom && remote.zoom <= maxZoom
         && Array.isArray(remote.offset) && remote.offset.length === 2 && remote.offset.every(n => Number.isFinite(n) && Math.abs(n) <= 2);
@@ -152,7 +172,7 @@ export function MapView(props: Props) {
     drag.current = null;
     touches.current.clear();
     pinch.current = null;
-  }, [mapKey]);
+  }, [mapKey, map?.revision]);
   useEffect(() => {
     function onFullscreen() { setFullscreen(document.fullscreenElement === panel.current); }
     document.addEventListener('fullscreenchange', onFullscreen);
@@ -194,7 +214,11 @@ export function MapView(props: Props) {
     if (viewPath && props.csrf) {
       if (viewWrite.current?.path !== viewPath) flushView(viewWrite.current?.path);
       else clearTimeout(viewWrite.current.timer);
-      viewWrite.current = { path: viewPath, view: next, csrf: props.csrf, timer: setTimeout(() => flushView(viewPath), 500) };
+      const token = crypto.randomUUID();
+      pendingViews.current.set(mapKey, token);
+      try { localStorage.setItem(mapKey + '.pending', token); } catch { /* Browser storage is optional. */ }
+      viewWrite.current = { path: viewPath, key: mapKey, token, view: next, csrf: props.csrf,
+        timer: setTimeout(() => flushView(viewPath), 500) };
     }
   }
   function scaledView(initial: View, next: number, from: Point, to: Point): View {
@@ -353,7 +377,7 @@ export function MapView(props: Props) {
     if (!confirm || !props.canSave || saving) return;
     setSaving(true);
     try {
-      if (await props.saveEdit(confirm)) selectEdit();
+      if ((await props.saveEdit(confirm))?.status === 'verified') selectEdit();
       else setConfirm(undefined);
     } finally {
       setSaving(false);
@@ -474,6 +498,8 @@ export function MapView(props: Props) {
             {tool('zoomOut', Minus, () => zoomAt(zoom / 1.24, [size[0] / 2, size[1] / 2]))}</div>
           <div>{tool('rotateRight', RotateCw, () => rotate(90))}
             {tool('rotateLeft', RotateCcw, () => rotate(-90))}</div>
+          {saveFailure === mapKey && <button type="button" className="secondary-button"
+            onClick={() => updateView(view)}>{t('retryMapPreference')}</button>}
           <div>{tool('resetZoom', LocateFixed, () => updateView({ ...view, zoom: 1, offset: [0, 0] }))}
             {tool('reset', Undo2, reset)}</div>
           {document.fullscreenEnabled && <div>{tool(fullscreen ? 'exitFullscreen' : 'fullscreen',

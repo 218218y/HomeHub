@@ -11,6 +11,17 @@ pub struct Entry {
     pub device_id: Uuid,
     pub outcome: Option<Outcome>,
     pub rejected: bool,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub issued_at: u64,
+    // None represents a legacy receipt, whose dispatch stage is unknown.
+    #[serde(default)]
+    pub dispatched: Option<bool>,
+    #[serde(default)]
+    pub schedule_revision: Option<Uuid>,
+    #[serde(default)]
+    pub schedule_removed_id: Option<i64>,
 }
 
 pub struct Journal(PathBuf);
@@ -72,6 +83,50 @@ impl Journal {
             }
         }
     }
+
+    pub fn for_device(&self, device_id: Uuid) -> io::Result<Vec<(Uuid, Entry)>> {
+        let files = match fs::read_dir(&self.0) {
+            Ok(files) => files,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let mut entries = Vec::new();
+        for file in files.flatten() {
+            let path = file.path();
+            if path.extension().is_none_or(|ext| ext != "json") {
+                continue;
+            }
+            let Some(id) = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .and_then(|stem| stem.parse().ok())
+            else {
+                continue;
+            };
+            if let Ok(Some(entry)) = self.get(id)
+                && entry.device_id == device_id
+            {
+                entries.push((id, entry));
+            }
+        }
+        entries.sort_unstable_by_key(|(_, entry)| std::cmp::Reverse(entry.issued_at));
+        Ok(entries)
+    }
+
+    pub fn has_unresolved_schedule(
+        &self,
+        id: Uuid,
+        device: Uuid,
+        expected: Uuid,
+    ) -> io::Result<bool> {
+        Ok(self.for_device(device)?.into_iter().any(|(other, entry)| {
+            other != id
+                && entry.schedule_revision == Some(expected)
+                && entry.dispatched == Some(true)
+                && !entry.rejected
+                && !matches!(entry.outcome, Some(Outcome::Verified))
+        }))
+    }
 }
 
 fn write_new(path: &Path, entry: &Entry) -> io::Result<()> {
@@ -93,6 +148,11 @@ mod tests {
             device_id: Uuid::new_v4(),
             outcome: None,
             rejected: false,
+            kind: Some("start".into()),
+            issued_at: 1,
+            dispatched: Some(false),
+            schedule_revision: None,
+            schedule_removed_id: None,
         };
         Journal::new(&dir).reserve(id, &entry).unwrap();
         let reopened = Journal::new(&dir);
@@ -101,6 +161,8 @@ mod tests {
             reopened.reserve(id, &entry).unwrap_err().kind(),
             io::ErrorKind::AlreadyExists
         );
+        assert_eq!(reopened.for_device(entry.device_id).unwrap().len(), 1);
+        entry.dispatched = Some(true);
         entry.outcome = Some(Outcome::Verified);
         reopened.finish(id, &entry).unwrap();
         assert!(matches!(

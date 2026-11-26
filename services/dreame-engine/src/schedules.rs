@@ -7,14 +7,36 @@ use dreame_model::codec::{
 use dreame_model::{Command, commands};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::{collections::HashSet, time::Duration};
+use tokio::sync::watch;
+use uuid::Uuid;
 
 const PROPERTY: PropId = PropId::new(8, 2);
 
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Change {
+    Add { draft: Draft },
+    Toggle { id: i64, enabled: bool },
+    Delete { id: i64 },
+}
+
+impl Change {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Add { .. } => "scheduleAdd",
+            Self::Toggle { .. } => "scheduleToggle",
+            Self::Delete { .. } => "scheduleDelete",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Draft {
-    pub floor: String,
-    pub rooms: Vec<u8>,
+    floor: String,
+    map_revision: String,
+    rooms: Vec<u8>,
     time: String,
     days: [bool; 7],
     weekly: bool,
@@ -26,8 +48,11 @@ pub struct Draft {
 
 impl Draft {
     pub fn slot(&self, id: i64) -> anyhow::Result<ScheduleSlot> {
+        let mut seen = HashSet::new();
         anyhow::ensure!(
-            !self.rooms.is_empty() && self.rooms.len() <= 63 && self.rooms.iter().all(|id| *id > 0),
+            !self.rooms.is_empty()
+                && self.rooms.len() <= 63
+                && self.rooms.iter().all(|id| *id > 0 && seen.insert(*id)),
             "invalid rooms"
         );
         anyhow::ensure!(
@@ -60,7 +85,7 @@ pub struct ScheduleList {
 
 impl ScheduleList {
     pub fn value(&self) -> Value {
-        json!({"items": self.slots.iter().filter(|s| !s.invalid()).map(|s| json!({
+        json!({"revision": self.revision(), "items": self.slots.iter().filter(|s| !s.invalid()).map(|s| json!({
             "id": s.id, "time": s.time.to_string(), "days": s.days(), "weekly": !s.once(),
             "enabled": s.enabled(),
             "rooms": s.room_tasks().map(|tasks| tasks.iter().map(|task| task.room).collect::<Vec<_>>()),
@@ -76,20 +101,20 @@ impl ScheduleList {
             .checked_add(1)
     }
 
-    pub fn has(&self, id: i64) -> bool {
-        self.slots
-            .iter()
-            .any(|slot| slot.id == id && !slot.invalid())
+    pub fn revision(&self) -> Uuid {
+        revision(&self.raw)
     }
 
-    pub fn matches(&self, expected: &ScheduleSlot) -> bool {
+    fn contains_equivalent(&self, expected: &ScheduleSlot) -> bool {
         self.slots.iter().any(|slot| {
-            slot.id == expected.id
-                && slot.enabled()
+            !slot.invalid()
                 && slot.time == expected.time
                 && slot.days() == expected.days()
                 && slot.once() == expected.once()
-                && slot.room_tasks() == expected.room_tasks()
+                && slot
+                    .room_tasks()
+                    .zip(expected.room_tasks())
+                    .is_some_and(|(a, b)| a.iter().map(room_options).eq(b.iter().map(room_options)))
         })
     }
 
@@ -127,11 +152,193 @@ impl ScheduleList {
         Command::write(PROPERTY, RawValue::Str(updated))
     }
 
-    pub fn enabled(&self, id: i64) -> Option<bool> {
-        self.slots
-            .iter()
-            .find(|slot| slot.id == id && !slot.invalid())
-            .map(ScheduleSlot::enabled)
+    fn target(&self, id: i64) -> anyhow::Result<&ScheduleSlot> {
+        let mut matches = self.slots.iter().filter(|slot| slot.id == id);
+        let slot = matches
+            .next()
+            .filter(|slot| !slot.invalid())
+            .ok_or(Failure(StatusCode::NOT_FOUND))?;
+        if matches.next().is_some() {
+            return Err(Failure(StatusCode::CONFLICT).into());
+        }
+        Ok(slot)
+    }
+}
+
+fn room_options(task: &RoomTask) -> (u8, u8, u8, u8, u8) {
+    (
+        task.room,
+        task.passes,
+        task.suction,
+        task.mode,
+        task.wetness,
+    )
+}
+
+fn revision(raw: &str) -> Uuid {
+    Uuid::new_v5(&Uuid::NAMESPACE_OID, raw.trim_matches(';').as_bytes())
+}
+
+fn without_record(raw: &str, id: i64) -> String {
+    raw.split(';')
+        .filter(|record| {
+            record
+                .split_once('-')
+                .and_then(|(key, _)| key.parse::<i64>().ok())
+                != Some(id)
+        })
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+pub async fn execute(
+    robot: &Robot,
+    base: Uuid,
+    change: &Change,
+    mut stop: watch::Receiver<u64>,
+    dispatch: &mut Dispatch<'_>,
+) -> anyhow::Result<Outcome> {
+    let plan = tokio::select! {
+        biased;
+        _ = stop.changed() => return Err(Failure(StatusCode::CONFLICT).into()),
+        result = tokio::time::timeout_at(dispatch.deadline, prepare(robot, base, change)) => {
+            result.map_err(|_| Failure(StatusCode::REQUEST_TIMEOUT))??
+        }
+    };
+    let Some((command, expected, removed_id)) = plan else {
+        return Ok(Outcome::Verified);
+    };
+    if dispatch
+        .journal
+        .has_unresolved_schedule(dispatch.id, dispatch.entry.device_id, expected)
+        .map_err(|_| Failure(StatusCode::SERVICE_UNAVAILABLE))?
+    {
+        return Err(Failure(StatusCode::CONFLICT).into());
+    }
+    dispatch.entry.schedule_revision = Some(expected);
+    dispatch.entry.schedule_removed_id = removed_id;
+    dispatch.before_send(Some(&stop))?;
+    let reply = tokio::time::timeout(Duration::from_secs(10), send_once(robot, &command)).await;
+    if matches!(reply, Ok(Ok(Some(code))) if code != 0) {
+        return Err(Failure(StatusCode::UNPROCESSABLE_ENTITY).into());
+    }
+    let verified = tokio::select! {
+        biased;
+        _ = stop.changed() => false,
+        result = tokio::time::timeout(Duration::from_secs(6), async {
+            for delay in [300, 800, 1200] {
+                tokio::time::sleep(Duration::from_millis(delay)).await;
+                if let Ok(Some(list)) = read(robot).await
+                    && list.verifies(expected, removed_id)
+                {
+                    return true;
+                }
+            }
+            false
+        }) => result.unwrap_or(false),
+    };
+    Ok(if verified {
+        Outcome::Verified
+    } else {
+        Outcome::Unknown
+    })
+}
+
+impl ScheduleList {
+    pub fn verifies(&self, expected: Uuid, removed_id: Option<i64>) -> bool {
+        match removed_id {
+            Some(id) => {
+                !self
+                    .slots
+                    .iter()
+                    .any(|slot| slot.id == id && !slot.invalid())
+                    && revision(&without_record(&self.raw, id)) == expected
+            }
+            None => self.revision() == expected,
+        }
+    }
+}
+
+async fn prepare(
+    robot: &Robot,
+    base: Uuid,
+    change: &Change,
+) -> anyhow::Result<Option<(Command, Uuid, Option<i64>)>> {
+    if let Change::Add { draft } = change {
+        let id = draft.floor.parse::<i64>()?;
+        let (map, status) = tokio::try_join!(
+            async {
+                crate::maps::read_target(robot, id, &draft.map_revision)
+                    .await
+                    .map_err(|_| anyhow::Error::from(Failure(StatusCode::CONFLICT)))
+            },
+            crate::commands::fresh(robot, &[crate::commands::WETNESS]),
+        )?;
+        anyhow::ensure!(
+            draft.rooms.iter().all(|&id| map
+                .rooms
+                .get(&u32::from(id))
+                .is_some_and(|room| !room.hidden)),
+            "invalid rooms"
+        );
+        anyhow::ensure!(
+            crate::commands::wetness_level(robot, &status).is_some(),
+            "room schedules unavailable"
+        );
+    }
+    // Read last, after the slower floor lookup, to shrink the window for a
+    // concurrent change in the original app. The wire protocol has no CAS.
+    let list = read(robot)
+        .await
+        .map_err(|_| Failure(StatusCode::BAD_GATEWAY))?
+        .ok_or(Failure(StatusCode::UNPROCESSABLE_ENTITY))?;
+    list.plan(base, change)
+}
+
+impl ScheduleList {
+    fn plan(
+        &self,
+        base: Uuid,
+        change: &Change,
+    ) -> anyhow::Result<Option<(Command, Uuid, Option<i64>)>> {
+        if self.revision() != base {
+            return Err(Failure(StatusCode::CONFLICT).into());
+        }
+        let command = match change {
+            Change::Add { draft } => {
+                let slot = draft.slot(
+                    self.next_id()
+                        .ok_or_else(|| anyhow::anyhow!("schedule id overflow"))?,
+                )?;
+                if self.contains_equivalent(&slot) {
+                    return Err(Failure(StatusCode::CONFLICT).into());
+                }
+                self.add(&slot)
+            }
+            Change::Toggle { id, enabled } => {
+                if self.target(*id)?.enabled() == *enabled {
+                    return Ok(None);
+                }
+                self.toggle(*id, *enabled)
+            }
+            Change::Delete { id } => {
+                self.target(*id)?;
+                return Ok(Some((
+                    commands::delete_schedule(*id),
+                    revision(&without_record(&self.raw, *id)),
+                    Some(*id),
+                )));
+            }
+        };
+        let Command::SetProperty {
+            value: RawValue::Str(expected),
+            ..
+        } = &command
+        else {
+            unreachable!()
+        };
+        let expected = revision(expected);
+        Ok(Some((command, expected, None)))
     }
 }
 
@@ -151,13 +358,166 @@ pub async fn read(robot: &Robot) -> anyhow::Result<Option<ScheduleList>> {
     Ok(Some(ScheduleList { raw, slots }))
 }
 
-pub fn delete(id: i64) -> Command {
-    commands::delete_schedule(id)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn list(raw: &str) -> ScheduleList {
+        ScheduleList {
+            slots: schedule::decode(&RawValue::Str(raw.to_owned())).unwrap(),
+            raw: raw.to_owned(),
+        }
+    }
+
+    #[test]
+    fn stale_revision_and_duplicate_add_are_rejected() {
+        let draft: Draft = serde_json::from_value(json!({
+            "floor":"5", "mapRevision":"floor", "rooms":[2], "time":"12:15",
+            "days":[false,false,false,true,false,false,false], "weekly":true,
+            "passes":3, "suction":2, "mode":1, "wetness":32
+        }))
+        .unwrap();
+        let before = list("");
+        let change = Change::Add { draft };
+        let (
+            Command::SetProperty {
+                value: RawValue::Str(after),
+                ..
+            },
+            expected,
+            _,
+        ) = before.plan(before.revision(), &change).unwrap().unwrap()
+        else {
+            panic!()
+        };
+        let after = list(&after);
+        assert!(after.verifies(expected, None));
+        assert!(after.plan(before.revision(), &change).is_err());
+        assert!(after.plan(after.revision(), &change).is_err());
+    }
+
+    #[tokio::test]
+    async fn lost_write_reply_is_verified_by_reading_the_entire_list_without_resending() {
+        use dreame_cloud::http::BoxFuture;
+        use dreame_cloud::{
+            CloudClient, CloudConfig, DeviceInfo, HttpRequest, HttpResponse, HttpTransport, Region,
+        };
+        use std::sync::{
+            Arc, Mutex,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        const ORIGINAL: &str = "4-0-09:00-1111100-1-0-2-2-opaque;6-1-18:00-0000011-1-0-1-3-0";
+        struct Transport {
+            raw: Mutex<String>,
+            writes: AtomicUsize,
+            hold_read: tokio::sync::Notify,
+            interrupt_read: bool,
+        }
+        impl HttpTransport for Transport {
+            fn send(&self, req: HttpRequest) -> BoxFuture<'_, dreame_cloud::Result<HttpResponse>> {
+                Box::pin(async move {
+                    let reply = if req.path().ends_with("/oauth/token") {
+                        json!({"access_token":"test","refresh_token":"test"})
+                    } else {
+                        let payload: Value = serde_json::from_slice(&req.body).unwrap();
+                        let data = &payload["data"];
+                        let result = match data["method"].as_str().unwrap() {
+                            "get_properties" => {
+                                if self.interrupt_read {
+                                    self.hold_read.notify_one();
+                                    std::future::pending::<()>().await;
+                                }
+                                json!([{"siid":8,"piid":2,"code":0,"value":*self.raw.lock().unwrap()}])
+                            }
+                            "set_properties" => {
+                                self.writes.fetch_add(1, Ordering::Relaxed);
+                                *self.raw.lock().unwrap() =
+                                    data["params"][0]["value"].as_str().unwrap().into();
+                                return Err(dreame_cloud::Error::NoAck);
+                            }
+                            method => panic!("unexpected method: {method}"),
+                        };
+                        json!({"code":0,"success":true,"data":{"result":result}})
+                    };
+                    Ok(HttpResponse {
+                        status: 200,
+                        body: serde_json::to_vec(&reply).unwrap(),
+                    })
+                })
+            }
+        }
+        for interrupt_read in [false, true] {
+            let transport = Arc::new(Transport {
+                raw: Mutex::new(ORIGINAL.into()),
+                writes: Default::default(),
+                hold_read: Default::default(),
+                interrupt_read,
+            });
+            let client = CloudClient::login_with(
+                CloudConfig::default().with_transport(transport.clone()),
+                Region::Eu,
+                "test@example.invalid",
+                "test",
+            )
+            .await
+            .unwrap();
+            let robot = Robot::cloud(
+                Arc::new(client),
+                DeviceInfo {
+                    did: "test".into(),
+                    ..Default::default()
+                },
+            );
+            let (signal, stop) = watch::channel(0);
+            let id = Uuid::new_v4();
+            let dir = std::env::temp_dir().join(format!("dreame-test-{id}"));
+            let journal = crate::journal::Journal::new(&dir);
+            let mut entry = crate::journal::Entry {
+                device_id: Uuid::new_v4(),
+                outcome: None,
+                rejected: false,
+                kind: Some("scheduleToggle".into()),
+                issued_at: 0,
+                dispatched: Some(false),
+                schedule_revision: None,
+                schedule_removed_id: None,
+            };
+            journal.reserve(id, &entry).unwrap();
+            let mut dispatch = Dispatch {
+                id,
+                deadline: tokio::time::Instant::now() + Duration::from_secs(2),
+                journal: &journal,
+                entry: &mut entry,
+            };
+            let change = Change::Toggle {
+                id: 4,
+                enabled: true,
+            };
+            let run = execute(&robot, revision(ORIGINAL), &change, stop, &mut dispatch);
+            if interrupt_read {
+                let (result, _) = tokio::join!(run, async {
+                    tokio::time::timeout(Duration::from_secs(1), transport.hold_read.notified())
+                        .await
+                        .unwrap();
+                    signal.send_replace(1);
+                });
+                assert_eq!(
+                    result.unwrap_err().downcast_ref::<Failure>().unwrap().0,
+                    StatusCode::CONFLICT
+                );
+                assert_eq!(transport.writes.load(Ordering::Relaxed), 0);
+            } else {
+                assert!(matches!(run.await.unwrap(), Outcome::Verified));
+                assert_eq!(transport.writes.load(Ordering::Relaxed), 1);
+                assert_eq!(
+                    *transport.raw.lock().unwrap(),
+                    ORIGINAL.replacen("4-0-", "4-1-", 1)
+                );
+            }
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
 
     #[test]
     fn adding_and_enabling_preserve_the_other_slots_on_the_robot() {
@@ -168,7 +528,7 @@ mod tests {
             raw: raw.clone(),
         };
         let draft: Draft = serde_json::from_value(json!({
-            "floor": "5", "rooms": [2,3], "time": "12:15", "days": [false,false,false,true,false,false,false],
+            "floor": "5", "mapRevision": "map", "rooms": [2,3], "time": "12:15", "days": [false,false,false,true,false,false,false],
             "weekly": true, "passes": 3, "suction": 2, "mode": 1, "wetness":32,
         })).unwrap();
         let slot = draft.slot(list.next_id().unwrap()).unwrap();
@@ -194,3 +554,5 @@ mod tests {
         assert_eq!(toggled, raw.replace(";6-0-", ";6-1-"));
     }
 }
+use crate::commands::{Dispatch, Failure, Outcome, send_once};
+use axum::http::StatusCode;

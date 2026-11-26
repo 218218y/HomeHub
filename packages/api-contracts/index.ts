@@ -6,6 +6,9 @@ export type CameraDiagnostic = {
   model: string; firmware: string; provider: 'alibaba' | 'agora' | 'tencent' | null;
   candidateProvider?: 'alibaba'; providerSource: 'robot' | 'cloudCache' | null;
   providerReadCode: number | null; providerInitialized: boolean | null; cameraStatusReadable: boolean;
+  cameraStatusCode?: number | null; vendorValueShape?: string; cacheValueShape?: string;
+  robotProbe?: 'replied' | 'unavailable' | 'timeout'; cacheProbe?: 'replied' | 'unavailable' | 'timeout';
+  knownModelFlags?: boolean;
 };
 export type Room = {
   id: number; name: string; type?: number; nameIndex?: number; center: Point; order?: number; neighbours?: number[];
@@ -32,9 +35,9 @@ export type StationAction = 'wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry';
 export type Device = { id: string; name: string; model: string; firmware: string };
 export type FaultAlert = { code: number; meaning: number };
 export type Schedule = { id: number; time: string; days: boolean[]; weekly: boolean; enabled: boolean; rooms: number[] | null };
-export type ScheduleList = { supported: boolean; items: Schedule[] };
+export type ScheduleList = { supported: boolean; revision?: string; items: Schedule[] };
 export type ScheduleDraft = {
-  floor: string; rooms: number[]; time: string; days: boolean[]; weekly: boolean;
+  floor: string; mapRevision: string; rooms: number[]; time: string; days: boolean[]; weekly: boolean;
   passes: number; suction: number; mode: number; wetness: number;
 };
 export type ScheduleChange = { kind: 'add'; draft: ScheduleDraft } | { kind: 'toggle'; id: number; enabled: boolean } | { kind: 'delete'; id: number };
@@ -56,7 +59,8 @@ export type Snapshot = {
   connection: 'signedOut' | 'selectDevice' | 'connecting' | 'online' | 'stale' | 'reconnecting' | 'reauthRequired';
   recovery?: { reason: 'network' | 'cloud'; nextAttemptAt: number };
   freshness?: { http: string; mqtt: string; httpAt?: number; mqttAt?: number; robotAt?: number;
-    geometryAt?: number; progressAt?: number | null; capabilities?: boolean };
+    geometryAt?: number; progressAt?: number | null; capabilities?: boolean;
+    robot?: string; httpData?: string; mqttData?: string; geometry?: string; progress?: string };
   device?: Device; devices?: Device[]; phase: Phase; battery?: number; charging?: boolean;
   area?: number; minutes?: number; updatedAt?: number; warning?: number | null; faults?: FaultAlert[];
   mode?: Mode; modes: Mode[]; suction?: Level; suctionLevels: Level[];
@@ -80,8 +84,12 @@ export type Command =
   | { kind: 'cleanGeniusMode'; value: GeniusMode }
   | { kind: 'setting'; setting: DeviceSetting }
   | { kind: 'resetConsumable'; id: number }
-  | { kind: 'editMap'; mapId: string; revision: string; edit: MapEdit };
-export type Receipt = { id: string; status: 'accepted' | 'verified' | 'unknown' | 'submitted' | 'settingsChanged' | 'stopUnconfirmed' };
+  | { kind: 'editMap'; mapId: string; revision: string; edit: MapEdit }
+  | { kind: 'schedule'; revision: string; change: ScheduleChange };
+export const receiptStatuses = ['accepted', 'verified', 'unknown', 'submitted', 'settingsChanged', 'stopUnconfirmed', 'partial'] as const;
+export type Receipt = { id: string; status: typeof receiptStatuses[number] };
+export const receiptRecordStatuses = [...receiptStatuses, 'preparing', 'pending', 'notDispatched', 'rejected'] as const;
+export type ReceiptRecord = { id: string; status: typeof receiptRecordStatuses[number]; kind?: string | null; issuedAt?: number };
 export type History = { id: string; started?: number; minutes?: number; area?: number; outcome: string };
 export type HistoryMap = { map: MapData; path: string; coverage?: Coverage };
 export const emptySnapshot: Snapshot = {

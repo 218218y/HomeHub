@@ -1,6 +1,6 @@
 param(
     [switch] $Uninstall, [switch] $Rollback, [switch] $NoStartup, [switch] $NoLaunch,
-    [switch] $NoIntegration, [switch] $RemoveAccountData
+    [switch] $NoIntegration, [switch] $NoBrowser, [switch] $RemoveAccountData
 )
 $ErrorActionPreference = 'Stop'
 if (($Uninstall -and $Rollback) -or ($RemoveAccountData -and !$Uninstall)) {
@@ -18,6 +18,9 @@ $desktop = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Dreame 
 $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $taskName = 'Dreame Web Control ' + $identity.User.Value
+$port = if ($env:DREAME_PORT) { [int]$env:DREAME_PORT } else { 38731 }
+if ($port -lt 1 -or $port -gt 65535) { throw 'Invalid DREAME_PORT.' }
+$url = "http://127.0.0.1:$port/"
 
 function Assert-Child([string] $path, [string] $parent) {
     $full = [IO.Path]::GetFullPath($path)
@@ -53,6 +56,19 @@ function Stop-Bridge {
         Stop-Process -Id $process.Id -ErrorAction SilentlyContinue
         if (!$process.WaitForExit(5000)) { throw 'The installed bridge did not stop.' }
     }
+}
+
+function Start-VerifiedRelease {
+    $manifestPath = Join-Path $target 'dist\version.json'
+    $version = if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
+        (Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json).version
+    }
+    & $launcher -Background -NoBrowser
+    $service = Invoke-RestMethod -Uri ($url + 'health') -TimeoutSec 3
+    if ($service.service -ne 'dreame-bridge' -or $service.apiVersion -ne 1 -or
+        ($version -and $service.version -ne $version)) { throw 'The installed bridge failed its version check.' }
+    $html = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 3
+    if ($html.StatusCode -ne 200 -or !$html.Content) { throw 'The installed web app did not start.' }
 }
 
 function Write-Shortcut([string] $path, [string] $extra) {
@@ -91,7 +107,12 @@ try {
         if (Test-Path -LiteralPath $target) { Move-Release $target $stage }
         try {
             Move-Release $previous $target
+            if (!$NoLaunch) { Start-VerifiedRelease }
         } catch {
+            if ((Test-Path -LiteralPath $target) -and !(Test-Path -LiteralPath $previous)) {
+                Stop-Bridge
+                Move-Release $target $previous
+            }
             if (Test-Path -LiteralPath $stage) { Move-Release $stage $target }
             throw
         }
@@ -100,7 +121,10 @@ try {
         if ($PSScriptRoot -eq $target) { throw 'Run Install.cmd from the extracted download.' }
         $files = 'DreameBridge.exe', 'dist', 'licenses', 'docs', 'start.ps1', 'install.ps1', 'measure.ps1',
             'Install.cmd', 'Uninstall.cmd', 'README.md', 'config.example.env'
-        if (!(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'dist\index.html'))) { throw 'Extract the complete Windows package.' }
+        if (!(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'dist\version.json') -PathType Leaf) -or
+            !(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'dist\index.html') -PathType Leaf)) {
+            throw 'Extract the complete Windows package.'
+        }
         New-Item -ItemType Directory -Path $stage | Out-Null
         try {
             foreach ($name in $files) {
@@ -111,13 +135,34 @@ try {
             }
             Stop-Bridge
             if (Test-Path -LiteralPath $previous) { Move-Release $previous $retired }
+            $placed = $false
             try {
                 if (Test-Path -LiteralPath $target) { Move-Release $target $previous }
                 Move-Release $stage $target
+                $placed = $true
+                if (!$NoLaunch) { Start-VerifiedRelease }
             } catch {
-                if (!(Test-Path -LiteralPath $target) -and (Test-Path -LiteralPath $previous)) { Move-Release $previous $target }
+                $failure = $_
+                if ($placed) {
+                    Stop-Bridge
+                    Remove-Tree $target $programs
+                }
+                $restored = $false
+                if (!(Test-Path -LiteralPath $target) -and (Test-Path -LiteralPath $previous)) {
+                    Move-Release $previous $target
+                    $restored = $true
+                }
                 if (Test-Path -LiteralPath $retired) { Move-Release $retired $previous }
-                throw
+                if ($restored -and !$NoLaunch) {
+                    try {
+                        Start-VerifiedRelease
+                        if (!$NoIntegration -and (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)) {
+                            Start-ScheduledTask -TaskName $taskName
+                        }
+                        Write-Warning 'The previous release was restored and is serving requests.'
+                    } catch { Write-Warning 'The previous files were restored. Restart the previous release after resolving the startup failure.' }
+                }
+                throw $failure
             }
             Remove-Tree $retired $programs
         } finally {
@@ -147,11 +192,8 @@ try {
         elseif (Test-Path -LiteralPath $startup) { Remove-Item -LiteralPath $startup -Force }
     }
     if (!$NoLaunch) {
-        if ($supervised) {
-            Start-ScheduledTask -TaskName $taskName
-            Start-Sleep -Seconds 1
-        }
-        & $launcher -Background
+        if ($supervised) { Start-ScheduledTask -TaskName $taskName }
+        if (!$NoBrowser) { Start-Process $url }
     }
     if (Test-Path -LiteralPath $previous) {
         Write-Host 'A previous release is available. Run install.ps1 -Rollback to restore it.'

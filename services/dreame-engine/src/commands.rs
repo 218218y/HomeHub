@@ -1,6 +1,9 @@
 use crate::device_settings::{self, DeviceSetting};
+use crate::journal::{Entry, Journal};
 use crate::maintenance;
 use crate::maps;
+use crate::schedules;
+use axum::http::StatusCode;
 use dreame::Robot;
 use dreame::control::{self, CleanOptions};
 use dreame::robot::Link;
@@ -94,6 +97,10 @@ pub enum Request {
         map_id: i64_string::Id,
         revision: String,
         edit: maps::MapEdit,
+    },
+    Schedule {
+        revision: uuid::Uuid,
+        change: schedules::Change,
     },
 }
 
@@ -629,7 +636,7 @@ pub fn snapshot(robot: &Robot, s: &Status) -> Value {
     })
 }
 
-async fn fresh(robot: &Robot, ids: &[PropId]) -> anyhow::Result<Status> {
+pub(crate) async fn fresh(robot: &Robot, ids: &[PropId]) -> anyhow::Result<Status> {
     let mut result = Status::new(robot.status().ctx);
     for property in robot.link().read(ids).await? {
         if let (0, Some(value)) = (property.code, property.value) {
@@ -663,6 +670,42 @@ fn valid_passes(passes: Option<u32>) -> anyhow::Result<()> {
 }
 
 impl Request {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Pause => "pause",
+            Self::Resume => "resume",
+            Self::Stop => "stop",
+            Self::Dock => "dock",
+            Self::Wash => "wash",
+            Self::Dry => "dry",
+            Self::Empty => "empty",
+            Self::StopWash => "stopWash",
+            Self::StopDry => "stopDry",
+            Self::Rooms { .. } => "rooms",
+            Self::Zone { .. } => "zone",
+            Self::Mode { .. } => "mode",
+            Self::Route { .. } => "route",
+            Self::Suction { .. } => "suction",
+            Self::Water { .. } => "water",
+            Self::Wetness { .. } => "wetness",
+            Self::CleanGenius { .. } => "cleanGenius",
+            Self::CleanGeniusMode { .. } => "cleanGeniusMode",
+            Self::Setting { .. } => "setting",
+            Self::ResetConsumable { .. } => "resetConsumable",
+            Self::EditMap { .. } => "editMap",
+            Self::Schedule { change, .. } => change.kind(),
+        }
+    }
+
+    pub fn ttl(&self) -> Duration {
+        Duration::from_secs(match self {
+            Self::Stop => 20,
+            Self::Start | Self::Rooms { .. } | Self::Zone { .. } | Self::Resume => 15,
+            _ => 25,
+        })
+    }
+
     pub fn can_replace_work(&self) -> bool {
         matches!(
             self,
@@ -945,7 +988,7 @@ async fn prepare(
             };
             (cmd, verify)
         }
-        Stop | ResetConsumable { .. } => unreachable!(),
+        Stop | ResetConsumable { .. } | Schedule { .. } => unreachable!(),
     };
     Ok(action)
 }
@@ -1008,7 +1051,7 @@ fn property(command: Command) -> (Command, Verify) {
     (command, verify)
 }
 
-#[derive(Clone, Copy, Deserialize, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Outcome {
     Accepted,
@@ -1017,6 +1060,50 @@ pub enum Outcome {
     Submitted,
     SettingsChanged,
     StopUnconfirmed,
+    Partial,
+}
+
+#[derive(Debug)]
+pub struct Failure(pub StatusCode);
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "command failed ({})", self.0)
+    }
+}
+impl std::error::Error for Failure {}
+
+pub struct Dispatch<'a> {
+    pub id: uuid::Uuid,
+    pub deadline: tokio::time::Instant,
+    pub journal: &'a Journal,
+    pub entry: &'a mut Entry,
+}
+
+impl Dispatch<'_> {
+    pub fn check(&self, stop: Option<&tokio::sync::watch::Receiver<u64>>) -> anyhow::Result<()> {
+        if tokio::time::Instant::now() >= self.deadline {
+            return Err(Failure(StatusCode::REQUEST_TIMEOUT).into());
+        }
+        if stop.is_some_and(|signal| signal.has_changed().unwrap_or(true)) {
+            return Err(Failure(StatusCode::CONFLICT).into());
+        }
+        Ok(())
+    }
+
+    pub fn before_send(
+        &mut self,
+        stop: Option<&tokio::sync::watch::Receiver<u64>>,
+    ) -> anyhow::Result<()> {
+        self.check(stop)?;
+        if self.entry.dispatched != Some(true) {
+            self.entry.dispatched = Some(true);
+            self.journal
+                .finish(self.id, self.entry)
+                .map_err(|_| Failure(StatusCode::SERVICE_UNAVAILABLE))?;
+        }
+        self.check(stop)
+    }
 }
 
 pub async fn execute(
@@ -1024,8 +1111,14 @@ pub async fn execute(
     request: &Request,
     interrupt: bool,
     mut stop: tokio::sync::watch::Receiver<u64>,
+    dispatch: &mut Dispatch<'_>,
 ) -> anyhow::Result<Outcome> {
+    if let Request::Schedule { revision, change } = request {
+        anyhow::ensure!(!interrupt, "a schedule cannot replace a task");
+        return schedules::execute(robot, *revision, change, stop, dispatch).await;
+    }
     let explicit_stop = matches!(request, Request::Stop);
+    let mut partial = false;
     if interrupt {
         anyhow::ensure!(
             request.can_replace_work(),
@@ -1034,26 +1127,38 @@ pub async fn execute(
         // Validate the requested settings or map selection before ending any work.
         tokio::select! {
             biased;
-            _ = stop.changed() => anyhow::bail!("interrupted by stop"),
-            result = tokio::time::timeout(Duration::from_secs(12), prepare(robot, request, true)) => { result??; }
+            _ = stop.changed() => return Err(Failure(StatusCode::CONFLICT).into()),
+            result = tokio::time::timeout_at(dispatch.deadline, prepare(robot, request, true)) => {
+                result.map_err(|_| Failure(StatusCode::REQUEST_TIMEOUT))??;
+            }
         }
     }
     if explicit_stop || interrupt {
-        let Some(stopped) = cancel_work(robot, (!explicit_stop).then_some(&mut stop)).await else {
+        let Some(stopped) =
+            cancel_work(robot, (!explicit_stop).then_some(&mut stop), dispatch).await?
+        else {
             return Ok(Outcome::StopUnconfirmed);
         };
         if explicit_stop || (matches!(request, Request::Dock) && phase(&stopped) == "docked") {
             return Ok(Outcome::Verified);
         }
+        partial = dispatch.entry.dispatched == Some(true);
     }
-    let (mut command, mut verify) = tokio::select! {
+    let prepared = tokio::select! {
         biased;
-        _ = stop.changed() => anyhow::bail!("interrupted by stop"),
-        result = tokio::time::timeout(Duration::from_secs(12), prepare(robot, request, false)) => result??,
+        _ = stop.changed() => Err(Failure(StatusCode::CONFLICT).into()),
+        result = tokio::time::timeout_at(dispatch.deadline, prepare(robot, request, false)) => {
+            result.map_err(|_| anyhow::Error::from(Failure(StatusCode::REQUEST_TIMEOUT))).and_then(|result| result)
+        },
     };
-    if stop.has_changed().unwrap_or(true) {
-        anyhow::bail!("interrupted by stop");
-    }
+    let (mut command, mut verify) = match prepared.and_then(|prepared| {
+        dispatch.check(Some(&stop))?;
+        Ok(prepared)
+    }) {
+        Ok(prepared) => prepared,
+        Err(_) if partial => return Ok(Outcome::Partial),
+        Err(error) => return Err(error),
+    };
     let switched_from_genius = matches!(
         verify,
         Verify::Mode {
@@ -1062,16 +1167,17 @@ pub async fn execute(
         }
     );
     if switched_from_genius {
+        dispatch.before_send(Some(&stop))?;
         let off_result =
-            tokio::time::timeout(Duration::from_secs(10), send_once(robot, &genius_write(0))).await;
+            tokio::time::timeout(Duration::from_secs(8), send_once(robot, &genius_write(0))).await;
         if let Ok(Ok(Some(code))) = off_result {
             anyhow::ensure!(code == 0, "robot refused to turn off CleanGenius");
         }
         // Re-read the switch and rebuild the manual write from the latest packed value.
         let next = tokio::select! {
             biased;
-            _ = stop.changed() => return Ok(Outcome::Unknown),
-            result = tokio::time::timeout(Duration::from_secs(8), prepare(robot, request, false)) => result,
+            _ = stop.changed() => return Ok(if partial { Outcome::Partial } else { Outcome::Unknown }),
+            result = tokio::time::timeout_at(dispatch.deadline, prepare(robot, request, false)) => result,
         };
         let Ok(Ok((
             new_command,
@@ -1082,36 +1188,45 @@ pub async fn execute(
             },
         ))) = next
         else {
-            return Ok(Outcome::Unknown);
+            return Ok(if partial {
+                Outcome::Partial
+            } else {
+                Outcome::Unknown
+            });
         };
-        if stop.has_changed().unwrap_or(true) {
-            return Ok(Outcome::Unknown);
-        }
+        partial = true;
         if already_set {
             return Ok(Outcome::Verified);
         }
         command = new_command;
         verify = new_verify;
     }
+    if let Err(error) = dispatch.before_send(Some(&stop)) {
+        return if partial {
+            Ok(Outcome::Partial)
+        } else {
+            Err(error)
+        };
+    }
     // Once sending starts, transport errors and timeouts can both mean the command ran.
-    let code = match tokio::time::timeout(Duration::from_secs(12), send_once(robot, &command)).await
-    {
-        Ok(Ok(value)) => value,
-        Ok(Err(error))
-            if matches!(
-                error.downcast_ref::<dreame_cloud::Error>(),
-                Some(dreame_cloud::Error::Api { .. })
-            ) =>
-        {
-            if switched_from_genius {
-                return Ok(Outcome::Unknown);
+    let (code, uncertain) =
+        match tokio::time::timeout(Duration::from_secs(10), send_once(robot, &command)).await {
+            Ok(Ok(value)) => (value, false),
+            Ok(Err(error))
+                if matches!(
+                    error.downcast_ref::<dreame_cloud::Error>(),
+                    Some(dreame_cloud::Error::Api { .. })
+                ) =>
+            {
+                if partial {
+                    return Ok(Outcome::Partial);
+                }
+                return Err(error);
             }
-            return Err(error);
-        }
-        _ => return Ok(Outcome::Unknown),
-    };
-    if switched_from_genius && code.is_some_and(|code| code != 0) {
-        return Ok(Outcome::Unknown);
+            _ => (None, true),
+        };
+    if partial && code.is_some_and(|code| code != 0) {
+        return Ok(Outcome::Partial);
     }
     anyhow::ensure!(
         code.is_none_or(|code| code == 0),
@@ -1130,6 +1245,8 @@ pub async fn execute(
     Ok(match (verification, code) {
         (Some(Ok(Verification::Passed)), _) => Outcome::Verified,
         (Some(Ok(Verification::OtherSettingsChanged)), _) => Outcome::SettingsChanged,
+        _ if partial && uncertain => Outcome::Partial,
+        _ if uncertain => Outcome::Unknown,
         (_, Some(0)) => Outcome::Accepted,
         _ => Outcome::Submitted,
     })
@@ -1157,67 +1274,93 @@ fn cancel_action(s: &Status) -> Option<CancelAction> {
 async fn cancel_work(
     robot: &Robot,
     mut stop: Option<&mut tokio::sync::watch::Receiver<u64>>,
-) -> Option<Status> {
+    dispatch: &mut Dispatch<'_>,
+) -> anyhow::Result<Option<Status>> {
+    let explicit = stop.is_none();
     let status = until_stop(
         &mut stop,
-        tokio::time::timeout(Duration::from_secs(4), fresh(robot, ACTIVITY)),
+        tokio::time::timeout(Duration::from_secs(3), fresh(robot, ACTIVITY)),
     )
-    .await?
-    .ok()?
-    .ok()?;
-    let observes_task = status.task_status.is_some() || robot.status().task_status.is_some();
-    let observes_station =
-        status.station.self_wash_base.is_some() || robot.status().station.self_wash_base.is_some();
+    .await
+    .and_then(Result::ok)
+    .and_then(Result::ok)
+    .filter(|status| status.state.is_some());
+    if status.is_none() && !explicit {
+        dispatch.check(stop.as_deref())?;
+        return Ok(None);
+    }
+    let cached = robot.status();
+    let observes_task =
+        status.as_ref().is_some_and(|s| s.task_status.is_some()) || cached.task_status.is_some();
+    let observes_station = status
+        .as_ref()
+        .is_some_and(|s| s.station.self_wash_base.is_some())
+        || cached.station.self_wash_base.is_some();
     let mut sent = HashSet::new();
     let mut idle_reads = 0;
     let mut deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    let mut current = Some(status);
+    let mut current = status;
+    // For an explicit stop, a failed status read still permits a single
+    // stop attempt over the command transport.
+    let mut fallback = explicit && current.is_none();
     loop {
         if stop
             .as_ref()
             .is_some_and(|stop| stop.has_changed().unwrap_or(true))
         {
-            return None;
+            return Ok(None);
         }
-        if let Some(status) = current {
+        let step = if let Some(status) = current {
             if free_for_work(&status)
                 && (!observes_task || status.task_status.is_some())
                 && (!observes_station || station_state(&status) == Some(SelfWashBaseStatus::Idle))
             {
                 idle_reads += 1;
                 if idle_reads == 2 {
-                    return Some(status);
+                    return Ok(Some(status));
                 }
             } else {
                 idle_reads = 0;
             }
-            if let Some(step) = cancel_action(&status).filter(|step| sent.insert(*step)) {
-                let command = match step {
-                    CancelAction::Job => wire::stop(),
-                    CancelAction::Drying => station_command(robot, StationOp::StopDrying),
-                };
-                if let Ok(Ok(Some(code))) =
-                    tokio::time::timeout(Duration::from_secs(8), send_once(robot, &command)).await
-                    && code != 0
-                {
-                    return None;
-                }
-                // An ended wash may turn into drying. Give each distinct
-                // operation time to settle without repeating either write.
-                deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-            }
+            cancel_action(&status)
         } else {
             idle_reads = 0;
+            std::mem::take(&mut fallback)
+                .then(|| cancel_action(&cached).unwrap_or(CancelAction::Job))
+        };
+        if let Some(step) = step.filter(|step| !sent.contains(step)) {
+            if let Err(error) = dispatch.before_send(stop.as_deref()) {
+                return if sent.is_empty() {
+                    Err(error)
+                } else {
+                    Ok(None)
+                };
+            }
+            let command = match step {
+                CancelAction::Job => wire::stop(),
+                CancelAction::Drying => station_command(robot, StationOp::StopDrying),
+            };
+            let result =
+                tokio::time::timeout(Duration::from_secs(8), send_once(robot, &command)).await;
+            if matches!(result, Ok(Ok(Some(code))) if code != 0) && sent.is_empty() {
+                return if explicit {
+                    Err(Failure(StatusCode::UNPROCESSABLE_ENTITY).into())
+                } else {
+                    Ok(None)
+                };
+            }
+            sent.insert(step);
+            deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         }
         if tokio::time::Instant::now() >= deadline {
-            return None;
+            return Ok(None);
         }
         current = until_stop(&mut stop, async {
             tokio::time::sleep(Duration::from_millis(650)).await;
             tokio::time::timeout_at(deadline, fresh(robot, ACTIVITY)).await
         })
-        .await?
-        .ok()
+        .await
+        .and_then(Result::ok)
         .and_then(Result::ok);
     }
 }
@@ -1376,6 +1519,46 @@ fn route_verification(key: &str, code: i64, before: &Status, after: &Status) -> 
 mod tests {
     use super::*;
 
+    async fn execute_with_journal(
+        robot: &Robot,
+        request: &Request,
+        interrupt: bool,
+        stop: tokio::sync::watch::Receiver<u64>,
+        ttl: Duration,
+    ) -> anyhow::Result<Outcome> {
+        let id = uuid::Uuid::new_v4();
+        let dir = std::env::temp_dir().join(format!("dreame-test-{id}"));
+        let journal = Journal::new(&dir);
+        let mut entry = Entry {
+            device_id: uuid::Uuid::new_v4(),
+            outcome: None,
+            rejected: false,
+            kind: None,
+            issued_at: 0,
+            dispatched: Some(false),
+            schedule_revision: None,
+            schedule_removed_id: None,
+        };
+        journal.reserve(id, &entry).unwrap();
+        let result = execute(
+            robot,
+            request,
+            interrupt,
+            stop,
+            &mut Dispatch {
+                id,
+                journal: &journal,
+                entry: &mut entry,
+                deadline: tokio::time::Instant::now() + ttl,
+            },
+        )
+        .await;
+        std::fs::remove_file(dir.join("command-receipts").join(format!("{id}.json"))).unwrap();
+        std::fs::remove_dir(dir.join("command-receipts")).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+        result
+    }
+
     #[test]
     fn clean_tank_checking_counts_as_fitted_but_explicit_warnings_remain() {
         let clean = PropId::new(27, 1);
@@ -1494,6 +1677,8 @@ mod tests {
         struct ModeTransport {
             writes: Mutex<Vec<(i64, Value)>>,
             applies_off: bool,
+            reject_mode: bool,
+            slow_read: bool,
         }
         impl HttpTransport for ModeTransport {
             fn send(&self, req: HttpRequest) -> BoxFuture<'_, dreame_cloud::Result<HttpResponse>> {
@@ -1503,6 +1688,9 @@ mod tests {
                     } else {
                         let payload: Value = serde_json::from_slice(&req.body).unwrap();
                         let data = &payload["data"];
+                        if self.slow_read && data["method"] == "get_properties" {
+                            tokio::time::sleep(Duration::from_millis(500)).await;
+                        }
                         let mut writes = self.writes.lock().unwrap();
                         let result = match data["method"].as_str().unwrap() {
                             "get_properties" => {
@@ -1526,7 +1714,7 @@ mod tests {
                                     property["piid"].as_i64().unwrap(),
                                     property["value"].clone(),
                                 ));
-                                json!([{"code":0}])
+                                json!([{"code":i64::from(self.reject_mode && property["piid"] == 23)}])
                             }
                             method => panic!("unexpected method: {method}"),
                         };
@@ -1539,14 +1727,18 @@ mod tests {
                 })
             }
         }
-        for (applies_off, value, mode_writes) in [
-            (false, "sweepThenMop", 0),
-            (true, "both", 0),
-            (true, "sweepThenMop", 1),
+        for (applies_off, value, mode_writes, reject_mode, slow_read) in [
+            (false, "sweepThenMop", 0, false, false),
+            (true, "both", 0, false, false),
+            (true, "sweepThenMop", 1, false, false),
+            (true, "sweepThenMop", 1, true, false),
+            (true, "sweepThenMop", 0, false, true),
         ] {
             let transport = Arc::new(ModeTransport {
                 writes: Default::default(),
                 applies_off,
+                reject_mode,
+                slow_read,
             });
             let config = CloudConfig::default().with_transport(transport.clone());
             let client =
@@ -1563,17 +1755,32 @@ mod tests {
                 },
             );
             let (_signal, stop) = tokio::sync::watch::channel(0);
-            let receipt = execute(
+            let receipt = execute_with_journal(
                 &robot,
                 &Request::Mode {
                     value: value.into(),
                 },
                 false,
                 stop,
+                if slow_read {
+                    Duration::from_millis(75)
+                } else {
+                    Duration::from_secs(3)
+                },
             )
-            .await
-            .unwrap();
-            assert!(if applies_off {
+            .await;
+            if slow_read {
+                assert_eq!(
+                    receipt.unwrap_err().downcast_ref::<Failure>().unwrap().0,
+                    StatusCode::REQUEST_TIMEOUT
+                );
+                assert!(transport.writes.lock().unwrap().is_empty());
+                continue;
+            }
+            let receipt = receipt.unwrap();
+            assert!(if reject_mode {
+                matches!(receipt, Outcome::Partial)
+            } else if applies_off {
                 matches!(receipt, Outcome::Verified)
             } else {
                 matches!(receipt, Outcome::Unknown)
@@ -1683,7 +1890,10 @@ mod tests {
                 },
             );
             let (_signal, stop) = tokio::sync::watch::channel(0);
-            let receipt = execute(&robot, &Request::Start, true, stop).await.unwrap();
+            let receipt =
+                execute_with_journal(&robot, &Request::Start, true, stop, Request::Start.ttl())
+                    .await
+                    .unwrap();
             let actions = transport.actions.lock().unwrap();
             if reject_stop {
                 assert!(matches!(receipt, Outcome::StopUnconfirmed));

@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { RotateCcw } from 'lucide-react';
-import type { Consumable } from '../../../packages/api-contracts';
+import type { Receipt, Consumable } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 import { Modal } from './Modal';
 
 export function Maintenance({ parts, disabled, idle, reset, t }: {
   parts: Consumable[]; disabled: boolean; idle: boolean;
-  reset: (id: number) => Promise<boolean>; t: (key: TextKey) => string;
+  reset: (id: number) => Promise<Receipt | undefined>; t: (key: TextKey) => string;
 }) {
   const [selected, setSelected] = useState<Consumable>();
   const canReset = !disabled && idle;
@@ -33,7 +33,7 @@ export function Maintenance({ parts, disabled, idle, reset, t }: {
         <p>{t('counterHelp')}</p>
         <div className="edit-confirm-actions">
           <button type="button" className="primary-button" disabled={!canReset} onClick={async () => {
-            if (await reset(selected.id)) setSelected(undefined);
+            if ((await reset(selected.id))?.status === 'verified') setSelected(undefined);
           }}>{t('resetCounter')}</button>
           <button type="button" className="secondary-button" onClick={() => setSelected(undefined)}>{t('cancelEdit')}</button>
         </div>
