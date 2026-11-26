@@ -1,0 +1,152 @@
+import asyncio
+import tempfile
+import unittest
+from datetime import UTC, datetime
+from pathlib import Path
+from time import time
+from unittest.mock import AsyncMock, patch
+
+from fastapi.testclient import TestClient
+
+from backend import lan, scheduler
+from backend.app import create_app
+from backend.controller import Controller
+from backend.ewpe import protocol
+from backend.models import Schedule
+from backend.store import Store
+
+DEVICE = "123456789abc"
+ORIGIN = "http://127.0.0.1:38733"
+HEADERS = {"Origin": ORIGIN, "X-Climate-Client": "web"}
+
+
+def rule(**overrides):
+    return scheduler.normalize(Schedule(**{
+        "name": "משרד", "kind": "weekly", "action": {"power": True}, "time": "08:00",
+        "devices": [DEVICE], "days": [6], **overrides,
+    }))
+
+
+def saved(item, cursor):
+    return {**item, "cursor": cursor, "revision": "1", "skip": None}
+
+
+class TimeRules(unittest.TestCase):
+    def test_spring_gap_and_fall_fold(self):
+        self.assertIsNone(scheduler.wall_time(datetime(2026, 3, 27, 2, 30)))
+        first = scheduler.wall_time(datetime(2026, 10, 25, 1, 30))
+        first_utc = datetime.fromtimestamp(first, UTC)
+        self.assertEqual(first_utc.isoformat(), "2026-10-24T22:30:00+00:00")
+        later = scheduler.next_run(rule(days=[6], time="01:30"), first)
+        self.assertGreater(later[0] - first, 6 * 86400)
+
+    def test_cross_midnight_and_conflict(self):
+        opening = rule(kind="range", time="23:00", end="01:15")
+        sunday = scheduler.wall_time(datetime(2026, 11, 29, 23))
+        next_time, action = scheduler.next_run(opening, sunday)
+        self.assertEqual(datetime.fromtimestamp(next_time, scheduler.ZONE).isoformat(), "2026-11-30T01:15:00+02:00")
+        self.assertEqual(action, {"power": 0})
+        self.assertTrue(scheduler.conflicting(opening, rule(days=[0], time="01:15")))
+        self.assertFalse(scheduler.conflicting(opening, rule(days=[6], time="01:15")))
+
+    def test_absolute_countdown_in_repeated_hour(self):
+        at = datetime(2026, 10, 24, 23, 30, tzinfo=UTC)
+        run = scheduler.next_run(rule(kind="once", at=at), at.timestamp() - 30)
+        self.assertEqual(run[0], at.timestamp())
+
+
+class ProtocolTests(unittest.TestCase):
+    def test_both_encryption_versions(self):
+        packet = {"t": "status", "cols": ["Pow", "SetTem"]}
+        self.assertEqual(protocol.decrypt(protocol.encrypt(packet)), packet)
+        ciphertext, tag = protocol.encrypt_v2(packet)
+        self.assertEqual(protocol.decrypt_v2(ciphertext, tag), packet)
+
+
+class Execution(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.path = Path(self.temp.name) / "db.sqlite"
+        self.store = Store(self.path)
+        self.controller = Controller(self.store)
+        self.engine = scheduler.Scheduler(self.store, self.controller)
+        self.command = AsyncMock(return_value="verified")
+        self.controller.command = self.command
+
+    async def asyncTearDown(self):
+        self.store.db.close()
+        self.temp.cleanup()
+
+    def insert(self, id, item):
+        with self.store.transaction():
+            self.store.put("schedules", id, item)
+
+    async def test_claim_once_and_survive_restart(self):
+        now = time()
+        moment = now - 2
+        item = rule(kind="once", at=datetime.fromtimestamp(moment, UTC))
+        self.insert("schedule", saved(item, moment - 60))
+        self.engine.tick(now)
+        await asyncio.gather(*self.engine.active)
+        reopened = Store(self.path)
+        try:
+            scheduler.Scheduler(reopened, self.controller).tick(now + 1)
+            self.assertEqual(self.command.await_count, 1)
+            self.assertEqual(reopened.receipts()[0]["status"], "verified")
+        finally:
+            reopened.db.close()
+
+    async def test_expired_power_on_and_skip(self):
+        now = time()
+        old = rule(kind="once", at=datetime.fromtimestamp(now - 1800, UTC))
+        skipped = rule(kind="once", at=datetime.fromtimestamp(now - 1, UTC))
+        self.insert("expired", saved(old, now - 1900))
+        self.insert("skipped", {**saved(skipped, now - 5), "skip": scheduler.next_run(skipped, now - 5)[0]})
+        self.engine.tick(now)
+        self.assertFalse(self.engine.active)
+        self.assertEqual({r["status"] for r in self.store.receipts()}, {"missed", "skipped"})
+
+    async def test_pause_cancels_claim_before_dispatch(self):
+        now = time()
+        item = rule(kind="once", at=datetime.fromtimestamp(now - 1, UTC))
+        self.insert("pause", saved(item, now - 10))
+        self.engine.tick(now)
+        self.insert("pause", {**saved(item, now), "enabled": False, "revision": "2"})
+        await asyncio.gather(*self.engine.active)
+        self.command.assert_not_called()
+
+    async def test_read_after_write_with_fake_device(self):
+        with self.store.transaction():
+            self.store.put("devices", DEVICE, {"id": DEVICE, "name": "משרד", "ip": "192.168.1.12", "version": 2})
+        fake = AsyncMock()
+        fake.version = 2
+        fake.read.side_effect = [{"Pow": 0, "SetTem": 25, "Mod": 1}, {"Pow": 1, "SetTem": 23, "Mod": 1}]
+        with patch.object(lan.Session, "connect", return_value=fake):
+            result = await Controller(self.store).command(DEVICE, {"power": 1, "temperature": 23})
+        self.assertEqual(result, "verified")
+        fake.write.assert_awaited_once_with({"Pow": 1, "SetTem": 23})
+        cached = Controller(self.store).device(DEVICE)
+        self.assertFalse(cached["online"])
+        self.assertEqual(cached["state"]["temperature"], 23)
+
+
+class ApiTests(unittest.TestCase):
+    def test_local_auth_and_schedule_backup_roundtrip(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "index.html").write_text("<h1>Climate</h1>")
+            app = create_app(root / "test.sqlite", root, 38733)
+            with patch.object(lan, "discover", new=AsyncMock(return_value={})), TestClient(app, base_url=ORIGIN) as client:
+                self.assertEqual(client.get("/api/devices").status_code, 401)
+                self.assertEqual(client.get("/", headers={"Host": "another.local"}).status_code, 403)
+                self.assertEqual(client.get("/").status_code, 200)
+                self.assertEqual(client.post("/api/discovery", json={}, headers={**HEADERS, "Origin": "https://example.org"}).status_code, 403)
+                backup = {"version": 1, "display": {}, "devices": {DEVICE: {"name": "משרד"}},
+                          "schedules": [rule()], "groups": []}
+                self.assertEqual(client.post("/api/backup", json=backup, headers=HEADERS).status_code, 200)
+                self.assertEqual(client.get("/api/schedules").json()[0]["source"], "local")
+                self.assertTrue(client.get("/api/backup").json()["schedules"])
+                with client.websocket_connect("ws://127.0.0.1:38733/api/events", headers=HEADERS) as websocket:
+                    self.assertEqual(websocket.receive_json()["schedules"][0]["name"], "משרד")
+                conflict = rule(action={"power": 0})
+                self.assertEqual(client.post("/api/schedules", json=conflict, headers=HEADERS).status_code, 409)

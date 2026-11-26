@@ -1,0 +1,44 @@
+[CmdletBinding()]
+param()
+$ErrorActionPreference = 'Stop'
+$project = Split-Path -Parent $PSScriptRoot
+$python = Join-Path $project '.venv/Scripts/python.exe'
+function CheckExit { if ($LASTEXITCODE -ne 0) { throw "Build step exited with $LASTEXITCODE" } }
+Push-Location $project
+try {
+    if (-not (Test-Path -LiteralPath $python)) { py -3 -m venv (Join-Path $project '.venv'); CheckExit }
+    & $python -m pip install -r requirements.txt pyinstaller==6.22.3
+    CheckExit
+    & $python -m pip install (Join-Path $project 'packages/local_home')
+    CheckExit
+    & npm.cmd ci
+    CheckExit
+    & npm.cmd run build
+    CheckExit
+    $release = Join-Path $project 'dist/release'
+    $freeze = @(
+        '--noconfirm', '--clean', '--onedir', '--name', 'TadiranClimate', '--paths', $project,
+        '--hidden-import', 'win32timezone', '--collect-all', 'tzdata', '--collect-submodules', 'uvicorn',
+        '--collect-submodules', 'websockets', '--add-data', "$(Join-Path $project 'dist/web');dist/web",
+        '--distpath', $release, '--workpath', (Join-Path $project 'build'), '--specpath', (Join-Path $project 'build'),
+        (Join-Path $project 'run.py')
+    )
+    & $python -m PyInstaller @freeze
+    CheckExit
+    $bundle = Join-Path $release 'TadiranClimate'
+    $deliverables = @("$PSScriptRoot/install.ps1", "$PSScriptRoot/Install.cmd", "$PSScriptRoot/Uninstall.cmd", "$project/README.md", "$project/RESEARCH.md")
+    Copy-Item $deliverables -Destination $bundle
+    $licenses = Join-Path $bundle 'licenses'
+    New-Item -ItemType Directory -Force -Path $licenses | Out-Null
+    Copy-Item "$project/backend/ewpe/LICENSE" (Join-Path $licenses 'EWPE-Smart-MIT.txt')
+    Copy-Item 'licenses/Heebo-OFL.txt','licenses/Lucide.txt','licenses/React-MIT.txt' -Destination $licenses
+    $sitePackages = Join-Path $project '.venv/Lib/site-packages'
+    foreach ($meta in Get-ChildItem -Path $sitePackages -Directory -Filter '*.dist-info') {
+        if (Test-Path (Join-Path $meta.FullName 'licenses')) {
+            Copy-Item (Join-Path $meta.FullName 'licenses') -Destination (Join-Path $licenses $meta.BaseName) -Recurse
+        }
+    }
+    New-Item -ItemType Directory -Force artifacts | Out-Null
+    Compress-Archive -Path $bundle -DestinationPath 'artifacts/TadiranSmartClimate-0.1.0-win-x64.zip' -Force
+}
+finally { Pop-Location }

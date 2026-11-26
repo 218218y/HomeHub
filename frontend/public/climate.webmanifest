@@ -1,0 +1,14 @@
+{
+  "name": "בקרת אקלים · תדיראן",
+  "short_name": "בקרת אקלים",
+  "lang": "he",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#101c1b",
+  "background_color": "#101c1b",
+  "icons": [
+    { "src": "/climate-icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

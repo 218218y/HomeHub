@@ -1,0 +1,180 @@
+import asyncio
+import logging
+from collections import defaultdict
+from time import monotonic, time
+from uuid import uuid4
+
+from . import lan
+from .models import validate_action
+
+LOG = logging.getLogger(__name__)
+
+
+class Controller:
+    def __init__(self, store):
+        self.store = store
+        self.current = {}
+        self.sessions = {}
+        self.locks = defaultdict(asyncio.Lock)
+        self.generations = {}
+        self.poll_after = {}
+        self.failures = defaultdict(int)
+        self.events = set()
+        self.io = asyncio.Semaphore(12)
+        self.scan_lock = asyncio.Lock()
+        self.last_scan = None
+
+    def changed(self):
+        for event in self.events:
+            event.set()
+
+    def devices(self):
+        return [device for id in self.store.all("devices") if (device := self.device(id))]
+
+    def device(self, id):
+        entry = self.store.get("devices", id)
+        if not entry or entry.get("hidden"):
+            return None
+        live = self.current.get(id, {})
+        state = live.get("state", entry.pop("last_state", {}))
+        return {
+            "id": id, **entry, "online": False, "state": state, "last_seen": entry.get("last_seen"),
+            "native_schedules": "unavailable", **live,
+            "capabilities": sorted(key for key in lan.FIELDS if key in state and
+                                   (key != "temperature" or not state.get("fahrenheit"))),
+        }
+
+    async def scan(self, host=None):
+        async with self.scan_lock:
+            if host:
+                id, reply = await lan.discover_at(host)
+                candidates = {id: reply}
+            else:
+                settings = self.store.get("settings", "display") or {}
+                candidates = await lan.discover(settings.get("network"))
+            discovered = []
+            for id, reply in candidates.items():
+                async with self.locks[id]:
+                    previous = self.store.get("devices", id)
+                    if previous and previous.get("hidden") and not host:
+                        continue
+                    entry = previous or {"name": f"מזגן {id[-4:].upper()}", "area": "", "favorite": False}
+                    updated = {**entry, "ip": reply["address"], "version": reply["_version"],
+                               "firmware": str(reply.get("ver") or "")[:40],
+                               "model": str(reply.get("model") or "")[:40], "hidden": False}
+                    if updated != previous:
+                        with self.store.transaction():
+                            self.store.put("devices", id, updated)
+                        self.sessions.pop(id, None)
+                        self.poll_after[id] = 0
+                    discovered.append(id)
+            self.last_scan = {"count": len(discovered), "time": time()}
+            self.changed()
+        await asyncio.gather(*(self.poll(id) for id in discovered if self.poll_after.get(id, 0) <= monotonic()))
+        return self.last_scan
+
+    async def read_locked(self, id):
+        device = self.device(id)
+        if not device:
+            raise ValueError("המזגן אינו רשום")
+        session = self.sessions.get(id)
+        if not session:
+            session = await lan.Session.connect(id, device["ip"], device["version"])
+            self.sessions[id] = session
+        fields = await session.read()
+        state = lan.normalized(fields)
+        last_seen = time()
+        prior = self.current.get(id, {})
+        info = {"online": True, "state": state, "last_seen": last_seen, "version": session.version}
+        self.current[id] = info
+        self.failures[id] = 0
+        self.poll_after[id] = monotonic() + 3
+        saved = self.store.get("devices", id)
+        if state != saved.get("last_state") or last_seen - (saved.get("last_seen") or 0) >= 60:
+            with self.store.transaction():
+                self.store.put("devices", id, {**saved, "last_seen": last_seen, "last_state": state})
+        if not prior.get("online") or prior.get("state") != state:
+            self.changed()
+        return fields
+
+    def offline(self, id):
+        self.sessions.pop(id, None)
+        previous = self.current.get(id, {})
+        self.current[id] = {**previous, "online": False}
+        self.failures[id] += 1
+        self.poll_after[id] = monotonic() + min(45, 3 * 2 ** min(self.failures[id], 4))
+        if previous.get("online"):
+            self.changed()
+
+    async def poll(self, id):
+        async with self.locks[id], self.io:
+            if self.poll_after.get(id, 0) > monotonic():
+                return
+            try:
+                await self.read_locked(id)
+            except lan.ERRORS:
+                self.offline(id)
+
+    async def poll_loop(self):
+        while True:
+            await asyncio.gather(*(self.poll(d["id"]) for d in self.devices()
+                                   if self.poll_after.get(d["id"], 0) <= monotonic()))
+            await asyncio.sleep(.5)
+
+    async def discovery_loop(self):
+        while True:
+            try:
+                await self.scan()
+            except lan.ERRORS as error:
+                LOG.warning("LAN discovery failed: %s", type(error).__name__)
+            await asyncio.sleep(25 if any(d["online"] is False for d in self.devices()) else 45)
+
+    async def command(self, id, action, guard=None):
+        validate_action(action)
+        if guard is None:
+            self.generations[id] = self.generations.get(id, 0) + 1
+        async with self.locks[id], self.io:
+            try:
+                # Verify the identity before a command if the session needs to be rebound.
+                if not self.sessions.get(id) or not self.current.get(id, {}).get("online"):
+                    await self.read_locked(id)
+            except lan.ERRORS:
+                self.offline(id)
+                return "offline"
+            device = self.device(id)
+            if not device or not action.keys() <= set(device["capabilities"]):
+                return "unsupported"
+            if guard and not guard():
+                return "canceled"
+            fields = {lan.FIELDS[k][0]: v for k, v in action.items()}
+            if "SwhSlp" in fields and "sleep_mode" in device["state"]:
+                fields["SlpMod"] = fields["SwhSlp"]
+            if "SetTem" in fields and "fraction" in device["state"]:
+                fields["TemRec"] = 0
+            try:
+                await self.sessions[id].write(fields)
+            except lan.ERRORS:
+                # A lost acknowledgement does not establish whether the write reached the device.
+                pass
+            for delay in (0, .35):
+                await asyncio.sleep(delay)
+                try:
+                    reported = await self.read_locked(id)
+                    if all(reported.get(k) == v for k, v in fields.items()):
+                        return "verified"
+                except lan.ERRORS:
+                    self.offline(id)
+                    break
+            return "unverified"
+
+    async def manual(self, id, action):
+        receipt_id = str(uuid4())
+        receipt = {"id": receipt_id, "device": id, "time": time(), "action": action,
+                   "name": "שליטה ידנית", "status": "sending"}
+        with self.store.transaction():
+            self.store.record(receipt_id, receipt)
+        result = await self.command(id, action)
+        with self.store.transaction():
+            self.store.record(receipt_id, {**receipt, "status": result})
+        self.changed()
+        return {"device": id, "status": result}

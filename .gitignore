@@ -1,0 +1,7 @@
+/.venv/
+/dist/
+/build/
+/node_modules/
+/artifacts/
+__pycache__/
+*.spec
