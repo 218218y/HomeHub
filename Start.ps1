@@ -12,6 +12,7 @@ function Test-Lighting {
 
 $mutex = New-Object Threading.Mutex($false, 'Local\YeelightDiagnosticsStart')
 $acquired = $false
+$process = $null
 try {
     try { $acquired = $mutex.WaitOne(10000) }
     catch [Threading.AbandonedMutexException] { $acquired = $true }
@@ -22,8 +23,13 @@ try {
         $data = Join-Path $env:LOCALAPPDATA 'YeelightDiagnostics'
         New-Item -ItemType Directory -Force -Path $data | Out-Null
         $entry = Join-Path $PSScriptRoot 'run.py'
-        $process = Start-Process -FilePath $python -ArgumentList ('"{0}"' -f $entry) -WorkingDirectory $PSScriptRoot `
-            -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $data 'startup.log')
+        $start = New-Object Diagnostics.ProcessStartInfo
+        $start.FileName = $python
+        $start.WorkingDirectory = $PSScriptRoot
+        $start.Arguments = '"{0}" --background' -f $entry
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $process = [Diagnostics.Process]::Start($start)
         $ready = $false
         for ($attempt = 0; $attempt -lt 20; $attempt++) {
             if (Test-Lighting) { $ready = $true; break }
@@ -35,6 +41,7 @@ try {
 } finally {
     if ($acquired) { $mutex.ReleaseMutex() }
     $mutex.Dispose()
+    if ($process) { $process.Dispose() }
 }
 
 if (!$NoBrowser) { Start-Process $url }

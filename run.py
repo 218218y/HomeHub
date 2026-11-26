@@ -2,9 +2,11 @@ import argparse
 import asyncio
 import hmac
 import json
+import logging
 import os
 import secrets
 import sys
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from time import monotonic
 
@@ -133,6 +135,7 @@ def main():
     parser = argparse.ArgumentParser(description="Local Yeelight diagnostics")
     parser.add_argument("--port", type=int, default=PORT)
     parser.add_argument("--data", type=Path, help="Path to the lighting SQLite database")
+    parser.add_argument("--background", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--diagnose", action="store_true", help="Print a hardware report as JSON")
     parser.add_argument("--ip", help="Probe one private IPv4 address")
     parser.add_argument("--verify-brightness", metavar="DEVICE_ID",
@@ -149,8 +152,15 @@ def main():
     else:
         if args.ip:
             parser.error("--ip requires --diagnose or --verify-brightness")
+        settings = {}
+        if args.background:
+            directory = Path(os.environ["LOCALAPPDATA"]) / "YeelightDiagnostics"
+            directory.mkdir(parents=True, exist_ok=True)
+            handler = RotatingFileHandler(directory / "startup.log", maxBytes=262144, backupCount=1, encoding="utf-8")
+            logging.basicConfig(level=logging.INFO, handlers=[handler])
+            settings = {"log_config": None}
         uvicorn.run(create_app(args.port, args.data), host="127.0.0.1", port=args.port, proxy_headers=False,
-                    access_log=False, timeout_keep_alive=5, limit_concurrency=32, ws_max_size=2048)
+                    access_log=False, timeout_keep_alive=5, limit_concurrency=32, ws_max_size=2048, **settings)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@ param()
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$common = Join-Path (Split-Path -Parent $root) 'dreame\packages\local_home'
+$common = Join-Path $root 'packages\local_home'
 $python = Join-Path $root '.venv\Scripts\python.exe'
 $release = Join-Path $root 'dist'
 $work = Join-Path $root 'build'

@@ -14,12 +14,11 @@
 
 בגרסה הניידת חלצו את כל ה־ZIP והפעילו את HomeLighting.exe. המנוע פתוח כל עוד התהליך פעיל. אפשר לפתוח את [דף התאורה](http://127.0.0.1:38734/) מכל דפדפן באותו מחשב.
 
-ההרצה מתוך קוד המקור מופעלת מ־Start.cmd. המפעיל של מרכז הבית מנסה להפעיל אותה ברקע. דרושים Python 3.14 והחבילה המשותפת מתיקיית דרימי.
+ההרצה השקטה מתוך קוד המקור מופעלת מ־`StartHidden.vbs`. במחשב עם Home Hub אפשר לבחור באריח **תאורה**. להתקנה מתיקיית המקור נדרש Python 3.14. חבילת התזמונים המשותפת מצורפת בגרסה מקומית תחת `packages/local_home`.
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt ..\dreame\packages\local_home
-.\Start.cmd
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt .\packages\local_home
 ```
 
 חשבון Windows רגיל יכול להפעיל רכיב השגחה לאחר הכניסה באמצעות Set-Startup.ps1 -Enable. הפרמטר -Disable משהה את משימת האתחול. המופע הקיים בסביבת המשתמש הוגדר עם רכיב ההשגחה.
