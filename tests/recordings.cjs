@@ -40,6 +40,13 @@ const executablePath = process.env.BROWSER_PATH || [
     await page.locator('#review-time').fill('10:12:30');
     await page.locator('#review-show').click();
     await page.locator('.recording-total').getByText('1:00').waitFor();
+    const playbackButton = page.locator('.recording-play');
+    assert.equal(await playbackButton.getAttribute('aria-label'), 'השהה');
+    await playbackButton.click();
+    assert.equal(await playbackButton.getAttribute('aria-label'), 'נגן');
+    assert.equal(await playbackButton.locator('use').getAttribute('href'), '/assets/icons.svg#play');
+    await playbackButton.click();
+    await page.getByText('הקטע אינו זמין. רעננו את רשימת ההקלטות ונסו שוב.').waitFor();
     const speed = page.getByLabel('מהירות צפייה');
     assert.equal(await speed.inputValue(), '1');
     for (const rate of ['0.5', '4', '16']) {
@@ -49,8 +56,7 @@ const executablePath = process.env.BROWSER_PATH || [
     assert.deepEqual(queryTimes, [lookup]);
     assert.equal(await page.locator('.recording-progress input').inputValue(), '8');
     assert.equal(await page.locator('#review-position').textContent(), '10:12:30');
-    const playbackButton = page.locator('.recording-play');
-    assert.equal(await playbackButton.getAttribute('aria-label'), 'השהה');
+    assert.equal(await playbackButton.getAttribute('aria-label'), 'נגן');
     const iconUpdates = await playbackButton.evaluate(async button => {
       let changes = 0;
       const video = document.querySelector('.archive-screen video');
@@ -62,8 +68,6 @@ const executablePath = process.env.BROWSER_PATH || [
       return changes;
     });
     assert.equal(iconUpdates, 0);
-    await playbackButton.click();
-    assert.equal(await playbackButton.getAttribute('aria-label'), 'נגן');
     assert.equal(await playbackButton.locator('use').getAttribute('href'), '/assets/icons.svg#play');
     await page.locator('#review-camera').selectOption(ids[1]);
     await page.getByText('אין הקלטה במצלמה הזו ברגע שנבחר.').waitFor();

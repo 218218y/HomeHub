@@ -11,6 +11,7 @@ import (
 
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/h264/annexb"
+	"github.com/AlexxIT/go2rtc/pkg/iso"
 	"github.com/AlexxIT/go2rtc/pkg/mp4"
 	"github.com/AlexxIT/go2rtc/pkg/opus"
 	"github.com/AlexxIT/go2rtc/pkg/pcm"
@@ -34,6 +35,7 @@ type sessionCommand struct {
 	Start     int64             `json:"start"`
 	Duration  int64             `json:"duration"`
 	Offset    int64             `json:"offset"`
+	Speed     int               `json:"speed"`
 	Following []recordings.Clip `json:"following"`
 	context   context.Context
 }
@@ -66,6 +68,36 @@ type sessionMux struct {
 	audioTime    uint32
 	needKey      bool
 	runEnd       int64
+	fast         fastVideo
+}
+
+// Xiaomi omits interframes during accelerated reads. Keep the recording's
+// clock across those gaps, and give each sample the time up to the next one.
+type fastVideo struct {
+	rate     int
+	sample   []byte
+	key      bool
+	origin   int64
+	cursor   int64
+	sequence uint32
+}
+
+func (f *fastVideo) flush(w mediaOutput, id uint32, end int64) {
+	if f.sample == nil || end <= f.cursor {
+		return
+	}
+	scale := func(pts int64) uint64 { return uint64((pts - f.origin) * 90 / int64(f.rate)) }
+	start, finish := scale(f.cursor), scale(end)
+	flags := uint32(iso.SampleVideoNonIFrame)
+	if f.key {
+		flags = iso.SampleVideoIFrame
+	}
+	f.sequence++
+	movie := iso.NewMovie(1024 + len(f.sample))
+	movie.WriteMovieFragment(f.sequence, 1, uint32(finish-start), uint32(len(f.sample)), flags, start, 0)
+	movie.WriteData(f.sample)
+	w.send(packetMedia, id, movie.Bytes())
+	f.sample = nil
 }
 
 func (m *sessionMux) feed(w mediaOutput, id uint32, frame *stream.Frame, pts int64) {
@@ -103,12 +135,22 @@ func (m *sessionMux) feed(w mediaOutput, id uint32, frame *stream.Frame, pts int
 		typeLine := mp4.ContentType(tracks)
 		if id != 0 {
 			typeLine += "\t" + strconv.FormatInt(pts, 10)
-			if m.runEnd > 0 {
+			if m.runEnd > 0 || m.fast.rate > 1 {
 				typeLine += "\t" + strconv.FormatInt(m.runEnd, 10)
+			}
+			if m.fast.rate > 1 {
+				typeLine += "\t" + strconv.Itoa(m.fast.rate)
+				m.fast.origin = pts
 			}
 		}
 		w.send(packetFormat, id, []byte(typeLine))
 		w.send(packetMedia, id, init)
+	}
+	if m.fast.rate > 1 {
+		m.fast.flush(w, id, pts)
+		m.fast.sample, m.fast.key, m.fast.cursor = sample, frame.Keyframe, pts
+		m.needKey, m.previous = false, pts
+		return
 	}
 	delta := pts - m.previous
 	if m.needKey || delta <= 0 || delta > 300 {
@@ -193,6 +235,7 @@ type sessionRecording struct {
 	lastWire     videoCursor
 	nextClip     int64
 	lastVideoAt  time.Time
+	fastTail     int64
 }
 
 type timedFrame struct {
@@ -240,7 +283,7 @@ func (r *sessionRecording) setFollowing(clips []recordings.Clip) {
 func (r *sessionRecording) segmentEnd() int64 { return r.clock.begin + r.clock.length - r.origin }
 
 func (r *sessionRecording) advance(frame *stream.Frame, previous int64) (int64, bool) {
-	if len(r.following) == 0 || previous < r.segmentEnd()-1800 {
+	if len(r.following) == 0 || previous < r.segmentEnd()-max(1800, r.fastTail) {
 		return 0, false
 	}
 	next := r.following[0]
@@ -249,7 +292,7 @@ func (r *sessionRecording) advance(frame *stream.Frame, previous int64) (int64, 
 	if absolute {
 		pts -= next.Start * 1000
 	}
-	if pts < 0 || pts > 1800 || pts >= int64(next.Duration)*1000 {
+	if pts < 0 || pts > max(1800, r.fastTail) || pts >= int64(next.Duration)*1000 {
 		return 0, false
 	}
 	if absolute && frame.PTS < r.clock.begin+r.clock.length-1500 {
@@ -285,6 +328,9 @@ func (r *sessionRecording) latestVideoPTS() int64 {
 // emitting the MP4 init, give a late audio track a bounded chance to appear.
 func (r *sessionRecording) accept(out mediaOutput, frame *stream.Frame) (boundary bool) {
 	if frame.Kind == stream.KindAudio {
+		if r.mux.fast.rate > 1 {
+			return false
+		}
 		pts := frame.PTS
 		if pts >= epochMillis {
 			pts -= r.clock.begin
@@ -352,7 +398,7 @@ func (r *sessionRecording) accept(out mediaOutput, frame *stream.Frame) (boundar
 	}
 	r.queued = append(r.queued, timedFrame{frame, pts})
 	r.queuedBytes += len(frame.Data)
-	if r.mux.audioCodec != nil || r.queuedBytes >= 2*1024*1024 ||
+	if r.mux.fast.rate > 1 || r.mux.audioCodec != nil || r.queuedBytes >= 2*1024*1024 ||
 		pts-r.queued[0].pts >= 500 || time.Since(r.firstVideoAt) >= 600*time.Millisecond {
 		r.flushVideo(out)
 	}
@@ -381,6 +427,27 @@ func planArchiveSeek(model string, offset, duration int64) archiveSeek {
 	default:
 		return archiveSeek{}
 	}
+}
+
+func archiveReadSeek(model string, offset, duration int64, speed int) archiveSeek {
+	seek := planArchiveSeek(model, offset, duration)
+	if speed > 1 && seek.known {
+		// A fast camera may start at the next sampled keyframe, so allow
+		// preroll before the requested instant and a wider arrival window.
+		seek.seconds = max(0, offset/1000-13)
+		seek.first = seek.seconds*1000 - 4000
+		seek.last = seek.seconds*1000 + 13000
+	}
+	return seek
+}
+
+func archiveReadSpeed(model string, speed int) int {
+	// The HLC7 jumps across indexed files at 16× and sends regular-speed
+	// frames at 4×. Use its full recording and accelerate after buffering.
+	if model == "isa.camera.hlc7" || (speed != 4 && speed != 16) {
+		return 1
+	}
+	return speed
 }
 
 func serveSession(session *stream.Session, model string, channel uint32, review bool, input *json.Decoder, stdout io.Writer) {
@@ -494,7 +561,7 @@ func serveSession(session *stream.Session, model string, channel uint32, review 
 		}
 	}
 	finishRecording := func() {
-		if playing.mux.previous < playing.segmentEnd()-1500 {
+		if playing.mux.previous < playing.segmentEnd()-max(1500, playing.fastTail) {
 			// The HLC7 can omit the tail of a segment when reading the
 			// card. Restart the next indexed file on the existing session.
 			if playing.nextClip > 0 && playing.mux.previous >= playing.segmentEnd()-8000 {
@@ -504,6 +571,7 @@ func serveSession(session *stream.Session, model string, channel uint32, review 
 			finish("clipIncomplete", 0)
 			return
 		}
+		playing.mux.fast.flush(w, playing.id, playing.segmentEnd())
 		next := playing.nextClip
 		if len(playing.following) > 0 {
 			next = playing.following[0].Start
@@ -521,7 +589,7 @@ func serveSession(session *stream.Session, model string, channel uint32, review 
 			// firmware produced when auto-advancing after a native seek.
 			end = cmd.Start + cmd.Duration
 		}
-		reply, err := session.PlayArchive(cmd.context, cmd.Start, end, seek.seconds, lenses)
+		reply, err := session.PlayArchive(cmd.context, cmd.Start, end, seek.seconds, cmd.Speed, lenses)
 		if err != nil {
 			switch {
 			case errors.Is(err, context.Canceled):
@@ -541,6 +609,15 @@ func serveSession(session *stream.Session, model string, channel uint32, review 
 			duration = int64(reply.Duration)
 		}
 		current := newRecording(cmd.ID, cmd.Start, duration, lastLive, priorClip)
+		if cmd.Speed > 1 {
+			current.mux.fast.rate = cmd.Speed
+			// Allow an omitted GOP and the index's whole-second precision.
+			current.fastTail = 5200
+			if cmd.Speed == 16 && (model == "mxiang.camera.moc006" || model == "mxiang.camera.c500os") {
+				// These cameras' 16× scan sends one keyframe per four GOPs.
+				current.fastTail = 12500
+			}
+		}
 		if model == "isa.camera.hlc7" && len(cmd.Following) > 0 {
 			current.nextClip = cmd.Following[0].Start
 		} else {
@@ -608,12 +685,13 @@ func serveSession(session *stream.Session, model string, channel uint32, review 
 				// clip. Only arm another when leaving this recording.
 				resumeFrom = time.Time{}
 				cancelPending = time.Time{}
+				cmd.Speed = archiveReadSpeed(model, cmd.Speed)
 				playRequest = cmd
-				seek := planArchiveSeek(model, cmd.Offset, cmd.Duration)
+				seek := archiveReadSeek(model, cmd.Offset, cmd.Duration, cmd.Speed)
 				var failure string
 				playing, failure = beginRecording(cmd, seek)
 				if failure == "clipMissing" && seek.seconds > 0 {
-					playing, failure = beginRecording(cmd, planArchiveSeek(model, 0, cmd.Duration))
+					playing, failure = beginRecording(cmd, archiveReadSeek(model, 0, cmd.Duration, cmd.Speed))
 				}
 				if failure == "cameraCancelled" {
 					cancelPlayback(cmd.ID)
@@ -668,7 +746,7 @@ func serveSession(session *stream.Session, model string, channel uint32, review 
 						outgoing = playing.lastWire
 					}
 					var failure string
-					playing, failure = beginRecording(playRequest, planArchiveSeek(model, 0, playRequest.Duration))
+					playing, failure = beginRecording(playRequest, archiveReadSeek(model, 0, playRequest.Duration, playRequest.Speed))
 					if playing != nil {
 						continue
 					}

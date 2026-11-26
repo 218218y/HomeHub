@@ -75,7 +75,18 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
     radial-gradient(ellipse at 82% 23%, #24201d99, transparent 47%),
     radial-gradient(ellipse at 17% 48%, #1a283044, transparent 45%), var(--page);
 }
-.home-main { max-width: 1380px; margin-inline: auto; padding: clamp(14px, 2.5vw, 28px) 26px 44px; }
+.home-main {
+  max-width: 1380px; min-height: 100dvh; margin-inline: auto;
+  padding: clamp(14px, 2.5vw, 28px) 26px max(16px, env(safe-area-inset-bottom));
+  display: flex; flex-direction: column; gap: 16px;
+}
+.home-tools { margin-block-start: auto; display: flex; justify-content: flex-end; }
+.home-tools .theme-toggle {
+  width: 44px; min-height: 44px; border-radius: 50%;
+  background: var(--surface); color: var(--accent); border-color: var(--edge);
+  box-shadow: 0 4px 14px #15191e1c;
+}
+.home-tools .theme-toggle:hover:not(:disabled) { color: var(--accent); }
 .apps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: clamp(12px, 2vw, 24px); }
 .app-card {
   display: flex; flex-direction: column; overflow: hidden;
@@ -175,6 +186,19 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
 .app-copy { min-width: 0; }
 .app-copy h2 { margin: 0 0 5px; font-size: clamp(21px, 2.25vw, 32px); letter-spacing: -.04em; line-height: 1.03; text-align: right; }
 .app-copy p { margin: 0; font-size: clamp(12px, 1.4vw, 15px); color: var(--muted); }
+
+:root[data-theme="light"] .home-page {
+  background: radial-gradient(ellipse at 82% 23%, #eddbc5a6, transparent 47%),
+    radial-gradient(ellipse at 17% 48%, #dce7e8a8, transparent 45%), var(--page);
+}
+:root[data-theme="light"] .app-card { background: var(--surface); border-color: var(--edge); }
+:root[data-theme="light"] .app-card:hover { border-color: var(--accent); }
+:root[data-theme="light"] .app-arrow { color: var(--muted); border-color: var(--edge); }
+:root[data-theme="light"] .app-icon { color: #895021; background: #f4e7d8; border-color: #eedcc9; }
+:root[data-theme="light"] .app-vacuum .app-icon { color: #345e65; background: #e1eff0; border-color: #d4e5e6; }
+:root[data-theme="light"] .app-climate .app-icon { color: #315e4e; background: #e1eee6; border-color: #d4e6db; }
+:root[data-theme="light"] .app-lighting .app-icon { color: #8b5050; background: #f4e5e3; border-color: #ebd8d5; }
+:root[data-theme="light"] .app-switcher .app-icon { color: #4b623c; background: #e9efdd; border-color: #dfe7d0; }
 
 .cameras-main { max-width: 1640px; margin-inline: auto; padding: 12px clamp(14px, 3.9vw, 54px) 44px; }
 .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: flex-end; }
@@ -488,6 +512,7 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
   background: var(--tag); color: var(--accent); border-color: var(--edge);
 }
 :root[data-theme="light"] :is(.button:not(.primary), .icon-button):hover:not(:disabled) { background: var(--control-hover); }
+:root[data-theme="light"] .home-tools .theme-toggle { color: var(--accent); }
 :root[data-theme="light"] :is(.layout-select option, .view-options select, .save-layout input, .archive-day-rail, .day-rail-dates button,
   .calendar-days button, .archive-timeline button, .archive-list button:hover) { background: var(--raised); color: var(--text); border-color: var(--edge); }
 :root[data-theme="light"] :is(.calendar-days button, .archive-timeline button, .day-rail-dates button)[aria-pressed="true"] {

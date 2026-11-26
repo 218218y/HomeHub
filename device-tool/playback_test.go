@@ -3,12 +3,46 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/binary"
 	"strings"
 	"testing"
 
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/recordings"
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/stream"
 )
+
+func TestFastRecordingPreservesSparseFrameAndSegmentTime(t *testing.T) {
+	const start = 1794434100
+	clip := newRecording(1, start, 60, 720000, 0)
+	clip.mux.fast.rate = 16
+	clip.fastTail = 12500
+	clip.setFollowing([]recordings.Clip{{Start: start + 60, Duration: 60}})
+	pts, ok := clip.advance(&stream.Frame{Keyframe: true, PTS: 9000}, 57000)
+	if !ok || pts != 69000 {
+		t.Fatalf("sparse keyframe at the next segment mapped to (%d, %v)", pts, ok)
+	}
+
+	clip.mux.fast.origin = 9000
+	clip.mux.fast.cursor = 57000
+	clip.mux.fast.key = true
+	clip.mux.fast.sample = []byte{0, 0, 0, 1, 0x65}
+	var data bytes.Buffer
+	clip.mux.fast.flush(&recordingOutput{writer: &data}, 1, pts)
+	boxes := data.Bytes()
+	tfdt, tfhd := bytes.Index(boxes, []byte("tfdt")), bytes.Index(boxes, []byte("tfhd"))
+	if tfdt < 0 || tfhd < 0 {
+		t.Fatal("missing fMP4 timing")
+	}
+	if decodeTime := binary.BigEndian.Uint64(boxes[tfdt+8:]); decodeTime != 3*90000 {
+		t.Errorf("decode time = %d", decodeTime)
+	}
+	if duration := binary.BigEndian.Uint32(boxes[tfhd+12:]); duration != 67500 {
+		t.Errorf("sample duration = %d", duration)
+	}
+	if got := archiveReadSpeed("isa.camera.hlc7", 16); got != 1 {
+		t.Errorf("HLC7 must use full recording, got a camera speed of %d", got)
+	}
+}
 
 func TestContinuousRecordingClock(t *testing.T) {
 	const start = 1794434100

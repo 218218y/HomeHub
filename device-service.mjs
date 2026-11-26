@@ -177,12 +177,13 @@ function archiveOutput(res, headers, framed, receipt) {
     get offset() { return offset; },
     get type() { return format; },
     format(line, requestedEnd) {
-      const [type, firstFrame = '0', declaredEnd] = line.split('\t');
+      const [type, firstFrame = '0', declaredEnd, speed] = line.split('\t');
       if (!videoType.test(type) || res.headersSent) throw new DeviceError('clipIncomplete');
       format = type;
       offset = /^\d{1,6}$/.test(firstFrame) ? firstFrame : '0';
       const runEnd = /^\d{1,10}$/.test(declaredEnd ?? '') && Number(declaredEnd) <= requestedEnd ? declaredEnd : null;
       const timing = { ...headers, 'X-Camera-Start-Offset': offset,
+        ...(/^(4|16)$/.test(speed) ? { 'X-Camera-Media-Speed': speed } : {}),
         ...(runEnd ? { 'X-Camera-Run-End': runEnd } : {}) };
       res.writeHead(200, framed ? { ...timing, 'Content-Type': 'application/octet-stream', 'X-Camera-Video-Type': type }
         : { ...timing, 'Content-Type': type });
@@ -354,6 +355,8 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
       signal.addEventListener('abort', shutdown, { once: true });
       sessions.set(target.group, {
         id, owner, signal,
+        archiveSpeed: undefined,
+        archiveInterrupted: false,
         get closing() { return stopping || signal.aborted; },
         command(operation, fields, signal, onData) {
           return new Promise((resolve, reject) => {
@@ -615,6 +618,9 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
         }
         if (req.method !== 'GET') throw new DeviceError('invalidRequest', 405);
         const continuous = url.searchParams.get('continuous') === '1' && url.searchParams.get('stream') === '1';
+        const speedText = url.searchParams.get('speed') ?? '1';
+        if (!/^(1|4|16)$/.test(speedText)) throw new DeviceError('invalidRequest', 400);
+        const speed = Number(speedText);
         const offsetText = url.searchParams.get('offset') ?? '0';
         if (!/^\d{1,6}$/.test(offsetText) || Number(offsetText) >= clip.duration * 1000) {
           throw new DeviceError('invalidRequest', 400);
@@ -628,18 +634,28 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
         await archiveTurn(target.group, abort.signal, async () => {
           const current = sessions.get(target.group);
           abort.signal.throwIfAborted();
-          const capture = !continuous && !offset ? await files.begin(key) : null;
+          const capture = speed === 1 && !continuous && !offset ? await files.begin(key) : null;
           let continuation;
           try {
             if (current?.id === id && current.owner === owner && !current.closing) {
+              // Frames can still arrive from a cancelled camera stream. A
+              // new transport isolates the clocks when changing scan modes
+              // or restarting an interrupted fast scan.
+              if (current.archiveSpeed !== undefined && (current.archiveSpeed !== speed ||
+                  (speed > 1 && current.archiveInterrupted))) throw new DeviceError('sessionExpired', 410);
+              current.archiveSpeed = speed;
               const run = continuous ? archiveRun(index, clip) : null;
-              continuation = await current.command('play', { start, duration: clip.duration, offset, following: run?.following }, abort.signal, (kind, part) => {
-                if (kind === 'F') { output.format(part.toString('ascii'), run?.end); return; }
-                if (kind !== 'M') return;
-                if (res.writableLength > mediaQueueLimit || res.destroyed) throw new DeviceError('cameraUnavailable');
-                output.media(part);
-                capture?.append(part);
-              });
+              try {
+                continuation = await current.command('play', { start, duration: clip.duration, offset, speed, following: run?.following }, abort.signal, (kind, part) => {
+                  if (kind === 'F') { output.format(part.toString('ascii'), run?.end); return; }
+                  if (kind !== 'M') return;
+                  if (res.writableLength > mediaQueueLimit || res.destroyed) throw new DeviceError('cameraUnavailable');
+                  output.media(part);
+                  capture?.append(part);
+                });
+              } finally {
+                current.archiveInterrupted = abort.signal.aborted;
+              }
             } else {
               if (owner) throw new DeviceError('sessionExpired', 410);
               await exclusive(target, abort.signal, async () => {

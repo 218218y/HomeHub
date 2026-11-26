@@ -59,6 +59,9 @@ async function consumerCounts(names) {
     assert.equal(await page.locator('.home-title, .sitebar').count(), 0);
     assert.ok((await page.locator('.app-camera').boundingBox()).y < 40);
     assert.equal(await page.locator('.app-vacuum').getAttribute('href'), 'http://127.0.0.1:38731/');
+    await page.getByRole('button', { name: 'מעבר למצב בהיר' }).click();
+    await page.reload();
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
     if (process.env.CAMERA_CAPTURE_LAYOUT) {
       await page.waitForFunction(() => document.querySelector('#camera-count').textContent.includes('וידאו'));
       await page.screenshot({ path: path.join(os.tmpdir(), 'camera-hub-home.png') });
@@ -68,7 +71,8 @@ async function consumerCounts(names) {
     assert.equal(await page.locator('h1, #camera-summary, .back-link').count(), 0);
     const toolbar = page.locator('.sitebar .toolbar');
     assert.equal(await toolbar.locator('button:visible, select:visible').count(), 6);
-    assert.equal(await toolbar.getByRole('button', { name: 'מעבר למצב בהיר' }).isVisible(), true);
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+    await toolbar.getByRole('button', { name: 'מעבר למצב כהה' }).click();
     assert.ok((await page.locator('.camera-card').first().boundingBox()).y < 85);
     assert.ok((await toolbar.boundingBox()).x < (await page.getByRole('link', { name: 'דף הבית' }).boundingBox()).x);
     if (process.env.CAMERA_CAPTURE_LAYOUT) {

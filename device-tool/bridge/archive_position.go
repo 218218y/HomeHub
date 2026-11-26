@@ -13,7 +13,7 @@ import (
 
 // PlayArchive opens the indexed clip, optionally around a keyframe offset in
 // seconds. Match replies by ID so a cancelled seek cannot answer a later one.
-func (s *Session) PlayArchive(ctx context.Context, start, end, offset int64, lenses []int) (recordings.Status, error) {
+func (s *Session) PlayArchive(ctx context.Context, start, end, offset int64, speed int, lenses []int) (recordings.Status, error) {
 	id := s.nextPlaybackID()
 	body := recordings.PlaybackRequest(id, start, end, lenses)
 	if offset > 0 {
@@ -24,6 +24,16 @@ func (s *Session) PlayArchive(ctx context.Context, start, end, offset int64, len
 			zeros := "[" + strings.Repeat("0,", len(lenses)-1) + "0]"
 			values := "[" + strings.Repeat(value+",", len(lenses)-1) + value + "]"
 			body = strings.Replace(body, `"offset":`+zeros, `"offset":`+values, 1)
+		}
+	}
+	if speed > 1 {
+		value := strconv.Itoa(speed)
+		if len(lenses) == 0 {
+			body = strings.Replace(body, `"speed":1`, `"speed":`+value, 1)
+		} else {
+			ones := "[" + strings.Repeat("1,", len(lenses)-1) + "1]"
+			values := "[" + strings.Repeat(value+",", len(lenses)-1) + value + "]"
+			body = strings.Replace(body, `"speed":`+ones, `"speed":`+values, 1)
 		}
 	}
 	drain(s.replyFeed)
