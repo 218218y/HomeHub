@@ -15,8 +15,9 @@ export type Display = {
   theme: 'system' | 'dark' | 'light'; layout: 'cards' | 'list'; size: 'normal' | 'small' | 'large';
   sort: 'manual' | 'area' | 'favorite'; order: string[]; network: string | null;
 };
+export type Health = { running: boolean; components: Record<string, { state: string; last_progress?: number | null; failures?: number }> };
 export type Overview = { devices: Device[]; schedules: Schedule[]; groups: Group[]; display: Display;
-  discovery: { count: number; time: number } | null };
+  discovery: { count: number; time: number } | null; health: Health | null; history: Receipt[] };
 export type Result = { device: string; status: string };
 export type Receipt = Result & { id: string; schedule?: string; name: string; time: number; action: Action };
 export type Diagnostic = {

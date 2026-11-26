@@ -20,6 +20,9 @@ try {
     catch [Threading.AbandonedMutexException] { $locked = $true }
     if (!$locked) { throw 'A climate launch is already in progress.' }
     if (!(Test-Climate)) {
+        if (Get-NetTCPConnection -State Listen -LocalPort 38733 -ErrorAction SilentlyContinue) {
+            throw 'Port 38733 is already in use while climate health is unavailable.'
+        }
         $exe = Join-Path $PSScriptRoot 'dist\release\TadiranClimate\TadiranClimate.exe'
         if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Build the portable climate release first.' }
         $start = New-Object Diagnostics.ProcessStartInfo

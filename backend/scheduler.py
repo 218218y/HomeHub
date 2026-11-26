@@ -36,4 +36,5 @@ def conflicting(a, b):
 
 class Scheduler(SharedScheduler):
     def __init__(self, store, controller):
-        super().__init__(store, controller, actions_conflict)
+        super().__init__(store, controller, actions_conflict,
+                         is_shutdown=lambda action: action == {"power": 0})

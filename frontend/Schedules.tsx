@@ -1,6 +1,6 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { CalendarClock, CalendarDays, Copy, List, Pause, Play, Plus, SkipForward, Trash2 } from 'lucide-react';
-import { actionLabel, api, clock, days, fans, modes, status, sundayFirst, wallInput, type Device, type Receipt, type Rule, type Schedule } from './api';
+import { actionLabel, clock, days, fans, modes, status, sundayFirst, wallInput, type Device, type Receipt, type Rule, type Schedule } from './api';
 import { Modal } from './Controls';
 
 const kinds = { weekly: 'יומי או שבועי', once: 'חד־פעמי', range: 'טווח שעות', countdown: 'ספירה לאחור' } as const;
@@ -52,7 +52,7 @@ export function ScheduleEditor({ devices, initial, preset, close, save }: {
         kind: kind === 'countdown' ? 'once' : kind,
         days: kind === 'weekly' || kind === 'range' ? week : [],
         time: kind === 'weekly' || kind === 'range' ? start : null, end: kind === 'range' ? end : null,
-        at: kind === 'countdown' ? new Date(Date.now() + minutes * 60_000).toISOString() : kind === 'once' ? at : null,
+        at: kind === 'countdown' ? new Date(Date.now() + minutes * 60_000).toISOString() : kind === 'once' ? (initial?.at && at === localMoment(initial.at) ? initial.at : at) : null,
         enabled: initial?.enabled ?? true, paused_until: pause || null,
       });
     } catch (e) { setError(e instanceof Error ? e.message : 'השמירה נכשלה'); }
@@ -71,7 +71,7 @@ export function ScheduleEditor({ devices, initial, preset, close, save }: {
         </select></label>
         {(kind === 'weekly' || kind === 'range') && <label>{kind === 'range' ? 'שעת הפעלה' : 'שעה'}<input type="time" required value={start} onChange={e => setStart(e.target.value)} /></label>}
         {kind === 'range' && <label>שעת כיבוי<input type="time" required value={end} onChange={e => setEnd(e.target.value)} /></label>}
-        {kind === 'once' && <label>מועד בשעון ישראל<input type="datetime-local" required value={at} onChange={e => setAt(e.target.value)} /></label>}
+        {kind === 'once' && <label>מועד בשעון ישראל<input type="datetime-local" step="1" required value={at} onChange={e => setAt(e.target.value)} /></label>}
         {kind === 'countdown' && <label>בעוד כמה דקות<input type="number" min="1" max="1440" required value={minutes} onChange={e => setMinutes(Number(e.target.value))} /></label>}
       </div>
       {(kind === 'weekly' || kind === 'range') && <fieldset className="mode-picker"><legend>ימי חזרה</legend>
@@ -87,17 +87,15 @@ export function ScheduleEditor({ devices, initial, preset, close, save }: {
 }
 
 function localMoment(value: string) {
-  return (/[Z+]|T\d\d:\d\d.*-/.test(value) ? wallInput(new Date(value)) : value).slice(0, 16);
+  return (/[Z+]|T\d\d:\d\d.*-/.test(value) ? wallInput(new Date(value)) : value).slice(0, 19);
 }
 
-export function Schedules({ rows, devices, selected, select, edit, mutate }: {
-  rows: Schedule[]; devices: Device[]; selected: string; select: (id: string) => void;
+export function Schedules({ rows, history, devices, selected, select, edit, mutate }: {
+  rows: Schedule[]; history: Receipt[]; devices: Device[]; selected: string; select: (id: string) => void;
   edit: (item: Partial<Schedule>) => void; mutate: (path: string, method: string, body?: unknown) => void;
 }) {
   const [view, setView] = useState('list');
   const [filter, setFilter] = useState('all');
-  const [history, setHistory] = useState<Receipt[]>([]);
-  const [historyFailed, setHistoryFailed] = useState(false);
   const [remove, setRemove] = useState<Schedule | null>(null);
   const byDevice = rows.filter(s => !selected || s.devices.includes(selected));
   const visible = byDevice.filter(s => filter === 'all' || s.enabled === (filter === 'active'));
@@ -111,15 +109,6 @@ export function Schedules({ rows, devices, selected, select, edit, mutate }: {
     const { source: _source, ...clean } = rule as Rule & { source?: string };
     return clean;
   };
-  useEffect(() => {
-    let open = true;
-    const load = () => void api<Receipt[]>('/schedules/history').then(values => {
-      if (open) { setHistory(values); setHistoryFailed(false); }
-    }).catch(() => { if (open) setHistoryFailed(true); });
-    load();
-    const timer = window.setInterval(load, 6000);
-    return () => { open = false; window.clearInterval(timer); };
-  }, []);
   return <section className="interior">
     <div className="section-heading"><div><h1>מרכז התזמונים</h1><p>{byDevice.filter(s => s.enabled && s.next).length} פעילים · {byDevice.filter(s => !s.enabled).length} מושהים</p></div>
       <button className="primary" onClick={() => edit({})} disabled={!devices.length}><Plus size={18} />תזמון חדש</button></div>
@@ -152,7 +141,7 @@ export function Schedules({ rows, devices, selected, select, edit, mutate }: {
           <div className="row-actions">
             <button className="secondary" onClick={() => edit(s)}>עריכה</button>
             <button className="icon-button" title={s.enabled ? 'השהיה' : 'הפעלה'} aria-label={s.enabled ? 'השהיה' : 'הפעלה'} onClick={() => mutate(`/schedules/${s.id}`, 'PATCH', { ...rulesOnly(s), enabled: !s.enabled })}>{s.enabled ? <Pause size={17} /> : <Play size={17} />}</button>
-            <button className="icon-button" aria-label="דילוג חד־פעמי" title="דילוג חד־פעמי" disabled={!s.next || s.skipping} onClick={() => mutate(`/schedules/${s.id}/skip`, 'POST')}><SkipForward size={17} /></button>
+            <button className="icon-button" aria-label={s.skipping ? 'ביטול דילוג' : 'דילוג חד־פעמי'} title={s.skipping ? 'ביטול דילוג' : 'דילוג חד־פעמי'} disabled={!s.next && !s.skipping} onClick={() => mutate(`/schedules/${s.id}/skip`, 'POST')}><SkipForward size={17} /></button>
             <button className="icon-button" aria-label="שכפול" title="שכפול" onClick={() => edit({ ...rulesOnly(s), name: s.name + ' – עותק' })}><Copy size={17} /></button>
             <button className="icon-button" aria-label="מחיקת תזמון" title="מחיקה" onClick={() => setRemove(s)}><Trash2 size={17} /></button>
           </div>
@@ -161,7 +150,7 @@ export function Schedules({ rows, devices, selected, select, edit, mutate }: {
     </div>}
     {rows.length > 0 && <div className="row-actions batch"><button className="secondary" onClick={() => mutate('/schedule-batch?enabled=false', 'POST')}>השהיית כל התזמונים</button><button className="secondary" onClick={() => mutate('/schedule-batch?enabled=true', 'POST')}>הפעלת כל התזמונים</button></div>}
     <h2 className="history-heading" id="schedule-history">יומן ביצוע</h2>
-    {(historyFailed || !history.some(h => h.schedule)) && <p className="muted">{historyFailed ? 'היומן אינו זמין כרגע.' : 'אין עדיין ביצועי תזמונים ביומן.'}</p>}
+    {!history.length && <p className="muted">אין עדיין ביצועי תזמונים ביומן.</p>}
     <div className="history-list">{history.filter(h => h.schedule && (!selected || h.device === selected)).slice(0, 20).map(h =>
       <div key={h.id}><span>{h.name} · {names([h.device])}</span><small>{clock(h.time, true)}</small><strong data-status={h.status}>{status[h.status] || h.status}</strong></div>)}</div>
     {remove && <Modal title="מחיקת תזמון" close={() => setRemove(null)}><p>למחוק את ״{remove.name}״?</p>

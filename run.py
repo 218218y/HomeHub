@@ -8,6 +8,7 @@ from pathlib import Path
 
 import servicemanager
 import uvicorn
+from local_home.backup import backup_database
 import win32service
 import win32serviceutil
 
@@ -73,7 +74,12 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=PORT)
     parser.add_argument("--data", type=Path, default=Path(os.environ["LOCALAPPDATA"]) / "TadiranSmartClimate")
+    parser.add_argument("--backup-to", type=Path, help="Write an integrity-checked snapshot of the database and exit")
     args = parser.parse_args()
+    if args.backup_to:
+        source = args.data / "climate.sqlite3"
+        backup_database(source, args.backup_to)
+        return
     runtime(args.data, args.port)
 
 

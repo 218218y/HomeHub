@@ -9,6 +9,7 @@ from uuid import uuid4
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from local_home.supervision import Worker, service_health
 from pydantic import BaseModel, Field
 from starlette.websockets import WebSocketDisconnect
 
@@ -17,7 +18,7 @@ from .controller import Controller
 from .models import Action, DeviceDetails, Display, Group, Mac, Schedule, validate_action
 from .store import Store
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 COOKIE = "tadiran_climate_session"
 
 
@@ -37,7 +38,7 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
     limits = {}
     store: Store
     controller: Controller
-    tasks: list[asyncio.Task] = []
+    workers = []
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -46,14 +47,17 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
         controller = Controller(store)
         store.prune(time() - 90 * 86400)
         engine = scheduler.Scheduler(store, controller)
-        tasks.extend(asyncio.create_task(task()) for task in
-                     (controller.discovery_loop, controller.poll_loop, engine.run))
+        workers[:] = [
+            Worker("scheduler", engine.run, 5, controller.changed),
+            Worker("discovery", controller.discovery_loop, 90, controller.changed),
+            Worker("polling", controller.poll_loop, 45, controller.changed),
+        ]
         try:
             yield
         finally:
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            for worker in workers:
+                worker.task.cancel()
+            await asyncio.gather(*(worker.task for worker in workers), return_exceptions=True)
             store.db.close()
 
     app = FastAPI(title="Tadiran Smart Climate", version=VERSION, docs_url=None, redoc_url=None,
@@ -133,7 +137,8 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
     def snapshot():
         return {"devices": controller.devices(), "schedules": schedules(), "groups": groups(),
                 "display": store.get("settings", "display") or Display().model_dump(),
-                "discovery": controller.last_scan}
+                "discovery": controller.last_scan, "health": service_health(store, workers),
+                "history": [item for item in store.receipts() if "schedule" in item]}
 
     def save(table, id, body):
         with store.transaction():
@@ -142,8 +147,8 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
 
     @app.get("/api/health")
     async def health():
-        return {"version": VERSION, "timezone": "Asia/Jerusalem", "running": all(not task.done() for task in tasks),
-                "online": sum(d["online"] for d in controller.devices())}
+        return {"version": VERSION, "timezone": "Asia/Jerusalem", **service_health(store, workers),
+                "online": sum(d["online"] for d in controller.devices()), "websocket_clients": len(clients)}
 
     @app.get("/api/overview")
     async def overview():
@@ -171,11 +176,20 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
     @app.delete("/api/devices/{id}")
     async def hide_device(id: Mac):
         device(id)
+        controller.override(id)
         async with controller.locks[id]:
-            save("devices", id, {**store.get("devices", id), "hidden": True})
+            affected = []
+            with store.transaction():
+                store.put("devices", id, {**store.get("devices", id), "hidden": True})
+                for schedule_id, item in store.all("schedules").items():
+                    if id in item["devices"]:
+                        # Keep the rule and its associations so it can be reviewed and resumed.
+                        store.put("schedules", schedule_id, {**item, "enabled": False, "revision": str(uuid4())})
+                        affected.append(schedule_id)
             controller.sessions.pop(id, None)
             controller.current.pop(id, None)
-        return {"ok": True}
+        controller.changed()
+        return {"ok": True, "paused_schedules": affected}
 
     @app.patch("/api/devices/{id}/state")
     async def set_state(id: Mac, action: Action):
@@ -201,8 +215,9 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
 
     def validate_schedule(model, id=None, existing=None):
         item = scheduler.normalize(model)
-        if not all(store.get("devices", d) for d in item["devices"]) and existing is None:
-            raise HTTPException(404, "אחד המזגנים בתזמון לא נמצא")
+        if existing is None and (item["enabled"] or id is None):
+            if not all(controller.device(d) for d in item["devices"]):
+                raise HTTPException(404, "אחד המזגנים בתזמון אינו זמין ברשימת ההתקנים")
         peers = store.all("schedules") if existing is None else existing
         for other_id, other in peers.items():
             if other_id != id and scheduler.conflicting(item, other) and scheduler.next_run(other, time()):
@@ -237,7 +252,7 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
         run = scheduler.next_run(item, max(item["cursor"], time()))
         if not run:
             raise HTTPException(409, "אין ביצוע עתידי לדילוג")
-        save("schedules", id, {**item, "skip": run[0]})
+        save("schedules", id, {**item, "skip": None if item.get("skip") == run[0] else run[0]})
         return {"ok": True}
 
     @app.delete("/api/schedules/{id}")
@@ -300,8 +315,9 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
     @app.post("/api/groups/{id}/execute")
     async def execute_group(id: str, retry: list[Mac] | None = None):
         actions = saved_group(id)["actions"]
-        return await asyncio.gather(*(controller.manual(d, act) for d, act in actions.items()
-                                      if retry is None or d in retry))
+        async def run(d, action):
+            return await controller.manual(d, action) if controller.device(d) else {"device": d, "status": "unsupported"}
+        return await asyncio.gather(*(run(d, act) for d, act in actions.items() if retry is None or d in retry))
 
     @app.post("/api/power")
     async def bulk(action: Group):

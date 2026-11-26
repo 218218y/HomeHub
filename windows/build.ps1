@@ -21,9 +21,13 @@ try {
         }
     }
     if (-not (Test-Path -LiteralPath $python)) { py -3 -m venv (Join-Path $project '.venv'); CheckExit }
+    & $python (Join-Path $project 'packages/local_home/verify_snapshot.py')
+    CheckExit
     & $python -m pip install -r requirements.txt pyinstaller==6.22.3
     CheckExit
     & $python -m pip install (Join-Path $project 'packages/local_home')
+    CheckExit
+    $version = & $python -c 'from backend.app import VERSION; print(VERSION)'
     CheckExit
     & npm.cmd ci --prefer-offline --no-audit --no-fund
     CheckExit
@@ -41,6 +45,7 @@ try {
     $bundle = Join-Path $release 'TadiranClimate'
     $deliverables = @("$PSScriptRoot/install.ps1", "$PSScriptRoot/Install.cmd", "$PSScriptRoot/Uninstall.cmd", "$project/README.md", "$project/RESEARCH.md")
     Copy-Item $deliverables -Destination $bundle
+    Set-Content -LiteralPath (Join-Path $bundle 'release-version.txt') -Value $version -Encoding ASCII
     $licenses = Join-Path $bundle 'licenses'
     New-Item -ItemType Directory -Force -Path $licenses | Out-Null
     Copy-Item "$project/backend/ewpe/LICENSE" (Join-Path $licenses 'EWPE-Smart-MIT.txt')
@@ -52,7 +57,7 @@ try {
         }
     }
     New-Item -ItemType Directory -Force artifacts | Out-Null
-    Compress-Archive -Path $bundle -DestinationPath 'artifacts/TadiranSmartClimate-0.1.0-win-x64.zip' -Force
+    Compress-Archive -Path $bundle -DestinationPath ("artifacts/TadiranSmartClimate-{0}-win-x64.zip" -f $version) -Force
 }
 finally {
     if ($held) { $buildLock.ReleaseMutex() }

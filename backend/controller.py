@@ -18,6 +18,7 @@ class Controller:
         self.sessions = {}
         self.locks = defaultdict(asyncio.Lock)
         self.generations = {}
+        self.last_override = {}
         self.poll_after = {}
         self.failures = defaultdict(int)
         self.events = set()
@@ -74,7 +75,11 @@ class Controller:
         await asyncio.gather(*(self.poll(id) for id in discovered if self.poll_after.get(id, 0) <= monotonic()))
         return self.last_scan
 
-    async def read_locked(self, id):
+    def override(self, id):
+        self.generations[id] = self.generations.get(id, 0) + 1
+        self.last_override[id] = time()
+
+    async def read_locked(self, id, *, external=True):
         device = self.device(id)
         if not device:
             raise ValueError("המזגן אינו רשום")
@@ -94,6 +99,10 @@ class Controller:
         if state != saved.get("last_state") or last_seen - (saved.get("last_seen") or 0) >= 60:
             with self.store.transaction():
                 self.store.put("devices", id, {**saved, "last_seen": last_seen, "last_state": state})
+        previous_state = prior.get("state") or saved.get("last_state") or {}
+        if external and any(key in state and key in previous_state and state[key] != previous_state[key]
+                            for key in (*lan.FIELDS, "unit", "fraction", "sleep_mode")):
+            self.override(id)
         if not prior.get("online") or prior.get("state") != state:
             self.changed()
         return fields
@@ -116,29 +125,39 @@ class Controller:
             except lan.ERRORS:
                 self.offline(id)
 
-    async def poll_loop(self):
+    async def poll_loop(self, beat=lambda: None):
         while True:
             await asyncio.gather(*(self.poll(d["id"]) for d in self.devices()
                                    if self.poll_after.get(d["id"], 0) <= monotonic()))
+            beat()
             await asyncio.sleep(.5)
 
-    async def discovery_loop(self):
+    async def discovery_loop(self, beat=lambda: None):
         while True:
             try:
                 await self.scan()
             except lan.ERRORS as error:
                 LOG.warning("LAN discovery failed: %s", type(error).__name__)
+            beat()
             await asyncio.sleep(25 if any(d["online"] is False for d in self.devices()) else 45)
 
-    async def command(self, id, action, guard=None):
+    async def command(self, id, action, guard=None, *, report=None):
         validate_action(action)
-        if guard is None:
-            self.generations[id] = self.generations.get(id, 0) + 1
+        scheduled = guard is not None
+        if not scheduled:
+            self.override(id)
+            generation = self.generations[id]
+            guard = lambda: self.generations.get(id) == generation
+
         async with self.locks[id], self.io:
+            if not guard():
+                return "canceled"
+            if not self.device(id):
+                return "unsupported"
             try:
                 # Verify the identity before a command if the session needs to be rebound.
-                if not self.sessions.get(id) or not self.current.get(id, {}).get("online"):
-                    await self.read_locked(id)
+                if scheduled or not self.sessions.get(id) or not self.current.get(id, {}).get("online"):
+                    await self.read_locked(id, external=scheduled)
             except lan.ERRORS:
                 self.offline(id)
                 return "offline"
@@ -157,16 +176,17 @@ class Controller:
             except lan.ERRORS:
                 # A lost acknowledgement does not establish whether the write reached the device.
                 pass
+            reported = None
             for delay in (0, .35):
                 await asyncio.sleep(delay)
                 try:
-                    reported = await self.read_locked(id)
+                    reported = await self.read_locked(id, external=False)
                     if all(reported.get(k) == v for k, v in fields.items()):
                         if action.get("clean") == 1:
                             # These controllers can echo AutoClean=1 and roll it
                             # back shortly afterward, even while already off.
                             await asyncio.sleep(CLEAN_CONFIRM_DELAY)
-                            settled = await self.read_locked(id)
+                            settled = await self.read_locked(id, external=False)
                             if settled.get("AutoClean") == 0:
                                 return "clean_reverted"
                             if not all(settled.get(k) == v for k, v in fields.items()):
@@ -175,6 +195,14 @@ class Controller:
                 except lan.ERRORS:
                     self.offline(id)
                     break
+            if report and reported is not None and "clean" not in action:
+                def matches(fields):
+                    if "sleep" in fields and reported.get("SlpMod", fields["sleep"]) != fields["sleep"]:
+                        return False
+                    if "temperature" in fields and reported.get("TemRec", 0) != 0:
+                        return False
+                    return all(reported.get(lan.FIELDS[key][0]) == value for key, value in fields.items())
+                report(matches)
             return "unverified"
 
     async def manual(self, id, action):

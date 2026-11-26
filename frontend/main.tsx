@@ -7,7 +7,7 @@ import { ActionFields, ScheduleEditor, Schedules } from './Schedules';
 import './style.css';
 
 const defaultDisplay: Display = { theme: 'system', layout: 'cards', size: 'normal', sort: 'manual', order: [], network: null };
-const empty: Overview = { devices: [], schedules: [], groups: [], display: defaultDisplay, discovery: null };
+const empty: Overview = { devices: [], schedules: [], groups: [], display: defaultDisplay, discovery: null, health: null, history: [] };
 const pages = { devices: 'מזגנים', schedules: 'תזמונים', groups: 'תרחישים', settings: 'הגדרות' } as const;
 type Page = keyof typeof pages;
 
@@ -155,6 +155,13 @@ function App() {
       run: () => { void execute(actions); } });
   }
 
+  const seenRuns = new Set<string>();
+  const needsReview = (data.history ?? []).filter(entry => {
+    const key = entry.schedule + '/' + entry.device;
+    if (seenRuns.has(key)) return false;
+    seenRuns.add(key);
+    return ['unverified', 'clean_reverted', 'offline', 'missed', 'conflict', 'unknown', 'unsupported'].includes(entry.status);
+  }).length;
   return <>
     <header className="topbar"><div className="shell top-inner">
       <div className="brand">
@@ -171,6 +178,12 @@ function App() {
     </div></header>
     <main className="shell main">
       {!connected && <div className="notice" role="status"><RefreshCw size={18} />מתחבר לשירות בקרת האקלים…</div>}
+      {connected && data.health && !data.health.running && <div className="notice alert-notice" role="alert">
+        {data.health.components.scheduler?.state === 'running' ? 'השירות מנסה להתאושש מתקלה ברקע.' : 'מנוע התזמונים אינו פעיל כרגע. השירות מנסה להפעיל אותו מחדש.'}
+      </div>}
+      {page === 'devices' && needsReview > 0 && <button className="notice alert-notice" onClick={() => { setScheduleDevice(''); navigate('schedules'); }}>
+        {needsReview} ביצועי תזמון אחרונים דורשים בדיקה
+      </button>}
       {page === 'devices' && <>
         <section className="device-section" aria-label="מזגנים">
           {!visible.length ? <div className="empty"><Snowflake size={32} /><strong>{data.devices.length ? 'אין מזגנים שתואמים לסינון' : 'המזגנים יופיעו כאן לאחר הגילוי'}</strong>
@@ -198,7 +211,7 @@ function App() {
           </div>
         </section>
       </>}
-      {page === 'schedules' && <Schedules rows={data.schedules} devices={data.devices} selected={scheduleDevice} select={setScheduleDevice}
+      {page === 'schedules' && <Schedules rows={data.schedules} history={data.history ?? []} devices={data.devices} selected={scheduleDevice} select={setScheduleDevice}
         edit={setEditor} mutate={(...args) => { void mutate(...args).catch(() => undefined); }} />}
       {page === 'groups' && <section className="interior"><div className="section-heading"><div><h1>תרחישים</h1><p>פקודות שמורות למספר מזגנים בלחיצה.</p></div>
         <button className="primary" disabled={!data.devices.length} onClick={() => setGroupEditor({})}><Plus size={18} />תרחיש חדש</button></div>
@@ -210,7 +223,7 @@ function App() {
       </section>}
       {page === 'settings' && <Settings data={data} scanning={scanning} scan={scan} display={changeDisplay} edit={setActiveDevice} fail={fail}
         restore={backup => setConfirm({ text: 'להחליף את התזמונים, התרחישים והעדפות התצוגה בתוכן הגיבוי?', run: () => { void mutate('/backup', 'POST', backup).then(() => setMessage('הגיבוי שוחזר')).catch(() => undefined); } })}
-        remove={d => setConfirm({ text: `להסיר את ״${d.name}״ מהאפליקציה? ניתן להוסיף מחדש לפי IP.`,
+        remove={d => setConfirm({ text: `להסיר את ״${d.name}״? תזמונים שמשויכים אליו יושהו. אפשר להוסיף אותו מחדש לפי IP.`,
           run: () => { void mutate(`/devices/${d.id}`, 'DELETE').catch(() => undefined); } })} />}
     </main>
     {selected && <DeviceControl key={selected.id} d={connected ? selected : { ...selected, online: false }} pending={pending.includes(selected.id)} feedback={feedback[selected.id]} close={() => setActiveDevice(null)}

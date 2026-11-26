@@ -36,14 +36,22 @@ function SetImage([string]$Exe) {
     if ($LASTEXITCODE -ne 0) { throw 'Could not configure automatic service recovery.' }
 }
 
-function StartClimate {
+function StartClimate([string]$Executable) {
+    $marker = Join-Path (Split-Path -Parent $Executable) 'release-version.txt'
+    $version = if (Test-Path -LiteralPath $marker -PathType Leaf) {
+        (Get-Content -LiteralPath $marker -Raw -Encoding ASCII).Trim()
+    }
+
     Start-Service $service
     $until = [DateTime]::UtcNow.AddSeconds(25)
     do {
         try {
             $page = Invoke-WebRequest -Uri $url -UseBasicParsing -SessionVariable climateSession -TimeoutSec 2
             $health = Invoke-RestMethod -Uri "${url}api/health" -WebSession $climateSession -TimeoutSec 2
-            if ($page.StatusCode -eq 200 -and $health.running) { return }
+            $serviceProcess = Get-CimInstance Win32_Service -Filter "Name='TadiranClimate'"
+            $listeners = @(Get-NetTCPConnection -State Listen -LocalPort 38733 | Select-Object -ExpandProperty OwningProcess -Unique)
+            if ($listeners.Count -ne 1 -or $listeners[0] -ne $serviceProcess.ProcessId) { throw 'The service does not own its port.' }
+            if ($page.StatusCode -eq 200 -and $health.running -and (!$version -or $health.version -eq $version)) { return }
         } catch {}
         Start-Sleep -Milliseconds 700
     } while ([DateTime]::UtcNow -lt $until)
@@ -89,8 +97,15 @@ New-Item -ItemType Directory -Force -Path $data | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Could not configure the service data directory.' }
 StopClimate
 try {
+    $database = Join-Path $data 'climate.sqlite3'
+    if (!$Rollback -and (Test-Path -LiteralPath $database -PathType Leaf)) {
+        $backup = Join-Path $data ('backups\update-' + [guid]::NewGuid().ToString('N') + '.sqlite3')
+        & $next --data $data --backup-to $backup
+        if ($LASTEXITCODE) { throw 'The climate database backup failed.' }
+        Write-Host "Database backup: $backup"
+    }
     SetImage $next
-    StartClimate
+    StartClimate $next
     @{ current = $next; previous = if ($old) { $old.current } else { $null } } |
         ConvertTo-Json | Set-Content -LiteralPath $stateFile -Encoding UTF8
     @('[InternetShortcut]', "URL=$url") | Set-Content -LiteralPath $shortcut -Encoding ASCII
@@ -98,7 +113,7 @@ try {
     StopClimate
     if ($old -and (Test-Path -LiteralPath $old.current)) {
         SetImage $old.current
-        StartClimate
+        StartClimate $old.current
     } else {
         & sc.exe delete $service | Out-Null
     }

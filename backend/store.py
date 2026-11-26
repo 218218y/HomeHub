@@ -5,6 +5,8 @@ from pathlib import Path
 
 
 class Store:
+    database_errors = (sqlite3.Error,)
+
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path)
