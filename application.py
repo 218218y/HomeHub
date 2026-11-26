@@ -55,8 +55,12 @@ class Schedule(Body):
         return self
 
 
-class DeleteSchedule(Body):
+class ScheduleRevision(Body):
     revision: Uid
+
+
+class ScheduleState(ScheduleRevision):
+    enabled: StrictBool
 
 
 def create_app(database, port=PORT, token=None, control_factory=Control):
@@ -159,8 +163,13 @@ def create_app(database, port=PORT, token=None, control_factory=Control):
         result = await app.state.control.schedules(uid, expected=body.revision, new=values)
         return {"result": result}
 
+    @app.patch("/api/devices/{uid}/schedules/{slot}")
+    async def set_schedule_enabled(uid: Uid, slot: Annotated[int, Field(ge=0, le=15)], body: ScheduleState):
+        result = await app.state.control.schedules(uid, expected=body.revision, toggle=(str(slot), body.enabled))
+        return {"result": result}
+
     @app.delete("/api/devices/{uid}/schedules/{slot}")
-    async def delete_schedule(uid: Uid, slot: Annotated[int, Field(ge=0, le=15)], body: DeleteSchedule):
+    async def delete_schedule(uid: Uid, slot: Annotated[int, Field(ge=0, le=15)], body: ScheduleRevision):
         result = await app.state.control.schedules(uid, expected=body.revision, delete=str(slot))
         return {"result": result}
 

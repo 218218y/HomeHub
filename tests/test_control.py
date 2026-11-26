@@ -119,6 +119,32 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
             result = await self.control.schedules(self.uid, expected=revision([old]), new=new)
         self.assertEqual(result, "verified")
 
+    async def test_toggle_verifies_slot_and_preserves_one_time_timestamp(self):
+        item = SimpleNamespace(schedule_id="10", start_time="14:00", end_time="15:00", days=[])
+        original = bytes.fromhex("0a000000112233445566778800000000")
+
+        def response(record):
+            return SimpleNamespace(unparsed_response=bytes(45) + record + bytes(4),
+                                   successful=True, schedules=[item])
+
+        before = response(original)
+        expected = revision(serialize_schedules(before))
+        for time_bytes, wanted in [(original[2:], "verified"), (bytes(14), "unverified")]:
+            after = response(original[:1] + b"\x01" + time_bytes)
+            calls = []
+
+            async def call(live, method, *args):
+                calls.append((method, args))
+                if method == "set_schedule_enabled":
+                    raise TimeoutError
+                return before if len(calls) == 1 else after
+
+            with patch.object(self.control, "call", call):
+                result = await self.control.schedules(self.uid, expected=expected, toggle=("10", True))
+            self.assertEqual(result, wanted)
+            self.assertEqual(calls, [("get_schedules", ()), ("set_schedule_enabled", (original, True)),
+                                     ("get_schedules", ())])
+
     def test_address_changes_and_stale_state(self):
         self.control.observe(plug(ip="192.168.1.88", state=DeviceState.ON))
         row, = self.control.snapshot()["devices"]

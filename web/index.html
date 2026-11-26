@@ -11,23 +11,15 @@
 <body>
   <header class="top">
     <nav class="frame bar" aria-label="ניווט ראשי">
-      <a class="home" href="http://127.0.0.1:38732/">← דף הבית</a>
+      <a class="home" href="http://127.0.0.1:38732/" aria-label="דף הבית" title="דף הבית">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M9 21v-8h6v8"/></svg>
+      </a>
+      <h1 lang="en" dir="ltr">Switcher</h1>
+      <p class="service" id="connection-badge" role="status"><span class="dot" aria-hidden="true"></span><span id="connection">מתחבר</span></p>
       <button id="theme" type="button" aria-label="שינוי ערכת צבעים">מצב בהיר</button>
     </nav>
   </header>
   <main class="frame">
-    <section class="intro" aria-labelledby="title">
-      <div>
-        <p class="service"><span class="dot" aria-hidden="true"></span><span id="connection" role="status">מתחבר לשירות המקומי</span></p>
-        <h1 id="title" lang="en" dir="ltr">Switcher<span>.</span></h1>
-        <p class="description">שליטה במתגים החכמים בבית</p>
-      </div>
-      <dl class="metrics">
-        <div><dt>מכשירים</dt><dd id="total">—</dd></div>
-        <div><dt>פעילים</dt><dd id="active">—</dd></div>
-        <div><dt>הספק מדווח</dt><dd id="watts" dir="ltr">—</dd></div>
-      </dl>
-    </section>
     <section class="work" aria-labelledby="devices-heading">
       <header class="section-bar">
         <h2 id="devices-heading">המכשירים שלי</h2>
@@ -44,6 +36,11 @@
         <p id="empty-copy">כאשר יתקבל עדכון ראשון ממתג Switcher ברשת המקומית, הוא יופיע כאן.</p>
       </div>
     </section>
+    <dl class="metrics">
+      <div><dt>מכשירים</dt><dd id="total">—</dd></div>
+      <div><dt>פעילים</dt><dd id="active">—</dd></div>
+      <div><dt>הספק מדווח</dt><dd id="watts" dir="ltr">—</dd></div>
+    </dl>
     <footer class="footer">
       <button id="history" type="button">יומן פעולות</button>
       <button id="diagnostics" type="button">אבחון חיבור</button>

@@ -12,7 +12,7 @@ const errors = {
   token: 'הדגם דורש מפתח Switcher כדי לשלוח פקודות.',
   unsupported: 'הפעולה אינה זמינה בדגם הזה.',
   schedule_read: 'קריאת התזמונים מהמתג נכשלה.',
-  schedule_changed: 'רשימת התזמונים השתנתה. יש לרענן אותה לפני שמירה או מחיקה.',
+  schedule_changed: 'רשימת התזמונים השתנתה. יש לרענן אותה לפני ביצוע פעולה.',
   schedule_duplicate: 'תזמון עם הימים והשעות האלה כבר קיים.',
   invalid: 'בדקו שהשדות מלאים והערכים תקינים.',
   network: 'לא ניתן לקבל תשובה מהשירות המקומי.',
@@ -22,7 +22,8 @@ const results = {
   unverified: 'לא ניתן היה לאמת את תוצאת הפעולה. בדקו את מצב המכשיר לפני ניסיון נוסף.',
 };
 const actionLabels = { on: 'הפעלה', off: 'כיבוי', timer: 'הפעלה עם טיימר',
-  schedule_add: 'הוספת תזמון למכשיר', schedule_delete: 'מחיקת תזמון מהמכשיר' };
+  schedule_add: 'הוספת תזמון למכשיר', schedule_delete: 'מחיקת תזמון מהמכשיר',
+  schedule_enable: 'הפעלת תזמון במכשיר', schedule_disable: 'השבתת תזמון במכשיר' };
 let state = { devices: [], discovery: 'starting' };
 let connected = false;
 let filter = 'all';
@@ -151,7 +152,7 @@ async function schedules(device) {
   const endpoint = `devices/${device.id}/schedules`;
   const content = element('div');
   panelBody.append(content);
-  const renderList = async () => {
+  const renderList = async (focusSlot) => {
     content.replaceChildren(element('p', 'קורא תזמונים מהמכשיר…'));
     try {
       const { items, revision } = await api(endpoint);
@@ -162,7 +163,21 @@ async function schedules(device) {
         const time = element('strong', `${item.start} – ${item.end}`);
         time.dir = 'ltr';
         const days = weekdays.filter(([id]) => item.days.includes(id)).map(([, name]) => name).join(' · ');
-        label.append(time, element('small', `${days || 'חד־פעמי'} · ${item.enabled ? 'פעיל' : 'מושבת'}`));
+        label.append(time, element('small', days || 'חד־פעמי'));
+        const toggle = element('button', undefined, 'schedule-toggle');
+        toggle.type = 'button';
+        toggle.setAttribute('role', 'switch');
+        toggle.setAttribute('aria-checked', String(item.enabled));
+        toggle.setAttribute('aria-label', `תזמון ${item.start} עד ${item.end} · ${days || 'חד־פעמי'}`);
+        toggle.dataset.slot = item.id;
+        const track = element('span', undefined, 'switch-track');
+        track.setAttribute('aria-hidden', 'true');
+        toggle.append(track, element('span', item.enabled ? 'פעיל' : 'מושבת'));
+        toggle.addEventListener('click', busyButton(toggle, async () => {
+          const { result } = await api(`${endpoint}/${item.id}`, 'PATCH', { revision, enabled: !item.enabled });
+          await renderList(item.id);
+          message(panelNote, results[result], result !== 'verified');
+        }));
         const remove = element('button', 'מחיקה');
         remove.type = 'button';
         remove.setAttribute('aria-label', `מחיקת התזמון ${item.start} עד ${item.end}`);
@@ -172,7 +187,9 @@ async function schedules(device) {
           await renderList();
           message(panelNote, results[result], result !== 'verified');
         }));
-        row.append(label, remove);
+        const controls = element('div', undefined, 'schedule-actions');
+        controls.append(toggle, remove);
+        row.append(label, controls);
         list.append(row);
       }
       const details = element('details');
@@ -207,6 +224,7 @@ async function schedules(device) {
       const refresh = element('button', 'רענון תזמונים');
       refresh.addEventListener('click', renderList);
       content.replaceChildren(items.length ? list : element('p', 'אין תזמונים שמורים במכשיר.'), details, refresh);
+      if (typeof focusSlot === 'string') $(`[data-slot="${focusSlot}"]`, content)?.focus();
     } catch (error) {
       const retry = element('button', 'ניסיון נוסף');
       retry.addEventListener('click', renderList);
@@ -244,8 +262,11 @@ function render() {
   $('#total').textContent = connected ? state.devices.length : '—';
   $('#active').textContent = connected ? live.filter(device => device.state === 'on').length : '—';
   $('#watts').textContent = measured.length ? measured.reduce((sum, device) => sum + device.watts, 0) + ' W' : '—';
-  $('#connection').textContent = !connected ? 'השירות המקומי אינו מחובר' :
-    state.discovery === 'listening' ? 'מחובר לרשת המקומית' : 'ממתין למאזין הגילוי';
+  const listening = connected && state.discovery === 'listening';
+  const label = !connected ? 'מנותק' : listening ? 'מחובר' : 'ממתין לגילוי';
+  if ($('#connection').textContent !== label) $('#connection').textContent = label;
+  $('#connection-badge').title = !connected ? 'השירות המקומי אינו מחובר' :
+    listening ? 'שירות הגילוי מאזין ברשת המקומית' : 'ממתין למאזין הגילוי';
   document.body.dataset.connected = String(connected && state.discovery === 'listening');
   $('#empty').hidden = visible.length > 0;
   $('#empty-title').textContent = !connected ? 'ממתין לשירות המקומי' :
