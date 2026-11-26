@@ -1,0 +1,405 @@
+import asyncio
+import hmac
+import msvcrt
+from contextlib import asynccontextmanager, suppress
+from time import time
+from uuid import uuid4
+
+from fastapi import HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
+from local_home.scheduler import Scheduler, next_run, overlapping
+from pydantic import Field
+
+import lan
+from control import Action, Controller, Model, OFF, Profile, RateLimit, Schedule, Store, TITLES, actions_conflict, capture, equal
+
+
+class ProfileName(Model):
+    name: TITLES
+
+
+class Backup(Model):
+    version: int
+    name: TITLES
+    profiles: dict[str, Profile] = Field(max_length=120)
+    schedules: dict[str, Schedule] = Field(max_length=150)
+
+
+class NativeTimer(Model):
+    minutes: int | None = Field(default=None, strict=True, ge=1, le=60)
+
+
+def service_lifespan(data):
+    @asynccontextmanager
+    async def lifespan(app):
+        data.parent.mkdir(parents=True, exist_ok=True)
+        with data.with_suffix(data.suffix + ".lock").open("a+b") as lock:
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            store = Store(data)
+            controller = Controller(store)
+            app.state.store = store
+            app.state.controller = controller
+            engine = Scheduler(store, controller, actions_conflict)
+            tasks = [asyncio.create_task(controller.loop()), asyncio.create_task(engine.run())]
+            try:
+                yield
+            finally:
+                cleanup = getattr(app.state, "restore_preview", None)
+                if cleanup:
+                    with suppress(TimeoutError):
+                        async with asyncio.timeout(3):
+                            await cleanup()
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                store.db.close()
+    return lifespan
+
+
+def add_controls(app, api, origin, cookie, session):
+    selected = lambda: app.state.controller
+    store = lambda: app.state.store
+
+    def require_device(identity=None):
+        device = selected().device
+        if not device or (identity is not None and device["id"] != identity):
+            raise HTTPException(404, "המנורה טרם זוהתה")
+        return device
+
+    def named(table, identity):
+        item = store().get(table, identity)
+        if item is None:
+            raise HTTPException(404, "הפריט לא נמצא")
+        return item
+
+    def schedule_view(identity, item):
+        upcoming = next_run(item, max(time(), item["cursor"]))
+        return {"id": identity, **item["form"], "next": upcoming[0] if upcoming else None,
+                "skipping": bool(upcoming and upcoming[0] == item.get("skip")), "source": "local"}
+
+    def overview():
+        ctl = selected()
+        profiles = [{"id": identity, **item} for identity, item in store().all("profiles").items()]
+        profiles.sort(key=lambda item: not item["favorite"])
+        active = next((p["id"] for p in profiles if equal(p["action"], ctl.state)), None) if ctl.online else None
+        schedules = [schedule_view(identity, item) for identity, item in store().all("schedules").items()]
+        schedules.sort(key=lambda item: item["next"] or float("inf"))
+        return {
+            "device": ctl.device, "name": store().get("settings", "name") or "המנורה שלי",
+            "state": ctl.state, "online": ctl.online, "seen": ctl.seen, "pending": ctl.pending,
+            "active_profile": active, "profiles": profiles, "schedules": schedules,
+            "history": list(reversed(list(store().all("history").values())))[:35],
+        }
+
+    async def manual(action, identity=None):
+        device = require_device(identity)
+        ctl = selected()
+        generation = ctl.generations.get(device["id"], 0) + 1
+        ctl.generations[device["id"]] = generation
+        result = await ctl.command(device["id"], action, guard=lambda: ctl.generations[device["id"]] == generation)
+        return {"status": result, "state": ctl.state}
+
+    preview = None
+    preview_task = None
+
+    async def restore_preview(token):
+        nonlocal preview, preview_task
+        ctl = selected()
+        async with ctl.gate:
+            if not preview or preview["token"] != token:
+                return {"status": "canceled"}
+            saved, preview = preview, None
+            if preview_task and preview_task is not asyncio.current_task():
+                preview_task.cancel()
+            preview_task = None
+            try:
+                current = await ctl.refresh()
+                if (current != saved["after"] or ctl.event_version != saved["events"]
+                        or ctl.generations.get(saved["device"], 0) != saved["generation"]):
+                    return {"status": "superseded"}
+                return {"status": await ctl.apply(saved["before"], None)}
+            except (RateLimit, *lan.ERRORS):
+                return {"status": "unverified"}
+
+    async def preview_timeout(token):
+        await asyncio.sleep(60)
+        await restore_preview(token)
+
+    async def restore_on_shutdown():
+        if preview:
+            await restore_preview(preview["token"])
+
+    app.state.restore_preview = restore_on_shutdown
+
+    @app.post(api + "/preview")
+    async def preview_profile(action: Action):
+        nonlocal preview, preview_task
+        device = require_device()
+        ctl = selected()
+        async with ctl.gate:
+            if preview:
+                raise HTTPException(409, "תצוגה חיה אחרת עדיין פעילה")
+            try:
+                before = capture(await ctl.refresh())
+            except (RateLimit, *lan.ERRORS) as error:
+                raise HTTPException(409, "לא ניתן לאמת את המצב לפני התצוגה החיה") from error
+            result = await ctl.apply(action.model_dump(exclude_none=True), None)
+            if result not in {"verified", "partial"}:
+                return {"status": result}
+            token = str(uuid4())
+            preview = {"token": token, "before": before, "after": ctl.state.copy(), "events": ctl.event_version,
+                       "device": device["id"], "generation": ctl.generations.get(device["id"], 0)}
+            preview_task = asyncio.create_task(preview_timeout(token))
+            return {"status": result, "token": token}
+
+    @app.delete(api + "/preview/{token}")
+    async def end_preview(token: str):
+        return await restore_preview(token)
+
+    def replace(table, identity, item):
+        with store().transaction():
+            store().put(table, identity, item)
+        selected().changed()
+
+    def erase(table, identity):
+        with store().transaction():
+            store().remove(table, identity)
+        selected().changed()
+
+    def prepare_schedule(form, identity, others, profiles):
+        if form.profile and form.profile not in profiles:
+            raise HTTPException(422, "פרופיל התאורה אינו קיים")
+        device = require_device()
+        spec = form.model_dump(mode="json")
+        action = {"profile": form.profile} if form.profile else form.action.model_dump(exclude_none=True)
+        item = {**spec, "action": action, "devices": [device["id"]], "form": spec,
+                "end_action": OFF, "cursor": time(), "revision": str(uuid4()), "skip": None}
+        for key, existing in others.items():
+            if key != identity and overlapping(item, existing, actions_conflict):
+                raise HTTPException(409, f"המועד מתנגש עם התזמון {existing['name']}")
+        return item
+
+    @app.get(api + "/overview")
+    async def view():
+        return overview()
+
+    @app.get(api + "/devices")
+    async def devices():
+        value = overview()
+        return ([{key: value[key] for key in ("device", "name", "state", "online", "seen")}]
+                if value["device"] else [])
+
+    @app.get(api + "/devices/{id}")
+    async def device(id: str):
+        require_device(id)
+        return (await devices())[0]
+
+    @app.get(api + "/devices/{id}/capabilities")
+    async def capabilities(id: str):
+        info = require_device(id)
+        return {"model": info["model"], "firmware": info["firmware"], "methods": info["commands"],
+                "state_fields": sorted(selected().state), "local_timezone": "Asia/Jerusalem"}
+
+    @app.patch(api + "/devices/{id}/state")
+    async def state(id: str, action: Action):
+        return await manual(action.model_dump(exclude_none=True), id)
+
+    async def channel(id, action, wanted):
+        fields = action.model_dump(exclude_none=True)
+        if any(not key.startswith(wanted + "_") and key != "transition_ms" for key in fields):
+            raise HTTPException(422, "הפעולה כוללת שדות של ערוץ אחר")
+        return await manual(fields, id)
+
+    @app.patch(api + "/devices/{id}/main")
+    async def main_channel(id: str, action: Action):
+        return await channel(id, action, "main")
+
+    @app.patch(api + "/devices/{id}/ambient")
+    async def ambient_channel(id: str, action: Action):
+        return await channel(id, action, "ambient")
+
+    @app.patch(api + "/devices/{id}/name")
+    async def rename(id: str, body: ProfileName):
+        require_device(id)
+        replace("settings", "name", body.name)
+        return body
+
+    async def native(id, writer=None, parameters=()):
+        device = require_device(id)
+        ctl = selected()
+        if "cron_get" not in device["commands"] or (writer and writer not in device["commands"]):
+            raise HTTPException(409, "ההתקן אינו מפרסם תמיכה בטיימר כיבוי")
+        async with ctl.gate:
+            try:
+                await ctl.connect()
+                if writer:
+                    await ctl.send(writer, [0, *parameters])
+                await ctl.rate()
+                values = await lan.command(ctl.bulb, "cron_get", [0])
+                return {"timers": values, "source": "device", "verified": not values if writer == "cron_del" else bool(values) if writer else True}
+            except (RateLimit, *lan.ERRORS) as error:
+                raise HTTPException(409, "לא ניתן לאמת את הטיימר מול המנורה") from error
+
+    @app.get(api + "/devices/{id}/timer")
+    async def get_timer(id: str):
+        return await native(id)
+
+    @app.post(api + "/devices/{id}/timer")
+    async def set_timer(id: str, body: NativeTimer):
+        if body.minutes is None:
+            return await native(id, "cron_del")
+        return await native(id, "cron_add", [body.minutes])
+
+    @app.post(api + "/devices/{id}/power-on-default")
+    async def save_default(id: str):
+        device = require_device(id)
+        ctl = selected()
+        saved = []
+        async with ctl.gate:
+            try:
+                state = await ctl.refresh()
+                for field, method in (("main_power", "set_default"), ("ambient_power", "bg_set_default")):
+                    if method in device["commands"] and state.get(field):
+                        await ctl.send(method, [])
+                        saved.append(field.removesuffix("_power"))
+            except (RateLimit, *lan.ERRORS):
+                return {"status": "partial" if saved else "unverified", "accepted": saved}
+        return {"status": "accepted" if saved else "unsupported", "accepted": saved}
+
+    @app.get(api + "/profiles")
+    async def profiles():
+        return overview()["profiles"]
+
+    @app.post(api + "/profiles", status_code=201)
+    async def create_profile(body: Profile):
+        if len(store().all("profiles")) >= 120:
+            raise HTTPException(409, "הגעתם למכסת הפרופילים")
+        identity = str(uuid4())
+        item = {**body.model_dump(exclude_none=True), "updated": time()}
+        replace("profiles", identity, item)
+        return {"id": identity, **item}
+
+    @app.post(api + "/profiles/capture", status_code=201)
+    async def capture_profile(body: ProfileName):
+        ctl = selected()
+        if not ctl.online:
+            raise HTTPException(409, "נדרש חיבור פעיל לקריאת מצב")
+        async with ctl.gate:
+            try:
+                state = await ctl.refresh()
+                action = capture(state)
+            except (RateLimit, *lan.ERRORS) as error:
+                raise HTTPException(409, "לא ניתן לאמת את מצב המנורה כרגע") from error
+        return await create_profile(Profile(name=body.name, action=Action(**action)))
+
+    @app.patch(api + "/profiles/{id}")
+    async def update_profile(id: str, body: Profile):
+        named("profiles", id)
+        item = {**body.model_dump(exclude_none=True), "updated": time()}
+        replace("profiles", id, item)
+        return {"id": id, **item}
+
+    @app.delete(api + "/profiles/{id}")
+    async def delete_profile(id: str):
+        named("profiles", id)
+        if any(item["form"].get("profile") == id for item in store().all("schedules").values()):
+            raise HTTPException(409, "יש להעביר או למחוק את התזמונים שמשתמשים בפרופיל")
+        erase("profiles", id)
+        return {"ok": True}
+
+    @app.post(api + "/profiles/{id}/apply")
+    async def apply_profile(id: str):
+        return await manual(named("profiles", id)["action"])
+
+    @app.get(api + "/schedules")
+    async def schedules():
+        return overview()["schedules"]
+
+    @app.post(api + "/schedules", status_code=201)
+    async def create_schedule(body: Schedule):
+        current = store().all("schedules")
+        if len(current) >= 150:
+            raise HTTPException(409, "הגעתם למכסת התזמונים")
+        identity = str(uuid4())
+        item = prepare_schedule(body, identity, current, store().all("profiles"))
+        replace("schedules", identity, item)
+        return schedule_view(identity, item)
+
+    @app.patch(api + "/schedules/{id}")
+    async def update_schedule(id: str, body: Schedule):
+        named("schedules", id)
+        item = prepare_schedule(body, id, store().all("schedules"), store().all("profiles"))
+        replace("schedules", id, item)
+        return schedule_view(id, item)
+
+    @app.post(api + "/schedules/{id}/skip")
+    async def skip_schedule(id: str):
+        item = named("schedules", id)
+        upcoming = next_run(item, max(item["cursor"], time()))
+        if not upcoming:
+            raise HTTPException(409, "אין ביצוע קרוב לדילוג")
+        item["skip"] = None if item.get("skip") == upcoming[0] else upcoming[0]
+        item["revision"] = str(uuid4())
+        replace("schedules", id, item)
+        return schedule_view(id, item)
+
+    @app.delete(api + "/schedules/{id}")
+    async def delete_schedule(id: str):
+        named("schedules", id)
+        erase("schedules", id)
+        return {"ok": True}
+
+    @app.get(api + "/backup")
+    async def export():
+        data = {"version": 1, "name": overview()["name"],
+                "profiles": {id: {k: v for k, v in p.items() if k != "updated"} for id, p in store().all("profiles").items()},
+                "schedules": {id: s["form"] for id, s in store().all("schedules").items()}}
+        return JSONResponse(data, headers={"Content-Disposition": 'attachment; filename="lighting-backup.json"'})
+
+    @app.post(api + "/backup")
+    async def restore(body: Backup):
+        if body.version != 1:
+            raise HTTPException(422, "גרסת הגיבוי אינה נתמכת")
+        profiles = {id: {**item.model_dump(exclude_none=True), "updated": time()} for id, item in body.profiles.items()}
+        schedules = {}
+        for id, item in body.schedules.items():
+            schedules[id] = prepare_schedule(item, id, schedules, profiles)
+        with store().transaction():
+            for table, items in (("profiles", profiles), ("schedules", schedules)):
+                for id in store().all(table):
+                    store().remove(table, id)
+                for id, item in items.items():
+                    store().put(table, id, item)
+            store().put("settings", "name", body.name)
+        selected().changed()
+        return {"ok": True}
+
+    @app.websocket("/api/events")
+    async def updates(ws: WebSocket):
+        ctl = selected()
+        provided = ws.cookies.get(cookie, "")
+        if (ws.headers.get("origin") != origin or ws.headers.get("host") != origin.removeprefix("http://")
+                or not hmac.compare_digest(provided.encode(), session.encode()) or len(ctl.events) >= 12):
+            await ws.close(code=1008)
+            return
+        await ws.accept()
+        event = asyncio.Event()
+        ctl.events.add(event)
+        receive = asyncio.create_task(ws.receive())
+        try:
+            while not receive.done():
+                event.clear()
+                await ws.send_json(overview())
+                waiting = asyncio.create_task(event.wait())
+                try:
+                    await asyncio.wait({receive, waiting}, timeout=20, return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    waiting.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await waiting
+        except (WebSocketDisconnect, RuntimeError, OSError):
+            pass
+        finally:
+            receive.cancel()
+            ctl.events.discard(event)

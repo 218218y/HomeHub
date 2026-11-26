@@ -1,0 +1,230 @@
+"""Discovery and compatibility checks for the Yeelight LAN protocol."""
+
+import asyncio
+import ipaddress
+import re
+import socket
+from contextlib import asynccontextmanager, suppress
+from dataclasses import asdict, dataclass
+from time import monotonic
+
+import psutil
+from yeelight import BulbException
+from yeelight.aio import AsyncBulb
+
+PORT = 55443
+GROUP = "239.255.255.250"
+SEARCH_PORT = 1982
+SEARCH = (f'M-SEARCH * HTTP/1.1\r\nHOST: {GROUP}:{SEARCH_PORT}\r\n'
+          'MAN: "ssdp:discover"\r\nST: wifi_bulb\r\n\r\n').encode("ascii")
+PRIVATE_LANS = tuple(map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
+PROPERTIES = (
+    "power", "main_power", "bright", "ct", "color_mode", "rgb", "hue", "sat", "flowing", "delayoff", "name",
+    "bg_power", "bg_bright", "bg_ct", "bg_lmode", "bg_rgb", "bg_hue", "bg_sat", "bg_flowing",
+    "nl_br", "active_mode",
+)
+ERRORS = (OSError, BulbException, ValueError)
+OP_TIMEOUT = 2.5
+
+
+@dataclass(frozen=True)
+class Device:
+    id: str
+    ip: str
+    model: str
+    firmware: str
+    name: str
+    commands: tuple[str, ...]
+
+
+def local_ipv4(value):
+    address = ipaddress.IPv4Address(value)
+    if not any(address in lan for lan in PRIVATE_LANS):
+        raise ValueError("יש להזין כתובת IPv4 פרטית של המנורה")
+    return str(address)
+
+
+def interfaces():
+    stats = psutil.net_if_stats()
+    found = {}
+    for name, entries in psutil.net_if_addrs().items():
+        if name in stats and not stats[name].isup:
+            continue
+        for entry in entries:
+            if entry.family != socket.AF_INET or not entry.netmask:
+                continue
+            try:
+                network = ipaddress.IPv4Interface(f"{local_ipv4(entry.address)}/{entry.netmask}")
+            except ValueError:
+                continue
+            if network.network.prefixlen < 31:
+                found[entry.address] = str(network.network.broadcast_address)
+    return found
+
+
+def parse_discovery(payload, source):
+    lines = payload.decode("utf-8", errors="replace").splitlines()
+    if not lines or lines[0].strip() != "HTTP/1.1 200 OK":
+        return None
+    headers = {}
+    for line in lines[1:]:
+        key, separator, value = line.partition(":")
+        if separator:
+            headers[key.strip().lower()] = value.strip()
+    identity = headers.get("id", "").lower()
+    if headers.get("location") != f"yeelight://{source}:{PORT}" or not re.fullmatch(r"0x[0-9a-f]{1,32}", identity):
+        return None
+    return Device(identity, local_ipv4(source), headers.get("model", "")[:100], headers.get("fw_ver", "")[:30],
+                  headers.get("name", "")[:120], tuple(sorted(set(headers.get("support", "").split()))))
+
+
+async def search(ip, destinations, duration):
+    loop = asyncio.get_running_loop()
+    devices = {}
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP) as sock:
+        sock.bind((ip, 0))
+        sock.setblocking(False)
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(ip))
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        failed = 0
+        for target in destinations:
+            try:
+                await loop.sock_sendto(sock, SEARCH, (target, SEARCH_PORT))
+            except OSError:
+                failed += 1
+        if failed == len(destinations):
+            raise OSError("Yeelight discovery could not send on this interface")
+        try:
+            async with asyncio.timeout(duration):
+                while len(devices) < 32:
+                    payload, (source, _) = await loop.sock_recvfrom(sock, 8192)
+                    with suppress(ValueError):
+                        device = parse_discovery(payload, source)
+                        if device:
+                            devices[device.id] = device
+        except TimeoutError:
+            pass
+    return devices
+
+
+async def discover(address=None):
+    if address is not None:
+        address = local_ipv4(address)
+    networks = interfaces()
+    results = await asyncio.gather(*(
+        search(ip, (address,) if address else (GROUP, broadcast), 1.3 if address else 2.5)
+        for ip, broadcast in networks.items()
+    ), return_exceptions=True)
+    devices = {}
+    for result in results:
+        if isinstance(result, dict):
+            devices.update({key: device for key, device in result.items() if not address or device.ip == address})
+    return devices, len(networks), sum(isinstance(result, dict) for result in results)
+
+
+@asynccontextmanager
+async def connection(address, notifications=None):
+    bulb = AsyncBulb(address, port=PORT, auto_on=False)
+    try:
+        async with asyncio.timeout(OP_TIMEOUT):
+            await bulb.async_listen(notifications or (lambda _event: None))
+        yield bulb
+    finally:
+        with suppress(*ERRORS):
+            async with asyncio.timeout(OP_TIMEOUT):
+                await bulb.async_stop_listening()
+
+
+async def command(bulb, method, params):
+    async with asyncio.timeout(OP_TIMEOUT):
+        response = await bulb.async_send_command(method, params)
+    values = response.get("result")
+    if not isinstance(values, list):
+        raise ValueError("תשובת Yeelight אינה תקינה")
+    return values
+
+
+async def read(bulb):
+    values = await command(bulb, "get_prop", list(PROPERTIES))
+    if len(values) != len(PROPERTIES):
+        raise ValueError("תשובת מצב חלקית")
+    state = {key: str(value)[:160] for key, value in zip(PROPERTIES, values)
+             if type(value) in (str, int) and value != ""}
+    if not any(state.get(key) in {"on", "off"} for key in ("power", "bg_power")):
+        raise ValueError("לא התקבל מצב הפעלה של מנורה")
+    return state
+
+
+async def probe(address, device=None):
+    started = monotonic()
+    info = {**asdict(device), "identity_confirmed": True} if device else {
+        "id": None, "ip": address, "model": None, "firmware": None, "name": "", "commands": None,
+        "identity_confirmed": False,
+    }
+    try:
+        async with connection(address) as bulb:
+            state = await read(bulb)
+            info.update(lan="verified", state=state, name=state.get("name") or info["name"],
+                        read_ms=round((monotonic() - started) * 1000))
+            if device and "cron_get" in device.commands:
+                try:
+                    info["device_off_timer"] = await command(bulb, "cron_get", [0])
+                except ERRORS:
+                    info["device_off_timer"] = None
+    except ERRORS as error:
+        info.update(lan="unverified", detail=str(error)[:240] or type(error).__name__)
+    return info
+
+
+async def diagnose(address=None):
+    devices, interface_count, working_interfaces = await discover(address)
+    found = list(devices.values())
+    checked = await asyncio.gather(*(probe(device.ip, device) for device in found[:8]))
+    if address and not found:
+        checked = [await probe(address)]
+    return {"interfaces": interface_count, "searched": working_interfaces, "discovered": len(found),
+            "address": address, "devices": checked}
+
+
+async def test_brightness(device):
+    """Opt-in test. Make a small reversible change on each lit channel."""
+    results = {}
+    async with connection(device.ip) as bulb:
+        for prefix in ("", "bg_"):
+            method = prefix + "set_bright"
+            field = prefix + "bright"
+            before = await read(bulb)
+            raw = before.get(field, "")
+            if (method not in device.commands or before.get(prefix + "power") != "on" or
+                before.get(prefix + "flowing") != "0" or (not prefix and before.get("active_mode") == "1") or
+                not re.fullmatch(r"[0-9]{1,3}", raw) or not 1 <= int(raw) <= 100):
+                results[prefix or "main"] = {"status": "skipped", "reason": "unsupported_or_not_in_steady_on_state"}
+                continue
+            previous = int(raw)
+            requested = previous + 5 if previous <= 95 else previous - 5
+            expected = {**before, field: str(requested)}
+            observed = None
+            error = None
+            restored = False
+            try:
+                if await command(bulb, method, [requested, "sudden", 0]) != ["ok"]:
+                    raise ValueError("המנורה לא אישרה את שינוי העוצמה")
+                observed = await read(bulb)
+            except ERRORS as problem:
+                error = str(problem)
+            finally:
+                try:
+                    current = await read(bulb)
+                    if current == expected:
+                        await command(bulb, method, [previous, "sudden", 0])
+                        restored = await read(bulb) == before
+                    else:
+                        restored = current == before
+                except ERRORS as problem:
+                    error = error or str(problem)
+            results[prefix or "main"] = {"observed": observed, "before": before, "target_brightness": requested,
+                                         "channel_isolation_verified": observed == expected,
+                                         "original_state_verified": restored, "error": error}
+            if not restored:
+                break
+    return results

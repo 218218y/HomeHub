@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#15191a">
+  <title>תאורה</title>
+  <link rel="icon" href="/lamp.svg">
+  <link rel="manifest" href="/lighting.webmanifest">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="תאורה"><img src="/lamp.svg" alt=""><span>תאורה</span></a>
+    <nav aria-label="ניווט"><a href="http://127.0.0.1:38732/">דף הבית <span aria-hidden="true">↗</span></a></nav>
+  </header>
+  <main>
+    <div class="tabs" role="group" aria-label="מסכי תאורה">
+      <button data-tab="light" aria-pressed="true">שליטה</button>
+      <button data-tab="profiles" aria-pressed="false">פרופילים</button>
+      <button data-tab="schedules" aria-pressed="false">תזמונים</button>
+      <button data-tab="settings" aria-pressed="false">הגדרות</button>
+    </div>
+    <output id="notice" role="status" hidden></output>
+    <section id="light" class="screen">
+      <article class="hero">
+        <div class="hero-copy">
+          <p id="connection" class="connection">מתחבר למנורה…</p>
+          <h1 id="name">המנורה שלי</h1>
+          <p id="active-profile">ממתין לקריאת מצב</p>
+          <div class="hero-actions">
+            <button class="primary" id="power-on" data-live>הדלקת הכול</button>
+            <button id="power-off" data-live>כיבוי הכול</button>
+            <button id="main-only" data-live>ראשית בלבד</button>
+            <button id="ambient-only" data-live>הילה בלבד</button>
+          </div>
+        </div>
+        <figure id="fixture" aria-label="המחשה של התאורה"><div class="aura"></div><div class="shade"></div><div class="lens"></div></figure>
+      </article>
+      <div class="channels">
+        <article class="panel channel">
+          <div class="section-head"><div><h2>תאורה ראשית</h2><p id="main-status">המצב טרם נקרא</p></div><button id="main-power" data-live aria-pressed="false">הדלקה</button></div>
+          <label class="slider" for="main-level">עוצמה <output id="main-level-value">—</output></label><input dir="ltr" id="main-level" class="range" type="range" min="1" max="100" data-level="main_brightness" data-channel="main">
+          <label class="slider" for="main-temp">גוון לבן <output id="main-temp-value">—</output></label><input dir="ltr" id="main-temp" class="range temperature" type="range" min="2700" max="6500" step="1" data-level="main_kelvin" data-channel="main">
+          <div class="range-labels"><span>קר</span><span>חם</span></div>
+          <div class="segmented"><button id="day" data-channel="main" aria-pressed="false">תאורת יום</button><button id="night" data-channel="main" aria-pressed="false">תאורת לילה</button></div>
+        </article>
+        <article class="panel channel">
+          <div class="section-head"><div><h2>הילה אחורית</h2><p id="ambient-status">המצב טרם נקרא</p></div><button id="ambient-power" data-live aria-pressed="false">הדלקה</button></div>
+          <label class="slider" for="ambient-level">עוצמה <output id="ambient-level-value">—</output></label><input dir="ltr" id="ambient-level" class="range" type="range" min="1" max="100" data-level="ambient_brightness" data-channel="ambient">
+          <div class="color-row"><label for="ambient-color">צבע ההילה</label><input id="ambient-color" type="color" value="#ec6c89" data-channel="ambient"><label class="sr-only" for="ambient-hex">צבע ב־HEX</label><input id="ambient-hex" type="text" maxlength="7" dir="ltr" value="#ec6c89" data-channel="ambient"><button id="hex-apply" data-channel="ambient">החל צבע</button></div>
+          <label class="slider" for="saturation">רוויה <output id="saturation-value">—</output></label><input dir="ltr" id="saturation" class="range saturation" type="range" min="0" max="100" data-channel="ambient">
+          <label class="slider" for="ambient-temp">גוון לבן <output id="ambient-temp-value">—</output></label><input dir="ltr" id="ambient-temp" class="range temperature" type="range" min="2700" max="6500" step="1" data-level="ambient_kelvin" data-channel="ambient">
+        </article>
+      </div>
+      <div class="footrow"><label>מעבר ידני <select id="transition"><option value="0">מיידי</option><option value="500">חצי שנייה</option><option value="1000">שנייה</option><option value="2500">2.5 שניות</option></select></label><p id="next"></p></div>
+      <article class="panel" id="quick-profiles" hidden><div class="section-head"><h2>פרופילים מועדפים</h2><button data-open="profiles">כל הפרופילים</button></div><div id="favorites" class="rows"></div></article>
+    </section>
+    <section id="profiles" class="screen" hidden>
+      <article class="panel">
+        <div class="section-head"><div><h1>פרופילים</h1><p>שמרו שילוב של הראשית וההילה והפעילו אותו בלחיצה.</p></div><button id="new-profile" class="primary">פרופיל חדש</button></div>
+        <form id="capture" class="inline"><label for="capture-name">שמירת המצב הנוכחי</label><input id="capture-name" required maxlength="80" placeholder="שם הפרופיל"><button type="submit" data-live>שמור מצב</button></form>
+        <div id="profile-list" class="rows"></div>
+      </article>
+      <form id="profile-editor" class="panel editor" hidden>
+        <div class="section-head"><h2 id="profile-editor-title">פרופיל חדש</h2><button type="button" id="close-profile">סגירה</button></div>
+        <div class="fields"><label>שם <input name="name" required maxlength="80"></label><label>סמל <select name="icon"><option value="sun">שמש</option><option value="moon">ירח</option><option value="work">עבודה</option><option value="color">צבע</option></select></label><label class="check"><input type="checkbox" name="favorite"> מועדף</label></div>
+        <div class="fields two">
+          <fieldset><legend>ראשית</legend><label>הפעלה <select name="main_power"><option value="true">דולקת</option><option value="false">כבויה</option></select></label><label>עוצמה <input type="number" name="main_brightness" min="1" max="100" required></label><label>גוון בקלוין <input type="number" name="main_kelvin" min="2700" max="6500" required></label><label class="check"><input type="checkbox" name="main_night"> מצב לילה</label></fieldset>
+          <fieldset><legend>הילה</legend><label>הפעלה <select name="ambient_power"><option value="true">דולקת</option><option value="false">כבויה</option></select></label><label>עוצמה <input type="number" name="ambient_brightness" min="1" max="100" required></label><label>מצב צבע <select name="ambient_mode"><option value="1">RGB</option><option value="2">לבן</option><option value="3">גוון ורוויה</option></select></label><label id="profile-color-row">צבע <input name="ambient_rgb" type="color"></label><label id="profile-white-row">גוון בקלוין <input type="number" name="ambient_kelvin" min="2700" max="6500" required></label><div id="profile-hsv-row"><label>גוון <input type="number" name="ambient_hue" min="0" max="359" required></label><label>רוויה <input type="number" name="ambient_saturation" min="0" max="100" required></label></div></fieldset>
+        </div>
+        <div class="footrow"><label>מעבר (מילישניות) <input name="transition_ms" type="number" min="0" max="10000" step="1" required></label><div class="profile-preview" id="profile-preview" aria-label="תצוגה מקדימה"></div><button type="button" id="try-profile" data-live>הדגמה חיה לדקה</button><button type="submit" class="primary">שמירת הפרופיל</button></div>
+      </form>
+    </section>
+    <section id="schedules" class="screen" hidden>
+      <article class="panel">
+        <div class="section-head"><div><h1>תזמונים</h1><p>שעון ישראל · פעולות מקומיות מופעלות כשהמחשב והשירות פועלים.</p></div><button id="new-schedule" class="primary">תזמון חדש</button></div>
+        <div id="schedule-week" class="schedule-week" aria-label="סינון לפי יום"></div>
+        <div id="schedule-list" class="rows"></div>
+        <details><summary>היסטוריית ביצועים</summary><div id="history" class="rows"></div></details>
+      </article>
+      <form id="schedule-editor" class="panel editor" hidden>
+        <div class="section-head"><h2 id="schedule-editor-title">תזמון חדש</h2><button type="button" id="close-schedule">סגירה</button></div>
+        <div class="fields"><label>שם <input name="name" maxlength="80" required></label><label>תדירות <select name="kind"><option value="weekly">שבועי</option><option value="once">חד־פעמי</option><option value="range">טווח שעות שבועי</option><option value="countdown">ספירה לאחור</option></select></label><label>פעולה <select name="choice"><option value="on">הדלקת הכול</option><option value="off">כיבוי מלא</option><option value="main">ראשית בלבד</option><option value="ambient">הילה בלבד</option><option value="main-off">כיבוי הראשית</option><option value="ambient-off">כיבוי ההילה</option><option value="main-level">שינוי עוצמת הראשית</option><option value="ambient-level">שינוי עוצמת ההילה</option><option value="ambient-color">שינוי צבע ההילה</option></select></label><label id="schedule-level-row" hidden>עוצמה <input name="level" type="number" min="1" max="100" value="50"></label><label id="schedule-color-row" hidden>צבע <input name="color" type="color" value="#e68a40"></label><label>מעבר (מילישניות) <input name="transition_ms" type="number" min="0" max="10000" value="0"></label></div>
+        <div class="fields">
+          <label id="at-row">תאריך ושעה <input name="at" type="datetime-local"></label>
+          <label id="from-row">שעה <input name="time" type="time" value="20:00"></label>
+          <label id="end-row">סיום <input name="end" type="time" value="22:00"></label>
+          <label id="minutes-row">דקות <input name="minutes" type="number" min="1" max="1440" value="30"></label>
+          <label>מושהה עד <input name="paused_until" type="datetime-local"></label>
+          <label class="check"><input name="enabled" type="checkbox" checked> תזמון פעיל</label>
+        </div>
+        <fieldset id="days"><legend>ימי חזרה</legend><div class="weekdays"><label><input type="checkbox" value="6">א׳</label><label><input type="checkbox" value="0">ב׳</label><label><input type="checkbox" value="1">ג׳</label><label><input type="checkbox" value="2">ד׳</label><label><input type="checkbox" value="3">ה׳</label><label><input type="checkbox" value="4">ו׳</label><label><input type="checkbox" value="5">ש׳</label></div></fieldset>
+        <button class="primary" type="submit">שמירת התזמון</button>
+      </form>
+    </section>
+    <section id="settings" class="screen" hidden>
+      <article class="panel">
+        <h1>הגדרות</h1><p id="hardware">ממתין לזיהוי המנורה</p>
+        <form id="rename" class="inline"><label for="device-name">שם המנורה</label><input id="device-name" required maxlength="80"><button>שינוי שם</button></form>
+        <form id="scan" class="inline"><label for="address">כתובת IP אופציונלית</label><input id="address" dir="ltr" maxlength="15" inputmode="decimal" placeholder="192.168.1.24"><button>גילוי מנורה</button></form>
+        <div class="split-buttons"><button id="diagnostic" type="button">דוח אבחון</button><button id="export" type="button">ייצוא גיבוי</button><label class="button">ייבוא גיבוי <input type="file" id="import" accept=".json,application/json" hidden></label></div>
+        <details id="native-settings"><summary>טיימר בהתקן וברירת מחדל</summary>
+          <form id="native-timer" class="inline"><label for="native-minutes">טיימר כיבוי פנימי בדקות</label><input id="native-minutes" type="number" min="1" max="60" value="30" required><button data-live>הפעל טיימר</button><button type="button" id="read-timer" data-live>בדיקת טיימר</button><button type="button" id="clear-timer" data-live>בטל טיימר</button></form>
+          <button id="store-default" data-live>שמור מצב כברירת מחדל בהתקן</button>
+        </details>
+        <details><summary>פרופילים ותזמונים מהאפליקציה המקורית</summary><p>אפשר להפעיל פרופיל ב־Yeelight Classic או Xiaomi Home ואז לבחור ״שמור מצב״ במסך הפרופילים. תזמונים מקוריים ממשיכים מנוהלים באפליקציה שבה נוצרו.</p></details>
+      </article>
+    </section>
+  </main>
+</body>
+</html>
