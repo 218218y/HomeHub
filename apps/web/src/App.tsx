@@ -434,12 +434,18 @@ export function App() {
     </div>
   </div>;
 
+  const brand = <>
+    <a className="home-link" href="http://127.0.0.1:38732/" aria-label={t('home')} title={t('home')}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M9 21v-8h6v8"/></svg>
+    </a>
+    <a className="brand" href="#" onClick={event => { event.preventDefault(); setPage('control'); }}>
+      <strong dir="ltr">Dreame<span> Control</span></strong>
+    </a>
+  </>;
+
   return <div className="app-shell">
     <aside className="sidebar">
-      <a className="brand" href="#" onClick={event => { event.preventDefault(); setPage('control'); }}>
-        <span className="brand-icon"><Activity size={22}/></span>
-        <span><strong dir="ltr">Dreame<span> Control</span></strong><small>{t('workspace')}</small></span>
-      </a>
+      <header className="sidebar-brand">{brand}</header>
       <div className="sidebar-content">
         <div className="nav-label">{t('sectionMain')}</div>
         <nav aria-label={t('workspace')}>
@@ -460,6 +466,7 @@ export function App() {
     </aside>
 
     <main>
+      <header className="mobile-brand">{brand}</header>
       <div className="content" data-page={page}>
         {page === 'control' ?
           <div className={`dashboard ${collapsed ? 'collapsed' : ''}`}
