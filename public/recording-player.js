@@ -130,6 +130,24 @@ export function recordingPlayer({ screen, controls, status, download, onSeek, on
   const totalLabel = controls.querySelector('.recording-total');
   const playPause = controls.querySelector('.recording-play');
   const sound = controls.querySelector('.recording-audio');
+  const speed = document.createElement('select');
+  speed.className = 'recording-speed';
+  speed.setAttribute('aria-label', 'מהירות צפייה');
+  speed.title = 'מהירות צפייה';
+  speed.dir = 'ltr';
+  speed.replaceChildren(...[0.5, 1, 4, 16].map(rate => new Option(rate + '×', rate)));
+  speed.value = '1';
+  sound.before(speed);
+  speed.addEventListener('change', () => {
+    const rate = Number(speed.value);
+    try {
+      video.playbackRate = rate;
+      video.defaultPlaybackRate = rate;
+    } catch {
+      speed.value = String(video.defaultPlaybackRate);
+      status.textContent = 'הדפדפן אינו תומך במהירות שנבחרה.';
+    }
+  });
   const volume = document.createElement('input');
   volume.type = 'range';
   volume.className = 'recording-volume';

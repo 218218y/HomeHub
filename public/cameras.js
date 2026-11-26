@@ -7,6 +7,8 @@ import { claimArchive, watchArchives } from './archive-presence.js';
 const byId = id => document.getElementById(id);
 const grid = byId('camera-grid');
 const template = byId('camera-template');
+const cameraEdit = byId('camera-edit');
+let editedCamera;
 const devices = new Map();
 const storageKey = 'camera-hub.layout.v1';
 const columnOptions = new Set(['auto', '1', '2', '3', '4']);
@@ -488,9 +490,7 @@ function setFocus(id) {
   byId('focus-bar').hidden = !id;
   byId('reorder-hint').hidden = !editing || !!id;
   grid.classList.toggle('is-focused', !!id);
-  for (const camera of devices.values()) {
-    camera.card.hidden = !!id && camera.id !== id;
-  }
+  renderOrder();
   syncPresentation();
   if (id) {
     byId('leave-focus').focus({ preventScroll: true });
@@ -532,11 +532,58 @@ const observer = new IntersectionObserver(entries => {
   reconcile();
 }, { threshold: 0.01 });
 
-function buildCard(id, name, layoutId) {
+function setPresentation(camera, { alias = '', room = '' }) {
+  camera.alias = alias;
+  camera.room = room;
+  camera.name = alias || camera.sourceName;
+  const title = camera.card.querySelector('h2');
+  title.textContent = title.title = camera.name;
+  label(camera.buttons.edit, 'עריכת שם וחדר', camera.name);
+  label(camera.buttons.archive, 'הקלטות מכרטיס הזיכרון', camera.name);
+  label(camera.buttons.previous, 'הזז לפני המצלמה הקודמת', camera.name);
+  label(camera.buttons.next, 'הזז אחרי המצלמה הבאה', camera.name);
+  updateTile(camera);
+}
+
+function editPresentation(camera) {
+  editedCamera = camera;
+  const rooms = [...new Set([...devices.values()].map(item => item.room).filter(Boolean))];
+  byId('camera-rooms').replaceChildren(...rooms.map(room => new Option(room)));
+  const alias = byId('camera-alias');
+  alias.value = camera.alias;
+  alias.placeholder = camera.sourceName;
+  byId('camera-room').value = camera.room;
+  byId('camera-edit-status').textContent = '';
+  cameraEdit.showModal();
+}
+
+byId('cancel-camera-edit').onclick = () => cameraEdit.close();
+byId('camera-edit-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const camera = editedCamera;
+  const save = event.currentTarget.querySelector('[type="submit"]');
+  const status = byId('camera-edit-status');
+  save.disabled = true;
+  status.textContent = '';
+  try {
+    const response = await checked(fetch('/api/cameras/' + camera.id + '/presentation', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'presentation' },
+      body: JSON.stringify({ alias: byId('camera-alias').value.trim(), room: byId('camera-room').value.trim() }),
+      signal: AbortSignal.timeout(5000),
+    }));
+    setPresentation(camera, await response.json());
+    renderOrder();
+    if (camera === editedCamera) cameraEdit.close();
+  } catch {
+    if (camera === editedCamera) status.textContent = 'השמירה נכשלה. נסו שוב.';
+  } finally { save.disabled = false; }
+});
+
+function buildCard(id, name, layoutId, presentation) {
   const card = template.content.firstElementChild.cloneNode(true);
-  const displayName = name.replaceAll('_', ' ');
   const camera = {
-    id, layoutId, name: displayName, card, wanted: preferences.resumeSelection && preferences.selected.has(layoutId),
+    id, layoutId, sourceName: name.replaceAll('_', ' '), card, wanted: preferences.resumeSelection && preferences.selected.has(layoutId),
     live: false, inView: false, player: null, retries: 0,
     owner: crypto.randomUUID(),
     pad: card.querySelector('.ptz-controls'),
@@ -546,11 +593,10 @@ function buildCard(id, name, layoutId) {
     buttons: Object.fromEntries(Array.from(card.querySelectorAll('[data-action]'), button => [button.dataset.action, button])),
   };
   card.dataset.id = id;
-  const title = card.querySelector('h2');
-  title.textContent = displayName;
-  title.title = displayName;
+  setPresentation(camera, presentation);
   if (!document.fullscreenEnabled) camera.buttons.fullscreen.hidden = true;
   const { buttons } = camera;
+  buttons.edit.addEventListener('click', () => editPresentation(camera));
   buttons.play.addEventListener('click', event => {
     if (event.detail > 1) return;
     camera.focusAutoplay = false;
@@ -582,14 +628,11 @@ function buildCard(id, name, layoutId) {
   });
   buttons.focus.addEventListener('click', () => setFocus(focusId === id ? undefined : id));
   buttons.fullscreen.addEventListener('click', () => void toggleFullscreen(camera));
-  label(buttons.archive, 'הקלטות מכרטיס הזיכרון', displayName);
   bindMove(camera);
   buttons.archive.addEventListener('click', () => {
     if (fullscreenId === id && focusId !== id) setFocus(id);
     void archive.open(camera);
   });
-  label(buttons.previous, 'הזז לפני המצלמה הקודמת', displayName);
-  label(buttons.next, 'הזז אחרי המצלמה הבאה', displayName);
   buttons.previous.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) - 1]));
   buttons.next.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) + 1]));
   card.querySelector('.reorder-grip').addEventListener('dragstart', event => {
@@ -625,18 +668,36 @@ function buildCard(id, name, layoutId) {
 }
 
 function renderOrder() {
+  const rooms = new Map();
+  const groupRooms = !focusId && !editing && order.some(id => devices.get(id).room);
+  const rows = [];
+  grid.querySelectorAll('.camera-room-heading').forEach(heading => heading.remove());
   order.forEach((id, index) => {
     const camera = devices.get(id);
-    const reference = grid.children[index] || null;
-    if (camera.card !== reference) {
-      if (camera.card.parentElement === grid && typeof grid.moveBefore === 'function') {
-        grid.moveBefore(camera.card, reference);
-      } else {
-        grid.insertBefore(camera.card, reference);
-      }
-    }
+    camera.card.hidden = Boolean(focusId && id !== focusId);
+    if (groupRooms) {
+      if (!rooms.has(camera.room)) rooms.set(camera.room, []);
+      rooms.get(camera.room).push(camera.card);
+    } else rows.push(camera.card);
     camera.buttons.previous.disabled = index === 0;
     camera.buttons.next.disabled = index === order.length - 1;
+  });
+  for (const [room, cards] of rooms) {
+    const heading = document.createElement('h2');
+    heading.className = 'camera-room-heading';
+    heading.dir = 'auto';
+    heading.textContent = room || 'ללא חדר';
+    rows.push(heading, ...cards);
+  }
+  rows.forEach((card, index) => {
+    const reference = grid.children[index] || null;
+    if (card !== reference) {
+      if (card.parentElement === grid && typeof grid.moveBefore === 'function') {
+        grid.moveBefore(card, reference);
+      } else {
+        grid.insertBefore(card, reference);
+      }
+    }
   });
 }
 
@@ -679,13 +740,18 @@ async function refreshCatalog() {
       camera.card.remove();
       devices.delete(id);
     }
-    for (const { id, name, layoutId = id } of cameras) {
+    for (const { id, name, layoutId = id, alias, room } of cameras) {
       if (id !== layoutId && preferences.large.delete(id)) preferences.large.add(layoutId);
       if (!devices.has(id)) {
-        const camera = buildCard(id, name, layoutId);
+        const camera = buildCard(id, name, layoutId, { alias, room });
         camera.card.hidden = !!focusId;
         devices.set(id, camera);
-      } else devices.get(id).layoutId = layoutId;
+      } else {
+        const camera = devices.get(id);
+        camera.layoutId = layoutId;
+        camera.sourceName = name.replaceAll('_', ' ');
+        setPresentation(camera, { alias, room });
+      }
     }
     const byLayout = new Map(cameras.map(camera => [camera.layoutId ?? camera.id, camera.id]));
     const ordered = previousOrder.map(key => byLayout.get(key) ?? key).filter(id => available.has(id));
@@ -827,6 +893,7 @@ byId('reorder').addEventListener('click', event => {
   event.currentTarget.title = editing ? 'סיום סידור מצלמות' : 'סידור מצלמות';
   byId('reorder-hint').hidden = !editing;
   grid.classList.toggle('is-editing', editing);
+  renderOrder();
 });
 byId('start-all').addEventListener('click', () => {
   if (focusId) setFocus(undefined);

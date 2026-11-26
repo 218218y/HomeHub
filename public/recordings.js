@@ -176,8 +176,21 @@ async function load() {
       (await checked(fetch(path, { signal: AbortSignal.timeout(8000) }))).json()));
     const supported = new Set(capabilities.devices.filter(item => item.recordings).map(item => item.id));
     directCameras = new Map(capabilities.devices.filter(item => item.direct).map(item => [item.id, item.group]));
-    camera.replaceChildren(...catalog.cameras.filter(item => supported.has(item.id)).map(item =>
-      new Option(item.name.replaceAll('_', ' '), item.id)));
+    const items = catalog.cameras.filter(item => supported.has(item.id));
+    const groups = new Map();
+    for (const item of items) {
+      const option = new Option(item.alias || item.name.replaceAll('_', ' '), item.id);
+      const room = item.room || '';
+      if (!groups.has(room)) groups.set(room, []);
+      groups.get(room).push(option);
+    }
+    camera.replaceChildren(...Array.from(groups).flatMap(([room, options]) => {
+      if (groups.size === 1 && !room) return options;
+      const group = document.createElement('optgroup');
+      group.label = room || 'ללא חדר';
+      group.append(...options);
+      return group;
+    }));
     if (!camera.options.length) { message.textContent = 'אין מצלמות זמינות עם גישה לכרטיס זיכרון.'; return; }
     const query = new URLSearchParams(location.search);
     if (supported.has(query.get('camera'))) camera.value = query.get('camera');

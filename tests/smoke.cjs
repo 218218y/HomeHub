@@ -34,7 +34,8 @@ async function consumerCounts(names) {
   const baselineCapabilities = await capabilities();
   assert.ok(cameras.length > 1);
   assert.ok(cameras.every(camera => /^[0-9a-f]{24}$/.test(camera.id) &&
-    /^(?:device-)?[0-9a-f]{24}$/.test(camera.layoutId) && Object.keys(camera).length === 3));
+    /^(?:device-)?[0-9a-f]{24}$/.test(camera.layoutId) &&
+    Object.keys(camera).every(key => ['id', 'name', 'layoutId', 'alias', 'room'].includes(key))));
   assert.equal((await fetch(origin + '/api/streams')).status, 404);
   assert.equal((await fetch(origin + '/api/cameras', { headers: { Origin: 'https://example.com' } })).status, 403);
   assert.equal((await fetch(origin + '/api/cameras', { method: 'POST' })).status, 405);
@@ -66,7 +67,8 @@ async function consumerCounts(names) {
     await page.waitForFunction(count => document.querySelectorAll('.camera-card').length === count, cameras.length);
     assert.equal(await page.locator('h1, #camera-summary, .back-link').count(), 0);
     const toolbar = page.locator('.sitebar .toolbar');
-    assert.equal(await toolbar.locator('button:visible, select:visible').count(), 5);
+    assert.equal(await toolbar.locator('button:visible, select:visible').count(), 6);
+    assert.equal(await toolbar.getByRole('button', { name: 'מעבר למצב בהיר' }).isVisible(), true);
     assert.ok((await page.locator('.camera-card').first().boundingBox()).y < 85);
     assert.ok((await toolbar.boundingBox()).x < (await page.getByRole('link', { name: 'דף הבית' }).boundingBox()).x);
     if (process.env.CAMERA_CAPTURE_LAYOUT) {

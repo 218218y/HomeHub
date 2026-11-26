@@ -8,6 +8,7 @@
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/style.css">
   <script type="module" src="/assets/cameras.js"></script>
+  <script type="module" src="/assets/camera-theme.js"></script>
 </head>
 <body class="cameras-page">
   <header class="sitebar">
@@ -16,7 +17,7 @@
         <svg aria-hidden="true"><use href="/assets/icons.svg#home"></use></svg>
       </a>
       <div class="toolbar" role="group" aria-label="בקרי מצלמות">
-        <a class="button" id="open-recordings" href="/cameras/recordings/"><svg aria-hidden="true"><use href="/assets/icons.svg#sd-card"></use></svg>הקלטות</a>
+        <a class="button" id="open-recordings" href="/cameras/recordings/" aria-label="הקלטות" title="הקלטות"><svg aria-hidden="true"><use href="/assets/icons.svg#sd-card"></use></svg><span>הקלטות</span></a>
         <button type="button" class="button primary" id="start-all" aria-label="נגן הכול" title="הפעל את כל הערוצים. כל שידור מתחבר בפעם הראשונה שהאריח מוצג." disabled>
           <svg aria-hidden="true"><use href="/assets/icons.svg#play"></use></svg><span>נגן הכול</span>
         </button>
@@ -68,6 +69,7 @@
             <output id="service-status" role="status" hidden></output>
           </div>
         </details>
+        <button type="button" class="icon-button toolbar-icon theme-toggle" aria-label="מעבר למצב בהיר"><svg aria-hidden="true"><use href="/assets/icons.svg#sun"></use></svg></button>
       </div>
     </div>
   </header>
@@ -91,6 +93,19 @@
     </div>
     <p class="sr-only" id="layout-announcement" aria-live="polite"></p>
   </main>
+  <dialog class="camera-edit" id="camera-edit" aria-labelledby="edit-camera-heading">
+    <form id="camera-edit-form">
+      <h2 id="edit-camera-heading">שם וחדר</h2>
+      <label>שם המצלמה<input id="camera-alias" maxlength="80" dir="auto"></label>
+      <label>חדר<input id="camera-room" maxlength="80" dir="auto" list="camera-rooms" placeholder="למשל סלון"></label>
+      <datalist id="camera-rooms"></datalist>
+      <p id="camera-edit-status" role="status"></p>
+      <div class="camera-edit-actions">
+        <button class="button primary" type="submit">שמירה</button>
+        <button class="button" id="cancel-camera-edit" type="button">ביטול</button>
+      </div>
+    </form>
+  </dialog>
   <dialog class="archive-dialog" id="camera-archive" aria-labelledby="archive-title">
     <header class="archive-header">
       <span class="archive-icon"><svg aria-hidden="true"><use href="/assets/icons.svg#sd-card"></use></svg></span>
@@ -161,6 +176,7 @@
           <h2 dir="auto"></h2>
         </div>
         <div class="tile-actions">
+          <button type="button" class="icon-button" data-action="edit" aria-haspopup="dialog"><svg aria-hidden="true"><use href="/assets/icons.svg#edit"></use></svg></button>
           <button type="button" class="icon-button action-device" data-action="archive" aria-haspopup="dialog" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#sd-card"></use></svg><span>הקלטות</span></button>
           <button type="button" class="icon-button action-sound" data-action="sound"><svg aria-hidden="true"><use href="/assets/icons.svg#mute"></use></svg></button>
           <button type="button" class="icon-button action-size" data-action="size"><svg aria-hidden="true"><use href="/assets/icons.svg#widen"></use></svg></button>

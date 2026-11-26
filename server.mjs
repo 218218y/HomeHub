@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import { createDeviceService } from './device-service.mjs';
+import { cameraPresentation, presentationInput, saveCameraPresentation } from './camera-presentation.mjs';
 
 const host = '127.0.0.1';
 const port = Number(process.env.CAMERA_HUB_PORT || 38732);
@@ -16,6 +17,7 @@ const assets = new Map([
   ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
   ['/assets/home.js', ['home.js', 'text/javascript']],
   ['/assets/cameras.js', ['cameras.js', 'text/javascript']],
+  ['/assets/camera-theme.js', ['camera-theme.js', 'text/javascript']],
   ['/assets/mse-player.js', ['mse-player.js', 'text/javascript']],
   ['/assets/camera-tools.js', ['camera-tools.js', 'text/javascript']],
   ['/assets/recording-player.js', ['recording-player.js', 'text/javascript']],
@@ -122,6 +124,16 @@ const server = createServer(async (req, res) => {
     const url = new URL(req.url, origin);
     const path = url.pathname;
     if (await deviceService.handle(req, res, url)) return;
+    const presentation = /^\/api\/cameras\/([0-9a-f]{24})\/presentation$/.exec(path);
+    if (presentation && req.method === 'PATCH') {
+      if (req.headers.origin !== origin || req.headers['x-camera-action'] !== 'presentation') return send(res, 403);
+      const camera = (await getCatalog()).get(presentation[1]);
+      if (!camera) return send(res, 404);
+      const value = await presentationInput(req);
+      if (!value) return send(res, 400);
+      await saveCameraPresentation(camera.layoutId, value);
+      return send(res, 200, 'application/json', JSON.stringify(value));
+    }
     if (!['GET', 'HEAD'].includes(req.method)) return send(res, 405);
     if (path === '/health/live') return send(res, 200, 'application/json', JSON.stringify({ service: 'camera-hub' }));
     if (path === '/health') return send(res, 200, 'application/json', JSON.stringify(await serviceHealth()));
@@ -134,9 +146,9 @@ const server = createServer(async (req, res) => {
       return;
     }
     if (path === '/api/cameras') {
-      const list = await getCatalog(true);
+      const [list, labels] = await Promise.all([getCatalog(true), cameraPresentation().catch(() => new Map())]);
       return send(res, 200, 'application/json', JSON.stringify({
-        cameras: Array.from(list, ([id, { name, layoutId }]) => ({ id, name, layoutId })),
+        cameras: Array.from(list, ([id, { name, layoutId }]) => ({ id, name, layoutId, ...labels.get(layoutId) })),
       }));
     }
     if (path === '/engine/video-rtc.js') {

@@ -40,6 +40,12 @@ const executablePath = process.env.BROWSER_PATH || [
     await page.locator('#review-time').fill('10:12:30');
     await page.locator('#review-show').click();
     await page.locator('.recording-total').getByText('1:00').waitFor();
+    const speed = page.getByLabel('מהירות צפייה');
+    assert.equal(await speed.inputValue(), '1');
+    for (const rate of ['0.5', '4', '16']) {
+      await speed.selectOption(rate);
+      assert.equal(await page.locator('.archive-screen video').evaluate(video => video.playbackRate), Number(rate));
+    }
     assert.deepEqual(queryTimes, [lookup]);
     assert.equal(await page.locator('.recording-progress input').inputValue(), '8');
     assert.equal(await page.locator('#review-position').textContent(), '10:12:30');
@@ -74,6 +80,9 @@ const executablePath = process.env.BROWSER_PATH || [
     assert.equal(queryTimes.at(-1), lookup - 15);
     await page.locator('.archive-gap-next').click();
     await page.waitForFunction(() => document.querySelector('#review-time').value === '10:12:22');
+    await rail.locator('input[aria-valuetext="10:12:22"]').waitFor();
+    assert.equal(await speed.inputValue(), '16');
+    assert.equal(await page.locator('.archive-screen video').evaluate(video => video.defaultPlaybackRate), 16);
     assert.equal(await rail.locator('input').getAttribute('aria-valuetext'), '10:12:22');
     await rail.locator('.day-rail-dates button').last().click();
     await page.waitForFunction(() => document.querySelector('#review-date').value === '2026-11-23');
