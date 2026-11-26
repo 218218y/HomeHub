@@ -1,21 +1,34 @@
 [CmdletBinding()]
-param()
+param([ValidatePattern('^\.update-[0-9a-f]{32}$')][string]$StageName)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $python = Join-Path $project '.venv/Scripts/python.exe'
+$release = Join-Path $project 'dist/release'
+$buildLock = [Threading.Mutex]::new($false, 'Local\TadiranClimateBuild')
+$held = $false
 function CheckExit { if ($LASTEXITCODE -ne 0) { throw "Build step exited with $LASTEXITCODE" } }
 Push-Location $project
 try {
+    try { $held = $buildLock.WaitOne(0) }
+    catch [Threading.AbandonedMutexException] { $held = $true }
+    if (!$held) { throw 'Another climate build is already in progress.' }
+    if ($StageName) {
+        $release = Join-Path $release $StageName
+    } else {
+        $exe = Join-Path $release 'TadiranClimate\TadiranClimate.exe'
+        if (Get-Process -Name TadiranClimate -ErrorAction SilentlyContinue | Where-Object Path -eq $exe) {
+            throw 'The portable release is running. Use Update.cmd to build and update it.'
+        }
+    }
     if (-not (Test-Path -LiteralPath $python)) { py -3 -m venv (Join-Path $project '.venv'); CheckExit }
     & $python -m pip install -r requirements.txt pyinstaller==6.22.3
     CheckExit
     & $python -m pip install (Join-Path $project 'packages/local_home')
     CheckExit
-    & npm.cmd ci
+    & npm.cmd ci --prefer-offline --no-audit --no-fund
     CheckExit
     & npm.cmd run build
     CheckExit
-    $release = Join-Path $project 'dist/release'
     $freeze = @(
         '--noconfirm', '--clean', '--onedir', '--name', 'TadiranClimate', '--paths', $project,
         '--hidden-import', 'win32timezone', '--collect-all', 'tzdata', '--collect-submodules', 'uvicorn',
@@ -41,4 +54,8 @@ try {
     New-Item -ItemType Directory -Force artifacts | Out-Null
     Compress-Archive -Path $bundle -DestinationPath 'artifacts/TadiranSmartClimate-0.1.0-win-x64.zip' -Force
 }
-finally { Pop-Location }
+finally {
+    if ($held) { $buildLock.ReleaseMutex() }
+    $buildLock.Dispose()
+    Pop-Location
+}
