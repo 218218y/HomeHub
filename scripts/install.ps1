@@ -13,9 +13,10 @@ $stage = Join-Path $programs ('DreameWebControl.stage-' + [guid]::NewGuid().ToSt
 $retired = Join-Path $programs ('DreameWebControl.retired-' + [guid]::NewGuid().ToString('N'))
 $engine = Join-Path $target 'DreameBridge.exe'
 $launcher = Join-Path $target 'start.ps1'
+$quietLauncher = Join-Path $target 'StartHidden.vbs'
 $startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'Dreame Web Control.lnk'
 $desktop = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Dreame Web Control.lnk'
-$powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$scriptHost = Join-Path $env:SystemRoot 'System32\wscript.exe'
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $taskName = 'Dreame Web Control ' + $identity.User.Value
 $port = if ($env:DREAME_PORT) { [int]$env:DREAME_PORT } else { 38731 }
@@ -74,8 +75,8 @@ function Start-VerifiedRelease {
 function Write-Shortcut([string] $path, [string] $extra) {
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut($path)
-    $shortcut.TargetPath = $powershell
-    $shortcut.Arguments = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}" -Background {1}' -f $launcher, $extra
+    $shortcut.TargetPath = $scriptHost
+    $shortcut.Arguments = '//B //Nologo "{0}" {1}' -f $quietLauncher, $extra
     $shortcut.WorkingDirectory = $target
     $shortcut.Save()
 }
@@ -119,7 +120,7 @@ try {
         if (Test-Path -LiteralPath $stage) { Move-Release $stage $previous }
     } else {
         if ($PSScriptRoot -eq $target) { throw 'Run Install.cmd from the extracted download.' }
-        $files = 'DreameBridge.exe', 'dist', 'licenses', 'docs', 'start.ps1', 'install.ps1', 'measure.ps1',
+        $files = 'DreameBridge.exe', 'dist', 'licenses', 'docs', 'start.ps1', 'StartHidden.vbs', 'install.ps1', 'measure.ps1',
             'Install.cmd', 'Uninstall.cmd', 'README.md', 'config.example.env'
         if (!(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'dist\version.json') -PathType Leaf) -or
             !(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'dist\index.html') -PathType Leaf)) {
@@ -172,11 +173,14 @@ try {
 
     $supervised = $false
     if (!$NoIntegration) {
+        if (!(Test-Path -LiteralPath $quietLauncher -PathType Leaf)) {
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'StartHidden.vbs') -Destination $quietLauncher
+        }
         Write-Shortcut $desktop ''
         if (!$NoStartup -and (Select-String -LiteralPath $launcher -Pattern '\$Supervised' -Quiet)) {
             try {
-                $action = New-ScheduledTaskAction -Execute $powershell -WorkingDirectory $target -Argument (
-                    '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}" -Supervised -NoBrowser' -f $launcher)
+                $action = New-ScheduledTaskAction -Execute $scriptHost -WorkingDirectory $target -Argument (
+                    '//B //Nologo "{0}" /supervised' -f $quietLauncher)
                 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name
                 $principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Limited
                 $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) `
@@ -188,7 +192,7 @@ try {
             }
         }
         if (!$supervised) { Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue }
-        if (!$NoStartup -and !$supervised) { Write-Shortcut $startup '-NoBrowser' }
+        if (!$NoStartup -and !$supervised) { Write-Shortcut $startup '/quiet' }
         elseif (Test-Path -LiteralPath $startup) { Remove-Item -LiteralPath $startup -Force }
     }
     if (!$NoLaunch) {

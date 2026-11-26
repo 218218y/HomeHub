@@ -32,11 +32,19 @@ function Get-HealthyProcess {
     if (!$owner -or $owner.Path -ne $engine) { throw "Another installation serves $url." }
     $owner
 }
+function Start-QuietBridge {
+    $start = New-Object Diagnostics.ProcessStartInfo
+    $start.FileName = $engine
+    $start.WorkingDirectory = Split-Path $engine
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    [Diagnostics.Process]::Start($start)
+}
 $existing = Get-HealthyProcess
 $env:DREAME_WEB_DIR = $web
 if ($Supervised) {
     $owner = if ($existing) { $existing } else {
-        Start-Process -FilePath $engine -WorkingDirectory (Split-Path $engine) -WindowStyle Hidden -PassThru
+        Start-QuietBridge
     }
     # Task Scheduler remains responsible even when a desktop launch won the race.
     $owner.WaitForExit()
@@ -44,7 +52,7 @@ if ($Supervised) {
 }
 if (!$existing) {
     if ($Background) {
-        $process = Start-Process -FilePath $engine -WorkingDirectory (Split-Path $engine) -WindowStyle Hidden -PassThru
+        $process = Start-QuietBridge
         for ($attempt = 0; $attempt -lt 24; $attempt++) {
             $existing = Get-HealthyProcess
             if ($existing -or $process.HasExited) { break }

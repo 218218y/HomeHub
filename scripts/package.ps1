@@ -22,7 +22,7 @@ try {
     foreach ($entry in 'dist','licenses','docs','README.md','config.example.env') {
         Copy-Item -LiteralPath (Join-Path $root $entry) -Destination $stage -Recurse
     }
-    foreach ($file in 'install.ps1','start.ps1','measure.ps1','Install.cmd','Uninstall.cmd') {
+    foreach ($file in 'install.ps1','start.ps1','StartHidden.vbs','measure.ps1','Install.cmd','Uninstall.cmd') {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $stage
     }
     $zip = Join-Path $artifact $(if ($Version) { "$name-$Version.zip" } else { "$name.zip" })
