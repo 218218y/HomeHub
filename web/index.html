@@ -20,6 +20,12 @@
     </nav>
   </header>
   <main class="frame">
+    <dl class="metrics">
+      <div><dt>מכשירים</dt><dd id="total">—</dd></div>
+      <div><dt>פעילים</dt><dd id="active">—</dd></div>
+      <div><dt>לא זמינים</dt><dd id="offline">—</dd></div>
+      <div><dt>הספק מדווח</dt><dd id="watts" dir="ltr">—</dd></div>
+    </dl>
     <section class="work" aria-labelledby="devices-heading">
       <header class="section-bar">
         <h2 id="devices-heading">המכשירים שלי</h2>
@@ -29,6 +35,12 @@
           <button data-filter="favorite" aria-pressed="false">מועדפים</button>
         </div>
       </header>
+      <div class="toolbar">
+        <input id="search" type="search" aria-label="חיפוש מכשיר או חדר" placeholder="חיפוש מכשיר או חדר">
+        <button id="calendar" type="button">לוח תזמונים</button>
+        <button id="alerts" type="button">התראות</button>
+      </div>
+      <p id="storage-status" class="notice" data-error="true" role="status" hidden>נרשמה תקלה באחסון המקומי. בדקו את מצב המכשיר ואת יומן הפעולות.</p>
       <p id="notice" class="notice" role="status" hidden></p>
       <div id="devices" class="grid"></div>
       <div id="empty" class="empty">
@@ -36,14 +48,10 @@
         <p id="empty-copy">כאשר יתקבל עדכון ראשון ממתג Switcher ברשת המקומית, הוא יופיע כאן.</p>
       </div>
     </section>
-    <dl class="metrics">
-      <div><dt>מכשירים</dt><dd id="total">—</dd></div>
-      <div><dt>פעילים</dt><dd id="active">—</dd></div>
-      <div><dt>הספק מדווח</dt><dd id="watts" dir="ltr">—</dd></div>
-    </dl>
     <footer class="footer">
       <button id="history" type="button">יומן פעולות</button>
       <button id="diagnostics" type="button">אבחון חיבור</button>
+      <button id="backup" type="button">גיבוי ושחזור</button>
     </footer>
   </main>
   <template id="card">
@@ -61,11 +69,18 @@
         <span class="reading-value" dir="ltr"></span>
         <span class="countdown" dir="auto"></span>
       </div>
+      <div class="device-details">
+        <span class="freshness"></span>
+        <button class="quick-auto" type="button" hidden></button>
+        <span class="next-schedule"></span>
+        <span class="device-alert" hidden>פעולה ממתינה לבדיקה</span>
+      </div>
       <div class="actions">
         <button type="button" class="power primary">⏻ הפעלה</button>
         <button type="button" class="timer" hidden>טיימר</button>
         <button type="button" class="schedules" hidden>תזמונים</button>
         <button type="button" class="edit">הגדרות</button>
+        <button type="button" class="refresh-state">בדוק מצב</button>
       </div>
     </article>
   </template>

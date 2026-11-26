@@ -125,6 +125,24 @@ fieldset { border: 1px solid var(--edge); border-radius: 8px; }
 .schedule-toggle[aria-checked="true"] .switch-track::after { background: var(--ink); }
 .history-list { padding-inline-start: 20px; }
 .history-list li { padding: 6px 0; }
+.history-list small { display: block; color: var(--muted); }
+.toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-block-end: 14px; }
+.toolbar input[type="search"] { flex: 1 1 180px; width: auto; max-width: 420px; }
+.device-details { display: grid; justify-items: start; gap: 7px; margin-bottom: 10px; color: var(--muted); font-size: .86rem; }
+.device-details :empty { display: none; }
+.quick-auto { min-height: 36px; padding: 4px 8px; background: transparent; }
+.device-alert { color: var(--warn); font-weight: 600; }
+select { padding: 7px; border: 1px solid var(--edge); border-radius: 8px; color: var(--text); background: var(--raised); }
+.week { display: grid; grid-template-columns: repeat(7, minmax(72px, 1fr)); gap: 4px; overflow-x: auto; }
+.week-day { display: flex; flex-direction: column; gap: 5px; padding: 4px; border-inline-end: 1px solid var(--edge); }
+.calendar-entry { white-space: normal; overflow-wrap: anywhere; text-align: start; }
+.calendar-entry[data-inactive="true"] { color: var(--muted); }
+#panel-body > label { display: block; margin-block: 10px; }
+.check { display: inline-flex; align-items: center; gap: 4px; }
+@media (max-width: 420px) {
+  .device .actions { display: grid; grid-template-columns: 1fr 1fr; }
+  .toolbar input[type="search"] { flex-basis: 100%; }
+}
 pre { direction: ltr; text-align: left; padding: 9px; background: var(--raised); max-height: 38vh; overflow: auto; font-size: .8rem; }
 @media (max-width: 700px) {
   .frame { width: calc(100% - 32px); }

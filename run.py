@@ -22,6 +22,8 @@ async def serve(server, path):
     async def watch_stop():
         while not stop_requested():
             await asyncio.sleep(0.4)
+        server.config.app.state.stopping = True
+        server.config.app.state.control.notify()
         server.should_exit = True
 
     stop = asyncio.create_task(watch_stop())
@@ -48,7 +50,7 @@ def main():
         app = create_app(args.data / "switcher.sqlite3", args.port, os.environ.get("SWITCHER_TOKEN"))
         server = uvicorn.Server(uvicorn.Config(
             app, host="127.0.0.1", port=args.port, workers=1, proxy_headers=False,
-            log_config=None, access_log=False, ws="none", timeout_graceful_shutdown=5,
+            log_config=None, access_log=False, ws="none", timeout_graceful_shutdown=14,
             limit_concurrency=64,
         ))
         pid_file, stop_file = args.data / "engine.pid", args.data / "stop"

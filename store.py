@@ -4,7 +4,7 @@ import time
 
 class Store:
     def __init__(self, path):
-        self.db = sqlite3.connect(path)
+        self.db = sqlite3.connect(path, timeout=0.15)
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS devices (
@@ -17,6 +17,17 @@ class Store:
                 result TEXT NOT NULL, at REAL NOT NULL
             );
         """)
+        if self.db.execute("PRAGMA user_version").fetchone()[0] < 1:
+            self.db.executescript("""
+                BEGIN;
+                ALTER TABLE events ADD COLUMN finished REAL;
+                ALTER TABLE events ADD COLUMN acknowledged INTEGER NOT NULL DEFAULT 0;
+                UPDATE events SET acknowledged=1;
+                PRAGMA user_version=1;
+                COMMIT;
+            """)
+        with self.db:
+            self.db.execute("UPDATE events SET result='unverified', finished=? WHERE result='pending'", (time.time(),))
 
     def remember(self, uid, name, model):
         with self.db:
@@ -25,11 +36,15 @@ class Store:
                 ON CONFLICT(id) DO UPDATE SET name=excluded.name, model=excluded.model
             """, (uid, name, model))
 
-    def preferences(self, uid, alias, room, favorite):
+    def preferences(self, uid, changes):
+        columns = [key for key in ("alias", "room", "favorite") if key in changes]
+        if not columns:
+            return False
+        fields = ", ".join(f"{column}=?" for column in columns)
         with self.db:
             return self.db.execute(
-                "UPDATE devices SET alias=?, room=?, favorite=? WHERE id=?",
-                (alias, room, favorite, uid),
+                f"UPDATE devices SET {fields} WHERE id=?",
+                (*(changes[key] for key in columns), uid),
             ).rowcount == 1
 
     def devices(self):
@@ -37,17 +52,50 @@ class Store:
             "SELECT * FROM devices ORDER BY favorite DESC, room, name, id"
         )]
 
-    def record(self, uid, action, result):
+    def begin(self, uid, action):
         with self.db:
             cursor = self.db.execute(
                 "INSERT INTO events(device_id, action, result, at) VALUES (?, ?, ?, ?)",
-                (uid, action, result, time.time()),
+                (uid, action, "pending", time.time()),
             )
-            self.db.execute("DELETE FROM events WHERE id <= ?", (cursor.lastrowid - 500,))
+            return cursor.lastrowid
 
-    def history(self):
-        return [dict(row) for row in self.db.execute("""
+    def finish(self, event, result):
+        with self.db:
+            self.db.execute("UPDATE events SET result=?, finished=? WHERE id=?", (result, time.time(), event))
+            if result in {"failed", "unverified"}:
+                self.db.execute("""
+                    UPDATE events SET acknowledged=1 WHERE id < ?
+                    AND (result='unverified' OR (result='failed' AND action='off'))
+                    AND (device_id, action) = (SELECT device_id, action FROM events WHERE id=?)
+                """, (event, event))
+            self.db.execute("""
+                DELETE FROM events WHERE id <= ? AND result != 'pending'
+                AND (acknowledged=1 OR (result != 'unverified' AND NOT (result='failed' AND action='off')))
+            """, (event - 500,))
+
+    def acknowledge(self, event):
+        with self.db:
+            return self.db.execute(
+                """UPDATE events SET acknowledged=1 WHERE id=?
+                   AND (result='unverified' OR (result='failed' AND action='off'))""", (event,)
+            ).rowcount == 1
+
+    def history(self, alerts=False):
+        condition = "WHERE (result='unverified' OR (result='failed' AND action='off')) AND acknowledged=0" if alerts else ""
+        return [dict(row) for row in self.db.execute(f"""
             SELECT events.*, COALESCE(NULLIF(devices.alias, ''), devices.name) AS name
             FROM events JOIN devices ON devices.id=events.device_id
-            ORDER BY events.id DESC LIMIT 30
+            {condition} ORDER BY events.id DESC LIMIT 500
         """)]
+
+    def export_preferences(self):
+        return [{"id": row["id"], "alias": row["alias"], "room": row["room"],
+                 "favorite": bool(row["favorite"])} for row in self.devices()]
+
+    def restore_preferences(self, rows):
+        with self.db:
+            return sum(self.db.execute(
+                "UPDATE devices SET alias=?, room=?, favorite=? WHERE id=?",
+                (row.alias, row.room, row.favorite, row.id),
+            ).rowcount for row in rows)

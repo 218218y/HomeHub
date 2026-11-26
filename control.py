@@ -1,98 +1,70 @@
 import asyncio
 import hashlib
-import json
 import logging
+import sqlite3
 import time
-from binascii import hexlify
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
+from datetime import datetime
 
-from aioswitcher.api import Command, SwitcherApi, packets
-from aioswitcher.api.messages import SwitcherBaseResponse
-from aioswitcher.bridge import SwitcherBridge
+from aioswitcher.api import Command
 from aioswitcher.device import DeviceCategory, DeviceState, SwitcherBase, SwitcherPowerBase, SwitcherTimedBase
-from aioswitcher.schedule import Days
-from aioswitcher.schedule.parser import ScheduleParser
+
+from protocol import (
+    ISRAEL, DeviceApi, DeviceError, DiscoveryBridge, local_clock_stamp, next_schedule,
+    schedule_creation_fields, schedule_records, schedule_revision, schedule_view, weekly_record,
+)
 
 logger = logging.getLogger(__name__)
 STALE_AFTER = 55
+SCHEDULE_TTL = 180
 TIMED = {DeviceCategory.WATER_HEATER, DeviceCategory.HEATER}
 SCHEDULED = {DeviceCategory.WATER_HEATER, DeviceCategory.POWER_PLUG}
 SUPPORTED = TIMED | SCHEDULED | {DeviceCategory.LIGHT}
-TRANSPORT_ERRORS = (OSError, TimeoutError, RuntimeError, ValueError, KeyError, IndexError)
-UPDATE_SCHEDULE_PACKET = (
-    "fef0630002320102" + packets.REQUEST_FORMAT_TYPE1 + "{}" + packets.PAD_72_ZEROS + "00070c00{}"
-)
+READ_ERRORS = (OSError, TimeoutError, RuntimeError, ValueError, KeyError, IndexError, DeviceError)
 
 
-class DeviceError(Exception):
-    def __init__(self, code, status=409):
-        self.code, self.status = code, status
+@dataclass
+class Reading:
+    at: float
+    source: str
+    state: str | None
+    watts: int | None
+    remaining: str | None
 
 
 @dataclass
 class Live:
     device: SwitcherBase
     seen: float
-    state: str | None
-    watts: int | None
-    remaining: str | None
+    reading: Reading
     busy: bool = False
+    defer_broadcast: bool = False
+    broadcast: Reading | None = None
+    tcp: bool | None = None
+    tcp_at: float = 0
+    schedules: dict | None = None
+    auto_seconds: int | None = None
+    auto_at: float = 0
 
+    @property
+    def category(self):
+        return self.device.device_type.category
 
-def schedule_records(response):
-    data = response.unparsed_response
-    if not response.successful or len(data) < 49 or (len(data) - 49) % 16:
-        raise DeviceError("schedule_read", 502)
-    payload = data[45:-4]
-    records = {str(payload[offset]): payload[offset:offset + 16] for offset in range(0, len(payload), 16)}
-    if len(records) * 16 != len(payload) or records.keys() != {item.schedule_id for item in response.schedules}:
-        raise DeviceError("schedule_read", 502)
-    return records
-
-
-def serialize_schedules(response):
-    # The upstream list omits the enabled bit.
-    records = schedule_records(response)
-    return [
-        {"id": item.schedule_id, "start": item.start_time, "end": item.end_time,
-         "days": sorted(day.weekday for day in item.days),
-         "enabled": ScheduleParser(hexlify(records[item.schedule_id])).is_enabled()}
-        for item in sorted(response.schedules, key=lambda item: int(item.schedule_id))
-    ]
-
-
-def revision(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:24]
-
-
-class DeviceApi(SwitcherApi):
-    async def set_schedule_enabled(self, record, enabled):
-        # 0x07 updates a slot in place. Preserve the day, recurrence and timestamps
-        # byte for byte, including the date of a one-time schedule.
-        timestamp, login = await self._login()
-        if not login.successful:
-            return login
-        data = record[:1] + bytes([enabled]) + record[2:12]
-        packet = UPDATE_SCHEDULE_PACKET.format(login.session_id, timestamp, self._device_id, data.hex())
-        return SwitcherBaseResponse(await self._send_packet("update schedule", packet))
-
-    async def set_plug_auto_shutdown(self, minutes):
-        # The Power Plug accepts shorter durations and zero even though the
-        # upstream encoder restricts this command to 1–24 hours.
-        timestamp, login = await self._login()
-        if not login.successful:
-            return login
-        seconds = (minutes * 60).to_bytes(4, "little").hex()
-        packet = packets.SET_AUTO_OFF_SET_PACKET.format(login.session_id, timestamp, self._device_id, seconds)
-        return SwitcherBaseResponse(await self._send_packet("set auto shutdown", packet))
+    @property
+    def controllable(self):
+        return self.category is not DeviceCategory.LIGHT or len(self.device.light) == 1
 
 
 class Control:
-    def __init__(self, store, token=None, api_factory=DeviceApi, bridge_factory=SwitcherBridge):
+    def __init__(self, store, token=None, api_factory=DeviceApi, bridge_factory=DiscoveryBridge):
         self.store, self.token, self.api_factory = store, token, api_factory
         self.live = {}
         self.bridge = bridge_factory(self.observe)
         self.discovery = "starting"
+        self.discovery_restarts = 0
+        self.storage_error = False
+        self.dirty_devices = set()
         self.changed = asyncio.Event()
 
     def notify(self):
@@ -107,37 +79,59 @@ class Control:
         state = device.device_state.display
         if device.device_type.category is DeviceCategory.LIGHT:
             state = device.light[0].display if len(device.light) == 1 else None
-        watts = device.power_consumption if isinstance(device, SwitcherPowerBase) else None
-        remaining = device.remaining_time if isinstance(device, SwitcherTimedBase) else None
-        entry = self.live.get(uid)
-        if entry is None:
-            self.store.remember(uid, device.name, device.device_type.value)
-            self.live[uid] = Live(device, now, state, watts, remaining)
-        else:
-            if entry.device.name != device.name:
+        reading = Reading(now, "udp", state,
+                          device.power_consumption if isinstance(device, SwitcherPowerBase) else None,
+                          device.remaining_time if isinstance(device, SwitcherTimedBase) else None)
+        live = self.live.get(uid)
+        if live is None or live.device.name != device.name or uid in self.dirty_devices:
+            try:
                 self.store.remember(uid, device.name, device.device_type.value)
-            entry.device, entry.seen = device, now
-            if not entry.busy:
-                entry.state, entry.watts, entry.remaining = state, watts, remaining
+                self.dirty_devices.discard(uid)
+            except sqlite3.Error:
+                self.dirty_devices.add(uid)
+                self.storage_failed()
+        if live is None:
+            self.live[uid] = Live(device, now, reading)
+        else:
+            if live.device.ip_address != device.ip_address:
+                live.tcp, live.tcp_at = None, 0
+                live.schedules, live.auto_seconds = None, None
+            live.device, live.seen, live.broadcast = device, now, reading
+            if not live.defer_broadcast:
+                live.reading = reading
+        self.notify()
+
+    def storage_failed(self):
+        if not self.storage_error:
+            logger.error("Switcher local storage operation failed")
+        self.storage_error = True
         self.notify()
 
     async def listen(self):
-        try:
-            while True:
-                try:
-                    await self.bridge.start()
-                except OSError:
-                    self.discovery = "error"
-                    self.notify()
-                    logger.warning("Switcher discovery could not bind UDP sockets")
-                    await self.bridge.stop()
-                    await asyncio.sleep(10)
-                    continue
+        delay = 1
+        while True:
+            started = time.monotonic()
+            try:
+                await self.bridge.start()
                 self.discovery = "listening"
                 self.notify()
-                await asyncio.Future()
-        finally:
-            await self.bridge.stop()
+                while getattr(self.bridge, "listening", True):
+                    await asyncio.sleep(5)
+                raise RuntimeError("a discovery socket closed")
+            except Exception as error:
+                self.discovery = "retrying"
+                self.discovery_restarts += 1
+                logger.warning("Switcher discovery failed (%s). Restarting the listener.", type(error).__name__)
+                self.notify()
+            finally:
+                try:
+                    await self.bridge.stop()
+                except Exception as error:
+                    logger.warning("Could not stop Switcher discovery (%s)", type(error).__name__)
+            if time.monotonic() - started > 30:
+                delay = 1
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 30)
 
     def snapshot(self):
         now = time.monotonic()
@@ -145,26 +139,37 @@ class Control:
         for view in devices:
             live = self.live.get(view["id"])
             view.update(online=False, busy=False, state=None, watts=None, remaining=None,
-                        power=False, timer=False, schedules=False, auto_shutdown=False, auth_required=False, age=None)
+                        power=False, timer=False, schedules=False, auto_shutdown=False,
+                        auth_required=False, age=None, reading_age=None, tcp=None, source=None,
+                        auto_seconds=None, schedule_summary=None)
             if live is None:
                 continue
-            online = now - live.seen < STALE_AFTER
-            device = live.device
-            category = device.device_type.category
-            auth_required = device.token_needed and not self.token
-            controllable = category is not DeviceCategory.LIGHT or len(device.light) == 1
-            view.update(online=online, busy=live.busy, state=live.state if online else None,
-                        watts=live.watts if online else None, remaining=live.remaining if online else None,
-                        power=controllable and not auth_required, auth_required=bool(auth_required),
-                        timer=category in TIMED and not auth_required,
-                        schedules=category in SCHEDULED and not auth_required,
-                        auto_shutdown=category is DeviceCategory.POWER_PLUG and not auth_required,
-                        age=int(now - live.seen))
-        return {"discovery": self.discovery, "devices": devices}
+            online = now - max(live.seen, live.tcp_at if live.tcp else 0) < STALE_AFTER
+            fresh = online and now - live.reading.at < STALE_AFTER
+            auth_required = live.device.token_needed and not self.token
+            summary = None
+            if live.schedules is not None:
+                items = live.schedules["items"]
+                stale = not online or time.time() - live.schedules["read_at"] >= SCHEDULE_TTL
+                summary = {"active": sum(row["enabled"] for row in items), "stale": stale,
+                           "next": None if stale else next_schedule(items, datetime.now(ISRAEL))}
+            view.update(online=online, busy=live.busy, state=live.reading.state if fresh else None,
+                        watts=live.reading.watts if fresh else None,
+                        remaining=live.reading.remaining if fresh else None,
+                        power=live.controllable and not auth_required, auth_required=bool(auth_required),
+                        timer=live.category in TIMED and not auth_required,
+                        schedules=live.category in SCHEDULED and not auth_required,
+                        auto_shutdown=live.category is DeviceCategory.POWER_PLUG and not auth_required,
+                        auto_seconds=live.auto_seconds if online and now - live.auto_at < SCHEDULE_TTL else None,
+                        age=int(now - live.seen), reading_age=int(now - live.reading.at),
+                        tcp=live.tcp if online and now - live.tcp_at < SCHEDULE_TTL else None,
+                        source=live.reading.source, schedule_summary=summary)
+        return {"discovery": self.discovery, "storage_error": self.storage_error,
+                "devices": devices, "alerts": self.store.history(alerts=True)}
 
     def target(self, uid):
         live = self.live.get(uid)
-        if live is None or time.monotonic() - live.seen >= STALE_AFTER:
+        if live is None or time.monotonic() - max(live.seen, live.tcp_at if live.tcp else 0) >= STALE_AFTER:
             raise DeviceError("offline")
         if live.busy:
             raise DeviceError("busy")
@@ -172,170 +177,227 @@ class Control:
             raise DeviceError("token")
         return live
 
+    @asynccontextmanager
+    async def operation(self, live, *, changes_power=False):
+        live.busy, live.defer_broadcast = True, changes_power
+        live.broadcast = None
+        self.notify()
+        try:
+            yield
+        finally:
+            if changes_power and live.broadcast and live.broadcast.at > live.reading.at:
+                live.reading = live.broadcast
+            live.busy, live.defer_broadcast = False, False
+            self.notify()
+
+    @asynccontextmanager
+    async def journal(self, uid, action):
+        try:
+            event = self.store.begin(uid, action)
+        except sqlite3.Error as error:
+            self.storage_failed()
+            raise DeviceError("storage_unavailable", 503) from error
+        outcome = {"result": "unverified"}
+        try:
+            yield outcome
+        finally:
+            try:
+                self.store.finish(event, outcome["result"])
+            except sqlite3.Error:
+                self.storage_failed()
+
     async def call(self, live, method, *args):
         device = live.device
-        async with asyncio.timeout(3), self.api_factory(
-            device.device_type, device.ip_address, device.device_id, device.device_key, self.token
-        ) as api:
-            result = await getattr(api, method)(*args)
-            if not result.successful:
-                raise DeviceError("no_response", 502)
-            return result
+        entered = False
+        try:
+            async with asyncio.timeout(3), self.api_factory(
+                device.device_type, device.ip_address, device.device_id, device.device_key, self.token
+            ) as api:
+                entered = True
+                result = await getattr(api, method)(*args)
+                if not result.successful:
+                    raise DeviceError("no_response", 502)
+            if live.device.ip_address != device.ip_address:
+                raise DeviceError("address_changed", 502)
+        except READ_ERRORS as error:
+            if live.device.ip_address == device.ip_address:
+                live.tcp, live.tcp_at = False, time.monotonic()
+            if not entered:
+                raise DeviceError("not_sent", 502) from error
+            raise
+        live.tcp, live.tcp_at = True, time.monotonic()
+        return result
+
+    async def read_state(self, live):
+        method = {DeviceCategory.LIGHT: "get_light_state", DeviceCategory.HEATER: "get_heater_state"}.get(
+            live.category, "get_state"
+        )
+        state = await self.call(live, method)
+        reading = Reading(time.monotonic(), "tcp", state.state.display, getattr(state, "power_consumption", None),
+                          getattr(state, "time_left", None) if live.category in TIMED else None)
+        live.reading = reading
+        if live.category is DeviceCategory.POWER_PLUG:
+            with suppress(ValueError, AttributeError):
+                live.auto_seconds = duration_seconds(state.auto_shutdown)
+                live.auto_at = reading.at
+        return reading
+
+    async def refresh(self, uid):
+        live = self.target(uid)
+        if not live.controllable:
+            raise DeviceError("unsupported")
+        async with self.operation(live):
+            for delay in (0, 0.25):
+                await asyncio.sleep(delay)
+                try:
+                    reading = await self.read_state(live)
+                    return {"state": reading.state, "watts": reading.watts, "remaining": reading.remaining}
+                except READ_ERRORS:
+                    continue
+            raise DeviceError("state_read", 502)
 
     async def power(self, uid, on, minutes=None):
         live = self.target(uid)
-        device = live.device
-        category = device.device_type.category
-        light = category is DeviceCategory.LIGHT
-        if (light and len(device.light) != 1) or (minutes and category not in TIMED):
+        if not live.controllable or (minutes and live.category not in TIMED):
             raise DeviceError("unsupported")
-        live.busy = True
-        self.notify()
         action = "timer" if minutes else ("on" if on else "off")
-        result = "unverified"
-        command = DeviceState.ON if on else DeviceState.OFF
-        try:
-            try:
-                if light:
-                    await self.call(live, "set_light", command, 0)
-                else:
-                    await self.call(live, "control_device", Command.ON if on else Command.OFF, minutes or 0)
-            except (*TRANSPORT_ERRORS, DeviceError):
-                # A response can be lost after delivery. Confirm by reading, with no write retry.
-                pass
-            method = "get_light_state" if light else (
-                "get_heater_state" if category is DeviceCategory.HEATER else "get_state"
+        desired = DeviceState.ON if on else DeviceState.OFF
+        async with self.operation(live, changes_power=True), self.journal(uid, action) as outcome:
+            # Clear a pre-command value before awaiting a potentially delivered write.
+            live.reading = Reading(time.monotonic(), "unknown", None, None, None)
+            method, args = ("set_light", (desired, 0)) if live.category is DeviceCategory.LIGHT else (
+                "control_device", (Command.ON if on else Command.OFF, minutes or 0)
             )
-            live.state = None
-            live.watts = live.remaining = None
+            await self.write_once(live, method, args, outcome)
             for delay in (0.2, 0.5):
                 await asyncio.sleep(delay)
                 try:
-                    state = await self.call(live, method)
-                except (*TRANSPORT_ERRORS, DeviceError):
+                    reading = await self.read_state(live)
+                except READ_ERRORS:
                     continue
-                live.state = state.state.display
-                live.watts = getattr(state, "power_consumption", None)
-                live.remaining = getattr(state, "time_left", None) if category in TIMED else None
-                live.seen = time.monotonic()
-                timer_verified = not minutes or timer_matches(live.remaining, minutes)
-                if state.state is command and timer_verified:
-                    result = "verified"
+                if reading.state == desired.display and (not minutes or timer_matches(reading.remaining, minutes)):
+                    if outcome["result"] != "failed":
+                        outcome["result"] = "verified"
                     break
-            return result
-        finally:
-            live.busy = False
-            self.store.record(uid, action, result)
-            self.notify()
+            return outcome["result"]
+
+    async def write_once(self, live, method, args, outcome):
+        try:
+            await self.call(live, method, *args)
+        except DeviceError as error:
+            if error.code in {"not_sent", "device_rejected"}:
+                outcome["result"] = "failed"
+        except READ_ERRORS:
+            pass
 
     async def auto_shutdown(self, uid, minutes=None, expected=None):
         live = self.target(uid)
-        if live.device.device_type.category is not DeviceCategory.POWER_PLUG:
+        if live.category is not DeviceCategory.POWER_PLUG:
             raise DeviceError("unsupported")
-        live.busy = True
-        self.notify()
 
         async def read():
             reported = await self.call(live, "get_state")
-            return duration_seconds(reported.auto_shutdown)
+            live.auto_seconds = duration_seconds(reported.auto_shutdown)
+            live.auto_at = time.monotonic()
+            return live.auto_seconds
 
-        try:
+        async with self.operation(live):
+            address = live.device.ip_address
             try:
                 before = await read()
-            except (*TRANSPORT_ERRORS, DeviceError) as error:
+            except READ_ERRORS as error:
                 raise DeviceError("auto_shutdown_read", 502) from error
             if minutes is None:
                 return {"seconds": before}
-            if before != expected:
+            if before != expected or live.device.ip_address != address:
                 raise DeviceError("auto_shutdown_changed")
             if before == minutes * 60:
                 return {"result": "verified", "seconds": before}
+            async with self.journal(uid, "auto_shutdown_set" if minutes else "auto_shutdown_disable") as outcome:
+                live.auto_seconds = None
+                await self.write_once(live, "set_plug_auto_shutdown", (minutes,), outcome)
+                for delay in (0.2, 0.5):
+                    await asyncio.sleep(delay)
+                    try:
+                        if await read() == minutes * 60:
+                            if outcome["result"] != "failed":
+                                outcome["result"] = "verified"
+                            break
+                    except READ_ERRORS:
+                        continue
+                return {"result": outcome["result"], "seconds": live.auto_seconds}
 
-            try:
-                await self.call(live, "set_plug_auto_shutdown", minutes)
-            except (*TRANSPORT_ERRORS, DeviceError):
-                pass
-            after = None
-            for delay in (0.2, 0.5):
-                await asyncio.sleep(delay)
-                try:
-                    after = await read()
-                except (*TRANSPORT_ERRORS, DeviceError):
-                    continue
-                if after == minutes * 60:
-                    break
-            result = "verified" if after == minutes * 60 else "unverified"
-            self.store.record(uid, "auto_shutdown_set" if minutes else "auto_shutdown_disable", result)
-            return {"result": result, "seconds": after}
-        finally:
-            live.busy = False
-            self.notify()
-
-    async def schedules(self, uid, expected=None, new=None, delete=None, toggle=None):
-        live = self.target(uid)
-        if live.device.device_type.category not in SCHEDULED:
-            raise DeviceError("unsupported")
-        live.busy = True
-        self.notify()
+    async def read_schedules(self, live):
         try:
-            try:
-                response = await self.call(live, "get_schedules")
-                before = serialize_schedules(response)
-            except (*TRANSPORT_ERRORS, DeviceError) as error:
-                raise DeviceError("schedule_read", 502) from error
+            records = schedule_records(await self.call(live, "get_schedules"))
+            live.schedules = {"items": [schedule_view(records[slot]) for slot in sorted(records, key=int)],
+                              "revision": schedule_revision(records), "read_at": time.time()}
+            return records
+        except READ_ERRORS as error:
+            raise DeviceError("schedule_read", 502) from error
+
+    async def schedules(self, uid, expected=None, new=None, delete=None, toggle=None, edit=None):
+        live = self.target(uid)
+        if live.category not in SCHEDULED:
+            raise DeviceError("unsupported")
+        async with self.operation(live):
+            address = live.device.ip_address
+            before = await self.read_schedules(live)
             if expected is None:
-                return {"items": before, "revision": revision(before)}
-            if revision(before) != expected:
+                return live.schedules
+            if schedule_revision(before) != expected or live.device.ip_address != address:
                 raise DeviceError("schedule_changed")
-            if new and any(all(row[key] == value for key, value in new.items()) for row in before):
+            action, method, args, wanted = self.schedule_change(before, new, delete, toggle, edit, live.category)
+            if wanted == before:
+                return "verified"
+            async with self.journal(uid, action) as outcome:
+                live.schedules = None
+                await self.write_once(live, method, args, outcome)
+                try:
+                    after = await self.read_schedules(live)
+                    added = [row for slot, row in after.items() if slot not in before]
+                    if new is not None:
+                        verified = (len(added) == 1 and all(after.get(slot) == record for slot, record in before.items())
+                                    and added[0][1:12] == schedule_creation_fields(*args))
+                    else:
+                        verified = after == wanted
+                    if verified and outcome["result"] != "failed":
+                        outcome["result"] = "verified"
+                except READ_ERRORS:
+                    pass
+                return outcome["result"]
+
+    @staticmethod
+    def schedule_change(before, new, delete, toggle, edit, category):
+        wanted = before.copy()
+        if new is not None:
+            duplicate = any(all(schedule_view(row)[key] == value for key, value in new.items()) for row in before.values())
+            if duplicate:
                 raise DeviceError("schedule_duplicate")
-            if delete is not None and not any(row["id"] == delete for row in before):
-                raise DeviceError("schedule_changed")
-            if toggle is not None:
-                slot, enabled = toggle
-                row = next((item for item in before if item["id"] == slot), None)
-                if row is None:
-                    raise DeviceError("schedule_changed")
-                if row["enabled"] == enabled:
-                    return "verified"
-                record = schedule_records(response)[slot]
-                action = "schedule_enable" if enabled else "schedule_disable"
-            else:
-                action = "schedule_add" if new else "schedule_delete"
-            result = "unverified"
-            try:
-                if new:
-                    days = {day for day in Days if day.weekday in new["days"]}
-                    await self.call(live, "create_schedule", new["start"], new["end"], days)
-                elif toggle is not None:
-                    await self.call(live, "set_schedule_enabled", record, enabled)
-                else:
-                    await self.call(live, "delete_schedule", f"{int(delete):x}")
-            except (*TRANSPORT_ERRORS, DeviceError):
-                pass
-            try:
-                readback = await self.call(live, "get_schedules")
-                after = serialize_schedules(readback)
-                if new:
-                    added = [row.copy() for row in after if row["id"] not in {item["id"] for item in before}]
-                    for row in added:
-                        row.pop("id")
-                    if added == [new] and all(row in after for row in before):
-                        result = "verified"
-                elif toggle is not None:
-                    wanted = [{**item, "enabled": enabled} if item["id"] == slot else item for item in before]
-                    updated = schedule_records(readback).get(slot, b"")
-                    if after == wanted and updated[2:12] == record[2:12]:
-                        result = "verified"
-                elif after == [row for row in before if row["id"] != delete]:
-                    result = "verified"
-            except (*TRANSPORT_ERRORS, DeviceError):
-                pass
-            self.store.record(uid, action, result)
-            return result
-        finally:
-            live.busy = False
-            self.notify()
+            today = datetime.now(ISRAEL).date()
+            start, end = (local_clock_stamp(today, new[key]) for key in ("start", "end"))
+            return "schedule_add", "create_weekly", (start, end, new["days"]), None
+        slot = delete if delete is not None else (toggle or edit)[0]
+        record = before.get(slot)
+        if record is None:
+            raise DeviceError("schedule_changed")
+        if delete is not None:
+            del wanted[slot]
+            return "schedule_delete", "delete_schedule", (f"{int(slot):x}",), wanted
+        if toggle is not None:
+            enabled = toggle[1]
+            wanted[slot] = record[:1] + bytes([enabled]) + record[2:]
+            action = "schedule_enable" if enabled else "schedule_disable"
+        else:
+            if category is not DeviceCategory.POWER_PLUG or not schedule_view(record)["editable"]:
+                raise DeviceError("unsupported")
+            wanted[slot] = weekly_record(record, edit[1], datetime.now(ISRAEL).date())
+            if any(row[2:3] == wanted[slot][2:3] and all(
+                schedule_view(row)[key] == edit[1][key] for key in ("start", "end")
+            ) for other, row in before.items() if other != slot):
+                raise DeviceError("schedule_duplicate")
+            action = "schedule_edit"
+        return action, "update_schedule", (wanted[slot],), wanted
 
 
 def duration_seconds(value):
