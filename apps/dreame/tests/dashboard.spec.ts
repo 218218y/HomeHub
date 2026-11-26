@@ -1,0 +1,705 @@
+import { expect, test } from '@playwright/test';
+import type { Bounds, Point } from '../packages/api-contracts';
+import { emptySnapshot } from '../packages/api-contracts';
+import { mapTransform, orderedBounds } from '../packages/map-renderer/transform';
+import { demoMaps } from '../apps/web/src/demo';
+
+test('map transforms round-trip through each rotation, resize, zoom and pan', () => {
+  const bounds: Bounds = [-6500, -10104, 3094, 8412];
+  const a: Point = [-2350, -3981], b: Point = [1428, 2110];
+  for (const angle of [0, 90, 180, 270]) {
+    for (const size of [[921, 504], [380, 325]] as Point[]) {
+      const tx = mapTransform(bounds, angle, size, 1.67, [53, -27]);
+      const [pa, pb] = [a, b].map(p => tx.screenToWorld(tx.worldToScreen(p)));
+      [pa, pb].flat().forEach((v, index) => expect(v).toBeCloseTo([a, b].flat()[index], 7));
+      orderedBounds(pa, pb).forEach((v, index) => expect(v).toBeCloseTo(orderedBounds(a, b)[index], 7));
+    }
+  }
+});
+
+test('Hebrew demo switches routes without changing water, and drives the cleaning controls', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+  await expect(page.getByRole('heading', { name: 'מפת הבית' })).toBeVisible();
+  const metrics = page.getByRole('group', { name: 'נתוני ניקיון' });
+  await expect(metrics.getByText('100%')).toBeVisible();
+  await expect(metrics.getByText('שטח ניקיון')).toBeVisible();
+  await expect(metrics.getByText('משך ניקיון')).toBeVisible();
+  await expect(page.locator('.map-header .metrics')).toHaveCount(0);
+  const mapMetrics = page.locator('.map-stage .metrics .metric');
+  await expect(mapMetrics).toHaveCount(3);
+  const [battery, area, duration] = await Promise.all([0, 1, 2].map(index => mapMetrics.nth(index).boundingBox()));
+  expect(battery!.x).toBe(area!.x);
+  expect(area!.x).toBe(duration!.x);
+  expect(battery!.y).toBeLessThan(area!.y);
+  expect(area!.y).toBeLessThan(duration!.y);
+  await expect(page.locator('.map-header .map-status')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Dreame L20 Ultra' })).toHaveCount(0);
+  await expect(page.locator('.map-header').getByRole('button', { name: 'מסך מלא' })).toHaveCount(0);
+  await expect(page.locator('.map-label')).toHaveText('מצב הדגמה');
+  await expect(page.locator('.map-footer time')).toHaveText(/\d\d:\d\d/);
+  const sequence = page.getByRole('button', { name: 'שטיפה אחרי שאיבה', exact: true });
+  await sequence.click();
+  await expect(sequence).toHaveAttribute('aria-pressed', 'true');
+  const water = page.getByRole('group', { name: 'כמות מים' }).getByRole('button', { name: 'בינונית' });
+  await expect(water).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'יסודית ואיטית', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'יסודית ואיטית', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(water).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'התחל ניקיון' }).click();
+  await page.getByRole('button', { name: 'מנקה כעת · השהה ניקיון', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'המשך ניקיון', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'הניקיון הושהה · המשך ניקיון', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'השהה ניקיון', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'עצירה וביטול', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeEnabled();
+});
+
+test('floor rotations survive reload independently and room selection follows the shape', async ({ page }) => {
+  await page.goto('/');
+  const rotate = page.getByRole('button', { name: 'סיבוב ימינה' });
+  const orientation = page.locator('.orientation b');
+  await rotate.click();
+  await expect(orientation).toHaveText('90°');
+  await page.getByLabel('קומה ראשית').selectOption('upper');
+  await expect(orientation).toHaveText('0°');
+  await page.getByRole('button', { name: 'סיבוב שמאלה' }).click();
+  await expect(orientation).toHaveText('270°');
+  await page.reload();
+  await expect(orientation).toHaveText('90°');
+  await page.getByRole('button', { name: 'חדרים', exact: true }).click();
+  await page.locator('[data-room-shape="1"]').click();
+  await expect(page.getByRole('button', { name: 'סלון' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-room-shape="1"]')).toHaveAttribute('data-selected', 'true');
+  await expect(page.locator('[data-room-shape="1"]')).toHaveCSS('fill', 'rgb(175, 207, 242)');
+  await page.getByLabel('קומה ראשית').selectOption('upper');
+  await expect(orientation).toHaveText('270°');
+  await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeDisabled();
+});
+
+test('active rooms keep their colors while other rooms turn gray, with typed cleaning paths', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'חדרים', exact: true }).click();
+  await page.getByRole('button', { name: 'סלון', exact: true }).click();
+  await page.getByRole('button', { name: 'פינת אוכל', exact: true }).click();
+  await page.getByRole('button', { name: 'התחל ניקיון', exact: true }).click();
+  await expect(page.locator('[data-room-shape="1"]')).toHaveAttribute('data-room-state', 'active');
+  await expect(page.locator('[data-room-shape="3"]')).toHaveAttribute('data-room-state', 'active');
+  await expect(page.locator('[data-room-shape="2"]')).toHaveCSS('fill', 'rgb(225, 228, 232)');
+  await expect(page.locator('.sweep-coverage')).toBeVisible();
+  await expect(page.locator('.mop-coverage')).toBeVisible();
+  await page.getByRole('button', { name: 'כל הבית', exact: true }).click();
+  await expect(page.locator('[data-room-shape="1"]')).toHaveAttribute('data-room-state', 'active');
+  await expect(page.locator('.room-label', { hasText: 'פינת אוכל' })).toContainText('2');
+  await page.getByRole('button', { name: 'עצירה וביטול', exact: true }).click();
+  await expect(page.locator('[data-room-state="muted"]')).toHaveCount(0);
+});
+
+test('area can be drawn on rotated map and the display resets independently', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'אזור', exact: true }).click();
+  await page.getByRole('button', { name: 'סיבוב ימינה' }).click();
+  await page.getByRole('button', { name: 'התקרבות' }).click();
+  const box = (await page.locator('.map-canvas').boundingBox())!;
+  await page.mouse.move(box.x + box.width * .41, box.y + box.height * .40);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * .62, box.y + box.height * .61, { steps: 6 });
+  await page.mouse.up();
+  await expect(page.locator('.zone-draft')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeEnabled();
+  const width = await page.locator('.zone-draft').getAttribute('width');
+  await page.getByRole('button', { name: 'איפוס תצוגה' }).click();
+  await expect(page.locator('.orientation b')).toHaveText('0°');
+  await expect(page.locator('.zone-draft')).toHaveAttribute('width', width!);
+  await page.getByRole('button', { name: 'ניקוי בחירה' }).click();
+  await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeDisabled();
+});
+
+test('mobile layout fits and English switches both direction and labels', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'מפת הבית' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeInViewport();
+  const hasOverflow = () => page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
+  expect(await hasOverflow()).toBe(false);
+  await page.getByRole('button', { name: 'הגדרות', exact: true }).click();
+  await page.getByRole('button', { name: 'English', exact: true }).click();
+  await page.getByRole('button', { name: 'Dashboard' }).click();
+  await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
+  await expect(page.getByRole('heading', { name: 'Home map' })).toBeVisible();
+  expect(await hasOverflow()).toBe(false);
+  await page.getByRole('button', { name: 'Dock station' }).click();
+  await expect(page.getByRole('heading', { name: 'Consumables' })).toBeVisible();
+  await page.getByRole('button', { name: 'Cleaning history' }).click();
+  await expect(page.getByRole('table')).toBeVisible();
+});
+
+test('closing the settings panel leaves cleaning actions accessible', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'כיווץ הגדרות' }).click();
+  await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeInViewport();
+  await page.getByRole('button', { name: 'התחל ניקיון' }).click();
+  await expect(page.getByRole('button', { name: 'השהה ניקיון', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'הצג הגדרות ניקיון' }).click();
+  await expect(page.getByRole('heading', { name: 'איפה לנקות?' })).toBeVisible();
+});
+
+test('dashboard can pause, resume and cancel station work and replace drying after confirmation', async ({ page }) => {
+  await page.goto('/');
+  const controls = page.locator('.dashboard .controls');
+  await controls.getByRole('button', { name: 'שטיפת מגבים', exact: true }).click();
+  const status = page.locator('.map-status .control-state');
+  await expect(status).toHaveText('המגבים נשטפים');
+  await controls.getByRole('button', { name: 'השהיית שטיפת מגבים' }).click();
+  await expect(status).toHaveText('שטיפת המגבים הושהתה');
+  await controls.getByRole('button', { name: 'המשך שטיפת מגבים' }).click();
+  await expect(status).toHaveText('המגבים נשטפים');
+  await controls.getByRole('button', { name: 'עצירה וביטול' }).click();
+  await page.getByRole('button', { name: 'השאר את הפעולה הקיימת' }).click();
+  await expect(status).toHaveText('המגבים נשטפים');
+  await controls.getByRole('button', { name: 'עצירה וביטול' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'עצירה וביטול' }).click();
+  await expect(controls.getByRole('button', { name: 'התחל ניקיון', exact: true })).toBeEnabled();
+  await controls.getByRole('button', { name: 'ייבוש מגבים', exact: true }).click();
+  await expect(controls.getByRole('button', { name: 'עצירת ייבוש', exact: true })).toHaveAttribute('data-active-action', 'true');
+  await expect(status).toHaveText('המגבים מתייבשים');
+  await controls.getByRole('button', { name: 'התחל ניקיון חדש', exact: true }).click();
+  await page.getByRole('button', { name: 'בטל את הפעולה והמשך' }).click();
+  await expect(status).toHaveText('מנקה כעת');
+  await controls.getByRole('button', { name: 'שטיפה אחרי שאיבה', exact: true }).click();
+  await page.getByRole('button', { name: 'בטל את הפעולה והמשך' }).click();
+  await expect(controls.getByRole('button', { name: 'שטיפה אחרי שאיבה', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(controls.getByRole('button', { name: 'התחל ניקיון', exact: true })).toBeEnabled();
+});
+
+test('room passes use stored profiles by default and can cycle through three overrides', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('group', { name: 'עוצמת שאיבה' }).getByRole('button')).toHaveCount(4);
+  await page.getByRole('button', { name: 'מרבית', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'מרבית', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'חדרים', exact: true }).click();
+  const passes = page.locator('.passes-button');
+  for (const expected of ['לפי החדר', 1, 2, 3, 'לפי החדר']) {
+    await expect(passes).toContainText(String(expected));
+    await passes.click();
+  }
+});
+
+test('creates an explicitly confirmed room schedule and opens an uploaded obstacle photo', async ({ page }) => {
+  const device = { id: 'robot', name: 'Robot', model: 'test-model', firmware: '1.0' };
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    window.EventSource = class { close() {} } as unknown as typeof EventSource;
+  });
+  await page.route('**/api/v1/session', route => route.fulfill({ json: {
+    csrf: 'test', devices: [device], snapshot: { ...emptySnapshot, connection: 'online', phase: 'docked',
+      device, activeMap: '7', maps: [{ id: '7', name: 'Ground floor', revision: 'floor-v1' }], wetness: 20, mode: 'mop' },
+  } }));
+  await page.route('**/api/v1/maps/7', route => route.fulfill({ json: {
+    id: '7', name: 'Ground floor', revision: 'floor-v1', rotation: 0, bounds: [0,0,200,200], shapes: [], carpet: [], walls: [], noGo: [],
+    rooms: [{ id: 2, name: 'המטבח', center: [50,50] }],
+  } }));
+  let created = false;
+  await page.route('**/api/v1/schedules', route => route.fulfill({ json: {
+    supported: true, revision: created ? 'list-v2' : 'list-v1',
+    items: created ? [{ id: 1, time: '15:20', days: Array(7).fill(true), weekly: true, enabled: true, rooms: [2] }] : [],
+  } }));
+  await page.route('**/api/v1/commands', route => {
+    const body = route.request().postDataJSON();
+    expect(body).toMatchObject({
+      deviceId: device.id, command: { kind: 'schedule', revision: 'list-v1', change: {
+        kind: 'add', draft: { floor: '7', mapRevision: 'floor-v1', rooms: [2], time: '15:20', mode: 1, wetness: 20 },
+      } },
+    });
+    created = true;
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.route('**/api/v1/obstacles', route => route.fulfill({ json: [{ id: 'server-selected-id', pet: false }] }));
+  await page.route('**/api/v1/obstacles/server-selected-id/photo', route => route.fulfill({
+    contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQI12NgYGBgAAAABQABXvMqOgAAAABJRU5ErkJggg==', 'base64'),
+  }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'תזמון', exact: true }).click();
+  await page.getByRole('button', { name: 'תזמן ניקיון' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('שעת התחלה').fill('15:20');
+  await dialog.getByRole('button', { name: 'המטבח' }).click();
+  await dialog.getByRole('button', { name: 'שמירה' }).click();
+  await expect(page.locator('.schedule-list')).toContainText('15:20');
+  await page.getByRole('button', { name: 'תמונות', exact: true }).click();
+  await page.getByRole('button', { name: 'תמונת מכשול 1' }).click();
+  await expect(page.getByRole('dialog').getByRole('img', { name: 'תמונת מכשול' })).toBeVisible();
+});
+
+test('desktop dashboard panels share their top and bottom edges', async ({ page }) => {
+  for (const viewport of [{ width: 1024, height: 768 }, { width: 1366, height: 768 }, { width: 1440, height: 930 }]) {
+    await page.setViewportSize(viewport);
+    await page.goto('/');
+    await page.evaluate(() => document.fonts.ready);
+    const map = (await page.locator('.dashboard > .map-card').boundingBox())!;
+    const controls = page.locator('.dashboard > .controls');
+    const panel = (await controls.boundingBox())!;
+    expect(panel.y).toBeCloseTo(map.y, 0);
+    expect(panel.y + panel.height).toBeCloseTo(map.y + map.height, 0);
+    const header = (await controls.locator('.scope-header').boundingBox())!;
+    const scope = (await controls.locator('.scope-options').boundingBox())!;
+    expect(scope.y - header.y - header.height).toBeGreaterThan(0);
+    await expect(controls.locator('.action-group')).toBeInViewport({ ratio: 1 });
+    expect(await controls.evaluate(element => element.scrollHeight === element.clientHeight)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(viewport.height);
+  }
+});
+
+test('live faults show short explanations and offer help, with a fallback for unfamiliar codes', async ({ page }) => {
+  const device = { id: 'fault-robot', name: 'Robot', model: 'test-model', firmware: '1.0' };
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    window.EventSource = class { close() {} } as unknown as typeof EventSource;
+  });
+  await page.route('**/api/v1/session', route => route.fulfill({ json: {
+    csrf: 'test-only', devices: [device], snapshot: {
+      ...emptySnapshot, device, connection: 'online', phase: 'error', warning: 12,
+      faults: [{ code: 12, meaning: 12 }, { code: 114, meaning: 114 }, { code: 999, meaning: 999 }],
+    },
+  } }));
+  await page.goto('/');
+  await expect(page.locator('.fault-banner').filter({ hasText: 'קוד תקלה' })).toHaveCount(0);
+  await expect(page.locator('.fault-banner[data-note]')).toContainText('השטיפה הסתיימה');
+  await expect(page.locator('.fault-banner[data-note]').getByRole('button')).toHaveCount(0);
+  await page.getByRole('button', { name: 'פירוט ופתרון · המברשת הראשית תקועה', exact: true }).click();
+  await expect(page.getByRole('dialog')).toContainText('הסירו שיער או חוטים');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'פירוט ופתרון · הקוד לא מזוהה עבור השואב', exact: true }).click();
+  await expect(page.getByRole('dialog')).toContainText('הקוד לא מזוהה');
+});
+
+test('mop water controls skip null wetness and normal receipts dismiss while a rejection stays visible', async ({ page }) => {
+  const device = { id: 'water-robot', name: 'Robot', model: 'test-model', firmware: '1.0' };
+  let wetness: number | null = null;
+  let reject = false;
+  await page.clock.install();
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    window.EventSource = class { close() {} } as unknown as typeof EventSource;
+  });
+  await page.route('**/api/v1/session', route => route.fulfill({ json: {
+    csrf: 'test-only', devices: [device], snapshot: {
+      ...emptySnapshot, device, connection: 'online', phase: 'docked',
+      wetness, water: wetness == null ? 'medium' : null, waterLevels: ['low', 'medium', 'high'],
+    },
+  } }));
+  await page.route('**/api/v1/commands', async route => {
+    expect(route.request().postDataJSON().command).toEqual(wetness == null ?
+      { kind: 'water', value: 'high' } : { kind: 'wetness', value: 22 });
+    await route.fulfill(reject ? { status: 422 } : { json: { id: route.request().postDataJSON().id, status: 'accepted' } });
+  });
+  await page.goto('/');
+  await expect(page.getByLabel('רטיבות מגבים')).toHaveCount(0);
+  await page.getByRole('group', { name: 'כמות מים' }).getByRole('button', { name: 'גבוהה' }).click();
+  const notice = page.locator('.notice');
+  await expect(notice).toContainText('השואב אישר קבלת פקודה');
+  await page.clock.fastForward(5500);
+  await expect(notice).toHaveCount(0);
+
+  wetness = 32;
+  reject = true;
+  await page.reload();
+  const selector = page.getByRole('slider', { name: 'רטיבות מגבים' });
+  await expect(selector).toHaveValue('32');
+  await expect(page.getByLabel('כמות מים')).toHaveCount(0);
+  await selector.fill('22');
+  await page.getByRole('button', { name: 'שמירה', exact: true }).click();
+  await expect(notice).toContainText('השינוי ברטיבות המגבים נדחה');
+  await page.clock.fastForward(7000);
+  await expect(notice).toContainText('השינוי ברטיבות המגבים נדחה');
+});
+
+test('account settings switch robots and command payloads target the newly selected robot', async ({ page }) => {
+  const first = { id: 'robot-one', name: 'First robot', model: 'first-model', firmware: '1.0' };
+  const second = { id: 'robot-two', name: 'Second robot', model: 'second-model', firmware: '2.0' };
+  const online = { ...emptySnapshot, connection: 'online', phase: 'docked' };
+  let restoring = true;
+  let selected = first;
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    window.EventSource = class {
+      onmessage?: (event: MessageEvent) => void;
+      forward = (event: Event) => this.onmessage?.(event as MessageEvent);
+      constructor() {
+        window.addEventListener('mock-snapshot', this.forward);
+        document.documentElement.dataset.mockEventSource = 'ready';
+      }
+      close() { window.removeEventListener('mock-snapshot', this.forward); }
+    } as unknown as typeof EventSource;
+  });
+  await page.route('**/api/v1/session', route => route.fulfill({ json: {
+    csrf: 'test-only', devices: restoring ? [] : [first, second],
+    snapshot: restoring ? { ...emptySnapshot, connection: 'connecting' } : { ...online, device: selected },
+  } }));
+  await page.route('**/api/v1/device', async route => {
+    expect(route.request().postDataJSON()).toEqual({ id: second.id });
+    selected = second;
+    await route.fulfill({ json: { ...online, device: selected } });
+  });
+  await page.route('**/api/v1/commands', async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: [] });
+    expect(route.request().postDataJSON()).toMatchObject({ deviceId: second.id, command: { kind: 'start' } });
+    await route.fulfill({ json: { id: route.request().postDataJSON().id, status: 'accepted' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'הגדרות', exact: true }).click();
+  const picker = page.getByLabel('מעבר בין השואבים');
+  await expect(page.locator('html')).toHaveAttribute('data-mock-event-source', 'ready');
+  restoring = false;
+  await page.evaluate(snapshot => window.dispatchEvent(new MessageEvent('mock-snapshot', {
+    data: JSON.stringify(snapshot),
+  })), { ...online, device: first, devices: [first, second] });
+  await expect(picker).toHaveValue(first.id);
+  await picker.selectOption(second.id);
+  await expect(picker).toHaveValue(second.id);
+  await expect(page.getByText(second.model, { exact: true })).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'הגדרות', exact: true }).click();
+  await expect(picker).toHaveValue(second.id);
+  await page.getByRole('button', { name: 'לוח שליטה', exact: true }).click();
+  const sent = page.waitForRequest(request => request.url().endsWith('/api/v1/commands'));
+  await page.getByRole('button', { name: 'התחל ניקיון', exact: true }).click();
+  expect((await sent).postDataJSON()).toMatchObject({ deviceId: second.id });
+});
+
+test('Asia Pacific sends SG and a sign-in completed in another tab opens the device picker', async ({ page }) => {
+  let authenticated = false;
+  const device = { id: 'test-robot', name: 'Test robot', model: 'test.vacuum', firmware: '1.0' };
+  await page.route('**/api/v1/session', route => route.fulfill({
+    json: {
+      csrf: 'test-only',
+      snapshot: { ...emptySnapshot, connection: authenticated ? 'selectDevice' : 'signedOut' },
+      devices: authenticated ? [device] : [],
+    },
+  }));
+  await page.route('**/api/v1/events', route => route.fulfill({ status: 200, contentType: 'text/event-stream', body: ':ready\n\n' }));
+  await page.route('**/api/v1/login', async route => {
+    expect(route.request().postDataJSON().region).toBe('sg');
+    authenticated = true;
+    await route.fulfill({ status: 409 });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'חיבור שואב' }).click();
+  const region = page.getByLabel('אזור החשבון');
+  await region.selectOption({ label: 'אסיה–פסיפיק / סינגפור (SG)' });
+  await page.getByLabel('כתובת דוא״ל').fill('test@example.invalid');
+  await page.getByLabel('סיסמה').fill('synthetic-password');
+  await page.getByRole('button', { name: 'התחברות', exact: true }).click();
+  await expect(page.getByRole('dialog').getByRole('heading')).toHaveText('בחירת שואב');
+  await expect(page.getByRole('dialog').getByText('Test robot')).toBeVisible();
+});
+
+test('map edits preview, confirm and update names and restrictions in the demo', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'עריכת מפה' }).click();
+  await page.getByLabel('בחרו חדר').selectOption('1');
+  await page.getByLabel('שם חדש לחדר').fill('סלון מרכזי');
+  await page.getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('סלון מרכזי')).toBeVisible();
+  await dialog.getByRole('button', { name: 'ביטול', exact: true }).click();
+  await expect(page.locator('.room-label').getByText('סלון מרכזי')).toHaveCount(0);
+  await page.getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+  await dialog.getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+  await expect(page.locator('.room-label').getByText('סלון מרכזי')).toBeVisible();
+
+  await page.getByRole('button', { name: 'עריכת מפה' }).click();
+  await page.getByRole('button', { name: 'אזור ללא שטיפה', exact: true }).click();
+  await page.getByRole('button', { name: 'סיבוב ימינה' }).click();
+  const box = (await page.locator('.map-canvas').boundingBox())!;
+  await page.mouse.move(box.x + box.width * .40, box.y + box.height * .40);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * .58, box.y + box.height * .58, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.locator('.zone-edit-draft')).toBeVisible();
+  await page.getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+  await dialog.getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+  await expect(page.locator('.zone-edit-draft')).toHaveCount(0);
+  await expect(page.locator('.map-canvas .no-mop')).toBeVisible();
+  await page.getByRole('button', { name: 'עריכת מפה' }).click();
+  await page.getByRole('button', { name: 'מחיקת הגבלה' }).click();
+  await page.getByLabel('בחירת הגבלה למחיקה').selectOption({ label: 'אזור ללא שטיפה · 1' });
+  await expect(page.locator('.map-canvas .zone-draft')).toBeVisible();
+  await page.getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+  await dialog.getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+  await expect(page.locator('.map-canvas .no-mop')).toHaveCount(0);
+});
+
+test('robot settings fit the desktop and persist in the demo', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 600 });
+  await page.goto('/');
+  const fits = () => page.evaluate(() => document.documentElement.scrollHeight <= innerHeight);
+  expect(await fits()).toBe(true);
+  await page.getByRole('button', { name: 'הגדרות', exact: true }).click();
+  expect(await fits()).toBe(true);
+  const childLock = page.getByRole('switch', { name: 'נעילת ילדים' });
+  await expect(childLock).toHaveAttribute('aria-checked', 'false');
+  await childLock.click();
+  await expect(childLock).toHaveAttribute('aria-checked', 'true');
+  const volume = page.getByRole('slider', { name: /עוצמת קול/ });
+  const saveVolume = page.getByRole('button', { name: 'שמירה', exact: true });
+  await expect(volume).toHaveValue('55');
+  await expect(saveVolume).toBeDisabled();
+  const track = (await volume.boundingBox())!;
+  await page.mouse.move(track.x + track.width * 0.28, track.y + track.height / 2);
+  await page.mouse.down();
+  await expect(saveVolume).toBeEnabled();
+  expect(await volume.boundingBox()).toEqual(track);
+  await page.mouse.move(track.x + track.width * 0.78, track.y + track.height / 2);
+  await page.mouse.up();
+  expect(await volume.boundingBox()).toEqual(track);
+  expect(Number(await volume.inputValue())).toBeGreaterThan(72);
+  expect(Number(await volume.inputValue())).toBeLessThan(85);
+  await volume.press('End');
+  await saveVolume.click();
+  await expect(saveVolume).toBeDisabled();
+  await page.getByRole('button', { name: 'לוח שליטה' }).click();
+  await page.getByRole('button', { name: 'הגדרות', exact: true }).click();
+  await expect(volume).toHaveValue('100');
+  await expect(childLock).toHaveAttribute('aria-checked', 'true');
+});
+
+test('zoom and pan survive reopening and reset restores the fitted view', async ({ page }) => {
+  await page.goto('/');
+  const svg = page.locator('.map-canvas');
+  const groups = svg.locator(':scope > g').first();
+  await page.evaluate(() => document.fonts.ready);
+  await expect(svg).toBeVisible();
+  const original = await groups.getAttribute('transform');
+  await page.getByRole('button', { name: 'התקרבות' }).click();
+  const box = (await svg.boundingBox())!;
+  await page.mouse.move(box.x + box.width * .52, box.y + box.height * .53);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * .64, box.y + box.height * .60, { steps: 5 });
+  await page.mouse.up();
+  const custom = await groups.getAttribute('transform');
+  const stored = await page.evaluate(() => localStorage.getItem('dreame.mapView.demo.main'));
+  expect(custom).not.toBe(original);
+  expect(JSON.parse(stored!).zoom).toBeGreaterThan(1);
+  expect(JSON.parse(stored!).offset[0]).toBeGreaterThan(0);
+  await page.reload();
+  await page.evaluate(() => document.fonts.ready);
+  await expect.poll(async () => {
+    const attributes = (await groups.getAttribute('transform'))!.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
+    const expected = custom!.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
+    return Math.max(...attributes.map((value, index) => Math.abs(value - expected[index])));
+  }).toBeLessThan(1.5);
+  expect(await page.evaluate(() => localStorage.getItem('dreame.mapView.demo.main'))).toBe(stored);
+  await page.getByRole('button', { name: 'איפוס תצוגה' }).click();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dreame.mapView.demo.main')!)))
+    .toEqual({ zoom: 1, rotation: 0, offset: [0, 0] });
+});
+
+test('a live map keeps the last revision visible during failed loads and retries safely', async ({ page }) => {
+  const device = { id: 'map-robot', name: 'Test robot', model: 'test-map', firmware: '1' };
+  const snapshot = (revision: string) => ({ ...emptySnapshot, device, connection: 'online', phase: 'docked', activeMap: '1',
+    maps: [{ id: '1', name: 'Floor', revision }] });
+  let allowRevision = 'a';
+  let working = true;
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    window.EventSource = class {
+      onmessage?: (event: MessageEvent) => void;
+      forward = (event: Event) => this.onmessage?.(event as MessageEvent);
+      constructor() { window.addEventListener('mock-map', this.forward); }
+      close() { window.removeEventListener('mock-map', this.forward); }
+    } as unknown as typeof EventSource;
+  });
+  await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot: snapshot('a') } }));
+  await page.route('**/api/v1/maps/1', route => working
+    ? route.fulfill({ json: { ...demoMaps.main, id: '1', revision: allowRevision } })
+    : route.fulfill({ status: 503 }));
+  await page.route('**/api/v1/devices/map-robot/maps/1/view', route => route.fulfill({ json: { zoom: 1.3, rotation: 90, offset: [0, 0] } }));
+  await page.goto('/');
+  await expect(page.locator('.map-canvas')).toBeVisible();
+  await expect(page.locator('.orientation')).toContainText(`${(demoMaps.main.rotation + 90) % 360}°`);
+  working = false;
+  await page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-map', { data: JSON.stringify(value) })), snapshot('b'));
+  await expect(page.locator('.map-canvas')).toBeVisible();
+  await expect(page.getByText('מפה שמורה · ייתכן שאינה מעודכנת')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'עריכת מפה' })).toHaveCount(0);
+  const retry = page.getByRole('button', { name: 'ניסיון חוזר' });
+  await expect(retry).toBeVisible();
+  working = true;
+  allowRevision = 'b';
+  await retry.click();
+  await expect(page.getByText('מפה שמורה · ייתכן שאינה מעודכנת')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'עריכת מפה' })).toBeVisible();
+});
+
+test('map has independent resets, fullscreen and two-finger zoom', async ({ page }) => {
+  await page.goto('/');
+  const svg = page.locator('.map-canvas');
+  const orientation = page.locator('.orientation');
+  const before = await orientation.textContent();
+  await page.getByRole('button', { name: 'סיבוב ימינה' }).click();
+  await page.getByRole('button', { name: 'התקרבות' }).click();
+  await page.getByRole('button', { name: 'איפוס זווית' }).click();
+  await expect(orientation).toHaveText(before!);
+  const readZoom = () => page.evaluate(() => JSON.parse(localStorage.getItem('dreame.mapView.demo.main')!).zoom);
+  expect(await readZoom()).toBeGreaterThan(1);
+  await page.getByRole('button', { name: 'איפוס זום ומיקום' }).click();
+  expect(await readZoom()).toBe(1);
+  await page.getByRole('button', { name: 'מסך מלא', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => Boolean(document.fullscreenElement?.matches('.map-card')))).toBe(true);
+  await page.getByRole('button', { name: 'יציאה ממסך מלא' }).click();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
+  const cdp = await page.context().newCDPSession(page);
+  const box = (await svg.boundingBox())!;
+  const y = box.y + box.height * .50;
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [
+    { x: box.x + box.width * .4, y, id: 1 }, { x: box.x + box.width * .6, y, id: 2 },
+  ] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [
+    { x: box.x + box.width * .33, y, id: 1 }, { x: box.x + box.width * .67, y, id: 2 },
+  ] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect.poll(readZoom).toBeGreaterThan(1.3);
+});
+
+test('live room profiles and topology edits preserve device and map identity', async ({ page }) => {
+  const device = { id: 'profile-robot', name: 'Robot', model: 'fixture', firmware: '1' };
+  const floor = { ...demoMaps.main, id: '1', revision: 'floor-revision', gridSize: 10,
+    rooms: demoMaps.main.rooms.map((room, index) => ({ ...room,
+      neighbours: index === 0 ? [demoMaps.main.rooms[1].id] : index === 1 ? [demoMaps.main.rooms[0].id] : [],
+    })) };
+  const [a, b] = floor.rooms;
+  let profileReads = 0;
+  const commands: any[] = [];
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    window.EventSource = class { close() {} } as unknown as typeof EventSource;
+  });
+  await page.route('**/api/v1/session', route => route.fulfill({ json: {
+    csrf: 'fixture', devices: [device], snapshot: { ...emptySnapshot, connection: 'online', phase: 'docked', device,
+      activeMap: floor.id, maps: [{ id: floor.id, revision: floor.revision, name: floor.name }], cleanGenius: { level: 'off', mode: 'both' },
+    },
+  } }));
+  await page.route('**/api/v1/maps/1', route => route.fulfill({ json: floor }));
+  await page.route('**/api/v1/maps/1/profiles?*', route => {
+    expect(new URL(route.request().url()).searchParams.get('deviceId')).toBe(device.id);
+    profileReads++;
+    return route.fulfill({ json: { profileRevision: 'settings-1', waterMin: 1, waterMax: 32,
+      profiles: [{ roomId: a.id, suction: 1, water: 18, passes: 1, route: 1, routes: [1, 4] }],
+    } });
+  });
+  await page.route('**/api/v1/commands', route => {
+    commands.push(route.request().postDataJSON());
+    return route.fulfill({ json: { id: route.request().postDataJSON().id, status: 'verified' } });
+  });
+  await page.goto('/');
+  await page.getByRole('group', { name: 'CleanGenius', exact: true }).getByRole('button', { name: 'ניקיון שגרתי' }).click();
+  await expect.poll(() => commands[0]?.command).toEqual({ kind: 'cleanGenius', value: 'routine' });
+  await page.getByRole('button', { name: 'חדרים', exact: true }).click();
+  await page.getByRole('button', { name: 'פרופילי חדרים' }).click();
+  const profiles = page.getByRole('dialog', { name: 'פרופילי חדרים' });
+  await profiles.getByLabel('רטיבות מגבים').fill('23');
+  await profiles.getByLabel('סבבים').selectOption('3');
+  await profiles.getByLabel('יסודיות מסלול השטיפה').selectOption('4');
+  await profiles.getByRole('button', { name: 'שמירת שינוי' }).click();
+  await expect.poll(() => profileReads).toBe(2);
+  expect(commands[1]).toMatchObject({ deviceId: device.id, command: { kind: 'editMap', mapId: floor.id, revision: floor.revision,
+    edit: { kind: 'roomProfile', roomId: a.id, profileRevision: 'settings-1', values: { suction: 1, water: 23, passes: 3, route: 4 } } } });
+  await profiles.getByRole('button', { name: 'סגירה' }).click();
+  await page.getByRole('button', { name: 'עריכת מפה' }).click();
+  await page.getByRole('button', { name: 'איחוד חדרים' }).click();
+  await page.getByLabel('בחרו חדר', { exact: true }).selectOption(String(a.id));
+  const other = page.getByLabel('בחירת חדר צמוד');
+  await expect(other.locator('option')).toHaveCount(2);
+  await other.selectOption(String(b.id));
+  await page.getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+  await expect.poll(() => commands[2]?.command.edit).toEqual({ kind: 'mergeRooms', roomId: a.id, otherRoomId: b.id });
+  await page.getByRole('button', { name: 'עריכת מפה' }).click();
+  await page.getByRole('button', { name: 'חלוקת חדר' }).click();
+  await page.getByLabel('בחרו חדר', { exact: true }).selectOption(String(a.id));
+  const box = (await page.locator('.map-canvas').boundingBox())!;
+  await page.mouse.move(box.x + box.width * .43, box.y + box.height * .35);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * .43, box.y + box.height * .62, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.locator('.wall-draft')).toHaveCount(1);
+  await page.getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+  await expect.poll(() => commands[3]?.command.edit).toMatchObject({ kind: 'splitRoom', roomId: a.id,
+    points: [expect.any(Number), expect.any(Number), expect.any(Number), expect.any(Number)] });
+});
+
+test('CleanGenius offers two choices and a regular mode selection exits it', async ({ page }) => {
+  const device = { id: 'genius-robot', name: 'Robot', model: 'fixture', firmware: '1' };
+  const snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device,
+    mode: 'both', modes: ['sweep', 'mop', 'both', 'sweepThenMop'], cleanGenius: { level: 'off' },
+  };
+  const sent: { kind: string; value: string }[] = [];
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    window.EventSource = class {
+      onmessage?: (event: MessageEvent) => void;
+      forward = (event: Event) => this.onmessage?.(event as MessageEvent);
+      constructor() { window.addEventListener('mock-genius', this.forward); }
+      close() { window.removeEventListener('mock-genius', this.forward); }
+    } as unknown as typeof EventSource;
+  });
+  await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot } }));
+  await page.route('**/api/v1/commands', async route => {
+    const change = route.request().postDataJSON().command;
+    sent.push(change);
+    const reported = change.kind === 'mode'
+      ? { ...snapshot, mode: change.value }
+      : { ...snapshot, cleanGenius: { level: change.value } };
+    await route.fulfill({ json: { id: route.request().postDataJSON().id, status: 'verified' } });
+    await page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-genius', { data: JSON.stringify(value) })), reported);
+  });
+  await page.goto('/');
+  const group = page.getByRole('group', { name: 'CleanGenius', exact: true });
+  const routine = group.getByRole('button', { name: 'ניקיון שגרתי' });
+  const deep = group.getByRole('button', { name: 'ניקיון יסודי' });
+  const manual = page.locator('.mode-segments button').filter({ hasText: /^שאיבה ושטיפה$/ });
+  await expect(group.getByRole('button')).toHaveCount(2);
+  await expect(routine).toHaveAttribute('aria-pressed', 'false');
+  await expect(deep).toHaveAttribute('aria-pressed', 'false');
+  await expect(manual).toHaveAttribute('aria-pressed', 'true');
+  await routine.click();
+  await expect(routine).toHaveAttribute('aria-pressed', 'true');
+  await expect(manual).toHaveAttribute('aria-pressed', 'false');
+  await routine.click();
+  await deep.click();
+  await expect(deep).toHaveAttribute('aria-pressed', 'true');
+  await expect(routine).toHaveAttribute('aria-pressed', 'false');
+  await manual.click();
+  await expect(manual).toHaveAttribute('aria-pressed', 'true');
+  await expect(deep).toHaveAttribute('aria-pressed', 'false');
+  expect(sent).toEqual([
+    { kind: 'cleanGenius', value: 'routine' },
+    { kind: 'cleanGenius', value: 'deep' },
+    { kind: 'mode', value: 'both' },
+  ]);
+});
+
+test('maintenance resets only the confirmed counter and history shows each job path', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'תחנת עגינה', exact: true }).click();
+  const sensors = page.locator('.life').filter({ hasText: 'חיישנים' });
+  await expect(sensors).toContainText('8 שעות נותרו');
+  await expect(page.locator('.life').filter({ hasText: 'יוני כסף' })).toContainText('65%');
+  await page.getByRole('button', { name: 'איפוס מונה · חיישנים' }).click();
+  const confirm = page.getByRole('dialog');
+  await expect(confirm).toContainText('חיישנים');
+  await confirm.getByRole('button', { name: 'איפוס מונה', exact: true }).click();
+  await expect(sensors).toContainText('100%');
+  await expect(page.locator('.life').filter({ hasText: 'יוני כסף' })).toContainText('65%');
+  await page.getByRole('button', { name: 'היסטוריית ניקיון', exact: true }).click();
+  const jobs = page.getByRole('button', { name: /הצגת הניקיון/ });
+  await jobs.first().click();
+  await expect(page.getByRole('heading', { name: 'מפת הניקיון' })).toBeVisible();
+  const path = page.locator('.history-map .clean-path');
+  const first = await path.getAttribute('d');
+  await jobs.nth(1).click();
+  await expect(path).toBeVisible();
+  await expect(path).not.toHaveAttribute('d', first!);
+});

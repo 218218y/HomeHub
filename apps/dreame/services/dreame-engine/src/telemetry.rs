@@ -1,0 +1,160 @@
+use crate::device_settings;
+use dreame::Robot;
+use dreame::robot::MAP_FRAMES;
+use dreame_cloud::{CachedProp, PropId};
+use dreame_model::{Feature, Status};
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+const STATE: PropId = PropId::new(2, 1);
+const TASK: PropId = PropId::new(4, 7);
+pub const ROBOT_MAX_AGE: Duration = Duration::from_secs(90);
+
+#[derive(Default)]
+pub struct Telemetry {
+    pub status: Status,
+    observed: HashMap<PropId, Instant>,
+    pub robot_at: Option<Instant>,
+}
+
+impl Telemetry {
+    pub fn is_stale(&self, id: PropId) -> bool {
+        self.observed
+            .get(&id)
+            .is_none_or(|at| at.elapsed() >= ROBOT_MAX_AGE)
+    }
+
+    pub fn merge(&mut self, report: &Status, observed: Instant, changed: Option<&[PropId]>) {
+        if self.status.ctx != report.ctx {
+            self.status = Status::from_values(self.status.raw.iter(), report.ctx);
+        }
+        for (id, value) in &report.raw {
+            if *id != MAP_FRAMES
+                && changed.is_none_or(|ids| ids.contains(id))
+                && self.observed.get(id).is_none_or(|last| *last <= observed)
+            {
+                self.status.update(*id, value);
+                self.observed.insert(*id, observed);
+            }
+        }
+    }
+
+    pub fn merge_cache(&mut self, properties: &[CachedProp], started: Instant) {
+        let now = Instant::now();
+        let wall_now = crate::timestamp();
+        for property in properties {
+            let at = property
+                .updated_ms
+                .and_then(|time| u64::try_from(time).ok())
+                .and_then(|time| {
+                    now.checked_sub(Duration::from_millis(wall_now.saturating_sub(time)))
+                })
+                .map(|at| at.min(started));
+            if self
+                .observed
+                .get(&property.id)
+                .is_some_and(|last| at.is_none_or(|at| at <= *last))
+            {
+                continue;
+            }
+            self.status.update(property.id, &property.value);
+            if let Some(at) = at {
+                self.observed.insert(property.id, at);
+            }
+        }
+    }
+
+    pub fn observe_robot(&mut self, at: Instant) -> bool {
+        if self.robot_at.is_some_and(|last| last > at) || at.elapsed() >= ROBOT_MAX_AGE {
+            return false;
+        }
+        self.robot_at = Some(at);
+        true
+    }
+}
+
+pub fn mqtt_reports_state(status: &Status, changed: &[PropId]) -> bool {
+    (changed.contains(&STATE) && status.state.is_some())
+        || (changed.contains(&TASK) && status.task_status.is_some())
+}
+
+pub async fn read(robot: &Robot) -> anyhow::Result<(Status, Vec<CachedProp>)> {
+    let ids = robot.profile().prop_ids();
+    let core: Vec<_> = ids
+        .iter()
+        .copied()
+        .filter(|id| matches!(id.siid, 2..=4))
+        .filter(|id| {
+            robot
+                .profile()
+                .prop(*id)
+                .is_none_or(|prop| !prop.access.documented_unreadable())
+        })
+        .filter(|id| robot.capabilities().is_none_or(|caps| caps.present(*id)))
+        .collect();
+    let link = robot.cloud_link();
+    let (cache, direct) = tokio::join!(
+        link.client.cached_properties(&link.device.did, &ids),
+        crate::commands::fresh(robot, &core),
+    );
+    let mut status = direct?;
+    let mut cache = cache.unwrap_or_default();
+    cache.retain(|property| property.id != MAP_FRAMES && !core.contains(&property.id));
+    if device_settings::auto_empty_frequency(&status).is_none()
+        && !cache
+            .iter()
+            .any(|property| property.id == device_settings::AUTO_EMPTY_FREQUENCY)
+        && robot.has(Feature::AutoEmptyBase) == Some(true)
+        && let Ok(Ok(updated)) = tokio::time::timeout(
+            Duration::from_secs(2),
+            crate::commands::fresh(robot, &[device_settings::AUTO_EMPTY_FREQUENCY]),
+        )
+        .await
+    {
+        for (id, value) in updated.raw {
+            status.update(id, &value);
+        }
+    }
+    Ok((status, cache))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dreame_cloud::RawValue;
+
+    #[test]
+    fn a_late_http_read_cannot_overwrite_a_newer_push() {
+        let mut telemetry = Telemetry::default();
+        let started = Instant::now() - Duration::from_secs(2);
+        let mut report = Status::default();
+        report.update(STATE, &RawValue::Int(5));
+        telemetry.merge(&report, Instant::now(), Some(&[STATE]));
+        report.update(STATE, &RawValue::Int(1));
+        let battery = PropId::new(3, 1);
+        report.update(battery, &RawValue::Int(84));
+        telemetry.merge(&report, started, None);
+        assert_eq!(telemetry.status.raw[&STATE], RawValue::Int(5));
+        assert_eq!(telemetry.status.battery, Some(84));
+    }
+
+    #[test]
+    fn an_old_cloud_cache_entry_cannot_overwrite_a_fresh_setting() {
+        let key = crate::commands::WETNESS;
+        let mut telemetry = Telemetry::default();
+        let mut report = Status::default();
+        report.update(key, &RawValue::Int(24));
+        telemetry.merge(&report, Instant::now(), None);
+        for updated_ms in [None, Some(crate::timestamp() as i64 - 60_000)] {
+            telemetry.merge_cache(
+                &[CachedProp {
+                    id: key,
+                    value: RawValue::Int(12),
+                    updated_ms,
+                }],
+                Instant::now(),
+            );
+            assert_eq!(telemetry.status.wetness, Some(24));
+        }
+    }
+}

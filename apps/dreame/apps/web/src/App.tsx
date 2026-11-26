@@ -1,0 +1,717 @@
+import { useEffect, useRef, useState } from 'react';
+import type { CSSProperties, FormEvent, ReactNode } from 'react';
+import {
+  Activity, BatteryCharging, Bolt, CalendarDays, CalendarClock, Camera, Check, ChevronDown, Clock3, Droplet,
+  Globe2, House, Layers3, LayoutGrid, ListOrdered, LogIn, PanelLeftClose, Pause, Play, Plug, Repeat2, ScanLine, Settings2,
+  Sparkles, Square, Waves, Wind, X,
+} from 'lucide-react';
+import type { Bounds, Command, Device, History, HistoryMap, MapData, MapEdit, ObstaclePhoto, Receipt, Route,
+  ScheduleList, Snapshot, StationAction } from '../../../packages/api-contracts';
+import { emptySnapshot } from '../../../packages/api-contracts';
+import { translations } from '../../../packages/i18n';
+import type { Language, TextKey } from '../../../packages/i18n';
+import { demoHistory, demoHistoryMaps, demoMaps, demoSnapshot, editDemoMap, runDemo } from './demo';
+import { localizedRoom, MapView } from './MapView';
+import type { Scope } from './MapView';
+import { Modal } from './Modal';
+import { RobotSettings } from './RobotSettings';
+import { CleaningHistory } from './CleaningHistory';
+import { Maintenance } from './Maintenance';
+import { FaultAlerts } from './FaultAlerts';
+import { CleaningLevels } from './CleaningLevels';
+import { Schedules } from './Schedules';
+import { ObstaclePhotos } from './ObstaclePhotos';
+import { useLiveMap } from './useLiveMap';
+import { ApiError, isReceipt, isSnapshot, prefix, read, readReceipt } from './api';
+import { CommandJournal } from './CommandJournal';
+import { CameraDiagnostics } from './CameraDiagnostics';
+import { HardwareValidation } from './HardwareValidation';
+import { RoomSelection } from './RoomSelection';
+import { RoomProfiles } from './RoomProfiles';
+import { DashboardResize, readDashboardWidth } from './DashboardResize';
+import { RoomShortcuts } from './RoomShortcuts';
+
+type Page = 'control' | 'station' | 'history' | 'schedules' | 'photos' | 'settings';
+type Bootstrap = { csrf: string; snapshot: Snapshot; devices: Device[]; engineVersion?: string; apiVersion?: number };
+type Translator = (key: TextKey) => string;
+const nav = [
+  ['control', LayoutGrid], ['station', Plug], ['history', CalendarDays], ['schedules', CalendarClock], ['photos', Camera], ['settings', Settings2],
+] as const;
+const scopeItems = [['all', House], ['rooms', LayoutGrid], ['zone', ScanLine]] as const;
+const geniusOptions = [['routine', 'geniusRoutine', Sparkles], ['deep', 'geniusDeep', Layers3]] as const;
+const accountRegions = [
+  ['us', 'regionAmericas'], ['eu', 'regionEurope'], ['sg', 'regionAsiaPacific'], ['cn', 'regionChina'],
+  ['ru', 'regionRussia'], ['kr', 'regionKorea'], ['by', 'regionBelarus'],
+] as const satisfies readonly (readonly [string, TextKey])[];
+const routePaths: Record<Route, string> = {
+  quick: 'M4 6h17q3 0 3 3t-3 3H4 M4 23h20',
+  standard: 'M4 6h17q3 0 3 3t-3 3H7q-3 0-3 3t3 3h17',
+  intensive: 'M4 5h17q3 0 3 2.5T21 10H7q-3 0-3 2.5T7 15h14q3 0 3 2.5T21 20H4',
+  slow: 'M4 4h18a2 2 0 0 1 0 4H6a2 2 0 0 0 0 4h16a2 2 0 0 1 0 4H6a2 2 0 0 0 0 4h18',
+};
+const initialDemo = localStorage.getItem('dreame.mode') !== 'live';
+const transientNotices: ReadonlySet<TextKey> = new Set(['accepted', 'verified', 'submitted', 'editSaved', 'editAccepted']);
+
+const loadHistoryMap = (id: string, signal: AbortSignal) =>
+  read<HistoryMap | null>(`/history/${encodeURIComponent(id)}/map`, 'GET', undefined, undefined, signal);
+const loadDemoHistoryMap = async (id: string) => demoHistoryMaps[id as keyof typeof demoHistoryMaps] ?? null;
+const loadSchedules = (signal: AbortSignal) => read<ScheduleList>('/schedules', 'GET', undefined, undefined, signal);
+const loadScheduleFloor = (id: string, signal: AbortSignal) =>
+  read<MapData>(`/maps/${encodeURIComponent(id)}`, 'GET', undefined, undefined, signal);
+const loadPhotos = (signal: AbortSignal) => read<ObstaclePhoto[]>('/obstacles', 'GET', undefined, undefined, signal);
+const noDemoPhotos = async () => [];
+
+function RobotMark() {
+  return <span className="robot-mark" aria-hidden="true"><span><i/></span></span>;
+}
+
+export function App() {
+  const [lang, setLang] = useState<Language>(localStorage.getItem('dreame.lang') === 'en' ? 'en' : 'he');
+  const t: Translator = key => translations[lang][key] ?? key;
+  const [demo, setDemo] = useState(initialDemo);
+  const [demoState, setDemoState] = useState(demoSnapshot);
+  const [demoGeometry, setDemoGeometry] = useState(demoMaps);
+  const [realState, setRealState] = useState<Snapshot>(emptySnapshot);
+  const [available, setAvailable] = useState(true);
+  const [engineVersion, setEngineVersion] = useState<string>();
+  const [devices, setDevices] = useState<Device[]>([]);
+  const [csrf, setCsrf] = useState('');
+  const [page, setPage] = useState<Page>('control');
+  const [supervised, setSupervised] = useState<boolean>();
+  useEffect(() => {
+    if (demo || page !== 'settings' || !available || !engineVersion) return;
+    const abort = new AbortController();
+    const refresh = async () => {
+      try {
+        const response = await fetch('/health', { cache: 'no-store', signal: AbortSignal.any([abort.signal, AbortSignal.timeout(3000)]) });
+        const health = await response.json();
+        if (!abort.signal.aborted && response.ok && health.service === 'dreame-bridge') setSupervised(health.supervised);
+      } catch { /* The service connection has its own status indicator. */ }
+    };
+    void refresh();
+    const timer = setInterval(() => void refresh(), 30_000);
+    return () => { abort.abort(); clearInterval(timer); };
+  }, [available, demo, engineVersion, page]);
+  const [dialog, setDialog] = useState(false);
+  const [dialogError, setDialogError] = useState<TextKey>();
+  const [authBusy, setAuthBusy] = useState(false);
+  const [scope, setScope] = useState<Scope>('all');
+  const [rooms, setRooms] = useState<number[]>([]);
+  const [zone, setZone] = useState<Bounds>();
+  const [passes, setPasses] = useState(1);
+  const [floor, setFloor] = useState('');
+  const [history, setHistory] = useState<{ deviceId: string; records?: History[]; failed?: boolean }>();
+  const [historyAttempt, retryHistory] = useState(0);
+  const [clock, setClock] = useState(Date.now);
+  const [pending, setPending] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [notice, setNotice] = useState<TextKey>();
+  const [confirmation, setConfirmation] = useState<{ data: Command; deviceId?: string; interrupt: boolean }>();
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem('dreame.controls.collapsed') === 'yes');
+  const [controlsWidth, setControlsWidth] = useState(readDashboardWidth);
+  const [streamLost, setStreamLost] = useState(false);
+  const commandInProgress = useRef(false);
+  const stopInProgress = useRef(false);
+  const noticeSequence = useRef(0);
+
+  const snapshot = demo ? demoState : realState;
+  const needsLogin = realState.connection === 'reauthRequired';
+  const mapId = snapshot.maps.some(map => map.id === floor) ? floor : snapshot.activeMap ?? snapshot.maps[0]?.id ?? '';
+  const revision = snapshot.maps.find(map => map.id === mapId)?.revision ?? '';
+  const deviceId = snapshot.device?.id;
+  const mapResource = useLiveMap(demo ? undefined : deviceId, mapId, revision, loadScheduleFloor);
+  const map = demo ? demoGeometry[mapId] : mapResource.map;
+  const mapCurrent = demo || mapResource.current;
+  const live = mapCurrent && snapshot.live?.id === mapId ? snapshot.live : undefined;
+  const geometryTime = snapshot.freshness?.geometryAt;
+  const progressTime = live ? snapshot.freshness?.progressAt : undefined;
+  const mapTime = demo ? snapshot.updatedAt : mapCurrent
+    ? Math.max(geometryTime ?? 0, progressTime ?? 0) || snapshot.updatedAt : undefined;
+  const mapIsStale = !demo && (snapshot.connection === 'stale' || streamLost || !available ||
+    (geometryTime !== undefined && clock - geometryTime > 240_000) ||
+    (Boolean(snapshot.cleaningJob) && (progressTime == null || clock - progressTime > 90_000)));
+  const onActiveMap = snapshot.activeMap === mapId;
+  const canControl = !authBusy && (demo || (available && !streamLost)) && snapshot.connection === 'online';
+  const canStop = !authBusy && (demo || (available && Boolean(csrf && deviceId)))
+    && (snapshot.connection === 'online' || snapshot.connection === 'stale');
+  const phase = snapshot.phase;
+  const active = snapshot.workActive ?? ['cleaning', 'paused', 'returning', 'stationBusy'].includes(phase);
+  const canCancel = snapshot.canCancel ?? active;
+  const inactive = !active && (phase === 'docked' || phase === 'idle');
+  const faults = snapshot.faults ?? (snapshot.warning ? [{ code: snapshot.warning, meaning: snapshot.warning }] : []);
+
+  useEffect(() => {
+    document.documentElement.dir = lang === 'he' ? 'rtl' : 'ltr';
+    document.documentElement.lang = lang;
+    localStorage.setItem('dreame.lang', lang);
+  }, [lang]);
+  useEffect(() => { localStorage.setItem('dreame.controls.collapsed', collapsed ? 'yes' : 'no'); }, [collapsed]);
+  useEffect(() => {
+    if (!notice || !transientNotices.has(notice)) return;
+    const timeout = window.setTimeout(() => setNotice(current => current === notice ? undefined : current), 5000);
+    return () => window.clearTimeout(timeout);
+  }, [notice]);
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(Date.now()), 5000);
+    return () => window.clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    let stream: EventSource | undefined;
+    let retry: number | undefined;
+    let watchdog: number | undefined;
+    function reconnect() {
+      if (controller.signal.aborted) return;
+      setStreamLost(true);
+      stream?.close();
+      stream = undefined;
+      window.clearTimeout(watchdog);
+      window.clearTimeout(retry);
+      retry = window.setTimeout(() => void attach(), 2500);
+    }
+    function keepAlive() {
+      window.clearTimeout(watchdog);
+      watchdog = window.setTimeout(reconnect, 36_000);
+    }
+    async function attach() {
+      try {
+        const body = await read<Bootstrap>('/session', 'GET', undefined, undefined, controller.signal);
+        if (controller.signal.aborted) return;
+        applySession(body);
+        const connection = new EventSource(prefix + '/events');
+        stream = connection;
+        keepAlive();
+        connection.addEventListener?.('heartbeat', () => {
+          if (stream === connection) keepAlive();
+        });
+        connection.onmessage = event => {
+          if (stream !== connection) return;
+          try {
+            const next: unknown = JSON.parse(event.data);
+            if (!isSnapshot(next)) throw new Error('invalid event payload');
+            setRealState(next);
+            if (next.devices) setDevices(next.devices);
+            setStreamLost(false);
+            keepAlive();
+          } catch { reconnect(); }
+        };
+        connection.onerror = () => { if (stream === connection) reconnect(); };
+      } catch {
+        if (controller.signal.aborted) return;
+        setAvailable(false);
+        retry = window.setTimeout(() => void attach(), 5000);
+      }
+    }
+    void attach();
+    return () => {
+      controller.abort(); stream?.close(); window.clearTimeout(retry); window.clearTimeout(watchdog);
+    };
+  }, []);
+  useEffect(() => {
+    setRooms([]); setZone(undefined);
+  }, [demo, mapId, revision, deviceId]);
+  useEffect(() => {
+    setFloor(''); setScope('all'); setPasses(1); setNotice(undefined); setConfirmation(undefined); noticeSequence.current++;
+  }, [deviceId]);
+  useEffect(() => {
+    if (page !== 'history' || demo || !deviceId) return;
+    const controller = new AbortController();
+    setHistory(undefined);
+    read<History[]>('/history', 'GET', undefined, undefined, controller.signal)
+      .then(records => { if (!controller.signal.aborted) setHistory({ deviceId, records }); })
+      .catch(() => { if (!controller.signal.aborted) setHistory({ deviceId, failed: true }); });
+    return () => controller.abort();
+  }, [page, demo, deviceId, historyAttempt]);
+  useEffect(() => {
+    if (!demo || demoState.phase !== 'cleaning') return;
+    const interval = window.setInterval(() => setDemoState(current => {
+      const area = (current.area ?? 0) + 1;
+      const position = [158 + (area % 13) * 18, 162 + (Math.floor(area / 13) % 5) * 32];
+      return { ...current, area, minutes: Math.ceil(area * 1.4), updatedAt: Date.now(),
+        live: current.live && { ...current.live, robot: { x: position[0], y: position[1], angle: 0 } } };
+    }), 2300);
+    return () => clearInterval(interval);
+  }, [demo, demoState.phase]);
+
+  function changeMode(enabled: boolean, nextPage: Page = 'control') {
+    localStorage.setItem('dreame.mode', enabled ? 'demo' : 'live');
+    setDemo(enabled); setFloor(''); setNotice(undefined); setScope('all'); setRooms([]); setZone(undefined);
+    setPage(nextPage);
+  }
+  function applySession(session: Bootstrap) {
+    if (session.apiVersion !== undefined && session.apiVersion !== 1) throw new Error('unsupported bridge API version');
+    if (typeof session.csrf !== 'string' || !isSnapshot(session.snapshot) || !Array.isArray(session.devices)) throw new Error('invalid session');
+    setCsrf(session.csrf);
+    setEngineVersion(session.engineVersion);
+    setRealState(session.snapshot);
+    setDevices(session.devices);
+    setAvailable(true);
+  }
+  async function openConnection() {
+    if (demo && !needsLogin && (realState.device || realState.connection === 'connecting' || realState.connection === 'reconnecting')) {
+      changeMode(false);
+      return;
+    }
+    setDialogError(undefined);
+    setDialog(true);
+    if (realState.connection !== 'selectDevice' || devices.length) return;
+    setAuthBusy(true);
+    try {
+      const current = await read<Bootstrap>('/session');
+      applySession(current);
+      if (current.snapshot.device) {
+        changeMode(false);
+        setDialog(false);
+      }
+    } catch {
+      setDialogError('unavailable');
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+  async function login(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (authBusy) return;
+    if (!available || !csrf) { setDialogError('unavailable'); return; }
+    setDialogError(undefined); setAuthBusy(true);
+    const data = new FormData(event.currentTarget);
+    try {
+      const found = await read<Device[]>('/login', 'POST', Object.fromEntries(data), csrf);
+      setDevices(found);
+      if (!found.length) setDialogError('noDevices');
+    } catch (error) {
+      if (error instanceof Error && error.message === 'conflict') {
+        try {
+          const current = await read<Bootstrap>('/session');
+          applySession(current);
+          if (current.snapshot.device) {
+            changeMode(false);
+            setDialog(false);
+          } else if (!current.devices.length) {
+            setDialogError('loginBusy');
+          }
+        } catch {
+          setDialogError('unavailable');
+        }
+      } else {
+        setDialogError(error instanceof Error && error.message === 'unavailable' ? 'unavailable' : 'loginError');
+      }
+    } finally { setAuthBusy(false); }
+  }
+  async function chooseDevice(id: string, fromSettings = false) {
+    if (authBusy || pending || stopping || !csrf) return;
+    setAuthBusy(true); setDialogError(undefined);
+    try {
+      const result = await read<Snapshot>('/device', 'POST', { id }, csrf);
+      setRealState(current => current.device?.id === result.device?.id && current.connection === 'online' ? current : result);
+      changeMode(false, fromSettings ? 'settings' : 'control'); setDialog(false);
+    } catch (error) {
+      const message = error instanceof Error && error.message === 'conflict' ? 'conflict' : 'deviceSwitchError';
+      if (fromSettings) setNotice(message);
+      else setDialogError(message);
+    }
+    finally { setAuthBusy(false); }
+  }
+  async function disconnect() {
+    if (!window.confirm(t('logoutPrompt'))) return;
+    try {
+      await read('/logout', 'POST', {}, csrf);
+      setDevices([]); setRealState(emptySnapshot); mapResource.clear(); changeMode(true);
+    } catch { setNotice('unavailable'); }
+  }
+  async function command(data: Command, interrupt = false): Promise<Receipt | undefined> {
+    const stop = data.kind === 'stop';
+    if (!(stop ? canStop : canControl) || stopInProgress.current || (commandInProgress.current && !stop)) return;
+    setNotice(stop ? 'stopRequested' : undefined);
+    const id = crypto.randomUUID();
+    if (demo) {
+      setDemoState(current => runDemo(interrupt ? runDemo(current, { kind: 'stop' }) : current, data));
+      if (stop) setNotice('verified');
+      return { id, status: 'verified' };
+    }
+    if (!deviceId) return;
+    if (stop) { stopInProgress.current = true; setStopping(true); }
+    else { commandInProgress.current = true; setPending(true); }
+    const sequence = ++noticeSequence.current;
+    const show = (receipt: Receipt) => {
+      if (sequence === noticeSequence.current) setNotice(receipt.status === 'unknown' ? (stop ? 'stopUnconfirmed' : 'unknownReceipt') :
+        data.kind === 'editMap' && receipt.status === 'verified' ? 'editSaved' :
+        data.kind === 'editMap' && receipt.status === 'accepted' ? 'editAccepted' : receipt.status);
+      return receipt;
+    };
+    try {
+      const receipt = await read<unknown>('/commands', 'POST', {
+        id, deviceId, issuedAt: Date.now(), command: data, ...(interrupt ? { interrupt } : {}),
+      }, csrf);
+      if (!isReceipt(receipt, id)) throw new Error('invalid command receipt');
+      return show(receipt);
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status >= 500) {
+        const prior = await readReceipt(id, AbortSignal.timeout(5000)).catch(() => undefined);
+        if (isReceipt(prior, id)) return show(prior);
+        if (sequence === noticeSequence.current) setNotice(prior?.status === 'rejected' ? 'commandError' :
+          prior?.status === 'notDispatched' ? 'notDispatched' : stop ? 'stopUnconfirmed' : 'unknownReceipt');
+        return;
+      }
+      if (sequence === noticeSequence.current) setNotice([403, 408, 409, 423, 429].includes(error.status) ? error.message as TextKey :
+        data.kind === 'zone' ? 'zoneRejected' :
+        data.kind === 'editMap' ? data.edit.kind === 'splitRoom' ? 'splitRoomRejected'
+          : data.edit.kind === 'mergeRooms' ? 'mergeRoomsRejected' : 'editError'
+        : data.kind === 'wetness' ? 'wetnessRejected' : 'commandError');
+    } finally {
+      if (stop) { stopInProgress.current = false; setStopping(false); }
+      else { commandInProgress.current = false; setPending(false); }
+    }
+  }
+  function openJournal() {
+    setPage('settings');
+    setNotice(undefined);
+    requestAnimationFrame(() => {
+      const journal = document.getElementById('command-journal');
+      journal?.focus({ preventScroll: true });
+      journal?.scrollIntoView({ block: 'start' });
+    });
+  }
+  function requestChange(data: Command, interrupt = active) {
+    if (data.kind === 'stop' ? snapshot.phase === 'stationBusy' : interrupt) {
+      setConfirmation({ data, deviceId, interrupt: data.kind !== 'stop' });
+    } else {
+      void command(data);
+    }
+  }
+  async function saveMapEdit(edit: MapEdit): Promise<Receipt | undefined> {
+    if (!map || !mapCurrent || !onActiveMap || !inactive || !canControl || pending || mapIsStale) return;
+    if (demo) {
+      setDemoGeometry(current => ({ ...current, [mapId]: editDemoMap(current[mapId], edit) }));
+      setNotice('editSaved');
+      return { id: crypto.randomUUID(), status: 'verified' };
+    }
+    return command({ kind: 'editMap', mapId, revision, edit });
+  }
+
+  function selectScope(value: Scope) { setScope(value); setZone(undefined); setRooms([]); setPasses(value === 'rooms' ? 0 : 1); }
+  const jobAction = phase === 'cleaning' ? 'pause' : phase === 'paused' ? 'resume' : undefined;
+  function startNew() {
+    if (scope === 'rooms') requestChange({ kind: 'rooms', rooms, mapId, revision, passes: passes || undefined });
+    else if (scope === 'zone' && zone) requestChange({ kind: 'zone', zone, mapId, revision, passes: passes || undefined });
+    else if (scope === 'all') requestChange({ kind: 'start' });
+  }
+  const startLabel = jobAction ?? (active ? 'startNew' : 'start');
+  const genius = snapshot.cleanGenius;
+  const geniusActive = Boolean(genius && genius.level !== 'off');
+  const readyScope = scope === 'all' || (!geniusActive && mapCurrent && onActiveMap && !mapIsStale && (scope === 'rooms' ? rooms.length > 0 : Boolean(zone)));
+  const canStart = Boolean(jobAction) || ((inactive || canCancel) && readyScope);
+  const disabled = pending || stopping || !canControl;
+  const settingsDisabled = disabled || (!inactive && !canCancel);
+  const stopPending = !canStop || stopping;
+  const name = snapshot.device?.name || 'Dreame L20 Ultra';
+  const linked = demo || snapshot.device;
+  const locale = lang === 'he' ? 'he-IL' : 'en-GB';
+  const dateFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Jerusalem' });
+  const timeFormat = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Jerusalem' });
+  const connection = demo ? 'demo' : streamLost || !available ? 'bridgeOffline'
+    : snapshot.connection === 'reconnecting' && snapshot.recovery ? snapshot.recovery.reason === 'network'
+      ? 'reconnectingNetwork' : 'reconnectingCloud' : snapshot.connection;
+  const connectionAction = needsLogin ? 'reauthRequired' : realState.device ? 'liveMode' : realState.connection === 'selectDevice' ? 'selectDevice' : 'connect';
+  const recorded = demo ? demoHistory : history?.deviceId === deviceId ? history?.records : undefined;
+  const directStation = snapshot.station;
+  const stationAfterCancel: StationAction[] = snapshot.stationAfterCancel ??
+    (demo && canCancel ? ['wash'] : []);
+  const stationActions = [...new Set([...directStation, ...stationAfterCancel.filter(action =>
+    !(action === 'wash' && directStation.includes('stopWash')) && !(action === 'dry' && directStation.includes('stopDry')))])].map(action => {
+    const label = action === 'wash' && snapshot.stationStatus === 'stationPaused' ? 'resumeWash' : action;
+    const Icon = action === 'empty' || action === 'dry' ? Wind : action === 'stopDry' ? Square : action === 'stopWash' ? Pause : Waves;
+    const activeAction = directStation.includes(action) && (action === 'stopDry' || action === 'stopWash' || label === 'resumeWash');
+    return <button type="button" key={action} className="secondary-button" data-active-action={activeAction || undefined} disabled={disabled}
+      onClick={() => requestChange({ kind: action }, !directStation.includes(action))}><Icon size={15} aria-hidden="true"/>{t(label)}</button>;
+  });
+  const dashboardExtras = (stationActions.length > 0 || (canCancel && jobAction)) && <div className="dashboard-station"
+    role="group" aria-label={t('station')}>
+    {stationActions}
+    {canCancel && jobAction && <button type="button" className="secondary-button" disabled={disabled || !readyScope}
+      onClick={startNew}><Play size={15} aria-hidden="true"/>{t('startNew')}</button>}
+  </div>;
+  const cancelButton = (canCancel || (canStop && (snapshot.connection === 'stale' || streamLost))) && <button type="button" className="secondary-button cancel-work"
+    disabled={stopPending} onClick={() => requestChange({ kind: 'stop' })}><Square size={16}/>{t('cancelWork')}</button>;
+  const scopeStatus = phase === 'stationBusy' && snapshot.stationStatus && snapshot.stationStatus !== 'stationIdle'
+    ? t(snapshot.stationStatus as TextKey) : t(phase);
+  const statusAction = jobAction ?? (directStation.includes('stopDry') ? 'stopDry' : directStation.includes('stopWash') ? 'stopWash' :
+    directStation.includes('wash') && snapshot.stationStatus === 'stationPaused' ? 'resumeWash' : undefined);
+  const StatusIcon = statusAction === 'stopDry' ? Square : statusAction === 'pause' || statusAction === 'stopWash' ? Pause :
+    statusAction ? Play : Activity;
+  const statusControl = linked && <div className="map-status">
+    <span className="map-status-caption">{t('robotState')}</span>
+    {statusAction ? <button type="button" className="control-state" data-phase={phase} disabled={disabled}
+      aria-label={`${scopeStatus} · ${t(statusAction)}`} title={t(statusAction)}
+      onClick={() => void command({ kind: statusAction === 'resumeWash' ? 'wash' : statusAction })}>
+      <StatusIcon size={15} aria-hidden="true"/><span>{scopeStatus}</span>
+    </button> : <span className="control-state" data-phase={phase}><StatusIcon size={15} aria-hidden="true"/>{scopeStatus}</span>}
+  </div>;
+  const actions = <div className="action-group">
+    <button className="primary-button" disabled={linked ? disabled || !canStart : !available}
+      onClick={linked ? jobAction ? () => void command({ kind: jobAction }) : startNew : openConnection}>
+      {!linked ? <LogIn size={19}/> : phase === 'cleaning' ? <Pause size={19}/> : <Play size={19}/>}
+      {t(linked ? startLabel : connectionAction)}</button>
+    <div className="secondary-row">
+      <button className="secondary-button" disabled={disabled || (!canCancel && !['idle', 'error'].includes(phase))}
+        onClick={() => requestChange({ kind: 'dock' })}><House size={17}/>{t('dock')}</button>
+      {cancelButton}
+    </div>
+  </div>;
+
+  const brand = <>
+    <a className="home-link" href="http://127.0.0.1:38732/" aria-label={t('home')} title={t('home')}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M9 21v-8h6v8"/></svg>
+    </a>
+    <a className="brand" href="#" onClick={event => { event.preventDefault(); setPage('control'); }}>
+      <strong dir="ltr">Dreame<span> Control</span></strong>
+    </a>
+  </>;
+
+  return <div className="app-shell">
+    <aside className="sidebar">
+      <header className="sidebar-brand">{brand}</header>
+      <div className="sidebar-content">
+        <div className="nav-label">{t('sectionMain')}</div>
+        <nav aria-label={t('workspace')}>
+          {nav.map(([key, Icon]) => <button key={key} className={page === key ? 'nav-active' : ''} aria-current={page === key ? 'page' : undefined}
+            aria-label={t(key)} onClick={() => setPage(key)}>
+            <Icon size={19}/><span>{t(key)}</span>
+          </button>)}
+        </nav>
+      </div>
+      <div className="sidebar-bottom">
+        <button className="device-shortcut" onClick={() => setPage('settings')}>
+          <RobotMark/><span><strong dir="auto">{name}</strong><small><i/>{t(connection)}</small></span>
+        </button>
+        <button className="side-language" onClick={() => setLang(lang === 'he' ? 'en' : 'he')}>
+          <Globe2 size={16}/>{lang === 'he' ? t('english') : t('hebrew')}
+        </button>
+      </div>
+    </aside>
+
+    <main>
+      <header className="mobile-brand">{brand}</header>
+      <div className="content" data-page={page}>
+        {page === 'control' ?
+          <div className={`dashboard ${collapsed ? 'collapsed' : ''}`}
+            style={controlsWidth ? { '--controls-width': `${controlsWidth}px` } as CSSProperties : undefined}>
+            <MapView map={map} live={live} deviceId={snapshot.device?.id ?? 'none'} demo={demo} scope={scope} rooms={rooms}
+              cleaningJob={snapshot.cleaningJob ?? (phase === 'cleaning' || phase === 'paused')}
+              zone={zone} toggleRoom={id => setRooms(current => current.includes(id) ? current.filter(x => x !== id) : [...current, id])}
+              setZone={setZone} maps={snapshot.maps} mapId={mapId} setMapId={setFloor} t={t}
+              connection={connection} updated={mapTime ? timeFormat.format(mapTime) : undefined}
+              csrf={csrf}
+              mapState={!demo && mapId ? mapResource.error ? 'failed' : !mapCurrent ? 'loading'
+                : mapIsStale ? 'stale' : undefined : undefined}
+              retryMap={mapResource.retry}
+              warning={!demo && (!available && !faults.length ?
+                <div className="map-warning" role="status">{t('unavailable')}</div> :
+                <FaultAlerts key={deviceId} faults={faults} lang={lang} t={t}/>)}
+              headerAction={statusControl}
+              metrics={<div className="metrics" role="group" aria-label={t('metrics')}>
+                <Metric label={t('battery')} value={snapshot.battery == null ? undefined : `${snapshot.battery}%`} icon={<BatteryCharging size={17}/>}/>
+                <Metric label={t('area')} value={snapshot.area} unit={t('sqm')} icon={<ScanLine size={16}/>}/>
+                <Metric label={t('time')} value={snapshot.minutes} unit={t('mins')} icon={<Clock3 size={16}/>}/>
+              </div>}
+              connect={(!realState.device || demo || needsLogin) && <button className="secondary-button connect-button" onClick={openConnection}>
+                <LogIn size={15}/>{t(connectionAction)}</button>}
+              canEdit={!!map && mapCurrent && onActiveMap && canControl && !mapIsStale} canSave={mapCurrent && inactive && !disabled && !mapIsStale} saveEdit={saveMapEdit}/>
+            {!collapsed && <DashboardResize width={controlsWidth} change={setControlsWidth} t={t}/>}
+            {collapsed ? <div className="panel compact-controls">
+              <button className="icon-button" onClick={() => setCollapsed(false)} aria-label={t('expand')} title={t('expand')}><Settings2 size={20}/></button>
+              {dashboardExtras}
+              {actions}
+            </div> :
+              <section className="panel controls" aria-label={t('controls')}>
+                <div className="control-body">
+                  <div className="control-group"><div className="scope-header">
+                    <h2>{t('scope')}</h2>
+                    <div className="scope-status">
+                      <button className="icon-button collapse-button" title={t('collapse')} aria-label={t('collapse')}
+                        onClick={() => setCollapsed(true)}><PanelLeftClose size={17}/></button>
+                    </div>
+                  </div><div className="segments scope-options">
+                    {scopeItems.map(([value, Icon]) => <button key={value} aria-pressed={scope === value} disabled={value !== 'all' && !map}
+                      onClick={() => selectScope(value)}><Icon size={15}/>{t(value)}</button>)}
+                  </div></div>
+                  {scope === 'rooms' && map && <RoomSelection rooms={map.rooms} selected={rooms} demo={demo}
+                    disabled={!mapCurrent} change={setRooms} t={t}/>}
+                  {scope !== 'all' && map && !onActiveMap && <p className="info-copy" role="status">{t('mapWarning')}</p>}
+                  {scope !== 'all' && onActiveMap && <div className="station-actions room-options">
+                    <button type="button" className="secondary-button passes-button"
+                      onClick={() => setPasses(current => scope === 'rooms' ? (current + 1) % 4 : current % 3 + 1)}>
+                      <Repeat2 size={16} aria-hidden="true"/>{t('passes')} <b>{passes || t('roomDefault')}</b>
+                    </button>
+                    {!demo && scope === 'rooms' && map && deviceId && mapCurrent &&
+                      <RoomProfiles key={deviceId + ':' + map.id + ':' + revision} map={map} device={deviceId}
+                        disabled={disabled || !inactive} selected={rooms} save={saveMapEdit} t={t}/>}
+                  </div>}
+                  {scope === 'rooms' && onActiveMap && map && mapCurrent && deviceId &&
+                    <RoomShortcuts key={`${deviceId}:${mapId}`} device={deviceId} csrf={csrf}
+                      map={map} rooms={rooms} passes={passes} demo={demo} disabled={mapIsStale}
+                      load={(selected, count) => { setRooms(selected); setPasses(count); }} t={t}/>}
+                  <div className="control-group"><h3>{t('mode')}</h3><div className="segments mode-segments">
+                    {snapshot.modes.length ? snapshot.modes.map(value => {
+                      const Icon = value === 'mop' ? Droplet : value === 'sweep' ? Wind : value === 'sweepThenMop' ? ListOrdered : Waves;
+                      return <button key={value} disabled={settingsDisabled} aria-pressed={!geniusActive && snapshot.mode === value}
+                        onClick={() => { if (geniusActive || snapshot.mode !== value) requestChange({ kind: 'mode', value }); }}>
+                        <Icon size={15} aria-hidden="true"/>{t(value)}
+                      </button>;
+                    }) : <span className="info-copy">{t('unknown')}</span>}
+                  </div></div>
+                  {genius && <div className="control-group genius-controls">
+                    <h3>{t('cleanGenius')}</h3>
+                    <div className="segments" role="group" aria-label={t('cleanGenius')}>
+                      {geniusOptions.map(([value, label, Icon]) => {
+                        const pressed = genius.level === value;
+                        return <button type="button" key={value} disabled={disabled || !inactive} aria-pressed={pressed}
+                          onClick={() => { if (!pressed) void command({ kind: 'cleanGenius', value }); }}>
+                          <Icon size={15} aria-hidden="true"/>{t(label)}
+                        </button>;
+                      })}
+                    </div>
+                    {geniusActive && scope !== 'all' && <p className="info-copy" role="status">{t('geniusWholeHome')}</p>}
+                  </div>}
+                  {geniusActive && genius?.mode && <label className="setting-line">
+                    <span>{t('geniusSequence')}</span>
+                    <span className="small-select"><select value={genius.mode} disabled={disabled || !inactive}
+                      onChange={event => void command({ kind: 'cleanGeniusMode', value: event.target.value as 'both' | 'sweepThenMop' })}>
+                      <option value="both">{t('both')}</option><option value="sweepThenMop">{t('sweepThenMop')}</option>
+                    </select></span>
+                  </label>}
+                  <CleaningLevels key={deviceId} snapshot={snapshot} disabled={settingsDisabled || geniusActive} change={requestChange} t={t}/>
+                  <div className="route-group"><h3>{t('route')}</h3><p>{t('routeNote')}</p>
+                    {snapshot.routes.length ? <div className="route-choices">
+                      {snapshot.routes.map(value => <button key={value} disabled={settingsDisabled || geniusActive || snapshot.mode === 'sweep'}
+                        aria-pressed={snapshot.route === value} onClick={() => { if (snapshot.route !== value) requestChange({ kind: 'route', value }); }}>
+                        <svg viewBox="0 0 28 24" width="28" height="24" aria-hidden="true"><path d={routePaths[value]}/></svg>{t(value)}
+                      </button>)}
+                    </div> : <p className="info-copy">{t('routeUnavailable')}</p>}
+                  </div>
+                  {dashboardExtras}
+                </div>
+                {actions}
+              </section>}
+          </div>
+        : <>
+          <header className="page-title"><h1>{t(page)}</h1>{page !== 'station' && canStop && cancelButton}</header>
+          {page === 'station' && <div className="secondary-content station-layout">
+            <section className="panel detail"><h2>{t('station')}</h2>
+              {snapshot.stationStatus && <p dir="auto">{t(snapshot.stationStatus as TextKey)}</p>}
+              {Boolean(snapshot.supplies?.length) && <dl>{snapshot.supplies?.map(item =>
+                <div className="supply-line" key={item.name}><dt>{t(item.name as TextKey)}</dt><dd>{t(item.state as TextKey)}</dd></div>)}</dl>}
+              {Boolean(stationActions.length || cancelButton) && <div className="station-actions">{stationActions}{cancelButton}</div>}
+              {!stationActions.length && !cancelButton && <p>{t('noStation')}</p>}
+              {snapshot.autoEmptyFrequency != null && <label className="setting-line station-frequency">
+                <span>{t('emptyFrequency')}</span>
+                <span className="small-select"><select value={snapshot.autoEmptyFrequency} disabled={disabled || !inactive}
+                  onChange={event => void command({ kind: 'setting', setting: { kind: 'autoEmptyFrequency', value: Number(event.target.value) } })}>
+                  {snapshot.autoEmptyFrequency === 0 && <option value="0" disabled>—</option>}
+                  {Array.from({ length: 10 }, (_, index) => <option key={index + 1}>{index + 1}</option>)}
+                </select><ChevronDown size={14}/></span>
+              </label>}
+              {snapshot.autoEmptyFrequency != null && snapshot.freshness?.stationSettingsStale && <p className="info-copy" role="status">
+                {t('stationSettingAged')}
+              </p>}
+            </section>
+            <Maintenance key={snapshot.device?.id ?? 'none'} parts={snapshot.consumables} disabled={disabled} idle={inactive}
+              reset={id => command({ kind: 'resetConsumable', id })} t={t}/>
+          </div>}
+          {page === 'history' && <CleaningHistory key={snapshot.device?.id ?? 'none'} records={recorded}
+            demo={demo} waiting={!recorded && Boolean(snapshot.device)} dateFormat={dateFormat}
+            failed={!demo && history?.deviceId === deviceId && history?.failed === true} retry={() => retryHistory(value => value + 1)}
+            load={demo ? loadDemoHistoryMap : loadHistoryMap} t={t}/>}
+          {page === 'schedules' && <Schedules key={deviceId ?? 'none'} snapshot={snapshot} demo={demo} t={t}
+            load={loadSchedules} loadFloor={loadScheduleFloor}
+            openJournal={openJournal}
+            save={(change, revision) => command({ kind: 'schedule', revision, change })}/>}
+          {page === 'photos' && <ObstaclePhotos key={deviceId ?? 'none'} online={demo || canControl}
+            load={demo ? noDemoPhotos : loadPhotos} t={t}/>}
+          {page === 'settings' && <div className="settings-page">
+            <RobotSettings key={snapshot.device?.id ?? 'none'} settings={snapshot.deviceSettings} disabled={disabled} idle={inactive} t={t}
+              save={setting => command({ kind: 'setting', setting })}/>
+            <div className="secondary-content">
+            <section className="panel detail"><h2>{t('deviceSettings')}</h2>
+              {devices.length > 1 && <label className="device-picker">
+                <span>{t('switchRobot')}</span>
+                <select value={demo ? '' : realState.device?.id ?? ''} disabled={authBusy || pending || stopping || !available || !csrf}
+                  onChange={event => void chooseDevice(event.target.value, true)}>
+                  {(demo || !realState.device) && <option value="" disabled>{t('selectDevice')}</option>}
+                  {devices.map(device => <option key={device.id} value={device.id} dir="auto">{device.name}</option>)}
+                </select>
+              </label>}
+              <dl>
+              <dt>{t('model')}</dt><dd dir="auto">{snapshot.device?.model || '—'}</dd>
+              <dt>{t('version')}</dt><dd dir="auto">{snapshot.device?.firmware || '—'}</dd>
+              {engineVersion && <><dt>{t('engineVersion')}</dt><dd dir="ltr">{engineVersion}</dd></>}
+              {!demo && supervised != null && <><dt>{t('supervisor')}</dt>
+                <dd>{t(supervised ? 'supervisorActive' : 'supervisorInactive')}</dd></>}
+              {!demo && snapshot.freshness && <>
+                <dt>{t('robotLastData')}</dt><dd>{snapshot.freshness.robotAt ? dateFormat.format(snapshot.freshness.robotAt) : '—'}</dd>
+                <dt>{t('geometryLastData')}</dt><dd>{snapshot.freshness.geometryAt ? dateFormat.format(snapshot.freshness.geometryAt) : '—'}</dd>
+                <dt>HTTP</dt><dd dir="auto">{snapshot.freshness.http}</dd>
+                <dt>MQTT</dt><dd dir="auto">{snapshot.freshness.mqtt}</dd>
+              </>}
+            </dl><div className="station-actions">{(!realState.device || needsLogin) && <button className="secondary-button" onClick={openConnection}>{t(needsLogin ? 'reauthRequired' : 'connect')}</button>}
+              {(realState.device || devices.length > 0) && <button className="secondary-button" onClick={() => void disconnect()}>{t('logout')}</button>}
+              <button className="secondary-button" onClick={() => changeMode(!demo)}>{t(demo ? 'liveMode' : 'demoEnter')}</button>
+              {!demo && available && <a className="secondary-button" href={prefix + '/diagnostics'} download="dreame-diagnostics.json">{t('diagnostics')}</a>}
+              {!demo && deviceId && canControl && <CameraDiagnostics key={deviceId} t={t}/>}
+              {!demo && snapshot.device && <HardwareValidation key={deviceId + ':' + snapshot.device.firmware}
+                device={snapshot.device} enabled={canControl && !pending && !stopping} t={t}/>}
+            </div></section>
+            {!demo && deviceId && available && csrf && <CommandJournal key={deviceId} busy={pending || stopping} csrf={csrf} dateFormat={dateFormat} t={t}/>}
+            <section className="panel detail"><h2>{t('language')}</h2><div className="segments">
+              <button aria-pressed={lang === 'he'} onClick={() => setLang('he')}>{t('hebrew')}</button>
+              <button aria-pressed={lang === 'en'} onClick={() => setLang('en')}>{t('english')}</button>
+            </div></section>
+            </div>
+          </div>}
+        </>}
+      </div>
+      {confirmation && <Modal title={t(confirmation.interrupt ? 'replaceWorkTitle' : 'cancelWorkTitle')}
+        closeLabel={t('close')} close={() => setConfirmation(undefined)}>
+        <div className="edit-confirm"><p>{t(confirmation.interrupt ? 'replaceWorkHelp' : 'cancelWorkHelp')}</p>
+          <div className="edit-confirm-actions">
+            <button type="button" className="secondary-button" autoFocus onClick={() => setConfirmation(undefined)}>{t('keepWork')}</button>
+            <button type="button" className="primary-button cancel-work-confirm" disabled={confirmation.interrupt ? disabled : stopPending}
+              onClick={() => {
+                setConfirmation(undefined);
+                if (confirmation.deviceId === deviceId) void command(confirmation.data, confirmation.interrupt);
+              }}>{t(confirmation.interrupt ? 'confirmReplace' : 'cancelWork')}</button>
+          </div>
+        </div>
+      </Modal>}
+      {notice && <div className="notice" role="status">{notice === 'verified' || notice === 'accepted' ? <Check size={17}/> : <Bolt size={17}/>}
+        <span>{t(notice)}</span>
+        {!demo && ['accepted', 'submitted', 'unknownReceipt', 'stopUnconfirmed', 'partial', 'settingsChanged', 'scheduleBlocked'].includes(notice) &&
+          <button className="secondary-button" onClick={openJournal}>{t('commandJournal')}</button>}
+        <button className="icon-button" onClick={() => setNotice(undefined)} aria-label={t('close')}><X size={16}/></button></div>}
+    </main>
+
+    {dialog && <Modal title={t(devices.length && !needsLogin ? 'selectDevice' : 'signInTitle')} closeLabel={t('close')} close={() => { if (!authBusy) setDialog(false); }}>
+      {!devices.length || needsLogin ? <form onSubmit={event => void login(event)}>
+        <p>{t('signInInfo')}</p>
+        <label>{t('email')}<input type="email" name="email" dir="ltr" required autoComplete="username" maxLength={254}/></label>
+        <label>{t('password')}<input type="password" name="password" dir="ltr" required autoComplete="current-password" maxLength={256}/></label>
+        <label>{t('region')}<select name="region"><option value="">{t('auto')}</option>
+          {accountRegions.map(([code, label]) => <option value={code} key={code}>{t(label)}</option>)}</select></label>
+        {dialogError && <p className="dialog-error" role="alert">{t(dialogError)}</p>}
+        <button className="primary-button" disabled={authBusy}>{t(authBusy ? 'connecting' : 'signIn')}</button>
+        <button type="button" className="text-button" disabled={authBusy} onClick={() => { changeMode(true); setDialog(false); }}>{t('demoEnter')}</button>
+      </form> : <div className="choose-devices">
+        {devices.map(device => <button className="secondary-button" key={device.id} disabled={authBusy} onClick={() => void chooseDevice(device.id)}>
+          <RobotMark/><span><b dir="auto">{device.name}</b><small dir="ltr">{device.model} · {device.firmware || '—'}</small></span><span>{t('choose')}</span>
+        </button>)}
+        {dialogError && <p className="dialog-error" role="alert">{t(dialogError)}</p>}
+        <button className="text-button" disabled={authBusy} onClick={() => void disconnect()}>{t('logout')}</button>
+      </div>}
+    </Modal>}
+  </div>;
+}
+
+function Metric({ label, value, unit, icon }: {label: string; value?: string | number; unit?: string; icon: ReactNode}) {
+  return <div className="metric"><span className="metric-icon">{icon}</span><div><span>{label}</span>
+    <div className="metric-value"><b dir="ltr">{value ?? '—'}</b>{unit && value != null && <small>{unit}</small>}</div></div></div>;
+}

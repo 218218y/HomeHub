@@ -1,0 +1,173 @@
+import { useEffect, useState } from 'react';
+import { CalendarPlus, Clock3, RefreshCw, Trash2 } from 'lucide-react';
+import type { MapData, Receipt, ScheduleChange, ScheduleDraft, ScheduleList, Snapshot } from '../../../packages/api-contracts';
+import type { TextKey } from '../../../packages/i18n';
+import { localizedRoom } from './MapView';
+import { Modal } from './Modal';
+import { demoMaps } from './demo';
+
+const days = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
+const modes = ['sweep', 'mop', 'both'] as const;
+const suction = ['quiet', 'standard', 'suctionTurbo', 'max'] as const;
+
+export function Schedules({ snapshot, demo, t, load, loadFloor, save, openJournal }: {
+  snapshot: Snapshot; demo: boolean; t: (key: TextKey) => string;
+  load: (signal: AbortSignal) => Promise<ScheduleList>;
+  loadFloor: (id: string, signal: AbortSignal) => Promise<MapData>;
+  save: (change: ScheduleChange, revision: string) => Promise<Receipt | undefined>;
+  openJournal: () => void;
+}) {
+  const [list, setList] = useState<ScheduleList | undefined>(() => demo ? { supported: true, items: [] } : undefined);
+  const [floor, setFloor] = useState<MapData>();
+  const [attempt, setAttempt] = useState(0);
+  const [draft, setDraft] = useState<ScheduleDraft>();
+  const [deleteId, setDeleteId] = useState<number>();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const active = snapshot.activeMap;
+  const revision = snapshot.maps.find(item => item.id === active)?.revision;
+  const online = snapshot.connection === 'online' && !!snapshot.device;
+  useEffect(() => {
+    if (demo || !online) return;
+    const abort = new AbortController();
+    setFailed(false);
+    load(abort.signal).then(value => {
+      if (!Array.isArray(value.items) || (value.supported && typeof value.revision !== 'string')) throw new Error('invalid schedules');
+      if (!abort.signal.aborted) setList(value);
+    }).catch(() => {
+      if (!abort.signal.aborted) setFailed(true);
+    });
+    return () => abort.abort();
+  }, [load, demo, online, attempt]);
+  useEffect(() => {
+    if (demo || !online || !active) return;
+    const abort = new AbortController();
+    loadFloor(active, abort.signal).then(value => {
+      if (!abort.signal.aborted) setFloor(value);
+    }).catch(() => {
+      if (!abort.signal.aborted) setFloor(undefined);
+    });
+    return () => abort.abort();
+  }, [loadFloor, demo, online, active, revision, attempt]);
+
+  const map = demo ? demoMaps[active ?? ''] : floor;
+  const rooms = map?.id === active && (demo || (Boolean(revision) && map?.revision === revision)) ? map?.rooms ?? [] : [];
+  const names = new Map(rooms.map(room => [room.id, localizedRoom(room, demo, t)]));
+  const blocked = Boolean(list?.blocked);
+  const canAdd = (demo || (typeof snapshot.wetness === 'number' && snapshot.freshness?.geometry !== 'stale')) && rooms.length > 0;
+  function reload() {
+    if (demo) return;
+    setDraft(undefined); setDeleteId(undefined); setList(undefined);
+    setAttempt(value => value + 1);
+  }
+  async function write(change: ScheduleChange) {
+    setBusy(true);
+    setFailed(false);
+    try {
+      if (demo) {
+        setList(current => {
+          const items = current?.items ?? [];
+          if (change.kind === 'toggle') return { supported: true, items: items.map(item => item.id === change.id ? { ...item, enabled: change.enabled } : item) };
+          if (change.kind === 'delete') return { supported: true, items: items.filter(item => item.id !== change.id) };
+          const { time, days, weekly, rooms } = change.draft;
+          const id = Math.max(0, ...items.map(item => item.id)) + 1;
+          return { supported: true, items: [...items, { id, time, days, weekly, rooms, enabled: true }] };
+        });
+      } else {
+        if (!list?.revision || (await save(change, list.revision))?.status !== 'verified') {
+          reload();
+          setFailed(true);
+          return;
+        }
+        reload();
+      }
+      setDraft(undefined);
+      setDeleteId(undefined);
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  function add() {
+    if (!active) return;
+    setDraft({ floor: active, mapRevision: revision ?? '', rooms: [], time: '09:00', days: days.map(() => true), weekly: true, passes: 1,
+      suction: Math.max(0, ['quiet', 'standard', 'strong', 'turbo'].indexOf(snapshot.suction ?? 'standard')),
+      mode: Math.max(0, modes.indexOf(snapshot.mode === 'sweepThenMop' || !snapshot.mode ? 'both' : snapshot.mode)),
+      wetness: snapshot.wetness ?? 16 });
+  }
+
+  return <section className="panel detail schedule-panel">
+    <div className="feature-toolbar">
+      <button type="button" className="primary-button" disabled={!online || !list?.supported || !canAdd || busy || failed || blocked}
+        onClick={add}><CalendarPlus size={17}/>{t('scheduleNew')}</button>
+      <button type="button" className="secondary-button" disabled={!online || busy} onClick={reload}>
+        <RefreshCw size={15}/>{t('refreshList')}</button>
+    </div>
+    {failed && <p role="alert" className="feature-error">{t('scheduleError')}</p>}
+    {!demo && list?.supported && <p>{t('scheduleExperimental')}</p>}
+    {blocked && <div role="status"><p>{t('scheduleBlocked')}</p>
+      <button type="button" className="secondary-button" onClick={openJournal}>{t('commandJournal')}</button>
+    </div>}
+    {!online || list?.supported === false ? <p>{t('scheduleUnavailable')}</p> : !list && !failed ? <p role="status">{t('loading')}</p> : null}
+    {list?.supported && list.items.length === 0 && <p>{t('scheduleEmpty')}</p>}
+    {list?.supported && !canAdd && <p>{t('scheduleNeedsMap')}</p>}
+    <ul className="schedule-list">
+      {online && list?.items.map(item => <li key={item.id}>
+        <span className="small-icon"><Clock3 size={17}/></span>
+        <div><strong dir="ltr">{item.time}</strong>
+          <span>{t(item.weekly ? 'scheduleWeekly' : 'scheduleOnce')} · {days.filter((_, i) => item.days[i]).map(t).join(' ')}</span>
+          <span>{item.rooms?.map(room => demo ? names.get(room) ?? `#${room}` : `#${room}`).join(' · ') || t('scheduleOther')}</span></div>
+        <button type="button" className="settings-switch" role="switch" aria-checked={item.enabled}
+          aria-label={`${t(item.enabled ? 'scheduleDisable' : 'scheduleEnable')} ${item.time}`}
+          disabled={busy || failed || blocked} onClick={() => void write({ kind: 'toggle', id: item.id, enabled: !item.enabled })}><span/></button>
+        <button type="button" className="icon-button" aria-label={`${t('scheduleDelete')} ${item.time}`}
+          disabled={busy || failed || blocked} onClick={() => setDeleteId(item.id)}><Trash2 size={16}/></button>
+      </li>)}
+    </ul>
+    {draft && <Modal title={t('scheduleNew')} closeLabel={t('close')} close={() => setDraft(undefined)}>
+      <form className="schedule-form" onSubmit={event => { event.preventDefault(); void write({ kind: 'add', draft }); }}>
+        <div className="schedule-fields">
+          <label>{t('scheduleTime')}<input type="time" required value={draft.time}
+            onChange={e => setDraft({ ...draft, time: e.target.value })}/></label>
+          {demo && <label>{t('scheduleDays')}<select value={String(draft.weekly)}
+            onChange={e => setDraft({ ...draft, weekly: e.target.value === 'true' })}>
+            <option value="true">{t('scheduleWeekly')}</option><option value="false">{t('scheduleOnce')}</option>
+          </select></label>}
+        </div>
+        <div className="schedule-week" role="group" aria-label={t('scheduleDays')}>
+          {days.map((day, index) => <button type="button" className="secondary-button" key={day} aria-pressed={draft.days[index]}
+            onClick={() => setDraft({ ...draft, days: draft.days.map((on, i) => i === index ? !on : on) })}>{t(day)}</button>)}
+        </div>
+        <div className="room-choices" role="group" aria-label={t('rooms')}>
+          {rooms.map(room => <button type="button" key={room.id} aria-pressed={draft.rooms.includes(room.id)}
+            onClick={() => setDraft({ ...draft, rooms: draft.rooms.includes(room.id) ? draft.rooms.filter(id => id !== room.id) : [...draft.rooms, room.id] })}>
+            {names.get(room.id)}</button>)}
+        </div>
+        <div className="schedule-fields">
+          <label>{t('mode')}<select value={draft.mode} onChange={e => setDraft({ ...draft, mode: Number(e.target.value) })}>
+            {modes.map((mode, index) => <option key={mode} value={index}>{t(mode)}</option>)}</select></label>
+          <label>{t('suction')}<select value={draft.suction} onChange={e => setDraft({ ...draft, suction: Number(e.target.value) })}>
+            {suction.map((level, index) => <option key={level} value={index}>{t(level)}</option>)}</select></label>
+          <label>{t('passes')}<select value={draft.passes} onChange={e => setDraft({ ...draft, passes: Number(e.target.value) })}>
+            {[1, 2, 3].map(n => <option key={n}>{n}</option>)}</select></label>
+          <label>{t('wetness')}<input type="number" min="1" max="32" required value={draft.wetness}
+            onChange={e => setDraft({ ...draft, wetness: Number(e.target.value) })}/></label>
+        </div>
+        {failed && <p role="alert" className="feature-error">{t('scheduleError')}</p>}
+        {failed && <button type="button" className="secondary-button" onClick={reload}>{t('refreshList')}</button>}
+        <button className="primary-button" disabled={busy || failed || !online || !canAdd || draft.floor !== active
+          || (!demo && draft.mapRevision !== revision) || !draft.days.some(Boolean) || !draft.rooms.length}>
+          {t('saveSetting')}</button>
+      </form>
+    </Modal>}
+    {deleteId != null && <Modal title={t('scheduleDeleteTitle')} closeLabel={t('close')} close={() => setDeleteId(undefined)}>
+      <div className="edit-confirm"><p>{t('scheduleDeleteText')}</p>
+        {failed && <p role="alert" className="feature-error">{t('scheduleError')}</p>}
+        {failed && <button type="button" className="secondary-button" onClick={reload}>{t('refreshList')}</button>}
+        <button type="button" className="primary-button cancel-work-confirm" disabled={busy || failed}
+          onClick={() => void write({ kind: 'delete', id: deleteId })}>{t('scheduleDelete')}</button>
+      </div>
+    </Modal>}
+  </section>;
+}

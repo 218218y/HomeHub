@@ -1,0 +1,101 @@
+export type Point = [number, number];
+export type Bounds = [number, number, number, number];
+export type Pose = { x: number; y: number; angle: number };
+export type MapPreference = { zoom: number; offset: Point; rotation: number; changedAt?: number };
+export type CameraDiagnostic = {
+  model: string; firmware: string; provider: 'alibaba' | 'agora' | 'tencent' | null;
+  candidateProvider?: 'alibaba'; providerSource: 'robot' | 'cloudCache' | null;
+  providerReadCode: number | null; providerInitialized: boolean | null; cameraStatusReadable: boolean;
+  cameraStatusCode?: number | null; vendorValueShape?: string; cacheValueShape?: string;
+  robotProbe?: 'replied' | 'unavailable' | 'timeout'; cacheProbe?: 'replied' | 'unavailable' | 'timeout';
+  knownModelFlags?: boolean;
+};
+export type Room = {
+  id: number; name: string; type?: number; nameIndex?: number; center: Point; order?: number; neighbours?: number[];
+};
+export type RoomProfileValues = { suction: number; water: number; passes: number; route?: number };
+export type RoomProfile = RoomProfileValues & { roomId: number; routes: number[] };
+export type RoomProfilesReport = { profileRevision?: string; waterMin?: number; waterMax?: number; profiles: RoomProfile[] };
+export type GeniusLevel = 'off' | 'routine' | 'deep';
+export type GeniusMode = 'both' | 'sweepThenMop';
+export type MapData = {
+  id: string; name: string; revision?: string; rotation: number; bounds: Bounds; rooms: Room[];
+  contentBounds?: Bounds; gridSize?: number;
+  shapes: { id: number; d: string }[]; carpet: Bounds[]; noGo: Bounds[]; noMop?: Bounds[];
+  walls: [number, number, number, number][]; dock?: Pose; savedRobot?: Pose;
+};
+export type Coverage = { sweep: string; mop: string };
+export type MapLive = { id: string; robot?: Pose; path?: string; coverage?: Coverage; activeRooms: number[] };
+export type Phase = 'idle' | 'docked' | 'cleaning' | 'paused' | 'returning' | 'error' | 'stationBusy' | 'unknown';
+export type Mode = 'sweep' | 'mop' | 'both' | 'sweepThenMop';
+export type Route = 'quick' | 'standard' | 'intensive' | 'slow';
+export type Level = 'quiet' | 'standard' | 'strong' | 'turbo' | 'max';
+export type Water = 'low' | 'medium' | 'high';
+export type StationAction = 'wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry';
+export type Device = { id: string; name: string; model: string; firmware: string };
+export type FaultAlert = { code: number; meaning: number };
+export type Schedule = { id: number; time: string; days: boolean[]; weekly: boolean; enabled: boolean; rooms: number[] | null };
+export type ScheduleList = { supported: boolean; blocked?: boolean; revision?: string; items: Schedule[] };
+export type ScheduleDraft = {
+  floor: string; mapRevision: string; rooms: number[]; time: string; days: boolean[]; weekly: boolean;
+  passes: number; suction: number; mode: number; wetness: number;
+};
+export type ScheduleChange = { kind: 'add'; draft: ScheduleDraft } | { kind: 'toggle'; id: number; enabled: boolean } | { kind: 'delete'; id: number };
+export type ObstaclePhoto = { id: string; pet: boolean };
+export type DeviceSwitch = 'childLock' | 'carpetBoost' | 'resumeCleaning' | 'customizedCleaning' | 'selfClean';
+export type DeviceSettings = { volume?: number | null } & Partial<Record<DeviceSwitch, boolean | null>>;
+export type DeviceSetting = { kind: 'volume' | 'autoEmptyFrequency'; value: number } | { kind: DeviceSwitch; value: boolean };
+export type Consumable = { id: number; name: string; percent?: number | null; hours?: number | null; canReset: boolean };
+export type RestrictionKind = 'noGo' | 'noMop' | 'wall';
+export type MapEdit =
+  | { kind: 'renameRoom'; roomId: number; name: string }
+  | { kind: 'noGo' | 'noMop'; bounds: Bounds }
+  | { kind: 'wall'; points: Bounds }
+  | { kind: 'removeRestriction'; restriction: RestrictionKind; index: number }
+  | { kind: 'roomProfile'; roomId: number; profileRevision: string; values: RoomProfileValues }
+  | { kind: 'mergeRooms'; roomId: number; otherRoomId: number }
+  | { kind: 'splitRoom'; roomId: number; points: Bounds };
+export type Snapshot = {
+  connection: 'signedOut' | 'selectDevice' | 'connecting' | 'online' | 'stale' | 'reconnecting' | 'reauthRequired';
+  recovery?: { reason: 'network' | 'cloud'; nextAttemptAt: number };
+  freshness?: { http: string; mqtt: string; httpAt?: number; mqttAt?: number; robotAt?: number;
+    geometryAt?: number; progressAt?: number | null; capabilities?: boolean;
+    robot?: string; httpData?: string; mqttData?: string; geometry?: string; progress?: string; stationSettingsStale?: boolean };
+  device?: Device; devices?: Device[]; phase: Phase; battery?: number; charging?: boolean;
+  area?: number; minutes?: number; updatedAt?: number; warning?: number | null; faults?: FaultAlert[];
+  mode?: Mode; modes: Mode[]; suction?: Level; suctionLevels: Level[];
+  cleanGenius?: { level: GeniusLevel; mode?: GeniusMode | null } | null;
+  water?: Water | null; waterLevels?: Water[]; wetness?: number | null; route?: Route; routes: Route[];
+  maps: { id: string; name: string; revision?: string }[]; activeMap?: string; live?: MapLive;
+  station: StationAction[]; stationAfterCancel?: StationAction[];
+  workActive?: boolean; canCancel?: boolean; cleaningJob?: boolean;
+  stationStatus?: string; supplies?: { name: string; state: string }[];
+  deviceSettings?: DeviceSettings;
+  consumables: Consumable[]; autoEmptyFrequency?: number | null;
+};
+export type Command =
+  | { kind: 'start' | 'pause' | 'resume' | 'stop' | 'dock' | 'wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry' }
+  | { kind: 'rooms'; mapId: string; revision: string; rooms: number[]; passes?: number }
+  | { kind: 'zone'; mapId: string; revision: string; zone: Bounds; passes?: number }
+  | { kind: 'mode'; value: Mode } | { kind: 'route'; value: Route }
+  | { kind: 'suction'; value: Level } | { kind: 'water'; value: Water }
+  | { kind: 'wetness'; value: number }
+  | { kind: 'cleanGenius'; value: GeniusLevel }
+  | { kind: 'cleanGeniusMode'; value: GeniusMode }
+  | { kind: 'setting'; setting: DeviceSetting }
+  | { kind: 'resetConsumable'; id: number }
+  | { kind: 'editMap'; mapId: string; revision: string; edit: MapEdit }
+  | { kind: 'schedule'; revision: string; change: ScheduleChange };
+export const receiptStatuses = ['accepted', 'verified', 'unknown', 'submitted', 'settingsChanged', 'stopUnconfirmed', 'partial'] as const;
+export type Receipt = { id: string; status: typeof receiptStatuses[number] };
+export const receiptRecordStatuses = [...receiptStatuses, 'preparing', 'pending', 'notDispatched', 'rejected'] as const;
+export type ReceiptRecord = {
+  id: string; status: typeof receiptRecordStatuses[number]; kind?: string | null; issuedAt?: number;
+  reviewed?: boolean; scheduleBlocked?: boolean; scheduleRevision?: string; observation?: 'matches' | 'differs' | 'unavailable';
+};
+export type History = { id: string; started?: number; minutes?: number; area?: number; outcome: string };
+export type HistoryMap = { map: MapData; path: string; coverage?: Coverage };
+export const emptySnapshot: Snapshot = {
+  connection: 'signedOut', phase: 'unknown', modes: [], suctionLevels: [], routes: [],
+  maps: [], station: [], consumables: [],
+};
