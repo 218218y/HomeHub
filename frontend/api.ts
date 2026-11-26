@@ -42,6 +42,7 @@ export const days = ['ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳', 'א׳'];
 export const sundayFirst = [6, 0, 1, 2, 3, 4, 5];
 export const status: Record<string, string> = {
   verified: 'בוצע ואומת', unverified: 'הפקודה לא אומתה', offline: 'המזגן לא זמין',
+  clean_reverted: 'הבקר איפס את פקודת הניקוי העצמי. הפעלת המחזור לא אומתה.',
   unsupported: 'הפעולה אינה נתמכת', sending: 'שולח פקודה', missed: 'המועד הוחמץ', unknown: 'התוצאה לא ידועה',
   canceled: 'בוטל', conflict: 'בוטל עקב התנגשות', skipped: 'דולג', superseded: 'הוחלף בפקודה חדשה יותר',
 };

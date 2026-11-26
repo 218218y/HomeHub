@@ -104,7 +104,7 @@ export function Schedules({ rows, devices, selected, select, edit, mutate }: {
   const latestRuns = history.filter((entry, index) => entry.schedule &&
     (selected ? selected === entry.device : true) &&
     !history.slice(0, index).some(newer => newer.schedule === entry.schedule && newer.device === entry.device));
-  const failed = latestRuns.filter(r => ['unverified', 'offline', 'missed', 'conflict', 'unknown', 'unsupported'].includes(r.status));
+  const failed = latestRuns.filter(r => ['unverified', 'clean_reverted', 'offline', 'missed', 'conflict', 'unknown', 'unsupported'].includes(r.status));
   const names = (ids: string[]) => ids.map(id => devices.find(d => d.id === id)?.name ?? id.slice(-4)).join(' · ');
   const rulesOnly = (item: Schedule): Rule => {
     const { id, next, next_action, skipping, ...rule } = item;

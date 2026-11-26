@@ -8,6 +8,7 @@ from . import lan
 from .models import validate_action
 
 LOG = logging.getLogger(__name__)
+CLEAN_CONFIRM_DELAY = 3
 
 
 class Controller:
@@ -161,6 +162,15 @@ class Controller:
                 try:
                     reported = await self.read_locked(id)
                     if all(reported.get(k) == v for k, v in fields.items()):
+                        if action.get("clean") == 1:
+                            # These controllers can echo AutoClean=1 and roll it
+                            # back shortly afterward, even while already off.
+                            await asyncio.sleep(CLEAN_CONFIRM_DELAY)
+                            settled = await self.read_locked(id)
+                            if settled.get("AutoClean") == 0:
+                                return "clean_reverted"
+                            if not all(settled.get(k) == v for k, v in fields.items()):
+                                return "unverified"
                         return "verified"
                 except lan.ERRORS:
                     self.offline(id)

@@ -129,6 +129,22 @@ class Execution(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(cached["online"])
         self.assertEqual(cached["state"]["temperature"], 23)
 
+    async def test_clean_start_requires_settled_readback(self):
+        with self.store.transaction():
+            self.store.put("devices", DEVICE, {"name": "משרד", "ip": "192.168.1.12", "version": 2})
+        base = {"Pow": 0, "SetTem": 25, "Mod": 1}
+        for settled, expected in ((0, "clean_reverted"), (1, "verified")):
+            with self.subTest(settled=settled):
+                fake = AsyncMock()
+                fake.version = 2
+                fake.read.side_effect = [{**base, "AutoClean": value} for value in (0, 1, settled)]
+                with patch.object(lan.Session, "connect", return_value=fake), patch("backend.controller.CLEAN_CONFIRM_DELAY", 0):
+                    controller = Controller(self.store)
+                    result = await controller.command(DEVICE, {"clean": 1})
+                self.assertEqual(result, expected)
+                self.assertEqual(controller.device(DEVICE)["state"]["clean"], settled)
+                fake.write.assert_awaited_once_with({"AutoClean": 1})
+
 
 class ApiTests(unittest.TestCase):
     def test_local_auth_and_schedule_backup_roundtrip(self):

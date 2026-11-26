@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowRight, CalendarClock, CirclePower, Download, Fan, LayoutGrid, List, Moon, Plus, Power, Radar, RefreshCw, Search, Settings2, Snowflake, Sun, Upload, Wind, X, Zap } from 'lucide-react';
+import { CalendarClock, CirclePower, Download, Fan, LayoutGrid, List, Moon, Plus, Power, Radar, RefreshCw, Search, Settings2, Snowflake, Sun, Upload, Wind, X, Zap } from 'lucide-react';
 import { api, clock, status, type Action, type Device, type Diagnostic, type Display, type Group, type Overview, type Result, type Schedule } from './api';
 import { DeviceCard, DeviceControl, Modal } from './Controls';
 import { ActionFields, ScheduleEditor, Schedules } from './Schedules';
@@ -137,9 +137,6 @@ function App() {
     next.splice(target, 0, id);
     changeDisplay({ order: next });
   }
-  const online = data.devices.filter(d => d.online);
-  const on = online.filter(d => d.state.power === 1);
-  const off = online.filter(d => d.state.power === 0);
   const selected = data.devices.find(d => d.id === activeDevice);
   const sorted = [...data.devices].sort((a, b) => {
     const base = order.indexOf(a.id) - order.indexOf(b.id);
@@ -150,8 +147,6 @@ function App() {
   const visible = sorted.filter(d => (filter === 'all' || (filter === 'on' && d.online && d.state.power === 1) ||
     (filter === 'off' && d.online && d.state.power === 0) || (filter === 'favorite' && d.favorite)) &&
     `${d.name} ${d.area}`.toLocaleLowerCase().includes(query.toLocaleLowerCase().trim()));
-  const roomReadings = online.flatMap(d => typeof d.state.room === 'number' ? [d.state.room] : []);
-  const average = roomReadings.length ? Math.round(roomReadings.reduce((sum, n) => sum + n, 0) / roomReadings.length) : null;
   const nav = { devices: LayoutGrid, schedules: CalendarClock, groups: Zap, settings: Settings2 };
   const title = { all: 'הכול', on: 'פועלים', off: 'כבויים', favorite: 'מועדפים' };
   function powerAll(power: number) {
@@ -162,47 +157,22 @@ function App() {
 
   return <>
     <header className="topbar"><div className="shell top-inner">
-      <a className="brand" href="#devices" onClick={() => navigate('devices')}><span className="logo"><Wind size={23} /></span>
-        <span><strong>בקרת אקלים</strong><small dir="ltr">TADIRAN SMART CLIMATE</small></span></a>
+      <div className="brand">
+        <a href="http://127.0.0.1:38732/" className="home-link" aria-label="דף הבית" title="דף הבית">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M9 21v-8h6v8"/></svg>
+        </a>
+        <h1>בקרת אקלים</h1>
+      </div>
       <nav aria-label="ניווט ראשי">{(Object.keys(pages) as Page[]).map(key => { const Icon = nav[key]; return <a key={key}
         href={`#${key}`} aria-current={page === key ? 'page' : undefined} onClick={e => { e.preventDefault(); navigate(key); }}><Icon size={17} />{pages[key]}</a>; })}</nav>
       <div className="utility"><button className="icon-button" aria-label="החלפת ערכת נושא" title="החלפת ערכת נושא"
         onClick={() => { const dark = data.display.theme === 'dark' || (data.display.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches); changeDisplay({ theme: dark ? 'light' : 'dark' }); }}>
-        {data.display.theme === 'dark' ? <Sun size={20} /> : <Moon size={19} />}</button>
-        <a href="http://127.0.0.1:38732/" className="home-link"><ArrowRight size={16} /><span>דף הבית</span></a></div>
+        {data.display.theme === 'dark' ? <Sun size={20} /> : <Moon size={19} />}</button></div>
     </div></header>
     <main className="shell main">
       {!connected && <div className="notice" role="status"><RefreshCw size={18} />מתחבר לשירות בקרת האקלים…</div>}
       {page === 'devices' && <>
-        <section className="hero">
-          <div className="hero-copy">
-            <span className="connection"><i className={connected ? 'live-dot' : 'offline-dot'} />{connected ? 'בקרה ברשת המקומית' : 'ממתין לשירות המקומי'}</span>
-            <h1>בקרת מזגנים</h1>
-            <p>שליטה ותזמונים למזגני תדיראן.</p>
-            <div className="metrics">
-              <span><strong>{data.devices.length}</strong><small>מזגנים</small></span>
-              <span><strong>{on.length}</strong><small>פועלים</small></span>
-              <span><strong>{off.length}</strong><small>כבויים</small></span>
-              {online.length !== data.devices.length && <span><strong>{data.devices.length - online.length}</strong><small>לא זמינים</small></span>}
-            </div>
-          </div>
-          <div className="hero-art">
-            <div className="orb"><div className="orb-face"><Wind size={24} /><strong><bdi>{average === null ? '—' : `${average}°`}</bdi></strong><small>ממוצע בחדרים</small></div></div>
-          </div>
-        </section>
-        <section className="device-section">
-          <div className="section-heading"><div><h2>המזגנים שלי</h2><p>{data.discovery ? `גילוי אחרון · ${clock(data.discovery.time, true)}` : 'גילוי מזגנים ברשת המקומית'}</p></div>
-            <div className="row-actions">
-              <button className="secondary discovery" onClick={() => void scan()} disabled={scanning || !connected}><Radar size={18} />{scanning ? 'מחפש…' : 'גילוי מזגנים'}</button>
-              <button className="secondary" onClick={() => powerAll(0)} disabled={!data.devices.length || !connected}><Power size={16} />כיבוי הכול</button>
-              <button className="primary" onClick={() => powerAll(1)} disabled={!data.devices.length || !connected}><CirclePower size={16} />הפעלת הכול</button>
-            </div></div>
-          <div className="toolbar">
-            <div className="segmented">{Object.entries(title).map(([key, text]) => <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{text}</button>)}</div>
-            <label className="search"><Search size={17} /><input aria-label="חיפוש מזגן" placeholder="חיפוש לפי שם או אזור" value={query} onChange={e => setQuery(e.target.value)} /></label>
-            <div className="segmented layout-choices"><button aria-label="תצוגת כרטיסים" aria-pressed={data.display.layout === 'cards'} onClick={() => changeDisplay({ layout: 'cards' })}><LayoutGrid size={17} /></button>
-              <button aria-label="תצוגת רשימה" aria-pressed={data.display.layout === 'list'} onClick={() => changeDisplay({ layout: 'list' })}><List size={19} /></button></div>
-          </div>
+        <section className="device-section" aria-label="מזגנים">
           {!visible.length ? <div className="empty"><Snowflake size={32} /><strong>{data.devices.length ? 'אין מזגנים שתואמים לסינון' : 'המזגנים יופיעו כאן לאחר הגילוי'}</strong>
             {!data.devices.length && <button className="secondary" onClick={() => navigate('settings')}>הוספה לפי כתובת IP</button>}</div> :
             <div className={`device-grid ${data.display.layout}`} data-size={data.display.size}>{visible.map(d => <DeviceCard key={d.id} device={d} list={data.display.layout === 'list'}
@@ -212,6 +182,20 @@ function App() {
               scheduling={data.schedules.filter(s => s.devices.includes(d.id))}
               reorder={data.display.sort === 'manual' ? { start: () => { drag.current = d.id; }, drop: () => { if (drag.current) reorder(drag.current, d.id); drag.current = null; },
                 move: n => { const to = sorted[sorted.indexOf(d) + n]; if (to) reorder(d.id, to.id); } } : null} />)}</div>}
+          {data.devices.length > 0 && <div className="toolbar">
+            <div className="segmented">{Object.entries(title).map(([key, text]) => <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{text}</button>)}</div>
+            <label className="search"><Search size={17} /><input aria-label="חיפוש מזגן" placeholder="חיפוש לפי שם או אזור" value={query} onChange={e => setQuery(e.target.value)} /></label>
+            <div className="segmented layout-choices"><button aria-label="תצוגת כרטיסים" aria-pressed={data.display.layout === 'cards'} onClick={() => changeDisplay({ layout: 'cards' })}><LayoutGrid size={17} /></button>
+              <button aria-label="תצוגת רשימה" aria-pressed={data.display.layout === 'list'} onClick={() => changeDisplay({ layout: 'list' })}><List size={19} /></button></div>
+          </div>}
+          <div className="bulk-actions">
+            <div className="row-actions">
+              <button className="secondary" onClick={() => void scan()} disabled={scanning || !connected}><Radar size={18} />{scanning ? 'מחפש…' : 'גילוי מזגנים'}</button>
+              <button className="secondary" onClick={() => powerAll(0)} disabled={!data.devices.length || !connected}><Power size={16} />כיבוי הכול</button>
+              <button className="primary" onClick={() => powerAll(1)} disabled={!data.devices.length || !connected}><CirclePower size={16} />הפעלת הכול</button>
+            </div>
+            {data.discovery && <small>גילוי אחרון · {clock(data.discovery.time, true)}</small>}
+          </div>
         </section>
       </>}
       {page === 'schedules' && <Schedules rows={data.schedules} devices={data.devices} selected={scheduleDevice} select={setScheduleDevice}
