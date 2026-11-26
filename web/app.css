@@ -109,3 +109,5 @@ fieldset label + label { margin-top: 8px; }
 }
 @media (max-width: 385px) { .power-actions button { flex: 1 1 36%; } .fields.two { grid-template-columns: 1fr; } .color-row { gap: 4px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
+
+.service-alert { padding: 9px 13px; margin-block: 0 12px; border: 1px solid #8c5447; border-radius: 8px; background: #452c27; }

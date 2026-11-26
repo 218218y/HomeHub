@@ -1,4 +1,5 @@
 import asyncio
+from itertools import combinations
 from datetime import UTC, datetime, timedelta
 from time import time
 from zoneinfo import ZoneInfo
@@ -6,6 +7,7 @@ from zoneinfo import ZoneInfo
 ZONE = ZoneInfo("Asia/Jerusalem")
 START_GRACE = 12
 RETRY_WINDOW = 55
+HISTORY_WINDOW = 86400
 
 
 def wall_time(value):
@@ -42,6 +44,14 @@ def overlapping(a, b, actions_conflict):
         for other_day, other_clock, other_exact, other_action in pattern(b):
             if day != other_day or clock != other_clock or (exact and other_exact and exact != other_exact):
                 continue
+            if exact or other_exact:
+                date = exact or other_exact
+                first = (event_time(datetime.fromisoformat(a["at"])) if exact
+                         else wall_time(datetime.fromisoformat(f"{date}T{clock}")))
+                second = (event_time(datetime.fromisoformat(b["at"])) if other_exact
+                          else wall_time(datetime.fromisoformat(f"{date}T{other_clock}")))
+                if first is None or second is None or int(first) // 60 != int(second) // 60:
+                    continue
             if actions_conflict(action, other_action):
                 return True
     return False
@@ -51,7 +61,9 @@ def next_run(item, after):
     if not item["enabled"]:
         return None
     if item["paused_until"]:
-        after = max(after, wall_time(datetime.fromisoformat(item["paused_until"])) - .001)
+        resume = wall_time(datetime.fromisoformat(item["paused_until"]))
+        if resume is not None:
+            after = max(after, resume - .001)
     base = datetime.fromtimestamp(after, ZONE).date()
     choices = []
     for day, clock, exact, action in pattern(item):
@@ -68,91 +80,151 @@ def next_run(item, after):
 
 
 class Scheduler:
-    def __init__(self, store, controller, actions_conflict):
+    def __init__(self, store, controller, actions_conflict, *, is_shutdown, resolve_action=dict):
         self.store, self.controller = store, controller
+        self.actions_conflict = actions_conflict
+        self.is_shutdown = is_shutdown
+        self.resolve_action = resolve_action
         self.active = set()
         self.latest = {}
-        self.actions_conflict = actions_conflict
+        self.failure = None
 
-    async def run(self):
+    async def run(self, beat=lambda: None):
+        self.failure = None
+        self.store.recover()
+        self.controller.changed()
         try:
-            self.store.recover()
             while True:
+                if self.failure is not None:
+                    raise self.failure
                 self.tick(time())
+                beat()
                 await asyncio.sleep(1)
         finally:
-            for task in self.active:
+            active = tuple(self.active)
+            for task in active:
                 task.cancel()
-            await asyncio.gather(*self.active, return_exceptions=True)
+            await asyncio.gather(*active, return_exceptions=True)
+
+    def finished(self, task):
+        self.active.discard(task)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            self.failure = error
+
+    def occurrences(self, item, now):
+        cursor = item["cursor"]
+        run = next_run(item, cursor)
+        while run is not None and run[0] <= now:
+            yield run
+            cursor = run[0]
+            # Retain the first missed occurrence, then process at most the
+            # last day of recurring occurrences after a long outage.
+            run = next_run(item, max(cursor, now - HISTORY_WINDOW))
 
     def tick(self, now):
         due = {}
+        changed = False
         with self.store.transaction():
-            for id, item in self.store.all("schedules").items():
-                run = next_run(item, item["cursor"])
-                if run is None or run[0] > now:
-                    continue
-                stamp, action = run
-                status = "sending"
-                cursor = stamp
-                if item.get("skip") == stamp:
-                    status = "skipped"
-                elif now - stamp > START_GRACE:
-                    status, cursor = "missed", now
-                self.store.put("schedules", id, {**item, "cursor": cursor, "skip": None})
-                for device in item["devices"]:
-                    receipt_id = f"{id}/{stamp}/{device}"
-                    receipt = {"id": receipt_id, "schedule": id, "name": item["name"], "device": device,
-                               "time": stamp, "status": status, "action": action}
-                    self.store.record(receipt_id, receipt)
-                    if status == "sending":
-                        due.setdefault(device, []).append((receipt, item["revision"]))
+            for identity, item in self.store.all("schedules").items():
+                skip = item.get("skip")
+                cursor = item["cursor"]
+                for stamp, action in self.occurrences(item, now):
+                    cursor = stamp
+                    if skip == stamp:
+                        status = "skipped"
+                    elif now - stamp <= START_GRACE or (
+                        now - stamp < RETRY_WINDOW and self.is_shutdown(action)
+                    ):
+                        status = "sending"
+                    else:
+                        status = "missed"
+                    for device in item["devices"]:
+                        if status != "skipped" and now - stamp < RETRY_WINDOW:
+                            self.latest[device] = max(stamp, self.latest.get(device, stamp))
+                        receipt_id = f"{identity}/{stamp}/{device}"
+                        if self.store.get("history", receipt_id):
+                            continue
+                        receipt = {"id": receipt_id, "schedule": identity, "name": item["name"],
+                                   "device": device, "time": stamp, "status": status, "action": action}
+                        self.store.record(receipt_id, receipt)
+                        if status == "sending":
+                            due.setdefault(device, []).append((receipt, item["revision"]))
+                if cursor != item["cursor"]:
+                    self.store.put("schedules", identity, {**item, "cursor": cursor,
+                                   "skip": skip if skip is not None and skip > cursor else None})
+                    changed = True
         for device, commands in due.items():
-            self.latest[device] = max(receipt["time"] for receipt, _ in commands)
-            task = asyncio.create_task(self.execute(device, commands))
+            stamp = max(receipt["time"] for receipt, _ in commands)
+            generation = self.controller.generations.get(device, 0)
+            prepared = [(receipt, revision, self.resolve_action(receipt["action"])) for receipt, revision in commands]
+            task = asyncio.create_task(self.execute(device, stamp, generation, prepared))
             self.active.add(task)
-            task.add_done_callback(self.active.discard)
-        if due:
+            task.add_done_callback(self.finished)
+        if changed:
             self.controller.changed()
 
-    async def execute(self, device, commands):
+    async def execute(self, device, stamp, generation, commands):
         def eligible(receipt, revision):
             current = self.store.get("schedules", receipt["schedule"])
-            return (current and current["enabled"] and current["revision"] == revision and
-                    time() < receipt["time"] + RETRY_WINDOW)
-
-        initial = self.controller.generations.get(device, 0)
-        stamp = max(receipt["time"] for receipt, _ in commands)
+            return bool(current and current["enabled"] and current["revision"] == revision
+                        and time() < receipt["time"] + RETRY_WINDOW)
 
         def superseded():
-            return self.latest[device] != stamp or self.controller.generations.get(device, 0) != initial
+            return (self.latest[device] != stamp or self.controller.generations.get(device, 0) != generation
+                    or self.controller.last_override.get(device, 0) > stamp)
 
-        result = "canceled"
+        def select():
+            selected = []
+            for receipt, revision, action in commands:
+                identity = receipt["id"]
+                if not eligible(receipt, revision):
+                    results.setdefault(identity, "canceled")
+                elif superseded() or receipt["time"] < stamp:
+                    results[identity] = "superseded"
+                elif action is None:
+                    results[identity] = "unsupported"
+                else:
+                    selected.append((receipt, revision, action))
+            return selected
+
+        results = {}
         for delay in (0, 4, 12):
-            await asyncio.sleep(delay)
-            relevant = [(r, rev) for r, rev in commands if eligible(r, rev)]
-            if superseded():
-                result = "superseded"
-                break
-            if not relevant:
-                break
-            action = {}
-            for receipt, _ in relevant:
-                action.update(receipt["action"])
-            if any(int(first["time"]) // 60 == int(second["time"]) // 60
-                   and self.actions_conflict(first["action"], second["action"])
-                   for index, (first, _) in enumerate(relevant) for second, _ in relevant[index + 1:]):
-                result = "conflict"
+            if delay:
+                await asyncio.sleep(delay)
+            relevant = select()
+            outcome = "canceled"
+            while relevant:
+                if any(self.actions_conflict(first[2], second[2]) for first, second in combinations(relevant, 2)):
+                    for receipt, _, _ in relevant:
+                        results[receipt["id"]] = "conflict"
+                    break
+
+                def guard():
+                    return not superseded() and all(eligible(r, rev) for r, rev, _ in relevant)
+
+                action = {}
+                for _, _, fields in relevant:
+                    action.update(fields)
+                matches = None
+
+                def report(predicate):
+                    nonlocal matches
+                    matches = predicate
+
+                outcome = await self.controller.command(device, action, guard=guard, report=report)
+                for receipt, _, fields in relevant:
+                    results[receipt["id"]] = "verified" if matches and matches(fields) else outcome
+                if outcome != "canceled":
+                    break
+                remaining = select()
+                if not remaining or remaining == relevant:
+                    break
+                relevant = remaining
+            # Only outcomes that establish no write was sent can be retried.
+            if outcome not in {"offline", "busy"} or superseded():
                 break
 
-            def guard():
-                return not superseded() and all(eligible(receipt, revision) for receipt, revision in relevant)
-
-            result = await self.controller.command(device, action, guard=guard)
-            if result in {"verified", "unsupported", "canceled", "superseded", "unverified", "partial", "channel_off"}:
-                break
         with self.store.transaction():
-            for receipt, revision in commands:
-                status = result if eligible(receipt, revision) or result == "verified" else "canceled"
-                self.store.record(receipt["id"], {**receipt, "status": status})
+            for receipt, _, _ in commands:
+                self.store.record(receipt["id"], {**receipt, "status": results.get(receipt["id"], "canceled")})
         self.controller.changed()

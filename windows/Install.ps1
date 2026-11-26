@@ -33,11 +33,20 @@ function Set-LightingService([string]$File) {
     if ($LASTEXITCODE) { throw 'Could not configure lighting service recovery.' }
 }
 
-function Start-LightingService {
+function Start-LightingService([string]$Executable) {
+    $marker = Join-Path (Split-Path -Parent $Executable) 'release-version.txt'
+    $version = if (Test-Path -LiteralPath $marker -PathType Leaf) {
+        (Get-Content -LiteralPath $marker -Raw -Encoding ASCII).Trim()
+    }
+
     Start-Service $service
     for ($attempt = 0; $attempt -lt 25; $attempt++) {
         try {
-            if ((Invoke-RestMethod -Uri 'http://127.0.0.1:38734/health' -TimeoutSec 1).service -eq 'lighting-diagnostics') { return }
+            $serviceProcess = Get-CimInstance Win32_Service -Filter "Name='HomeLighting'"
+            $listeners = @(Get-NetTCPConnection -State Listen -LocalPort 38734 | Select-Object -ExpandProperty OwningProcess -Unique)
+            if ($listeners.Count -ne 1 -or $listeners[0] -ne $serviceProcess.ProcessId) { throw 'The service does not own its port.' }
+            $health = Invoke-RestMethod -Uri 'http://127.0.0.1:38734/health' -TimeoutSec 1
+            if ($health.service -eq 'lighting-diagnostics' -and (!$version -or ($health.running -and $health.version -eq $version))) { return }
         } catch {}
         Start-Sleep -Milliseconds 350
     }
@@ -71,14 +80,21 @@ New-Item -ItemType Directory -Force -Path $data | Out-Null
 if ($LASTEXITCODE) { throw 'Could not protect the lighting service data directory.' }
 Stop-LightingService
 try {
+    $database = Join-Path $data 'lighting.sqlite3'
+    if (!$Rollback -and (Test-Path -LiteralPath $database -PathType Leaf)) {
+        $backup = Join-Path $data ('backups\update-' + [guid]::NewGuid().ToString('N') + '.sqlite3')
+        & $next --data $database --backup-to $backup
+        if ($LASTEXITCODE) { throw 'The lighting database backup failed.' }
+        Write-Host "Database backup: $backup"
+    }
     Set-LightingService $next
-    Start-LightingService
+    Start-LightingService $next
     @{ current = $next; previous = $previous.current } | ConvertTo-Json | Set-Content -LiteralPath $stateFile -Encoding UTF8
 } catch {
     Stop-LightingService
     if ($previous.current -and (Test-Path -LiteralPath $previous.current -PathType Leaf)) {
         Set-LightingService $previous.current
-        Start-LightingService
+        Start-LightingService $previous.current
     } else {
         & sc.exe delete $service | Out-Null
     }

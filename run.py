@@ -11,14 +11,17 @@ from pathlib import Path
 from time import monotonic
 
 import uvicorn
+from local_home.backup import backup_database
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
+from local_home.supervision import service_health
 from pydantic import BaseModel, ConfigDict, Field
 
 import lan
 from application import add_controls, service_lifespan
 
 PORT = 38734
+VERSION = "0.2.1"
 STATIC = Path(__file__).resolve().parent / "web"
 COOKIE = "yeelight_diagnostics"
 API = "/api/lighting"
@@ -75,7 +78,11 @@ def create_app(port=PORT, data=None):
 
     @app.get("/health")
     async def health():
-        return {"service": "lighting-diagnostics", "version": "0.2.0"}
+        health = service_health(app.state.store, app.state.workers)
+        return JSONResponse({"service": "lighting-diagnostics", "version": VERSION,
+                             **health, "online": app.state.controller.online,
+                             "websocket_clients": len(app.state.controller.events)},
+                            status_code=200 if health["running"] else 503)
 
     @app.get("/app.css", include_in_schema=False)
     async def style():
@@ -140,7 +147,12 @@ def main():
     parser.add_argument("--ip", help="Probe one private IPv4 address")
     parser.add_argument("--verify-brightness", metavar="DEVICE_ID",
                         help="Temporarily adjust brightness on the identified lamp and verify restoration")
+    parser.add_argument("--backup-to", type=Path, help="Write an integrity-checked snapshot of the database and exit")
     args = parser.parse_args()
+    if args.backup_to:
+        source = args.data or Path(os.environ["LOCALAPPDATA"]) / "YeelightDiagnostics" / "lighting.sqlite3"
+        backup_database(source, args.backup_to)
+        return
     if args.diagnose or args.verify_brightness:
         if args.verify_brightness and not args.ip:
             parser.error("--verify-brightness requires --ip and a device ID from a recent diagnostic")

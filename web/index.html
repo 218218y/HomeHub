@@ -36,6 +36,8 @@
       <div id="favorites" class="favorites" role="group" aria-label="פרופילים מועדפים" hidden></div>
     </div>
     <output id="notice" role="status" hidden></output>
+    <p id="scheduler-health" class="service-alert" role="alert" hidden>מנוע התזמונים אינו פעיל כרגע. השירות מנסה להפעיל אותו מחדש.</p>
+    <button id="schedule-warning" class="service-alert" type="button" hidden></button>
     <section id="light" class="screen">
       <div class="channels">
         <article class="panel channel">
@@ -82,7 +84,7 @@
         <div class="section-head"><h2 id="schedule-editor-title">תזמון חדש</h2><button type="button" id="close-schedule">סגירה</button></div>
         <div class="fields"><label>שם <input name="name" maxlength="80" required></label><label>תדירות <select name="kind"><option value="weekly">שבועי</option><option value="once">חד־פעמי</option><option value="range">טווח שעות שבועי</option><option value="countdown">ספירה לאחור</option></select></label><label>פעולה <select name="choice"><option value="on">הדלקת הכול</option><option value="off">כיבוי מלא</option><option value="main">ראשית בלבד</option><option value="ambient">הילה בלבד</option><option value="main-off">כיבוי הראשית</option><option value="ambient-off">כיבוי ההילה</option><option value="main-level">שינוי עוצמת הראשית</option><option value="ambient-level">שינוי עוצמת ההילה</option><option value="ambient-color">שינוי צבע ההילה</option></select></label><label id="schedule-level-row" hidden>עוצמה <input name="level" type="number" min="1" max="100" value="50"></label><label id="schedule-color-row" hidden>צבע <input name="color" type="color" value="#e68a40"></label><label>מעבר (מילישניות) <input name="transition_ms" type="number" min="0" max="10000" value="0"></label></div>
         <div class="fields">
-          <label id="at-row">תאריך ושעה <input name="at" type="datetime-local"></label>
+          <label id="at-row">תאריך ושעה <input name="at" type="datetime-local" step="1"></label>
           <label id="from-row">שעה <input name="time" type="time" value="20:00"></label>
           <label id="end-row">סיום <input name="end" type="time" value="22:00"></label>
           <label id="minutes-row">דקות <input name="minutes" type="number" min="1" max="1440" value="30"></label>
@@ -100,6 +102,7 @@
         <form id="scan" class="inline"><label for="address">כתובת IP אופציונלית</label><input id="address" dir="ltr" maxlength="15" inputmode="decimal" placeholder="192.168.1.24"><button>גילוי מנורה</button></form>
         <div class="split-buttons"><button id="diagnostic" type="button">דוח אבחון</button><button id="export" type="button">ייצוא גיבוי</button><label class="button">ייבוא גיבוי <input type="file" id="import" accept=".json,application/json" hidden></label></div>
         <details id="native-settings"><summary>טיימר בהתקן וברירת מחדל</summary>
+          <p id="native-state" role="status">בודק זמינות טיימר בהתקן…</p>
           <form id="native-timer" class="inline"><label for="native-minutes">טיימר כיבוי פנימי בדקות</label><input id="native-minutes" type="number" min="1" max="60" value="30" required><button data-live>הפעל טיימר</button><button type="button" id="read-timer" data-live>בדיקת טיימר</button><button type="button" id="clear-timer" data-live>בטל טיימר</button></form>
           <button id="store-default" data-live>שמור מצב כברירת מחדל בהתקן</button>
         </details>

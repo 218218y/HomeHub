@@ -144,13 +144,15 @@ def capture(state):
 
 
 def equal(action, state):
-    for key, mode in (("ambient_rgb", 1), ("ambient_kelvin", 2), ("ambient_hue", 3)):
+    for key, mode in (("ambient_rgb", 1), ("ambient_kelvin", 2), ("ambient_hue", 3), ("ambient_saturation", 3)):
         if key in action and state.get("ambient_mode") != mode:
             return False
     return all(key == "transition_ms" or state.get(key) == value for key, value in action.items())
 
 
 class Store:
+    database_errors = (sqlite3.Error,)
+
     def __init__(self, path):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path)
@@ -179,7 +181,8 @@ class Store:
 
     def record(self, identity, data):
         self.put("history", identity, data)
-        self.db.execute("DELETE FROM records WHERE kind='history' AND rowid NOT IN "
+        self.db.execute("DELETE FROM records WHERE kind='history' "
+                        "AND json_extract(data,'$.status') != 'sending' AND rowid NOT IN "
                         "(SELECT rowid FROM records WHERE kind='history' ORDER BY rowid DESC LIMIT 500)")
 
     def recover(self):
@@ -200,10 +203,10 @@ class Controller:
         self.bulb = None
         self.gate = asyncio.Lock()
         self.events = set()
-        self.event_version = 0
         self.wake = asyncio.Event()
         self.calls = deque()
         self.generations = {}
+        self.last_override = {}
         self.last_scan = -float("inf")
         self.next_connect = 0
         self.pending = False
@@ -212,13 +215,20 @@ class Controller:
         for event in self.events:
             event.set()
 
+    def override(self, identity):
+        self.generations[identity] = self.generations.get(identity, 0) + 1
+        self.last_override[identity] = time()
+        return self.generations[identity]
+
     def push(self, event):
         if any(key in event for key in lan.PROPERTIES):
-            self.event_version += 1
-            if self.device and not self.pending:
-                identity = self.device["id"]
-                self.generations[identity] = self.generations.get(identity, 0) + 1
             self.wake.set()
+
+    def resolve_action(self, action):
+        if "profile" not in action:
+            return dict(action)
+        saved = self.store.get("profiles", action["profile"])
+        return saved["action"] if saved else None
 
     async def close(self):
         if self.bulb is not None:
@@ -245,13 +255,16 @@ class Controller:
         return {"interfaces": count, "searched": searched, "discovered": len(found),
                 "devices": [asdict(device) for device in found.values()]}
 
-    async def rate(self, write=False):
+    def budget(self, *, writes=0, reads=0):
         now = monotonic()
         while self.calls and now - self.calls[0] >= 60:
             self.calls.popleft()
-        if len(self.calls) >= (44 if write else 54):
+        if (writes and len(self.calls) + writes > 44) or len(self.calls) + writes + reads > 54:
             raise RateLimit
-        self.calls.append(now)
+        return now
+
+    async def rate(self, write=False):
+        self.calls.append(self.budget(writes=int(write), reads=int(not write)))
 
     async def connect(self):
         if self.bulb:
@@ -262,13 +275,15 @@ class Controller:
         async with asyncio.timeout(lan.OP_TIMEOUT):
             await self.bulb.async_listen(self.push)
 
-    async def refresh(self):
+    async def refresh(self, *, external=True):
         await self.rate()
         await self.connect()
         previous = self.state
         was_online = self.online
         self.state = normalized(await lan.read(self.bulb))
         self.online = True
+        if external and any(self.state[key] != previous[key] for key in self.state.keys() & previous.keys()):
+            self.override(self.device["id"])
         now = time()
         if previous != self.state or not was_online or self.seen is None or now - self.seen >= 30:
             self.seen = now
@@ -284,9 +299,10 @@ class Controller:
         await self.close()
         self.changed()
 
-    async def loop(self):
+    async def loop(self, beat=lambda: None):
         try:
             while True:
+                self.wake.clear()
                 if monotonic() - self.last_scan > (120 if self.online else 15):
                     await self.identify()
                 async with self.gate:
@@ -297,7 +313,7 @@ class Controller:
                             pass
                         except lan.ERRORS:
                             await self.lost()
-                self.wake.clear()
+                beat()
                 with suppress(TimeoutError):
                     async with asyncio.timeout(12 if self.online else 5):
                         await self.wake.wait()
@@ -310,7 +326,7 @@ class Controller:
         if await lan.command(self.bulb, method, parameters) != ["ok"]:
             raise ValueError("המנורה לא אישרה את הפקודה")
 
-    async def command(self, device, action, guard=None):
+    async def command(self, device, action, guard=None, *, report=None, external=True):
         if not self.device or device != self.device["id"]:
             return "offline"
         async with self.gate:
@@ -319,31 +335,33 @@ class Controller:
             self.pending = True
             self.changed()
             try:
-                return await self.apply(action, guard)
+                return await self.apply(action, guard, report=report, external=external)
             except RateLimit:
                 return "busy"
             finally:
                 self.pending = False
                 self.changed()
 
-    async def apply(self, action, guard):
-        if "profile" in action:
-            saved = self.store.get("profiles", action["profile"])
-            if not saved:
-                return "unsupported"
-            action = saved["action"]
+    async def apply(self, action, guard, *, report=None, external=True):
+        action = self.resolve_action(action)
+        if action is None:
+            return "unsupported"
         try:
             action = Action(**action).model_dump(exclude_none=True)
         except ValueError:
             return "unsupported"
         sent = 0
+        interrupted = False
         try:
-            before = await self.refresh()
+            before = await self.refresh(external=external)
+            if guard and not guard():
+                return "canceled"
             commands = set(self.device["commands"])
             duration = action.get("transition_ms", 0)
             effect = ["smooth", max(30, duration)] if duration else ["sudden", 0]
             plan = []
             expected = action.copy()
+            checked = {key for key, value in action.items() if equal({key: value}, before)}
             for channel, stem in (("main", ""), ("ambient", "bg_")):
                 power = channel + "_power"
                 implicit = before.get(power)
@@ -362,7 +380,8 @@ class Controller:
                 switching = target != implicit or (night is not None and night != before.get("main_night"))
                 if switching:
                     mode = [5 if night else 1] if target and night is not None else []
-                    plan.append((stem + "set_power", ["on" if target else "off", *effect, *mode]))
+                    fields = {power, "main_night"} if channel == "main" and mode else {power}
+                    plan.append((stem + "set_power", ["on" if target else "off", *effect, *mode], fields))
                 for key, (method, _, owner) in WIRE.items():
                     if key not in action or owner != channel:
                         continue
@@ -371,29 +390,45 @@ class Controller:
                     if key == "ambient_hue":
                         value["ambient_saturation"] = params[1]
                     if switching or not equal(value, before):
-                        plan.append((method, [*params, *effect]))
-            if any(method not in commands for method, _ in plan):
+                        plan.append((method, [*params, *effect], value.keys()))
+            if any(method not in commands for method, _, _ in plan):
                 return "unsupported"
-            for method, params in plan:
+            self.budget(writes=len(plan), reads=int(bool(plan)))
+            for method, params, fields in plan:
                 if guard and not guard():
-                    return "partial" if sent else "canceled"
+                    if not sent:
+                        return "canceled"
+                    interrupted = True
+                    break
                 sent += 1
+                checked.update(fields)
                 await self.send(method, params)
-            if plan:
+            if sent:
                 await asyncio.sleep(max(.12, duration / 1000 + .08))
-            current = await self.refresh() if plan else before
-            if equal(expected, current):
+            current = await self.refresh(external=False) if sent else before
+            if report:
+                report(lambda fields: fields.keys() <= checked and equal(fields, current))
+            if (not interrupted or action.keys() <= checked) and equal(expected, current):
                 return "verified"
-            return "partial" if any(before.get(k) != current.get(k) for k in expected if k != "transition_ms") else "unverified"
+            return "partial" if interrupted or any(
+                before.get(key) != current.get(key) for key in expected if key != "transition_ms"
+            ) else "unverified"
         except RateLimit:
             return "partial" if sent else "busy"
         except lan.ERRORS:
             if sent:
                 try:
-                    await self.refresh()
+                    await asyncio.sleep(max(.12, duration / 1000 + .08))
+                    current = await self.refresh(external=False)
                 except (*lan.ERRORS, RateLimit):
                     await self.lost()
-                return "unverified"
+                    return "unverified"
+                if report:
+                    report(lambda fields: fields.keys() <= checked and equal(fields, current))
+                if action.keys() <= checked and equal(expected, current):
+                    return "verified"
+                return "partial" if any(equal({key: value}, current) and before.get(key) != current.get(key)
+                                        for key, value in expected.items() if key != "transition_ms") else "unverified"
             await self.lost()
             return "offline"
 

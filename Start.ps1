@@ -18,15 +18,24 @@ try {
     catch [Threading.AbandonedMutexException] { $acquired = $true }
     if (!$acquired) { throw 'Another Yeelight launch is in progress.' }
     if (!(Test-Lighting)) {
+        if (Get-NetTCPConnection -State Listen -LocalPort 38734 -ErrorAction SilentlyContinue) {
+            throw 'Port 38734 is already in use while lighting health is unavailable.'
+        }
+        $exe = Join-Path $PSScriptRoot 'dist\portable\HomeLighting\HomeLighting.exe'
         $python = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
-        if (!(Test-Path -LiteralPath $python -PathType Leaf)) { throw 'Create the lighting Python environment as documented in lighting\README.md.' }
         $data = Join-Path $env:LOCALAPPDATA 'YeelightDiagnostics'
         New-Item -ItemType Directory -Force -Path $data | Out-Null
         $entry = Join-Path $PSScriptRoot 'run.py'
         $start = New-Object Diagnostics.ProcessStartInfo
-        $start.FileName = $python
         $start.WorkingDirectory = $PSScriptRoot
-        $start.Arguments = '"{0}" --background' -f $entry
+        if (Test-Path -LiteralPath $exe -PathType Leaf) {
+            $start.FileName = $exe
+            $start.Arguments = '--background'
+        } else {
+            if (!(Test-Path -LiteralPath $python -PathType Leaf)) { throw 'Build the lighting release or create the Python environment first.' }
+            $start.FileName = $python
+            $start.Arguments = '"{0}" --background' -f $entry
+        }
         $start.UseShellExecute = $false
         $start.CreateNoWindow = $true
         $process = [Diagnostics.Process]::Start($start)

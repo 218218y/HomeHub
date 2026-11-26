@@ -15,6 +15,11 @@ const RESULTS = {
   sending: 'בביצוע', missed: 'המועד הוחמץ', conflict: 'תזמון סותר', superseded: 'הוחלף בפעולה חדשה',
   skipped: 'דולג', unknown: 'התוצאה לא אומתה לאחר אתחול',
 };
+const fieldNames = {
+  main_power: 'הפעלה ראשית', main_night: 'מצב לילה', main_brightness: 'בהירות ראשית', main_kelvin: 'גוון ראשי',
+  ambient_power: 'הפעלת הילה', ambient_brightness: 'בהירות הילה', ambient_kelvin: 'גוון הילה',
+  ambient_rgb: 'צבע הילה', ambient_hue: 'גוון הילה', ambient_saturation: 'רוויה',
+};
 const ICONS = { sun: '☀', moon: '☾', work: '◇', color: '◉' };
 const clock = new Intl.DateTimeFormat('he-IL', { timeZone: zone, dateStyle: 'short', timeStyle: 'short' });
 const israelInput = new Intl.DateTimeFormat('sv-SE', { timeZone: zone, dateStyle: 'short', timeStyle: 'medium' });
@@ -29,16 +34,31 @@ let focusProfile = null;
 let focusSchedule = null;
 let previewToken = null;
 let dayFilter = null;
+let originalScheduleAt = null;
+let timerDevice = null;
+let timerDeadline = null;
 let messageTimer;
 
+let sessionRefresh;
+function renewSession() {
+  if (!sessionRefresh) {
+    sessionRefresh = fetch('/', { cache: 'no-store', signal: AbortSignal.timeout(5000) })
+      .then(response => {
+        if (!response.ok) throw new Error('שירות התאורה אינו זמין');
+      }).finally(() => { sessionRefresh = null; });
+  }
+  return sessionRefresh;
+}
+
 async function api(path, method = 'GET', data = undefined) {
-  const result = await fetch(API + path, {
+  const request = () => fetch(API + path, {
     method, headers: { 'Content-Type': 'application/json', 'X-Lighting-Client': 'web' },
     body: data === undefined ? undefined : JSON.stringify(data), signal: AbortSignal.timeout(22000),
   });
+  let result = await request();
   if (result.status === 401) {
-    location.reload();
-    throw new Error('יש לפתוח מחדש את העמוד');
+    await renewSession();
+    result = await request();
   }
   const body = await result.json();
   if (!result.ok) {
@@ -101,7 +121,7 @@ function renderLamp() {
   lampAppearance($('#fixture'), actual);
   $('#name').textContent = snapshot.name || 'המנורה שלי';
   const label = $('#connection');
-  const status = working || snapshot.pending ? 'מאמת מצב' : snapshot.online ? 'מחוברת' : snapshot.seen ? 'לא זמינה' : 'מתחבר';
+  const status = !serviceConnected ? 'מתחבר מחדש לשירות' : working || snapshot.pending ? 'מאמת מצב' : snapshot.online ? 'מחוברת' : snapshot.seen ? 'לא זמינה' : 'מתחבר';
   label.dataset.online = String(status === 'מחוברת');
   if (label.textContent !== status) label.textContent = status;
   label.title = !snapshot.online && snapshot.seen ? 'מצב אחרון · ' + formatDate(snapshot.seen) : '';
@@ -142,7 +162,9 @@ async function run(action, path = null) {
   try {
     const reply = await api(path || '/devices/' + snapshot.device.id + '/state', path ? 'POST' : 'PATCH', path ? undefined : action);
     snapshot.state = reply.state;
-    show(RESULTS[reply.status] || 'הפעולה הסתיימה', reply.status !== 'verified');
+    const fields = reply.unverified_fields?.map(key => fieldNames[key] || key).join(', ');
+    const detail = ['partial', 'unverified'].includes(reply.status) && fields ? ' · לא אומתו ' + fields : '';
+    show((RESULTS[reply.status] || 'הפעולה הסתיימה') + detail, reply.status !== 'verified');
   } catch (error) {
     show(error.message, true);
   } finally {
@@ -357,6 +379,10 @@ const days = $$('#days input');
 const directOptions = [...sf.choice.options];
 const dayNames = ['ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳', 'א׳'];
 const scheduleFields = ['name', 'kind', 'action', 'profile', 'at', 'time', 'end', 'days', 'enabled', 'paused_until'];
+function scheduleWallInput(value) {
+  if (!value) return '';
+  return /(?:Z|[+-]\d{2}:\d{2})$/i.test(value) ? israelInput.format(new Date(value)).replace(' ', 'T') : value;
+}
 const cleanSchedule = schedule => Object.fromEntries(scheduleFields.map(key => [key, schedule[key]]));
 function scheduleChoice(schedule) {
   if (schedule?.profile) return 'profile:' + schedule.profile;
@@ -377,7 +403,9 @@ function editSchedule(schedule = null) {
   sf.name.value = value.name || '';
   sf.kind.value = value.kind || 'weekly';
   sf.choice.value = scheduleChoice(value);
-  sf.at.value = value.at || '';
+  originalScheduleAt = value.at || null;
+  sf.at.value = scheduleWallInput(originalScheduleAt);
+  originalScheduleAt = originalScheduleAt ? { value: originalScheduleAt, wall: sf.at.value } : null;
   sf.time.value = value.time || '20:00';
   sf.end.value = value.end || '22:00';
   sf.minutes.value = '30';
@@ -422,7 +450,8 @@ scheduleForm.addEventListener('submit', async event => {
   const body = {
     name: sf.name.value, kind: kind === 'countdown' ? 'once' : kind, action, profile,
     days: days.filter(day => day.checked).map(day => Number(day.value)),
-    at: kind === 'countdown' ? israelInput.format(waiting).replace(' ', 'T') : sf.at.value || null,
+    at: kind === 'countdown' ? new Date(waiting).toISOString()
+      : (sf.at.value === originalScheduleAt?.wall ? originalScheduleAt.value : sf.at.value || null),
     time: sf.time.value || null, end: sf.end.value || null, enabled: sf.enabled.checked, paused_until: sf.paused_until.value || null,
   };
   if (await mutate('/schedules' + (focusSchedule ? '/' + focusSchedule : ''), focusSchedule ? 'PATCH' : 'POST', body, 'התזמון נשמר')) scheduleForm.hidden = true;
@@ -441,6 +470,24 @@ function renderProfiles() {
 
 function update(value) {
   snapshot = value;
+  const scheduler = value.health?.components?.scheduler;
+  $('#scheduler-health').hidden = !scheduler || scheduler.state === 'running';
+  const latest = new Map();
+  for (const item of value.history) {
+    if (!latest.has(item.schedule)) latest.set(item.schedule, item);
+  }
+  const failed = [...latest.values()].filter(item =>
+    ['missed', 'offline', 'busy', 'partial', 'unverified', 'channel_off', 'unknown', 'conflict', 'unsupported'].includes(item.status));
+  const warning = $('#schedule-warning');
+  warning.hidden = failed.length === 0;
+  warning.textContent = failed.length ? failed.length + ' ביצועי תזמון אחרונים דורשים בדיקה' : '';
+  const native = value.online && value.device?.commands.includes('cron_get') ? value.device.id : null;
+  if (native !== timerDevice) {
+    timerDevice = native;
+    timerDeadline = null;
+    $('#native-state').textContent = native ? 'בודק טיימר בהתקן…' : 'הטיימר בהתקן אינו זמין';
+    if (native) void timer('GET', undefined, true);
+  }
   renderProfiles();
   renderLamp();
   const weekly = [6, 0, 1, 2, 3, 4, 5].map(day => ({
@@ -468,7 +515,7 @@ function update(value) {
       mkButton('שכפל', () => editSchedule({ ...schedule, id: null, name: schedule.name.slice(0, 69) + ' · עותק' })),
       mkButton(schedule.enabled ? 'השהה' : 'חדש', () => mutate('/schedules/' + schedule.id, 'PATCH',
         { ...cleanSchedule(schedule), enabled: !schedule.enabled, paused_until: null }, 'התזמון עודכן')),
-      mkButton(schedule.skipping ? 'בטל דילוג' : 'דלג על הבא', () => mutate('/schedules/' + schedule.id + '/skip', 'POST', undefined, 'התזמון עודכן'), !schedule.next),
+      mkButton(schedule.skipping ? 'בטל דילוג' : 'דלג על הבא', () => mutate('/schedules/' + schedule.id + '/skip', 'POST', undefined, 'התזמון עודכן'), !schedule.next && !schedule.skipping),
       mkButton('מחק', () => {
         if (confirm('למחוק את התזמון ״' + schedule.name + '״?')) mutate('/schedules/' + schedule.id, 'DELETE', undefined, 'התזמון נמחק');
       }),
@@ -513,13 +560,30 @@ $('#import').onchange = async event => {
     show('קובץ הגיבוי אינו תקין', true);
   }
 };
-async function timer(method = 'GET', minutes) {
-  if (!snapshot.device) return;
+function renderTimer() {
+  if (timerDeadline === null) return;
+  const minutes = Math.ceil((timerDeadline - Date.now()) / 60_000);
+  $('#native-state').textContent = minutes > 0 ? 'טיימר בהתקן · כ־' + minutes + ' דקות נותרו'
+    : 'מועד הכיבוי המשוער הגיע · ממתין לקריאה מההתקן';
+}
+
+async function timer(method = 'GET', minutes, silent = false) {
+  if (!timerDevice) return;
+  const device = timerDevice;
   try {
-    const result = await api('/devices/' + snapshot.device.id + '/timer', method, method === 'POST' ? { minutes } : undefined);
+    const result = await api('/devices/' + device + '/timer', method, method === 'POST' ? { minutes } : undefined);
+    if (device !== timerDevice) return;
     const remaining = result.timers[0]?.delay;
-    show(result.verified ? (remaining ? 'טיימר פנימי פעיל · כ־' + remaining + ' דקות' : 'אין טיימר כיבוי פעיל') : 'הטיימר טרם אומת', !result.verified);
-  } catch (error) { show(error.message, true); }
+    timerDeadline = remaining === undefined ? null : Date.now() + remaining * 60_000;
+    if (timerDeadline === null) $('#native-state').textContent = 'אין טיימר כיבוי בהתקן';
+    else renderTimer();
+    if (!silent) show(result.verified ? 'מצב הטיימר נקרא מההתקן' : 'הטיימר המבוקש טרם אומת', !result.verified);
+  } catch (error) {
+    if (device !== timerDevice) return;
+    timerDeadline = null;
+    $('#native-state').textContent = 'קריאת הטיימר מההתקן נכשלה';
+    if (!silent) show(error.message, true);
+  }
 }
 $('#native-timer').onsubmit = event => { event.preventDefault(); timer('POST', Number($('#native-minutes').value)); };
 $('#read-timer').onclick = () => timer();
@@ -533,17 +597,48 @@ $('#store-default').onclick = async () => {
   } catch (error) { show(error.message, true); }
 };
 let socket;
+let retry = 800;
+let reconnectTimer;
+let serviceConnected = false;
 async function refresh() {
   try { update(await api('/overview')); } catch { update({ ...snapshot, online: false }); }
 }
-function connect() {
-  socket = new WebSocket('ws://' + location.host + '/api/events');
-  socket.onmessage = event => update(JSON.parse(event.data));
-  socket.onclose = () => {
-    refresh();
-    setTimeout(connect, 3000);
-  };
+
+function reconnect() {
+  clearTimeout(reconnectTimer);
+  serviceConnected = false;
+  update({ ...snapshot, online: false });
+  reconnectTimer = setTimeout(() => void connect(true), retry);
+  retry = Math.min(10_000, retry * 2);
 }
+
+async function connect(renew = false) {
+  try {
+    if (renew) await renewSession();
+    if (socket) return;
+    const next = new WebSocket('ws://' + location.host + '/api/events');
+    socket = next;
+    next.onmessage = event => {
+      serviceConnected = true;
+      retry = 800;
+      update(JSON.parse(event.data));
+    };
+    next.onclose = () => {
+      if (socket !== next) return;
+      socket = null;
+      reconnect();
+    };
+  } catch {
+    reconnect();
+  }
+}
+$('#schedule-warning').onclick = () => {
+  go('schedules');
+  $('#history').closest('details').open = true;
+  $('#history').scrollIntoView({ block: 'start' });
+};
+setInterval(renderTimer, 5000);
+setInterval(() => void timer('GET', undefined, true), 60_000);
 renderLamp();
-refresh();
-connect();
+void refresh();
+void connect();

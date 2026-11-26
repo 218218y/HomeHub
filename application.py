@@ -8,6 +8,7 @@ from uuid import uuid4
 from fastapi import HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from local_home.scheduler import Scheduler, next_run, overlapping
+from local_home.supervision import Worker, service_health
 from pydantic import Field
 
 import lan
@@ -40,8 +41,14 @@ def service_lifespan(data):
             controller = Controller(store)
             app.state.store = store
             app.state.controller = controller
-            engine = Scheduler(store, controller, actions_conflict)
-            tasks = [asyncio.create_task(controller.loop()), asyncio.create_task(engine.run())]
+            engine = Scheduler(store, controller, actions_conflict,
+                               is_shutdown=lambda action: action.keys() <= OFF.keys() | {"transition_ms"} and
+                               all(action.get(key) is value for key, value in OFF.items()),
+                               resolve_action=controller.resolve_action)
+            app.state.workers = [
+                Worker("scheduler", engine.run, 5, controller.changed),
+                Worker("device_monitor", controller.loop, 45, controller.changed),
+            ]
             try:
                 yield
             finally:
@@ -50,9 +57,9 @@ def service_lifespan(data):
                     with suppress(TimeoutError):
                         async with asyncio.timeout(3):
                             await cleanup()
-                for task in tasks:
-                    task.cancel()
-                await asyncio.gather(*tasks, return_exceptions=True)
+                for worker in app.state.workers:
+                    worker.task.cancel()
+                await asyncio.gather(*(worker.task for worker in app.state.workers), return_exceptions=True)
                 store.db.close()
     return lifespan
 
@@ -75,8 +82,11 @@ def add_controls(app, api, origin, cookie, session):
 
     def schedule_view(identity, item):
         upcoming = next_run(item, max(time(), item["cursor"]))
+        skipping = bool(upcoming and upcoming[0] == item.get("skip"))
+        if skipping:
+            upcoming = next_run(item, upcoming[0])
         return {"id": identity, **item["form"], "next": upcoming[0] if upcoming else None,
-                "skipping": bool(upcoming and upcoming[0] == item.get("skip")), "source": "local"}
+                "skipping": skipping, "source": "local"}
 
     def overview():
         ctl = selected()
@@ -89,16 +99,25 @@ def add_controls(app, api, origin, cookie, session):
             "device": ctl.device, "name": store().get("settings", "name") or "המנורה שלי",
             "state": ctl.state, "online": ctl.online, "seen": ctl.seen, "pending": ctl.pending,
             "active_profile": active, "profiles": profiles, "schedules": schedules,
-            "history": list(reversed(list(store().all("history").values())))[:35],
+            "health": service_health(store(), app.state.workers),
+            "history": sorted(store().all("history").values(), key=lambda item: item["time"], reverse=True)[:35],
         }
 
     async def manual(action, identity=None):
         device = require_device(identity)
         ctl = selected()
-        generation = ctl.generations.get(device["id"], 0) + 1
-        ctl.generations[device["id"]] = generation
-        result = await ctl.command(device["id"], action, guard=lambda: ctl.generations[device["id"]] == generation)
-        return {"status": result, "state": ctl.state}
+        identity = device["id"]
+        generation = ctl.override(identity)
+        fields = {key: value for key, value in action.items() if key != "transition_ms"}
+        verified = []
+
+        def report(matches):
+            verified[:] = [key for key, value in fields.items() if matches({key: value})]
+
+        result = await ctl.command(identity, action, guard=lambda: ctl.generations[identity] == generation,
+                                   report=report, external=False)
+        return {"status": result, "state": ctl.state, "verified_fields": verified,
+                "unverified_fields": [key for key in fields if key not in verified]}
 
     preview = None
     preview_task = None
@@ -115,10 +134,14 @@ def add_controls(app, api, origin, cookie, session):
             preview_task = None
             try:
                 current = await ctl.refresh()
-                if (current != saved["after"] or ctl.event_version != saved["events"]
-                        or ctl.generations.get(saved["device"], 0) != saved["generation"]):
+                def unchanged():
+                    return ctl.generations.get(saved["device"], 0) == saved["generation"]
+                if current != saved["after"] or not unchanged():
                     return {"status": "superseded"}
-                return {"status": await ctl.apply(saved["before"], None)}
+                ctl.override(saved["device"])
+                generation = ctl.generations[saved["device"]]
+                return {"status": await ctl.apply(saved["before"],
+                        lambda: ctl.generations.get(saved["device"], 0) == generation and ctl.state == current)}
             except (RateLimit, *lan.ERRORS):
                 return {"status": "unverified"}
 
@@ -141,15 +164,41 @@ def add_controls(app, api, origin, cookie, session):
             if preview:
                 raise HTTPException(409, "תצוגה חיה אחרת עדיין פעילה")
             try:
-                before = capture(await ctl.refresh())
+                original = await ctl.refresh()
+                before = capture(original)
             except (RateLimit, *lan.ERRORS) as error:
                 raise HTTPException(409, "לא ניתן לאמת את המצב לפני התצוגה החיה") from error
-            result = await ctl.apply(action.model_dump(exclude_none=True), None)
-            if result not in {"verified", "partial"}:
+            identity = device["id"]
+            generation = ctl.override(identity)
+            after = None
+
+            def report(_matches):
+                nonlocal after
+                after = ctl.state.copy()
+
+            fields = action.model_dump(exclude_none=True)
+            result = await ctl.apply(fields, lambda: ctl.generations.get(identity, 0) == generation, report=report)
+            if after is None or ctl.generations.get(identity, 0) != generation:
                 return {"status": result}
+
+            # Mode changes can also alter the lamp's reported level or color.
+            expected_changes = set(fields)
+            if "main_kelvin" in fields:
+                expected_changes.add("main_night")
+            if {"ambient_rgb", "ambient_kelvin", "ambient_hue"} & fields.keys():
+                expected_changes.update(("ambient_mode", "ambient_rgb", "ambient_kelvin", "ambient_hue", "ambient_saturation"))
+            edited = {key for key in original.keys() | after.keys() if original.get(key) != after.get(key)}
+            for channel in ("main", "ambient"):
+                power = channel + "_power"
+                if power in fields and power in edited:
+                    expected_changes.update(key for key in edited if key.startswith(channel + "_"))
+            if "main_night" in expected_changes and "main_night" in edited:
+                expected_changes.add("main_brightness")
+            if edited - expected_changes:
+                return {"status": "superseded"}
             token = str(uuid4())
-            preview = {"token": token, "before": before, "after": ctl.state.copy(), "events": ctl.event_version,
-                       "device": device["id"], "generation": ctl.generations.get(device["id"], 0)}
+            preview = {"token": token, "before": before, "after": after,
+                       "device": identity, "generation": generation}
             preview_task = asyncio.create_task(preview_timeout(token))
             return {"status": result, "token": token}
 
@@ -233,11 +282,22 @@ def add_controls(app, api, origin, cookie, session):
         async with ctl.gate:
             try:
                 await ctl.connect()
+                ctl.budget(writes=int(bool(writer)), reads=1)
                 if writer:
                     await ctl.send(writer, [0, *parameters])
                 await ctl.rate()
                 values = await lan.command(ctl.bulb, "cron_get", [0])
-                return {"timers": values, "source": "device", "verified": not values if writer == "cron_del" else bool(values) if writer else True}
+                if not isinstance(values, list) or len(values) > 1 or any(
+                    not isinstance(item, dict) or item.get("type") != 0
+                    or type(item.get("delay")) is not int or item["delay"] < 0 for item in values
+                ):
+                    raise ValueError("Invalid cron_get reply")
+                verified = True
+                if writer == "cron_del":
+                    verified = not values
+                elif writer == "cron_add":
+                    verified = bool(values and max(0, parameters[0] - 1) <= values[0]["delay"] <= parameters[0])
+                return {"timers": values, "source": "device", "verified": verified}
             except (RateLimit, *lan.ERRORS) as error:
                 raise HTTPException(409, "לא ניתן לאמת את הטיימר מול המנורה") from error
 
