@@ -58,6 +58,7 @@ function show(text, error = false) {
 
 function go(id) {
   if (id !== 'profiles') finishPreview();
+  $('#quick-power').hidden = id !== 'light';
   $$('.screen').forEach(screen => { screen.hidden = screen.id !== id; });
   $$('[data-tab]').forEach(button => { button.setAttribute('aria-pressed', String(button.dataset.tab === id)); });
 }
@@ -100,11 +101,13 @@ function renderLamp() {
   lampAppearance($('#fixture'), actual);
   $('#name').textContent = snapshot.name || 'המנורה שלי';
   const label = $('#connection');
-  label.dataset.online = Boolean(snapshot.online);
-  label.textContent = working || snapshot.pending ? 'מאמת מצב מול המנורה…' : snapshot.online ? 'מחוברת ברשת המקומית' :
-    snapshot.seen ? 'המנורה לא זמינה · מצב אחרון ' + formatDate(snapshot.seen) : 'ממתין לגילוי המנורה';
+  const status = working || snapshot.pending ? 'מאמת מצב' : snapshot.online ? 'מחוברת' : snapshot.seen ? 'לא זמינה' : 'מתחבר';
+  label.dataset.online = String(status === 'מחוברת');
+  if (label.textContent !== status) label.textContent = status;
+  label.title = !snapshot.online && snapshot.seen ? 'מצב אחרון · ' + formatDate(snapshot.seen) : '';
   const active = snapshot.profiles.find(profile => profile.id === snapshot.active_profile);
-  $('#active-profile').textContent = active ? active.name : snapshot.online ? 'מצב מותאם אישית' : 'ממתין לחיבור';
+  $('#active-profile').textContent = active?.name ?? '';
+  $$('[data-profile]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.profile === active?.id)));
   $('#next').textContent = snapshot.schedules[0]?.next ? 'הבא בתור · ' + snapshot.schedules[0].name + ' · ' + formatDate(snapshot.schedules[0].next) : '';
   $$('[data-live]').forEach(control => { control.disabled = !snapshot.online || working || snapshot.pending; });
   $$('[data-channel]').forEach(control => {
@@ -153,7 +156,6 @@ const power = (context, value) => manual({ [context + '_power']: value });
 const color = value => manual({ ambient_rgb: Math.max(1, parseInt(value.slice(1), 16)) });
 
 $$('[data-tab]').forEach(button => button.addEventListener('click', () => go(button.dataset.tab)));
-$$('[data-open]').forEach(button => button.addEventListener('click', () => go(button.dataset.open)));
 $('#power-on').onclick = () => manual(ON);
 $('#power-off').onclick = () => manual(OFF);
 $('#main-only').onclick = () => manual(ACTIONS.main);
@@ -194,10 +196,10 @@ function mkButton(text, click, disabled = false) {
 function row(title, details, actions = []) {
   const item = document.createElement('div');
   const copy = document.createElement('div');
-  const heading = document.createElement('strong');
+  const heading = typeof title === 'string' ? document.createElement('strong') : title;
   const sub = document.createElement('p');
   const buttons = document.createElement('div');
-  heading.textContent = title;
+  if (typeof title === 'string') heading.textContent = title;
   sub.textContent = details;
   copy.append(heading, sub);
   buttons.append(...actions);
@@ -229,17 +231,30 @@ async function mutate(path, method, body, message) {
   }
 }
 
-function profileActions(profile, quick) {
-  const actions = [mkButton('הפעל', () => run({}, '/profiles/' + profile.id + '/apply'), !snapshot.online)];
-  if (!quick) actions.push(
+function profileButton(profile) {
+  const button = mkButton('', () => run({}, '/profiles/' + profile.id + '/apply'));
+  button.className = 'profile-button';
+  button.dataset.live = '';
+  button.dataset.profile = profile.id;
+  const icon = document.createElement('span');
+  icon.textContent = ICONS[profile.icon] || '☀';
+  icon.setAttribute('aria-hidden', 'true');
+  const name = document.createElement('bdi');
+  name.textContent = profile.name;
+  button.append(icon, name);
+  return button;
+}
+
+function profileActions(profile) {
+  return [
     mkButton('ערוך', () => editProfile(profile)),
     mkButton('שכפל', () => editProfile({ ...profile, id: null, name: profile.name.slice(0, 69) + ' · עותק' })),
     mkButton(profile.favorite ? 'הסר ממועדפים' : 'הוסף למועדפים', () =>
       mutate('/profiles/' + profile.id, 'PATCH', { name: profile.name, action: profile.action, icon: profile.icon, favorite: !profile.favorite }, 'הפרופיל עודכן')),
     mkButton('מחק', () => {
       if (confirm('למחוק את הפרופיל ״' + profile.name + '״?')) mutate('/profiles/' + profile.id, 'DELETE', undefined, 'הפרופיל נמחק');
-    }));
-  return actions;
+    }),
+  ];
 }
 
 function describe(action) {
@@ -415,18 +430,19 @@ scheduleForm.addEventListener('submit', async event => {
 $('#new-schedule').onclick = () => editSchedule();
 $('#close-schedule').onclick = () => { scheduleForm.hidden = true; };
 
+function renderProfiles() {
+  const value = snapshot;
+  const favorites = value.profiles.filter(profile => profile.favorite);
+  const item = profile => row(profileButton(profile), describe(profile.action), profileActions(profile));
+  $('#favorites').hidden = !favorites.length;
+  flush('#favorites', favorites, profileButton, '');
+  flush('#profile-list', value.profiles, item, 'אין פרופילים שמורים.');
+}
+
 function update(value) {
   snapshot = value;
+  renderProfiles();
   renderLamp();
-  const favorites = value.profiles.filter(profile => profile.favorite);
-  $('#quick-profiles').hidden = !favorites.length;
-  const item = (profile, quick) => {
-    const icon = ICONS[profile.icon] || '';
-    const name = icon + ' ' + profile.name + (value.active_profile === profile.id ? ' · פעיל' : '');
-    return row(name, describe(profile.action), profileActions(profile, quick));
-  };
-  flush('#favorites', favorites, profile => item(profile, true), '', [favorites, value.online, value.active_profile]);
-  flush('#profile-list', value.profiles, profile => item(profile, false), 'אין פרופילים שמורים.', [value.profiles, value.online, value.active_profile]);
   const weekly = [6, 0, 1, 2, 3, 4, 5].map(day => ({
     day, count: value.schedules.filter(schedule => schedule.enabled && schedule.kind !== 'once' && schedule.days.includes(day)).length,
   }));
@@ -518,7 +534,7 @@ $('#store-default').onclick = async () => {
 };
 let socket;
 async function refresh() {
-  try { update(await api('/overview')); } catch { $('#connection').textContent = 'השירות המקומי אינו עונה'; }
+  try { update(await api('/overview')); } catch { update({ ...snapshot, online: false }); }
 }
 function connect() {
   socket = new WebSocket('ws://' + location.host + '/api/events');

@@ -12,32 +12,31 @@
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="/" aria-label="תאורה"><img src="/lamp.svg" alt=""><span>תאורה</span></a>
-    <nav aria-label="ניווט"><a href="http://127.0.0.1:38732/">דף הבית <span aria-hidden="true">↗</span></a></nav>
+    <a class="home" href="http://127.0.0.1:38732/" aria-label="דף הבית" title="דף הבית">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M9 21v-8h6v8"/></svg>
+    </a>
+    <figure id="fixture" aria-label="המחשה של התאורה"><div class="aura"></div><div class="shade"></div><div class="lens"></div></figure>
+    <div class="lamp-heading"><h1 id="name" dir="auto">המנורה שלי</h1><p id="active-profile" dir="auto"></p></div>
+    <p id="connection" class="connection" role="status">מתחבר</p>
   </header>
   <main>
-    <div class="tabs" role="group" aria-label="מסכי תאורה">
-      <button data-tab="light" aria-pressed="true">שליטה</button>
-      <button data-tab="profiles" aria-pressed="false">פרופילים</button>
-      <button data-tab="schedules" aria-pressed="false">תזמונים</button>
-      <button data-tab="settings" aria-pressed="false">הגדרות</button>
+    <div class="power-actions" id="quick-power" role="group" aria-label="מצבי תאורה">
+      <button class="primary" id="power-on" data-live>הדלקת הכול</button>
+      <button id="power-off" data-live>כיבוי הכול</button>
+      <button id="main-only" data-live>ראשית בלבד</button>
+      <button id="ambient-only" data-live>הילה בלבד</button>
+    </div>
+    <div class="tabbar">
+      <div class="tabs" role="group" aria-label="מסכי תאורה">
+        <button data-tab="light" aria-pressed="true">שליטה</button>
+        <button data-tab="profiles" aria-pressed="false">פרופילים</button>
+        <button data-tab="schedules" aria-pressed="false">תזמונים</button>
+        <button data-tab="settings" aria-pressed="false">הגדרות</button>
+      </div>
+      <div id="favorites" class="favorites" role="group" aria-label="פרופילים מועדפים" hidden></div>
     </div>
     <output id="notice" role="status" hidden></output>
     <section id="light" class="screen">
-      <article class="hero">
-        <div class="hero-copy">
-          <p id="connection" class="connection">מתחבר למנורה…</p>
-          <h1 id="name">המנורה שלי</h1>
-          <p id="active-profile">ממתין לקריאת מצב</p>
-          <div class="hero-actions">
-            <button class="primary" id="power-on" data-live>הדלקת הכול</button>
-            <button id="power-off" data-live>כיבוי הכול</button>
-            <button id="main-only" data-live>ראשית בלבד</button>
-            <button id="ambient-only" data-live>הילה בלבד</button>
-          </div>
-        </div>
-        <figure id="fixture" aria-label="המחשה של התאורה"><div class="aura"></div><div class="shade"></div><div class="lens"></div></figure>
-      </article>
       <div class="channels">
         <article class="panel channel">
           <div class="section-head"><div><h2>תאורה ראשית</h2><p id="main-status">המצב טרם נקרא</p></div><button id="main-power" data-live aria-pressed="false">הדלקה</button></div>
@@ -55,7 +54,6 @@
         </article>
       </div>
       <div class="footrow"><label>מעבר ידני <select id="transition"><option value="0">מיידי</option><option value="500">חצי שנייה</option><option value="1000">שנייה</option><option value="2500">2.5 שניות</option></select></label><p id="next"></p></div>
-      <article class="panel" id="quick-profiles" hidden><div class="section-head"><h2>פרופילים מועדפים</h2><button data-open="profiles">כל הפרופילים</button></div><div id="favorites" class="rows"></div></article>
     </section>
     <section id="profiles" class="screen" hidden>
       <article class="panel">
