@@ -69,6 +69,13 @@ function Start-CameraServices {
 }
 
 Start-CameraServices
+foreach ($app in 'climate', 'lighting', 'switcher') {
+    $launcher = Join-Path (Split-Path -Parent $PSScriptRoot) "$app\Start.ps1"
+    if (Test-Path -LiteralPath $launcher -PathType Leaf) {
+        try { & $launcher -NoBrowser }
+        catch { Write-Warning "$app could not start. $($_.Exception.Message)" }
+    }
+}
 Write-Output "$hubUrl/"
 if (!$NoBrowser) { Start-Process "$hubUrl/" }
 if ($Watch) {

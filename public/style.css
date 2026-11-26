@@ -53,8 +53,8 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
     radial-gradient(ellipse at 82% 23%, #24201d99, transparent 47%),
     radial-gradient(ellipse at 17% 48%, #1a283044, transparent 45%), var(--page);
 }
-.home-main { max-width: 1128px; margin-inline: auto; padding: clamp(14px, 2.5vw, 28px) 26px 44px; }
-.apps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(12px, 2vw, 24px); }
+.home-main { max-width: 1380px; margin-inline: auto; padding: clamp(14px, 2.5vw, 28px) 26px 44px; }
+.apps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: clamp(12px, 2vw, 24px); }
 .app-card {
   display: flex; flex-direction: column; overflow: hidden;
   min-width: 0; background: #191d21; border: 1px solid #343a3e; border-radius: 24px;
@@ -62,6 +62,9 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
 }
 .app-card:hover { transform: translateY(-4px); border-color: #85745e; }
 .app-vacuum:hover { border-color: #648289; }
+.app-climate:hover { border-color: #73a388; }
+.app-lighting:hover { border-color: #cb986f; }
+.app-switcher:hover { border-color: #9db775; }
 .app-art { position: relative; min-height: 148px; aspect-ratio: 2.2; overflow: hidden; isolation: isolate; }
 .app-camera .app-art {
   background: repeating-radial-gradient(ellipse at 51% 58%, transparent 0 33px, #eac79816 34px 35px, transparent 36px 52px),
@@ -71,7 +74,47 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
   background: repeating-linear-gradient(135deg, transparent 0 28px, #bcdee00f 29px 30px, transparent 31px 58px),
     radial-gradient(ellipse at 51% 56%, #476168, #273d45 60%, #202d33);
 }
-.camera-scene, .vacuum-scene { position: absolute; inset: 0; display: grid; place-items: center; }
+.app-climate .app-art {
+  background: repeating-radial-gradient(ellipse at 50% 52%, transparent 0 28px, #a1d9b817 29px 30px, transparent 31px 46px),
+    radial-gradient(ellipse at 48% 65%, #558574, #284b42 60%, #213934);
+}
+.app-lighting .app-art {
+  background: repeating-radial-gradient(ellipse at 53% 56%, transparent 0 34px, #f9bfaa16 35px 36px, transparent 37px 50px),
+    radial-gradient(ellipse at 55% 62%, #9f635b, #5c3b46 59%, #3a2936);
+}
+.app-switcher .app-art {
+  background: repeating-radial-gradient(ellipse at 50% 60%, transparent 0 27px, #e2f7ba17 28px 29px, transparent 30px 42px),
+    radial-gradient(ellipse at 49% 56%, #717e4b, #394736 62%, #29362a);
+}
+.camera-scene, .vacuum-scene, .climate-scene, .lighting-scene, .switcher-scene { position: absolute; inset: 0; display: grid; place-items: center; }
+.switcher-body {
+  position: relative; width: 90px; aspect-ratio: 1; border-radius: 25px; transform: rotate(-12deg);
+  border: 1px solid #eaf1d6; background: linear-gradient(148deg, #f4f6e6, #a0af92 79%, #778b70);
+  box-shadow: 5px 9px #64735b, 12px 18px 24px #121e10a8;
+}
+.switcher-body i {
+  position: absolute; inset: 17%; border: 2px solid #a2b197; border-radius: 50%;
+  background: linear-gradient(155deg, #c4d1b5, #e6edda); box-shadow: inset 3px 4px 7px #51644684;
+}
+.switcher-body i::after {
+  content: ""; position: absolute; inset: 41% 31% auto auto; width: 6px; height: 6px;
+  border-radius: 50%; background: #485747; box-shadow: -14px 0 #485747, -7px 11px #485747;
+}
+.switcher-body b { position: absolute; inset: auto 46% 9% auto; width: 6px; height: 3px; background: #e9ffd5; border-radius: 4px; }
+.lighting-body {
+  position: relative; width: 55%; max-width: 188px; aspect-ratio: 2.65;
+  border-radius: 50%; border: 1px solid #f9dfc0; transform: rotate(-13deg);
+  background: linear-gradient(166deg, #fff2dc 16%, #f5c79d 69%, #bc806e);
+  box-shadow: 0 6px #bf8e79, 0 12px 35px #f5ae71a0, 0 16px 60px #ff986c73;
+}
+.lighting-body i { position: absolute; inset: 13% 7% 16%; border-radius: 50%; background: linear-gradient(160deg, #fff8ec, #fbd39d); }
+.climate-body {
+  position: relative; width: 59%; max-width: 216px; aspect-ratio: 3.9; border: 1px solid #d6eee1ad;
+  border-radius: 12px 12px 15px 15px; background: linear-gradient(159deg, #edf5ee 8%, #a1c2b5 67%, #658a7e);
+  box-shadow: 8px 15px 28px #122d27b5, inset -3px -6px 13px #4f7f7177; transform: rotate(-7deg);
+}
+.climate-body i { position: absolute; inset: 72% 7% 9%; border-radius: 8px; background: linear-gradient(#294a41, #56776d); }
+.climate-body b { position: absolute; inset: 30% 77% auto 10%; height: 6%; border-radius: 9px; background: #d9ffda; box-shadow: 0 0 9px #c4ffd9b5; }
 .camera-body {
   position: relative; width: 43%; max-width: 208px; min-width: 103px; aspect-ratio: 1.9;
   border: 1px solid #f8e5cd95; border-radius: 43% 36% 35% 43%;
@@ -98,14 +141,17 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
   box-shadow: 3px 8px 10px #27333a;
 }
 .vacuum-body b { position: absolute; width: 17%; height: 3%; inset: auto auto 23% 42%; border-radius: 999px; background: #b6eece; box-shadow: 0 0 14px #a0e5bb9f; }
-.app-content { display: flex; align-items: center; gap: 13px; padding: clamp(14px, 2.2vw, 25px); }
+.app-content { display: flex; align-items: center; gap: 10px; padding: clamp(12px, 1.45vw, 20px); }
 .app-icon, .app-arrow { display: grid; place-items: center; flex: none; border-radius: 12px; width: 45px; height: 45px; }
 .app-icon { color: #f0c898; background: #302823; border: 1px solid #4a3a31; }
 .app-vacuum .app-icon { color: #a9d7d9; background: #26383c; border-color: #3a5459; }
+.app-climate .app-icon { color: #b4edd3; background: #263a32; border-color: #3a594c; }
+.app-lighting .app-icon { color: #ffd1a9; background: #3c2b2f; border-color: #60464a; }
+.app-switcher .app-icon { color: #d6edae; background: #30392b; border-color: #4e6042; }
 .app-arrow { margin-inline-start: auto; width: 38px; height: 38px; border: 1px solid #3a4147; color: #c4cbd0; }
 .app-arrow svg { width: 18px; height: 18px; }
 .app-copy { min-width: 0; }
-.app-copy h2 { margin: 0 0 5px; font-size: clamp(24px, 3vw, 37px); letter-spacing: -.04em; line-height: 1.03; text-align: right; }
+.app-copy h2 { margin: 0 0 5px; font-size: clamp(21px, 2.25vw, 32px); letter-spacing: -.04em; line-height: 1.03; text-align: right; }
 .app-copy p { margin: 0; font-size: clamp(12px, 1.4vw, 15px); color: var(--muted); }
 
 .cameras-main { max-width: 1640px; margin-inline: auto; padding: 12px clamp(14px, 3.9vw, 54px) 44px; }
@@ -399,7 +445,18 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
 @media (min-width: 1450px) {
   .camera-grid[data-columns="auto"] { --columns: 4; }
 }
+
+@media (max-width: 1240px) {
+  .apps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (min-width: 1241px) {
+  .app-content { display: grid; grid-template-columns: 40px minmax(0, 1fr); }
+  .app-icon { width: 40px; height: 40px; }
+  .app-arrow { display: none; }
+}
 @media (max-width: 980px) {
+  .apps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .camera-grid[data-columns="auto"] { --columns: 2; }
   .camera-grid[data-columns="4"] { --columns: 3; }
 }
