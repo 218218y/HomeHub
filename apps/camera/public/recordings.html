@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111417">
+  <title>הקלטות מצלמות</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/style.css">
+  <script type="module" src="/assets/recordings.js"></script>
+  <script type="module" src="/assets/camera-theme.js"></script>
+</head>
+<body class="cameras-page">
+  <header class="sitebar"><div class="sitebar-inner">
+    <a class="button" href="/cameras/"><svg aria-hidden="true"><use href="/assets/icons.svg#grid"></use></svg>מצלמות</a>
+    <button type="button" class="icon-button toolbar-icon theme-toggle" aria-label="מעבר למצב בהיר"><svg aria-hidden="true"><use href="/assets/icons.svg#sun"></use></svg></button>
+  </div></header>
+  <main class="review-main">
+    <h1>הקלטות מצלמות</h1>
+    <div class="review-layout">
+      <section class="review-video" aria-label="נגן ההקלטות">
+        <div class="archive-screen">
+          <div class="archive-placeholder"><svg aria-hidden="true"><use href="/assets/icons.svg#sd-card"></use></svg><p>בחרו תאריך ושעה לצפייה</p></div>
+          <video playsinline muted preload="none" hidden></video>
+        </div>
+        <div class="recording-controls" hidden>
+          <button class="icon-button recording-play" type="button" aria-label="נגן"><svg aria-hidden="true"><use href="/assets/icons.svg#play"></use></svg></button>
+          <div class="recording-progress" dir="ltr"><time class="recording-elapsed">0:00</time><input type="range" min="0" max="60" step="0.1" aria-label="מיקום בהקלטה"><time class="recording-total">1:00</time></div>
+          <button class="icon-button recording-audio" type="button" aria-label="הפעל שמע"><svg aria-hidden="true"><use href="/assets/icons.svg#mute"></use></svg></button>
+        </div>
+        <section class="archive-day-rail" aria-label="ציר זמן יומי" hidden></section>
+        <div class="archive-media-bar">
+          <p class="archive-player-status" role="status"></p>
+          <p class="archive-download-status" role="status"></p>
+          <button type="button" class="button archive-download" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#download"></use></svg><span>הורדת קטע</span></button>
+        </div>
+      </section>
+      <aside class="review-navigation">
+        <form id="review-time-form">
+          <label for="review-camera">מצלמה</label>
+          <select id="review-camera" disabled></select>
+          <div class="review-date-time">
+            <label>תאריך<input type="date" id="review-date" required disabled></label>
+            <label>שעה<input type="time" id="review-time" step="1" required disabled></label>
+          </div>
+          <label id="review-occurrence-field" hidden>מופע השעה
+            <select id="review-occurrence">
+              <option value="0">המופע הראשון (שעון קיץ)</option>
+              <option value="1">המופע השני (שעון חורף)</option>
+            </select>
+          </label>
+          <button type="submit" class="button primary" id="review-show" disabled><svg aria-hidden="true"><use href="/assets/icons.svg#play"></use></svg>הצג בשעה שנבחרה</button>
+        </form>
+        <div class="review-position"><span>זמן צפייה</span><time id="review-position" dir="ltr">—</time></div>
+        <p id="review-message" role="status"></p>
+        <button type="button" class="button archive-gap-next" hidden>המשך להקלטה הבאה</button>
+        <section id="review-available" class="archive-time" hidden>
+          <div class="archive-time-header"><h3>שעות עם הקלטות במצלמה</h3></div>
+          <div class="archive-timeline" dir="ltr" role="group" aria-label="שעות עם הקלטות"></div>
+        </section>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>

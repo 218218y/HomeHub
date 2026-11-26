@@ -1,0 +1,15 @@
+{
+  "name": "camera-hub",
+  "private": true,
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "test:recordings": "node tests/recordings.cjs",
+    "test:smoke": "node tests/smoke.cjs",
+    "test:device-tools": "node tests/device-tools.cjs",
+    "test:background": "node tests/background.cjs",
+    "test:watchdog": "node tests/watchdog.cjs",
+    "test:integration": "npm run test:recordings && npm run test:smoke && npm run test:device-tools && npm run test:background"
+  },
+  "devDependencies": { "playwright": "1.65.1" }
+}

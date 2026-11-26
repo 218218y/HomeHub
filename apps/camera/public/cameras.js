@@ -1,0 +1,998 @@
+import { createMsePlayer } from './mse-player.js';
+import { attachZoom } from './video-zoom.js';
+import { bindMove, createArchive } from './camera-tools.js';
+import { checked } from './recording-player.js';
+import { claimArchive, watchArchives } from './archive-presence.js';
+
+const byId = id => document.getElementById(id);
+const grid = byId('camera-grid');
+const template = byId('camera-template');
+const cameraEdit = byId('camera-edit');
+let editedCamera;
+const devices = new Map();
+const storageKey = 'camera-hub.layout.v1';
+const columnOptions = new Set(['auto', '1', '2', '3', '4']);
+const streamTimeout = 22000;
+const policies = new Set(['balanced', 'keep', 'economy']);
+const defaultPreferences = () => ({ columns: 'auto', order: [], large: new Set(), policy: 'balanced', volume: 100,
+  resumeSelection: false, selected: new Set(), layouts: [] });
+const layoutLimit = 6;
+const preferences = readPreferences();
+let order = [];
+let focusId;
+let soundId;
+let dragId;
+let fullscreenId;
+let editing = false;
+let refreshing = false;
+let engineOffline = false;
+let catalogRetry;
+let pageActive = true;
+let queueTimer;
+let modulePromise;
+let moduleAttempt = 0;
+let archiveGroup;
+let archiveLiveId;
+let hiddenTimer;
+let backgroundPaused = false;
+let catalogOrder = [];
+let otherArchives = new Set();
+const archive = createArchive(byId('camera-archive'), camera => {
+  archiveGroup = camera?.features.group;
+  archiveLiveId = camera?.native && camera.live ? camera.id : undefined;
+  claimArchive(archiveGroup);
+  syncCameraSessions();
+}, camera => {
+  if (archiveLiveId !== camera.id) return;
+  archiveLiveId = undefined;
+  syncCameraSessions();
+});
+watchArchives(groups => {
+  if (groups.size === otherArchives.size && [...groups].every(group => otherArchives.has(group))) return;
+  otherArchives = groups;
+  syncCameraSessions();
+});
+
+function syncCameraSessions() {
+  for (const camera of devices.values()) {
+    if (isSuspended(camera) && camera.locating) {
+      camera.locating.abort();
+      camera.locating = undefined;
+    }
+    if (isSuspended(camera) && camera.player) {
+      if (isArchived(camera)) holdLastFrame(camera);
+      clearPlayback(camera, true);
+    } else {
+      const pauseForArchive = camera.id === archiveLiveId;
+      if (camera.native && camera.player && camera.archivePaused !== pauseForArchive) {
+        camera.archivePaused = pauseForArchive;
+        if (pauseForArchive) camera.player.video.pause();
+        else camera.player.resume();
+      }
+      updateTile(camera);
+    }
+  }
+  reconcile();
+}
+
+function holdLastFrame(camera) {
+  const video = camera.player.video;
+  if (!video.videoWidth || !video.videoHeight) return;
+  const frame = document.createElement('canvas');
+  frame.width = Math.min(640, video.videoWidth);
+  frame.height = Math.round(frame.width * video.videoHeight / video.videoWidth);
+  frame.className = 'ptz-preview';
+  frame.setAttribute('aria-hidden', 'true');
+  try {
+    frame.getContext('2d').drawImage(video, 0, 0, frame.width, frame.height);
+  } catch {
+    return;
+  }
+  camera.preview?.remove();
+  camera.preview = frame;
+  camera.layer.after(frame);
+}
+
+function isArchived(camera) {
+  const group = camera.features?.group;
+  return group !== undefined && (group === archiveGroup || otherArchives.has(group));
+}
+
+function isSuspended(camera) {
+  if (camera.id === archiveLiveId) return false;
+  if (isArchived(camera)) return true;
+  const solo = devices.get(fullscreenId || focusId);
+  if (solo && usesNative(solo) && samePhysical(camera, solo) && camera !== solo) return true;
+  return preferences.policy !== 'keep' && (backgroundPaused || archiveGroup !== undefined || Boolean(solo && camera !== solo));
+}
+
+function samePhysical(camera, other) {
+  return camera.features?.group && camera.features.group === other.features?.group;
+}
+
+function usesNative(camera) {
+  const expanded = camera.id === (fullscreenId || focusId);
+  return Boolean(expanded && camera.features?.move && camera.features.direct && !camera.nativeFailed && !camera.useWebRTC &&
+    (window.ManagedMediaSource || window.MediaSource));
+}
+
+function readPreferences() {
+  try {
+    const layout = JSON.parse(localStorage.getItem(storageKey));
+    return {
+      columns: columnOptions.has(layout?.columns) ? layout.columns : 'auto',
+      order: Array.isArray(layout?.order) ? layout.order.filter(id => typeof id === 'string') : [],
+      large: new Set(Array.isArray(layout?.large) ? layout.large : []),
+      policy: policies.has(layout?.policy) ? layout.policy : 'balanced',
+      volume: Number.isInteger(layout?.volume) && layout.volume >= 0 && layout.volume <= 100 ? layout.volume : 100,
+      resumeSelection: layout?.resumeSelection === true,
+      selected: new Set(Array.isArray(layout?.selected) ? layout.selected.filter(id => typeof id === 'string') : []),
+      layouts: Array.isArray(layout?.layouts) ? layout.layouts.filter(item =>
+        typeof item?.name === 'string' && item.name.trim().length && item.name.length <= 32 &&
+        columnOptions.has(item.columns) && Array.isArray(item.order) && Array.isArray(item.large) &&
+        item.order.every(id => typeof id === 'string') && item.large.every(id => typeof id === 'string')).slice(0, layoutLimit) : [],
+    };
+  } catch {
+    return defaultPreferences();
+  }
+}
+
+function savePreferences() {
+  try {
+    if (preferences.resumeSelection && devices.size) {
+      for (const camera of devices.values()) {
+        if (camera.wanted && !camera.focusAutoplay) preferences.selected.add(camera.layoutId);
+        else preferences.selected.delete(camera.layoutId);
+      }
+    }
+    localStorage.setItem(storageKey, JSON.stringify({
+      columns: preferences.columns,
+      order: order.length ? order.map(id => devices.get(id).layoutId) : preferences.order,
+      large: Array.from(preferences.large),
+      policy: preferences.policy,
+      volume: preferences.volume,
+      resumeSelection: preferences.resumeSelection,
+      selected: Array.from(preferences.selected),
+      layouts: preferences.layouts,
+    }));
+  } catch {
+    // Layout remains usable when browser storage is blocked.
+  }
+}
+
+function icon(button, name) {
+  button.querySelector('use').setAttribute('href', '/assets/icons.svg#' + name);
+}
+
+function label(button, text, name = '') {
+  button.title = text;
+  button.setAttribute('aria-label', name ? text + ' – ' + name : text);
+}
+
+function updateTile(camera) {
+  const { card, buttons, name, wanted, player, error, live } = camera;
+  if (camera.zoom) {
+    const expanded = camera.id === (fullscreenId || focusId);
+    if (!expanded && camera.zoomEnabled) camera.zoom.reset();
+    camera.zoomEnabled = expanded;
+    camera.layer.parentElement.classList.toggle('zoom-enabled', expanded);
+  }
+  const state = error ? 'error' : live ? 'live' : player || camera.retryTimer || camera.locating ? 'loading' : wanted ? 'waiting' : 'idle';
+  const stateLabels = {
+    error: 'החיבור נקטע', live: 'בשידור חי', loading: 'מתחבר…', waiting: 'ממתין לתצוגה', idle: 'מושהה',
+  };
+  card.dataset.state = state;
+  card.dataset.size = preferences.large.has(camera.layoutId) ? 'large' : 'regular';
+  camera.status.textContent = camera.locating ? 'בודק כתובת מצלמה…' : isArchived(camera) && wanted ? 'מושהה לצפייה בהקלטות'
+    : isSuspended(camera) && wanted ? 'מושהה זמנית' : error || stateLabels[state];
+  const showPad = Boolean(camera.features?.move && usesNative(camera));
+  if (camera.pad.hidden !== !showPad) {
+    camera.pad.hidden = !showPad;
+    camera.pad.querySelector('.ptz-status').textContent = '';
+  }
+  const disabled = !camera.native || !live;
+  for (const direction of camera.pad.querySelectorAll('button')) direction.disabled = disabled;
+  camera.caption.textContent = wanted ? 'השהה' : 'נגן';
+  icon(buttons.play, wanted ? 'pause' : 'play');
+  label(buttons.play, wanted ? 'השהה' : 'נגן', name);
+  buttons.retry.hidden = !wanted || !error;
+  label(buttons.retry, 'נסה לנגן שוב', name);
+  const hasSound = soundId === camera.id;
+  icon(buttons.sound, hasSound ? 'volume' : 'mute');
+  label(buttons.sound, hasSound ? 'השתק' : 'הפעל שמע', name);
+  buttons.sound.disabled = !live;
+  buttons.sound.setAttribute('aria-pressed', String(hasSound));
+  label(buttons.size, preferences.large.has(camera.layoutId) ? 'הקטן חלון' : 'הגדל חלון', name);
+  icon(buttons.size, preferences.large.has(camera.layoutId) ? 'narrow' : 'widen');
+  buttons.size.setAttribute('aria-pressed', String(preferences.large.has(camera.layoutId)));
+  label(buttons.focus, 'פתח מצלמה', name);
+  label(buttons.fullscreen, fullscreenId === camera.id ? 'צא ממסך מלא' : 'מסך מלא', name);
+  icon(buttons.fullscreen, fullscreenId === camera.id ? 'fullscreen-exit' : 'fullscreen');
+  if (player?.video) {
+    player.video.muted = !hasSound;
+    player.video.volume = preferences.volume / 100;
+  }
+}
+
+function updateToolbar() {
+  const all = Array.from(devices.values());
+  byId('start-all').disabled = engineOffline || !all.some(camera => !camera.wanted);
+  byId('stop-all').disabled = !all.some(camera => camera.wanted);
+  byId('refresh').disabled = refreshing;
+  byId('reorder').disabled = !all.length || !!focusId;
+  const index = order.indexOf(focusId);
+  byId('focus-previous').disabled = index <= 0;
+  byId('focus-next').disabled = index < 0 || index >= order.length - 1;
+  const focused = devices.get(focusId);
+  byId('retry-direct').hidden = !(focused?.features?.move && focused.nativeFailed);
+}
+
+function isDisplayed(camera) {
+  const soloId = fullscreenId || focusId;
+  return !document.hidden && (soloId ? soloId === camera.id : camera.inView);
+}
+
+function canStartPlayback(camera) {
+  return camera.wanted && !camera.recoveryBlocked && !camera.retryTimer && !camera.locating &&
+    !isArchived(camera) && !isSuspended(camera) && pageActive && !engineOffline && isDisplayed(camera);
+}
+
+function updatePlaybackTimer(camera) {
+  if (!camera.player || camera.live || camera.archivePaused || !isDisplayed(camera)) {
+    clearTimeout(camera.streamTimer);
+    camera.streamTimer = undefined;
+  } else if (!camera.streamTimer) {
+    const player = camera.player;
+    camera.streamTimer = setTimeout(() => {
+      camera.streamTimer = undefined;
+      if (isDisplayed(camera)) recoverPlayback(camera, player);
+    }, streamTimeout);
+  }
+}
+
+function clearPlayback(camera, preserveSound = false) {
+  const player = camera.player;
+  camera.player = null;
+  camera.native = false;
+  camera.archivePaused = false;
+  camera.live = false;
+  clearTimeout(camera.stallTimer);
+  clearTimeout(camera.stableTimer);
+  camera.stallTimer = undefined;
+  camera.stableTimer = undefined;
+  updatePlaybackTimer(camera);
+  if (!preserveSound && soundId === camera.id) soundId = undefined;
+  if (!preserveSound) {
+    camera.preview?.remove();
+    camera.preview = undefined;
+  }
+  if (player) {
+    player.ondisconnect();
+    player.remove?.();
+  }
+  updateTile(camera);
+}
+
+function retryAfter(camera, delay) {
+  clearTimeout(camera.retryTimer);
+  camera.retryTimer = setTimeout(() => {
+    camera.retryTimer = undefined;
+    reconcile();
+  }, delay);
+}
+
+function waitForCamera(camera) {
+  camera.error = 'השידור נותק. המערכת תנסה להתחבר שוב.';
+  retryAfter(camera, Math.min(60000, 15000 * 2 ** Math.min(2, Math.max(0, camera.retries - 3))));
+}
+
+function recoverPlayback(camera, player, failure) {
+  if (!camera.wanted || camera.player !== player) return;
+  if (isArchived(camera)) {
+    clearPlayback(camera, true);
+    return;
+  }
+  if (camera.native) {
+    camera.nativeFailed = true;
+    clearPlayback(camera, true);
+    retryAfter(camera, 500);
+    return;
+  }
+  if (failure === 'format' && !camera.useWebRTC && window.RTCPeerConnection) {
+    camera.useWebRTC = true;
+    clearPlayback(camera, true);
+    retryAfter(camera, 500);
+    return;
+  }
+  const delay = [750, 2000][camera.retries++];
+  if (delay) retryAfter(camera, delay);
+  else if (camera.features?.locate && Date.now() >= (camera.nextLocateAt ?? 0) && canStartPlayback(camera)) {
+    clearPlayback(camera, true);
+    void locateCamera(camera);
+    return;
+  } else waitForCamera(camera);
+  clearPlayback(camera, true);
+  reconcile();
+}
+
+async function locateCamera(camera) {
+  const controller = camera.locating = new AbortController();
+  camera.nextLocateAt = Date.now() + 120000;
+  updateTile(camera);
+  let signInError;
+  let changed = false;
+  try {
+    const response = await checked(fetch('/api/devices/' + camera.id + '/locate', {
+      method: 'POST', headers: { 'X-Camera-Action': 'locate' },
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(22000)]),
+    }));
+    ({ changed } = await response.json());
+  } catch (failure) {
+    if (failure.code === 'profileSignIn') signInError = failure.message;
+  } finally {
+    if (camera.locating === controller) {
+      camera.locating = undefined;
+      if (changed) {
+        camera.retries = 0;
+        camera.nativeFailed = false;
+        camera.useWebRTC = false;
+      } else if (signInError) {
+        camera.recoveryBlocked = true;
+        camera.error = signInError;
+      } else waitForCamera(camera);
+      updateTile(camera);
+      reconcile();
+    }
+  }
+}
+
+function loadPlayer() {
+  if (!modulePromise) {
+    modulePromise = import('/engine/video-rtc.js?load=' + moduleAttempt).then(({ VideoRTC }) => {
+      customElements.define('camera-stream', VideoRTC);
+    }).catch(error => {
+      moduleAttempt++;
+      modulePromise = undefined;
+      throw error;
+    });
+  }
+  return modulePromise;
+}
+
+async function mountPlayback(camera) {
+  camera.mounting = true;
+  try {
+    const Mse = !camera.useWebRTC && (window.ManagedMediaSource || window.MediaSource);
+    if (!Mse) await loadPlayer();
+    if (!devices.has(camera.id) || !canStartPlayback(camera)) return;
+    const native = usesNative(camera);
+    const url = native ? '/api/devices/' + camera.id + '/session?view=' + camera.owner : '/stream?id=' + camera.id;
+    const recover = failure => recoverPlayback(camera, player, failure);
+    const player = camera.player = Mse
+      ? createMsePlayer(Mse, camera.layer, url, () => isDisplayed(camera), recover, native)
+      : document.createElement('camera-stream');
+    camera.native = native;
+    if (!Mse) {
+      player.mode = 'webrtc';
+      player.pcConfig.iceServers = [];
+      player.visibilityCheck = false;
+      player.DISCONNECT_TIMEOUT = 0;
+      camera.layer.append(player);
+      player.video.controls = false;
+      player.video.muted = true;
+      player.src = url;
+    }
+    const { video } = player;
+    video.setAttribute('aria-label', camera.name);
+    const whenStalled = () => {
+      if (camera.player !== player || !camera.live || camera.stallTimer) return;
+      clearTimeout(camera.stableTimer);
+      camera.stableTimer = undefined;
+      camera.stallTimer = setTimeout(() => {
+        camera.stallTimer = undefined;
+        if (camera.player !== player) return;
+        camera.live = false;
+        updatePlaybackTimer(camera);
+        updateTile(camera);
+        updateToolbar();
+      }, 1600);
+    };
+    const whenPlaying = () => {
+      if (camera.player !== player) return;
+      camera.preview?.remove();
+      camera.preview = undefined;
+      clearTimeout(camera.stallTimer);
+      camera.stallTimer = undefined;
+      if (!camera.stableTimer && camera.retries) {
+        camera.stableTimer = setTimeout(() => {
+          camera.stableTimer = undefined;
+          camera.retries = 0;
+        }, 8000);
+      }
+      if (camera.live) return;
+      camera.live = true;
+      camera.error = undefined;
+      updatePlaybackTimer(camera);
+      updateTile(camera);
+      updateToolbar();
+    };
+    video.addEventListener('playing', whenPlaying);
+    video.addEventListener('timeupdate', () => {
+      if (!video.paused && !video.seeking && video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) whenPlaying();
+    });
+    video.addEventListener('waiting', whenStalled);
+    video.addEventListener('error', () => recover(video.error?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED ? 'format' : undefined));
+    updateTile(camera);
+  } catch {
+    if (canStartPlayback(camera)) recoverPlayback(camera, camera.player);
+  } finally {
+    camera.mounting = false;
+    reconcile();
+  }
+}
+
+function reconcile() {
+  for (const camera of devices.values()) {
+    if (camera.player && (!camera.wanted || !pageActive)) clearPlayback(camera);
+    else {
+      const displayed = isDisplayed(camera);
+      if (displayed && !camera.displayed && !camera.archivePaused) camera.player?.resume?.();
+      camera.displayed = displayed;
+      updatePlaybackTimer(camera);
+    }
+  }
+  updateToolbar();
+  if (queueTimer || !order.some(id => {
+    const camera = devices.get(id);
+    return canStartPlayback(camera) && !camera.player && !camera.mounting;
+  })) return;
+
+  queueTimer = setTimeout(() => {
+    queueTimer = undefined;
+    const camera = order.map(id => devices.get(id)).find(item =>
+      canStartPlayback(item) && !item.player && !item.mounting);
+    if (camera) void mountPlayback(camera);
+    reconcile();
+  }, 160);
+}
+
+function setWanted(camera, wanted, retry = false) {
+  if (wanted !== camera.wanted || retry) {
+    camera.locating?.abort();
+    camera.locating = undefined;
+    clearTimeout(camera.retryTimer);
+    camera.retryTimer = undefined;
+    camera.retries = 0;
+    camera.recoveryBlocked = false;
+    camera.error = undefined;
+    if (!wanted) {
+      camera.useWebRTC = false;
+      if (soundId === camera.id) soundId = undefined;
+      camera.preview?.remove();
+      camera.preview = undefined;
+    }
+  }
+  camera.wanted = wanted;
+  updateTile(camera);
+}
+
+function setFocus(id) {
+  const previous = focusId;
+  const leaving = devices.get(previous);
+  if (previous !== id && leaving?.focusAutoplay) {
+    leaving.focusAutoplay = false;
+    setWanted(leaving, false);
+  }
+  focusId = id;
+  if (id) {
+    const camera = devices.get(id);
+    camera.nativeFailed = false;
+    if (!camera.wanted) camera.focusAutoplay = true;
+    setWanted(camera, true);
+  }
+  byId('focus-bar').hidden = !id;
+  byId('reorder-hint').hidden = !editing || !!id;
+  grid.classList.toggle('is-focused', !!id);
+  renderOrder();
+  syncPresentation();
+  if (id) {
+    byId('leave-focus').focus({ preventScroll: true });
+    grid.scrollIntoView({ block: 'nearest' });
+  } else if (previous && devices.has(previous)) {
+    devices.get(previous).buttons.focus.focus();
+  }
+}
+
+function syncPresentation() {
+  for (const camera of devices.values()) {
+    if (!camera.player || camera.native === usesNative(camera)) continue;
+    if (camera.wanted) holdLastFrame(camera);
+    clearPlayback(camera, true);
+  }
+  syncCameraSessions();
+}
+
+async function toggleFullscreen(camera) {
+  try {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen();
+    } else {
+      if (focusId !== camera.id) camera.nativeFailed = false;
+      await camera.card.requestFullscreen();
+      setWanted(camera, true);
+      reconcile();
+    }
+  } catch {
+    setFocus(camera.id);
+  }
+}
+
+const observer = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    const camera = devices.get(entry.target.dataset.id);
+    if (camera) camera.inView = entry.isIntersecting;
+  }
+  reconcile();
+}, { threshold: 0.01 });
+
+function setPresentation(camera, { alias = '', room = '' }) {
+  camera.alias = alias;
+  camera.room = room;
+  camera.name = alias || camera.sourceName;
+  const title = camera.card.querySelector('h2');
+  title.textContent = title.title = camera.name;
+  label(camera.buttons.edit, 'עריכת שם וחדר', camera.name);
+  label(camera.buttons.archive, 'הקלטות מכרטיס הזיכרון', camera.name);
+  label(camera.buttons.previous, 'הזז לפני המצלמה הקודמת', camera.name);
+  label(camera.buttons.next, 'הזז אחרי המצלמה הבאה', camera.name);
+  updateTile(camera);
+}
+
+function editPresentation(camera) {
+  editedCamera = camera;
+  const rooms = [...new Set([...devices.values()].map(item => item.room).filter(Boolean))];
+  byId('camera-rooms').replaceChildren(...rooms.map(room => new Option(room)));
+  const alias = byId('camera-alias');
+  alias.value = camera.alias;
+  alias.placeholder = camera.sourceName;
+  byId('camera-room').value = camera.room;
+  byId('camera-edit-status').textContent = '';
+  cameraEdit.showModal();
+}
+
+byId('cancel-camera-edit').onclick = () => cameraEdit.close();
+byId('camera-edit-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const camera = editedCamera;
+  const save = event.currentTarget.querySelector('[type="submit"]');
+  const status = byId('camera-edit-status');
+  save.disabled = true;
+  status.textContent = '';
+  try {
+    const response = await checked(fetch('/api/cameras/' + camera.id + '/presentation', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'presentation' },
+      body: JSON.stringify({ alias: byId('camera-alias').value.trim(), room: byId('camera-room').value.trim() }),
+      signal: AbortSignal.timeout(5000),
+    }));
+    setPresentation(camera, await response.json());
+    renderOrder();
+    if (camera === editedCamera) cameraEdit.close();
+  } catch {
+    if (camera === editedCamera) status.textContent = 'השמירה נכשלה. נסו שוב.';
+  } finally { save.disabled = false; }
+});
+
+function buildCard(id, name, layoutId, presentation) {
+  const card = template.content.firstElementChild.cloneNode(true);
+  const camera = {
+    id, layoutId, sourceName: name.replaceAll('_', ' '), card, wanted: preferences.resumeSelection && preferences.selected.has(layoutId),
+    live: false, inView: false, player: null, retries: 0,
+    owner: crypto.randomUUID(),
+    pad: card.querySelector('.ptz-controls'),
+    layer: card.querySelector('.video-layer'),
+    status: card.querySelector('.status-text'),
+    caption: card.querySelector('.playback-caption'),
+    buttons: Object.fromEntries(Array.from(card.querySelectorAll('[data-action]'), button => [button.dataset.action, button])),
+  };
+  card.dataset.id = id;
+  setPresentation(camera, presentation);
+  if (!document.fullscreenEnabled) camera.buttons.fullscreen.hidden = true;
+  const { buttons } = camera;
+  buttons.edit.addEventListener('click', () => editPresentation(camera));
+  buttons.retry.addEventListener('click', () => {
+    setWanted(camera, true, true);
+    reconcile();
+  });
+  buttons.play.addEventListener('click', event => {
+    if (event.detail > 1) return;
+    camera.focusAutoplay = false;
+    setWanted(camera, !camera.wanted);
+    if (preferences.resumeSelection) savePreferences();
+    reconcile();
+  });
+  const screen = camera.layer.parentElement;
+  camera.zoom = attachZoom(screen, camera.layer, () => camera.zoomEnabled && camera.live);
+  if (document.fullscreenEnabled) {
+    screen.classList.add('fullscreen-gesture');
+    screen.addEventListener('dblclick', event => {
+      if (event.target.closest('button, .ptz-controls')) return;
+      event.preventDefault();
+      void toggleFullscreen(camera);
+    });
+  }
+  buttons.sound.addEventListener('click', () => {
+    const previous = devices.get(soundId);
+    soundId = soundId === id ? undefined : id;
+    if (previous) updateTile(previous);
+    updateTile(camera);
+  });
+  buttons.size.addEventListener('click', () => {
+    if (preferences.large.has(camera.layoutId)) preferences.large.delete(camera.layoutId);
+    else preferences.large.add(camera.layoutId);
+    savePreferences();
+    updateTile(camera);
+  });
+  buttons.focus.addEventListener('click', () => setFocus(focusId === id ? undefined : id));
+  buttons.fullscreen.addEventListener('click', () => void toggleFullscreen(camera));
+  bindMove(camera);
+  buttons.archive.addEventListener('click', () => {
+    if (fullscreenId === id && focusId !== id) setFocus(id);
+    void archive.open(camera);
+  });
+  buttons.previous.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) - 1]));
+  buttons.next.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) + 1]));
+  card.querySelector('.reorder-grip').addEventListener('dragstart', event => {
+    dragId = id;
+    event.dataTransfer.setData('text/plain', id);
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setDragImage(card, 25, 25);
+    card.classList.add('dragging');
+  });
+  card.addEventListener('dragend', () => {
+    dragId = undefined;
+    card.classList.remove('dragging');
+    grid.querySelectorAll('.drop-target').forEach(tile => tile.classList.remove('drop-target'));
+  });
+  card.addEventListener('dragover', event => {
+    if (dragId && dragId !== id) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      card.classList.add('drop-target');
+    }
+  });
+  card.addEventListener('dragleave', event => {
+    if (!card.contains(event.relatedTarget)) card.classList.remove('drop-target');
+  });
+  card.addEventListener('drop', event => {
+    event.preventDefault();
+    card.classList.remove('drop-target');
+    moveCamera(dragId, id);
+  });
+  updateTile(camera);
+  observer.observe(card);
+  return camera;
+}
+
+function renderOrder() {
+  const rooms = new Map();
+  const groupRooms = !focusId && !editing && order.some(id => devices.get(id).room);
+  const rows = [];
+  grid.querySelectorAll('.camera-room-heading').forEach(heading => heading.remove());
+  order.forEach((id, index) => {
+    const camera = devices.get(id);
+    camera.card.hidden = Boolean(focusId && id !== focusId);
+    if (groupRooms) {
+      if (!rooms.has(camera.room)) rooms.set(camera.room, []);
+      rooms.get(camera.room).push(camera.card);
+    } else rows.push(camera.card);
+    camera.buttons.previous.disabled = index === 0;
+    camera.buttons.next.disabled = index === order.length - 1;
+  });
+  for (const [room, cards] of rooms) {
+    const heading = document.createElement('h2');
+    heading.className = 'camera-room-heading';
+    heading.dir = 'auto';
+    heading.textContent = room || 'ללא חדר';
+    rows.push(heading, ...cards);
+  }
+  rows.forEach((card, index) => {
+    const reference = grid.children[index] || null;
+    if (card !== reference) {
+      if (card.parentElement === grid && typeof grid.moveBefore === 'function') {
+        grid.moveBefore(card, reference);
+      } else {
+        grid.insertBefore(card, reference);
+      }
+    }
+  });
+}
+
+function moveCamera(id, targetId) {
+  if (!devices.has(id) || !devices.has(targetId) || id === targetId) return;
+  const activeControl = document.activeElement;
+  const destination = order.indexOf(targetId);
+  order.splice(order.indexOf(id), 1);
+  order.splice(destination, 0, id);
+  savePreferences();
+  renderOrder();
+  if (activeControl instanceof HTMLButtonElement && activeControl.disabled) {
+    const { previous, next } = devices.get(id).buttons;
+    (activeControl === previous ? next : previous).focus();
+  }
+  byId('layout-announcement').textContent = devices.get(id).name + ' · מיקום ' + (destination + 1);
+}
+
+async function refreshCatalog() {
+  if (refreshing) return;
+  clearTimeout(catalogRetry);
+  catalogRetry = undefined;
+  refreshing = true;
+  const status = byId('catalog-status');
+  status.className = 'sr-only';
+  status.textContent = 'טוען רשימת מצלמות…';
+  byId('refresh').disabled = true;
+  try {
+    const response = await fetch('/api/cameras', { signal: AbortSignal.timeout(4500) });
+    if (!response.ok) throw new Error('Catalog request failed');
+    const { cameras } = await response.json();
+    engineOffline = false;
+    const previousOrder = order.length ? order.map(id => devices.get(id).layoutId) : preferences.order;
+    const available = new Set(cameras.map(camera => camera.id));
+    catalogOrder = [...available];
+    for (const [id, camera] of devices) {
+      if (available.has(id)) continue;
+      observer.unobserve(camera.card);
+      camera.locating?.abort();
+      clearTimeout(camera.retryTimer);
+      clearPlayback(camera);
+      camera.card.remove();
+      devices.delete(id);
+    }
+    for (const { id, name, layoutId = id, alias, room } of cameras) {
+      if (id !== layoutId && preferences.large.delete(id)) preferences.large.add(layoutId);
+      if (!devices.has(id)) {
+        const camera = buildCard(id, name, layoutId, { alias, room });
+        camera.card.hidden = !!focusId;
+        devices.set(id, camera);
+      } else {
+        const camera = devices.get(id);
+        camera.layoutId = layoutId;
+        camera.sourceName = name.replaceAll('_', ' ');
+        setPresentation(camera, { alias, room });
+      }
+    }
+    const byLayout = new Map(cameras.map(camera => [camera.layoutId ?? camera.id, camera.id]));
+    const ordered = previousOrder.map(key => byLayout.get(key) ?? key).filter(id => available.has(id));
+    order = Array.from(new Set([...ordered, ...available]));
+    renderOrder();
+    if (order.length) savePreferences();
+    try {
+      const options = await fetch('/api/device-capabilities', { signal: AbortSignal.timeout(4500) });
+      if (!options.ok) throw new Error('Device capabilities unavailable');
+      const features = new Map((await options.json()).devices.map(entry => [entry.id, entry]));
+      for (const camera of devices.values()) {
+        camera.features = features.get(camera.id);
+        camera.buttons.archive.hidden = !camera.features?.recordings;
+      }
+      syncPresentation();
+    } catch {
+      // Keep previously discovered capabilities when the optional request fails.
+    }
+    status.textContent = '';
+    if (focusId && !devices.has(focusId)) setFocus(undefined);
+    byId('empty').hidden = !!order.length;
+    byId('empty-title').textContent = 'אין ערוצים מוגדרים';
+    byId('empty-detail').textContent = 'לאחר הוספת מצלמות ל־go2rtc, רעננו את הרשימה.';
+  } catch {
+    engineOffline = true;
+    status.className = order.length ? 'workspace-note' : 'sr-only';
+    status.textContent = order.length ? 'go2rtc אינו זמין כרגע' : '';
+    byId('empty').hidden = !!order.length;
+    byId('empty-title').textContent = 'לא ניתן להתחבר ל־go2rtc';
+    byId('empty-detail').textContent = 'הפעילו את Start.cmd במחשב ונסו שוב.';
+  } finally {
+    refreshing = false;
+    if (engineOffline && pageActive && !document.hidden) catalogRetry = setTimeout(refreshCatalog, 15000);
+    reconcile();
+  }
+}
+
+byId('columns').value = preferences.columns;
+grid.dataset.columns = preferences.columns;
+byId('stream-policy').value = preferences.policy;
+byId('live-volume').value = preferences.volume;
+byId('resume-selection').checked = preferences.resumeSelection;
+byId('resume-selection').addEventListener('change', event => {
+  preferences.resumeSelection = event.target.checked;
+  if (!preferences.resumeSelection) preferences.selected.clear();
+  savePreferences();
+});
+byId('stream-policy').addEventListener('change', event => {
+  preferences.policy = event.target.value;
+  savePreferences();
+  syncVisibility();
+});
+byId('live-volume').addEventListener('input', event => {
+  preferences.volume = Number(event.target.value);
+  const camera = devices.get(soundId);
+  if (camera) updateTile(camera);
+});
+byId('live-volume').addEventListener('change', savePreferences);
+byId('reset-layout').addEventListener('click', () => {
+  preferences.columns = byId('columns').value = grid.dataset.columns = 'auto';
+  preferences.large.clear();
+  order = catalogOrder.filter(id => devices.has(id));
+  renderOrder();
+  for (const camera of devices.values()) updateTile(camera);
+  savePreferences();
+  byId('layout-announcement').textContent = 'הפריסה אופסה';
+});
+const layoutSelect = byId('saved-layouts');
+const layoutName = byId('layout-name');
+const deleteLayout = byId('delete-layout');
+function listLayouts(name = '') {
+  layoutSelect.replaceChildren(new Option('בחרו פריסה', ''),
+    ...preferences.layouts.map(layout => new Option(layout.name, layout.name)));
+  layoutSelect.value = name;
+  deleteLayout.disabled = !layoutSelect.value;
+}
+listLayouts();
+layoutSelect.addEventListener('change', () => {
+  const layout = preferences.layouts.find(item => item.name === layoutSelect.value);
+  deleteLayout.disabled = !layout;
+  if (!layout) return;
+  const byLayout = new Map([...devices.values()].map(camera => [camera.layoutId, camera.id]));
+  const sorted = layout.order.map(id => byLayout.get(id) ?? id).filter(id => devices.has(id));
+  order = [...new Set([...sorted, ...catalogOrder])];
+  preferences.columns = grid.dataset.columns = byId('columns').value = layout.columns;
+  preferences.large = new Set(layout.large);
+  renderOrder();
+  for (const camera of devices.values()) updateTile(camera);
+  savePreferences();
+  reconcile();
+});
+byId('save-layout').addEventListener('submit', event => {
+  event.preventDefault();
+  const name = layoutName.value.trim();
+  if (!name || !order.length) return;
+  if (preferences.layouts.length >= layoutLimit) {
+    layoutName.setCustomValidity('אפשר לשמור עד שש פריסות. מחקו פריסה כדי לשמור אחת חדשה.');
+  } else if (preferences.layouts.some(layout => layout.name === name)) {
+    layoutName.setCustomValidity('כבר קיימת פריסה בשם הזה.');
+  }
+  if (!layoutName.reportValidity()) return;
+  preferences.layouts.push({ name, columns: preferences.columns, order: order.map(id => devices.get(id).layoutId),
+    large: [...preferences.large] });
+  layoutName.value = '';
+  listLayouts();
+  savePreferences();
+  byId('layout-announcement').textContent = 'הפריסה נשמרה';
+});
+layoutName.addEventListener('input', () => layoutName.setCustomValidity(''));
+deleteLayout.addEventListener('click', () => {
+  preferences.layouts = preferences.layouts.filter(layout => layout.name !== layoutSelect.value);
+  layoutName.setCustomValidity('');
+  listLayouts();
+  savePreferences();
+  byId('layout-announcement').textContent = 'הפריסה השמורה נמחקה';
+});
+byId('check-service').addEventListener('click', async () => {
+  const status = byId('service-status');
+  const report = byId('save-service-report');
+  report.hidden = true;
+  status.hidden = false;
+  status.textContent = 'בודק שירותים…';
+  try {
+    const result = await fetch('/health', { signal: AbortSignal.timeout(4500) });
+    if (!result.ok) throw new Error('Camera Hub health is unavailable');
+    const health = await result.json();
+    const engine = !health.go2rtc.available ? 'go2rtc אינו זמין' : !health.go2rtc.streamsReadable
+      ? 'go2rtc פועל, רשימת הערוצים אינה זמינה' : 'go2rtc ' + health.go2rtc.version;
+    const issues = {
+      missingExecutable: 'מנוע ההקלטות חסר',
+      missingConfiguration: 'הגדרות המצלמות חסרות',
+      invalidConfiguration: 'מנוע ההקלטות לא הצליח לקרוא את ההגדרות',
+      inventoryUnavailable: 'מנוע ההקלטות לא השיב לבדיקת הקטלוג',
+      unverifiedBuild: 'גרסת מנוע ההקלטות אינה תואמת למניפסט',
+    };
+    const device = issues[health.device.issue] ?? 'מנוע ההקלטות זמין';
+    status.textContent = engine + ' · ' + device + ' · ' + health.device.sessions + ' חיבורים ישירים · ' +
+      health.device.processes + ' תהליכי מצלמות';
+    report.hidden = false;
+  } catch {
+    status.textContent = 'לא התקבל מענה מהשירות המקומי';
+  }
+});
+byId('columns').addEventListener('change', event => {
+  preferences.columns = event.target.value;
+  grid.dataset.columns = preferences.columns;
+  savePreferences();
+});
+byId('reorder').addEventListener('click', event => {
+  editing = !editing;
+  event.currentTarget.setAttribute('aria-pressed', String(editing));
+  event.currentTarget.title = editing ? 'סיום סידור מצלמות' : 'סידור מצלמות';
+  byId('reorder-hint').hidden = !editing;
+  grid.classList.toggle('is-editing', editing);
+  renderOrder();
+});
+byId('start-all').addEventListener('click', () => {
+  if (focusId) setFocus(undefined);
+  for (const camera of devices.values()) setWanted(camera, true);
+  if (preferences.resumeSelection) savePreferences();
+  reconcile();
+});
+byId('stop-all').addEventListener('click', () => {
+  for (const camera of devices.values()) {
+    camera.focusAutoplay = false;
+    setWanted(camera, false);
+  }
+  if (preferences.resumeSelection) savePreferences();
+  reconcile();
+});
+byId('leave-focus').addEventListener('click', () => setFocus(undefined));
+byId('focus-previous').addEventListener('click', () => setFocus(order[order.indexOf(focusId) - 1]));
+byId('focus-next').addEventListener('click', () => setFocus(order[order.indexOf(focusId) + 1]));
+byId('retry-direct').addEventListener('click', () => {
+  const camera = devices.get(focusId);
+  if (!camera) return;
+  camera.nativeFailed = false;
+  camera.useWebRTC = false;
+  clearTimeout(camera.retryTimer);
+  camera.retryTimer = undefined;
+  setWanted(camera, true, true);
+  syncPresentation();
+});
+byId('refresh').addEventListener('click', refreshCatalog);
+byId('try-again').addEventListener('click', refreshCatalog);
+function syncVisibility() {
+  clearTimeout(hiddenTimer);
+  backgroundPaused = false;
+  if (preferences.policy === 'economy' && document.hidden) {
+    hiddenTimer = setTimeout(() => {
+      if (!document.hidden || !pageActive) return;
+      backgroundPaused = true;
+      syncCameraSessions();
+    }, 60000);
+  }
+  syncCameraSessions();
+  if (document.hidden) {
+    clearTimeout(catalogRetry);
+    catalogRetry = undefined;
+  } else if (engineOffline) void refreshCatalog();
+}
+document.addEventListener('visibilitychange', syncVisibility);
+window.addEventListener('focus', () => {
+  for (const camera of devices.values()) {
+    if (isDisplayed(camera) && !camera.archivePaused) camera.player?.resume?.();
+  }
+});
+document.addEventListener('fullscreenchange', () => {
+  fullscreenId = document.fullscreenElement?.dataset.id;
+  syncPresentation();
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && focusId && !fullscreenId && !archive.active) setFocus(undefined);
+});
+window.addEventListener('pagehide', () => {
+  pageActive = false;
+  clearTimeout(hiddenTimer);
+  clearTimeout(catalogRetry);
+  catalogRetry = undefined;
+  clearTimeout(queueTimer);
+  queueTimer = undefined;
+  for (const camera of devices.values()) {
+    clearTimeout(camera.retryTimer);
+    camera.locating?.abort();
+    camera.locating = undefined;
+    camera.retryTimer = undefined;
+    camera.displayed = false;
+    if (camera.player) clearPlayback(camera);
+  }
+});
+window.addEventListener('pageshow', event => {
+  pageActive = true;
+  if (event.persisted) syncVisibility();
+});
+void refreshCatalog();
