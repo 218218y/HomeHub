@@ -2,6 +2,7 @@
 param([ValidatePattern('^\.update-[0-9a-f]{32}$')][string]$StageName, [string]$BundleDirectory)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
+. "$project/../../shared/powershell/InstallLocalHome.ps1"
 $python = Join-Path $project '.venv/Scripts/python.exe'
 $release = Join-Path $project 'dist/release'
 $buildLock = [Threading.Mutex]::new($false, 'Local\TadiranClimateBuild')
@@ -24,8 +25,7 @@ try {
     if (-not (Test-Path -LiteralPath $python)) { py -3 -m venv (Join-Path $project '.venv'); CheckExit }
     & $python -m pip install -r requirements.txt pyinstaller==6.22.3
     CheckExit
-    & $python -m pip install (Join-Path $project '../../shared/python/local_home')
-    CheckExit
+    Install-LocalHomePackage $python (Join-Path $project 'build')
     $version = & $python -c 'from backend.app import VERSION; print(VERSION)'
     CheckExit
     & npm.cmd ci --prefer-offline --no-audit --no-fund

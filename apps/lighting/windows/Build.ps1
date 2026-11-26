@@ -3,7 +3,7 @@ param([ValidatePattern('^\.update-[0-9a-f]{32}$')][string]$StageName, [string]$B
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$common = Join-Path $root '../../shared/python/local_home'
+. "$root/../../shared/powershell/InstallLocalHome.ps1"
 $python = Join-Path $root '.venv\Scripts\python.exe'
 $release = Join-Path $root 'dist'
 $work = Join-Path $root 'build'
@@ -26,8 +26,9 @@ try {
         python -m venv (Join-Path $root '.venv')
         if ($LASTEXITCODE) { throw 'Could not create the Python environment.' }
     }
-    & $python -m pip install -r (Join-Path $root 'requirements.txt') $common pyinstaller==6.22.3 pywin32==312
+    & $python -m pip install -r (Join-Path $root 'requirements.txt') pyinstaller==6.22.3 pywin32==312
     if ($LASTEXITCODE) { throw 'Could not install build dependencies.' }
+    Install-LocalHomePackage $python $work
     $version = & $python -c "import sys; sys.path.insert(0, sys.argv[1]); from run import VERSION; print(VERSION)" $root
     if ($LASTEXITCODE) { throw 'Could not read the application version.' }
     $arguments = @('--noconfirm', '--onedir', '--name', 'HomeLighting', '--paths', $root,
