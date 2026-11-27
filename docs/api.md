@@ -15,7 +15,7 @@
 | `POST /api/v1/system/backups` | יצירת גיבוי |
 | `POST /api/v1/system/backups/{backupId}/{id}/restore` | שחזור יישום מהגיבוי שנבחר |
 
-מערך `apps` מזוהה באמצעות `apiVersion: 1`. ערכי `status` הם `ready`, `degraded`, `starting`, `retrying`, `stopped`, `maintenance`, `conflict`, `missing` ו־`invalid`. `liveness` מתאר תגובה של המנוע, `readiness` מתאר מוכנות לשימוש, ו־`recovery` מציין מספר כשלי הפעלה ואת מועד הניסיון הבא. שדות אלה עשויים להיות ריקים. `active` ו־`previous` כוללים גרסה, מזהה בנייה, commit, האם מקור הבנייה כלל שינויים מקומיים ותאריך בנייה. למצלמות נוסף `dependency` עבור go2rtc.
+מערך `apps` מזוהה באמצעות `apiVersion: 1`. ערכי `status` הם `ready`, `degraded`, `starting`, `retrying`, `stopped`, `maintenance`, `conflict`, `missing` ו־`invalid`. `liveness` מתאר תגובה של המנוע, `readiness` מתאר מוכנות לשימוש, ו־`recovery` מציין מספר כשלי הפעלה ואת מועד הניסיון הבא. בדיקת בריאות שעברו יותר מ־15 שניות מאז בוצעה או כשל בקריאת בעלי הפורטים מחזירים מצב `degraded` לרכיב פועל וערכי בריאות לא ידועים. `active` ו־`previous` כוללים גרסה, מזהה בנייה, סכמת נתונים, commit, האם מקור הבנייה כלל שינויים מקומיים ותאריך בנייה. למצלמות נוסף `dependency` עבור go2rtc.
 
 פעולת תחזוקה שנכשלה במפקח עשויה להחזיר `errorCode` ו־`errorId` לצד השדה `error`. בקשה סינכרונית שנדחתה על ידי המפקח מחזירה HTTP 409. במשימה אסינכרונית הפרטים מופיעים בתוצאת המשימה, והמזהה זהה למזהה המשימה. דוח התמיכה כולל רשומות מצונזרות שניתן להתאים לפי המזהה.
 

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { createSocket } from 'node:dgram';
+import { once } from 'node:events';
 import { promises as fs } from 'node:fs';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
@@ -12,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { release, seal, sha256 } from '../platform/integrity.mjs';
 import { testCertificate } from './tls-fixture.mjs';
 import { testWorkspace } from './workspace.mjs';
+import { releaseSigner } from './release-signature-fixture.mjs';
 
 const source = fileURLToPath(new URL('..', import.meta.url));
 const distribution = resolve(process.env.HOMEHUB_TEST_DISTRIBUTION || source);
@@ -61,6 +63,84 @@ async function verifyWindowsPortOwners(platform) {
     }
   } finally { await Promise.all(open.map(socket => new Promise(resolve => socket.close(resolve)))); }
 }
+
+test('packaged publisher policy covers install, update, repair, rollback and portable restore', { timeout: 180000 }, async t => {
+  let close;
+  const workspace = await testWorkspace(t, 'lifecycle', () => close?.());
+  const bundle = join(workspace, 'distribution');
+  const packages = join(bundle, 'artifacts');
+  const data = join(workspace, 'data');
+  const install = join(workspace, 'install');
+  const env = { ...process.env, HOMEHUB_DATA: data, HOMEHUB_INSTALL: install, HOMEHUB_TEST_LOCAL_ONLY: '1' };
+  const options = { cwd: workspace, env, windowsHide: true };
+  const signer = await releaseSigner(workspace);
+  await fs.mkdir(packages, { recursive: true });
+  await fs.mkdir(data);
+  await fs.writeFile(join(data, 'release-publisher.sha256'), signer.pin);
+  await fs.writeFile(join(data, 'homehub.json'), JSON.stringify({ ports: await reserve(['hub']) }));
+  await fs.cp(join(distribution, 'scripts'), join(bundle, 'scripts'), { recursive: true });
+  await fs.copyFile(join(source, 'windows', 'DistributionTrust.cs'), join(bundle, 'scripts', 'DistributionTrust.cs'));
+  const namedPackages = {};
+  for (const component of ['platform', 'hub']) {
+    const original = await artifact(component);
+    const record = await release(original, component);
+    const name = component + '-' + record.buildId;
+    const folder = join(packages, name);
+    await fs.cp(original, folder, { recursive: true });
+    await signer.sign(join(folder, 'release.json'));
+    await fs.writeFile(join(packages, component + '.latest'), name);
+    namedPackages[component] = { name, folder, record };
+  }
+  const ps = (script, ...args) => exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+    '-File', join(bundle, 'scripts', script + '.ps1'), ...args, '-PackagesOnly'], options);
+  const platform = join(install, 'runtime', namedPackages.platform.record.buildId);
+  const cli = async (command, ...args) => JSON.parse((await exec(join(platform, 'node.exe'), ['--no-warnings',
+    join(platform, 'cli.mjs'), command, ...args], options)).stdout);
+  close = async () => {
+    await cli('shutdown').catch(() => {});
+    await cli('wait-exit').catch(() => {});
+  };
+  await ps('Install', 'hub');
+  await fs.access(join(data, 'release-production'));
+  assert.equal((await cli('status')).apps[0].status, 'ready');
+
+  const unsigned = await artifact('hub');
+  for (const command of ['install', 'update', 'repair']) {
+    await assert.rejects(cli(command, 'hub', unsigned), /publisher verification/);
+  }
+  const unsignedPlatform = join(packages, 'platform-' + id());
+  await fs.cp(namedPackages.platform.folder, unsignedPlatform, { recursive: true });
+  await fs.unlink(join(unsignedPlatform, 'release.json.p7s'));
+  await fs.writeFile(join(packages, 'platform.latest'), 'platform-' + unsignedPlatform.split('platform-').at(-1));
+  await assert.rejects(ps('Update', 'platform'), /signature is missing/);
+  await fs.writeFile(join(packages, 'platform.latest'), namedPackages.platform.name);
+
+  const next = join(workspace, 'signed-hub');
+  await fs.cp(namedPackages.hub.folder, next, { recursive: true });
+  await seal(next, { ...namedPackages.hub.record, buildId: id() });
+  await signer.sign(join(next, 'release.json'));
+  const updated = await cli('update', 'hub', next);
+  const original = await cli('rollback', 'hub');
+  assert.equal(original.buildId, namedPackages.hub.record.buildId);
+  const previousSignature = join(install, 'releases', 'hub', updated.buildId, 'release.json.p7s');
+  const previousBytes = await fs.readFile(previousSignature);
+  await fs.unlink(previousSignature);
+  try { await assert.rejects(cli('rollback', 'hub'), /publisher verification/); }
+  finally { await fs.writeFile(previousSignature, previousBytes); }
+
+  const { id: backup } = await cli('backup-portable', 'hub');
+  const backupFolder = join(data, 'backups', backup);
+  assert.deepEqual((await cli('restore-portable', 'hub', backup)).restored, ['hub']);
+  await fs.unlink(join(backupFolder, 'releases', 'hub', 'release.json.p7s'));
+  const backupManifest = JSON.parse(await fs.readFile(join(backupFolder, 'backup.json'), 'utf8'));
+  await seal(backupFolder, backupManifest, 'backup.json');
+  await assert.rejects(cli('restore-portable', 'hub', backup), /publisher verification/);
+
+  const policy = join(data, 'release-publisher.sha256');
+  await fs.unlink(policy);
+  try { await assert.rejects(cli('update', 'hub', unsigned), /publisher verification/); }
+  finally { await fs.writeFile(policy, signer.pin); }
+});
 
 test('Windows release lifecycle in an isolated installation', { timeout: 1200000 }, async t => {
   await t.test('resolve TCP and UDP port owners for IPv4 and IPv6 with Windows IP Helper', async () => {
@@ -368,6 +448,53 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     assert.ok((await cli('backups')).some(item => item.id === backup));
   });
 
+  await t.test('an external backup holder excludes concurrent supervisor backup operations', async () => {
+    const executable = join(await platform(), 'HomeHub-Job.exe');
+    const holder = spawn(executable, ['--backup-lock'], { env, windowsHide: true });
+    const closed = once(holder, 'close');
+    try {
+      const message = await Promise.race([
+        once(holder.stdout, 'data').then(([output]) => output.toString().trim()),
+        closed.then(([code]) => { throw new Error('The backup lock fixture exited with ' + code); }),
+      ]);
+      assert.equal(message, 'ready');
+      await assert.rejects(cli('backup', 'hub'), /Another backup operation is in progress/);
+    } finally { holder.stdin.end(); await closed; }
+    assert.ok((await cli('backup', 'hub')).id);
+  });
+
+  await t.test('backup rejects a missing active SQLite file without publishing a new backup', async () => {
+    await cli('stop', 'switcher');
+    const { active } = await state('switcher');
+    const sqlite = join(data, 'apps', 'switcher', active.generation, 'switcher.sqlite3');
+    const saved = sqlite + '.fixture';
+    await fs.rename(sqlite, saved);
+    try {
+      const before = await cli('backups');
+      await assert.rejects(cli('backup', 'switcher'), /required component database/);
+      assert.deepEqual(await cli('backups'), before);
+    } finally {
+      await fs.rename(saved, sqlite);
+      await cli('start', 'switcher');
+    }
+  });
+
+  await t.test('restore restores each original state if a later component fails', async () => {
+    const names = ['hub', 'switcher'];
+    const original = await Promise.all(names.map(state));
+    const { id: sourceBackup } = await cli('backup', 'all');
+    const idValue = id();
+    const fixture = join(data, 'backups', idValue);
+    await fs.cp(join(data, 'backups', sourceBackup), fixture, { recursive: true });
+    const { files, ...manifest } = JSON.parse(await fs.readFile(join(fixture, 'backup.json'), 'utf8'));
+    await fs.writeFile(join(fixture, 'switcher', 'switcher.sqlite3'), 'invalid sqlite fixture');
+    await seal(fixture, { ...manifest, id: idValue, apps: names.map(name => manifest.apps.find(app => app.id === name)) }, 'backup.json');
+    await assert.rejects(cli('restore', 'all', idValue), /Activation failed/);
+    assert.deepEqual(await Promise.all(names.map(state)), original);
+    assert.equal((await status('hub')).status, 'ready');
+    await assert.rejects(fs.access(join(data, 'state', 'system-restore.json')), { code: 'ENOENT' });
+  });
+
   await t.test('preserve Dreame shortcuts when updating a stopped component, with backup and recovery', async () => {
     await cli('stop', 'dreame');
     const prior = await state('dreame');
@@ -523,6 +650,27 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     await assert.rejects(fs.access(journal), { code: 'ENOENT' });
     assert.ok((await cli('events')).some(item => item.id === 'hub' &&
       item.action === 'recovery' && item.outcome === 'previousStateKept'));
+  });
+
+  await t.test('a new supervisor reverts a partially committed restore before restarting components', async () => {
+    const prior = await Promise.all(['hub', 'lighting'].map(state));
+    const entries = ['hub', 'lighting'].map((name, index) => ({ id: name, before: prior[index],
+      candidate: { buildId: prior[index].active.buildId, generation: id() } }));
+    const journal = join(data, 'state', 'system-restore.json');
+    const before = await cli('status');
+    await fs.writeFile(journal, JSON.stringify({ format: 1, entries }));
+    await fs.writeFile(join(data, 'state', 'hub.json'), JSON.stringify({
+      ...prior[0], active: entries[0].candidate, previous: prior[0].active,
+    }));
+    process.kill(before.supervisorProcessId);
+    await waitFor(async () => {
+      const next = await cli('status').catch(() => null);
+      return next && before.supervisorProcessId !== next.supervisorProcessId &&
+        next.apps.find(app => app.id === 'hub').status === 'ready';
+    });
+    assert.deepEqual(await Promise.all(['hub', 'lighting'].map(state)), prior);
+    await assert.rejects(fs.access(journal), { code: 'ENOENT' });
+    assert.ok((await cli('events')).some(item => item.id === 'hub' && item.outcome === 'restoreReverted'));
   });
 
   let portable, encryptedBackup;

@@ -2,7 +2,8 @@ import { promises as fs } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { codeDir, data, exists, generation, install, local, optional, pipe, registry as loadRegistry, runtime, safeId, stateDir } from './paths.mjs';
-import { release as verifyRelease, verify } from './integrity.mjs';
+import { verify } from './integrity.mjs';
+import { trustedRelease as verifyRelease } from './release-trust.mjs';
 import { alive, assertFree, health, isolatedRegistry, listeners, startGroup, stopGroup, verifyStable, waitHealthy } from './processes.mjs';
 import { legacySource, recoverShortcuts, shortcutFiles, snapshotData } from './data.mjs';
 import { rpcServer } from './rpc.mjs';
@@ -11,8 +12,10 @@ import { listenGateway } from './gateway.mjs';
 import { gatewayHost } from './gateway-host.mjs';
 import { lanPage } from './gateway-policy.mjs';
 import { operations } from './operations.mjs';
-import { automaticBackups, backupPolicy, freeMiB, pruneAutomatic } from './backup-policy.mjs';
-import { backupAccount, backupRoot, listBackups, writeBackup } from './backup-store.mjs';
+import { automaticBackups, backupPolicy, freeMiB } from './backup-policy.mjs';
+import { backupAccount, backupRoot, listBackups, manageBackups } from './backup-store.mjs';
+import { requireDataSchema } from './data-schema.mjs';
+import { beginRestore, finishRestore, recoverRestore } from './restore-journal.mjs';
 import { processEvents } from './diagnostics.mjs';
 import { fault, faults, publicFault, recordFault } from './faults.mjs';
 import { recoveryDecision } from './recovery-policy.mjs';
@@ -27,7 +30,6 @@ const groups = new Map();
 const busy = new Map();
 const retry = new Map();
 const checked = new Map();
-const restoring = new Map();
 const idValue = () => crypto.randomUUID().replaceAll('-', '');
 let shuttingDown = false;
 let lanAccess;
@@ -42,8 +44,14 @@ function rejected(message) {
 }
 async function reportFailure(error, action, component, id) {
   const record = fault(error, action, component, id);
-  await recordFault(record).catch(() => {});
-  return publicFault(error, record);
+  const result = publicFault(error, record);
+  try { await recordFault(record); }
+  catch {
+    await event('system', 'diagnostics', 'faultJournalUnavailable').catch(() => {});
+    result.error = (error.expose ? error.message + ' ' : 'Operation failed. ') + 'The diagnostics journal is unavailable.';
+    delete result.errorId;
+  }
+  return result;
 }
 function validate(id) {
   if (!ids.includes(id)) throw rejected('Unknown component');
@@ -76,7 +84,8 @@ async function describe(id, rows) {
   const group = groups.get(id);
   const check = checked.get(id);
   const port = registry.ports[id];
-  const occupant = rows.find(row => row.protocol === 'TCP' && row.port === port);
+  const occupant = rows?.find(row => row.protocol === 'TCP' && row.port === port);
+  const fresh = check && Date.now() - Date.parse(check.time) <= 15000;
   const processId = alive(group?.app) ? group.app.pid : null;
   const active = current && await metadata(codeDir(id, current.active.buildId)).catch(() => null);
   const previous = current?.previous && await metadata(codeDir(id, current.previous.buildId)).catch(() => null);
@@ -86,27 +95,28 @@ async function describe(id, rows) {
   else if (busy.has(id) && busy.get(id) !== 'reconcile') status = 'maintenance';
   else if (occupant && occupant.pid !== processId) status = 'conflict';
   else if (current?.desired === 'stopped') status = 'stopped';
-  else if (alive(group?.app)) status = check?.ready ? 'ready' : 'degraded';
+  else if (alive(group?.app)) status = rows && fresh && check.ready ? 'ready' : 'degraded';
   else if (retry.has(id)) status = 'retrying';
   else if (current) status = 'starting';
   if (status === 'conflict') reason = 'portConflict';
   else if (status === 'retrying') reason = retry.get(id).reason;
-  else if (status === 'degraded') reason = check?.reason || 'waitingForHealth';
+  else if (status === 'degraded') reason = !rows ? 'networkOwnershipUnavailable' : check && !fresh
+    ? 'healthStatusExpired' : check?.reason || 'waitingForHealth';
   return {
     id, label: spec.label, url: local(port) + spec.page, port, status, reason,
     desired: current?.desired || null, processId, active, previous: previous || null,
     checkedAt: check?.time || null, startedAt: group?.startedAt || null,
-    liveness: check?.live ?? null, readiness: check?.ready ?? null,
+    liveness: rows && fresh ? check.live ?? null : null, readiness: rows && fresh ? check.ready ?? null : null,
     recovery: retry.has(id) ? { failures: retry.get(id).failures,
       nextAttemptAt: !processId ? new Date(retry.get(id).next).toISOString() : null } : null,
     ...(id === 'camera' && { dependency: { id: 'go2rtc', port: registry.ports.go2rtc,
       version: registry.go2rtc.version, processId: alive(group?.engine) ? group.engine.pid : null,
-      ready: check?.engine === true && !!alive(group?.engine) } }),
+      ready: Boolean(rows && fresh && check.engine === true && alive(group?.engine)) } }),
   };
 }
 
 async function status() {
-  const rows = await listeners();
+  const rows = await listeners().catch(() => null);
   return { apiVersion: 1, platformBuildId, supervisorProcessId: process.pid, lan: lan.status(), automaticBackup: backupScheduler,
     apps: await Promise.all(ids.map(id => describe(id, rows))) };
 }
@@ -140,7 +150,7 @@ const lan = gatewayHost(async requested => {
   listenGateway({ ...settings, homeOrigin: local(registry.ports.hub) }, data, lanAccess, {
     target: lanTarget,
     status: async permitted => {
-      const rows = await listeners();
+      const rows = await listeners().catch(() => null);
       return Promise.all(permitted.map(async id => {
         const { label, status } = await describe(id, rows);
         return { id, label, status, available: status === 'ready' && Boolean(lanTarget(id)), url: lanPage(id) };
@@ -195,7 +205,12 @@ async function supervisorTick() {
       if (!current || current.desired !== 'running') return;
       const group = groups.get(id);
       if (alive(group?.app) && (id !== 'camera' || alive(group.engine))) {
-        const result = await health(id, registry, group, await (rows ??= listeners()));
+        const owners = await (rows ??= listeners().catch(() => null));
+        if (!owners) {
+          checked.set(id, { live: null, ready: null, reason: 'networkOwnershipUnavailable', time: new Date().toISOString() });
+          return;
+        }
+        const result = await health(id, registry, group, owners);
         checked.set(id, { ...result, time: new Date().toISOString() });
         if (result.ready) {
           group.stableSince ??= Date.now();
@@ -236,7 +251,10 @@ function startupReason(error) {
 }
 
 async function copyRelease(id, source) {
-  const record = await verifyRelease(source, id).catch(() => { throw rejected('Package integrity verification failed'); });
+  const record = await verifyRelease(source, id).catch(error => {
+    if (error.expose) throw error;
+    throw rejected('Package integrity verification failed');
+  });
   const destination = codeDir(id, record.buildId);
   if (!await exists(destination)) {
     const stage = destination + '.stage-' + idValue();
@@ -259,7 +277,10 @@ async function repair(id, source) {
   return exclusive([id], 'repair', async () => {
     const current = await state(id);
     if (!current) throw rejected('Component is missing');
-    const record = await verifyRelease(source, id).catch(() => { throw rejected('Repair package integrity verification failed'); });
+    const record = await verifyRelease(source, id).catch(error => {
+      if (error.expose) throw error;
+      throw rejected('Repair package integrity verification failed');
+    });
     if (current.active.buildId !== record.buildId) throw rejected('Repair requires the package for the active build ID');
     const destination = codeDir(id, record.buildId);
     const installed = await verifyRelease(destination, id).catch(() => null);
@@ -361,6 +382,8 @@ async function update(id, source, requireInstalled) {
     }
     const record = await copyRelease(id, source);
     if (current?.active.buildId === record.buildId) return { unchanged: true, buildId: record.buildId };
+    const sourceManifest = current ? await metadata(codeDir(id, current.active.buildId)) : record;
+    requireDataSchema(registry.apps[id], sourceManifest, record);
     const candidate = { buildId: record.buildId, generation: idValue() };
     if (record.offlinePreflight !== 1 || current?.desired === 'running') {
       const smoke = { ...candidate, generation: idValue() };
@@ -407,6 +430,7 @@ async function rollback(id, mode) {
     const current = await state(id);
     if (!current?.previous) throw rejected('No previous release is available');
     const record = await verifyRelease(codeDir(id, current.previous.buildId), id);
+    requireDataSchema(registry.apps[id], record);
     const candidate = { buildId: current.previous.buildId, generation: idValue() };
     if (mode === 'code-only') {
       const active = await verifyRelease(codeDir(id, current.active.buildId), id);
@@ -414,7 +438,7 @@ async function rollback(id, mode) {
         throw rejected('Code-only rollback requires matching declared data schemas and offline preflight');
       }
     }
-    const point = await writeBackup(registry, [id]);
+    const point = await manageBackups(backups => backups.create(registry, [id]));
     const snapshot = mode === 'code-only' ? current.active : current.previous;
     await transition(id, current, candidate, record, generation(id, snapshot.generation));
     await event(id, 'rollback', 'ready');
@@ -442,13 +466,13 @@ async function scheduleBackup() {
       nextBackupCheck = Date.now() + 5000;
       return;
     }
-    await exclusive(ids, 'backup-auto', async () => {
+    await exclusive(ids, 'backup-auto', () => manageBackups(async backups => {
       backupScheduler = { status: 'running' };
-      const saved = await writeBackup(registry, ids, false, true);
-      const removed = await pruneAutomatic(backupRoot, automaticPolicy.keep, id => restoring.has(id));
+      const saved = await backups.create(registry, ids, false, true);
+      const removed = await backups.prune(automaticPolicy.keep);
       backupScheduler = { status: 'scheduled', lastBackupId: saved.id, removed: removed.length,
         nextAt: new Date(Date.parse(saved.createdAt) + automaticPolicy.intervalHours * 3600000).toISOString() };
-    });
+    }));
   } catch {
     backupScheduler = { status: 'failed' };
     await event('system', 'backup-auto', 'failed').catch(() => {});
@@ -457,29 +481,20 @@ async function scheduleBackup() {
 
 async function restore(id, backupId, portable = false) {
   if (!safeId(backupId)) throw rejected('Invalid backup ID');
-  return withBackupInUse(backupId, () => restoreBackup(id, backupId, portable));
+  if (id !== 'all') validate(id);
+  return exclusive(id === 'all' ? ids : [id], 'restore', () => manageBackups(backups => restoreBackup(id, backupId, portable, backups)));
 }
 
-async function withBackupInUse(backupId, action) {
-  restoring.set(backupId, (restoring.get(backupId) || 0) + 1);
-  try { return await action(); }
-  finally {
-    const remaining = restoring.get(backupId) - 1;
-    if (remaining) restoring.set(backupId, remaining);
-    else restoring.delete(backupId);
-  }
-}
-
-async function restoreBackup(id, backupId, portable) {
+async function restoreBackup(id, backupId, portable, backups) {
   const directory = join(backupRoot, backupId);
   const record = await verify(directory, 'backup.json', entry =>
     entry.id === backupId && entry.format === (portable ? 2 : 1) && Array.isArray(entry.apps))
     .catch(() => { throw rejected('Backup integrity verification failed'); });
   const targets = id === 'all' ? record.apps.map(item => item.id) : [id];
-  const restored = [];
   for (const name of targets) validate(name);
   if (!targets.length || new Set(targets).size !== targets.length) throw rejected('Invalid backup component list');
-  return exclusive(targets, 'restore', async () => {
+  if (portable) await verifyRelease(join(directory, 'platform'), 'platform');
+  {
     const plan = [];
     for (const name of targets) {
       const snapshot = record.apps.find(app => app.id === name);
@@ -494,31 +509,33 @@ async function restoreBackup(id, backupId, portable) {
       const packageDir = portable ? join(directory, 'releases', name) : codeDir(name, snapshot.buildId);
       const verified = await verifyRelease(packageDir, name);
       if (verified.buildId !== snapshot.buildId) throw rejected('Release ID differs from the backup manifest');
-      plan.push({ name, current, verified, packageDir, dropSession });
+      requireDataSchema(registry.apps[name], verified, snapshot);
+      plan.push({ name, current, verified, packageDir, dropSession, candidate: { buildId: verified.buildId, generation: idValue() } });
     }
     const installed = plan.filter(item => item.current).map(item => item.name);
-    const point = installed.length ? await writeBackup(registry, installed) : null;
+    const point = installed.length ? await backups.create(registry, installed) : null;
     if (portable) {
       for (const item of plan) await copyRelease(item.name, item.packageDir);
     }
-    const reauthenticate = [];
-    for (const item of plan) {
-      const { name, current, verified, dropSession } = item;
-      try {
-        await transition(name, current, { buildId: verified.buildId, generation: idValue() }, verified, join(directory, name), {
+    await beginRestore(plan.map(({ name, current, candidate }) => ({ id: name, before: current, candidate })));
+    try {
+      for (const { name, current, verified, dropSession, candidate } of plan) {
+        await transition(name, current, candidate, verified, join(directory, name), {
           desired: 'stopped',
           prepare: dropSession ? target => fs.rm(join(target, 'session.dpapi'), { force: true }) : undefined,
         });
-        if (dropSession) reauthenticate.push(name);
-        await event(name, 'restore', 'ready');
-        restored.push(name);
-      } catch (error) {
-        if (!restored.length) throw error;
-        throw rejected('Restore stopped at ' + name + '. Completed components: ' + restored.join(', '));
       }
+      await finishRestore();
+    } catch (error) {
+      await recoverRestore(ids, stop, async (name, before) => {
+        if (before?.desired === 'running') await start(name, before.active).catch(() => fail(name, 'rollbackRestartFailed'));
+      });
+      throw error;
     }
-    return { restored, safetyBackupId: point?.id ?? null, reauthenticate };
-  });
+    await Promise.all(targets.map(name => event(name, 'restore', 'ready').catch(() => {})));
+    return { restored: targets, safetyBackupId: point?.id ?? null,
+      reauthenticate: plan.filter(item => item.dropSession).map(item => item.name) };
+  }
 }
 
 async function migrate(id, sourcePackage, sourceDirectory, engineConfig) {
@@ -637,7 +654,7 @@ async function dispatch(command, args, mode) {
       if (id !== 'all') validate(id);
       {
         const targets = id === 'all' ? ids : [id];
-        return exclusive(targets, 'backup', () => writeBackup(registry, targets, command === 'backup-portable'));
+        return exclusive(targets, 'backup', () => manageBackups(backups => backups.create(registry, targets, command === 'backup-portable')));
       }
     case 'restore': return restore(id, value);
     case 'restore-portable': return restore(id, value, true);
@@ -657,6 +674,7 @@ async function dispatch(command, args, mode) {
 }
 
 await init();
+for (const id of await recoverRestore(ids)) await event(id, 'recovery', 'restoreReverted').catch(() => {});
 try {
   automaticPolicy = backupPolicy(await optional(join(data, 'backup-policy.json'), null));
   if (automaticPolicy) backupScheduler = { status: 'waiting' };

@@ -1,6 +1,6 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { isIPv4 } from 'node:net';
+import { readSettings, serialSettings, writeSettings } from './settings-file.mjs';
 
 export function privateAddress(value) {
   if (!isIPv4(value)) return false;
@@ -8,14 +8,14 @@ export function privateAddress(value) {
   return a === 10 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168;
 }
 
-function addressKey(source) {
+export function addressKey(source) {
   return createHash('sha256').update(JSON.stringify([source.did, source.model, source.host])).digest('hex');
 }
 
 // Change only the host. Keep the account, stream options and lens encoded in
 // the source that go2rtc is actually using.
 export function replacementSource(source, stream, desired, known = source.host) {
-  if (!source.singleSource || stream?.producers?.length !== 1 || !privateAddress(desired)) return null;
+  if (!source.singleSource || stream?.producers?.length !== 1 || (desired !== source.host && !privateAddress(desired))) return null;
   try {
     const url = new URL(stream.producers[0].url);
     const channel = url.searchParams.get('channel');
@@ -59,17 +59,20 @@ export async function restoreCameraAddresses(entries, read, update) {
   return Boolean(after && entries.every(entry => producerMatches(after[entry.name], entry.previous)));
 }
 
-export async function applyCameraAddress(configured, streams, target, host, known, update, read, persist) {
+export async function applyCameraAddress(configured, streams, target, host, known, update, read, persist, journal) {
   const replacements = [];
+  const channels = [];
   for (const [name, source] of configured) {
     if (source.did !== target.did || source.model !== target.model) continue;
     if (source.host !== target.host || !source.singleSource) throw new Error('Cannot update all channels for this camera');
     const state = streams[name];
     const replacement = replacementSource(source, state, host, known);
     if (!replacement) throw new Error('Cannot update all channels for this camera');
+    channels.push(name);
     if (replacement.changed) replacements.push({ name, url: replacement.url, previous: state.producers[0].url });
   }
   const attempted = [];
+  if (replacements.length) await journal?.begin(channels);
   try {
     for (const entry of replacements) {
       attempted.push(entry);
@@ -82,50 +85,37 @@ export async function applyCameraAddress(configured, streams, target, host, know
     await persist?.();
   } catch (error) {
     if (attempted.length && !await restoreCameraAddresses(attempted, read, update)) throw new CameraAddressRollbackError(attempted, error);
+    if (replacements.length) await journal?.finish();
     throw error;
   }
+  if (replacements.length) await journal?.finish();
   return replacements.length > 0;
 }
 
 export function cameraAddresses(directory) {
   const filename = new URL('camera-addresses.json', directory);
   async function load() {
-    let text;
-    try { text = await readFile(filename, 'utf8'); }
-    catch (error) { return error.code === 'ENOENT' ? { values: new Map() } : { issue: 'addressSettingsUnreadable' }; }
     try {
-      const data = JSON.parse(text);
-      if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error();
+      const data = await readSettings(filename);
       const entries = Object.entries(data);
-      if (entries.some(([key, host]) => !/^[0-9a-f]{64}$/.test(key) || !privateAddress(host))) throw new Error();
+      if (entries.some(([key, host]) => !/^[0-9a-f]{64}$/.test(key) || !privateAddress(host))) throw new SyntaxError();
       return { values: new Map(entries) };
-    } catch { return { issue: 'addressSettingsInvalid' }; }
+    } catch (error) { return { issue: error instanceof SyntaxError ? 'addressSettingsInvalid' : 'addressSettingsUnreadable' }; }
   }
-  let previous = Promise.resolve();
+  const write = serialSettings();
   return {
     async get(source) { return (await load()).values?.get(addressKey(source)); },
     async issue() { return (await load()).issue ?? null; },
     save(source, host) {
-      const operation = previous.then(async () => {
+      return write(async () => {
         const { values, issue } = await load();
         if (issue) throw new Error(issue);
         if (!privateAddress(host)) throw new Error('Invalid private camera address');
         const key = addressKey(source);
         if (host === source.host) values.delete(key);
         else values.set(key, host);
-        await mkdir(directory, { recursive: true, mode: 0o700 });
-        const temporary = new URL('camera-addresses-' + randomUUID() + '.tmp', directory);
-        try {
-          const handle = await open(temporary, 'wx', 0o600);
-          try { await handle.writeFile(JSON.stringify(Object.fromEntries(values))); await handle.sync(); }
-          finally { await handle.close(); }
-          await rename(temporary, filename);
-        } finally {
-          await unlink(temporary).catch(() => {});
-        }
+        await writeSettings(filename, Object.fromEntries(values));
       });
-      previous = operation.catch(() => {});
-      return operation;
     },
   };
 }

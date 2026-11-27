@@ -58,8 +58,57 @@ function SignHomeHubExecutable([string]$Path, $Certificate, [string]$TimestampSe
     $signature = Set-AuthenticodeSignature @options
     if ($signature.Status -ne 'Valid') { throw "Signature status for $([IO.Path]::GetFileName($Path)): $($signature.Status)." }
 }
-function VerifyPlatform([string]$Path) {
-    $manifest = Get-Content -LiteralPath (Join-Path $Path 'release.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+function ImportHomeHubCms {
+    if ($PSVersionTable.PSEdition -eq 'Core') { Add-Type -AssemblyName System.Security.Cryptography.Pkcs }
+    else { Add-Type -AssemblyName System.Security }
+}
+function SignHomeHubDigest([string]$Path, $Certificate, [switch]$ReleaseManifest) {
+    ImportHomeHubCms
+    $digest = (FileDigest $Path).ToLowerInvariant()
+    $payload = if ($ReleaseManifest) { "homehub-release-v1`n$digest`n" } else { "$digest`n" }
+    $content = [Security.Cryptography.Pkcs.ContentInfo]::new([Text.Encoding]::ASCII.GetBytes($payload))
+    $cms = [Security.Cryptography.Pkcs.SignedCms]::new($content, $true)
+    $signer = [Security.Cryptography.Pkcs.CmsSigner]::new($Certificate)
+    $signer.DigestAlgorithm = [Security.Cryptography.Oid]::new('2.16.840.1.101.3.4.2.1')
+    $signer.IncludeOption = [Security.Cryptography.X509Certificates.X509IncludeOption]::EndCertOnly
+    $cms.ComputeSignature($signer, $false)
+    [IO.File]::WriteAllBytes("$Path.p7s", $cms.Encode())
+}
+function ConfirmHomeHubPublisher([string]$Manifest, [string]$Digest, [string]$BuildPublisher) {
+    $requiresSignature = [bool]$BuildPublisher
+    foreach ($file in "$Manifest.p7s", "$DataRoot/release-publisher.sha256", "$DataRoot/release-production") {
+        try { [IO.File]::GetAttributes($file) | Out-Null; $requiresSignature = $true }
+        catch [IO.FileNotFoundException] {}
+        catch [IO.DirectoryNotFoundException] {}
+    }
+    if (!$requiresSignature) { return }
+    if (!('DistributionTrust' -as [type])) {
+        $source = Join-Path $PSScriptRoot 'DistributionTrust.cs'
+        if (!(Test-Path -LiteralPath $source -PathType Leaf)) { $source = Join-Path $RootDirectory 'windows/DistributionTrust.cs' }
+        ImportHomeHubCms
+        $references = if ($PSVersionTable.PSEdition -eq 'Core') {
+            @(Get-ChildItem -LiteralPath (Join-Path $PSHOME 'ref') -Filter '*.dll' | Select-Object -ExpandProperty FullName) +
+                @([Security.Cryptography.Pkcs.SignedCms].Assembly.Location)
+        } else { 'System.Security','System.Core' }
+        Add-Type -Path $source -ReferencedAssemblies $references
+    }
+    [DistributionTrust]::VerifyRelease($Manifest, $Digest, $DataRoot, $BuildPublisher)
+}
+function VerifyPlatform([string]$Path, [string]$BuildPublisher) {
+    $manifestPath = Join-Path $Path 'release.json'
+    $attributes = [IO.File]::GetAttributes($manifestPath)
+    if ($attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Directory)) { throw 'Invalid platform manifest path.' }
+    $stream = [IO.File]::OpenRead($manifestPath)
+    try {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $digest = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+        finally { $sha.Dispose() }
+        ConfirmHomeHubPublisher $manifestPath $digest $BuildPublisher
+        $stream.Position = 0
+        $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
+        try { $manifest = $reader.ReadToEnd() | ConvertFrom-Json }
+        finally { $reader.Dispose() }
+    } finally { $stream.Dispose() }
     if ($manifest.id -ne 'platform' -or $manifest.apiVersion -ne 1 -or $manifest.buildId -cnotmatch '^[a-f0-9]{32}$') {
         throw 'Invalid platform manifest.'
     }
@@ -68,7 +117,7 @@ function VerifyPlatform([string]$Path) {
     if (@($items | Where-Object { $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }).Count) {
         throw 'Unexpected platform package entry.'
     }
-    $files = @($items | Where-Object Name -ne 'release.json')
+    $files = @($items | Where-Object Name -NotIn 'release.json','release.json.p7s')
     if ($files.Count -ne @($manifest.files.PSObject.Properties).Count) { throw 'Platform package file count mismatch.' }
     foreach ($file in $files) {
         if ((FileDigest $file.FullName) -ne $manifest.files.($file.Name)) {
@@ -156,6 +205,12 @@ function CopyLaunchers {
     foreach ($name in 'Common.ps1','Manage.ps1','Update.ps1') {
         if (Test-Path -LiteralPath "$PSScriptRoot/$name" -PathType Leaf) { Copy-Item -LiteralPath "$PSScriptRoot/$name" -Destination "$InstallRoot/scripts" -Force }
     }
+    $trustSource = Join-Path $PSScriptRoot 'DistributionTrust.cs'
+    if (!(Test-Path -LiteralPath $trustSource -PathType Leaf)) { $trustSource = Join-Path $RootDirectory 'windows/DistributionTrust.cs' }
+    if ((Test-Path -LiteralPath $trustSource -PathType Leaf) -and
+        [IO.Path]::GetFullPath($trustSource) -ne [IO.Path]::GetFullPath("$InstallRoot/scripts/DistributionTrust.cs")) {
+        Copy-Item -LiteralPath $trustSource -Destination "$InstallRoot/scripts/DistributionTrust.cs" -Force
+    }
     foreach ($name in 'Manage.cmd','Start.cmd','Update.cmd') {
         if (Test-Path -LiteralPath "$RootDirectory/$name" -PathType Leaf) { Copy-Item -LiteralPath "$RootDirectory/$name" -Destination $InstallRoot -Force }
     }
@@ -214,6 +269,9 @@ function InstallPlatform {
         }
         [IO.File]::Delete($PlatformTransaction)
         VerifyPlatform $Platform | Out-Null
+        if (Test-Path -LiteralPath "$Platform/release.json.p7s" -PathType Leaf) {
+            WritePlatformRecord (Join-Path $DataRoot 'release-production') '1'
+        }
         CopyLaunchers
         InvokeHomeHub 'init' | Out-Null
     }

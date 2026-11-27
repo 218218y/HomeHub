@@ -3,7 +3,8 @@ $env:HOMEHUB_TEST_LOCAL_ONLY = '1'
 $env:Path = "$env:SystemRoot\System32;$env:SystemRoot\System32\WindowsPowerShell\v1.0;$env:SystemRoot"
 $data = Join-Path $env:LOCALAPPDATA 'HomeHub'
 $install = Join-Path $env:LOCALAPPDATA 'Programs\HomeHub'
-$setup = 'C:\HomeHubInput\HomeHub-Setup.exe'
+$mountedInstaller = 'C:\HomeHubInput\HomeHub-Setup.exe'
+$setup = Join-Path $env:TEMP 'HomeHubAcceptance/HomeHub-Setup.exe'
 $result = 'C:\HomeHubResult'
 $stage = 'before-install'
 $started = Get-Date
@@ -20,6 +21,18 @@ function InvokeGui([string]$Executable, [string[]]$Parameters) {
 
 try {
     if ((Test-Path -LiteralPath $install) -or (Test-Path -LiteralPath $data)) { throw 'Sandbox was not clean.' }
+    $stage = 'stage-installer'
+    New-Item -ItemType Directory -Path (Split-Path -Parent $setup) | Out-Null
+    Copy-Item -LiteralPath $mountedInstaller -Destination $setup
+    $hash = ((Get-Content -LiteralPath "$mountedInstaller.sha256" -Raw).Trim() -split '\s+')[0]
+    if ($hash -notmatch '^[a-fA-F0-9]{64}$' -or (Get-FileHash -LiteralPath $setup).Hash -ne $hash) {
+        throw 'The staged installer SHA256 differs from the supplied checksum.'
+    }
+    $publisherPin = 'C:\HomeHubInput\publisher-pin'
+    if (Test-Path -LiteralPath $publisherPin -PathType Leaf) {
+        New-Item -ItemType Directory -Path $data | Out-Null
+        Copy-Item -LiteralPath $publisherPin -Destination (Join-Path $data 'release-publisher.sha256')
+    }
     $stage = 'install-all'
     InvokeGui $setup @('--quiet')
     $stage = 'launch'
@@ -43,13 +56,22 @@ try {
     $native = $_.Exception.GetBaseException()
     if ($native -is [ComponentModel.Win32Exception]) { $report.nativeError = $native.NativeErrorCode }
     $report.codeIntegrity = @(Get-WinEvent -FilterHashtable @{
-        LogName='Microsoft-Windows-CodeIntegrity/Operational'; Id=3076,3077,3089; StartTime=$started
+        LogName='Microsoft-Windows-CodeIntegrity/Operational'; Id=3004,3033,3076,3077,3089; StartTime=$started
     } -MaxEvents 20 -ErrorAction SilentlyContinue | ForEach-Object {
         $details = @{}
         ([xml]$_.ToXml()).Event.EventData.Data | ForEach-Object { $details[$_.Name] = $_.'#text' }
         if ($details.FileName -match 'HomeHub|DreameBridge|SwitcherLocal|TadiranClimate|HomeLighting') {
             [ordered]@{ id=$_.Id; file=($details.FileName -split '\\')[-1]; policy=$details.PolicyName; policyId=$details.PolicyId;
                 status=$details.Status; signatureError=$details.VerificationError }
+        }
+    })
+    $report.appLocker = @(Get-WinEvent -FilterHashtable @{
+        LogName='Microsoft-Windows-AppLocker/MSI and Script'; Id=8028,8029,8036,8038; StartTime=$started
+    } -MaxEvents 20 -ErrorAction SilentlyContinue | ForEach-Object {
+        $details = @{}
+        ([xml]$_.ToXml()).Event.EventData.Data | ForEach-Object { $details[$_.Name] = $_.'#text' }
+        if ($details.FilePath -match 'HomeHub') {
+            [ordered]@{ id=$_.Id; file=($details.FilePath -split '\\')[-1]; rule=$details.RuleId }
         }
     })
     $errorLog = Join-Path $data 'setup-error.log'

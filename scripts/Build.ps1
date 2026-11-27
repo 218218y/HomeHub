@@ -133,6 +133,7 @@ foreach ($id in $components) {
         if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid build version for $id." }
         & $NodeBinary "$root/platform/seal-build.mjs" $id $version $build $bundle
         CheckExit 'Package manifest'
+        if ($certificate) { SignHomeHubDigest "$bundle/release.json" $certificate -ReleaseManifest }
         $releasePath = Join-Path $artifacts "$id-$build"
         $archive = "$releasePath.zip"
         & tar.exe -a -cf "$stage/package.zip" -C $bundle .

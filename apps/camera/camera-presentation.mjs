@@ -1,19 +1,19 @@
-import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-
 import { dataDirectory as directory } from './runtime-paths.mjs';
-const file = new URL('camera-presentation.json', directory);
-const text = value => typeof value === 'string' && value.length <= 80 && !/[\u0000-\u001f\u007f]/u.test(value);
-let writes = Promise.resolve();
+import { readSettings, serialSettings, writeSettings } from './settings-file.mjs';
 
-export async function cameraPresentation() {
+const text = value => typeof value === 'string' && value.length <= 80 && !/[\u0000-\u001f\u007f]/u.test(value);
+const validId = id => /^(?:device-)?[0-9a-f]{24}$/.test(id);
+const validLabels = value => text(value?.alias) && text(value?.room);
+const writes = serialSettings();
+
+export async function cameraPresentation(location = directory) {
   try {
-    const entries = JSON.parse(await readFile(file, 'utf8'));
-    return new Map(Object.entries(entries).filter(([id, value]) =>
-      /^(?:device-)?[0-9a-f]{24}$/.test(id) && text(value?.alias) && text(value?.room)));
+    const entries = Object.entries(await readSettings(new URL('camera-presentation.json', location)));
+    const labels = new Map(entries.filter(([id, value]) => validId(id) && validLabels(value))
+      .map(([id, { alias, room }]) => [id, { alias, room }]));
+    return { labels, issue: labels.size !== entries.length ? 'presentationInvalid' : null };
   } catch (error) {
-    if (error.code === 'ENOENT') return new Map();
-    throw error;
+    return { labels: new Map(), issue: error instanceof SyntaxError ? 'presentationInvalid' : 'presentationUnreadable' };
   }
 }
 
@@ -35,20 +35,17 @@ export async function presentationInput(req) {
   }
 }
 
-export function saveCameraPresentation(id, value) {
-  const operation = writes.then(async () => {
-    const entries = await cameraPresentation();
-    if (value.alias || value.room) entries.set(id, value);
-    else entries.delete(id);
-    await mkdir(directory, { recursive: true });
-    const temporary = new URL('camera-presentation-' + randomUUID() + '.tmp', directory);
-    try {
-      await writeFile(temporary, JSON.stringify(Object.fromEntries(entries)), { flag: 'wx' });
-      await rename(temporary, file);
-    } finally {
-      await rm(temporary, { force: true });
+export function saveCameraPresentation(id, value, location = directory) {
+  return writes(async () => {
+    const file = new URL('camera-presentation.json', location);
+    const entries = await readSettings(file);
+    const previous = entries[id];
+    if (!validId(id) || !validLabels(value) || (Object.hasOwn(entries, id) && !validLabels(previous))) {
+      throw new SyntaxError('Invalid camera presentation settings');
     }
+    const next = { ...previous, alias: value.alias, room: value.room };
+    if (next.alias || next.room || Object.keys(next).length > 2) entries[id] = next;
+    else delete entries[id];
+    await writeSettings(file, entries);
   });
-  writes = operation.catch(() => {});
-  return operation;
 }

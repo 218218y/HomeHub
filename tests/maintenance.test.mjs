@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { automaticBackups, backupPolicy, pruneAutomatic } from '../platform/backup-policy.mjs';
@@ -8,6 +9,7 @@ import { exportBackup, importBackup } from '../platform/backup-export.mjs';
 import { seal } from '../platform/integrity.mjs';
 import { operations } from '../platform/operations.mjs';
 import { snapshotData } from '../platform/data.mjs';
+import { requireDataSchema } from '../platform/data-schema.mjs';
 import { recoveryDecision } from '../platform/recovery-policy.mjs';
 import { fault, faults, publicFault, recordFault } from '../platform/faults.mjs';
 import { testWorkspace } from './workspace.mjs';
@@ -119,6 +121,49 @@ test('snapshot retries a mid-copy edit and refuses to publish a persistently cha
   const incomplete = join(root, 'incomplete');
   await assert.rejects(snapshotData(spec, source, incomplete), { code: 'SNAPSHOT_CHANGED' });
   assert.deepEqual(await fs.readdir(incomplete), []);
+});
+
+test('snapshot refuses missing, inaccessible, or non-file required component data', async t => {
+  const root = await testWorkspace(t, 'maintenance');
+  const source = join(root, 'component');
+  const target = join(root, 'snapshot');
+  const database = join(source, 'state.sqlite');
+  const spec = { database: 'state.sqlite', persistent: ['config.json', 'optional.json'], requiredPersistent: ['config.json'] };
+  const run = () => snapshotData(spec, source, target);
+  await assert.rejects(run(), { code: 'SNAPSHOT_SOURCE_INVALID' });
+  await fs.mkdir(source);
+  await assert.rejects(run(), { code: 'SNAPSHOT_SOURCE_INVALID' });
+  await fs.mkdir(database);
+  await assert.rejects(run(), { code: 'SNAPSHOT_SOURCE_INVALID' });
+  await fs.rmdir(database);
+  const sqlite = new DatabaseSync(database);
+  sqlite.exec('CREATE TABLE settings (value TEXT)');
+  sqlite.close();
+  await assert.rejects(run(), { code: 'SNAPSHOT_SOURCE_INVALID' });
+  await fs.writeFile(join(source, 'config.json'), '{}');
+  const stat = fs.lstat.bind(fs);
+  const denied = t.mock.method(fs, 'lstat', (file, ...args) => file === database
+    ? Promise.reject(Object.assign(new Error('denied'), { code: 'EACCES' })) : stat(file, ...args));
+  await assert.rejects(run(), { code: 'EACCES' });
+  denied.mock.restore();
+  assert.deepEqual(await fs.readdir(target), []);
+  await run();
+  assert.deepEqual((await fs.readdir(target)).sort(), ['config.json', 'state.sqlite']);
+});
+
+test('data schema gate keeps old schema-one backups available and rejects an unknown migration', () => {
+  const registry = { dataSchema: 1 };
+  assert.equal(requireDataSchema(registry, {}, { dataSchema: 1 }), registry);
+  assert.throws(() => requireDataSchema(registry, { dataSchema: 2 }), { code: 'DATA_SCHEMA_MISMATCH' });
+  assert.throws(() => requireDataSchema({ dataSchema: 2 }, {}, { dataSchema: 2 }), { code: 'DATA_SCHEMA_MISMATCH' });
+});
+
+test('a damaged diagnostics journal cannot be overwritten by the next failure', async t => {
+  const root = await testWorkspace(t, 'maintenance');
+  const file = join(root, 'faults.json');
+  await fs.writeFile(file, '{damaged');
+  await assert.rejects(recordFault(fault(new Error(), 'backup', 'camera'), file), SyntaxError);
+  assert.equal(await fs.readFile(file, 'utf8'), '{damaged');
 });
 
 test('maintenance failures keep a searchable identifier without raw filesystem details', { timeout: 10000 }, async t => {

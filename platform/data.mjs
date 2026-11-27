@@ -31,27 +31,32 @@ export async function snapshotData(spec, source, target) {
 }
 
 async function copySnapshot(spec, source, target) {
-  await fs.mkdir(target, { recursive: true });
+  const sourceInfo = await snapshotStat(source);
+  if (!sourceInfo?.isDirectory()) throw missingData('The component data directory is missing or invalid.');
   const names = spec.persistent || [];
-  const database = spec.database && await fs.lstat(join(source, spec.database)).catch(error => {
-    if (error.code !== 'ENOENT') throw error;
-  });
-  if (database && !database.isFile()) throw new Error('Persistent database is not a regular file');
+  const databasePath = spec.database && join(source, spec.database);
+  const database = databasePath && await snapshotStat(databasePath);
+  if (databasePath && !database?.isFile()) throw missingData('The required component database is missing or invalid.');
+  await fs.mkdir(target, { recursive: true });
   const stage = await fs.mkdtemp(join(target, '.snapshot-'));
   try {
     const before = await inventory(source, names);
+    if ((spec.requiredPersistent || []).some(name => !before.some(item => item.name === name && !item.directory))) {
+      throw missingData('A required component data file is missing or invalid.');
+    }
     for (const item of before) {
       const destination = join(stage, item.name);
       if (item.directory) await fs.mkdir(destination);
       else await fs.copyFile(join(source, item.name), destination, constants.COPYFILE_EXCL);
     }
-    if (database) await snapshotDatabase(join(source, spec.database), join(stage, spec.database));
+    if (database) await snapshotDatabase(databasePath, join(stage, spec.database));
     const after = await inventory(source, names);
     if (!sameInventory(before, after)) throw newSnapshotChange();
     for (const { name, directory } of after) {
       if (!directory && await sha256(join(stage, name)) !== await sha256(join(source, name))) throw newSnapshotChange();
     }
-    if (!sameInventory(after, await inventory(source, names))) throw newSnapshotChange();
+    if (!sameInventory(after, await inventory(source, names)) || !sameFile(sourceInfo, await snapshotStat(source)) ||
+        (database && !sameFile(database, await snapshotStat(databasePath)))) throw newSnapshotChange();
     const items = await fs.readdir(stage);
     for (const name of items) {
       if (await exists(join(target, name))) throw new Error('Snapshot destination already has persistent data');
@@ -61,6 +66,21 @@ async function copySnapshot(spec, source, target) {
     if (error.code === 'ENOENT') throw newSnapshotChange();
     throw error;
   } finally { await fs.rm(stage, { recursive: true, force: true }); }
+}
+
+async function snapshotStat(path) {
+  return fs.lstat(path, { bigint: true }).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  });
+}
+
+function sameFile(left, right) {
+  return right && left.dev === right.dev && left.ino === right.ino && left.birthtimeNs === right.birthtimeNs;
+}
+
+function missingData(message) {
+  return Object.assign(new Error(message), { code: 'SNAPSHOT_SOURCE_INVALID', expose: true });
 }
 
 function newSnapshotChange() {

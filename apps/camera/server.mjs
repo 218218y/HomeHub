@@ -137,7 +137,13 @@ const server = createServer(async (req, res) => {
       if (!camera) return send(res, 404);
       const value = await presentationInput(req);
       if (!value) return send(res, 400);
-      await saveCameraPresentation(camera.layoutId, value);
+      try { await saveCameraPresentation(camera.layoutId, value); }
+      catch (error) {
+        const invalid = error instanceof SyntaxError;
+        return send(res, invalid ? 409 : 503, 'application/json', JSON.stringify({
+          error: invalid ? 'presentationInvalid' : 'presentationUnreadable',
+        }));
+      }
       return send(res, 200, 'application/json', JSON.stringify(value));
     }
     if (!['GET', 'HEAD'].includes(req.method)) return send(res, 405);
@@ -161,9 +167,10 @@ const server = createServer(async (req, res) => {
       return;
     }
     if (path === '/api/cameras') {
-      const [list, labels] = await Promise.all([getCatalog(true), cameraPresentation().catch(() => new Map())]);
+      const [list, { labels, issue }] = await Promise.all([getCatalog(true), cameraPresentation()]);
       return send(res, 200, 'application/json', JSON.stringify({
         cameras: Array.from(list, ([id, { name, layoutId }]) => ({ id, name, layoutId, ...labels.get(layoutId) })),
+        presentationIssue: issue,
       }));
     }
     if (path === '/engine/video-rtc.js') {

@@ -1,14 +1,45 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
-import { codeDir, data, exists, generation, optional, runtime, safeId, write } from './paths.mjs';
-import { release as verifyRelease, seal } from './integrity.mjs';
+import { codeDir, data, exists, generation, install, optional, runtime, safeId, write } from './paths.mjs';
+import { seal } from './integrity.mjs';
+import { trustedRelease as verifyRelease } from './release-trust.mjs';
 import { snapshotData } from './data.mjs';
 import { gatewaySettings } from './gateway-access.mjs';
-import { backupPolicy } from './backup-policy.mjs';
+import { backupPolicy, pruneAutomatic } from './backup-policy.mjs';
 import { event, metadata, state } from './state.mjs';
+import { exportBackup, importBackup } from './backup-export.mjs';
+import { requireDataSchema } from './data-schema.mjs';
 
 export const backupRoot = join(data, 'backups');
 export const backupAccount = () => ({ sid: process.env.HOMEHUB_WINDOWS_SID, computer: process.env.COMPUTERNAME });
+
+export async function manageBackups(run) {
+  const lock = spawn(join(runtime, 'HomeHub-Job.exe'), ['--backup-lock'], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+  lock.stdin.on('error', () => {});
+  const closed = once(lock, 'close');
+  try {
+    await Promise.race([
+      once(lock.stdout, 'data').then(([output]) => {
+        if (output.toString('ascii').trim() !== 'ready') throw new Error('Backup storage lock did not initialize.');
+      }),
+      closed.then(([code]) => {
+        throw Object.assign(new Error(code === 3 ? 'Another backup operation is in progress.' : 'Backup storage is unavailable.'),
+          { code: code === 3 ? 'EBUSY' : 'BACKUP_STORAGE_UNAVAILABLE', expose: true });
+      }),
+    ]);
+    return await run({
+      create: writeBackup,
+      prune: keep => pruneAutomatic(backupRoot, keep, () => false),
+      export: (id, destination, secret) => exportBackup(backupRoot, id, destination, [data, install], secret),
+      import: (archive, secret) => importBackup(archive, backupRoot, secret),
+    });
+  } finally {
+    lock.stdin.end();
+    await closed.catch(() => {});
+  }
+}
 
 export async function listBackups() {
   if (!await exists(backupRoot)) return [];
@@ -23,7 +54,7 @@ export async function listBackups() {
   }
   return found.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 50);
 }
-export async function writeBackup(registry, targets, portable = false, automatic = false) {
+async function writeBackup(registry, targets, portable = false, automatic = false) {
   const id = crypto.randomUUID().replaceAll('-', '');
   const stage = join(backupRoot, '.backup-' + id);
   await fs.mkdir(stage, { recursive: true });
@@ -33,8 +64,9 @@ export async function writeBackup(registry, targets, portable = false, automatic
       const current = await state(app);
       if (!current) continue;
       const installed = codeDir(app, current.active.buildId);
-      await snapshotData(registry.apps[app], generation(app, current.active.generation), join(stage, app));
-      apps.push({ id: app, ...await metadata(installed), desired: current.desired });
+      const info = await metadata(installed);
+      await snapshotData(requireDataSchema(registry.apps[app], info), generation(app, current.active.generation), join(stage, app));
+      apps.push({ id: app, ...info, desired: current.desired });
       if (portable) {
         const location = join(stage, 'releases', app);
         await verifyRelease(installed, app);

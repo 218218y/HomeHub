@@ -587,8 +587,9 @@ byId('camera-edit-form').addEventListener('submit', async event => {
     setPresentation(camera, await response.json());
     renderOrder();
     if (camera === editedCamera) cameraEdit.close();
-  } catch {
-    if (camera === editedCamera) status.textContent = 'השמירה נכשלה. נסו שוב.';
+  } catch (error) {
+    if (camera === editedCamera) status.textContent = error.code === 'presentationInvalid'
+      ? 'הגדרות המצלמה פגומות. הקובץ המקורי נשמר.' : 'השמירה נכשלה. נסו שוב.';
   } finally { save.disabled = false; }
 });
 
@@ -744,7 +745,7 @@ async function refreshCatalog() {
   try {
     const response = await fetch(mount + '/api/cameras', { signal: AbortSignal.timeout(4500) });
     if (!response.ok) throw new Error('Catalog request failed');
-    const { cameras } = await response.json();
+    const { cameras, presentationIssue } = await response.json();
     engineOffline = false;
     const previousOrder = order.length ? order.map(id => devices.get(id).layoutId) : preferences.order;
     const available = new Set(cameras.map(camera => camera.id));
@@ -788,7 +789,9 @@ async function refreshCatalog() {
     } catch {
       // Keep previously discovered capabilities when the optional request fails.
     }
-    status.textContent = '';
+    status.className = presentationIssue ? '' : 'sr-only';
+    status.textContent = presentationIssue === 'presentationInvalid' ? 'חלק מהגדרות שמות המצלמות והחדרים פגומות. הקובץ המקורי נשמר.'
+      : presentationIssue === 'presentationUnreadable' ? 'קובץ שמות המצלמות והחדרים אינו נגיש.' : '';
     if (focusId && !devices.has(focusId)) setFocus(undefined);
     byId('empty').hidden = !!order.length;
     byId('empty-title').textContent = 'אין ערוצים מוגדרים';
@@ -910,7 +913,8 @@ byId('check-service').addEventListener('click', async () => {
     const device = issues[health.device.issue] ?? 'מנוע ההקלטות זמין';
     status.textContent = engine + ' · ' + device + ' · ' + health.device.sessions + ' חיבורים ישירים · ' +
       health.device.processes + ' תהליכי מצלמות' + (issues[health.device.addressSettingsIssue] ? ' · ' + issues[health.device.addressSettingsIssue] : '') +
-      (health.device.addressRecoveryPending ? ' · שחזור כתובות ערוצים ממתין' : '');
+      (health.device.addressRecoveryPending ? ' · שחזור כתובות ערוצים ממתין' : '') +
+      (health.device.addressRecoveryIssue ? ' · יומן שחזור הכתובות אינו נגיש או פגום' : '');
     report.hidden = false;
   } catch {
     status.textContent = 'לא התקבל מענה מהשירות המקומי';

@@ -19,10 +19,11 @@ export async function token() {
   return value;
 }
 const validRecord = record => record && safeId(record.buildId) && safeId(record.generation);
+export const validateState = value => value === null || Boolean(value && validRecord(value.active) &&
+  (value.previous === null || validRecord(value.previous)) && ['running', 'stopped'].includes(value.desired));
 export async function state(id) {
   const value = await optional(join(stateDir, id + '.json'), null);
-  if (value !== null && (!validRecord(value.active) || (value.previous !== null && !validRecord(value.previous)) ||
-      !['running', 'stopped'].includes(value.desired))) throw new Error('Invalid component state');
+  if (!validateState(value)) throw new Error('Invalid component state');
   return value;
 }
 export const save = (id, config) => write(join(stateDir, id + '.json'), config);
@@ -32,7 +33,7 @@ export const beginTransaction = (id, record) => write(transactionFile(id), recor
 export const endTransaction = id => fs.rm(transactionFile(id), { force: true });
 export const metadata = directory => read(join(directory, 'release.json')).then(record => ({
   buildId: record.buildId, version: record.version, commit: record.commit, dirty: record.dirty,
-  builtAt: record.builtAt, apiVersion: record.apiVersion,
+  builtAt: record.builtAt, apiVersion: record.apiVersion, dataSchema: record.dataSchema ?? 1,
 }));
 let pending = Promise.resolve();
 export function event(id, action, outcome) {

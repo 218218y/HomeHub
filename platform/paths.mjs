@@ -43,7 +43,9 @@ export async function registry() {
     const names = [spec.database, ...(spec.persistent || [])].filter(Boolean);
     if (!Number.isSafeInteger(spec.dataSchema) || spec.dataSchema < 1 ||
         names.some(name => typeof name !== 'string' || !/^[\w-][\w.-]*$/.test(name) || name.endsWith('.')) ||
-        new Set(names.map(name => name.toLowerCase())).size !== names.length) {
+        new Set(names.map(name => name.toLowerCase())).size !== names.length ||
+        (spec.requiredPersistent !== undefined && (!Array.isArray(spec.requiredPersistent) ||
+          spec.requiredPersistent.some(name => !spec.persistent?.includes(name))))) {
       throw new Error('Invalid component data manifest');
     }
   }

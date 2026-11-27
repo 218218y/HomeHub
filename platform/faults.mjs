@@ -8,7 +8,10 @@ const actions = new Set([
   'shutdown', 'install', 'update', 'repair', 'start', 'stop', 'restart', 'rollback', 'migrate',
 ]);
 const codes = new Map([
-  ['SNAPSHOT_CHANGED', 'snapshotChanged'], ['EACCES', 'accessDenied'], ['EPERM', 'accessDenied'],
+  ['SNAPSHOT_CHANGED', 'snapshotChanged'], ['SNAPSHOT_SOURCE_INVALID', 'snapshotSourceInvalid'],
+  ['RELEASE_TRUST_FAILED', 'releaseTrustFailed'],
+  ['DATA_SCHEMA_MISMATCH', 'dataSchemaMismatch'], ['BACKUP_STORAGE_UNAVAILABLE', 'backupStorageUnavailable'],
+  ['EACCES', 'accessDenied'], ['EPERM', 'accessDenied'],
   ['ENOENT', 'fileMissing'], ['EBUSY', 'resourceBusy'], ['ENOSPC', 'diskFull'],
   ['ERR_SQLITE_ERROR', 'databaseFailed'], ['EIO', 'ioFailed'],
 ]);
@@ -31,7 +34,7 @@ export function publicFault(error, record) {
 
 export async function faults(location = file) {
   const entries = await optional(location, []);
-  if (!Array.isArray(entries)) return [];
+  if (!Array.isArray(entries)) throw new Error('Invalid operation faults journal');
   const cutoff = Date.now() - horizon;
   return entries.filter(entry => entry && safeId(entry.id) && Date.parse(entry.recordedAt) >= cutoff &&
     categories.has(entry.code)).slice(-limit).map(({ id, recordedAt, action, component, code }) => ({
@@ -41,7 +44,7 @@ export async function faults(location = file) {
 
 export function recordFault(record, location = file) {
   const pending = saving.then(async () => {
-    const recent = await faults(location).catch(() => []);
+    const recent = await faults(location);
     await write(location, [...recent.slice(-(limit - 1)), record]);
   });
   saving = pending.catch(() => {});

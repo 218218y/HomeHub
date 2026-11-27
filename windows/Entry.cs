@@ -26,6 +26,7 @@ internal static class Entry
                 Environment.SetEnvironmentVariable("HOMEHUB_DATA", args[2]);
             }
             var platform = Runtime.Platform();
+            Runtime.VerifyPlatformFiles(platform, name);
             var real = Path.Combine(platform, name);
             if (String.Equals(own, real, StringComparison.OrdinalIgnoreCase) || !File.Exists(real))
                 throw new InvalidOperationException("HomeHub needs repair using HomeHub-Setup.exe.");
@@ -54,6 +55,7 @@ internal static class Entry
                 do
                 {
                     var platform = Runtime.Platform();
+                    Runtime.VerifyPlatformFiles(platform, "HomeHub-Entry.exe");
                     var source = Path.Combine(platform, "HomeHub-Entry.exe");
                     if (!File.Exists(source)) return 1;
                     var complete = true;

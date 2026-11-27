@@ -35,11 +35,53 @@ internal static class Runtime
         return Path.Combine(Install, "runtime", id);
     }
 
-    internal static Mutex GlobalMutex(string purpose)
+    internal static void VerifyPlatformFiles(string directory, string requiredFile = null)
+    {
+        var manifestPath = Path.Combine(directory, "release.json");
+        if (!DistributionTrust.IsConfigured(Data) && !File.Exists(manifestPath + ".p7s")) return;
+        if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0 ||
+            (File.GetAttributes(manifestPath) & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidOperationException("Invalid Platform manifest path.");
+        Dictionary<string, object> manifest;
+        using (var stream = File.OpenRead(manifestPath))
+        using (var sha = SHA256.Create())
+        {
+            if (stream.Length > 1024 * 1024) throw new InvalidOperationException("Platform manifest is too large.");
+            var digest = BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "");
+            DistributionTrust.VerifyRelease(manifestPath, digest, Data, null);
+            stream.Position = 0;
+            using (var reader = new StreamReader(stream))
+                manifest = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(reader.ReadToEnd());
+        }
+        object id, build, contents;
+        if (!manifest.TryGetValue("id", out id) || !Equals(id, "platform") ||
+            !manifest.TryGetValue("buildId", out build) || !Equals(build, new DirectoryInfo(directory).Name) ||
+            !manifest.TryGetValue("files", out contents) || !(contents is Dictionary<string, object>))
+            throw new InvalidOperationException("Invalid Platform manifest.");
+        var files = (Dictionary<string, object>)contents;
+        var names = requiredFile == null ? files.Keys.ToArray() : new[] { requiredFile };
+        if (requiredFile == null && Directory.EnumerateFileSystemEntries(directory).Count() != files.Count + 2)
+            throw new InvalidOperationException("Platform file count mismatch.");
+        foreach (var name in names)
+        {
+            object expected;
+            if (!Regex.IsMatch(name, @"\A[\w.-]+\z") || name == "." || name == ".." || !files.TryGetValue(name, out expected))
+                throw new InvalidOperationException("Invalid Platform file name.");
+            var path = Path.Combine(directory, name);
+            if ((File.GetAttributes(path) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
+                throw new InvalidOperationException("Invalid Platform file path.");
+            using (var stream = File.OpenRead(path))
+            using (var sha = SHA256.Create())
+                if (!String.Equals(BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", ""), expected as string,
+                        StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Platform file digest failed.");
+        }
+    }
+
+    internal static Mutex GlobalMutex(string purpose, string root = null)
     {
         string key;
         using (var hash = SHA256.Create())
-            key = BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(Install.TrimEnd('\\').ToLowerInvariant()))).Replace("-", "");
+            key = BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes((root ?? Install).TrimEnd('\\').ToLowerInvariant()))).Replace("-", "");
         var security = new MutexSecurity();
         security.SetAccessRuleProtection(true, false);
         using (var identity = WindowsIdentity.GetCurrent())
@@ -210,6 +252,7 @@ internal static class Launcher
                         var platform = owner == null ? Runtime.Platform() : candidate;
                         var clock = Stopwatch.StartNew();
                         var native = Path.Combine(platform, "HomeHub-Job.exe");
+                        Runtime.VerifyPlatformFiles(platform, "HomeHub-Job.exe");
                         var start = File.Exists(native) ? Runtime.Hidden(native, platform) :
                             Runtime.Hidden(Runtime.PowerShell, platform, "-NoProfile", "-NonInteractive",
                             "-ExecutionPolicy", "Bypass", "-File", Path.Combine(platform, "Watch.ps1"),

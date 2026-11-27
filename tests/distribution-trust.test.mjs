@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { createHash, X509Certificate } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import test from 'node:test';
 import { testWorkspace } from './workspace.mjs';
+import { releaseSigner } from './release-signature-fixture.mjs';
 
 const run = promisify(execFile);
 
-test('Windows ZIP publisher trust rejects a missing signature, modified digest and an unpinned signer', {
+test('Windows publisher trust verifies ZIP and component manifests in their own signing domains', {
   skip: process.platform !== 'win32', timeout: 40000,
 }, async t => {
   const root = await testWorkspace(t, 'maintenance');
@@ -21,19 +21,17 @@ test('Windows ZIP publisher trust rejects a missing signature, modified digest a
   await fs.writeFile(fixture, `using System;
 internal static class Fixture {
   private static int Main(string[] args) {
-    try { DistributionTrust.Verify(args[0], args[1], args[2]); return 0; }
+    try {
+      if (args.Length == 4) DistributionTrust.VerifyRelease(args[0], args[1], args[2], null);
+      else DistributionTrust.Verify(args[0], args[1], args[2]);
+      return 0;
+    }
     catch (Exception failure) { Console.Error.WriteLine(failure.Message); return 1; }
   }
 }`);
   const verifier = fileURLToPath(new URL('../windows/DistributionTrust.cs', import.meta.url));
   await run(compiler, ['/nologo', '/reference:System.Security.dll', '/out:' + exe, verifier, fixture], options);
-  const { stdout } = await run('git', ['--exec-path'], options);
-  const bundled = resolve(stdout.trim(), '../../../usr/bin/openssl.exe');
-  const openssl = process.env.HOMEHUB_OPENSSL || await fs.access(bundled).then(() => bundled, () => 'openssl');
-  await run(openssl, ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=HomeHub Test Publisher',
-    '-addext', 'extendedKeyUsage=codeSigning', '-keyout', 'key.pem', '-out', 'cert.pem'], options);
-  const cert = new X509Certificate(await fs.readFile(join(root, 'cert.pem')));
-  const pin = createHash('sha256').update(cert.raw).digest('hex');
+  const { pin, sign } = await releaseSigner(root);
   const archive = join(root, 'fixture.zip');
   const digest = 'a'.repeat(64);
   const inspect = value => run(exe, [archive, value, root], options);
@@ -41,13 +39,30 @@ internal static class Fixture {
   await inspect(digest);
   await fs.writeFile(policy, pin);
   await assert.rejects(inspect(digest), /signature is missing/);
-  await fs.writeFile(join(root, 'hash.txt'), digest + '\n');
-  await run(openssl, ['cms', '-sign', '-binary', '-in', 'hash.txt', '-signer', 'cert.pem', '-inkey', 'key.pem', '-md', 'sha256',
-    '-outform', 'DER', '-out', archive + '.p7s'], options);
+  await sign(archive, digest + '\n');
   await inspect(digest);
   await assert.rejects(inspect('b'.repeat(64)), /does not match/);
   await fs.writeFile(policy, 'b'.repeat(64));
   await assert.rejects(inspect(digest), /does not match/);
   await fs.unlink(policy);
   await assert.rejects(inspect(digest), /Configure the trusted HomeHub publisher/);
+  const component = join(root, 'release.json');
+  const checkComponent = value => run(exe, [component, value, root, 'release'], options);
+  await checkComponent(digest);
+  await fs.writeFile(join(root, 'release-production'), '1');
+  await assert.rejects(checkComponent(digest), /Configure the trusted HomeHub publisher/);
+  await fs.writeFile(policy, pin);
+  await assert.rejects(checkComponent(digest), /signature is missing/);
+  await fs.copyFile(archive + '.p7s', component + '.p7s');
+  await assert.rejects(checkComponent(digest), /does not match/);
+  await sign(component, 'homehub-release-v1\n' + digest + '\n');
+  await checkComponent(digest);
+  await assert.rejects(checkComponent('b'.repeat(64)), /does not match/);
+  const common = fileURLToPath(new URL('../scripts/Common.ps1', import.meta.url));
+  const powershell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  await run(powershell, ['-NoProfile', '-NonInteractive', '-Command',
+    "$ErrorActionPreference = 'Stop'; . $env:HOMEHUB_TEST_COMMON; ConfirmHomeHubPublisher $env:HOMEHUB_TEST_MANIFEST $env:HOMEHUB_TEST_DIGEST"], {
+    ...options, env: { ...process.env, HOMEHUB_DATA: root, HOMEHUB_TEST_COMMON: common,
+      HOMEHUB_TEST_MANIFEST: component, HOMEHUB_TEST_DIGEST: digest },
+  });
 });

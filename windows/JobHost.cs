@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
@@ -85,6 +86,12 @@ internal static class JobHost
         try
         {
             if (args.Length == 1 && args[0] == "--ports") { PortOwners.Write(); return 0; }
+            if (args.Length == 1 && args[0] == "--backup-lock") return HoldBackupLock();
+            if (args.Length == 3 && args[0] == "--verify-release")
+            {
+                DistributionTrust.VerifyRelease(args[1], args[2], Runtime.Data, null);
+                return 0;
+            }
             if (args.Length != 0) return 2;
             using (var mutex = Runtime.GlobalMutex("job"))
             {
@@ -95,6 +102,7 @@ internal static class JobHost
                     string sid;
                     using (var identity = WindowsIdentity.GetCurrent()) sid = identity.User.Value;
                     var directory = AppDomain.CurrentDomain.BaseDirectory;
+                    Runtime.VerifyPlatformFiles(directory);
                     var node = Runtime.Hidden(Path.Combine(directory, "node.exe"), directory,
                         "--no-warnings", Path.Combine(directory, "supervisor.mjs"));
                     node.EnvironmentVariables.Remove("HOMEHUB_REGISTRY");
@@ -110,5 +118,31 @@ internal static class JobHost
         }
         catch (Win32Exception error) { Runtime.WriteHostEvent("Job host Windows error " + error.NativeErrorCode); return 1; }
         catch (Exception error) { Runtime.WriteHostEvent("Job host " + error.GetType().Name); return 1; }
+    }
+
+    private static int HoldBackupLock()
+    {
+        using (var mutex = Runtime.GlobalMutex("backups", Runtime.Data))
+        {
+            if (!Runtime.WaitMutex(mutex, 10000)) return 3;
+            try
+            {
+                var folder = Directory.CreateDirectory(Path.Combine(Runtime.Data, "backups"));
+                if ((folder.Attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidOperationException("Backup storage must be a regular directory.");
+                var access = new DirectorySecurity();
+                access.SetAccessRuleProtection(true, false);
+                using (var identity = WindowsIdentity.GetCurrent())
+                    foreach (var sid in new[] { identity.User, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+                        new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null) })
+                        access.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl,
+                            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+                folder.SetAccessControl(access);
+                Console.WriteLine("ready");
+                Console.OpenStandardInput().ReadByte();
+                return 0;
+            }
+            finally { mutex.ReleaseMutex(); }
+        }
     }
 }

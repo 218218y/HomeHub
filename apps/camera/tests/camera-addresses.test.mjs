@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
-import { applyCameraAddress, CameraAddressRollbackError, cameraAddresses, replacementSource, restoreCameraAddresses } from '../camera-addresses.mjs';
+import { addressKey, applyCameraAddress, CameraAddressRollbackError, cameraAddresses, replacementSource, restoreCameraAddresses } from '../camera-addresses.mjs';
+import { addressRecovery, reconcileAddress } from '../address-recovery.mjs';
+import { cameraPresentation, saveCameraPresentation } from '../camera-presentation.mjs';
 
 const source = { did: 'test-device', model: 'mxiang.camera.c500os', lens: '1', host: '192.168.7.12', singleSource: true };
 const moved = '192.168.7.19';
@@ -104,4 +106,57 @@ test('a partial engine change stays pending until every producer is confirmed re
   refuseRestore = false;
   assert.equal(await restoreCameraAddresses(pending, read, update), true);
   assert.equal(actual, configuredURL);
+});
+
+test('restarted address recovery rolls back or completes based on durable settings', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'camera-address-test-'));
+  const folder = pathToFileURL(dir + path.sep);
+  const file = new URL('camera-address-recovery.json', folder);
+  const settings = new URL('camera-addresses.json', folder);
+  t.after(async () => { await unlink(file).catch(() => {}); await unlink(settings).catch(() => {}); await rmdir(dir); });
+  const configured = new Map([['secondary', source]]);
+  const key = addressKey(source);
+  let actual = configuredURL;
+  let refusePrevious = true;
+  const read = async () => ({ secondary: { producers: [{ url: actual }] } });
+  const update = async (_, url) => { if (!refusePrevious || url !== configuredURL) actual = url; };
+  const addresses = cameraAddresses(folder);
+  const first = addressRecovery(folder);
+  await assert.rejects(applyCameraAddress(configured, await read(), source, moved, undefined, update, read,
+    () => { throw new Error('storage unavailable'); }, first.transaction(source, moved, source.host)), CameraAddressRollbackError);
+  const onDisk = await readFile(file, 'utf8');
+  assert.doesNotMatch(onDisk, /test-account|region|xiaomi|test-device/);
+  const restarted = addressRecovery(folder);
+  const pending = (await restarted.load())[key];
+  assert.equal(await reconcileAddress(pending, source, source.host, configured, read, update), false);
+  refusePrevious = false;
+  assert.equal(await reconcileAddress(pending, source, source.host, configured, read, update), true);
+  assert.equal(actual, configuredURL);
+  await restarted.finish(key);
+
+  await restarted.transaction(source, moved, source.host).begin(['secondary']);
+  await addresses.save(source, moved);
+  const afterCommit = (await addressRecovery(folder).load())[key];
+  assert.equal(await reconcileAddress(afterCommit, source, await addresses.get(source), configured, read, update), true);
+  assert.equal(new URL(actual).hostname, moved);
+});
+
+test('presentation edits preserve invalid neighboring records and unknown fields', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'camera-presentation-test-'));
+  const folder = pathToFileURL(dir + path.sep);
+  const file = new URL('camera-presentation.json', folder);
+  t.after(async () => { await unlink(file); await rmdir(dir); });
+  const unknown = 'c'.repeat(24);
+  const healthy = 'd'.repeat(24);
+  const original = { [unknown]: { alias: 5 }, [healthy]: { alias: 'prior', room: '', extra: 7 } };
+  await writeFile(file, JSON.stringify(original));
+  assert.equal((await cameraPresentation(folder)).issue, 'presentationInvalid');
+  await saveCameraPresentation(healthy, { alias: 'new', room: 'room' }, folder);
+  await assert.rejects(saveCameraPresentation(unknown, { alias: 'new', room: 'room' }, folder), SyntaxError);
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), {
+    [unknown]: original[unknown], [healthy]: { alias: 'new', room: 'room', extra: 7 },
+  });
+  await writeFile(file, '{broken');
+  await assert.rejects(saveCameraPresentation(healthy, { alias: 'new', room: 'room' }, folder), SyntaxError);
+  assert.equal(await readFile(file, 'utf8'), '{broken');
 });

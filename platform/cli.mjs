@@ -4,14 +4,14 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { codeDir, data, exists, ffprobePath, generation, install, pipe, registry as loadRegistry, runtime } from './paths.mjs';
-import { release } from './integrity.mjs';
+import { trustedRelease as release } from './release-trust.mjs';
 import { databaseOk, legacySource } from './data.mjs';
 import { listeners } from './processes.mjs';
 import { events, init, state, token } from './state.mjs';
 import { rpc } from './rpc.mjs';
 import { processEvents } from './diagnostics.mjs';
 import { faults } from './faults.mjs';
-import { exportBackup, importBackup } from './backup-export.mjs';
+import { manageBackups } from './backup-store.mjs';
 
 const exec = promisify(execFile);
 const [command, ...args] = process.argv.slice(2);
@@ -78,7 +78,7 @@ async function doctor() {
       id, port: ports[id], state: current === undefined ? 'invalid' : details?.status ||
         (listening.length ? 'unmanagedListener' : current?.desired || 'missing'),
       releaseVerified: launchable, sqlite, legacyLocations: legacy.length,
-      listeners: listening.map(row => ({ loopback: row.address === '127.0.0.1', processId: row.pid })),
+      listeners: listening.map(row => ({ loopback: row.loopback, processId: row.pid })),
     };
   }));
   const ffprobe = await exec(await ffprobePath(), ['-version'], { windowsHide: true, timeout: 4000 })
@@ -88,7 +88,7 @@ async function doctor() {
     go2rtc: { version: go2rtc.version, port: ports.go2rtc,
       status: live?.apps.find(app => app.id === 'camera')?.dependency || null,
       listeners: rows.filter(row => [ports.go2rtc, ports.rtsp, ports.webrtc].includes(row.port))
-        .map(row => ({ port: row.port, transport: row.protocol, loopback: row.address === '127.0.0.1', processId: row.pid })),
+        .map(row => ({ port: row.port, transport: row.protocol, loopback: row.loopback, processId: row.pid })),
     },
     startup, ffprobe, platform: await release(runtime, 'platform').then(() => 'verified', () =>
       process.env.HOMEHUB_REGISTRY ? 'source' : 'invalid'),
@@ -115,10 +115,9 @@ try {
   } else if (command === 'backup-export' || command === 'backup-import') {
     if (args.length !== (command === 'backup-export' ? 2 : 1)) throw new Error('Invalid backup command arguments');
     const passphrase = await backupPassphrase();
-    const backupRoot = join(data, 'backups');
     try {
-      output = command === 'backup-export' ? await exportBackup(backupRoot, ...args, [data, install], passphrase) :
-        await importBackup(args[0], backupRoot, passphrase);
+      output = await manageBackups(backups => command === 'backup-export'
+        ? backups.export(...args, passphrase) : backups.import(args[0], passphrase));
     } catch (error) {
       if (error.code === 'ENOENT') throw new Error('The backup or destination path is unavailable');
       throw error;

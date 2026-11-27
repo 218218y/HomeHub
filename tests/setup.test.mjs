@@ -38,6 +38,7 @@ test('self-contained installer, local ZIP update, matching-build repair and offl
   const { port } = socket.address();
   await new Promise(resolve => socket.close(resolve));
   await fs.mkdir(data);
+  if (publisherPin) await fs.writeFile(join(data, 'release-publisher.sha256'), publisherPin);
   const marker = join(data, 'homehub.json');
   await fs.writeFile(marker, JSON.stringify({ ports: { hub: port } }));
   await fs.writeFile(join(data, 'backup-policy.json'), JSON.stringify({
@@ -64,7 +65,6 @@ test('self-contained installer, local ZIP update, matching-build repair and offl
     await fs.writeFile(badArchive + '.sha256', '0'.repeat(64));
     await assert.rejects(run(updater, ['--packages-zip', badArchive, 'hub'], options));
     assert.match(await fs.readFile(join(data, 'setup-error.log'), 'utf8'), /SHA-256 does not match/);
-    if (publisherPin) await fs.writeFile(join(data, 'release-publisher.sha256'), publisherPin);
     await run(updater, ['--packages-zip', resolve(archive), 'hub'], options).catch(async error => {
       throw new Error(error.message + '\n' + await fs.readFile(join(data, 'setup-error.log'), 'utf8'), { cause: error });
     });

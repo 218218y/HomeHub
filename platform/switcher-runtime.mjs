@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { install, exists } from './paths.mjs';
-import { release } from './integrity.mjs';
+import { trustedRelease as release } from './release-trust.mjs';
 
 export async function switcherRuntime(directory, expected) {
   const root = join(install, 'tools', 'switcher');

@@ -15,6 +15,7 @@ $installerDirectory = Join-Path $destination "HomeHub-Windows-x64-$stamp-$unique
 $installer = Join-Path $installerDirectory 'HomeHub-Setup.exe'
 $certificate = $null
 $publisherPin = $null
+$componentSignatures = @{}
 if ($SigningThumbprint) {
     $certificate = Get-Item -LiteralPath "Cert:/CurrentUser/My/$SigningThumbprint"
     if (!$certificate.HasPrivateKey) { throw 'The signing certificate has no private key.' }
@@ -33,37 +34,41 @@ try {
             [IO.File]::WriteAllText("$bundle/artifacts/$id.latest", $name)
             $manifest = Get-Content -LiteralPath "$bundle/artifacts/$name/release.json" -Raw -Encoding UTF8 | ConvertFrom-Json
             if ($manifest.testsPassed -ne $true) { throw "Build and test $id before packaging it." }
+            $manifestPath = Join-Path "$bundle/artifacts/$name" 'release.json'
+            if ((Test-Path -LiteralPath "$manifestPath.p7s" -PathType Leaf) -ne [bool]$certificate) {
+                throw "Build $id again using the requested signing mode."
+            }
             if ($id -eq 'platform') {
-                VerifyPlatform "$bundle/artifacts/$name" | Out-Null
+                VerifyPlatform "$bundle/artifacts/$name" $publisherPin | Out-Null
                 $verifyNode = "$bundle/artifacts/$name/node.exe"
                 Copy-Item -LiteralPath "$bundle/artifacts/$name/HomeHub.exe","$bundle/artifacts/$name/HomeHub-Updater.exe" -Destination $bundle
             } else {
-                & $verifyNode --no-warnings "$RootDirectory/platform/verify-package.mjs" "$bundle/artifacts/$name" $id
+                ConfirmHomeHubPublisher $manifestPath (FileDigest $manifestPath) $publisherPin
+                & $verifyNode --no-warnings "$RootDirectory/platform/verify-package.mjs" "$bundle/artifacts/$name" $id --build-integrity
                 if ($LASTEXITCODE) { throw "Package validation failed for $id." }
             }
+            if ($certificate) { $componentSignatures["$manifestPath.p7s"] = [IO.File]::ReadAllBytes("$manifestPath.p7s") }
         }
     } finally { if ($sourceLock) { $sourceLock.Dispose() } }
     Copy-Item -LiteralPath "$RootDirectory/Install.cmd","$RootDirectory/Start.cmd","$RootDirectory/Update.cmd","$RootDirectory/Manage.cmd","$RootDirectory/README.md","$RootDirectory/docs" -Destination $bundle -Recurse
     Copy-Item -LiteralPath "$PSScriptRoot/Install.ps1","$PSScriptRoot/Common.ps1","$PSScriptRoot/Update.ps1","$PSScriptRoot/Manage.ps1","$PSScriptRoot/Uninstall.ps1","$PSScriptRoot/Repair.ps1" -Destination "$bundle/scripts"
+    Copy-Item -LiteralPath "$RootDirectory/windows/DistributionTrust.cs" -Destination "$bundle/scripts"
     New-Item -ItemType Directory -Path "$bundle/config" | Out-Null
     Copy-Item -LiteralPath "$RootDirectory/config/lan.example.json","$RootDirectory/config/backup-policy.example.json" -Destination "$bundle/config"
-    & "$PSScriptRoot/Test.ps1" -Component lifecycle -Distribution $bundle -NodeBinary $verifyNode | Out-Host
+    # Synthetic lifecycle builds reseal tampered and crashing fixtures in a development installation.
+    # Restore verified signatures before creating the release ZIP and running signed Setup acceptance.
+    try {
+        foreach ($signature in $componentSignatures.Keys) { [IO.File]::Delete($signature) }
+        & "$PSScriptRoot/Test.ps1" -Component lifecycle -Distribution $bundle -NodeBinary $verifyNode | Out-Host
+    } finally {
+        foreach ($signature in $componentSignatures.Keys) { [IO.File]::WriteAllBytes($signature, $componentSignatures[$signature]) }
+    }
     $archiveCandidate = Join-Path $stage 'distribution.zip'
     & tar.exe -a -cf $archiveCandidate -C $stage HomeHub
     if ($LASTEXITCODE) { throw 'Could not create HomeHub distribution.' }
     $digest = (FileDigest $archiveCandidate).ToLowerInvariant()
     [IO.File]::WriteAllText("$archiveCandidate.sha256", "$digest  distribution.zip" + [Environment]::NewLine)
-    if ($certificate) {
-        if ($PSVersionTable.PSEdition -eq 'Core') { Add-Type -AssemblyName System.Security.Cryptography.Pkcs }
-        else { Add-Type -AssemblyName System.Security }
-        $content = [Security.Cryptography.Pkcs.ContentInfo]::new([Text.Encoding]::ASCII.GetBytes("$digest`n"))
-        $cms = [Security.Cryptography.Pkcs.SignedCms]::new($content, $true)
-        $signer = [Security.Cryptography.Pkcs.CmsSigner]::new($certificate)
-        $signer.DigestAlgorithm = [Security.Cryptography.Oid]::new('2.16.840.1.101.3.4.2.1')
-        $signer.IncludeOption = [Security.Cryptography.X509Certificates.X509IncludeOption]::EndCertOnly
-        $cms.ComputeSignature($signer, $false)
-        [IO.File]::WriteAllBytes("$archiveCandidate.p7s", $cms.Encode())
-    }
+    if ($certificate) { SignHomeHubDigest $archiveCandidate $certificate }
     & "$RootDirectory/windows/Build.ps1" -OutputDirectory $stage -SetupPayload $archiveCandidate
     $candidate = Join-Path $stage 'HomeHub-Setup.exe'
     if ($certificate) { SignHomeHubExecutable $candidate $certificate $TimestampServer }
@@ -73,7 +78,11 @@ try {
     if ($LASTEXITCODE) { throw 'Mandatory Setup acceptance test failed.' }
     $setupHash = (FileDigest $candidate).ToLowerInvariant()
     [IO.File]::WriteAllText("$candidate.sha256", "$setupHash  HomeHub-Setup.exe" + [Environment]::NewLine)
-    if ($TestCleanWindows) { & "$PSScriptRoot/Test-CleanWindows.ps1" -Installer $candidate | Out-Host }
+    if ($TestCleanWindows) {
+        $sandboxOptions = @{Installer=$candidate}
+        if ($publisherPin) { $sandboxOptions.PublisherPin = $publisherPin }
+        & "$PSScriptRoot/Test-CleanWindows.ps1" @sandboxOptions | Out-Host
+    }
     $publicationLock = if ($defaultOutput) { OpenHomeHubArtifacts -Write }
     try {
         New-Item -ItemType Directory -Path $installerDirectory | Out-Null
