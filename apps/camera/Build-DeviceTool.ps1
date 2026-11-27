@@ -20,11 +20,20 @@ New-Item -ItemType Directory -Path $runtime -Force | Out-Null
 $lock = [IO.File]::Open((Join-Path $runtime 'camera-device.build.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
 $preserveStage = $false
 
+function Get-BuildDigest([string]$Path) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($Path)
+        try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() }
+        finally { $stream.Dispose() }
+    } finally { $sha.Dispose() }
+}
+
 function Assert-BuildPair([string]$Binary, [string]$Manifest) {
     if (!(Test-Path -LiteralPath $Binary -PathType Leaf)) { throw 'Camera Device executable is missing.' }
     if (!$Manifest -or !(Test-Path -LiteralPath $Manifest -PathType Leaf)) { return }
     $record = Get-Content -LiteralPath $Manifest -Raw | ConvertFrom-Json
-    if ($record.sha256 -ne (Get-FileHash -LiteralPath $Binary -Algorithm SHA256).Hash) {
+    if ($record.sha256 -ne (Get-BuildDigest $Binary)) {
         throw 'Camera Device executable does not match its manifest.'
     }
 }
@@ -71,7 +80,7 @@ function Install-Build([string]$Binary, [string]$Manifest, [hashtable]$Licenses)
         $changes[$previousMetadata] = $saved[$metadata]
     }
     foreach ($file in $Licenses.Keys) {
-        if (!$saved[$file] -or (Get-FileHash -LiteralPath $saved[$file]).Hash -ne (Get-FileHash -LiteralPath $Licenses[$file]).Hash) {
+        if (!$saved[$file] -or (Get-BuildDigest $saved[$file]) -ne (Get-BuildDigest $Licenses[$file])) {
             $changes[$file] = $Licenses[$file]
         }
     }
@@ -103,17 +112,18 @@ try {
     }
     if (!$SourceDirectory) {
         $archive = Join-Path $build 'xiaomi-bridge-source.zip'
-        if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $pin.archiveSha256) {
+        if ((Get-BuildDigest $archive) -ne $pin.archiveSha256) {
             throw 'The bundled Xiaomi source archive differs from the verified snapshot.'
         }
         $SourceDirectory = Join-Path $stage 'source'
-        Expand-Archive -LiteralPath $archive -DestinationPath $SourceDirectory
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory($archive, $SourceDirectory)
     }
     $bridge = Join-Path (Resolve-Path -LiteralPath $SourceDirectory).Path 'bridge'
     [string[]]$paths = @(Get-ChildItem -LiteralPath (Join-Path $bridge 'internal') -File -Recurse | ForEach-Object FullName)
     [Array]::Sort($paths, [StringComparer]::Ordinal)
     $lines = foreach ($file in $paths) {
-        $file.Substring($bridge.Length + 1).Replace('\', '/') + '=' + (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+        $file.Substring($bridge.Length + 1).Replace('\', '/') + '=' + (Get-BuildDigest $file)
     }
     $sha = [Security.Cryptography.SHA256]::Create()
     try { $sourceHash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($lines -join "`n"))).Replace('-', '').ToLowerInvariant() }
@@ -142,7 +152,7 @@ try {
     $built = Join-Path $stage 'camera-device.exe'
     $manifest = Join-Path $stage 'camera-device.json'
     [ordered]@{
-        sha256 = (Get-FileHash -LiteralPath $built -Algorithm SHA256).Hash.ToLowerInvariant()
+        sha256 = Get-BuildDigest $built
         bridgeRevision = $pin.revision
         bridgeSourceSha256 = $sourceHash
         go = $goVersion
