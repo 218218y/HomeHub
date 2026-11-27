@@ -43,8 +43,8 @@ async function loginBody(req) {
   return { name, key };
 }
 
-export async function listenGateway(settings, directory, access, resources) {
-  const tls = await gatewayTls(directory, settings.hostname);
+export async function listenGateway(settings, directory, access, resources, tls) {
+  tls ??= (await gatewayTls(directory, settings.hostname)).options;
   const attempts = new Map();
   const server = createServer({ ...tls, requestTimeout: 15000, headersTimeout: 10000, handshakeTimeout: 10000,
     maxHeaderSize: 8192, keepAliveTimeout: 5000 }, async (req, res) => {

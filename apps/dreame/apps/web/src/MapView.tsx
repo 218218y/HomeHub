@@ -65,8 +65,9 @@ export function localizedRoom(room: MapData['rooms'][number], demo: boolean, t: 
 }
 
 const noRooms: number[] = [];
-const BaseMap = memo(function BaseMap({ map, selected, focused, demo }: {
+const BaseMap = memo(function BaseMap({ map, selected, focused, demo, roomNames, rooms, toggleRoom }: {
   map: MapData; selected: number[]; focused?: number[]; demo: boolean;
+  roomNames?: Map<number, string>; rooms?: number[]; toggleRoom: Props['toggleRoom'];
 }) {
   return <>
     {map.shapes.map(({ id, d }) => {
@@ -74,9 +75,17 @@ const BaseMap = memo(function BaseMap({ map, selected, focused, demo }: {
       const picked = selected.includes(id);
       const state = id && focused ? focused.includes(id) ? 'active' : 'muted' : undefined;
       const outline = picked ? '#4680b2' : state === 'muted' ? '#c6ccd4' : stroke;
+      const roomName = roomNames?.get(id);
       return <path data-room-shape={id} key={id} d={d} fill={id ? fill : '#aebcb5'} stroke={id && demo ? outline : undefined}
         strokeWidth={picked ? 2 : 1.5} vectorEffect="non-scaling-stroke" data-selected={picked || undefined}
-        data-room-state={state}
+        data-room-state={state} role={roomName ? 'button' : undefined} tabIndex={roomName ? 0 : undefined}
+        aria-label={roomName} aria-pressed={roomName ? rooms?.includes(id) : undefined}
+        onClick={roomName ? event => { if (event.detail === 0) toggleRoom(id); } : undefined}
+        onKeyDown={roomName ? event => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          if (!event.repeat) toggleRoom(id);
+        } : undefined}
         className="room-shape" />;
     })}
     {demo && map.id === 'main' && <g className="furniture" fill="none" strokeWidth="2.5" pointerEvents="none">
@@ -97,7 +106,7 @@ const BaseMap = memo(function BaseMap({ map, selected, focused, demo }: {
 });
 
 export function MapView(props: Props) {
-  const { map, live, scope, t } = props;
+  const { map, live, scope, t, demo } = props;
   const surface = useRef<SVGSVGElement>(null);
   const panel = useRef<HTMLElement>(null);
   const [fullscreen, setFullscreen] = useState(false);
@@ -111,6 +120,9 @@ export function MapView(props: Props) {
   const { zoom, rotation, offset } = view;
   const [draft, setDraft] = useState<Bounds>();
   const [editTool, setEditTool] = useState<CanvasEdit['kind']>();
+  const selectRooms = scope === 'rooms' && !editTool && !props.readOnly && !props.mapState;
+  const roomNames = useMemo(() => selectRooms && map
+    ? new Map(map.rooms.map(room => [room.id, localizedRoom(room, demo, t)])) : undefined, [selectRooms, map, demo, t]);
   const [editRoom, setEditRoom] = useState(0);
   const [otherRoom, setOtherRoom] = useState(0);
   const [editName, setEditName] = useState('');
@@ -362,7 +374,7 @@ export function MapView(props: Props) {
         if (editRoom && neighbours.some(room => room.id === current.room)) setOtherRoom(current.room);
         else chooseRoom(current.room);
       }
-      else if (!editTool && scope === 'rooms') props.toggleRoom(current.room);
+      else if (roomNames?.has(current.room)) props.toggleRoom(current.room);
     }
   }
   function touchGeometry() {
@@ -479,11 +491,12 @@ export function MapView(props: Props) {
       </div> : <>
         <button type="button" className="orientation" dir="ltr" title={t('resetAngle')} aria-label={t('resetAngle')}
           onClick={() => updateView({ ...view, rotation: 0 })}><span>↑</span><b>{angle}°</b></button>
-        <svg ref={surface} className="map-canvas" role="img" aria-label={t(heading)} direction="ltr"
+        <svg ref={surface} className="map-canvas" role={selectRooms ? 'group' : 'img'} aria-label={t(heading)} direction="ltr"
           onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd}
           onPointerCancel={event => { finishTouch(event.pointerId); drag.current = null; setDraft(undefined); }}>
           <g transform={transform.svg}>
-            <BaseMap map={map} selected={selected} focused={focused} demo={props.demo}/>
+            <BaseMap map={map} selected={selected} focused={focused} demo={demo}
+              roomNames={roomNames} rooms={selectRooms ? props.rooms : undefined} toggleRoom={props.toggleRoom}/>
             {removal && (removal.kind === 'wall'
               ? <line x1={removal.points[0]} y1={removal.points[1]} x2={removal.points[2]} y2={removal.points[3]} className="wall-draft" pointerEvents="none"/>
               : <rect x={removal.points[0]} y={removal.points[1]} width={removal.points[2] - removal.points[0]}

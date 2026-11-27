@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { release, seal } from '../platform/integrity.mjs';
+import { release, seal, sha256 } from '../platform/integrity.mjs';
 import { testCertificate } from './tls-fixture.mjs';
 import { testWorkspace } from './workspace.mjs';
 
@@ -34,7 +34,7 @@ async function reserve(keys) {
   return ports;
 }
 
-test('Windows release lifecycle in an isolated installation', { timeout: 900000 }, async t => {
+test('Windows release lifecycle in an isolated installation', { timeout: 1200000 }, async t => {
   let shutdown;
   const workspace = await testWorkspace(t, 'lifecycle', () => shutdown?.());
   const data = join(workspace, 'data');
@@ -50,10 +50,12 @@ test('Windows release lifecycle in an isolated installation', { timeout: 900000 
   await fs.mkdir(data, { recursive: true });
   await fs.writeFile(join(data, 'homehub.json'), JSON.stringify({ ports }));
 
-  const ps = (script, args = [], from = distribution) => exec('powershell.exe', [
+  const psArgs = (script, args, from) => [
     '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
     '-File', join(from, 'scripts', script + '.ps1'), ...args,
-  ], { cwd: from, env, windowsHide: true });
+  ];
+  const ps = (script, args = [], from = distribution) =>
+    exec('powershell.exe', psArgs(script, args, from), { cwd: from, env, windowsHide: true });
   const platform = async () => join(install, 'runtime', (await fs.readFile(join(install, 'platform.active'), 'utf8')).trim());
   const cli = async (command, ...args) => {
     const runtime = await platform();
@@ -104,6 +106,16 @@ test('Windows release lifecycle in an isolated installation', { timeout: 900000 
   };
 
   let installed = false;
+  await t.test('update all reports components absent from a partial installation', async () => {
+    await ps('Install', ['hub', '-PackagesOnly']);
+    const { stdout } = await ps('Update', ['all', '-PackagesOnly']);
+    const summary = JSON.parse(stdout.trim().split(/\r?\n/).at(-1));
+    assert.deepEqual(summary.components.map(({ id, result }) => [id, result]), [
+      ['platform', 'unchanged'], ['hub', 'unchanged'], ...expected.slice(1).map(id => [id, 'notInstalled']),
+    ]);
+    const apps = (await cli('status')).apps;
+    assert.deepEqual(apps.filter(app => app.active).map(app => app.id), ['hub']);
+  });
   await t.test('install, identify and link all packaged components', async () => {
     await ps('Install', ['all', '-PackagesOnly']);
     installed = true;
@@ -364,9 +376,8 @@ test('Windows release lifecycle in an isolated installation', { timeout: 900000 
     assert.equal((await fetch(url + '/')).status, 200);
   });
 
-  await t.test('switch the supervisor runtime and keep component intent', async () => {
-    const candidate = await variant('platform');
-    const update = join(workspace, 'platform-upgrade');
+  async function platformUpdate(candidate) {
+    const update = join(workspace, 'platform-upgrade-' + candidate.buildId);
     const packages = join(update, 'artifacts');
     await fs.mkdir(packages, { recursive: true });
     await fs.cp(join(distribution, 'scripts'), join(update, 'scripts'), { recursive: true });
@@ -376,10 +387,55 @@ test('Windows release lifecycle in an isolated installation', { timeout: 900000 
     const packageName = 'platform-' + candidate.buildId;
     await fs.rename(candidate.folder, join(packages, packageName));
     await fs.writeFile(join(packages, 'platform.latest'), packageName);
+    return update;
+  }
+
+  await t.test('commit a verified Platform, refresh legacy entry points and keep component intent', async () => {
+    const candidate = await variant('platform');
+    const update = await platformUpdate(candidate);
+    const oldRuntime = await platform();
+    for (const name of ['HomeHub.exe', 'HomeHub-Updater.exe']) {
+      await fs.copyFile(join(oldRuntime, name), join(install, name));
+    }
     await ps('Update', ['platform', '-PackagesOnly'], update);
     assert.equal((await cli('verify-platform')).buildId, candidate.buildId);
     await waitFor(async () => (await status('hub')).status === 'ready');
     assert.equal((await status('camera')).desired, 'stopped');
+    const confirmed = await platform();
+    for (const name of ['HomeHub.exe', 'HomeHub-Updater.exe']) {
+      assert.equal(await sha256(join(install, name)), await sha256(join(confirmed, 'HomeHub-Entry.exe')));
+    }
+    await assert.rejects(fs.access(join(install, 'platform.transaction')), { code: 'ENOENT' });
+  });
+
+  await t.test('keep and restart the committed Platform when the update owner is terminated during a live trial', async () => {
+    const prior = await cli('status');
+    const committed = prior.platformBuildId;
+    const trace = join(data, 'trial-seen');
+    const candidate = await variant('platform', async folder => {
+      const path = join(folder, 'supervisor.mjs');
+      const script = await fs.readFile(path, 'utf8');
+      await fs.writeFile(path, script.replace('await init();',
+        "await fs.writeFile(join(data, 'trial-seen'), String(process.pid)); await delay(20000);\nawait init();"));
+    });
+    const update = await platformUpdate(candidate);
+    const process = spawn('powershell.exe', psArgs('Update', ['platform', '-PackagesOnly'], update),
+      { cwd: update, env, windowsHide: true, stdio: 'ignore' });
+    const exited = new Promise((resolve, reject) => {
+      process.once('error', reject);
+      process.once('exit', resolve);
+    });
+    try {
+      await waitFor(async () => fs.access(trace).then(() => true, () => false));
+      assert.equal((await fs.readFile(join(install, 'platform.active'), 'utf8')).trim(), committed);
+      assert.equal(JSON.parse(await fs.readFile(join(install, 'platform.transaction'), 'utf8')).candidate, candidate.buildId);
+    } finally { process.kill(); await exited; }
+    await waitFor(async () => {
+      const restored = await cli('status').catch(() => null);
+      return restored?.platformBuildId === committed && restored.supervisorProcessId !== prior.supervisorProcessId &&
+        restored.apps.find(app => app.id === 'hub')?.status === 'ready';
+    });
+    await assert.rejects(fs.access(join(install, 'platform.transaction')), { code: 'ENOENT' });
   });
 
   await t.test('recover an interrupted update after the supervisor is terminated', async () => {
@@ -411,6 +467,10 @@ test('Windows release lifecycle in an isolated installation', { timeout: 900000 
     const directory = join(data, 'backups', portable.id);
     assert.equal((await release(join(directory, 'platform'), 'platform')).id, 'platform');
     assert.equal((await release(join(directory, 'releases/switcher'), 'switcher')).buildId, (await state('switcher')).active.buildId);
+    const settings = JSON.parse(await fs.readFile(join(directory, 'system-settings.json'), 'utf8'));
+    assert.equal(settings.format, 1);
+    assert.ok(settings.reconfigure.includes('lanCertificate'));
+    await assert.rejects(fs.access(join(directory, 'lan-key.pem')), { code: 'ENOENT' });
   });
 
   await t.test('migrate a legacy SQLite database without modifying the source', async migration => {

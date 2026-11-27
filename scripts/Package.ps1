@@ -44,9 +44,12 @@ try {
     New-Item -ItemType Directory -Path "$bundle/config" | Out-Null
     Copy-Item -LiteralPath "$RootDirectory/config/lan.example.json","$RootDirectory/config/backup-policy.example.json" -Destination "$bundle/config"
     & "$PSScriptRoot/Test.ps1" -Component lifecycle -Distribution $bundle -NodeBinary $verifyNode | Out-Host
-    & tar.exe -a -cf "$stage/distribution.zip" -C $stage HomeHub
+    $archiveCandidate = Join-Path $stage 'distribution.zip'
+    & tar.exe -a -cf $archiveCandidate -C $stage HomeHub
     if ($LASTEXITCODE) { throw 'Could not create HomeHub distribution.' }
-    & "$RootDirectory/windows/Build.ps1" -OutputDirectory $stage -SetupPayload "$stage/distribution.zip"
+    $digest = (FileDigest $archiveCandidate).ToLowerInvariant()
+    [IO.File]::WriteAllText("$archiveCandidate.sha256", "$digest  distribution.zip" + [Environment]::NewLine)
+    & "$RootDirectory/windows/Build.ps1" -OutputDirectory $stage -SetupPayload $archiveCandidate
     $candidate = Join-Path $stage 'HomeHub-Setup.exe'
     if ($certificate) {
         $sign = @{ FilePath=$candidate; Certificate=$certificate; HashAlgorithm='SHA256' }
@@ -54,12 +57,11 @@ try {
         $signature = Set-AuthenticodeSignature @sign
         if ($signature.Status -ne 'Valid') { throw "Installer signature status: $($signature.Status)." }
     }
-    & $verifyNode "$RootDirectory/tests/setup.test.mjs" $candidate | Out-Host
+    & $verifyNode "$RootDirectory/tests/setup.test.mjs" $candidate $archiveCandidate | Out-Host
     if ($LASTEXITCODE) { throw 'Mandatory Setup acceptance test failed.' }
     $setupHash = (FileDigest $candidate).ToLowerInvariant()
     [IO.File]::WriteAllText("$candidate.sha256", "$setupHash  HomeHub-Setup.exe" + [Environment]::NewLine)
     if ($TestCleanWindows) { & "$PSScriptRoot/Test-CleanWindows.ps1" -Installer $candidate | Out-Host }
-    $digest = (FileDigest "$stage/distribution.zip").ToLowerInvariant()
     $publicationLock = if ($defaultOutput) { OpenHomeHubArtifacts -Write }
     try {
         New-Item -ItemType Directory -Path $installerDirectory | Out-Null
@@ -67,7 +69,7 @@ try {
         Move-Item -LiteralPath "$candidate.sha256" -Destination "$installer.sha256"
         if ($TestCleanWindows) { Set-Content -LiteralPath "$installerDirectory/clean-windows.passed" -Value $setupHash -Encoding ASCII }
         if ($certificate) { Set-Content -LiteralPath "$installerDirectory/authenticode.passed" -Value $setupHash -Encoding ASCII }
-        Move-Item -LiteralPath "$stage/distribution.zip" -Destination $archive
+        Move-Item -LiteralPath $archiveCandidate -Destination $archive
         [IO.File]::WriteAllText("$archive.sha256", "$digest  $(Split-Path -Leaf $archive)" + [Environment]::NewLine)
         if ($defaultOutput) {
             try {

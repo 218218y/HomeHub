@@ -3,10 +3,12 @@ import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { request } from 'node:https';
+import { connect } from 'node:tls';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { gatewayAccess, gatewaySettings } from '../platform/gateway-access.mjs';
+import { gatewayAccess, gatewaySettings, gatewayTls } from '../platform/gateway-access.mjs';
+import { gatewayHost } from '../platform/gateway-host.mjs';
 import { listenGateway } from '../platform/gateway.mjs';
 import { testCertificate } from './tls-fixture.mjs';
 import { testWorkspace } from './workspace.mjs';
@@ -21,6 +23,48 @@ test('LAN settings accept only private addresses and bounded private subnets', (
     { subnets: ['0.0.0.0/0'] }, { subnets: ['192.168.1.30/24'] }, { hostname: 'test.local@attacker.invalid' }]) {
     assert.throws(() => gatewaySettings({ ...value, ...edit }, [38732]));
   }
+});
+
+test('LAN listener retries a busy port and reloads TLS without dropping the listener', { timeout: 30000 }, async t => {
+  const busy = createServer();
+  let host;
+  const folder = await testWorkspace(t, 'lan', () => { host?.shutdown(); busy.close(); });
+  await testCertificate(folder);
+  busy.listen(0, '127.0.0.1');
+  await once(busy, 'listening');
+  const port = busy.address().port;
+  const access = await gatewayAccess(folder);
+  const config = { address: '127.0.0.1', hostname: 'localhost', port, origin: `https://localhost:${port}`,
+    homeOrigin: 'http://127.0.0.1:38732', accepts: value => value === '127.0.0.1' };
+  let listenAttempts = 0;
+  const events = [];
+  host = gatewayHost(enabled => { enabled(true); return config; }, () => gatewayTls(folder, 'localhost'),
+    (settings, tls) => {
+      listenAttempts++;
+      return listenGateway(settings, folder, access, { target: () => null, status: () => [] }, tls);
+    }, () => access.shutdown(), value => events.push(value));
+  const now = Date.now();
+  await host.tick(now);
+  assert.equal(host.status().error, 'lanStartupFailed');
+  await host.tick(now + 1000);
+  assert.equal(listenAttempts, 1);
+  await new Promise(resolve => busy.close(resolve));
+  await host.tick(now + 3000);
+  assert.equal(host.status().listening, true);
+  assert.equal(host.status().certificateExpiresSoon, true);
+  function certificate() {
+    return new Promise((resolve, reject) => {
+      const socket = connect({ host: '127.0.0.1', port, servername: 'localhost', rejectUnauthorized: false });
+      socket.on('error', reject);
+      socket.on('secureConnect', () => { resolve(socket.getPeerCertificate().fingerprint256); socket.destroy(); });
+    });
+  }
+  const original = await certificate();
+  await testCertificate(folder);
+  await host.tick(now + 34000);
+  assert.notEqual(await certificate(), original);
+  assert.equal(listenAttempts, 2);
+  assert.deepEqual(events, ['lanStartupFailed', 'ready']);
 });
 
 test('HTTPS portal isolates permissions, relays streams, and revokes open connections', { timeout: 30000 }, async t => {

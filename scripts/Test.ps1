@@ -20,7 +20,7 @@ foreach ($id in $targets) {
                 if ($LASTEXITCODE) { throw "Syntax check failed for $($file.Name)." }
             }
             if ($id -eq 'platform') {
-                & $NodeBinary --test "$root/tests/gateway.test.mjs" "$root/tests/maintenance.test.mjs" "$root/tests/workspace-storage.test.mjs"
+                & $NodeBinary --test "$root/tests/gateway.test.mjs" "$root/tests/maintenance.test.mjs" "$root/tests/workspace-storage.test.mjs" "$root/tests/updater-source.test.mjs"
                 if ($LASTEXITCODE) { throw 'Platform behavior tests failed.' }
             }
         }

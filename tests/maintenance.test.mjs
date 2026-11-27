@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { automaticBackups, backupPolicy, pruneAutomatic } from '../platform/backup-policy.mjs';
+import { exportBackup } from '../platform/backup-export.mjs';
 import { seal } from '../platform/integrity.mjs';
 import { operations } from '../platform/operations.mjs';
 import { testWorkspace } from './workspace.mjs';
@@ -52,4 +53,23 @@ test('automatic backup retention touches verified automatic backups only', async
   assert.equal((await automaticBackups(root)).length, 4);
   await assert.rejects(fs.access(join(root, expired)), { code: 'ENOENT' });
   for (const id of [pinned, damaged, manual, portable]) await fs.access(join(root, id));
+});
+
+test('external backup export verifies and publishes the copy once', async t => {
+  const root = await testWorkspace(t, 'maintenance');
+  const data = join(root, 'data');
+  const backups = join(data, 'backups');
+  const destination = join(root, 'external');
+  const id = 'a'.repeat(32);
+  const source = join(backups, id);
+  await fs.mkdir(source, { recursive: true });
+  await fs.mkdir(destination);
+  await fs.writeFile(join(source, 'example.json'), '{}');
+  await seal(source, { id, apps: [{ id: 'hub' }], format: 2 }, 'backup.json');
+  await assert.rejects(exportBackup(backups, id, data, [data]), /separate backup directory/);
+  assert.deepEqual(await exportBackup(backups, id, destination, [data]), { id, portable: true, verified: true });
+  assert.deepEqual(await exportBackup(backups, id, destination, [data]), { id, portable: true, verified: true, unchanged: true });
+  await fs.writeFile(join(destination, id, 'example.json'), 'changed');
+  await assert.rejects(exportBackup(backups, id, destination, [data]), /verification failed/);
+  assert.deepEqual(await fs.readdir(destination), [id]);
 });

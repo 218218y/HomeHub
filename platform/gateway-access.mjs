@@ -61,7 +61,7 @@ export async function gatewayTls(directory, hostname) {
   const now = Date.now();
   const matches = isIPv4(hostname) ? leaf.checkIP(hostname) : leaf.checkHost(hostname, { subject: 'never', wildcards: false });
   if (!matches || leaf.ca || now < +leaf.validFromDate || now >= +leaf.validToDate) throw new Error('LAN certificate does not cover the configured host or has expired');
-  return { cert, key, minVersion: 'TLSv1.2' };
+  return { options: { cert, key, minVersion: 'TLSv1.2' }, expiresAt: leaf.validToDate.toISOString() };
 }
 
 function validAccount(entry) {

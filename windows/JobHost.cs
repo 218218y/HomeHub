@@ -84,13 +84,9 @@ internal static class JobHost
     {
         try
         {
-            string key;
-            using (var hash = SHA256.Create())
-                key = BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(Runtime.Install.ToLowerInvariant()))).Replace("-", "");
-            using (var mutex = new Mutex(false, @"Global\HomeHub-job-" + key))
+            using (var mutex = Runtime.GlobalMutex("job"))
             {
-                try { if (!mutex.WaitOne(TimeSpan.FromSeconds(10))) return 0; }
-                catch (AbandonedMutexException) { }
+                if (!Runtime.WaitMutex(mutex, 10000)) return 0;
                 try
                 {
                     Contain();

@@ -15,6 +15,7 @@ if (!$PackagesOnly -and (Test-Path -LiteralPath "$PSScriptRoot/Build.ps1")) {
 }
 $lock = OpenHomeHubArtifacts
 try {
+    WithPlatformLock {
     foreach ($id in $target) { PackagePath $id | Out-Null }
     InstallPlatform
     if ($ConfigureSwitcherNetwork -and $target -contains 'switcher') {
@@ -31,4 +32,5 @@ try {
     if ($failed.Count) { throw ("Installation incomplete for " + ($failed -join ', ')) }
     if ($target -contains 'hub') { InstallHomeHubShortcut }
     if ($AutoStart) { EnableHomeHubStartup }
+    }
 } finally { if ($lock) { $lock.Dispose() } }

@@ -123,6 +123,8 @@ select { color: inherit; }
 .map-tools button + button { border-top: 1px solid var(--line); }
 .room-shape[data-room-state="muted"] { fill: #e1e4e8; }
 .room-shape[data-selected] { fill: #afcff2; }
+.room-shape[role="button"] { cursor: pointer; }
+.room-shape:focus-visible { outline: none; stroke: #275d8b; stroke-width: 3; }
 .furniture { stroke: #45695a36; }
 .carpet { fill: #4c696d44; stroke: #4e6973; stroke-width: 1; vector-effect: non-scaling-stroke; }
 .no-go, .no-mop, .zone-draft { fill: #d980794d; stroke: #ac514a; stroke-dasharray: 4 3; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
@@ -232,8 +234,6 @@ button.control-state[data-phase="paused"]:not(:disabled):hover { background: #f5
 .room-choices { display: flex; flex-wrap: wrap; gap: 5px; }
 .room-choices button { background: white; border: 1px solid var(--line); border-radius: 12px; font-size: 11px; padding: 3px 7px; }
 .room-choices button[aria-pressed="true"] { color: var(--green); border-color: #a4c9b1; background: var(--green-tint); }
-.room-choices button b { display: inline-block; margin-inline-end: 4px; font-size: 10px; min-width: 1ch; }
-.room-choices button[draggable="true"] { cursor: grab; }
 .action-group { display: grid; gap: 8px; padding: 12px 14px 14px; margin-top: auto; }
 .dashboard-station { display: grid; grid-template-columns: repeat(auto-fit, minmax(86px, 1fr)); gap: 5px; }
 .dashboard-station .secondary-button { min-height: 30px; padding: 4px 7px; font-size: 11px; }

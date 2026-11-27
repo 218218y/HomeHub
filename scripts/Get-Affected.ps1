@@ -1,20 +1,21 @@
 [CmdletBinding()]
-param([string]$Since = 'HEAD')
+param([string]$Since = 'HEAD', [switch]$AgainstInstalled)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $order = @('platform','hub','camera','dreame','climate','lighting','switcher')
-$selected = [Collections.Generic.HashSet[string]]::new()
-$commit = git -C $root rev-parse --verify --end-of-options ($Since + '^{commit}')
-if ($LASTEXITCODE) { throw 'The comparison revision is invalid.' }
-$paths = @(git -C $root -c core.quotepath=false diff --name-only --no-renames $commit --)
-if ($LASTEXITCODE) { throw 'Could not compare the source tree.' }
-$paths += @(git -C $root -c core.quotepath=false ls-files --others --exclude-standard)
+$untracked = @(git -C $root -c core.quotepath=false ls-files --others --exclude-standard)
 if ($LASTEXITCODE) { throw 'Could not list new source files.' }
-foreach ($path in $paths) {
+function CompareSource([string]$Revision) {
+  $selected = [Collections.Generic.HashSet[string]]::new()
+  $commit = git -C $root rev-parse --verify --end-of-options ($Revision + '^{commit}')
+  if ($LASTEXITCODE) { throw 'The comparison revision is invalid.' }
+  $paths = @(git -C $root -c core.quotepath=false diff --name-only --no-renames $commit --)
+  if ($LASTEXITCODE) { throw 'Could not compare the source tree.' }
+  foreach ($path in $paths + $untracked) {
     switch -Regex ($path) {
         '^apps/(camera|dreame|climate|lighting|switcher)/' { $null = $selected.Add($Matches[1]) }
         '^apps/camera/(managed-http\.mjs|public/(icons|favicon)\.svg)$' { $null = $selected.Add('hub') }
-        '^(platform/|windows/|config/apps\.json$|scripts/(Watch|Provision-FFprobe)\.ps1$|shared/licenses/node-)' {
+        '^(platform/|windows/|config/apps\.json$|scripts/(Common|Watch|Provision-FFprobe)\.ps1$|shared/licenses/node-)' {
             $null = $selected.Add('platform')
         }
         '^(hub/|platform/rpc\.mjs$|shared/ui/)' { $null = $selected.Add('hub') }
@@ -27,5 +28,27 @@ foreach ($path in $paths) {
             foreach ($id in $order) { $null = $selected.Add($id) }
         }
     }
+  }
+  $order | Where-Object { $selected.Contains($_) }
 }
-$order | Where-Object { $selected.Contains($_) }
+
+if (!$AgainstInstalled) { CompareSource $Since; return }
+. "$PSScriptRoot/Common.ps1"
+$comparisons = @{}
+foreach ($id in $order) {
+    if ($id -eq 'platform') { $package = $Platform }
+    else {
+        $pointer = Join-Path $DataRoot "state/$id.json"
+        if (!(Test-Path -LiteralPath $pointer -PathType Leaf)) { continue }
+        $build = (Get-Content -LiteralPath $pointer -Raw -Encoding UTF8 | ConvertFrom-Json).active.buildId
+        if ($build -cnotmatch '^[a-f0-9]{32}$') { $id; continue }
+        $package = Join-Path $InstallRoot "releases/$id/$build"
+    }
+    $manifest = try { Get-Content -LiteralPath "$package/release.json" -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $null }
+    if ($manifest.dirty -ne $false -or $manifest.commit -cnotmatch '^[a-f0-9]{40}$') { $id; continue }
+    if (!$comparisons.ContainsKey($manifest.commit)) {
+        # A checkout without the build's history cannot establish that this component is unchanged.
+        $comparisons[$manifest.commit] = try { @(CompareSource $manifest.commit 2>$null) } catch { $order }
+    }
+    if ($id -in $comparisons[$manifest.commit]) { $id }
+}

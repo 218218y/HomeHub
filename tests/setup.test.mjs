@@ -10,8 +10,9 @@ import { testWorkspace } from './workspace.mjs';
 
 const run = promisify(execFile);
 const setup = process.argv[2];
+const archive = process.argv[3];
 
-test('self-contained Windows installer, silent launch, matching-build repair and uninstall', { timeout: 300000 }, async t => {
+test('self-contained installer, local ZIP update, matching-build repair and offline uninstall', { timeout: 420000 }, async t => {
   assert.ok(setup, 'Pass the self-contained Setup executable');
   let uninstall;
   const root = await testWorkspace(t, 'setup', () => uninstall?.());
@@ -21,6 +22,13 @@ test('self-contained Windows installer, silent launch, matching-build repair and
   const env = { ...process.env, HOMEHUB_INSTALL: install, HOMEHUB_DATA: data,
     PATH: [join(windows, 'System32'), join(windows, 'System32', 'WindowsPowerShell', 'v1.0'), windows].join(';') };
   const options = { env, windowsHide: true, cwd: root, timeout: 160000 };
+  const unrelated = join(root, 'unrelated-directory');
+  await fs.mkdir(unrelated);
+  await fs.writeFile(join(unrelated, 'keep.txt'), 'keep');
+  await assert.rejects(run(setup, ['--uninstall', '--quiet'], {
+    ...options, env: { ...env, HOMEHUB_INSTALL: unrelated },
+  }));
+  assert.equal(await fs.readFile(join(unrelated, 'keep.txt'), 'utf8'), 'keep');
   const socket = createServer();
   await new Promise((resolve, reject) => {
     socket.once('error', reject);
@@ -48,6 +56,17 @@ test('self-contained Windows installer, silent launch, matching-build repair and
   installed = true;
   await operate('--quiet', '--components=');
   await run(join(install, 'HomeHub.exe'), ['--check'], options);
+  if (archive) {
+    const updater = join(install, 'HomeHub-Updater.exe');
+    const badArchive = join(root, 'invalid.zip');
+    await fs.writeFile(badArchive, 'invalid');
+    await fs.writeFile(badArchive + '.sha256', '0'.repeat(64));
+    await assert.rejects(run(updater, ['--packages-zip', badArchive, 'hub'], options));
+    assert.match(await fs.readFile(join(data, 'setup-error.log'), 'utf8'), /SHA-256 does not match/);
+    await run(updater, ['--packages-zip', resolve(archive), 'hub'], options).catch(async error => {
+      throw new Error(error.message + '\n' + await fs.readFile(join(data, 'setup-error.log'), 'utf8'), { cause: error });
+    });
+  }
   assert.equal((await fetch('http://127.0.0.1:' + port + '/')).status, 200);
   const runtime = join(install, 'runtime', (await fs.readFile(join(install, 'platform.active'), 'utf8')).trim());
   const cli = async (...args) => JSON.parse((await run(join(runtime, 'node.exe'), ['--no-warnings', join(runtime, 'cli.mjs'), ...args], options)).stdout);
@@ -75,6 +94,17 @@ test('self-contained Windows installer, silent launch, matching-build repair and
   assert.deepEqual(await fs.readFile(asset), original);
   assert.deepEqual(JSON.parse(await fs.readFile(pointer, 'utf8')), before);
   await run(join(install, 'HomeHub.exe'), ['--check'], options);
+  const supervisor = join(runtime, 'supervisor.mjs');
+  const healthy = await fs.readFile(supervisor);
+  await cli('shutdown');
+  await cli('wait-exit');
+  await fs.rm(supervisor);
+  await operate('--quiet', '--repair', '--components=');
+  assert.deepEqual(await fs.readFile(supervisor), healthy);
+  await run(join(install, 'HomeHub.exe'), ['--check'], options);
+  await cli('shutdown');
+  await cli('wait-exit');
+  await fs.rm(supervisor);
   await operate('--uninstall', '--quiet');
   installed = false;
   await assert.rejects(fs.access(install), { code: 'ENOENT' });

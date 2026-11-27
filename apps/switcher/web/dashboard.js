@@ -155,7 +155,7 @@ function autoShutdown(device) {
   const enabled = element('input');
   enabled.type = 'checkbox';
   toggle.append(enabled, 'כיבוי אוטומטי פעיל');
-  form.append(report, toggle, element('small', 'ההגדרה נשמרת בשקע ומשפיעה גם על הדלקות עתידיות. כיבוי בפועל בזמנים קצרים מ־61 דקות עדיין טעון אימות.'));
+  form.append(report, toggle, element('small', 'ההגדרה נשמרת בשקע ומשפיעה גם על הדלקות עתידיות.'));
   const minutes = field(form, 'דקות מהדלקה', 'number', 61);
   minutes.required = true;
   minutes.min = 1;
@@ -206,7 +206,6 @@ function autoShutdown(device) {
     if (!Number.isInteger(seconds) || save.disabled) return;
     const value = enabled.checked ? minutes.valueAsNumber : 0;
     if (!value && !confirm('לבטל את הכיבוי האוטומטי בשקע? ההגדרה נשמרת בשקע וחלה גם על הדלקות עתידיות.')) return;
-    if (value > 0 && value < 61 && !confirm('כיבוי בפועל לאחר פחות מ־61 דקות טרם אומת. לשמור את ההגדרה בשקע?')) return;
     enabled.disabled = minutes.disabled = save.disabled = refresh.disabled = true;
     panelMessage(scope, '');
     try {

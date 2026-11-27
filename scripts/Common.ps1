@@ -5,13 +5,14 @@ $DataRoot = if ($env:HOMEHUB_DATA) { [IO.Path]::GetFullPath($env:HOMEHUB_DATA) }
 $env:HOMEHUB_INSTALL = $InstallRoot
 $env:HOMEHUB_DATA = $DataRoot
 $PlatformPointer = Join-Path $InstallRoot 'platform.active'
+$PlatformTransaction = Join-Path $InstallRoot 'platform.transaction'
 function CurrentPlatform {
     if (!(Test-Path -LiteralPath $PlatformPointer)) { return (Join-Path $InstallRoot 'platform') }
     $key = [IO.File]::ReadAllText($PlatformPointer).Trim()
     if ($key -cnotmatch '^[a-f0-9]{32}$') { throw 'Invalid platform release pointer.' }
     return (Join-Path $InstallRoot "runtime/$key")
 }
-$Platform = CurrentPlatform
+$Platform = try { CurrentPlatform } catch { Join-Path $InstallRoot 'platform' }
 $Node = Join-Path $Platform 'node.exe'
 $PowerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $env:NODE_OPTIONS = $null
@@ -87,20 +88,52 @@ function StagePlatform([string]$Source) {
     }
     return $buildId
 }
+function WritePlatformRecord([string]$Path, [string]$Text) {
+    $temporary = "$Path.$([guid]::NewGuid().ToString('N')).tmp"
+    try {
+        $stream = [IO.FileStream]::new($temporary, 'CreateNew', 'Write', 'None', 4096, 'WriteThrough')
+        try {
+            $bytes = [Text.Encoding]::UTF8.GetBytes($Text)
+            $stream.Write($bytes, 0, $bytes.Length)
+            $stream.Flush($true)
+        } finally { $stream.Dispose() }
+        for ($attempt = 0; ; $attempt++) {
+            try {
+                if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temporary, $Path, [NullString]::Value) }
+                else { [IO.File]::Move($temporary, $Path) }
+                break
+            } catch [IO.IOException] {
+                if ($attempt -ge 10) { throw }
+                Start-Sleep -Milliseconds 80
+            }
+        }
+    } finally { [IO.File]::Delete($temporary) }
+}
 function SelectPlatform([string]$BuildId) {
-    $temporary = "$PlatformPointer.$([guid]::NewGuid().ToString('N')).tmp"
-    [IO.File]::WriteAllText($temporary, $BuildId)
-    if (Test-Path -LiteralPath $PlatformPointer) { [IO.File]::Replace($temporary, $PlatformPointer, [NullString]::Value) }
-    else { [IO.File]::Move($temporary, $PlatformPointer) }
+    WritePlatformRecord $PlatformPointer $BuildId
     $script:Platform = CurrentPlatform
     $script:Node = Join-Path $Platform 'node.exe'
 }
-function WithPlatformLock([scriptblock]$Action) {
+function NewHomeHubMutex([string]$Purpose) {
     $sha = [Security.Cryptography.SHA256]::Create()
     try {
-        $key = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($InstallRoot.ToLowerInvariant()))).Replace('-', '')
+        $key = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($InstallRoot.TrimEnd('\').ToLowerInvariant()))).Replace('-', '')
     } finally { $sha.Dispose() }
-    $mutex = [Threading.Mutex]::new($false, "Local\HomeHub-platform-install-$key")
+    $name = "Global\HomeHub-$Purpose-$key"
+    $security = New-Object Security.AccessControl.MutexSecurity
+    $security.SetAccessRuleProtection($true, $false)
+    $current = [Security.Principal.WindowsIdentity]::GetCurrent()
+    try {
+        foreach ($sid in $current.User, [Security.Principal.SecurityIdentifier]::new('S-1-5-18')) {
+            $security.AddAccessRule([Security.AccessControl.MutexAccessRule]::new($sid, 'FullControl', 'Allow'))
+        }
+    } finally { $current.Dispose() }
+    $created = $false
+    if ($PSVersionTable.PSEdition -eq 'Core') { return [Threading.MutexAcl]::Create($false, $name, [ref]$created, $security) }
+    return [Threading.Mutex]::new($false, $name, [ref]$created, $security)
+}
+function WithPlatformLock([scriptblock]$Action) {
+    $mutex = NewHomeHubMutex 'platform-install'
     $held = $false
     try {
         try { $held = $mutex.WaitOne(0) }
@@ -114,15 +147,30 @@ function WithPlatformLock([scriptblock]$Action) {
 }
 function CopyLaunchers {
     New-Item -ItemType Directory -Path "$InstallRoot/scripts" -Force | Out-Null
-    Copy-Item -LiteralPath "$PSScriptRoot/Common.ps1","$PSScriptRoot/Manage.ps1" -Destination "$InstallRoot/scripts"
-    Copy-Item -LiteralPath "$RootDirectory/Manage.cmd","$RootDirectory/Start.cmd" -Destination $InstallRoot
-    foreach ($name in 'HomeHub.exe','HomeHub-Updater.exe') {
-        $source = Join-Path $Platform $name
-        $target = Join-Path $InstallRoot $name
-        if ((Test-Path -LiteralPath $source -PathType Leaf) -and !(Test-Path -LiteralPath $target)) {
-            Copy-Item -LiteralPath $source -Destination $target
-        }
+    foreach ($name in 'Common.ps1','Manage.ps1','Update.ps1') {
+        if (Test-Path -LiteralPath "$PSScriptRoot/$name" -PathType Leaf) { Copy-Item -LiteralPath "$PSScriptRoot/$name" -Destination "$InstallRoot/scripts" -Force }
     }
+    foreach ($name in 'Manage.cmd','Start.cmd','Update.cmd') {
+        if (Test-Path -LiteralPath "$RootDirectory/$name" -PathType Leaf) { Copy-Item -LiteralPath "$RootDirectory/$name" -Destination $InstallRoot -Force }
+    }
+    $entry = Join-Path $Platform 'HomeHub-Entry.exe'
+    $entryPending = $false
+    foreach ($name in 'HomeHub.exe','HomeHub-Updater.exe') {
+        $target = Join-Path $InstallRoot $name
+        if (!(Test-Path -LiteralPath $entry -PathType Leaf)) {
+            if (![IO.File]::Exists($target)) { Copy-Item -LiteralPath (Join-Path $Platform $name) -Destination $target }
+            continue
+        }
+        if ([IO.File]::Exists($target) -and [Diagnostics.FileVersionInfo]::GetVersionInfo($target).FileDescription -eq 'HomeHub Entry') { continue }
+        $temporary = "$target.$([guid]::NewGuid().ToString('N')).tmp"
+        try {
+            [IO.File]::Copy($entry, $temporary)
+            if ([IO.File]::Exists($target)) { [IO.File]::Replace($temporary, $target, [NullString]::Value) }
+            else { [IO.File]::Move($temporary, $target) }
+        } catch [IO.IOException] { $entryPending = $true }
+        finally { [IO.File]::Delete($temporary) }
+    }
+    if ($entryPending) { Start-Process -FilePath $entry -ArgumentList '--refresh-entries' -WorkingDirectory $Platform -WindowStyle Hidden }
 }
 function InitializeDataDirectory {
     if (!(Test-Path -LiteralPath $DataRoot)) {
@@ -158,6 +206,7 @@ function InstallPlatform {
             $script:Platform = CurrentPlatform
             $script:Node = Join-Path $Platform 'node.exe'
         }
+        [IO.File]::Delete($PlatformTransaction)
         VerifyPlatform $Platform | Out-Null
         CopyLaunchers
         InvokeHomeHub 'init' | Out-Null
@@ -166,49 +215,100 @@ function InstallPlatform {
 function UpdatePlatform {
     WithPlatformLock {
         if (!(Test-Path -LiteralPath $PlatformPointer)) { throw 'Install a versioned HomeHub platform first.' }
-        $previous = [IO.File]::ReadAllText($PlatformPointer).Trim()
+        $script:Platform = CurrentPlatform
+        $script:Node = Join-Path $Platform 'node.exe'
+        $previous = Split-Path -Leaf $Platform
+        [IO.File]::Delete($PlatformTransaction)
         $next = StagePlatform (PackagePath 'platform')
-        if ($next -eq $previous) { return }
-        StartHomeHubSupervisor
-        InvokeHomeHub 'shutdown' | Out-Null
-        InvokeHomeHub 'wait-exit' | Out-Null
-        try {
-            SelectPlatform $next
-            StartHomeHubSupervisor
-            WaitHomeHubComponents
-            CopyLaunchers
-            InstallHomeHubShortcut
-        } catch {
-            if ((CurrentPlatform) -eq (Join-Path $InstallRoot "runtime/$next")) {
-                try { InvokeHomeHub 'shutdown' | Out-Null; InvokeHomeHub 'wait-exit' | Out-Null } catch {}
-            }
-            SelectPlatform $previous
-            StartHomeHubSupervisor
-            throw 'Platform update failed. Previous runtime selected.'
+        if ($next -eq $previous) { CopyLaunchers; return @{ unchanged = $true; buildId = $previous } }
+        $candidate = Join-Path $InstallRoot "runtime/$next"
+        $metadata = Get-Content -LiteralPath "$candidate/release.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($metadata.platformActivation -ne 1 -or !(Test-Path -LiteralPath "$candidate/HomeHub-Job.exe" -PathType Leaf)) {
+            throw 'This Platform package does not support transactional activation.'
         }
+        StartHomeHubSupervisor
+        $before = InvokeHomeHub 'status' | ConvertFrom-Json
+        if ($before.platformBuildId -and $before.platformBuildId -ne $previous) {
+            throw 'A Platform recovery is still in progress. Wait before retrying the update.'
+        }
+        $owner = [Diagnostics.Process]::GetCurrentProcess()
+        try { $ownerStart = $owner.StartTime.ToUniversalTime().Ticks } finally { $owner.Dispose() }
+        WritePlatformRecord $PlatformTransaction (@{ format=1; previous=$previous; candidate=$next; started=[DateTime]::UtcNow.ToString('o') } | ConvertTo-Json -Compress)
+        $trial = $null
+        $committed = $false
+        try {
+            InvokeHomeHub 'shutdown' | Out-Null
+            InvokeHomeHub 'wait-exit' | Out-Null
+            $trial = Start-Process -FilePath "$candidate/HomeHub.exe" -ArgumentList @('--trial',[string]$PID,[string]$ownerStart) `
+                -WorkingDirectory $candidate -WindowStyle Hidden -PassThru
+            WaitHomeHubComponents $candidate $next $before $trial
+            SelectPlatform $next
+            $committed = $true
+        } finally {
+            try {
+                if (!$committed -and $trial -and !$trial.HasExited) {
+                    try { InvokeHomeHub 'shutdown' -Runtime $candidate | Out-Null; InvokeHomeHub 'wait-exit' -Runtime $candidate | Out-Null } catch {}
+                    if (!$trial.WaitForExit(5000)) { throw 'The Platform trial is still stopping. It will exit when this updater closes.' }
+                }
+            } finally {
+                if ($trial) { $trial.Dispose() }
+                [IO.File]::Delete($PlatformTransaction)
+            }
+            if (!$committed) { StartHomeHubSupervisor }
+        }
+        CopyLaunchers
+        InstallHomeHubShortcut
+        return @{ buildId = $next; previous = $previous }
     }
 }
-function WaitHomeHubComponents {
+function WaitHomeHubComponents([string]$Runtime, [string]$Build, $Before, [Diagnostics.Process]$Trial) {
     $deadline = [DateTime]::UtcNow.AddSeconds(80)
+    $ready = 0
     do {
-        $status = InvokeHomeHub 'status' | ConvertFrom-Json
-        $pending = @($status.apps | Where-Object { $_.desired -eq 'running' -and $_.status -ne 'ready' })
-        if (!$pending.Count) { return }
+        if ($Trial.HasExited) { throw 'The candidate Platform stopped during verification.' }
+        $status = try { InvokeHomeHub 'status' -Runtime $Runtime | ConvertFrom-Json } catch { $null }
+        $pending = @($Before.apps | Where-Object { $_.desired } | Where-Object {
+            $prior = $_
+            $actual = $status.apps | Where-Object id -eq $prior.id
+            !$actual -or $actual.desired -ne $prior.desired -or $actual.active.buildId -ne $prior.active.buildId -or
+                ($prior.desired -eq 'running' -and $actual.status -ne 'ready')
+        })
+        if ($status.platformBuildId -eq $Build -and !$pending.Count -and
+            (!($Before.lan.enabled -or $status.lan.enabled) -or $status.lan.listening)) {
+            if (++$ready -ge 3) { return }
+        } else { $ready = 0 }
         Start-Sleep -Milliseconds 600
     } while ([DateTime]::UtcNow -lt $deadline)
-    throw ("Platform readiness failed for " + ($pending.id -join ', '))
+    throw ('Candidate Platform did not pass verification. Pending: ' + ($pending.id -join ', '))
 }
-function InvokeHomeHub([string]$Verb, [string[]]$Arguments = @()) {
-    if (!(Test-Path -LiteralPath $Node)) { throw 'HomeHub platform is missing. Run Install.cmd.' }
+function StopExistingHomeHub([string]$Runtime) {
+    $running = $false
+    if ($Runtime) {
+        try { InvokeHomeHub 'ping' -Runtime $Runtime | Out-Null; $running = $true } catch {}
+        if ($running) {
+            InvokeHomeHub 'shutdown' -Runtime $Runtime | Out-Null
+            InvokeHomeHub 'wait-exit' -Runtime $Runtime | Out-Null
+        }
+    }
+    $mutex = NewHomeHubMutex 'job'
+    try {
+        try { $stopped = $mutex.WaitOne(15000) } catch [Threading.AbandonedMutexException] { $stopped = $true }
+        if (!$stopped) { throw 'The HomeHub process tree is still running. Close it before continuing.' }
+        $mutex.ReleaseMutex()
+    } finally { $mutex.Dispose() }
+}
+function InvokeHomeHub([string]$Verb, [string[]]$Arguments = @(), [string]$Runtime = $Platform) {
+    $executable = Join-Path $Runtime 'node.exe'
+    if (!(Test-Path -LiteralPath $executable)) { throw 'HomeHub platform is missing. Run Install.cmd.' }
     $info = New-Object Diagnostics.ProcessStartInfo
-    $info.FileName = $Node
+    $info.FileName = $executable
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
     $info.StandardOutputEncoding = [Text.Encoding]::UTF8
     $info.StandardErrorEncoding = [Text.Encoding]::UTF8
-    $items = @('--no-warnings', (Join-Path $Platform 'cli.mjs'), $Verb) + $Arguments
+    $items = @('--no-warnings', (Join-Path $Runtime 'cli.mjs'), $Verb) + $Arguments
     $info.Arguments = ($items | ForEach-Object {
         '"' + [regex]::Replace($_, '(\\*)("|$)', {
             param($match)

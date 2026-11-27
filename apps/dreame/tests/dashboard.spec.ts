@@ -21,6 +21,7 @@ test('Hebrew demo switches routes without changing water, and drives the cleanin
   await page.goto('/');
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
   await expect(page.getByRole('heading', { name: 'מפת הבית' })).toBeVisible();
+  await expect(page.getByRole('group', { name: 'CleanGenius', exact: true })).toHaveCount(0);
   const metrics = page.getByRole('group', { name: 'נתוני ניקיון' });
   await expect(metrics.getByText('100%')).toBeVisible();
   await expect(metrics.getByText('שטח ניקיון')).toBeVisible();
@@ -68,10 +69,16 @@ test('floor rotations survive reload independently and room selection follows th
   await page.reload();
   await expect(orientation).toHaveText('90°');
   await page.getByRole('button', { name: 'חדרים', exact: true }).click();
+  await expect(page.locator('.controls .room-choices')).toHaveCount(0);
   await page.locator('[data-room-shape="1"]').click();
-  await expect(page.getByRole('button', { name: 'סלון' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('[data-room-shape="1"]')).toHaveAttribute('data-selected', 'true');
-  await expect(page.locator('[data-room-shape="1"]')).toHaveCSS('fill', 'rgb(175, 207, 242)');
+  const room = page.getByRole('button', { name: 'סלון', exact: true });
+  await expect(room).toHaveAttribute('aria-pressed', 'true');
+  await expect(room).toHaveAttribute('data-selected', 'true');
+  await expect(room).toHaveCSS('fill', 'rgb(175, 207, 242)');
+  await room.press('Space');
+  await expect(room).toHaveAttribute('aria-pressed', 'false');
+  await room.press('Enter');
+  await expect(room).toHaveAttribute('aria-pressed', 'true');
   await page.getByLabel('קומה ראשית').selectOption('upper');
   await expect(orientation).toHaveText('270°');
   await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeDisabled();
@@ -630,10 +637,12 @@ test('live room profiles and topology edits preserve device and map identity', a
     points: [expect.any(Number), expect.any(Number), expect.any(Number), expect.any(Number)] });
 });
 
-test('CleanGenius offers two choices and a regular mode selection exits it', async ({ page }) => {
+test('CleanGenius controls apply to the whole home and regular mode restores targeted cleaning', async ({ page }) => {
   const device = { id: 'genius-robot', name: 'Robot', model: 'fixture', firmware: '1' };
+  const floor = { ...demoMaps.main, id: '1', revision: 'a' };
   const snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device,
-    mode: 'both', modes: ['sweep', 'mop', 'both', 'sweepThenMop'], cleanGenius: { level: 'off' },
+    activeMap: floor.id, maps: [{ id: floor.id, name: floor.name, revision: floor.revision }],
+    mode: 'both', modes: ['sweep', 'mop', 'both', 'sweepThenMop'], cleanGenius: { level: 'off', mode: 'both' },
   };
   const sent: { kind: string; value: string }[] = [];
   await page.addInitScript(() => {
@@ -646,12 +655,13 @@ test('CleanGenius offers two choices and a regular mode selection exits it', asy
     } as unknown as typeof EventSource;
   });
   await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot } }));
+  await page.route('**/api/v1/maps/1', route => route.fulfill({ json: floor }));
   await page.route('**/api/v1/commands', async route => {
     const change = route.request().postDataJSON().command;
     sent.push(change);
     const reported = change.kind === 'mode'
       ? { ...snapshot, mode: change.value }
-      : { ...snapshot, cleanGenius: { level: change.value } };
+      : { ...snapshot, cleanGenius: { ...snapshot.cleanGenius, level: change.value } };
     await route.fulfill({ json: { id: route.request().postDataJSON().id, status: 'verified' } });
     await page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-genius', { data: JSON.stringify(value) })), reported);
   });
@@ -660,6 +670,16 @@ test('CleanGenius offers two choices and a regular mode selection exits it', asy
   const routine = group.getByRole('button', { name: 'ניקיון שגרתי' });
   const deep = group.getByRole('button', { name: 'ניקיון יסודי' });
   const manual = page.locator('.mode-segments button').filter({ hasText: /^שאיבה ושטיפה$/ });
+  const sequence = page.getByLabel('סדר הפעולות ב־CleanGenius');
+  const all = page.getByRole('button', { name: 'כל הבית', exact: true });
+  const rooms = page.getByRole('button', { name: 'חדרים', exact: true });
+  const zone = page.getByRole('button', { name: 'אזור', exact: true });
+  const start = page.getByRole('button', { name: 'התחל ניקיון', exact: true });
+  await rooms.click();
+  await expect(group).toHaveCount(0);
+  await zone.click();
+  await expect(group).toHaveCount(0);
+  await all.click();
   await expect(group.getByRole('button')).toHaveCount(2);
   await expect(routine).toHaveAttribute('aria-pressed', 'false');
   await expect(deep).toHaveAttribute('aria-pressed', 'false');
@@ -671,8 +691,24 @@ test('CleanGenius offers two choices and a regular mode selection exits it', asy
   await deep.click();
   await expect(deep).toHaveAttribute('aria-pressed', 'true');
   await expect(routine).toHaveAttribute('aria-pressed', 'false');
+  await expect(sequence).toBeVisible();
+  await expect(start).toBeEnabled();
+  await zone.click();
+  await expect(group).toHaveCount(0);
+  await expect(sequence).toHaveCount(0);
+  await all.click();
+  await expect(deep).toHaveAttribute('aria-pressed', 'true');
+  await expect(sequence).toBeVisible();
+  await rooms.click();
+  await expect(group).toHaveCount(0);
+  await expect(sequence).toHaveCount(0);
+  await page.locator('[data-room-shape="1"]').click();
+  await expect(start).toBeDisabled();
+  await expect(page.getByText(/בחרו מצב ניקיון רגיל/)).toBeVisible();
   await manual.click();
   await expect(manual).toHaveAttribute('aria-pressed', 'true');
+  await expect(start).toBeEnabled();
+  await all.click();
   await expect(deep).toHaveAttribute('aria-pressed', 'false');
   expect(sent).toEqual([
     { kind: 'cleanGenius', value: 'routine' },

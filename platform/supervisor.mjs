@@ -1,21 +1,25 @@
 import { promises as fs } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { codeDir, data, exists, generation, local, optional, pipe, registry as loadRegistry, runtime, safeId, stateDir } from './paths.mjs';
+import { codeDir, data, exists, generation, install, local, optional, pipe, registry as loadRegistry, runtime, safeId, stateDir, write } from './paths.mjs';
 import { release as verifyRelease, seal, verify } from './integrity.mjs';
 import { alive, assertFree, health, isolatedRegistry, listeners, startGroup, stopGroup, verifyStable, waitHealthy } from './processes.mjs';
 import { legacySource, recoverShortcuts, shortcutFiles, snapshotData } from './data.mjs';
 import { rpcServer } from './rpc.mjs';
-import { gatewayAccess, gatewaySettings } from './gateway-access.mjs';
+import { gatewayAccess, gatewaySettings, gatewayTls } from './gateway-access.mjs';
 import { listenGateway } from './gateway.mjs';
+import { gatewayHost } from './gateway-host.mjs';
 import { lanPage } from './gateway-policy.mjs';
 import { operations } from './operations.mjs';
 import { automaticBackups, backupPolicy, freeMiB, pruneAutomatic } from './backup-policy.mjs';
+import { exportBackup } from './backup-export.mjs';
 import { processEvents } from './diagnostics.mjs';
 import { beginTransaction, endTransaction, event, events, init, metadata, pendingTransaction, save, state, token } from './state.mjs';
 
 const registry = await loadRegistry();
 const ids = Object.keys(registry.apps);
+const platformBuildId = basename(runtime);
+let trial = process.env.HOMEHUB_PLATFORM_TRIAL === platformBuildId;
 const webToken = crypto.randomUUID().replaceAll('-', '') + crypto.randomUUID().replaceAll('-', '');
 const groups = new Map();
 const busy = new Map();
@@ -25,15 +29,13 @@ const backups = join(data, 'backups');
 const restoring = new Map();
 const idValue = () => crypto.randomUUID().replaceAll('-', '');
 let shuttingDown = false;
-let lanSettings;
 let lanAccess;
-let lanServer;
-let lanError = null;
 let maintenance;
 let nextBackupCheck = 0;
 let backupScheduler = { status: 'disabled' };
 let automaticPolicy;
 let automaticRunning = false;
+let exporting = false;
 
 function rejected(message) {
   return Object.assign(new Error(message), { expose: true });
@@ -100,7 +102,7 @@ async function describe(id, rows) {
 
 async function status() {
   const rows = await listeners();
-  return { apiVersion: 1, supervisorProcessId: process.pid, lan: lanStatus(), automaticBackup: backupScheduler,
+  return { apiVersion: 1, platformBuildId, supervisorProcessId: process.pid, lan: lan.status(), automaticBackup: backupScheduler,
     apps: await Promise.all(ids.map(id => describe(id, rows))) };
 }
 
@@ -123,34 +125,26 @@ function lanTarget(id) {
       Date.now() - Date.parse(check.time) > 15000 || (busy.has(id) && busy.get(id) !== 'reconcile')) return null;
   return local(registry.ports[id]);
 }
-function lanStatus() {
-  return { enabled: Boolean(lanSettings), listening: Boolean(lanServer?.listening), error: lanError,
-    ...(lanSettings && { origin: lanSettings.origin, address: lanSettings.address, port: lanSettings.port, subnets: lanSettings.subnets }) };
-}
-async function startLan() {
-  try {
-    lanAccess = await gatewayAccess(data);
-    lanSettings = gatewaySettings(await optional(join(data, 'lan.json'), null), Object.values(registry.ports));
-    if (!lanSettings) return;
-    lanServer = await listenGateway({ ...lanSettings, homeOrigin: local(registry.ports.hub) }, data, lanAccess, {
-      target: lanTarget,
-      status: async permitted => {
-        const rows = await listeners();
-        return Promise.all(permitted.map(async id => {
-          const { label, status } = await describe(id, rows);
-          return { id, label, status, available: status === 'ready' && Boolean(lanTarget(id)), url: lanPage(id) };
-        }));
-      },
-    });
-    lanServer.on('error', () => {
-      lanError = 'lanListenerFailed';
-      void event('system', 'lan', 'listenerFailed').catch(() => {});
-    });
-    await event('system', 'lan', 'ready');
-  } catch {
-    lanError = 'lanStartupFailed';
-    await event('system', 'lan', 'startupFailed').catch(() => {});
-  }
+const lan = gatewayHost(async requested => {
+  const config = await optional(join(data, 'lan.json'), null);
+  requested(config?.enabled === true);
+  lanAccess ??= await gatewayAccess(data);
+  return gatewaySettings(config, Object.values(registry.ports));
+}, settings => gatewayTls(data, settings.hostname), (settings, tls) =>
+  listenGateway({ ...settings, homeOrigin: local(registry.ports.hub) }, data, lanAccess, {
+    target: lanTarget,
+    status: async permitted => {
+      const rows = await listeners();
+      return Promise.all(permitted.map(async id => {
+        const { label, status } = await describe(id, rows);
+        return { id, label, status, available: status === 'ready' && Boolean(lanTarget(id)), url: lanPage(id) };
+      }));
+    },
+  }, tls), () => lanAccess?.shutdown(), outcome => { void event('system', 'lan', outcome).catch(() => {}); });
+
+async function platformIsTrial() {
+  if (trial) trial = (await fs.readFile(join(install, 'platform.active'), 'utf8').catch(() => '')).trim() !== platformBuildId;
+  return trial;
 }
 async function stop(id) {
   const group = groups.get(id);
@@ -463,6 +457,19 @@ async function writeBackup(targets, portable = false, automatic = false) {
     }
     const config = join(data, 'homehub.json');
     if (await exists(config)) await fs.copyFile(config, join(stage, 'homehub.json'));
+    if (portable) {
+      const settings = await optional(join(data, 'lan.json'), null)
+        .then(lan => gatewaySettings(lan, Object.values(registry.ports))).catch(() => null);
+      const policy = await optional(join(data, 'backup-policy.json'), null).then(backupPolicy).catch(() => null);
+      await write(join(stage, 'system-settings.json'), {
+        format: 1,
+        lan: settings ? { enabled: false, previouslyEnabled: true, address: settings.address, hostname: settings.hostname,
+          port: settings.port, subnets: settings.subnets } : null,
+        automaticBackup: policy && { enabled: false, previouslyEnabled: true, intervalHours: policy.intervalHours,
+          keep: policy.keep, minimumFreeMiB: policy.minimumFreeMiB },
+        reconfigure: ['lanAccounts', 'lanCertificate', 'windowsStartup', 'browserPreferences'],
+      });
+    }
     const createdAt = new Date().toISOString();
     await seal(stage, { id, createdAt, account: account(), apps, format: portable ? 2 : 1,
       ...(automatic && { automatic: true }) }, 'backup.json');
@@ -507,8 +514,12 @@ async function scheduleBackup() {
 
 async function restore(id, backupId, portable = false) {
   if (!safeId(backupId)) throw rejected('Invalid backup ID');
+  return withBackupInUse(backupId, () => restoreBackup(id, backupId, portable));
+}
+
+async function withBackupInUse(backupId, action) {
   restoring.set(backupId, (restoring.get(backupId) || 0) + 1);
-  try { return await restoreBackup(id, backupId, portable); }
+  try { return await action(); }
   finally {
     const remaining = restoring.get(backupId) - 1;
     if (remaining) restoring.set(backupId, remaining);
@@ -642,11 +653,14 @@ async function dispatch(command, args, mode) {
     (target !== 'hub' || action === 'backup') && (target !== 'all' || action === 'backup');
   if (mode === 'web' && !['status', 'events', 'backups', 'operations', 'queue-operation', 'support'].includes(command) &&
       !webAllowed(command, id)) throw rejected('Forbidden');
+  if (await platformIsTrial() && !['ping', 'status', 'support', 'lan-status', 'shutdown'].includes(command)) {
+    throw rejected('Platform activation is being verified');
+  }
   switch (command) {
     case 'ping': return { supervisor: true };
     case 'status': return status();
     case 'support': return support();
-    case 'lan-status': return lanStatus();
+    case 'lan-status': return lan.status();
     case 'lan-account':
       if (!lanAccess) throw rejected('LAN account storage is unavailable');
       try { return await lanAccess.update(id, value, third, fourth); }
@@ -667,11 +681,9 @@ async function dispatch(command, args, mode) {
     case 'backups': return listBackups();
     case 'dreame-shortcuts': return dreameShortcuts(id);
     case 'shutdown':
-      if (maintenance?.pending() || [...busy.values()].some(value => value !== 'reconcile')) throw rejected('Component is busy');
+      if (exporting || maintenance?.pending() || [...busy.values()].some(value => value !== 'reconcile')) throw rejected('Component is busy');
       shuttingDown = true;
-      lanAccess?.shutdown();
-      lanServer?.close();
-      lanServer?.closeAllConnections();
+      lan.shutdown();
       while (busy.size) await delay(100);
       await Promise.allSettled(ids.map(stop));
       setTimeout(() => process.exit(0), 120);
@@ -685,6 +697,15 @@ async function dispatch(command, args, mode) {
       }
     case 'restore': return restore(id, value);
     case 'restore-portable': return restore(id, value, true);
+    case 'backup-export':
+      if (!safeId(id) || !value) throw rejected('Use backup-export ID with an existing absolute destination directory');
+      if (exporting || shuttingDown) throw rejected('A backup export or shutdown is already in progress');
+      exporting = true;
+      try { return await withBackupInUse(id, () => exportBackup(backups, id, value, [data, install])); }
+      catch (error) {
+        if (error.message.startsWith('Use ')) throw rejected(error.message);
+        throw rejected('Backup export failed verification or the destination is unavailable');
+      } finally { exporting = false; }
     default: validate(id);
   }
   switch (command) {
@@ -726,9 +747,9 @@ await new Promise((resolve, reject) => {
   server.once('error', reject);
   server.listen(pipe, resolve);
 });
-await startLan();
 while (!shuttingDown) {
-  void scheduleBackup();
+  void lan.tick();
+  if (!await platformIsTrial()) void scheduleBackup();
   await supervisorTick().catch(() => {});
   await delay(2500);
 }

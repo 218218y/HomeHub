@@ -1,0 +1,70 @@
+export function gatewayHost(loadSettings, loadTls, listen, revoke, report) {
+  let settings;
+  let requested = false;
+  let server;
+  let error = null;
+  let expires = null;
+  let checking = false;
+  let stopped = false;
+  let next = 0;
+  let failures = 0;
+
+  function close() {
+    revoke();
+    const current = server;
+    server = null;
+    current?.close();
+    current?.closeAllConnections();
+  }
+
+  async function tick(now = Date.now()) {
+    if (stopped || checking || now < next) return;
+    checking = true;
+    try {
+      let config;
+      try { config = await loadSettings(enabled => { requested = enabled; }); }
+      catch (error) { close(); throw error; }
+      if (stopped) return;
+      if (settings?.origin !== config?.origin || settings?.address !== config?.address ||
+          JSON.stringify(settings?.subnets) !== JSON.stringify(config?.subnets)) close();
+      settings = config;
+      if (!config) expires = null;
+      else {
+        const tls = await loadTls(settings);
+        if (stopped) return;
+        if (server?.listening) server.setSecureContext(tls.options);
+        else {
+          const opened = await listen(settings, tls.options);
+          server = opened;
+          if (stopped) { close(); return; }
+          opened.on('error', () => {
+            if (server !== opened) return;
+            close();
+            error = 'lanListenerFailed';
+            next = 0;
+            report(error);
+          });
+          report('ready');
+        }
+        expires = tls.expiresAt;
+      }
+      error = null;
+      failures = 0;
+      next = now + 30000;
+    } catch {
+      if (expires && Date.parse(expires) <= now) close();
+      const issue = server?.listening ? 'lanCertificateReloadFailed' : 'lanStartupFailed';
+      if (error !== issue) report(issue);
+      error = issue;
+      next = now + Math.min(60000, 2500 * 2 ** Math.min(++failures - 1, 5));
+    } finally { checking = false; }
+  }
+
+  function status() {
+    return { enabled: requested, listening: Boolean(server?.listening), error,
+      nextAttemptAt: failures ? new Date(next).toISOString() : null,
+      certificateExpiresAt: expires, certificateExpiresSoon: expires !== null && Date.parse(expires) - Date.now() < 14 * 86400000,
+      ...(settings && { origin: settings.origin, address: settings.address, port: settings.port, subnets: settings.subnets }) };
+  }
+  return { tick, status, shutdown: () => { stopped = true; close(); } };
+}

@@ -3,11 +3,14 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 internal static class Runtime
@@ -30,6 +33,26 @@ internal static class Runtime
         var id = File.ReadAllText(pointer).Trim();
         if (!Regex.IsMatch(id, @"\A[a-f0-9]{32}\z")) throw new InvalidOperationException("Invalid HomeHub platform pointer.");
         return Path.Combine(Install, "runtime", id);
+    }
+
+    internal static Mutex GlobalMutex(string purpose)
+    {
+        string key;
+        using (var hash = SHA256.Create())
+            key = BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(Install.TrimEnd('\\').ToLowerInvariant()))).Replace("-", "");
+        var security = new MutexSecurity();
+        security.SetAccessRuleProtection(true, false);
+        using (var identity = WindowsIdentity.GetCurrent())
+            foreach (var sid in new[] { identity.User, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null) })
+                security.AddAccessRule(new MutexAccessRule(sid, MutexRights.FullControl, AccessControlType.Allow));
+        bool created;
+        return new Mutex(false, @"Global\HomeHub-" + purpose + "-" + key, out created, security);
+    }
+
+    internal static bool WaitMutex(Mutex mutex, int milliseconds)
+    {
+        try { return mutex.WaitOne(milliseconds); }
+        catch (AbandonedMutexException) { return true; }
     }
 
     internal static string Quote(string argument)
@@ -60,7 +83,7 @@ internal static class Runtime
         }.Concat(args).ToArray());
     }
 
-    internal static string Run(ProcessStartInfo info)
+    internal static string Run(ProcessStartInfo info, IProgress<string> progress = null)
     {
         info.RedirectStandardOutput = true;
         info.RedirectStandardError = true;
@@ -73,6 +96,7 @@ internal static class Runtime
                     log.AppendLine(e.Data);
                     if (log.Length > 24000) log.Remove(0, log.Length - 24000);
                 }
+                if (progress != null) progress.Report(e.Data);
             };
             process.OutputDataReceived += append;
             process.ErrorDataReceived += append;
@@ -122,6 +146,17 @@ internal static class Launcher
     [STAThread]
     private static int Main(string[] args)
     {
+        int ownerId;
+        long ownerStart;
+        if (args.Length == 3 && args[0] == "--trial" && int.TryParse(args[1], out ownerId) && long.TryParse(args[2], out ownerStart))
+        {
+            try
+            {
+                using (var owner = Process.GetProcessById(ownerId))
+                    return owner.StartTime.ToUniversalTime().Ticks == ownerStart ? Supervise(owner) : 1;
+            }
+            catch (ArgumentException) { return 1; }
+        }
         if (args.Length == 3 && args[0] == "--supervise")
         {
             Environment.SetEnvironmentVariable("HOMEHUB_INSTALL", args[1]);
@@ -147,34 +182,57 @@ internal static class Launcher
         catch (Exception error) { if (args.Length == 0) Runtime.Report(error); return 1; }
     }
 
-    private static int Supervise()
+    private static int Supervise(Process owner = null)
     {
+        var restartCommitted = false;
         try
         {
-            string key;
-            using (var hash = SHA256.Create())
-                key = BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(Runtime.Install.ToLowerInvariant()))).Replace("-", "");
-            using (var mutex = new Mutex(false, @"Local\HomeHub-host-" + key))
+            var candidate = owner == null ? null : AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+            if (owner == null && File.Exists(Path.Combine(Runtime.Install, "platform.transaction")))
             {
-                try { if (!mutex.WaitOne(TimeSpan.FromSeconds(4))) return 0; }
-                catch (AbandonedMutexException) { }
+                using (var maintenance = Runtime.GlobalMutex("platform-install"))
+                {
+                    if (!Runtime.WaitMutex(maintenance, 0)) return 0;
+                    try { File.Delete(Path.Combine(Runtime.Install, "platform.transaction")); }
+                    finally { maintenance.ReleaseMutex(); }
+                }
+            }
+            using (var mutex = Runtime.GlobalMutex("host"))
+            {
+                if (!Runtime.WaitMutex(mutex, owner == null ? 4000 : 14000)) return 0;
                 try
                 {
                     var failures = 0;
                     while (failures < 5)
                     {
-                        var platform = Runtime.Platform();
+                        if (owner != null && String.Equals(Runtime.Platform(), candidate, StringComparison.OrdinalIgnoreCase)) owner = null;
+                        if (owner != null && owner.HasExited) { restartCommitted = true; return 0; }
+                        var platform = owner == null ? Runtime.Platform() : candidate;
                         var clock = Stopwatch.StartNew();
                         var native = Path.Combine(platform, "HomeHub-Job.exe");
                         var start = File.Exists(native) ? Runtime.Hidden(native, platform) :
                             Runtime.Hidden(Runtime.PowerShell, platform, "-NoProfile", "-NonInteractive",
                             "-ExecutionPolicy", "Bypass", "-File", Path.Combine(platform, "Watch.ps1"),
                             "-InstallRoot", Runtime.Install, "-DataRoot", Runtime.Data);
+                        if (owner != null) start.EnvironmentVariables["HOMEHUB_PLATFORM_TRIAL"] = Path.GetFileName(candidate);
                         using (var watch = Process.Start(start))
                         {
+                            while (owner != null && !watch.WaitForExit(250))
+                            {
+                                if (String.Equals(Runtime.Platform(), candidate, StringComparison.OrdinalIgnoreCase)) owner = null;
+                                else if (owner.HasExited)
+                                {
+                                    // Terminating the native job owner releases its handle and stops the trial tree.
+                                    try { watch.Kill(); } catch (InvalidOperationException) { }
+                                    watch.WaitForExit();
+                                    restartCommitted = true;
+                                    return 0;
+                                }
+                            }
                             watch.WaitForExit();
                             if (watch.ExitCode == 0) return 0;
                             Runtime.WriteHostEvent("Supervisor host exit " + watch.ExitCode);
+                            if (owner != null) return 1;
                         }
                         if (clock.Elapsed >= TimeSpan.FromMinutes(1)) failures = 0;
                         Thread.Sleep(1000 * (1 << ++failures));
@@ -189,6 +247,18 @@ internal static class Launcher
             Runtime.WriteHostEvent(error.GetType().Name);
             return 1;
         }
+        finally
+        {
+            if (restartCommitted)
+            {
+                try
+                {
+                    var platform = Runtime.Platform();
+                    using (Process.Start(Runtime.Hidden(Path.Combine(platform, "HomeHub.exe"), platform, "--supervise"))) { }
+                }
+                catch (Exception error) { Runtime.WriteHostEvent("Interrupted update recovery: " + error.GetType().Name); }
+            }
+        }
     }
 
 }
@@ -196,6 +266,66 @@ internal static class Launcher
 internal static class Updater
 {
     private static readonly string[] Components = { "all", "hub", "camera", "dreame", "climate", "lighting", "switcher", "platform" };
+    private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
+    private static readonly string SourcePreference = Path.Combine(Runtime.Data, "updater-source.txt");
+
+    private static bool Development(string source) { return Directory.Exists(source) && File.Exists(Path.Combine(source, "scripts", "Build.ps1")); }
+
+    private static bool IsArchive(string source) { return source.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && File.Exists(source); }
+
+    private static bool IsSource(string source)
+    {
+        return DistributionZip.IsLocal(source) && (IsArchive(source) ||
+            (File.Exists(Path.Combine(source, "scripts", "Update.ps1")) &&
+            (Development(source) || Directory.Exists(Path.Combine(source, "artifacts")))));
+    }
+
+    private static string SavedSource(string fallback)
+    {
+        try
+        {
+            var saved = File.ReadAllText(SourcePreference).Trim();
+            if (IsSource(saved)) return saved;
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return IsSource(fallback) ? fallback : "";
+    }
+
+    private static string ReleaseLabel(string path)
+    {
+        var release = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(Path.Combine(path, "release.json")));
+        return release["version"] + "  " + release["buildId"];
+    }
+
+    private static string InstalledLabel(string id)
+    {
+        if (id == "platform") return ReleaseLabel(Runtime.Platform());
+        var record = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(Path.Combine(Runtime.Data, "state", id + ".json")));
+        var active = (Dictionary<string, object>)record["active"];
+        var build = active["buildId"] as string;
+        if (build == null || !Regex.IsMatch(build, @"\A[a-f0-9]{32}\z")) return "דורש תיקון";
+        return ReleaseLabel(Path.Combine(Runtime.Install, "releases", id, build));
+    }
+
+    private static string AvailableLabel(string source, string id)
+    {
+        if (!IsSource(source) || IsArchive(source)) return "—";
+        var artifacts = Path.Combine(source, "artifacts");
+        var package = File.ReadAllText(Path.Combine(artifacts, id + ".latest")).Trim();
+        if (!Regex.IsMatch(package, @"\A" + id + @"-[a-f0-9]{32}\z")) return "חבילה לא תקינה";
+        return ReleaseLabel(Path.Combine(artifacts, package));
+    }
+
+    private static string DisplayLabel(Func<string> lookup, string fallback)
+    {
+        try { return lookup(); }
+        catch (IOException) { return fallback; }
+        catch (UnauthorizedAccessException) { return "אין גישה"; }
+        catch (ArgumentException) { return "דורש בדיקה"; }
+        catch (InvalidOperationException) { return "דורש בדיקה"; }
+        catch (KeyNotFoundException) { return "דורש בדיקה"; }
+    }
 
     [STAThread]
     private static int Main(string[] args)
@@ -205,7 +335,9 @@ internal static class Updater
         {
             try
             {
-                if (args.Length == 2 && args[0] == "--setup" &&
+                if (args.Length == 3 && args[0] == "--packages-zip" && Components.Contains(args[2]))
+                    DistributionZip.Use(args[1], source => Runtime.Run(Runtime.Script(source, "Update", args[2], "-PackagesOnly")));
+                else if (args.Length == 2 && args[0] == "--setup" &&
                     args[1].Split(',').All(item => Components.Contains(item) && item != "all" && item != "platform"))
                     Runtime.Run(Runtime.Script(directory, "Install", args[1], "-PackagesOnly", "-RefreshPlatform"));
                 else if (args.SequenceEqual(new[] { "--uninstall" }))
@@ -224,39 +356,83 @@ internal static class Updater
 
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        using (var form = new Form { Text = "עדכון HomeHub", Width = 730, Height = 440,
+        using (var form = new Form { Text = "מרכז העדכונים של HomeHub", Width = 940, Height = 650,
             StartPosition = FormStartPosition.CenterScreen, RightToLeft = RightToLeft.Yes })
         {
             var controls = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 48, Padding = new Padding(10) };
-            var select = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 100 };
-            select.Items.AddRange(Components);
-            select.SelectedIndex = 0;
+            var select = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 180 };
             var browse = new Button { Text = "בחירת תיקיית מקור או חבילה", AutoSize = true };
+            var zip = new Button { Text = "בחירת קובץ ZIP", AutoSize = true };
             var update = new Button { Text = "הפעלת עדכון", AutoSize = true };
-            controls.Controls.AddRange(new Control[] { select, browse, update });
-            var location = new TextBox { Dock = DockStyle.Top, ReadOnly = true, RightToLeft = RightToLeft.No, Text = directory };
+            controls.Controls.AddRange(new Control[] { select, browse, zip, update });
+            var location = new TextBox { Dock = DockStyle.Top, ReadOnly = true, RightToLeft = RightToLeft.No, Text = SavedSource(directory) };
+            var versions = new DataGridView { Dock = DockStyle.Top, Height = 208, ReadOnly = true, AllowUserToAddRows = false,
+                AllowUserToDeleteRows = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, RowHeadersVisible = false };
+            versions.Columns.Add("component", "רכיב");
+            versions.Columns.Add("installed", "גרסה מותקנת ומזהה בנייה");
+            versions.Columns.Add("available", "חבילה זמינה ומזהה בנייה");
+            versions.Columns[0].FillWeight = 32;
+            var status = new Label { Dock = DockStyle.Bottom, Height = 29, Padding = new Padding(6) };
             var output = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
                 WordWrap = false, ScrollBars = ScrollBars.Both, RightToLeft = RightToLeft.No };
-            form.Controls.AddRange(new Control[] { output, location, controls });
-            browse.Click += (sender, e) => {
-                using (var dialog = new FolderBrowserDialog { SelectedPath = location.Text })
-                    if (dialog.ShowDialog() == DialogResult.OK) location.Text = dialog.SelectedPath;
+            form.Controls.AddRange(new Control[] { output, status, versions, location, controls });
+            Action refresh = () => {
+                versions.Rows.Clear();
+                foreach (var id in Components.Skip(1)) versions.Rows.Add(id, DisplayLabel(() => InstalledLabel(id), "לא מותקן"),
+                    DisplayLabel(() => AvailableLabel(location.Text, id), "—"));
+                var current = select.SelectedItem as string;
+                select.Items.Clear();
+                select.Items.AddRange(Components);
+                if (Development(location.Text)) select.Items.Add("changed");
+                select.SelectedIndex = current != null && select.Items.Contains(current) ? select.Items.IndexOf(current) : 0;
+                update.Enabled = IsSource(location.Text);
             };
-            form.FormClosing += (sender, e) => { if (!update.Enabled) e.Cancel = true; };
+            refresh();
+            if (!update.Enabled) status.Text = "בחרו תיקיית פיתוח, תיקיית הפצה מקומית או קובץ ZIP.";
+            Action<string> setSource = path => {
+                if (!IsSource(path)) { status.Text = "לא נמצאה חבילת HomeHub מקומית במיקום שנבחר."; return; }
+                location.Text = path;
+                try { File.WriteAllText(SourcePreference, location.Text, Encoding.UTF8); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                refresh();
+                status.Text = Development(location.Text) ? "מצב פיתוח" : "חבילות הפצה מקומיות";
+            };
+            browse.Click += (sender, e) => {
+                using (var dialog = new FolderBrowserDialog { SelectedPath = Directory.Exists(location.Text) ? location.Text : "" })
+                    if (dialog.ShowDialog() == DialogResult.OK) setSource(dialog.SelectedPath);
+            };
+            zip.Click += (sender, e) => {
+                using (var dialog = new OpenFileDialog { Filter = "HomeHub (*.zip)|*.zip" })
+                    if (dialog.ShowDialog() == DialogResult.OK) setSource(dialog.FileName);
+            };
+            var applying = false;
+            form.FormClosing += (sender, e) => { if (applying) e.Cancel = true; };
             update.Click += async (sender, e) => {
-                update.Enabled = browse.Enabled = select.Enabled = false;
-                output.Text = "העדכון מתבצע…";
                 var source = location.Text;
+                if (!Development(source) && MessageBox.Show("יש להשתמש רק בחבילת הפצה שהתקבלה ממקור שאתם סומכים עליו. להתחיל בעדכון?",
+                    "HomeHub", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                applying = true;
+                update.Enabled = browse.Enabled = zip.Enabled = select.Enabled = false;
+                output.Clear();
+                status.Text = "העדכון מתבצע…";
                 var component = (string)select.SelectedItem;
+                var progress = new Progress<string>(line => {
+                    if (output.TextLength > 24000) output.Text = output.Text.Substring(output.TextLength - 18000);
+                    output.AppendText(line + Environment.NewLine);
+                });
                 try
                 {
-                    var parameters = new List<string> { component };
-                    if (!File.Exists(Path.Combine(source, "scripts", "Build.ps1"))) parameters.Add("-PackagesOnly");
-                    output.Text = await Task.Run(() => Runtime.Run(Runtime.Script(source, "Update", parameters.ToArray())));
-                    if (output.Text.Length == 0) output.Text = "העדכון הושלם.";
+                    await Task.Run(() => {
+                        if (IsArchive(source)) DistributionZip.Use(source, folder =>
+                            Runtime.Run(Runtime.Script(folder, "Update", component, "-PackagesOnly"), progress));
+                        else Runtime.Run(Development(source) ? Runtime.Script(source, "Update", component) :
+                            Runtime.Script(source, "Update", component, "-PackagesOnly"), progress);
+                    });
+                    status.Text = "העדכון הושלם.";
                 }
-                catch (Exception error) { output.Text = error.Message; }
-                finally { update.Enabled = browse.Enabled = select.Enabled = true; }
+                catch (Exception error) { output.AppendText(error.Message); status.Text = "העדכון נעצר. פרטי הרכיבים מופיעים ביומן."; }
+                finally { applying = false; browse.Enabled = zip.Enabled = select.Enabled = true; refresh(); }
             };
             Application.Run(form);
         }

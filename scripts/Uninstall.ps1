@@ -8,13 +8,19 @@ WithPlatformLock {
         $DataRoot.StartsWith($installed.FullName + '\', [StringComparison]::OrdinalIgnoreCase)) {
         throw 'HomeHub install and data roots are invalid.'
     }
-    VerifyPlatform $Platform | Out-Null
-    $running = $false
-    try { InvokeHomeHub 'ping' | Out-Null; $running = $true } catch {}
-    if ($running) {
-        InvokeHomeHub 'shutdown' | Out-Null
-        InvokeHomeHub 'wait-exit' | Out-Null
+    $identityPaths = @($PlatformPointer, "$InstallRoot/HomeHub.exe", "$InstallRoot/Start.cmd", "$InstallRoot/Manage.cmd")
+    foreach ($path in $identityPaths) {
+        $entry = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        if (!$entry -or $entry.PSIsContainer -or ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'The target directory could not be identified as an installed HomeHub. Its contents were preserved.'
+        }
     }
+    WritePlatformRecord $PlatformTransaction '{"format":1,"action":"uninstall"}'
+    try {
+    $trusted = try { VerifyPlatform $Platform | Out-Null; $Platform } catch {
+        try { $package = PackagePath 'platform'; VerifyPlatform $package | Out-Null; $package } catch { $null }
+    }
+    StopExistingHomeHub $trusted
     if ($InstallRoot -eq (Join-Path $env:LOCALAPPDATA 'Programs\HomeHub')) {
         $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
         $task = Get-ScheduledTask -TaskName "HomeHub $sid" -ErrorAction SilentlyContinue
@@ -45,4 +51,5 @@ WithPlatformLock {
         !($target.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         Remove-Item -LiteralPath $target.FullName -Recurse -Force
     }
+    } finally { if ([IO.File]::Exists($PlatformTransaction)) { [IO.File]::Delete($PlatformTransaction) } }
 }

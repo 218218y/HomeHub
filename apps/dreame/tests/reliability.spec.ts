@@ -177,7 +177,7 @@ test('a saved room group restores selection and passes before a separate start a
   await page.getByRole('button', { name: 'חדרים', exact: true }).click();
   await page.getByRole('button', { name: 'קבוצות חדרים שמורות' }).click();
   await dialog.getByRole('button', { name: 'ערב', exact: true }).click();
-  await expect(page.getByRole('button', { name: /סלון/ }).filter({ hasText: 'סלון' }).first()).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'סלון', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('button', { name: 'התחל ניקיון', exact: true })).toBeEnabled();
 });
 
@@ -201,7 +201,7 @@ test('a service-backed shortcut survives a room rename and is blocked when its r
   await page.route('**/api/v1/commands', () => { throw new Error('A shortcut must not send a robot command'); });
   await page.goto('/');
   await page.getByRole('button', { name: 'Rooms', exact: true }).click();
-  await page.locator('.room-choices button').first().click();
+  await page.locator('[data-room-shape="1"]').click();
   const shortcut = page.getByRole('button', { name: 'Saved room groups' });
   await shortcut.click();
   await page.getByRole('dialog').getByLabel('Group name').fill('Evening');

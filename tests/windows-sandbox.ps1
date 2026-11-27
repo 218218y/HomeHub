@@ -6,6 +6,7 @@ $install = Join-Path $env:LOCALAPPDATA 'Programs\HomeHub'
 $setup = 'C:\HomeHubInput\HomeHub-Setup.exe'
 $result = 'C:\HomeHubResult'
 $stage = 'before-install'
+$started = Get-Date
 $report = [ordered]@{ result='failed'; windows=[Environment]::OSVersion.Version.ToString(); ready=@(); ffprobe=$false }
 
 function InvokeGui([string]$Executable, [string[]]$Parameters) {
@@ -39,6 +40,18 @@ try {
     $report.result = 'passed'
 } catch {
     $report.failure = $_.Exception.Message
+    $native = $_.Exception.GetBaseException()
+    if ($native -is [ComponentModel.Win32Exception]) { $report.nativeError = $native.NativeErrorCode }
+    $report.codeIntegrity = @(Get-WinEvent -FilterHashtable @{
+        LogName='Microsoft-Windows-CodeIntegrity/Operational'; Id=3076,3077,3089; StartTime=$started
+    } -MaxEvents 20 -ErrorAction SilentlyContinue | ForEach-Object {
+        $details = @{}
+        ([xml]$_.ToXml()).Event.EventData.Data | ForEach-Object { $details[$_.Name] = $_.'#text' }
+        if ($details.FileName -match 'HomeHub|DreameBridge|SwitcherLocal|TadiranClimate|HomeLighting') {
+            [ordered]@{ id=$_.Id; file=($details.FileName -split '\\')[-1]; policy=$details.PolicyName; policyId=$details.PolicyId;
+                status=$details.Status; signatureError=$details.VerificationError }
+        }
+    })
     $errorLog = Join-Path $data 'setup-error.log'
     if (Test-Path -LiteralPath $errorLog -PathType Leaf) {
         $report.installerError = (Get-Content -LiteralPath $errorLog -Tail 8) -join [Environment]::NewLine

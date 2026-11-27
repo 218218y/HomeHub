@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promises as fs } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { promisify } from 'node:util';
+import test from 'node:test';
+import { testWorkspace } from './workspace.mjs';
+
+const run = promisify(execFile);
+
+test('changed updates compare committed source with each installed build', {
+  skip: process.platform !== 'win32', timeout: 30000,
+}, async t => {
+  const root = await testWorkspace(t, 'maintenance');
+  const install = join(root, 'install');
+  const data = join(root, 'data');
+  const options = { cwd: root, env: { ...process.env, HOMEHUB_INSTALL: install, HOMEHUB_DATA: data }, windowsHide: true };
+  const git = async (...args) => (await run('git', args, options)).stdout.trim();
+  async function file(path, contents) {
+    await fs.mkdir(dirname(path), { recursive: true });
+    await fs.writeFile(path, contents);
+  }
+  await git('init', '--quiet');
+  await file(join(root, '.gitignore'), '/install/\n/data/\n');
+  for (const name of ['Common.ps1', 'Get-Affected.ps1']) {
+    await file(join(root, 'scripts', name), await fs.readFile(new URL(`../scripts/${name}`, import.meta.url)));
+  }
+  const shared = join(root, 'shared', 'python', 'local_home', 'source.py');
+  await file(shared, 'value = 1\n');
+  const commit = async message => {
+    await git('add', '.');
+    await git('-c', 'user.name=HomeHub Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false',
+      'commit', '--quiet', '--no-verify', '-m', message);
+    return git('rev-parse', 'HEAD');
+  };
+  const previous = await commit('initial source');
+  await file(shared, 'value = 2\n');
+  const current = await commit('change shared scheduler');
+  const buildId = 'a'.repeat(32);
+  await file(join(install, 'platform.active'), buildId);
+  await file(join(install, 'runtime', buildId, 'release.json'), JSON.stringify({ commit: current, dirty: false }));
+  for (const [id, revision] of [['climate', previous], ['lighting', current]]) {
+    await file(join(data, 'state', id + '.json'), JSON.stringify({ active: { buildId } }));
+    await file(join(install, 'releases', id, buildId, 'release.json'), JSON.stringify({ commit: revision, dirty: false }));
+  }
+  async function affected(...args) {
+    const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-File', join(root, 'scripts', 'Get-Affected.ps1'), ...args], options);
+    return stdout.trim().split(/\r?\n/).filter(Boolean);
+  }
+  assert.deepEqual(await affected('-AgainstInstalled'), ['climate']);
+  assert.deepEqual(await affected('-Since', previous), ['climate', 'lighting']);
+  assert.deepEqual(await affected('-Since', current), []);
+});
