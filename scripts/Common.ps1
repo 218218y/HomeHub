@@ -16,6 +16,25 @@ $Node = Join-Path $Platform 'node.exe'
 $PowerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $env:NODE_OPTIONS = $null
 
+function OpenHomeHubArtifacts([switch]$Write) {
+    # Packaged distributions are immutable to the build tools and can be read-only.
+    if (!(Test-Path -LiteralPath "$PSScriptRoot/Build.ps1" -PathType Leaf)) { return }
+    $folder = Join-Path $RootDirectory 'artifacts'
+    if (!(Test-Path -LiteralPath $folder -PathType Container)) { return }
+    $path = Join-Path $folder '.access.lock'
+    $deadline = [DateTime]::UtcNow.AddMinutes(16)
+    do {
+        try {
+            if ($Write) { return [IO.File]::Open($path, 'OpenOrCreate', 'ReadWrite', 'None') }
+            if (![IO.File]::Exists($path)) { [IO.File]::Open($path, 'OpenOrCreate', 'Write', 'ReadWrite').Dispose() }
+            return [IO.File]::Open($path, 'Open', 'Read', 'Read')
+        } catch [IO.IOException] {
+            if (($_.Exception.GetBaseException().HResult -band 0xffff) -notin 32,33 -or [DateTime]::UtcNow -ge $deadline) { throw }
+            Start-Sleep -Milliseconds 150
+        }
+    } while ($true)
+}
+
 function PackagePath([string]$Name) {
     $folder = Join-Path $RootDirectory 'artifacts'
     $pointer = Join-Path $folder "$Name.latest"

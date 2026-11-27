@@ -5,6 +5,7 @@ $project = Split-Path -Parent $PSScriptRoot
 . "$project/../../shared/powershell/InstallLocalHome.ps1"
 $python = Join-Path $project '.venv/Scripts/python.exe'
 $release = Join-Path $project 'dist/release'
+$work = Join-Path $project 'build'
 $buildLock = [Threading.Mutex]::new($false, 'Local\TadiranClimateBuild')
 $held = $false
 function CheckExit { if ($LASTEXITCODE -ne 0) { throw "Build step exited with $LASTEXITCODE" } }
@@ -13,7 +14,10 @@ try {
     try { $held = $buildLock.WaitOne(0) }
     catch [Threading.AbandonedMutexException] { $held = $true }
     if (!$held) { throw 'Another climate build is already in progress.' }
-    if ($BundleDirectory) { $release = [IO.Path]::GetFullPath($BundleDirectory) }
+    if ($BundleDirectory) {
+        $release = [IO.Path]::GetFullPath($BundleDirectory)
+        $work = Join-Path $release '.work'
+    }
     elseif ($StageName) {
         $release = Join-Path $release $StageName
     } else {
@@ -25,7 +29,7 @@ try {
     if (-not (Test-Path -LiteralPath $python)) { py -3 -m venv (Join-Path $project '.venv'); CheckExit }
     & $python -m pip install -r requirements.txt pyinstaller==6.22.3
     CheckExit
-    Install-LocalHomePackage $python (Join-Path $project 'build')
+    Install-LocalHomePackage $python $work
     if ($RunTests -or $TestOnly) {
         Test-HomeHubPython $python $project
         if ($TestOnly) { return }
@@ -40,7 +44,7 @@ try {
         '--noconfirm', '--clean', '--onedir', '--name', 'TadiranClimate', '--paths', $project,
         '--hidden-import', 'win32timezone', '--collect-all', 'tzdata', '--collect-submodules', 'uvicorn',
         '--collect-submodules', 'websockets', '--add-data', "$(Join-Path $project 'dist/web');dist/web",
-        '--distpath', $release, '--workpath', (Join-Path $project 'build'), '--specpath', (Join-Path $project 'build'),
+        '--distpath', $release, '--workpath', $work, '--specpath', $work,
         (Join-Path $project 'run.py')
     )
     & $python -m PyInstaller @freeze

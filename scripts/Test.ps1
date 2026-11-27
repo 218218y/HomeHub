@@ -6,6 +6,8 @@ param(
     [string]$NodeBinary = (Get-Command node.exe).Source
 )
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/Common.ps1"
+. "$PSScriptRoot/WorkspaceStorage.ps1"
 $root = Split-Path -Parent $PSScriptRoot
 $targets = if ($Component -eq 'all') { 'platform','hub','camera','dreame','climate','lighting','switcher' } else { @($Component) }
 foreach ($id in $targets) {
@@ -18,7 +20,7 @@ foreach ($id in $targets) {
                 if ($LASTEXITCODE) { throw "Syntax check failed for $($file.Name)." }
             }
             if ($id -eq 'platform') {
-                & $NodeBinary --test "$root/tests/gateway.test.mjs" "$root/tests/maintenance.test.mjs"
+                & $NodeBinary --test "$root/tests/gateway.test.mjs" "$root/tests/maintenance.test.mjs" "$root/tests/workspace-storage.test.mjs"
                 if ($LASTEXITCODE) { throw 'Platform behavior tests failed.' }
             }
         }
@@ -35,13 +37,21 @@ foreach ($id in $targets) {
                 }
             }
         }
-        'dreame' { & "$source/scripts/build.ps1" -TestOnly }
+        'dreame' {
+            $scratch = Join-Path "$root/.test-state" ('dreame-' + [guid]::NewGuid().ToString('N'))
+            try { & "$source/scripts/build.ps1" -TestOnly -BuildWorkDirectory $scratch }
+            finally {
+                $item = Get-Item -LiteralPath $scratch -Force -ErrorAction SilentlyContinue
+                if ($item) { Remove-WorkspaceEntry $item -Apply | Out-Null }
+            }
+        }
         { $_ -in 'climate','lighting','switcher' } {
             $builder = if ($id -eq 'switcher') { "$source/Build.ps1" } else { "$source/windows/Build.ps1" }
             & $builder -TestOnly
         }
         'lifecycle' {
             $restore = @{}
+            $lock = $null
             try {
                 foreach ($name in 'HOMEHUB_TEST_DISTRIBUTION','PLAYWRIGHT_PATH','BROWSER_PATH') {
                     $restore[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
@@ -53,9 +63,14 @@ foreach ($id in $targets) {
                     $edge = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft/Edge/Application/msedge.exe'
                     if (Test-Path -LiteralPath $edge) { $env:BROWSER_PATH = $edge }
                 }
+                if (!$env:HOMEHUB_TEST_DISTRIBUTION -or
+                    [IO.Path]::GetFullPath($env:HOMEHUB_TEST_DISTRIBUTION).TrimEnd('\') -eq $root) {
+                    $lock = OpenHomeHubArtifacts
+                }
                 & $NodeBinary --test "$root/tests/lifecycle.test.mjs"
                 if ($LASTEXITCODE) { throw 'Mandatory Windows lifecycle tests failed.' }
             } finally {
+                if ($lock) { $lock.Dispose() }
                 foreach ($name in $restore.Keys) { [Environment]::SetEnvironmentVariable($name, $restore[$name], 'Process') }
             }
         }

@@ -1,4 +1,4 @@
-param([switch] $Package, [switch] $TestOnly, [switch] $RunTests)
+param([switch] $Package, [switch] $TestOnly, [switch] $RunTests, [string]$BuildWorkDirectory)
 $ErrorActionPreference = 'Stop'
 $profileDir = [Environment]::GetFolderPath('UserProfile')
 $cargo = Get-Command cargo.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
@@ -6,6 +6,7 @@ if (!$cargo) { $cargo = Join-Path $profileDir '.cargo/bin/cargo.exe' }
 if (!(Test-Path -LiteralPath $cargo -PathType Leaf)) { throw 'Install the Rust MSVC toolchain with rustup.' }
 $originalEnvironment = [Environment]::GetEnvironmentVariables('Process')
 $target = 'x86_64-pc-windows-msvc'
+$work = if ($BuildWorkDirectory) { [IO.Path]::GetFullPath($BuildWorkDirectory) }
 Push-Location (Split-Path $PSScriptRoot)
 try {
     if (!$env:npm_config_cache) { $env:npm_config_cache = Join-Path $env:TEMP 'HomeHub-npm' }
@@ -24,6 +25,11 @@ try {
             [Environment]::SetEnvironmentVariable($name, $originalEnvironment[$name], 'Process')
         }
     }
+    if ($work) {
+        $env:CARGO_TARGET_DIR = $work
+        $env:CARGO_INCREMENTAL = '0'
+        $env:CARGO_PROFILE_TEST_DEBUG = '0'
+    }
     if ($RunTests -or $TestOnly) {
         if (!$env:DREAME_TEST_BROWSER) {
             $edge = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft/Edge/Application/msedge.exe'
@@ -37,7 +43,8 @@ try {
     }
     & $cargo build --release --locked --target $target
     if ($LASTEXITCODE) { throw 'Rust build failed' }
-    $engine = Join-Path (Get-Location) "target/$target/release/DreameBridge.exe"
+    $cargoTarget = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path (Get-Location) 'target' }
+    $engine = Join-Path $cargoTarget "$target/release/DreameBridge.exe"
     $dependencies = & link.exe /dump /dependents $engine
     if ($LASTEXITCODE -or ($dependencies -match '^\s*(?:vcruntime|msvcp)\w*\.dll\s*$')) {
         throw 'Dreame still depends on a separately installed Visual C++ runtime.'

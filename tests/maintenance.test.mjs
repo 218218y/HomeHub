@@ -1,21 +1,15 @@
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { automaticBackups, backupPolicy, pruneAutomatic } from '../platform/backup-policy.mjs';
 import { seal } from '../platform/integrity.mjs';
 import { operations } from '../platform/operations.mjs';
+import { testWorkspace } from './workspace.mjs';
 
-async function scratch() {
-  const root = fileURLToPath(new URL('../.test-state/', import.meta.url));
-  await fs.mkdir(root, { recursive: true });
-  return fs.mkdtemp(join(root, 'maintenance-'));
-}
-
-test('maintenance tasks persist their status and interrupted tasks do not rerun', { timeout: 10000 }, async () => {
-  const directory = await scratch();
+test('maintenance tasks persist their status and interrupted tasks do not rerun', { timeout: 10000 }, async t => {
+  const directory = await testWorkspace(t, 'maintenance');
   let finish;
   const blocked = new Promise(resolve => { finish = resolve; });
   const journal = await operations(directory, () => blocked);
@@ -33,8 +27,8 @@ test('maintenance tasks persist their status and interrupted tasks do not rerun'
   assert.equal(recovered.get(entry.id).status, 'interrupted');
 });
 
-test('automatic backup retention touches verified automatic backups only', async () => {
-  const root = await scratch();
+test('automatic backup retention touches verified automatic backups only', async t => {
+  const root = await testWorkspace(t, 'maintenance');
   const options = backupPolicy({ enabled: true, intervalHours: 24, keep: 2, minimumFreeMiB: 1024 });
   assert.throws(() => backupPolicy({ ...options, enabled: true, keep: 0 }));
   async function backup(day, automatic = true, portable = false) {

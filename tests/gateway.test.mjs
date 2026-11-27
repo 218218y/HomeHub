@@ -5,11 +5,11 @@ import { createServer } from 'node:http';
 import { request } from 'node:https';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { gatewayAccess, gatewaySettings } from '../platform/gateway-access.mjs';
 import { listenGateway } from '../platform/gateway.mjs';
 import { testCertificate } from './tls-fixture.mjs';
+import { testWorkspace } from './workspace.mjs';
 
 test('LAN settings accept only private addresses and bounded private subnets', () => {
   const value = { enabled: true, address: '192.168.1.20', hostname: 'homehub.home.arpa', port: 38738, subnets: ['192.168.1.0/24'] };
@@ -24,15 +24,24 @@ test('LAN settings accept only private addresses and bounded private subnets', (
 });
 
 test('HTTPS portal isolates permissions, relays streams, and revokes open connections', { timeout: 30000 }, async t => {
-  const root = fileURLToPath(new URL('../.test-state/', import.meta.url));
-  await fs.mkdir(root, { recursive: true });
-  const directory = await fs.mkdtemp(join(root, 'lan-'));
+  let gateway;
+  let upstream;
+  let access;
+  const peers = new Set();
+  const directory = await testWorkspace(t, 'lan', () => {
+    access?.shutdown();
+    gateway?.closeAllConnections();
+    gateway?.close();
+    for (const peer of peers) peer.destroy();
+    upstream?.closeAllConnections();
+    upstream?.close();
+  });
   const ca = await testCertificate(directory);
-  const access = await gatewayAccess(directory);
+  access = await gatewayAccess(directory);
   const viewer = await access.update('set', 'viewer', 'view', 'camera,switcher,climate');
   const operator = await access.update('set', 'operator', 'control', 'switcher');
   const calls = [];
-  const upstream = createServer((req, res) => {
+  upstream = createServer((req, res) => {
     calls.push({ method: req.method, url: req.url, headers: req.headers });
     if (req.url === '/') {
       res.writeHead(200, { 'Content-Type': 'text/html', 'Set-Cookie': ['tadiran_climate_session=abc_123; Path=/', 'alien=token'] });
@@ -48,7 +57,6 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
     }
     res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"ok":true}');
   });
-  const peers = new Set();
   upstream.on('upgrade', (req, socket) => {
     peers.add(socket);
     socket.on('close', () => peers.delete(socket));
@@ -60,19 +68,11 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   const local = 'http://127.0.0.1:' + upstream.address().port;
   const settings = { address: '127.0.0.1', hostname: 'localhost', port: 0, origin: '', homeOrigin: local,
     accepts: address => address === '127.0.0.1' };
-  const gateway = await listenGateway(settings, directory, access, {
+  gateway = await listenGateway(settings, directory, access, {
     target: () => local,
     status: async ids => ids.map(id => ({ id, status: 'ready' })),
   });
   settings.origin = 'https://localhost:' + gateway.address().port;
-  t.after(() => {
-    access.shutdown();
-    gateway.closeAllConnections();
-    gateway.close();
-    for (const peer of peers) peer.destroy();
-    upstream.closeAllConnections();
-    upstream.close();
-  });
 
   const send = (path, options = {}) => new Promise((resolve, reject) => {
     const { method = 'GET', body, headers } = options;

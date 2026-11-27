@@ -13,7 +13,7 @@ if ($RunTests -or $TestOnly) {
     Test-HomeHubPython $python $PSScriptRoot
     if ($TestOnly) { return }
 }
-$work = Join-Path $PSScriptRoot 'build'
+$work = Join-Path ([IO.Path]::GetFullPath($BundleDirectory)) '.work'
 $arguments = @('--noconfirm', '--clean', '--onedir', '--name', 'SwitcherLocal', '--paths', $PSScriptRoot,
     '--collect-all', 'tzdata', '--collect-submodules', 'uvicorn', '--copy-metadata', 'aioswitcher',
     '--add-data', "$(Join-Path $PSScriptRoot 'web');web", '--distpath', $BundleDirectory,

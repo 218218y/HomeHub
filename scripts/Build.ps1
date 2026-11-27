@@ -6,6 +6,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/Common.ps1"
+. "$PSScriptRoot/WorkspaceStorage.ps1"
 $root = Split-Path -Parent $PSScriptRoot
 $registry = Get-Content -LiteralPath "$root/config/apps.json" -Raw -Encoding UTF8 | ConvertFrom-Json
 $apps = @($registry.apps.PSObject.Properties.Name)
@@ -15,8 +16,9 @@ $NodeBinary = (Resolve-Path -LiteralPath $NodeBinary).Path
 $nodeVersion = (& $NodeBinary --version) -replace '^v', ''
 $architecture = & $NodeBinary -p process.arch
 if ($LASTEXITCODE -or $nodeVersion -notmatch '^24\.' -or $architecture -ne 'x64') { throw 'Use Node.js 24 for Windows x64.' }
-$artifacts = Join-Path $root 'artifacts'
-New-Item -ItemType Directory -Path $artifacts -Force | Out-Null
+$artifactFolder = New-Item -ItemType Directory -Path (Join-Path $root 'artifacts') -Force
+$artifacts = $artifactFolder.FullName
+if ($artifactFolder.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Build artifacts must be inside the checkout.' }
 
 function CheckExit([string]$step) {
     if ($LASTEXITCODE) { throw "$step exited with $LASTEXITCODE." }
@@ -26,10 +28,13 @@ foreach ($id in $components) {
     $id = $id.ToLowerInvariant()
     $mutex = [Threading.Mutex]::new($false, "Local\HomeHub-build-$id")
     $locked = $false
+    $stage = $null
     try {
         try { $locked = $mutex.WaitOne(0) }
         catch [Threading.AbandonedMutexException] { $locked = $true }
         if (!$locked) { throw "A build for $id is already running." }
+        try { Clear-WorkspaceBuildStages "^\.build-$id-[a-f0-9]{32}$" ([DateTime]::UtcNow.AddHours(-24)) -Apply | Out-Host }
+        catch { Write-Warning "Could not remove old $id build workspaces. $($_.Exception.Message)" }
         $build = [guid]::NewGuid().ToString('N')
         $stage = Join-Path $artifacts ".build-$id-$build"
         $bundle = Join-Path $stage $id
@@ -85,7 +90,7 @@ foreach ($id in $components) {
                 Copy-Item -LiteralPath "$root/shared/licenses/go2rtc-LICENSE.txt","$root/shared/licenses/XiaomiViewer-LICENSE.txt" -Destination $bundle
             }
             'dreame' {
-                & "$source/scripts/build.ps1" -RunTests
+                & "$source/scripts/build.ps1" -RunTests -BuildWorkDirectory "$stage/cargo-target"
                 $bridge = Join-Path $source 'target/release/DreameBridge.exe'
                 $version = & $bridge --version
                 CheckExit 'Dreame version'
@@ -119,24 +124,35 @@ foreach ($id in $components) {
         & $NodeBinary "$root/platform/seal-build.mjs" $id $version $build $bundle
         CheckExit 'Package manifest'
         $releasePath = Join-Path $artifacts "$id-$build"
-        Move-Item -LiteralPath $bundle -Destination $releasePath
         $archive = "$releasePath.zip"
-        & tar.exe -a -cf "$stage/package.zip" -C $releasePath .
+        & tar.exe -a -cf "$stage/package.zip" -C $bundle .
         CheckExit 'Package archive'
-        Move-Item -LiteralPath "$stage/package.zip" -Destination $archive
-        $archiveHash = (FileDigest $archive).ToLowerInvariant()
-        [IO.File]::WriteAllText("$archive.sha256", "$archiveHash  $(Split-Path -Leaf $archive)" + [Environment]::NewLine)
         $pointer = Join-Path $artifacts "$id.latest"
+        $archiveHash = (FileDigest "$stage/package.zip").ToLowerInvariant()
+        [IO.File]::WriteAllText("$stage/package.sha256", "$archiveHash  $(Split-Path -Leaf $archive)" + [Environment]::NewLine)
         [IO.File]::WriteAllText("$stage/latest", (Split-Path -Leaf $releasePath))
-        if (Test-Path -LiteralPath $pointer) { [IO.File]::Replace("$stage/latest", $pointer, [NullString]::Value) }
-        else { [IO.File]::Move("$stage/latest", $pointer) }
-        $scratch = Get-Item -LiteralPath $stage
-        if ($scratch.Parent.FullName -eq [IO.Path]::GetFullPath($artifacts) -and
-            $scratch.Name -ceq ".build-$id-$build" -and !($scratch.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            Remove-Item -LiteralPath $scratch.FullName -Recurse -Force
-        }
+        $lock = OpenHomeHubArtifacts -Write
+        try {
+            $sourcePackage = Get-Item -LiteralPath $bundle -Force
+            if ($sourcePackage.Parent.Parent.FullName -ne $artifacts -or
+                [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($releasePath)) -ne $artifacts -or
+                (($sourcePackage.Attributes -bor $sourcePackage.Parent.Attributes) -band [IO.FileAttributes]::ReparsePoint)) {
+                throw 'Build publication paths must be inside the artifacts directory.'
+            }
+            Move-Item -LiteralPath $bundle -Destination $releasePath
+            Move-Item -LiteralPath "$stage/package.zip" -Destination $archive
+            Move-Item -LiteralPath "$stage/package.sha256" -Destination "$archive.sha256"
+            if (Test-Path -LiteralPath $pointer) { [IO.File]::Replace("$stage/latest", $pointer, [NullString]::Value) }
+            else { [IO.File]::Move("$stage/latest", $pointer) }
+            try { Clear-ComponentArtifacts $id -Apply | Out-Host }
+            catch { Write-Warning "Could not prune $id packages. $($_.Exception.Message)" }
+        } finally { if ($lock) { $lock.Dispose() } }
         Write-Output "Built $id $version at $archive"
     } finally {
+        if ($stage -and (Test-Path -LiteralPath $stage -PathType Container)) {
+            try { Remove-WorkspaceEntry (Get-Item -LiteralPath $stage -Force) -Apply | Out-Null }
+            catch { Write-Warning "Could not remove the $id build workspace. $($_.Exception.Message)" }
+        }
         if ($locked) { $mutex.ReleaseMutex() }
         $mutex.Dispose()
     }

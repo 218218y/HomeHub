@@ -13,7 +13,10 @@ try {
     try { $held = $buildLock.WaitOne(0) }
     catch [Threading.AbandonedMutexException] { $held = $true }
     if (!$held) { throw 'Another lighting build is already in progress.' }
-    if ($BundleDirectory) { $release = [IO.Path]::GetFullPath($BundleDirectory) }
+    if ($BundleDirectory) {
+        $release = [IO.Path]::GetFullPath($BundleDirectory)
+        $work = Join-Path $release '.work'
+    }
     elseif ($StageName) { $release = Join-Path $release $StageName }
     elseif (!$TestOnly) {
         $exe = Join-Path $release 'HomeLighting\HomeLighting.exe'

@@ -55,12 +55,15 @@ if ($Operation -eq 'migrate') {
     if ($Arguments.Length -lt 1) { throw 'Use migrate COMPONENT [DATA_DIRECTORY] [GO2RTC_YAML].' }
     $component = $Arguments[0]
     if ($component -cnotmatch '^(camera|dreame|climate|lighting|switcher)$') { throw 'Unknown migration component.' }
-    $package = PackagePath $component
-    $items = @($component, $package)
-    if ($Arguments.Length -gt 1) { $items += @($Arguments | Select-Object -Skip 1) }
-    InstallPlatform
-    StartHomeHubSupervisor
-    InvokeHomeHub 'migrate' $items
+    $lock = OpenHomeHubArtifacts
+    try {
+        $package = PackagePath $component
+        $items = @($component, $package)
+        if ($Arguments.Length -gt 1) { $items += @($Arguments | Select-Object -Skip 1) }
+        InstallPlatform
+        StartHomeHubSupervisor
+        InvokeHomeHub 'migrate' $items
+    } finally { if ($lock) { $lock.Dispose() } }
     return
 }
 StartHomeHubSupervisor

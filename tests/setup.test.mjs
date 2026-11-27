@@ -4,18 +4,17 @@ import { promises as fs } from 'node:fs';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import test from 'node:test';
+import { testWorkspace } from './workspace.mjs';
 
 const run = promisify(execFile);
 const setup = process.argv[2];
 
 test('self-contained Windows installer, silent launch, matching-build repair and uninstall', { timeout: 300000 }, async t => {
   assert.ok(setup, 'Pass the self-contained Setup executable');
-  const scratch = fileURLToPath(new URL('../.test-state/', import.meta.url));
-  await fs.mkdir(scratch, { recursive: true });
-  const root = await fs.mkdtemp(join(scratch, 'setup-'));
+  let uninstall;
+  const root = await testWorkspace(t, 'setup', () => uninstall?.());
   const install = join(root, 'install');
   const data = join(root, 'data');
   const windows = process.env.SystemRoot;
@@ -36,9 +35,9 @@ test('self-contained Windows installer, silent launch, matching-build repair and
     enabled: true, intervalHours: 24, keep: 2, minimumFreeMiB: 128,
   }));
   let installed = false;
-  t.after(async () => {
+  uninstall = async () => {
     if (installed) await run(setup, ['--uninstall', '--quiet'], options).catch(() => {});
-  });
+  };
   const operate = async (...args) => {
     try { await run(setup, args, options); }
     catch (error) {

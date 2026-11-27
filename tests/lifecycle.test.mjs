@@ -10,6 +10,7 @@ import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { release, seal } from '../platform/integrity.mjs';
 import { testCertificate } from './tls-fixture.mjs';
+import { testWorkspace } from './workspace.mjs';
 
 const source = fileURLToPath(new URL('..', import.meta.url));
 const distribution = resolve(process.env.HOMEHUB_TEST_DISTRIBUTION || source);
@@ -34,9 +35,8 @@ async function reserve(keys) {
 }
 
 test('Windows release lifecycle in an isolated installation', { timeout: 900000 }, async t => {
-  const root = join(source, '.test-state');
-  await fs.mkdir(root, { recursive: true });
-  const workspace = await fs.mkdtemp(join(root, 'lifecycle-'));
+  let shutdown;
+  const workspace = await testWorkspace(t, 'lifecycle', () => shutdown?.());
   const data = join(workspace, 'data');
   const install = join(workspace, 'install');
   const legacy = join(workspace, 'legacy');
@@ -98,10 +98,10 @@ test('Windows release lifecycle in an isolated installation', { timeout: 900000 
     }
     assert.fail('Timed out waiting for expected component state');
   };
-  t.after(async () => {
+  shutdown = async () => {
     await cli('shutdown').catch(() => {});
     await cli('wait-exit').catch(() => {});
-  });
+  };
 
   let installed = false;
   await t.test('install, identify and link all packaged components', async () => {
@@ -413,7 +413,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 900000 
     assert.equal((await release(join(directory, 'releases/switcher'), 'switcher')).buildId, (await state('switcher')).active.buildId);
   });
 
-  await t.test('migrate a legacy SQLite database without modifying the source', async () => {
+  await t.test('migrate a legacy SQLite database without modifying the source', async migration => {
     const oldData = join(legacy, 'SwitcherLocal');
     const oldDb = join(oldData, 'switcher.sqlite3');
     await fs.mkdir(oldData, { recursive: true });
@@ -422,7 +422,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 900000 
       seed.exec("PRAGMA journal_mode=WAL; CREATE TABLE homehub_acceptance (value TEXT); INSERT INTO homehub_acceptance VALUES ('legacy');");
       await cli('shutdown');
       await cli('wait-exit');
-      const newWorkspace = await fs.mkdtemp(join(root, 'migration-'));
+      const newWorkspace = await testWorkspace(migration, 'migration');
       env.HOMEHUB_INSTALL = join(newWorkspace, 'install');
       env.HOMEHUB_DATA = join(newWorkspace, 'data');
       const readNode = async (cmd, ...args) => {

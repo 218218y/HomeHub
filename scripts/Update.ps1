@@ -6,11 +6,6 @@ if (!$Component) {
     Write-Host 'Choose: all, hub, camera, dreame, climate, lighting, switcher, platform'
     $Component = Read-Host 'Component'
 }
-if ($Component -eq 'platform') {
-    if (!$PackagesOnly -and (Test-Path -LiteralPath "$PSScriptRoot/Build.ps1")) { & "$PSScriptRoot/Build.ps1" -Component platform }
-    UpdatePlatform
-    return
-}
 if ($Component -eq 'changed') {
     if ($PackagesOnly -or !(Test-Path -LiteralPath "$PSScriptRoot/Get-Affected.ps1")) {
         throw 'Changed component selection requires the development checkout.'
@@ -23,10 +18,14 @@ if ($Component -eq 'changed') {
 foreach ($id in $target) {
     if ($id -ne 'platform' -and $ids -notcontains $id) { throw "Unknown component $id." }
     if (!$PackagesOnly -and (Test-Path -LiteralPath "$PSScriptRoot/Build.ps1")) { & "$PSScriptRoot/Build.ps1" -Component $id }
-    PackagePath $id | Out-Null
 }
-if ($target -contains 'platform') { UpdatePlatform }
-StartHomeHubSupervisor
-foreach ($id in $target) {
-    if ($id -ne 'platform') { InvokeHomeHub 'update' @($id, (PackagePath $id)) }
-}
+$lock = OpenHomeHubArtifacts
+try {
+    foreach ($id in $target) { PackagePath $id | Out-Null }
+    if ($target -contains 'platform') { UpdatePlatform }
+    if ($Component -eq 'platform') { return }
+    StartHomeHubSupervisor
+    foreach ($id in $target) {
+        if ($id -ne 'platform') { InvokeHomeHub 'update' @($id, (PackagePath $id)) }
+    }
+} finally { if ($lock) { $lock.Dispose() } }

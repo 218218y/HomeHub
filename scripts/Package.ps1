@@ -1,8 +1,10 @@
 [CmdletBinding()]
 param([string]$OutputDirectory, [string]$SigningThumbprint, [string]$TimestampServer, [switch]$TestCleanWindows)
 . "$PSScriptRoot/Common.ps1"
+. "$PSScriptRoot/WorkspaceStorage.ps1"
 if (!$OutputDirectory) { $OutputDirectory = Join-Path $RootDirectory 'artifacts' }
 $destination = [IO.Path]::GetFullPath($OutputDirectory)
+$defaultOutput = $destination.TrimEnd('\') -eq [IO.Path]::GetFullPath((Join-Path $RootDirectory 'artifacts'))
 New-Item -ItemType Directory -Path $destination -Force | Out-Null
 $stamp = [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')
 $unique = [guid]::NewGuid().ToString('N').Substring(0,8)
@@ -18,22 +20,25 @@ if ($SigningThumbprint) {
 }
 try {
     New-Item -ItemType Directory -Path "$bundle/artifacts","$bundle/scripts" -Force | Out-Null
-    foreach ($id in 'platform','hub','camera','dreame','climate','lighting','switcher') {
-        $package = PackagePath $id
-        $name = Split-Path -Leaf $package
-        Copy-Item -LiteralPath $package -Destination "$bundle/artifacts" -Recurse
-        [IO.File]::WriteAllText("$bundle/artifacts/$id.latest", $name)
-        $manifest = Get-Content -LiteralPath "$bundle/artifacts/$name/release.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-        if ($manifest.testsPassed -ne $true) { throw "Build and test $id before packaging it." }
-        if ($id -eq 'platform') {
-            VerifyPlatform "$bundle/artifacts/$name" | Out-Null
-            $verifyNode = "$bundle/artifacts/$name/node.exe"
-            Copy-Item -LiteralPath "$bundle/artifacts/$name/HomeHub.exe","$bundle/artifacts/$name/HomeHub-Updater.exe" -Destination $bundle
-        } else {
-            & $verifyNode --no-warnings "$RootDirectory/platform/verify-package.mjs" "$bundle/artifacts/$name" $id
-            if ($LASTEXITCODE) { throw "Package validation failed for $id." }
+    $sourceLock = OpenHomeHubArtifacts
+    try {
+        foreach ($id in 'platform','hub','camera','dreame','climate','lighting','switcher') {
+            $package = PackagePath $id
+            $name = Split-Path -Leaf $package
+            Copy-Item -LiteralPath $package -Destination "$bundle/artifacts" -Recurse
+            [IO.File]::WriteAllText("$bundle/artifacts/$id.latest", $name)
+            $manifest = Get-Content -LiteralPath "$bundle/artifacts/$name/release.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($manifest.testsPassed -ne $true) { throw "Build and test $id before packaging it." }
+            if ($id -eq 'platform') {
+                VerifyPlatform "$bundle/artifacts/$name" | Out-Null
+                $verifyNode = "$bundle/artifacts/$name/node.exe"
+                Copy-Item -LiteralPath "$bundle/artifacts/$name/HomeHub.exe","$bundle/artifacts/$name/HomeHub-Updater.exe" -Destination $bundle
+            } else {
+                & $verifyNode --no-warnings "$RootDirectory/platform/verify-package.mjs" "$bundle/artifacts/$name" $id
+                if ($LASTEXITCODE) { throw "Package validation failed for $id." }
+            }
         }
-    }
+    } finally { if ($sourceLock) { $sourceLock.Dispose() } }
     Copy-Item -LiteralPath "$RootDirectory/Install.cmd","$RootDirectory/Start.cmd","$RootDirectory/Update.cmd","$RootDirectory/Manage.cmd","$RootDirectory/README.md","$RootDirectory/docs" -Destination $bundle -Recurse
     Copy-Item -LiteralPath "$PSScriptRoot/Install.ps1","$PSScriptRoot/Common.ps1","$PSScriptRoot/Update.ps1","$PSScriptRoot/Manage.ps1","$PSScriptRoot/Uninstall.ps1","$PSScriptRoot/Repair.ps1" -Destination "$bundle/scripts"
     New-Item -ItemType Directory -Path "$bundle/config" | Out-Null
@@ -43,26 +48,37 @@ try {
     if ($LASTEXITCODE) { throw 'Could not create HomeHub distribution.' }
     & "$RootDirectory/windows/Build.ps1" -OutputDirectory $stage -SetupPayload "$stage/distribution.zip"
     $candidate = Join-Path $stage 'HomeHub-Setup.exe'
-    & $verifyNode "$RootDirectory/tests/setup.test.mjs" $candidate | Out-Host
-    if ($LASTEXITCODE) { throw 'Mandatory Setup acceptance test failed.' }
-    if ($TestCleanWindows) {
-        $testDigest = (FileDigest $candidate).ToLowerInvariant()
-        [IO.File]::WriteAllText("$candidate.sha256", "$testDigest  HomeHub-Setup.exe" + [Environment]::NewLine)
-        & "$PSScriptRoot/Test-CleanWindows.ps1" -Installer $candidate | Out-Host
-    }
     if ($certificate) {
         $sign = @{ FilePath=$candidate; Certificate=$certificate; HashAlgorithm='SHA256' }
         if ($TimestampServer) { $sign.TimestampServer = $TimestampServer }
         $signature = Set-AuthenticodeSignature @sign
         if ($signature.Status -ne 'Valid') { throw "Installer signature status: $($signature.Status)." }
     }
-    New-Item -ItemType Directory -Path $installerDirectory | Out-Null
-    Move-Item -LiteralPath $candidate -Destination $installer
-    $setupHash = (FileDigest $installer).ToLowerInvariant()
-    [IO.File]::WriteAllText("$installer.sha256", "$setupHash  HomeHub-Setup.exe" + [Environment]::NewLine)
-    Move-Item -LiteralPath "$stage/distribution.zip" -Destination $archive
-    $digest = (FileDigest $archive).ToLowerInvariant()
-    [IO.File]::WriteAllText("$archive.sha256", "$digest  $(Split-Path -Leaf $archive)" + [Environment]::NewLine)
+    & $verifyNode "$RootDirectory/tests/setup.test.mjs" $candidate | Out-Host
+    if ($LASTEXITCODE) { throw 'Mandatory Setup acceptance test failed.' }
+    $setupHash = (FileDigest $candidate).ToLowerInvariant()
+    [IO.File]::WriteAllText("$candidate.sha256", "$setupHash  HomeHub-Setup.exe" + [Environment]::NewLine)
+    if ($TestCleanWindows) { & "$PSScriptRoot/Test-CleanWindows.ps1" -Installer $candidate | Out-Host }
+    $digest = (FileDigest "$stage/distribution.zip").ToLowerInvariant()
+    $publicationLock = if ($defaultOutput) { OpenHomeHubArtifacts -Write }
+    try {
+        New-Item -ItemType Directory -Path $installerDirectory | Out-Null
+        Move-Item -LiteralPath $candidate -Destination $installer
+        Move-Item -LiteralPath "$candidate.sha256" -Destination "$installer.sha256"
+        if ($TestCleanWindows) { Set-Content -LiteralPath "$installerDirectory/clean-windows.passed" -Value $setupHash -Encoding ASCII }
+        if ($certificate) { Set-Content -LiteralPath "$installerDirectory/authenticode.passed" -Value $setupHash -Encoding ASCII }
+        Move-Item -LiteralPath "$stage/distribution.zip" -Destination $archive
+        [IO.File]::WriteAllText("$archive.sha256", "$digest  $(Split-Path -Leaf $archive)" + [Environment]::NewLine)
+        if ($defaultOutput) {
+            try {
+                Clear-DistributionArtifacts -Apply | Out-Host
+                Clear-WorkspaceBuildStages '^\.distribution-[a-f0-9]{8}$' ([DateTime]::UtcNow.AddHours(-24)) -Apply | Out-Host
+            }
+            catch { Write-Warning "Could not prune previous distributions. $($_.Exception.Message)" }
+        }
+    } finally { if ($publicationLock) { $publicationLock.Dispose() } }
+    try { Clear-WorkspaceTestArtifacts ([DateTime]::UtcNow.AddHours(-24)) -Apply | Out-Host }
+    catch { Write-Warning "Could not remove old test workspaces. $($_.Exception.Message)" }
     Write-Output $archive, $installer
 } finally {
     if (Test-Path -LiteralPath $stage) {
