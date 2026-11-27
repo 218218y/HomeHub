@@ -9,6 +9,7 @@ from uuid import uuid4
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from local_home.navigation import home_redirect
 from local_home.supervision import Worker, service_health
 from pydantic import BaseModel, Field
 from starlette.websockets import WebSocketDisconnect
@@ -407,6 +408,8 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
         response = FileResponse(frontend / "index.html")
         response.set_cookie(COOKIE, session, httponly=True, samesite="strict")
         return response
+
+    app.add_api_route("/home", home_redirect, methods=["GET", "HEAD"], include_in_schema=False)
 
     @app.get("/climate.webmanifest")
     async def manifest():

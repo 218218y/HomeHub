@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { connectDeviceSession } from './device-session.mjs';
 import { archiveFiles, archiveReport, coversClip, probeArchiveFile } from './archive-files.mjs';
-import { applyCameraAddress, cameraAddresses, privateAddress } from './camera-addresses.mjs';
+import { applyCameraAddress, CameraAddressRollbackError, cameraAddresses, privateAddress, restoreCameraAddresses } from './camera-addresses.mjs';
 import { dataDirectory } from './runtime-paths.mjs';
 
 const executable = fileURLToPath(new URL('./local/camera-device.exe', import.meta.url));
@@ -320,6 +320,7 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
   const recentErrors = [];
   const addressAttempts = new Map();
   const addressProjection = new Map();
+  const addressRecovery = new Map();
   const addresses = cameraAddresses(dataDirectory);
   const indexes = new Map();
   const archiveQueue = new Map();
@@ -575,6 +576,28 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
     }
   }
 
+  async function settleAddress(group) {
+    const pending = addressRecovery.get(group);
+    if (!pending) return true;
+    if (busy.has(group) || live.has(pending.did) || Date.now() < pending.retryAt) return false;
+    if (!pending.running) {
+      pending.running = restoreCameraAddresses(pending.entries, streams, updateSource).then(restored => {
+        if (restored) addressRecovery.delete(group);
+        else pending.retryAt = Date.now() + 5000;
+        return restored;
+      }).finally(() => { pending.running = null; });
+    }
+    return pending.running;
+  }
+
+  function rememberAddressFailure(target, error) {
+    if (error instanceof CameraAddressRollbackError) {
+      addressRecovery.set(target.group, { did: target.did, entries: error.entries, retryAt: Date.now() + 1000 });
+      return new DeviceError('addressRecoveryPending', 503);
+    }
+    return new DeviceError('addressLookupFailed');
+  }
+
   async function holdLive(name) {
     const configured = await configuredCameras();
     const source = configured.get(name);
@@ -582,6 +605,7 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
     const { did } = source;
     const target = targetFor(source);
     const host = source.singleSource && await addresses.get(source);
+    if (!await settleAddress(target.group)) throw new DeviceError('addressRecoveryPending', 503);
     if (busy.has(target.group)) return null;
     live.set(did, (live.get(did) ?? 0) + 1);
     const release = () => {
@@ -593,7 +617,8 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
       if (host) {
         let update = addressProjection.get(target.group);
         if (!update) {
-          update = streams().then(state => applyCameraAddress(configured, state, target, host, source.host, updateSource))
+          update = streams().then(state => applyCameraAddress(configured, state, target, host, source.host, updateSource, streams))
+            .catch(error => { throw rememberAddressFailure(target, error); })
             .finally(() => addressProjection.delete(target.group));
           addressProjection.set(target.group, update);
         }
@@ -661,8 +686,11 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
         : action === 'locate' ? target.singleSource : target.recordings)) {
         throw new DeviceError('unsupported', 404);
       }
+      if (!await settleAddress(target.group)) throw new DeviceError('addressRecoveryPending', 503);
       if (target.singleSource) target.connect = await addresses.get(target);
       if (action === 'locate') {
+        const issue = await addresses.issue();
+        if (issue) throw new DeviceError(issue, 409);
         if (startText !== undefined || req.headers['transfer-encoding'] || Number(req.headers['content-length'] || 0) !== 0) {
           throw new DeviceError('invalidRequest', 400);
         }
@@ -675,10 +703,10 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
           const currentSources = await streams();
           const moved = host !== (target.connect || target.host);
           try {
-            const updated = await applyCameraAddress(configured, currentSources, target, host, target.connect, updateSource,
+            const updated = await applyCameraAddress(configured, currentSources, target, host, target.connect, updateSource, streams,
               moved ? () => addresses.save(target, host) : undefined);
             return { changed: moved || updated };
-          } catch { throw new DeviceError('addressLookupFailed'); }
+          } catch (error) { throw rememberAddressFailure(target, error); }
         });
         json(result);
         return true;
@@ -896,10 +924,13 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
   }
 
   async function health() {
-    const [{ executable, sources, issue }, { build, verified }] = await Promise.all([cameraInventory(), verifyBuild()]);
+    for (const group of addressRecovery.keys()) void settleAddress(group).catch(() => {});
+    const [{ executable, sources, issue }, { build, verified }, addressSettingsIssue] =
+      await Promise.all([cameraInventory(), verifyBuild(), addresses.issue()]);
     return {
       available: !issue, executable, inventoryReadable: !issue, manifestVerified: verified, build,
       issue: issue ?? (verified ? null : 'unverifiedBuild'),
+      addressSettingsIssue, addressRecoveryPending: addressRecovery.size,
       sessions: sessions.size, processes: workers.size, cameraLeases: busy.size, archiveRequests: archiveTurns,
       configuredChannels: sources.size, liveClients: [...live.values()].reduce((sum, count) => sum + count, 0),
       recentSignInFailure: recentErrors.findLast(error => error.code === 'profileSignIn')?.at ?? null,

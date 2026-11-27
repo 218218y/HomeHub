@@ -1,8 +1,9 @@
-import { promises as fs } from 'node:fs';
+import { constants, promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync, backup } from 'node:sqlite';
+import { setTimeout as delay } from 'node:timers/promises';
 import { exists } from './paths.mjs';
-import { fileList } from './integrity.mjs';
+import { fileList, sha256 } from './integrity.mjs';
 
 export function databaseOk(path) {
   const database = new DatabaseSync(path, { readOnly: true, timeout: 5000 });
@@ -20,20 +21,76 @@ async function snapshotDatabase(source, destination) {
 }
 
 export async function snapshotData(spec, source, target) {
-  await fs.mkdir(target, { recursive: true });
-  for (const name of [spec.database, ...(spec.persistent || [])].filter(Boolean)) {
-    const path = join(source, name);
-    const item = await fs.lstat(path).catch(error => {
-      if (error.code !== 'ENOENT') throw error;
-    });
-    if (!item) continue;
-    if (item.isSymbolicLink()) throw new Error('Persistent data contains a symbolic link');
-    if (name === spec.database) await snapshotDatabase(path, join(target, name));
-    else {
-      if (item.isDirectory()) await fileList(path);
-      await fs.cp(path, join(target, name), { recursive: true, errorOnExist: true, force: false });
+  for (let attempt = 0; ; attempt++) {
+    try { return await copySnapshot(spec, source, target); }
+    catch (error) {
+      if (error.code !== 'SNAPSHOT_CHANGED' || attempt >= 2) throw error;
+      await delay(100 * (attempt + 1));
     }
   }
+}
+
+async function copySnapshot(spec, source, target) {
+  await fs.mkdir(target, { recursive: true });
+  const names = spec.persistent || [];
+  const database = spec.database && await fs.lstat(join(source, spec.database)).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (database && !database.isFile()) throw new Error('Persistent database is not a regular file');
+  const stage = await fs.mkdtemp(join(target, '.snapshot-'));
+  try {
+    const before = await inventory(source, names);
+    for (const item of before) {
+      const destination = join(stage, item.name);
+      if (item.directory) await fs.mkdir(destination);
+      else await fs.copyFile(join(source, item.name), destination, constants.COPYFILE_EXCL);
+    }
+    if (database) await snapshotDatabase(join(source, spec.database), join(stage, spec.database));
+    const after = await inventory(source, names);
+    if (!sameInventory(before, after)) throw newSnapshotChange();
+    for (const { name, directory } of after) {
+      if (!directory && await sha256(join(stage, name)) !== await sha256(join(source, name))) throw newSnapshotChange();
+    }
+    if (!sameInventory(after, await inventory(source, names))) throw newSnapshotChange();
+    const items = await fs.readdir(stage);
+    for (const name of items) {
+      if (await exists(join(target, name))) throw new Error('Snapshot destination already has persistent data');
+    }
+    for (const name of items) await fs.rename(join(stage, name), join(target, name));
+  } catch (error) {
+    if (error.code === 'ENOENT') throw newSnapshotChange();
+    throw error;
+  } finally { await fs.rm(stage, { recursive: true, force: true }); }
+}
+
+function newSnapshotChange() {
+  return Object.assign(new Error('Persistent files changed during the snapshot. Retry after the current action completes.'), { code: 'SNAPSHOT_CHANGED', expose: true });
+}
+
+function sameInventory(left, right) {
+  return left.length === right.length && left.every((item, index) => item.name === right[index].name && item.stamp === right[index].stamp);
+}
+
+async function inventory(source, roots) {
+  const items = [];
+  async function visit(name, optional = false) {
+    const path = join(source, name);
+    const stat = await fs.lstat(path, { bigint: true }).catch(error => {
+      if (!optional || error.code !== 'ENOENT') throw error;
+    });
+    if (!stat) return;
+    const directory = stat.isDirectory();
+    if (!directory && !stat.isFile()) throw new Error('Persistent data contains an unsupported entry');
+    items.push({ name, directory, stamp: [directory, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':') });
+    if (directory) {
+      for (const child of (await fs.readdir(path)).sort()) {
+        if (child.includes(':')) throw new Error('Persistent data contains an unsupported name');
+        await visit(join(name, child));
+      }
+    }
+  }
+  for (const name of roots) await visit(name, true);
+  return items;
 }
 
 export function legacyCandidates(id) {

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import sqlite3
 from contextlib import asynccontextmanager, suppress
 from importlib.metadata import version
@@ -8,7 +9,7 @@ from typing import Annotated
 
 from aioswitcher.bridge import SWITCHER_UDP_BROADCAST_PORTS
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StringConstraints, model_validator
 
@@ -325,6 +326,12 @@ def create_app(database, port=PORT, token=None, control_factory=Control, *, pref
     @app.get("/api/schema")
     async def schema():
         return app.openapi()
+
+    @app.api_route("/home", methods=["GET", "HEAD"], include_in_schema=False)
+    async def home():
+        raw = os.environ.get("HOMEHUB_HOME_PORT", "")
+        port = int(raw) if len(raw) <= 5 and raw.isascii() and raw.isdecimal() else 38732
+        return RedirectResponse(f"http://127.0.0.1:{port if 1024 <= port <= 65535 else 38732}/", status_code=302)
 
     app.mount("/", StaticFiles(directory=WEB, html=True), name="web")
     return app

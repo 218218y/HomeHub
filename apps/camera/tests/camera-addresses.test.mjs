@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rmdir, unlink } from 'node:fs/promises';
+import { mkdtemp, readFile, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
-import { applyCameraAddress, cameraAddresses, replacementSource } from '../camera-addresses.mjs';
+import { applyCameraAddress, CameraAddressRollbackError, cameraAddresses, replacementSource, restoreCameraAddresses } from '../camera-addresses.mjs';
 
 const source = { did: 'test-device', model: 'mxiang.camera.c500os', lens: '1', host: '192.168.7.12', singleSource: true };
 const moved = '192.168.7.19';
@@ -44,6 +44,7 @@ test('both lenses are validated before a change and restored when a producer upd
   const configured = new Map([['main', { ...source, lens: '0' }], ['secondary', source]]);
   const urls = new Map([['main', main], ['secondary', configuredURL]]);
   const snapshot = () => Object.fromEntries([...urls].map(([name, url]) => [name, { producers: [{ url }] }]));
+  const read = async () => snapshot();
   let attempts = 0;
   let persisted = false;
   async function update(name, url) {
@@ -51,14 +52,56 @@ test('both lenses are validated before a change and restored when a producer upd
     if (++attempts === 2) throw Error('Connection interrupted after applying the second change');
   }
   const persist = () => { persisted = true; };
-  await assert.rejects(applyCameraAddress(configured, { main: snapshot().main }, source, moved, undefined, update, persist));
+  await assert.rejects(applyCameraAddress(configured, { main: snapshot().main }, source, moved, undefined, update, read, persist));
   const mixed = new Map(configured).set('secondary', { ...source, singleSource: false });
-  await assert.rejects(applyCameraAddress(mixed, snapshot(), source, moved, undefined, update, persist));
+  await assert.rejects(applyCameraAddress(mixed, snapshot(), source, moved, undefined, update, read, persist));
   assert.equal(attempts, 0);
-  await assert.rejects(applyCameraAddress(configured, snapshot(), source, moved, undefined, update, persist));
+  await assert.rejects(applyCameraAddress(configured, snapshot(), source, moved, undefined, update, read, persist));
   assert.deepEqual([...urls], [['main', main], ['secondary', configuredURL]]);
   assert.equal(persisted, false);
-  assert.equal(await applyCameraAddress(configured, snapshot(), source, moved, undefined, update, persist), true);
+  assert.equal(await applyCameraAddress(configured, snapshot(), source, moved, undefined, update, read, persist), true);
   assert.equal(persisted, true);
   assert.deepEqual([...urls.values()], [main.replace(source.host, moved), configuredURL.replace(source.host, moved)]);
+});
+
+test('a malformed address file is reported and preserved even after an earlier valid save', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'camera-address-test-'));
+  const folder = pathToFileURL(dir + path.sep);
+  const file = new URL('camera-addresses.json', folder);
+  t.after(async () => { await unlink(file); await rmdir(dir); });
+  const addresses = cameraAddresses(folder);
+  assert.equal(await addresses.issue(), null);
+  await addresses.save(source, moved);
+  const verified = await readFile(file, 'utf8');
+  await writeFile(file, '{invalid');
+  assert.equal(await addresses.get(source), undefined);
+  assert.equal(await addresses.issue(), 'addressSettingsInvalid');
+  await assert.rejects(addresses.save(source, '192.168.7.23'), /addressSettingsInvalid/);
+  assert.equal(await readFile(file, 'utf8'), '{invalid');
+  await writeFile(file, verified);
+  assert.equal(await addresses.get(source), moved);
+});
+
+test('a partial engine change stays pending until every producer is confirmed restored', async () => {
+  const configured = new Map([['secondary', source]]);
+  let actual = configuredURL;
+  let refuseRestore = true;
+  const read = async () => ({ secondary: { producers: [{ url: actual }] } });
+  const update = async (name, url) => {
+    assert.equal(name, 'secondary');
+    if (url === configuredURL && refuseRestore) return;
+    actual = url;
+  };
+  let pending;
+  await assert.rejects(applyCameraAddress(configured, await read(), source, moved, undefined, update, read, () => {
+    throw new Error('storage unavailable');
+  }), error => {
+    assert.ok(error instanceof CameraAddressRollbackError);
+    pending = error.entries;
+    return true;
+  });
+  assert.equal(await restoreCameraAddresses(pending, read, update), false);
+  refuseRestore = false;
+  assert.equal(await restoreCameraAddresses(pending, read, update), true);
+  assert.equal(actual, configuredURL);
 });

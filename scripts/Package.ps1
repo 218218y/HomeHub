@@ -14,9 +14,13 @@ $archive = Join-Path $destination "HomeHub-Windows-x64-$stamp-$unique.zip"
 $installerDirectory = Join-Path $destination "HomeHub-Windows-x64-$stamp-$unique"
 $installer = Join-Path $installerDirectory 'HomeHub-Setup.exe'
 $certificate = $null
+$publisherPin = $null
 if ($SigningThumbprint) {
     $certificate = Get-Item -LiteralPath "Cert:/CurrentUser/My/$SigningThumbprint"
     if (!$certificate.HasPrivateKey) { throw 'The signing certificate has no private key.' }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $publisherPin = [BitConverter]::ToString($sha.ComputeHash($certificate.RawData)).Replace('-', '').ToLowerInvariant() }
+    finally { $sha.Dispose() }
 }
 try {
     New-Item -ItemType Directory -Path "$bundle/artifacts","$bundle/scripts" -Force | Out-Null
@@ -49,15 +53,23 @@ try {
     if ($LASTEXITCODE) { throw 'Could not create HomeHub distribution.' }
     $digest = (FileDigest $archiveCandidate).ToLowerInvariant()
     [IO.File]::WriteAllText("$archiveCandidate.sha256", "$digest  distribution.zip" + [Environment]::NewLine)
+    if ($certificate) {
+        if ($PSVersionTable.PSEdition -eq 'Core') { Add-Type -AssemblyName System.Security.Cryptography.Pkcs }
+        else { Add-Type -AssemblyName System.Security }
+        $content = [Security.Cryptography.Pkcs.ContentInfo]::new([Text.Encoding]::ASCII.GetBytes("$digest`n"))
+        $cms = [Security.Cryptography.Pkcs.SignedCms]::new($content, $true)
+        $signer = [Security.Cryptography.Pkcs.CmsSigner]::new($certificate)
+        $signer.DigestAlgorithm = [Security.Cryptography.Oid]::new('2.16.840.1.101.3.4.2.1')
+        $signer.IncludeOption = [Security.Cryptography.X509Certificates.X509IncludeOption]::EndCertOnly
+        $cms.ComputeSignature($signer, $false)
+        [IO.File]::WriteAllBytes("$archiveCandidate.p7s", $cms.Encode())
+    }
     & "$RootDirectory/windows/Build.ps1" -OutputDirectory $stage -SetupPayload $archiveCandidate
     $candidate = Join-Path $stage 'HomeHub-Setup.exe'
-    if ($certificate) {
-        $sign = @{ FilePath=$candidate; Certificate=$certificate; HashAlgorithm='SHA256' }
-        if ($TimestampServer) { $sign.TimestampServer = $TimestampServer }
-        $signature = Set-AuthenticodeSignature @sign
-        if ($signature.Status -ne 'Valid') { throw "Installer signature status: $($signature.Status)." }
-    }
-    & $verifyNode "$RootDirectory/tests/setup.test.mjs" $candidate $archiveCandidate | Out-Host
+    if ($certificate) { SignHomeHubExecutable $candidate $certificate $TimestampServer }
+    $setupArguments = @("$RootDirectory/tests/setup.test.mjs", $candidate, $archiveCandidate)
+    if ($publisherPin) { $setupArguments += $publisherPin }
+    & $verifyNode @setupArguments | Out-Host
     if ($LASTEXITCODE) { throw 'Mandatory Setup acceptance test failed.' }
     $setupHash = (FileDigest $candidate).ToLowerInvariant()
     [IO.File]::WriteAllText("$candidate.sha256", "$setupHash  HomeHub-Setup.exe" + [Environment]::NewLine)
@@ -71,6 +83,7 @@ try {
         if ($certificate) { Set-Content -LiteralPath "$installerDirectory/authenticode.passed" -Value $setupHash -Encoding ASCII }
         Move-Item -LiteralPath $archiveCandidate -Destination $archive
         [IO.File]::WriteAllText("$archive.sha256", "$digest  $(Split-Path -Leaf $archive)" + [Environment]::NewLine)
+        if ($certificate) { Move-Item -LiteralPath "$archiveCandidate.p7s" -Destination "$archive.p7s" }
         if ($defaultOutput) {
             try {
                 Clear-DistributionArtifacts -Apply | Out-Host

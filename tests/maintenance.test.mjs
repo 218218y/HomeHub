@@ -4,9 +4,12 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { automaticBackups, backupPolicy, pruneAutomatic } from '../platform/backup-policy.mjs';
-import { exportBackup } from '../platform/backup-export.mjs';
+import { exportBackup, importBackup } from '../platform/backup-export.mjs';
 import { seal } from '../platform/integrity.mjs';
 import { operations } from '../platform/operations.mjs';
+import { snapshotData } from '../platform/data.mjs';
+import { recoveryDecision } from '../platform/recovery-policy.mjs';
+import { fault, faults, publicFault, recordFault } from '../platform/faults.mjs';
 import { testWorkspace } from './workspace.mjs';
 
 test('maintenance tasks persist their status and interrupted tasks do not rerun', { timeout: 10000 }, async t => {
@@ -55,21 +58,101 @@ test('automatic backup retention touches verified automatic backups only', async
   for (const id of [pinned, damaged, manual, portable]) await fs.access(join(root, id));
 });
 
-test('external backup export verifies and publishes the copy once', async t => {
+test('encrypted export authenticates the archive and imports only complete backups', { timeout: 20000 }, async t => {
   const root = await testWorkspace(t, 'maintenance');
   const data = join(root, 'data');
   const backups = join(data, 'backups');
   const destination = join(root, 'external');
+  const imported = join(root, 'imported');
   const id = 'a'.repeat(32);
   const source = join(backups, id);
   await fs.mkdir(source, { recursive: true });
   await fs.mkdir(destination);
-  await fs.writeFile(join(source, 'example.json'), '{}');
+  const contents = Buffer.from('camera-secret-fixture'.repeat(7500));
+  await fs.mkdir(join(source, 'empty'));
+  await fs.writeFile(join(source, 'example.json'), contents);
   await seal(source, { id, apps: [{ id: 'hub' }], format: 2 }, 'backup.json');
-  await assert.rejects(exportBackup(backups, id, data, [data]), /separate backup directory/);
-  assert.deepEqual(await exportBackup(backups, id, destination, [data]), { id, portable: true, verified: true });
-  assert.deepEqual(await exportBackup(backups, id, destination, [data]), { id, portable: true, verified: true, unchanged: true });
-  await fs.writeFile(join(destination, id, 'example.json'), 'changed');
-  await assert.rejects(exportBackup(backups, id, destination, [data]), /verification failed/);
-  assert.deepEqual(await fs.readdir(destination), [id]);
+  const passphrase = Buffer.from('test fixture passphrase one');
+  const run = directory => exportBackup(backups, id, directory, [data], passphrase);
+  await assert.rejects(run(data), /separate backup directory/);
+  const filename = id + '.hhbackup';
+  assert.deepEqual(await run(destination), { id, portable: true, encrypted: true, verified: true, file: filename });
+  await assert.rejects(run(destination), /already exists/);
+  assert.deepEqual(await fs.readdir(destination), [filename]);
+  const archive = join(destination, filename);
+  const encrypted = await fs.readFile(archive);
+  assert.equal(encrypted.includes(Buffer.from('camera-secret-fixture')), false);
+  assert.equal(encrypted.includes(Buffer.from('example.json')), false);
+  await assert.rejects(importBackup(archive, imported, Buffer.from('test fixture wrong passphrase')), /authenticate/);
+  const broken = Buffer.from(encrypted);
+  broken[broken.length - 1] ^= 1;
+  const tampered = join(root, 'tampered.hhbackup');
+  await fs.writeFile(tampered, broken);
+  await assert.rejects(importBackup(tampered, imported, passphrase), /authenticate/);
+  assert.deepEqual(await fs.readdir(imported), []);
+  assert.deepEqual(await importBackup(archive, imported, passphrase), { id, portable: true, verified: true });
+  assert.deepEqual(await fs.readFile(join(imported, id, 'example.json')), contents);
+  assert.deepEqual(await fs.readdir(join(imported, id, 'empty')), []);
+  await assert.rejects(importBackup(archive, imported, passphrase), /already exists/);
+});
+
+test('snapshot retries a mid-copy edit and refuses to publish a persistently changing tree', async t => {
+  const root = await testWorkspace(t, 'maintenance');
+  const source = join(root, 'data');
+  const target = join(root, 'backup');
+  const spec = { persistent: ['settings.json', 'empty'] };
+  await fs.mkdir(join(source, 'empty'), { recursive: true });
+  const settings = join(source, 'settings.json');
+  await fs.writeFile(settings, 'before');
+  const copy = fs.copyFile.bind(fs);
+  let attempts = 0;
+  let continuous = false;
+  t.mock.method(fs, 'copyFile', async (...args) => {
+    await copy(...args);
+    if (++attempts === 1 || continuous) await fs.writeFile(settings, 'changed ' + attempts);
+  });
+  await snapshotData(spec, source, target);
+  assert.equal(await fs.readFile(join(target, 'settings.json'), 'utf8'), 'changed 1');
+  assert.deepEqual(await fs.readdir(join(target, 'empty')), []);
+  assert.equal(attempts, 2);
+  continuous = true;
+  const incomplete = join(root, 'incomplete');
+  await assert.rejects(snapshotData(spec, source, incomplete), { code: 'SNAPSHOT_CHANGED' });
+  assert.deepEqual(await fs.readdir(incomplete), []);
+});
+
+test('maintenance failures keep a searchable identifier without raw filesystem details', { timeout: 10000 }, async t => {
+  const root = await testWorkspace(t, 'maintenance');
+  const file = join(root, 'faults.json');
+  const secret = 'file with camera login';
+  const issue = Object.assign(new Error(secret), { code: 'EACCES' });
+  const journal = await operations(root, () => { throw issue; }, async (failure, action, component, id) => {
+    const record = fault(failure, action, component, id);
+    await recordFault(record, file);
+    return publicFault(failure, record);
+  });
+  const queued = await journal.enqueue('backup', ['camera']);
+  while (journal.pending()) await delay(20);
+  const result = journal.get(queued.id);
+  assert.equal(result.status, 'failed');
+  assert.equal(result.errorCode, 'accessDenied');
+  assert.equal(result.errorId, queued.id);
+  assert.deepEqual((await faults(file)).map(({ id, action, component, code }) => [id, action, component, code]), [
+    [queued.id, 'backup', 'camera', 'accessDenied'],
+  ]);
+  assert.equal((await fs.readFile(file, 'utf8')).includes(secret), false);
+});
+
+test('watchdog bounds persistent infrastructure faults and leaves non-ready devices alone', () => {
+  const unavailable = { live: true, ready: false, reason: 'healthUnavailable' };
+  const detected = recoveryDecision(null, unavailable, 1000);
+  assert.equal(recoveryDecision(detected, unavailable, 120999).restart, false);
+  assert.equal(recoveryDecision(detected, unavailable, 121000).restart, true);
+  const offline = { live: true, ready: false, reason: 'notReady' };
+  const changed = recoveryDecision(detected, offline, 60000);
+  assert.equal(recoveryDecision(changed, offline, 9999999).restart, false);
+  assert.equal(recoveryDecision(changed, unavailable, 9999999).startedAt, 9999999);
+  const dead = { live: false, ready: false, reason: 'appUnresponsive' };
+  assert.equal(recoveryDecision({ missed: 1 }, dead, 1).restart, false);
+  assert.equal(recoveryDecision({ missed: 2 }, dead, 2).restart, true);
 });

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
+import { createSocket } from 'node:dgram';
 import { promises as fs } from 'node:fs';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
@@ -34,7 +35,37 @@ async function reserve(keys) {
   return ports;
 }
 
+async function verifyWindowsPortOwners(platform) {
+  const endpoints = [
+    { protocol: 'TCP', address: '127.0.0.1', socket: createServer() },
+    { protocol: 'TCP', address: '::1', socket: createServer() },
+    { protocol: 'UDP', address: '127.0.0.1', socket: createSocket('udp4') },
+    { protocol: 'UDP', address: '::1', socket: createSocket('udp6') },
+  ];
+  const open = [];
+  try {
+    for (const { protocol, address, socket } of endpoints) {
+      await new Promise((resolve, reject) => {
+        socket.once('error', reject);
+        if (protocol === 'TCP') socket.listen(0, address, resolve);
+        else socket.bind(0, address, resolve);
+      });
+      open.push(socket);
+    }
+    const { stdout } = await exec(join(platform, 'HomeHub-Job.exe'), ['--ports'], { windowsHide: true, timeout: 5000 });
+    const rows = JSON.parse(stdout);
+    for (const { protocol, address, socket } of endpoints) {
+      const port = socket.address().port;
+      assert.ok(rows.some(row => row.protocol === protocol && row.port === port && row.pid === process.pid &&
+        row.loopback === (address === '127.0.0.1')), `${protocol} ${address} on port ${port}`);
+    }
+  } finally { await Promise.all(open.map(socket => new Promise(resolve => socket.close(resolve)))); }
+}
+
 test('Windows release lifecycle in an isolated installation', { timeout: 1200000 }, async t => {
+  await t.test('resolve TCP and UDP port owners for IPv4 and IPv6 with Windows IP Helper', async () => {
+    await verifyWindowsPortOwners(await artifact('platform'));
+  });
   let shutdown;
   const workspace = await testWorkspace(t, 'lifecycle', () => shutdown?.());
   const data = join(workspace, 'data');
@@ -64,6 +95,20 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     });
     return JSON.parse(stdout);
   };
+  const archiveCli = (runtime, passphrase, command, ...args) => new Promise((resolve, reject) => {
+    const child = spawn(join(runtime, 'node.exe'), ['--no-warnings', join(runtime, 'cli.mjs'), command, ...args],
+      { cwd: workspace, env, windowsHide: true });
+    let stdout = '', stderr = '';
+    child.stdout.on('data', bytes => { stdout += bytes; });
+    child.stderr.on('data', bytes => { stderr += bytes; });
+    child.on('error', reject);
+    child.stdin.on('error', reject);
+    child.on('close', code => {
+      if (code) reject(new Error(command + ': ' + stderr.trim()));
+      else { try { resolve(JSON.parse(stdout)); } catch (error) { reject(error); } }
+    });
+    child.stdin.end(passphrase);
+  });
   const status = async name => (await cli('status')).apps.find(app => app.id === name);
   const usesSwitcherExecutable = async expected => {
     const { processId } = await status('switcher');
@@ -135,6 +180,22 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
   });
   if (!installed) return;
 
+  await t.test('use the configured Hub port and correlate operator errors on the local API', async () => {
+    for (const name of ['dreame', 'climate', 'lighting', 'switcher']) {
+      const redirect = await fetch('http://127.0.0.1:' + ports[name] + '/home', { redirect: 'manual' });
+      assert.equal(redirect.status, 302, name);
+      assert.equal(redirect.headers.get('location'), url + '/', name);
+    }
+    const failed = await fetch(url + '/api/v1/system/backups/' + id() + '/switcher/restore', {
+      method: 'POST', headers: { Origin: url, 'X-HomeHub-Client': 'management' },
+    });
+    assert.equal(failed.status, 409);
+    const issue = await failed.json();
+    assert.match(issue.errorId, /^[a-f0-9]{32}$/);
+    assert.equal(issue.errorCode, 'rejected');
+    assert.ok((await cli('faults')).some(fault => fault.id === issue.errorId && fault.component === 'switcher'));
+  });
+
   await t.test('open all five packaged applications through one authenticated HTTPS origin', async () => {
     assert.equal((await cli('lan-status')).listening, false);
     const account = await cli('lan-account', 'set', 'local-operator-test', 'view', 'camera');
@@ -177,6 +238,11 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
         await Promise.all([seen, page.goto(settings.origin + lanPage(name), { waitUntil: 'domcontentloaded' })])
           .catch(error => { throw new Error('LAN application did not load: ' + name + ' ' + endpoint, { cause: error }); });
         assert.equal(new URL(page.url()).origin, settings.origin);
+        if (name !== 'camera') {
+          const homeLink = page.locator('a.home-link, a.home').first();
+          await homeLink.waitFor();
+          assert.equal(await homeLink.getAttribute('href'), '/', name);
+        }
       }
       const blocked = await page.evaluate(async () => (await fetch('/apps/switcher/api/devices/test/power', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
@@ -459,8 +525,10 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       item.action === 'recovery' && item.outcome === 'previousStateKept'));
   });
 
-  let portable;
-  await t.test('create a portable backup containing independently verifiable code and data', async () => {
+  let portable, encryptedBackup;
+  const passphrase = Buffer.from(crypto.randomUUID());
+  t.after(() => passphrase.fill(0));
+  await t.test('create and encrypt a portable backup containing independently verifiable code and data', async () => {
     await waitFor(async () => (await status('switcher')).status === 'ready');
     await database("CREATE TABLE homehub_portable_marker (value TEXT); INSERT INTO homehub_portable_marker VALUES ('portable');", true);
     portable = await cli('backup-portable', 'switcher');
@@ -471,6 +539,12 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     assert.equal(settings.format, 1);
     assert.ok(settings.reconfigure.includes('lanCertificate'));
     await assert.rejects(fs.access(join(directory, 'lan-key.pem')), { code: 'ENOENT' });
+    const external = join(workspace, 'external-backups');
+    await fs.mkdir(external);
+    const result = await archiveCli(await platform(), passphrase, 'backup-export', portable.id, external);
+    assert.equal(result.verified, true);
+    assert.equal(result.encrypted, true);
+    encryptedBackup = join(external, result.file);
   });
 
   await t.test('migrate a legacy SQLite database without modifying the source', async migration => {
@@ -508,9 +582,9 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
           // Remove only the synthetic installation pointer and retain its data to test a missing component.
           await readNode('stop', 'switcher');
           await fs.unlink(join(env.HOMEHUB_DATA, 'state/switcher.json'));
-          const imported = join(env.HOMEHUB_DATA, 'backups', portable.id);
-          await fs.mkdir(join(imported, '..'), { recursive: true });
-          await fs.cp(join(data, 'backups', portable.id), imported, { recursive: true });
+          const build = (await fs.readFile(join(env.HOMEHUB_INSTALL, 'platform.active'), 'utf8')).trim();
+          const imported = await archiveCli(join(env.HOMEHUB_INSTALL, 'runtime', build), passphrase, 'backup-import', encryptedBackup);
+          assert.deepEqual(imported, { id: portable.id, portable: true, verified: true });
           const restored = await readNode('restore-portable', 'all', portable.id);
           assert.deepEqual(restored.restored, ['switcher']);
           const pointer = JSON.parse(await fs.readFile(join(env.HOMEHUB_DATA, 'state/switcher.json'), 'utf8'));

@@ -93,7 +93,7 @@ function Test-DistributionMark($Entry, [string]$Name) {
 function Clear-DistributionArtifacts([switch]$Apply) {
     $folder = Join-Path $RootDirectory 'artifacts'
     if (!(Test-Path -LiteralPath $folder -PathType Container)) { return }
-    $pattern = '^(HomeHub-Windows-x64-\d{8}-\d{6}-[a-f0-9]{8})(\.zip(\.sha256)?)?$'
+    $pattern = '^(HomeHub-Windows-x64-\d{8}-\d{6}-[a-f0-9]{8})(\.zip(\.(?:sha256|p7s))?)?$'
     $entries = @(Get-ChildItem -LiteralPath $folder -Filter 'HomeHub-Windows-x64-*' -Force | Where-Object {
         $_.Name -cmatch $pattern -and $_.PSIsContainer -eq !$Matches[2]
     })

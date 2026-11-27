@@ -4,23 +4,20 @@ import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
-import { exists, ffprobePath, install, local, pipe } from './paths.mjs';
+import { exists, ffprobePath, install, local, pipe, runtime } from './paths.mjs';
 import { sha256 } from './integrity.mjs';
 import { ensureCameraConfig } from './data.mjs';
 import { switcherRuntime } from './switcher-runtime.mjs';
 import { observeProcess } from './diagnostics.mjs';
 
 const exec = promisify(execFile);
+let readingPorts;
 
-export async function listeners() {
-  const { stdout } = await exec('netstat.exe', ['-ano'], { windowsHide: true, timeout: 5000, maxBuffer: 8 * 1024 * 1024 });
-  return stdout.split(/\r?\n/).flatMap(line => {
-    const [protocol, address, remote, status, pid] = line.trim().split(/\s+/);
-    if ((protocol !== 'TCP' || status !== 'LISTENING') && protocol !== 'UDP') return [];
-    const number = Number(protocol === 'TCP' ? pid : status);
-    const split = address.lastIndexOf(':');
-    return [{ protocol, address: address.slice(0, split), port: Number(address.slice(split + 1)), pid: number }];
-  });
+export function listeners() {
+  readingPorts ??= exec(join(runtime, 'HomeHub-Job.exe'), ['--ports'], {
+    windowsHide: true, timeout: 5000, maxBuffer: 8 * 1024 * 1024,
+  }).then(({ stdout }) => JSON.parse(stdout)).finally(() => { readingPorts = null; });
+  return readingPorts;
 }
 
 function usedPorts(id, ports, rows) {
@@ -106,6 +103,7 @@ export async function startGroup(id, registry, release, directory, dataDir, hubT
     env.HOMEHUB_STOP_FILE = group.stopFile;
   }
   const port = String(ports[id]);
+  env.HOMEHUB_HOME_PORT = String(ports.hub);
   if (id === 'switcher' && !preflight) {
     directory = await switcherRuntime(directory, release);
     if (process.env.HOMEHUB_TEST_LOCAL_ONLY === '1') env.HOMEHUB_SWITCHER_TEST = '1';
@@ -148,14 +146,14 @@ export async function health(id, registry, group, rows) {
   const spec = apps[id];
   const appListeners = rows.filter(row => row.protocol === 'TCP' && row.port === ports[id]);
   const appOwned = appListeners.length === 1 && appListeners[0].pid === group.app.pid &&
-    appListeners[0].address === '127.0.0.1';
+    appListeners[0].loopback === true;
   if (!appOwned) return { live: false, ready: false, reason: 'listenerNotOwned' };
   let engine = null;
   let engineFailure = 'engineListenerNotOwned';
   if (id === 'camera') {
     const engineBindings = usedPorts(id, ports, rows).filter(row => row.port !== ports.camera);
     if (engineBindings.some(row => row.protocol === 'TCP' && row.port === ports.go2rtc) &&
-        engineBindings.every(row => row.pid === group.engine.pid && row.address === '127.0.0.1')) {
+        engineBindings.every(row => row.pid === group.engine.pid && row.loopback === true)) {
       const result = await probe(ports.go2rtc, '/api').catch(() => null);
       engine = Boolean(result?.ok && typeof result.json.version === 'string' &&
         result.json.version.replace(/^v/, '') === go2rtc.version);
@@ -180,7 +178,9 @@ export async function health(id, registry, group, rows) {
     return { live: false, ready: false, reason: 'healthIdentityMismatch', engine };
   }
   const ready = ok && (!spec.ready || json[spec.ready] === true);
-  return { live: true, ready, reason: ready ? null : 'notReady', engine };
+  const reason = ready ? null : id === 'camera' && json.go2rtc?.available === true && json.go2rtc?.streamsReadable === false
+    ? 'engineCatalogUnavailable' : 'notReady';
+  return { live: true, ready, reason, engine };
 }
 
 export async function waitHealthy(id, registry, group) {

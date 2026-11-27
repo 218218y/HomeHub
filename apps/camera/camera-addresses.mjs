@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import { isIPv4 } from 'node:net';
 
 export function privateAddress(value) {
@@ -32,7 +32,34 @@ export function replacementSource(source, stream, desired, known = source.host) 
   }
 }
 
-export async function applyCameraAddress(configured, streams, target, host, known, update, persist) {
+export class CameraAddressRollbackError extends Error {
+  constructor(entries, cause) {
+    super('addressRecoveryPending', { cause });
+    this.entries = entries;
+  }
+}
+
+function producerMatches(stream, url) {
+  if (stream?.producers?.length !== 1) return false;
+  try { return new URL(stream.producers[0].url).href === new URL(url).href; }
+  catch { return false; }
+}
+
+export async function restoreCameraAddresses(entries, read, update) {
+  const current = await read().catch(() => null);
+  if (!current) return false;
+  for (const entry of [...entries].reverse()) {
+    const stream = current[entry.name];
+    if (!stream?.consumers?.length && producerMatches(stream, entry.url) && !producerMatches(stream, entry.previous)) {
+      // A transport failure can occur after the engine applies the mutation. The readback is authoritative.
+      await update(entry.name, entry.previous).catch(() => {});
+    }
+  }
+  const after = await read().catch(() => null);
+  return Boolean(after && entries.every(entry => producerMatches(after[entry.name], entry.previous)));
+}
+
+export async function applyCameraAddress(configured, streams, target, host, known, update, read, persist) {
   const replacements = [];
   for (const [name, source] of configured) {
     if (source.did !== target.did || source.model !== target.model) continue;
@@ -48,9 +75,13 @@ export async function applyCameraAddress(configured, streams, target, host, know
       attempted.push(entry);
       await update(entry.name, entry.url);
     }
+    if (attempted.length) {
+      const actual = await read();
+      if (!attempted.every(entry => producerMatches(actual[entry.name], entry.url))) throw new Error('Camera address was not verified');
+    }
     await persist?.();
   } catch (error) {
-    for (const entry of attempted.reverse()) await update(entry.name, entry.previous).catch(() => {});
+    if (attempted.length && !await restoreCameraAddresses(attempted, read, update)) throw new CameraAddressRollbackError(attempted, error);
     throw error;
   }
   return replacements.length > 0;
@@ -58,30 +89,40 @@ export async function applyCameraAddress(configured, streams, target, host, know
 
 export function cameraAddresses(directory) {
   const filename = new URL('camera-addresses.json', directory);
-  const loaded = readFile(filename, 'utf8').then(text => {
-    const data = JSON.parse(text);
-    return new Map(Object.entries(data).filter(([key, host]) => /^[0-9a-f]{64}$/.test(key) && privateAddress(host)));
-  }).catch(() => new Map());
+  async function load() {
+    let text;
+    try { text = await readFile(filename, 'utf8'); }
+    catch (error) { return error.code === 'ENOENT' ? { values: new Map() } : { issue: 'addressSettingsUnreadable' }; }
+    try {
+      const data = JSON.parse(text);
+      if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error();
+      const entries = Object.entries(data);
+      if (entries.some(([key, host]) => !/^[0-9a-f]{64}$/.test(key) || !privateAddress(host))) throw new Error();
+      return { values: new Map(entries) };
+    } catch { return { issue: 'addressSettingsInvalid' }; }
+  }
   let previous = Promise.resolve();
   return {
-    async get(source) { return (await loaded).get(addressKey(source)); },
+    async get(source) { return (await load()).values?.get(addressKey(source)); },
+    async issue() { return (await load()).issue ?? null; },
     save(source, host) {
       const operation = previous.then(async () => {
-        const values = await loaded;
+        const { values, issue } = await load();
+        if (issue) throw new Error(issue);
+        if (!privateAddress(host)) throw new Error('Invalid private camera address');
         const key = addressKey(source);
-        const next = new Map(values);
-        if (host === source.host) next.delete(key);
-        else next.set(key, host);
+        if (host === source.host) values.delete(key);
+        else values.set(key, host);
         await mkdir(directory, { recursive: true, mode: 0o700 });
         const temporary = new URL('camera-addresses-' + randomUUID() + '.tmp', directory);
         try {
-          await writeFile(temporary, JSON.stringify(Object.fromEntries(next)), { flag: 'wx', mode: 0o600 });
+          const handle = await open(temporary, 'wx', 0o600);
+          try { await handle.writeFile(JSON.stringify(Object.fromEntries(values))); await handle.sync(); }
+          finally { await handle.close(); }
           await rename(temporary, filename);
         } finally {
           await unlink(temporary).catch(() => {});
         }
-        if (host === source.host) values.delete(key);
-        else values.set(key, host);
       });
       previous = operation.catch(() => {});
       return operation;

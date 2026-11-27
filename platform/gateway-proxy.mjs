@@ -51,10 +51,14 @@ function responseHeaders(source, target, settings) {
   return headers;
 }
 
-export function mountedHtml(html, id) {
-  return html.replace(/\b(href|src)=(["'])(\/(?!\/)[^"']*|http:\/\/127\.0\.0\.1:38732\/)\2/gi,
-    (_, attribute, quote, value) => attribute + '=' + quote +
-      (value.startsWith('/') && value !== '/' ? lanPath(id) + value : '/') + quote);
+export function mountedHtml(html, id, homeOrigin) {
+  return html.replace(/\b(href|src)=(["'])([^"']*)\2/gi, (original, attribute, quote, value) => {
+    if (attribute.toLowerCase() === 'href' && (value === '/home' || value === homeOrigin + '/' || value === 'http://127.0.0.1:38732/')) {
+      return attribute + '=' + quote + '/' + quote;
+    }
+    if (value === '/' || !/^\/(?!\/)/.test(value)) return original;
+    return attribute + '=' + quote + lanPath(id) + value + quote;
+  });
 }
 
 async function readHtml(response) {
@@ -86,7 +90,7 @@ export function forwardHttp(req, res, target, settings, access, session, fail) {
       delete headers['content-length'];
       if (!html && response.headers['content-length']) headers['content-length'] = response.headers['content-length'];
       if (html && req.method !== 'HEAD') {
-        const body = mountedHtml(await readHtml(response), target.id);
+        const body = mountedHtml(await readHtml(response), target.id, settings.homeOrigin);
         res.writeHead(response.statusCode, headers).end(body);
       } else {
         res.writeHead(response.statusCode, headers);

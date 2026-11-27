@@ -276,7 +276,7 @@ internal static class Updater
     private static bool IsSource(string source)
     {
         return DistributionZip.IsLocal(source) && (IsArchive(source) ||
-            (File.Exists(Path.Combine(source, "scripts", "Update.ps1")) &&
+            (!DistributionTrust.IsConfigured(Runtime.Data) && File.Exists(Path.Combine(source, "scripts", "Update.ps1")) &&
             (Development(source) || Directory.Exists(Path.Combine(source, "artifacts")))));
     }
 
@@ -424,6 +424,7 @@ internal static class Updater
                 try
                 {
                     await Task.Run(() => {
+                        if (!IsSource(source)) throw new InvalidOperationException("Select a signed ZIP when a HomeHub publisher is configured.");
                         if (IsArchive(source)) DistributionZip.Use(source, folder =>
                             Runtime.Run(Runtime.Script(folder, "Update", component, "-PackagesOnly"), progress));
                         else Runtime.Run(Development(source) ? Runtime.Script(source, "Update", component) :

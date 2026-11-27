@@ -11,6 +11,7 @@ import { testWorkspace } from './workspace.mjs';
 const run = promisify(execFile);
 const setup = process.argv[2];
 const archive = process.argv[3];
+const publisherPin = process.argv[4];
 
 test('self-contained installer, local ZIP update, matching-build repair and offline uninstall', { timeout: 420000 }, async t => {
   assert.ok(setup, 'Pass the self-contained Setup executable');
@@ -63,6 +64,7 @@ test('self-contained installer, local ZIP update, matching-build repair and offl
     await fs.writeFile(badArchive + '.sha256', '0'.repeat(64));
     await assert.rejects(run(updater, ['--packages-zip', badArchive, 'hub'], options));
     assert.match(await fs.readFile(join(data, 'setup-error.log'), 'utf8'), /SHA-256 does not match/);
+    if (publisherPin) await fs.writeFile(join(data, 'release-publisher.sha256'), publisherPin);
     await run(updater, ['--packages-zip', resolve(archive), 'hub'], options).catch(async error => {
       throw new Error(error.message + '\n' + await fs.readFile(join(data, 'setup-error.log'), 'utf8'), { cause: error });
     });

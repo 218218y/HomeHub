@@ -99,13 +99,21 @@ const server = createServer(async (req, res) => {
     }
     if (!get || !Object.hasOwn(routes, path)) return json(res, 404, { error: 'notFound' });
     const [file, type] = routes[path];
-    const asset = await readFile(new URL('./frontend/' + file, import.meta.url));
+    const asset = await readFile(new URL('./frontend/' + file, import.meta.url)).catch(error => {
+      if (error.code === 'ENOENT' && ['base.css', 'theme.js', 'icons.svg', 'favicon.svg'].includes(file)) {
+        return readFile(new URL('../shared/ui/' + file, import.meta.url));
+      }
+      throw error;
+    });
     res.writeHead(200, {
       ...headers, ...(path === '/camera-browser-state' ? { 'Content-Security-Policy': csp + cameraOrigin } : {}),
       'Content-Type': type + '; charset=utf-8',
     });
     res.end(req.method === 'HEAD' ? undefined : asset);
-  } catch {
+  } catch (error) {
+    if (error.status === 409 && /^[a-f0-9]{32}$/.test(error.errorId ?? '') && /^[a-zA-Z]+$/.test(error.errorCode ?? '')) {
+      return json(res, 409, { error: 'operationFailed', errorCode: error.errorCode, errorId: error.errorId });
+    }
     return json(res, 503, { error: 'unavailable' });
   }
 });

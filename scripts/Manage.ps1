@@ -9,6 +9,26 @@ if ($CustomInstallRoot) { $env:HOMEHUB_INSTALL = $CustomInstallRoot }
 if ($CustomDataRoot) { $env:HOMEHUB_DATA = $CustomDataRoot }
 . "$PSScriptRoot/Common.ps1"
 
+if ($Operation -in 'backup-export','backup-import') {
+    $expected = if ($Operation -eq 'backup-export') { 2 } else { 1 }
+    if (@($Arguments).Count -ne $expected) { throw 'Use backup-export ID DESTINATION or backup-import ARCHIVE.' }
+    $manifest = Get-Content -LiteralPath "$Platform/release.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($manifest.encryptedBackups -ne 1) { throw 'Update Platform before exporting or importing encrypted backups.' }
+    $secret = Read-Host 'Backup passphrase (at least 16 UTF-8 bytes)' -AsSecureString
+    try {
+        if ($Operation -eq 'backup-export') {
+            $repeat = Read-Host 'Confirm backup passphrase' -AsSecureString
+            try {
+                if ([Net.NetworkCredential]::new('', $secret).Password -cne [Net.NetworkCredential]::new('', $repeat).Password) {
+                    throw 'Backup passphrases do not match.'
+                }
+            } finally { $repeat.Dispose() }
+        }
+        InvokeHomeHub $Operation $Arguments -InputSecret $secret
+    } finally { $secret.Dispose() }
+    return
+}
+
 if ($Operation -eq 'doctor') {
     if (Test-Path -LiteralPath $Node) { InvokeHomeHub 'doctor'; return }
     $sourcePlatform = Join-Path $RootDirectory 'platform'
@@ -50,6 +70,7 @@ if ($Operation -eq 'supervise') {
 }
 if ($Operation -eq 'events') { InvokeHomeHub 'events-offline'; return }
 if ($Operation -eq 'process-events') { InvokeHomeHub 'process-events'; return }
+if ($Operation -eq 'faults') { InvokeHomeHub 'faults'; return }
 if ($Operation -eq 'shutdown') { InvokeHomeHub 'shutdown'; return }
 if ($Operation -eq 'migrate') {
     if ($Arguments.Length -lt 1) { throw 'Use migrate COMPONENT [DATA_DIRECTORY] [GO2RTC_YAML].' }

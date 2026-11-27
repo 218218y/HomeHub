@@ -80,10 +80,12 @@ internal static class JobHost
         }
     }
 
-    private static int Main()
+    private static int Main(string[] args)
     {
         try
         {
+            if (args.Length == 1 && args[0] == "--ports") { PortOwners.Write(); return 0; }
+            if (args.Length != 0) return 2;
             using (var mutex = Runtime.GlobalMutex("job"))
             {
                 if (!Runtime.WaitMutex(mutex, 10000)) return 0;

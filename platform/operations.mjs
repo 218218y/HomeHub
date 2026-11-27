@@ -3,7 +3,9 @@ import { optional, safeId, write } from './paths.mjs';
 
 const pending = entry => ['queued', 'running'].includes(entry.status);
 
-export async function operations(directory, run) {
+export async function operations(directory, run, reportFailure = error => ({
+  error: error?.expose ? error.message : 'Operation failed. See the local event log.',
+})) {
   const file = join(directory, 'operations.json');
   let records = await optional(file, []);
   if (!Array.isArray(records) || records.some(entry => !entry || !safeId(entry.id) ||
@@ -35,7 +37,7 @@ export async function operations(directory, run) {
     try {
       outcome = { status: 'completed', result: await run(entry.action, entry.args) };
     } catch (error) {
-      outcome = { status: 'failed', error: error.expose ? error.message : 'Operation failed. See the local event log.' };
+      outcome = { status: 'failed', ...await reportFailure(error, entry.action, entry.args[0], entry.id) };
     }
     await set(entry.id, { ...outcome, endedAt: new Date().toISOString() });
   }

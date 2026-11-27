@@ -322,7 +322,7 @@ async function locateCamera(camera) {
   const controller = camera.locating = new AbortController();
   camera.nextLocateAt = Date.now() + 120000;
   updateTile(camera);
-  let signInError;
+  let settingsError;
   let changed = false;
   try {
     const response = await checked(fetch(mount + '/api/devices/' + camera.id + '/locate', {
@@ -331,7 +331,7 @@ async function locateCamera(camera) {
     }));
     ({ changed } = await response.json());
   } catch (failure) {
-    if (failure.code === 'profileSignIn') signInError = failure.message;
+    if (['profileSignIn', 'addressSettingsInvalid', 'addressSettingsUnreadable'].includes(failure.code)) settingsError = failure.message;
   } finally {
     if (camera.locating === controller) {
       camera.locating = undefined;
@@ -339,9 +339,9 @@ async function locateCamera(camera) {
         camera.retries = 0;
         camera.nativeFailed = false;
         camera.useWebRTC = false;
-      } else if (signInError) {
+      } else if (settingsError) {
         camera.recoveryBlocked = true;
-        camera.error = signInError;
+        camera.error = settingsError;
       } else waitForCamera(camera);
       updateTile(camera);
       reconcile();
@@ -904,10 +904,13 @@ byId('check-service').addEventListener('click', async () => {
       invalidConfiguration: 'מנוע ההקלטות לא הצליח לקרוא את ההגדרות',
       inventoryUnavailable: 'מנוע ההקלטות לא השיב לבדיקת הקטלוג',
       unverifiedBuild: 'גרסת מנוע ההקלטות אינה תואמת למניפסט',
+      addressSettingsInvalid: 'קובץ כתובות פגום. הקובץ המקורי נשמר',
+      addressSettingsUnreadable: 'קובץ כתובות אינו נגיש',
     };
     const device = issues[health.device.issue] ?? 'מנוע ההקלטות זמין';
     status.textContent = engine + ' · ' + device + ' · ' + health.device.sessions + ' חיבורים ישירים · ' +
-      health.device.processes + ' תהליכי מצלמות';
+      health.device.processes + ' תהליכי מצלמות' + (issues[health.device.addressSettingsIssue] ? ' · ' + issues[health.device.addressSettingsIssue] : '') +
+      (health.device.addressRecoveryPending ? ' · שחזור כתובות ערוצים ממתין' : '');
     report.hidden = false;
   } catch {
     status.textContent = 'לא התקבל מענה מהשירות המקומי';

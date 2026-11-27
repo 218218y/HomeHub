@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { gatewayAccess, gatewaySettings, gatewayTls } from '../platform/gateway-access.mjs';
 import { gatewayHost } from '../platform/gateway-host.mjs';
+import { mountedHtml } from '../platform/gateway-proxy.mjs';
 import { listenGateway } from '../platform/gateway.mjs';
 import { testCertificate } from './tls-fixture.mjs';
 import { testWorkspace } from './workspace.mjs';
@@ -23,6 +24,12 @@ test('LAN settings accept only private addresses and bounded private subnets', (
     { subnets: ['0.0.0.0/0'] }, { subnets: ['192.168.1.30/24'] }, { hostname: 'test.local@attacker.invalid' }]) {
     assert.throws(() => gatewaySettings({ ...value, ...edit }, [38732]));
   }
+});
+
+test('mounted pages contain the portal link when the local HomeHub port was changed', () => {
+  const html = '<a href="http://127.0.0.1:43210/">Home</a><a href="http://127.0.0.1:43211/">Other</a><script src="/app.js"></script>';
+  assert.equal(mountedHtml(html, 'lighting', 'http://127.0.0.1:43210'),
+    '<a href="/">Home</a><a href="http://127.0.0.1:43211/">Other</a><script src="/apps/lighting/app.js"></script>');
 });
 
 test('LAN listener retries a busy port and reloads TLS without dropping the listener', { timeout: 30000 }, async t => {

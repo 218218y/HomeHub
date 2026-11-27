@@ -52,6 +52,12 @@ function FileDigest([string]$Path) {
         finally { $stream.Dispose() }
     } finally { $sha.Dispose() }
 }
+function SignHomeHubExecutable([string]$Path, $Certificate, [string]$TimestampServer) {
+    $options = @{ FilePath=$Path; Certificate=$Certificate; HashAlgorithm='SHA256' }
+    if ($TimestampServer) { $options.TimestampServer = $TimestampServer }
+    $signature = Set-AuthenticodeSignature @options
+    if ($signature.Status -ne 'Valid') { throw "Signature status for $([IO.Path]::GetFileName($Path)): $($signature.Status)." }
+}
 function VerifyPlatform([string]$Path) {
     $manifest = Get-Content -LiteralPath (Join-Path $Path 'release.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($manifest.id -ne 'platform' -or $manifest.apiVersion -ne 1 -or $manifest.buildId -cnotmatch '^[a-f0-9]{32}$') {
@@ -297,7 +303,7 @@ function StopExistingHomeHub([string]$Runtime) {
         $mutex.ReleaseMutex()
     } finally { $mutex.Dispose() }
 }
-function InvokeHomeHub([string]$Verb, [string[]]$Arguments = @(), [string]$Runtime = $Platform) {
+function InvokeHomeHub([string]$Verb, [string[]]$Arguments = @(), [string]$Runtime = $Platform, [securestring]$InputSecret) {
     $executable = Join-Path $Runtime 'node.exe'
     if (!(Test-Path -LiteralPath $executable)) { throw 'HomeHub platform is missing. Run Install.cmd.' }
     $info = New-Object Diagnostics.ProcessStartInfo
@@ -306,6 +312,8 @@ function InvokeHomeHub([string]$Verb, [string[]]$Arguments = @(), [string]$Runti
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
+    $info.RedirectStandardInput = $null -ne $InputSecret
+    if ($InputSecret -and $info.PSObject.Properties['StandardInputEncoding']) { $info.StandardInputEncoding = [Text.UTF8Encoding]::new($false) }
     $info.StandardOutputEncoding = [Text.Encoding]::UTF8
     $info.StandardErrorEncoding = [Text.Encoding]::UTF8
     $items = @('--no-warnings', (Join-Path $Runtime 'cli.mjs'), $Verb) + $Arguments
@@ -319,6 +327,12 @@ function InvokeHomeHub([string]$Verb, [string[]]$Arguments = @(), [string]$Runti
     try {
         $output = $process.StandardOutput.ReadToEndAsync()
         $errors = $process.StandardError.ReadToEndAsync()
+        if ($InputSecret) {
+            $plain = [Net.NetworkCredential]::new('', $InputSecret).Password
+            $bytes = [Text.Encoding]::UTF8.GetBytes($plain)
+            try { $process.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length) }
+            finally { [Array]::Clear($bytes, 0, $bytes.Length); $plain = $null; $process.StandardInput.Close() }
+        }
         $process.WaitForExit()
         if ($process.ExitCode) { throw ("HomeHub $Verb failed. " + $errors.Result.Trim()) }
         $output.Result.TrimEnd()

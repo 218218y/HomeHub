@@ -174,7 +174,7 @@ const server = createServer(async (req, res) => {
     if (!asset) return send(res, 404);
     const [file, type] = asset;
     const content = await readFile(new URL('./public/' + file, import.meta.url)).catch(error => {
-      if (error.code === 'ENOENT' && ['base.css', 'theme.js'].includes(file)) {
+      if (error.code === 'ENOENT' && ['base.css', 'theme.js', 'icons.svg', 'favicon.svg'].includes(file)) {
         return readFile(new URL('../../shared/ui/' + file, import.meta.url));
       }
       throw error;

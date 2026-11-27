@@ -31,6 +31,7 @@ internal static class DistributionZip
                 var actual = BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "");
                 if (!String.Equals(expected.Groups[1].Value, actual, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("The ZIP SHA-256 does not match its checksum file.");
+                DistributionTrust.Verify(archive, actual, Runtime.Data);
                 stream.Position = 0;
                 Directory.CreateDirectory(staging);
                 using (var zip = new ZipArchive(stream, ZipArchiveMode.Read, true)) Extract(zip, staging);

@@ -1,8 +1,8 @@
 import { promises as fs } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { codeDir, data, exists, generation, install, local, optional, pipe, registry as loadRegistry, runtime, safeId, stateDir, write } from './paths.mjs';
-import { release as verifyRelease, seal, verify } from './integrity.mjs';
+import { codeDir, data, exists, generation, install, local, optional, pipe, registry as loadRegistry, runtime, safeId, stateDir } from './paths.mjs';
+import { release as verifyRelease, verify } from './integrity.mjs';
 import { alive, assertFree, health, isolatedRegistry, listeners, startGroup, stopGroup, verifyStable, waitHealthy } from './processes.mjs';
 import { legacySource, recoverShortcuts, shortcutFiles, snapshotData } from './data.mjs';
 import { rpcServer } from './rpc.mjs';
@@ -12,8 +12,10 @@ import { gatewayHost } from './gateway-host.mjs';
 import { lanPage } from './gateway-policy.mjs';
 import { operations } from './operations.mjs';
 import { automaticBackups, backupPolicy, freeMiB, pruneAutomatic } from './backup-policy.mjs';
-import { exportBackup } from './backup-export.mjs';
+import { backupAccount, backupRoot, listBackups, writeBackup } from './backup-store.mjs';
 import { processEvents } from './diagnostics.mjs';
+import { fault, faults, publicFault, recordFault } from './faults.mjs';
+import { recoveryDecision } from './recovery-policy.mjs';
 import { beginTransaction, endTransaction, event, events, init, metadata, pendingTransaction, save, state, token } from './state.mjs';
 
 const registry = await loadRegistry();
@@ -25,7 +27,6 @@ const groups = new Map();
 const busy = new Map();
 const retry = new Map();
 const checked = new Map();
-const backups = join(data, 'backups');
 const restoring = new Map();
 const idValue = () => crypto.randomUUID().replaceAll('-', '');
 let shuttingDown = false;
@@ -35,10 +36,14 @@ let nextBackupCheck = 0;
 let backupScheduler = { status: 'disabled' };
 let automaticPolicy;
 let automaticRunning = false;
-let exporting = false;
 
 function rejected(message) {
   return Object.assign(new Error(message), { expose: true });
+}
+async function reportFailure(error, action, component, id) {
+  const record = fault(error, action, component, id);
+  await recordFault(record).catch(() => {});
+  return publicFault(error, record);
 }
 function validate(id) {
   if (!ids.includes(id)) throw rejected('Unknown component');
@@ -115,6 +120,7 @@ async function support() {
     automaticBackup: { status: backupScheduler.status },
     lan: { enabled: system.lan.enabled, listening: system.lan.listening, error: system.lan.error },
     processes: await processEvents(),
+    faults: (await faults().catch(() => [])).slice(-40),
   };
 }
 
@@ -195,8 +201,8 @@ async function supervisorTick() {
           group.stableSince ??= Date.now();
           if (Date.now() - group.stableSince >= 60000) retry.delete(id);
         } else group.stableSince = null;
-        group.missed = result.live ? 0 : (group.missed || 0) + 1;
-        if (group.missed >= 3) {
+        group.healthWindow = recoveryDecision(group.healthWindow, result, Date.now());
+        if (group.healthWindow.restart) {
           await stop(id);
           fail(id, result.reason);
           await event(id, 'watchdog', result.reason);
@@ -408,7 +414,7 @@ async function rollback(id, mode) {
         throw rejected('Code-only rollback requires matching declared data schemas and offline preflight');
       }
     }
-    const point = await writeBackup([id]);
+    const point = await writeBackup(registry, [id]);
     const snapshot = mode === 'code-only' ? current.active : current.previous;
     await transition(id, current, candidate, record, generation(id, snapshot.generation));
     await event(id, 'rollback', 'ready');
@@ -416,75 +422,12 @@ async function rollback(id, mode) {
   });
 }
 
-const account = () => ({ sid: process.env.HOMEHUB_WINDOWS_SID, computer: process.env.COMPUTERNAME });
-async function listBackups() {
-  if (!await exists(backups)) return [];
-  const dirs = await fs.readdir(backups);
-  const found = [];
-  for (const name of dirs.filter(safeId)) {
-    const manifest = await fs.readFile(join(backups, name, 'backup.json'), 'utf8').then(JSON.parse).catch(() => null);
-    if (manifest?.id === name && typeof manifest.createdAt === 'string' && Array.isArray(manifest.apps)) {
-      found.push({ id: name, createdAt: manifest.createdAt, apps: manifest.apps.map(item => item.id),
-        portable: manifest.format === 2, automatic: manifest.automatic === true });
-    }
-  }
-  return found.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 50);
-}
-async function writeBackup(targets, portable = false, automatic = false) {
-  const id = idValue();
-  const stage = join(backups, '.backup-' + id);
-  await fs.mkdir(stage, { recursive: true });
-  const apps = [];
-  try {
-    for (const app of targets) {
-      const current = await state(app);
-      if (!current) continue;
-      const installed = codeDir(app, current.active.buildId);
-      await snapshotData(registry.apps[app], generation(app, current.active.generation), join(stage, app));
-      apps.push({ id: app, ...await metadata(installed), desired: current.desired });
-      if (portable) {
-        const location = join(stage, 'releases', app);
-        await verifyRelease(installed, app);
-        await fs.cp(installed, location, { recursive: true, errorOnExist: true, force: false });
-        await verifyRelease(location, app);
-      }
-    }
-    if (!apps.length) throw rejected('No installed components to back up');
-    if (portable) {
-      await verifyRelease(runtime, 'platform');
-      await fs.cp(runtime, join(stage, 'platform'), { recursive: true, errorOnExist: true, force: false });
-      await verifyRelease(join(stage, 'platform'), 'platform');
-    }
-    const config = join(data, 'homehub.json');
-    if (await exists(config)) await fs.copyFile(config, join(stage, 'homehub.json'));
-    if (portable) {
-      const settings = await optional(join(data, 'lan.json'), null)
-        .then(lan => gatewaySettings(lan, Object.values(registry.ports))).catch(() => null);
-      const policy = await optional(join(data, 'backup-policy.json'), null).then(backupPolicy).catch(() => null);
-      await write(join(stage, 'system-settings.json'), {
-        format: 1,
-        lan: settings ? { enabled: false, previouslyEnabled: true, address: settings.address, hostname: settings.hostname,
-          port: settings.port, subnets: settings.subnets } : null,
-        automaticBackup: policy && { enabled: false, previouslyEnabled: true, intervalHours: policy.intervalHours,
-          keep: policy.keep, minimumFreeMiB: policy.minimumFreeMiB },
-        reconfigure: ['lanAccounts', 'lanCertificate', 'windowsStartup', 'browserPreferences'],
-      });
-    }
-    const createdAt = new Date().toISOString();
-    await seal(stage, { id, createdAt, account: account(), apps, format: portable ? 2 : 1,
-      ...(automatic && { automatic: true }) }, 'backup.json');
-    await fs.rename(stage, join(backups, id));
-    await event('system', automatic ? 'backup-auto' : portable ? 'backup-portable' : 'backup', 'completed');
-    return { id, createdAt, apps: apps.map(item => item.id), portable };
-  } finally { await fs.rm(stage, { recursive: true, force: true }); }
-}
-
 async function scheduleBackup() {
   if (!automaticPolicy || automaticRunning || nextBackupCheck > Date.now() || shuttingDown) return;
   nextBackupCheck = Date.now() + 60000;
   automaticRunning = true;
   try {
-    const [{ date: latest } = {}] = await automaticBackups(backups);
+    const [{ date: latest } = {}] = await automaticBackups(backupRoot);
     const next = latest && latest + automaticPolicy.intervalHours * 3600000;
     if (next > Date.now()) {
       backupScheduler = { status: 'scheduled', nextAt: new Date(next).toISOString() };
@@ -501,8 +444,8 @@ async function scheduleBackup() {
     }
     await exclusive(ids, 'backup-auto', async () => {
       backupScheduler = { status: 'running' };
-      const saved = await writeBackup(ids, false, true);
-      const removed = await pruneAutomatic(backups, automaticPolicy.keep, id => restoring.has(id));
+      const saved = await writeBackup(registry, ids, false, true);
+      const removed = await pruneAutomatic(backupRoot, automaticPolicy.keep, id => restoring.has(id));
       backupScheduler = { status: 'scheduled', lastBackupId: saved.id, removed: removed.length,
         nextAt: new Date(Date.parse(saved.createdAt) + automaticPolicy.intervalHours * 3600000).toISOString() };
     });
@@ -528,7 +471,7 @@ async function withBackupInUse(backupId, action) {
 }
 
 async function restoreBackup(id, backupId, portable) {
-  const directory = join(backups, backupId);
+  const directory = join(backupRoot, backupId);
   const record = await verify(directory, 'backup.json', entry =>
     entry.id === backupId && entry.format === (portable ? 2 : 1) && Array.isArray(entry.apps))
     .catch(() => { throw rejected('Backup integrity verification failed'); });
@@ -542,8 +485,9 @@ async function restoreBackup(id, backupId, portable) {
       const snapshot = record.apps.find(app => app.id === name);
       const current = await state(name);
       if (!snapshot || (!current && !portable) || !safeId(snapshot.buildId)) throw rejected('Backup or installed component is missing');
+      const account = backupAccount();
       const dropSession = name === 'dreame' && await exists(join(directory, name, 'session.dpapi')) &&
-        (!account().sid || account().sid !== record.account?.sid || account().computer !== record.account?.computer);
+        (!account.sid || account.sid !== record.account?.sid || account.computer !== record.account?.computer);
       if (dropSession && !portable) {
         throw rejected('Dreame account backup requires the original Windows account and computer');
       }
@@ -553,7 +497,7 @@ async function restoreBackup(id, backupId, portable) {
       plan.push({ name, current, verified, packageDir, dropSession });
     }
     const installed = plan.filter(item => item.current).map(item => item.name);
-    const point = installed.length ? await writeBackup(installed) : null;
+    const point = installed.length ? await writeBackup(registry, installed) : null;
     if (portable) {
       for (const item of plan) await copyRelease(item.name, item.packageDir);
     }
@@ -681,7 +625,7 @@ async function dispatch(command, args, mode) {
     case 'backups': return listBackups();
     case 'dreame-shortcuts': return dreameShortcuts(id);
     case 'shutdown':
-      if (exporting || maintenance?.pending() || [...busy.values()].some(value => value !== 'reconcile')) throw rejected('Component is busy');
+      if (maintenance?.pending() || [...busy.values()].some(value => value !== 'reconcile')) throw rejected('Component is busy');
       shuttingDown = true;
       lan.shutdown();
       while (busy.size) await delay(100);
@@ -693,19 +637,10 @@ async function dispatch(command, args, mode) {
       if (id !== 'all') validate(id);
       {
         const targets = id === 'all' ? ids : [id];
-        return exclusive(targets, 'backup', () => writeBackup(targets, command === 'backup-portable'));
+        return exclusive(targets, 'backup', () => writeBackup(registry, targets, command === 'backup-portable'));
       }
     case 'restore': return restore(id, value);
     case 'restore-portable': return restore(id, value, true);
-    case 'backup-export':
-      if (!safeId(id) || !value) throw rejected('Use backup-export ID with an existing absolute destination directory');
-      if (exporting || shuttingDown) throw rejected('A backup export or shutdown is already in progress');
-      exporting = true;
-      try { return await withBackupInUse(id, () => exportBackup(backups, id, value, [data, install])); }
-      catch (error) {
-        if (error.message.startsWith('Use ')) throw rejected(error.message);
-        throw rejected('Backup export failed verification or the destination is unavailable');
-      } finally { exporting = false; }
     default: validate(id);
   }
   switch (command) {
@@ -729,7 +664,7 @@ try {
   backupScheduler = { status: 'invalidPolicy' };
   await event('system', 'backup-auto', 'invalidPolicy').catch(() => {});
 }
-maintenance = await operations(stateDir, (action, args) => dispatch(action, args, 'web')).catch(async () => {
+maintenance = await operations(stateDir, (action, args) => dispatch(action, args, 'web'), reportFailure).catch(async () => {
   await event('system', 'operations', 'journalUnavailable').catch(() => {});
   return null;
 });
@@ -742,7 +677,7 @@ for (const id of ids) {
   await event(id, 'recovery', committed ? 'commitRecovered' : 'previousStateKept');
   await endTransaction(id);
 }
-const server = rpcServer(await token(), webToken, dispatch);
+const server = rpcServer(await token(), webToken, dispatch, reportFailure);
 await new Promise((resolve, reject) => {
   server.once('error', reject);
   server.listen(pipe, resolve);

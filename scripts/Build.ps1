@@ -2,7 +2,9 @@
 param(
     [string]$Component = 'all',
     [string]$Go2RtcBinary = $env:HOMEHUB_GO2RTC_BINARY,
-    [string]$NodeBinary
+    [string]$NodeBinary,
+    [string]$SigningThumbprint,
+    [string]$TimestampServer
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/Common.ps1"
@@ -19,6 +21,8 @@ if ($LASTEXITCODE -or $nodeVersion -notmatch '^24\.' -or $architecture -ne 'x64'
 $artifactFolder = New-Item -ItemType Directory -Path (Join-Path $root 'artifacts') -Force
 $artifacts = $artifactFolder.FullName
 if ($artifactFolder.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Build artifacts must be inside the checkout.' }
+$certificate = if ($SigningThumbprint) { Get-Item -LiteralPath "Cert:/CurrentUser/My/$SigningThumbprint" }
+if ($SigningThumbprint -and !$certificate.HasPrivateKey) { throw 'The signing certificate has no private key.' }
 
 function CheckExit([string]$step) {
     if ($LASTEXITCODE) { throw "$step exited with $LASTEXITCODE." }
@@ -52,14 +56,19 @@ foreach ($id in $components) {
                 Copy-Item -Path "$root/platform/*.mjs" -Exclude 'seal-build.mjs' -Destination $bundle
                 Copy-Item -LiteralPath "$root/config/apps.json","$root/scripts/Watch.ps1","$root/shared/licenses/node-LICENSE.txt" -Destination $bundle
                 & "$root/windows/Build.ps1" -OutputDirectory $bundle
+                if ($certificate) {
+                    foreach ($name in 'HomeHub.exe','HomeHub-Updater.exe','HomeHub-Entry.exe','HomeHub-Job.exe') {
+                        SignHomeHubExecutable "$bundle/$name" $certificate $TimestampServer
+                    }
+                }
                 & "$PSScriptRoot/Provision-FFprobe.ps1" -Bundle $bundle -WorkDirectory $stage
                 Set-Content -LiteralPath (Join-Path $bundle 'node-version.txt') -Value $nodeVersion -Encoding ASCII
             }
             'hub' {
                 & "$PSScriptRoot/Test.ps1" -Component hub -NodeBinary $NodeBinary
                 Copy-Item -LiteralPath "$root/hub/server.mjs","$root/hub/frontend","$root/platform/rpc.mjs" -Destination $bundle -Recurse
-                Copy-Item -LiteralPath "$root/apps/camera/managed-http.mjs" -Destination $bundle
-                Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/theme.js","$root/apps/camera/public/icons.svg","$root/apps/camera/public/favicon.svg" -Destination "$bundle/frontend"
+                Copy-Item -LiteralPath "$root/shared/node/managed-http.mjs" -Destination $bundle
+                Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/theme.js","$root/shared/ui/icons.svg","$root/shared/ui/favicon.svg" -Destination "$bundle/frontend"
             }
             'camera' {
                 & $NodeBinary --test "$source/tests/*.test.mjs"
@@ -82,8 +91,9 @@ foreach ($id in $components) {
                 & "$source/Build-DeviceTool.ps1" -RuntimeDirectory $binaryDir
                 New-Item -ItemType Directory -Path "$bundle/build","$bundle/local" | Out-Null
                 Copy-Item -Path "$source/*.mjs" -Destination $bundle
+                Copy-Item -LiteralPath "$root/shared/node/managed-http.mjs" -Destination $bundle -Force
                 Copy-Item -LiteralPath "$source/public" -Destination $bundle -Recurse
-                Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/theme.js" -Destination "$bundle/public"
+                Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/theme.js","$root/shared/ui/icons.svg","$root/shared/ui/favicon.svg" -Destination "$bundle/public"
                 Copy-Item -LiteralPath "$source/build/bridge-source.json" -Destination "$bundle/build"
                 Copy-Item -LiteralPath "$binaryDir/camera-device.exe","$binaryDir/camera-device.json" -Destination "$bundle/local"
                 Copy-Item -LiteralPath $Go2RtcBinary -Destination "$bundle/$($registry.go2rtc.entry)"

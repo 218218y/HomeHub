@@ -12,6 +12,7 @@ from time import monotonic
 
 import uvicorn
 from local_home.backup import backup_database
+from local_home.navigation import home_redirect
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from local_home.supervision import serve_managed, service_health
@@ -78,6 +79,8 @@ def create_app(port=PORT, data=None, *, preflight=False):
         result = FileResponse(STATIC / "index.html")
         result.set_cookie(COOKIE, session, path="/", httponly=True, samesite="strict")
         return result
+
+    app.add_api_route("/home", home_redirect, methods=["GET", "HEAD"], include_in_schema=False)
 
     @app.get("/health")
     async def health():

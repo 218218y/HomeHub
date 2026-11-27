@@ -14,8 +14,11 @@
 | `Update.cmd switcher` | בנייה ועדכון של Switcher, או התקנת חבילת עדכון בהפצה |
 | `Manage.cmd doctor` | אבחון פורטים, התקנות, מסדי נתונים ומשימות אתחול |
 | `Manage.cmd status` | מצב נוכחי, תהליכים וגרסאות |
+| `Manage.cmd faults` | חיפוש תקלות תחזוקה לפי המזהה שמופיע במסך הניהול |
 | `Manage.cmd backup all` | גיבוי נתוני כל הרכיבים המותקנים |
 | `Manage.cmd backup-portable all` | גיבוי נתונים עם חבילות הקוד הפעילות |
+| `Manage.cmd backup-export ID PATH` | ייצוא גיבוי לקובץ `.hhbackup` מוצפן |
+| `Manage.cmd backup-import ARCHIVE` | אימות וייבוא גיבוי מוצפן לקראת שחזור |
 | `Manage.cmd rollback switcher` | חזרה לגרסה ולעותק הנתונים הקודמים של Switcher |
 | `Manage.cmd switcher-network` | אימות או יצירה של הכלל הקבוע לגילוי Switcher ברשת הפרטית |
 

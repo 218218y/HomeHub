@@ -167,7 +167,7 @@ function App() {
   return <>
     <header className="topbar"><div className="shell top-inner">
       <div className="brand">
-        <a href={mount ? '/' : 'http://127.0.0.1:38732/'} className="home-link" aria-label="דף הבית" title="דף הבית">
+        <a href={mount ? '/' : '/home'} className="home-link" aria-label="דף הבית" title="דף הבית">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M9 21v-8h6v8"/></svg>
         </a>
         <h1>בקרת אקלים</h1>

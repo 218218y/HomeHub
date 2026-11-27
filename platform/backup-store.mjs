@@ -1,0 +1,73 @@
+import { promises as fs } from 'node:fs';
+import { join } from 'node:path';
+import { codeDir, data, exists, generation, optional, runtime, safeId, write } from './paths.mjs';
+import { release as verifyRelease, seal } from './integrity.mjs';
+import { snapshotData } from './data.mjs';
+import { gatewaySettings } from './gateway-access.mjs';
+import { backupPolicy } from './backup-policy.mjs';
+import { event, metadata, state } from './state.mjs';
+
+export const backupRoot = join(data, 'backups');
+export const backupAccount = () => ({ sid: process.env.HOMEHUB_WINDOWS_SID, computer: process.env.COMPUTERNAME });
+
+export async function listBackups() {
+  if (!await exists(backupRoot)) return [];
+  const dirs = await fs.readdir(backupRoot);
+  const found = [];
+  for (const name of dirs.filter(safeId)) {
+    const manifest = await fs.readFile(join(backupRoot, name, 'backup.json'), 'utf8').then(JSON.parse).catch(() => null);
+    if (manifest?.id === name && typeof manifest.createdAt === 'string' && Array.isArray(manifest.apps)) {
+      found.push({ id: name, createdAt: manifest.createdAt, apps: manifest.apps.map(item => item.id),
+        portable: manifest.format === 2, automatic: manifest.automatic === true });
+    }
+  }
+  return found.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 50);
+}
+export async function writeBackup(registry, targets, portable = false, automatic = false) {
+  const id = crypto.randomUUID().replaceAll('-', '');
+  const stage = join(backupRoot, '.backup-' + id);
+  await fs.mkdir(stage, { recursive: true });
+  const apps = [];
+  try {
+    for (const app of targets) {
+      const current = await state(app);
+      if (!current) continue;
+      const installed = codeDir(app, current.active.buildId);
+      await snapshotData(registry.apps[app], generation(app, current.active.generation), join(stage, app));
+      apps.push({ id: app, ...await metadata(installed), desired: current.desired });
+      if (portable) {
+        const location = join(stage, 'releases', app);
+        await verifyRelease(installed, app);
+        await fs.cp(installed, location, { recursive: true, errorOnExist: true, force: false });
+        await verifyRelease(location, app);
+      }
+    }
+    if (!apps.length) throw Object.assign(new Error('No installed components to back up'), { expose: true });
+    if (portable) {
+      await verifyRelease(runtime, 'platform');
+      await fs.cp(runtime, join(stage, 'platform'), { recursive: true, errorOnExist: true, force: false });
+      await verifyRelease(join(stage, 'platform'), 'platform');
+    }
+    const config = join(data, 'homehub.json');
+    if (await exists(config)) await fs.copyFile(config, join(stage, 'homehub.json'));
+    if (portable) {
+      const settings = await optional(join(data, 'lan.json'), null)
+        .then(lan => gatewaySettings(lan, Object.values(registry.ports))).catch(() => null);
+      const policy = await optional(join(data, 'backup-policy.json'), null).then(backupPolicy).catch(() => null);
+      await write(join(stage, 'system-settings.json'), {
+        format: 1,
+        lan: settings ? { enabled: false, previouslyEnabled: true, address: settings.address, hostname: settings.hostname,
+          port: settings.port, subnets: settings.subnets } : null,
+        automaticBackup: policy && { enabled: false, previouslyEnabled: true, intervalHours: policy.intervalHours,
+          keep: policy.keep, minimumFreeMiB: policy.minimumFreeMiB },
+        reconfigure: ['lanAccounts', 'lanCertificate', 'windowsStartup', 'browserPreferences'],
+      });
+    }
+    const createdAt = new Date().toISOString();
+    await seal(stage, { id, createdAt, account: backupAccount(), apps, format: portable ? 2 : 1,
+      ...(automatic && { automatic: true }) }, 'backup.json');
+    await fs.rename(stage, join(backupRoot, id));
+    await event('system', automatic ? 'backup-auto' : portable ? 'backup-portable' : 'backup', 'completed');
+    return { id, createdAt, apps: apps.map(item => item.id), portable };
+  } finally { await fs.rm(stage, { recursive: true, force: true }); }
+}

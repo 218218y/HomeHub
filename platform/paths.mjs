@@ -41,7 +41,8 @@ export async function registry() {
   const engine = settings.go2rtcExecutable;
   for (const spec of Object.values(defaults.apps)) {
     const names = [spec.database, ...(spec.persistent || [])].filter(Boolean);
-    if (names.some(name => typeof name !== 'string' || !/^[\w-][\w.-]*$/.test(name) || name.endsWith('.')) ||
+    if (!Number.isSafeInteger(spec.dataSchema) || spec.dataSchema < 1 ||
+        names.some(name => typeof name !== 'string' || !/^[\w-][\w.-]*$/.test(name) || name.endsWith('.')) ||
         new Set(names.map(name => name.toLowerCase())).size !== names.length) {
       throw new Error('Invalid component data manifest');
     }

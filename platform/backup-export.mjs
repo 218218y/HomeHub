@@ -1,7 +1,20 @@
-import { promises as fs } from 'node:fs';
+import { createCipheriv, createDecipheriv, createHash, randomBytes, scrypt } from 'node:crypto';
+import { createReadStream, createWriteStream, promises as fs } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { promisify } from 'node:util';
 import { safeId } from './paths.mjs';
 import { sha256, verify } from './integrity.mjs';
+
+const magic = Buffer.from('HOMEHUB\x01');
+const headerLength = magic.length + 16 + 12;
+const tagLength = 16;
+const archiveLimit = 8 * 1024 ** 3;
+const indexLimit = 4 * 1024 ** 2;
+const recordLimit = 24000;
+const derive = promisify(scrypt);
+const options = { authTagLength: tagLength };
 
 export function backupManifest(directory, id) {
   return verify(directory, 'backup.json', record => record.id === id &&
@@ -13,11 +26,156 @@ function within(path, parent) {
   return !tail || (!isAbsolute(tail) && tail !== '..' && !tail.startsWith('..' + sep));
 }
 
-export async function exportBackup(sourceRoot, id, directory, protectedPaths) {
-  if (!safeId(id) || typeof directory !== 'string' || !isAbsolute(directory) ||
-      (process.platform === 'win32' && !/^(?:[a-z]:[\\/]|\\\\[^?.\\/][^\\/]*[\\/][^\\/]+)/i.test(directory))) {
-    throw new Error('Use backup-export ID with an existing absolute destination directory');
+function physicalPath(path) {
+  return typeof path === 'string' && isAbsolute(path) &&
+    (process.platform !== 'win32' || /^(?:[a-z]:[\\/]|\\\\[^?.\\/][^\\/]*[\\/][^\\/]+)/i.test(path));
+}
+
+async function key(passphrase, header) {
+  if (!Buffer.isBuffer(passphrase) || passphrase.length < 16 || passphrase.length > 1024) {
+    throw new Error('The backup passphrase must contain at least 16 UTF-8 bytes');
   }
+  return derive(passphrase, header.subarray(magic.length, magic.length + 16), 32, { N: 2 ** 17, r: 8, p: 1, maxmem: 160 * 1024 ** 2 });
+}
+
+function components(name) {
+  if (typeof name !== 'string' || name.length > 512) throw new Error('Invalid backup path');
+  const parts = name.split('/');
+  if (parts.some(part => !part || /[. ]$|[<>:"\\|?*\x00-\x1f]/.test(part) || /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/i.test(part))) {
+    throw new Error('Invalid backup path');
+  }
+  return parts;
+}
+
+async function indexFiles(root, prefix = '', entries = []) {
+  for (const entry of await fs.readdir(join(root, prefix), { withFileTypes: true })) {
+    const name = prefix ? prefix + '/' + entry.name : entry.name;
+    if (entries.length >= recordLimit) throw new Error('Backup has too many entries');
+    const item = join(root, ...components(name));
+    const stat = await fs.lstat(item);
+    if (stat.isDirectory()) {
+      entries.push({ name, kind: 'directory' });
+      await indexFiles(root, name, entries);
+    } else if (stat.isFile()) entries.push({ name, bytes: stat.size, kind: 'file' });
+    else throw new Error('Backup contains an unsupported entry');
+  }
+  return entries;
+}
+
+function validateIndex(index) {
+  if (!safeId(index?.id) || !Array.isArray(index.entries) || index.entries.length > recordLimit) throw new Error('Invalid backup index');
+  const names = new Map();
+  let total = 0;
+  for (const item of index.entries) {
+    const parts = components(item?.name);
+    const normalized = item.name.toLowerCase();
+    const parent = parts.slice(0, -1).join('/').toLowerCase();
+    if (names.has(normalized) || (parent && names.get(parent) !== 'directory') || !['file', 'directory'].includes(item.kind)) {
+      throw new Error('Conflicting backup paths');
+    }
+    names.set(normalized, item.kind);
+    if (item.kind === 'file') {
+      if (!Number.isSafeInteger(item.bytes) || item.bytes < 0 || (total += item.bytes) > archiveLimit) throw new Error('Invalid backup size');
+    }
+  }
+  if (names.get('backup.json') !== 'file') throw new Error('Backup manifest is missing');
+  return index;
+}
+
+async function* pack(root, index, metadata) {
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(metadata.length);
+  yield length;
+  yield metadata;
+  for (const { name, bytes, kind } of index.entries) {
+    if (kind !== 'file') continue;
+    let actual = 0;
+    for await (const chunk of createReadStream(join(root, ...components(name)))) {
+      actual += chunk.length;
+      if (actual > bytes) throw new Error('Backup changed during export');
+      yield chunk;
+    }
+    if (actual !== bytes) throw new Error('Backup changed during export');
+  }
+}
+
+async function unpack(stream, stage, expected) {
+  const chunks = stream[Symbol.asyncIterator]();
+  let pending = Buffer.alloc(0);
+  async function consume(length, accept) {
+    while (length > 0) {
+      if (!pending.length) {
+        const next = await chunks.next();
+        if (next.done) throw new Error('Incomplete backup archive');
+        pending = next.value;
+        continue;
+      }
+      const count = Math.min(pending.length, length);
+      await accept(pending.subarray(0, count));
+      pending = pending.subarray(count);
+      length -= count;
+    }
+  }
+  async function read(length) {
+    const buffer = Buffer.alloc(length);
+    let offset = 0;
+    await consume(length, chunk => { offset += chunk.copy(buffer, offset); });
+    return buffer;
+  }
+  const length = (await read(4)).readUInt32BE();
+  if (!length || length > indexLimit) throw new Error('Invalid backup index length');
+  const index = validateIndex(JSON.parse(await read(length)));
+  if (expected && index.id !== expected.id) throw new Error('Exported backup ID differs');
+  const missing = new Set(expected && Object.keys(expected.hashes));
+  for (const { name, kind, bytes } of index.entries) {
+    if (expected) {
+      if (kind === 'directory') continue;
+      const hash = createHash('sha256');
+      await consume(bytes, chunk => { hash.update(chunk); });
+      if (!missing.delete(name) || hash.digest('hex') !== expected.hashes[name]) throw new Error('Backup changed during export');
+      continue;
+    }
+    const destination = join(stage, ...components(name));
+    if (kind === 'directory') await fs.mkdir(destination);
+    else {
+      const file = await fs.open(destination, 'wx', 0o600);
+      try { await consume(bytes, chunk => file.writeFile(chunk)); }
+      finally { await file.close(); }
+    }
+  }
+  if (missing.size) throw new Error('Exported backup is missing files');
+  if (pending.length || !(await chunks.next()).done) throw new Error('Unexpected backup payload');
+  return index.id;
+}
+
+async function decrypt(archive, passphrase, stage, expected) {
+  const info = await fs.lstat(archive);
+  if (!info.isFile() || info.size <= headerLength + tagLength || info.size > archiveLimit + indexLimit + 128) {
+    throw new Error('Invalid backup archive size');
+  }
+  const file = await fs.open(archive, 'r');
+  let secret;
+  try {
+    const header = Buffer.alloc(headerLength);
+    const tag = Buffer.alloc(tagLength);
+    if ((await file.read(header, 0, header.length, 0)).bytesRead !== header.length || !magic.equals(header.subarray(0, magic.length)) ||
+        (await file.read(tag, 0, tag.length, info.size - tag.length)).bytesRead !== tag.length) throw new Error('Invalid backup archive header');
+    secret = await key(passphrase, header);
+    const decipher = createDecipheriv('aes-256-gcm', secret, header.subarray(-12), options);
+    decipher.setAAD(header);
+    decipher.setAuthTag(tag);
+    const input = file.createReadStream({ start: headerLength, end: info.size - tagLength - 1, autoClose: false });
+    return await pipeline(input, decipher, stream => unpack(stream, stage, expected));
+  } finally { secret?.fill(0); await file.close(); }
+}
+
+async function requireMissing(path) {
+  const info = await fs.lstat(path).catch(error => { if (error.code !== 'ENOENT') throw error; });
+  if (info) throw new Error('A backup already exists at the destination');
+}
+
+export async function exportBackup(sourceRoot, id, directory, protectedPaths, passphrase) {
+  if (!safeId(id) || !physicalPath(directory)) throw new Error('Use backup-export ID with an existing absolute destination directory');
   if (!(await fs.lstat(directory)).isDirectory()) throw new Error('Invalid backup destination directory');
   const root = await fs.realpath(directory);
   for (const folder of protectedPaths) {
@@ -25,25 +183,47 @@ export async function exportBackup(sourceRoot, id, directory, protectedPaths) {
     if (within(root, protectedRoot) || within(protectedRoot, root)) throw new Error('Use a separate backup directory');
   }
   const source = join(sourceRoot, id);
-  const record = await backupManifest(source, id);
+  const backup = await backupManifest(source, id);
   const hash = await sha256(join(source, 'backup.json'));
-  const target = join(root, id);
-  const existing = await fs.lstat(target).catch(error => {
-    if (error.code !== 'ENOENT') throw error;
-    return null;
-  });
-  if (existing) {
-    await backupManifest(target, id);
-    if (await sha256(join(target, 'backup.json')) !== hash) throw new Error('A different backup already uses that ID');
-    return { id, portable: record.format === 2, verified: true, unchanged: true };
-  }
-  const stage = await fs.mkdtemp(join(root, '.homehub-export-'));
+  const index = validateIndex({ id, entries: await indexFiles(source) });
+  const metadata = Buffer.from(JSON.stringify(index));
+  if (metadata.length > indexLimit) throw new Error('Backup index is too large');
+  const target = join(root, id + '.hhbackup');
+  const lock = target + '.writing';
+  await fs.mkdir(lock);
+  const temp = join(lock, 'archive.partial');
+  let secret;
   try {
-    const copy = join(stage, id);
-    await fs.cp(source, copy, { recursive: true, errorOnExist: true, force: false });
-    await backupManifest(copy, id);
-    if (await sha256(join(copy, 'backup.json')) !== hash) throw new Error('Backup changed while exporting');
-    await fs.rename(copy, target);
+    await requireMissing(target);
+    const header = Buffer.concat([magic, randomBytes(16), randomBytes(12)]);
+    secret = await key(passphrase, header);
+    const cipher = createCipheriv('aes-256-gcm', secret, header.subarray(-12), options);
+    cipher.setAAD(header);
+    await fs.writeFile(temp, header, { flag: 'wx', mode: 0o600 });
+    await pipeline(Readable.from(pack(source, index, metadata)), cipher, createWriteStream(temp, { flags: 'a' }));
+    const file = await fs.open(temp, 'a');
+    try { await file.writeFile(cipher.getAuthTag()); await file.sync(); }
+    finally { await file.close(); }
+
+    // Re-read the encrypted destination; compare authenticated plaintext by hash without writing a plaintext copy.
+    await decrypt(temp, passphrase, null, { id, hashes: { ...backup.files, 'backup.json': hash } });
+    await requireMissing(target);
+    await fs.rename(temp, target);
+    return { id, portable: backup.format === 2, encrypted: true, verified: true, file: id + '.hhbackup' };
+  } finally { secret?.fill(0); await fs.rm(lock, { recursive: true, force: true }); }
+}
+
+export async function importBackup(archive, destination, passphrase) {
+  if (!physicalPath(archive) || !archive.toLowerCase().endsWith('.hhbackup')) throw new Error('Choose an absolute .hhbackup path');
+  await fs.mkdir(destination, { recursive: true });
+  if (!(await fs.lstat(destination)).isDirectory()) throw new Error('Backup destination is not a regular directory');
+  const stage = await fs.mkdtemp(join(destination, '.backup-import-'));
+  try {
+    const id = await decrypt(archive, passphrase, stage).catch(() => { throw new Error('Could not authenticate or read the encrypted backup'); });
+    const record = await backupManifest(stage, id);
+    const target = join(destination, id);
+    await requireMissing(target);
+    await fs.rename(stage, target);
     return { id, portable: record.format === 2, verified: true };
   } finally { await fs.rm(stage, { recursive: true, force: true }); }
 }

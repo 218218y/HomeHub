@@ -462,7 +462,7 @@ export function App() {
   </div>;
 
   const brand = <>
-    <a className="home-link" href={mount ? '/' : 'http://127.0.0.1:38732/'} aria-label={t('home')} title={t('home')}>
+    <a className="home-link" href={mount ? '/' : '/home'} aria-label={t('home')} title={t('home')}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M9 21v-8h6v8"/></svg>
     </a>
     <a className="brand" href="#" onClick={event => { event.preventDefault(); setPage('control'); }}>

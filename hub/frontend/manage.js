@@ -1,4 +1,4 @@
-import { api, labels, refreshTime } from './home.js';
+import { api, labels, operationFailure, refreshTime } from './home.js';
 
 const template = document.querySelector('#service-template');
 const services = document.querySelector('#services');
@@ -44,7 +44,7 @@ function render(app) {
     listenerNotOwned: 'בעלות על הפורט טרם אומתה', healthIdentityMismatch: 'זהות הגרסה אינה תואמת',
     startupFailed: 'ההפעלה נכשלה', processExited: 'התהליך נסגר', unhealthy: 'בדיקת הבריאות נכשלה',
     notReady: 'הרכיב מגיב ועדיין אינו מוכן', appUnresponsive: 'הרכיב אינו מגיב',
-    engineUnresponsive: 'מנוע המצלמות אינו מגיב',
+    engineUnresponsive: 'מנוע המצלמות אינו מגיב', engineCatalogUnavailable: 'רשימת ערוצי המצלמות אינה זמינה',
     waitingForHealth: 'ממתין לבדיקה', rollbackRestartFailed: 'ממתין להפעלת הגרסה הקודמת',
     engineListenerNotOwned: 'בעלות על פורט המנוע טרם אומתה',
     stateCheckFailed: 'קובץ מצב ההתקנה פגום',
@@ -153,7 +153,7 @@ async function post(path, key) {
       const detail = await api('operations/' + job.id, { signal: AbortSignal.timeout(6500) });
       if (detail.status === 'queued' || detail.status === 'running') continue;
       if (detail.status !== 'completed') throw new Error(detail.status === 'interrupted' ?
-        'הפעולה נקטעה. בדקו את מצב הרכיב ואת היומן.' : 'הפעולה נכשלה. ראו את יומן הפעולות.');
+        'הפעולה נקטעה. בדקו את מצב הרכיב ואת היומן.' : operationFailure(detail));
       feedback.textContent = detail.action === 'backup' && detail.result?.id ?
         'הגיבוי נשמר. מזהה גיבוי ' + detail.result.id : 'הפעולה הושלמה.';
       break;

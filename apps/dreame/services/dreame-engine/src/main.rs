@@ -1806,6 +1806,18 @@ async fn web(State(app): State<App>, req: Request) -> Response {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
     let path = req.uri().path();
+    if path == "/home" {
+        let port = std::env::var("HOMEHUB_HOME_PORT")
+            .ok()
+            .and_then(|value| value.parse::<u16>().ok())
+            .filter(|port| *port >= 1024)
+            .unwrap_or(38732);
+        return (
+            StatusCode::FOUND,
+            [(header::LOCATION, format!("http://127.0.0.1:{port}/"))],
+        )
+            .into_response();
+    }
     let (file, media, cache) = if path == "/" || path == "/index.html" {
         (
             app.web_dir.join("index.html"),

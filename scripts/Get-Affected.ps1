@@ -14,12 +14,11 @@ function CompareSource([string]$Revision) {
   foreach ($path in $paths + $untracked) {
     switch -Regex ($path) {
         '^apps/(camera|dreame|climate|lighting|switcher)/' { $null = $selected.Add($Matches[1]) }
-        '^apps/camera/(managed-http\.mjs|public/(icons|favicon)\.svg)$' { $null = $selected.Add('hub') }
         '^(platform/|windows/|config/apps\.json$|scripts/(Common|Watch|Provision-FFprobe)\.ps1$|shared/licenses/node-)' {
             $null = $selected.Add('platform')
         }
-        '^(hub/|platform/rpc\.mjs$|shared/ui/)' { $null = $selected.Add('hub') }
-        '^(shared/ui/|config/apps\.json$|shared/licenses/(go2rtc|XiaomiViewer)-)' { $null = $selected.Add('camera') }
+        '^(hub/|platform/rpc\.mjs$|shared/(ui|node)/)' { $null = $selected.Add('hub') }
+        '^(shared/(ui|node)/|config/apps\.json$|shared/licenses/(go2rtc|XiaomiViewer)-)' { $null = $selected.Add('camera') }
         '^shared/python/local_home/' { $null = $selected.Add('climate'); $null = $selected.Add('lighting') }
         '^shared/powershell/InstallLocalHome\.ps1$' {
             foreach ($id in 'climate','lighting','switcher') { $null = $selected.Add($id) }

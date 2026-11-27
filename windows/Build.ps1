@@ -10,17 +10,22 @@ $entries = if ($SetupPayload) { @{ Setup = 'HomeHub-Setup.exe' } } else {
 foreach ($app in $entries.GetEnumerator()) {
     $target = Join-Path $OutputDirectory $app.Value
     $options = @('/nologo','/warnaserror','/optimize+','/platform:x64','/target:winexe','/codepage:65001',
-                 '/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll','/reference:System.Web.Extensions.dll',"/main:$($app.Name)","/out:$target")
+                 '/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll','/reference:System.Web.Extensions.dll',
+                 '/reference:System.Security.dll',"/main:$($app.Name)","/out:$target")
     $sources = @($source)
     if ($SetupPayload) {
         $payloadPath = (Resolve-Path -LiteralPath $SetupPayload).Path
         $options += '/reference:System.IO.Compression.dll','/reference:System.IO.Compression.FileSystem.dll',"/resource:$payloadPath,HomeHub.Payload,private"
         $sources += Join-Path $PSScriptRoot 'Setup.cs'
     }
-    if ($app.Name -eq 'JobHost') { $sources += Join-Path $PSScriptRoot 'JobHost.cs' }
+    if ($app.Name -eq 'JobHost') {
+        $sources += Join-Path $PSScriptRoot 'JobHost.cs'
+        $sources += Join-Path $PSScriptRoot 'PortOwners.cs'
+    }
     if ($app.Name -eq 'Entry') { $sources += Join-Path $PSScriptRoot 'Entry.cs' }
     if (!$SetupPayload) { $options += '/reference:System.IO.Compression.dll' }
     $sources += Join-Path $PSScriptRoot 'DistributionZip.cs'
+    $sources += Join-Path $PSScriptRoot 'DistributionTrust.cs'
     & $compiler @options @sources
     if ($LASTEXITCODE) { throw "Could not build $($app.Value)." }
 }
