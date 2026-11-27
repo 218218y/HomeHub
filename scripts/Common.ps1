@@ -182,6 +182,32 @@ function EnableHomeHubStartup {
     $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     Register-ScheduledTask -TaskName "HomeHub $sid" -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 }
+function EnableHomeHubCameraNetwork {
+    VerifyPlatform $Platform | Out-Null
+    $settings = Get-Content -LiteralPath "$Platform/apps.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+    $digest = $settings.go2rtc.sha256
+    if ($digest -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid go2rtc pin.' }
+    $engine = Join-Path $InstallRoot "tools/go2rtc/$digest/go2rtc.exe"
+    if (!(Test-Path -LiteralPath $engine -PathType Leaf) -or (FileDigest $engine) -ne $digest) {
+        throw 'Install and start the camera component first.'
+    }
+    $rule = 'HomeHub-go2rtc-private-udp-' + $digest.Substring(0,12)
+    if (Get-NetFirewallRule -Name $rule -PolicyStore ActiveStore -ErrorAction SilentlyContinue) {
+        Write-Output 'HomeHub private camera rule already exists.'
+        return
+    }
+    $command = @'
+$ErrorActionPreference = 'Stop'
+if ((Get-FileHash -LiteralPath '@ENGINE@' -Algorithm SHA256).Hash -ne '@DIGEST@') { throw 'go2rtc verification failed.' }
+New-NetFirewallRule -Name '@RULE@' -DisplayName 'HomeHub go2rtc private camera traffic' -Program '@ENGINE@' -Profile Private -Direction Inbound -Action Allow -Protocol UDP -RemoteAddress LocalSubnet | Out-Null
+'@
+    $command = $command.Replace('@ENGINE@', $engine.Replace("'", "''")).Replace('@DIGEST@', $digest).Replace('@RULE@', $rule)
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+    $process = Start-Process -FilePath $PowerShellExe -ArgumentList @('-NoProfile','-NonInteractive','-EncodedCommand',$encoded) -Verb RunAs -WindowStyle Hidden -PassThru
+    if (!$process.WaitForExit(30000) -or $process.ExitCode -ne 0) { throw 'Windows did not finish adding the private camera rule.' }
+    if (!(Get-NetFirewallRule -Name $rule -PolicyStore ActiveStore -ErrorAction SilentlyContinue)) { throw 'The camera rule is not active.' }
+    Write-Output 'HomeHub private camera rule enabled.'
+}
 function InstallHomeHubShortcut {
     if ($InstallRoot -ne (Join-Path $env:LOCALAPPDATA 'Programs\HomeHub')) { return }
     $desktop = [Environment]::GetFolderPath('DesktopDirectory')
