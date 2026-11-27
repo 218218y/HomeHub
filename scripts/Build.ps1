@@ -5,14 +5,16 @@ param(
     [string]$NodeBinary
 )
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/Common.ps1"
 $root = Split-Path -Parent $PSScriptRoot
 $registry = Get-Content -LiteralPath "$root/config/apps.json" -Raw -Encoding UTF8 | ConvertFrom-Json
 $apps = @($registry.apps.PSObject.Properties.Name)
 $components = if ($Component -eq 'all') { @('platform') + $apps } else { @($Component) }
 if (!$NodeBinary) { $NodeBinary = (Get-Command node.exe).Source }
 $NodeBinary = (Resolve-Path -LiteralPath $NodeBinary).Path
-$nodeVersion = & $NodeBinary -p 'process.platform==="win32" && process.arch==="x64" && /^24\./.test(process.versions.node) && process.versions.node'
-if ($LASTEXITCODE -or $nodeVersion -eq 'false') { throw 'Use Node.js 24 for Windows x64.' }
+$nodeVersion = (& $NodeBinary --version) -replace '^v', ''
+$architecture = & $NodeBinary -p process.arch
+if ($LASTEXITCODE -or $nodeVersion -notmatch '^24\.' -or $architecture -ne 'x64') { throw 'Use Node.js 24 for Windows x64.' }
 $artifacts = Join-Path $root 'artifacts'
 New-Item -ItemType Directory -Path $artifacts -Force | Out-Null
 
@@ -37,7 +39,7 @@ foreach ($id in $components) {
         switch ($id) {
             'platform' {
                 if (($nodeVersion -ne $registry.node.version) -or
-                    ((Get-FileHash -LiteralPath $NodeBinary -Algorithm SHA256).Hash -ne $registry.node.sha256)) {
+                    ((FileDigest $NodeBinary) -ne $registry.node.sha256)) {
                     throw "The platform bundle requires the pinned official Node.js $($registry.node.version) binary."
                 }
                 Copy-Item -LiteralPath $NodeBinary -Destination (Join-Path $bundle 'node.exe')
@@ -50,9 +52,18 @@ foreach ($id in $components) {
                 Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/theme.js","$root/apps/camera/public/icons.svg","$root/apps/camera/public/favicon.svg" -Destination "$bundle/frontend"
             }
             'camera' {
+                if (!$Go2RtcBinary) {
+                    $cameraState = Join-Path $DataRoot 'state/camera.json'
+                    if (Test-Path -LiteralPath $cameraState -PathType Leaf) {
+                        $activeBuild = (Get-Content -LiteralPath $cameraState -Raw | ConvertFrom-Json).active.buildId
+                        if ($activeBuild -cmatch '^[a-f0-9]{32}$') {
+                            $Go2RtcBinary = Join-Path $InstallRoot "releases/camera/$activeBuild/$($registry.go2rtc.entry)"
+                        }
+                    }
+                }
                 if (!$Go2RtcBinary) { throw 'Set HOMEHUB_GO2RTC_BINARY or supply -Go2RtcBinary with the pinned go2rtc executable.' }
                 $Go2RtcBinary = (Resolve-Path -LiteralPath $Go2RtcBinary).Path
-                if ((Get-FileHash -LiteralPath $Go2RtcBinary -Algorithm SHA256).Hash -ne $registry.go2rtc.sha256) {
+                if ((FileDigest $Go2RtcBinary) -ne $registry.go2rtc.sha256) {
                     throw 'go2rtc SHA256 does not match config/apps.json.'
                 }
                 $binaryDir = Join-Path $stage 'camera-tool'
@@ -106,7 +117,7 @@ foreach ($id in $components) {
         & tar.exe -a -cf "$stage/package.zip" -C $releasePath .
         CheckExit 'Package archive'
         Move-Item -LiteralPath "$stage/package.zip" -Destination $archive
-        $archiveHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+        $archiveHash = (FileDigest $archive).ToLowerInvariant()
         [IO.File]::WriteAllText("$archive.sha256", "$archiveHash  $(Split-Path -Leaf $archive)" + [Environment]::NewLine)
         $pointer = Join-Path $artifacts "$id.latest"
         [IO.File]::WriteAllText("$stage/latest", (Split-Path -Leaf $releasePath))

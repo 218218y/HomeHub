@@ -4,7 +4,7 @@ import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
-import { local, pipe } from './paths.mjs';
+import { ffprobePath, local, pipe } from './paths.mjs';
 import { ensureCameraConfig } from './data.mjs';
 
 const exec = promisify(execFile);
@@ -79,6 +79,7 @@ export async function startGroup(id, registry, release, directory, dataDir, hubT
     Object.assign(env, {
       CAMERA_DATA_DIR: dataDir, CAMERA_HUB_PORT: port, CAMERA_GO2RTC_CONFIG: config,
       CAMERA_GO2RTC_PORT: String(ports.go2rtc), HOMEHUB_PORT: String(ports.hub),
+      CAMERA_FFPROBE: await ffprobePath(),
     });
     group.engine = launch(join(directory, go2rtc.entry), ['-c', config, '-c', localConfig], env, dataDir);
   } else if (id === 'dreame') {

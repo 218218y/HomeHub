@@ -50,3 +50,8 @@ export const codeDir = (id, build) => join(install, 'releases', id, build);
 export const generation = (id, name) => join(data, 'apps', id, name);
 export const local = port => 'http://127.0.0.1:' + port;
 export const safeId = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
+export async function ffprobePath() {
+  if (process.env.CAMERA_FFPROBE) return process.env.CAMERA_FFPROBE;
+  const bundled = join(install, 'tools', 'ffmpeg', 'bin', 'ffprobe.exe');
+  return await exists(bundled) ? bundled : 'ffprobe.exe';
+}

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { codeDir, data, exists, generation, pipe, registry as loadRegistry, runtime } from './paths.mjs';
+import { codeDir, data, exists, ffprobePath, generation, pipe, registry as loadRegistry, runtime } from './paths.mjs';
 import { release } from './integrity.mjs';
 import { databaseOk, legacySource } from './data.mjs';
 import { listeners } from './processes.mjs';
@@ -63,7 +63,7 @@ async function doctor() {
       listeners: listening.map(row => ({ loopback: row.address === '127.0.0.1', processId: row.pid })),
     };
   }));
-  const ffprobe = await exec(process.env.CAMERA_FFPROBE || 'ffprobe.exe', ['-version'], { windowsHide: true, timeout: 4000 })
+  const ffprobe = await exec(await ffprobePath(), ['-version'], { windowsHide: true, timeout: 4000 })
     .then(() => true, () => false);
   return {
     apiVersion: 1, supervisor: Boolean(live), components: diagnostics,
