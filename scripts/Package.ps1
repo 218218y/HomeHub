@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$OutputDirectory, [string]$SigningThumbprint, [string]$TimestampServer)
+param([string]$OutputDirectory, [string]$SigningThumbprint, [string]$TimestampServer, [switch]$TestCleanWindows)
 . "$PSScriptRoot/Common.ps1"
 if (!$OutputDirectory) { $OutputDirectory = Join-Path $RootDirectory 'artifacts' }
 $destination = [IO.Path]::GetFullPath($OutputDirectory)
@@ -35,7 +35,9 @@ try {
         }
     }
     Copy-Item -LiteralPath "$RootDirectory/Install.cmd","$RootDirectory/Start.cmd","$RootDirectory/Update.cmd","$RootDirectory/Manage.cmd","$RootDirectory/README.md","$RootDirectory/docs" -Destination $bundle -Recurse
-    Copy-Item -LiteralPath "$PSScriptRoot/Install.ps1","$PSScriptRoot/Common.ps1","$PSScriptRoot/Update.ps1","$PSScriptRoot/Manage.ps1","$PSScriptRoot/Uninstall.ps1" -Destination "$bundle/scripts"
+    Copy-Item -LiteralPath "$PSScriptRoot/Install.ps1","$PSScriptRoot/Common.ps1","$PSScriptRoot/Update.ps1","$PSScriptRoot/Manage.ps1","$PSScriptRoot/Uninstall.ps1","$PSScriptRoot/Repair.ps1" -Destination "$bundle/scripts"
+    New-Item -ItemType Directory -Path "$bundle/config" | Out-Null
+    Copy-Item -LiteralPath "$RootDirectory/config/lan.example.json","$RootDirectory/config/backup-policy.example.json" -Destination "$bundle/config"
     & "$PSScriptRoot/Test.ps1" -Component lifecycle -Distribution $bundle -NodeBinary $verifyNode | Out-Host
     & tar.exe -a -cf "$stage/distribution.zip" -C $stage HomeHub
     if ($LASTEXITCODE) { throw 'Could not create HomeHub distribution.' }
@@ -43,6 +45,11 @@ try {
     $candidate = Join-Path $stage 'HomeHub-Setup.exe'
     & $verifyNode "$RootDirectory/tests/setup.test.mjs" $candidate | Out-Host
     if ($LASTEXITCODE) { throw 'Mandatory Setup acceptance test failed.' }
+    if ($TestCleanWindows) {
+        $testDigest = (FileDigest $candidate).ToLowerInvariant()
+        [IO.File]::WriteAllText("$candidate.sha256", "$testDigest  HomeHub-Setup.exe" + [Environment]::NewLine)
+        & "$PSScriptRoot/Test-CleanWindows.ps1" -Installer $candidate | Out-Host
+    }
     if ($certificate) {
         $sign = @{ FilePath=$candidate; Certificate=$certificate; HashAlgorithm='SHA256' }
         if ($TimestampServer) { $sign.TimestampServer = $TimestampServer }

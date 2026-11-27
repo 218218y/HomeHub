@@ -26,6 +26,15 @@ if ($Operation -eq 'autostart') {
     } else { throw 'Use autostart on or autostart off.' }
     return
 }
+if ($Operation -eq 'server-startup') {
+    if ($Arguments -eq 'on') { EnableHomeHubBootStartup; return }
+    if ($Arguments -eq 'personal') { EnableHomeHubStartup -ReplaceBoot; return }
+    if ($Arguments -ne 'status') { throw 'Use server-startup status, on, or personal.' }
+    $task = GetHomeHubStartupTask
+    $mode = if (!$task -or $task.State -eq 'Disabled') { 'disabled' } elseif ([string]$task.Principal.LogonType -eq 'Password') { 'boot' } else { 'personal' }
+    @{ mode = $mode; state = if ($task) { [string]$task.State } else { 'Missing' } } | ConvertTo-Json -Compress
+    return
+}
 if ($Operation -eq 'camera-network') { EnableHomeHubCameraNetwork; return }
 if ($Operation -eq 'switcher-network') { EnableHomeHubSwitcherNetwork; return }
 if ($Operation -eq 'open') {
@@ -40,6 +49,7 @@ if ($Operation -eq 'supervise') {
     exit $LASTEXITCODE
 }
 if ($Operation -eq 'events') { InvokeHomeHub 'events-offline'; return }
+if ($Operation -eq 'process-events') { InvokeHomeHub 'process-events'; return }
 if ($Operation -eq 'shutdown') { InvokeHomeHub 'shutdown'; return }
 if ($Operation -eq 'migrate') {
     if ($Arguments.Length -lt 1) { throw 'Use migrate COMPONENT [DATA_DIRECTORY] [GO2RTC_YAML].' }

@@ -4,6 +4,7 @@ import { bindMove, createArchive } from './camera-tools.js';
 import { checked } from './recording-player.js';
 import { claimArchive, watchArchives } from './archive-presence.js';
 import { browserState } from './browser-state.js';
+import { mount } from './runtime.js';
 
 const byId = id => document.getElementById(id);
 const grid = byId('camera-grid');
@@ -300,7 +301,7 @@ function recoverPlayback(camera, player, failure) {
     retryAfter(camera, 500);
     return;
   }
-  if (failure === 'format' && !camera.useWebRTC && window.RTCPeerConnection) {
+  if (!mount && failure === 'format' && !camera.useWebRTC && window.RTCPeerConnection) {
     camera.useWebRTC = true;
     clearPlayback(camera, true);
     retryAfter(camera, 500);
@@ -308,7 +309,7 @@ function recoverPlayback(camera, player, failure) {
   }
   const delay = [750, 2000][camera.retries++];
   if (delay) retryAfter(camera, delay);
-  else if (camera.features?.locate && Date.now() >= (camera.nextLocateAt ?? 0) && canStartPlayback(camera)) {
+  else if (!mount && camera.features?.locate && Date.now() >= (camera.nextLocateAt ?? 0) && canStartPlayback(camera)) {
     clearPlayback(camera, true);
     void locateCamera(camera);
     return;
@@ -324,7 +325,7 @@ async function locateCamera(camera) {
   let signInError;
   let changed = false;
   try {
-    const response = await checked(fetch('/api/devices/' + camera.id + '/locate', {
+    const response = await checked(fetch(mount + '/api/devices/' + camera.id + '/locate', {
       method: 'POST', headers: { 'X-Camera-Action': 'locate' },
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(22000)]),
     }));
@@ -364,11 +365,17 @@ function loadPlayer() {
 async function mountPlayback(camera) {
   camera.mounting = true;
   try {
-    const Mse = !camera.useWebRTC && (window.ManagedMediaSource || window.MediaSource);
+    const Mse = (mount || !camera.useWebRTC) && (window.ManagedMediaSource || window.MediaSource);
+    if (mount && !Mse) {
+      camera.wanted = false;
+      camera.error = 'הדפדפן אינו תומך בנגן הווידאו דרך הרשת.';
+      updateTile(camera);
+      return;
+    }
     if (!Mse) await loadPlayer();
     if (!devices.has(camera.id) || !canStartPlayback(camera)) return;
     const native = usesNative(camera);
-    const url = native ? '/api/devices/' + camera.id + '/session?view=' + camera.owner : '/stream?id=' + camera.id;
+    const url = mount + (native ? '/api/devices/' + camera.id + '/session?view=' + camera.owner : '/stream?id=' + camera.id);
     const recover = failure => recoverPlayback(camera, player, failure);
     const player = camera.player = Mse
       ? createMsePlayer(Mse, camera.layer, url, () => isDisplayed(camera), recover, native)
@@ -571,7 +578,7 @@ byId('camera-edit-form').addEventListener('submit', async event => {
   save.disabled = true;
   status.textContent = '';
   try {
-    const response = await checked(fetch('/api/cameras/' + camera.id + '/presentation', {
+    const response = await checked(fetch(mount + '/api/cameras/' + camera.id + '/presentation', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'presentation' },
       body: JSON.stringify({ alias: byId('camera-alias').value.trim(), room: byId('camera-room').value.trim() }),
@@ -735,7 +742,7 @@ async function refreshCatalog() {
   status.textContent = 'טוען רשימת מצלמות…';
   byId('refresh').disabled = true;
   try {
-    const response = await fetch('/api/cameras', { signal: AbortSignal.timeout(4500) });
+    const response = await fetch(mount + '/api/cameras', { signal: AbortSignal.timeout(4500) });
     if (!response.ok) throw new Error('Catalog request failed');
     const { cameras } = await response.json();
     engineOffline = false;
@@ -770,7 +777,7 @@ async function refreshCatalog() {
     renderOrder();
     if (order.length) savePreferences();
     try {
-      const options = await fetch('/api/device-capabilities', { signal: AbortSignal.timeout(4500) });
+      const options = await fetch(mount + '/api/device-capabilities', { signal: AbortSignal.timeout(4500) });
       if (!options.ok) throw new Error('Device capabilities unavailable');
       const features = new Map((await options.json()).devices.map(entry => [entry.id, entry]));
       for (const camera of devices.values()) {
@@ -886,7 +893,7 @@ byId('check-service').addEventListener('click', async () => {
   status.hidden = false;
   status.textContent = 'בודק שירותים…';
   try {
-    const result = await fetch('/health', { signal: AbortSignal.timeout(4500) });
+    const result = await fetch(mount + '/health', { signal: AbortSignal.timeout(4500) });
     if (!result.ok) throw new Error('Camera Hub health is unavailable');
     const health = await result.json();
     const engine = !health.go2rtc.available ? 'go2rtc אינו זמין' : !health.go2rtc.streamsReadable

@@ -8,6 +8,7 @@ import { exists, ffprobePath, install, local, pipe } from './paths.mjs';
 import { sha256 } from './integrity.mjs';
 import { ensureCameraConfig } from './data.mjs';
 import { switcherRuntime } from './switcher-runtime.mjs';
+import { observeProcess } from './diagnostics.mjs';
 
 const exec = promisify(execFile);
 
@@ -43,9 +44,10 @@ export async function probe(port, route) {
 }
 
 export const alive = child => child?.pid && child.exitCode === null && child.signalCode === null;
-function launch(executable, args, env, cwd) {
-  const child = spawn(executable, args, { env, cwd, stdio: 'ignore', windowsHide: true });
+function launch(executable, args, env, cwd, id, buildId, preflight) {
+  const child = spawn(executable, args, { env, cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   child.on('error', error => { child.launchError = error.code; });
+  observeProcess(child, id, buildId, preflight);
   return child;
 }
 
@@ -122,7 +124,7 @@ export async function startGroup(id, registry, release, directory, dataDir, hubT
     // Use only the loopback listener config in preflight. The copied YAML is read
     // by the offline inventory validator, separate from the running go2rtc engine.
     const engineArgs = group.offline ? ['-c', localConfig] : ['-c', config, '-c', localConfig];
-    group.engine = launch(executable, engineArgs, env, dataDir);
+    group.engine = launch(executable, engineArgs, env, dataDir, 'go2rtc', release.buildId, preflight);
   } else if (id === 'dreame') {
     Object.assign(env, { DREAME_PORT: port, DREAME_DATA_DIR: dataDir, DREAME_WEB_DIR: join(directory, 'dist') });
   } else if (id === 'hub') {
@@ -137,7 +139,7 @@ export async function startGroup(id, registry, release, directory, dataDir, hubT
     if (id === 'switcher' && preflight) args.push('--homehub-preflight');
   }
   env.HOMEHUB_RELEASE_VERSION = release.version;
-  group.app = launch(spec.adapter === 'node' ? process.execPath : entry, args, env, directory);
+  group.app = launch(spec.adapter === 'node' ? process.execPath : entry, args, env, directory, id, release.buildId, preflight);
   return group;
 }
 

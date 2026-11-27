@@ -1,0 +1,126 @@
+import { createServer } from 'node:https';
+import { gatewayTls, sessionCookie } from './gateway-access.mjs';
+import { appPolicy, lanPage } from './gateway-policy.mjs';
+import { page, style, script } from './gateway-page.mjs';
+import { forwardHttp, forwardSocket } from './gateway-proxy.mjs';
+
+const portalPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const errors = { 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 413: 'Payload Too Large',
+  429: 'Too Many Requests', 502: 'Bad Gateway', 503: 'Service Unavailable' };
+const assets = new Map([['/', ['text/html', page]], ['/portal.css', ['text/css', style]], ['/portal.js', ['text/javascript', script]]]);
+const safe = method => method === 'GET' || method === 'HEAD';
+
+function send(res, code, type = 'application/json', body = JSON.stringify({ error: errors[code] }), extra = {}) {
+  if (res.destroyed) return;
+  if (res.headersSent) return res.destroy();
+  res.writeHead(code, { 'Content-Type': type + '; charset=utf-8', ...extra }).end(body);
+}
+
+function route(req, settings, requireOrigin = false) {
+  if (!settings.accepts(req.socket.remoteAddress) || req.headers.host?.toLowerCase() !== new URL(settings.origin).host ||
+      (req.headers.origin && req.headers.origin !== settings.origin) ||
+      ((requireOrigin || !safe(req.method)) && req.headers.origin !== settings.origin) ||
+      ['cross-site', 'same-site'].includes(req.headers['sec-fetch-site'])) return null;
+  const raw = req.url?.split('?', 1)[0];
+  if (!raw || !/^\/(?!\/)/.test(raw) || raw.length > 1024 || req.url.length > 4096) return null;
+  const url = new URL(req.url, settings.origin);
+  if (url.origin !== settings.origin || url.pathname !== raw || req.url.includes('#')) return null;
+  for (const part of raw.split('/')) {
+    const decoded = decodeURIComponent(part);
+    if (decoded === '.' || decoded === '..' || /[/\\%?#\x00-\x20\x7f]/.test(decoded)) return null;
+  }
+  return url;
+}
+
+async function loginBody(req) {
+  const size = Number(req.headers['content-length']);
+  if (!Number.isInteger(size) || size < 2 || size > 512 || req.headers['transfer-encoding'] ||
+      req.headers['content-type'] !== 'application/json') throw new Error('Invalid login request');
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const { name, key } = JSON.parse(Buffer.concat(chunks));
+  if (typeof name !== 'string' || name.length > 32 || typeof key !== 'string' || key.length !== 43) throw new Error('Invalid login request');
+  return { name, key };
+}
+
+export async function listenGateway(settings, directory, access, resources) {
+  const tls = await gatewayTls(directory, settings.hostname);
+  const attempts = new Map();
+  const server = createServer({ ...tls, requestTimeout: 15000, headersTimeout: 10000, handshakeTimeout: 10000,
+    maxHeaderSize: 8192, keepAliveTimeout: 5000 }, async (req, res) => {
+    const fail = code => send(res, code);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.setHeader('Content-Security-Policy', portalPolicy);
+    res.setHeader('X-Frame-Options', 'DENY');
+    try {
+      const url = route(req, settings);
+      if (!url) return fail(403);
+      const asset = assets.get(url.pathname);
+      if (safe(req.method) && asset) return send(res, 200, asset[0], req.method === 'HEAD' ? '' : asset[1]);
+      const session = access.current(req);
+      if (req.method === 'POST' && url.pathname === '/session' && req.headers['x-homehub-lan'] === 'portal') {
+        const peer = req.socket.remoteAddress;
+        const now = Date.now();
+        for (const [address, value] of attempts) if (value.until <= now) attempts.delete(address);
+        const entry = attempts.get(peer) || { count: 0, until: now + 60000 };
+        if (entry.count >= 10 || (!attempts.has(peer) && attempts.size >= 512)) return fail(429);
+        entry.count++;
+        attempts.set(peer, entry);
+        const { name, key } = await loginBody(req).catch(() => ({}));
+        const id = access.login(name, key, peer);
+        if (!id) return fail(401);
+        access.end(session?.id);
+        return send(res, 200, 'application/json', '{"ok":true}', { 'Set-Cookie': sessionCookie(id) });
+      }
+      if (!session) return fail(401);
+      if (req.method === 'POST' && url.pathname === '/logout' && req.headers['x-homehub-lan'] === 'portal') {
+        access.end(session.id);
+        return send(res, 200, 'application/json', '{"ok":true}', { 'Set-Cookie': sessionCookie('', 0) });
+      }
+      if (safe(req.method) && url.pathname === '/api/v1/status') {
+        const body = JSON.stringify({ apiVersion: 1, role: session.account.role, apps: await resources.status(session.account.apps) });
+        return send(res, 200, 'application/json', req.method === 'HEAD' ? '' : body);
+      }
+      if (safe(req.method) && url.pathname === '/apps/camera/' && session.account.apps.includes('camera')) {
+        return send(res, 302, 'text/plain', '', { Location: lanPage('camera') });
+      }
+      const match = appPolicy(url.pathname, req.method, session.account);
+      if (!match) return fail(403);
+      const length = Number(req.headers['content-length'] || 0);
+      if (req.headers['transfer-encoding'] || !Number.isSafeInteger(length) || length < 0 || length > 512 * 1024 ||
+          (safe(req.method) && length)) return fail(413);
+      const origin = resources.target(match.id);
+      if (!origin) return fail(503);
+      forwardHttp(req, res, { ...match, origin, search: url.search }, settings, access, session, fail);
+    } catch { fail(400); }
+  });
+  server.maxConnections = 160;
+  server.on('upgrade', (req, socket, head) => {
+    socket.on('error', () => socket.destroy());
+    const fail = code => {
+      if (!socket.destroyed) socket.end('HTTP/1.1 ' + code + ' ' + errors[code] + '\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+    };
+    try {
+      const url = route(req, settings, true);
+      if (!url) return fail(403);
+      const session = access.current(req);
+      if (!session) return fail(401);
+      const match = appPolicy(url.pathname, req.method, session.account, true);
+      if (!match) return fail(403);
+      const origin = resources.target(match.id);
+      if (!origin) return fail(503);
+      forwardSocket(req, socket, head, { ...match, origin, search: url.search }, access, session, fail);
+    } catch { fail(400); }
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(settings.port, settings.address, () => {
+      server.removeListener('error', reject);
+      resolve();
+    });
+  });
+  return server;
+}

@@ -1,6 +1,7 @@
 import { checked, recordingConnection, recordingPlayer } from './recording-player.js';
 import { adjacentClip, archiveTimeline, localInstants, localParts, localSeconds } from './archive-timeline.js';
 import { claimArchive } from './archive-presence.js';
+import { mount } from './runtime.js';
 
 const element = selector => document.querySelector(selector);
 const camera = element('#review-camera');
@@ -105,7 +106,7 @@ async function showAt(value) {
   const state = new URLSearchParams({ camera: id, at: String(requested) });
   history.replaceState(null, '', '?' + state);
   message.textContent = 'בודק הקלטות בשעה שנבחרה…';
-  const path = '/api/devices/' + id + '/archive';
+  const path = mount + '/api/devices/' + id + '/archive';
   try {
     const reopen = directCameras.has(id) ? () => connection.open(id, directCameras.get(id), true) : undefined;
     let owner = reopen ? await connection.open(id, directCameras.get(id)) : undefined;
@@ -144,7 +145,7 @@ async function previewDay() {
   try {
     const id = camera.value;
     const owner = directCameras.has(id) ? await connection.open(id, directCameras.get(id)) : undefined;
-    const path = '/api/devices/' + id + '/archive' + (owner ? '?view=' + owner : '');
+  const path = mount + '/api/devices/' + id + '/archive' + (owner ? '?view=' + owner : '');
     const result = await checked(fetch(path, { signal: controller.signal }));
     const data = await result.json();
     if (request !== controller || !data.date) return;
@@ -187,7 +188,7 @@ async function load() {
   try {
     message.textContent = 'טוען מצלמות…';
     const [catalog, capabilities] = await Promise.all(['/api/cameras', '/api/device-capabilities'].map(async path =>
-      (await checked(fetch(path, { signal: AbortSignal.timeout(8000) }))).json()));
+      (await checked(fetch(mount + path, { signal: AbortSignal.timeout(8000) }))).json()));
     if (capabilities.inventoryAvailable === false) {
       message.textContent = 'מנוע ההקלטות לא הצליח לקרוא את קטלוג המצלמות. אפשר לבדוק את מצב השירותים במסך המצלמות.';
       return;

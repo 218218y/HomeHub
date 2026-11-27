@@ -1,0 +1,6 @@
+{
+  "enabled": false,
+  "intervalHours": 24,
+  "keep": 7,
+  "minimumFreeMiB": 1024
+}

@@ -1,11 +1,17 @@
 import { promises as fs } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { codeDir, data, exists, generation, local, pipe, registry as loadRegistry, runtime, safeId } from './paths.mjs';
+import { codeDir, data, exists, generation, local, optional, pipe, registry as loadRegistry, runtime, safeId, stateDir } from './paths.mjs';
 import { release as verifyRelease, seal, verify } from './integrity.mjs';
 import { alive, assertFree, health, isolatedRegistry, listeners, startGroup, stopGroup, verifyStable, waitHealthy } from './processes.mjs';
 import { legacySource, recoverShortcuts, shortcutFiles, snapshotData } from './data.mjs';
 import { rpcServer } from './rpc.mjs';
+import { gatewayAccess, gatewaySettings } from './gateway-access.mjs';
+import { listenGateway } from './gateway.mjs';
+import { lanPage } from './gateway-policy.mjs';
+import { operations } from './operations.mjs';
+import { automaticBackups, backupPolicy, freeMiB, pruneAutomatic } from './backup-policy.mjs';
+import { processEvents } from './diagnostics.mjs';
 import { beginTransaction, endTransaction, event, events, init, metadata, pendingTransaction, save, state, token } from './state.mjs';
 
 const registry = await loadRegistry();
@@ -16,8 +22,18 @@ const busy = new Map();
 const retry = new Map();
 const checked = new Map();
 const backups = join(data, 'backups');
+const restoring = new Map();
 const idValue = () => crypto.randomUUID().replaceAll('-', '');
 let shuttingDown = false;
+let lanSettings;
+let lanAccess;
+let lanServer;
+let lanError = null;
+let maintenance;
+let nextBackupCheck = 0;
+let backupScheduler = { status: 'disabled' };
+let automaticPolicy;
+let automaticRunning = false;
 
 function rejected(message) {
   return Object.assign(new Error(message), { expose: true });
@@ -84,7 +100,57 @@ async function describe(id, rows) {
 
 async function status() {
   const rows = await listeners();
-  return { apiVersion: 1, supervisorProcessId: process.pid, apps: await Promise.all(ids.map(id => describe(id, rows))) };
+  return { apiVersion: 1, supervisorProcessId: process.pid, lan: lanStatus(), automaticBackup: backupScheduler,
+    apps: await Promise.all(ids.map(id => describe(id, rows))) };
+}
+
+async function support() {
+  const system = await status();
+  return {
+    apiVersion: 1, createdAt: new Date().toISOString(),
+    apps: system.apps.map(({ id, status, desired, reason, readiness, liveness, active }) =>
+      ({ id, status, desired, reason, readiness, liveness, version: active?.version, buildId: active?.buildId })),
+    automaticBackup: { status: backupScheduler.status },
+    lan: { enabled: system.lan.enabled, listening: system.lan.listening, error: system.lan.error },
+    processes: await processEvents(),
+  };
+}
+
+function lanTarget(id) {
+  const group = groups.get(id);
+  const check = checked.get(id);
+  if (shuttingDown || !alive(group?.app) || group.release.gatewayPath !== 1 || !check?.ready ||
+      Date.now() - Date.parse(check.time) > 15000 || (busy.has(id) && busy.get(id) !== 'reconcile')) return null;
+  return local(registry.ports[id]);
+}
+function lanStatus() {
+  return { enabled: Boolean(lanSettings), listening: Boolean(lanServer?.listening), error: lanError,
+    ...(lanSettings && { origin: lanSettings.origin, address: lanSettings.address, port: lanSettings.port, subnets: lanSettings.subnets }) };
+}
+async function startLan() {
+  try {
+    lanAccess = await gatewayAccess(data);
+    lanSettings = gatewaySettings(await optional(join(data, 'lan.json'), null), Object.values(registry.ports));
+    if (!lanSettings) return;
+    lanServer = await listenGateway({ ...lanSettings, homeOrigin: local(registry.ports.hub) }, data, lanAccess, {
+      target: lanTarget,
+      status: async permitted => {
+        const rows = await listeners();
+        return Promise.all(permitted.map(async id => {
+          const { label, status } = await describe(id, rows);
+          return { id, label, status, available: status === 'ready' && Boolean(lanTarget(id)), url: lanPage(id) };
+        }));
+      },
+    });
+    lanServer.on('error', () => {
+      lanError = 'lanListenerFailed';
+      void event('system', 'lan', 'listenerFailed').catch(() => {});
+    });
+    await event('system', 'lan', 'ready');
+  } catch {
+    lanError = 'lanStartupFailed';
+    await event('system', 'lan', 'startupFailed').catch(() => {});
+  }
 }
 async function stop(id) {
   const group = groups.get(id);
@@ -187,6 +253,51 @@ async function copyRelease(id, source) {
     throw rejected('Build ID already belongs to a different package');
   }
   return installed;
+}
+
+async function repair(id, source) {
+  return exclusive([id], 'repair', async () => {
+    const current = await state(id);
+    if (!current) throw rejected('Component is missing');
+    const record = await verifyRelease(source, id).catch(() => { throw rejected('Repair package integrity verification failed'); });
+    if (current.active.buildId !== record.buildId) throw rejected('Repair requires the package for the active build ID');
+    const destination = codeDir(id, record.buildId);
+    const installed = await verifyRelease(destination, id).catch(() => null);
+    if (installed) {
+      if (JSON.stringify(installed) !== JSON.stringify(record)) throw rejected('Build ID already belongs to a different package');
+      return { repaired: false, buildId: record.buildId };
+    }
+    const scratch = destination + '.repair-' + idValue();
+    const damaged = destination + '.damaged-' + idValue();
+    await fs.mkdir(dirname(destination), { recursive: true });
+    let displaced = false;
+    try {
+      await fs.cp(source, scratch, { recursive: true, errorOnExist: true, force: false });
+      await verifyRelease(scratch, id);
+      await stop(id);
+      const previous = await fs.lstat(destination).catch(error => { if (error.code !== 'ENOENT') throw error; });
+      if (previous) {
+        await fs.rename(destination, damaged);
+        displaced = true;
+      }
+      try { await fs.rename(scratch, destination); }
+      catch (error) {
+        if (displaced) await fs.rename(damaged, destination);
+        throw error;
+      }
+      retry.delete(id);
+      if (current.desired === 'running') {
+        try { await start(id, current.active, record); }
+        catch (error) {
+          fail(id, startupReason(error));
+          await event(id, 'repair', 'restartPending');
+          return { repaired: true, buildId: record.buildId, restartPending: true };
+        }
+      }
+      await event(id, 'repair', 'completed');
+      return { repaired: true, buildId: record.buildId };
+    } finally { await fs.rm(scratch, { recursive: true, force: true }); }
+  });
 }
 
 async function preflight(id, candidate, record) {
@@ -319,12 +430,13 @@ async function listBackups() {
   for (const name of dirs.filter(safeId)) {
     const manifest = await fs.readFile(join(backups, name, 'backup.json'), 'utf8').then(JSON.parse).catch(() => null);
     if (manifest?.id === name && typeof manifest.createdAt === 'string' && Array.isArray(manifest.apps)) {
-      found.push({ id: name, createdAt: manifest.createdAt, apps: manifest.apps.map(item => item.id), portable: manifest.format === 2 });
+      found.push({ id: name, createdAt: manifest.createdAt, apps: manifest.apps.map(item => item.id),
+        portable: manifest.format === 2, automatic: manifest.automatic === true });
     }
   }
   return found.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 50);
 }
-async function writeBackup(targets, portable = false) {
+async function writeBackup(targets, portable = false, automatic = false) {
   const id = idValue();
   const stage = join(backups, '.backup-' + id);
   await fs.mkdir(stage, { recursive: true });
@@ -352,15 +464,59 @@ async function writeBackup(targets, portable = false) {
     const config = join(data, 'homehub.json');
     if (await exists(config)) await fs.copyFile(config, join(stage, 'homehub.json'));
     const createdAt = new Date().toISOString();
-    await seal(stage, { id, createdAt, account: account(), apps, format: portable ? 2 : 1 }, 'backup.json');
+    await seal(stage, { id, createdAt, account: account(), apps, format: portable ? 2 : 1,
+      ...(automatic && { automatic: true }) }, 'backup.json');
     await fs.rename(stage, join(backups, id));
-    await event('system', portable ? 'backup-portable' : 'backup', 'completed');
+    await event('system', automatic ? 'backup-auto' : portable ? 'backup-portable' : 'backup', 'completed');
     return { id, createdAt, apps: apps.map(item => item.id), portable };
   } finally { await fs.rm(stage, { recursive: true, force: true }); }
 }
 
+async function scheduleBackup() {
+  if (!automaticPolicy || automaticRunning || nextBackupCheck > Date.now() || shuttingDown) return;
+  nextBackupCheck = Date.now() + 60000;
+  automaticRunning = true;
+  try {
+    const [{ date: latest } = {}] = await automaticBackups(backups);
+    const next = latest && latest + automaticPolicy.intervalHours * 3600000;
+    if (next > Date.now()) {
+      backupScheduler = { status: 'scheduled', nextAt: new Date(next).toISOString() };
+      return;
+    }
+    if (await freeMiB(data) < automaticPolicy.minimumFreeMiB) {
+      backupScheduler = { status: 'insufficientSpace' };
+      return;
+    }
+    // Let installations and other maintenance finish before starting the snapshot.
+    if ([...busy.values()].some(action => action !== 'reconcile') || !(await Promise.all(ids.map(state))).some(Boolean)) {
+      nextBackupCheck = Date.now() + 5000;
+      return;
+    }
+    await exclusive(ids, 'backup-auto', async () => {
+      backupScheduler = { status: 'running' };
+      const saved = await writeBackup(ids, false, true);
+      const removed = await pruneAutomatic(backups, automaticPolicy.keep, id => restoring.has(id));
+      backupScheduler = { status: 'scheduled', lastBackupId: saved.id, removed: removed.length,
+        nextAt: new Date(Date.parse(saved.createdAt) + automaticPolicy.intervalHours * 3600000).toISOString() };
+    });
+  } catch {
+    backupScheduler = { status: 'failed' };
+    await event('system', 'backup-auto', 'failed').catch(() => {});
+  } finally { automaticRunning = false; }
+}
+
 async function restore(id, backupId, portable = false) {
   if (!safeId(backupId)) throw rejected('Invalid backup ID');
+  restoring.set(backupId, (restoring.get(backupId) || 0) + 1);
+  try { return await restoreBackup(id, backupId, portable); }
+  finally {
+    const remaining = restoring.get(backupId) - 1;
+    if (remaining) restoring.set(backupId, remaining);
+    else restoring.delete(backupId);
+  }
+}
+
+async function restoreBackup(id, backupId, portable) {
   const directory = join(backups, backupId);
   const record = await verify(directory, 'backup.json', entry =>
     entry.id === backupId && entry.format === (portable ? 2 : 1) && Array.isArray(entry.apps))
@@ -481,17 +637,41 @@ async function dreameShortcuts(sourceId) {
 
 async function dispatch(command, args, mode) {
   const [id, value, third, fourth] = args;
-  if (mode === 'web' && (!['status', 'events', 'backups', 'start', 'stop', 'restart', 'backup', 'rollback', 'restore'].includes(command) ||
-      (id === 'hub' && command !== 'backup') || (id === 'all' && command === 'restore'))) throw rejected('Forbidden');
+  const webActions = ['start', 'stop', 'restart', 'backup', 'rollback', 'restore'];
+  const webAllowed = (action, target) => webActions.includes(action) &&
+    (target !== 'hub' || action === 'backup') && (target !== 'all' || action === 'backup');
+  if (mode === 'web' && !['status', 'events', 'backups', 'operations', 'queue-operation', 'support'].includes(command) &&
+      !webAllowed(command, id)) throw rejected('Forbidden');
   switch (command) {
     case 'ping': return { supervisor: true };
     case 'status': return status();
+    case 'support': return support();
+    case 'lan-status': return lanStatus();
+    case 'lan-account':
+      if (!lanAccess) throw rejected('LAN account storage is unavailable');
+      try { return await lanAccess.update(id, value, third, fourth); }
+      catch (error) {
+        throw rejected(/^(Use lan-account|Invalid LAN role|LAN account not found)/.test(error.message) ?
+          error.message : 'LAN account operation failed');
+      }
     case 'events': return events();
+    case 'operations':
+      if (!maintenance) throw rejected('Maintenance operations journal is unavailable');
+      if (id && !safeId(id)) throw rejected('Invalid operation ID');
+      return maintenance.get(id);
+    case 'queue-operation':
+      if (!maintenance || shuttingDown) throw rejected('Maintenance operations are unavailable');
+      if (!webAllowed(id, value) || (!ids.includes(value) && value !== 'all') ||
+          (id === 'restore' ? !safeId(third) : third !== undefined)) throw rejected('Invalid maintenance operation');
+      return maintenance.enqueue(id, args.slice(1));
     case 'backups': return listBackups();
     case 'dreame-shortcuts': return dreameShortcuts(id);
     case 'shutdown':
-      if ([...busy.values()].some(value => value !== 'reconcile')) throw rejected('Component is busy');
+      if (maintenance?.pending() || [...busy.values()].some(value => value !== 'reconcile')) throw rejected('Component is busy');
       shuttingDown = true;
+      lanAccess?.shutdown();
+      lanServer?.close();
+      lanServer?.closeAllConnections();
       while (busy.size) await delay(100);
       await Promise.allSettled(ids.map(stop));
       setTimeout(() => process.exit(0), 120);
@@ -510,6 +690,7 @@ async function dispatch(command, args, mode) {
   switch (command) {
     case 'install':
     case 'update': return update(id, resolve(value), command === 'update');
+    case 'repair': return repair(id, resolve(value));
     case 'start':
     case 'stop':
     case 'restart': return change(id, command);
@@ -520,6 +701,17 @@ async function dispatch(command, args, mode) {
 }
 
 await init();
+try {
+  automaticPolicy = backupPolicy(await optional(join(data, 'backup-policy.json'), null));
+  if (automaticPolicy) backupScheduler = { status: 'waiting' };
+} catch {
+  backupScheduler = { status: 'invalidPolicy' };
+  await event('system', 'backup-auto', 'invalidPolicy').catch(() => {});
+}
+maintenance = await operations(stateDir, (action, args) => dispatch(action, args, 'web')).catch(async () => {
+  await event('system', 'operations', 'journalUnavailable').catch(() => {});
+  return null;
+});
 for (const id of ids) {
   const transaction = await pendingTransaction(id);
   if (!transaction) continue;
@@ -534,7 +726,9 @@ await new Promise((resolve, reject) => {
   server.once('error', reject);
   server.listen(pipe, resolve);
 });
+await startLan();
 while (!shuttingDown) {
+  void scheduleBackup();
   await supervisorTick().catch(() => {});
   await delay(2500);
 }

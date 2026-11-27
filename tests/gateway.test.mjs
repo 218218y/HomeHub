@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { request } from 'node:https';
+import { promises as fs } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import { gatewayAccess, gatewaySettings } from '../platform/gateway-access.mjs';
+import { listenGateway } from '../platform/gateway.mjs';
+import { testCertificate } from './tls-fixture.mjs';
+
+test('LAN settings accept only private addresses and bounded private subnets', () => {
+  const value = { enabled: true, address: '192.168.1.20', hostname: 'homehub.home.arpa', port: 38738, subnets: ['192.168.1.0/24'] };
+  const settings = gatewaySettings(value, [38732]);
+  assert.equal(settings.accepts('192.168.1.31'), true);
+  assert.equal(settings.accepts('192.168.2.1'), false);
+  assert.equal(settings.accepts('127.0.0.1'), false);
+  for (const edit of [{ address: '0.0.0.0' }, { address: '127.0.0.1' }, { port: 38732 },
+    { subnets: ['0.0.0.0/0'] }, { subnets: ['192.168.1.30/24'] }, { hostname: 'test.local@attacker.invalid' }]) {
+    assert.throws(() => gatewaySettings({ ...value, ...edit }, [38732]));
+  }
+});
+
+test('HTTPS portal isolates permissions, relays streams, and revokes open connections', { timeout: 30000 }, async t => {
+  const root = fileURLToPath(new URL('../.test-state/', import.meta.url));
+  await fs.mkdir(root, { recursive: true });
+  const directory = await fs.mkdtemp(join(root, 'lan-'));
+  const ca = await testCertificate(directory);
+  const access = await gatewayAccess(directory);
+  const viewer = await access.update('set', 'viewer', 'view', 'camera,switcher,climate');
+  const operator = await access.update('set', 'operator', 'control', 'switcher');
+  const calls = [];
+  const upstream = createServer((req, res) => {
+    calls.push({ method: req.method, url: req.url, headers: req.headers });
+    if (req.url === '/') {
+      res.writeHead(200, { 'Content-Type': 'text/html', 'Set-Cookie': ['tadiran_climate_session=abc_123; Path=/', 'alien=token'] });
+      return res.end('<a href="/assets/app.js">Go</a>');
+    }
+    if (req.url === '/api/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      return res.write('data: update\n\n');
+    }
+    if (req.headers.range) {
+      res.writeHead(206, { 'Content-Type': 'video/mp4', 'Content-Range': 'bytes 4-7/8', 'Accept-Ranges': 'bytes' });
+      return res.end('clip');
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"ok":true}');
+  });
+  const peers = new Set();
+  upstream.on('upgrade', (req, socket) => {
+    peers.add(socket);
+    socket.on('close', () => peers.delete(socket));
+    const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+  });
+  upstream.listen(0, '127.0.0.1');
+  await once(upstream, 'listening');
+  const local = 'http://127.0.0.1:' + upstream.address().port;
+  const settings = { address: '127.0.0.1', hostname: 'localhost', port: 0, origin: '', homeOrigin: local,
+    accepts: address => address === '127.0.0.1' };
+  const gateway = await listenGateway(settings, directory, access, {
+    target: () => local,
+    status: async ids => ids.map(id => ({ id, status: 'ready' })),
+  });
+  settings.origin = 'https://localhost:' + gateway.address().port;
+  t.after(() => {
+    access.shutdown();
+    gateway.closeAllConnections();
+    gateway.close();
+    for (const peer of peers) peer.destroy();
+    upstream.closeAllConnections();
+    upstream.close();
+  });
+
+  const send = (path, options = {}) => new Promise((resolve, reject) => {
+    const { method = 'GET', body, headers } = options;
+    const req = request(settings.origin + path, { ca, servername: 'localhost', family: 4, agent: false, method, headers: {
+      ...body && { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) }, ...headers,
+    } }, res => {
+      if (options.streaming) return resolve(res);
+      const chunks = [];
+      res.on('data', chunk => chunks.push(chunk));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString() }));
+      res.on('error', reject);
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+  const login = async ({ name, accessKey }) => {
+    const res = await send('/session', { method: 'POST', body: JSON.stringify({ name, key: accessKey }),
+      headers: { Origin: settings.origin, 'X-HomeHub-LAN': 'portal' } });
+    assert.equal(res.status, 200);
+    assert.match(res.headers['set-cookie'][0], /^__Host-.*; Secure; HttpOnly; SameSite=Strict$/);
+    return res.headers['set-cookie'][0].split(';')[0];
+  };
+  const withSession = cookie => ({ Cookie: cookie, Origin: settings.origin });
+  const app = '/apps/switcher/api/devices/012345/power';
+  const media = '/apps/camera/api/devices/0123456789abcdef01234567/archive/12';
+  assert.equal((await send('/api/v1/status')).status, 401);
+  assert.equal((await send('/', { headers: { Host: 'invalid.local' } })).status, 403);
+  const session = await login(viewer);
+  assert.deepEqual(JSON.parse((await send('/api/v1/status', { headers: withSession(session) })).body).apps.map(app => app.id),
+    ['camera', 'switcher', 'climate']);
+  assert.equal((await send('/apps/dreame/', { headers: withSession(session) })).status, 403);
+  assert.equal((await send('/apps/switcher/api/backup', { headers: withSession(session) })).status, 403);
+  assert.equal((await send('/apps/switcher/api/devices/%252e%252e/state', { headers: withSession(session) })).status, 403);
+  assert.equal((await send(app, { method: 'POST', headers: withSession(session), body: '{}' })).status, 403);
+  const control = await login(operator);
+  assert.equal((await send(app, { method: 'POST', headers: { ...withSession(control), Origin: 'https://other.local' }, body: '{}' })).status, 403);
+  assert.equal(calls.length, 0);
+  assert.equal((await send(app, { method: 'POST', headers: { ...withSession(control), Authorization: 'Bearer discard' }, body: '{}' })).status, 200);
+  assert.equal(calls[0].headers.authorization, undefined);
+  assert.equal(calls[0].headers.cookie, undefined);
+  assert.equal(calls[0].headers.origin, local);
+  const html = await send('/apps/climate/', { headers: withSession(session) });
+  assert.match(html.body, /href="\/apps\/climate\/assets\/app.js"/);
+  assert.deepEqual(html.headers['set-cookie'], ['__Secure-hh-tadiran_climate_session=abc_123; Path=/apps/climate/; Secure; HttpOnly; SameSite=Strict']);
+  const range = await send(media, { headers: { ...withSession(session), Range: 'bytes=4-7' } });
+  assert.equal(range.status, 206);
+  assert.equal(range.headers['content-range'], 'bytes 4-7/8');
+  assert.equal(range.body, 'clip');
+  const stream = await send('/apps/switcher/api/events', { streaming: true, headers: withSession(session) });
+  const [chunk] = await once(stream, 'data');
+  assert.match(chunk.toString(), /data: update/);
+  const websocket = await new Promise((resolve, reject) => {
+    const req = request(settings.origin + '/apps/camera/stream?id=' + '0'.repeat(24), { ca, family: 4, agent: false, headers: {
+      ...withSession(session), Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13',
+      'Sec-WebSocket-Key': randomBytes(16).toString('base64'),
+    } });
+    req.on('upgrade', (_response, socket) => { socket.on('error', reject); resolve(socket); });
+    req.on('response', res => reject(new Error('Expected upgrade, received ' + res.statusCode)));
+    req.on('error', reject);
+    req.end();
+  });
+  stream.on('error', () => {});
+  const closed = Promise.all([new Promise(resolve => stream.once('close', resolve)), once(websocket, 'close')]);
+  await access.update('revoke', 'viewer');
+  await closed;
+  assert.equal((await send('/api/v1/status', { headers: withSession(session) })).status, 401);
+  const database = await fs.readFile(join(directory, 'lan-accounts.json'), 'utf8');
+  assert.equal(database.includes(operator.accessKey), false);
+});

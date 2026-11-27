@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { release, seal } from '../platform/integrity.mjs';
+import { testCertificate } from './tls-fixture.mjs';
 
 const source = fileURLToPath(new URL('..', import.meta.url));
 const distribution = resolve(process.env.HOMEHUB_TEST_DISTRIBUTION || source);
@@ -32,7 +33,7 @@ async function reserve(keys) {
   return ports;
 }
 
-test('Windows release lifecycle in an isolated installation', { timeout: 600000 }, async t => {
+test('Windows release lifecycle in an isolated installation', { timeout: 900000 }, async t => {
   const root = join(source, '.test-state');
   await fs.mkdir(root, { recursive: true });
   const workspace = await fs.mkdtemp(join(root, 'lifecycle-'));
@@ -121,6 +122,80 @@ test('Windows release lifecycle in an isolated installation', { timeout: 600000 
     assert.equal(rejected.status, 403);
   });
   if (!installed) return;
+
+  await t.test('open all five packaged applications through one authenticated HTTPS origin', async () => {
+    assert.equal((await cli('lan-status')).listening, false);
+    const account = await cli('lan-account', 'set', 'local-operator-test', 'view', 'camera');
+    assert.match(account.accessKey, /^[A-Za-z0-9_-]{43}$/);
+    assert.deepEqual(await cli('lan-account', 'list'), [{ name: account.name, role: 'view', apps: ['camera'] }]);
+    assert.deepEqual(await cli('lan-account', 'revoke', account.name), { revoked: account.name });
+    const tls = join(workspace, 'test-lan');
+    await testCertificate(tls);
+    const running = await platform();
+    const { gatewayAccess } = await import(pathToFileURL(join(running, 'gateway-access.mjs')));
+    const { listenGateway } = await import(pathToFileURL(join(running, 'gateway.mjs')));
+    const { lanPage } = await import(pathToFileURL(join(running, 'gateway-policy.mjs')));
+    const access = await gatewayAccess(tls);
+    const credentials = await access.update('set', 'test-view', 'view', 'all');
+    const settings = { address: '127.0.0.1', hostname: 'localhost', port: 0, origin: '', homeOrigin: url,
+      accepts: address => address === '127.0.0.1' };
+    const gateway = await listenGateway(settings, tls, access, {
+      target: name => 'http://127.0.0.1:' + ports[name],
+      status: async names => names.map(name => ({ id: name, label: name, status: 'ready', available: true, url: lanPage(name) })),
+    });
+    settings.origin = 'https://localhost:' + gateway.address().port;
+    let browser;
+    try {
+      const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
+      browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH, headless: true });
+      const page = await browser.newPage({ ignoreHTTPSErrors: true });
+      await page.goto(settings.origin);
+      await page.locator('#account').fill(credentials.name);
+      await page.locator('#key').fill(credentials.accessKey);
+      await page.locator('#login button').click();
+      await page.locator('#apps a').first().waitFor();
+      assert.equal(await page.locator('#apps a').count(), 5);
+      const endpoints = {
+        camera: '/api/cameras', dreame: '/api/v1/session', climate: '/api/overview',
+        lighting: '/api/lighting/overview', switcher: '/api/events',
+      };
+      for (const [name, endpoint] of Object.entries(endpoints)) {
+        const seen = page.waitForResponse(response => response.url() === settings.origin + '/apps/' + name + endpoint &&
+          response.ok(), { timeout: 15000 });
+        await Promise.all([seen, page.goto(settings.origin + lanPage(name), { waitUntil: 'domcontentloaded' })])
+          .catch(error => { throw new Error('LAN application did not load: ' + name + ' ' + endpoint, { cause: error }); });
+        assert.equal(new URL(page.url()).origin, settings.origin);
+      }
+      const blocked = await page.evaluate(async () => (await fetch('/apps/switcher/api/devices/test/power', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+      })).status);
+      assert.equal(blocked, 403);
+      await access.update('revoke', credentials.name);
+      const revoked = await page.request.get(settings.origin + '/api/v1/status', { failOnStatusCode: false });
+      assert.equal(revoked.status(), 401);
+    } finally {
+      await browser?.close();
+      access.shutdown();
+      gateway.closeAllConnections();
+      gateway.close();
+    }
+  });
+
+  await t.test('queue a backup over HTTP and retrieve its durable result independently', async () => {
+    const accepted = await fetch(url + '/api/v1/system/backups', { method: 'POST',
+      headers: { Origin: url, 'X-HomeHub-Client': 'management', Prefer: 'respond-async' } });
+    assert.equal(accepted.status, 202);
+    const job = await accepted.json();
+    assert.equal(accepted.headers.get('location'), '/api/v1/system/operations/' + job.id);
+    await waitFor(async () => !['queued', 'running'].includes((await cli('operations', job.id)).status));
+    const finished = await fetch(url + accepted.headers.get('location')).then(response => response.json());
+    assert.equal(finished.status, 'completed', JSON.stringify(finished));
+    assert.equal((await cli('backups')).some(item => item.id === finished.result.id), true);
+    const support = await fetch(url + '/api/v1/system/support').then(response => response.json());
+    assert.equal(support.apps.length, 6);
+    assert.ok(support.processes.some(process => process.id === 'camera' && process.kind === 'start'));
+    assert.equal(JSON.stringify(support).includes(workspace), false);
+  });
 
   await t.test('copy existing browser preferences across camera origins', async () => {
     const playwright = process.env.PLAYWRIGHT_PATH;

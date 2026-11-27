@@ -75,7 +75,7 @@ function feed(selector, text, empty) {
 const actions = { install: 'התקנה', update: 'עדכון', start: 'הפעלה', stop: 'עצירה', restart: 'הפעלה מחדש',
   backup: 'גיבוי', rollback: 'חזרה לגרסה', restore: 'שחזור', migrate: 'העברה', activate: 'החלפת גרסה',
   preflight: 'בדיקת גרסה', watchdog: 'פיקוח', recovery: 'התאוששות מעדכון',
-  shutdown: 'סגירה', shortcuts: 'שחזור קיצורי Dreame', 'backup-portable': 'גיבוי נייד' };
+  shutdown: 'סגירה', shortcuts: 'שחזור קיצורי Dreame', 'backup-portable': 'גיבוי נייד', 'backup-auto': 'גיבוי אוטומטי' };
 const outcomes = { ready: 'הושלם', completed: 'הושלם', started: 'הופעל', rolledBack: 'הגרסה שוחזרה',
   failed: 'נכשל', startupFailed: 'ההפעלה נכשלה', processExited: 'התהליך נסגר', portConflict: 'הפורט תפוס',
   restartPending: 'הפעלה ממתינה', forced: 'סגירה מאולצת', recovered: 'שוחזר',
@@ -87,7 +87,7 @@ function backupEntry(entry) {
   const detail = document.createElement('details');
   const summary = document.createElement('summary');
   summary.textContent = [date(entry.createdAt), entry.apps.length + ' רכיבים',
-    ...(entry.portable ? ['גיבוי נייד'] : []), entry.id.slice(0, 8)].join(' · ');
+    ...(entry.portable ? ['גיבוי נייד'] : entry.automatic ? ['גיבוי אוטומטי'] : []), entry.id.slice(0, 8)].join(' · ');
   detail.append(summary);
   if (entry.portable) {
     const text = document.createElement('p');
@@ -113,10 +113,10 @@ function backupEntry(entry) {
 
 async function refresh() {
   const current = ++revision;
-  const results = await Promise.allSettled(['status', 'events', 'backups'].map(route =>
+  const results = await Promise.allSettled(['status', 'events', 'backups', 'operations'].map(route =>
     api(route, { signal: AbortSignal.timeout(4500) })));
   if (current !== revision) return;
-  const [status, events, backups] = results;
+  const [status, events, backups, jobs] = results;
   if (status.status === 'fulfilled') {
     services.querySelector('p')?.remove();
     currentApps = status.value.apps;
@@ -133,14 +133,31 @@ async function refresh() {
       return detail;
     }), 'אין גיבויים שמורים.');
   }
+  if (jobs.status === 'fulfilled') {
+    const states = { queued: 'ממתינה', running: 'מתבצעת', completed: 'הושלמה', failed: 'נכשלה', interrupted: 'נקטעה' };
+    feed('#operations', jobs.value.slice(0, 8).map(job => [date(job.queuedAt), actions[job.action],
+      job.args[0], states[job.status], job.id.slice(0, 8)].filter(Boolean).join(' · ')), 'אין משימות תחזוקה.');
+  }
 }
 
 async function post(path, key) {
   busy.add(key);
   feedback.textContent = 'הפעולה מתבצעת…';
   try {
-    const detail = await api(path, { method: 'POST', headers: { 'X-HomeHub-Client': 'management' } });
-    feedback.textContent = detail.id ? 'הגיבוי נשמר. מזהה גיבוי ' + detail.id : 'הפעולה הושלמה.';
+    const job = await api(path, { method: 'POST',
+      headers: { 'X-HomeHub-Client': 'management', Prefer: 'respond-async' },
+      signal: AbortSignal.timeout(10000) });
+    feedback.textContent = 'הפעולה מתבצעת · ' + job.id.slice(0, 8);
+    for (;;) {
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      const detail = await api('operations/' + job.id, { signal: AbortSignal.timeout(6500) });
+      if (detail.status === 'queued' || detail.status === 'running') continue;
+      if (detail.status !== 'completed') throw new Error(detail.status === 'interrupted' ?
+        'הפעולה נקטעה. בדקו את מצב הרכיב ואת היומן.' : 'הפעולה נכשלה. ראו את יומן הפעולות.');
+      feedback.textContent = detail.action === 'backup' && detail.result?.id ?
+        'הגיבוי נשמר. מזהה גיבוי ' + detail.result.id : 'הפעולה הושלמה.';
+      break;
+    }
   } catch (error) { feedback.textContent = error.message; }
   finally { busy.delete(key); await refresh(); }
 }

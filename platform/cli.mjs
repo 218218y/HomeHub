@@ -9,6 +9,7 @@ import { databaseOk, legacySource } from './data.mjs';
 import { listeners } from './processes.mjs';
 import { events, init, state, token } from './state.mjs';
 import { rpc } from './rpc.mjs';
+import { processEvents } from './diagnostics.mjs';
 
 const exec = promisify(execFile);
 const [command, ...args] = process.argv.slice(2);
@@ -86,6 +87,7 @@ try {
     output = { initialized: true };
   } else if (command === 'doctor') output = await doctor();
   else if (command === 'events-offline') output = await events();
+  else if (command === 'process-events') output = await processEvents();
   else if (command === 'url') {
     const { ports } = await loadRegistry();
     output = 'http://127.0.0.1:' + ports.hub + '/';
@@ -96,7 +98,7 @@ try {
     const secret = await token();
     if (command === 'wait' || command === 'wait-hub' || command === 'wait-exit') {
       let failure;
-      const until = Date.now() + (command === 'wait-hub' ? 45000 : 15000);
+      const until = Date.now() + (command === 'wait-exit' ? 20000 : 75000);
       while (Date.now() < until) {
         try {
           const result = await rpc(pipe, secret, command === 'wait-hub' ? 'status' : 'ping', [], 2500);

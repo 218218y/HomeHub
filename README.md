@@ -19,7 +19,7 @@
 | `Manage.cmd rollback switcher` | חזרה לגרסה ולעותק הנתונים הקודמים של Switcher |
 | `Manage.cmd switcher-network` | אימות או יצירה של הכלל הקבוע לגילוי Switcher ברשת הפרטית |
 
-[מדריך תפעול ופיתוח](docs/operations.md) · [חוזה API](docs/api.md) · [דוח אימות](docs/verification.md)
+[מדריך תפעול ופיתוח](docs/operations.md) · [גישה ברשת המקומית](docs/lan.md) · [חוזה API](docs/api.md) · [דוח אימות](docs/verification.md)
 
 ## מבנה
 

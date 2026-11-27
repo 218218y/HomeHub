@@ -1,0 +1,131 @@
+import { request } from 'node:http';
+import { pipeline } from 'node:stream/promises';
+import { cookieValue } from './gateway-access.mjs';
+import { lanPath } from './gateway-policy.mjs';
+
+const inbound = ['accept', 'content-type', 'content-length', 'range', 'if-range'];
+const outbound = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'content-disposition',
+  'retry-after', 'x-camera-download', 'x-camera-start-offset', 'content-security-policy', 'x-frame-options'];
+const sessionValue = /^[A-Za-z0-9_-]{1,128}$/;
+
+function upstreamHeaders(req, target) {
+  const headers = { host: new URL(target.origin).host, 'sec-fetch-site': 'same-origin' };
+  if (req.headers.origin || req.headers.upgrade) headers.origin = target.origin;
+  for (const name of [...inbound, ...target.spec.headers]) {
+    if (typeof req.headers[name] === 'string') headers[name] = req.headers[name];
+  }
+  if (target.spec.cookie) {
+    const value = cookieValue(req.headers, '__Secure-hh-' + target.spec.cookie);
+    if (value && sessionValue.test(value)) headers.cookie = target.spec.cookie + '=' + value;
+  }
+  return headers;
+}
+
+function responseHeaders(source, target, settings) {
+  const headers = {};
+  for (const name of outbound) if (typeof source[name] === 'string') headers[name] = source[name];
+  if (source.location) {
+    const destination = new URL(source.location, target.origin);
+    if (destination.origin === settings.homeOrigin) headers.location = '/';
+    else if (destination.origin === target.origin && destination.pathname.startsWith('/')) {
+      headers.location = lanPath(target.id) + destination.pathname + destination.search + destination.hash;
+    } else throw new Error('Unexpected upstream redirect');
+  }
+  for (const item of source['set-cookie'] || []) {
+    const equal = item.indexOf('=');
+    const name = item.slice(0, equal);
+    const value = item.slice(equal + 1).split(';')[0];
+    if (name === target.spec.cookie && sessionValue.test(value)) {
+      headers['set-cookie'] = '__Secure-hh-' + name + '=' + value +
+        '; Path=' + lanPath(target.id) + '/; Secure; HttpOnly; SameSite=Strict';
+    }
+  }
+  if (headers['content-security-policy']) {
+    headers['content-security-policy'] = headers['content-security-policy'].split(';').map(directive => {
+      const pieces = directive.trim().split(/\s+/).map(value =>
+        value === settings.homeOrigin ? "'self'" : value === target.origin.replace(/^http:/, 'ws:') ?
+          settings.origin.replace(/^https:/, 'wss:') : value);
+      return pieces.join(' ');
+    }).join('; ');
+  }
+  return headers;
+}
+
+export function mountedHtml(html, id) {
+  return html.replace(/\b(href|src)=(["'])(\/(?!\/)[^"']*|http:\/\/127\.0\.0\.1:38732\/)\2/gi,
+    (_, attribute, quote, value) => attribute + '=' + quote +
+      (value.startsWith('/') && value !== '/' ? lanPath(id) + value : '/') + quote);
+}
+
+async function readHtml(response) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response) {
+    size += chunk.length;
+    if (size > 384 * 1024) throw new Error('Unexpected application page size');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+export function forwardHttp(req, res, target, settings, access, session, fail) {
+  if (!access.track(session, res, () => res.destroy())) {
+    fail(429);
+    return;
+  }
+  const upstream = request(target.origin + target.upstream + target.search, {
+    method: req.method, headers: upstreamHeaders(req, target),
+  });
+  res.once('close', () => upstream.destroy());
+  upstream.setTimeout(65000, () => upstream.destroy(new Error('Upstream timed out')));
+  upstream.on('error', () => fail(502));
+  upstream.on('response', async response => {
+    try {
+      const headers = responseHeaders(response.headers, target, settings);
+      const html = /^text\/html\b/i.test(headers['content-type'] || '');
+      delete headers['content-length'];
+      if (!html && response.headers['content-length']) headers['content-length'] = response.headers['content-length'];
+      if (html && req.method !== 'HEAD') {
+        const body = mountedHtml(await readHtml(response), target.id);
+        res.writeHead(response.statusCode, headers).end(body);
+      } else {
+        res.writeHead(response.statusCode, headers);
+        await pipeline(response, res);
+      }
+    } catch { fail(502); }
+  });
+  req.on('error', () => upstream.destroy());
+  req.pipe(upstream);
+}
+
+export function forwardSocket(req, socket, head, target, access, session, fail) {
+  const key = req.headers['sec-websocket-key'];
+  if (req.headers.upgrade?.toLowerCase() !== 'websocket' || req.headers['sec-websocket-version'] !== '13' ||
+      !/^[A-Za-z0-9+/]{22}==$/.test(key || '') || req.headers['sec-websocket-protocol']) {
+    return fail(400);
+  }
+  if (!access.track(session, socket, () => socket.destroy())) return fail(429);
+  const headers = { ...upstreamHeaders(req, target), connection: 'Upgrade', upgrade: 'websocket',
+    'sec-websocket-version': '13', 'sec-websocket-key': key };
+  const upstream = request(target.origin + target.upstream + target.search, { headers, agent: false });
+  socket.once('close', () => upstream.destroy());
+  upstream.on('error', () => fail(502));
+  upstream.setTimeout(8000, () => upstream.destroy(new Error('Upstream timed out')));
+  upstream.on('response', response => { response.resume(); fail(502); });
+  upstream.on('upgrade', (response, peer, upstreamHead) => {
+    const accept = response.headers['sec-websocket-accept'];
+    if (socket.destroyed || !/^[A-Za-z0-9+/]{27}=$/.test(accept || '')) {
+      peer.destroy();
+      return fail(502);
+    }
+    peer.setTimeout(0);
+    socket.once('close', () => peer.destroy());
+    peer.once('close', () => socket.destroy());
+    peer.on('error', () => socket.destroy());
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+    if (upstreamHead.length) socket.write(upstreamHead);
+    if (head.length) peer.write(head);
+    socket.pipe(peer).pipe(socket);
+  });
+  upstream.end();
+}

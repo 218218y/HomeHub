@@ -99,6 +99,22 @@ internal static class Runtime
         if (message.Length > 2000) message = message.Substring(message.Length - 2000);
         MessageBox.Show(message, "HomeHub", MessageBoxButtons.OK, MessageBoxIcon.Error);
     }
+
+    internal static void WriteHostEvent(string entry)
+    {
+        try
+        {
+            var log = Path.Combine(Data, "host.log");
+            if (File.Exists(log) && new FileInfo(log).Length > 64000)
+            {
+                File.Delete(log + ".1");
+                File.Move(log, log + ".1");
+            }
+            File.AppendAllText(log, DateTime.UtcNow.ToString("O") + " " + entry + Environment.NewLine);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
 }
 
 internal static class Launcher
@@ -149,14 +165,16 @@ internal static class Launcher
                     {
                         var platform = Runtime.Platform();
                         var clock = Stopwatch.StartNew();
-                        var start = Runtime.Hidden(Runtime.PowerShell, platform, "-NoProfile", "-NonInteractive",
+                        var native = Path.Combine(platform, "HomeHub-Job.exe");
+                        var start = File.Exists(native) ? Runtime.Hidden(native, platform) :
+                            Runtime.Hidden(Runtime.PowerShell, platform, "-NoProfile", "-NonInteractive",
                             "-ExecutionPolicy", "Bypass", "-File", Path.Combine(platform, "Watch.ps1"),
                             "-InstallRoot", Runtime.Install, "-DataRoot", Runtime.Data);
                         using (var watch = Process.Start(start))
                         {
                             watch.WaitForExit();
                             if (watch.ExitCode == 0) return 0;
-                            WriteHostEvent("Watch exit " + watch.ExitCode);
+                            Runtime.WriteHostEvent("Supervisor host exit " + watch.ExitCode);
                         }
                         if (clock.Elapsed >= TimeSpan.FromMinutes(1)) failures = 0;
                         Thread.Sleep(1000 * (1 << ++failures));
@@ -168,26 +186,11 @@ internal static class Launcher
         }
         catch (Exception error)
         {
-            WriteHostEvent(error.GetType().Name);
+            Runtime.WriteHostEvent(error.GetType().Name);
             return 1;
         }
     }
 
-    private static void WriteHostEvent(string entry)
-    {
-        try
-        {
-            var log = Path.Combine(Runtime.Data, "host.log");
-            if (File.Exists(log) && new FileInfo(log).Length > 64000)
-            {
-                File.Delete(log + ".1");
-                File.Move(log, log + ".1");
-            }
-            File.AppendAllText(log, DateTime.UtcNow.ToString("O") + " " + entry + Environment.NewLine);
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
-    }
 }
 
 internal static class Updater

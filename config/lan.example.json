@@ -1,0 +1,7 @@
+{
+  "enabled": false,
+  "address": "192.168.1.20",
+  "hostname": "homehub.home.arpa",
+  "port": 38738,
+  "subnets": ["192.168.1.0/24"]
+}

@@ -5,6 +5,7 @@ $cargo = Get-Command cargo.exe -ErrorAction SilentlyContinue | Select-Object -Ex
 if (!$cargo) { $cargo = Join-Path $profileDir '.cargo/bin/cargo.exe' }
 if (!(Test-Path -LiteralPath $cargo -PathType Leaf)) { throw 'Install the Rust MSVC toolchain with rustup.' }
 $originalEnvironment = [Environment]::GetEnvironmentVariables('Process')
+$target = 'x86_64-pc-windows-msvc'
 Push-Location (Split-Path $PSScriptRoot)
 try {
     if (!$env:npm_config_cache) { $env:npm_config_cache = Join-Path $env:TEMP 'HomeHub-npm' }
@@ -30,12 +31,20 @@ try {
         }
         npm.cmd test
         if ($LASTEXITCODE) { throw 'Dreame browser tests failed.' }
-        & $cargo test --locked
+        & $cargo test --locked --target $target
         if ($LASTEXITCODE) { throw 'Dreame Rust tests failed.' }
         if ($TestOnly) { return }
     }
-    & $cargo build --release --locked
+    & $cargo build --release --locked --target $target
     if ($LASTEXITCODE) { throw 'Rust build failed' }
+    $engine = Join-Path (Get-Location) "target/$target/release/DreameBridge.exe"
+    $dependencies = & link.exe /dump /dependents $engine
+    if ($LASTEXITCODE -or ($dependencies -match '^\s*(?:vcruntime|msvcp)\w*\.dll\s*$')) {
+        throw 'Dreame still depends on a separately installed Visual C++ runtime.'
+    }
+    $standalone = Join-Path (Get-Location) 'target/release'
+    New-Item -ItemType Directory -Path $standalone -Force | Out-Null
+    Copy-Item -LiteralPath $engine -Destination $standalone -Force
     if ($Package) { & (Join-Path $PSScriptRoot 'package.ps1') }
 } finally {
     foreach ($name in [Environment]::GetEnvironmentVariables('Process').Keys) {

@@ -1,4 +1,5 @@
 const $ = (selector, root = document) => root.querySelector(selector);
+const mount = location.pathname.startsWith('/apps/switcher/') ? '/apps/switcher' : '';
 const panel = $('#panel');
 const panelBody = $('#panel-body');
 const note = $('#notice');
@@ -61,7 +62,7 @@ async function api(path, method = 'GET', body, scope) {
   let response;
   try {
     const timeout = AbortSignal.timeout(16000);
-    response = await fetch('/api/' + path, {
+    response = await fetch(mount + '/api/' + path, {
       method,
       headers: body && { 'Content-Type': 'application/json', 'X-Switcher-Client': 'web' },
       body: body && JSON.stringify(body),
@@ -775,7 +776,7 @@ function checkSummary() {
 }
 document.addEventListener('visibilitychange', checkSummary);
 
-const events = new EventSource('/api/events');
+const events = new EventSource(mount + '/api/events');
 events.onmessage = event => {
   connected = true;
   state = JSON.parse(event.data);

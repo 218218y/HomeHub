@@ -22,7 +22,7 @@ import { CleaningLevels } from './CleaningLevels';
 import { Schedules } from './Schedules';
 import { ObstaclePhotos } from './ObstaclePhotos';
 import { useLiveMap } from './useLiveMap';
-import { ApiError, isReceipt, isSnapshot, prefix, read, readReceipt } from './api';
+import { ApiError, isReceipt, isSnapshot, mount, prefix, read, readReceipt } from './api';
 import { CommandJournal } from './CommandJournal';
 import { CameraDiagnostics } from './CameraDiagnostics';
 import { HardwareValidation } from './HardwareValidation';
@@ -83,7 +83,7 @@ export function App() {
     const abort = new AbortController();
     const refresh = async () => {
       try {
-        const response = await fetch('/health', { cache: 'no-store', signal: AbortSignal.any([abort.signal, AbortSignal.timeout(3000)]) });
+        const response = await fetch(mount + '/health', { cache: 'no-store', signal: AbortSignal.any([abort.signal, AbortSignal.timeout(3000)]) });
         const health = await response.json();
         if (!abort.signal.aborted && response.ok && health.service === 'dreame-bridge') setSupervised(health.supervised);
       } catch { /* The service connection has its own status indicator. */ }
@@ -460,7 +460,7 @@ export function App() {
   </div>;
 
   const brand = <>
-    <a className="home-link" href="http://127.0.0.1:38732/" aria-label={t('home')} title={t('home')}>
+    <a className="home-link" href={mount ? '/' : 'http://127.0.0.1:38732/'} aria-label={t('home')} title={t('home')}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M9 21v-8h6v8"/></svg>
     </a>
     <a className="brand" href="#" onClick={event => { event.preventDefault(); setPage('control'); }}>

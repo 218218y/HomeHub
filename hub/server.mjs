@@ -75,16 +75,26 @@ const server = createServer(async (req, res) => {
       return json(res, 200, { apiVersion: 1, apps: result.apps.map(({ id, label, url }) => ({ id, label, url })) });
     }
     if (get && path === '/api/v1/system/events') return json(res, 200, await call('events', []));
+    if (get && path === '/api/v1/system/support') return json(res, 200, await call('support', []));
     if (get && path === '/api/v1/system/backups') return json(res, 200, await call('backups', []));
+    const operation = /^\/api\/v1\/system\/operations(?:\/([a-f0-9]{32}))?$/.exec(path);
+    if (get && operation) {
+      const detail = await call('operations', operation[1] ? [operation[1]] : []);
+      return json(res, detail ? 200 : 404, detail || { error: 'notFound' });
+    }
     const action = /^\/api\/v1\/system\/apps\/(camera|dreame|climate|lighting|switcher)\/(start|stop|restart|rollback)$/.exec(path);
     const restore = /^\/api\/v1\/system\/backups\/([a-f0-9]{32})\/(camera|dreame|climate|lighting|switcher)\/restore$/.exec(path);
     if (req.method === 'POST' && (action || restore || path === '/api/v1/system/backups')) {
       if (req.headers.origin !== origin || req.headers['x-homehub-client'] !== 'management') {
         return json(res, 403, { error: 'forbidden' });
       }
-      const result = action ? await call(action[2], [action[1]], 120000)
-        : restore ? await call('restore', [restore[2], restore[1]], 120000)
-        : await call('backup', ['all'], 120000);
+      const command = action ? [action[2], action[1]] : restore ? ['restore', restore[2], restore[1]] : ['backup', 'all'];
+      if (req.headers.prefer === 'respond-async') {
+        const job = await call('queue-operation', command);
+        res.setHeader('Location', '/api/v1/system/operations/' + job.id);
+        return json(res, 202, job);
+      }
+      const result = await call(command[0], command.slice(1), 120000);
       return json(res, 200, result);
     }
     if (!get || !Object.hasOwn(routes, path)) return json(res, 404, { error: 'notFound' });

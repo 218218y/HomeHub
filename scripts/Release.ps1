@@ -6,4 +6,4 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 & "$PSScriptRoot/Build.ps1" -Component all
-& "$PSScriptRoot/Package.ps1" -OutputDirectory $OutputDirectory -SigningThumbprint $SigningThumbprint -TimestampServer $TimestampServer
+& "$PSScriptRoot/Package.ps1" -OutputDirectory $OutputDirectory -SigningThumbprint $SigningThumbprint -TimestampServer $TimestampServer -TestCleanWindows

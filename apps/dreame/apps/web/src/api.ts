@@ -2,7 +2,8 @@ import type { MapPreference, Receipt, ReceiptRecord, Snapshot } from '../../../p
 import { receiptRecordStatuses, receiptStatuses } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 
-export const prefix = '/api/v1';
+export const mount = location.pathname.startsWith('/apps/dreame/') ? '/apps/dreame' : '';
+export const prefix = mount + '/api/v1';
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: TextKey) { super(message); }

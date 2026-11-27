@@ -144,7 +144,9 @@ const server = createServer(async (req, res) => {
     if (path === '/health/live') return send(res, 200, 'application/json', JSON.stringify({ service: 'camera-hub' }));
     if (path === '/health') return send(res, 200, 'application/json', JSON.stringify({ ...await serviceHealth(), preflight }));
     if (path === '/assets/runtime.js') {
-      return send(res, 200, 'text/javascript', 'export const home = ' + JSON.stringify(home) + ';');
+      return send(res, 200, 'text/javascript',
+        "export const mount = new URL('../', import.meta.url).pathname.slice(0, -1);\n" +
+        'export const home = mount ? location.origin : ' + JSON.stringify(home) + ';\n');
     }
     if (path === '/') {
       res.writeHead(302, { ...securityHeaders, Location: home + '/' }).end();

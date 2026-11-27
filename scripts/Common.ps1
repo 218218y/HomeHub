@@ -219,22 +219,79 @@ function StartHomeHubSupervisor {
     }
     InvokeHomeHub 'wait' | Out-Null
 }
-function EnableHomeHubStartup {
+function TestHomeHubStartupConflicts {
     $legacy = @(Get-ScheduledTask | Where-Object {
         $_.State -ne 'Disabled' -and $_.TaskName -match '^(Camera Hub|Home Lighting|Tadiran|Switcher|Dreame (Web )?Control)'
     })
     if ($legacy.Count) { throw 'Enabled legacy startup tasks found. Review Manage.cmd doctor before enabling HomeHub startup.' }
+    $legacyServices = @(Get-Service -Name 'TadiranClimate','HomeLighting' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Status -ne 'Stopped' -or $_.StartType -eq 'Automatic' })
+    if ($legacyServices.Count) { throw 'Legacy device services are running or set to automatic. Review Manage.cmd doctor.' }
+}
+function GetHomeHubStartupTask {
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    Get-ScheduledTask -TaskName "HomeHub $sid" -TaskPath '\' -ErrorAction SilentlyContinue
+}
+function NewHomeHubStartupDefinition([ValidateSet('personal','boot')][string]$Mode, [string]$Sid) {
     $launcher = Join-Path $InstallRoot 'scripts/Manage.ps1'
     $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" supervise -CustomInstallRoot "{1}" -CustomDataRoot "{2}"' -f $launcher,$InstallRoot,$DataRoot
     $native = Join-Path $InstallRoot 'HomeHub.exe'
     if (Test-Path -LiteralPath $native) {
-        $action = New-ScheduledTaskAction -Execute $native -Argument ('--supervise "{0}" "{1}"' -f $InstallRoot,$DataRoot)
+        $action = New-ScheduledTaskAction -Execute $native -Argument ('--supervise "{0}" "{1}"' -f $InstallRoot,$DataRoot) -WorkingDirectory $InstallRoot
     } else { $action = New-ScheduledTaskAction -Execute $PowerShellExe -Argument $arguments }
-    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $sid
-    $principal = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Limited
-    $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-    Register-ScheduledTask -TaskName "HomeHub $sid" -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+    if ($Mode -eq 'boot') {
+        if (!(Test-Path -LiteralPath $native -PathType Leaf)) { throw 'Install the current HomeHub launcher before enabling boot startup.' }
+        $trigger = New-ScheduledTaskTrigger -AtStartup
+        $trigger.Delay = 'PT30S'
+        $principal = New-ScheduledTaskPrincipal -UserId $Sid -LogonType Password -RunLevel Limited
+    } else {
+        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $Sid
+        $principal = New-ScheduledTaskPrincipal -UserId $Sid -LogonType Interactive -RunLevel Limited
+    }
+    $options = @{ MultipleInstances='IgnoreNew'; ExecutionTimeLimit=[TimeSpan]::Zero; RestartCount=3
+        RestartInterval=(New-TimeSpan -Minutes 1); AllowStartIfOnBatteries=$true; DontStopIfGoingOnBatteries=$true
+        StartWhenAvailable=$true }
+    $settings = New-ScheduledTaskSettingsSet @options
+    New-ScheduledTask -Action $action -Trigger $trigger -Principal $principal -Settings $settings
+}
+function EnableHomeHubStartup([switch]$ReplaceBoot) {
+    TestHomeHubStartupConflicts
+    $task = GetHomeHubStartupTask
+    if (!$ReplaceBoot -and $task -and [string]$task.Principal.LogonType -eq 'Password') {
+        if ($task.State -eq 'Disabled') { Enable-ScheduledTask -InputObject $task | Out-Null }
+        return
+    }
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    Register-ScheduledTask -TaskName "HomeHub $sid" -TaskPath '\' -InputObject (NewHomeHubStartupDefinition personal $sid) -Force | Out-Null
+}
+function EnableHomeHubBootStartup {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+    if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'Run this command in a Windows PowerShell window opened as Administrator under the same HomeHub Windows account.'
+    }
+    if ($InstallRoot -ne (Join-Path $env:LOCALAPPDATA 'Programs\HomeHub') -or $DataRoot -ne (Join-Path $env:LOCALAPPDATA 'HomeHub')) {
+        throw 'Boot startup requires the standard installation path for the current Windows account.'
+    }
+    TestHomeHubStartupConflicts
+    VerifyPlatform $Platform | Out-Null
+    $definition = NewHomeHubStartupDefinition boot $identity.User.Value
+    $credential = Get-Credential -UserName $identity.Name -Message 'Enter the Windows account password to start HomeHub before sign-in.'
+    if (!$credential -or $credential.UserName -ne $identity.Name) { throw 'Use the Windows account that owns this HomeHub installation.' }
+    try {
+        $options = @{ TaskName="HomeHub $($identity.User.Value)"; TaskPath='\'; InputObject=$definition
+            User=$identity.Name; Password=$credential.GetNetworkCredential().Password; Force=$true }
+        Register-ScheduledTask @options | Out-Null
+    } finally {
+        if ($options) { $options.Remove('Password') }
+        $credential.Password.Dispose()
+    }
+    $task = GetHomeHubStartupTask
+    if (!$task -or [string]$task.Principal.LogonType -ne 'Password' -or [string]$task.Principal.RunLevel -ne 'Limited' -or
+        @($task.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskBootTrigger' }).Count -ne 1) {
+        if ($task) { Disable-ScheduledTask -InputObject $task | Out-Null }
+        throw 'Windows did not apply the expected HomeHub boot startup settings.'
+    }
 }
 function EnableHomeHubCameraNetwork {
     VerifyPlatform $Platform | Out-Null

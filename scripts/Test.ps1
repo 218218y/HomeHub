@@ -17,6 +17,10 @@ foreach ($id in $targets) {
                 & $NodeBinary --check $file.FullName
                 if ($LASTEXITCODE) { throw "Syntax check failed for $($file.Name)." }
             }
+            if ($id -eq 'platform') {
+                & $NodeBinary --test "$root/tests/gateway.test.mjs" "$root/tests/maintenance.test.mjs"
+                if ($LASTEXITCODE) { throw 'Platform behavior tests failed.' }
+            }
         }
         'camera' {
             & $NodeBinary --test "$source/tests/*.test.mjs"

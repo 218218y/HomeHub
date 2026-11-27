@@ -1,6 +1,7 @@
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
-const API = '/api/lighting';
+const mount = location.pathname.startsWith('/apps/lighting/') ? '/apps/lighting' : '';
+const API = mount + '/api/lighting';
 const zone = 'Asia/Jerusalem';
 const ON = { main_power: true, ambient_power: true };
 const OFF = { main_power: false, ambient_power: false };
@@ -42,7 +43,7 @@ let messageTimer;
 let sessionRefresh;
 function renewSession() {
   if (!sessionRefresh) {
-    sessionRefresh = fetch('/', { cache: 'no-store', signal: AbortSignal.timeout(5000) })
+    sessionRefresh = fetch(mount + '/', { cache: 'no-store', signal: AbortSignal.timeout(5000) })
       .then(response => {
         if (!response.ok) throw new Error('שירות התאורה אינו זמין');
       }).finally(() => { sessionRefresh = null; });
@@ -616,7 +617,9 @@ async function connect(renew = false) {
   try {
     if (renew) await renewSession();
     if (socket) return;
-    const next = new WebSocket('ws://' + location.host + '/api/events');
+    const events = new URL(mount + '/api/events', location.origin);
+    events.protocol = events.protocol === 'https:' ? 'wss:' : 'ws:';
+    const next = new WebSocket(events);
     socket = next;
     next.onmessage = event => {
       serviceConnected = true;

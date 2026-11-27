@@ -1,4 +1,5 @@
 import { attachZoom } from './video-zoom.js';
+import { mount } from './runtime.js';
 
 export const cameraErrors = {
   cameraBusy: 'המצלמה מטפלת בבקשה נוספת. נסו שוב בעוד רגע.',
@@ -44,7 +45,7 @@ export function recordingConnection(claim = () => {}) {
       const controller = new AbortController();
       const current = connection = { id, controller };
       claim(group);
-      const path = '/api/devices/' + id + '/session?view=' + owner + '&mode=archive';
+      const path = mount + '/api/devices/' + id + '/session?view=' + owner + '&mode=archive';
       const released = () => { if (connection === current) close(); };
       return current.ready = checked(fetch(path, { signal: controller.signal })).then(response => {
         void response.text().catch(() => {}).finally(released);

@@ -1,5 +1,6 @@
 import { cameraErrors as errors, checked, recordingConnection, recordingPlayer } from './recording-player.js';
 import { adjacentClip, archiveTimeline, coveringClip, localParts, localSeconds } from './archive-timeline.js';
+import { mount } from './runtime.js';
 
 export function bindMove(camera) {
   const pad = camera.pad;
@@ -14,7 +15,7 @@ export function bindMove(camera) {
     status.textContent = 'שולח פקודת תנועה…';
     try {
       const query = '?view=' + camera.owner;
-      await checked(fetch('/api/devices/' + camera.id + '/step' + query, {
+      await checked(fetch(mount + '/api/devices/' + camera.id + '/step' + query, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'step' },
         body: JSON.stringify({ direction }),
@@ -155,7 +156,7 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
       if (active.archivePaused) query.set('view', active.owner);
       else if (active.features.direct) query.set('view', await connection.open(active.id, active.features.group));
       if (selection !== operation) return;
-      const path = '/api/devices/' + active.id + '/archive/' + clip.start;
+      const path = mount + '/api/devices/' + active.id + '/archive/' + clip.start;
       if (continuous) query.set('continuous', '1');
       void player.play(clip, path + '?' + query, offset, active.features.direct ? () => reopenArchive(active) : undefined);
     } catch (error) {
@@ -321,7 +322,7 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
       if (active.archivePaused) query.set('view', active.owner);
       else if (active.features.direct) query.set('view', await connection.open(active.id, active.features.group));
       request.signal.throwIfAborted();
-      const lookup = () => checked(fetch('/api/devices/' + active.id + '/archive?' + query, { signal: request.signal }));
+      const lookup = () => checked(fetch(mount + '/api/devices/' + active.id + '/archive?' + query, { signal: request.signal }));
       let response;
       try {
         response = await lookup();

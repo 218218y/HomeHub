@@ -25,8 +25,10 @@ export type Diagnostic = {
   networks: { name: string; ip: string; broadcast: string }[];
 };
 
+export const mount = location.pathname.startsWith('/apps/climate/') ? '/apps/climate' : '';
+
 export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
-  const response = await fetch('/api' + path, {
+  const response = await fetch(mount + '/api' + path, {
     method, headers: { 'X-Climate-Client': 'web', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
     body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(45_000),
   });

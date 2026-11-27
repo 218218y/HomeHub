@@ -25,20 +25,21 @@ internal static class Setup
         if (args.Length > 0)
         {
             var uninstall = args.Contains("--uninstall");
+            var repair = args.Contains("--repair");
             var quiet = args.Contains("--quiet");
             var selection = args.SingleOrDefault(arg => arg.StartsWith("--components=", StringComparison.Ordinal));
             var selected = selection == null ? Apps : selection.Substring("--components=".Length)
                 .Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
-            if (selected.Any(app => !Apps.Contains(app)) || args.Any(arg => arg != "--uninstall" &&
+            if ((uninstall && repair) || selected.Any(app => !Apps.Contains(app)) || args.Any(arg => arg != "--uninstall" && arg != "--repair" &&
                 arg != "--quiet" && arg != "--switcher-lan" && arg != "--autostart" && arg != selection)) return 2;
             if (!quiet && uninstall && MessageBox.Show("להסיר את HomeHub ולשמור את נתוני הבית?",
                 "HomeHub", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return 0;
-            try { Apply(selected, uninstall, args.Contains("--switcher-lan"), args.Contains("--autostart")); return 0; }
+            try { Apply(selected, uninstall, repair, args.Contains("--switcher-lan"), args.Contains("--autostart")); return 0; }
             catch (Exception error) { LogSetupError(error); if (!quiet) Runtime.Report(error); return 1; }
         }
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        using (var form = new Form { Text = "התקנת HomeHub", Width = 450, Height = 350,
+        using (var form = new Form { Text = "התקנת HomeHub", Width = 450, Height = 380,
             StartPosition = FormStartPosition.CenterScreen, RightToLeft = RightToLeft.Yes,
             FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false })
         {
@@ -50,31 +51,33 @@ internal static class Setup
             for (var i = 0; i < Apps.Length; i++) options.Items.Add(names[i], true);
             var network = new CheckBox { Text = "אישור גילוי Switcher ברשת הפרטית", Checked = true, AutoSize = true };
             var startup = new CheckBox { Text = "הפעלה בכניסה ל־Windows", AutoSize = true };
+            var repair = new CheckBox { Text = "תיקון גרסה מותקנת מתוך החבילה הזו", AutoSize = true };
             var install = new Button { Text = "התקנה או עדכון", AutoSize = true };
             var status = new Label { AutoSize = true };
-            controls.Controls.AddRange(new Control[] { options, network, startup, install, status });
+            controls.Controls.AddRange(new Control[] { options, network, startup, repair, install, status });
             form.Controls.Add(controls);
             form.FormClosing += (sender, e) => { if (!install.Enabled) e.Cancel = true; };
             install.Click += async (sender, e) => {
-                install.Enabled = options.Enabled = network.Enabled = startup.Enabled = false;
+                install.Enabled = options.Enabled = network.Enabled = startup.Enabled = repair.Enabled = false;
                 status.Text = "ההתקנה מתבצעת…";
                 var selected = options.CheckedIndices.Cast<int>().Select(index => Apps[index]).ToArray();
                 var allowNetwork = network.Checked;
                 var enableStartup = startup.Checked;
+                var repairInstalled = repair.Checked;
                 try
                 {
-                    await Task.Run(() => Apply(selected, false, allowNetwork, enableStartup));
-                    status.Text = "ההתקנה הושלמה. אפשר לפתוח את HomeHub משולחן העבודה.";
+                    await Task.Run(() => Apply(selected, false, repairInstalled, allowNetwork, enableStartup));
+                    status.Text = repairInstalled ? "התיקון הושלם." : "ההתקנה הושלמה. אפשר לפתוח את HomeHub משולחן העבודה.";
                 }
                 catch (Exception error) { LogSetupError(error); status.Text = "ההתקנה נכשלה."; Runtime.Report(error); }
-                finally { install.Enabled = options.Enabled = network.Enabled = startup.Enabled = true; }
+                finally { install.Enabled = options.Enabled = network.Enabled = startup.Enabled = repair.Enabled = true; }
             };
             Application.Run(form);
         }
         return 0;
     }
 
-    private static void Apply(IEnumerable<string> selected, bool uninstall, bool network, bool autostart)
+    private static void Apply(IEnumerable<string> selected, bool uninstall, bool repair, bool network, bool autostart)
     {
         var stage = Path.Combine(Path.GetTempPath(), "HomeHub-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(stage);
@@ -93,6 +96,11 @@ internal static class Setup
                 return;
             }
             var components = String.Join(",", new[] { "hub" }.Concat(selected));
+            if (repair)
+            {
+                Runtime.Run(Runtime.Script(bundle, "Repair", components));
+                return;
+            }
             var options = new List<string> { components, "-PackagesOnly", "-RefreshPlatform" };
             if (network) options.Add("-ConfigureSwitcherNetwork");
             if (autostart) options.Add("-AutoStart");

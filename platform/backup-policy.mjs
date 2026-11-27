@@ -1,0 +1,56 @@
+import { promises as fs } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { optional, safeId } from './paths.mjs';
+import { verify } from './integrity.mjs';
+
+export function backupPolicy(value) {
+  if (value === null) return null;
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      Object.keys(value).some(key => !['enabled', 'intervalHours', 'keep', 'minimumFreeMiB'].includes(key)) ||
+      typeof value.enabled !== 'boolean') throw new Error('Invalid automatic backup policy');
+  if (!value.enabled) return null;
+  const { intervalHours, keep, minimumFreeMiB } = value;
+  if (!Number.isInteger(intervalHours) || intervalHours < 1 || intervalHours > 720 ||
+      !Number.isInteger(keep) || keep < 2 || keep > 30 ||
+      !Number.isInteger(minimumFreeMiB) || minimumFreeMiB < 128 || minimumFreeMiB > 102400) {
+    throw new Error('Invalid automatic backup interval, retention or free space');
+  }
+  return { intervalHours, keep, minimumFreeMiB };
+}
+
+export async function automaticBackups(root) {
+  const directories = await fs.readdir(root, { withFileTypes: true }).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return [];
+  });
+  const records = [];
+  for (const directory of directories.filter(entry => entry.isDirectory() && safeId(entry.name))) {
+    const manifest = await optional(join(root, directory.name, 'backup.json'), null).catch(() => null);
+    if (manifest?.id === directory.name && manifest.format === 1 && manifest.automatic === true &&
+        Number.isFinite(Date.parse(manifest.createdAt))) records.push({ id: manifest.id, date: Date.parse(manifest.createdAt) });
+  }
+  return records.sort((left, right) => right.date - left.date || left.id.localeCompare(right.id));
+}
+
+export async function freeMiB(path) {
+  const stats = await fs.statfs(path, { bigint: true });
+  return Number(stats.bavail * stats.bsize / (1024n * 1024n));
+}
+
+export async function pruneAutomatic(root, keep, inUse) {
+  const records = await automaticBackups(root);
+  const removed = [];
+  if (records.length <= keep) return removed;
+  const base = await fs.realpath(root);
+  for (const { id } of records.slice(keep)) {
+    if (inUse(id)) continue;
+    const target = join(root, id);
+    if (!(await fs.lstat(target)).isDirectory() || dirname(await fs.realpath(target)) !== base) continue;
+    const verified = await verify(target, 'backup.json', manifest =>
+      manifest.id === id && manifest.format === 1 && manifest.automatic === true).catch(() => null);
+    if (!verified || inUse(id)) continue;
+    await fs.rm(target, { recursive: true });
+    removed.push(id);
+  }
+  return removed;
+}

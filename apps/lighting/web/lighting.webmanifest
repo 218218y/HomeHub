@@ -1,1 +1,1 @@
-{"name":"תאורה","short_name":"תאורה","lang":"he","dir":"rtl","start_url":"/","scope":"/","display":"standalone","theme_color":"#15191a","background_color":"#15191a","icons":[{"src":"/lamp.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]}
+{"name":"תאורה","short_name":"תאורה","lang":"he","dir":"rtl","start_url":"./","scope":"./","display":"standalone","theme_color":"#15191a","background_color":"#15191a","icons":[{"src":"./lamp.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]}

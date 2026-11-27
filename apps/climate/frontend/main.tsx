@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { CalendarClock, CirclePower, Download, Fan, LayoutGrid, List, Moon, Plus, Power, Radar, RefreshCw, Search, Settings2, Snowflake, Sun, Upload, Wind, X, Zap } from 'lucide-react';
-import { api, clock, status, type Action, type Device, type Diagnostic, type Display, type Group, type Overview, type Result, type Schedule } from './api';
+import { api, clock, mount, status, type Action, type Device, type Diagnostic, type Display, type Group, type Overview, type Result, type Schedule } from './api';
 import { DeviceCard, DeviceControl, Modal } from './Controls';
 import { ActionFields, ScheduleEditor, Schedules } from './Schedules';
 import './style.css';
@@ -44,7 +44,9 @@ function App() {
     let timer = 0;
     const connect = () => {
       if (closed) return;
-      socket = new WebSocket(`ws://${location.host}/api/events`);
+      const events = new URL(mount + '/api/events', location.origin);
+      events.protocol = events.protocol === 'https:' ? 'wss:' : 'ws:';
+      socket = new WebSocket(events);
       socket.onmessage = e => {
         if (closed) return;
         setData(JSON.parse(e.data));
@@ -55,7 +57,7 @@ function App() {
         if (closed) return;
         setConnected(false);
         timer = window.setTimeout(async () => {
-          await fetch('/', { cache: 'no-store', signal: AbortSignal.timeout(4000) }).catch(() => undefined);
+          await fetch(mount + '/', { cache: 'no-store', signal: AbortSignal.timeout(4000) }).catch(() => undefined);
           connect();
         }, delay);
         delay = Math.min(10_000, delay * 2);
@@ -165,7 +167,7 @@ function App() {
   return <>
     <header className="topbar"><div className="shell top-inner">
       <div className="brand">
-        <a href="http://127.0.0.1:38732/" className="home-link" aria-label="דף הבית" title="דף הבית">
+        <a href={mount ? '/' : 'http://127.0.0.1:38732/'} className="home-link" aria-label="דף הבית" title="דף הבית">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M9 21v-8h6v8"/></svg>
         </a>
         <h1>בקרת אקלים</h1>
@@ -303,7 +305,7 @@ function Settings({ data, display, scan, scanning, edit, fail, restore, remove }
       <button className="secondary" onClick={() => display({ ...defaultDisplay, network: data.display.network })}>איפוס העדפות תצוגה</button>
     </article><article className="plain-card"><h2>שירות מקומי וגיבוי</h2><p>{details ? `גרסה ${details.version} · שעון ישראל` : 'טוען פרטי שירות…'}</p>
       <div className="row-actions"><button className="secondary" onClick={diagnostics}><Download size={17} />דוח אבחון</button>
-        <a className="secondary" href="/api/backup"><Download size={17} />ייצוא גיבוי</a>
+        <a className="secondary" href={mount + '/api/backup'}><Download size={17} />ייצוא גיבוי</a>
         <label className="secondary upload"><Upload size={17} />ייבוא גיבוי<input type="file" accept="application/json,.json" onChange={async e => {
           const file = e.target.files?.[0]; e.target.value = ''; if (!file) return;
           try { restore(JSON.parse(await file.text())); } catch { fail(new Error('קובץ הגיבוי אינו תקין')); }
