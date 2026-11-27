@@ -14,6 +14,7 @@ const devices = new Map();
 const storageKey = 'camera-hub.layout.v1';
 const columnOptions = new Set(['auto', '1', '2', '3', '4']);
 const streamTimeout = 22000;
+const archiveReturnTimeout = 7500;
 const policies = new Set(['balanced', 'keep', 'economy']);
 const defaultPreferences = () => ({ columns: 'auto', order: [], large: new Set(), policy: 'balanced', volume: 100,
   resumeSelection: false, selected: new Set(), layouts: [] });
@@ -35,11 +36,14 @@ let modulePromise;
 let moduleAttempt = 0;
 let archiveGroup;
 let archiveLiveId;
+let reviewedCamera;
 let hiddenTimer;
 let backgroundPaused = false;
 let catalogOrder = [];
 let otherArchives = new Set();
 const archive = createArchive(byId('camera-archive'), camera => {
+  if (!camera && reviewedCamera?.wanted && !reviewedCamera.player) reviewedCamera.returningFromArchive = true;
+  reviewedCamera = camera;
   archiveGroup = camera?.features.group;
   archiveLiveId = camera?.native && camera.live ? camera.id : undefined;
   claimArchive(archiveGroup);
@@ -245,10 +249,14 @@ function updatePlaybackTimer(camera) {
     camera.streamTimer = undefined;
   } else if (!camera.streamTimer) {
     const player = camera.player;
+    // A separate live connection can stall while the camera leaves SD playback.
+    // Give the first connection one early retry, then use the usual timeout.
+    const timeout = camera.returningFromArchive ? archiveReturnTimeout : streamTimeout;
+    camera.returningFromArchive = false;
     camera.streamTimer = setTimeout(() => {
       camera.streamTimer = undefined;
       if (isDisplayed(camera)) recoverPlayback(camera, player);
-    }, streamTimeout);
+    }, timeout);
   }
 }
 
@@ -468,6 +476,7 @@ function setWanted(camera, wanted, retry = false) {
     camera.recoveryBlocked = false;
     camera.error = undefined;
     if (!wanted) {
+      camera.returningFromArchive = false;
       camera.useWebRTC = false;
       if (soundId === camera.id) soundId = undefined;
       camera.preview?.remove();
