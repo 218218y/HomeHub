@@ -693,6 +693,12 @@ func serveSession(session *stream.Session, model string, channel uint32, review 
 		select {
 		case cmd, ok := <-commands:
 			if !ok {
+				// Closing an archive viewer also closes stdin. End playback
+				// before dropping the camera transport, including when a
+				// cancel command is still waiting for its drain interval.
+				if playing != nil || !cancelPending.IsZero() {
+					_ = session.StopPlayback()
+				}
 				return
 			}
 			switch cmd.Operation {
