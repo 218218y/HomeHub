@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import { resolve, join } from 'node:path';
+import { isAbsolute, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const runtime = fileURLToPath(new URL('.', import.meta.url));
@@ -38,13 +38,15 @@ export async function registry() {
   const settings = await optional(join(data, 'homehub.json'), {});
   const overrides = settings.ports || {};
   const ports = { ...defaults.ports, ...overrides };
-  if (Object.keys(settings).some(key => key !== 'ports') ||
+  const engine = settings.go2rtcExecutable;
+  if ((engine !== undefined && (typeof engine !== 'string' || !isAbsolute(engine))) ||
+      Object.keys(settings).some(key => key !== 'ports' && key !== 'go2rtcExecutable') ||
       Object.keys(overrides).some(key => !Object.hasOwn(defaults.ports, key)) ||
       Object.values(ports).some(port => !Number.isInteger(port) || port < 1024 || port > 65535) ||
       new Set(Object.values(ports)).size !== Object.keys(ports).length) {
     throw new Error('Invalid or conflicting HomeHub ports');
   }
-  return { ...defaults, ports };
+  return { ...defaults, ports, go2rtc: { ...defaults.go2rtc, executable: engine } };
 }
 export const codeDir = (id, build) => join(install, 'releases', id, build);
 export const generation = (id, name) => join(data, 'apps', id, name);

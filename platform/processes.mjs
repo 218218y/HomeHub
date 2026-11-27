@@ -1,10 +1,11 @@
 import { spawn, execFile } from 'node:child_process';
 import { createServer } from 'node:net';
 import { promises as fs } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
-import { ffprobePath, local, pipe } from './paths.mjs';
+import { exists, ffprobePath, install, local, pipe } from './paths.mjs';
+import { sha256 } from './integrity.mjs';
 import { ensureCameraConfig } from './data.mjs';
 
 const exec = promisify(execFile);
@@ -47,6 +48,22 @@ function launch(executable, args, env, cwd) {
   return child;
 }
 
+async function engineExecutable(spec, releaseDir) {
+  const managed = join(install, 'tools', 'go2rtc', spec.sha256, spec.entry);
+  const executable = spec.executable || managed;
+  if (!spec.executable && !await exists(managed)) {
+    const temporary = managed + '.' + crypto.randomUUID() + '.tmp';
+    await fs.mkdir(dirname(managed), { recursive: true });
+    try {
+      await fs.copyFile(join(releaseDir, spec.entry), temporary);
+      if (await sha256(temporary) !== spec.sha256) throw new Error('Engine digest differs from the pinned release');
+      await fs.rename(temporary, managed);
+    } finally { await fs.rm(temporary, { force: true }); }
+  }
+  if (await sha256(executable) !== spec.sha256) throw new Error('Engine digest differs from the pinned release');
+  return executable;
+}
+
 export async function stopGroup(id, group) {
   if (!group) return;
   const children = [group.app, group.engine].filter(Boolean);
@@ -75,13 +92,14 @@ export async function startGroup(id, registry, release, directory, dataDir, hubT
   let args = [];
   if (spec.adapter === 'node') args = [entry];
   if (id === 'camera') {
+    const executable = await engineExecutable(go2rtc, directory);
     const { config, localConfig } = await ensureCameraConfig(dataDir, ports);
     Object.assign(env, {
       CAMERA_DATA_DIR: dataDir, CAMERA_HUB_PORT: port, CAMERA_GO2RTC_CONFIG: config,
       CAMERA_GO2RTC_PORT: String(ports.go2rtc), HOMEHUB_PORT: String(ports.hub),
       CAMERA_FFPROBE: await ffprobePath(),
     });
-    group.engine = launch(join(directory, go2rtc.entry), ['-c', config, '-c', localConfig], env, dataDir);
+    group.engine = launch(executable, ['-c', config, '-c', localConfig], env, dataDir);
   } else if (id === 'dreame') {
     Object.assign(env, { DREAME_PORT: port, DREAME_DATA_DIR: dataDir, DREAME_WEB_DIR: join(directory, 'dist') });
   } else if (id === 'hub') {
