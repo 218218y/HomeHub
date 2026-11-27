@@ -30,7 +30,7 @@ class NativeTimer(Model):
     minutes: int | None = Field(default=None, strict=True, ge=1, le=60)
 
 
-def service_lifespan(data):
+def service_lifespan(data, *, preflight=False):
     @asynccontextmanager
     async def lifespan(app):
         data.parent.mkdir(parents=True, exist_ok=True)
@@ -45,7 +45,7 @@ def service_lifespan(data):
                                is_shutdown=lambda action: action.keys() <= OFF.keys() | {"transition_ms"} and
                                all(action.get(key) is value for key, value in OFF.items()),
                                resolve_action=controller.resolve_action)
-            app.state.workers = [
+            app.state.workers = [] if preflight else [
                 Worker("scheduler", engine.run, 5, controller.changed),
                 Worker("device_monitor", controller.loop, 45, controller.changed),
             ]

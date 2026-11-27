@@ -27,6 +27,7 @@ if ($Operation -eq 'autostart') {
     return
 }
 if ($Operation -eq 'camera-network') { EnableHomeHubCameraNetwork; return }
+if ($Operation -eq 'switcher-network') { EnableHomeHubSwitcherNetwork; return }
 if ($Operation -eq 'open') {
     StartHomeHubSupervisor
     $url = InvokeHomeHub 'wait-hub'

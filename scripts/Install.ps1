@@ -1,8 +1,9 @@
 [CmdletBinding()]
-param([string]$Component = 'all', [switch]$AutoStart, [switch]$PackagesOnly)
+param([string]$Component = 'all', [switch]$AutoStart, [switch]$PackagesOnly, [switch]$RefreshPlatform,
+      [switch]$ConfigureSwitcherNetwork)
 . "$PSScriptRoot/Common.ps1"
 $ids = @('hub','camera','dreame','climate','lighting','switcher')
-$target = if ($Component -eq 'all') { $ids } elseif ($Component -ne 'platform') { @($Component.ToLowerInvariant()) }
+$target = if ($Component -eq 'all') { $ids } elseif ($Component -ne 'platform') { @($Component.ToLowerInvariant().Split(',')) }
 foreach ($id in $target) { if ($ids -notcontains $id) { throw "Unknown component $id." } }
 if (!$PackagesOnly -and (Test-Path -LiteralPath "$PSScriptRoot/Build.ps1")) {
     foreach ($id in @('platform') + @($target)) {
@@ -14,6 +15,10 @@ if (!$PackagesOnly -and (Test-Path -LiteralPath "$PSScriptRoot/Build.ps1")) {
 }
 foreach ($id in $target) { PackagePath $id | Out-Null }
 InstallPlatform
+if ($ConfigureSwitcherNetwork -and $target -contains 'switcher') {
+    EnableHomeHubSwitcherNetwork (PackagePath 'switcher')
+}
+if ($RefreshPlatform) { UpdatePlatform }
 if ($Component -eq 'platform') { return }
 StartHomeHubSupervisor
 $failed = @()

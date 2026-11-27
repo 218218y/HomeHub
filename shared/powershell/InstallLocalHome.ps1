@@ -8,3 +8,13 @@ function Install-LocalHomePackage([string]$Python, [string]$WorkDirectory) {
     & $Python -m pip install $staging
     if ($LASTEXITCODE) { throw 'Could not install the shared local_home package.' }
 }
+
+function Test-HomeHubPython([string]$Python, [string]$Project) {
+    Push-Location $Project
+    try {
+        & $Python -m pip install httpx==0.28.1
+        if ($LASTEXITCODE) { throw 'Could not install Python test dependencies.' }
+        & $Python -m unittest discover -s tests
+        if ($LASTEXITCODE) { throw 'Python application tests failed.' }
+    } finally { Pop-Location }
+}

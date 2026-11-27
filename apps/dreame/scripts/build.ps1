@@ -1,4 +1,4 @@
-param([switch] $Package)
+param([switch] $Package, [switch] $TestOnly, [switch] $RunTests)
 $ErrorActionPreference = 'Stop'
 $profileDir = [Environment]::GetFolderPath('UserProfile')
 $cargo = Get-Command cargo.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
@@ -22,6 +22,17 @@ try {
         foreach ($name in 'LOCALAPPDATA','APPDATA','USERPROFILE','TEMP','TMP','CARGO_HOME','RUSTUP_HOME') {
             [Environment]::SetEnvironmentVariable($name, $originalEnvironment[$name], 'Process')
         }
+    }
+    if ($RunTests -or $TestOnly) {
+        if (!$env:DREAME_TEST_BROWSER) {
+            $edge = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft/Edge/Application/msedge.exe'
+            if (Test-Path -LiteralPath $edge) { $env:DREAME_TEST_BROWSER = $edge }
+        }
+        npm.cmd test
+        if ($LASTEXITCODE) { throw 'Dreame browser tests failed.' }
+        & $cargo test --locked
+        if ($LASTEXITCODE) { throw 'Dreame Rust tests failed.' }
+        if ($TestOnly) { return }
     }
     & $cargo build --release --locked
     if ($LASTEXITCODE) { throw 'Rust build failed' }

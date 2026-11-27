@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([ValidatePattern('^\.update-[0-9a-f]{32}$')][string]$StageName, [string]$BundleDirectory)
+param([ValidatePattern('^\.update-[0-9a-f]{32}$')][string]$StageName, [string]$BundleDirectory, [switch]$TestOnly, [switch]$RunTests)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -15,7 +15,7 @@ try {
     if (!$held) { throw 'Another lighting build is already in progress.' }
     if ($BundleDirectory) { $release = [IO.Path]::GetFullPath($BundleDirectory) }
     elseif ($StageName) { $release = Join-Path $release $StageName }
-    else {
+    elseif (!$TestOnly) {
         $exe = Join-Path $release 'HomeLighting\HomeLighting.exe'
         if (Get-Process -Name HomeLighting -ErrorAction SilentlyContinue | Where-Object Path -eq $exe) {
             throw 'The portable release is running. Use Update.cmd to update it.'
@@ -29,6 +29,10 @@ try {
     & $python -m pip install -r (Join-Path $root 'requirements.txt') pyinstaller==6.22.3 pywin32==312
     if ($LASTEXITCODE) { throw 'Could not install build dependencies.' }
     Install-LocalHomePackage $python $work
+    if ($RunTests -or $TestOnly) {
+        Test-HomeHubPython $python $root
+        if ($TestOnly) { return }
+    }
     $version = & $python -c "import sys; sys.path.insert(0, sys.argv[1]); from run import VERSION; print(VERSION)" $root
     if ($LASTEXITCODE) { throw 'Could not read the application version.' }
     $arguments = @('--noconfirm', '--onedir', '--name', 'HomeLighting', '--paths', $root,

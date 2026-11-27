@@ -2,7 +2,8 @@
 param(
     [string] $SourceDirectory,
     [string] $RuntimeDirectory,
-    [switch] $Rollback
+    [switch] $Rollback,
+    [switch] $TestOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -140,6 +141,7 @@ try {
         $env:CGO_ENABLED = '0'
         & go test -mod=readonly ./cmd/... ./internal/...
         if ($LASTEXITCODE -ne 0) { throw 'Camera device tool tests failed.' }
+        if ($TestOnly) { return }
         & go build -mod=readonly -trimpath -buildvcs=false -o 'camera-device.exe' ./cmd/camera-hub
         if ($LASTEXITCODE -ne 0) { throw 'Could not build the camera device tool.' }
         $go2rtcModule = & go list -m -f '{{.Dir}}' github.com/AlexxIT/go2rtc

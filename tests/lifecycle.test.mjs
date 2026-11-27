@@ -32,7 +32,7 @@ async function reserve(keys) {
   return ports;
 }
 
-test('Windows release lifecycle in an isolated installation', { timeout: 300000 }, async t => {
+test('Windows release lifecycle in an isolated installation', { timeout: 600000 }, async t => {
   const root = join(source, '.test-state');
   await fs.mkdir(root, { recursive: true });
   const workspace = await fs.mkdtemp(join(root, 'lifecycle-'));
@@ -40,6 +40,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 300000 
   const install = join(workspace, 'install');
   const legacy = join(workspace, 'legacy');
   const env = { ...process.env, HOMEHUB_DATA: data, HOMEHUB_INSTALL: install,
+    HOMEHUB_TEST_LOCAL_ONLY: '1',
     LOCALAPPDATA: legacy, ProgramData: join(workspace, 'legacy-system') };
   const expected = ['hub', 'camera', 'dreame', 'climate', 'lighting', 'switcher'];
   const ports = await reserve([...expected, 'go2rtc', 'rtsp', 'webrtc']);
@@ -61,6 +62,16 @@ test('Windows release lifecycle in an isolated installation', { timeout: 300000 
     return JSON.parse(stdout);
   };
   const status = async name => (await cli('status')).apps.find(app => app.id === name);
+  const usesSwitcherExecutable = async expected => {
+    const { processId } = await status('switcher');
+    assert.ok(Number.isInteger(processId));
+    const { stdout } = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      "(Get-CimInstance Win32_Process -Filter 'ProcessId = " + processId +
+      "').ExecutablePath -eq $env:HOMEHUB_EXPECTED_EXE"], {
+      env: { ...env, HOMEHUB_EXPECTED_EXE: expected }, windowsHide: true,
+    });
+    return stdout.trim() === 'True';
+  };
   const state = async name => JSON.parse(await fs.readFile(join(data, 'state', name + '.json'), 'utf8'));
   const database = async (statement, write = false) => {
     const pointer = await state('switcher');
@@ -113,7 +124,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 300000 
 
   await t.test('copy existing browser preferences across camera origins', async () => {
     const playwright = process.env.PLAYWRIGHT_PATH;
-    if (!playwright) return t.diagnostic('PLAYWRIGHT_PATH was empty; browser check skipped');
+    assert.ok(playwright, 'PLAYWRIGHT_PATH must point to the Playwright ESM entry');
     const { chromium } = await import(pathToFileURL(playwright));
     const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH, headless: true });
     try {
@@ -130,6 +141,12 @@ test('Windows release lifecycle in an isolated installation', { timeout: 300000 
       await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
       assert.equal(await page.evaluate(() => localStorage.getItem('camera-hub.layout.v1')), '{"columns":"3"}');
     } finally { await browser.close(); }
+  });
+
+  await t.test('check the GUI launcher against the running installation', async () => {
+    const { stdout, stderr } = await exec(join(install, 'HomeHub.exe'), ['--check'], { cwd: workspace, env, windowsHide: true });
+    assert.equal(stdout, '');
+    assert.equal(stderr, '');
   });
 
   await t.test('recover a crash without restarting other services', async () => {
@@ -167,23 +184,90 @@ test('Windows release lifecycle in an isolated installation', { timeout: 300000 
   });
 
   await t.test('update one component, snapshot SQLite with WAL, roll back and restore', async () => {
+    await waitFor(async () => (await status('switcher')).status === 'ready');
     const old = await status('switcher');
     const hub = await status('hub');
+    const stableExecutable = join(install, 'tools', 'switcher', 'current', 'SwitcherLocal.exe');
+    assert.equal(await usesSwitcherExecutable(stableExecutable), true);
+    assert.equal(await fetch('http://127.0.0.1:' + ports.switcher + '/health')
+      .then(response => response.json()).then(health => health.discovery), 'disabled');
     const fixture = 'CREATE TABLE IF NOT EXISTS homehub_acceptance (value TEXT); ';
     await database(fixture + "INSERT INTO homehub_acceptance VALUES ('before-update');", true);
     const candidate = await variant('switcher');
     await cli('update', 'switcher', candidate.folder);
     assert.equal((await status('switcher')).active.buildId, candidate.buildId);
+    assert.equal(await usesSwitcherExecutable(stableExecutable), true);
     assert.equal(await database('SELECT value FROM homehub_acceptance'), 'before-update');
     await database("UPDATE homehub_acceptance SET value='after-update';", true);
     const { id: backup } = await cli('backup', 'all');
     await cli('rollback', 'switcher');
     assert.equal((await status('switcher')).active.buildId, old.active.buildId);
+    assert.equal(await usesSwitcherExecutable(stableExecutable), true);
     assert.equal(await database('SELECT value FROM homehub_acceptance'), 'before-update');
     await cli('restore', 'switcher', backup);
     assert.equal(await database('SELECT value FROM homehub_acceptance'), 'after-update');
+    const beforeCodeOnly = await status('switcher');
+    await cli('rollback', 'switcher', 'code-only');
+    assert.equal((await status('switcher')).active.buildId, beforeCodeOnly.previous.buildId);
+    assert.equal(await database('SELECT value FROM homehub_acceptance'), 'after-update');
+    assert.equal(await usesSwitcherExecutable(stableExecutable), true);
     assert.equal((await status('hub')).processId, hub.processId);
-    assert.equal((await cli('backups'))[0].id, backup);
+    assert.ok((await cli('backups')).some(item => item.id === backup));
+  });
+
+  await t.test('preserve Dreame shortcuts when updating a stopped component, with backup and recovery', async () => {
+    await cli('stop', 'dreame');
+    const prior = await state('dreame');
+    const source = join(data, 'apps', 'dreame', prior.active.generation, 'room-shortcuts');
+    const name = 'c3e66cca-71ac-4de7-be93-1e54ec48b1d7/42.json';
+    const bytes = '[{"name":"Test shortcut"}]';
+    await fs.mkdir(join(source, name, '..'), { recursive: true });
+    await fs.writeFile(join(source, name), bytes);
+    const candidate = await variant('dreame');
+    await cli('update', 'dreame', candidate.folder);
+    const current = await state('dreame');
+    const active = join(data, 'apps', 'dreame', current.active.generation, 'room-shortcuts', name);
+    assert.equal(current.desired, 'stopped');
+    assert.equal(await fs.readFile(active, 'utf8'), bytes);
+    const point = await cli('backup', 'dreame');
+    assert.equal(await fs.readFile(join(data, 'backups', point.id, 'dreame', 'room-shortcuts', name), 'utf8'), bytes);
+    await fs.unlink(active);
+    assert.equal((await cli('dreame-shortcuts')).find(item => item.id === prior.active.generation).files, 1);
+    assert.deepEqual(await cli('dreame-shortcuts', prior.active.generation), { recovered: 1 });
+    const restored = await state('dreame');
+    assert.equal(await fs.readFile(join(data, 'apps', 'dreame', restored.active.generation, 'room-shortcuts', name), 'utf8'), bytes);
+    await cli('start', 'dreame');
+  });
+
+  await t.test('recover an unresponsive process and leave a responsive degraded process running', async () => {
+    const control = join(workspace, 'test-health.json');
+    const candidate = await variant('hub', async folder => {
+      const file = join(folder, 'server.mjs');
+      const source = await fs.readFile(file, 'utf8');
+      const anchor = "if (get && path === '/health') {";
+      assert.ok(source.includes(anchor));
+      await fs.writeFile(file, source.replace(anchor, anchor + String.raw`
+        const { pid, mode } = await readFile(${JSON.stringify(control)}, 'utf8').then(JSON.parse).catch(() => ({}));
+        if (pid === process.pid && mode === 'hang') return;
+        if (pid === process.pid && mode === 'unready') {
+          return json(res, 503, { service: 'homehub', processId: process.pid, version: process.env.HOMEHUB_RELEASE_VERSION });
+        }
+      `));
+    });
+    await cli('update', 'hub', candidate.folder);
+    const hub = await status('hub');
+    const switcher = await status('switcher');
+    await fs.writeFile(control, JSON.stringify({ pid: hub.processId, mode: 'unready' }));
+    await waitFor(async () => (await status('hub')).status === 'degraded');
+    await delay(8500);
+    assert.equal((await status('hub')).processId, hub.processId);
+    assert.equal((await status('hub')).liveness, true);
+    await fs.writeFile(control, JSON.stringify({ pid: hub.processId, mode: 'hang' }));
+    await waitFor(async () => {
+      const next = await status('hub');
+      return next.status === 'ready' && next.processId !== hub.processId;
+    });
+    assert.equal((await status('switcher')).processId, switcher.processId);
   });
 
   await t.test('reject corrupt and unbootable builds and recover after activation failure', async () => {
@@ -223,6 +307,37 @@ test('Windows release lifecycle in an isolated installation', { timeout: 300000 
     assert.equal((await status('camera')).desired, 'stopped');
   });
 
+  await t.test('recover an interrupted update after the supervisor is terminated', async () => {
+    const prior = await state('hub');
+    const journal = join(data, 'state', 'hub.transaction.json');
+    await fs.writeFile(journal, JSON.stringify({
+      from: prior.active,
+      candidate: { buildId: id(), generation: id() },
+      at: new Date().toISOString(),
+    }));
+    const before = await cli('status');
+    process.kill(before.supervisorProcessId);
+    await waitFor(async () => {
+      const next = await cli('status').catch(() => null);
+      return next && before.supervisorProcessId !== next.supervisorProcessId &&
+        next.apps.find(app => app.id === 'hub').status === 'ready';
+    });
+    assert.deepEqual(await state('hub'), prior);
+    await assert.rejects(fs.access(journal), { code: 'ENOENT' });
+    assert.ok((await cli('events')).some(item => item.id === 'hub' &&
+      item.action === 'recovery' && item.outcome === 'previousStateKept'));
+  });
+
+  let portable;
+  await t.test('create a portable backup containing independently verifiable code and data', async () => {
+    await waitFor(async () => (await status('switcher')).status === 'ready');
+    await database("CREATE TABLE homehub_portable_marker (value TEXT); INSERT INTO homehub_portable_marker VALUES ('portable');", true);
+    portable = await cli('backup-portable', 'switcher');
+    const directory = join(data, 'backups', portable.id);
+    assert.equal((await release(join(directory, 'platform'), 'platform')).id, 'platform');
+    assert.equal((await release(join(directory, 'releases/switcher'), 'switcher')).buildId, (await state('switcher')).active.buildId);
+  });
+
   await t.test('migrate a legacy SQLite database without modifying the source', async () => {
     const oldData = join(legacy, 'SwitcherLocal');
     const oldDb = join(oldData, 'switcher.sqlite3');
@@ -235,10 +350,10 @@ test('Windows release lifecycle in an isolated installation', { timeout: 300000 
       const newWorkspace = await fs.mkdtemp(join(root, 'migration-'));
       env.HOMEHUB_INSTALL = join(newWorkspace, 'install');
       env.HOMEHUB_DATA = join(newWorkspace, 'data');
-      const readNode = async cmd => {
+      const readNode = async (cmd, ...args) => {
         const key = (await fs.readFile(join(env.HOMEHUB_INSTALL, 'platform.active'), 'utf8')).trim();
         const runtime = join(env.HOMEHUB_INSTALL, 'runtime', key);
-        const { stdout } = await exec(join(runtime, 'node.exe'), ['--no-warnings', join(runtime, 'cli.mjs'), cmd], {
+        const { stdout } = await exec(join(runtime, 'node.exe'), ['--no-warnings', join(runtime, 'cli.mjs'), cmd, ...args], {
           cwd: newWorkspace, env, windowsHide: true,
         });
         return JSON.parse(stdout);
@@ -254,6 +369,21 @@ test('Windows release lifecycle in an isolated installation', { timeout: 300000 
           db.exec("UPDATE homehub_acceptance SET value='new';");
           assert.equal(seed.prepare('SELECT value FROM homehub_acceptance').get().value, 'legacy');
         } finally { db.close(); }
+        if (portable) {
+          // Remove only the synthetic installation pointer and retain its data to test a missing component.
+          await readNode('stop', 'switcher');
+          await fs.unlink(join(env.HOMEHUB_DATA, 'state/switcher.json'));
+          const imported = join(env.HOMEHUB_DATA, 'backups', portable.id);
+          await fs.mkdir(join(imported, '..'), { recursive: true });
+          await fs.cp(join(data, 'backups', portable.id), imported, { recursive: true });
+          const restored = await readNode('restore-portable', 'all', portable.id);
+          assert.deepEqual(restored.restored, ['switcher']);
+          const pointer = JSON.parse(await fs.readFile(join(env.HOMEHUB_DATA, 'state/switcher.json'), 'utf8'));
+          assert.equal(pointer.desired, 'stopped');
+          const restoredDb = new DatabaseSync(join(env.HOMEHUB_DATA, 'apps', 'switcher', pointer.active.generation, 'switcher.sqlite3'));
+          try { assert.equal(restoredDb.prepare('SELECT value FROM homehub_portable_marker').get().value, 'portable'); }
+          finally { restoredDb.close(); }
+        }
       } finally {
         await readNode('shutdown').catch(() => {});
         await readNode('wait-exit').catch(() => {});

@@ -1,9 +1,31 @@
 import asyncio
 import logging
+import os
+from contextlib import suppress
+from pathlib import Path
 from time import monotonic, time
 
 
 LOG = logging.getLogger(__name__)
+
+
+async def serve_managed(server):
+    stop_file = os.environ.get("HOMEHUB_STOP_FILE")
+    if not stop_file:
+        return await server.serve()
+
+    async def watch_stop():
+        while not Path(stop_file).is_file():
+            await asyncio.sleep(0.3)
+        server.should_exit = True
+
+    watcher = asyncio.create_task(watch_stop())
+    try:
+        await server.serve()
+    finally:
+        watcher.cancel()
+        with suppress(asyncio.CancelledError):
+            await watcher
 
 
 class Worker:

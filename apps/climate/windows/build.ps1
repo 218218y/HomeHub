@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([ValidatePattern('^\.update-[0-9a-f]{32}$')][string]$StageName, [string]$BundleDirectory)
+param([ValidatePattern('^\.update-[0-9a-f]{32}$')][string]$StageName, [string]$BundleDirectory, [switch]$TestOnly, [switch]$RunTests)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 . "$project/../../shared/powershell/InstallLocalHome.ps1"
@@ -26,6 +26,10 @@ try {
     & $python -m pip install -r requirements.txt pyinstaller==6.22.3
     CheckExit
     Install-LocalHomePackage $python (Join-Path $project 'build')
+    if ($RunTests -or $TestOnly) {
+        Test-HomeHubPython $python $project
+        if ($TestOnly) { return }
+    }
     $version = & $python -c 'from backend.app import VERSION; print(VERSION)'
     CheckExit
     & npm.cmd ci --prefer-offline --no-audit --no-fund

@@ -27,6 +27,9 @@ export async function seal(root, record, manifest = 'release.json') {
   await write(join(root, manifest), { ...record, files });
 }
 export async function verify(root, manifest, check) {
+  if (!(await fs.lstat(root)).isDirectory() || !(await fs.lstat(join(root, manifest))).isFile()) {
+    throw new Error('Invalid manifest path');
+  }
   const record = await read(join(root, manifest));
   if (!check(record) || !record.files || typeof record.files !== 'object') throw new Error('Invalid manifest');
   const list = (await fileList(root)).filter(name => name !== manifest);

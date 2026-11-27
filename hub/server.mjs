@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { rpc } from './rpc.mjs';
+import { managedShutdown, preflight } from './managed-http.mjs';
 
 const port = Number(process.env.HOMEHUB_PORT || 38732);
 const origin = 'http://127.0.0.1:' + port;
@@ -40,7 +41,7 @@ function call(command, args, timeout = 10000) {
   return rpc(process.env.HOMEHUB_PIPE, process.env.HOMEHUB_WEB_TOKEN, command, args, timeout);
 }
 
-createServer(async (req, res) => {
+const server = createServer(async (req, res) => {
   const get = req.method === 'GET' || req.method === 'HEAD';
   let url;
   try { url = new URL(req.url, origin); }
@@ -59,8 +60,10 @@ createServer(async (req, res) => {
     if (get && path === '/health') {
       return json(res, 200, {
         service: 'homehub', processId: process.pid, version: process.env.HOMEHUB_RELEASE_VERSION || '1.0.0',
+        preflight,
       });
     }
+    if (preflight) return json(res, 403, { error: 'preflight' });
     if (get && path.startsWith('/cameras') && pageRequests.has(path)) {
       const destination = path.startsWith('/cameras/recordings') ? '/cameras/recordings/' : '/cameras/';
       return redirect(res, cameraOrigin + destination + url.search);
@@ -95,4 +98,6 @@ createServer(async (req, res) => {
   } catch {
     return json(res, 503, { error: 'unavailable' });
   }
-}).listen(port, '127.0.0.1');
+});
+managedShutdown(server);
+server.listen(port, '127.0.0.1');

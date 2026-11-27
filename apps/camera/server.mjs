@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import { createDeviceService } from './device-service.mjs';
 import { cameraPresentation, presentationInput, saveCameraPresentation } from './camera-presentation.mjs';
+import { managedShutdown, preflight } from './managed-http.mjs';
 
 const host = '127.0.0.1';
 const port = Number(process.env.CAMERA_HUB_PORT || 38737);
@@ -127,6 +128,7 @@ const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, origin);
     const path = url.pathname;
+    if (preflight && (req.method !== 'GET' || !['/health/live', '/health'].includes(path))) return send(res, 403);
     if (await deviceService.handle(req, res, url)) return;
     const presentation = /^\/api\/cameras\/([0-9a-f]{24})\/presentation$/.exec(path);
     if (presentation && req.method === 'PATCH') {
@@ -140,7 +142,7 @@ const server = createServer(async (req, res) => {
     }
     if (!['GET', 'HEAD'].includes(req.method)) return send(res, 405);
     if (path === '/health/live') return send(res, 200, 'application/json', JSON.stringify({ service: 'camera-hub' }));
-    if (path === '/health') return send(res, 200, 'application/json', JSON.stringify(await serviceHealth()));
+    if (path === '/health') return send(res, 200, 'application/json', JSON.stringify({ ...await serviceHealth(), preflight }));
     if (path === '/assets/runtime.js') {
       return send(res, 200, 'text/javascript', 'export const home = ' + JSON.stringify(home) + ';');
     }
@@ -186,6 +188,7 @@ function rejectUpgrade(socket, status) {
 }
 
 server.on('upgrade', async (req, socket, head) => {
+  if (preflight) return socket.destroy();
   let upstream;
   let peer;
   socket.on('error', () => socket.destroy());
@@ -257,4 +260,5 @@ server.on('upgrade', async (req, socket, head) => {
   upstream.end();
 });
 
+managedShutdown(server, deviceService.drain);
 server.listen(port, host, () => process.stdout.write('Camera Hub ' + origin + '/\n'));

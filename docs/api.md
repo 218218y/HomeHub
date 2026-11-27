@@ -13,7 +13,7 @@
 | `POST /api/v1/system/backups` | יצירת גיבוי |
 | `POST /api/v1/system/backups/{backupId}/{id}/restore` | שחזור יישום מהגיבוי שנבחר |
 
-מערך `apps` מזוהה באמצעות `apiVersion: 1`. ערכי `status` הם `ready`, `degraded`, `starting`, `retrying`, `stopped`, `maintenance`, `conflict`, `missing` ו־`invalid`. שדה `reason` עשוי להיות ריק. `active` ו־`previous` כוללים גרסה, מזהה בנייה, commit, האם מקור הבנייה כלל שינויים מקומיים ותאריך בנייה. למצלמות נוסף `dependency` עבור go2rtc.
+מערך `apps` מזוהה באמצעות `apiVersion: 1`. ערכי `status` הם `ready`, `degraded`, `starting`, `retrying`, `stopped`, `maintenance`, `conflict`, `missing` ו־`invalid`. `liveness` מתאר תגובה של המנוע, `readiness` מתאר מוכנות לשימוש, ו־`recovery` מציין מספר כשלי הפעלה ואת מועד הניסיון הבא. שדות אלה עשויים להיות ריקים. `active` ו־`previous` כוללים גרסה, מזהה בנייה, commit, האם מקור הבנייה כלל שינויים מקומיים ותאריך בנייה. למצלמות נוסף `dependency` עבור go2rtc.
 
 POST דורש כותרת `Origin` תואמת ואת הכותרת `X-HomeHub-Client: management`. שרת הבית מאזין ב־loopback ובודק את `Host` ואת הקשר הבקשה בדפדפן. פעולות תחזוקה מורחבות זמינות רק למפעיל המקומי דרך Windows Named Pipe עם אסימון שמור בתיקיית הנתונים. שגיאות פעולות בממשק מוחזרות כ־503 ומופיעות ביומן לפי סוג הפעולה.
 

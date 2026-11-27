@@ -39,6 +39,13 @@ export async function registry() {
   const overrides = settings.ports || {};
   const ports = { ...defaults.ports, ...overrides };
   const engine = settings.go2rtcExecutable;
+  for (const spec of Object.values(defaults.apps)) {
+    const names = [spec.database, ...(spec.persistent || [])].filter(Boolean);
+    if (names.some(name => typeof name !== 'string' || !/^[\w-][\w.-]*$/.test(name) || name.endsWith('.')) ||
+        new Set(names.map(name => name.toLowerCase())).size !== names.length) {
+      throw new Error('Invalid component data manifest');
+    }
+  }
   if ((engine !== undefined && (typeof engine !== 'string' || !isAbsolute(engine))) ||
       Object.keys(settings).some(key => key !== 'ports' && key !== 'go2rtcExecutable') ||
       Object.keys(overrides).some(key => !Object.hasOwn(defaults.ports, key)) ||
@@ -54,6 +61,8 @@ export const local = port => 'http://127.0.0.1:' + port;
 export const safeId = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
 export async function ffprobePath() {
   if (process.env.CAMERA_FFPROBE) return process.env.CAMERA_FFPROBE;
+  const pinned = join(runtime, 'ffprobe.exe');
+  if (await exists(pinned)) return pinned;
   const bundled = join(install, 'tools', 'ffmpeg', 'bin', 'ffprobe.exe');
   return await exists(bundled) ? bundled : 'ffprobe.exe';
 }

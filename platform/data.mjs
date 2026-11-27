@@ -4,11 +4,6 @@ import { DatabaseSync, backup } from 'node:sqlite';
 import { exists } from './paths.mjs';
 import { fileList } from './integrity.mjs';
 
-const persistent = {
-  camera: ['camera-addresses.json', 'camera-presentation.json', 'go2rtc.yaml'],
-  dreame: ['session.dpapi', 'device', 'command-receipts', 'map-views', 'maintenance'],
-};
-
 export function databaseOk(path) {
   const database = new DatabaseSync(path, { readOnly: true, timeout: 5000 });
   try {
@@ -24,24 +19,27 @@ async function snapshotDatabase(source, destination) {
   if (!databaseOk(destination)) throw new Error('SQLite integrity check failed');
 }
 
-export async function snapshotData(id, spec, source, target) {
+export async function snapshotData(spec, source, target) {
   await fs.mkdir(target, { recursive: true });
-  if (spec.database && await exists(join(source, spec.database))) {
-    await snapshotDatabase(join(source, spec.database), join(target, spec.database));
-  }
-  for (const name of persistent[id] || []) {
+  for (const name of [spec.database, ...(spec.persistent || [])].filter(Boolean)) {
     const path = join(source, name);
-    if (!await exists(path)) continue;
-    const item = await fs.lstat(path);
+    const item = await fs.lstat(path).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (!item) continue;
     if (item.isSymbolicLink()) throw new Error('Persistent data contains a symbolic link');
-    if (item.isDirectory()) await fileList(path);
-    await fs.cp(path, join(target, name), { recursive: true, errorOnExist: true, force: false });
+    if (name === spec.database) await snapshotDatabase(path, join(target, name));
+    else {
+      if (item.isDirectory()) await fileList(path);
+      await fs.cp(path, join(target, name), { recursive: true, errorOnExist: true, force: false });
+    }
   }
 }
 
 export function legacyCandidates(id) {
   const roots = {
-    dreame: [[process.env.LOCALAPPDATA, 'DreameWebControl', 'session.dpapi']],
+    dreame: [[process.env.LOCALAPPDATA, 'DreameWebControl', 'session.dpapi'],
+             [process.env.LOCALAPPDATA, 'DreameWebControl', 'room-shortcuts']],
     climate: [[process.env.LOCALAPPDATA, 'TadiranSmartClimate', 'climate.sqlite3'],
               [process.env.ProgramData, 'TadiranSmartClimate', 'climate.sqlite3']],
     lighting: [[process.env.LOCALAPPDATA, 'YeelightDiagnostics', 'lighting.sqlite3'],
@@ -57,7 +55,29 @@ export async function legacySource(id) {
   for (const candidate of legacyCandidates(id)) {
     if (await exists(join(candidate.directory, candidate.marker))) found.push(candidate.directory);
   }
-  return found;
+  return [...new Set(found)];
+}
+
+export async function shortcutFiles(directory) {
+  const root = join(directory, 'room-shortcuts');
+  if (!await exists(root)) return [];
+  if (!(await fs.lstat(root)).isDirectory()) throw new Error('Invalid Dreame shortcut directory');
+  return (await fileList(root)).filter(file => /^[a-f0-9-]{36}\/-?\d+\.json$/.test(file));
+}
+
+export async function recoverShortcuts(source, target, files) {
+  let copied = 0;
+  for (const file of files) {
+    const destination = join(target, 'room-shortcuts', file);
+    if (await exists(destination)) continue;
+    const origin = join(source, 'room-shortcuts', file);
+    const bytes = await fs.readFile(origin);
+    if (bytes.length > 32768 || !Array.isArray(JSON.parse(bytes))) throw new Error('Invalid Dreame shortcut file');
+    await fs.mkdir(join(destination, '..'), { recursive: true });
+    await fs.writeFile(destination, bytes, { flag: 'wx' });
+    copied++;
+  }
+  return copied;
 }
 
 export async function ensureCameraConfig(directory, ports) {

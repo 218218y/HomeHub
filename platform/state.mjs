@@ -26,6 +26,10 @@ export async function state(id) {
   return value;
 }
 export const save = (id, config) => write(join(stateDir, id + '.json'), config);
+const transactionFile = id => join(stateDir, id + '.transaction.json');
+export const pendingTransaction = id => optional(transactionFile(id), null);
+export const beginTransaction = (id, record) => write(transactionFile(id), record);
+export const endTransaction = id => fs.rm(transactionFile(id), { force: true });
 export const metadata = directory => read(join(directory, 'release.json')).then(record => ({
   buildId: record.buildId, version: record.version, commit: record.commit, dirty: record.dirty,
   builtAt: record.builtAt, apiVersion: record.apiVersion,

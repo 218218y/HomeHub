@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { exists, ffprobePath, install, local, pipe } from './paths.mjs';
 import { sha256 } from './integrity.mjs';
 import { ensureCameraConfig } from './data.mjs';
+import { switcherRuntime } from './switcher-runtime.mjs';
 
 const exec = promisify(execFile);
 
@@ -44,7 +45,7 @@ export async function probe(port, route) {
 export const alive = child => child?.pid && child.exitCode === null && child.signalCode === null;
 function launch(executable, args, env, cwd) {
   const child = spawn(executable, args, { env, cwd, stdio: 'ignore', windowsHide: true });
-  child.on('error', () => {});
+  child.on('error', error => { child.launchError = error.code; });
   return child;
 }
 
@@ -67,27 +68,46 @@ async function engineExecutable(spec, releaseDir) {
 export async function stopGroup(id, group) {
   if (!group) return;
   const children = [group.app, group.engine].filter(Boolean);
-  if (id === 'switcher' && alive(group.app)) {
-    await fs.writeFile(join(group.dataDir, 'stop'), String(group.app.pid), 'ascii').catch(() => {});
-    const until = Date.now() + 18000;
-    while (alive(group.app) && Date.now() < until) await delay(100);
+  let forced = false;
+  try {
+    if (alive(group.app) && (group.stopFile || id === 'switcher')) {
+      await fs.writeFile(group.stopFile || join(group.dataDir, 'stop'), String(group.app.pid), 'ascii');
+      const until = Date.now() + (id === 'switcher' ? 28000 : 18000);
+      while (alive(group.app) && Date.now() < until) await delay(100);
+    }
+  } finally {
+    forced = Boolean(alive(group.app));
+    for (const child of children) if (alive(child)) child.kill();
+    const timeout = Date.now() + 7000;
+    while (children.some(alive) && Date.now() < timeout) await delay(100);
+    if (children.some(alive)) throw new Error('Owned process did not exit');
+    if (group.stopFile) await fs.rm(group.stopFile, { force: true });
   }
-  for (const child of children) if (alive(child)) child.kill();
-  const timeout = Date.now() + 7000;
-  while (children.some(alive) && Date.now() < timeout) await delay(100);
-  if (children.some(alive)) throw new Error('Owned process did not exit');
+  return { forced };
 }
 
 export async function startGroup(id, registry, release, directory, dataDir, hubToken, preflight) {
   const { apps, ports, go2rtc } = registry;
   await assertFree(id, ports);
   const spec = apps[id];
-  const group = { dataDir, release };
+  const group = { dataDir, release, offline: preflight && release.offlinePreflight === 1 };
   const env = { ...process.env };
   delete env.NODE_OPTIONS;
   delete env.NODE_PATH;
   delete env.HOMEHUB_TOKEN;
+  delete env.HOMEHUB_STOP_FILE;
+  delete env.HOMEHUB_PREFLIGHT;
+  delete env.HOMEHUB_SWITCHER_TEST;
+  if (group.offline) env.HOMEHUB_PREFLIGHT = '1';
+  if (release.gracefulStop === 1 && id !== 'switcher') {
+    group.stopFile = join(dataDir, '.stop-' + crypto.randomUUID());
+    env.HOMEHUB_STOP_FILE = group.stopFile;
+  }
   const port = String(ports[id]);
+  if (id === 'switcher' && !preflight) {
+    directory = await switcherRuntime(directory, release);
+    if (process.env.HOMEHUB_TEST_LOCAL_ONLY === '1') env.HOMEHUB_SWITCHER_TEST = '1';
+  }
   const entry = join(directory, spec.entry);
   let args = [];
   if (spec.adapter === 'node') args = [entry];
@@ -99,13 +119,16 @@ export async function startGroup(id, registry, release, directory, dataDir, hubT
       CAMERA_GO2RTC_PORT: String(ports.go2rtc), HOMEHUB_PORT: String(ports.hub),
       CAMERA_FFPROBE: await ffprobePath(),
     });
-    group.engine = launch(executable, ['-c', config, '-c', localConfig], env, dataDir);
+    // Use only the loopback listener config in preflight. The copied YAML is read
+    // by the offline inventory validator, separate from the running go2rtc engine.
+    const engineArgs = group.offline ? ['-c', localConfig] : ['-c', config, '-c', localConfig];
+    group.engine = launch(executable, engineArgs, env, dataDir);
   } else if (id === 'dreame') {
     Object.assign(env, { DREAME_PORT: port, DREAME_DATA_DIR: dataDir, DREAME_WEB_DIR: join(directory, 'dist') });
   } else if (id === 'hub') {
     Object.assign(env, {
       HOMEHUB_PORT: port, HOMEHUB_CAMERA_PORT: String(ports.camera), HOMEHUB_PIPE: pipe,
-      HOMEHUB_WEB_TOKEN: hubToken, HOMEHUB_APP_PORTS: JSON.stringify({
+      HOMEHUB_WEB_TOKEN: preflight ? '' : hubToken, HOMEHUB_APP_PORTS: JSON.stringify({
         dreame: ports.dreame, climate: ports.climate, lighting: ports.lighting, switcher: ports.switcher,
       }),
     });
@@ -124,24 +147,38 @@ export async function health(id, registry, group, rows) {
   const appListeners = rows.filter(row => row.protocol === 'TCP' && row.port === ports[id]);
   const appOwned = appListeners.length === 1 && appListeners[0].pid === group.app.pid &&
     appListeners[0].address === '127.0.0.1';
-  if (!appOwned) return { ready: false, reason: 'listenerNotOwned' };
+  if (!appOwned) return { live: false, ready: false, reason: 'listenerNotOwned' };
   let engine = null;
+  let engineFailure = 'engineListenerNotOwned';
   if (id === 'camera') {
     const engineBindings = usedPorts(id, ports, rows).filter(row => row.port !== ports.camera);
-    if (!engineBindings.some(row => row.protocol === 'TCP' && row.port === ports.go2rtc) ||
-        engineBindings.some(row => row.pid !== group.engine.pid || row.address !== '127.0.0.1')) {
-      return { ready: false, reason: 'engineListenerNotOwned', engine: false };
+    if (engineBindings.some(row => row.protocol === 'TCP' && row.port === ports.go2rtc) &&
+        engineBindings.every(row => row.pid === group.engine.pid && row.address === '127.0.0.1')) {
+      const result = await probe(ports.go2rtc, '/api').catch(() => null);
+      engine = Boolean(result?.ok && typeof result.json.version === 'string' &&
+        result.json.version.replace(/^v/, '') === go2rtc.version);
+      engineFailure = 'engineUnresponsive';
+    } else {
+      engine = false;
     }
-    const result = await probe(ports.go2rtc, '/api');
-    engine = result.ok && result.json.version?.replace(/^v/, '') === go2rtc.version;
   }
-  const { ok, json } = await probe(ports[id], spec.health);
+  if (engine === false) return { live: false, ready: false, reason: engineFailure, engine };
+  if (spec.liveness) {
+    const result = await probe(ports[id], spec.liveness).catch(() => null);
+    if (!result?.ok || result.json.service !== spec.service) {
+      return { live: false, ready: false, reason: 'appUnresponsive', engine };
+    }
+  }
+  const result = await probe(ports[id], spec.health).catch(() => null);
+  if (!result) return { live: Boolean(spec.liveness), ready: false, reason: 'healthUnavailable', engine };
+  const { ok, json } = result;
   if (json.service !== spec.service || json.version !== group.release.version ||
-      (Object.hasOwn(json, 'processId') && json.processId !== group.app.pid)) {
-    return { ready: false, reason: 'healthIdentityMismatch', engine };
+      (Object.hasOwn(json, 'processId') && json.processId !== group.app.pid) ||
+      (group.offline && json.preflight !== true)) {
+    return { live: false, ready: false, reason: 'healthIdentityMismatch', engine };
   }
-  const ready = ok && (!spec.ready || json[spec.ready] === true) && engine !== false;
-  return { ready, reason: ready ? null : 'unhealthy', engine };
+  const ready = ok && (!spec.ready || json[spec.ready] === true);
+  return { live: true, ready, reason: ready ? null : 'notReady', engine };
 }
 
 export async function waitHealthy(id, registry, group) {
@@ -153,7 +190,16 @@ export async function waitHealthy(id, registry, group) {
     if (result?.reason) reason = result.reason;
     await delay(350);
   }
-  throw new Error(alive(group.app) ? reason : 'processExited');
+  throw new Error(group.app.launchError || (alive(group.app) ? reason : 'processExited'));
+}
+
+export async function verifyStable(id, registry, group) {
+  for (let check = 0; check < 3; check++) {
+    await delay(2500);
+    if (!alive(group.app) || (id === 'camera' && !alive(group.engine))) throw new Error('processExited');
+    const result = await health(id, registry, group, await listeners());
+    if (!result.ready) throw new Error(result.reason);
+  }
 }
 
 export async function isolatedRegistry(registry, id) {

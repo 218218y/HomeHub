@@ -84,7 +84,7 @@ class AutoShutdown(Body):
     expected_seconds: Annotated[StrictInt, Field(ge=0, le=0xffffffff)]
 
 
-def create_app(database, port=PORT, token=None, control_factory=Control, *, preflight=False):
+def create_app(database, port=PORT, token=None, control_factory=Control, *, preflight=False, discovery_enabled=True):
     authority = f"127.0.0.1:{port}"
     origin = f"http://{authority}"
 
@@ -92,7 +92,7 @@ def create_app(database, port=PORT, token=None, control_factory=Control, *, pref
     async def lifespan(app):
         store = Store(database)
         app.state.control = control_factory(store, token)
-        listener = asyncio.create_task(asyncio.sleep(86_400) if preflight else app.state.control.listen())
+        listener = asyncio.create_task(app.state.control.listen()) if discovery_enabled and not preflight else None
         app.state.listener = listener
         app.state.writes = set()
         app.state.stream_count = 0
@@ -101,10 +101,11 @@ def create_app(database, port=PORT, token=None, control_factory=Control, *, pref
         try:
             yield
         finally:
-            listener.cancel()
             try:
-                with suppress(asyncio.CancelledError):
-                    await listener
+                if listener:
+                    listener.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await listener
                 if app.state.writes:
                     _, pending = await asyncio.wait(app.state.writes, timeout=12)
                     for task in pending:
@@ -122,7 +123,7 @@ def create_app(database, port=PORT, token=None, control_factory=Control, *, pref
         api = request.url.path.startswith("/api/")
         if headers.get("host") != authority:
             return JSONResponse({"detail": "host"}, status_code=403)
-        if preflight and request.url.path != "/health" and request.method not in {"GET", "HEAD"}:
+        if preflight and (request.url.path != "/health" or request.method != "GET"):
             return JSONResponse({"detail": "preflight"}, status_code=403)
         if api and (
             headers.get("origin") not in {None, origin}
@@ -173,9 +174,10 @@ def create_app(database, port=PORT, token=None, control_factory=Control, *, pref
     @app.get("/health")
     async def health():
         control = app.state.control
-        discovery = "stopped" if app.state.listener.done() else control.discovery
-        return {"service": "switcher-local", "version": VERSION, "discovery": discovery,
-                "ready": discovery == "listening" or preflight, "storage_error": control.storage_error,
+        listener = app.state.listener
+        discovery = "disabled" if listener is None else "stopped" if listener.done() else control.discovery
+        return {"service": "switcher-local", "version": VERSION, "discovery": discovery, "preflight": preflight,
+                "ready": discovery in {"listening", "disabled"}, "storage_error": control.storage_error,
                 "discovery_restarts": control.discovery_restarts}
 
     @app.get("/api/devices")

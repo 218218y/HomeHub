@@ -30,7 +30,7 @@ class Backup(BaseModel):
     groups: list[Group] = Field(max_length=250)
 
 
-def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None):
+def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None, *, preflight=False):
     session = secrets.token_urlsafe(32)
     host = f"127.0.0.1:{port}"
     origin = "http://" + host
@@ -47,7 +47,7 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
         controller = Controller(store)
         store.prune(time() - 90 * 86400)
         engine = scheduler.Scheduler(store, controller)
-        workers[:] = [
+        workers[:] = [] if preflight else [
             Worker("scheduler", engine.run, 5, controller.changed),
             Worker("discovery", controller.discovery_loop, 90, controller.changed),
             Worker("polling", controller.poll_loop, 45, controller.changed),
@@ -72,6 +72,8 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
     @app.middleware("http")
     async def protect(request: Request, call_next):
         if request.headers.get("host") != host:
+            return Response(status_code=403)
+        if preflight and (request.method != "GET" or request.url.path != "/health/homehub"):
             return Response(status_code=403)
         if request.url.path.startswith("/api/") or request.url.path == "/openapi.json":
             if not authorized(request.headers, request.cookies):
@@ -148,7 +150,8 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
     @app.get("/api/health")
     @app.get("/health/homehub", include_in_schema=False)
     async def health():
-        return {"service": "tadiran-climate", "version": VERSION, "timezone": "Asia/Jerusalem", **service_health(store, workers),
+        return {"service": "tadiran-climate", "version": VERSION, "timezone": "Asia/Jerusalem",
+                "preflight": preflight, **service_health(store, workers),
                 "online": sum(d["online"] for d in controller.devices()), "websocket_clients": len(clients)}
 
     @app.get("/api/overview")
@@ -374,7 +377,7 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
 
     @app.websocket("/api/events")
     async def events(websocket: WebSocket):
-        if (websocket.headers.get("host") != host or websocket.headers.get("origin") != origin or
+        if (preflight or websocket.headers.get("host") != host or websocket.headers.get("origin") != origin or
             not authorized(websocket.headers, websocket.cookies) or len(clients) >= 20):
             await websocket.close(1008)
             return

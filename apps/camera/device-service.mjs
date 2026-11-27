@@ -907,5 +907,15 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
     };
   }
 
-  return { handle, holdLive, identities, health };
+  async function drain() {
+    const deadline = Date.now() + 8000;
+    while ((workers.size || archiveTurns) && Date.now() < deadline) await delay(100);
+    await Promise.all([...workers].map(worker => {
+      const closed = once(worker, 'close');
+      worker.kill();
+      return closed;
+    }));
+  }
+
+  return { handle, holdLive, identities, health, drain };
 }

@@ -1,12 +1,12 @@
 import { promises as fs } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { codeDir, data, exists, generation, local, pipe, registry as loadRegistry, safeId } from './paths.mjs';
+import { codeDir, data, exists, generation, local, pipe, registry as loadRegistry, runtime, safeId } from './paths.mjs';
 import { release as verifyRelease, seal, verify } from './integrity.mjs';
-import { alive, assertFree, health, isolatedRegistry, listeners, startGroup, stopGroup, waitHealthy } from './processes.mjs';
-import { legacySource, snapshotData } from './data.mjs';
+import { alive, assertFree, health, isolatedRegistry, listeners, startGroup, stopGroup, verifyStable, waitHealthy } from './processes.mjs';
+import { legacySource, recoverShortcuts, shortcutFiles, snapshotData } from './data.mjs';
 import { rpcServer } from './rpc.mjs';
-import { event, events, init, metadata, save, state, token } from './state.mjs';
+import { beginTransaction, endTransaction, event, events, init, metadata, pendingTransaction, save, state, token } from './state.mjs';
 
 const registry = await loadRegistry();
 const ids = Object.keys(registry.apps);
@@ -27,7 +27,8 @@ function validate(id) {
 }
 function fail(id, reason) {
   const failures = (retry.get(id)?.failures || 0) + 1;
-  retry.set(id, { failures, next: Date.now() + Math.min(60000, 1000 * (2 ** failures)), reason });
+  const backoff = failures >= 5 ? 300000 : 1000 * (2 ** failures);
+  retry.set(id, { failures, next: Date.now() + backoff, reason });
 }
 async function heartbeat(id, group) {
   if (id === 'dreame') {
@@ -72,6 +73,9 @@ async function describe(id, rows) {
     id, label: spec.label, url: local(port) + spec.page, port, status, reason,
     desired: current?.desired || null, processId, active, previous: previous || null,
     checkedAt: check?.time || null, startedAt: group?.startedAt || null,
+    liveness: check?.live ?? null, readiness: check?.ready ?? null,
+    recovery: retry.has(id) ? { failures: retry.get(id).failures,
+      nextAttemptAt: !processId ? new Date(retry.get(id).next).toISOString() : null } : null,
     ...(id === 'camera' && { dependency: { id: 'go2rtc', port: registry.ports.go2rtc,
       version: registry.go2rtc.version, processId: alive(group?.engine) ? group.engine.pid : null,
       ready: check?.engine === true && !!alive(group?.engine) } }),
@@ -80,13 +84,14 @@ async function describe(id, rows) {
 
 async function status() {
   const rows = await listeners();
-  return { apiVersion: 1, apps: await Promise.all(ids.map(id => describe(id, rows))) };
+  return { apiVersion: 1, supervisorProcessId: process.pid, apps: await Promise.all(ids.map(id => describe(id, rows))) };
 }
 async function stop(id) {
   const group = groups.get(id);
-  await stopGroup(id, group);
+  const result = await stopGroup(id, group);
   groups.delete(id);
   checked.delete(id);
+  if (result?.forced && group.release.gracefulStop === 1) await event(id, 'shutdown', 'forced').catch(() => {});
 }
 async function start(id, active, verified, config = registry, options = {}) {
   const directory = codeDir(id, active.buildId);
@@ -103,8 +108,9 @@ async function start(id, active, verified, config = registry, options = {}) {
     await waitHealthy(id, config, group);
     if (!options.probe) {
       await heartbeat(id, group);
-      checked.set(id, { ready: true, time: new Date().toISOString(), engine: id === 'camera' });
-      retry.delete(id);
+      if (options.stable) await verifyStable(id, config, group);
+      group.stableSince = Date.now();
+      checked.set(id, { live: true, ready: true, time: new Date().toISOString(), engine: id === 'camera' });
     }
   } catch (error) {
     if (!options.probe) await stop(id);
@@ -115,7 +121,7 @@ async function start(id, active, verified, config = registry, options = {}) {
 }
 
 async function supervisorTick() {
-  const rows = await listeners();
+  let rows;
   for (const id of ids) {
     if (busy.has(id) || shuttingDown) continue;
     void exclusive([id], 'reconcile', async () => {
@@ -123,8 +129,19 @@ async function supervisorTick() {
       if (!current || current.desired !== 'running') return;
       const group = groups.get(id);
       if (alive(group?.app) && (id !== 'camera' || alive(group.engine))) {
-        const result = await health(id, registry, group, rows).catch(() => ({ ready: false, reason: 'healthUnavailable' }));
+        const result = await health(id, registry, group, await (rows ??= listeners()));
         checked.set(id, { ...result, time: new Date().toISOString() });
+        if (result.ready) {
+          group.stableSince ??= Date.now();
+          if (Date.now() - group.stableSince >= 60000) retry.delete(id);
+        } else group.stableSince = null;
+        group.missed = result.live ? 0 : (group.missed || 0) + 1;
+        if (group.missed >= 3) {
+          await stop(id);
+          fail(id, result.reason);
+          await event(id, 'watchdog', result.reason);
+          return;
+        }
         await heartbeat(id, group);
         return;
       }
@@ -139,12 +156,17 @@ async function supervisorTick() {
         await start(id, current.active);
         await event(id, 'watchdog', 'started');
       } catch (error) {
-        const reason = error.message === 'Port conflict' ? 'portConflict' : 'startupFailed';
+        const reason = startupReason(error);
         fail(id, reason);
         await event(id, 'watchdog', reason);
       }
-    }).catch(() => event(id, 'watchdog', 'stateCheckFailed').catch(() => {}));
+    }).catch(() => event(id, 'watchdog', 'reconcileFailed').catch(() => {}));
   }
+}
+
+function startupReason(error) {
+  if (error.message === 'Port conflict') return 'portConflict';
+  return /^[a-zA-Z][a-zA-Z0-9]{0,40}$/.test(error.message) ? error.message : 'startupFailed';
 }
 
 async function copyRelease(id, source) {
@@ -160,41 +182,62 @@ async function copyRelease(id, source) {
     } finally { await fs.rm(stage, { recursive: true, force: true }); }
   }
   const installed = await verifyRelease(destination, id);
-  if (installed.buildId !== record.buildId || JSON.stringify(installed.files) !== JSON.stringify(record.files)) {
+  if (installed.buildId !== record.buildId ||
+      JSON.stringify(installed) !== JSON.stringify(record)) {
     throw rejected('Build ID already belongs to a different package');
   }
   return installed;
 }
 
-async function transition(id, old, candidate, verified, snapshot, prepare, previous = old?.active || null) {
+async function preflight(id, candidate, record) {
+  try { await start(id, candidate, record, await isolatedRegistry(registry, id), { probe: true }); }
+  catch (error) {
+    const reason = startupReason(error);
+    await event(id, 'preflight', reason);
+    throw rejected('The new build failed isolated startup: ' + reason);
+  }
+}
+
+async function transition(id, old, candidate, verified, snapshot, options = {}) {
   // The active pointer remains committed to the old build until the candidate has passed health validation.
-  await stop(id);
+  const prior = await pendingTransaction(id);
+  if (prior) throw rejected('An interrupted transition needs supervisor recovery');
+  await beginTransaction(id, { from: old?.active || null, candidate, at: new Date().toISOString() });
   let started = false;
+  let stopped = false;
   try {
+    await stop(id);
+    stopped = true;
     const target = generation(id, candidate.generation);
     await fs.mkdir(target, { recursive: true });
-    if (snapshot) await snapshotData(id, registry.apps[id], snapshot, target);
-    if (prepare) await prepare(target);
-    const desired = old?.desired || 'running';
+    if (snapshot) await snapshotData(registry.apps[id], snapshot, target);
+    if (options.prepare) await options.prepare(target);
+    if (verified.offlinePreflight === 1) await preflight(id, candidate, verified);
+    const desired = old?.desired || options.desired || 'running';
     if (desired === 'running') {
-      await start(id, candidate, verified);
+      await start(id, candidate, verified, registry, { stable: Boolean(old) });
       started = true;
     }
-    await save(id, { active: candidate, previous, desired });
-    retry.delete(id);
-  } catch {
+    await save(id, { active: candidate, previous: old?.active || null, desired });
+  } catch (error) {
     if (started) await stop(id);
-    if (old?.desired === 'running') {
+    if (stopped && old?.desired === 'running') {
       try { await start(id, old.active); }
       catch {
         fail(id, 'rollbackRestartFailed');
         await event(id, 'rollback', 'restartPending');
+        await endTransaction(id);
         throw rejected('Activation failed. Previous version remains selected and restart is pending.');
       }
     }
+    await endTransaction(id);
     await event(id, 'activate', old ? 'rolledBack' : 'failed');
-    throw rejected(old ? 'Activation failed. The previous build and data were restored.' : 'Activation failed before the first release was selected.');
+    if (error.expose) throw error;
+    const outcome = old ? 'The previous build and data were restored.' : 'No release was selected.';
+    throw rejected('Activation failed (' + startupReason(error) + '). ' + outcome);
   }
+  await endTransaction(id);
+  retry.delete(id);
 }
 
 async function update(id, source, requireInstalled) {
@@ -208,12 +251,11 @@ async function update(id, source, requireInstalled) {
     const record = await copyRelease(id, source);
     if (current?.active.buildId === record.buildId) return { unchanged: true, buildId: record.buildId };
     const candidate = { buildId: record.buildId, generation: idValue() };
-    const smoke = { ...candidate, generation: idValue() };
-    try { await start(id, smoke, record, await isolatedRegistry(registry, id), { probe: true }); }
-    catch (error) {
-      await event(id, 'preflight', 'failed');
-      throw rejected('The new build failed isolated startup: ' + (error.message.match(/^\w+$/)?.[0] || 'startupFailed'));
-    } finally { await fs.rm(generation(id, smoke.generation), { recursive: true, force: true }); }
+    if (record.offlinePreflight !== 1 || current?.desired === 'running') {
+      const smoke = { ...candidate, generation: idValue() };
+      try { await preflight(id, smoke, record); }
+      finally { await fs.rm(generation(id, smoke.generation), { recursive: true, force: true }); }
+    }
     const from = current && generation(id, current.active.generation);
     await transition(id, current, candidate, record, from);
     await event(id, current ? 'update' : 'install', 'ready');
@@ -232,11 +274,13 @@ async function change(id, action) {
     } else {
       if (action === 'restart') await stop(id);
       await save(id, { ...current, desired: 'running' });
+      retry.delete(id);
       if (!alive(groups.get(id)?.app)) {
         try { await start(id, current.active); }
         catch (error) {
-          fail(id, 'startupFailed');
-          await event(id, action, 'startupFailed');
+          const reason = startupReason(error);
+          fail(id, reason);
+          await event(id, action, reason);
           throw rejected(error.message === 'Port conflict' ? 'Port conflict' : 'Startup failed. Retry scheduled.');
         }
       }
@@ -246,15 +290,24 @@ async function change(id, action) {
   });
 }
 
-async function rollback(id) {
+async function rollback(id, mode) {
+  if (mode && mode !== 'code-only') throw rejected('Invalid rollback mode');
   return exclusive([id], 'rollback', async () => {
     const current = await state(id);
     if (!current?.previous) throw rejected('No previous release is available');
     const record = await verifyRelease(codeDir(id, current.previous.buildId), id);
     const candidate = { buildId: current.previous.buildId, generation: idValue() };
-    await transition(id, current, candidate, record, generation(id, current.previous.generation));
+    if (mode === 'code-only') {
+      const active = await verifyRelease(codeDir(id, current.active.buildId), id);
+      if (record.offlinePreflight !== 1 || !Number.isInteger(record.dataSchema) || record.dataSchema !== active.dataSchema) {
+        throw rejected('Code-only rollback requires matching declared data schemas and offline preflight');
+      }
+    }
+    const point = await writeBackup([id]);
+    const snapshot = mode === 'code-only' ? current.active : current.previous;
+    await transition(id, current, candidate, record, generation(id, snapshot.generation));
     await event(id, 'rollback', 'ready');
-    return { version: record.version, buildId: record.buildId };
+    return { version: record.version, buildId: record.buildId, safetyBackupId: point.id };
   });
 }
 
@@ -265,39 +318,52 @@ async function listBackups() {
   const found = [];
   for (const name of dirs.filter(safeId)) {
     const manifest = await fs.readFile(join(backups, name, 'backup.json'), 'utf8').then(JSON.parse).catch(() => null);
-    if (manifest?.id === name) found.push({ id: name, createdAt: manifest.createdAt, apps: manifest.apps.map(item => item.id) });
+    if (manifest?.id === name && typeof manifest.createdAt === 'string' && Array.isArray(manifest.apps)) {
+      found.push({ id: name, createdAt: manifest.createdAt, apps: manifest.apps.map(item => item.id), portable: manifest.format === 2 });
+    }
   }
   return found.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 50);
 }
-async function createBackup(targets) {
-  return exclusive(targets, 'backup', async () => {
-    const id = idValue();
-    const stage = join(backups, '.backup-' + id);
-    await fs.mkdir(stage, { recursive: true });
-    const apps = [];
-    try {
-      for (const app of targets) {
-        const current = await state(app);
-        if (!current) continue;
-        await snapshotData(app, registry.apps[app], generation(app, current.active.generation), join(stage, app));
-        apps.push({ id: app, ...await metadata(codeDir(app, current.active.buildId)), desired: current.desired });
+async function writeBackup(targets, portable = false) {
+  const id = idValue();
+  const stage = join(backups, '.backup-' + id);
+  await fs.mkdir(stage, { recursive: true });
+  const apps = [];
+  try {
+    for (const app of targets) {
+      const current = await state(app);
+      if (!current) continue;
+      const installed = codeDir(app, current.active.buildId);
+      await snapshotData(registry.apps[app], generation(app, current.active.generation), join(stage, app));
+      apps.push({ id: app, ...await metadata(installed), desired: current.desired });
+      if (portable) {
+        const location = join(stage, 'releases', app);
+        await verifyRelease(installed, app);
+        await fs.cp(installed, location, { recursive: true, errorOnExist: true, force: false });
+        await verifyRelease(location, app);
       }
-      if (!apps.length) throw rejected('No installed components to back up');
-      const config = join(data, 'homehub.json');
-      if (await exists(config)) await fs.copyFile(config, join(stage, 'homehub.json'));
-      const createdAt = new Date().toISOString();
-      await seal(stage, { id, createdAt, account: account(), apps, format: 1 }, 'backup.json');
-      await fs.rename(stage, join(backups, id));
-      await event('system', 'backup', 'completed');
-      return { id, createdAt, apps: apps.map(item => item.id) };
-    } finally { await fs.rm(stage, { recursive: true, force: true }); }
-  });
+    }
+    if (!apps.length) throw rejected('No installed components to back up');
+    if (portable) {
+      await verifyRelease(runtime, 'platform');
+      await fs.cp(runtime, join(stage, 'platform'), { recursive: true, errorOnExist: true, force: false });
+      await verifyRelease(join(stage, 'platform'), 'platform');
+    }
+    const config = join(data, 'homehub.json');
+    if (await exists(config)) await fs.copyFile(config, join(stage, 'homehub.json'));
+    const createdAt = new Date().toISOString();
+    await seal(stage, { id, createdAt, account: account(), apps, format: portable ? 2 : 1 }, 'backup.json');
+    await fs.rename(stage, join(backups, id));
+    await event('system', portable ? 'backup-portable' : 'backup', 'completed');
+    return { id, createdAt, apps: apps.map(item => item.id), portable };
+  } finally { await fs.rm(stage, { recursive: true, force: true }); }
 }
 
-async function restore(id, backupId) {
+async function restore(id, backupId, portable = false) {
   if (!safeId(backupId)) throw rejected('Invalid backup ID');
   const directory = join(backups, backupId);
-  const record = await verify(directory, 'backup.json', entry => entry.id === backupId && entry.format === 1 && Array.isArray(entry.apps))
+  const record = await verify(directory, 'backup.json', entry =>
+    entry.id === backupId && entry.format === (portable ? 2 : 1) && Array.isArray(entry.apps))
     .catch(() => { throw rejected('Backup integrity verification failed'); });
   const targets = id === 'all' ? record.apps.map(item => item.id) : [id];
   const restored = [];
@@ -308,18 +374,31 @@ async function restore(id, backupId) {
     for (const name of targets) {
       const snapshot = record.apps.find(app => app.id === name);
       const current = await state(name);
-      if (!snapshot || !current || !safeId(snapshot.buildId)) throw rejected('Backup or installed component is missing');
-      if (name === 'dreame' && await exists(join(directory, name, 'session.dpapi')) &&
-          (!account().sid || account().sid !== record.account?.sid || account().computer !== record.account?.computer)) {
+      if (!snapshot || (!current && !portable) || !safeId(snapshot.buildId)) throw rejected('Backup or installed component is missing');
+      const dropSession = name === 'dreame' && await exists(join(directory, name, 'session.dpapi')) &&
+        (!account().sid || account().sid !== record.account?.sid || account().computer !== record.account?.computer);
+      if (dropSession && !portable) {
         throw rejected('Dreame account backup requires the original Windows account and computer');
       }
-      const verified = await verifyRelease(codeDir(name, snapshot.buildId), name);
-      plan.push({ name, current, verified, buildId: snapshot.buildId });
+      const packageDir = portable ? join(directory, 'releases', name) : codeDir(name, snapshot.buildId);
+      const verified = await verifyRelease(packageDir, name);
+      if (verified.buildId !== snapshot.buildId) throw rejected('Release ID differs from the backup manifest');
+      plan.push({ name, current, verified, packageDir, dropSession });
     }
+    const installed = plan.filter(item => item.current).map(item => item.name);
+    const point = installed.length ? await writeBackup(installed) : null;
+    if (portable) {
+      for (const item of plan) await copyRelease(item.name, item.packageDir);
+    }
+    const reauthenticate = [];
     for (const item of plan) {
-      const { name, current, verified, buildId } = item;
+      const { name, current, verified, dropSession } = item;
       try {
-        await transition(name, current, { buildId, generation: idValue() }, verified, join(directory, name));
+        await transition(name, current, { buildId: verified.buildId, generation: idValue() }, verified, join(directory, name), {
+          desired: 'stopped',
+          prepare: dropSession ? target => fs.rm(join(target, 'session.dpapi'), { force: true }) : undefined,
+        });
+        if (dropSession) reauthenticate.push(name);
         await event(name, 'restore', 'ready');
         restored.push(name);
       } catch (error) {
@@ -327,7 +406,7 @@ async function restore(id, backupId) {
         throw rejected('Restore stopped at ' + name + '. Completed components: ' + restored.join(', '));
       }
     }
-    return { restored };
+    return { restored, safetyBackupId: point?.id ?? null, reauthenticate };
   });
 }
 
@@ -357,10 +436,46 @@ async function migrate(id, sourcePackage, sourceDirectory, engineConfig) {
       ].join('; ')], { windowsHide: true, timeout: 10000, env: { ...process.env, HOMEHUB_DPAPI_PROBE: path } })
         .catch(() => { throw rejected('The Dreame vault requires the original Windows account.'); });
     }
-    await transition(id, null, { buildId: verified.buildId, generation: idValue() }, verified, source,
-      id === 'camera' ? target => fs.copyFile(resolve(engineConfig), join(target, 'go2rtc.yaml')) : null);
+    const prepare = id === 'camera' ? target => fs.copyFile(resolve(engineConfig), join(target, 'go2rtc.yaml')) : null;
+    await transition(id, null, { buildId: verified.buildId, generation: idValue() }, verified, source, { prepare });
     await event(id, 'migrate', 'ready');
     return { id, version: verified.version };
+  });
+}
+
+async function shortcutSources() {
+  const directory = join(data, 'apps', 'dreame');
+  const generations = await fs.readdir(directory, { withFileTypes: true }).catch(error => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  });
+  const current = (await state('dreame'))?.active.generation;
+  const sources = generations.filter(entry => entry.isDirectory() && safeId(entry.name))
+    .map(entry => ({ id: entry.name, directory: join(directory, entry.name) }));
+  const [legacy] = await legacySource('dreame');
+  if (legacy) sources.push({ id: 'legacy', directory: legacy });
+  return (await Promise.all(sources.map(async source => ({ ...source, files: await shortcutFiles(source.directory),
+    active: source.id === current })))).filter(source => source.files.length);
+}
+
+async function dreameShortcuts(sourceId) {
+  return exclusive(['dreame'], 'shortcuts', async () => {
+    const sources = await shortcutSources();
+    if (!sourceId) return sources.map(({ id, active, files }) => ({ id, active, files: files.length }));
+    const source = sources.find(item => item.id === sourceId && !item.active);
+    const current = await state('dreame');
+    if (!source || !current) throw rejected('Select an older Dreame generation containing shortcuts');
+    const verified = await verifyRelease(codeDir('dreame', current.active.buildId), 'dreame');
+    let recovered = 0;
+    await transition('dreame', current, { ...current.active, generation: idValue() }, verified,
+      generation('dreame', current.active.generation), {
+        prepare: async target => {
+          recovered = await recoverShortcuts(source.directory, target, source.files);
+          if (!recovered) throw rejected('The current generation already contains every map in the selected source');
+        },
+      });
+    await event('dreame', 'shortcuts', 'recovered');
+    return { recovered };
   });
 }
 
@@ -373,6 +488,7 @@ async function dispatch(command, args, mode) {
     case 'status': return status();
     case 'events': return events();
     case 'backups': return listBackups();
+    case 'dreame-shortcuts': return dreameShortcuts(id);
     case 'shutdown':
       if ([...busy.values()].some(value => value !== 'reconcile')) throw rejected('Component is busy');
       shuttingDown = true;
@@ -381,9 +497,14 @@ async function dispatch(command, args, mode) {
       setTimeout(() => process.exit(0), 120);
       return { supervisor: false };
     case 'backup':
+    case 'backup-portable':
       if (id !== 'all') validate(id);
-      return createBackup(id === 'all' ? ids : [id]);
+      {
+        const targets = id === 'all' ? ids : [id];
+        return exclusive(targets, 'backup', () => writeBackup(targets, command === 'backup-portable'));
+      }
     case 'restore': return restore(id, value);
+    case 'restore-portable': return restore(id, value, true);
     default: validate(id);
   }
   switch (command) {
@@ -392,13 +513,22 @@ async function dispatch(command, args, mode) {
     case 'start':
     case 'stop':
     case 'restart': return change(id, command);
-    case 'rollback': return rollback(id);
+    case 'rollback': return rollback(id, mode === 'operator' ? value : undefined);
     case 'migrate': return migrate(id, resolve(value), third, fourth);
     default: throw rejected('Unknown operation');
   }
 }
 
 await init();
+for (const id of ids) {
+  const transaction = await pendingTransaction(id);
+  if (!transaction) continue;
+  const current = await state(id);
+  const committed = current?.active.buildId === transaction.candidate?.buildId &&
+    current?.active.generation === transaction.candidate?.generation;
+  await event(id, 'recovery', committed ? 'commitRecovered' : 'previousStateKept');
+  await endTransaction(id);
+}
 const server = rpcServer(await token(), webToken, dispatch);
 await new Promise((resolve, reject) => {
   server.once('error', reject);

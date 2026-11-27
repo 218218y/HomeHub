@@ -38,6 +38,7 @@ foreach ($id in $components) {
         $version = '1.0.0'
         switch ($id) {
             'platform' {
+                & "$PSScriptRoot/Test.ps1" -Component platform -NodeBinary $NodeBinary
                 if (($nodeVersion -ne $registry.node.version) -or
                     ((FileDigest $NodeBinary) -ne $registry.node.sha256)) {
                     throw "The platform bundle requires the pinned official Node.js $($registry.node.version) binary."
@@ -45,13 +46,19 @@ foreach ($id in $components) {
                 Copy-Item -LiteralPath $NodeBinary -Destination (Join-Path $bundle 'node.exe')
                 Copy-Item -Path "$root/platform/*.mjs" -Exclude 'seal-build.mjs' -Destination $bundle
                 Copy-Item -LiteralPath "$root/config/apps.json","$root/scripts/Watch.ps1","$root/shared/licenses/node-LICENSE.txt" -Destination $bundle
+                & "$root/windows/Build.ps1" -OutputDirectory $bundle
+                & "$PSScriptRoot/Provision-FFprobe.ps1" -Bundle $bundle -WorkDirectory $stage
                 Set-Content -LiteralPath (Join-Path $bundle 'node-version.txt') -Value $nodeVersion -Encoding ASCII
             }
             'hub' {
+                & "$PSScriptRoot/Test.ps1" -Component hub -NodeBinary $NodeBinary
                 Copy-Item -LiteralPath "$root/hub/server.mjs","$root/hub/frontend","$root/platform/rpc.mjs" -Destination $bundle -Recurse
+                Copy-Item -LiteralPath "$root/apps/camera/managed-http.mjs" -Destination $bundle
                 Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/theme.js","$root/apps/camera/public/icons.svg","$root/apps/camera/public/favicon.svg" -Destination "$bundle/frontend"
             }
             'camera' {
+                & $NodeBinary --test "$source/tests/*.test.mjs"
+                CheckExit 'Camera JavaScript tests'
                 if (!$Go2RtcBinary) {
                     $cameraState = Join-Path $DataRoot 'state/camera.json'
                     if (Test-Path -LiteralPath $cameraState -PathType Leaf) {
@@ -78,7 +85,7 @@ foreach ($id in $components) {
                 Copy-Item -LiteralPath "$root/shared/licenses/go2rtc-LICENSE.txt","$root/shared/licenses/XiaomiViewer-LICENSE.txt" -Destination $bundle
             }
             'dreame' {
-                & "$source/scripts/build.ps1"
+                & "$source/scripts/build.ps1" -RunTests
                 $bridge = Join-Path $source 'target/release/DreameBridge.exe'
                 $version = & $bridge --version
                 CheckExit 'Dreame version'
@@ -87,7 +94,7 @@ foreach ($id in $components) {
             { $_ -in 'climate','lighting','switcher' } {
                 $freeze = Join-Path $stage 'freeze'
                 $builder = if ($id -eq 'switcher') { "$source/Build.ps1" } else { "$source/windows/Build.ps1" }
-                & $builder -BundleDirectory $freeze
+                & $builder -BundleDirectory $freeze -RunTests
                 $python = Join-Path $source '.venv/Scripts/python.exe'
                 Push-Location $source
                 try {

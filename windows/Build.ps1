@@ -1,0 +1,20 @@
+param([Parameter(Mandatory)][string]$OutputDirectory, [string]$SetupPayload)
+$ErrorActionPreference = 'Stop'
+$compiler = Join-Path $env:SystemRoot 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+if (!(Test-Path -LiteralPath $compiler -PathType Leaf)) { throw '.NET Framework C# compiler is missing.' }
+$null = New-Item -ItemType Directory -Path $OutputDirectory -Force
+$source = Join-Path $PSScriptRoot 'HomeHub.cs'
+$entries = if ($SetupPayload) { @{ Setup = 'HomeHub-Setup.exe' } } else { @{ Launcher = 'HomeHub.exe'; Updater = 'HomeHub-Updater.exe' } }
+foreach ($app in $entries.GetEnumerator()) {
+    $target = Join-Path $OutputDirectory $app.Value
+    $options = @('/nologo','/warnaserror','/optimize+','/platform:x64','/target:winexe','/codepage:65001',
+                 '/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll',"/main:$($app.Name)","/out:$target")
+    $sources = @($source)
+    if ($SetupPayload) {
+        $payloadPath = (Resolve-Path -LiteralPath $SetupPayload).Path
+        $options += '/reference:System.IO.Compression.dll','/reference:System.IO.Compression.FileSystem.dll',"/resource:$payloadPath,HomeHub.Payload,private"
+        $sources += Join-Path $PSScriptRoot 'Setup.cs'
+    }
+    & $compiler @options @sources
+    if ($LASTEXITCODE) { throw "Could not build $($app.Value)." }
+}

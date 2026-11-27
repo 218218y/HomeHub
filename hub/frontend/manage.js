@@ -43,10 +43,16 @@ function render(app) {
     portConflict: 'הפורט בשימוש', healthUnavailable: 'בדיקת הבריאות אינה זמינה',
     listenerNotOwned: 'בעלות על הפורט טרם אומתה', healthIdentityMismatch: 'זהות הגרסה אינה תואמת',
     startupFailed: 'ההפעלה נכשלה', processExited: 'התהליך נסגר', unhealthy: 'בדיקת הבריאות נכשלה',
+    notReady: 'הרכיב מגיב ועדיין אינו מוכן', appUnresponsive: 'הרכיב אינו מגיב',
+    engineUnresponsive: 'מנוע המצלמות אינו מגיב',
     waitingForHealth: 'ממתין לבדיקה', rollbackRestartFailed: 'ממתין להפעלת הגרסה הקודמת',
     engineListenerNotOwned: 'בעלות על פורט המנוע טרם אומתה',
     stateCheckFailed: 'קובץ מצב ההתקנה פגום',
   }[app.reason] || app.reason);
+  if (app.recovery?.nextAttemptAt) {
+    info(details, 'ניסיון חוזר', date(app.recovery.nextAttemptAt));
+    info(details, 'כשלי התאוששות', String(app.recovery.failures), true);
+  }
   if (app.dependency) info(details, 'go2rtc', app.dependency.ready ? labels.ready : 'לא זמין');
   for (const button of panel.querySelectorAll('button')) {
     button.hidden = app.id === 'hub';
@@ -68,18 +74,27 @@ function feed(selector, text, empty) {
 }
 const actions = { install: 'התקנה', update: 'עדכון', start: 'הפעלה', stop: 'עצירה', restart: 'הפעלה מחדש',
   backup: 'גיבוי', rollback: 'חזרה לגרסה', restore: 'שחזור', migrate: 'העברה', activate: 'החלפת גרסה',
-  preflight: 'בדיקת גרסה', watchdog: 'פיקוח' };
+  preflight: 'בדיקת גרסה', watchdog: 'פיקוח', recovery: 'התאוששות מעדכון',
+  shutdown: 'סגירה', shortcuts: 'שחזור קיצורי Dreame', 'backup-portable': 'גיבוי נייד' };
 const outcomes = { ready: 'הושלם', completed: 'הושלם', started: 'הופעל', rolledBack: 'הגרסה שוחזרה',
   failed: 'נכשל', startupFailed: 'ההפעלה נכשלה', processExited: 'התהליך נסגר', portConflict: 'הפורט תפוס',
-  restartPending: 'הפעלה ממתינה' };
+  restartPending: 'הפעלה ממתינה', forced: 'סגירה מאולצת', recovered: 'שוחזר',
+  previousStateKept: 'הגרסה הקודמת נשמרה', commitRecovered: 'הגרסה החדשה נשמרה' };
 
 let revision = 0;
 let currentApps = [];
 function backupEntry(entry) {
   const detail = document.createElement('details');
   const summary = document.createElement('summary');
-  summary.textContent = date(entry.createdAt) + ' · ' + entry.apps.length + ' רכיבים · ' + entry.id.slice(0, 8);
+  summary.textContent = [date(entry.createdAt), entry.apps.length + ' רכיבים',
+    ...(entry.portable ? ['גיבוי נייד'] : []), entry.id.slice(0, 8)].join(' · ');
   detail.append(summary);
+  if (entry.portable) {
+    const text = document.createElement('p');
+    text.textContent = 'שחזור הגיבוי הנייד זמין דרך כלי הניהול במחשב המקומי.';
+    detail.append(text);
+    return detail;
+  }
   for (const app of currentApps.filter(app => app.id !== 'hub' && app.active && entry.apps.includes(app.id))) {
     const button = document.createElement('button');
     button.type = 'button';

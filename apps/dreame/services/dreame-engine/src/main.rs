@@ -52,6 +52,7 @@ struct Bridge {
     stop: watch::Sender<u64>,
     map_updates: watch::Sender<u64>,
     map_views: Mutex<()>,
+    shutdown: watch::Sender<bool>,
 }
 
 #[derive(Default)]
@@ -129,6 +130,7 @@ impl Bridge {
             stop: watch::channel(0).0,
             map_updates: watch::channel(0).0,
             map_views: Mutex::new(()),
+            shutdown: watch::channel(false).0,
         })
     }
 
@@ -781,16 +783,21 @@ async fn session(State(app): State<App>) -> Response {
 
 async fn events(State(app): State<App>) -> impl IntoResponse {
     let receiver = app.publish.subscribe();
+    let shutdown = app.shutdown.subscribe();
     let mut heartbeat = tokio::time::interval(Duration::from_secs(12));
     heartbeat.reset();
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let stream = futures_util::stream::unfold(
-        (receiver, heartbeat, true),
-        |(mut receiver, mut heartbeat, initial)| async move {
+        (receiver, heartbeat, shutdown, true),
+        |(mut receiver, mut heartbeat, mut shutdown, initial)| async move {
+            if *shutdown.borrow() {
+                return None;
+            }
             let event = if initial {
                 SseEvent::default().data(receiver.borrow_and_update().as_str())
             } else {
                 tokio::select! {
+                    _ = shutdown.changed() => return None,
                     result = receiver.changed() => {
                         result.ok()?;
                         SseEvent::default().data(receiver.borrow_and_update().as_str())
@@ -798,7 +805,7 @@ async fn events(State(app): State<App>) -> impl IntoResponse {
                     _ = heartbeat.tick() => SseEvent::default().event("heartbeat").data("ok"),
                 }
             };
-            Some((Ok::<_, Infallible>(event), (receiver, heartbeat, false)))
+            Some((Ok::<_, Infallible>(event), (receiver, heartbeat, shutdown, false)))
         },
     );
     Sse::new(stream)
@@ -2143,6 +2150,29 @@ async fn main() -> anyhow::Result<()> {
         .try_lock()
         .map_err(|_| anyhow::anyhow!("the Dreame data directory is already in use"))?;
     let app = Bridge::new(listener.local_addr()?.to_string(), web_dir, data_dir);
+    let shutdown = {
+        let app = Arc::clone(&app);
+        async move {
+            if let Some(path) = std::env::var_os("HOMEHUB_STOP_FILE").map(PathBuf::from) {
+                while !path.is_file() {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                }
+                app.shutdown.send_replace(true);
+            } else {
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    if std::env::var("HOMEHUB_PREFLIGHT").as_deref() == Ok("1") {
+        let preflight = Router::new().route("/health", get(|| async {
+            Json(json!({
+                "service": "dreame-bridge", "version": env!("CARGO_PKG_VERSION"),
+                "processId": std::process::id(), "preflight": true
+            }))
+        }));
+        axum::serve(listener, preflight).with_graceful_shutdown(shutdown).await?;
+        return Ok(());
+    }
     app.journal.prune();
     let maintenance = Arc::clone(&app);
     tokio::spawn(async move {
@@ -2154,9 +2184,15 @@ async fn main() -> anyhow::Result<()> {
             let _ = tokio::task::spawn_blocking(move || app.journal.prune()).await;
         }
     });
-    tokio::spawn(restore(Arc::clone(&app)));
+    let restore = tokio::spawn(restore(Arc::clone(&app)));
     println!("Dreame Web Control available at http://{}", app.addr);
-    axum::serve(listener, routes(app)).await?;
+    axum::serve(listener, routes(Arc::clone(&app))).with_graceful_shutdown(shutdown).await?;
+    restore.abort();
+    let _ = restore.await;
+    if let Some(worker) = app.account.lock().await.worker.take() {
+        worker.abort();
+        let _ = worker.await;
+    }
     Ok(())
 }
 

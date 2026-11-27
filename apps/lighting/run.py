@@ -14,7 +14,7 @@ import uvicorn
 from local_home.backup import backup_database
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
-from local_home.supervision import service_health
+from local_home.supervision import serve_managed, service_health
 from pydantic import BaseModel, ConfigDict, Field
 
 import lan
@@ -32,9 +32,10 @@ class Scan(BaseModel):
     address: str | None = Field(default=None, max_length=15)
 
 
-def create_app(port=PORT, data=None):
+def create_app(port=PORT, data=None, *, preflight=False):
     data = data or Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "YeelightDiagnostics" / "lighting.sqlite3"
-    app = FastAPI(title="Local Lighting", docs_url=None, redoc_url=None, openapi_url=None, lifespan=service_lifespan(data))
+    app = FastAPI(title="Local Lighting", docs_url=None, redoc_url=None, openapi_url=None,
+                  lifespan=service_lifespan(data, preflight=preflight))
     host = f"127.0.0.1:{port}"
     origin = "http://" + host
     session = secrets.token_urlsafe(32)
@@ -45,6 +46,8 @@ def create_app(port=PORT, data=None):
     async def protect(request: Request, next_handler):
         headers = request.headers
         if headers.get("host") != host or headers.get("origin", origin) != origin:
+            return Response(status_code=403)
+        if preflight and (request.method != "GET" or request.url.path != "/health"):
             return Response(status_code=403)
         if request.url.path.startswith(API + "/") or request.url.path == "/openapi.json":
             token = request.cookies.get(COOKIE, "")
@@ -80,7 +83,7 @@ def create_app(port=PORT, data=None):
     async def health():
         health = service_health(app.state.store, app.state.workers)
         return JSONResponse({"service": "lighting-diagnostics", "version": VERSION,
-                             **health, "online": app.state.controller.online,
+                             **health, "preflight": preflight, "online": app.state.controller.online,
                              "websocket_clients": len(app.state.controller.events)},
                             status_code=200 if health["running"] else 503)
 
@@ -119,7 +122,8 @@ def create_app(port=PORT, data=None):
             app.state.controller.wake.set()
             return result
 
-    add_controls(app, API, origin, COOKIE, session)
+    if not preflight:
+        add_controls(app, API, origin, COOKIE, session)
     return app
 
 
@@ -171,8 +175,12 @@ def main():
             handler = RotatingFileHandler(directory / "startup.log", maxBytes=262144, backupCount=1, encoding="utf-8")
             logging.basicConfig(level=logging.INFO, handlers=[handler])
             settings = {"log_config": None}
-        uvicorn.run(create_app(args.port, args.data), host="127.0.0.1", port=args.port, proxy_headers=False,
-                    access_log=False, timeout_keep_alive=5, limit_concurrency=32, ws_max_size=2048, **settings)
+        preflight = os.environ.get("HOMEHUB_PREFLIGHT") == "1"
+        config = uvicorn.Config(create_app(args.port, args.data, preflight=preflight),
+                                host="127.0.0.1", port=args.port, proxy_headers=False, access_log=False,
+                                timeout_keep_alive=5, timeout_graceful_shutdown=10, limit_concurrency=32,
+                                ws_max_size=2048, **settings)
+        asyncio.run(serve_managed(uvicorn.Server(config)), loop_factory=config.get_loop_factory())
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ try {
 $mutex = [Threading.Mutex]::new($false, "Local\HomeHub-supervisor-$key")
 $held = $false
 try {
-    try { $held = $mutex.WaitOne(0) }
+    try { $held = $mutex.WaitOne(5000) }
     catch [Threading.AbandonedMutexException] { $held = $true }
     if (!$held) { exit 0 }
     # All descendants inherit this job. Closing the host ends its owned process tree.
@@ -93,8 +93,16 @@ public static class HomeHubJob {
 }
 '@
     [HomeHubJob]::Contain()
-    & (Join-Path $PSScriptRoot 'node.exe') --no-warnings (Join-Path $PSScriptRoot 'supervisor.mjs')
-    exit $LASTEXITCODE
+    $launch = New-Object Diagnostics.ProcessStartInfo
+    $launch.FileName = Join-Path $PSScriptRoot 'node.exe'
+    $launch.Arguments = '--no-warnings "' + (Join-Path $PSScriptRoot 'supervisor.mjs') + '"'
+    $launch.UseShellExecute = $false
+    $launch.CreateNoWindow = $true
+    $child = [Diagnostics.Process]::Start($launch)
+    try {
+        $child.WaitForExit()
+        exit $child.ExitCode
+    } finally { $child.Dispose() }
 } finally {
     if ($held) { $mutex.ReleaseMutex() }
     $mutex.Dispose()

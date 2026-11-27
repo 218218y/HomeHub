@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$OutputDirectory)
+param([string]$OutputDirectory, [string]$SigningThumbprint, [string]$TimestampServer)
 . "$PSScriptRoot/Common.ps1"
 if (!$OutputDirectory) { $OutputDirectory = Join-Path $RootDirectory 'artifacts' }
 $destination = [IO.Path]::GetFullPath($OutputDirectory)
@@ -9,29 +9,54 @@ $unique = [guid]::NewGuid().ToString('N').Substring(0,8)
 $stage = Join-Path $destination ".distribution-$unique"
 $bundle = Join-Path $stage 'HomeHub'
 $archive = Join-Path $destination "HomeHub-Windows-x64-$stamp-$unique.zip"
+$installerDirectory = Join-Path $destination "HomeHub-Windows-x64-$stamp-$unique"
+$installer = Join-Path $installerDirectory 'HomeHub-Setup.exe'
+$certificate = $null
+if ($SigningThumbprint) {
+    $certificate = Get-Item -LiteralPath "Cert:/CurrentUser/My/$SigningThumbprint"
+    if (!$certificate.HasPrivateKey) { throw 'The signing certificate has no private key.' }
+}
 try {
     New-Item -ItemType Directory -Path "$bundle/artifacts","$bundle/scripts" -Force | Out-Null
     foreach ($id in 'platform','hub','camera','dreame','climate','lighting','switcher') {
         $package = PackagePath $id
         $name = Split-Path -Leaf $package
         Copy-Item -LiteralPath $package -Destination "$bundle/artifacts" -Recurse
-        Copy-Item -LiteralPath "$RootDirectory/artifacts/$id.latest" -Destination "$bundle/artifacts"
+        [IO.File]::WriteAllText("$bundle/artifacts/$id.latest", $name)
+        $manifest = Get-Content -LiteralPath "$bundle/artifacts/$name/release.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($manifest.testsPassed -ne $true) { throw "Build and test $id before packaging it." }
         if ($id -eq 'platform') {
             VerifyPlatform "$bundle/artifacts/$name" | Out-Null
             $verifyNode = "$bundle/artifacts/$name/node.exe"
+            Copy-Item -LiteralPath "$bundle/artifacts/$name/HomeHub.exe","$bundle/artifacts/$name/HomeHub-Updater.exe" -Destination $bundle
         } else {
             & $verifyNode --no-warnings "$RootDirectory/platform/verify-package.mjs" "$bundle/artifacts/$name" $id
             if ($LASTEXITCODE) { throw "Package validation failed for $id." }
         }
     }
     Copy-Item -LiteralPath "$RootDirectory/Install.cmd","$RootDirectory/Start.cmd","$RootDirectory/Update.cmd","$RootDirectory/Manage.cmd","$RootDirectory/README.md","$RootDirectory/docs" -Destination $bundle -Recurse
-    Copy-Item -LiteralPath "$PSScriptRoot/Install.ps1","$PSScriptRoot/Common.ps1","$PSScriptRoot/Update.ps1","$PSScriptRoot/Manage.ps1" -Destination "$bundle/scripts"
+    Copy-Item -LiteralPath "$PSScriptRoot/Install.ps1","$PSScriptRoot/Common.ps1","$PSScriptRoot/Update.ps1","$PSScriptRoot/Manage.ps1","$PSScriptRoot/Uninstall.ps1" -Destination "$bundle/scripts"
+    & "$PSScriptRoot/Test.ps1" -Component lifecycle -Distribution $bundle -NodeBinary $verifyNode | Out-Host
     & tar.exe -a -cf "$stage/distribution.zip" -C $stage HomeHub
     if ($LASTEXITCODE) { throw 'Could not create HomeHub distribution.' }
+    & "$RootDirectory/windows/Build.ps1" -OutputDirectory $stage -SetupPayload "$stage/distribution.zip"
+    $candidate = Join-Path $stage 'HomeHub-Setup.exe'
+    & $verifyNode "$RootDirectory/tests/setup.test.mjs" $candidate | Out-Host
+    if ($LASTEXITCODE) { throw 'Mandatory Setup acceptance test failed.' }
+    if ($certificate) {
+        $sign = @{ FilePath=$candidate; Certificate=$certificate; HashAlgorithm='SHA256' }
+        if ($TimestampServer) { $sign.TimestampServer = $TimestampServer }
+        $signature = Set-AuthenticodeSignature @sign
+        if ($signature.Status -ne 'Valid') { throw "Installer signature status: $($signature.Status)." }
+    }
+    New-Item -ItemType Directory -Path $installerDirectory | Out-Null
+    Move-Item -LiteralPath $candidate -Destination $installer
+    $setupHash = (FileDigest $installer).ToLowerInvariant()
+    [IO.File]::WriteAllText("$installer.sha256", "$setupHash  HomeHub-Setup.exe" + [Environment]::NewLine)
     Move-Item -LiteralPath "$stage/distribution.zip" -Destination $archive
     $digest = (FileDigest $archive).ToLowerInvariant()
     [IO.File]::WriteAllText("$archive.sha256", "$digest  $(Split-Path -Leaf $archive)" + [Environment]::NewLine)
-    Write-Output $archive
+    Write-Output $archive, $installer
 } finally {
     if (Test-Path -LiteralPath $stage) {
         $scratch = Get-Item -LiteralPath $stage

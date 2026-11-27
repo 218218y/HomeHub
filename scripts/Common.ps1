@@ -77,7 +77,11 @@ function SelectPlatform([string]$BuildId) {
     $script:Node = Join-Path $Platform 'node.exe'
 }
 function WithPlatformLock([scriptblock]$Action) {
-    $mutex = [Threading.Mutex]::new($false, 'Local\HomeHub-platform-install')
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $key = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($InstallRoot.ToLowerInvariant()))).Replace('-', '')
+    } finally { $sha.Dispose() }
+    $mutex = [Threading.Mutex]::new($false, "Local\HomeHub-platform-install-$key")
     $held = $false
     try {
         try { $held = $mutex.WaitOne(0) }
@@ -93,6 +97,13 @@ function CopyLaunchers {
     New-Item -ItemType Directory -Path "$InstallRoot/scripts" -Force | Out-Null
     Copy-Item -LiteralPath "$PSScriptRoot/Common.ps1","$PSScriptRoot/Manage.ps1" -Destination "$InstallRoot/scripts"
     Copy-Item -LiteralPath "$RootDirectory/Manage.cmd","$RootDirectory/Start.cmd" -Destination $InstallRoot
+    foreach ($name in 'HomeHub.exe','HomeHub-Updater.exe') {
+        $source = Join-Path $Platform $name
+        $target = Join-Path $InstallRoot $name
+        if ((Test-Path -LiteralPath $source -PathType Leaf) -and !(Test-Path -LiteralPath $target)) {
+            Copy-Item -LiteralPath $source -Destination $target
+        }
+    }
 }
 function InitializeDataDirectory {
     if (!(Test-Path -LiteralPath $DataRoot)) {
@@ -145,7 +156,9 @@ function UpdatePlatform {
         try {
             SelectPlatform $next
             StartHomeHubSupervisor
+            WaitHomeHubComponents
             CopyLaunchers
+            InstallHomeHubShortcut
         } catch {
             if ((CurrentPlatform) -eq (Join-Path $InstallRoot "runtime/$next")) {
                 try { InvokeHomeHub 'shutdown' | Out-Null; InvokeHomeHub 'wait-exit' | Out-Null } catch {}
@@ -156,16 +169,54 @@ function UpdatePlatform {
         }
     }
 }
+function WaitHomeHubComponents {
+    $deadline = [DateTime]::UtcNow.AddSeconds(80)
+    do {
+        $status = InvokeHomeHub 'status' | ConvertFrom-Json
+        $pending = @($status.apps | Where-Object { $_.desired -eq 'running' -and $_.status -ne 'ready' })
+        if (!$pending.Count) { return }
+        Start-Sleep -Milliseconds 600
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw ("Platform readiness failed for " + ($pending.id -join ', '))
+}
 function InvokeHomeHub([string]$Verb, [string[]]$Arguments = @()) {
     if (!(Test-Path -LiteralPath $Node)) { throw 'HomeHub platform is missing. Run Install.cmd.' }
-    & $Node --no-warnings (Join-Path $Platform 'cli.mjs') $Verb @Arguments
-    if ($LASTEXITCODE) { throw "HomeHub $Verb failed." }
+    $info = New-Object Diagnostics.ProcessStartInfo
+    $info.FileName = $Node
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $info.StandardErrorEncoding = [Text.Encoding]::UTF8
+    $items = @('--no-warnings', (Join-Path $Platform 'cli.mjs'), $Verb) + $Arguments
+    $info.Arguments = ($items | ForEach-Object {
+        '"' + [regex]::Replace($_, '(\\*)("|$)', {
+            param($match)
+            ('\' * ($match.Groups[1].Length * 2 + $match.Groups[2].Length)) + $match.Groups[2].Value
+        }) + '"'
+    }) -join ' '
+    $process = [Diagnostics.Process]::Start($info)
+    try {
+        $output = $process.StandardOutput.ReadToEndAsync()
+        $errors = $process.StandardError.ReadToEndAsync()
+        $process.WaitForExit()
+        if ($process.ExitCode) { throw ("HomeHub $Verb failed. " + $errors.Result.Trim()) }
+        $output.Result.TrimEnd()
+    } finally { $process.Dispose() }
 }
 function StartHomeHubSupervisor {
     if (!(Test-Path -LiteralPath $Node)) { throw 'HomeHub platform is missing. Run Install.cmd.' }
-    $watch = Join-Path $Platform 'Watch.ps1'
-    $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -InstallRoot "{1}" -DataRoot "{2}"' -f $watch,$InstallRoot,$DataRoot
-    Start-Process -FilePath $PowerShellExe -ArgumentList $arguments -WindowStyle Hidden
+    try { InvokeHomeHub 'ping' | Out-Null; return }
+    catch {}
+    $launcher = Join-Path $Platform 'HomeHub.exe'
+    if (Test-Path -LiteralPath $launcher) {
+        Start-Process -FilePath $launcher -ArgumentList '--supervise' -WorkingDirectory $Platform -WindowStyle Hidden
+    } else {
+        $watch = Join-Path $Platform 'Watch.ps1'
+        $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -InstallRoot "{1}" -DataRoot "{2}"' -f $watch,$InstallRoot,$DataRoot
+        Start-Process -FilePath $PowerShellExe -ArgumentList $arguments -WorkingDirectory $Platform -WindowStyle Hidden
+    }
     InvokeHomeHub 'wait' | Out-Null
 }
 function EnableHomeHubStartup {
@@ -176,7 +227,10 @@ function EnableHomeHubStartup {
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $launcher = Join-Path $InstallRoot 'scripts/Manage.ps1'
     $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" supervise -CustomInstallRoot "{1}" -CustomDataRoot "{2}"' -f $launcher,$InstallRoot,$DataRoot
-    $action = New-ScheduledTaskAction -Execute $PowerShellExe -Argument $arguments
+    $native = Join-Path $InstallRoot 'HomeHub.exe'
+    if (Test-Path -LiteralPath $native) {
+        $action = New-ScheduledTaskAction -Execute $native -Argument ('--supervise "{0}" "{1}"' -f $InstallRoot,$DataRoot)
+    } else { $action = New-ScheduledTaskAction -Execute $PowerShellExe -Argument $arguments }
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $sid
     $principal = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Limited
     $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
@@ -208,13 +262,62 @@ New-NetFirewallRule -Name '@RULE@' -DisplayName 'HomeHub go2rtc private camera t
     if (!(Get-NetFirewallRule -Name $rule -PolicyStore ActiveStore -ErrorAction SilentlyContinue)) { throw 'The camera rule is not active.' }
     Write-Output 'HomeHub private camera rule enabled.'
 }
+function EnableHomeHubSwitcherNetwork([string]$ReleaseDirectory) {
+    VerifyPlatform $Platform | Out-Null
+    if (!$ReleaseDirectory) {
+        $stateFile = Join-Path $DataRoot 'state/switcher.json'
+        if (!(Test-Path -LiteralPath $stateFile -PathType Leaf)) { throw 'Install the Switcher component first.' }
+        $buildId = (Get-Content -LiteralPath $stateFile -Raw -Encoding UTF8 | ConvertFrom-Json).active.buildId
+        if ($buildId -cnotmatch '^[a-f0-9]{32}$') { throw 'Invalid Switcher build ID.' }
+        $ReleaseDirectory = Join-Path $InstallRoot "releases/switcher/$buildId"
+    }
+    & $Node --no-warnings "$Platform/verify-package.mjs" $ReleaseDirectory switcher | Out-Null
+    if ($LASTEXITCODE) { throw 'Switcher package verification failed.' }
+    $program = Join-Path $InstallRoot 'tools\switcher\current\SwitcherLocal.exe'
+    $ports = @('10002','10003','20002','20003')
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $digest = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($program.ToLowerInvariant()))).Replace('-', '')
+    } finally { $sha.Dispose() }
+    $name = 'HomeHub-Switcher-Private-Udp-' + $digest.Substring(0, 16)
+    $rule = Get-NetFirewallRule -Name $name -PolicyStore ActiveStore -ErrorAction SilentlyContinue
+    if (!$rule) {
+        $command = @'
+$ErrorActionPreference = 'Stop'
+New-NetFirewallRule -Name '@NAME@' -DisplayName 'HomeHub Switcher discovery (Private LAN)' -Direction Inbound -Action Allow -Enabled True -Program '@PROGRAM@' -Profile Private -Protocol UDP -LocalPort @PORTS@ -RemoteAddress LocalSubnet -EdgeTraversalPolicy Block | Out-Null
+'@
+        $command = $command.Replace('@NAME@', $name).Replace('@PROGRAM@', $program.Replace("'", "''")).Replace('@PORTS@', ($ports -join ','))
+        $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+        if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+            & ([scriptblock]::Create($command))
+        } else {
+            $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+            $process = Start-Process -FilePath $PowerShellExe -ArgumentList @('-NoProfile','-NonInteractive','-EncodedCommand',$encoded) -Verb RunAs -WindowStyle Hidden -PassThru
+            if (!$process.WaitForExit(60000) -or $process.ExitCode -ne 0) { throw 'Windows did not add the Switcher rule.' }
+        }
+        $rule = Get-NetFirewallRule -Name $name -PolicyStore ActiveStore -ErrorAction SilentlyContinue
+    }
+    if (@($rule | Where-Object { $_ -and $_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' -and
+        $_.Action -eq 'Allow' -and $_.Profile -eq 'Private' -and $_.EdgeTraversalPolicy -eq 'Block' }).Count -ne 1) {
+        throw 'The Switcher rule is missing or has unexpected settings.'
+    }
+    $appFilter = $rule | Get-NetFirewallApplicationFilter
+    $portFilter = $rule | Get-NetFirewallPortFilter
+    $addressFilter = $rule | Get-NetFirewallAddressFilter
+    if ($appFilter.Program -ne $program -or $portFilter.Protocol -ne 'UDP' -or
+        (Compare-Object $ports @($portFilter.LocalPort)) -or ($addressFilter.RemoteAddress -join ',') -ne 'LocalSubnet') {
+        throw 'The Switcher rule does not match the managed executable and discovery ports.'
+    }
+    Write-Output 'HomeHub Switcher private LAN rule is active.'
+}
 function InstallHomeHubShortcut {
     if ($InstallRoot -ne (Join-Path $env:LOCALAPPDATA 'Programs\HomeHub')) { return }
     $desktop = [Environment]::GetFolderPath('DesktopDirectory')
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut((Join-Path $desktop 'HomeHub.lnk'))
-    $shortcut.TargetPath = Join-Path $InstallRoot 'Start.cmd'
+    $native = Join-Path $InstallRoot 'HomeHub.exe'
+    $shortcut.TargetPath = if (Test-Path -LiteralPath $native) { $native } else { Join-Path $InstallRoot 'Start.cmd' }
     $shortcut.WorkingDirectory = $InstallRoot
-    $shortcut.WindowStyle = 7
+    $shortcut.WindowStyle = 1
     $shortcut.Save()
 }
