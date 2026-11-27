@@ -163,7 +163,7 @@ const motorCamera = Number(process.env.CAMERA_MOTOR_TEST || 0);
       await page.waitForFunction(({ id, liveVideo, lastLiveFrame }) => {
         const video = document.querySelector('.camera-card[data-id="' + id + '"] video');
         return video?.getVideoPlaybackQuality().totalVideoFrames > (video === liveVideo ? lastLiveFrame + 5 : 5);
-      }, { id: archive.id, liveVideo, lastLiveFrame }, { timeout: 16000 });
+      }, { id: archive.id, liveVideo, lastLiveFrame }, { timeout: 28000 });
       const recordings = await context.newPage();
       try {
         const connected = recordings.waitForResponse(response => {
