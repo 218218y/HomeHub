@@ -15,9 +15,17 @@ impl Vault {
         }
     }
 
+    pub fn suspend(&self) {
+        *self.active.lock().unwrap() = false;
+    }
+
     pub fn disable(&self) -> std::io::Result<()> {
         let mut active = self.active.lock().unwrap();
         *active = false;
+        self.remove()
+    }
+
+    fn remove(&self) -> std::io::Result<()> {
         match std::fs::remove_file(&self.path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             result => result,
@@ -65,7 +73,11 @@ impl TokenStore for Vault {
     }
 
     fn clear(&self) {
-        let _ = self.disable();
+        let mut active = self.active.lock().unwrap();
+        if *active {
+            *active = false;
+            let _ = self.remove();
+        }
     }
 }
 
@@ -124,6 +136,27 @@ fn protect(_: &[u8], _: bool) -> anyhow::Result<Vec<u8>> {
 mod tests {
     use super::*;
     use dreame_cloud::Region;
+
+    #[test]
+    fn suspended_attempt_cannot_clear_a_new_protected_session() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let path = dir.join("token");
+        let old = Vault::new(path.clone());
+        let current = Vault::new(path);
+        let session = StoredSession {
+            refresh_token: "synthetic-current-token".into(),
+            region: Region::Eu,
+            uid: "test".into(),
+            tenant_id: "test".into(),
+        };
+        old.suspend();
+        current.save(&session);
+        old.clear();
+        old.save(&session);
+        assert_eq!(current.load(), Some(session));
+        current.disable().unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn protected_roundtrip_rotation_and_logout() {

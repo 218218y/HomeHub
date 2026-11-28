@@ -1,5 +1,6 @@
 #![allow(non_snake_case)]
 
+mod account;
 mod commands;
 mod device_settings;
 mod journal;
@@ -11,6 +12,7 @@ mod telemetry;
 mod vault;
 mod views;
 
+use account::{Account, device};
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
@@ -21,18 +23,17 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use dreame::robot::ConnectionState;
 use dreame::{Event, Robot, history};
-use dreame_cloud::{CachedProp, CloudClient, CloudConfig, DeviceInfo, PropId, Region, TokenStore};
+use dreame_cloud::{CachedProp, CloudClient, DeviceInfo, PropId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
 use uuid::Uuid;
-use vault::Vault;
 
 type App = Arc<Bridge>;
 type Api<T> = Result<Json<T>, StatusCode>;
@@ -53,15 +54,16 @@ struct Bridge {
     map_updates: watch::Sender<u64>,
     map_views: Mutex<()>,
     shutdown: watch::Sender<bool>,
+    startup: OnceLock<StartupTimings>,
 }
 
-#[derive(Default)]
-struct Account {
-    vault: Option<Arc<Vault>>,
-    client: Option<Arc<CloudClient>>,
-    devices: Vec<(Uuid, DeviceInfo)>,
-    worker: Option<tokio::task::JoinHandle<()>>,
-    last_login: Option<Instant>,
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StartupTimings {
+    web_assets_ms: u128,
+    listener_bind_ms: u128,
+    storage_lock_ms: u128,
+    local_ready_ms: u128,
 }
 
 struct Live {
@@ -131,6 +133,7 @@ impl Bridge {
             map_updates: watch::channel(0).0,
             map_views: Mutex::new(()),
             shutdown: watch::channel(false).0,
+            startup: OnceLock::new(),
         })
     }
 
@@ -163,10 +166,6 @@ impl Bridge {
         live.snapshot = snapshot;
         live.epoch
     }
-
-    fn vault(&self) -> Arc<Vault> {
-        Arc::new(Vault::new(self.data_dir.join("session.dpapi")))
-    }
 }
 
 fn empty(connection: &str) -> Value {
@@ -175,137 +174,6 @@ fn empty(connection: &str) -> Value {
         "suctionLevels": [], "routes": [], "maps": [], "station": [], "consumables": [],
         "devices": [], "freshness": {"http": "unknown", "mqtt": "unknown"},
     })
-}
-
-fn device(id: Uuid, d: &DeviceInfo) -> Value {
-    json!({ "id": id, "name": d.name, "model": d.model, "firmware": d.firmware })
-}
-
-fn devices(account: &Account) -> Vec<Value> {
-    account
-        .devices
-        .iter()
-        .map(|(id, info)| device(*id, info))
-        .collect()
-}
-
-fn account_snapshot(connection: &str, account: &Account) -> Value {
-    let mut snapshot = empty(connection);
-    snapshot["devices"] = json!(devices(account));
-    snapshot
-}
-
-fn register(
-    account: &mut Account,
-    client: Arc<CloudClient>,
-    found: Vec<DeviceInfo>,
-    vault: Arc<Vault>,
-) {
-    account.client = Some(client);
-    account.vault = Some(vault);
-    let namespace = Uuid::from_u128(0xf9312d98_8988_43da_a394_ec51e2870251);
-    account.devices = found
-        .into_iter()
-        .filter(DeviceInfo::is_vacuum)
-        .map(|d| (Uuid::new_v5(&namespace, d.did.as_bytes()), d))
-        .collect();
-}
-
-async fn begin_worker(app: &App, account: &mut Account, id: Uuid, info: DeviceInfo) {
-    let mut snapshot = account_snapshot("connecting", account);
-    snapshot["device"] = device(id, &info);
-    let epoch = app.reset(snapshot);
-    if let Some(worker) = account.worker.take() {
-        worker.abort();
-        let _ = worker.await;
-    }
-    let app = Arc::clone(app);
-    let client = account.client.clone().expect("worker requires an account");
-    account.worker = Some(tokio::spawn(async move {
-        run_worker(&app, epoch, client, id, info).await
-    }));
-}
-
-async fn restore(app: App) {
-    let vault = app.vault();
-    if vault.load().is_none() {
-        return;
-    }
-    let epoch = {
-        let account = app.account.lock().await;
-        if account.client.is_some() || account.last_login.is_some() {
-            return;
-        }
-        app.reset(empty("connecting"))
-    };
-    let mut attempt = 0_u32;
-    let mut resumed_client = None;
-    loop {
-        let mut account = app.account.lock().await;
-        if app.live.read().unwrap().epoch != epoch || account.client.is_some() {
-            return;
-        }
-        let attempt_restore = async {
-            if resumed_client.is_none() {
-                resumed_client = Some(Arc::new(
-                    CloudClient::from_store(config(vault.clone())).await?,
-                ));
-            }
-            let client = resumed_client.as_ref().unwrap();
-            Ok::<_, dreame_cloud::Error>((client.clone(), client.list_devices().await?))
-        };
-        let (client, found) =
-            match tokio::time::timeout(Duration::from_secs(25), attempt_restore).await {
-                Ok(Ok(found)) => found,
-                failure => {
-                    let reason = match failure {
-                        Ok(Err(error)) => recovery::failure(&error),
-                        _ => "network",
-                    };
-                    if reason == "authorization" {
-                        app.update(epoch, |live| {
-                            live.snapshot["connection"] = json!("reauthRequired")
-                        });
-                        return;
-                    }
-                    let entropy = Uuid::new_v4().as_u128() as u16;
-                    let delay = recovery::delay(attempt, entropy);
-                    attempt = attempt.saturating_add(1);
-                    app.update(epoch, |live| {
-                    live.snapshot["connection"] = json!("reconnecting");
-                    live.snapshot["recovery"] = json!({
-                        "reason": reason, "nextAttemptAt": timestamp() + delay.as_millis() as u64
-                    });
-                });
-                    drop(account);
-                    tokio::time::sleep(delay).await;
-                    continue;
-                }
-            };
-        register(&mut account, client, found, vault.clone());
-        let previous = std::fs::read_to_string(app.data_dir.join("device"))
-            .ok()
-            .and_then(|id| id.parse::<Uuid>().ok());
-        if let Some((id, info)) = account
-            .devices
-            .iter()
-            .find(|(id, _)| previous == Some(*id))
-            .cloned()
-        {
-            begin_worker(&app, &mut account, id, info).await;
-        } else {
-            app.reset(account_snapshot("selectDevice", &account));
-        }
-        return;
-    }
-}
-
-fn config(vault: Arc<Vault>) -> CloudConfig {
-    CloudConfig {
-        timeout: Duration::from_secs(8),
-        ..CloudConfig::default()
-    }
-    .with_token_store(vault)
 }
 
 async fn run_worker(app: &App, epoch: u64, client: Arc<CloudClient>, id: Uuid, info: DeviceInfo) {
@@ -805,140 +673,13 @@ async fn events(State(app): State<App>) -> impl IntoResponse {
                     _ = heartbeat.tick() => SseEvent::default().event("heartbeat").data("ok"),
                 }
             };
-            Some((Ok::<_, Infallible>(event), (receiver, heartbeat, shutdown, false)))
+            Some((
+                Ok::<_, Infallible>(event),
+                (receiver, heartbeat, shutdown, false),
+            ))
         },
     );
     Sse::new(stream)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Credentials {
-    email: String,
-    password: String,
-    region: String,
-}
-
-async fn login(State(app): State<App>, Json(input): Json<Credentials>) -> Api<Vec<Value>> {
-    let email = input.email.trim();
-    if email.is_empty()
-        || email.len() > 254
-        || !email.contains('@')
-        || input.password.is_empty()
-        || input.password.len() > 256
-        || !["", "eu", "us", "sg", "cn", "ru", "kr", "by"].contains(&input.region.as_str())
-    {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    let mut account = app.account.try_lock().map_err(|_| StatusCode::CONFLICT)?;
-    if account.client.is_some()
-        && app.live.read().unwrap().snapshot["connection"] != "reauthRequired"
-    {
-        return Err(StatusCode::CONFLICT);
-    }
-    if account
-        .last_login
-        .is_some_and(|last| last.elapsed() < Duration::from_secs(4))
-    {
-        return Err(StatusCode::TOO_MANY_REQUESTS);
-    }
-    account.last_login = Some(Instant::now());
-    let vault = app.vault();
-    let regions: Vec<_> = (!input.region.is_empty())
-        .then(|| Region::parse(&input.region))
-        .into_iter()
-        .collect();
-    let client = Arc::new(
-        CloudClient::login_any_with(config(vault.clone()), &regions, email, &input.password)
-            .await
-            .map_err(|_| StatusCode::UNAUTHORIZED)?,
-    );
-    match client.list_devices().await {
-        Ok(found) => {
-            register(&mut account, client, found, vault);
-            if account.devices.is_empty() {
-                account.client = None;
-                if let Some(vault) = account.vault.take() {
-                    let _ = vault.disable();
-                }
-                app.reset(empty("signedOut"));
-            } else {
-                app.reset(account_snapshot("selectDevice", &account));
-            }
-            Ok(Json(devices(&account)))
-        }
-        Err(_) => {
-            let _ = vault.disable();
-            Err(StatusCode::BAD_GATEWAY)
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Selection {
-    id: Uuid,
-}
-
-async fn select_device(State(app): State<App>, Json(selection): Json<Selection>) -> Api<Value> {
-    tokio::spawn(async move { switch_device(&app, selection.id).await })
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-}
-
-async fn switch_device(app: &App, target: Uuid) -> Api<Value> {
-    let mut account = app.account.try_lock().map_err(|_| StatusCode::CONFLICT)?;
-    let _command = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
-    let (id, info) = account
-        .devices
-        .iter()
-        .find(|(id, _)| *id == target)
-        .cloned()
-        .ok_or(StatusCode::NOT_FOUND)?;
-    if account
-        .worker
-        .as_ref()
-        .is_some_and(|job| !job.is_finished())
-    {
-        let live = app.live.read().unwrap();
-        if live.selected_device() == Some(id) {
-            return Ok(Json(live.snapshot.clone()));
-        }
-    }
-    persist_device(&app.data_dir, id).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    begin_worker(app, &mut account, id, info).await;
-    Ok(Json(app.live.read().unwrap().snapshot.clone()))
-}
-
-fn persist_device(dir: &std::path::Path, id: Uuid) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let draft = dir.join(format!("device-{}.pending", Uuid::new_v4()));
-    let result = std::fs::write(&draft, id.to_string())
-        .and_then(|()| std::fs::rename(&draft, dir.join("device")));
-    if result.is_err() {
-        let _ = std::fs::remove_file(draft);
-    }
-    result
-}
-
-async fn logout(State(app): State<App>) -> Api<Value> {
-    let mut account = app.account.try_lock().map_err(|_| StatusCode::CONFLICT)?;
-    let _command = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
-    account
-        .vault
-        .as_ref()
-        .cloned()
-        .unwrap_or_else(|| app.vault())
-        .disable()
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    if let Some(worker) = account.worker.take() {
-        worker.abort();
-    }
-    *account = Account::default();
-    let _ = std::fs::remove_file(app.data_dir.join("device"));
-    app.receipts.lock().unwrap().clear();
-    app.reset(empty("signedOut"));
-    Ok(Json(json!({ "disconnected": true })))
 }
 
 async fn get_map(State(app): State<App>, Path(id): Path<i64>) -> Api<Value> {
@@ -1875,13 +1616,15 @@ fn routes(app: App) -> Router {
     Router::new()
         .route("/health", get(|State(app): State<App>| async move { Json(json!({
             "service": "dreame-bridge", "version": env!("CARGO_PKG_VERSION"), "apiVersion": 1,
-            "processId": std::process::id(), "supervised": supervised(&app)
+            "processId": std::process::id(), "supervised": supervised(&app),
+            "localReady": true, "deviceConnection": app.live.read().unwrap().snapshot["connection"],
+            "startup": app.startup.get()
         })) }))
         .route("/api/v1/session", get(session))
         .route("/api/v1/events", get(events))
-        .route("/api/v1/login", post(login))
-        .route("/api/v1/logout", post(logout))
-        .route("/api/v1/device", post(select_device))
+        .route("/api/v1/login", post(account::login))
+        .route("/api/v1/logout", post(account::logout))
+        .route("/api/v1/device", post(account::select_device))
         .route("/api/v1/maps/{id}", get(get_map))
         .route("/api/v1/maps/{id}/profiles", get(get_room_profiles))
         .route("/api/v1/devices/{device}/maps/{id}/view", get(get_view).post(save_view))
@@ -1908,6 +1651,8 @@ fn routes(app: App) -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::account::switch_device;
+    use dreame_cloud::{CloudConfig, Region};
 
     #[test]
     fn a_connected_transport_does_not_keep_old_robot_data_fresh() {
@@ -2122,6 +1867,7 @@ mod tests {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    let started = Instant::now();
     if std::env::args().nth(1).as_deref() == Some("--version") {
         println!("{}", env!("CARGO_PKG_VERSION"));
         return Ok(());
@@ -2141,7 +1887,9 @@ async fn main() -> anyhow::Result<()> {
                 PathBuf::from("dist")
             }
         });
+    let web_validation = Instant::now();
     validate_web(&web_dir)?;
+    let web_assets_ms = web_validation.elapsed().as_millis();
     let data_dir = std::env::var_os("DREAME_DATA_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
@@ -2150,7 +1898,10 @@ async fn main() -> anyhow::Result<()> {
                 .unwrap_or_else(std::env::temp_dir)
                 .join("DreameWebControl")
         });
+    let binding = Instant::now();
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+    let listener_bind_ms = binding.elapsed().as_millis();
+    let storage = Instant::now();
     std::fs::create_dir_all(&data_dir)?;
     let instance_lock = std::fs::OpenOptions::new()
         .read(true)
@@ -2161,7 +1912,14 @@ async fn main() -> anyhow::Result<()> {
     instance_lock
         .try_lock()
         .map_err(|_| anyhow::anyhow!("the Dreame data directory is already in use"))?;
+    let storage_lock_ms = storage.elapsed().as_millis();
     let app = Bridge::new(listener.local_addr()?.to_string(), web_dir, data_dir);
+    let timings = || StartupTimings {
+        web_assets_ms,
+        listener_bind_ms,
+        storage_lock_ms,
+        local_ready_ms: started.elapsed().as_millis(),
+    };
     let shutdown = {
         let app = Arc::clone(&app);
         async move {
@@ -2176,35 +1934,38 @@ async fn main() -> anyhow::Result<()> {
         }
     };
     if std::env::var("HOMEHUB_PREFLIGHT").as_deref() == Ok("1") {
-        let preflight = Router::new().route("/health", get(|| async {
+        let _ = app.startup.set(timings());
+        let preflight = Router::new().route("/health", get(|State(app): State<App>| async move {
             Json(json!({
                 "service": "dreame-bridge", "version": env!("CARGO_PKG_VERSION"),
-                "processId": std::process::id(), "preflight": true
+                "processId": std::process::id(), "preflight": true, "localReady": true, "startup": app.startup.get()
             }))
-        }));
-        axum::serve(listener, preflight).with_graceful_shutdown(shutdown).await?;
+        })).with_state(app);
+        axum::serve(listener, preflight)
+            .with_graceful_shutdown(shutdown)
+            .await?;
         return Ok(());
     }
     app.journal.prune();
-    let maintenance = Arc::clone(&app);
-    tokio::spawn(async move {
+    let _ = app.startup.set(timings());
+    let maintenance_app = Arc::clone(&app);
+    let maintenance = tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(86_400));
         interval.reset();
         loop {
             interval.tick().await;
-            let app = Arc::clone(&maintenance);
+            let app = Arc::clone(&maintenance_app);
             let _ = tokio::task::spawn_blocking(move || app.journal.prune()).await;
         }
     });
-    let restore = tokio::spawn(restore(Arc::clone(&app)));
+    let restore = tokio::spawn(account::restore(Arc::clone(&app)));
     println!("Dreame Web Control available at http://{}", app.addr);
-    axum::serve(listener, routes(Arc::clone(&app))).with_graceful_shutdown(shutdown).await?;
+    axum::serve(listener, routes(Arc::clone(&app)))
+        .with_graceful_shutdown(shutdown)
+        .await?;
     restore.abort();
     let _ = restore.await;
-    if let Some(worker) = app.account.lock().await.worker.take() {
-        worker.abort();
-        let _ = worker.await;
-    }
+    app.account.lock().await.stop_worker().await;
     Ok(())
 }
 
