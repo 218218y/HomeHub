@@ -1,7 +1,6 @@
 import { pipeline } from 'node:stream/promises';
-import { DeviceError, videoType } from './device-protocol.mjs';
-
-export const timeZone = 'Asia/Jerusalem';
+import { DeviceError, videoType } from './device-protocol.mts';
+import { timeZone } from './recording-catalog.mts';
 
 export function archiveOutput(res, headers, framed, receipt) {
   let offset = '0';
@@ -20,13 +19,14 @@ export function archiveOutput(res, headers, framed, receipt) {
     response: res,
     get offset() { return offset; },
     get type() { return format; },
-    format(line, requestedEnd) {
+    format(line, requestedEnd, openMs) {
       const [type, firstFrame = '0', declaredEnd, speed] = line.split('\t');
       if (!videoType.test(type) || res.headersSent) throw new DeviceError('clipIncomplete');
       format = type;
       offset = /^\d{1,6}$/.test(firstFrame) ? firstFrame : '0';
       const runEnd = /^\d{1,10}$/.test(declaredEnd ?? '') && Number(declaredEnd) <= requestedEnd ? declaredEnd : null;
       const timing = { ...headers, 'X-Camera-Start-Offset': offset,
+        ...(Number.isFinite(openMs) ? { 'Server-Timing': 'camera-open;dur=' + Math.round(openMs) } : {}),
         ...(/^(4|16)$/.test(speed) ? { 'X-Camera-Media-Speed': speed } : {}),
         ...(runEnd ? { 'X-Camera-Run-End': runEnd } : {}) };
       res.writeHead(200, framed ? { ...timing, 'Content-Type': 'application/octet-stream', 'X-Camera-Video-Type': type }
@@ -48,7 +48,7 @@ export function archiveOutput(res, headers, framed, receipt) {
           if (downloadable && receipt) packet('D');
           packet('X', next ? Buffer.from(String(next)) : undefined);
         }
-      }
+      } else if (error) return res.destroy();
       res.end();
     },
   };

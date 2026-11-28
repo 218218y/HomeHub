@@ -14,6 +14,7 @@ export const cameraErrors = {
   sessionExpired: 'החיבור להקלטות הסתיים. אפשר לנסות שוב.',
   unsupported: 'הפעולה אינה נתמכת במצלמה הזאת.',
   archiveUnavailable: 'כרטיס הזיכרון אינו זמין כרגע. בדקו שהוא מותקן ושההקלטה פעילה.',
+  archiveCatalogInvalid: 'המצלמה החזירה רשימת הקלטות פגומה. נסו לרענן.',
   clipMissing: 'הקטע אינו זמין. רעננו את רשימת ההקלטות ונסו שוב.',
   clipIncomplete: 'המצלמה העבירה רק חלק מההקלטה. אפשר לנגן את החלק שהתקבל או לנסות שוב.',
   clipTooLarge: 'הקובץ חורג ממגבלת 16 MiB של קריאת הקובץ הישירה מהמצלמה.',
@@ -21,6 +22,12 @@ export const cameraErrors = {
   archiveCapacity: 'אין כרגע מקום פנוי להכנת הורדה. נסו שוב לאחר סיום הורדות אחרות.',
   timedOut: 'המצלמה לא הגיבה בזמן. נסו שוב.',
 };
+
+export function catalogNotice(data) {
+  if (data.catalogStatus === 'stale') return 'הרענון נכשל. מוצגת רשימת ההקלטות השמורה. אפשר לנסות שוב.';
+  if (data.catalogStatus === 'partial') return 'המצלמה החזירה רשימת הקלטות חלקית. אפשר לנסות לרענן.';
+  return '';
+}
 
 export async function checked(response) {
   response = await response;

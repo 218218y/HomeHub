@@ -134,7 +134,8 @@ try {
     Copy-Item -LiteralPath (Join-Path $bridge 'internal') -Destination $stage -Recurse
     Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'device-tool') -Filter '*.go' -File |
         Copy-Item -Destination $commandDirectory
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'device-tool\bridge\archive_position.go') -Destination (Join-Path $stage 'internal\stream')
+    Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'device-tool\bridge') -Filter '*.go' -File |
+        Copy-Item -Destination (Join-Path $stage 'internal\stream')
     Push-Location -LiteralPath $stage
     $previousCgo = $env:CGO_ENABLED
     try {

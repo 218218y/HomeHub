@@ -4,8 +4,7 @@ import { once } from 'node:events';
 import { createReadStream } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { archiveReport } from './archive-files.mjs';
-import { DeviceError, errorStatuses, workerErrors } from './device-protocol.mjs';
+import { DeviceError, errorStatuses, workerErrors } from './device-protocol.mts';
 
 export const executable = fileURLToPath(new URL('./local/camera-device.exe', import.meta.url));
 export const config = process.env.CAMERA_GO2RTC_CONFIG || 'C:/go2rtc_win64/go2rtc.yaml';
@@ -40,9 +39,8 @@ export async function verifyBuild() {
 
 const workers = new Set();
 
-export function startTool(target, operation, extra, abort, onReport) {
-  const timeout = operation === 'play' ? Math.max(extra.duration + 24, 85) * 1000
-    : operation === 'locate' ? 16000 : operation === 'step' ? 11000 : 55000;
+export function startTool(target, operation, extra, abort) {
+  const timeout = operation === 'locate' ? 16000 : operation === 'step' ? 11000 : 55000;
   const signal = operation === 'session' ? undefined : AbortSignal.any([abort, AbortSignal.timeout(timeout)]);
   const worker = spawn(executable, [], {
     env: { ...process.env, CAMERA_GO2RTC_CONFIG: config },
@@ -63,15 +61,11 @@ export function startTool(target, operation, extra, abort, onReport) {
       if (error) return resolve(error);
       let failure;
       for (const line of problem.split('\n')) {
-        const report = onReport && archiveReport(line);
-        if (report) onReport(report);
-        else {
-          try {
-            const kind = JSON.parse(line).error;
-            if (workerErrors.has(kind)) failure = new DeviceError(kind, errorStatuses[kind]);
-          } catch {
-            // Only known error codes leave the worker.
-          }
+        try {
+          const kind = JSON.parse(line).error;
+          if (workerErrors.has(kind)) failure = new DeviceError(kind, errorStatuses[kind]);
+        } catch {
+          // Only known error codes leave the worker.
         }
       }
       resolve(code === 0 ? null : failure ?? new DeviceError('cameraUnavailable'));
@@ -100,34 +94,6 @@ export async function runTool(target, operation, extra, abort) {
   const error = await done;
   if (error) throw error;
   return Buffer.concat(chunks);
-}
-
-export async function streamClip(target, start, duration, receive, signal, onReport) {
-  const { worker, done } = startTool(target, 'play', { start, duration }, signal, onReport);
-  let prefix = Buffer.alloc(0);
-  let length = 0;
-  try {
-    for await (let bytes of worker.stdout) {
-      if (prefix !== undefined) {
-        prefix = Buffer.concat([prefix, bytes]);
-        const newline = prefix.indexOf(10);
-        if (newline === -1 && prefix.length < 128) continue;
-        const type = prefix.toString('ascii', 0, newline).trim();
-        if (newline === -1) throw new DeviceError('clipIncomplete');
-        await receive('F', Buffer.from(type));
-        bytes = prefix.subarray(newline + 1);
-        prefix = undefined;
-      }
-      length += bytes.length;
-      if (bytes.length) await receive('M', bytes);
-    }
-    const error = await done;
-    if (error) throw error;
-    if (prefix !== undefined || !length) throw new DeviceError('clipIncomplete');
-  } finally {
-    if (worker.exitCode === null) worker.kill();
-    await done;
-  }
 }
 
 export const activeWorkers = () => workers.size;

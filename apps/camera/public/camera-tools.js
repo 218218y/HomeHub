@@ -1,4 +1,4 @@
-import { cameraErrors as errors, checked, recordingConnection, recordingPlayer } from './recording-player.js';
+import { cameraErrors as errors, catalogNotice, checked, recordingConnection, recordingPlayer } from './recording-player.js';
 import { adjacentClip, archiveTimeline, coveringClip, localParts, localSeconds } from './archive-timeline.js';
 import { mount } from './runtime.js';
 
@@ -229,7 +229,8 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
   }
 
   function hourOf(clip) {
-    return Number(time.formatToParts(new Date(clip.start * 1000)).find(p => p.type === 'hour').value);
+    const inDay = Math.max(clip.start, localSeconds(currentDay, '00:00:00'));
+    return Number(time.formatToParts(new Date(inDay * 1000)).find(p => p.type === 'hour').value);
   }
 
   function selectEvent(direction) {
@@ -340,7 +341,7 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
       eventDays = new Set(data.eventDays ?? []);
       dayClips = data.clips;
       if (!dayClips.some(clip => clip.event)) eventsOnly.setAttribute('aria-pressed', 'false');
-      status.textContent = data.clips.length ? '' : 'אין הקלטות זמינות בכרטיס.';
+      status.textContent = catalogNotice(data) || (data.clips.length ? '' : 'אין הקלטות זמינות בכרטיס.');
       showTimeline();
       if (destination === 'first') {
         destination = dayClips.length ? Math.max(localSeconds(currentDay, '00:00:00'), dayClips[0].start) : undefined;

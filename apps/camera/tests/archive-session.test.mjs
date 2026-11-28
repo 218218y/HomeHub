@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
+import { PassThrough } from 'node:stream';
+import test from 'node:test';
+import { archiveQueue } from '../archive-queue.mjs';
+import { playbackOptions, requireArchiveSession } from '../archive-request.mts';
+import { bindDeviceSession } from '../device-session.mjs';
+
+test('direct playback accepts framed seek and speed and rejects unsupported parameter combinations', () => {
+  for (const view of ['', '&view=11111111-1111-1111-1111-111111111111']) {
+    const query = new URLSearchParams('offset=4500&speed=16&stream=1&continuous=1&receipt=1' + view);
+    assert.deepEqual(playbackOptions(query, 10), { offset: 4500, speed: 16, framed: true, continuous: true, receipt: true });
+  }
+  for (const query of ['offset=10000', 'speed=4', 'speed=2&stream=1', 'offset=1&offset=2',
+    'continuous=1', 'stream=0', 'receipt=1', 'unknown=1']) {
+    assert.throws(() => playbackOptions(new URLSearchParams(query), 10), { status: 400 });
+  }
+});
+
+test('a queued archive command refuses a replacement session even when the owner matches', async () => {
+  const queue = archiveQueue();
+  const gate = Promise.withResolvers();
+  const signal = new AbortController().signal;
+  const expected = { id: 'lens', owner: 'owner', closing: false };
+  let current = expected;
+  const first = queue.run('camera', signal, () => gate.promise);
+  const result = assert.rejects(queue.run('camera', signal,
+    () => requireArchiveSession(current, expected, 'lens', 'owner')), { message: 'sessionExpired', status: 410 });
+  current = { ...expected };
+  gate.resolve();
+  await first;
+  await result;
+});
+
+function fakeWorker() {
+  const worker = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(), stdout: new PassThrough(), exitCode: null, signalCode: null,
+  });
+  const { promise: done, resolve } = Promise.withResolvers();
+  const commands = new EventEmitter();
+  worker.kill = () => {
+    worker.exitCode = 0;
+    worker.stdout.end();
+    worker.emit('close');
+    resolve(null);
+  };
+  worker.stdin.on('end', worker.kill);
+  worker.stdin.on('data', bytes => commands.emit('command', JSON.parse(bytes)));
+  function packet(kind, id, payload = '') {
+    const bytes = Buffer.from(payload);
+    const header = Buffer.alloc(9);
+    header[0] = kind.charCodeAt(0);
+    header.writeUInt32BE(id, 1);
+    header.writeUInt32BE(bytes.length, 5);
+    worker.stdout.write(Buffer.concat([header, bytes]));
+  }
+  return { worker, done, commands, packet };
+}
+
+test('one-shot playback holds the command until the device acknowledges cancellation', async () => {
+  const fixture = fakeWorker();
+  const client = new AbortController();
+  const signal = new AbortController().signal;
+  const session = bindDeviceSession(fixture, { signal, review: true, keepIdle: false });
+  fixture.packet('J', 0);
+  await session.ready;
+  const issued = once(fixture.commands, 'command');
+  const value = Promise.withResolvers();
+  const playing = session.command('play', { start: 1794434100, duration: 60, offset: 4000, speed: 4 },
+    client.signal, (kind, frame, pipeSignal) => { value.resolve({ kind, frame: frame.toString(), pipeSignal }); });
+  const [{ id, operation, offset, speed }] = await issued;
+  assert.deepEqual({ operation, offset, speed }, { operation: 'play', offset: 4000, speed: 4 });
+  fixture.packet('F', id, 'video/mp4');
+  const { kind, frame, pipeSignal } = await value.promise;
+  assert.deepEqual({ kind, frame }, { kind: 'F', frame: 'video/mp4' });
+  const cancelled = once(fixture.commands, 'command');
+  let rejected = false;
+  playing.catch(() => { rejected = true; });
+  client.abort();
+  assert.deepEqual((await cancelled)[0], { operation: 'cancel', id });
+  assert.equal(pipeSignal.aborted, true);
+  assert.equal(rejected, false);
+  fixture.packet('E', id, 'cameraCancelled');
+  await assert.rejects(playing, { status: 504 });
+  await session.stop();
+  assert.equal(session.closing, true);
+});

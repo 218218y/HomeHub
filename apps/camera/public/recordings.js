@@ -1,4 +1,4 @@
-import { checked, recordingConnection, recordingPlayer } from './recording-player.js';
+import { catalogNotice, checked, recordingConnection, recordingPlayer } from './recording-player.js';
 import { adjacentClip, archiveTimeline, localInstants, localParts, localSeconds } from './archive-timeline.js';
 import { claimArchive } from './archive-presence.js';
 import { mount } from './runtime.js';
@@ -54,9 +54,11 @@ gapNext.addEventListener('click', () => { if (gapDestination) void showAt(gapDes
 
 function showHours(clips, selected) {
   const entries = new Map();
+  const midnight = localSeconds(localParts(selected).date, '00:00:00');
   for (const clip of clips) {
-    const hour = Number(localParts(clip.start).time.slice(0, 2));
-    if (!entries.has(hour)) entries.set(hour, { start: clip.start, event: false });
+    const start = Math.max(clip.start, midnight);
+    const hour = Number(localParts(start).time.slice(0, 2));
+    if (!entries.has(hour)) entries.set(hour, { start, event: false });
     if (clip.event) entries.get(hour).event = true;
   }
   available.hidden = !entries.size;
@@ -127,11 +129,11 @@ async function showAt(value) {
     showHours(data.clips, requested);
     if (!data.match) {
       player.reset();
-      message.textContent = 'אין הקלטה במצלמה הזו ברגע שנבחר.';
+      message.textContent = catalogNotice(data) || 'אין הקלטה במצלמה הזו ברגע שנבחר.';
       offerNext(data.next?.start, requested);
       return;
     }
-    message.textContent = '';
+    message.textContent = catalogNotice(data);
     const playback = new URLSearchParams({ continuous: '1' });
     if (owner) playback.set('view', owner);
     void player.play(data.match, path + '/' + data.match.start + '?' + playback, requested - data.match.start, reopen);
@@ -148,13 +150,17 @@ async function previewDay() {
   const path = mount + '/api/devices/' + id + '/archive' + (owner ? '?view=' + owner : '');
     const result = await checked(fetch(path, { signal: controller.signal }));
     const data = await result.json();
-    if (request !== controller || !data.date) return;
+    if (request !== controller) return;
+    if (!data.date) {
+      message.textContent = catalogNotice(data) || 'אין הקלטות זמינות בכרטיס.';
+      return;
+    }
     dayData = data;
     const start = localParts(instant).date === data.date ? instant : data.clips[0]?.start ?? localSeconds(data.date, '00:00:00');
     if (!editedTime) setInstant(start);
     rail.setDay(data, start);
     showHours(data.clips, start);
-    message.textContent = '';
+    message.textContent = catalogNotice(data);
   } catch (error) {
     if (request === controller && !controller.signal.aborted) message.textContent = error.message;
   }

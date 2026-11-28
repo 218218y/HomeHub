@@ -2,9 +2,7 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
-	"math"
 	"net"
 	"net/url"
 	"os"
@@ -26,9 +24,8 @@ type request struct {
 	Host      string `json:"host"`
 	Connect   string `json:"connect"`
 	Direction string `json:"direction"`
-	Start     int64  `json:"start"`
-	Duration  int64  `json:"duration"`
 	Review    bool   `json:"review"`
+	Single    bool   `json:"single"`
 }
 
 type config struct {
@@ -152,7 +149,7 @@ func main() {
 	var req request
 	input := json.NewDecoder(os.Stdin)
 	input.DisallowUnknownFields()
-	if input.Decode(&req) != nil || !slices.Contains([]string{"catalog", "play", "step", "session", "inventory", "locate"}, req.Operation) {
+	if input.Decode(&req) != nil || !slices.Contains([]string{"catalog", "step", "session", "inventory", "locate"}, req.Operation) {
 		stop("invalidRequest")
 	}
 	if req.Operation == "inventory" {
@@ -184,9 +181,6 @@ func main() {
 		if !supportsRecordings(req.Model, req.Lens) {
 			stop("unsupported")
 		}
-	}
-	if req.Operation == "play" && (req.Start <= 0 || req.Start > math.MaxUint32 || req.Duration <= 0 || req.Duration > 900) {
-		stop("invalidRequest")
 	}
 	user, region, token := credentials(req)
 	account, err := cloud.NewRegistry().Restore(user, region, token)
@@ -260,40 +254,13 @@ func main() {
 	}
 	if req.Operation == "session" {
 		defer session.Close()
-		serveSession(session, req.Model, channel, req.Review, input, os.Stdout)
+		serveSession(session, req.Model, channel, req.Review, req.Single, input, os.Stdout)
 		return
 	}
-	if req.Operation == "catalog" {
-		list, err := session.Recordings(channel)
-		session.Close()
-		if err != nil {
-			stop("archiveUnavailable")
-		}
-		_ = json.NewEncoder(os.Stdout).Encode(list)
-		return
-	}
-	started, err := playRecording(session, req, int(channel), os.Stdout, os.Stderr)
+	catalog, err := session.ArchiveIndex(channel)
 	session.Close()
-	if err == nil {
-		return
-	}
-	if started || (err != errIncomplete && err != errPlaybackUnavailable && lens == "") {
-		stop(err.Error())
-	}
-	// Some models acknowledge the seek and fail to send usable frames. Start
-	// a fresh transport for the native viewer's complete-file operation.
-	session, err = stream.Open(p)
 	if err != nil {
-		stop("cameraUnavailable")
+		stop(catalogIssue(err))
 	}
-	file, err := session.FetchRecording(req.Start, channel)
-	session.Close()
-	if len(file) > maxFetchedRecording {
-		stop("clipTooLarge")
-	}
-	if err != nil || len(file) == 0 {
-		stop("clipIncomplete")
-	}
-	_, _ = fmt.Fprintln(os.Stdout, "video/mp4")
-	_, _ = os.Stdout.Write(file)
+	_ = json.NewEncoder(os.Stdout).Encode(catalog)
 }

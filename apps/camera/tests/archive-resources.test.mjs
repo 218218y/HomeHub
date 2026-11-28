@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { archiveQueue } from '../archive-queue.mjs';
-import { catalogDay, recordingCatalog } from '../recording-catalog.mjs';
+import { catalogDay, recordingCatalog } from '../recording-catalog.mts';
 
 test('archive work is serialized per camera, and cancelling a queued request releases capacity', async () => {
   const queue = archiveQueue({ perCamera: 2, capacity: 3 });
@@ -48,17 +48,18 @@ test('the recording index links across midnight and expires or evicts unused cha
   const next = seconds('2026-11-28T00:03:00+02:00');
   let now = 0;
   const catalog = recordingCatalog({ capacity: 2, lifetime: 100, now: () => now });
-  const index = catalog.replace('first', [null, { start, duration: -5 }, { start, duration: 60, event: true },
-    { start, duration: 70 }, { start: next, duration: 60 }]);
+  const index = catalog.replace('first', { clips: [{ start, duration: 60, event: true },
+    { start: next, duration: 60 }], partial: false });
   assert.deepEqual(catalogDay(index, null, start + 45), {
-    timeZone: 'Asia/Jerusalem', date: '2026-11-28', days: ['2026-11-28', '2026-11-27'], eventDays: ['2026-11-27'],
+    timeZone: 'Asia/Jerusalem', date: '2026-11-28', days: ['2026-11-28', '2026-11-27'],
+    eventDays: ['2026-11-28', '2026-11-27'], catalogStatus: 'complete', checkedAt: '1970-01-01T00:00:00.000Z',
     clips: [index.starts.get(start), index.starts.get(next)], match: index.starts.get(start),
     next: index.starts.get(next), previous: null,
   });
-  catalog.replace('unused', []);
+  catalog.replace('unused', { clips: [], partial: false });
   now = 70;
   catalog.touch('first', index);
-  catalog.replace('third', []);
+  catalog.replace('third', { clips: [], partial: false });
   assert.equal(catalog.get('unused'), undefined);
   now = 105;
   assert.equal(catalog.get('first'), index);
@@ -66,4 +67,40 @@ test('the recording index links across midnight and expires or evicts unused cha
   assert.equal(catalog.get('first'), undefined);
   catalog.clear();
   assert.equal(catalog.get('third'), undefined);
+});
+
+test('continuation-only dates and events survive both DST transition nights', () => {
+  for (const [before, change, dates] of [
+    ['2026-03-26T23:59:30+02:00', '2026-03-27T01:59:30+02:00', ['2026-03-27', '2026-03-26']],
+    ['2026-10-24T23:59:30+03:00', '2026-10-25T01:59:30+03:00', ['2026-10-25', '2026-10-24']],
+  ]) {
+    const clip = time => ({ start: Date.parse(time) / 1000, duration: 90, event: true });
+    const crossing = clip(before), clockChange = clip(change);
+    const store = recordingCatalog();
+    const alone = store.replace('lens', { clips: [crossing], partial: false });
+    assert.deepEqual(alone.days, dates);
+    assert.deepEqual(alone.eventDays, dates);
+    assert.deepEqual(catalogDay(alone, dates[0]).clips, [crossing]);
+    const index = store.replace('lens', { clips: [crossing, clockChange], partial: false });
+    assert.deepEqual(catalogDay(index, null, clockChange.start + 45).match, clockChange);
+  }
+});
+
+test('a partial or malformed refresh preserves the last complete catalogue until a verified empty result', () => {
+  const store = recordingCatalog();
+  const clip = { start: 1794434100, duration: 60, event: true };
+  const partial = store.replace('lens', { clips: [clip], partial: true });
+  assert.equal(catalogDay(partial, null).catalogStatus, 'partial');
+  const complete = store.replace('lens', { clips: [clip], partial: false });
+  assert.throws(() => store.replace('lens', null), { message: 'archiveCatalogInvalid' });
+  assert.throws(() => store.replace('lens', { clips: [{ ...clip, duration: -1 }], partial: false }),
+    { message: 'archiveCatalogInvalid' });
+  assert.equal(store.stale('lens'), complete);
+  assert.equal(store.replace('lens', { clips: [clip], partial: true }), complete);
+  assert.equal(catalogDay(complete, null).catalogStatus, 'stale');
+  assert.deepEqual(catalogDay(complete, null).clips, [clip]);
+  const empty = catalogDay(store.replace('lens', { clips: [], partial: false }), null);
+  assert.equal(empty.catalogStatus, 'complete');
+  assert.equal(empty.date, null);
+  assert.deepEqual(empty.clips, []);
 });

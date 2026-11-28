@@ -1,4 +1,4 @@
-import { DeviceError } from './device-protocol.mjs';
+import { DeviceError } from './device-protocol.mts';
 
 export function archiveQueue({ perCamera = 3, capacity = 12 } = {}) {
   const groups = new Map();

@@ -97,7 +97,7 @@ foreach ($id in $components) {
                 $binaryDir = Join-Path $stage 'camera-tool'
                 & "$source/Build-DeviceTool.ps1" -RuntimeDirectory $binaryDir
                 New-Item -ItemType Directory -Path "$bundle/build","$bundle/local" | Out-Null
-                Copy-Item -Path "$source/*.mjs" -Destination $bundle
+                Copy-Item -Path "$source/*.mjs","$source/*.mts" -Destination $bundle
                 Copy-Item -LiteralPath "$root/shared/node/atomic-json.mjs" -Destination $bundle -Force
                 Copy-Item -LiteralPath "$root/shared/node/managed-http.mjs" -Destination $bundle -Force
                 Copy-Item -LiteralPath "$source/public" -Destination $bundle -Recurse

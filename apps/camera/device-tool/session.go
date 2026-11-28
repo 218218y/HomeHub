@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"strconv"
 	"time"
 
@@ -488,7 +489,30 @@ func archiveReadSpeed(model string, speed int) int {
 	return speed
 }
 
-func serveSession(session *stream.Session, model string, channel uint32, review bool, input *json.Decoder, stdout io.Writer) {
+func (cmd sessionCommand) validPlayback() bool {
+	if cmd.Start <= 0 || cmd.Start > math.MaxUint32 || cmd.Duration <= 0 || cmd.Duration > 900 ||
+		cmd.Offset < 0 || cmd.Offset >= cmd.Duration*1000 || (cmd.Speed != 1 && cmd.Speed != 4 && cmd.Speed != 16) {
+		return false
+	}
+	end := cmd.Start + cmd.Duration
+	for _, clip := range cmd.Following {
+		if clip.Start <= cmd.Start || clip.Start > math.MaxUint32 || clip.Duration <= 0 || clip.Duration > 900 ||
+			clip.Start < end-1 || clip.Start > end+1 || clip.End() <= end || clip.End()-cmd.Start > 300 {
+			return false
+		}
+		end = clip.End()
+	}
+	return true
+}
+
+func catalogIssue(err error) string {
+	if errors.Is(err, stream.ErrArchiveCatalogInvalid) {
+		return "archiveCatalogInvalid"
+	}
+	return "archiveUnavailable"
+}
+
+func serveSession(session *stream.Session, model string, channel uint32, review, single bool, input *json.Decoder, stdout io.Writer) {
 	w := sessionOutput{stdout}
 	commands := make(chan sessionCommand)
 	frames := make(chan *stream.Frame)
@@ -506,6 +530,7 @@ func serveSession(session *stream.Session, model string, channel uint32, review 
 				cancel()
 			}
 		}()
+		input.DisallowUnknownFields()
 		for {
 			var cmd sessionCommand
 			if input.Decode(&cmd) != nil {
@@ -545,9 +570,9 @@ func serveSession(session *stream.Session, model string, channel uint32, review 
 		}
 	}()
 	type catalogReply struct {
-		id   uint32
-		list []recordings.Clip
-		err  error
+		id    uint32
+		index stream.ArchiveCatalog
+		err   error
 	}
 	type fileReply struct {
 		id   uint32
@@ -715,8 +740,8 @@ func serveSession(session *stream.Session, model string, channel uint32, review 
 				}
 				catalogPending = true
 				go func(id uint32) {
-					list, err := session.Recordings(channel)
-					catalogs <- catalogReply{id, list, err}
+					index, err := session.ArchiveIndex(channel)
+					catalogs <- catalogReply{id, index, err}
 				}(cmd.ID)
 			case "cancel":
 				if filePending == cmd.ID {
@@ -729,6 +754,10 @@ func serveSession(session *stream.Session, model string, channel uint32, review 
 					cancelPlayback(cmd.ID)
 				}
 			case "play":
+				if !cmd.validPlayback() {
+					w.send(packetError, cmd.ID, []byte("invalidRequest"))
+					continue
+				}
 				if playing != nil || catalogPending || filePending != 0 {
 					w.send(packetError, cmd.ID, []byte("cameraBusy"))
 					continue
@@ -755,8 +784,8 @@ func serveSession(session *stream.Session, model string, channel uint32, review 
 		case reply := <-catalogs:
 			catalogPending = false
 			if reply.err != nil {
-				w.send(packetError, reply.id, []byte("archiveUnavailable"))
-			} else if data, err := json.Marshal(reply.list); err == nil {
+				w.send(packetError, reply.id, []byte(catalogIssue(reply.err)))
+			} else if data, err := json.Marshal(reply.index); err == nil {
 				w.send(packetJSON, reply.id, data)
 			}
 		case reply := <-files:
@@ -852,7 +881,9 @@ func serveSession(session *stream.Session, model string, channel uint32, review 
 				if frame.Kind == stream.KindVideo {
 					lastLive = frame.PTS
 					lastLiveAt = time.Now()
-					if review && !ready {
+					// A new relative clock needs an anchor before a one-shot
+					// request can distinguish playback from outgoing live frames.
+					if review && !ready && (!single || frame.PTS >= 2000) {
 						w.send(packetJSON, 0, nil)
 						ready = true
 					}

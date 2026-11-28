@@ -11,6 +11,39 @@ import (
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/stream"
 )
 
+type recordingOutput struct{ writer *bytes.Buffer }
+
+func (w *recordingOutput) send(kind byte, _ uint32, data []byte) {
+	if kind == packetFormat {
+		w.writer.Write(data)
+		w.writer.WriteByte('\n')
+	} else if kind == packetMedia {
+		w.writer.Write(data)
+	}
+}
+
+func TestPlaybackCommandChecksSeekSpeedAndContinuation(t *testing.T) {
+	const start = 1794434100
+	command := sessionCommand{Start: start, Duration: 60, Offset: 58000, Speed: 4,
+		Following: []recordings.Clip{{Start: start + 60, Duration: 60}}}
+	if !command.validPlayback() {
+		t.Fatal("valid seek and continuation rejected")
+	}
+	for _, change := range []func(*sessionCommand){
+		func(c *sessionCommand) { c.Offset = 60000 },
+		func(c *sessionCommand) { c.Speed = 2 },
+		func(c *sessionCommand) { c.Start = 0 },
+		func(c *sessionCommand) { c.Following = []recordings.Clip{{Start: start + 65, Duration: 60}} },
+		func(c *sessionCommand) { c.Following = []recordings.Clip{{Start: start + 60, Duration: 241}} },
+	} {
+		invalid := command
+		change(&invalid)
+		if invalid.validPlayback() {
+			t.Fatalf("accepted invalid playback: %+v", invalid)
+		}
+	}
+}
+
 func TestFastRecordingPreservesSparseFrameAndSegmentTime(t *testing.T) {
 	const start = 1794434100
 	clip := newRecording(1, start, 60, 720000, 0)

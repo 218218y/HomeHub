@@ -1,0 +1,37 @@
+import { DeviceError } from './device-protocol.mts';
+
+const parameters = new Set(['view', 'stream', 'receipt', 'continuous', 'offset', 'speed']);
+const flags = new Set(['stream', 'receipt', 'continuous']);
+
+export function playbackOptions(query: URLSearchParams, duration: number) {
+  for (const [name, value] of query) {
+    if (!parameters.has(name) || query.getAll(name).length !== 1 || (flags.has(name) && value !== '1')) {
+      throw new DeviceError('invalidRequest', 400);
+    }
+  }
+  const framed = query.has('stream');
+  const continuous = query.has('continuous');
+  const receipt = query.has('receipt');
+  const speedText = query.get('speed') ?? '1';
+  const offsetText = query.get('offset') ?? '0';
+  if (!/^(1|4|16)$/.test(speedText) || !/^\d{1,6}$/.test(offsetText) || Number(offsetText) >= duration * 1000 ||
+      (!framed && (continuous || receipt || speedText !== '1'))) {
+    throw new DeviceError('invalidRequest', 400);
+  }
+  return { continuous, framed, receipt, speed: Number(speedText), offset: Number(offsetText) };
+}
+
+interface SessionIdentity {
+  id: string;
+  owner: string;
+  closing: boolean;
+}
+
+export function requireArchiveSession<T extends SessionIdentity>(
+  current: T | undefined, expected: T | undefined, id: string, owner: string,
+): T {
+  if (current === undefined || current !== expected || current.closing || current.id !== id || current.owner !== owner) {
+    throw new DeviceError('sessionExpired', 410);
+  }
+  return current;
+}

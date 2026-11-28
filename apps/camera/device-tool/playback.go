@@ -1,11 +1,6 @@
 package main
 
 import (
-	"errors"
-	"fmt"
-	"io"
-	"time"
-
 	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/h264"
 	"github.com/AlexxIT/go2rtc/pkg/h265"
@@ -15,11 +10,6 @@ import (
 // The bridge assembles RDT file replies in memory with its own 16 MiB
 // message limit. Streamed playback does not use this fallback buffer.
 const maxFetchedRecording = 16 * 1024 * 1024
-
-var (
-	errIncomplete          = errors.New("clipIncomplete")
-	errPlaybackUnavailable = errors.New("archiveUnavailable")
-)
 
 type recordingClock struct {
 	lastLive  int64
@@ -90,88 +80,4 @@ func videoCodec(codec int32, sample []byte) *core.Codec {
 		}
 	}
 	return nil
-}
-
-type recordingOutput struct {
-	writer io.Writer
-	report io.Writer
-	err    error
-}
-
-func (w *recordingOutput) send(kind byte, _ uint32, data []byte) {
-	if w.err != nil {
-		return
-	}
-	if kind == packetFormat {
-		_, w.err = fmt.Fprintln(w.writer, string(data))
-	} else if kind == packetMedia {
-		_, w.err = w.writer.Write(data)
-	} else if kind == packetReport && w.report != nil {
-		_, w.err = fmt.Fprintln(w.report, string(data))
-	}
-}
-
-func playRecording(session *stream.Session, req request, channel int, out, report io.Writer) (started bool, err error) {
-	firstFrame := time.AfterFunc(14*time.Second, session.Close)
-	defer firstFrame.Stop()
-	live, err := nextVideo(session)
-	if err != nil {
-		return false, errors.New("cameraUnavailable")
-	}
-	// The live counter on some cameras starts at zero on every new connection.
-	// Let it advance far enough to observe the reset into historical playback.
-	for until := time.Now().Add(2300 * time.Millisecond); live.PTS < 2000 && time.Now().Before(until); {
-		live, err = nextVideo(session)
-		if err != nil {
-			return false, errors.New("cameraUnavailable")
-		}
-	}
-	var lenses []int
-	if req.Model == "mxiang.camera.c500os" {
-		lenses = []int{channel}
-	}
-	// Use the same run-on window as the native viewer. Stop reading locally at
-	// the boundary of the selected clip, including on cameras that keep playing.
-	reply, err := session.Play(req.Start, req.Start+6*60*60, lenses)
-	if err != nil {
-		return false, errPlaybackUnavailable
-	}
-	if !reply.Found() || reply.Start != 0 && reply.Start != req.Start ||
-		reply.Lens != nil && *reply.Lens != channel {
-		return false, errors.New("clipMissing")
-	}
-	duration := req.Duration
-	if reply.Duration > 0 && reply.Duration <= 900 {
-		duration = int64(reply.Duration)
-	}
-	clip := newRecording(1, req.Start, duration, live.PTS, 0)
-	output := &recordingOutput{writer: out, report: report}
-	finished := func() (bool, error) {
-		clip.flushVideo(output)
-		started := clip.mux.videoCodec != nil
-		if output.err != nil || !started || clip.mux.previous < clip.clock.length-1500 {
-			clip.report(output, "clipIncomplete")
-			return started, errIncomplete
-		}
-		clip.report(output, "finished")
-		return true, nil
-	}
-	for {
-		frame, err := session.Read()
-		if err != nil {
-			return finished()
-		}
-		started := clip.mux.videoCodec != nil
-		if clip.accept(output, frame) {
-			return finished()
-		}
-		if output.err != nil {
-			return clip.mux.videoCodec != nil, errIncomplete
-		}
-		if !started && clip.mux.videoCodec != nil {
-			firstFrame.Stop()
-			deadline := time.AfterFunc(time.Duration(duration+10)*time.Second, session.Close)
-			defer deadline.Stop()
-		}
-	}
 }
