@@ -9,6 +9,7 @@ import { sha256 } from './integrity.mjs';
 import { ensureCameraConfig } from './data.mjs';
 import { switcherRuntime } from './switcher-runtime.mjs';
 import { observeProcess } from './diagnostics.mjs';
+import { applicationHealth } from './health-monitor.mts';
 
 const exec = promisify(execFile);
 let readingPorts;
@@ -171,16 +172,8 @@ export async function health(id, registry, group, rows) {
   }
   const result = await probe(ports[id], spec.health).catch(() => null);
   if (!result) return { live: Boolean(spec.liveness), ready: false, reason: 'healthUnavailable', engine };
-  const { ok, json } = result;
-  if (json.service !== spec.service || json.version !== group.release.version ||
-      (Object.hasOwn(json, 'processId') && json.processId !== group.app.pid) ||
-      (group.offline && json.preflight !== true)) {
-    return { live: false, ready: false, reason: 'healthIdentityMismatch', engine };
-  }
-  const ready = ok && (!spec.ready || json[spec.ready] === true);
-  const reason = ready ? null : id === 'camera' && json.go2rtc?.available === true && json.go2rtc?.streamsReadable === false
-    ? 'engineCatalogUnavailable' : 'notReady';
-  return { live: true, ready, reason, engine };
+  return applicationHealth(id, { service: spec.service, version: group.release.version, processId: group.app.pid,
+    offline: group.offline === true, readyField: spec.ready }, result, engine);
 }
 
 export async function waitHealthy(id, registry, group) {
@@ -188,7 +181,7 @@ export async function waitHealthy(id, registry, group) {
   let reason = 'startupTimeout';
   while (Date.now() < timeout && alive(group.app) && (id !== 'camera' || alive(group.engine))) {
     const result = await health(id, registry, group, await listeners()).catch(() => null);
-    if (result?.ready) return;
+    if (result?.ready) return result;
     if (result?.reason) reason = result.reason;
     await delay(350);
   }

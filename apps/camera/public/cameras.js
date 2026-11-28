@@ -914,6 +914,8 @@ byId('check-service').addEventListener('click', async () => {
     status.textContent = engine + ' · ' + device + ' · ' + health.device.sessions + ' חיבורים ישירים · ' +
       health.device.processes + ' תהליכי מצלמות' + (issues[health.device.addressSettingsIssue] ? ' · ' + issues[health.device.addressSettingsIssue] : '') +
       (health.device.addressRecoveryPending ? ' · שחזור כתובות ערוצים ממתין' : '') +
+      (health.device.addressRecoveryOrphans ? ' · ' + health.device.addressRecoveryOrphans +
+        ' עסקאות מתייחסות לערוצים ששונו או הוסרו. אפשר לחדש את השחזור בהחזרת הגדרת הערוצים.' : '') +
       (health.device.addressRecoveryIssue ? ' · יומן שחזור הכתובות אינו נגיש או פגום' : '');
     report.hidden = false;
   } catch {

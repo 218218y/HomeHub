@@ -5,12 +5,24 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { addressKey, applyCameraAddress, CameraAddressRollbackError, cameraAddresses, replacementSource, restoreCameraAddresses } from '../camera-addresses.mjs';
-import { addressRecovery, reconcileAddress } from '../address-recovery.mjs';
+import { addressRecovery, classifyAddressRecovery, reconcileAddress } from '../address-recovery.mjs';
 import { cameraPresentation, saveCameraPresentation } from '../camera-presentation.mjs';
 
 const source = { did: 'test-device', model: 'mxiang.camera.c500os', lens: '1', host: '192.168.7.12', singleSource: true };
 const moved = '192.168.7.19';
 const configuredURL = 'xiaomi://test-account:region@192.168.7.12?did=test-device&model=mxiang.camera.c500os&channel=2&subtype=sd';
+
+test('address recovery identifies removed and reconfigured channels and resumes when the original group returns', () => {
+  const key = addressKey(source);
+  const records = { [key]: { channels: ['secondary'] } };
+  const channels = new Map();
+  assert.equal(classifyAddressRecovery(records, channels).orphans, 1);
+  channels.set('secondary', { ...source, did: 'another-device' });
+  assert.equal(classifyAddressRecovery(records, channels).orphans, 1);
+  channels.set('secondary', source);
+  assert.equal(classifyAddressRecovery(records, channels).orphans, 0);
+  assert.equal(classifyAddressRecovery(records, channels).matched.get(key), source);
+});
 
 test('only changes the host of an idle, matching camera and lens', () => {
   const producers = [{ url: configuredURL }];

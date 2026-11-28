@@ -479,6 +479,43 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     }
   });
 
+  await t.test('disaster restore accepts valid backup data while retaining the corrupt or missing active generation', async () => {
+    const { id: backupId } = await cli('backup', 'switcher');
+    await cli('stop', 'switcher');
+    const first = (await state('switcher')).active;
+    const sqlite = active => join(data, 'apps', 'switcher', active.generation, 'switcher.sqlite3');
+    const invalid = Buffer.from('corrupt existing database fixture');
+    await fs.writeFile(sqlite(first), invalid);
+    await assert.rejects(cli('restore', 'switcher', backupId));
+    await assert.rejects(cli('restore-disaster', 'switcher', backupId), /preserve-original/);
+    const replaced = await cli('restore-disaster', 'switcher', backupId, 'preserve-original');
+    assert.deepEqual(replaced.restored, ['switcher']);
+    assert.equal(replaced.safetyBackupId, null);
+    assert.deepEqual(await fs.readFile(sqlite(first)), invalid);
+    const second = (await state('switcher')).active;
+    assert.notEqual(second.generation, first.generation);
+    await fs.unlink(sqlite(second));
+    await assert.rejects(cli('restore', 'switcher', backupId), /required component database/);
+    const repaired = await cli('restore-disaster', 'switcher', backupId, 'preserve-original');
+    const preserved = await cli('recovery-copies');
+    assert.equal(preserved.find(item => item.id === replaced.recoveryCopyId).components[0].generation, first.generation);
+    assert.equal(preserved.find(item => item.id === repaired.recoveryCopyId).components[0].generation, second.generation);
+    await assert.rejects(fs.access(sqlite(second)), { code: 'ENOENT' });
+    await cli('start', 'switcher');
+    assert.equal((await status('switcher')).status, 'ready');
+  });
+
+  await t.test('Switcher resumes an interrupted verified directory replacement on its fixed path', async () => {
+    await cli('stop', 'switcher');
+    const location = join(install, 'tools', 'switcher', 'current');
+    await fs.rename(location, location + '.replace-old');
+    await fs.cp(location + '.replace-old', location + '.replace-new', { recursive: true });
+    await cli('start', 'switcher');
+    assert.equal(await usesSwitcherExecutable(join(location, 'SwitcherLocal.exe')), true);
+    await assert.rejects(fs.access(location + '.replace-old'), { code: 'ENOENT' });
+    await assert.rejects(fs.access(location + '.replace-new'), { code: 'ENOENT' });
+  });
+
   await t.test('restore restores each original state if a later component fails', async () => {
     const names = ['hub', 'switcher'];
     const original = await Promise.all(names.map(state));
@@ -652,17 +689,35 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       item.action === 'recovery' && item.outcome === 'previousStateKept'));
   });
 
-  await t.test('a new supervisor reverts a partially committed restore before restarting components', async () => {
+  await t.test('a new supervisor holds affected components during a failed rollback and retries after the state file is released', async () => {
     const prior = await Promise.all(['hub', 'lighting'].map(state));
     const entries = ['hub', 'lighting'].map((name, index) => ({ id: name, before: prior[index],
       candidate: { buildId: prior[index].active.buildId, generation: id() } }));
     const journal = join(data, 'state', 'system-restore.json');
     const before = await cli('status');
     await fs.writeFile(journal, JSON.stringify({ format: 1, entries }));
-    await fs.writeFile(join(data, 'state', 'hub.json'), JSON.stringify({
+    const stateFile = join(data, 'state', 'hub.json');
+    await fs.writeFile(stateFile, JSON.stringify({
       ...prior[0], active: entries[0].candidate, previous: prior[0].active,
     }));
-    process.kill(before.supervisorProcessId);
+    const locker = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      "$f=[IO.File]::Open($env:HOMEHUB_TEST_STATE,'Open','Read','ReadWrite'); try { [Console]::WriteLine('locked'); [Console]::ReadLine() | Out-Null } finally { $f.Dispose() }"],
+    { env: { ...env, HOMEHUB_TEST_STATE: stateFile }, windowsHide: true });
+    const released = once(locker, 'close');
+    try {
+      await Promise.race([
+        once(locker.stdout, 'data').then(([value]) => assert.equal(value.toString().trim(), 'locked')),
+        released.then(() => { throw new Error('State holder exited early'); }),
+      ]);
+      process.kill(before.supervisorProcessId);
+      await waitFor(async () => {
+        const current = await cli('status').catch(() => null);
+        return current?.restoreRecovery.status === 'recoveryRequired' && current.apps.find(app => app.id === 'switcher').status === 'ready';
+      });
+      assert.equal((await status('hub')).reason, 'restoreRecoveryRequired');
+      await assert.rejects(cli('restart', 'lighting'), /Restore recovery is required/);
+      await fs.access(journal);
+    } finally { locker.stdin.end(); await released; }
     await waitFor(async () => {
       const next = await cli('status').catch(() => null);
       return next && before.supervisorProcessId !== next.supervisorProcessId &&
@@ -671,6 +726,21 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     assert.deepEqual(await Promise.all(['hub', 'lighting'].map(state)), prior);
     await assert.rejects(fs.access(journal), { code: 'ENOENT' });
     assert.ok((await cli('events')).some(item => item.id === 'hub' && item.outcome === 'restoreReverted'));
+  });
+
+  await t.test('a damaged restore journal preserves diagnostic access and blocks conflicting actions', async () => {
+    const journal = join(data, 'state', 'system-restore.json');
+    const before = await cli('status');
+    const prior = await state('hub');
+    await fs.writeFile(journal, '{damaged fixture');
+    process.kill(before.supervisorProcessId);
+    await waitFor(async () => (await cli('status').catch(() => null))?.restoreRecovery.status === 'journalUnavailable');
+    await assert.rejects(cli('start', 'hub'), /Restore recovery is required/);
+    assert.equal(await fs.readFile(journal, 'utf8'), '{damaged fixture');
+    await fs.writeFile(journal, JSON.stringify({ format: 1, entries: [{ id: 'hub', before: prior,
+      candidate: { buildId: id(), generation: id() } }] }));
+    assert.equal((await cli('restore-recovery')).status, 'clear');
+    await waitFor(async () => (await status('hub')).status === 'ready');
   });
 
   let portable, encryptedBackup;

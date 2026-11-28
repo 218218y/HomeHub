@@ -35,13 +35,17 @@ public static class DistributionTrust
 
     private static void VerifyDigest(string signature, string payload, string data, string buildPublisher)
     {
-        var trusted = ReadOptional(Path.Combine(data, "release-publisher.sha256"), 256);
+        var trusted = ReadOptional(Path.Combine(data, "release-publisher.sha256"), 1024);
         var encoded = ReadOptional(signature, 65536);
-        var pin = !String.IsNullOrEmpty(buildPublisher) ? buildPublisher : trusted == null ? null : Encoding.ASCII.GetString(trusted).Trim();
-        if (pin == null && encoded == null && !IsConfigured(data)) return;
-        if (pin == null) throw new InvalidOperationException("Configure the trusted HomeHub publisher before using a signed package.");
+        var policy = !String.IsNullOrEmpty(buildPublisher) ? buildPublisher : trusted == null ? null : Encoding.ASCII.GetString(trusted);
+        if (policy == null && encoded == null && !IsConfigured(data)) return;
+        if (policy == null) throw new InvalidOperationException("Configure the trusted HomeHub publisher before using a signed package.");
         if (encoded == null) throw new InvalidOperationException("The trusted publisher signature is missing from the package.");
-        if (!Regex.IsMatch(pin, @"\A[a-fA-F0-9]{64}\z")) throw new InvalidOperationException("The trusted HomeHub publisher pin is invalid.");
+        var pins = policy.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.Trim()).Where(line => line.Length > 0).ToArray();
+        if (pins.Length == 0 || pins.Length > 8 || pins.Distinct(StringComparer.OrdinalIgnoreCase).Count() != pins.Length ||
+            pins.Any(pin => !Regex.IsMatch(pin, @"\A[a-fA-F0-9]{64}\z")))
+            throw new InvalidOperationException("The trusted HomeHub publisher pin is invalid.");
         try
         {
             var content = new ContentInfo(Encoding.ASCII.GetBytes(payload));
@@ -57,7 +61,7 @@ public static class DistributionTrust
             using (var sha = SHA256.Create())
             {
                 var fingerprint = BitConverter.ToString(sha.ComputeHash(certificate.RawData)).Replace("-", "");
-                if (!String.Equals(pin, fingerprint, StringComparison.OrdinalIgnoreCase)) throw new CryptographicException();
+                if (!pins.Contains(fingerprint, StringComparer.OrdinalIgnoreCase)) throw new CryptographicException();
             }
             cms.CheckSignature(true);
         }

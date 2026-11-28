@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { isAbsolute, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { writeAtomicJson } from './atomic-json.mjs';
 
 export const runtime = fileURLToPath(new URL('.', import.meta.url));
 export const install = resolve(process.env.HOMEHUB_INSTALL || join(process.env.LOCALAPPDATA, 'Programs', 'HomeHub'));
@@ -17,22 +18,7 @@ export const exists = async path => fs.access(path).then(() => true, error => {
   if (error.code === 'ENOENT') return false;
   throw error;
 });
-export async function write(path, value) {
-  const temporary = path + '.' + crypto.randomUUID() + '.tmp';
-  const file = await fs.open(temporary, 'wx');
-  try {
-    try { await file.writeFile(JSON.stringify(value, null, 2) + '\n'); await file.sync(); }
-    finally { await file.close(); }
-    // On Windows an anti-virus scanner can briefly hold the destination open.
-    for (let attempt = 0; ; attempt++) {
-      try { await fs.rename(temporary, path); break; }
-      catch (error) {
-        if (attempt >= 4 || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code)) throw error;
-        await new Promise(resolve => setTimeout(resolve, 50 * (attempt + 1)));
-      }
-    }
-  } finally { await fs.rm(temporary, { force: true }); }
-}
+export const write = (path, value) => writeAtomicJson(path, value, 2, '\n');
 export async function registry() {
   const defaults = await read(process.env.HOMEHUB_REGISTRY || join(runtime, 'apps.json'));
   const settings = await optional(join(data, 'homehub.json'), {});

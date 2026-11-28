@@ -20,8 +20,22 @@ foreach ($id in $targets) {
                 if ($LASTEXITCODE) { throw "Syntax check failed for $($file.Name)." }
             }
             if ($id -eq 'platform') {
+                $tools = Get-Content -LiteralPath "$root/package.json" -Raw | ConvertFrom-Json
+                $compiler = Join-Path $root 'node_modules/typescript/bin/tsc'
+                $installedCompiler = Join-Path $root 'node_modules/typescript/package.json'
+                $installedTypes = Join-Path $root 'node_modules/@types/node/package.json'
+                $currentCompiler = if (Test-Path -LiteralPath $installedCompiler) { (Get-Content -LiteralPath $installedCompiler -Raw | ConvertFrom-Json).version }
+                $currentTypes = if (Test-Path -LiteralPath $installedTypes) { (Get-Content -LiteralPath $installedTypes -Raw | ConvertFrom-Json).version }
+                if (!(Test-Path -LiteralPath $compiler -PathType Leaf) -or $currentCompiler -ne $tools.devDependencies.typescript -or
+                    $currentTypes -ne $tools.devDependencies.'@types/node') {
+                    & npm.cmd --prefix $root ci --ignore-scripts --no-audit --no-fund
+                    if ($LASTEXITCODE) { throw 'Could not restore the pinned Platform type checker.' }
+                }
+                & $NodeBinary $compiler --project "$root/tsconfig.platform.json"
+                if ($LASTEXITCODE) { throw 'Platform strict type check failed.' }
                 & $NodeBinary --test "$root/tests/gateway.test.mjs" "$root/tests/maintenance.test.mjs" `
-                    "$root/tests/workspace-storage.test.mjs" "$root/tests/updater-source.test.mjs" "$root/tests/distribution-trust.test.mjs"
+                    "$root/tests/workspace-storage.test.mjs" "$root/tests/updater-source.test.mjs" "$root/tests/distribution-trust.test.mjs" `
+                    "$root/tests/coordinators.test.mjs" "$root/tests/release-store.test.mjs"
                 if ($LASTEXITCODE) { throw 'Platform behavior tests failed.' }
             }
         }

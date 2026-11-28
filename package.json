@@ -1,0 +1,11 @@
+{
+  "name": "homehub-platform-tools",
+  "private": true,
+  "scripts": {
+    "check:platform": "tsc --project tsconfig.platform.json"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "typescript": "5.9.3"
+  }
+}

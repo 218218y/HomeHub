@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Threading;
 
 [assembly: AssemblyTitle("HomeHub Entry")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 internal static class Entry
 {
@@ -65,7 +66,8 @@ internal static class Entry
                         var stage = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
                         try
                         {
-                            if (File.Exists(target) && FileVersionInfo.GetVersionInfo(target).FileDescription == "HomeHub Entry") continue;
+                            if (File.Exists(target) && FileVersionInfo.GetVersionInfo(target).FileDescription == "HomeHub Entry" &&
+                                FileVersionInfo.GetVersionInfo(target).FileVersion == FileVersionInfo.GetVersionInfo(source).FileVersion) continue;
                             File.Copy(source, stage);
                             if (File.Exists(target)) File.Replace(stage, target, null);
                             else File.Move(stage, target);

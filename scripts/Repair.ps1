@@ -11,6 +11,18 @@ try {
   WithPlatformLock {
     if (![IO.File]::Exists($PlatformPointer)) { throw 'No versioned HomeHub installation was found.' }
     $activePlatform = [IO.File]::ReadAllText($PlatformPointer).Trim()
+    if ($activePlatform -cnotmatch '^[a-f0-9]{32}$') { throw 'Invalid installed Platform build ID.' }
+    $destination = [IO.Path]::GetFullPath((Join-Path $InstallRoot "runtime/$activePlatform"))
+    if (!('DirectoryReplacement' -as [type])) {
+        $replacement = Join-Path $PSScriptRoot 'DirectoryReplacement.cs'
+        if (!(Test-Path -LiteralPath $replacement -PathType Leaf)) { $replacement = Join-Path $RootDirectory 'windows/DirectoryReplacement.cs' }
+        Add-Type -Path $replacement
+    }
+    if ([DirectoryReplacement]::Interrupted($destination)) {
+        $prepared = [DirectoryReplacement]::Pending($destination)
+        $ready = try { (VerifyPlatform $prepared) -eq $activePlatform } catch { $false }
+        [DirectoryReplacement]::Recover($destination, $ready)
+    }
     $valid = try { (VerifyPlatform $Platform) -eq $activePlatform } catch { $false }
     if (!$valid) {
         $source = if ($activePlatform -cmatch '^[a-f0-9]{32}$') { Join-Path $RootDirectory "artifacts/platform-$activePlatform" }
@@ -21,31 +33,12 @@ try {
         WritePlatformRecord $PlatformTransaction '{"format":1,"action":"repair"}'
         try {
             StopExistingHomeHub $source
-            $destination = Join-Path $InstallRoot "runtime/$activePlatform"
             $parent = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination)
             if ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Invalid Platform runtime directory.' }
             $stage = Join-Path $parent.FullName ('.repair-' + [guid]::NewGuid().ToString('N'))
-            $damaged = $stage + '.damaged'
             Copy-Item -LiteralPath $source -Destination $stage -Recurse
             VerifyPlatform $stage | Out-Null
-            if (Test-Path -LiteralPath $destination) {
-                $item = Get-Item -LiteralPath $destination -Force
-                if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Invalid installed Platform directory.' }
-                [IO.Directory]::Move($destination, $damaged)
-            }
-            try { [IO.Directory]::Move($stage, $destination) }
-            catch {
-                if ([IO.Directory]::Exists($damaged) -and ![IO.Directory]::Exists($destination)) { [IO.Directory]::Move($damaged, $destination) }
-                throw
-            }
-            if ([IO.Directory]::Exists($damaged)) {
-                $old = Get-Item -LiteralPath $damaged -Force
-                if ($old.Parent.FullName -eq $parent.FullName -and $old.Name -cmatch '^\.repair-[a-f0-9]{32}\.damaged$' -and
-                    !($old.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
-                    !@(Get-ChildItem -LiteralPath $old.FullName -Force | Where-Object { $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }).Count) {
-                    Remove-Item -LiteralPath $old.FullName -Recurse -Force
-                }
-            }
+            [DirectoryReplacement]::Replace($destination, $stage)
             $script:Platform = $destination
             $script:Node = Join-Path $Platform 'node.exe'
         } finally { [IO.File]::Delete($PlatformTransaction) }

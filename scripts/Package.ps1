@@ -16,6 +16,8 @@ $installer = Join-Path $installerDirectory 'HomeHub-Setup.exe'
 $certificate = $null
 $publisherPin = $null
 $componentSignatures = @{}
+$components = [ordered]@{}
+$productionSource = $null
 if ($SigningThumbprint) {
     $certificate = Get-Item -LiteralPath "Cert:/CurrentUser/My/$SigningThumbprint"
     if (!$certificate.HasPrivateKey) { throw 'The signing certificate has no private key.' }
@@ -33,8 +35,21 @@ try {
             Copy-Item -LiteralPath $package -Destination "$bundle/artifacts" -Recurse
             [IO.File]::WriteAllText("$bundle/artifacts/$id.latest", $name)
             $manifest = Get-Content -LiteralPath "$bundle/artifacts/$name/release.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-            if ($manifest.testsPassed -ne $true) { throw "Build and test $id before packaging it." }
+            $evidence = $manifest.verification
+            if ($manifest.testsPassed -ne $true -or $evidence.format -ne 1 -or $evidence.status -ne 'passed' -or
+                $evidence.runId -cne $manifest.buildId -or $evidence.sourceSha256 -cnotmatch '^[a-f0-9]{64}$' -or !$evidence.suites.Count) {
+                throw "Build and test $id with source verification before packaging it."
+            }
+            if ($certificate) {
+                $origin = $manifest.commit + '/' + $evidence.sourceSha256
+                if ($manifest.dirty -or ($productionSource -and $origin -cne $productionSource)) {
+                    throw 'Signed distribution requires component builds from the same clean checkout.'
+                }
+                $productionSource = $origin
+            }
             $manifestPath = Join-Path "$bundle/artifacts/$name" 'release.json'
+            $components[$id] = [ordered]@{ buildId=$manifest.buildId; commit=$manifest.commit; dirty=$manifest.dirty;
+                manifestSha256=(FileDigest $manifestPath).ToLowerInvariant(); verification=$evidence }
             if ((Test-Path -LiteralPath "$manifestPath.p7s" -PathType Leaf) -ne [bool]$certificate) {
                 throw "Build $id again using the requested signing mode."
             }
@@ -52,7 +67,7 @@ try {
     } finally { if ($sourceLock) { $sourceLock.Dispose() } }
     Copy-Item -LiteralPath "$RootDirectory/Install.cmd","$RootDirectory/Start.cmd","$RootDirectory/Update.cmd","$RootDirectory/Manage.cmd","$RootDirectory/README.md","$RootDirectory/docs" -Destination $bundle -Recurse
     Copy-Item -LiteralPath "$PSScriptRoot/Install.ps1","$PSScriptRoot/Common.ps1","$PSScriptRoot/Update.ps1","$PSScriptRoot/Manage.ps1","$PSScriptRoot/Uninstall.ps1","$PSScriptRoot/Repair.ps1" -Destination "$bundle/scripts"
-    Copy-Item -LiteralPath "$RootDirectory/windows/DistributionTrust.cs" -Destination "$bundle/scripts"
+    Copy-Item -LiteralPath "$RootDirectory/windows/DistributionTrust.cs","$RootDirectory/windows/DirectoryReplacement.cs" -Destination "$bundle/scripts"
     New-Item -ItemType Directory -Path "$bundle/config" | Out-Null
     Copy-Item -LiteralPath "$RootDirectory/config/lan.example.json","$RootDirectory/config/backup-policy.example.json" -Destination "$bundle/config"
     # Synthetic lifecycle builds reseal tampered and crashing fixtures in a development installation.
@@ -63,6 +78,8 @@ try {
     } finally {
         foreach ($signature in $componentSignatures.Keys) { [IO.File]::WriteAllBytes($signature, $componentSignatures[$signature]) }
     }
+    $record = [ordered]@{ format=1; build="$stamp-$unique"; lifecycle='passed'; components=$components }
+    [IO.File]::WriteAllText((Join-Path $bundle 'build-verification.json'), ($record | ConvertTo-Json -Depth 10))
     $archiveCandidate = Join-Path $stage 'distribution.zip'
     & tar.exe -a -cf $archiveCandidate -C $stage HomeHub
     if ($LASTEXITCODE) { throw 'Could not create HomeHub distribution.' }

@@ -1,0 +1,36 @@
+name: Windows quality
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  platform-and-camera:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.2
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 1.26.0
+          cache: false
+      - name: Platform regression and Windows source checks
+        run: ./scripts/Test.ps1 -Component platform
+      - name: Hub syntax
+        run: ./scripts/Test.ps1 -Component hub
+      - name: Camera and Go regression
+        run: ./scripts/Test.ps1 -Component camera

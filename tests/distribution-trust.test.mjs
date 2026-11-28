@@ -58,6 +58,16 @@ internal static class Fixture {
   await sign(component, 'homehub-release-v1\n' + digest + '\n');
   await checkComponent(digest);
   await assert.rejects(checkComponent('b'.repeat(64)), /does not match/);
+  const rotated = join(root, 'rotation');
+  await fs.mkdir(rotated);
+  const successor = await releaseSigner(rotated);
+  await fs.writeFile(policy, pin + '\r\n' + successor.pin + '\r\n');
+  await checkComponent(digest);
+  await successor.sign(component, 'homehub-release-v1\n' + digest + '\n');
+  await checkComponent(digest);
+  await fs.writeFile(policy, pin);
+  await assert.rejects(checkComponent(digest), /does not match/);
+  await fs.writeFile(policy, successor.pin);
   const common = fileURLToPath(new URL('../scripts/Common.ps1', import.meta.url));
   const powershell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   await run(powershell, ['-NoProfile', '-NonInteractive', '-Command',

@@ -9,8 +9,8 @@ import { exportBackup, importBackup } from '../platform/backup-export.mjs';
 import { seal } from '../platform/integrity.mjs';
 import { operations } from '../platform/operations.mjs';
 import { snapshotData } from '../platform/data.mjs';
-import { requireDataSchema } from '../platform/data-schema.mjs';
-import { recoveryDecision } from '../platform/recovery-policy.mjs';
+import { generationSchema, prepareGeneration, requireDataSchema, requireGeneration } from '../platform/data-schema.mjs';
+import { recoveryDecision } from '../platform/health-monitor.mts';
 import { fault, faults, publicFault, recordFault } from '../platform/faults.mjs';
 import { testWorkspace } from './workspace.mjs';
 
@@ -31,6 +31,35 @@ test('maintenance tasks persist their status and interrupted tasks do not rerun'
   await fs.writeFile(join(directory, 'operations.json'), JSON.stringify(persisted));
   const recovered = await operations(directory, () => assert.fail('an interrupted operation must not repeat'));
   assert.equal(recovered.get(entry.id).status, 'interrupted');
+});
+
+test('a completed maintenance task leaves running state during a journal outage and is later flushed once', async t => {
+  const home = await testWorkspace(t, 'maintenance');
+  const directory = join(home, 'state');
+  const offline = join(home, 'offline');
+  await fs.mkdir(directory);
+  let started;
+  let finish;
+  let executions = 0;
+  const running = new Promise(resolve => { started = resolve; });
+  const blocked = new Promise(resolve => { finish = resolve; });
+  const journal = await operations(directory, async () => { executions++; started(); return blocked; });
+  const entry = await journal.enqueue('backup', ['all']);
+  await running;
+  await fs.rename(directory, offline);
+  try {
+    finish({ id: 'committed-result' });
+    while (journal.pending()) await delay(20);
+    assert.equal(journal.get(entry.id).status, 'completed');
+    assert.equal(journal.status(), 'journalUnavailable');
+    assert.equal(JSON.parse(await fs.readFile(join(offline, 'operations.json')))[0].status, 'running');
+    await assert.rejects(journal.enqueue('backup', ['all']), { code: 'ENOENT' });
+  } finally { await fs.rename(offline, directory); }
+  await journal.flush();
+  const restarted = await operations(directory, () => assert.fail('completed operation replayed'));
+  assert.deepEqual(restarted.get(entry.id).result, { id: 'committed-result' });
+  assert.equal(journal.status(), 'ready');
+  assert.equal(executions, 1);
 });
 
 test('automatic backup retention touches verified automatic backups only', async t => {
@@ -156,6 +185,22 @@ test('data schema gate keeps old schema-one backups available and rejects an unk
   assert.equal(requireDataSchema(registry, {}, { dataSchema: 1 }), registry);
   assert.throws(() => requireDataSchema(registry, { dataSchema: 2 }), { code: 'DATA_SCHEMA_MISMATCH' });
   assert.throws(() => requireDataSchema({ dataSchema: 2 }, {}, { dataSchema: 2 }), { code: 'DATA_SCHEMA_MISMATCH' });
+});
+
+test('numbered migrations operate on a candidate and record the version only after success', async t => {
+  const workspace = await testWorkspace(t, 'maintenance');
+  const original = join(workspace, 'original');
+  const candidate = join(workspace, 'candidate');
+  await fs.mkdir(original);
+  await fs.writeFile(join(original, 'records'), 'old');
+  await fs.cp(original, candidate, { recursive: true });
+  await assert.rejects(prepareGeneration(candidate, 1, 2), { code: 'DATA_SCHEMA_MISMATCH' });
+  await assert.rejects(prepareGeneration(candidate, 1, 2, new Map([[1, () => { throw new Error('interrupted migration'); }]])), /interrupted/);
+  assert.equal(await generationSchema(candidate), 1);
+  await prepareGeneration(candidate, 1, 2, new Map([[1, directory => fs.writeFile(join(directory, 'records'), 'new')]]));
+  await assert.rejects(requireGeneration(candidate, { dataSchema: 1 }), { code: 'DATA_SCHEMA_MISMATCH' });
+  await requireGeneration(candidate, { dataSchema: 2 });
+  assert.equal(await fs.readFile(join(original, 'records'), 'utf8'), 'old');
 });
 
 test('a damaged diagnostics journal cannot be overwritten by the next failure', async t => {

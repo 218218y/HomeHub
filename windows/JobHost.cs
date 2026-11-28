@@ -87,6 +87,18 @@ internal static class JobHost
         {
             if (args.Length == 1 && args[0] == "--ports") { PortOwners.Write(); return 0; }
             if (args.Length == 1 && args[0] == "--backup-lock") return HoldBackupLock();
+            if (args.Length == 3 && (args[0] == "--replace-directory" || args[0] == "--recover-directory"))
+            {
+                var destination = Path.GetFullPath(args[1]);
+                var parent = Path.GetDirectoryName(destination);
+                var releaseRoot = Path.Combine(Runtime.Install, "releases");
+                var switcherRoot = Path.Combine(Runtime.Install, "tools", "switcher", "current");
+                if (!String.Equals(destination, switcherRoot, StringComparison.OrdinalIgnoreCase) &&
+                    !String.Equals(Path.GetDirectoryName(parent), releaseRoot, StringComparison.OrdinalIgnoreCase)) return 2;
+                if (args[0] == "--replace-directory") DirectoryReplacement.Replace(destination, Path.GetFullPath(args[2]));
+                else DirectoryReplacement.Recover(destination, args[2] == "verified");
+                return 0;
+            }
             if (args.Length == 3 && args[0] == "--verify-release")
             {
                 DistributionTrust.VerifyRelease(args[1], args[2], Runtime.Data, null);

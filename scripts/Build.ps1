@@ -43,6 +43,9 @@ foreach ($id in $components) {
         $stage = Join-Path $artifacts ".build-$id-$build"
         $bundle = Join-Path $stage $id
         New-Item -ItemType Directory -Path $bundle -Force | Out-Null
+        $sourceEvidence = Join-Path $stage 'tested-source.json'
+        & $NodeBinary "$root/platform/build-evidence.mjs" $sourceEvidence
+        CheckExit 'Source verification fingerprint'
         $source = Join-Path $root "apps/$id"
         $version = '1.0.0'
         switch ($id) {
@@ -53,7 +56,9 @@ foreach ($id in $components) {
                     throw "The platform bundle requires the pinned official Node.js $($registry.node.version) binary."
                 }
                 Copy-Item -LiteralPath $NodeBinary -Destination (Join-Path $bundle 'node.exe')
-                Copy-Item -Path "$root/platform/*.mjs" -Exclude 'seal-build.mjs' -Destination $bundle
+                Copy-Item -Path "$root/platform/*.mjs" -Exclude 'seal-build.mjs','build-evidence.mjs' -Destination $bundle
+                Copy-Item -Path "$root/platform/*.mts" -Destination $bundle
+                Copy-Item -LiteralPath "$root/shared/node/atomic-json.mjs" -Destination $bundle -Force
                 Copy-Item -LiteralPath "$root/config/apps.json","$root/scripts/Watch.ps1","$root/shared/licenses/node-LICENSE.txt" -Destination $bundle
                 & "$root/windows/Build.ps1" -OutputDirectory $bundle
                 if ($certificate) {
@@ -91,6 +96,7 @@ foreach ($id in $components) {
                 & "$source/Build-DeviceTool.ps1" -RuntimeDirectory $binaryDir
                 New-Item -ItemType Directory -Path "$bundle/build","$bundle/local" | Out-Null
                 Copy-Item -Path "$source/*.mjs" -Destination $bundle
+                Copy-Item -LiteralPath "$root/shared/node/atomic-json.mjs" -Destination $bundle -Force
                 Copy-Item -LiteralPath "$root/shared/node/managed-http.mjs" -Destination $bundle -Force
                 Copy-Item -LiteralPath "$source/public" -Destination $bundle -Recurse
                 Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/theme.js","$root/shared/ui/icons.svg","$root/shared/ui/favicon.svg" -Destination "$bundle/public"
@@ -131,7 +137,14 @@ foreach ($id in $components) {
             }
         }
         if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid build version for $id." }
-        & $NodeBinary "$root/platform/seal-build.mjs" $id $version $build $bundle
+        $suites = switch ($id) {
+            'platform' { 'Node syntax'; 'TypeScript strict check'; 'Platform regression'; 'Windows compilation and ffprobe smoke' }
+            'hub' { 'Node syntax' }
+            'camera' { 'Camera Node regression'; 'Go device regression' }
+            'dreame' { 'Rust engine regression'; 'Web browser regression' }
+            default { 'Python regression and frozen application build' }
+        }
+        & $NodeBinary "$root/platform/seal-build.mjs" $id $version $build $bundle $sourceEvidence @suites
         CheckExit 'Package manifest'
         if ($certificate) { SignHomeHubDigest "$bundle/release.json" $certificate -ReleaseManifest }
         $releasePath = Join-Path $artifacts "$id-$build"

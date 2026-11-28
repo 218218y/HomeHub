@@ -10,7 +10,7 @@ import { gatewaySettings } from './gateway-access.mjs';
 import { backupPolicy, pruneAutomatic } from './backup-policy.mjs';
 import { event, metadata, state } from './state.mjs';
 import { exportBackup, importBackup } from './backup-export.mjs';
-import { requireDataSchema } from './data-schema.mjs';
+import { requireDataSchema, requireGeneration } from './data-schema.mjs';
 
 export const backupRoot = join(data, 'backups');
 export const backupAccount = () => ({ sid: process.env.HOMEHUB_WINDOWS_SID, computer: process.env.COMPUTERNAME });
@@ -31,6 +31,7 @@ export async function manageBackups(run) {
     ]);
     return await run({
       create: writeBackup,
+      preserveForRecovery,
       prune: keep => pruneAutomatic(backupRoot, keep, () => false),
       export: (id, destination, secret) => exportBackup(backupRoot, id, destination, [data, install], secret),
       import: (archive, secret) => importBackup(archive, backupRoot, secret),
@@ -39,6 +40,31 @@ export async function manageBackups(run) {
     lock.stdin.end();
     await closed.catch(() => {});
   }
+}
+
+async function preserveForRecovery(backupId, installed) {
+  const id = crypto.randomUUID().replaceAll('-', '');
+  const directory = join(backupRoot, '.recovery');
+  await fs.mkdir(directory, { recursive: true });
+  if (!(await fs.lstat(directory)).isDirectory()) throw new Error('Invalid recovery storage.');
+  const createdAt = new Date().toISOString();
+  await write(join(directory, id + '.json'), { id, format: 1, createdAt, backupId,
+    kind: 'unverifiedOriginal', components: installed.map(({ name, current }) => ({ id: name, ...current.active })) });
+  return { id, createdAt };
+}
+
+export async function recoveryCopies() {
+  const directory = join(backupRoot, '.recovery');
+  if (!await exists(directory)) return [];
+  if (!(await fs.lstat(directory)).isDirectory()) throw new Error('Invalid recovery storage.');
+  const records = await fs.readdir(directory, { withFileTypes: true });
+  return (await Promise.all(records.filter(entry => entry.isFile() && /^[a-f0-9]{32}\.json$/.test(entry.name))
+    .map(entry => optional(join(directory, entry.name), null))))
+    .filter(record => record?.kind === 'unverifiedOriginal' && safeId(record.id) && safeId(record.backupId) &&
+      Number.isFinite(Date.parse(record.createdAt)) && Array.isArray(record.components) &&
+      record.components.every(item => item && /^(hub|camera|dreame|climate|lighting|switcher)$/.test(item.id) &&
+        safeId(item.buildId) && safeId(item.generation)))
+    .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
 }
 
 export async function listBackups() {
@@ -65,7 +91,9 @@ async function writeBackup(registry, targets, portable = false, automatic = fals
       if (!current) continue;
       const installed = codeDir(app, current.active.buildId);
       const info = await metadata(installed);
-      await snapshotData(requireDataSchema(registry.apps[app], info), generation(app, current.active.generation), join(stage, app));
+      const source = generation(app, current.active.generation);
+      await requireGeneration(source, info).catch(error => { if (error.code !== 'ENOENT') throw error; });
+      await snapshotData(requireDataSchema(registry.apps[app], info), source, join(stage, app));
       apps.push({ id: app, ...info, desired: current.desired });
       if (portable) {
         const location = join(stage, 'releases', app);

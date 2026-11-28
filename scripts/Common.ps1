@@ -222,7 +222,8 @@ function CopyLaunchers {
             if (![IO.File]::Exists($target)) { Copy-Item -LiteralPath (Join-Path $Platform $name) -Destination $target }
             continue
         }
-        if ([IO.File]::Exists($target) -and [Diagnostics.FileVersionInfo]::GetVersionInfo($target).FileDescription -eq 'HomeHub Entry') { continue }
+        if ([IO.File]::Exists($target) -and [Diagnostics.FileVersionInfo]::GetVersionInfo($target).FileDescription -eq 'HomeHub Entry' -and
+            [Diagnostics.FileVersionInfo]::GetVersionInfo($target).FileVersion -eq [Diagnostics.FileVersionInfo]::GetVersionInfo($entry).FileVersion) { continue }
         $temporary = "$target.$([guid]::NewGuid().ToString('N')).tmp"
         try {
             [IO.File]::Copy($entry, $temporary)
@@ -335,7 +336,8 @@ function WaitHomeHubComponents([string]$Runtime, [string]$Build, $Before, [Diagn
             $prior = $_
             $actual = $status.apps | Where-Object id -eq $prior.id
             !$actual -or $actual.desired -ne $prior.desired -or $actual.active.buildId -ne $prior.active.buildId -or
-                ($prior.desired -eq 'running' -and $actual.status -ne 'ready')
+                ($prior.desired -eq 'running' -and $actual.status -ne 'ready' -and
+                    !($prior.id -eq 'camera' -and $actual.status -eq 'degraded' -and $actual.readiness -eq $true))
         })
         if ($status.platformBuildId -eq $Build -and !$pending.Count -and
             (!($Before.lan.enabled -or $status.lan.enabled) -or $status.lan.listening)) {

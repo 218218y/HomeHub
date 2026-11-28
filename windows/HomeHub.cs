@@ -32,13 +32,30 @@ internal static class Runtime
         if (!File.Exists(pointer)) return Path.Combine(Install, "platform");
         var id = File.ReadAllText(pointer).Trim();
         if (!Regex.IsMatch(id, @"\A[a-f0-9]{32}\z")) throw new InvalidOperationException("Invalid HomeHub platform pointer.");
-        return Path.Combine(Install, "runtime", id);
+        var directory = Path.Combine(Install, "runtime", id);
+        if (!Directory.Exists(directory) && DirectoryReplacement.Interrupted(directory))
+        {
+            using (var mutex = GlobalMutex("platform-install"))
+            {
+                if (!WaitMutex(mutex, 1500)) throw new IOException("Platform directory recovery is in progress.");
+                try
+                {
+                    bool verified;
+                    try { VerifyPlatformFiles(DirectoryReplacement.Pending(directory), null, id); verified = true; }
+                    catch { verified = false; }
+                    DirectoryReplacement.Recover(directory, verified);
+                }
+                finally { mutex.ReleaseMutex(); }
+            }
+        }
+        return directory;
     }
 
-    internal static void VerifyPlatformFiles(string directory, string requiredFile = null)
+    internal static void VerifyPlatformFiles(string directory, string requiredFile = null, string recoveryBuild = null)
     {
         var manifestPath = Path.Combine(directory, "release.json");
-        if (!DistributionTrust.IsConfigured(Data) && !File.Exists(manifestPath + ".p7s")) return;
+        bool signed = DistributionTrust.IsConfigured(Data) || File.Exists(manifestPath + ".p7s");
+        if (!signed && recoveryBuild == null) return;
         if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0 ||
             (File.GetAttributes(manifestPath) & FileAttributes.ReparsePoint) != 0)
             throw new InvalidOperationException("Invalid Platform manifest path.");
@@ -55,12 +72,12 @@ internal static class Runtime
         }
         object id, build, contents;
         if (!manifest.TryGetValue("id", out id) || !Equals(id, "platform") ||
-            !manifest.TryGetValue("buildId", out build) || !Equals(build, new DirectoryInfo(directory).Name) ||
+            !manifest.TryGetValue("buildId", out build) || !Equals(build, recoveryBuild ?? new DirectoryInfo(directory).Name) ||
             !manifest.TryGetValue("files", out contents) || !(contents is Dictionary<string, object>))
             throw new InvalidOperationException("Invalid Platform manifest.");
         var files = (Dictionary<string, object>)contents;
         var names = requiredFile == null ? files.Keys.ToArray() : new[] { requiredFile };
-        if (requiredFile == null && Directory.EnumerateFileSystemEntries(directory).Count() != files.Count + 2)
+        if (requiredFile == null && Directory.EnumerateFileSystemEntries(directory).Count() != files.Count + (signed ? 2 : 1))
             throw new InvalidOperationException("Platform file count mismatch.");
         foreach (var name in names)
         {

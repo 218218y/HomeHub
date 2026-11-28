@@ -63,3 +63,14 @@ export async function reconcileAddress(entry, target, selected, configured, read
   const verified = await read();
   return entry.channels.every(name => replacementSource(configured.get(name), verified[name], selected)?.changed === false);
 }
+
+export function classifyAddressRecovery(records, configured) {
+  const matched = new Map();
+  let orphans = 0;
+  for (const [key, entry] of Object.entries(records)) {
+    const sources = entry.channels.map(name => configured.get(name));
+    if (sources.some(source => !source || addressKey(source) !== key)) orphans++;
+    else matched.set(key, sources[0]);
+  }
+  return { matched, orphans };
+}

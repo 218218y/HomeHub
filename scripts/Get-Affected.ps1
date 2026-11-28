@@ -14,7 +14,7 @@ function CompareSource([string]$Revision) {
   foreach ($path in $paths + $untracked) {
     switch -Regex ($path) {
         '^apps/(camera|dreame|climate|lighting|switcher)/' { $null = $selected.Add($Matches[1]) }
-        '^(platform/|windows/|config/apps\.json$|scripts/(Common|Watch|Provision-FFprobe)\.ps1$|shared/licenses/node-)' {
+        '^(platform/|windows/|config/apps\.json$|package(-lock)?\.json$|tsconfig\.platform\.json$|scripts/(Common|Watch|Provision-FFprobe)\.ps1$|shared/node/atomic-json\.mjs$|shared/licenses/node-)' {
             $null = $selected.Add('platform')
         }
         '^(hub/|platform/rpc\.mjs$|shared/(ui|node)/)' { $null = $selected.Add('hub') }

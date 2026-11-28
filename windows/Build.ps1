@@ -26,6 +26,7 @@ foreach ($app in $entries.GetEnumerator()) {
     if (!$SetupPayload) { $options += '/reference:System.IO.Compression.dll' }
     $sources += Join-Path $PSScriptRoot 'DistributionZip.cs'
     $sources += Join-Path $PSScriptRoot 'DistributionTrust.cs'
+    $sources += Join-Path $PSScriptRoot 'DirectoryReplacement.cs'
     & $compiler @options @sources
     if ($LASTEXITCODE) { throw "Could not build $($app.Value)." }
 }

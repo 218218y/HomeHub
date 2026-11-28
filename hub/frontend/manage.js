@@ -3,6 +3,7 @@ import { api, labels, operationFailure, refreshTime } from './home.js';
 const template = document.querySelector('#service-template');
 const services = document.querySelector('#services');
 const feedback = document.querySelector('#feedback');
+const maintenanceWarning = document.querySelector('#maintenance-warning');
 const backup = document.querySelector('#backup');
 const nodes = new Map();
 const busy = new Set();
@@ -48,6 +49,10 @@ function render(app) {
     waitingForHealth: 'ממתין לבדיקה', rollbackRestartFailed: 'ממתין להפעלת הגרסה הקודמת',
     engineListenerNotOwned: 'בעלות על פורט המנוע טרם אומתה',
     stateCheckFailed: 'קובץ מצב ההתקנה פגום',
+    restoreRecoveryRequired: 'ממתין להשלמת התאוששות משחזור שנקטע',
+    addressSettingsInvalid: 'קובץ כתובות המצלמות פגום', addressSettingsUnreadable: 'קובץ כתובות המצלמות אינו נגיש',
+    addressRecoveryUnreadable: 'יומן שחזור כתובות המצלמות אינו נגיש', addressRecoveryPending: 'שחזור כתובות מצלמות ממתין',
+    addressRecoveryOrphaned: 'שחזור כתובות ממתין לערוצים שהוסרו או השתנו',
   }[app.reason] || app.reason);
   if (app.recovery?.nextAttemptAt) {
     info(details, 'ניסיון חוזר', date(app.recovery.nextAttemptAt));
@@ -121,6 +126,13 @@ async function refresh() {
     services.querySelector('p')?.remove();
     currentApps = status.value.apps;
     currentApps.forEach(render);
+    const alerts = [];
+    if (status.value.operationJournal === 'journalUnavailable') alerts.push('שמירת יומן המשימות אינה זמינה. המערכת תנסה שוב.');
+    if (status.value.restoreRecovery && status.value.restoreRecovery.status !== 'clear') {
+      alerts.push('התאוששות משחזור ממתינה. המצב זמין דרך Manage.cmd restore-recovery.');
+    }
+    maintenanceWarning.hidden = !alerts.length;
+    maintenanceWarning.textContent = alerts.join(' ');
   } else if (!nodes.size) services.querySelector('p').textContent = 'מצב הרכיבים אינו זמין כרגע.';
   if (events.status === 'fulfilled') feed('#events', events.value.slice(-10).reverse().map(entry =>
     [date(entry.date), entry.id, actions[entry.action], outcomes[entry.outcome]].filter(Boolean).join(' · ')), 'אין פעולות ביומן.');

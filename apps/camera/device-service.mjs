@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { connectDeviceSession } from './device-session.mjs';
 import { archiveFiles, archiveReport, coversClip, probeArchiveFile } from './archive-files.mjs';
 import { addressKey, applyCameraAddress, cameraAddresses, privateAddress } from './camera-addresses.mjs';
-import { addressRecovery, reconcileAddress } from './address-recovery.mjs';
+import { addressRecovery, classifyAddressRecovery, reconcileAddress } from './address-recovery.mjs';
 import { dataDirectory } from './runtime-paths.mjs';
 
 const executable = fileURLToPath(new URL('./local/camera-device.exe', import.meta.url));
@@ -684,11 +684,13 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
       }
       const [{ sources: configured, issue }, inventory] = await Promise.all([cameraInventory(), streams()]);
       if (!id) {
+        const pending = await recovery.load().catch(() => null);
         const devices = Object.keys(inventory).flatMap(name => {
           const target = targetFor(configured.get(name));
           if (!target) return [];
           const { group, recordings, move, direct, singleSource } = target;
-          return [{ id: cameraId(name), group, recordings, move, direct, locate: singleSource === true }];
+          const addressStatus = !pending ? 'unknown' : pending[addressKey(target)] ? 'recovering' : 'ready';
+          return [{ id: cameraId(name), group, recordings, move, direct, locate: singleSource === true, addressStatus }];
         });
         json({ devices, inventoryAvailable: !issue });
         return true;
@@ -940,17 +942,16 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
   async function health() {
     const [{ executable, sources, issue }, { build, verified }, addressSettingsIssue, records] =
       await Promise.all([cameraInventory(), verifyBuild(), addresses.issue(), recovery.load().catch(() => null)]);
-    if (records && process.env.HOMEHUB_PREFLIGHT !== '1') {
-      const targets = new Map([...sources.values()].map(source => [addressKey(source), source]));
-      for (const key of Object.keys(records)) {
-        if (targets.has(key)) void settleAddress(targetFor(targets.get(key)), sources).catch(() => {});
-      }
+    const recoveryState = records && !issue ? classifyAddressRecovery(records, sources) : null;
+    if (recoveryState && process.env.HOMEHUB_PREFLIGHT !== '1') {
+      for (const source of recoveryState.matched.values()) void settleAddress(targetFor(source), sources).catch(() => {});
     }
     return {
       available: !issue, executable, inventoryReadable: !issue, manifestVerified: verified, build,
       issue: issue ?? (verified ? null : 'unverifiedBuild'),
       addressSettingsIssue, addressRecoveryPending: records ? Object.keys(records).length : 0,
       addressRecoveryIssue: records ? null : 'addressRecoveryUnreadable',
+      addressRecoveryOrphans: recoveryState?.orphans ?? null,
       sessions: sessions.size, processes: workers.size, cameraLeases: busy.size, archiveRequests: archiveTurns,
       configuredChannels: sources.size, liveClients: [...live.values()].reduce((sum, count) => sum + count, 0),
       recentSignInFailure: recentErrors.findLast(error => error.code === 'profileSignIn')?.at ?? null,

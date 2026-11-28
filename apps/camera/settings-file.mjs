@@ -1,5 +1,5 @@
-import { randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, rename, rm } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
+import { writeAtomicJson } from './atomic-json.mjs';
 
 export async function readSettings(file) {
   const text = await readFile(file, 'utf8').catch(error => {
@@ -14,13 +14,7 @@ export async function readSettings(file) {
 export async function writeSettings(file, value) {
   const directory = new URL('.', file);
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  const temporary = new URL('.' + randomUUID() + '.tmp', directory);
-  try {
-    const handle = await open(temporary, 'wx', 0o600);
-    try { await handle.writeFile(JSON.stringify(value)); await handle.sync(); }
-    finally { await handle.close(); }
-    await rename(temporary, file);
-  } finally { await rm(temporary, { force: true }).catch(() => {}); }
+  await writeAtomicJson(file, value);
 }
 
 export function serialSettings() {

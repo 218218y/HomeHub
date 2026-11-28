@@ -83,7 +83,9 @@ async function serviceHealth() {
     deviceService.health(),
   ]);
   const ready = go2rtc.available && streamsReadable && device.available && device.manifestVerified;
-  return { service: 'camera-hub', version, processId: process.pid, ready, status: ready ? 'ready' : 'degraded',
+  const degradation = device.addressRecoveryIssue ?? device.addressSettingsIssue ??
+    (device.addressRecoveryOrphans ? 'addressRecoveryOrphaned' : device.addressRecoveryPending ? 'addressRecoveryPending' : null);
+  return { service: 'camera-hub', version, processId: process.pid, ready, status: ready && !degradation ? 'ready' : 'degraded', degradation,
     go2rtc: { ...go2rtc, streamsReadable }, device, build };
 }
 

@@ -106,6 +106,13 @@ test('self-contained installer, local ZIP update, matching-build repair and offl
   await run(join(install, 'HomeHub.exe'), ['--check'], options);
   await cli('shutdown');
   await cli('wait-exit');
+  await fs.rename(runtime, runtime + '.replace-old');
+  await fs.cp(runtime + '.replace-old', runtime + '.replace-new', { recursive: true });
+  await run(join(install, 'HomeHub.exe'), ['--check'], options);
+  assert.deepEqual(await fs.readFile(supervisor), healthy);
+  await assert.rejects(fs.access(runtime + '.replace-new'), { code: 'ENOENT' });
+  await cli('shutdown');
+  await cli('wait-exit');
   await fs.rm(supervisor);
   await operate('--uninstall', '--quiet');
   installed = false;
