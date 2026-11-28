@@ -117,10 +117,11 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   upstream.listen(0, '127.0.0.1');
   await once(upstream, 'listening');
   const local = 'http://127.0.0.1:' + upstream.address().port;
+  let upstreamAvailable = true;
   const settings = { address: '127.0.0.1', hostname: 'localhost', port: 0, origin: '', homeOrigin: local,
     accepts: address => address === '127.0.0.1' };
   gateway = await listenGateway(settings, directory, access, {
-    target: () => local,
+    target: async () => upstreamAvailable ? local : null,
     status: async ids => ids.map(id => ({ id, status: 'ready' })),
   });
   settings.origin = 'https://localhost:' + gateway.address().port;
@@ -161,6 +162,10 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   const control = await login(operator);
   assert.equal((await send(app, { method: 'POST', headers: { ...withSession(control), Origin: 'https://other.local' }, body: '{}' })).status, 403);
   assert.equal(calls.length, 0);
+  upstreamAvailable = false;
+  assert.equal((await send('/apps/climate/', { headers: withSession(session) })).status, 503);
+  assert.equal(calls.length, 0);
+  upstreamAvailable = true;
   assert.equal((await send(app, { method: 'POST', headers: { ...withSession(control), Authorization: 'Bearer discard' }, body: '{}' })).status, 200);
   assert.equal(calls[0].headers.authorization, undefined);
   assert.equal(calls[0].headers.cookie, undefined);

@@ -27,4 +27,18 @@ export async function sourceEvidence() {
   return { commit, dirty: Boolean(status), sourceSha256: hash.digest('hex') };
 }
 
-if (import.meta.main) await fs.writeFile(process.argv[2], JSON.stringify(await sourceEvidence()), { flag: 'wx' });
+export async function testEvidence(path) {
+  const report = JSON.parse(await fs.readFile(path, 'utf8'));
+  const counts = report?.counts;
+  if (report?.format !== 1 || report.tool !== 'node:test' || report.success !== true || !counts ||
+      counts.failed !== 0 || counts.cancelled !== 0 || !(counts.passed > 0) || !(report.durationMs >= 0) ||
+      !['tests', 'passed', 'failed', 'cancelled', 'skipped', 'todo'].every(key => Number.isSafeInteger(counts[key]) && counts[key] >= 0)) {
+    throw new Error('Missing or unsuccessful Node test results.');
+  }
+  return { ...report, sha256: await sha256(path) };
+}
+
+if (import.meta.main) {
+  if (process.argv[2] === '--test-report') console.log(JSON.stringify(await testEvidence(process.argv[3])));
+  else await fs.writeFile(process.argv[2], JSON.stringify(await sourceEvidence()), { flag: 'wx' });
+}

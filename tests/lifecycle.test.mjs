@@ -689,6 +689,81 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       item.action === 'recovery' && item.outcome === 'previousStateKept'));
   });
 
+  await t.test('a damaged component journal keeps the supervisor and all unrelated components available', async () => {
+    const prior = await state('lighting');
+    const journal = join(data, 'state', 'lighting.transaction.json');
+    const before = await cli('status');
+    await fs.writeFile(journal, '{damaged version transaction');
+    process.kill(before.supervisorProcessId);
+    await waitFor(async () => {
+      const next = await cli('status').catch(() => null);
+      return next?.versionRecovery.some(item => item.id === 'lighting' && item.status === 'journalUnavailable') &&
+        next.apps.find(app => app.id === 'switcher').status === 'ready';
+    });
+    assert.equal((await status('lighting')).reason, 'versionRecoveryRequired');
+    assert.equal((await status('lighting')).routable, false);
+    await assert.rejects(cli('start', 'lighting'), /Version transaction recovery is required/);
+    assert.equal(await fs.readFile(journal, 'utf8'), '{damaged version transaction');
+    const running = (await cli('status')).supervisorProcessId;
+    await fs.writeFile(journal, JSON.stringify({ from: prior.active, candidate: { buildId: id(), generation: id() },
+      at: new Date().toISOString() }));
+    await waitFor(async () => (await status('lighting')).status === 'ready');
+    assert.equal((await cli('status')).supervisorProcessId, running);
+    assert.deepEqual(await state('lighting'), prior);
+    await assert.rejects(fs.access(journal), { code: 'ENOENT' });
+  });
+
+  await t.test('committed updates and backups succeed through a locked version journal and a damaged event journal', async () => {
+    const gate = join(workspace, 'allow-hub-activation');
+    const journal = join(data, 'state', 'hub.transaction.json');
+    const eventFile = join(data, 'events.json');
+    const retained = await fs.readFile(eventFile);
+    const candidate = await variant('hub', async folder => {
+      const path = join(folder, 'server.mjs');
+      const script = await fs.readFile(path, 'utf8');
+      await fs.writeFile(path, `if (!process.env.HOMEHUB_PREFLIGHT) {
+        const { access } = await import('node:fs/promises');
+        const { setTimeout } = await import('node:timers/promises');
+        for (let count = 0; count < 400 && !await access(${JSON.stringify(gate)}).then(() => true, () => false); count++) await setTimeout(50);
+      }\n` + script);
+    });
+    let locker, released, update;
+    try {
+      await fs.writeFile(eventFile, '{damaged events');
+      update = cli('update', 'hub', candidate.folder);
+      void update.catch(() => {});
+      await waitFor(() => fs.access(journal).then(() => true, () => false));
+      locker = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+        "$f=[IO.File]::Open($env:HOMEHUB_TEST_JOURNAL,'Open','Read','ReadWrite'); try { [Console]::WriteLine('locked'); [Console]::ReadLine() | Out-Null } finally { $f.Dispose() }"],
+      { env: { ...env, HOMEHUB_TEST_JOURNAL: journal }, windowsHide: true });
+      released = once(locker, 'close');
+      await Promise.race([once(locker.stdout, 'data').then(([value]) => assert.equal(value.toString().trim(), 'locked')),
+        released.then(() => assert.fail('The journal holder exited early'))]);
+      await fs.writeFile(gate, 'ready');
+      assert.equal((await update).buildId, candidate.buildId);
+      assert.equal((await state('hub')).active.buildId, candidate.buildId);
+      assert.equal((await cli('status')).versionRecovery.find(item => item.id === 'hub').status, 'cleanupPending');
+      assert.equal((await cli('status')).eventJournal.status, 'journalUnavailable');
+      const point = await cli('backup', 'lighting');
+      await fs.access(join(data, 'backups', point.id, 'backup.json'));
+      assert.equal(await fs.readFile(eventFile, 'utf8'), '{damaged events');
+      await assert.rejects(cli('backup', 'hub'), /Version transaction recovery is required/);
+    } finally {
+      if (locker) { locker.stdin.end(); await released; }
+      await fs.writeFile(gate, 'ready');
+      await update?.catch(() => {});
+      await fs.writeFile(eventFile, retained);
+    }
+    const supervisor = (await cli('status')).supervisorProcessId;
+    await waitFor(async () => {
+      const next = await cli('status');
+      return next.eventJournal.status === 'ready' && !next.versionRecovery.some(item => item.id === 'hub');
+    });
+    assert.equal((await cli('status')).supervisorProcessId, supervisor);
+    assert.ok((await cli('events')).some(entry => entry.id === 'hub' && entry.action === 'update' && entry.outcome === 'ready'));
+    await fs.access(join(data, 'backups', (await cli('backup', 'hub')).id, 'backup.json'));
+  });
+
   await t.test('a new supervisor holds affected components during a failed rollback and retries after the state file is released', async () => {
     const prior = await Promise.all(['hub', 'lighting'].map(state));
     const entries = ['hub', 'lighting'].map((name, index) => ({ id: name, before: prior[index],
@@ -763,6 +838,48 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     assert.equal(result.verified, true);
     assert.equal(result.encrypted, true);
     encryptedBackup = join(external, result.file);
+  });
+
+  await t.test('mixed schema components can be updated, backed up, rolled back and restored', async () => {
+    const originalHub = await state('hub');
+    const layout = generation => join(data, 'apps', 'hub', generation);
+    const original = join(layout(originalHub.active.generation), 'settings-v1.json');
+    const other = await state('switcher');
+    await fs.writeFile(original, '{"theme":"dark"}');
+    const runtime = await variant('platform', async folder => {
+      const config = join(folder, 'apps.json');
+      const spec = JSON.parse(await fs.readFile(config, 'utf8'));
+      Object.assign(spec.apps.hub, { dataSchema: 2, persistent: ['settings-v2.json'], requiredPersistent: ['settings-v2.json'],
+        historicalData: { 1: { persistent: ['settings-v1.json'], requiredPersistent: ['settings-v1.json'] } } });
+      await fs.writeFile(config, JSON.stringify(spec));
+      await fs.writeFile(join(folder, 'data-migrations.mjs'), `import { rename } from 'node:fs/promises';
+        import { join } from 'node:path';
+        export const dataMigrations = new Map([['hub', new Map([[1, folder => rename(join(folder, 'settings-v1.json'), join(folder, 'settings-v2.json'))]])]]);`);
+    });
+    await ps('Update', ['platform', '-PackagesOnly'], await platformUpdate(runtime));
+    const v1 = await cli('backup', 'hub');
+    const newer = await variant('hub');
+    const { files, ...manifest } = await release(newer.folder, 'hub');
+    await seal(newer.folder, { ...manifest, dataSchema: 2 });
+    await cli('update', 'hub', newer.folder);
+    let current = await state('hub');
+    const v2File = join(layout(current.active.generation), 'settings-v2.json');
+    assert.equal(await fs.readFile(v2File, 'utf8'), '{"theme":"dark"}');
+    assert.equal(await fs.readFile(original, 'utf8'), '{"theme":"dark"}');
+    assert.equal(JSON.parse(await fs.readFile(join(layout(current.active.generation), '.homehub-data.json'))).version, 2);
+    const saved = await cli('backup', 'all');
+    assert.equal(await fs.readFile(join(data, 'backups', saved.id, 'hub', 'settings-v2.json'), 'utf8'), '{"theme":"dark"}');
+    await cli('rollback', 'hub');
+    current = await state('hub');
+    assert.equal(current.active.buildId, originalHub.active.buildId);
+    assert.equal(await fs.readFile(join(layout(current.active.generation), 'settings-v1.json'), 'utf8'), '{"theme":"dark"}');
+    await cli('update', 'hub', newer.folder);
+    await cli('restore', 'hub', v1.id);
+    current = await state('hub');
+    assert.equal(current.active.buildId, originalHub.active.buildId);
+    assert.equal(JSON.parse(await fs.readFile(join(layout(current.active.generation), '.homehub-data.json'))).version, 1);
+    assert.equal(await fs.readFile(join(layout(current.active.generation), 'settings-v1.json'), 'utf8'), '{"theme":"dark"}');
+    assert.deepEqual(await state('switcher'), other);
   });
 
   await t.test('migrate a legacy SQLite database without modifying the source', async migration => {

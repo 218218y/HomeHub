@@ -1,1 +1,1 @@
-export { writeAtomicJson } from '../shared/node/atomic-json.mjs';
+export { retryFileAccess, writeAtomicJson } from '../shared/node/atomic-json.mjs';

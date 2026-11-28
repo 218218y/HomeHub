@@ -7,11 +7,13 @@ import { codeDir, data, exists, ffprobePath, generation, install, pipe, registry
 import { trustedRelease as release } from './release-trust.mjs';
 import { databaseOk, legacySource } from './data.mjs';
 import { listeners } from './processes.mjs';
-import { events, init, state, token } from './state.mjs';
+import { init, state, token } from './state.mjs';
+import { events } from './events.mjs';
 import { rpc } from './rpc.mjs';
 import { processEvents } from './diagnostics.mjs';
 import { faults } from './faults.mjs';
 import { manageBackups } from './backup-store.mjs';
+import { dataLayout, requireDataSchema } from './data-schema.mjs';
 
 const exec = promisify(execFile);
 const [command, ...args] = process.argv.slice(2);
@@ -60,14 +62,17 @@ async function doctor() {
     const app = apps[id];
     const details = live?.apps.find(entry => entry.id === id);
     const current = await state(id).catch(() => undefined);
-    const launchable = current ? await release(codeDir(id, current.active.buildId), id)
-      .then(record => record.buildId === current.active.buildId, () => false) : null;
+    const installed = current ? await release(codeDir(id, current.active.buildId), id).catch(() => null) : null;
+    const launchable = current ? installed?.buildId === current.active.buildId : null;
+    let database;
+    try { database = (current ? installed && requireDataSchema(app, installed) : dataLayout(app, 1))?.database; }
+    catch { database = undefined; }
     let sqlite = null;
     const legacy = await legacySource(id);
-    if (app.database) {
+    if (database) {
       const roots = current ? [generation(id, current.active.generation)] : legacy;
       sqlite = await Promise.all(roots.map(async folder => {
-        const file = join(folder, app.database);
+        const file = join(folder, database);
         if (!await exists(file)) return { present: false, integrity: null };
         try { return { present: true, integrity: databaseOk(file) }; }
         catch { return { present: true, integrity: false }; }

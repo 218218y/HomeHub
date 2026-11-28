@@ -128,6 +128,13 @@ async function refresh() {
     currentApps.forEach(render);
     const alerts = [];
     if (status.value.operationJournal === 'journalUnavailable') alerts.push('שמירת יומן המשימות אינה זמינה. המערכת תנסה שוב.');
+    if (status.value.eventJournal?.status === 'journalUnavailable') {
+      alerts.push('שמירת יומן האירועים ממתינה. תוצאות הפעולות מוצגות בנפרד.');
+    }
+    if (status.value.eventJournal?.discarded) alerts.push(`אירועים שחרגו ממגבלת התור: ${status.value.eventJournal.discarded}.`);
+    if (status.value.versionRecovery?.length) {
+      alerts.push('עסקאות גרסה ממתינות לבדיקה עבור ' + status.value.versionRecovery.map(item => item.id).join(', ') + '.');
+    }
     if (status.value.restoreRecovery && status.value.restoreRecovery.status !== 'clear') {
       alerts.push('התאוששות משחזור ממתינה. המצב זמין דרך Manage.cmd restore-recovery.');
     }

@@ -34,3 +34,62 @@ jobs:
         run: ./scripts/Test.ps1 -Component hub
       - name: Camera and Go regression
         run: ./scripts/Test.ps1 -Component camera
+
+  dreame:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.2
+          cache: npm
+          cache-dependency-path: apps/dreame/package-lock.json
+      - name: Install the tested Rust toolchain
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --target x86_64-pc-windows-msvc
+          rustup default 1.100.0
+      - name: Dreame Rust and browser regression
+        run: ./scripts/Test.ps1 -Component dreame
+
+  python-apps:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [climate, lighting, switcher]
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14.6'
+          cache: pip
+          cache-dependency-path: apps/${{ matrix.component }}/requirements.txt
+      - uses: actions/setup-node@v4
+        if: matrix.component == 'climate'
+        with:
+          node-version: 24.22.2
+          cache: npm
+          cache-dependency-path: apps/climate/package-lock.json
+      - name: Python application regression
+        env:
+          HOMEHUB_TEST_COMPONENT: ${{ matrix.component }}
+        run: ./scripts/Test.ps1 -Component $env:HOMEHUB_TEST_COMPONENT
+      - name: Climate TypeScript and frontend build
+        if: matrix.component == 'climate'
+        working-directory: apps/climate
+        run: |
+          npm ci --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run build

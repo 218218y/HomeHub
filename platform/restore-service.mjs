@@ -6,8 +6,9 @@ import { verify } from './integrity.mjs';
 import { trustedRelease as verifyRelease } from './release-trust.mjs';
 import { copyRelease } from './release-store.mjs';
 import { releaseDataSchema, requireDataSchema } from './data-schema.mjs';
-import { beginRestore, finishRestore } from './restore-journal.mjs';
-import { event, state } from './state.mjs';
+import { beginRestore, commitRestore, finishRestore } from './restore-journal.mjs';
+import { state } from './state.mjs';
+import { event } from './events.mjs';
 import { rejected } from './operation-coordinator.mts';
 
 export async function restoreBackup(registry, backups, { id, backupId, portable, disaster }, transition, recovery) {
@@ -43,8 +44,9 @@ export async function restoreBackup(registry, backups, { id, backupId, portable,
   if (portable) {
     for (const item of plan) await copyRelease(item.name, item.packageDir);
   }
-  await beginRestore(plan.map(({ name, current, candidate }) => ({ id: name, before: current, candidate,
-    ...(disaster && { holdOriginal: true }) })));
+  const entries = plan.map(({ name, current, candidate }) => ({ id: name, before: current, candidate,
+    ...(disaster && { holdOriginal: true }) }));
+  await beginRestore(entries);
   try {
     for (const { name, current, verified, dropSession, candidate, snapshotSchema } of plan) {
       await transition(name, current, candidate, verified, join(directory, name), {
@@ -52,14 +54,16 @@ export async function restoreBackup(registry, backups, { id, backupId, portable,
         prepare: dropSession ? target => fs.rm(join(target, 'session.dpapi'), { force: true }) : undefined,
       });
     }
-    await finishRestore();
+    await commitRestore(entries);
   } catch (error) {
     recovery.markFailed(targets);
     await recovery.check(false, true);
     if (recovery.report.status !== 'clear') throw rejected('Restore failed and recovery is pending. See Manage.cmd restore-recovery.');
     throw error;
   }
-  await Promise.all(targets.map(name => event(name, 'restore', 'ready').catch(() => {})));
+  try { await finishRestore(); }
+  catch { recovery.markCleanupPending(targets); }
+  await Promise.all(targets.map(name => event(name, 'restore', 'ready')));
   return { restored: targets, safetyBackupId: point?.id ?? null,
     ...(disaster && { recoveryCopyId: preserved?.id ?? null }),
     reauthenticate: plan.filter(item => item.dropSession).map(item => item.name) };

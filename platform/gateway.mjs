@@ -92,13 +92,14 @@ export async function listenGateway(settings, directory, access, resources, tls)
       const length = Number(req.headers['content-length'] || 0);
       if (req.headers['transfer-encoding'] || !Number.isSafeInteger(length) || length < 0 || length > 512 * 1024 ||
           (safe(req.method) && length)) return fail(413);
-      const origin = resources.target(match.id);
+      const origin = await resources.target(match.id);
+      if (res.destroyed) return;
       if (!origin) return fail(503);
       forwardHttp(req, res, { ...match, origin, search: url.search }, settings, access, session, fail);
     } catch { fail(400); }
   });
   server.maxConnections = 160;
-  server.on('upgrade', (req, socket, head) => {
+  server.on('upgrade', async (req, socket, head) => {
     socket.on('error', () => socket.destroy());
     const fail = code => {
       if (!socket.destroyed) socket.end('HTTP/1.1 ' + code + ' ' + errors[code] + '\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
@@ -110,7 +111,8 @@ export async function listenGateway(settings, directory, access, resources, tls)
       if (!session) return fail(401);
       const match = appPolicy(url.pathname, req.method, session.account, true);
       if (!match) return fail(403);
-      const origin = resources.target(match.id);
+      const origin = await resources.target(match.id);
+      if (socket.destroyed) return;
       if (!origin) return fail(503);
       forwardSocket(req, socket, head, { ...match, origin, search: url.search }, access, session, fail);
     } catch { fail(400); }

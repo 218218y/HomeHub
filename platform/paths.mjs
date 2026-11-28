@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import { isAbsolute, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeAtomicJson } from './atomic-json.mjs';
+import { validComponentSchema } from './schema-contract.mts';
 
 export const runtime = fileURLToPath(new URL('.', import.meta.url));
 export const install = resolve(process.env.HOMEHUB_INSTALL || join(process.env.LOCALAPPDATA, 'Programs', 'HomeHub'));
@@ -25,16 +26,7 @@ export async function registry() {
   const overrides = settings.ports || {};
   const ports = { ...defaults.ports, ...overrides };
   const engine = settings.go2rtcExecutable;
-  for (const spec of Object.values(defaults.apps)) {
-    const names = [spec.database, ...(spec.persistent || [])].filter(Boolean);
-    if (!Number.isSafeInteger(spec.dataSchema) || spec.dataSchema < 1 ||
-        names.some(name => typeof name !== 'string' || !/^[\w-][\w.-]*$/.test(name) || name.endsWith('.')) ||
-        new Set(names.map(name => name.toLowerCase())).size !== names.length ||
-        (spec.requiredPersistent !== undefined && (!Array.isArray(spec.requiredPersistent) ||
-          spec.requiredPersistent.some(name => !spec.persistent?.includes(name))))) {
-      throw new Error('Invalid component data manifest');
-    }
-  }
+  if (!Object.values(defaults.apps).every(validComponentSchema)) throw new Error('Invalid component data manifest');
   if ((engine !== undefined && (typeof engine !== 'string' || !isAbsolute(engine))) ||
       Object.keys(settings).some(key => key !== 'ports' && key !== 'go2rtcExecutable') ||
       Object.keys(overrides).some(key => !Object.hasOwn(defaults.ports, key)) ||

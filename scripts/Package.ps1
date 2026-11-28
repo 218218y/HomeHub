@@ -2,6 +2,7 @@
 param([string]$OutputDirectory, [string]$SigningThumbprint, [string]$TimestampServer, [switch]$TestCleanWindows)
 . "$PSScriptRoot/Common.ps1"
 . "$PSScriptRoot/WorkspaceStorage.ps1"
+. "$PSScriptRoot/Test-Evidence.ps1"
 if (!$OutputDirectory) { $OutputDirectory = Join-Path $RootDirectory 'artifacts' }
 $destination = [IO.Path]::GetFullPath($OutputDirectory)
 $defaultOutput = $destination.TrimEnd('\') -eq [IO.Path]::GetFullPath((Join-Path $RootDirectory 'artifacts'))
@@ -53,6 +54,11 @@ try {
             if ((Test-Path -LiteralPath "$manifestPath.p7s" -PathType Leaf) -ne [bool]$certificate) {
                 throw "Build $id again using the requested signing mode."
             }
+            if ($id -in 'platform','camera') {
+                $reportPath = "$bundle/artifacts/$name/test-results.json"
+                if (!(Test-Path -LiteralPath $reportPath -PathType Leaf) -or
+                    (FileDigest $reportPath) -ne $evidence.report.sha256) { throw "Rebuild $id with its verified test report." }
+            }
             if ($id -eq 'platform') {
                 VerifyPlatform "$bundle/artifacts/$name" $publisherPin | Out-Null
                 $verifyNode = "$bundle/artifacts/$name/node.exe"
@@ -65,6 +71,15 @@ try {
             if ($certificate) { $componentSignatures["$manifestPath.p7s"] = [IO.File]::ReadAllBytes("$manifestPath.p7s") }
         }
     } finally { if ($sourceLock) { $sourceLock.Dispose() } }
+    $evidenceTool = "$RootDirectory/platform/build-evidence.mjs"
+    $sourceSnapshot = "$stage/distribution-source.json"
+    & $verifyNode $evidenceTool $sourceSnapshot
+    if ($LASTEXITCODE) { throw 'Could not capture the distribution source.' }
+    $installerSource = Get-Content -LiteralPath $sourceSnapshot -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($certificate -and ($installerSource.dirty -or
+        "$($installerSource.commit)/$($installerSource.sourceSha256)" -cne $productionSource)) {
+        throw 'The signed installer and component packages require the same clean checkout.'
+    }
     Copy-Item -LiteralPath "$RootDirectory/Install.cmd","$RootDirectory/Start.cmd","$RootDirectory/Update.cmd","$RootDirectory/Manage.cmd","$RootDirectory/README.md","$RootDirectory/docs" -Destination $bundle -Recurse
     Copy-Item -LiteralPath "$PSScriptRoot/Install.ps1","$PSScriptRoot/Common.ps1","$PSScriptRoot/Update.ps1","$PSScriptRoot/Manage.ps1","$PSScriptRoot/Uninstall.ps1","$PSScriptRoot/Repair.ps1" -Destination "$bundle/scripts"
     Copy-Item -LiteralPath "$RootDirectory/windows/DistributionTrust.cs","$RootDirectory/windows/DirectoryReplacement.cs" -Destination "$bundle/scripts"
@@ -74,11 +89,14 @@ try {
     # Restore verified signatures before creating the release ZIP and running signed Setup acceptance.
     try {
         foreach ($signature in $componentSignatures.Keys) { [IO.File]::Delete($signature) }
-        & "$PSScriptRoot/Test.ps1" -Component lifecycle -Distribution $bundle -NodeBinary $verifyNode | Out-Host
+        & "$PSScriptRoot/Test.ps1" -Component lifecycle -Distribution $bundle -NodeBinary $verifyNode -ReportPath "$bundle/lifecycle-results.json" | Out-Host
     } finally {
         foreach ($signature in $componentSignatures.Keys) { [IO.File]::WriteAllBytes($signature, $componentSignatures[$signature]) }
     }
-    $record = [ordered]@{ format=1; build="$stamp-$unique"; lifecycle='passed'; components=$components }
+    $lifecycleReport = & $verifyNode $evidenceTool --test-report "$bundle/lifecycle-results.json" | ConvertFrom-Json
+    if ($LASTEXITCODE -or $lifecycleReport.counts.skipped -or $lifecycleReport.counts.todo) { throw 'Distribution lifecycle results are incomplete.' }
+    $record = [ordered]@{ format=1; build="$stamp-$unique"; lifecycle='passed'; installerSource=$installerSource;
+        lifecycleReport=$lifecycleReport; components=$components }
     [IO.File]::WriteAllText((Join-Path $bundle 'build-verification.json'), ($record | ConvertTo-Json -Depth 10))
     $archiveCandidate = Join-Path $stage 'distribution.zip'
     & tar.exe -a -cf $archiveCandidate -C $stage HomeHub
@@ -89,10 +107,23 @@ try {
     & "$RootDirectory/windows/Build.ps1" -OutputDirectory $stage -SetupPayload $archiveCandidate
     $candidate = Join-Path $stage 'HomeHub-Setup.exe'
     if ($certificate) { SignHomeHubExecutable $candidate $certificate $TimestampServer }
-    $setupArguments = @("$RootDirectory/tests/setup.test.mjs", $candidate, $archiveCandidate)
-    if ($publisherPin) { $setupArguments += $publisherPin }
-    & $verifyNode @setupArguments | Out-Host
-    if ($LASTEXITCODE) { throw 'Mandatory Setup acceptance test failed.' }
+    $setupReportPath = "$stage/setup-results.json"
+    $setupReporter = @(Get-HomeHubTestReporter $setupReportPath)
+    $setupEnvironment = [ordered]@{ HOMEHUB_SETUP_FIXTURE=$candidate; HOMEHUB_SETUP_ARCHIVE=$archiveCandidate;
+        HOMEHUB_SETUP_PUBLISHER=$publisherPin }
+    $oldSetupEnvironment = @{}
+    try {
+        foreach ($key in $setupEnvironment.Keys) {
+            $oldSetupEnvironment[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
+            [Environment]::SetEnvironmentVariable($key, $setupEnvironment[$key], 'Process')
+        }
+        & $verifyNode --test @setupReporter "$RootDirectory/tests/setup.test.mjs" | Out-Host
+        if ($LASTEXITCODE) { throw 'Mandatory Setup acceptance test failed.' }
+    } finally {
+        foreach ($key in $oldSetupEnvironment.Keys) { [Environment]::SetEnvironmentVariable($key, $oldSetupEnvironment[$key], 'Process') }
+    }
+    $setupReport = & $verifyNode $evidenceTool --test-report $setupReportPath | ConvertFrom-Json
+    if ($LASTEXITCODE -or $setupReport.counts.skipped -or $setupReport.counts.todo) { throw 'Setup results are incomplete.' }
     $setupHash = (FileDigest $candidate).ToLowerInvariant()
     [IO.File]::WriteAllText("$candidate.sha256", "$setupHash  HomeHub-Setup.exe" + [Environment]::NewLine)
     if ($TestCleanWindows) {
@@ -100,11 +131,20 @@ try {
         if ($publisherPin) { $sandboxOptions.PublisherPin = $publisherPin }
         & "$PSScriptRoot/Test-CleanWindows.ps1" @sandboxOptions | Out-Host
     }
+    $finalSource = "$stage/distribution-source-final.json"
+    & $verifyNode $evidenceTool $finalSource
+    if ($LASTEXITCODE -or (FileDigest $sourceSnapshot) -ne (FileDigest $finalSource)) {
+        throw 'The installer source changed during the distribution build.'
+    }
+    $setupVerification = [ordered]@{ format=1; build=$record.build; installerSha256=$setupHash; archiveSha256=$digest;
+        source=$installerSource; report=$setupReport; cleanWindows=[bool]$TestCleanWindows; authenticode=[bool]$certificate }
     $publicationLock = if ($defaultOutput) { OpenHomeHubArtifacts -Write }
     try {
         New-Item -ItemType Directory -Path $installerDirectory | Out-Null
         Move-Item -LiteralPath $candidate -Destination $installer
         Move-Item -LiteralPath "$candidate.sha256" -Destination "$installer.sha256"
+        Move-Item -LiteralPath $setupReportPath -Destination (Join-Path $installerDirectory 'setup-results.json')
+        [IO.File]::WriteAllText((Join-Path $installerDirectory 'setup-verification.json'), ($setupVerification | ConvertTo-Json -Depth 8))
         if ($TestCleanWindows) { Set-Content -LiteralPath "$installerDirectory/clean-windows.passed" -Value $setupHash -Encoding ASCII }
         if ($certificate) { Set-Content -LiteralPath "$installerDirectory/authenticode.passed" -Value $setupHash -Encoding ASCII }
         Move-Item -LiteralPath $archiveCandidate -Destination $archive

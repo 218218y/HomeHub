@@ -1,9 +1,5 @@
-import { spawn } from 'node:child_process';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { createReadStream } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
-import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { connectDeviceSession } from './device-session.mjs';
@@ -11,85 +7,15 @@ import { archiveFiles, archiveReport, coversClip, probeArchiveFile } from './arc
 import { addressKey, applyCameraAddress, cameraAddresses, privateAddress } from './camera-addresses.mjs';
 import { addressRecovery, classifyAddressRecovery, reconcileAddress } from './address-recovery.mjs';
 import { dataDirectory } from './runtime-paths.mjs';
+import { archiveOutput, archiveRun, writeMedia, timeZone } from './archive-output.mjs';
+import { cameraInventory, configuredCameras } from './device-inventory.mjs';
+import { activeWorkers, runTool, startTool, stopWorkers, streamClip, verifyBuild } from './device-tool.mjs';
+import { DeviceError, errorStatuses, mediaQueueLimit, videoType, workerErrors } from './device-protocol.mjs';
 
-const executable = fileURLToPath(new URL('./local/camera-device.exe', import.meta.url));
-const config = process.env.CAMERA_GO2RTC_CONFIG || 'C:/go2rtc_win64/go2rtc.yaml';
-const timeZone = 'Asia/Jerusalem';
 const calendar = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
 const directions = new Set(['up', 'down', 'left', 'right']);
-const workerErrors = new Set(['invalidRequest', 'invalidCamera', 'profileUnavailable', 'profileSignIn',
-  'cameraUnavailable', 'unsupported', 'cameraBusy', 'archiveUnavailable', 'clipMissing', 'clipIncomplete', 'sessionExpired', 'timedOut',
-  'addressLookupFailed', 'clipTooLarge']);
-const errorStatuses = { cameraBusy: 409, clipMissing: 404, sessionExpired: 410, timedOut: 504, clipTooLarge: 413 };
-const mediaQueueLimit = 16 * 1024 * 1024;
 const catalogLifetime = 15 * 60 * 1000;
 const groupKey = randomBytes(32);
-
-class DeviceError extends Error {
-  constructor(code, status = 502) {
-    super(code);
-    this.status = status;
-  }
-}
-
-let sourceCatalog;
-let sourceRevision;
-let retryInventoryAt = 0;
-const emptySources = new Map();
-
-async function cameraInventory() {
-  const [binary, settings] = await Promise.all([executable, config].map(path => stat(path).catch(() => null)));
-  if (!binary?.isFile()) return { sources: emptySources, executable: false, issue: 'missingExecutable' };
-  if (!settings?.isFile()) return { sources: emptySources, executable: null, issue: 'missingConfiguration' };
-  const revision = [binary, settings].map(file => [file.ino, file.size, file.mtimeMs, file.ctimeMs].join(':')).join(':');
-  if (sourceRevision !== revision || retryInventoryAt && retryInventoryAt <= Date.now()) {
-    sourceRevision = revision;
-    retryInventoryAt = 0;
-    sourceCatalog = runTool({}, 'inventory', {}, AbortSignal.timeout(4000))
-      .then(bytes => {
-        const inventory = JSON.parse(bytes);
-        if (!inventory || typeof inventory !== 'object' || Array.isArray(inventory)) throw new Error('Invalid inventory');
-        return { sources: new Map(Object.entries(inventory)), executable: true };
-      })
-      .catch(error => {
-        if (sourceRevision === revision) retryInventoryAt = Date.now() + 5000;
-        const profile = error.message === 'profileUnavailable';
-        return { sources: emptySources, executable: profile ? true : null, issue: profile
-          ? 'invalidConfiguration' : 'inventoryUnavailable' };
-      });
-  }
-  return sourceCatalog;
-}
-
-async function configuredCameras() { return (await cameraInventory()).sources; }
-
-const manifestPath = new URL('./local/camera-device.json', import.meta.url);
-const buildPin = await readFile(new URL('./build/bridge-source.json', import.meta.url), 'utf8')
-  .then(JSON.parse).catch(() => null);
-let manifestStamp;
-let manifestCheck;
-
-async function verifyBuild() {
-  const [binary, manifest] = await Promise.all([executable, manifestPath].map(path => stat(path).catch(() => null)));
-  if (!binary?.isFile() || !manifest?.isFile() || manifest.size > 8192) {
-    return { build: null, verified: false };
-  }
-  const stamp = [binary, manifest].map(file => [file.ino, file.size, file.mtimeMs, file.ctimeMs].join(':')).join(':');
-  if (manifestStamp !== stamp) {
-    manifestStamp = stamp;
-    manifestCheck = (async () => {
-      const data = JSON.parse((await readFile(manifestPath, 'utf8')).replace(/^\uFEFF/, ''));
-      if (!/^[a-f0-9]{64}$/.test(data.sha256) || !/^[a-f0-9]{40}$/.test(data.bridgeRevision) ||
-          !/^go1\.\d+(?:\.\d+)? windows\/(?:amd64|arm64|386)$/.test(data.go)) return { build: null, verified: false };
-      const build = { sha256: data.sha256, go: data.go, bridgeRevision: data.bridgeRevision };
-      const hash = createHash('sha256');
-      for await (const part of createReadStream(executable)) hash.update(part);
-      return { build, verified: hash.digest('hex') === data.sha256 && data.bridgeRevision === buildPin?.revision &&
-        data.bridgeSourceSha256 === buildPin?.internalSha256 };
-    })().catch(() => ({ build: null, verified: false }));
-  }
-  return manifestCheck;
-}
 
 function targetFor(source) {
   if (!source) return null;
@@ -115,202 +41,6 @@ async function input(req) {
   } catch {
     throw new DeviceError('invalidRequest', 400);
   }
-}
-
-const workers = new Set();
-
-function startTool(target, operation, extra, abort, onReport) {
-  const timeout = operation === 'play' ? Math.max(extra.duration + 24, 85) * 1000
-    : operation === 'locate' ? 16000 : operation === 'step' ? 11000 : 55000;
-  const signal = operation === 'session' ? undefined : AbortSignal.any([abort, AbortSignal.timeout(timeout)]);
-  const worker = spawn(executable, [], {
-    env: { ...process.env, CAMERA_GO2RTC_CONFIG: config },
-    windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], signal,
-  });
-  workers.add(worker);
-  const done = new Promise(resolve => {
-    let problem = '';
-    let error;
-    worker.on('error', err => { error = err; });
-    worker.stdin.on('error', () => {});
-    worker.stderr.on('data', bytes => {
-      if (problem.length < 2048) problem += bytes.toString();
-    });
-    worker.on('close', code => {
-      workers.delete(worker);
-      if (signal?.aborted) return resolve(new DeviceError('timedOut', 504));
-      if (error) return resolve(error);
-      let failure;
-      for (const line of problem.split('\n')) {
-        const report = onReport && archiveReport(line);
-        if (report) onReport(report);
-        else {
-          try {
-            const kind = JSON.parse(line).error;
-            if (workerErrors.has(kind)) failure = new DeviceError(kind, errorStatuses[kind]);
-          } catch {
-            // Only known error codes leave the worker.
-          }
-        }
-      }
-      resolve(code === 0 ? null : failure ?? new DeviceError('cameraUnavailable'));
-    });
-  });
-  const { did, model, host, lens, connect } = target;
-  const command = JSON.stringify({ operation, did, model, host, lens, connect, ...extra }) + '\n';
-  if (operation === 'session') worker.stdin.write(command);
-  else worker.stdin.end(command);
-  return { worker, done };
-}
-
-const videoType = /^video\/mp4(?:; codecs="[\w., -]+")?$/i;
-
-async function runTool(target, operation, extra, abort) {
-  const { worker, done } = startTool(target, operation, extra, abort);
-  const chunks = [];
-  let length = 0;
-  for await (const bytes of worker.stdout) {
-    length += bytes.length;
-    if (length > 2 * 1024 * 1024) {
-      worker.kill();
-      await done;
-      throw new DeviceError('archiveUnavailable');
-    }
-    chunks.push(bytes);
-  }
-  const error = await done;
-  if (error) throw error;
-  return Buffer.concat(chunks);
-}
-
-async function streamClip(target, start, duration, receive, signal, onReport) {
-  const { worker, done } = startTool(target, 'play', { start, duration }, signal, onReport);
-  let prefix = Buffer.alloc(0);
-  let length = 0;
-  try {
-    for await (let bytes of worker.stdout) {
-      if (prefix !== undefined) {
-        prefix = Buffer.concat([prefix, bytes]);
-        const newline = prefix.indexOf(10);
-        if (newline === -1 && prefix.length < 128) continue;
-        const type = prefix.toString('ascii', 0, newline).trim();
-        if (newline === -1) throw new DeviceError('clipIncomplete');
-        await receive('F', Buffer.from(type));
-        bytes = prefix.subarray(newline + 1);
-        prefix = undefined;
-      }
-      length += bytes.length;
-      if (bytes.length) await receive('M', bytes);
-    }
-    const error = await done;
-    if (error) throw error;
-    if (prefix !== undefined || !length) throw new DeviceError('clipIncomplete');
-  } finally {
-    if (worker.exitCode === null) worker.kill();
-    await done;
-  }
-}
-
-function archiveOutput(res, headers, framed, receipt) {
-  let offset = '0';
-  let format;
-  function packet(kind, bytes = Buffer.alloc(0)) {
-    const prefix = Buffer.alloc(5);
-    prefix[0] = kind.charCodeAt(0);
-    prefix.writeUInt32BE(bytes.length, 1);
-    res.cork();
-    const written = res.write(prefix);
-    const body = !bytes.length || res.write(bytes);
-    res.uncork();
-    return written && body;
-  }
-  return {
-    response: res,
-    get offset() { return offset; },
-    get type() { return format; },
-    format(line, requestedEnd) {
-      const [type, firstFrame = '0', declaredEnd, speed] = line.split('\t');
-      if (!videoType.test(type) || res.headersSent) throw new DeviceError('clipIncomplete');
-      format = type;
-      offset = /^\d{1,6}$/.test(firstFrame) ? firstFrame : '0';
-      const runEnd = /^\d{1,10}$/.test(declaredEnd ?? '') && Number(declaredEnd) <= requestedEnd ? declaredEnd : null;
-      const timing = { ...headers, 'X-Camera-Start-Offset': offset,
-        ...(/^(4|16)$/.test(speed) ? { 'X-Camera-Media-Speed': speed } : {}),
-        ...(runEnd ? { 'X-Camera-Run-End': runEnd } : {}) };
-      res.writeHead(200, framed ? { ...timing, 'Content-Type': 'application/octet-stream', 'X-Camera-Video-Type': type }
-        : { ...timing, 'Content-Type': type });
-      res.flushHeaders();
-    },
-    media(bytes) {
-      if (!bytes.length) return true;
-      return framed ? packet('M', bytes) : res.write(bytes);
-    },
-    report(value) {
-      if (framed && value && res.headersSent && !res.destroyed) packet('A', Buffer.from(JSON.stringify(value)));
-    },
-    end(error, next, downloadable) {
-      if (res.destroyed || res.writableEnded) return;
-      if (framed) {
-        if (error) packet('E', Buffer.from(error));
-        else {
-          if (downloadable && receipt) packet('D');
-          packet('X', next ? Buffer.from(String(next)) : undefined);
-        }
-      }
-      res.end();
-    },
-  };
-}
-
-function archiveRun(index, clip) {
-  const following = [];
-  let end = clip.start + clip.duration;
-  if (clip.duration > 300) return { following, end };
-  const position = index.ordered.findIndex(entry => entry.start === clip.start);
-  for (let i = position + 1; i < index.ordered.length; i++) {
-    const next = index.ordered[i];
-    const nextEnd = next.start + next.duration;
-    // Start times and clip lengths are integer seconds in the card index.
-    if (Math.abs(next.start - end) > 1 || nextEnd <= end || nextEnd - clip.start > 300) break;
-    following.push(next);
-    end = nextEnd;
-  }
-  return { following, end };
-}
-
-async function writeMedia(res, req, files, entry, start, name, headers, download, signal) {
-  let from = 0;
-  let to = entry.bytes - 1;
-  const range = req.headers.range;
-  if (range) {
-    const match = range.match(/^bytes=(\d*)-(\d*)$/);
-    if (match?.[1]) {
-      from = Number(match[1]);
-      to = match[2] ? Math.min(to, Number(match[2])) : to;
-    } else if (match?.[2] && Number(match[2]) > 0) {
-      from = Math.max(entry.bytes - Number(match[2]), 0);
-    } else from = entry.bytes;
-    if (from >= entry.bytes || to < from) {
-      res.writeHead(416, { ...headers, 'Content-Range': 'bytes */' + entry.bytes }).end();
-      return;
-    }
-  }
-  const stamp = new Intl.DateTimeFormat('sv-SE', { timeZone, dateStyle: 'short', timeStyle: 'medium' })
-    .format(new Date(start * 1000)).replaceAll(':', '-').replace(' ', '_');
-  const title = Array.from(name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')).slice(0, 80).join('').toWellFormed();
-  const filename = encodeURIComponent(title + '_' + stamp + '.mp4').replaceAll("'", '%27');
-  res.writeHead(range ? 206 : 200, {
-    ...headers,
-    'Content-Type': download ? 'video/mp4' : entry.type,
-    'Accept-Ranges': 'bytes',
-    'Content-Length': to - from + 1,
-    'Content-Disposition': (download ? 'attachment' : 'inline') + '; filename="camera-' + start + '.mp4"; filename*=UTF-8\'\'' + filename,
-    'X-Camera-Start-Offset': entry.offset,
-    'X-Camera-Download': '1',
-    ...(range && { 'Content-Range': 'bytes ' + from + '-' + to + '/' + entry.bytes }),
-  });
-  if (req.method === 'HEAD') res.end();
-  else await pipeline(files.read(entry, from, to), res, { signal });
 }
 
 export function createDeviceService({ streams, updateSource, cameraId, send, headers, origin }) {
@@ -952,7 +682,7 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
       addressSettingsIssue, addressRecoveryPending: records ? Object.keys(records).length : 0,
       addressRecoveryIssue: records ? null : 'addressRecoveryUnreadable',
       addressRecoveryOrphans: recoveryState?.orphans ?? null,
-      sessions: sessions.size, processes: workers.size, cameraLeases: busy.size, archiveRequests: archiveTurns,
+      sessions: sessions.size, processes: activeWorkers(), cameraLeases: busy.size, archiveRequests: archiveTurns,
       configuredChannels: sources.size, liveClients: [...live.values()].reduce((sum, count) => sum + count, 0),
       recentSignInFailure: recentErrors.findLast(error => error.code === 'profileSignIn')?.at ?? null,
       recentErrors: [...recentErrors],
@@ -961,12 +691,8 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
 
   async function drain() {
     const deadline = Date.now() + 8000;
-    while ((workers.size || archiveTurns) && Date.now() < deadline) await delay(100);
-    await Promise.all([...workers].map(worker => {
-      const closed = once(worker, 'close');
-      worker.kill();
-      return closed;
-    }));
+    while ((activeWorkers() || archiveTurns) && Date.now() < deadline) await delay(100);
+    await stopWorkers();
   }
 
   return { handle, holdLive, identities, health, drain };

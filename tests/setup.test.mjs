@@ -9,9 +9,9 @@ import test from 'node:test';
 import { testWorkspace } from './workspace.mjs';
 
 const run = promisify(execFile);
-const setup = process.argv[2];
-const archive = process.argv[3];
-const publisherPin = process.argv[4];
+const setup = process.argv[2] || process.env.HOMEHUB_SETUP_FIXTURE;
+const archive = process.argv[3] || process.env.HOMEHUB_SETUP_ARCHIVE;
+const publisherPin = process.argv[4] || process.env.HOMEHUB_SETUP_PUBLISHER;
 
 test('self-contained installer, local ZIP update, matching-build repair and offline uninstall', { timeout: 420000 }, async t => {
   assert.ok(setup, 'Pass the self-contained Setup executable');

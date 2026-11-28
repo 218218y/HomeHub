@@ -9,6 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/Common.ps1"
 . "$PSScriptRoot/WorkspaceStorage.ps1"
+. "$PSScriptRoot/Test-Evidence.ps1"
 $root = Split-Path -Parent $PSScriptRoot
 $registry = Get-Content -LiteralPath "$root/config/apps.json" -Raw -Encoding UTF8 | ConvertFrom-Json
 $apps = @($registry.apps.PSObject.Properties.Name)
@@ -50,7 +51,7 @@ foreach ($id in $components) {
         $version = '1.0.0'
         switch ($id) {
             'platform' {
-                & "$PSScriptRoot/Test.ps1" -Component platform -NodeBinary $NodeBinary
+                & "$PSScriptRoot/Test.ps1" -Component platform -NodeBinary $NodeBinary -ReportPath "$bundle/test-results.json"
                 if (($nodeVersion -ne $registry.node.version) -or
                     ((FileDigest $NodeBinary) -ne $registry.node.sha256)) {
                     throw "The platform bundle requires the pinned official Node.js $($registry.node.version) binary."
@@ -76,7 +77,8 @@ foreach ($id in $components) {
                 Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/theme.js","$root/shared/ui/icons.svg","$root/shared/ui/favicon.svg" -Destination "$bundle/frontend"
             }
             'camera' {
-                & $NodeBinary --test "$source/tests/*.test.mjs"
+                $cameraReporter = @(Get-HomeHubTestReporter "$bundle/test-results.json")
+                & $NodeBinary --test @cameraReporter "$source/tests/*.test.mjs"
                 CheckExit 'Camera JavaScript tests'
                 if (!$Go2RtcBinary) {
                     $cameraState = Join-Path $DataRoot 'state/camera.json'

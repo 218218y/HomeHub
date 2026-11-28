@@ -17,6 +17,7 @@ const codes = new Map([
 ]);
 const components = new Set(['hub', 'camera', 'dreame', 'climate', 'lighting', 'switcher', 'all']);
 const categories = new Set(['rejected', 'operationFailed', ...codes.values()]);
+const fileOperations = new Set(['open', 'stat', 'lstat', 'scandir', 'mkdir', 'copyfile', 'rename', 'unlink', 'rmdir']);
 const horizon = 7 * 86400000;
 const limit = 200;
 let saving = Promise.resolve();
@@ -24,6 +25,7 @@ let saving = Promise.resolve();
 export function fault(error, action, component, id = crypto.randomUUID().replaceAll('-', '')) {
   return { id, recordedAt: new Date().toISOString(), action: actions.has(action) ? action : 'unknown',
     component: components.has(component) ? component : null,
+    ...(fileOperations.has(error?.syscall) && { fileOperation: error.syscall }),
     code: codes.get(error?.code) ?? (error?.expose === true ? 'rejected' : 'operationFailed') };
 }
 
@@ -37,8 +39,9 @@ export async function faults(location = file) {
   if (!Array.isArray(entries)) throw new Error('Invalid operation faults journal');
   const cutoff = Date.now() - horizon;
   return entries.filter(entry => entry && safeId(entry.id) && Date.parse(entry.recordedAt) >= cutoff &&
-    categories.has(entry.code)).slice(-limit).map(({ id, recordedAt, action, component, code }) => ({
+    categories.has(entry.code)).slice(-limit).map(({ id, recordedAt, action, component, code, fileOperation }) => ({
     id, recordedAt, action: actions.has(action) ? action : 'unknown', component: components.has(component) ? component : null, code,
+    ...(fileOperations.has(fileOperation) && { fileOperation }),
   }));
 }
 

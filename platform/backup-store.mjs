@@ -8,9 +8,11 @@ import { trustedRelease as verifyRelease } from './release-trust.mjs';
 import { snapshotData } from './data.mjs';
 import { gatewaySettings } from './gateway-access.mjs';
 import { backupPolicy, pruneAutomatic } from './backup-policy.mjs';
-import { event, metadata, state } from './state.mjs';
+import { metadata, state } from './state.mjs';
+import { event } from './events.mjs';
 import { exportBackup, importBackup } from './backup-export.mjs';
 import { requireDataSchema, requireGeneration } from './data-schema.mjs';
+import { retryFileAccess } from './atomic-json.mjs';
 
 export const backupRoot = join(data, 'backups');
 export const backupAccount = () => ({ sid: process.env.HOMEHUB_WINDOWS_SID, computer: process.env.COMPUTERNAME });
@@ -48,8 +50,15 @@ async function preserveForRecovery(backupId, installed) {
   await fs.mkdir(directory, { recursive: true });
   if (!(await fs.lstat(directory)).isDirectory()) throw new Error('Invalid recovery storage.');
   const createdAt = new Date().toISOString();
+  const components = await Promise.all(installed.map(async ({ name, current }) => {
+    const active = current.active;
+    const original = await fs.lstat(generation(name, active.generation)).then(
+      entry => entry.isDirectory() ? 'retainedInPlace' : 'unverifiedPath',
+      error => error.code === 'ENOENT' ? 'missing' : 'unverifiedPath');
+    return { id: name, ...active, original };
+  }));
   await write(join(directory, id + '.json'), { id, format: 1, createdAt, backupId,
-    kind: 'unverifiedOriginal', components: installed.map(({ name, current }) => ({ id: name, ...current.active })) });
+    kind: 'unverifiedOriginal', components });
   return { id, createdAt };
 }
 
@@ -85,6 +94,7 @@ async function writeBackup(registry, targets, portable = false, automatic = fals
   const stage = join(backupRoot, '.backup-' + id);
   await fs.mkdir(stage, { recursive: true });
   const apps = [];
+  let published = false;
   try {
     for (const app of targets) {
       const current = await state(app);
@@ -109,7 +119,7 @@ async function writeBackup(registry, targets, portable = false, automatic = fals
       await verifyRelease(join(stage, 'platform'), 'platform');
     }
     const config = join(data, 'homehub.json');
-    if (await exists(config)) await fs.copyFile(config, join(stage, 'homehub.json'));
+    if (await exists(config)) await retryFileAccess(() => fs.copyFile(config, join(stage, 'homehub.json')));
     if (portable) {
       const settings = await optional(join(data, 'lan.json'), null)
         .then(lan => gatewaySettings(lan, Object.values(registry.ports))).catch(() => null);
@@ -126,8 +136,11 @@ async function writeBackup(registry, targets, portable = false, automatic = fals
     const createdAt = new Date().toISOString();
     await seal(stage, { id, createdAt, account: backupAccount(), apps, format: portable ? 2 : 1,
       ...(automatic && { automatic: true }) }, 'backup.json');
-    await fs.rename(stage, join(backupRoot, id));
+    await retryFileAccess(() => fs.rename(stage, join(backupRoot, id)));
+    published = true;
     await event('system', automatic ? 'backup-auto' : portable ? 'backup-portable' : 'backup', 'completed');
     return { id, createdAt, apps: apps.map(item => item.id), portable };
-  } finally { await fs.rm(stage, { recursive: true, force: true }); }
+  } finally {
+    if (!published) await fs.rm(stage, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 });
+  }
 }

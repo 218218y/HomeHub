@@ -4,6 +4,7 @@ import { DatabaseSync, backup } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { exists } from './paths.mjs';
 import { fileList, sha256 } from './integrity.mjs';
+import { retryFileAccess } from './atomic-json.mjs';
 
 export function databaseOk(path) {
   const database = new DatabaseSync(path, { readOnly: true, timeout: 5000 });
@@ -30,6 +31,12 @@ export async function snapshotData(spec, source, target) {
   }
 }
 
+export async function requireSnapshotFiles(spec, directory) {
+  for (const name of [spec.database, ...(spec.requiredPersistent || [])].filter(Boolean)) {
+    if (!(await snapshotStat(join(directory, name)))?.isFile()) throw missingData('A required component file is missing after migration.');
+  }
+}
+
 async function copySnapshot(spec, source, target) {
   const sourceInfo = await snapshotStat(source);
   if (!sourceInfo?.isDirectory()) throw missingData('The component data directory is missing or invalid.');
@@ -47,13 +54,14 @@ async function copySnapshot(spec, source, target) {
     for (const item of before) {
       const destination = join(stage, item.name);
       if (item.directory) await fs.mkdir(destination);
-      else await fs.copyFile(join(source, item.name), destination, constants.COPYFILE_EXCL);
+      else await retryFileAccess(() => fs.copyFile(join(source, item.name), destination, constants.COPYFILE_EXCL));
     }
     if (database) await snapshotDatabase(databasePath, join(stage, spec.database));
     const after = await inventory(source, names);
     if (!sameInventory(before, after)) throw newSnapshotChange();
     for (const { name, directory } of after) {
-      if (!directory && await sha256(join(stage, name)) !== await sha256(join(source, name))) throw newSnapshotChange();
+      if (!directory && await retryFileAccess(() => sha256(join(stage, name))) !==
+          await retryFileAccess(() => sha256(join(source, name)))) throw newSnapshotChange();
     }
     if (!sameInventory(after, await inventory(source, names)) || !sameFile(sourceInfo, await snapshotStat(source)) ||
         (database && !sameFile(database, await snapshotStat(databasePath)))) throw newSnapshotChange();
@@ -61,15 +69,15 @@ async function copySnapshot(spec, source, target) {
     for (const name of items) {
       if (await exists(join(target, name))) throw new Error('Snapshot destination already has persistent data');
     }
-    for (const name of items) await fs.rename(join(stage, name), join(target, name));
+    for (const name of items) await retryFileAccess(() => fs.rename(join(stage, name), join(target, name)));
   } catch (error) {
     if (error.code === 'ENOENT') throw newSnapshotChange();
     throw error;
-  } finally { await fs.rm(stage, { recursive: true, force: true }); }
+  } finally { await fs.rm(stage, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 }); }
 }
 
 async function snapshotStat(path) {
-  return fs.lstat(path, { bigint: true }).catch(error => {
+  return retryFileAccess(() => fs.lstat(path, { bigint: true })).catch(error => {
     if (error.code !== 'ENOENT') throw error;
     return null;
   });
@@ -95,7 +103,7 @@ async function inventory(source, roots) {
   const items = [];
   async function visit(name, optional = false) {
     const path = join(source, name);
-    const stat = await fs.lstat(path, { bigint: true }).catch(error => {
+    const stat = await retryFileAccess(() => fs.lstat(path, { bigint: true })).catch(error => {
       if (!optional || error.code !== 'ENOENT') throw error;
     });
     if (!stat) return;
@@ -103,7 +111,7 @@ async function inventory(source, roots) {
     if (!directory && !stat.isFile()) throw new Error('Persistent data contains an unsupported entry');
     items.push({ name, directory, stamp: [directory, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':') });
     if (directory) {
-      for (const child of (await fs.readdir(path)).sort()) {
+      for (const child of (await retryFileAccess(() => fs.readdir(path))).sort()) {
         if (child.includes(':')) throw new Error('Persistent data contains an unsupported name');
         await visit(join(name, child));
       }

@@ -152,6 +152,24 @@ test('snapshot retries a mid-copy edit and refuses to publish a persistently cha
   assert.deepEqual(await fs.readdir(incomplete), []);
 });
 
+test('snapshot publishes the staged files after a transient Windows access denial', async t => {
+  const root = await testWorkspace(t, 'maintenance');
+  const source = join(root, 'source');
+  const target = join(root, 'target');
+  await fs.mkdir(source);
+  await fs.writeFile(join(source, 'settings.json'), '{"version":1}');
+  const rename = fs.rename.bind(fs);
+  let attempted = 0;
+  t.mock.method(fs, 'rename', async (...args) => {
+    if (++attempted === 1) throw Object.assign(new Error('Sharing violation'), { code: 'EPERM', syscall: 'rename' });
+    return rename(...args);
+  });
+  await snapshotData({ persistent: ['settings.json'] }, source, target);
+  assert.equal(attempted, 2);
+  assert.deepEqual(await fs.readdir(target), ['settings.json']);
+  assert.equal(await fs.readFile(join(target, 'settings.json'), 'utf8'), '{"version":1}');
+});
+
 test('snapshot refuses missing, inaccessible, or non-file required component data', async t => {
   const root = await testWorkspace(t, 'maintenance');
   const source = join(root, 'component');
@@ -215,7 +233,7 @@ test('maintenance failures keep a searchable identifier without raw filesystem d
   const root = await testWorkspace(t, 'maintenance');
   const file = join(root, 'faults.json');
   const secret = 'file with camera login';
-  const issue = Object.assign(new Error(secret), { code: 'EACCES' });
+  const issue = Object.assign(new Error(secret), { code: 'EACCES', syscall: 'rename' });
   const journal = await operations(root, () => { throw issue; }, async (failure, action, component, id) => {
     const record = fault(failure, action, component, id);
     await recordFault(record, file);
@@ -227,8 +245,8 @@ test('maintenance failures keep a searchable identifier without raw filesystem d
   assert.equal(result.status, 'failed');
   assert.equal(result.errorCode, 'accessDenied');
   assert.equal(result.errorId, queued.id);
-  assert.deepEqual((await faults(file)).map(({ id, action, component, code }) => [id, action, component, code]), [
-    [queued.id, 'backup', 'camera', 'accessDenied'],
+  assert.deepEqual((await faults(file)).map(({ id, action, component, code, fileOperation }) => [id, action, component, code, fileOperation]), [
+    [queued.id, 'backup', 'camera', 'accessDenied', 'rename'],
   ]);
   assert.equal((await fs.readFile(file, 'utf8')).includes(secret), false);
 });

@@ -9,7 +9,8 @@ import { sha256 } from './integrity.mjs';
 import { ensureCameraConfig } from './data.mjs';
 import { switcherRuntime } from './switcher-runtime.mjs';
 import { observeProcess } from './diagnostics.mjs';
-import { applicationHealth } from './health-monitor.mts';
+import { applicationHealth, portOwnership } from './health-monitor.mts';
+import { requireDataSchema } from './data-schema.mjs';
 
 const exec = promisify(execFile);
 let readingPorts;
@@ -134,7 +135,7 @@ export async function startGroup(id, registry, release, directory, dataDir, hubT
       }),
     });
   } else {
-    args = ['--port', port, '--data', id === 'lighting' ? join(dataDir, spec.database) : dataDir];
+    args = ['--port', port, '--data', id === 'lighting' ? join(dataDir, requireDataSchema(spec, release).database) : dataDir];
     if (id === 'switcher' && preflight) args.push('--homehub-preflight');
   }
   env.HOMEHUB_RELEASE_VERSION = release.version;
@@ -145,10 +146,7 @@ export async function startGroup(id, registry, release, directory, dataDir, hubT
 export async function health(id, registry, group, rows) {
   const { apps, ports, go2rtc } = registry;
   const spec = apps[id];
-  const appListeners = rows.filter(row => row.protocol === 'TCP' && row.port === ports[id]);
-  const appOwned = appListeners.length === 1 && appListeners[0].pid === group.app.pid &&
-    appListeners[0].loopback === true;
-  if (!appOwned) return { live: false, ready: false, reason: 'listenerNotOwned' };
+  if (portOwnership(rows, ports[id], group.app.pid) !== 'owned') return { live: false, ready: false, reason: 'listenerNotOwned' };
   let engine = null;
   let engineFailure = 'engineListenerNotOwned';
   if (id === 'camera') {

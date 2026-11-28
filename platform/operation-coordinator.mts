@@ -6,6 +6,7 @@ export function rejected(message: string): Error & { expose: true } {
 
 export class OperationCoordinator {
   readonly #owners = new Map<string, string>();
+  readonly #waiting = new Set<string>();
   readonly #held: (component: string) => boolean;
   #closing = false;
 
@@ -25,17 +26,27 @@ export class OperationCoordinator {
   }
 
   canReconcile(component: string): boolean {
-    return !this.#closing && !this.#held(component) && !this.#owners.has(component);
+    return !this.#closing && !this.#held(component) && !this.#waiting.has(component) && !this.#owners.has(component);
   }
 
   async run<T>(components: readonly string[], action: string, task: () => Promise<T>): Promise<T> {
-    const deadline = Date.now() + 32000;
-    if (action !== 'reconcile') {
-      while (!this.#closing && !components.some(this.#held) && Date.now() < deadline &&
-        components.some(component => this.#owners.get(component) === 'reconcile')) await delay(100);
-    }
     if (components.some(this.#held)) throw rejected('Restore recovery is required for this component.');
-    if (this.#closing || components.some(component => this.#owners.has(component))) throw rejected('Component is busy');
+    if (this.#closing || components.some(component => this.#waiting.has(component) ||
+        (this.#owners.has(component) && (action === 'reconcile' || this.#owners.get(component) !== 'reconcile')))) {
+      throw rejected('Component is busy');
+    }
+    if (components.some(component => this.#owners.has(component))) {
+      for (const component of components) this.#waiting.add(component);
+      try {
+        const deadline = Date.now() + 32000;
+        while (!this.#closing && !components.some(this.#held) && Date.now() < deadline &&
+            components.some(component => this.#owners.has(component))) await delay(100);
+      } finally {
+        for (const component of components) this.#waiting.delete(component);
+      }
+      if (components.some(this.#held)) throw rejected('Restore recovery is required for this component.');
+      if (this.#closing || components.some(component => this.#owners.has(component))) throw rejected('Component is busy');
+    }
     for (const component of components) this.#owners.set(component, action);
     try { return await task(); }
     finally {
@@ -48,7 +59,11 @@ export class OperationCoordinator {
     this.#closing = true;
   }
 
-  async waitForIdle(): Promise<void> {
-    while (this.#owners.size) await delay(100);
+  cancelShutdown(): void { this.#closing = false; }
+
+  async waitForIdle(timeout = 45000): Promise<void> {
+    const deadline = Date.now() + timeout;
+    while ((this.#owners.size || this.#waiting.size) && Date.now() < deadline) await delay(100);
+    if (this.#owners.size || this.#waiting.size) throw rejected('Timed out waiting for component operations to finish.');
   }
 }

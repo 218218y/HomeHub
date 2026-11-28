@@ -19,11 +19,21 @@ interface Retry {
 interface ComponentFacts {
   desired: 'stopped' | 'running' | null;
   processId: number | null;
-  portsKnown: boolean;
-  occupantPid: number | null;
+  portOwnership: 'unknown' | 'unbound' | 'foreign' | 'owned';
+  pointerMatches: boolean;
   invalid: boolean;
-  recoveryHeld: boolean;
+  recoveryReason: 'restoreRecoveryRequired' | 'versionRecoveryRequired' | null;
   inMaintenance: boolean;
+}
+
+interface PortListener { protocol: string; port: number; pid: number; loopback: boolean }
+
+export function portOwnership(rows: readonly PortListener[] | null, port: number, processId: number | null): ComponentFacts['portOwnership'] {
+  if (!rows) return 'unknown';
+  const entries = rows.filter(row => row.protocol === 'TCP' && row.port === port);
+  if (!entries.length) return 'unbound';
+  const [entry] = entries;
+  return entries.length === 1 && entry && entry.pid === processId && entry.loopback === true ? 'owned' : 'foreign';
 }
 
 type ComponentStatus = 'maintenance' | 'invalid' | 'conflict' | 'stopped' | 'ready' | 'degraded' | 'retrying' | 'starting' | 'missing';
@@ -50,35 +60,33 @@ export class HealthMonitor {
 
   isBackoff(component: string, now = Date.now()): boolean { return (this.#retry.get(component)?.next ?? 0) > now; }
 
-  isReady(component: string, now = Date.now()): boolean {
-    const observed = this.#observations.get(component);
-    return observed?.ready === true && now - observed.sampledAt <= freshness;
-  }
-
   describe(component: string, facts: ComponentFacts, now = Date.now()) {
     const observed = this.#observations.get(component);
     const current = observed && now - observed.sampledAt <= freshness ? observed : undefined;
-    const health = facts.portsKnown && !facts.recoveryHeld && !facts.invalid ? current : undefined;
+    const health = facts.portOwnership === 'owned' && facts.pointerMatches && facts.desired === 'running' &&
+      !facts.recoveryReason && !facts.invalid && !facts.inMaintenance ? current : undefined;
     const retry = this.#retry.get(component);
     let status: ComponentStatus;
     let reason: string | null = null;
-    if (facts.recoveryHeld) { status = 'maintenance'; reason = 'restoreRecoveryRequired'; }
+    if (facts.recoveryReason) { status = 'maintenance'; reason = facts.recoveryReason; }
     else if (facts.invalid) { status = 'invalid'; reason = 'stateCheckFailed'; }
     else if (facts.inMaintenance) status = 'maintenance';
-    else if (facts.occupantPid !== null && facts.occupantPid !== facts.processId) {
+    else if (facts.portOwnership === 'foreign') {
       status = 'conflict';
       reason = 'portConflict';
     } else if (facts.desired === 'stopped') status = 'stopped';
     else if (facts.processId !== null) {
       status = health?.ready && !health.degraded ? 'ready' : 'degraded';
       if (status === 'degraded') {
-        reason = !facts.portsKnown ? 'networkOwnershipUnavailable' : observed && !current
-          ? 'healthStatusExpired' : health?.reason || 'waitingForHealth';
+        reason = facts.portOwnership === 'unknown' ? 'networkOwnershipUnavailable' : facts.portOwnership === 'unbound'
+          ? 'listenerNotOwned' : !facts.pointerMatches ? 'versionNotActive' : observed && !current
+            ? 'healthStatusExpired' : health?.reason || 'waitingForHealth';
       }
     } else if (retry) { status = 'retrying'; reason = retry.reason; }
     else status = facts.desired ? 'starting' : 'missing';
 
-    return { status, reason, checkedAt: observed ? new Date(observed.sampledAt).toISOString() : null,
+    return { status, reason, portOwnership: facts.portOwnership, routable: health?.ready === true,
+      checkedAt: observed ? new Date(observed.sampledAt).toISOString() : null,
       liveness: health?.live ?? null, readiness: health?.ready ?? null, engineReady: health?.engine === true,
       recovery: retry ? { failures: retry.failures, nextAttemptAt: facts.processId === null ? new Date(retry.next).toISOString() : null } : null };
   }

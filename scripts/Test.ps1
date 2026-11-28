@@ -3,13 +3,17 @@ param(
     [ValidateSet('all','platform','hub','camera','dreame','climate','lighting','switcher','lifecycle')]
     [string]$Component = 'all',
     [string]$Distribution,
+    [string]$ReportPath,
     [string]$NodeBinary = (Get-Command node.exe).Source
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/Common.ps1"
 . "$PSScriptRoot/WorkspaceStorage.ps1"
+. "$PSScriptRoot/Test-Evidence.ps1"
 $root = Split-Path -Parent $PSScriptRoot
 $targets = if ($Component -eq 'all') { 'platform','hub','camera','dreame','climate','lighting','switcher' } else { @($Component) }
+if ($ReportPath -and $Component -notin 'platform','camera','lifecycle') { throw 'Select one supported Node test suite for a report.' }
+$nodeReport = @(if ($ReportPath) { Get-HomeHubTestReporter $ReportPath })
 foreach ($id in $targets) {
     $source = Join-Path $root "apps/$id"
     switch ($id) {
@@ -33,14 +37,14 @@ foreach ($id in $targets) {
                 }
                 & $NodeBinary $compiler --project "$root/tsconfig.platform.json"
                 if ($LASTEXITCODE) { throw 'Platform strict type check failed.' }
-                & $NodeBinary --test "$root/tests/gateway.test.mjs" "$root/tests/maintenance.test.mjs" `
+                & $NodeBinary --test @nodeReport "$root/tests/gateway.test.mjs" "$root/tests/maintenance.test.mjs" `
                     "$root/tests/workspace-storage.test.mjs" "$root/tests/updater-source.test.mjs" "$root/tests/distribution-trust.test.mjs" `
                     "$root/tests/coordinators.test.mjs" "$root/tests/release-store.test.mjs"
                 if ($LASTEXITCODE) { throw 'Platform behavior tests failed.' }
             }
         }
         'camera' {
-            & $NodeBinary --test "$source/tests/*.test.mjs"
+            & $NodeBinary --test @nodeReport "$source/tests/*.test.mjs"
             if ($LASTEXITCODE) { throw 'Camera JavaScript tests failed.' }
             $scratch = Join-Path "$root/.test-state" ('go-' + [guid]::NewGuid().ToString('N'))
             try { & "$source/Build-DeviceTool.ps1" -RuntimeDirectory $scratch -TestOnly }
@@ -82,7 +86,7 @@ foreach ($id in $targets) {
                     [IO.Path]::GetFullPath($env:HOMEHUB_TEST_DISTRIBUTION).TrimEnd('\') -eq $root) {
                     $lock = OpenHomeHubArtifacts
                 }
-                & $NodeBinary --test "$root/tests/lifecycle.test.mjs"
+                & $NodeBinary --test @nodeReport "$root/tests/lifecycle.test.mjs"
                 if ($LASTEXITCODE) { throw 'Mandatory Windows lifecycle tests failed.' }
             } finally {
                 if ($lock) { $lock.Dispose() }

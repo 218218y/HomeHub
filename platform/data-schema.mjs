@@ -1,9 +1,9 @@
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { read, write } from './paths.mjs';
+import { snapshotSpec, versionOk } from './schema-contract.mts';
 
 const marker = '.homehub-data.json';
-const versionOk = value => Number.isSafeInteger(value) && value >= 1;
 const mismatch = () => Object.assign(new Error('This data schema requires an explicit component migration.'), {
   code: 'DATA_SCHEMA_MISMATCH', expose: true,
 });
@@ -14,11 +14,16 @@ export function releaseDataSchema(record) {
   return schema;
 }
 
-export function requireDataSchema(spec, ...records) {
-  for (const record of records) {
-    if (releaseDataSchema(record) !== spec.dataSchema) throw mismatch();
-  }
-  return spec;
+export function dataLayout(spec, version) {
+  const snapshot = snapshotSpec(spec, version);
+  if (!snapshot) throw mismatch();
+  return snapshot;
+}
+
+export function requireDataSchema(spec, first, ...records) {
+  const version = releaseDataSchema(first);
+  if (records.some(record => releaseDataSchema(record) !== version)) throw mismatch();
+  return dataLayout(spec, version);
 }
 
 export async function generationSchema(directory) {
@@ -51,7 +56,8 @@ export function migrationPlan(from, to, migrations = new Map()) {
   return steps;
 }
 
-export async function prepareGeneration(directory, from, to, migrations) {
+export async function prepareGeneration(directory, from, to, migrations, validate) {
   for (const migrate of migrationPlan(from, to, migrations)) await migrate(directory);
+  if (validate) await validate(directory);
   await write(join(directory, marker), { format: 1, version: to, ...(from !== to && { migratedFrom: from }) });
 }
