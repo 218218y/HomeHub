@@ -735,10 +735,12 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const candidate = await variant('hub', async folder => {
       const path = join(folder, 'server.mjs');
       const script = await fs.readFile(path, 'utf8');
-      await fs.writeFile(path, `if (!process.env.HOMEHUB_PREFLIGHT) {
+      await fs.writeFile(path, `if (process.env.HOMEHUB_PREFLIGHT) {
         const { access } = await import('node:fs/promises');
         const { setTimeout } = await import('node:timers/promises');
-        for (let count = 0; count < 400 && !await access(${JSON.stringify(gate)}).then(() => true, () => false); count++) await setTimeout(50);
+        if (await access(${JSON.stringify(journal)}).then(() => true, () => false)) {
+          for (let count = 0; count < 400 && !await access(${JSON.stringify(gate)}).then(() => true, () => false); count++) await setTimeout(50);
+        }
       }\n` + script);
     });
     let locker, released, update;
