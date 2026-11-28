@@ -1960,12 +1960,14 @@ async fn main() -> anyhow::Result<()> {
     });
     let restore = tokio::spawn(account::restore(Arc::clone(&app)));
     println!("Dreame Web Control available at http://{}", app.addr);
-    axum::serve(listener, routes(Arc::clone(&app)))
+    let outcome = axum::serve(listener, routes(Arc::clone(&app)))
         .with_graceful_shutdown(shutdown)
-        .await?;
+        .await;
     restore.abort();
-    let _ = restore.await;
-    app.account.lock().await.stop_worker().await;
+    maintenance.abort();
+    let _ = tokio::join!(restore, maintenance);
+    app.account.lock().await.shutdown().await;
+    outcome?;
     Ok(())
 }
 

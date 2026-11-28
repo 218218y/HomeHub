@@ -34,6 +34,11 @@ impl Account {
         true
     }
 
+    pub(super) async fn shutdown(&mut self) {
+        self.cancel_restore();
+        self.stop_worker().await;
+    }
+
     pub(super) async fn stop_worker(&mut self) {
         if let Some(worker) = self.worker.take() {
             worker.abort();
