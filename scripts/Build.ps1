@@ -59,7 +59,7 @@ foreach ($id in $components) {
                 Copy-Item -LiteralPath $NodeBinary -Destination (Join-Path $bundle 'node.exe')
                 Copy-Item -Path "$root/platform/*.mjs" -Exclude 'seal-build.mjs','build-evidence.mjs' -Destination $bundle
                 Copy-Item -Path "$root/platform/*.mts" -Destination $bundle
-                Copy-Item -LiteralPath "$root/shared/node/atomic-json.mjs" -Destination $bundle -Force
+                Copy-Item -LiteralPath "$root/shared/node/atomic-json.mjs","$root/shared/node/camera-persistence.mts" -Destination $bundle -Force
                 Copy-Item -LiteralPath "$root/config/apps.json","$root/scripts/Watch.ps1","$root/shared/licenses/node-LICENSE.txt" -Destination $bundle
                 & "$root/windows/Build.ps1" -OutputDirectory $bundle
                 if ($certificate) {
@@ -98,7 +98,7 @@ foreach ($id in $components) {
                 & "$source/Build-DeviceTool.ps1" -RuntimeDirectory $binaryDir
                 New-Item -ItemType Directory -Path "$bundle/build","$bundle/local" | Out-Null
                 Copy-Item -Path "$source/*.mjs","$source/*.mts" -Destination $bundle
-                Copy-Item -LiteralPath "$root/shared/node/atomic-json.mjs" -Destination $bundle -Force
+                Copy-Item -LiteralPath "$root/shared/node/atomic-json.mjs","$root/shared/node/camera-persistence.mts" -Destination $bundle -Force
                 Copy-Item -LiteralPath "$root/shared/node/managed-http.mjs" -Destination $bundle -Force
                 Copy-Item -LiteralPath "$source/public" -Destination $bundle -Recurse
                 Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/theme.js","$root/shared/ui/icons.svg","$root/shared/ui/favicon.svg" -Destination "$bundle/public"

@@ -3,7 +3,7 @@
     "tests/coordinators.test.mjs": ["shutdown drains events immediately after a repaired journal without waiting for the retry interval"],
     "tests/distribution-trust.test.mjs": ["Windows publisher trust verifies ZIP and component manifests in their own signing domains"],
     "tests/gateway.test.mjs": ["HTTPS portal isolates permissions, relays streams, and revokes open connections"],
-    "tests/maintenance.test.mjs": ["an access failure publishing a multi-file snapshot leaves the target absent", "migration cannot seal a candidate containing an invalid SQLite database"],
+    "tests/maintenance.test.mjs": ["an access failure publishing a multi-file snapshot leaves the target absent", "migration cannot seal a candidate containing an invalid SQLite database", "camera snapshots publish only a recoverable pair of address settings and recovery journal"],
     "tests/release-store.test.mjs": [],
     "tests/updater-source.test.mjs": [],
     "tests/workspace-storage.test.mjs": [],

@@ -868,15 +868,38 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       Object.assign(spec.apps.hub, { dataSchema: 2, persistent: ['settings-v2.json'], requiredPersistent: ['settings-v2.json'],
         historicalData: { 1: { persistent: ['settings-v1.json'], requiredPersistent: ['settings-v1.json'] } } });
       await fs.writeFile(config, JSON.stringify(spec));
-      await fs.writeFile(join(folder, 'data-migrations.mjs'), `import { rename } from 'node:fs/promises';
+      await fs.appendFile(join(folder, 'data-migrations.mts'), `
+        import { readFile, rename } from 'node:fs/promises';
         import { join } from 'node:path';
-        export const dataMigrations = new Map([['hub', new Map([[1, folder => rename(join(folder, 'settings-v1.json'), join(folder, 'settings-v2.json'))]])]]);`);
+        dataMigrations.set('hub', new Map([[1, folder => rename(join(folder, 'settings-v1.json'), join(folder, 'settings-v2.json'))]]));
+        dataValidators.set('hub', new Map([[2, async folder => {
+          if (JSON.parse(await readFile(join(folder, 'settings-v2.json'), 'utf8')).theme !== 'dark') throw new Error('Invalid theme');
+        }]]));`);
     });
     await ps('Update', ['platform', '-PackagesOnly'], await platformUpdate(runtime));
     const v1 = await cli('backup', 'hub');
     const newer = await variant('hub');
     const { files, ...manifest } = await release(newer.folder, 'hub');
     await seal(newer.folder, { ...manifest, dataSchema: 2 });
+    const damaged = await variant('hub', async folder => {
+      const server = join(folder, 'server.mjs');
+      const original = await fs.readFile(server, 'utf8');
+      await fs.writeFile(server, `
+        if (process.env.HOMEHUB_PREFLIGHT === '1') {
+          const { dirname, join } = await import('node:path');
+          const { access, writeFile } = await import('node:fs/promises');
+          const path = join(dirname(process.env.HOMEHUB_STOP_FILE), 'settings-v2.json');
+          if (await access(path).then(() => true, () => false)) {
+            await writeFile(path, '{"theme":"broken"}');
+          }
+        }
+      ` + original);
+    });
+    const { files: damagedFiles, ...damagedManifest } = await release(damaged.folder, 'hub');
+    await seal(damaged.folder, { ...damagedManifest, dataSchema: 2 });
+    await assert.rejects(cli('update', 'hub', damaged.folder), /failed validation/);
+    assert.deepEqual(await state('hub'), originalHub);
+    assert.equal(await fs.readFile(original, 'utf8'), '{"theme":"dark"}');
     await cli('update', 'hub', newer.folder);
     let current = await state('hub');
     const v2File = join(layout(current.active.generation), 'settings-v2.json');

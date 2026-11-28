@@ -1,15 +1,7 @@
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { writeAtomicJson } from './atomic-json.mjs';
 
-export async function readSettings(file) {
-  const text = await readFile(file, 'utf8').catch(error => {
-    if (error.code === 'ENOENT') return '{}';
-    throw error;
-  });
-  const value = JSON.parse(text.replace(/^\uFEFF/, ''));
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new SyntaxError('Invalid settings object');
-  return value;
-}
+export { readJsonRecord as readSettings } from './camera-persistence.mts';
 
 export async function writeSettings(file, value) {
   const directory = new URL('.', file);

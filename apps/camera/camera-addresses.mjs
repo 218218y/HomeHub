@@ -1,12 +1,7 @@
 import { createHash } from 'node:crypto';
-import { isIPv4 } from 'node:net';
+import { addressOverrides, privateAddress } from './camera-persistence.mts';
+export { privateAddress } from './camera-persistence.mts';
 import { readSettings, serialSettings, writeSettings } from './settings-file.mjs';
-
-export function privateAddress(value) {
-  if (!isIPv4(value)) return false;
-  const [a, b] = value.split('.').map(Number);
-  return a === 10 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168;
-}
 
 export function addressKey(source) {
   return createHash('sha256').update(JSON.stringify([source.did, source.model, source.host])).digest('hex');
@@ -96,10 +91,7 @@ export function cameraAddresses(directory) {
   const filename = new URL('camera-addresses.json', directory);
   async function load() {
     try {
-      const data = await readSettings(filename);
-      const entries = Object.entries(data);
-      if (entries.some(([key, host]) => !/^[0-9a-f]{64}$/.test(key) || !privateAddress(host))) throw new SyntaxError();
-      return { values: new Map(entries) };
+      return { values: addressOverrides(await readSettings(filename)) };
     } catch (error) { return { issue: error instanceof SyntaxError ? 'addressSettingsInvalid' : 'addressSettingsUnreadable' }; }
   }
   const write = serialSettings();

@@ -11,7 +11,8 @@ import { backupPolicy, pruneAutomatic } from './backup-policy.mjs';
 import { metadata, state } from './state.mjs';
 import { event } from './events.mjs';
 import { exportBackup, importBackup } from './backup-export.mjs';
-import { requireDataSchema, requireGeneration } from './data-schema.mjs';
+import { releaseDataSchema, requireDataSchema, requireGeneration } from './data-schema.mjs';
+import { validatorFor } from './data-migrations.mts';
 import { retryFileAccess } from './atomic-json.mjs';
 
 export const backupRoot = join(data, 'backups');
@@ -103,7 +104,8 @@ async function writeBackup(registry, targets, portable = false, automatic = fals
       const info = await metadata(installed);
       const source = generation(app, current.active.generation);
       await requireGeneration(source, info).catch(error => { if (error.code !== 'ENOENT') throw error; });
-      await snapshotData(requireDataSchema(registry.apps[app], info), source, join(stage, app));
+      await snapshotData(requireDataSchema(registry.apps[app], info), source, join(stage, app),
+        validatorFor(app, releaseDataSchema(info)));
       apps.push({ id: app, ...info, desired: current.desired });
       if (portable) {
         const location = join(stage, 'releases', app);

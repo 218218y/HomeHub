@@ -1,25 +1,13 @@
-import { addressKey, privateAddress, replacementSource } from './camera-addresses.mjs';
+import { addressKey, replacementSource } from './camera-addresses.mjs';
+import { addressJournal } from './camera-persistence.mts';
 import { readSettings, serialSettings, writeSettings } from './settings-file.mjs';
-
-function validate(records) {
-  for (const [key, entry] of Object.entries(records)) {
-    if (!/^[a-f0-9]{64}$/.test(key) || !privateAddress(entry?.desired) ||
-        typeof entry.previous !== 'string' || !/^[\w.:[\]%-]{1,253}$/u.test(entry.previous) ||
-        !Array.isArray(entry.channels) || !entry.channels.length || entry.channels.length > 128 ||
-        new Set(entry.channels).size !== entry.channels.length ||
-        entry.channels.some(name => typeof name !== 'string' || !name.length || name.length > 256 || /[\x00-\x1f]/u.test(name))) {
-      throw new SyntaxError('Invalid camera address recovery journal');
-    }
-  }
-  return records;
-}
 
 export function addressRecovery(directory) {
   const file = new URL('camera-address-recovery.json', directory);
   const write = serialSettings();
   let cached;
   function load() {
-    cached ??= readSettings(file).then(validate).catch(error => { cached = null; throw error; });
+    cached ??= readSettings(file).then(addressJournal).catch(error => { cached = null; throw error; });
     return cached;
   }
   function change(action) {
@@ -39,7 +27,7 @@ export function addressRecovery(directory) {
         begin: channels => change(records => {
           if (Object.hasOwn(records, key)) throw new Error('addressRecoveryPending');
           records[key] = { desired, previous, channels };
-          validate(records);
+          addressJournal(records);
         }),
         finish: () => finish(key),
       };

@@ -21,9 +21,9 @@ async function snapshotDatabase(source, destination) {
   if (!databaseOk(destination)) throw new Error('SQLite integrity check failed');
 }
 
-export async function snapshotData(spec, source, target) {
+export async function snapshotData(spec, source, target, validate) {
   for (let attempt = 0; ; attempt++) {
-    try { return await copySnapshot(spec, source, target); }
+    try { return await copySnapshot(spec, source, target, validate); }
     catch (error) {
       if (error.code !== 'SNAPSHOT_CHANGED' || attempt >= 2) throw error;
       await delay(100 * (attempt + 1));
@@ -43,10 +43,18 @@ export async function validateSnapshot(spec, directory, validate) {
         { code: 'SNAPSHOT_CONTENT_INVALID', expose: true });
     }
   }
-  await validate?.(directory);
+  await validateContent(directory, validate);
 }
 
-async function copySnapshot(spec, source, target) {
+async function validateContent(directory, validate) {
+  try { await validate?.(directory); }
+  catch (cause) {
+    throw Object.assign(new Error('The component data failed validation.', { cause }),
+      { code: 'SNAPSHOT_CONTENT_INVALID', expose: true });
+  }
+}
+
+async function copySnapshot(spec, source, target, validate) {
   const sourceInfo = await snapshotStat(source);
   if (!sourceInfo?.isDirectory()) throw missingData('The component data directory is missing or invalid.');
   const names = spec.persistent || [];
@@ -76,6 +84,7 @@ async function copySnapshot(spec, source, target) {
     }
     if (!sameInventory(after, await inventory(source, names)) || !sameFile(sourceInfo, await snapshotStat(source)) ||
         (database && !sameFile(database, await snapshotStat(databasePath)))) throw newSnapshotChange();
+    await validateContent(stage, validate);
     if (await snapshotStat(target)) throw new Error('Snapshot destination already exists');
     await retryFileAccess(() => fs.rename(stage, target));
     published = true;

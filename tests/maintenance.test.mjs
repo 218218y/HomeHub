@@ -9,6 +9,7 @@ import { exportBackup, importBackup } from '../platform/backup-export.mjs';
 import { seal } from '../platform/integrity.mjs';
 import { operations } from '../platform/operations.mjs';
 import { snapshotData, validateSnapshot } from '../platform/data.mjs';
+import { validatorFor } from '../platform/data-migrations.mts';
 import { generationSchema, prepareGeneration, requireDataSchema, requireGeneration } from '../platform/data-schema.mjs';
 import { recoveryDecision } from '../platform/health-monitor.mts';
 import { fault, faults, publicFault, recordFault } from '../platform/faults.mjs';
@@ -288,4 +289,31 @@ test('watchdog bounds persistent infrastructure faults and leaves non-ready devi
   const dead = { live: false, ready: false, reason: 'appUnresponsive' };
   assert.equal(recoveryDecision({ missed: 1 }, dead, 1).restart, false);
   assert.equal(recoveryDecision({ missed: 2 }, dead, 2).restart, true);
+});
+
+test('camera snapshots publish only a recoverable pair of address settings and recovery journal', async t => {
+  const folder = await testWorkspace(t, 'maintenance');
+  const source = join(folder, 'live');
+  const target = join(folder, 'snapshot');
+  const settings = 'camera-addresses.json';
+  const journal = 'camera-address-recovery.json';
+  const spec = { persistent: ['go2rtc.yaml', settings, journal], requiredPersistent: ['go2rtc.yaml'] };
+  const validate = validatorFor('camera', 1);
+  const key = 'a'.repeat(64);
+  const pending = { [key]: { previous: '192.168.4.2', desired: '192.168.4.3', channels: ['Channel'] } };
+  await fs.mkdir(source);
+  await fs.writeFile(join(source, 'go2rtc.yaml'), 'streams: {}');
+  await fs.writeFile(join(source, journal), JSON.stringify(pending));
+  await fs.writeFile(join(source, settings), JSON.stringify({ [key]: '192.168.4.9' }));
+  await assert.rejects(snapshotData(spec, source, target, validate), { code: 'SNAPSHOT_CONTENT_INVALID' });
+  await assert.rejects(fs.access(target), { code: 'ENOENT' });
+  assert.deepEqual(await fs.readdir(folder), ['live']);
+  assert.equal(JSON.parse(await fs.readFile(join(source, settings), 'utf8'))[key], '192.168.4.9');
+  for (const [index, address] of [pending[key].previous, pending[key].desired].entries()) {
+    await fs.writeFile(join(source, settings), JSON.stringify({ [key]: address }));
+    const coherent = join(folder, 'accepted-' + index);
+    await snapshotData(spec, source, coherent, validate);
+    await validateSnapshot(spec, coherent, validate);
+    assert.deepEqual(JSON.parse(await fs.readFile(join(coherent, journal), 'utf8')), pending);
+  }
 });

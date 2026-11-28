@@ -7,7 +7,7 @@ import { assertFree, isolatedRegistry } from './processes.mjs';
 import { legacySource, snapshotData, validateSnapshot } from './data.mjs';
 import { manageBackups } from './backup-store.mjs';
 import { dataLayout, generationSchema, migrationPlan, prepareGeneration, releaseDataSchema, requireDataSchema, requireGeneration } from './data-schema.mjs';
-import * as schemaHooks from './data-migrations.mjs';
+import * as schemaHooks from './data-migrations.mts';
 import { event } from './events.mjs';
 import { metadata, save, state } from './state.mjs';
 import { rejected } from './operation-coordinator.mts';
@@ -69,9 +69,12 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
     const schema = releaseDataSchema(record);
     await requireGeneration(source, record);
     try {
-      await snapshotData(requireDataSchema(registry.apps[id], record), source, target);
+      const layout = requireDataSchema(registry.apps[id], record);
+      const validate = schemaHooks.validatorFor(id, schema);
+      await snapshotData(layout, source, target, validate);
       await prepareGeneration(target, schema, schema);
       await preflight(id, candidate, record);
+      await validateSnapshot(layout, target, validate);
     } finally { await fs.rm(target, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 }); }
   }
 
@@ -96,10 +99,11 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
         await snapshotData(options.sourceLayout?.(sourceLayout) ?? sourceLayout, snapshot, target);
       } else await fs.mkdir(target, { recursive: true });
       if (options.prepare) await options.prepare(target);
-      const validate = schemaHooks.dataValidators?.get(id)?.get(targetSchema);
+      const validate = schemaHooks.validatorFor(id, targetSchema);
       await prepareGeneration(target, sourceSchema, targetSchema, migrations,
         snapshot ? directory => validateSnapshot(targetLayout, directory, validate) : validate);
       await preflight(id, candidate, verified);
+      await validateSnapshot(targetLayout, target, validate);
       await save(id, { active: candidate, previous: old?.active || null, desired });
     } catch (error) {
       if (!options.systemRestore && stopped && old?.desired === 'running') {
