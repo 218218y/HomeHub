@@ -1,4 +1,5 @@
 import { pipeline } from 'node:stream/promises';
+import { once } from 'node:events';
 import { DeviceError, videoType } from './device-protocol.mts';
 import { timeZone } from './recording-catalog.mts';
 
@@ -10,10 +11,9 @@ export function archiveOutput(res, headers, framed, receipt) {
     prefix[0] = kind.charCodeAt(0);
     prefix.writeUInt32BE(bytes.length, 1);
     res.cork();
-    const written = res.write(prefix);
-    const body = !bytes.length || res.write(bytes);
+    res.write(prefix);
+    if (bytes.length) res.write(bytes);
     res.uncork();
-    return written && body;
   }
   return {
     response: res,
@@ -33,9 +33,12 @@ export function archiveOutput(res, headers, framed, receipt) {
         : { ...timing, 'Content-Type': type });
       res.flushHeaders();
     },
-    media(bytes) {
-      if (!bytes.length) return true;
-      return framed ? packet('M', bytes) : res.write(bytes);
+    media(bytes, signal) {
+      if (!bytes.length) return;
+      if (framed) packet('M', bytes);
+      else res.write(bytes);
+      // Uncork may already have drained a write which initially returned false.
+      if (res.writableNeedDrain) return once(res, 'drain', { signal });
     },
     report(value) {
       if (framed && value && res.headersSent && !res.destroyed) packet('A', Buffer.from(JSON.stringify(value)));
