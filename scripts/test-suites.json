@@ -12,6 +12,7 @@
   "camera": {
     "apps/camera/tests/archive-files.test.mjs": [],
     "apps/camera/tests/archive-output.test.mjs": [],
+    "apps/camera/tests/archive-resources.test.mjs": ["archive shutdown rejects waiting work and lets active cleanup finish"],
     "apps/camera/tests/camera-addresses.test.mjs": ["both lenses are validated before a change and restored when a producer update fails"],
     "apps/camera/tests/live-network.test.mjs": ["checks for both lenses share one probe and recover when the Windows profile changes"]
   },

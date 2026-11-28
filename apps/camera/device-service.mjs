@@ -7,14 +7,14 @@ import { archiveFiles, archiveReport, coversClip, probeArchiveFile } from './arc
 import { addressKey, applyCameraAddress, cameraAddresses, privateAddress } from './camera-addresses.mjs';
 import { addressRecovery, classifyAddressRecovery, reconcileAddress } from './address-recovery.mjs';
 import { dataDirectory } from './runtime-paths.mjs';
-import { archiveOutput, archiveRun, writeMedia, timeZone } from './archive-output.mjs';
+import { archiveOutput, archiveRun, writeMedia } from './archive-output.mjs';
+import { archiveQueue } from './archive-queue.mjs';
+import { catalogDay, recordingCatalog } from './recording-catalog.mjs';
 import { cameraInventory, configuredCameras } from './device-inventory.mjs';
 import { activeWorkers, runTool, startTool, stopWorkers, streamClip, verifyBuild } from './device-tool.mjs';
 import { DeviceError, errorStatuses, mediaQueueLimit, videoType, workerErrors } from './device-protocol.mjs';
 
-const calendar = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
 const directions = new Set(['up', 'down', 'left', 'right']);
-const catalogLifetime = 15 * 60 * 1000;
 const groupKey = randomBytes(32);
 
 function targetFor(source) {
@@ -54,52 +54,9 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
   const recovery = addressRecovery(dataDirectory);
   const recoveryAttempts = new Map();
   const addresses = cameraAddresses(dataDirectory);
-  const indexes = new Map();
-  const archiveQueue = new Map();
-  let archiveTurns = 0;
+  const indexes = recordingCatalog();
+  const archives = archiveQueue();
   const files = archiveFiles(fileURLToPath(new URL('archive-cache/', dataDirectory)));
-
-  function keepIndex(key, index) {
-    clearTimeout(index.timer);
-    index.expires = Date.now() + catalogLifetime;
-    index.timer = setTimeout(() => {
-      if (indexes.get(key) === index) indexes.delete(key);
-    }, catalogLifetime).unref();
-  }
-
-  async function archiveTurn(group, signal, task) {
-    signal.throwIfAborted();
-    const queue = archiveQueue.get(group) ?? [];
-    if (queue.length >= 3 || archiveTurns >= 12) throw new DeviceError('cameraBusy', 429);
-    const { promise, resolve, reject } = Promise.withResolvers();
-    const advance = () => {
-      const head = queue[0];
-      if (head) head();
-      else archiveQueue.delete(group);
-    };
-    const cancel = () => {
-      queue.splice(queue.indexOf(run), 1);
-      archiveTurns--;
-      reject(signal.reason);
-    };
-    const run = () => {
-      signal.removeEventListener('abort', cancel);
-      void Promise.resolve().then(() => {
-        signal.throwIfAborted();
-        return task();
-      }).then(resolve, reject).finally(() => {
-        queue.shift();
-        archiveTurns--;
-        advance();
-      });
-    };
-    archiveQueue.set(group, queue);
-    archiveTurns++;
-    queue.push(run);
-    if (queue.length === 1) run();
-    else signal.addEventListener('abort', cancel, { once: true });
-    return promise;
-  }
 
   async function readClip(target, id, owner, clip, fields, signal, receive, onReport, drain) {
     const current = sessions.get(target.group);
@@ -487,15 +444,11 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
 
       const indexKey = target.group + ':' + target.lens;
       let index = indexes.get(indexKey);
-      if (index?.expires <= Date.now()) {
-        indexes.delete(indexKey);
-        index = undefined;
-      }
       if (startText !== undefined) {
         const start = Number(startText);
         const clip = index?.starts.get(start);
         if (!clip) throw new DeviceError('clipMissing', 404);
-        keepIndex(indexKey, index);
+        indexes.touch(indexKey, index);
         const key = indexKey + ':' + start + ':' + clip.duration;
         const cached = files.get(key);
         if (prepare) {
@@ -508,7 +461,7 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
           } };
           res.writeHead(200, { ...headers, 'Content-Type': 'application/x-ndjson' });
           if (!cached) notify({ phase: 'waiting' });
-          if (!cached) await archiveTurn(target.group, abort.signal, async () => {
+          if (!cached) await archives.run(target.group, abort.signal, async () => {
             if (files.get(key)) return;
             const capture = await files.begin(key);
             if (!capture) throw new DeviceError('archiveCapacity', 503);
@@ -562,7 +515,7 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
           return true;
         }
         output = archiveOutput(res, headers, url.searchParams.get('stream') === '1', url.searchParams.get('receipt') === '1');
-        await archiveTurn(target.group, abort.signal, async () => {
+        await archives.run(target.group, abort.signal, async () => {
           abort.signal.throwIfAborted();
           const capture = speed === 1 && !continuous && !offset && !files.get(key) ? await files.begin(key) : null;
           const run = continuous ? archiveRun(index, clip) : null;
@@ -593,9 +546,9 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
       const refresh = url.searchParams.get('refresh') === '1';
       if (!index || refresh) {
         if (owner && !session) throw new DeviceError('sessionExpired', 410);
-        index = await archiveTurn(target.group, abort.signal, async () => {
+        index = await archives.run(target.group, abort.signal, async () => {
           const latest = indexes.get(indexKey);
-          if (!refresh && latest?.expires > Date.now()) return latest;
+          if (!refresh && latest) return latest;
           let entries;
           if (session && !session.closing) entries = await session.command('catalog', {}, abort.signal);
           else {
@@ -605,51 +558,17 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
               return runTool(target, 'catalog', {}, abort.signal);
             }));
           }
-          const byDay = new Map();
-          const starts = new Map();
-          for (const clip of entries ?? []) {
-            if (!Number.isSafeInteger(clip.start) || clip.start <= 0 || clip.start > 0xffffffff ||
-                !Number.isInteger(clip.duration) || clip.duration <= 0 || clip.duration > 900 || starts.has(clip.start)) continue;
-            const date = calendar.format(new Date(clip.start * 1000));
-            if (!byDay.has(date)) byDay.set(date, []);
-            const entry = { start: clip.start, duration: clip.duration, event: clip.event === true };
-            starts.set(clip.start, entry);
-            byDay.get(date).push(entry);
-          }
-          for (const day of byDay.values()) day.sort((a, b) => a.start - b.start);
-          const days = [...byDay.keys()].sort().reverse();
-          const eventDays = days.filter(day => byDay.get(day).some(clip => clip.event));
-          clearTimeout(latest?.timer);
-          const updated = { byDay, starts, days, eventDays, ordered: [...starts.values()].sort((a, b) => a.start - b.start) };
-          indexes.set(indexKey, updated);
-          keepIndex(indexKey, updated);
-          return updated;
+          abort.signal.throwIfAborted();
+          return indexes.replace(indexKey, entries);
         });
       }
       if (abort.signal.aborted) return true;
-      keepIndex(indexKey, index);
-      const { days, eventDays } = index;
+      indexes.touch(indexKey, index);
       const instant = url.searchParams.get('at');
       if (instant !== null && (!/^\d{1,10}$/.test(instant) || +instant <= 0 || +instant > 0xffffffff)) {
         throw new DeviceError('invalidRequest', 400);
       }
-      const at = instant === null ? undefined : Number(instant);
-      const date = at === undefined ? (url.searchParams.get('date') ?? days[0] ?? null)
-        : calendar.format(new Date(at * 1000));
-      const clips = index.byDay.get(date) ?? [];
-      const preceding = date && /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date))
-        ? new Date(Date.parse(date + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10) : null;
-      const previous = (index.byDay.get(preceding) ?? []).filter(clip =>
-        calendar.format(new Date((clip.start + clip.duration - 1) * 1000)) === date);
-      const dayClips = previous.length ? [...previous, ...clips] : clips;
-      if (at === undefined) json({ timeZone, days, eventDays, date, clips: dayClips });
-      else {
-        const match = dayClips.findLast(clip => clip.start <= at && at < clip.start + clip.duration);
-        const next = index.ordered.find(clip => clip.start > at);
-        const previousEnd = index.ordered.findLast(clip => clip.start + clip.duration <= at);
-        json({ timeZone, days, eventDays, date, clips: dayClips, match: match ?? null, next: next ?? null,
-          previous: previousEnd ?? null });
-      }
+      json(catalogDay(index, url.searchParams.get('date'), instant === null ? undefined : Number(instant)));
     } catch (error) {
       const code = error instanceof DeviceError ? error.message : 'cameraUnavailable';
       if (!abort.signal.aborted && (error.status ?? 502) >= 500) {
@@ -682,7 +601,7 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
       addressSettingsIssue, addressRecoveryPending: records ? Object.keys(records).length : 0,
       addressRecoveryIssue: records ? null : 'addressRecoveryUnreadable',
       addressRecoveryOrphans: recoveryState?.orphans ?? null,
-      sessions: sessions.size, processes: activeWorkers(), cameraLeases: busy.size, archiveRequests: archiveTurns,
+      sessions: sessions.size, processes: activeWorkers(), cameraLeases: busy.size, archiveRequests: archives.size,
       configuredChannels: sources.size, liveClients: [...live.values()].reduce((sum, count) => sum + count, 0),
       recentSignInFailure: recentErrors.findLast(error => error.code === 'profileSignIn')?.at ?? null,
       recentErrors: [...recentErrors],
@@ -690,9 +609,11 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
   }
 
   async function drain() {
+    archives.close();
     const deadline = Date.now() + 8000;
-    while ((activeWorkers() || archiveTurns) && Date.now() < deadline) await delay(100);
+    while ((activeWorkers() || archives.size) && Date.now() < deadline) await delay(100);
     await stopWorkers();
+    indexes.clear();
   }
 
   return { handle, holdLive, identities, health, drain };
