@@ -11,7 +11,7 @@
   },
   "camera": {
     "apps/camera/tests/archive-files.test.mjs": [],
-    "apps/camera/tests/archive-output.test.mjs": [],
+    "apps/camera/tests/archive-output.test.mjs": ["framed archive output continues when uncork already drained a large packet"],
     "apps/camera/tests/archive-resources.test.mjs": ["archive shutdown rejects waiting work and lets active cleanup finish", "continuation-only dates and events survive both DST transition nights", "a partial or malformed refresh preserves the last complete catalogue until a verified empty result"],
     "apps/camera/tests/archive-session.test.mjs": ["direct playback accepts framed seek and speed and rejects unsupported parameter combinations", "a queued archive command refuses a replacement session even when the owner matches", "one-shot playback holds the command until the device acknowledges cancellation"],
     "apps/camera/tests/camera-addresses.test.mjs": ["both lenses are validated before a change and restored when a producer update fails"],

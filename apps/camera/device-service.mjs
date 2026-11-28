@@ -1,5 +1,4 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { bindDeviceSession } from './device-session.mjs';
@@ -428,7 +427,7 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
                 if (res.writableLength > mediaQueueLimit || res.destroyed) throw new DeviceError('cameraUnavailable');
                 received ||= part.length > 0;
                 capture?.append(part);
-                if (!output.media(part)) return once(res, 'drain', { signal: pipeSignal });
+                return output.media(part, pipeSignal);
               }, value => { report = value; });
             abort.signal.throwIfAborted();
             if (!output.type || !received) throw new DeviceError('clipIncomplete');

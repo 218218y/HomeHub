@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import test from 'node:test';
 import { archiveOutput, archiveRun } from '../archive-output.mjs';
 
@@ -18,7 +20,7 @@ test('archive response preserves timing headers and framed playback receipts', (
   assert.equal(response.headers['X-Camera-Start-Offset'], '182');
   assert.equal(response.headers['X-Camera-Run-End'], '120');
   assert.equal(response.headers['X-Camera-Media-Speed'], '4');
-  assert.equal(output.media(Buffer.from([1, 2, 3])), true);
+  output.media(Buffer.from([1, 2, 3]));
   output.report({ frames: 16 });
   output.end(null, 119, true);
   const bytes = Buffer.concat(chunks);
@@ -31,6 +33,27 @@ test('archive response preserves timing headers and framed playback receipts', (
   assert.deepEqual(packets, [['M', Buffer.from([1, 2, 3])], ['A', Buffer.from('{"frames":16}')],
     ['D', Buffer.alloc(0)], ['X', Buffer.from('119')]]);
   assert.equal(response.writableEnded, true);
+});
+
+test('framed archive output continues when uncork already drained a large packet', async t => {
+  const sizes = [300, 32023, 70000, 1000, 15000, 18000];
+  const server = createServer({ highWaterMark: 1024 }, async (_request, response) => {
+    try {
+      const output = archiveOutput(response, {}, true, false);
+      output.format('video/mp4');
+      for (const size of sizes) {
+        await output.media(Buffer.alloc(size), AbortSignal.timeout(1500));
+      }
+      output.end();
+    } catch {
+      response.destroy();
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  await once(server, 'listening');
+  const response = await fetch('http://127.0.0.1:' + server.address().port, { signal: AbortSignal.timeout(4000) });
+  assert.equal((await response.arrayBuffer()).byteLength, sizes.reduce((total, size) => total + size + 5, 5));
 });
 
 test('archive groups adjacent card clips but stops at gaps or the playback limit', () => {
