@@ -263,6 +263,27 @@ async function consumerCounts(names) {
     await waitFor(backToBaseline);
     assert.equal(attempts, 2);
 
+    const diagnostic = await context.newPage();
+    let profileChecks = 0;
+    let addressLookups = 0;
+    await diagnostic.route('**/live-network', route => {
+      profileChecks++;
+      return route.fulfill({ json: { issue: 'publicCameraNetwork' } });
+    });
+    await diagnostic.route('**/locate', route => {
+      addressLookups++;
+      return route.fulfill({ json: { changed: false } });
+    });
+    await diagnostic.routeWebSocket(url => url.pathname === '/stream', socket => {
+      socket.onMessage(() => socket.send(JSON.stringify({ type: 'error', value: 'streams: read udp [::]:54000: i/o timeout' })));
+    });
+    await diagnostic.goto(origin + '/cameras/');
+    await diagnostic.locator('.camera-card').first().locator('[data-action="play"]').click();
+    await diagnostic.getByText('Windows מסווג את רשת המצלמה כציבורית.', { exact: false }).waitFor({ timeout: 14000 });
+    assert.equal(profileChecks, 1);
+    assert.equal(addressLookups, 0);
+    await diagnostic.close();
+
     assert.equal(pageErrors, 0);
     if (failed.length) process.exitCode = 1;
     console.log('Scrolling, hidden-page events, fullscreen, audio controls, layout persistence, transport recovery and teardown passed.');

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import { createDeviceService } from './device-service.mjs';
+import { liveNetworkCheck } from './live-network.mjs';
 import { cameraPresentation, presentationInput, saveCameraPresentation } from './camera-presentation.mjs';
 import { managedShutdown, preflight } from './managed-http.mjs';
 
@@ -59,6 +60,7 @@ async function fetchEngine(path) {
 }
 
 const cameraId = name => createHash('sha256').update(name).digest('hex').slice(0, 24);
+const checkLiveNetwork = liveNetworkCheck();
 const deviceService = createDeviceService({
   streams: async () => (await fetchEngine('/api/streams')).json(),
   async updateSource(name, source) {
@@ -174,6 +176,12 @@ const server = createServer(async (req, res) => {
         cameras: Array.from(list, ([id, { name, layoutId }]) => ({ id, name, layoutId, ...labels.get(layoutId) })),
         presentationIssue: issue,
       }));
+    }
+    const liveNetwork = /^\/api\/cameras\/([0-9a-f]{24})\/live-network$/.exec(path);
+    if (liveNetwork) {
+      const channel = (await getCatalog()).get(liveNetwork[1]);
+      if (!channel) return send(res, 404);
+      return send(res, 200, 'application/json', JSON.stringify({ issue: await checkLiveNetwork(channel.stream) }));
     }
     if (path === '/engine/video-rtc.js') {
       const response = await fetchEngine('/video-rtc.js');

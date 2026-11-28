@@ -186,7 +186,8 @@ function updateTile(camera) {
   };
   card.dataset.state = state;
   card.dataset.size = preferences.large.has(camera.layoutId) ? 'large' : 'regular';
-  camera.status.textContent = camera.locating ? 'בודק כתובת מצלמה…' : isArchived(camera) && wanted ? 'מושהה לצפייה בהקלטות'
+  camera.status.textContent = camera.locating?.checkingNetwork ? 'בודק חיבור רשת…' : camera.locating ? 'בודק כתובת מצלמה…'
+    : isArchived(camera) && wanted ? 'מושהה לצפייה בהקלטות'
     : isSuspended(camera) && wanted ? 'מושהה זמנית' : error || stateLabels[state];
   const showPad = Boolean(camera.features?.move && usesNative(camera));
   if (camera.pad.hidden !== !showPad) {
@@ -284,8 +285,12 @@ function retryAfter(camera, delay) {
   }, delay);
 }
 
-function waitForCamera(camera) {
-  camera.error = 'השידור נותק. המערכת תנסה להתחבר שוב.';
+const disconnected = 'השידור נותק. המערכת תנסה להתחבר שוב.';
+const transportError = 'מנוע השידור לא קיבל תשובה מהמצלמה. המערכת תנסה להתחבר שוב.';
+const publicNetwork = 'Windows מסווג את רשת המצלמה כציבורית. ברשת ביתית מוכרת, שנה את פרופיל הרשת לפרטי.';
+
+function waitForCamera(camera, message = disconnected) {
+  camera.error = message;
   retryAfter(camera, Math.min(60000, 15000 * 2 ** Math.min(2, Math.max(0, camera.retries - 3))));
 }
 
@@ -308,23 +313,41 @@ function recoverPlayback(camera, player, failure) {
     return;
   }
   const delay = [750, 2000][camera.retries++];
+  const checkNetwork = failure === 'transport';
   if (delay) retryAfter(camera, delay);
-  else if (!mount && camera.features?.locate && Date.now() >= (camera.nextLocateAt ?? 0) && canStartPlayback(camera)) {
+  else if (!mount && (checkNetwork || camera.features?.locate) && Date.now() >= (camera.nextLocateAt ?? 0) && canStartPlayback(camera)) {
     clearPlayback(camera, true);
-    void locateCamera(camera);
+    void locateCamera(camera, checkNetwork);
     return;
-  } else waitForCamera(camera);
+  } else waitForCamera(camera, checkNetwork ? camera.networkWarning || transportError : undefined);
   clearPlayback(camera, true);
   reconcile();
 }
 
-async function locateCamera(camera) {
+async function locateCamera(camera, checkNetwork) {
   const controller = camera.locating = new AbortController();
   camera.nextLocateAt = Date.now() + 120000;
+  controller.checkingNetwork = checkNetwork;
   updateTile(camera);
   let settingsError;
+  let message = checkNetwork ? transportError : disconnected;
   let changed = false;
   try {
+    if (checkNetwork) {
+      const issue = await fetch(mount + '/api/cameras/' + camera.id + '/live-network', {
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(7500)]),
+      }).then(response => response.ok ? response.json() : null).then(report => report?.issue, () => undefined);
+      if (controller.signal.aborted) return;
+      camera.networkWarning = issue === 'publicCameraNetwork' ? publicNetwork : undefined;
+      if (camera.networkWarning) {
+        camera.nextLocateAt = Date.now() + 15000;
+        message = camera.networkWarning;
+        return;
+      }
+      if (!camera.features?.locate) return;
+      controller.checkingNetwork = false;
+      updateTile(camera);
+    }
     const response = await checked(fetch(mount + '/api/devices/' + camera.id + '/locate', {
       method: 'POST', headers: { 'X-Camera-Action': 'locate' },
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(22000)]),
@@ -342,7 +365,7 @@ async function locateCamera(camera) {
       } else if (settingsError) {
         camera.recoveryBlocked = true;
         camera.error = settingsError;
-      } else waitForCamera(camera);
+      } else waitForCamera(camera, message);
       updateTile(camera);
       reconcile();
     }
@@ -421,6 +444,7 @@ async function mountPlayback(camera) {
       if (camera.live) return;
       camera.live = true;
       camera.error = undefined;
+      camera.networkWarning = undefined;
       updatePlaybackTimer(camera);
       updateTile(camera);
       updateToolbar();
@@ -473,6 +497,7 @@ function setWanted(camera, wanted, retry = false) {
     camera.retryTimer = undefined;
     camera.retries = 0;
     camera.recoveryBlocked = false;
+    camera.networkWarning = undefined;
     camera.error = undefined;
     if (!wanted) {
       camera.useWebRTC = false;

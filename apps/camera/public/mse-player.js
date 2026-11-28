@@ -8,6 +8,12 @@ const liveMargin = 0.65;
 const maxLatency = 3;
 const seekInterval = 5000;
 
+export function mseFailureReason(message) {
+  if (typeof message !== 'string') return undefined;
+  if (/\b(?:read|write) udp\b.*(?:timeout|deadline|unreachable)/i.test(message)) return 'transport';
+  if (/codec|format/i.test(message)) return 'format';
+}
+
 export function createMsePlayer(Source, layer, path, visible, failed, direct = false) {
   const video = document.createElement('video');
   video.playsInline = true;
@@ -141,10 +147,7 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
     if (typeof event.data === 'string') {
       try {
         const message = JSON.parse(event.data);
-        if (message.type === 'error') {
-          const unsupported = typeof message.value === 'string' && /codec|format/i.test(message.value);
-          return failed(unsupported ? 'format' : undefined);
-        }
+        if (message.type === 'error') return failed(mseFailureReason(message.value));
         if (message.type !== 'mse' || sourceBuffer) return;
         addBuffer(message.value);
       } catch (error) {

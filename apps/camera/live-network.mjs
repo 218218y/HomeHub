@@ -1,0 +1,64 @@
+import { execFile } from 'node:child_process';
+import { isIPv4 } from 'node:net';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { privateAddress } from './camera-addresses.mjs';
+
+const execute = promisify(execFile);
+
+function localProducer(stream) {
+  if (stream?.producers?.length !== 1) return null;
+  try {
+    const source = new URL(stream.producers[0].url);
+    return source.protocol === 'xiaomi:' && privateAddress(source.hostname) ? source.hostname : null;
+  } catch { return null; }
+}
+
+async function windowsNetwork() {
+  if (process.platform !== 'win32') return null;
+  const script = `
+    $ErrorActionPreference = 'Stop'
+    $routes = @(Get-NetRoute -AddressFamily IPv4 -PolicyStore ActiveStore | Select-Object DestinationPrefix, InterfaceIndex,
+      NextHop, @{n='Metric';e={$_.RouteMetric + $_.InterfaceMetric}})
+    $profiles = @(Get-NetConnectionProfile | Select-Object InterfaceIndex, @{n='Category';e={[string]$_.NetworkCategory}})
+    @{routes=$routes;profiles=$profiles} | ConvertTo-Json -Compress`;
+  const powershell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const { stdout } = await execute(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], {
+    windowsHide: true, timeout: 6500, maxBuffer: 64 * 1024,
+  });
+  return JSON.parse(stdout);
+}
+
+const ipv4Number = address => address.split('.').reduce((number, part) => number * 256 + Number(part), 0);
+
+function routedProfile(host, network) {
+  if (!Array.isArray(network?.routes) || !Array.isArray(network?.profiles)) return null;
+  const destination = ipv4Number(host);
+  const matches = network.routes.flatMap(route => {
+    const [range, bits] = (route.DestinationPrefix ?? '').split('/');
+    if (!isIPv4(range) || !/^(?:[0-9]|[12][0-9]|3[0-2])$/.test(bits) || !Number.isFinite(route.Metric)) return [];
+    const prefixLength = Number(bits);
+    const size = 2 ** (32 - prefixLength);
+    return Math.floor(destination / size) === Math.floor(ipv4Number(range) / size) ? [{ route, prefixLength }] : [];
+  }).sort((a, b) => b.prefixLength - a.prefixLength || a.route.Metric - b.route.Metric);
+  const [best, next] = matches;
+  if (!best?.prefixLength || best.route.NextHop !== '0.0.0.0' ||
+      (next?.prefixLength === best.prefixLength && next.route.Metric === best.route.Metric)) return null;
+  const profiles = network.profiles.filter(profile => profile.InterfaceIndex === best.route.InterfaceIndex);
+  return profiles.length === 1 ? profiles[0].Category : null;
+}
+
+export function liveNetworkCheck(probe = windowsNetwork, now = Date.now) {
+  let snapshot;
+  let expires = 0;
+  return async stream => {
+    const host = localProducer(stream);
+    if (!host) return null;
+    const at = now();
+    if (!snapshot || at >= expires) {
+      expires = at + 15000;
+      snapshot = Promise.resolve().then(probe).catch(() => null);
+    }
+    return routedProfile(host, await snapshot) === 'Public' ? 'publicCameraNetwork' : null;
+  };
+}
