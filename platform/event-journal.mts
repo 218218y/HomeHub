@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
 interface EventEntry {
   date: string;
   id: string;
@@ -56,6 +58,20 @@ export class EventJournal {
     if ((!this.#pending.length && !this.#unavailable) || now < this.#nextAttempt) return Promise.resolve();
     this.#attempt = this.#save().finally(() => { this.#attempt = undefined; });
     return this.#attempt;
+  }
+
+  async drain(timeout = 4000): Promise<number> {
+    if (!this.#pending.length) return 0;
+    const wait = new AbortController();
+    const timedOut = delay(timeout, undefined, { signal: wait.signal })
+      .then(() => wait.abort(), () => {});
+    try {
+      while (this.#pending.length && !wait.signal.aborted) {
+        await Promise.race([this.flush(Infinity), timedOut]);
+        if (this.#pending.length) await delay(100, undefined, { signal: wait.signal }).catch(() => {});
+      }
+      return this.#pending.length;
+    } finally { wait.abort(); }
   }
 
   async #save() {

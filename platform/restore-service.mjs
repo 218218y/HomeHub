@@ -11,7 +11,7 @@ import { state } from './state.mjs';
 import { event } from './events.mjs';
 import { rejected } from './operation-coordinator.mts';
 
-export async function restoreBackup(registry, backups, { id, backupId, portable, disaster }, transition, recovery) {
+export async function restoreBackup(registry, backups, { id, backupId, portable, disaster }, lifecycle, recovery) {
   const directory = join(backupRoot, backupId);
   const record = await verify(directory, 'backup.json', entry =>
     entry.id === backupId && entry.format === (portable ? 2 : 1) && Array.isArray(entry.apps) &&
@@ -49,7 +49,7 @@ export async function restoreBackup(registry, backups, { id, backupId, portable,
   await beginRestore(entries);
   try {
     for (const { name, current, verified, dropSession, candidate, snapshotSchema } of plan) {
-      await transition(name, current, candidate, verified, join(directory, name), {
+      await lifecycle.transition(name, current, candidate, verified, join(directory, name), {
         desired: 'stopped', systemRestore: true, snapshotSchema,
         prepare: dropSession ? target => fs.rm(join(target, 'session.dpapi'), { force: true }) : undefined,
       });
@@ -63,8 +63,14 @@ export async function restoreBackup(registry, backups, { id, backupId, portable,
   }
   try { await finishRestore(); }
   catch { recovery.markCleanupPending(targets); }
-  await Promise.all(targets.map(name => event(name, 'restore', 'ready')));
+  const readiness = await Promise.all(plan.map(async ({ name, current, candidate, verified }) => {
+    const ready = current?.desired !== 'running' || await lifecycle.resume(name, candidate, verified);
+    await event(name, 'restore', ready ? 'ready' : 'restartPending');
+    return ready;
+  }));
+  const restartPending = targets.filter((_, index) => !readiness[index]);
   return { restored: targets, safetyBackupId: point?.id ?? null,
+    ...(restartPending.length && { restartPending }),
     ...(disaster && { recoveryCopyId: preserved?.id ?? null }),
     reauthenticate: plan.filter(item => item.dropSession).map(item => item.name) };
 }

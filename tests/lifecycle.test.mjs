@@ -595,14 +595,28 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const failed = await variant('hub', folder => fs.writeFile(join(folder, 'server.mjs'), 'process.exit(7);\n'));
     await assert.rejects(cli('update', 'hub', failed.folder), /failed isolated startup/);
     assert.equal((await status('hub')).processId, old.processId);
+    const allowStartup = join(workspace, 'allow-committed-hub-startup');
     const badActivation = await variant('hub', async folder => {
       const entry = join(folder, 'server.mjs');
       const script = await fs.readFile(entry, 'utf8');
-      await fs.writeFile(entry, 'if (process.env.HOMEHUB_PORT === ' + JSON.stringify(String(ports.hub)) +
-        ') process.exit(7);\n' + script);
+      await fs.writeFile(entry, `if (!process.env.HOMEHUB_PREFLIGHT) {
+        const { readFile, access } = await import('node:fs/promises');
+        const active = JSON.parse(await readFile(${JSON.stringify(join(data, 'state', 'hub.json'))}, 'utf8'));
+        if (active.active.buildId === ${JSON.stringify(old.active.buildId)}) process.exit(6);
+        const trial = process.env.HOMEHUB_PLATFORM_TRIAL;
+        if (trial && (await readFile(${JSON.stringify(join(install, 'platform.active'))}, 'utf8')).trim() !== trial) process.exit(8);
+        const restoring = await readFile(${JSON.stringify(join(data, 'state', 'system-restore.json'))}, 'utf8').then(JSON.parse, () => null);
+        if (restoring && restoring.phase !== 'committed') process.exit(9);
+        if (!await access(${JSON.stringify(allowStartup)}).then(() => true, () => false)) process.exit(7);
+      }\n` + script);
     });
-    await assert.rejects(cli('update', 'hub', badActivation.folder), /previous build and data were restored/);
-    assert.equal((await status('hub')).active.buildId, old.active.buildId);
+    try {
+      const committed = await cli('update', 'hub', badActivation.folder);
+      assert.equal(committed.restartPending, true);
+      assert.equal((await state('hub')).active.buildId, badActivation.buildId);
+      assert.equal((await state('hub')).previous.buildId, old.active.buildId);
+    } finally { await fs.writeFile(allowStartup, 'ready'); }
+    await waitFor(async () => (await status('hub')).status === 'ready');
     assert.equal((await fetch(url + '/')).status, 200);
   });
 

@@ -31,6 +31,7 @@ const registry = await loadRegistry();
 const ids = Object.keys(registry.apps);
 const platformBuildId = basename(runtime);
 let trial = process.env.HOMEHUB_PLATFORM_TRIAL === platformBuildId;
+const trialChecks = new Map();
 const webToken = crypto.randomUUID().replaceAll('-', '') + crypto.randomUUID().replaceAll('-', '');
 const groups = new Map();
 const healthState = new HealthMonitor();
@@ -92,11 +93,12 @@ async function inspect(id, rows) {
   const group = groups.get(id);
   const processId = alive(group?.app) ? group.app.pid : null;
   const desired = current?.desired ?? null;
-  const health = healthState.describe(id, { desired, processId, invalid, inMaintenance: coordinator.inMaintenance(id),
+  const inMaintenance = coordinator.inMaintenance(id);
+  const health = healthState.describe(id, { desired, processId, invalid, inMaintenance: coordinator.blocksRouting(id),
     portOwnership: portOwnership(rows, registry.ports[id], processId),
     pointerMatches: Boolean(current && group?.active.buildId === current.active.buildId && group.active.generation === current.active.generation),
     recoveryReason: restoreState.holds(id) ? 'restoreRecoveryRequired' : transactions.blocksRuntime(id) ? 'versionRecoveryRequired' : null });
-  return { current, group, desired, processId, health,
+  return { current, group, desired, processId, health: { ...health, inMaintenance },
     target: health.routable && group?.release.gatewayPath === 1 && !coordinator.closing ? local(registry.ports[id]) : null };
 }
 
@@ -108,6 +110,7 @@ async function describe(id, rows) {
   const previous = current?.previous && await metadata(codeDir(id, current.previous.buildId)).catch(() => null);
   return {
     id, label: spec.label, url: local(port) + spec.page, port, ...health, routable: Boolean(target),
+    ...(trial && { trialVerification: trialChecks.get(id) ?? 'pending' }),
     desired, processId, active, previous: previous || null, startedAt: group?.startedAt || null,
     ...(id === 'camera' && { dependency: { id: 'go2rtc', port: registry.ports.go2rtc,
       version: registry.go2rtc.version, processId: alive(group?.engine) ? group.engine.pid : null,
@@ -117,7 +120,7 @@ async function describe(id, rows) {
 
 async function status() {
   const rows = await listeners().catch(() => null);
-  return { apiVersion: 1, platformBuildId, supervisorProcessId: process.pid, lan: lan.status(), automaticBackup: backupScheduler,
+  return { apiVersion: 1, platformBuildId, supervisorProcessId: process.pid, platformTrial: trial, lan: lan.status(), automaticBackup: backupScheduler,
     restoreRecovery: restoreState.report, restoreResumeFailures: restoreState.resumeFailures, versionRecovery: transactions.report,
     operationJournal: maintenance?.status() ?? 'journalUnavailable', eventJournal: eventJournal.report,
     apps: await Promise.all(ids.map(id => describe(id, rows))) };
@@ -164,9 +167,16 @@ async function stop(id) {
   const result = await stopGroup(id, group);
   groups.delete(id);
   healthState.forget(id);
-  if (result?.forced && group.release.gracefulStop === 1) await event(id, 'shutdown', 'forced').catch(() => {});
+  if (result?.forced && group.release.gracefulStop === 1) void event(id, 'shutdown', 'forced');
 }
 async function start(id, active, verified, config = registry, options = {}) {
+  if (!options.probe) {
+    const selected = await state(id);
+    const systemRestore = await restoreRecord(ids);
+    if (await platformIsTrial() || selected?.desired !== 'running' || selected.active.buildId !== active.buildId ||
+        selected.active.generation !== active.generation || (systemRestore && systemRestore.phase !== 'committed' &&
+          systemRestore.entries.some(entry => entry.id === id))) throw new Error('activationNotCommitted');
+  } else if (verified?.offlinePreflight !== 1) throw new Error('offlinePreflightRequired');
   const directory = codeDir(id, active.buildId);
   await recoverDirectory(directory, async path => (await verifyRelease(path, id)).buildId === active.buildId);
   const record = verified || await verifyRelease(directory, id);
@@ -198,7 +208,21 @@ async function start(id, active, verified, config = registry, options = {}) {
 
 async function supervisorTick() {
   let rows;
+  const online = [];
   for (const id of ids) {
+    if (coordinator.onlineMaintenance(id)) {
+      const group = groups.get(id);
+      if (!alive(group?.app)) continue;
+      online.push((async () => {
+        const owners = await (rows ??= listeners().catch(() => null));
+        if (!owners) return;
+        const result = await health(id, registry, group, owners);
+        if (groups.get(id) !== group || coordinator.blocksRouting(id)) return;
+        healthState.record(id, result);
+        await heartbeat(id, group);
+      })());
+      continue;
+    }
     if (!coordinator.canReconcile(id)) continue;
     void coordinator.run([id], 'reconcile', async () => {
       await transactions.check(id);
@@ -253,6 +277,19 @@ async function supervisorTick() {
       }
     }).catch(() => event(id, 'watchdog', 'reconcileFailed').catch(() => {}));
   }
+  await Promise.allSettled(online);
+}
+
+function verifyPlatformTrial() {
+  for (const id of ids) {
+    if (trialChecks.has(id)) continue;
+    trialChecks.set(id, 'checking');
+    void coordinator.run([id], 'reconcile', async () => {
+      const current = await state(id);
+      if (current?.desired === 'running') await lifecycle.verifyTrial(id, current.active);
+      trialChecks.set(id, 'verified');
+    }).catch(() => trialChecks.set(id, 'failed'));
+  }
 }
 
 async function scheduleBackup() {
@@ -292,7 +329,7 @@ async function restore(id, backupId, portable = false, disaster = false) {
   if (!safeId(backupId)) throw rejected('Invalid backup ID');
   if (id !== 'all') validate(id);
   return runMaintenance(id === 'all' ? ids : [id], 'restore', () => manageBackups(backups =>
-    restoreBackup(registry, backups, { id, backupId, portable, disaster }, lifecycle.transition, restoreState)));
+    restoreBackup(registry, backups, { id, backupId, portable, disaster }, lifecycle, restoreState)));
 }
 
 async function dispatch(command, args, mode) {
@@ -339,10 +376,11 @@ async function dispatch(command, args, mode) {
       try { await coordinator.waitForIdle(); }
       catch (error) { coordinator.cancelShutdown(); throw error; }
       lan.shutdown();
-      await eventJournal.flush();
       await Promise.allSettled(ids.map(stop));
+      const eventsPending = await eventJournal.drain();
+      if (eventsPending) process.stderr.write(`HomeHub shutdown: ${eventsPending} events could not be saved.\n`);
       setTimeout(() => process.exit(0), 120);
-      return { supervisor: false };
+      return { supervisor: false, ...(eventsPending && { eventsPending }) };
     case 'backup':
     case 'backup-portable':
       if (id !== 'all') validate(id);
@@ -388,7 +426,7 @@ async function checkMaintenanceJournal() {
 
 await init();
 await events();
-await restoreState.check(true);
+let restoreInitialized = false;
 try {
   automaticPolicy = backupPolicy(await optional(join(data, 'backup-policy.json'), null));
   if (automaticPolicy) backupScheduler = { status: 'waiting' };
@@ -396,8 +434,13 @@ try {
   backupScheduler = { status: 'invalidPolicy' };
   await event('system', 'backup-auto', 'invalidPolicy').catch(() => {});
 }
-await checkMaintenanceJournal();
-await Promise.all(ids.filter(id => !restoreState.holds(id)).map(id => transactions.check(id)));
+if (!trial) await checkMaintenanceJournal();
+async function initializeRecovery() {
+  await restoreState.check(true);
+  await Promise.all(ids.filter(id => !restoreState.holds(id)).map(id => transactions.check(id)));
+  restoreInitialized = true;
+}
+if (!trial) await initializeRecovery();
 const server = rpcServer(await token(), webToken, dispatch, reportFailure);
 await new Promise((resolve, reject) => {
   server.once('error', reject);
@@ -406,11 +449,16 @@ await new Promise((resolve, reject) => {
 while (true) {
   if (!coordinator.closing) {
     void lan.tick();
-    if (!await platformIsTrial() && restoreState.report.status === 'clear') void scheduleBackup();
-    if (!coordinator.closing) void restoreState.tick();
     void eventJournal.flush();
-    await checkMaintenanceJournal();
-    await supervisorTick().catch(() => {});
+    if (await platformIsTrial()) {
+      if (!coordinator.closing) verifyPlatformTrial();
+    } else {
+      if (!restoreInitialized) await initializeRecovery();
+      if (restoreState.report.status === 'clear') void scheduleBackup();
+      if (!coordinator.closing) void restoreState.tick();
+      await checkMaintenanceJournal();
+      await supervisorTick().catch(() => {});
+    }
   }
   await delay(2500);
 }

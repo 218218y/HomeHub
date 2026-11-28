@@ -12,6 +12,8 @@ test('maintenance reserves all of its components and remains independent of othe
   const wait = Promise.withResolvers();
   const write = operations.run(['hub', 'lighting'], 'backup', () => wait.promise);
   assert.equal(operations.inMaintenance('hub'), true);
+  assert.equal(operations.blocksRouting('hub'), false);
+  assert.equal(operations.onlineMaintenance('hub'), true);
   assert.equal(operations.canReconcile('lighting'), false);
   assert.equal(await operations.run(['switcher'], 'restart', async () => 'independent'), 'independent');
   await assert.rejects(operations.run(['camera', 'switcher'], 'restore', async () => assert.fail('overlap')), /Restore recovery/);
@@ -51,6 +53,22 @@ test('waiting maintenance reserves its entire group ahead of fresh reconciliatio
   await live;
   await assert.rejects(operations.run(['hub'], 'reconcile', async () => assert.fail()), /busy/);
   assert.equal(await maintenance, 'completed');
+});
+
+test('shutdown drains events immediately after a repaired journal without waiting for the retry interval', async () => {
+  let unavailable = true;
+  let stored = [];
+  const journal = new EventJournal({ async read() { return stored; },
+    async write(entries) { if (unavailable) throw new Error('locked'); stored = entries; } });
+  await journal.record('camera', 'update', 'ready');
+  unavailable = false;
+  await journal.record('camera', 'shutdown', 'forced');
+  assert.equal(stored.length, 0);
+  assert.equal(await journal.drain(), 0);
+  assert.deepEqual(stored.map(entry => entry.action), ['update', 'shutdown']);
+  unavailable = true;
+  await journal.record('hub', 'shutdown', 'forced');
+  assert.equal(await journal.drain(200), 1);
 });
 
 test('restore recovery retains known scope during an I/O failure and runs one retry at a time', async () => {

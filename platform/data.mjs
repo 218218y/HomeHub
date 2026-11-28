@@ -1,5 +1,5 @@
 import { constants, promises as fs } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { DatabaseSync, backup } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { exists } from './paths.mjs';
@@ -31,10 +31,19 @@ export async function snapshotData(spec, source, target) {
   }
 }
 
-export async function requireSnapshotFiles(spec, directory) {
+export async function validateSnapshot(spec, directory, validate) {
   for (const name of [spec.database, ...(spec.requiredPersistent || [])].filter(Boolean)) {
     if (!(await snapshotStat(join(directory, name)))?.isFile()) throw missingData('A required component file is missing after migration.');
   }
+  if (spec.database) {
+    try {
+      if (!databaseOk(join(directory, spec.database))) throw new Error('SQLite integrity check failed');
+    } catch (cause) {
+      throw Object.assign(new Error('The candidate SQLite database failed integrity validation.', { cause }),
+        { code: 'SNAPSHOT_CONTENT_INVALID', expose: true });
+    }
+  }
+  await validate?.(directory);
 }
 
 async function copySnapshot(spec, source, target) {
@@ -44,8 +53,10 @@ async function copySnapshot(spec, source, target) {
   const databasePath = spec.database && join(source, spec.database);
   const database = databasePath && await snapshotStat(databasePath);
   if (databasePath && !database?.isFile()) throw missingData('The required component database is missing or invalid.');
-  await fs.mkdir(target, { recursive: true });
-  const stage = await fs.mkdtemp(join(target, '.snapshot-'));
+  if (await snapshotStat(target)) throw new Error('Snapshot destination already exists');
+  await fs.mkdir(dirname(target), { recursive: true });
+  const stage = await fs.mkdtemp(join(dirname(target), '.snapshot-'));
+  let published = false;
   try {
     const before = await inventory(source, names);
     if ((spec.requiredPersistent || []).some(name => !before.some(item => item.name === name && !item.directory))) {
@@ -65,15 +76,15 @@ async function copySnapshot(spec, source, target) {
     }
     if (!sameInventory(after, await inventory(source, names)) || !sameFile(sourceInfo, await snapshotStat(source)) ||
         (database && !sameFile(database, await snapshotStat(databasePath)))) throw newSnapshotChange();
-    const items = await fs.readdir(stage);
-    for (const name of items) {
-      if (await exists(join(target, name))) throw new Error('Snapshot destination already has persistent data');
-    }
-    for (const name of items) await retryFileAccess(() => fs.rename(join(stage, name), join(target, name)));
+    if (await snapshotStat(target)) throw new Error('Snapshot destination already exists');
+    await retryFileAccess(() => fs.rename(stage, target));
+    published = true;
   } catch (error) {
     if (error.code === 'ENOENT') throw newSnapshotChange();
     throw error;
-  } finally { await fs.rm(stage, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 }); }
+  } finally {
+    if (!published) await fs.rm(stage, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 });
+  }
 }
 
 async function snapshotStat(path) {

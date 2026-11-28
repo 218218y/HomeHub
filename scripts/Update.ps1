@@ -56,7 +56,7 @@ try {
                         StartHomeHubSupervisor
                         $result = InvokeHomeHub 'update' @($id, $packages[$id]) | ConvertFrom-Json
                     }
-                    $results[$id] = if ($result.unchanged) { 'unchanged' } else { 'updated' }
+                    $results[$id] = if ($result.unchanged) { 'unchanged' } elseif ($result.restartPending) { 'restartPending' } else { 'updated' }
                 } catch { $results[$id] = 'failed'; throw }
             }
         }

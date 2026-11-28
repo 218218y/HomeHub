@@ -288,8 +288,9 @@ function UpdatePlatform {
         if ($next -eq $previous) { CopyLaunchers; return @{ unchanged = $true; buildId = $previous } }
         $candidate = Join-Path $InstallRoot "runtime/$next"
         $metadata = Get-Content -LiteralPath "$candidate/release.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-        if ($metadata.platformActivation -ne 1 -or !(Test-Path -LiteralPath "$candidate/HomeHub-Job.exe" -PathType Leaf)) {
-            throw 'This Platform package does not support transactional activation.'
+        if ($metadata.platformActivation -ne 1 -or $metadata.offlineComponentTrial -ne 1 -or
+            !(Test-Path -LiteralPath "$candidate/HomeHub-Job.exe" -PathType Leaf)) {
+            throw 'This Platform package does not support isolated transactional activation.'
         }
         StartHomeHubSupervisor
         $before = InvokeHomeHub 'status' | ConvertFrom-Json
@@ -301,14 +302,17 @@ function UpdatePlatform {
         WritePlatformRecord $PlatformTransaction (@{ format=1; previous=$previous; candidate=$next; started=[DateTime]::UtcNow.ToString('o') } | ConvertTo-Json -Compress)
         $trial = $null
         $committed = $false
+        $restartPending = $false
         try {
             InvokeHomeHub 'shutdown' | Out-Null
             InvokeHomeHub 'wait-exit' | Out-Null
             $trial = Start-Process -FilePath "$candidate/HomeHub.exe" -ArgumentList @('--trial',[string]$PID,[string]$ownerStart) `
                 -WorkingDirectory $candidate -WindowStyle Hidden -PassThru
-            WaitHomeHubComponents $candidate $next $before $trial
+            WaitHomeHubComponents $candidate $next $before $trial -Offline
             SelectPlatform $next
             $committed = $true
+            try { WaitHomeHubComponents $candidate $next $before $trial }
+            catch { $restartPending = $true; Write-Warning 'Platform was committed. One or more services are still resuming.' }
         } finally {
             try {
                 if (!$committed -and $trial -and !$trial.HasExited) {
@@ -323,23 +327,27 @@ function UpdatePlatform {
         }
         CopyLaunchers
         InstallHomeHubShortcut
-        return @{ buildId = $next; previous = $previous }
+        return @{ buildId = $next; previous = $previous; restartPending = $restartPending }
     }
 }
-function WaitHomeHubComponents([string]$Runtime, [string]$Build, $Before, [Diagnostics.Process]$Trial) {
+function WaitHomeHubComponents([string]$Runtime, [string]$Build, $Before, [Diagnostics.Process]$Trial, [switch]$Offline) {
     $deadline = [DateTime]::UtcNow.AddSeconds(80)
     $ready = 0
     do {
         if ($Trial.HasExited) { throw 'The candidate Platform stopped during verification.' }
         $status = try { InvokeHomeHub 'status' -Runtime $Runtime | ConvertFrom-Json } catch { $null }
+        if ($Offline -and ($status.apps | Where-Object trialVerification -eq 'failed')) {
+            throw 'A component failed isolated verification under the new Platform.'
+        }
         $pending = @($Before.apps | Where-Object { $_.desired } | Where-Object {
             $prior = $_
             $actual = $status.apps | Where-Object id -eq $prior.id
             !$actual -or $actual.desired -ne $prior.desired -or $actual.active.buildId -ne $prior.active.buildId -or
-                ($prior.desired -eq 'running' -and $actual.status -ne 'ready' -and
+                ($Offline -and $actual.trialVerification -ne 'verified') -or
+                (!$Offline -and $prior.desired -eq 'running' -and $actual.status -ne 'ready' -and
                     !($prior.id -eq 'camera' -and $actual.status -eq 'degraded' -and $actual.readiness -eq $true))
         })
-        if ($status.platformBuildId -eq $Build -and !$pending.Count -and
+        if ($status.platformBuildId -eq $Build -and $status.platformTrial -eq [bool]$Offline -and !$pending.Count -and
             (!($Before.lan.enabled -or $status.lan.enabled) -or $status.lan.listening)) {
             if (++$ready -ge 3) { return }
         } else { $ready = 0 }

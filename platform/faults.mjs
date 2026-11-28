@@ -9,6 +9,7 @@ const actions = new Set([
 ]);
 const codes = new Map([
   ['SNAPSHOT_CHANGED', 'snapshotChanged'], ['SNAPSHOT_SOURCE_INVALID', 'snapshotSourceInvalid'],
+  ['SNAPSHOT_CONTENT_INVALID', 'snapshotContentInvalid'],
   ['RELEASE_TRUST_FAILED', 'releaseTrustFailed'],
   ['DATA_SCHEMA_MISMATCH', 'dataSchemaMismatch'], ['BACKUP_STORAGE_UNAVAILABLE', 'backupStorageUnavailable'],
   ['EACCES', 'accessDenied'], ['EPERM', 'accessDenied'],

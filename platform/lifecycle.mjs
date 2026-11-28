@@ -4,10 +4,10 @@ import { codeDir, exists, generation } from './paths.mjs';
 import { trustedRelease as verifyRelease } from './release-trust.mjs';
 import { copyRelease, repairRelease } from './release-store.mjs';
 import { assertFree, isolatedRegistry } from './processes.mjs';
-import { legacySource, requireSnapshotFiles, snapshotData } from './data.mjs';
+import { legacySource, snapshotData, validateSnapshot } from './data.mjs';
 import { manageBackups } from './backup-store.mjs';
 import { dataLayout, generationSchema, migrationPlan, prepareGeneration, releaseDataSchema, requireDataSchema, requireGeneration } from './data-schema.mjs';
-import { dataMigrations } from './data-migrations.mjs';
+import * as schemaHooks from './data-migrations.mjs';
 import { event } from './events.mjs';
 import { metadata, save, state } from './state.mjs';
 import { rejected } from './operation-coordinator.mts';
@@ -41,6 +41,7 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
   }
 
   async function preflight(id, candidate, record) {
+    if (record.offlinePreflight !== 1) throw rejected('The selected build lacks isolated startup support. Choose a current package.');
     try { await start(id, candidate, record, await isolatedRegistry(registry, id), { probe: true }); }
     catch (error) {
       const reason = startupReason(error);
@@ -49,37 +50,58 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
     }
   }
 
+  async function resume(id, active, verified) {
+    healthState.clearFailure(id);
+    try { await start(id, active, verified, registry, { stable: true }); }
+    catch (error) {
+      healthState.fail(id, startupReason(error));
+      await event(id, 'activate', 'restartPending');
+      return false;
+    }
+    return true;
+  }
+
+  async function verifyTrial(id, active) {
+    const record = await verifyRelease(codeDir(id, active.buildId), id);
+    const source = generation(id, active.generation);
+    const candidate = { buildId: active.buildId, generation: idValue() };
+    const target = generation(id, candidate.generation);
+    const schema = releaseDataSchema(record);
+    await requireGeneration(source, record);
+    try {
+      await snapshotData(requireDataSchema(registry.apps[id], record), source, target);
+      await prepareGeneration(target, schema, schema);
+      await preflight(id, candidate, record);
+    } finally { await fs.rm(target, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 }); }
+  }
+
   async function transition(id, old, candidate, verified, snapshot, options = {}) {
     // The active pointer remains committed to the old build until the candidate has passed health validation.
+    if (verified.offlinePreflight !== 1) throw rejected('The selected build lacks isolated startup support. Choose a current package.');
     await transactions.begin(id, old?.active ?? null, candidate);
-    let started = false;
     let stopped = false;
+    const desired = old?.desired || options.desired || 'running';
     try {
       await stop(id);
       stopped = true;
       const target = generation(id, candidate.generation);
-      await fs.mkdir(target, { recursive: true });
       const spec = registry.apps[id];
       const targetLayout = requireDataSchema(spec, verified);
       const targetSchema = releaseDataSchema(verified);
       const sourceSchema = snapshot ? options.snapshotSchema ?? await generationSchema(snapshot) : targetSchema;
-      migrationPlan(sourceSchema, targetSchema, dataMigrations.get(id));
+      const migrations = schemaHooks.dataMigrations.get(id);
+      migrationPlan(sourceSchema, targetSchema, migrations);
       if (snapshot) {
         const sourceLayout = dataLayout(spec, sourceSchema);
         await snapshotData(options.sourceLayout?.(sourceLayout) ?? sourceLayout, snapshot, target);
-      }
+      } else await fs.mkdir(target, { recursive: true });
       if (options.prepare) await options.prepare(target);
-      await prepareGeneration(target, sourceSchema, targetSchema, dataMigrations.get(id),
-        snapshot ? directory => requireSnapshotFiles(targetLayout, directory) : undefined);
-      if (verified.offlinePreflight === 1) await preflight(id, candidate, verified);
-      const desired = old?.desired || options.desired || 'running';
-      if (desired === 'running') {
-        await start(id, candidate, verified, registry, { stable: Boolean(old) });
-        started = true;
-      }
+      const validate = schemaHooks.dataValidators?.get(id)?.get(targetSchema);
+      await prepareGeneration(target, sourceSchema, targetSchema, migrations,
+        snapshot ? directory => validateSnapshot(targetLayout, directory, validate) : validate);
+      await preflight(id, candidate, verified);
       await save(id, { active: candidate, previous: old?.active || null, desired });
     } catch (error) {
-      if (started) await stop(id);
       if (!options.systemRestore && stopped && old?.desired === 'running') {
         try { await start(id, old.active); }
         catch {
@@ -97,6 +119,7 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
     }
     await transactions.finish(id);
     healthState.clearFailure(id);
+    return !options.systemRestore && desired === 'running' ? { restartPending: !await resume(id, candidate, verified) } : { restartPending: false };
   }
 
   async function update(id, source, requireInstalled) {
@@ -116,9 +139,9 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
         requireDataSchema(registry.apps[id], sourceManifest);
         await requireGeneration(from, sourceManifest);
       }
-      migrationPlan(releaseDataSchema(sourceManifest), releaseDataSchema(record), dataMigrations.get(id));
+      migrationPlan(releaseDataSchema(sourceManifest), releaseDataSchema(record), schemaHooks.dataMigrations.get(id));
       const candidate = { buildId: record.buildId, generation: idValue() };
-      if (record.offlinePreflight !== 1 || current?.desired === 'running') {
+      if (current?.desired === 'running') {
         const smoke = { ...candidate, generation: idValue() };
         try {
           const folder = generation(id, smoke.generation);
@@ -129,9 +152,9 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
         }
         finally { await fs.rm(generation(id, smoke.generation), { recursive: true, force: true }); }
       }
-      await transition(id, current, candidate, record, from);
-      await event(id, current ? 'update' : 'install', 'ready');
-      return { version: record.version, buildId: record.buildId };
+      const { restartPending } = await transition(id, current, candidate, record, from);
+      await event(id, current ? 'update' : 'install', restartPending ? 'restartPending' : 'ready');
+      return { version: record.version, buildId: record.buildId, ...(restartPending && { restartPending }) };
     });
   }
 
@@ -181,9 +204,9 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
       const source = generation(id, snapshot.generation);
       await requireGeneration(source, record);
       const point = await manageBackups(backups => backups.create(registry, [id]));
-      await transition(id, current, candidate, record, source);
-      await event(id, 'rollback', 'ready');
-      return { version: record.version, buildId: record.buildId, safetyBackupId: point.id };
+      const { restartPending } = await transition(id, current, candidate, record, source);
+      await event(id, 'rollback', restartPending ? 'restartPending' : 'ready');
+      return { version: record.version, buildId: record.buildId, safetyBackupId: point.id, ...(restartPending && { restartPending }) };
     });
   }
 
@@ -214,15 +237,15 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
           .catch(() => { throw rejected('The Dreame vault requires the original Windows account.'); });
       }
       const prepare = id === 'camera' ? target => fs.copyFile(resolve(engineConfig), join(target, 'go2rtc.yaml')) : null;
-      await transition(id, null, { buildId: verified.buildId, generation: idValue() }, verified, source, {
+      const { restartPending } = await transition(id, null, { buildId: verified.buildId, generation: idValue() }, verified, source, {
         prepare, snapshotSchema: 1,
         ...(id === 'camera' && { sourceLayout: spec => ({ ...spec,
           requiredPersistent: spec.requiredPersistent?.filter(name => name !== 'go2rtc.yaml') }) }),
       });
-      await event(id, 'migrate', 'ready');
-      return { id, version: verified.version };
+      await event(id, 'migrate', restartPending ? 'restartPending' : 'ready');
+      return { id, version: verified.version, ...(restartPending && { restartPending }) };
     });
   }
 
-  return { repair, transition, update, change, rollback, migrate };
+  return { repair, transition, update, change, rollback, migrate, resume, verifyTrial };
 }

@@ -8,7 +8,7 @@ import { automaticBackups, backupPolicy, pruneAutomatic } from '../platform/back
 import { exportBackup, importBackup } from '../platform/backup-export.mjs';
 import { seal } from '../platform/integrity.mjs';
 import { operations } from '../platform/operations.mjs';
-import { snapshotData } from '../platform/data.mjs';
+import { snapshotData, validateSnapshot } from '../platform/data.mjs';
 import { generationSchema, prepareGeneration, requireDataSchema, requireGeneration } from '../platform/data-schema.mjs';
 import { recoveryDecision } from '../platform/health-monitor.mts';
 import { fault, faults, publicFault, recordFault } from '../platform/faults.mjs';
@@ -149,7 +149,7 @@ test('snapshot retries a mid-copy edit and refuses to publish a persistently cha
   continuous = true;
   const incomplete = join(root, 'incomplete');
   await assert.rejects(snapshotData(spec, source, incomplete), { code: 'SNAPSHOT_CHANGED' });
-  assert.deepEqual(await fs.readdir(incomplete), []);
+  await assert.rejects(fs.access(incomplete), { code: 'ENOENT' });
 });
 
 test('snapshot publishes the staged files after a transient Windows access denial', async t => {
@@ -193,7 +193,7 @@ test('snapshot refuses missing, inaccessible, or non-file required component dat
     ? Promise.reject(Object.assign(new Error('denied'), { code: 'EACCES' })) : stat(file, ...args));
   await assert.rejects(run(), { code: 'EACCES' });
   denied.mock.restore();
-  assert.deepEqual(await fs.readdir(target), []);
+  await assert.rejects(fs.access(target), { code: 'ENOENT' });
   await run();
   assert.deepEqual((await fs.readdir(target)).sort(), ['config.json', 'state.sqlite']);
 });
@@ -203,6 +203,31 @@ test('data schema gate keeps old schema-one backups available and rejects an unk
   assert.equal(requireDataSchema(registry, {}, { dataSchema: 1 }), registry);
   assert.throws(() => requireDataSchema(registry, { dataSchema: 2 }), { code: 'DATA_SCHEMA_MISMATCH' });
   assert.throws(() => requireDataSchema({ dataSchema: 2 }, {}, { dataSchema: 2 }), { code: 'DATA_SCHEMA_MISMATCH' });
+});
+
+test('an access failure publishing a multi-file snapshot leaves the target absent', async t => {
+  const workspace = await testWorkspace(t, 'maintenance');
+  const source = join(workspace, 'source');
+  const target = join(workspace, 'snapshot');
+  await fs.mkdir(source);
+  await fs.writeFile(join(source, 'a.json'), '{}');
+  await fs.writeFile(join(source, 'b.json'), '{}');
+  t.mock.method(fs, 'rename', async (stage, destination) => {
+    assert.equal(destination, target);
+    assert.deepEqual((await fs.readdir(stage)).sort(), ['a.json', 'b.json']);
+    throw Object.assign(new Error('Windows refused the directory move'), { code: 'EACCES' });
+  });
+  await assert.rejects(snapshotData({ persistent: ['a.json', 'b.json'] }, source, target), { code: 'EACCES' });
+  assert.deepEqual(await fs.readdir(workspace), ['source']);
+});
+
+test('migration cannot seal a candidate containing an invalid SQLite database', async t => {
+  const folder = await testWorkspace(t, 'maintenance');
+  const name = 'data.sqlite3';
+  const migrations = new Map([[1, directory => fs.writeFile(join(directory, name), 'invalid database')]]);
+  await assert.rejects(prepareGeneration(folder, 1, 2, migrations, path => validateSnapshot({ database: name }, path)),
+    { code: 'SNAPSHOT_CONTENT_INVALID' });
+  assert.equal(await generationSchema(folder), 1);
 });
 
 test('numbered migrations operate on a candidate and record the version only after success', async t => {

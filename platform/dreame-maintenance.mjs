@@ -31,7 +31,7 @@ export async function dreameShortcuts(sourceId, runMaintenance, transition) {
     if (!source || !current) throw rejected('Select an older Dreame generation containing shortcuts');
     const verified = await verifyRelease(codeDir('dreame', current.active.buildId), 'dreame');
     let recovered = 0;
-    await transition('dreame', current, { ...current.active, generation: crypto.randomUUID().replaceAll('-', '') }, verified,
+    const { restartPending } = await transition('dreame', current, { ...current.active, generation: crypto.randomUUID().replaceAll('-', '') }, verified,
       generation('dreame', current.active.generation), {
         prepare: async target => {
           recovered = await recoverShortcuts(source.directory, target, source.files);
@@ -39,6 +39,6 @@ export async function dreameShortcuts(sourceId, runMaintenance, transition) {
         },
       });
     await event('dreame', 'shortcuts', 'recovered');
-    return { recovered };
+    return { recovered, ...(restartPending && { restartPending }) };
   });
 }

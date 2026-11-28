@@ -1,5 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 
+const onlineActions = new Set(['backup', 'backup-auto']);
+
 export function rejected(message: string): Error & { expose: true } {
   return Object.assign(new Error(message), { expose: true as const });
 }
@@ -23,6 +25,16 @@ export class OperationCoordinator {
   inMaintenance(component: string): boolean {
     const owner = this.#owners.get(component);
     return owner !== undefined && owner !== 'reconcile';
+  }
+
+  blocksRouting(component: string): boolean {
+    const owner = this.#owners.get(component);
+    return owner !== undefined && owner !== 'reconcile' && !onlineActions.has(owner);
+  }
+
+  onlineMaintenance(component: string): boolean {
+    const owner = this.#owners.get(component);
+    return owner !== undefined && onlineActions.has(owner);
   }
 
   canReconcile(component: string): boolean {
