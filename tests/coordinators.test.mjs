@@ -5,6 +5,16 @@ import { applicationHealth, HealthMonitor, portOwnership } from '../platform/hea
 import { OperationCoordinator } from '../platform/operation-coordinator.mts';
 import { RestoreCoordinator } from '../platform/restore-coordinator.mts';
 import { TransactionManager } from '../platform/transaction-manager.mts';
+import { isComponentState, sameVersion } from '../platform/component-state.mts';
+
+test('component state uses the same version pointer at activation and recovery boundaries', () => {
+  const active = { buildId: 'a'.repeat(32), generation: 'b'.repeat(32) };
+  assert.equal(isComponentState({ active, previous: null, desired: 'running' }), true);
+  assert.equal(isComponentState({ active, previous: { ...active, generation: '../old' }, desired: 'running' }), false);
+  assert.equal(isComponentState({ active, previous: null, desired: 'unknown' }), false);
+  assert.equal(sameVersion(active, { ...active }), true);
+  assert.equal(sameVersion(active, { ...active, generation: 'c'.repeat(32) }), false);
+});
 
 test('maintenance reserves all of its components and remains independent of other components', async () => {
   const held = new Set(['camera']);

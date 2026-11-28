@@ -1,0 +1,34 @@
+{
+  "platform": {
+    "tests/coordinators.test.mjs": ["shutdown drains events immediately after a repaired journal without waiting for the retry interval"],
+    "tests/distribution-trust.test.mjs": ["Windows publisher trust verifies ZIP and component manifests in their own signing domains"],
+    "tests/gateway.test.mjs": ["HTTPS portal isolates permissions, relays streams, and revokes open connections"],
+    "tests/maintenance.test.mjs": ["an access failure publishing a multi-file snapshot leaves the target absent", "migration cannot seal a candidate containing an invalid SQLite database"],
+    "tests/release-store.test.mjs": [],
+    "tests/updater-source.test.mjs": [],
+    "tests/workspace-storage.test.mjs": [],
+    "tests/build-evidence.test.mjs": []
+  },
+  "camera": {
+    "apps/camera/tests/archive-files.test.mjs": [],
+    "apps/camera/tests/archive-output.test.mjs": [],
+    "apps/camera/tests/camera-addresses.test.mjs": ["both lenses are validated before a change and restored when a producer update fails"],
+    "apps/camera/tests/live-network.test.mjs": ["checks for both lenses share one probe and recover when the Windows profile changes"]
+  },
+  "lifecycle": {
+    "tests/lifecycle.test.mjs": [
+      "packaged publisher policy covers install, update, repair, rollback and portable restore",
+      "install, identify and link all packaged components",
+      "open all five packaged applications through one authenticated HTTPS origin",
+      "update one component, snapshot SQLite with WAL, roll back and restore",
+      "restore restores each original state if a later component fails",
+      "commit a verified Platform, refresh legacy entry points and keep component intent",
+      "keep and restart the committed Platform when the update owner is terminated during a live trial",
+      "committed updates and backups succeed through a locked version journal and a damaged event journal",
+      "mixed schema components can be updated, backed up, rolled back and restored"
+    ]
+  },
+  "setup": {
+    "tests/setup.test.mjs": ["self-contained installer, local ZIP update, matching-build repair and offline uninstall"]
+  }
+}

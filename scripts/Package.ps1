@@ -54,11 +54,6 @@ try {
             if ((Test-Path -LiteralPath "$manifestPath.p7s" -PathType Leaf) -ne [bool]$certificate) {
                 throw "Build $id again using the requested signing mode."
             }
-            if ($id -in 'platform','camera') {
-                $reportPath = "$bundle/artifacts/$name/test-results.json"
-                if (!(Test-Path -LiteralPath $reportPath -PathType Leaf) -or
-                    (FileDigest $reportPath) -ne $evidence.report.sha256) { throw "Rebuild $id with its verified test report." }
-            }
             if ($id -eq 'platform') {
                 VerifyPlatform "$bundle/artifacts/$name" $publisherPin | Out-Null
                 $verifyNode = "$bundle/artifacts/$name/node.exe"
@@ -67,6 +62,16 @@ try {
                 ConfirmHomeHubPublisher $manifestPath (FileDigest $manifestPath) $publisherPin
                 & $verifyNode --no-warnings "$RootDirectory/platform/verify-package.mjs" "$bundle/artifacts/$name" $id --build-integrity
                 if ($LASTEXITCODE) { throw "Package validation failed for $id." }
+            }
+            if ($id -in 'platform','camera') {
+                $reportPath = "$bundle/artifacts/$name/test-results.json"
+                if (!(Test-Path -LiteralPath $reportPath -PathType Leaf) -or $evidence.report.format -ne 2) {
+                    throw "Rebuild $id with its verified test report."
+                }
+                $report = & $verifyNode "$RootDirectory/platform/build-evidence.mjs" --test-report $reportPath $id | ConvertFrom-Json
+                if ($LASTEXITCODE -or $report.sha256 -cne $evidence.report.sha256 -or $evidence.report.suite -cne $id) {
+                    throw "The verified test report for $id does not match the manifest."
+                }
             }
             if ($certificate) { $componentSignatures["$manifestPath.p7s"] = [IO.File]::ReadAllBytes("$manifestPath.p7s") }
         }
@@ -93,8 +98,8 @@ try {
     } finally {
         foreach ($signature in $componentSignatures.Keys) { [IO.File]::WriteAllBytes($signature, $componentSignatures[$signature]) }
     }
-    $lifecycleReport = & $verifyNode $evidenceTool --test-report "$bundle/lifecycle-results.json" | ConvertFrom-Json
-    if ($LASTEXITCODE -or $lifecycleReport.counts.skipped -or $lifecycleReport.counts.todo) { throw 'Distribution lifecycle results are incomplete.' }
+    $lifecycleReport = & $verifyNode $evidenceTool --test-report "$bundle/lifecycle-results.json" lifecycle | ConvertFrom-Json
+    if ($LASTEXITCODE) { throw 'Distribution lifecycle results are incomplete.' }
     $record = [ordered]@{ format=1; build="$stamp-$unique"; lifecycle='passed'; installerSource=$installerSource;
         lifecycleReport=$lifecycleReport; components=$components }
     [IO.File]::WriteAllText((Join-Path $bundle 'build-verification.json'), ($record | ConvertTo-Json -Depth 10))
@@ -122,8 +127,8 @@ try {
     } finally {
         foreach ($key in $oldSetupEnvironment.Keys) { [Environment]::SetEnvironmentVariable($key, $oldSetupEnvironment[$key], 'Process') }
     }
-    $setupReport = & $verifyNode $evidenceTool --test-report $setupReportPath | ConvertFrom-Json
-    if ($LASTEXITCODE -or $setupReport.counts.skipped -or $setupReport.counts.todo) { throw 'Setup results are incomplete.' }
+    $setupReport = & $verifyNode $evidenceTool --test-report $setupReportPath setup | ConvertFrom-Json
+    if ($LASTEXITCODE) { throw 'Setup results are incomplete.' }
     $setupHash = (FileDigest $candidate).ToLowerInvariant()
     [IO.File]::WriteAllText("$candidate.sha256", "$setupHash  HomeHub-Setup.exe" + [Environment]::NewLine)
     if ($TestCleanWindows) {

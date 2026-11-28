@@ -4,6 +4,7 @@ import { isAbsolute, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeAtomicJson } from './atomic-json.mjs';
 import { validComponentSchema } from './schema-contract.mts';
+export { stateId as safeId } from './component-state.mts';
 
 export const runtime = fileURLToPath(new URL('.', import.meta.url));
 export const install = resolve(process.env.HOMEHUB_INSTALL || join(process.env.LOCALAPPDATA, 'Programs', 'HomeHub'));
@@ -39,7 +40,6 @@ export async function registry() {
 export const codeDir = (id, build) => join(install, 'releases', id, build);
 export const generation = (id, name) => join(data, 'apps', id, name);
 export const local = port => 'http://127.0.0.1:' + port;
-export const safeId = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
 export async function ffprobePath() {
   if (process.env.CAMERA_FFPROBE) return process.env.CAMERA_FFPROBE;
   const pinned = join(runtime, 'ffprobe.exe');

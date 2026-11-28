@@ -39,7 +39,7 @@ foreach ($id in $targets) {
                 if ($LASTEXITCODE) { throw 'Platform strict type check failed.' }
                 & $NodeBinary --test @nodeReport "$root/tests/gateway.test.mjs" "$root/tests/maintenance.test.mjs" `
                     "$root/tests/workspace-storage.test.mjs" "$root/tests/updater-source.test.mjs" "$root/tests/distribution-trust.test.mjs" `
-                    "$root/tests/coordinators.test.mjs" "$root/tests/release-store.test.mjs"
+                    "$root/tests/coordinators.test.mjs" "$root/tests/release-store.test.mjs" "$root/tests/build-evidence.test.mjs"
                 if ($LASTEXITCODE) { throw 'Platform behavior tests failed.' }
             }
         }

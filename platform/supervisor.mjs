@@ -21,6 +21,7 @@ import { restoreBackup } from './restore-service.mjs';
 import { processEvents } from './diagnostics.mjs';
 import { fault, faults, publicFault, recordFault } from './faults.mjs';
 import { HealthMonitor, portOwnership, recoveryDecision } from './health-monitor.mts';
+import { sameVersion } from './component-state.mts';
 import { OperationCoordinator, rejected } from './operation-coordinator.mts';
 import { RestoreCoordinator } from './restore-coordinator.mts';
 import { TransactionManager } from './transaction-manager.mts';
@@ -96,7 +97,7 @@ async function inspect(id, rows) {
   const inMaintenance = coordinator.inMaintenance(id);
   const health = healthState.describe(id, { desired, processId, invalid, inMaintenance: coordinator.blocksRouting(id),
     portOwnership: portOwnership(rows, registry.ports[id], processId),
-    pointerMatches: Boolean(current && group?.active.buildId === current.active.buildId && group.active.generation === current.active.generation),
+    pointerMatches: Boolean(current && sameVersion(group?.active, current.active)),
     recoveryReason: restoreState.holds(id) ? 'restoreRecoveryRequired' : transactions.blocksRuntime(id) ? 'versionRecoveryRequired' : null });
   return { current, group, desired, processId, health: { ...health, inMaintenance },
     target: health.routable && group?.release.gatewayPath === 1 && !coordinator.closing ? local(registry.ports[id]) : null };
@@ -173,8 +174,8 @@ async function start(id, active, verified, config = registry, options = {}) {
   if (!options.probe) {
     const selected = await state(id);
     const systemRestore = await restoreRecord(ids);
-    if (await platformIsTrial() || selected?.desired !== 'running' || selected.active.buildId !== active.buildId ||
-        selected.active.generation !== active.generation || (systemRestore && systemRestore.phase !== 'committed' &&
+    if (await platformIsTrial() || selected?.desired !== 'running' || !sameVersion(selected.active, active) ||
+        (systemRestore && systemRestore.phase !== 'committed' &&
           systemRestore.entries.some(entry => entry.id === id))) throw new Error('activationNotCommitted');
   } else if (verified?.offlinePreflight !== 1) throw new Error('offlinePreflightRequired');
   const directory = codeDir(id, active.buildId);
@@ -232,8 +233,7 @@ async function supervisorTick() {
       }
       const current = await state(id);
       const group = groups.get(id);
-      if (group && (current?.desired !== 'running' || group.active.buildId !== current.active.buildId ||
-          group.active.generation !== current.active.generation)) {
+      if (group && (current?.desired !== 'running' || !sameVersion(group.active, current.active))) {
         await stop(id);
         return;
       }

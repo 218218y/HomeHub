@@ -14,7 +14,7 @@ if (!suites.length || JSON.stringify(current) !== JSON.stringify(recorded)) {
 }
 const verification = { format: 1, runId: buildId, status: 'passed', suites, sourceSha256: current.sourceSha256,
   node: process.version, ...(process.env.GITHUB_RUN_ID && { ciRun: process.env.GITHUB_RUN_ID }) };
-if (id === 'platform' || id === 'camera') verification.report = await testEvidence(join(target, 'test-results.json'));
+if (id === 'platform' || id === 'camera') verification.report = await testEvidence(join(target, 'test-results.json'), id);
 await seal(target, {
   id, version, buildId, apiVersion: 1, builtAt: new Date().toISOString(), testsPassed: verification.status === 'passed',
   commit: current.commit, dirty: current.dirty, verification,

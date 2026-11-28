@@ -1,7 +1,8 @@
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
-import { read, safeId, stateDir, write } from './paths.mjs';
-import { endTransaction, save, state, validateState } from './state.mjs';
+import { read, stateDir, write } from './paths.mjs';
+import { endTransaction, save, state } from './state.mjs';
+import { isComponentState, isVersionPointer, sameVersion } from './component-state.mts';
 
 const journal = join(stateDir, 'system-restore.json');
 export const finishRestore = () => fs.rm(journal, { force: true });
@@ -29,8 +30,7 @@ export async function restoreRecord(components) {
   if (!(record?.format === 1 || (record?.format === 2 && ['applying', 'committed'].includes(record.phase))) ||
       !Array.isArray(record.entries) || !record.entries.length ||
       new Set(record.entries.map(entry => entry?.id)).size !== record.entries.length ||
-      record.entries.some(entry => !components.includes(entry?.id) || !safeId(entry.candidate?.buildId) ||
-        !safeId(entry.candidate?.generation) || !validateState(entry.before) ||
+      record.entries.some(entry => !components.includes(entry?.id) || !isVersionPointer(entry.candidate) || !isComponentState(entry.before) ||
         (entry.holdOriginal !== undefined && entry.holdOriginal !== true))) throw new Error('Invalid interrupted restore journal.');
   return record;
 }
@@ -39,7 +39,7 @@ export async function recoverRestore(record, stop) {
   if (record.format === 2 && record.phase === 'committed') {
     for (const { id, candidate } of record.entries) {
       const current = await state(id);
-      if (current?.active.buildId !== candidate.buildId || current.active.generation !== candidate.generation) {
+      if (!sameVersion(current?.active, candidate)) {
         throw new Error('Committed restore pointer is inconsistent.');
       }
       await endTransaction(id);
@@ -51,10 +51,9 @@ export async function recoverRestore(record, stop) {
   const changes = [];
   for (const { id, candidate, before, holdOriginal } of record.entries) {
     const current = await state(id);
-    if (current?.active?.generation === candidate.generation && current.active.buildId === candidate.buildId) {
+    if (sameVersion(current?.active, candidate)) {
       changes.push({ id, before, holdOriginal });
-    } else if ((current?.active?.generation ?? null) !== (before?.active?.generation ?? null) ||
-      (current?.active?.buildId ?? null) !== (before?.active?.buildId ?? null)) throw new Error('Restore state changed unexpectedly.');
+    } else if (!sameVersion(current?.active, before?.active)) throw new Error('Restore state changed unexpectedly.');
     else if (holdOriginal && current?.desired === 'running') changes.push({ id, before, holdOriginal });
   }
   // A failed state write leaves the journal intact. The next attempt accepts

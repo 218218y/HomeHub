@@ -40,6 +40,7 @@ function render(app) {
   if (app.processId) info(details, 'מזהה תהליך', String(app.processId), true);
   if (app.startedAt) info(details, 'הופעל', date(app.startedAt));
   if (app.checkedAt) info(details, 'נבדק', date(app.checkedAt));
+  if (app.inMaintenance && app.status !== 'maintenance') info(details, 'תחזוקה', 'פעולה מתבצעת');
   if (app.reason) info(details, 'סיבה', {
     portConflict: 'הפורט בשימוש', healthUnavailable: 'בדיקת הבריאות אינה זמינה',
     listenerNotOwned: 'בעלות על הפורט טרם אומתה', healthIdentityMismatch: 'זהות הגרסה אינה תואמת',
@@ -63,7 +64,7 @@ function render(app) {
     button.hidden = app.id === 'hub';
     const allowed = { start: app.desired === 'stopped', stop: app.desired === 'running',
       restart: app.desired === 'running', rollback: Boolean(app.previous) };
-    button.disabled = !app.active || ['maintenance', 'conflict'].includes(app.status) ||
+    button.disabled = !app.active || app.inMaintenance || ['maintenance', 'conflict'].includes(app.status) ||
       busy.has(app.id) || !allowed[button.dataset.action];
   }
 }
@@ -105,7 +106,7 @@ function backupEntry(entry) {
     button.type = 'button';
     button.className = 'button';
     button.textContent = 'שחזר ' + app.label;
-    button.disabled = busy.has(app.id) || ['maintenance', 'conflict'].includes(app.status);
+    button.disabled = busy.has(app.id) || app.inMaintenance || ['maintenance', 'conflict'].includes(app.status);
     button.addEventListener('click', () => {
       if (!confirm('לשחזר את ' + app.label + ' לגרסה ולנתונים שבגיבוי?')) return;
       button.disabled = true;

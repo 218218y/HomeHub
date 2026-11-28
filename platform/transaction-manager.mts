@@ -1,7 +1,5 @@
-export interface VersionPointer {
-  buildId: string;
-  generation: string;
-}
+import { isVersionPointer, sameVersion } from './component-state.mts';
+import type { VersionPointer } from './component-state.mts';
 
 interface TransitionRecord {
   from: VersionPointer | null;
@@ -20,22 +18,11 @@ interface TransitionStorage {
   report(id: string, outcome: TransitionOutcome): Promise<void>;
 }
 
-const key = /^[a-f0-9]{32}$/;
-function isPointer(value: unknown): value is VersionPointer {
-  return typeof value === 'object' && value !== null &&
-    'buildId' in value && typeof value.buildId === 'string' && key.test(value.buildId) &&
-    'generation' in value && typeof value.generation === 'string' && key.test(value.generation);
-}
-
 function isTransition(value: unknown): value is TransitionRecord {
   return typeof value === 'object' && value !== null &&
-    'from' in value && (value.from === null || isPointer(value.from)) &&
-    'candidate' in value && isPointer(value.candidate) && 'at' in value &&
+    'from' in value && (value.from === null || isVersionPointer(value.from)) &&
+    'candidate' in value && isVersionPointer(value.candidate) && 'at' in value &&
     typeof value.at === 'string' && Number.isFinite(Date.parse(value.at));
-}
-
-function same(left: VersionPointer | null, right: VersionPointer | null): boolean {
-  return left?.buildId === right?.buildId && left?.generation === right?.generation;
 }
 
 export class TransactionManager {
@@ -77,8 +64,8 @@ export class TransactionManager {
       }
       if (!isTransition(record)) throw new Error('Invalid version transaction');
       const active = await this.#storage.active(id);
-      if (same(active, record.candidate)) outcome = 'commitRecovered';
-      else if (same(active, record.from)) outcome = 'previousStateKept';
+      if (sameVersion(active, record.candidate)) outcome = 'commitRecovered';
+      else if (sameVersion(active, record.from)) outcome = 'previousStateKept';
       else {
         this.#issues.set(id, 'pointerMismatch');
         return 'pointerMismatch';

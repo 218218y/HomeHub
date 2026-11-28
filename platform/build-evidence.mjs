@@ -27,18 +27,45 @@ export async function sourceEvidence() {
   return { commit, dirty: Boolean(status), sourceSha256: hash.digest('hex') };
 }
 
-export async function testEvidence(path) {
-  const report = JSON.parse(await fs.readFile(path, 'utf8'));
+const cases = JSON.parse(await fs.readFile(new URL('../scripts/test-suites.json', import.meta.url), 'utf8'));
+
+export function validateTestReport(report, suite, version = process.version) {
   const counts = report?.counts;
-  if (report?.format !== 1 || report.tool !== 'node:test' || report.success !== true || !counts ||
-      counts.failed !== 0 || counts.cancelled !== 0 || !(counts.passed > 0) || !(report.durationMs >= 0) ||
-      !['tests', 'passed', 'failed', 'cancelled', 'skipped', 'todo'].every(key => Number.isSafeInteger(counts[key]) && counts[key] >= 0)) {
-    throw new Error('Missing or unsuccessful Node test results.');
+  if (!Object.hasOwn(cases, suite)) throw new Error('Unknown release test suite.');
+  if (report?.format !== 2 || report.tool !== 'node:test' || report.version !== version || report.success !== true || !counts ||
+      !Number.isSafeInteger(counts.passed) || counts.passed < 1 || counts.tests !== counts.passed ||
+      ['failed', 'cancelled', 'skipped', 'todo'].some(key => counts[key] !== 0) ||
+      !Number.isFinite(report.durationMs) || report.durationMs < 0 ||
+      !Array.isArray(report.passed) || report.passed.length !== counts.passed) {
+    throw new Error('Missing, skipped, or unsuccessful Node test results.');
   }
-  return { ...report, sha256: await sha256(path) };
+  const identified = new Map();
+  for (const entry of report.passed) {
+    if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== 'string' || typeof entry[1] !== 'string' ||
+        !/^(?:[\w.-]+\/)+[\w.-]+\.test\.mjs$/.test(entry[0]) || entry[0].split('/').some(part => part === '..' || part === '.') || !entry[1]) {
+      throw new Error('Invalid Node test identity.');
+    }
+    const [file, name] = entry;
+    if (!identified.has(file)) identified.set(file, new Set());
+    const names = identified.get(file);
+    if (names.has(name)) throw new Error('Duplicate Node test identity.');
+    names.add(name);
+  }
+  for (const [file, required] of Object.entries(cases[suite])) {
+    const found = identified.get(file);
+    if (!found || required.some(name => !found.has(name))) throw new Error(`Required ${suite} test missing from ${file}.`);
+  }
+}
+
+export async function testEvidence(path, suite) {
+  const bytes = await fs.readFile(path);
+  const report = JSON.parse(bytes);
+  validateTestReport(report, suite);
+  const { format, tool, version, counts, durationMs, success } = report;
+  return { format, suite, tool, version, counts, durationMs, success, sha256: createHash('sha256').update(bytes).digest('hex') };
 }
 
 if (import.meta.main) {
-  if (process.argv[2] === '--test-report') console.log(JSON.stringify(await testEvidence(process.argv[3])));
+  if (process.argv[2] === '--test-report') console.log(JSON.stringify(await testEvidence(process.argv[3], process.argv[4])));
   else await fs.writeFile(process.argv[2], JSON.stringify(await sourceEvidence()), { flag: 'wx' });
 }

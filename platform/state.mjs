@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
-import { stateDir, optional, read, safeId, write } from './paths.mjs';
+import { stateDir, optional, read, write } from './paths.mjs';
+import { isComponentState } from './component-state.mts';
 
 export const tokenFile = join(stateDir, 'operator.token');
 
@@ -17,12 +18,9 @@ export async function token() {
   if (!/^[a-f0-9]{64}$/.test(value)) throw new Error('Invalid operator token');
   return value;
 }
-const validRecord = record => record && safeId(record.buildId) && safeId(record.generation);
-export const validateState = value => value === null || Boolean(value && validRecord(value.active) &&
-  (value.previous === null || validRecord(value.previous)) && ['running', 'stopped'].includes(value.desired));
 export async function state(id) {
   const value = await optional(join(stateDir, id + '.json'), null);
-  if (!validateState(value)) throw new Error('Invalid component state');
+  if (!isComponentState(value)) throw new Error('Invalid component state');
   return value;
 }
 export const save = (id, config) => write(join(stateDir, id + '.json'), config);
