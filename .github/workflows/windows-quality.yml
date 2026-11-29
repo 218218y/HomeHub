@@ -50,7 +50,7 @@ jobs:
           node ./platform/build-evidence.mjs --test-report "${{ runner.temp }}/homehub-platform.json" platform
       - name: Hub syntax, types and frontend bundle
         run: ./scripts/Test.ps1 -Component hub
-      - name: Lighting and Switcher browser contracts
+      - name: Lighting, Switcher and Camera browser contracts
         run: |
           npm.cmd --prefix apps/dreame ci --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

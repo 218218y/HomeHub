@@ -372,3 +372,4 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
 }
+.camera-theme-slot { display: contents; }

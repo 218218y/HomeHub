@@ -9,7 +9,7 @@ import { databaseOk, legacySource } from './data.mjs';
 import { listeners } from './processes.mjs';
 import { init, state, token } from './state.mts';
 import { events } from './events.mjs';
-import { rpc } from './rpc.mjs';
+import { rpc } from './rpc.mts';
 import { processEvents } from './diagnostics.mjs';
 import { faults } from './faults.mjs';
 import { manageBackups } from './backup-store.mjs';

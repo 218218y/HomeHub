@@ -56,6 +56,7 @@ foreach ($id in $targets) {
             }
         }
         'camera' {
+            & "$PSScriptRoot/Build-DeviceWeb.ps1" -Component camera -OutputDirectory "$source/.web"
             & $NodeBinary --test @nodeReport "$source/tests/*.test.mjs"
             if ($LASTEXITCODE) { throw 'Camera JavaScript tests failed.' }
             $scratch = Join-Path "$root/.test-state" ('go-' + [guid]::NewGuid().ToString('N'))

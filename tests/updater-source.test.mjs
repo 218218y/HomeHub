@@ -66,4 +66,7 @@ test('changed updates compare committed source with each installed build', {
   await fs.unlink(join(root, 'shared', 'ui', 'react', 'device-ui.tsx'));
   await file(join(root, 'shared', 'ui', 'react', 'device-client.ts'), 'export {};');
   assert.deepEqual(await affected('-Since', current), ['hub', 'camera', 'dreame', 'climate', 'lighting', 'switcher']);
+  await fs.unlink(join(root, 'shared', 'ui', 'react', 'device-client.ts'));
+  await file(join(root, 'scripts', 'build-device-web.mjs'), 'export {};');
+  assert.deepEqual(await affected('-Since', current), ['camera', 'lighting', 'switcher']);
 });

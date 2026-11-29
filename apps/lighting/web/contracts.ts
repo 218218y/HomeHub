@@ -1,4 +1,5 @@
-import { appMount, applicationSocket, array, bool, decode, deviceClient, nullable, num, object, str } from '../../../shared/ui/react/device-client.ts';
+import { appMount, applicationSocket, array, bool, decode, deviceClient, nullable, num, object, optionalOutcome, str } from '../../../shared/ui/react/device-client.ts';
+import type { CommandOutcome } from '../../../shared/ui/react/device-client.ts';
 
 export type Action = Partial<Record<'main_power' | 'main_night' | 'ambient_power', boolean> &
   Record<'main_brightness' | 'main_kelvin' | 'ambient_brightness' | 'ambient_kelvin' | 'ambient_rgb' |
@@ -13,8 +14,8 @@ type History = { id: string; name: string; time: number; status: string; schedul
 export type Overview = { name: string; online: boolean; pending: boolean; seen: number | null;
   state: LampState; device: Device | null; profiles: Profile[]; schedules: Schedule[]; history: History[];
   active_profile: string | null; health: { components: Record<string, { state: string }> } };
-export type Result = { status: string; token?: string; state?: LampState; unverified_fields?: string[] };
-export type Timer = { timers: { delay: number }[]; verified: boolean };
+export type Result = { status: string; token?: string; state?: LampState; unverified_fields?: string[]; outcome?: CommandOutcome };
+export type Timer = { timers: { delay: number }[]; verified: boolean; outcome?: CommandOutcome };
 const fields = ['main_brightness', 'main_kelvin', 'ambient_brightness', 'ambient_kelvin', 'ambient_rgb',
   'ambient_hue', 'ambient_saturation', 'transition_ms', 'ambient_mode'] as const;
 function lamp(value: unknown): value is LampState {
@@ -37,9 +38,9 @@ export const overview = (x: unknown): Overview => decode(x, object(x) && str(x.n
   Object.values(x.health.components).every(component => object(component) && str(component.state)));
 export const result = (x: unknown): Result => decode(x, object(x) && str(x.status) &&
   (x.token === undefined || str(x.token)) && (x.state === undefined || lamp(x.state)) &&
-  (x.unverified_fields === undefined || array(x.unverified_fields, str)));
+  (x.unverified_fields === undefined || array(x.unverified_fields, str)) && optionalOutcome(x.outcome));
 export const timer = (x: unknown): Timer => decode(x, object(x) && bool(x.verified) && Array.isArray(x.timers) &&
-  x.timers.every(timer => object(timer) && num(timer.delay) && timer.delay >= 0));
+  x.timers.every(timer => object(timer) && num(timer.delay) && timer.delay >= 0) && optionalOutcome(x.outcome));
 export const mount = appMount('lighting');
 let refresh: Promise<void> | undefined;
 function renew() {
@@ -49,15 +50,23 @@ function renew() {
 }
 export const api = deviceClient(mount + '/api/lighting', { 'X-Lighting-Client': 'web' }, { renew });
 export function connect(message: (data: string) => void, failure: () => void) {
-  let active = true;
+  const stop = new AbortController();
+  let received = false;
   let socket: WebSocket | undefined;
   void renew().then(() => {
-    if (!active) return;
+    if (stop.signal.aborted) return;
     socket = applicationSocket(mount + '/api/events');
-    socket.onmessage = event => { if (active && str(event.data)) message(event.data); };
-    socket.onclose = socket.onerror = () => { if (active) failure(); };
-  }).catch(() => { if (active) failure(); });
-  return () => { active = false; socket?.close(); };
+    socket.onmessage = event => {
+      if (stop.signal.aborted || !str(event.data)) return;
+      received = true;
+      message(event.data);
+    };
+    socket.onclose = socket.onerror = () => { if (!stop.signal.aborted) failure(); };
+    void api('/overview', overview, 'GET', undefined, stop.signal).then(snapshot => {
+      if (!stop.signal.aborted && !received) message(JSON.stringify(snapshot));
+    }).catch(() => { /* The stream also delivers a full snapshot. */ });
+  }).catch(() => { if (!stop.signal.aborted) failure(); });
+  return () => { stop.abort(); socket?.close(); };
 }
 
 export const on: Action = { main_power: true, ambient_power: true };

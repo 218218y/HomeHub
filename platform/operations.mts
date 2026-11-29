@@ -1,23 +1,48 @@
 import { join } from 'node:path';
 import { optional, safeId, write } from './paths.mjs';
 
-const pending = entry => ['queued', 'running'].includes(entry.status);
+const statuses = ['queued', 'running', 'completed', 'failed', 'interrupted'] as const;
+type Status = typeof statuses[number];
+type Failure = { error: string; errorId?: string };
+type Entry = Partial<Failure> & {
+  id: string;
+  action: string;
+  args: string[];
+  status: Status;
+  clientRequest?: boolean;
+  queuedAt?: string;
+  startedAt?: string;
+  endedAt?: string;
+  result?: unknown;
+};
+const pending = (entry: Entry) => entry.status === 'queued' || entry.status === 'running';
 const requestTTL = 24 * 60 * 60 * 1000;
-const requestTime = id => Number.parseInt(id.slice(0, 12), 16);
-const protect = (entry, now) => entry.clientRequest === true && requestTime(entry.id) >= now - requestTTL;
-const invalidRequest = message => Object.assign(new Error(message), { expose: true });
+const requestTime = (id: string) => Number.parseInt(id.slice(0, 12), 16);
+const protect = (entry: Entry, now: number) => entry.clientRequest === true && requestTime(entry.id) >= now - requestTTL;
+const invalidRequest = (message: string) => Object.assign(new Error(message), { expose: true });
 
-export async function operations(directory, run, reportFailure = error => ({
-  error: error?.expose ? error.message : 'Operation failed. See the local event log.',
-})) {
+function validEntry(value: unknown): value is Entry {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const item: Record<string, unknown> = Object.fromEntries(Object.entries(value));
+  return safeId(item.id) && typeof item.action === 'string' && Array.isArray(item.args) &&
+    item.args.every(arg => typeof arg === 'string') && statuses.some(status => status === item.status) &&
+    (item.clientRequest === undefined || typeof item.clientRequest === 'boolean') &&
+    ['queuedAt', 'startedAt', 'endedAt', 'error', 'errorId'].every(key =>
+      item[key] === undefined || typeof item[key] === 'string');
+}
+
+export async function operations(
+  directory: string, run: (action: string, args: string[]) => unknown,
+  reportFailure: (error: unknown, action: string, component: string | undefined, id: string) => Failure | Promise<Failure> =
+    error => ({ error: error instanceof Error && 'expose' in error && error.expose
+      ? error.message : 'Operation failed. See the local event log.' }),
+) {
   const file = join(directory, 'operations.json');
-  let records = await optional(file, []);
-  if (!Array.isArray(records) || new Set(records.map(entry => entry?.id)).size !== records.length ||
-    records.some(entry => !entry || !safeId(entry.id) || typeof entry.action !== 'string' ||
-    !Array.isArray(entry.args) || entry.args.some(arg => typeof arg !== 'string') ||
-    !['queued', 'running', 'completed', 'failed', 'interrupted'].includes(entry.status))) {
+  const input: unknown = await optional(file, []);
+  if (!Array.isArray(input) || !input.every(validEntry) || new Set(input.map(entry => entry.id)).size !== input.length) {
     throw new Error('Invalid operations journal');
   }
+  let records: Entry[] = input;
   let dirty = records.some(pending);
   if (dirty) {
     const endedAt = new Date().toISOString();
@@ -26,7 +51,7 @@ export async function operations(directory, run, reportFailure = error => ({
   let saving = Promise.resolve();
   let journalUnavailable = false;
 
-  function mutate(change, terminal = false) {
+  function mutate(change: (entries: Entry[]) => Entry[], terminal = false) {
     const transaction = saving.then(async () => {
       const next = change(records);
       if (next === records && !dirty && !journalUnavailable) return;
@@ -45,18 +70,18 @@ export async function operations(directory, run, reportFailure = error => ({
     saving = transaction.catch(() => {});
     return transaction;
   }
-  function set(id, fields, terminal) {
+  function set(id: string, fields: Partial<Entry>, terminal = false) {
     return mutate(entries => entries.map(entry => entry.id === id ? { ...entry, ...fields } : entry), terminal);
   }
   const flush = () => dirty || journalUnavailable ? mutate(entries => entries, true) : Promise.resolve();
   await flush();
-  async function execute(entry) {
+  async function execute(entry: Entry) {
     try { await set(entry.id, { status: 'running', startedAt: new Date().toISOString() }); }
     catch {
       await set(entry.id, { status: 'interrupted', endedAt: new Date().toISOString(), error: 'Maintenance could not start because its journal is unavailable.' }, true);
       return;
     }
-    let outcome;
+    let outcome: { status: 'completed'; result: unknown } | ({ status: 'failed' } & Failure);
     try {
       outcome = { status: 'completed', result: await run(entry.action, entry.args) };
     } catch (error) {
@@ -68,13 +93,13 @@ export async function operations(directory, run, reportFailure = error => ({
     await set(entry.id, { ...outcome, endedAt: new Date().toISOString() }, true);
   }
   return {
-    get: id => id ? records.find(entry => entry.id === id) || null : records.toReversed().slice(0, 100),
+    get: (id?: string) => id ? records.find(entry => entry.id === id) || null : records.toReversed().slice(0, 100),
     pending: () => records.some(pending),
     status: () => journalUnavailable ? 'journalUnavailable' : 'ready',
     flush,
-    async enqueue(action, args, requestId) {
-      let entry;
-      let existing;
+    async enqueue(action: string, args: string[], requestId?: string) {
+      let entry: Entry | undefined;
+      let existing: Entry | undefined;
       await mutate(entries => {
         const now = Date.now();
         if (requestId !== undefined) {
@@ -98,11 +123,12 @@ export async function operations(directory, run, reportFailure = error => ({
           throw invalidRequest('A maintenance operation is already pending for this component');
         }
         const recent = new Set(entries.filter(other => !pending(other)).slice(-99));
-        entry = { id: requestId ?? crypto.randomUUID().replaceAll('-', ''), action, args,
+        entry = { id: requestId ?? crypto.randomUUID().replaceAll('-', ''), action, args: [...args],
           status: 'queued', queuedAt: new Date(now).toISOString(), ...(requestId && { clientRequest: true }) };
         return [...entries.filter(other => pending(other) || recent.has(other) || protect(other, now)), entry];
       });
       if (existing) return existing;
+      if (!entry) throw new Error('Maintenance request was not recorded');
       void execute(entry);
       return entry;
     },

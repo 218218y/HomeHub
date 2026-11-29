@@ -9,7 +9,7 @@ import test from 'node:test';
 import { automaticBackups, backupPolicy, pruneAutomatic } from '../platform/backup-policy.mjs';
 import { exportBackup, importBackup } from '../platform/backup-export.mjs';
 import { seal } from '../platform/integrity.mjs';
-import { operations } from '../platform/operations.mjs';
+import { operations } from '../platform/operations.mts';
 import { snapshotData, validateSnapshot } from '../platform/data.mjs';
 import { dataMigrations, validatorFor } from '../platform/data-migrations.mts';
 import { validateCameraSnapshot } from '../platform/camera-persistence.mts';

@@ -1,10 +1,14 @@
-import { defineConfig } from 'vite';
+import { fileURLToPath } from 'node:url';
+import { defineConfig, searchForWorkspaceRoot } from 'vite';
 import manifest from './package.json' with { type: 'json' };
 
 export default defineConfig({
   root: 'apps/web',
   build: { outDir: '../../dist', emptyOutDir: true },
-  server: { host: '127.0.0.1', strictPort: true },
+  server: {
+    host: '127.0.0.1', strictPort: true,
+    fs: { allow: [searchForWorkspaceRoot(process.cwd()), fileURLToPath(new URL('../../shared/ui/', import.meta.url))] },
+  },
   plugins: [{
     name: 'dreame-release-manifest',
     generateBundle(_, bundle) {

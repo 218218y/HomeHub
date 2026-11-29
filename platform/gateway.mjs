@@ -1,6 +1,6 @@
 import { createServer } from 'node:https';
 import { gatewayTls, sessionCookie } from './gateway-access.mjs';
-import { appPolicy, lanPage } from './gateway-policy.mjs';
+import { appPolicy, lanPage } from './gateway-policy.mts';
 import { page, style, script } from './gateway-page.mjs';
 import { forwardHttp, forwardSocket } from './gateway-proxy.mjs';
 

@@ -17,7 +17,7 @@ function CompareSource([string]$Revision) {
         '^apps/camera/build/(config-check/|internal/configprofile/|go\.(mod|sum)$)' { $null = $selected.Add('platform') }
         '^shared/node/camera-persistence\.mts$' { $null = $selected.Add('platform') }
         '^(shared/ui/react/|package(-lock)?\.json$|hub/tsconfig\.json$|scripts/(Build-DeviceWeb\.ps1|build-device-web\.mjs)$)' {
-            foreach ($id in 'lighting','switcher') { $null = $selected.Add($id) }
+            foreach ($id in 'camera','lighting','switcher') { $null = $selected.Add($id) }
         }
         '^shared/ui/react/device-client\.ts$' {
             foreach ($id in 'climate','dreame') { $null = $selected.Add($id) }
@@ -25,7 +25,7 @@ function CompareSource([string]$Revision) {
         '^(platform/|windows/|config/apps\.json$|package(-lock)?\.json$|tsconfig\.platform\.json$|scripts/(Common|Watch|Provision-FFprobe)\.ps1$|shared/node/atomic-json\.mjs$|shared/licenses/node-)' {
             $null = $selected.Add('platform')
         }
-        '^(hub/|platform/rpc\.mjs$|shared/(ui|node)/)' { $null = $selected.Add('hub') }
+        '^(hub/|platform/rpc\.m[tj]s$|shared/(ui|node)/)' { $null = $selected.Add('hub') }
         '^(shared/(ui|node)/|config/apps\.json$|shared/licenses/(go2rtc|XiaomiViewer)-)' { $null = $selected.Add('camera') }
         '^shared/python/local_home/' {
             foreach ($id in 'climate','lighting','switcher') { $null = $selected.Add($id) }

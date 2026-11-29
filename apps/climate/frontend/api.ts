@@ -1,5 +1,5 @@
-import { appMount, array, bool, decode, nullable, num, object, str } from '../../../shared/ui/react/device-client';
-import type { Decoder } from '../../../shared/ui/react/device-client';
+import { appMount, array, bool, decode, nullable, num, object, optionalOutcome, str } from '../../../shared/ui/react/device-client';
+import type { CommandOutcome, Decoder } from '../../../shared/ui/react/device-client';
 
 export type Action = Record<string, number>;
 export type Device = {
@@ -21,7 +21,7 @@ export type Display = {
 export type Health = { running: boolean; components: Record<string, { state: string; last_progress?: number | null; failures?: number }> };
 export type Overview = { devices: Device[]; schedules: Schedule[]; groups: Group[]; display: Display;
   discovery: { count: number; time: number } | null; health: Health | null; history: Receipt[] };
-export type Result = { device: string; status: string };
+export type Result = { device: string; status: string; outcome?: CommandOutcome };
 export type Receipt = Result & { id: string; schedule?: string; name: string; time: number; action: Action };
 export type Diagnostic = {
   version: string; timezone: string; online: number;
@@ -63,7 +63,7 @@ const display = (x: unknown): x is Display => object(x) && ['system', 'dark', 'l
 export const decodeOverview = (x: unknown): Overview => decode(x, object(x) && array(x.devices, device) &&
   array(x.schedules, schedule) && array(x.groups, group) && display(x.display) && array(x.history, receipt) && nullable(x.health, health) &&
   (x.discovery === null || (object(x.discovery) && num(x.discovery.count) && num(x.discovery.time))));
-export const decodeResult = (x: unknown): Result => decode(x, object(x) && str(x.device) && str(x.status));
+export const decodeResult = (x: unknown): Result => decode(x, object(x) && str(x.device) && str(x.status) && optionalOutcome(x.outcome));
 
 export const modes = ['אוטומטי', 'קירור', 'ייבוש', 'אוורור', 'חימום'];
 export const fans = ['אוטומטי', '1', '2', '3', '4', '5'];

@@ -21,7 +21,7 @@ const assets = new Map([
   ['/assets/icons.svg', ['icons.svg', 'image/svg+xml']],
   ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
   ['/assets/cameras.js', ['cameras.js', 'text/javascript']],
-  ['/assets/camera-theme.js', ['camera-theme.js', 'text/javascript']],
+  ['/assets/camera-shell.js', ['camera-shell.js', 'text/javascript']],
   ['/assets/browser-state.js', ['browser-state.js', 'text/javascript']],
   ['/assets/mse-player.js', ['mse-player.js', 'text/javascript']],
   ['/assets/camera-tools.js', ['camera-tools.js', 'text/javascript']],
@@ -194,6 +194,9 @@ const server = createServer(async (req, res) => {
     const content = await readFile(new URL('./public/' + file, import.meta.url)).catch(error => {
       if (error.code === 'ENOENT' && ['base.css', 'theme.js', 'icons.svg', 'favicon.svg'].includes(file)) {
         return readFile(new URL('../../shared/ui/' + file, import.meta.url));
+      }
+      if (error.code === 'ENOENT' && ['cameras.html', 'recordings.html', 'camera-shell.js'].includes(file)) {
+        return readFile(new URL('./.web/' + file, import.meta.url));
       }
       throw error;
     });

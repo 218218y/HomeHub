@@ -2,7 +2,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Generic, TypeVar
+from typing import Generic, TypedDict, TypeVar
 
 
 class CommandState(StrEnum):
@@ -10,6 +10,7 @@ class CommandState(StrEnum):
     SENT = "sent"
     ACKNOWLEDGED = "acknowledged"
     VERIFIED = "verified"
+    PARTIAL = "partial"
     UNCERTAIN = "uncertain"
     REJECTED = "rejected"
 
@@ -81,6 +82,24 @@ def retryable_before_dispatch(status):
     return status in {"offline", "busy"}
 
 
+class CommandOutcome(TypedDict):
+    state: CommandState
+    code: str
+    retryable: bool
+
+
+def command_outcome(code: str, *, state: CommandState | None = None) -> CommandOutcome:
+    if state is None:
+        state = receipt_state(code)
+    if state is None:
+        raise ValueError(f"Unsupported command result: {code}")
+    return {
+        "state": state,
+        "code": code,
+        "retryable": state is CommandState.REJECTED and retryable_before_dispatch(code),
+    }
+
+
 def recovered_receipts(receipts, *, sending, uncertain):
     # A process exit between sending and readback cannot tell us what the
     # hardware applied. Recovery records uncertainty without resending.
@@ -92,13 +111,23 @@ def recovered_receipts(receipts, *, sending, uncertain):
 
 def receipt_state(status):
     return {
+        "accepted": CommandState.ACCEPTED,
         "pending": CommandState.ACCEPTED,
         "sending": CommandState.SENT,
         "sent": CommandState.SENT,
         "acknowledged": CommandState.ACKNOWLEDGED,
         "verified": CommandState.VERIFIED,
+        "partial": CommandState.PARTIAL,
         "unknown": CommandState.UNCERTAIN,
         "unverified": CommandState.UNCERTAIN,
+        "clean_reverted": CommandState.UNCERTAIN,
+        "offline": CommandState.REJECTED,
+        "busy": CommandState.REJECTED,
+        "unsupported": CommandState.REJECTED,
+        "channel_off": CommandState.REJECTED,
+        "canceled": CommandState.REJECTED,
+        "superseded": CommandState.REJECTED,
+        "failed": CommandState.REJECTED,
     }.get(status)
 
 

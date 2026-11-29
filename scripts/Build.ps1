@@ -79,7 +79,7 @@ foreach ($id in $components) {
             }
             'hub' {
                 & "$PSScriptRoot/Test.ps1" -Component hub -NodeBinary $NodeBinary
-                Copy-Item -LiteralPath "$root/hub/server.mjs","$root/platform/rpc.mjs" -Destination $bundle
+                Copy-Item -LiteralPath "$root/hub/server.mjs","$root/platform/rpc.mts" -Destination $bundle
                 $frontend = New-Item -ItemType Directory -Path "$bundle/frontend"
                 Get-ChildItem -LiteralPath "$root/hub/frontend" -File |
                     Where-Object { $_.Extension -in '.html','.css' -or $_.Name -eq 'camera-browser-state.js' } |
@@ -114,6 +114,7 @@ foreach ($id in $components) {
                 Copy-Item -LiteralPath "$root/shared/node/atomic-json.mjs","$root/shared/node/camera-persistence.mts" -Destination $bundle -Force
                 Copy-Item -LiteralPath "$root/shared/node/managed-http.mjs" -Destination $bundle -Force
                 Copy-Item -LiteralPath "$source/public" -Destination $bundle -Recurse
+                & "$PSScriptRoot/Build-DeviceWeb.ps1" -Component camera -OutputDirectory "$bundle/public"
                 Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/theme.js","$root/shared/ui/icons.svg","$root/shared/ui/favicon.svg" -Destination "$bundle/public"
                 Copy-Item -LiteralPath "$source/build/bridge-source.json" -Destination "$bundle/build"
                 Copy-Item -LiteralPath "$binaryDir/camera-device.exe","$binaryDir/camera-device.json" -Destination "$bundle/local"

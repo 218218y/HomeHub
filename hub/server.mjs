@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { rpc } from './rpc.mjs';
+import { rpc } from './rpc.mts';
 import { managedShutdown, preflight } from './managed-http.mjs';
 
 const port = Number(process.env.HOMEHUB_PORT || 38732);

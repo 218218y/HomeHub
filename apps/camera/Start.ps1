@@ -116,6 +116,9 @@ function Start-Hub {
     if (!(Test-EngineRecovery { Test-Hub } 'Camera Hub')) { return }
     Assert-AvailablePort $hubPort
     if (!$env:CAMERA_GO2RTC_CONFIG) { $env:CAMERA_GO2RTC_CONFIG = Join-Path $Go2RtcDirectory 'go2rtc.yaml' }
+    if (!(Test-Path -LiteralPath "$PSScriptRoot/.web/camera-shell.js")) {
+        & "$PSScriptRoot/../../scripts/Build-DeviceWeb.ps1" -Component camera -OutputDirectory "$PSScriptRoot/.web"
+    }
     $node = Get-Command node.exe -ErrorAction Stop
     $process = Start-WithoutConsole $node.Source $PSScriptRoot ('"{0}"' -f (Join-Path $PSScriptRoot 'server.mjs'))
     Wait-Service { Test-Hub } $process 'Camera Hub'

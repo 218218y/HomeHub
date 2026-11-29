@@ -343,7 +343,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const running = await platform();
     const { gatewayAccess } = await import(pathToFileURL(join(running, 'gateway-access.mjs')));
     const { listenGateway } = await import(pathToFileURL(join(running, 'gateway.mjs')));
-    const { lanPage } = await import(pathToFileURL(join(running, 'gateway-policy.mjs')));
+    const { lanPage } = await import(pathToFileURL(join(running, 'gateway-policy.mts')));
     const access = await gatewayAccess(tls);
     const credentials = await access.update('set', 'test-view', 'view', 'all');
     const settings = { address: '127.0.0.1', hostname: 'localhost', port: 0, origin: '', homeOrigin: url,
@@ -374,7 +374,16 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
         await Promise.all([seen, page.goto(settings.origin + lanPage(name), { waitUntil: 'domcontentloaded' })])
           .catch(error => { throw new Error('LAN application did not load: ' + name + ' ' + endpoint, { cause: error }); });
         assert.equal(new URL(page.url()).origin, settings.origin);
-        if (name !== 'camera') {
+        if (name === 'camera') {
+          const toggle = page.getByRole('button', { name: 'מעבר למצב בהיר' });
+          await toggle.click();
+          await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+          await page.getByRole('link', { name: 'הקלטות', exact: true }).click();
+          await page.getByRole('heading', { name: 'הקלטות מצלמות' }).waitFor();
+          await page.getByRole('button', { name: 'מעבר למצב כהה' }).waitFor();
+          await page.getByRole('link', { name: 'מצלמות', exact: true }).click();
+          await page.getByRole('button', { name: 'נגן הכול' }).waitFor({ state: 'visible' });
+        } else {
           const homeLink = page.locator('a.home-link, a.home').first();
           await homeLink.waitFor();
           assert.equal(await homeLink.getAttribute('href'), '/', name);

@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StringConstraints, model_validator
 
 from control import Control, DeviceError
+from local_home.command_state import command_outcome
 from store import Store
 
 PORT = 38735
@@ -173,6 +174,10 @@ def create_app(database, port=PORT, token=None, control_factory=Control, *, pref
         task.add_done_callback(done)
         return await asyncio.shield(task)
 
+    async def dispatch_command(coro):
+        result = await finish_write(coro)
+        return {"result": result, "outcome": command_outcome(result)}
+
     @app.get("/health")
     async def health():
         control = app.state.control
@@ -244,8 +249,7 @@ def create_app(database, port=PORT, token=None, control_factory=Control, *, pref
 
     @app.post("/api/devices/{uid}/power")
     async def power(uid: Uid, body: Power):
-        result = await finish_write(app.state.control.power(uid, body.on, body.minutes))
-        return {"result": result}
+        return await dispatch_command(app.state.control.power(uid, body.on, body.minutes))
 
     @app.get("/api/devices/{uid}/state")
     async def refresh_state(uid: Uid):
@@ -257,7 +261,8 @@ def create_app(database, port=PORT, token=None, control_factory=Control, *, pref
 
     @app.patch("/api/devices/{uid}/auto-shutdown")
     async def set_auto_shutdown(uid: Uid, body: AutoShutdown):
-        return await finish_write(app.state.control.auto_shutdown(uid, body.minutes, body.expected_seconds))
+        reply = await finish_write(app.state.control.auto_shutdown(uid, body.minutes, body.expected_seconds))
+        return {**reply, "outcome": command_outcome(reply["result"])}
 
     @app.get("/api/devices/{uid}/schedules")
     async def schedules(uid: Uid, cached: bool = False):
@@ -270,28 +275,24 @@ def create_app(database, port=PORT, token=None, control_factory=Control, *, pref
     @app.post("/api/devices/{uid}/schedules")
     async def create_schedule(uid: Uid, body: Schedule):
         values = {"start": body.start, "end": body.end, "days": sorted(body.days), "enabled": True}
-        result = await finish_write(app.state.control.schedules(uid, expected=body.revision, new=values))
-        return {"result": result}
+        return await dispatch_command(app.state.control.schedules(uid, expected=body.revision, new=values))
 
     @app.patch("/api/devices/{uid}/schedules/{slot}")
     async def set_schedule_enabled(uid: Uid, slot: Annotated[int, Field(ge=0, le=15)], body: ScheduleState):
-        result = await finish_write(app.state.control.schedules(
+        return await dispatch_command(app.state.control.schedules(
             uid, expected=body.revision, toggle=(str(slot), body.enabled)
         ))
-        return {"result": result}
 
     @app.put("/api/devices/{uid}/schedules/{slot}")
     async def edit_schedule(uid: Uid, slot: Annotated[int, Field(ge=0, le=15)], body: Schedule):
         values = {"start": body.start, "end": body.end, "days": sorted(body.days)}
-        result = await finish_write(app.state.control.schedules(
+        return await dispatch_command(app.state.control.schedules(
             uid, expected=body.revision, edit=(str(slot), values)
         ))
-        return {"result": result}
 
     @app.delete("/api/devices/{uid}/schedules/{slot}")
     async def delete_schedule(uid: Uid, slot: Annotated[int, Field(ge=0, le=15)], body: ScheduleRevision):
-        result = await finish_write(app.state.control.schedules(uid, expected=body.revision, delete=str(slot)))
-        return {"result": result}
+        return await dispatch_command(app.state.control.schedules(uid, expected=body.revision, delete=str(slot)))
 
     @app.get("/api/history")
     async def history():

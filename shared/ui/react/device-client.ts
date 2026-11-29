@@ -13,6 +13,13 @@ export function decode<T>(input: unknown, valid: boolean): T {
   return input as T;
 }
 export const jsonObject: Decoder<Record<string, unknown>> = value => decode(value, object(value));
+const commandStates = ['accepted', 'sent', 'acknowledged', 'verified', 'partial', 'uncertain', 'rejected'] as const;
+export type CommandOutcome = { state: typeof commandStates[number]; code: string; retryable: boolean };
+export function optionalOutcome(value: unknown): value is CommandOutcome | undefined {
+  return value === undefined || (object(value) && commandStates.some(state => state === value.state) &&
+    str(value.code) && bool(value.retryable) && (!value.retryable || value.state === 'rejected'));
+}
+
 export const appMount = (name: string) => location.pathname.startsWith('/apps/' + name + '/') ? '/apps/' + name : '';
 
 export function applicationSocket(path: string) {

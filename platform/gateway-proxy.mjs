@@ -1,7 +1,7 @@
 import { request } from 'node:http';
 import { pipeline } from 'node:stream/promises';
 import { cookieValue } from './gateway-access.mjs';
-import { lanPath } from './gateway-policy.mjs';
+import { lanPath } from './gateway-policy.mts';
 
 const inbound = ['accept', 'content-type', 'content-length', 'range', 'if-range'];
 const outbound = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'content-disposition',

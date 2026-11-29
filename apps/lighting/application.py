@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
+from local_home.command_state import CommandState, command_outcome
 from local_home.scheduler import Scheduler, next_run, overlapping
 from local_home.supervision import Worker, service_health
 from pydantic import Field
@@ -116,7 +117,7 @@ def add_controls(app, api, origin, cookie, session):
 
         result = await ctl.command(identity, action, guard=lambda: ctl.generations[identity] == generation,
                                    report=report, external=False)
-        return {"status": result, "state": ctl.state, "verified_fields": verified,
+        return {"status": result, "outcome": command_outcome(result), "state": ctl.state, "verified_fields": verified,
                 "unverified_fields": [key for key in fields if key not in verified]}
 
     preview = None
@@ -297,7 +298,10 @@ def add_controls(app, api, origin, cookie, session):
                     verified = not values
                 elif writer == "cron_add":
                     verified = bool(values and max(0, parameters[0] - 1) <= values[0]["delay"] <= parameters[0])
-                return {"timers": values, "source": "device", "verified": verified}
+                reply = {"timers": values, "source": "device", "verified": verified}
+                if writer:
+                    reply["outcome"] = command_outcome("verified" if verified else "unverified")
+                return reply
             except (RateLimit, *lan.ERRORS) as error:
                 raise HTTPException(409, "לא ניתן לאמת את הטיימר מול המנורה") from error
 
@@ -324,8 +328,11 @@ def add_controls(app, api, origin, cookie, session):
                         await ctl.send(method, [])
                         saved.append(field.removesuffix("_power"))
             except (RateLimit, *lan.ERRORS):
-                return {"status": "partial" if saved else "unverified", "accepted": saved}
-        return {"status": "accepted" if saved else "unsupported", "accepted": saved}
+                status = "partial" if saved else "unverified"
+                return {"status": status, "outcome": command_outcome(status), "accepted": saved}
+        status = "accepted" if saved else "unsupported"
+        return {"status": status, "accepted": saved, "outcome":
+                command_outcome(status, state=CommandState.ACKNOWLEDGED if saved else CommandState.REJECTED)}
 
     @app.get(api + "/profiles")
     async def profiles():

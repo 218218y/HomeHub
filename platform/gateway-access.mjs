@@ -3,7 +3,7 @@ import { isIPv4 } from 'node:net';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { optional, write } from './paths.mjs';
-import { lanApps } from './gateway-policy.mjs';
+import { lanApps } from './gateway-policy.mts';
 
 const privateRanges = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'];
 const namePattern = /^[a-z0-9][a-z0-9_-]{0,31}$/;

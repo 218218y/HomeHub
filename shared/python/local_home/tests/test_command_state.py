@@ -2,10 +2,24 @@ import asyncio
 import unittest
 from unittest.mock import AsyncMock
 
-from local_home.command_state import CommandAttempt, CommandState, retryable_before_dispatch, verify_readback
+from local_home.command_state import CommandAttempt, CommandState, command_outcome, retryable_before_dispatch, verify_readback
 
 
 class CommandStateTests(unittest.IsolatedAsyncioTestCase):
+    def test_public_outcomes_distinguish_dispatch_and_readback(self):
+        for code, state, retryable in [
+            ("offline", CommandState.REJECTED, True),
+            ("canceled", CommandState.REJECTED, False),
+            ("accepted", CommandState.ACCEPTED, False),
+            ("sending", CommandState.SENT, False),
+            ("acknowledged", CommandState.ACKNOWLEDGED, False),
+            ("verified", CommandState.VERIFIED, False),
+            ("partial", CommandState.PARTIAL, False),
+            ("unverified", CommandState.UNCERTAIN, False),
+        ]:
+            with self.subTest(code=code):
+                self.assertEqual(command_outcome(code), {"state": state, "code": code, "retryable": retryable})
+
     async def test_lost_ack_retries_readback_without_replaying_the_write(self):
         attempt = CommandAttempt()
         write = AsyncMock(side_effect=TimeoutError)

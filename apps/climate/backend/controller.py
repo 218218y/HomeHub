@@ -4,7 +4,7 @@ from collections import defaultdict
 from time import monotonic, time
 from uuid import uuid4
 
-from local_home.command_state import CommandAttempt, verify_readback
+from local_home.command_state import CommandAttempt, command_outcome, verify_readback
 
 from . import lan
 from .models import validate_action
@@ -220,4 +220,4 @@ class Controller:
         with self.store.transaction():
             self.store.record(receipt_id, {**receipt, "status": result})
         self.changed()
-        return {"device": id, "status": result}
+        return {"device": id, "status": result, "outcome": command_outcome(result)}

@@ -9,6 +9,7 @@ from uuid import uuid4
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from local_home.command_state import command_outcome
 from local_home.navigation import home_redirect
 from local_home.supervision import Worker, service_health
 from pydantic import BaseModel, Field
@@ -321,7 +322,9 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
     async def execute_group(id: str, retry: list[Mac] | None = None):
         actions = saved_group(id)["actions"]
         async def run(d, action):
-            return await controller.manual(d, action) if controller.device(d) else {"device": d, "status": "unsupported"}
+            if controller.device(d):
+                return await controller.manual(d, action)
+            return {"device": d, "status": "unsupported", "outcome": command_outcome("unsupported")}
         return await asyncio.gather(*(run(d, act) for d, act in actions.items() if retry is None or d in retry))
 
     @app.post("/api/power")

@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import test from 'node:test';
+import { mountedHtml } from '../platform/gateway-proxy.mjs';
 import { testCertificate } from './tls-fixture.mjs';
 import { testWorkspace } from './workspace.mjs';
 
@@ -63,10 +64,12 @@ test('Lighting and Switcher render on loopback and mounted HTTPS and recover fre
           req.on('end', () => {
             const body = JSON.parse(Buffer.concat(chunks).toString());
             actions.push({ path, body });
-            json(app === 'lighting' ? { status: 'verified', state: lamp.state } : { result: 'verified' });
+            const outcome = { state: 'verified', code: 'verified', retryable: false };
+            json(app === 'lighting' ? { status: 'verified', state: lamp.state, outcome } : { result: 'verified', outcome });
           });
           return;
         }
+        if (path === '/api/lighting/overview') return reachable ? json(lamp) : json({}, 503);
         if (path.endsWith('/schedules')) return json({ items: [], revision: 'a'.repeat(24), read_at: 100 });
         if (path.endsWith('/timer')) return json({ timers: [], verified: true });
         return json({});
@@ -128,4 +131,56 @@ test('Lighting and Switcher render on loopback and mounted HTTPS and recover fre
       for (const server of [local, secure]) { server.closeAllConnections(); server.close(); }
     }
   });
+});
+
+test('the Camera React shell preserves the live workspace, recording navigation and theme', { timeout: 60000 }, async t => {
+  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
+  const workspace = await testWorkspace(t, 'camera-ui');
+  await run(process.execPath, ['scripts/build-device-web.mjs', 'camera', workspace]);
+  const mount = '/apps/camera';
+  const cameras = [{ id: deviceId, name: 'כניסה' }, { id: 'b'.repeat(24), name: 'חצר' }];
+  const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml' };
+  const server = createServer((req, res) => {
+    const path = new URL(req.url, 'http://127.0.0.1').pathname.slice(mount.length);
+    if (path === '/api/cameras' || path === '/api/device-capabilities') {
+      const value = path === '/api/cameras' ? { cameras } : { devices: cameras.map(({ id }) => ({ id, recordings: true })) };
+      return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
+    }
+    if (path === '/assets/runtime.js') return res.writeHead(200, { 'Content-Type': types.js })
+      .end('export const mount = ' + JSON.stringify(mount) + '; export const home = location.origin;');
+    const name = path === '/cameras/' ? 'cameras.html' : path === '/cameras/recordings/' ? 'recordings.html' : path.split('/').at(-1);
+    if (!name || !/^[-\w]+\.(?:html|js|css|svg)$/.test(name)) return res.writeHead(404).end();
+    const dir = ['cameras.html', 'recordings.html', 'camera-shell.js'].includes(name) ? workspace :
+      ['base.css', 'icons.svg', 'favicon.svg'].includes(name) ? 'shared/ui' : 'apps/camera/public';
+    void readFile(join(dir, name), 'utf8').then(content => {
+      const extension = name.split('.').at(-1);
+      res.writeHead(200, { 'Content-Type': types[extension] })
+        .end(extension === 'html' ? mountedHtml(content, 'camera', '') : content);
+    }, () => res.writeHead(404).end());
+  });
+  const port = await listen(server);
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 840 } });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('http://127.0.0.1:' + port + mount + '/cameras/');
+  await page.getByRole('button', { name: 'מעבר למצב בהיר' }).click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+  const cards = page.locator('#camera-grid > [data-id]');
+  await cards.nth(1).waitFor();
+  await cards.first().locator('[data-action=focus]').click();
+  await page.locator('#focus-bar').waitFor();
+  assert.equal(await cards.nth(1).isVisible(), false);
+  await page.locator('#leave-focus').click();
+  await cards.nth(1).waitFor();
+  assert.equal(await page.locator('#stop-all').isDisabled(), true);
+  await page.getByRole('link', { name: 'הקלטות', exact: true }).click();
+  await page.getByRole('heading', { name: 'הקלטות מצלמות' }).waitFor();
+  await page.locator('#review-camera:enabled').waitFor();
+  assert.equal(await page.locator('#review-camera option').count(), 2);
+  await page.getByRole('button', { name: 'מעבר למצב כהה' }).waitFor();
+  assert.equal(await page.locator('html').getAttribute('dir'), 'rtl');
+  assert.deepEqual(errors, []);
 });

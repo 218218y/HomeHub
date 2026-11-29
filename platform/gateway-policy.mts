@@ -1,6 +1,8 @@
 const segment = '[A-Za-z0-9_.:%-]+';
 const cameraId = '[a-f0-9]{24}';
-const route = (pattern, methods = 'GET HEAD') => [new RegExp('^(?:' + pattern + ')$'), methods.split(' ')];
+type Route = readonly [RegExp, readonly string[]];
+type AppPolicy = { page: string; read: Route[]; control: Route[]; headers: string[]; cookie?: string; socket?: string };
+const route = (pattern: string, methods = 'GET HEAD'): Route => [new RegExp('^(?:' + pattern + ')$'), methods.split(' ')];
 const file = '/assets/[A-Za-z0-9_.-]+';
 
 const policy = {
@@ -39,17 +41,21 @@ const policy = {
       route('/api/(?:devices(?:/' + segment + '/(?:state|auto-shutdown|schedules))?|summary|events|history)')],
     control: [route('/api/devices/' + segment + '/power', 'POST')],
   },
-};
+} satisfies Record<string, AppPolicy>;
 
-export const lanApps = Object.keys(policy);
-export const lanPath = id => '/apps/' + id;
-export const lanPage = id => lanPath(id) + policy[id].page;
+type LanApp = keyof typeof policy;
+type Account = { apps: readonly string[]; role: 'view' | 'control' };
+export const lanApps = Object.keys(policy) as LanApp[];
+const isLanApp = (id: string | undefined): id is LanApp => id !== undefined && Object.hasOwn(policy, id);
+export const lanPath = (id: LanApp) => '/apps/' + id;
+export const lanPage = (id: LanApp) => lanPath(id) + policy[id].page;
 
-export function appPolicy(path, method, account, upgrade = false) {
+export function appPolicy(path: string, method: string | undefined, account: Account, upgrade = false) {
   const match = /^\/apps\/([a-z]+)(\/.*)$/.exec(path);
-  if (!match || !account.apps.includes(match[1])) return null;
-  const [, id, upstream] = match;
-  const spec = policy[id];
+  const id = match?.[1];
+  const upstream = match?.[2];
+  if (!isLanApp(id) || !upstream || !method || !account.apps.includes(id)) return null;
+  const spec: AppPolicy = policy[id];
   const allowed = upgrade ? method === 'GET' && spec.socket === upstream :
     [...spec.read, ...(account.role === 'control' ? spec.control : [])]
       .some(([pattern, methods]) => methods.includes(method) && pattern.test(upstream));

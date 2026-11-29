@@ -90,22 +90,36 @@ function Channels({ state, disabled, apply }: { state: LampState; disabled: bool
 function NativeTimer({ id, enabled, show }: { id: string; enabled: boolean; show: (message: string) => void }) {
   const [deadline, setDeadline] = useState<number | null>();
   const [now, setNow] = useState(Date.now);
+  const revision = useRef(0);
+  const writing = useRef(false);
   const operation = useOperation();
   useEffect(() => {
     if (!enabled) return;
     const stop = new AbortController();
-    void api('/devices/' + id + '/timer', timer, 'GET', undefined, stop.signal).then(reply => {
-      if (!stop.signal.aborted) setDeadline(reply.timers[0] ? Date.now() + reply.timers[0].delay * 60_000 : null);
-    }).catch(() => { if (!stop.signal.aborted) setDeadline(undefined); });
+    function refresh() {
+      if (writing.current) return;
+      const reading = ++revision.current;
+      void api('/devices/' + id + '/timer', timer, 'GET', undefined, stop.signal).then(reply => {
+        if (!stop.signal.aborted && reading === revision.current) {
+          setDeadline(reply.timers[0] ? Date.now() + reply.timers[0].delay * 60_000 : null);
+        }
+      }).catch(() => { if (!stop.signal.aborted && reading === revision.current) setDeadline(undefined); });
+    }
+    refresh();
+    const poll = setInterval(refresh, 60_000);
     const tick = setInterval(() => setNow(Date.now()), 1000);
-    return () => { stop.abort(); clearInterval(tick); };
+    return () => { stop.abort(); clearInterval(poll); clearInterval(tick); };
   }, [id, enabled]);
   function readOrSet(minutes?: number | null) {
     void operation.perform(async () => {
-      const reply = await api('/devices/' + id + '/timer', timer, minutes === undefined ? 'GET' : 'POST',
-        minutes === undefined ? undefined : { minutes });
-      setDeadline(reply.timers[0] ? Date.now() + reply.timers[0].delay * 60_000 : null);
-      show(reply.verified ? 'מצב הטיימר נקרא מההתקן' : 'הטיימר המבוקש טרם אומת');
+      ++revision.current;
+      writing.current = true;
+      try {
+        const reply = await api('/devices/' + id + '/timer', timer, minutes === undefined ? 'GET' : 'POST',
+          minutes === undefined ? undefined : { minutes });
+        setDeadline(reply.timers[0] ? Date.now() + reply.timers[0].delay * 60_000 : null);
+        show(reply.verified ? 'מצב הטיימר נקרא מההתקן' : 'הטיימר המבוקש טרם אומת');
+      } finally { writing.current = false; }
     });
   }
   const remaining = deadline ? Math.ceil((deadline - now) / 60_000) : 0;

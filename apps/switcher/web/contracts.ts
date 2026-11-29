@@ -1,4 +1,5 @@
-import { appMount, array, bool, decode, deviceClient, nullable, num, object, str } from '../../../shared/ui/react/device-client.ts';
+import { appMount, array, bool, decode, deviceClient, nullable, num, object, optionalOutcome, str } from '../../../shared/ui/react/device-client.ts';
+import type { CommandOutcome } from '../../../shared/ui/react/device-client.ts';
 
 type ScheduleSummary = { active: number; stale: boolean; next: { at: number; action: string } | null };
 export type Device = { id: string; name: string; alias: string; room: string; model: string; favorite: number | boolean;
@@ -10,7 +11,7 @@ export type Snapshot = { discovery: string; storage_error: boolean; devices: Dev
 export type Slot = { id: string; start: string; end: string; start_at: string | null; end_at: string | null; days: number[];
   editable: boolean; enabled: boolean };
 export type Plan = { items: Slot[]; revision: string; read_at: number };
-export type Result = { result: string };
+export type Result = { result: string; outcome?: CommandOutcome };
 
 const next = (x: unknown): x is NonNullable<ScheduleSummary['next']> => object(x) && num(x.at) && str(x.action);
 const summary = (x: unknown): x is ScheduleSummary => object(x) && num(x.active) && bool(x.stale) && nullable(x.next, next);
@@ -32,9 +33,9 @@ const slot = (x: unknown): x is Slot => object(x) && str(x.id) && /^\d+$/.test(x
   (x.days.length ? x.start_at === null && x.end_at === null : timestamp(x.start_at) && timestamp(x.end_at));
 export const plan = (x: unknown): Plan => decode(x, object(x) && array(x.items, slot) &&
   str(x.revision) && /^[a-f0-9]{24}$/.test(x.revision) && num(x.read_at));
-export const result = (x: unknown): Result => decode(x, object(x) && str(x.result));
-export const setting = (x: unknown): { seconds: number | null; result?: string } =>
-  decode(x, object(x) && nullable(x.seconds, num) && (x.result === undefined || str(x.result)));
+export const result = (x: unknown): Result => decode(x, object(x) && str(x.result) && optionalOutcome(x.outcome));
+export const setting = (x: unknown): { seconds: number | null; result?: string; outcome?: CommandOutcome } =>
+  decode(x, object(x) && nullable(x.seconds, num) && (x.result === undefined || str(x.result)) && optionalOutcome(x.outcome));
 const errors: Record<string, string> = {
   offline: 'המכשיר אינו זמין כרגע.', busy: 'המכשיר מטפל בפעולה אחרת.',
   token: 'הדגם דורש מפתח Switcher לשליחת פקודות.', unsupported: 'הפעולה אינה זמינה בדגם הזה.',
