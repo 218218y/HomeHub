@@ -25,6 +25,7 @@
       "open all five packaged applications through one authenticated HTTPS origin",
       "update one component, snapshot SQLite with WAL, roll back and restore",
       "restore restores each original state if a later component fails",
+      "preserve Dreame shortcuts when updating a stopped component, with backup and recovery",
       "commit a verified Platform, refresh legacy entry points and keep component intent",
       "keep and restart the committed Platform when the update owner is terminated during a live trial",
       "committed updates and backups succeed through a locked version journal and a damaged event journal",

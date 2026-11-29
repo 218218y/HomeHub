@@ -590,11 +590,11 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
   await t.test('preserve Dreame shortcuts when updating a stopped component, with backup and recovery', async () => {
     await cli('stop', 'dreame');
     const prior = await state('dreame');
-    const source = join(data, 'apps', 'dreame', prior.active.generation, 'room-shortcuts');
+    const source = join(data, 'apps', 'dreame', prior.active.generation);
     const name = 'c3e66cca-71ac-4de7-be93-1e54ec48b1d7/42.json';
     const bytes = '[{"name":"Test shortcut"}]';
-    await fs.mkdir(join(source, name, '..'), { recursive: true });
-    await fs.writeFile(join(source, name), bytes);
+    await fs.mkdir(join(source, 'room-shortcuts', name, '..'), { recursive: true });
+    await fs.writeFile(join(source, 'room-shortcuts', name), bytes);
     await fs.writeFile(join(source, 'session.dpapi'), 'historical credential fixture');
     const candidate = await variant('dreame');
     await cli('update', 'dreame', candidate.folder);
@@ -613,6 +613,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     assert.equal(await fs.readFile(join(data, 'apps', 'dreame', restored.active.generation, 'room-shortcuts', name), 'utf8'), bytes);
 
     const currentData = join(data, 'apps', 'dreame', restored.active.generation);
+    assert.equal(await fs.readFile(join(currentData, 'session.dpapi'), 'utf8'), 'historical credential fixture');
     await fs.unlink(join(currentData, 'session.dpapi'));
     await fs.writeFile(join(currentData, 'session.dpapi.revoked'), '');
     await cli('rollback', 'dreame');
