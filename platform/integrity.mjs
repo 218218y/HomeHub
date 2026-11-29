@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { createReadStream, promises as fs } from 'node:fs';
 import { join, relative, sep } from 'node:path';
-import { read, safeId, write } from './paths.mjs';
+import { read, write } from './paths.mjs';
+import { isReleaseIdentity } from './release-contract.mts';
 
 export async function sha256(file) {
   const hash = createHash('sha256');
@@ -59,6 +60,5 @@ export async function verify(root, manifest, check, verifyPublisher) {
 }
 
 export function release(root, id, verifyPublisher) {
-  return verify(root, 'release.json', record => record.id === id && safeId(record.buildId) &&
-    record.apiVersion === 1 && /^\d+\.\d+\.\d+(?:[-+][\w.]+)?$/.test(record.version), verifyPublisher);
+  return verify(root, 'release.json', record => record.id === id && isReleaseIdentity(record), verifyPublisher);
 }

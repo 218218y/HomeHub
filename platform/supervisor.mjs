@@ -12,7 +12,7 @@ import { lanPage } from './gateway-policy.mjs';
 import { operations } from './operations.mjs';
 import { automaticBackups, backupPolicy, freeMiB } from './backup-policy.mjs';
 import { backupRoot, listBackups, manageBackups, recoveryCopies } from './backup-store.mjs';
-import { requireDataSchema, requireGeneration } from './data-schema.mjs';
+import { requireDataSchema, requireGeneration } from './data-schema.mts';
 import { createLifecycle, startupReason } from './lifecycle.mjs';
 import { dreameShortcuts } from './dreame-maintenance.mjs';
 import { recoverDirectory } from './directory-replacement.mjs';
@@ -26,7 +26,7 @@ import { OperationCoordinator, rejected } from './operation-coordinator.mts';
 import { RestoreCoordinator } from './restore-coordinator.mts';
 import { TransactionManager } from './transaction-manager.mts';
 import { event, eventJournal, events } from './events.mjs';
-import { beginTransaction, endTransaction, init, metadata, readTransaction, state, token } from './state.mjs';
+import { beginTransaction, endTransaction, init, metadata, readTransaction, state, token } from './state.mts';
 
 const registry = await loadRegistry();
 const ids = Object.keys(registry.apps);

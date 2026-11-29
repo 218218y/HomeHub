@@ -4,7 +4,7 @@ import { codeDir, data, generation, safeId } from './paths.mjs';
 import { legacySource, recoverShortcuts, shortcutFiles } from './data.mjs';
 import { trustedRelease as verifyRelease } from './release-trust.mjs';
 import { event } from './events.mjs';
-import { state } from './state.mjs';
+import { state } from './state.mts';
 import { rejected } from './operation-coordinator.mts';
 
 async function shortcutSources() {

@@ -6,11 +6,11 @@ import { copyRelease, repairRelease } from './release-store.mjs';
 import { assertFree, isolatedRegistry } from './processes.mjs';
 import { legacySource, snapshotData, validateSnapshot } from './data.mjs';
 import { manageBackups } from './backup-store.mjs';
-import { dataLayout, generationSchema, migrationPlan, prepareGeneration, releaseDataSchema, requireDataSchema, requireGeneration } from './data-schema.mjs';
+import { dataLayout, generationSchema, migrationPlan, prepareGeneration, releaseDataSchema, requireDataSchema, requireGeneration } from './data-schema.mts';
 import * as schemaHooks from './data-migrations.mts';
 import { keepActiveDreameAccount, withoutDreameToken } from './dreame-data.mts';
 import { event } from './events.mjs';
-import { metadata, save, state } from './state.mjs';
+import { metadata, save, state } from './state.mts';
 import { rejected } from './operation-coordinator.mts';
 
 export function startupReason(error) {

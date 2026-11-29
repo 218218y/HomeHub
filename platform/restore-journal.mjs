@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { read, stateDir, write } from './paths.mjs';
-import { endTransaction, save, state } from './state.mjs';
+import { endTransaction, save, state } from './state.mts';
 import { isComponentState, isVersionPointer, sameVersion } from './component-state.mts';
 
 const journal = join(stateDir, 'system-restore.json');

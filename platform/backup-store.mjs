@@ -9,10 +9,10 @@ import { snapshotData } from './data.mjs';
 import { withoutDreameToken } from './dreame-data.mts';
 import { gatewaySettings } from './gateway-access.mjs';
 import { backupPolicy, pruneAutomatic } from './backup-policy.mjs';
-import { metadata, state } from './state.mjs';
+import { metadata, state } from './state.mts';
 import { event } from './events.mjs';
 import { exportBackup, importBackup } from './backup-export.mjs';
-import { releaseDataSchema, requireDataSchema, requireGeneration } from './data-schema.mjs';
+import { releaseDataSchema, requireDataSchema, requireGeneration } from './data-schema.mts';
 import { validatorFor } from './data-migrations.mts';
 import { retryFileAccess } from './atomic-json.mjs';
 

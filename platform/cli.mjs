@@ -7,13 +7,13 @@ import { codeDir, data, exists, ffprobePath, generation, install, pipe, registry
 import { trustedRelease as release } from './release-trust.mjs';
 import { databaseOk, legacySource } from './data.mjs';
 import { listeners } from './processes.mjs';
-import { init, state, token } from './state.mjs';
+import { init, state, token } from './state.mts';
 import { events } from './events.mjs';
 import { rpc } from './rpc.mjs';
 import { processEvents } from './diagnostics.mjs';
 import { faults } from './faults.mjs';
 import { manageBackups } from './backup-store.mjs';
-import { dataLayout, requireDataSchema } from './data-schema.mjs';
+import { dataLayout, requireDataSchema } from './data-schema.mts';
 
 const exec = promisify(execFile);
 const [command, ...args] = process.argv.slice(2);

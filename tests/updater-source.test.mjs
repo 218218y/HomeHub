@@ -39,7 +39,7 @@ test('changed updates compare committed source with each installed build', {
   const buildId = 'a'.repeat(32);
   await file(join(install, 'platform.active'), buildId);
   await file(join(install, 'runtime', buildId, 'release.json'), JSON.stringify({ commit: current, dirty: false }));
-  for (const [id, revision] of [['climate', previous], ['lighting', current]]) {
+  for (const [id, revision] of [['climate', previous], ['lighting', current], ['switcher', previous]]) {
     await file(join(data, 'state', id + '.json'), JSON.stringify({ active: { buildId } }));
     await file(join(install, 'releases', id, buildId, 'release.json'), JSON.stringify({ commit: revision, dirty: false }));
   }
@@ -48,7 +48,9 @@ test('changed updates compare committed source with each installed build', {
       '-File', join(root, 'scripts', 'Get-Affected.ps1'), ...args], options);
     return stdout.trim().split(/\r?\n/).filter(Boolean);
   }
-  assert.deepEqual(await affected('-AgainstInstalled'), ['climate']);
-  assert.deepEqual(await affected('-Since', previous), ['climate', 'lighting']);
+  assert.deepEqual(await affected('-AgainstInstalled'), ['climate', 'switcher']);
+  assert.deepEqual(await affected('-Since', previous), ['climate', 'lighting', 'switcher']);
   assert.deepEqual(await affected('-Since', current), []);
+  await file(join(root, 'apps', 'camera', 'build', 'config-check', 'main.go'), 'package main\n');
+  assert.deepEqual(await affected('-Since', current), ['platform', 'camera']);
 });

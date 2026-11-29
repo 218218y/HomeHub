@@ -10,7 +10,7 @@ import { ensureCameraConfig } from './data.mjs';
 import { switcherRuntime } from './switcher-runtime.mjs';
 import { observeProcess } from './diagnostics.mjs';
 import { applicationHealth, portOwnership } from './health-monitor.mts';
-import { requireDataSchema } from './data-schema.mjs';
+import { requireDataSchema } from './data-schema.mts';
 
 const exec = promisify(execFile);
 let readingPorts;

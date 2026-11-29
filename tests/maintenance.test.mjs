@@ -15,8 +15,9 @@ import { dataMigrations, validatorFor } from '../platform/data-migrations.mts';
 import { validateCameraSnapshot } from '../platform/camera-persistence.mts';
 import { keepActiveDreameAccount, restoreWithoutDreameAccount, withoutDreameToken } from '../platform/dreame-data.mts';
 import { addressKey } from '../shared/node/camera-persistence.mts';
-import { generationSchema, migrationPlan, prepareGeneration, requireDataSchema, requireGeneration } from '../platform/data-schema.mjs';
+import { generationSchema, migrationPlan, prepareGeneration, requireDataSchema, requireGeneration } from '../platform/data-schema.mts';
 import { recoveryDecision } from '../platform/health-monitor.mts';
+import { metadata } from '../platform/state.mts';
 import { fault, faults, publicFault, recordFault } from '../platform/faults.mjs';
 import { testWorkspace } from './workspace.mjs';
 import registry from '../config/apps.json' with { type: 'json' };
@@ -68,6 +69,21 @@ test('Dreame upgrades active credentials while backups and data restores never p
   await keepActiveDreameAccount(previous, source);
   assert.equal(await fs.readFile(join(previous, token), 'utf8'), 'current token fixture');
   await assert.rejects(fs.access(join(previous, revocation)), { code: 'ENOENT' });
+});
+
+test('Platform validates release metadata and the active generation schema before using them', async t => {
+  const folder = await testWorkspace(t, 'maintenance');
+  const release = join(folder, 'release.json');
+  const identity = { buildId: 'c'.repeat(32), version: '1.2.0', apiVersion: 1 };
+  await fs.writeFile(release, JSON.stringify(identity));
+  assert.equal((await metadata(folder)).dataSchema, 1);
+  assert.equal(await generationSchema(folder), 1);
+  await fs.writeFile(release, JSON.stringify({ ...identity, dataSchema: null }));
+  await assert.rejects(metadata(folder), { code: 'DATA_SCHEMA_MISMATCH' });
+  await fs.writeFile(release, JSON.stringify({ ...identity, version: false }));
+  await assert.rejects(metadata(folder), /Invalid release metadata/);
+  await fs.writeFile(join(folder, '.homehub-data.json'), JSON.stringify({ format: 1, version: '2' }));
+  await assert.rejects(generationSchema(folder), { code: 'DATA_SCHEMA_MISMATCH' });
 });
 
 test('maintenance tasks persist their status and interrupted tasks do not rerun', { timeout: 10000 }, async t => {

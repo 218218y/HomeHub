@@ -3,7 +3,7 @@
     "tests/coordinators.test.mjs": ["shutdown drains events immediately after a repaired journal without waiting for the retry interval", "health distinguishes capability degradation, old observations and unknown Windows port ownership"],
     "tests/distribution-trust.test.mjs": ["Windows publisher trust verifies ZIP and component manifests in their own signing domains"],
     "tests/gateway.test.mjs": ["HTTPS portal isolates permissions, relays streams, and revokes open connections"],
-    "tests/maintenance.test.mjs": ["Dreame upgrades active credentials while backups and data restores never publish historical credentials", "an access failure publishing a multi-file snapshot leaves the target absent", "migration cannot seal a candidate containing an invalid SQLite database", "camera snapshots publish valid go2rtc YAML and recoverable or orphaned address records"],
+    "tests/maintenance.test.mjs": ["Dreame upgrades active credentials while backups and data restores never publish historical credentials", "Platform validates release metadata and the active generation schema before using them", "an access failure publishing a multi-file snapshot leaves the target absent", "migration cannot seal a candidate containing an invalid SQLite database", "camera snapshots publish valid go2rtc YAML and recoverable or orphaned address records"],
     "tests/release-store.test.mjs": [],
     "tests/updater-source.test.mjs": [],
     "tests/workspace-storage.test.mjs": [],

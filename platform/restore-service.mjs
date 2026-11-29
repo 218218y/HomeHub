@@ -4,10 +4,10 @@ import { backupRoot } from './backup-store.mjs';
 import { verify } from './integrity.mjs';
 import { trustedRelease as verifyRelease } from './release-trust.mjs';
 import { copyRelease } from './release-store.mjs';
-import { releaseDataSchema, requireDataSchema } from './data-schema.mjs';
+import { releaseDataSchema, requireDataSchema } from './data-schema.mts';
 import { restoreWithoutDreameAccount, withoutDreameToken } from './dreame-data.mts';
 import { beginRestore, commitRestore, finishRestore } from './restore-journal.mjs';
-import { state } from './state.mjs';
+import { state } from './state.mts';
 import { event } from './events.mjs';
 import { rejected } from './operation-coordinator.mts';
 
