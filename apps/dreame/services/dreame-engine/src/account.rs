@@ -109,7 +109,9 @@ pub(super) async fn restore(app: App) {
             return;
         }
         if let Err(issue) = vault.read() {
-            if issue != VaultIssue::Missing {
+            if issue != VaultIssue::Missing
+                && !(issue == VaultIssue::CleanupPending && vault.disable().unwrap_or(false))
+            {
                 let mut snapshot = empty(if issue == VaultIssue::CleanupPending {
                     "signedOut"
                 } else {
@@ -477,6 +479,7 @@ mod tests {
     #[tokio::test]
     async fn logout_stays_signed_out_after_restart_when_the_token_is_locked() {
         use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
         let directory = std::env::temp_dir().join(Uuid::new_v4().to_string());
         std::fs::create_dir(&directory).unwrap();
         let make_app = || {
@@ -490,7 +493,7 @@ mod tests {
         std::fs::write(&path, b"locked token fixture").unwrap();
         let locked = std::fs::OpenOptions::new()
             .read(true)
-            .share_mode(1 | 2)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
             .open(&path)
             .unwrap();
         let Json(result) = logout(State(make_app())).await.unwrap();
@@ -503,8 +506,11 @@ mod tests {
         assert_eq!(snapshot["connection"], "signedOut");
         assert_eq!(snapshot["vaultIssue"], "cleanupPending");
         drop(locked);
-        let Json(retry) = logout(State(restarted)).await.unwrap();
-        assert!(retry.get("vaultIssue").is_none());
+        let clean_restart = make_app();
+        restore(clean_restart.clone()).await;
+        let snapshot = clean_restart.live.read().unwrap().snapshot.clone();
+        assert_eq!(snapshot["connection"], "signedOut");
+        assert!(snapshot.get("vaultIssue").is_none());
         assert!(!path.exists());
         std::fs::remove_dir_all(directory).unwrap();
     }
