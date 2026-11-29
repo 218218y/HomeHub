@@ -8,12 +8,14 @@ if (!(Test-Path -LiteralPath $python)) {
 }
 & $python -m pip install -r (Join-Path $PSScriptRoot 'requirements.txt') pyinstaller==6.22.3
 if ($LASTEXITCODE) { throw 'Could not install the Switcher build dependencies.' }
+$work = if ($TestOnly) { Join-Path $PSScriptRoot '.venv/homehub-build' }
+    else { Join-Path ([IO.Path]::GetFullPath($BundleDirectory)) '.work' }
+. "$PSScriptRoot/../../shared/powershell/InstallLocalHome.ps1"
+Install-LocalHomePackage $python $work
 if ($RunTests -or $TestOnly) {
-    . "$PSScriptRoot/../../shared/powershell/InstallLocalHome.ps1"
     Test-HomeHubPython $python $PSScriptRoot
     if ($TestOnly) { return }
 }
-$work = Join-Path ([IO.Path]::GetFullPath($BundleDirectory)) '.work'
 $arguments = @('--noconfirm', '--clean', '--onedir', '--name', 'SwitcherLocal', '--paths', $PSScriptRoot,
     '--collect-all', 'tzdata', '--collect-submodules', 'uvicorn', '--copy-metadata', 'aioswitcher',
     '--add-data', "$(Join-Path $PSScriptRoot 'web');web", '--distpath', $BundleDirectory,
