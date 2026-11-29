@@ -363,6 +363,21 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
 
 
 class StoreTests(unittest.TestCase):
+    def test_application_writes_roll_back_with_outer_transaction(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = Store(Path(directory) / "store.db")
+            try:
+                with self.assertRaisesRegex(RuntimeError, "rollback"), store.transaction():
+                    store.remember("test", "Device", "model")
+                    event = store.begin("test", "off")
+                    store.finish(event, "verified")
+                    self.assertEqual(store.history()[0]["result"], "verified")
+                    raise RuntimeError("rollback")
+                self.assertEqual(store.devices(), [])
+                self.assertEqual(store.history(), [])
+            finally:
+                store.db.close()
+
     def test_pending_operation_remains_visible_after_restart(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "test.sqlite3"

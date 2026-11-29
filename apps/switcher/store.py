@@ -21,12 +21,12 @@ class Store(SQLiteStore):
             "ALTER TABLE events ADD COLUMN acknowledged INTEGER NOT NULL DEFAULT 0",
             "UPDATE events SET acknowledged=1",
         ),))
-        with self.db:
+        with self.transaction()
             self.db.execute("UPDATE events SET result=?, finished=? WHERE result=?",
                             (recovery_status("pending", "unverified"), time.time(), "pending"))
 
     def remember(self, uid, name, model):
-        with self.db:
+        with self.transaction()
             self.db.execute("""
                 INSERT INTO devices (id, name, model) VALUES (?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET name=excluded.name, model=excluded.model
@@ -37,7 +37,7 @@ class Store(SQLiteStore):
         if not columns:
             return False
         fields = ", ".join(f"{column}=?" for column in columns)
-        with self.db:
+        with self.transaction()
             return self.db.execute(
                 f"UPDATE devices SET {fields} WHERE id=?",
                 (*(changes[key] for key in columns), uid),
@@ -49,7 +49,7 @@ class Store(SQLiteStore):
         )]
 
     def begin(self, uid, action):
-        with self.db:
+        with self.transaction()
             cursor = self.db.execute(
                 "INSERT INTO events(device_id, action, result, at) VALUES (?, ?, ?, ?)",
                 (uid, action, "pending", time.time()),
@@ -57,7 +57,7 @@ class Store(SQLiteStore):
             return cursor.lastrowid
 
     def finish(self, event, result):
-        with self.db:
+        with self.transaction()
             self.db.execute("UPDATE events SET result=?, finished=? WHERE id=?", (result, time.time(), event))
             if result in {"failed", "unverified"}:
                 self.db.execute("""
@@ -71,7 +71,7 @@ class Store(SQLiteStore):
             """, (event - 500,))
 
     def acknowledge(self, event):
-        with self.db:
+        with self.transaction()
             return self.db.execute(
                 """UPDATE events SET acknowledged=1 WHERE id=?
                    AND (result='unverified' OR (result='failed' AND action='off'))""", (event,)
@@ -90,7 +90,7 @@ class Store(SQLiteStore):
                  "favorite": bool(row["favorite"])} for row in self.devices()]
 
     def restore_preferences(self, rows):
-        with self.db:
+        with self.transaction()
             return sum(self.db.execute(
                 "UPDATE devices SET alias=?, room=?, favorite=? WHERE id=?",
                 (row.alias, row.room, row.favorite, row.id),
