@@ -946,12 +946,14 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
         historicalData: { 1: { persistent: ['settings-v1.json'], requiredPersistent: ['settings-v1.json'] } } });
       await fs.writeFile(config, JSON.stringify(spec));
       await fs.appendFile(join(folder, 'data-migrations.mts'), `
-        import { readFile, rename } from 'node:fs/promises';
-        import { join } from 'node:path';
-        dataMigrations.set('hub', new Map([[1, folder => rename(join(folder, 'settings-v1.json'), join(folder, 'settings-v2.json'))]]));
-        dataValidators.set('hub', new Map([[2, async folder => {
-          if (JSON.parse(await readFile(join(folder, 'settings-v2.json'), 'utf8')).theme !== 'dark') throw new Error('Invalid theme');
-        }]]));`);
+        {
+          const { readFile, rename } = await import('node:fs/promises');
+          const { join } = await import('node:path');
+          dataMigrations.set('hub', new Map([[1, folder => rename(join(folder, 'settings-v1.json'), join(folder, 'settings-v2.json'))]]));
+          dataValidators.set('hub', new Map([[2, async folder => {
+            if (JSON.parse(await readFile(join(folder, 'settings-v2.json'), 'utf8')).theme !== 'dark') throw new Error('Invalid theme');
+          }]]));
+        }`);
     });
     await ps('Update', ['platform', '-PackagesOnly'], await platformUpdate(runtime));
     const v1 = await cli('backup', 'hub');
