@@ -35,7 +35,7 @@ try {
     $web = Join-Path $work 'web'
     & "$root/../../scripts/Build-DeviceWeb.ps1" lighting $web
     if ($RunTests -or $TestOnly) {
-        Test-HomeHubPython $python $root
+        Test-HomeHubPython $python $root -WebDirectory $web
         if ($TestOnly) { return }
     }
     $version = & $python -c "import sys; sys.path.insert(0, sys.argv[1]); from run import VERSION; print(VERSION)" $root

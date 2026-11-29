@@ -34,7 +34,7 @@ class Scan(BaseModel):
     address: str | None = Field(default=None, max_length=15)
 
 
-def create_app(port=PORT, data=None, *, preflight=False):
+def create_app(port=PORT, data=None, *, preflight=False, web_directory=STATIC):
     data = data or Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "YeelightDiagnostics" / "lighting.sqlite3"
     app = FastAPI(title="Local Lighting", docs_url=None, redoc_url=None, openapi_url=None,
                   lifespan=service_lifespan(data, preflight=preflight))
@@ -77,7 +77,7 @@ def create_app(port=PORT, data=None, *, preflight=False):
 
     @app.get("/")
     async def page():
-        result = FileResponse(STATIC / "index.html")
+        result = FileResponse(web_directory / "index.html")
         result.set_cookie(COOKIE, session, path="/", httponly=True, samesite="strict")
         return result
 
@@ -95,18 +95,18 @@ def create_app(port=PORT, data=None, *, preflight=False):
     async def asset(name: str):
         if not re.fullmatch(r"[\w-]+\.(?:js|css|svg)", name, re.ASCII):
             raise HTTPException(404)
-        path = STATIC / "assets" / name
+        path = web_directory / "assets" / name
         if not path.is_file():
             raise HTTPException(404)
         return FileResponse(path)
 
     @app.get("/lighting.webmanifest", include_in_schema=False)
     async def manifest():
-        return FileResponse(STATIC / "lighting.webmanifest", media_type="application/manifest+json")
+        return FileResponse(web_directory / "lighting.webmanifest", media_type="application/manifest+json")
 
     @app.get("/lamp.svg", include_in_schema=False)
     async def icon():
-        return FileResponse(STATIC / "lamp.svg", media_type="image/svg+xml")
+        return FileResponse(web_directory / "lamp.svg", media_type="image/svg+xml")
 
     @app.get("/openapi.json", include_in_schema=False)
     async def schema():

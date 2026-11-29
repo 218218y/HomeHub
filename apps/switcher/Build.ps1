@@ -15,7 +15,7 @@ Install-LocalHomePackage $python $work
 $web = if ($TestOnly) { Join-Path $PSScriptRoot 'build/web' } else { Join-Path $work 'web' }
 & "$PSScriptRoot/../../scripts/Build-DeviceWeb.ps1" switcher $web
 if ($RunTests -or $TestOnly) {
-    Test-HomeHubPython $python $PSScriptRoot
+    Test-HomeHubPython $python $PSScriptRoot -WebDirectory $web
     if ($TestOnly) { return }
 }
 $arguments = @('--noconfirm', '--clean', '--onedir', '--name', 'SwitcherLocal', '--paths', $PSScriptRoot,

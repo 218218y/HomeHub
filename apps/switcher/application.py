@@ -87,7 +87,8 @@ class AutoShutdown(Body):
     expected_seconds: Annotated[StrictInt, Field(ge=0, le=0xffffffff)]
 
 
-def create_app(database, port=PORT, token=None, control_factory=Control, *, preflight=False, discovery_enabled=True):
+def create_app(database, port=PORT, token=None, control_factory=Control, *, preflight=False, discovery_enabled=True,
+               web_directory=WEB):
     authority = f"127.0.0.1:{port}"
     origin = f"http://{authority}"
 
@@ -335,5 +336,5 @@ def create_app(database, port=PORT, token=None, control_factory=Control, *, pref
         port = int(raw) if len(raw) <= 5 and raw.isascii() and raw.isdecimal() else 38732
         return RedirectResponse(f"http://127.0.0.1:{port if 1024 <= port <= 65535 else 38732}/", status_code=302)
 
-    app.mount("/", StaticFiles(directory=WEB, html=True), name="web")
+    app.mount("/", StaticFiles(directory=web_directory, html=True), name="web")
     return app

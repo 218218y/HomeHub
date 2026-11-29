@@ -1,4 +1,6 @@
 import asyncio
+import os
+import re
 import sqlite3
 import tempfile
 import unittest
@@ -12,7 +14,7 @@ from aioswitcher.device import DeviceState, DeviceType, SwitcherPowerPlug
 from aioswitcher.device.tools import seconds_to_duration_string
 from fastapi.testclient import TestClient
 
-from application import create_app
+from application import WEB, create_app
 from control import Control, DeviceError, timer_matches
 from protocol import ISRAEL, DeviceApi, local_clock_stamp, next_schedule, schedule_records, schedule_revision, schedule_view
 from store import Store
@@ -401,8 +403,14 @@ class ApiTests(unittest.TestCase):
         legit = {"Origin": origin, "X-Switcher-Client": "web"}
         with tempfile.TemporaryDirectory() as folder:
             app = create_app(Path(folder) / "test.sqlite3", control_factory=lambda store, token:
-                             Control(store, token, bridge_factory=SilentBridge))
+                             Control(store, token, bridge_factory=SilentBridge),
+                             web_directory=Path(os.environ.get("HOMEHUB_TEST_WEB", WEB)))
             with TestClient(app, base_url=origin) as client:
+                page = client.get("/")
+                self.assertEqual(page.status_code, 200)
+                script = re.search(r'src="\./(assets/[^"]+\.js)"', page.text)
+                self.assertIsNotNone(script)
+                self.assertEqual(client.get("/" + script[1]).status_code, 200)
                 response = client.get("/api/devices")
                 self.assertNotIn("test-private-key", response.text)
                 self.assertNotIn("192.168.1.20", response.text)

@@ -9,12 +9,17 @@ function Install-LocalHomePackage([string]$Python, [string]$WorkDirectory) {
     if ($LASTEXITCODE) { throw 'Could not install the shared local_home package.' }
 }
 
-function Test-HomeHubPython([string]$Python, [string]$Project) {
+function Test-HomeHubPython([string]$Python, [string]$Project, [string]$WebDirectory) {
+    $previousWebDirectory = $env:HOMEHUB_TEST_WEB
     Push-Location $Project
     try {
+        if ($WebDirectory) { $env:HOMEHUB_TEST_WEB = (Resolve-Path -LiteralPath $WebDirectory).Path }
         & $Python -m pip install httpx==0.28.1
         if ($LASTEXITCODE) { throw 'Could not install Python test dependencies.' }
         & $Python -m unittest discover -s tests
         if ($LASTEXITCODE) { throw 'Python application tests failed.' }
-    } finally { Pop-Location }
+    } finally {
+        $env:HOMEHUB_TEST_WEB = $previousWebDirectory
+        Pop-Location
+    }
 }

@@ -1,4 +1,6 @@
 import asyncio
+import os
+import re
 import tempfile
 import unittest
 from datetime import UTC, datetime
@@ -11,7 +13,7 @@ from local_home.scheduler import Scheduler, next_run
 
 import lan
 from control import Controller, OFF, Schedule, Store, actions_conflict
-from run import create_app
+from run import STATIC, create_app
 
 
 ORIGIN = "http://127.0.0.1:38734"
@@ -43,7 +45,8 @@ class StoreTransactionTests(unittest.TestCase):
 class Application(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
-        self.app = create_app(data=Path(directory) / "lighting.sqlite3")
+        self.app = create_app(data=Path(directory) / "lighting.sqlite3",
+                              web_directory=Path(os.environ.get("HOMEHUB_TEST_WEB", STATIC)))
 
         async def idle(controller, beat):
             beat()
@@ -55,6 +58,12 @@ class Application(unittest.TestCase):
         self.ctl.device = DEVICE.copy()
         self.ctl.bulb = AsyncMock()
         self.assertEqual(self.client.get("/").status_code, 200)
+
+    def test_serves_the_build_output_used_for_packaging(self):
+        page = self.client.get("/")
+        script = re.search(r'src="\./(assets/[^"]+\.js)"', page.text)
+        self.assertIsNotNone(script)
+        self.assertEqual(self.client.get("/" + script[1]).status_code, 200)
 
     def test_session_and_websocket_after_service_restart(self):
         old_cookie = self.client.cookies.get("yeelight_diagnostics")
