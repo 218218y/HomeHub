@@ -102,6 +102,11 @@ jobs:
           node-version: 24.22.2
           cache: npm
           cache-dependency-path: apps/climate/package-lock.json
+      - name: Shared SQLite and command recovery
+        if: matrix.component == 'switcher'
+        env:
+          PYTHONPATH: shared/python/local_home
+        run: python -m unittest discover -s shared/python/local_home/tests
       - name: Python application regression
         env:
           HOMEHUB_TEST_COMPONENT: ${{ matrix.component }}

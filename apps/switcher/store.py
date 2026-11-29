@@ -1,33 +1,29 @@
-import sqlite3
 import time
 
+from local_home.command_state import recovery_status
+from local_home.storage import SQLiteStore
 
-class Store:
+
+class Store(SQLiteStore):
     def __init__(self, path):
-        self.db = sqlite3.connect(path, timeout=0.15)
-        self.db.row_factory = sqlite3.Row
-        self.db.executescript("""
+        super().__init__(path, ("""
             CREATE TABLE IF NOT EXISTS devices (
                 id TEXT PRIMARY KEY, name TEXT NOT NULL, model TEXT NOT NULL,
                 alias TEXT NOT NULL DEFAULT '', room TEXT NOT NULL DEFAULT '',
                 favorite INTEGER NOT NULL DEFAULT 0
-            );
+            )""", """
             CREATE TABLE IF NOT EXISTS events (
                 id INTEGER PRIMARY KEY, device_id TEXT NOT NULL, action TEXT NOT NULL,
                 result TEXT NOT NULL, at REAL NOT NULL
-            );
-        """)
-        if self.db.execute("PRAGMA user_version").fetchone()[0] < 1:
-            self.db.executescript("""
-                BEGIN;
-                ALTER TABLE events ADD COLUMN finished REAL;
-                ALTER TABLE events ADD COLUMN acknowledged INTEGER NOT NULL DEFAULT 0;
-                UPDATE events SET acknowledged=1;
-                PRAGMA user_version=1;
-                COMMIT;
-            """)
+            )""",
+        ), timeout=0.15, rows=True, migrations=((
+            "ALTER TABLE events ADD COLUMN finished REAL",
+            "ALTER TABLE events ADD COLUMN acknowledged INTEGER NOT NULL DEFAULT 0",
+            "UPDATE events SET acknowledged=1",
+        ),))
         with self.db:
-            self.db.execute("UPDATE events SET result='unverified', finished=? WHERE result='pending'", (time.time(),))
+            self.db.execute("UPDATE events SET result=?, finished=? WHERE result=?",
+                            (recovery_status("pending", "unverified"), time.time(), "pending"))
 
     def remember(self, uid, name, model):
         with self.db:

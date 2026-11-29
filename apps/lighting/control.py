@@ -1,14 +1,15 @@
 import asyncio
 import json
-import sqlite3
 from collections import deque
-from contextlib import contextmanager, suppress
+from contextlib import suppress
 from dataclasses import asdict
 from datetime import datetime, time as WallClock
 from time import monotonic, time
 from typing import Annotated, Literal
 
 from local_home.scheduler import event_time, wall_time
+from local_home.command_state import recovered_receipts
+from local_home.storage import SQLiteStore
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StringConstraints, model_validator
 
 import lan
@@ -150,19 +151,11 @@ def equal(action, state):
     return all(key == "transition_ms" or state.get(key) == value for key, value in action.items())
 
 
-class Store:
-    database_errors = (sqlite3.Error,)
-
+class Store(SQLiteStore):
     def __init__(self, path):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(path)
-        self.db.executescript("""PRAGMA journal_mode=WAL;
-            CREATE TABLE IF NOT EXISTS records (kind TEXT, id TEXT, data TEXT, PRIMARY KEY(kind,id));""")
-
-    @contextmanager
-    def transaction(self):
-        with self.db:
-            yield
+        super().__init__(path, (
+            "CREATE TABLE IF NOT EXISTS records (kind TEXT, id TEXT, data TEXT, PRIMARY KEY(kind,id))",
+        ), wal=True)
 
     def all(self, table):
         return {identity: json.loads(body) for identity, body in self.db.execute(
@@ -187,9 +180,10 @@ class Store:
 
     def recover(self):
         with self.transaction():
-            for identity, item in self.all("history").items():
-                if item["status"] == "sending":
-                    self.record(identity, {**item, "status": "unknown"})
+            for identity, receipt in recovered_receipts(
+                self.all("history").items(), sending="sending", uncertain="unknown"
+            ):
+                self.record(identity, receipt)
 
 
 class Controller:

@@ -1,32 +1,20 @@
 import json
-import sqlite3
-from contextlib import contextmanager
 from pathlib import Path
 
+from local_home.command_state import recovered_receipts
+from local_home.storage import SQLiteStore
 
-class Store:
-    database_errors = (sqlite3.Error,)
 
+class Store(SQLiteStore):
     def __init__(self, path: Path):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(path)
-        self.db.row_factory = sqlite3.Row
-        self.db.executescript("""
-            PRAGMA journal_mode = WAL;
-            CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, body TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS schedules (id TEXT PRIMARY KEY, body TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, body TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS settings (id TEXT PRIMARY KEY, body TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS history (
-                id TEXT PRIMARY KEY, time REAL NOT NULL, body TEXT NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS history_time ON history(time DESC);
-        """)
-
-    @contextmanager
-    def transaction(self):
-        with self.db:
-            yield
+        super().__init__(path, (
+            "CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, body TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS schedules (id TEXT PRIMARY KEY, body TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, body TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS settings (id TEXT PRIMARY KEY, body TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS history (id TEXT PRIMARY KEY, time REAL NOT NULL, body TEXT NOT NULL)",
+            "CREATE INDEX IF NOT EXISTS history_time ON history(time DESC)",
+        ), wal=True, rows=True)
 
     def all(self, table):
         return {row["id"]: json.loads(row["body"]) for row in
@@ -53,9 +41,13 @@ class Store:
 
     def recover(self):
         with self.transaction():
-            for row in self.db.execute("SELECT id, body FROM history WHERE json_extract(body,'$.status')='sending'"):
-                receipt = json.loads(row["body"])
-                self.record(row["id"], {**receipt, "status": "unknown"})
+            pending = self.db.execute(
+                "SELECT id, body FROM history WHERE json_extract(body,'$.status')='sending'"
+            ).fetchall()
+            for identity, receipt in recovered_receipts(
+                ((row["id"], json.loads(row["body"])) for row in pending), sending="sending", uncertain="unknown"
+            ):
+                self.record(identity, receipt)
 
     def prune(self, before):
         with self.transaction():
