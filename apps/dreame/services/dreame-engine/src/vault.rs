@@ -8,6 +8,7 @@ pub enum VaultIssue {
     Unreadable,
     Invalid,
     Undecryptable,
+    CleanupPending,
 }
 
 impl VaultIssue {
@@ -17,6 +18,7 @@ impl VaultIssue {
             Self::Unreadable => "unreadable",
             Self::Invalid => "invalid",
             Self::Undecryptable => "undecryptable",
+            Self::CleanupPending => "cleanupPending",
         }
     }
 }
@@ -51,10 +53,24 @@ impl Vault {
         *self.access.lock().unwrap() = Access::Suspended;
     }
 
-    pub fn disable(&self) -> std::io::Result<()> {
+    fn revocation(&self) -> PathBuf {
+        self.path.with_extension("dpapi.revoked")
+    }
+
+    pub fn disable(&self) -> std::io::Result<bool> {
         let mut access = self.access.lock().unwrap();
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        // Commit the logout decision before attempting to remove the token.
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.revocation())?
+            .sync_all()?;
         *access = Access::Suspended;
-        self.remove()
+        Ok(self.remove().is_ok())
     }
 
     fn remove(&self) -> std::io::Result<()> {
@@ -66,6 +82,16 @@ impl Vault {
 
     pub fn read(&self) -> Result<StoredSession, VaultIssue> {
         use std::io::Read;
+        if self
+            .revocation()
+            .try_exists()
+            .map_err(|_| VaultIssue::Unreadable)?
+        {
+            return Err(match self.path.try_exists() {
+                Ok(false) => VaultIssue::Missing,
+                _ => VaultIssue::CleanupPending,
+            });
+        }
         const MAX: u64 = 128 * 1024;
         let mut bytes = Vec::new();
         std::fs::File::open(&self.path)
@@ -87,6 +113,7 @@ impl Vault {
     }
 
     fn persist(&self, session: &StoredSession) -> anyhow::Result<()> {
+        use std::io::Write;
         let data = protect(&serde_json::to_vec(session)?, true)?;
         let parent = self
             .path
@@ -94,8 +121,13 @@ impl Vault {
             .ok_or_else(|| anyhow::anyhow!("vault path"))?;
         std::fs::create_dir_all(parent)?;
         let draft = parent.join(format!("{}.pending", uuid::Uuid::new_v4()));
-        let result =
-            std::fs::write(&draft, data).and_then(|()| std::fs::rename(&draft, &self.path));
+        let result = (|| {
+            let mut file = std::fs::File::create_new(&draft)?;
+            file.write_all(&data)?;
+            file.sync_all()?;
+            drop(file);
+            std::fs::rename(&draft, &self.path)
+        })();
         if result.is_err() {
             let _ = std::fs::remove_file(draft);
         }
@@ -108,6 +140,10 @@ impl Vault {
             anyhow::bail!("No staged Dreame session");
         };
         self.persist(session)?;
+        match std::fs::remove_file(self.revocation()) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+            result => result?,
+        }
         *access = Access::Active;
         Ok(())
     }
@@ -227,7 +263,7 @@ mod tests {
         next.promote().unwrap();
         assert_eq!(active.read().unwrap(), session);
         next.disable().unwrap();
-        std::fs::remove_dir(dir).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -248,7 +284,7 @@ mod tests {
         old.save(&session);
         assert_eq!(current.load(), Some(session));
         current.disable().unwrap();
-        std::fs::remove_dir(dir).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -276,6 +312,14 @@ mod tests {
         vault.save(&session);
         assert!(vault.load().is_none());
         assert!(!vault.path.exists());
-        std::fs::remove_dir(dir).unwrap();
+        assert_eq!(
+            Vault::new(vault.path.clone()).read().unwrap_err(),
+            VaultIssue::Missing
+        );
+        let next = Vault::staged(vault.path.clone());
+        next.save(&session);
+        next.promote().unwrap();
+        assert_eq!(Vault::new(vault.path.clone()).read().unwrap(), session);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

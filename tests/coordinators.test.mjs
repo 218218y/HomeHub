@@ -128,6 +128,10 @@ test('health distinguishes capability degradation, old observations and unknown 
   assert.equal(health.describe('camera', facts, 16000).status, 'degraded');
   assert.equal(health.describe('camera', facts, 16000).reason, 'addressRecoveryPending');
   assert.equal(health.describe('camera', facts, 16000).routable, true);
+  const cleanup = applicationHealth('camera', expected,
+    { ok: true, json: { ...payload, degradation: 'archiveCacheCleanupPending' } }, true);
+  assert.equal(cleanup.reason, 'archiveCacheCleanupPending');
+  assert.equal(cleanup.ready, true);
   assert.equal(health.describe('camera', facts, 16001).reason, 'healthStatusExpired');
   assert.equal(health.describe('camera', { ...facts, portOwnership: 'unknown' }, 2000).readiness, null);
   for (const [rows, expectedStatus] of [[[], 'degraded'], [[{ ...listener, pid: 201 }], 'conflict'],

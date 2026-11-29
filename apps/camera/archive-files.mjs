@@ -129,7 +129,10 @@ export function archiveFiles(directory, { unlinkFile = unlink } = {}) {
     try {
       await unlinkFile(file);
     } catch (error) {
-      if (error.code !== 'ENOENT') return false;
+      if (error.code !== 'ENOENT') {
+        removal.failed = true;
+        return false;
+      }
     }
     bytes -= removal.bytes;
     removals.delete(file);
@@ -283,5 +286,16 @@ export function archiveFiles(directory, { unlinkFile = unlink } = {}) {
     await Promise.all([...removals].map(([file, removal]) => retryRemoval(file, removal)));
   }
 
-  return { begin, get: key => files.get(key), read, close };
+  function health() {
+    let failedDeletions = 0;
+    let failedDeletionBytes = 0;
+    for (const removal of removals.values()) {
+      if (!removal.failed) continue;
+      failedDeletions++;
+      failedDeletionBytes += removal.bytes;
+    }
+    return { failedDeletions, failedDeletionBytes };
+  }
+
+  return { begin, get: key => files.get(key), read, close, health };
 }

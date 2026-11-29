@@ -1,5 +1,5 @@
 import type { MapPreference, Receipt, ReceiptRecord, Snapshot } from '../../../packages/api-contracts';
-import { receiptRecordStatuses, receiptStatuses } from '../../../packages/api-contracts';
+import { receiptRecordStatuses, receiptStatuses, vaultIssues } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 
 export const mount = location.pathname.startsWith('/apps/dreame/') ? '/apps/dreame' : '';
@@ -48,7 +48,8 @@ export function isSnapshot(value: unknown): value is Snapshot {
     && Array.isArray(next.maps) && next.maps.every(map => map && typeof map.id === 'string' && typeof map.name === 'string')
     && Array.isArray(next.modes) && Array.isArray(next.suctionLevels) && Array.isArray(next.routes)
     && Array.isArray(next.station) && Array.isArray(next.consumables)
-    && (next.devices === undefined || Array.isArray(next.devices));
+    && (next.devices === undefined || Array.isArray(next.devices))
+    && (next.vaultIssue === undefined || vaultIssues.includes(next.vaultIssue));
 }
 
 export function isReceiptRecord(value: unknown): value is ReceiptRecord {

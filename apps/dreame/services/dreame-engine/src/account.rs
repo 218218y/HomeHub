@@ -1,4 +1,7 @@
-use crate::{Api, App, empty, recovery, run_worker, timestamp, vault::Vault};
+use crate::{
+    Api, App, empty, recovery, run_worker, timestamp,
+    vault::{Vault, VaultIssue},
+};
 use axum::{Json, extract::State, http::StatusCode};
 use dreame_cloud::{CloudClient, CloudConfig, DeviceInfo, Region};
 use serde::Deserialize;
@@ -106,8 +109,14 @@ pub(super) async fn restore(app: App) {
             return;
         }
         if let Err(issue) = vault.read() {
-            if issue != crate::vault::VaultIssue::Missing {
-                let mut snapshot = empty("reauthRequired");
+            if issue != VaultIssue::Missing
+                && !(issue == VaultIssue::CleanupPending && vault.disable().unwrap_or(false))
+            {
+                let mut snapshot = empty(if issue == VaultIssue::CleanupPending {
+                    "signedOut"
+                } else {
+                    "reauthRequired"
+                });
                 snapshot["vaultIssue"] = json!(issue.code());
                 app.reset(snapshot);
             }
@@ -322,20 +331,12 @@ async fn finish_sign_in(
     vault: Arc<Vault>,
     restoring: bool,
 ) -> Result<Vec<Value>, StatusCode> {
-    if !found.iter().any(DeviceInfo::is_vacuum) {
-        vault
-            .disable()
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if !accept_sign_in(&vault, &found, restoring)? {
         account.client = None;
         account.devices.clear();
         account.vault = None;
         app.reset(empty("signedOut"));
         return Ok(Vec::new());
-    }
-    if !restoring {
-        vault
-            .promote()
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     }
     register(account, client, found, vault);
     let previous = restoring
@@ -353,6 +354,23 @@ async fn finish_sign_in(
         app.reset(account_snapshot("selectDevice", account));
     }
     Ok(devices(account))
+}
+
+fn accept_sign_in(
+    vault: &Vault,
+    found: &[DeviceInfo],
+    restoring: bool,
+) -> Result<bool, StatusCode> {
+    if !found.iter().any(DeviceInfo::is_vacuum) {
+        vault.suspend();
+        return Ok(false);
+    }
+    if !restoring {
+        vault
+            .promote()
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+    Ok(true)
 }
 
 #[derive(Deserialize)]
@@ -408,25 +426,94 @@ fn persist_device(dir: &std::path::Path, id: Uuid) -> std::io::Result<()> {
 pub(super) async fn logout(State(app): State<App>) -> Api<Value> {
     let mut account = app.account.try_lock().map_err(|_| StatusCode::CONFLICT)?;
     let _command = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
-    account.cancel_sign_in();
-    let result = account
+    let removed = account
         .vault
         .as_ref()
         .cloned()
+        .or_else(|| {
+            account
+                .attempt
+                .as_ref()
+                .map(|attempt| attempt.vault.clone())
+        })
         .unwrap_or_else(|| vault(&app))
-        .disable();
+        .disable()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    account.cancel_sign_in();
     account.stop_worker().await;
     *account = Account::default();
     let _ = std::fs::remove_file(app.data_dir.join("device"));
     app.receipts.lock().unwrap().clear();
-    app.reset(empty("signedOut"));
-    result.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(Json(json!({ "disconnected": true })))
+    let mut snapshot = empty("signedOut");
+    let mut response = json!({ "disconnected": true });
+    if !removed {
+        let issue = json!(VaultIssue::CleanupPending.code());
+        snapshot["vaultIssue"] = issue.clone();
+        response["vaultIssue"] = issue;
+    }
+    app.reset(snapshot);
+    Ok(Json(response))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sign_in_without_supported_devices_preserves_the_committed_token_file() {
+        let directory = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        std::fs::create_dir(&directory).unwrap();
+        let path = directory.join("session.dpapi");
+        std::fs::write(&path, b"previous persisted token fixture").unwrap();
+        let staged = Vault::staged(path.clone());
+        assert!(!accept_sign_in(&staged, &[], false).unwrap());
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"previous persisted token fixture"
+        );
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(directory).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn logout_stays_signed_out_after_restart_when_the_token_is_locked() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+        let directory = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        std::fs::create_dir(&directory).unwrap();
+        let make_app = || {
+            crate::Bridge::new(
+                "127.0.0.1:38731".into(),
+                directory.clone(),
+                directory.clone(),
+            )
+        };
+        let path = directory.join("session.dpapi");
+        std::fs::write(&path, b"locked token fixture").unwrap();
+        let locked = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(&path)
+            .unwrap();
+        let Json(result) = logout(State(make_app())).await.unwrap();
+        assert_eq!(result["disconnected"], true);
+        assert_eq!(result["vaultIssue"], "cleanupPending");
+        assert!(path.is_file());
+        let restarted = make_app();
+        restore(restarted.clone()).await;
+        let snapshot = restarted.live.read().unwrap().snapshot.clone();
+        assert_eq!(snapshot["connection"], "signedOut");
+        assert_eq!(snapshot["vaultIssue"], "cleanupPending");
+        drop(locked);
+        let clean_restart = make_app();
+        restore(clean_restart.clone()).await;
+        let snapshot = clean_restart.live.read().unwrap().snapshot.clone();
+        assert_eq!(snapshot["connection"], "signedOut");
+        assert!(snapshot.get("vaultIssue").is_none());
+        assert!(!path.exists());
+        std::fs::remove_dir_all(directory).unwrap();
+    }
 
     #[tokio::test]
     async fn manual_login_failure_restores_signed_out_and_logout_cancels_inflight_login() {
@@ -455,7 +542,7 @@ mod tests {
         assert_eq!(result["disconnected"], true);
         assert!(matches!(login.await.unwrap(), Err(StatusCode::CONFLICT)));
         assert_eq!(app.live.read().unwrap().snapshot["connection"], "signedOut");
-        std::fs::remove_dir(directory).unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[tokio::test]
@@ -487,6 +574,6 @@ mod tests {
             std::fs::read(path).unwrap_err().kind(),
             std::io::ErrorKind::NotFound
         );
-        std::fs::remove_dir(directory).unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
     }
 }

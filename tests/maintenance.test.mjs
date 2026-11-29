@@ -9,11 +9,40 @@ import { exportBackup, importBackup } from '../platform/backup-export.mjs';
 import { seal } from '../platform/integrity.mjs';
 import { operations } from '../platform/operations.mjs';
 import { snapshotData, validateSnapshot } from '../platform/data.mjs';
-import { validatorFor } from '../platform/data-migrations.mts';
-import { generationSchema, prepareGeneration, requireDataSchema, requireGeneration } from '../platform/data-schema.mjs';
+import { dataMigrations, validatorFor } from '../platform/data-migrations.mts';
+import { generationSchema, migrationPlan, prepareGeneration, requireDataSchema, requireGeneration } from '../platform/data-schema.mjs';
 import { recoveryDecision } from '../platform/health-monitor.mts';
 import { fault, faults, publicFault, recordFault } from '../platform/faults.mjs';
 import { testWorkspace } from './workspace.mjs';
+import registry from '../config/apps.json' with { type: 'json' };
+
+test('Dreame upgrades old data without losing credentials and snapshots revocations in schema 2', async t => {
+  const directory = await testWorkspace(t, 'maintenance');
+  const source = join(directory, 'source');
+  const target = join(directory, 'snapshot');
+  const token = 'session.dpapi';
+  const revocation = token + '.revoked';
+  const oldLayout = requireDataSchema(registry.apps.dreame, { dataSchema: 1 });
+  const newLayout = requireDataSchema(registry.apps.dreame, { dataSchema: 2 });
+  const migrations = dataMigrations.get('dreame');
+  const validate = validatorFor('dreame', 2);
+  assert.ok(!oldLayout.persistent.includes(revocation));
+  assert.ok(newLayout.persistent.includes(revocation));
+  assert.throws(() => migrationPlan(2, 1, migrations), { code: 'DATA_SCHEMA_MISMATCH' });
+  await fs.mkdir(source);
+  await fs.writeFile(join(source, token), 'token fixture');
+  await prepareGeneration(source, 1, 2, migrations, validate);
+  assert.equal(await generationSchema(source), 2);
+  assert.equal(await fs.readFile(join(source, token), 'utf8'), 'token fixture');
+
+  await fs.writeFile(join(source, revocation), 'invalid marker');
+  await assert.rejects(snapshotData(newLayout, source, target, validate), { code: 'SNAPSHOT_CONTENT_INVALID' });
+  await assert.rejects(fs.access(target), { code: 'ENOENT' });
+  await fs.writeFile(join(source, revocation), '');
+  await snapshotData(newLayout, source, target, validate);
+  assert.equal(await fs.readFile(join(target, revocation), 'utf8'), '');
+  assert.equal(await fs.readFile(join(target, token), 'utf8'), 'token fixture');
+});
 
 test('maintenance tasks persist their status and interrupted tasks do not rerun', { timeout: 10000 }, async t => {
   const directory = await testWorkspace(t, 'maintenance');

@@ -17,6 +17,16 @@ async function mockBridge(page: Page, snapshot: Partial<Snapshot> = {}) {
   } }));
 }
 
+test('the sign-in dialog explains why the saved Dreame account could not be restored', async ({ page }) => {
+  await mockBridge(page, { connection: 'reauthRequired', device: undefined, vaultIssue: 'undecryptable' });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign in again', exact: true }).click();
+  await expect(page.getByRole('dialog').getByRole('alert')).toHaveText(
+    'The current Windows account could not decrypt the saved sign-in data. Sign in again.',
+  );
+});
+
 test('stop stays available with stale robot data and waits for verification', async ({ page }) => {
   await mockBridge(page, { connection: 'stale', phase: 'cleaning', canCancel: true });
   let reply!: () => void;

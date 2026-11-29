@@ -510,6 +510,7 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
       addressRecoveryIssue: records ? null : 'addressRecoveryUnreadable',
       addressRecoveryOrphans: recoveryState?.orphans ?? null,
       sessions: sessions.size, processes: activeWorkers(), cameraLeases: busy.size, archiveRequests: archives.size,
+      archiveCache: files.health(),
       configuredChannels: sources.size, liveClients: [...live.values()].reduce((sum, count) => sum + count, 0),
       recentSignInFailure: recentErrors.findLast(error => error.code === 'profileSignIn')?.at ?? null,
       recentErrors: [...recentErrors],

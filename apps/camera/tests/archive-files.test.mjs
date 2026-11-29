@@ -40,13 +40,16 @@ test('a failed eviction stays charged until a later removal succeeds', async t =
 
   for (let i = 0; i < 12; i++) assert.equal(await capture(String(i)), true);
   blocked = files.get('0').file;
+  const blockedBytes = files.get('0').bytes;
   assert.equal(await capture('overflow'), false);
   assert.equal(files.get('overflow'), undefined);
   assert.equal(attempts, 1);
+  assert.deepEqual(files.health(), { failedDeletions: 1, failedDeletionBytes: blockedBytes });
   assert.ok((await readdir(dir)).includes(path.basename(blocked)));
   assert.equal((await readdir(dir)).length, 12);
   await files.close();
   assert.equal(attempts, 2);
+  assert.deepEqual(files.health(), { failedDeletions: 0, failedDeletionBytes: 0 });
   assert.deepEqual(await readdir(dir), []);
 });
 

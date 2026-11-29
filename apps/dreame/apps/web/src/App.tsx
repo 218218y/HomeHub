@@ -118,6 +118,10 @@ export function App() {
 
   const snapshot = demo ? demoState : realState;
   const needsLogin = realState.connection === 'reauthRequired';
+  const vaultMessage = realState.vaultIssue && ({
+    unreadable: 'vaultUnreadable', invalid: 'vaultInvalid',
+    undecryptable: 'vaultUndecryptable', cleanupPending: 'vaultCleanupPending',
+  } as const)[realState.vaultIssue];
   const mapId = snapshot.maps.some(map => map.id === floor) ? floor : snapshot.activeMap ?? snapshot.maps[0]?.id ?? '';
   const revision = snapshot.maps.find(map => map.id === mapId)?.revision ?? '';
   const deviceId = snapshot.device?.id;
@@ -317,8 +321,9 @@ export function App() {
   async function disconnect() {
     if (!window.confirm(t('logoutPrompt'))) return;
     try {
-      await read('/logout', 'POST', {}, csrf);
+      const result = await read<{ vaultIssue?: unknown }>('/logout', 'POST', {}, csrf);
       setDevices([]); setRealState(emptySnapshot); mapResource.clear(); changeMode(true);
+      if (result.vaultIssue === 'cleanupPending') setNotice('vaultCleanupPending');
     } catch { setNotice('unavailable'); }
   }
   async function command(data: Command, interrupt = false): Promise<Receipt | undefined> {
@@ -698,6 +703,7 @@ export function App() {
     {dialog && <Modal title={t(devices.length && !needsLogin ? 'selectDevice' : 'signInTitle')} closeLabel={t('close')} close={() => { if (!authBusy) setDialog(false); }}>
       {!devices.length || needsLogin ? <form onSubmit={event => void login(event)}>
         <p>{t('signInInfo')}</p>
+        {vaultMessage && <p className="dialog-error" role="alert">{t(vaultMessage)}</p>}
         <label>{t('email')}<input type="email" name="email" dir="ltr" required autoComplete="username" maxLength={254}/></label>
         <label>{t('password')}<input type="password" name="password" dir="ltr" required autoComplete="current-password" maxLength={256}/></label>
         <label>{t('region')}<select name="region"><option value="">{t('auto')}</option>

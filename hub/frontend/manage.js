@@ -54,6 +54,7 @@ function render(app) {
     addressSettingsInvalid: 'קובץ כתובות המצלמות פגום', addressSettingsUnreadable: 'קובץ כתובות המצלמות אינו נגיש',
     addressRecoveryUnreadable: 'יומן שחזור כתובות המצלמות אינו נגיש', addressRecoveryPending: 'שחזור כתובות מצלמות ממתין',
     addressRecoveryOrphaned: 'שחזור כתובות ממתין לערוצים שהוסרו או השתנו',
+    archiveCacheCleanupPending: 'קבצים זמניים של הקלטות ממתינים למחיקה',
   }[app.reason] || app.reason);
   if (app.recovery?.nextAttemptAt) {
     info(details, 'ניסיון חוזר', date(app.recovery.nextAttemptAt));
