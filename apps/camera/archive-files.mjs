@@ -115,44 +115,67 @@ export function mp4Boxes() {
   };
 }
 
-export function archiveFiles(directory) {
+export function archiveFiles(directory, { unlinkFile = unlink } = {}) {
   const files = new Map();
   const captures = new Set();
   const readers = new Set();
-  const removals = new Set();
+  const removals = new Map();
   let closing = false;
   let active = 0;
   let bytes = 0;
   let initialized;
 
-  function remove(file) {
-    const pending = unlink(file).catch(() => {});
-    removals.add(pending);
-    void pending.then(() => removals.delete(pending));
-    return pending;
+  async function attemptRemoval(file, removal) {
+    try {
+      await unlinkFile(file);
+    } catch (error) {
+      if (error.code !== 'ENOENT') return false;
+    }
+    bytes -= removal.bytes;
+    removals.delete(file);
+    return true;
+  }
+
+  function retryRemoval(file, removal) {
+    removal.pending ??= attemptRemoval(file, removal).finally(() => { removal.pending = undefined; });
+    return removal.pending;
+  }
+
+  function remove(file, size) {
+    const existing = removals.get(file);
+    if (existing) return existing.pending;
+    const removal = { bytes: size, pending: undefined };
+    removals.set(file, removal);
+    return retryRemoval(file, removal);
   }
   function drop(entry) {
     if (files.get(entry.key) === entry) files.delete(entry.key);
     clearTimeout(entry.timer);
     if (entry.readers) entry.retired = true;
-    else retire(entry);
+    else return retire(entry);
   }
 
   function retire(entry) {
-    bytes -= entry.bytes;
-    void remove(entry.file);
+    return remove(entry.file, entry.bytes);
   }
 
   async function sweep() {
+    for (const [file, removal] of [...removals]) await retryRemoval(file, removal);
     for (const item of await readdir(directory).catch(() => [])) {
       const owner = cacheFile.exec(item);
       if (!owner) continue;
       const file = path.join(directory, item);
+      if (removals.has(file)) continue;
       const info = await stat(file).catch(() => null);
       if (!info?.isFile() || Date.now() - info.mtimeMs <= 3 * limits.ttl) continue;
       // Skip files belonging to any live process, including a paused reader.
       try { process.kill(Number(owner[1]), 0); }
-      catch (error) { if (error.code === 'ESRCH') await remove(file); }
+      catch (error) {
+        if (error.code === 'ESRCH') {
+          bytes += info.size;
+          await remove(file, info.size);
+        }
+      }
     }
   }
   let sweeping;
@@ -161,7 +184,7 @@ export function archiveFiles(directory) {
   const timer = setInterval(sweepLater, limits.ttl).unref();
 
   async function begin(key) {
-    if (closing || active >= limits.captures) return null;
+    if (closing || active >= limits.captures || removals.size >= limits.files) return null;
     active++;
     try {
       initialized ??= mkdir(directory, { recursive: true, mode: 0o700 });
@@ -196,11 +219,12 @@ export function archiveFiles(directory) {
       try {
         if (!(await closed) || failed || verify && !(await verify(file)) || closing) return false;
         if (files.has(key)) return true;
-        while (bytes + length > limits.total || files.size >= limits.files) {
+        while (bytes + length > limits.total || files.size + removals.size >= limits.files) {
           const expired = [...files.values()].find(entry => !entry.readers);
           if (!expired) return false;
-          drop(expired);
+          if (!await drop(expired) || closing) return false;
         }
+        if (files.has(key)) return true;
         const entry = { ...meta, key, file, bytes: length, readers: 0 };
         entry.timer = setTimeout(() => drop(entry), limits.ttl).unref();
         files.set(key, entry);
@@ -208,7 +232,10 @@ export function archiveFiles(directory) {
         retained = true;
         return true;
       } finally {
-        if (!retained) await remove(file);
+        if (!retained) {
+          bytes += length;
+          await remove(file, length);
+        }
         captures.delete(discard);
         active--;
       }
@@ -253,7 +280,7 @@ export function archiveFiles(directory) {
     for (const stream of readers) stream.destroy();
     for (const entry of files.values()) drop(entry);
     await Promise.all([...drained, sweeping, ...[...captures].map(discard => discard())]);
-    await Promise.all(removals);
+    await Promise.all([...removals].map(([file, removal]) => retryRemoval(file, removal)));
   }
 
   return { begin, get: key => files.get(key), read, close };

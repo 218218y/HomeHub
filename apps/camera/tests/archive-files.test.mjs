@@ -15,6 +15,41 @@ function header(type, size) {
 const init = Buffer.concat([header('ftyp', 16), Buffer.alloc(8), header('moov', 12), Buffer.alloc(4)]);
 const metadata = { type: 'video/mp4', offset: '0' };
 
+test('a failed eviction stays charged until a later removal succeeds', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'camera-archive-retention-'));
+  t.after(async () => {
+    for (const file of await readdir(dir)) await unlink(path.join(dir, file));
+    await rmdir(dir);
+  });
+  let blocked;
+  let attempts = 0;
+  const files = archiveFiles(dir, {
+    async unlinkFile(file) {
+      if (file === blocked && ++attempts === 1) {
+        throw Object.assign(new Error('File is in use'), { code: 'EBUSY' });
+      }
+      await unlink(file);
+    },
+  });
+  async function capture(key) {
+    const clip = await files.begin(key);
+    assert.ok(clip);
+    clip.append(Buffer.concat([init, header('mdat', 12), Buffer.alloc(4)]));
+    return clip.commit(metadata);
+  }
+
+  for (let i = 0; i < 12; i++) assert.equal(await capture(String(i)), true);
+  blocked = files.get('0').file;
+  assert.equal(await capture('overflow'), false);
+  assert.equal(files.get('overflow'), undefined);
+  assert.equal(attempts, 1);
+  assert.ok((await readdir(dir)).includes(path.basename(blocked)));
+  assert.equal((await readdir(dir)).length, 12);
+  await files.close();
+  assert.equal(attempts, 2);
+  assert.deepEqual(await readdir(dir), []);
+});
+
 test('a complete MP4 needs video coverage and any observed audio to be verified for export', () => {
   const clip = { start: 1700000000, duration: 60 };
   const report = { start: clip.start, firstMs: 100, lastMs: 59300, videoMs: 59200,

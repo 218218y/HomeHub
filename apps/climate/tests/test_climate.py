@@ -31,6 +31,23 @@ def saved(item, cursor):
     return {**item, "cursor": cursor, "revision": "1", "skip": None}
 
 
+class StoreTransactionTests(unittest.TestCase):
+    def test_application_writes_roll_back_with_outer_transaction(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = Store(Path(directory) / "store.db")
+            try:
+                with self.assertRaisesRegex(RuntimeError, "rollback"), store.transaction():
+                    store.put("devices", "test", {"name": "Device"})
+                    store.record("receipt", {"time": 1, "status": "sending"})
+                    store.recover()
+                    self.assertEqual(store.receipts()[0]["status"], "unknown")
+                    raise RuntimeError("rollback")
+                self.assertEqual(store.all("devices"), {})
+                self.assertEqual(store.receipts(), [])
+            finally:
+                store.db.close()
+
+
 class TimeRules(unittest.TestCase):
     def test_spring_gap_and_fall_fold(self):
         self.assertIsNone(scheduler.wall_time(datetime(2026, 3, 27, 2, 30)))

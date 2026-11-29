@@ -23,6 +23,23 @@ DEVICE = {"id": ID, "ip": "192.168.1.10", "commands":
 INITIAL = {"power": "on", "main_power": "on", "bright": "50", "bg_power": "on", "bg_bright": "30"}
 
 
+class StoreTransactionTests(unittest.TestCase):
+    def test_application_writes_roll_back_with_outer_transaction(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = Store(Path(directory) / "store.db")
+            try:
+                with self.assertRaisesRegex(RuntimeError, "rollback"), store.transaction():
+                    store.put("devices", "test", {"name": "Device"})
+                    store.record("receipt", {"status": "sending"})
+                    store.recover()
+                    self.assertEqual(store.get("history", "receipt")["status"], "unknown")
+                    raise RuntimeError("rollback")
+                self.assertEqual(store.all("devices"), {})
+                self.assertEqual(store.all("history"), {})
+            finally:
+                store.db.close()
+
+
 class Application(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
