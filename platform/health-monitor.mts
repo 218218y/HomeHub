@@ -26,7 +26,7 @@ interface ComponentFacts {
   inMaintenance: boolean;
 }
 
-interface PortListener { protocol: string; port: number; pid: number; loopback: boolean }
+export interface PortListener { protocol: string; port: number; pid: number; loopback: boolean }
 
 export function portOwnership(rows: readonly PortListener[] | null, port: number, processId: number | null): ComponentFacts['portOwnership'] {
   if (!rows) return 'unknown';

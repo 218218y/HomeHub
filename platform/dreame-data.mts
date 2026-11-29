@@ -4,7 +4,7 @@ import { join } from 'node:path';
 const token = 'session.dpapi';
 export const dreameRevocation = 'session.dpapi.revoked';
 
-export function withoutDreameToken<T extends { persistent?: string[] }>(layout: T): T {
+export function withoutDreameToken<T extends { persistent?: readonly string[] }>(layout: T): T {
   return layout.persistent ? { ...layout, persistent: layout.persistent.filter(name => name !== token) } : layout;
 }
 

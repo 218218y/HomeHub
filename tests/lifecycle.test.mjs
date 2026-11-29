@@ -342,7 +342,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     await testCertificate(tls);
     const running = await platform();
     const { gatewayAccess } = await import(pathToFileURL(join(running, 'gateway-access.mjs')));
-    const { listenGateway } = await import(pathToFileURL(join(running, 'gateway.mjs')));
+    const { listenGateway } = await import(pathToFileURL(join(running, 'gateway.mts')));
     const { lanPage } = await import(pathToFileURL(join(running, 'gateway-policy.mts')));
     const access = await gatewayAccess(tls);
     const credentials = await access.update('set', 'test-view', 'view', 'all');

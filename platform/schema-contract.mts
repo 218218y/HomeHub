@@ -16,9 +16,10 @@ const fileName = /^[\w-][\w.-]*$/;
 const validName = (name: unknown): name is string => typeof name === 'string' && fileName.test(name) &&
   !name.endsWith('.') && !/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(name);
 
-function validSnapshot(spec: SnapshotSpec): boolean {
-  if (!spec || typeof spec !== 'object' || Array.isArray(spec) ||
-      (spec.database !== undefined && !validName(spec.database))) return false;
+function validSnapshot(value: unknown): value is SnapshotSpec {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const spec = value as Record<string, unknown>;
+  if (spec.database !== undefined && !validName(spec.database)) return false;
   const { persistent = [], requiredPersistent = [] } = spec;
   if (!Array.isArray(persistent) || !persistent.every(validName) || !Array.isArray(requiredPersistent) ||
       !requiredPersistent.every(name => persistent.includes(name))) return false;
@@ -26,12 +27,14 @@ function validSnapshot(spec: SnapshotSpec): boolean {
   return new Set(names.map(name => name.toLowerCase())).size === names.length;
 }
 
-export function validComponentSchema(spec: ComponentSchema): boolean {
-  if (!validSnapshot(spec) || !versionOk(spec.dataSchema)) return false;
-  const old = spec.historicalData;
+export function validComponentSchema(spec: unknown): spec is ComponentSchema {
+  if (!spec || typeof spec !== 'object' || !('dataSchema' in spec) ||
+      !versionOk(spec.dataSchema) || !validSnapshot(spec)) return false;
+  const current = spec.dataSchema;
+  const old = 'historicalData' in spec ? spec.historicalData : undefined;
   if (old === undefined) return true;
   return old !== null && typeof old === 'object' && !Array.isArray(old) && Object.entries(old).every(([key, snapshot]) =>
-    versionOk(Number(key)) && String(Number(key)) === key && Number(key) < spec.dataSchema && validSnapshot(snapshot));
+    versionOk(Number(key)) && String(Number(key)) === key && Number(key) < current && validSnapshot(snapshot));
 }
 
 export function snapshotSpec(spec: ComponentSchema, version: number): SnapshotSpec | undefined {

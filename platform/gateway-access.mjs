@@ -49,6 +49,9 @@ export function gatewaySettings(value, reserved = []) {
     accepts: peer => networks.some(range => contains(range, ipv4(peer))) };
 }
 
+/**
+ * @returns {Promise<{options: import('node:https').ServerOptions, expiresAt: string}>}
+ */
 export async function gatewayTls(directory, hostname) {
   const readPem = async name => {
     const file = join(directory, name);

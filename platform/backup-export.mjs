@@ -1,3 +1,4 @@
+import { isBackupManifest } from './backup-contract.mts';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, scrypt } from 'node:crypto';
 import { createReadStream, createWriteStream, promises as fs } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
@@ -17,8 +18,7 @@ const derive = promisify(scrypt);
 const options = { authTagLength: tagLength };
 
 export function backupManifest(directory, id) {
-  return verify(directory, 'backup.json', record => record.id === id &&
-    [1, 2].includes(record.format) && Array.isArray(record.apps) && record.apps.length > 0);
+  return verify(directory, 'backup.json', record => isBackupManifest(record, id));
 }
 
 function within(path, parent) {

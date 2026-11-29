@@ -1,6 +1,21 @@
 import { join } from 'node:path';
-import { codeDir, safeId } from './paths.mjs';
-import { backupRoot } from './backup-store.mjs';
+import { codeDir } from './paths.mjs';
+import { isBackupManifest } from './backup-contract.mts';
+import type { BackupManifest } from './backup-contract.mts';
+import type { BackupTools, Installed } from './backup-store.mts';
+import type { ComponentId, Registry } from './runtime-contract.mts';
+import type { ReleaseIdentity } from './release-contract.mts';
+import type { RecoveryReport } from './restore-coordinator.mts';
+import type { createLifecycle } from './lifecycle.mts';
+
+type RestoreRequest = { id: ComponentId | 'all'; backupId: string; portable: boolean; disaster: boolean };
+type RestoreRecovery = {
+  markFailed(components: ComponentId[]): void;
+  markCleanupPending(components: ComponentId[]): void;
+  check(initial: boolean, restart: boolean): Promise<void>;
+  readonly report: RecoveryReport;
+};
+import { backupRoot } from './backup-store.mts';
 import { verify } from './integrity.mjs';
 import { trustedRelease as verifyRelease } from './release-trust.mjs';
 import { copyRelease } from './release-store.mjs';
@@ -11,28 +26,27 @@ import { state } from './state.mts';
 import { event } from './events.mjs';
 import { rejected } from './operation-coordinator.mts';
 
-export async function restoreBackup(registry, backups, { id, backupId, portable, disaster }, lifecycle, recovery) {
+export async function restoreBackup(registry: Registry, backups: BackupTools, { id, backupId, portable, disaster }: RestoreRequest,
+  lifecycle: ReturnType<typeof createLifecycle>, recovery: RestoreRecovery) {
   const directory = join(backupRoot, backupId);
-  const record = await verify(directory, 'backup.json', entry =>
-    entry.id === backupId && entry.format === (portable ? 2 : 1) && Array.isArray(entry.apps) &&
-    entry.apps.every(item => item && typeof item.id === 'string' && Object.hasOwn(registry.apps, item.id)))
+  const record: BackupManifest = await verify(directory, 'backup.json', (entry: unknown) =>
+    isBackupManifest(entry, backupId) && entry.format === (portable ? 2 : 1))
     .catch(() => { throw rejected('Backup integrity verification failed'); });
   const targets = id === 'all' ? record.apps.map(item => item.id) : [id];
-  if (!targets.length || new Set(targets).size !== targets.length) throw rejected('Invalid backup component list');
   if (portable) await verifyRelease(join(directory, 'platform'), 'platform');
 
   const plan = [];
   for (const name of targets) {
     const snapshot = record.apps.find(app => app.id === name);
     const current = await state(name);
-    if (!snapshot || (!current && !portable) || !safeId(snapshot.buildId)) throw rejected('Backup or installed component is missing');
+    if (!snapshot || (!current && !portable)) throw rejected('Backup or installed component is missing');
     const snapshotSchema = releaseDataSchema(snapshot);
     const historicalDreame = name === 'dreame' && snapshotSchema < registry.apps.dreame.dataSchema;
     if (historicalDreame && !current) throw rejected('Install a current Dreame component before restoring historical Dreame data.');
     const importRelease = portable && !historicalDreame;
-    const buildId = historicalDreame ? current.active.buildId : snapshot.buildId;
+    const buildId = historicalDreame && current ? current.active.buildId : snapshot.buildId;
     const packageDir = importRelease ? join(directory, 'releases', name) : codeDir(name, buildId);
-    const verified = await verifyRelease(packageDir, name);
+    const verified: ReleaseIdentity = await verifyRelease(packageDir, name);
     if (verified.buildId !== buildId) throw rejected('Release ID differs from the expected build');
     if (historicalDreame) {
       requireDataSchema(registry.apps[name], snapshot);
@@ -44,7 +58,7 @@ export async function restoreBackup(registry, backups, { id, backupId, portable,
       candidate: { buildId: verified.buildId, generation: crypto.randomUUID().replaceAll('-', '') } });
   }
 
-  const installed = plan.filter(item => item.current);
+  const installed = plan.filter((item): item is typeof item & Installed => item.current !== null);
   const point = installed.length && !disaster ? await backups.create(registry, installed.map(item => item.name)) : null;
   const preserved = installed.length && disaster ? await backups.preserveForRecovery(backupId, installed) : null;
   for (const item of plan) if (item.importRelease) await copyRelease(item.name, item.packageDir);

@@ -43,8 +43,8 @@ const policy = {
   },
 } satisfies Record<string, AppPolicy>;
 
-type LanApp = keyof typeof policy;
-type Account = { apps: readonly string[]; role: 'view' | 'control' };
+export type LanApp = keyof typeof policy;
+export type Account = { apps: readonly string[]; role: 'view' | 'control' };
 export const lanApps = Object.keys(policy) as LanApp[];
 const isLanApp = (id: string | undefined): id is LanApp => id !== undefined && Object.hasOwn(policy, id);
 export const lanPath = (id: LanApp) => '/apps/' + id;

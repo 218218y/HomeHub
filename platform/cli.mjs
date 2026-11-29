@@ -6,13 +6,13 @@ import { promisify } from 'node:util';
 import { codeDir, data, exists, ffprobePath, generation, install, pipe, registry as loadRegistry, runtime } from './paths.mjs';
 import { trustedRelease as release } from './release-trust.mjs';
 import { databaseOk, legacySource } from './data.mjs';
-import { listeners } from './processes.mjs';
+import { listeners } from './processes.mts';
 import { init, state, token } from './state.mts';
 import { events } from './events.mjs';
 import { rpc } from './rpc.mts';
 import { processEvents } from './diagnostics.mjs';
 import { faults } from './faults.mjs';
-import { manageBackups } from './backup-store.mjs';
+import { manageBackups } from './backup-store.mts';
 import { dataLayout, requireDataSchema } from './data-schema.mts';
 
 const exec = promisify(execFile);

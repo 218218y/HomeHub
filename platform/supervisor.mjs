@@ -3,21 +3,22 @@ import { basename, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { codeDir, data, exists, generation, install, local, optional, pipe, registry as loadRegistry, runtime, safeId, stateDir } from './paths.mjs';
 import { trustedRelease as verifyRelease } from './release-trust.mjs';
-import { alive, health, listeners, startGroup, stopGroup, verifyStable, waitHealthy } from './processes.mjs';
+import { alive, health, listeners, startGroup, stopGroup, verifyStable, waitHealthy } from './processes.mts';
 import { rpcServer } from './rpc.mts';
+import { allowedWebCommand, maintenanceRequest } from './supervisor-policy.mts';
 import { gatewayAccess, gatewaySettings, gatewayTls } from './gateway-access.mjs';
-import { listenGateway } from './gateway.mjs';
+import { listenGateway } from './gateway.mts';
 import { gatewayHost } from './gateway-host.mjs';
 import { lanPage } from './gateway-policy.mts';
 import { operations } from './operations.mts';
 import { automaticBackups, backupPolicy, freeMiB } from './backup-policy.mjs';
-import { backupRoot, listBackups, manageBackups, recoveryCopies } from './backup-store.mjs';
+import { backupRoot, listBackups, manageBackups, recoveryCopies } from './backup-store.mts';
 import { requireDataSchema, requireGeneration } from './data-schema.mts';
-import { createLifecycle, startupReason } from './lifecycle.mjs';
+import { createLifecycle, startupReason } from './lifecycle.mts';
 import { dreameShortcuts } from './dreame-maintenance.mjs';
 import { recoverDirectory } from './directory-replacement.mjs';
 import { recoverRestore, restoreRecord } from './restore-journal.mjs';
-import { restoreBackup } from './restore-service.mjs';
+import { restoreBackup } from './restore-service.mts';
 import { processEvents } from './diagnostics.mjs';
 import { fault, faults, publicFault, recordFault } from './faults.mjs';
 import { HealthMonitor, portOwnership, recoveryDecision } from './health-monitor.mts';
@@ -334,11 +335,7 @@ async function restore(id, backupId, portable = false, disaster = false) {
 
 async function dispatch(command, args, mode) {
   const [id, value, third, fourth] = args;
-  const webActions = ['start', 'stop', 'restart', 'backup', 'rollback', 'restore'];
-  const webAllowed = (action, target) => webActions.includes(action) &&
-    (target !== 'hub' || action === 'backup') && (target !== 'all' || action === 'backup');
-  if (mode === 'web' && !['status', 'events', 'backups', 'operations', 'queue-operation', 'queue-operation-keyed', 'support'].includes(command) &&
-      !webAllowed(command, id)) throw rejected('Forbidden');
+  if (mode === 'web' && !allowedWebCommand(command, id)) throw rejected('Forbidden');
   if (await platformIsTrial() && !['ping', 'status', 'support', 'lan-status', 'shutdown'].includes(command)) {
     throw rejected('Platform activation is being verified');
   }
@@ -362,13 +359,8 @@ async function dispatch(command, args, mode) {
     case 'queue-operation':
     case 'queue-operation-keyed': {
       if (!maintenance || coordinator.closing) throw rejected('Maintenance operations are unavailable');
-      const size = id === 'restore' ? 3 : 2;
-      const keyed = command === 'queue-operation-keyed';
-      const requestId = keyed ? args[size] : undefined;
-      if (!webAllowed(id, value) || (!ids.includes(value) && value !== 'all') ||
-          (id === 'restore' && !safeId(third)) || args.length !== size + Number(keyed) ||
-          (keyed && !safeId(requestId))) throw rejected('Invalid maintenance operation');
-      return maintenance.enqueue(id, args.slice(1, size), requestId);
+      const request = maintenanceRequest(args, command === 'queue-operation-keyed');
+      return maintenance.enqueue(request.action, request.args, request.requestId);
     }
     case 'backups': return listBackups();
     case 'recovery-copies': return recoveryCopies();

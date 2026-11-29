@@ -1,30 +1,55 @@
 import { createServer } from 'node:https';
+import type { ServerOptions } from 'node:https';
+import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http';
+import type { Account, LanApp } from './gateway-policy.mts';
 import { gatewayTls, sessionCookie } from './gateway-access.mjs';
 import { appPolicy, lanPage } from './gateway-policy.mts';
 import { page, style, script } from './gateway-page.mjs';
 import { forwardHttp, forwardSocket } from './gateway-proxy.mjs';
 
+interface Settings {
+  address: string;
+  hostname: string;
+  port: number;
+  origin: string;
+  homeOrigin: string;
+  accepts(peer: string | undefined): boolean;
+}
+type Session = { id: string; account: Account & { apps: readonly LanApp[] } };
+interface Access {
+  current(req: IncomingMessage): Session | null;
+  login(name: string | undefined, key: string | undefined, peer: string | undefined): string | null;
+  end(id: string | undefined): void;
+}
+interface Resources {
+  target(id: LanApp): string | null | Promise<string | null>;
+  status(ids: readonly LanApp[]): unknown;
+}
+
 const portalPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const errors = { 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 413: 'Payload Too Large',
   429: 'Too Many Requests', 502: 'Bad Gateway', 503: 'Service Unavailable' };
-const assets = new Map([['/', ['text/html', page]], ['/portal.css', ['text/css', style]], ['/portal.js', ['text/javascript', script]]]);
-const safe = method => method === 'GET' || method === 'HEAD';
+const assets = new Map<string, [string, string]>([['/', ['text/html', page]], ['/portal.css', ['text/css', style]], ['/portal.js', ['text/javascript', script]]]);
+const safe = (method: IncomingMessage['method']) => method === 'GET' || method === 'HEAD';
 
-function send(res, code, type = 'application/json', body = JSON.stringify({ error: errors[code] }), extra = {}) {
+type FailureCode = keyof typeof errors;
+function send(res: ServerResponse, code: number, type = 'application/json',
+  body = JSON.stringify({ error: errors[code as FailureCode] }), extra: OutgoingHttpHeaders = {}) {
   if (res.destroyed) return;
   if (res.headersSent) return res.destroy();
   res.writeHead(code, { 'Content-Type': type + '; charset=utf-8', ...extra }).end(body);
 }
 
-function route(req, settings, requireOrigin = false) {
+function route(req: IncomingMessage, settings: Settings, requireOrigin = false) {
   if (!settings.accepts(req.socket.remoteAddress) || req.headers.host?.toLowerCase() !== new URL(settings.origin).host ||
       (req.headers.origin && req.headers.origin !== settings.origin) ||
       ((requireOrigin || !safe(req.method)) && req.headers.origin !== settings.origin) ||
-      ['cross-site', 'same-site'].includes(req.headers['sec-fetch-site'])) return null;
-  const raw = req.url?.split('?', 1)[0];
-  if (!raw || !/^\/(?!\/)/.test(raw) || raw.length > 1024 || req.url.length > 4096) return null;
-  const url = new URL(req.url, settings.origin);
-  if (url.origin !== settings.origin || url.pathname !== raw || req.url.includes('#')) return null;
+      ['cross-site', 'same-site'].includes(String(req.headers['sec-fetch-site'] ?? ''))) return null;
+  const request = req.url;
+  const raw = request?.split('?', 1)[0];
+  if (!request || !raw || !/^\/(?!\/)/.test(raw) || raw.length > 1024 || request.length > 4096) return null;
+  const url = new URL(request, settings.origin);
+  if (url.origin !== settings.origin || url.pathname !== raw || request.includes('#')) return null;
   for (const part of raw.split('/')) {
     const decoded = decodeURIComponent(part);
     if (decoded === '.' || decoded === '..' || /[/\\%?#\x00-\x20\x7f]/.test(decoded)) return null;
@@ -32,23 +57,26 @@ function route(req, settings, requireOrigin = false) {
   return url;
 }
 
-async function loginBody(req) {
+async function loginBody(req: IncomingMessage) {
   const size = Number(req.headers['content-length']);
   if (!Number.isInteger(size) || size < 2 || size > 512 || req.headers['transfer-encoding'] ||
       req.headers['content-type'] !== 'application/json') throw new Error('Invalid login request');
-  const chunks = [];
+  const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk);
-  const { name, key } = JSON.parse(Buffer.concat(chunks));
-  if (typeof name !== 'string' || name.length > 32 || typeof key !== 'string' || key.length !== 43) throw new Error('Invalid login request');
-  return { name, key };
+  const input: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  if (input === null || typeof input !== 'object' || !('name' in input) || typeof input.name !== 'string' ||
+      input.name.length > 32 || !('key' in input) || typeof input.key !== 'string' || input.key.length !== 43) {
+    throw new Error('Invalid login request');
+  }
+  return { name: input.name, key: input.key };
 }
 
-export async function listenGateway(settings, directory, access, resources, tls) {
+export async function listenGateway(settings: Settings, directory: string, access: Access, resources: Resources, tls?: ServerOptions) {
   tls ??= (await gatewayTls(directory, settings.hostname)).options;
-  const attempts = new Map();
+  const attempts = new Map<string | undefined, { count: number; until: number }>();
   const server = createServer({ ...tls, requestTimeout: 15000, headersTimeout: 10000, handshakeTimeout: 10000,
     maxHeaderSize: 8192, keepAliveTimeout: 5000 }, async (req, res) => {
-    const fail = code => send(res, code);
+    const fail = (code: FailureCode) => send(res, code);
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -69,8 +97,8 @@ export async function listenGateway(settings, directory, access, resources, tls)
         if (entry.count >= 10 || (!attempts.has(peer) && attempts.size >= 512)) return fail(429);
         entry.count++;
         attempts.set(peer, entry);
-        const { name, key } = await loginBody(req).catch(() => ({}));
-        const id = access.login(name, key, peer);
+        const credentials = await loginBody(req).catch(() => undefined);
+        const id = access.login(credentials?.name, credentials?.key, peer);
         if (!id) return fail(401);
         access.end(session?.id);
         return send(res, 200, 'application/json', '{"ok":true}', { 'Set-Cookie': sessionCookie(id) });
@@ -101,7 +129,7 @@ export async function listenGateway(settings, directory, access, resources, tls)
   server.maxConnections = 160;
   server.on('upgrade', async (req, socket, head) => {
     socket.on('error', () => socket.destroy());
-    const fail = code => {
+    const fail = (code: FailureCode) => {
       if (!socket.destroyed) socket.end('HTTP/1.1 ' + code + ' ' + errors[code] + '\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
     };
     try {
@@ -117,7 +145,7 @@ export async function listenGateway(settings, directory, access, resources, tls)
       forwardSocket(req, socket, head, { ...match, origin, search: url.search }, access, session, fail);
     } catch { fail(400); }
   });
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(settings.port, settings.address, () => {
       server.removeListener('error', reject);

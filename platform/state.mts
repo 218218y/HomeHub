@@ -44,7 +44,8 @@ export const endTransaction = (id: string): Promise<void> => fs.rm(transactionFi
 
 export async function metadata(directory: string) {
   const record: unknown = await read(join(directory, 'release.json'));
+  const dataSchema = releaseDataSchema(record);
   if (!isReleaseIdentity(record)) throw new Error('Invalid release metadata');
   const { buildId, version, commit, dirty, builtAt, apiVersion } = record;
-  return { buildId, version, commit, dirty, builtAt, apiVersion, dataSchema: releaseDataSchema(record) };
+  return { buildId, version, commit, dirty, builtAt, apiVersion, dataSchema };
 }

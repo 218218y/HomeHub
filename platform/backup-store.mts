@@ -15,11 +15,35 @@ import { exportBackup, importBackup } from './backup-export.mjs';
 import { releaseDataSchema, requireDataSchema, requireGeneration } from './data-schema.mts';
 import { validatorFor } from './data-migrations.mts';
 import { retryFileAccess } from './atomic-json.mjs';
+import { isBackupManifest } from './backup-contract.mts';
+import { isComponentId } from './runtime-contract.mts';
+import type { ComponentId, Registry } from './runtime-contract.mts';
+import type { ComponentState, VersionPointer } from './component-state.mts';
+
+export type Installed = { name: ComponentId; current: ComponentState };
+type RecoverySource = VersionPointer & { id: ComponentId; original: 'retainedInPlace' | 'unverifiedPath' | 'missing' };
+type RecoveryCopy = { id: string; backupId: string; kind: 'unverifiedOriginal'; createdAt: string; components: RecoverySource[] };
+export interface BackupTools {
+  create: typeof writeBackup;
+  preserveForRecovery: typeof preserveForRecovery;
+  prune(keep: number): Promise<string[]>;
+  export(id: string, destination: string, secret: Buffer): Promise<unknown>;
+  import(archive: string, secret: Buffer): Promise<unknown>;
+}
+
+function validRecoveryCopy(record: unknown): record is RecoveryCopy {
+  if (!record || typeof record !== 'object') return false;
+  const value = record as Record<string, unknown>;
+  return value.kind === 'unverifiedOriginal' && safeId(value.id) && safeId(value.backupId) &&
+    typeof value.createdAt === 'string' && Number.isFinite(Date.parse(value.createdAt)) &&
+    Array.isArray(value.components) && value.components.every(item => item && isComponentId(item.id) &&
+      safeId(item.buildId) && safeId(item.generation) && ['retainedInPlace', 'unverifiedPath', 'missing'].includes(item.original));
+}
 
 export const backupRoot = join(data, 'backups');
 export const backupAccount = () => ({ sid: process.env.HOMEHUB_WINDOWS_SID, computer: process.env.COMPUTERNAME });
 
-export async function manageBackups(run) {
+export async function manageBackups<T>(run: (tools: BackupTools) => Promise<T>): Promise<T> {
   const lock = spawn(join(runtime, 'HomeHub-Job.exe'), ['--backup-lock'], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
   lock.stdin.on('error', () => {});
   const closed = once(lock, 'close');
@@ -46,7 +70,7 @@ export async function manageBackups(run) {
   }
 }
 
-async function preserveForRecovery(backupId, installed) {
+async function preserveForRecovery(backupId: string, installed: Installed[]) {
   const id = crypto.randomUUID().replaceAll('-', '');
   const directory = join(backupRoot, '.recovery');
   await fs.mkdir(directory, { recursive: true });
@@ -71,10 +95,7 @@ export async function recoveryCopies() {
   const records = await fs.readdir(directory, { withFileTypes: true });
   return (await Promise.all(records.filter(entry => entry.isFile() && /^[a-f0-9]{32}\.json$/.test(entry.name))
     .map(entry => optional(join(directory, entry.name), null))))
-    .filter(record => record?.kind === 'unverifiedOriginal' && safeId(record.id) && safeId(record.backupId) &&
-      Number.isFinite(Date.parse(record.createdAt)) && Array.isArray(record.components) &&
-      record.components.every(item => item && /^(hub|camera|dreame|climate|lighting|switcher)$/.test(item.id) &&
-        safeId(item.buildId) && safeId(item.generation)))
+    .filter(validRecoveryCopy)
     .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
 }
 
@@ -83,15 +104,15 @@ export async function listBackups() {
   const dirs = await fs.readdir(backupRoot);
   const found = [];
   for (const name of dirs.filter(safeId)) {
-    const manifest = await fs.readFile(join(backupRoot, name, 'backup.json'), 'utf8').then(JSON.parse).catch(() => null);
-    if (manifest?.id === name && typeof manifest.createdAt === 'string' && Array.isArray(manifest.apps)) {
+    const manifest: unknown = await fs.readFile(join(backupRoot, name, 'backup.json'), 'utf8').then(JSON.parse).catch(() => null);
+    if (isBackupManifest(manifest, name)) {
       found.push({ id: name, createdAt: manifest.createdAt, apps: manifest.apps.map(item => item.id),
         portable: manifest.format === 2, automatic: manifest.automatic === true });
     }
   }
   return found.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 50);
 }
-async function writeBackup(registry, targets, portable = false, automatic = false) {
+async function writeBackup(registry: Registry, targets: readonly ComponentId[], portable = false, automatic = false) {
   const id = crypto.randomUUID().replaceAll('-', '');
   const stage = join(backupRoot, '.backup-' + id);
   await fs.mkdir(stage, { recursive: true });
@@ -104,7 +125,7 @@ async function writeBackup(registry, targets, portable = false, automatic = fals
       const installed = codeDir(app, current.active.buildId);
       const info = await metadata(installed);
       const source = generation(app, current.active.generation);
-      await requireGeneration(source, info).catch(error => { if (error.code !== 'ENOENT') throw error; });
+      await requireGeneration(source, info).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; });
       const layout = requireDataSchema(registry.apps[app], info);
       await snapshotData(app === 'dreame' ? withoutDreameToken(layout) : layout, source, join(stage, app),
         validatorFor(app, releaseDataSchema(info)));

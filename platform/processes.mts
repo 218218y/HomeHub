@@ -1,4 +1,5 @@
 import { spawn, execFile } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -11,46 +12,74 @@ import { switcherRuntime } from './switcher-runtime.mjs';
 import { observeProcess } from './diagnostics.mjs';
 import { applicationHealth, portOwnership } from './health-monitor.mts';
 import { requireDataSchema } from './data-schema.mts';
+import type { HealthObservation, PortListener } from './health-monitor.mts';
+import type { ReleaseIdentity } from './release-contract.mts';
+import type { ComponentId, Engine, Registry } from './runtime-contract.mts';
 
 const exec = promisify(execFile);
-let readingPorts;
+let readingPorts: Promise<PortListener[]> | null;
+
+type ManagedProcess = ChildProcess & { launchError?: string };
+type Group = {
+  app: ManagedProcess;
+  engine?: ManagedProcess;
+  dataDir: string;
+  release: ReleaseIdentity;
+  offline: boolean;
+  stopFile?: string;
+};
+
+function validListener(value: unknown): value is PortListener {
+  if (typeof value !== 'object' || value === null) return false;
+  const row = value as Record<string, unknown>;
+  return (row.protocol === 'TCP' || row.protocol === 'UDP') &&
+    typeof row.pid === 'number' && Number.isSafeInteger(row.pid) && row.pid >= 0 &&
+    typeof row.port === 'number' && Number.isInteger(row.port) && row.port >= 0 && row.port <= 65535 &&
+    typeof row.loopback === 'boolean';
+}
 
 export function listeners() {
   readingPorts ??= exec(join(runtime, 'HomeHub-Job.exe'), ['--ports'], {
     windowsHide: true, timeout: 5000, maxBuffer: 8 * 1024 * 1024,
-  }).then(({ stdout }) => JSON.parse(stdout)).finally(() => { readingPorts = null; });
+  }).then(({ stdout }) => {
+    const rows: unknown = JSON.parse(stdout);
+    if (!Array.isArray(rows) || !rows.every(validListener)) throw new Error('Invalid port ownership response');
+    return rows;
+  }).finally(() => { readingPorts = null; });
   return readingPorts;
 }
 
-function usedPorts(id, ports, rows) {
+function usedPorts(id: ComponentId, ports: Registry['ports'], rows: readonly PortListener[]) {
   return rows.filter(row => (row.protocol === 'TCP' && row.port === ports[id]) ||
     (id === 'camera' && ((row.protocol === 'TCP' && [ports.go2rtc, ports.rtsp].includes(row.port)) ||
       row.port === ports.webrtc)));
 }
 
-export async function assertFree(id, ports) {
+export async function assertFree(id: ComponentId, ports: Registry['ports']) {
   if (usedPorts(id, ports, await listeners()).length) throw new Error('Port conflict');
 }
 
-export async function probe(port, route) {
+export async function probe(port: number, route: string) {
   const response = await fetch(local(port) + route, {
     signal: AbortSignal.timeout(3500),
     redirect: 'error',
   });
-  const json = await response.json();
+  const json: unknown = await response.json();
   if (!json || typeof json !== 'object' || Array.isArray(json)) throw new Error('Invalid health response');
-  return { ok: response.ok, json };
+  return { ok: response.ok, json: json as Record<string, unknown> };
 }
 
-export const alive = child => child?.pid && child.exitCode === null && child.signalCode === null;
-function launch(executable, args, env, cwd, id, buildId, preflight) {
-  const child = spawn(executable, args, { env, cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
-  child.on('error', error => { child.launchError = error.code; });
+export const alive = (child: ManagedProcess | undefined): child is ManagedProcess =>
+  Boolean(child?.pid && child.exitCode === null && child.signalCode === null);
+function launch(executable: string, args: readonly string[], env: NodeJS.ProcessEnv, cwd: string,
+  id: ComponentId | 'go2rtc', buildId: string, preflight: boolean) {
+  const child: ManagedProcess = spawn(executable, args, { env, cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  child.on('error', (error: NodeJS.ErrnoException) => { if (error.code) child.launchError = error.code; });
   observeProcess(child, id, buildId, preflight);
   return child;
 }
 
-async function engineExecutable(spec, releaseDir) {
+async function engineExecutable(spec: Engine, releaseDir: string) {
   const managed = join(install, 'tools', 'go2rtc', spec.sha256, spec.entry);
   const executable = spec.executable || managed;
   if (!spec.executable && !await exists(managed)) {
@@ -66,7 +95,7 @@ async function engineExecutable(spec, releaseDir) {
   return executable;
 }
 
-export async function stopGroup(id, group) {
+export async function stopGroup(id: ComponentId, group: Group | undefined) {
   if (!group) return;
   const children = [group.app, group.engine].filter(Boolean);
   let forced = false;
@@ -87,11 +116,12 @@ export async function stopGroup(id, group) {
   return { forced };
 }
 
-export async function startGroup(id, registry, release, directory, dataDir, hubToken, preflight) {
+export async function startGroup(id: ComponentId, registry: Registry, release: ReleaseIdentity, directory: string,
+  dataDir: string, hubToken: string, preflight: boolean): Promise<Group> {
   const { apps, ports, go2rtc } = registry;
   await assertFree(id, ports);
   const spec = apps[id];
-  const group = { dataDir, release, offline: preflight && release.offlinePreflight === 1 };
+  const group: Omit<Group, 'app'> = { dataDir, release, offline: preflight && release.offlinePreflight === 1 };
   const env = { ...process.env };
   delete env.NODE_OPTIONS;
   delete env.NODE_PATH;
@@ -111,7 +141,7 @@ export async function startGroup(id, registry, release, directory, dataDir, hubT
     if (process.env.HOMEHUB_TEST_LOCAL_ONLY === '1') env.HOMEHUB_SWITCHER_TEST = '1';
   }
   const entry = join(directory, spec.entry);
-  let args = [];
+  let args: string[] = [];
   if (spec.adapter === 'node') args = [entry];
   if (id === 'camera') {
     const executable = await engineExecutable(go2rtc, directory);
@@ -135,24 +165,30 @@ export async function startGroup(id, registry, release, directory, dataDir, hubT
       }),
     });
   } else {
-    args = ['--port', port, '--data', id === 'lighting' ? join(dataDir, requireDataSchema(spec, release).database) : dataDir];
+    let location = dataDir;
+    if (id === 'lighting') {
+      const database = requireDataSchema(spec, release).database;
+      if (!database) throw new Error('Missing Lighting database declaration');
+      location = join(dataDir, database);
+    }
+    args = ['--port', port, '--data', location];
     if (id === 'switcher' && preflight) args.push('--homehub-preflight');
   }
   env.HOMEHUB_RELEASE_VERSION = release.version;
-  group.app = launch(spec.adapter === 'node' ? process.execPath : entry, args, env, directory, id, release.buildId, preflight);
-  return group;
+  const app = launch(spec.adapter === 'node' ? process.execPath : entry, args, env, directory, id, release.buildId, preflight);
+  return { ...group, app };
 }
 
-export async function health(id, registry, group, rows) {
+export async function health(id: ComponentId, registry: Registry, group: Group, rows: readonly PortListener[]): Promise<HealthObservation> {
   const { apps, ports, go2rtc } = registry;
   const spec = apps[id];
-  if (portOwnership(rows, ports[id], group.app.pid) !== 'owned') return { live: false, ready: false, reason: 'listenerNotOwned' };
-  let engine = null;
+  if (portOwnership(rows, ports[id], group.app.pid ?? null) !== 'owned') return { live: false, ready: false, reason: 'listenerNotOwned' };
+  let engine: boolean | null = null;
   let engineFailure = 'engineListenerNotOwned';
   if (id === 'camera') {
     const engineBindings = usedPorts(id, ports, rows).filter(row => row.port !== ports.camera);
     if (engineBindings.some(row => row.protocol === 'TCP' && row.port === ports.go2rtc) &&
-        engineBindings.every(row => row.pid === group.engine.pid && row.loopback === true)) {
+        engineBindings.every(row => row.pid === group.engine?.pid && row.loopback === true)) {
       const result = await probe(ports.go2rtc, '/api').catch(() => null);
       engine = Boolean(result?.ok && typeof result.json.version === 'string' &&
         result.json.version.replace(/^v/, '') === go2rtc.version);
@@ -174,7 +210,7 @@ export async function health(id, registry, group, rows) {
     offline: group.offline === true, readyField: spec.ready }, result, engine);
 }
 
-export async function waitHealthy(id, registry, group) {
+export async function waitHealthy(id: ComponentId, registry: Registry, group: Group) {
   const timeout = Date.now() + 30000;
   let reason = 'startupTimeout';
   while (Date.now() < timeout && alive(group.app) && (id !== 'camera' || alive(group.engine))) {
@@ -186,18 +222,18 @@ export async function waitHealthy(id, registry, group) {
   throw new Error(group.app.launchError || (alive(group.app) ? reason : 'processExited'));
 }
 
-export async function verifyStable(id, registry, group) {
+export async function verifyStable(id: ComponentId, registry: Registry, group: Group) {
   for (let check = 0; check < 3; check++) {
     await delay(2500);
     if (!alive(group.app) || (id === 'camera' && !alive(group.engine))) throw new Error('processExited');
     const result = await health(id, registry, group, await listeners());
-    if (!result.ready) throw new Error(result.reason);
+    if (!result.ready) throw new Error(result.reason ?? 'notReady');
   }
 }
 
-export async function isolatedRegistry(registry, id) {
+export async function isolatedRegistry(registry: Registry, id: ComponentId): Promise<Registry> {
   const ports = { ...registry.ports };
-  const keys = id === 'camera' ? ['camera', 'go2rtc', 'rtsp', 'webrtc'] : [id];
+  const keys = id === 'camera' ? ['camera', 'go2rtc', 'rtsp', 'webrtc'] as const : [id];
   const servers = [];
   try {
     for (const key of keys) {
@@ -205,7 +241,11 @@ export async function isolatedRegistry(registry, id) {
       servers.push(server);
       ports[key] = await new Promise((resolve, reject) => {
         server.once('error', reject);
-        server.listen(0, '127.0.0.1', () => resolve(server.address().port));
+        server.listen(0, '127.0.0.1', () => {
+          const address = server.address();
+          if (address && typeof address === 'object') resolve(address.port);
+          else reject(new Error('Could not reserve a TCP port'));
+        });
       });
     }
   } finally {

@@ -3,25 +3,50 @@ import { join, resolve } from 'node:path';
 import { codeDir, exists, generation } from './paths.mjs';
 import { trustedRelease as verifyRelease } from './release-trust.mjs';
 import { copyRelease, repairRelease } from './release-store.mjs';
-import { assertFree, isolatedRegistry } from './processes.mjs';
+import { assertFree, isolatedRegistry } from './processes.mts';
 import { legacySource, snapshotData, validateSnapshot } from './data.mjs';
-import { manageBackups } from './backup-store.mjs';
+import { manageBackups } from './backup-store.mts';
 import { dataLayout, generationSchema, migrationPlan, prepareGeneration, releaseDataSchema, requireDataSchema, requireGeneration } from './data-schema.mts';
 import * as schemaHooks from './data-migrations.mts';
 import { keepActiveDreameAccount, withoutDreameToken } from './dreame-data.mts';
 import { event } from './events.mjs';
 import { metadata, save, state } from './state.mts';
 import { rejected } from './operation-coordinator.mts';
+import type { ComponentState, VersionPointer } from './component-state.mts';
+import type { ReleaseIdentity } from './release-contract.mts';
+import type { ComponentId, Registry } from './runtime-contract.mts';
+import type { SnapshotSpec } from './schema-contract.mts';
+import type { TransactionManager } from './transaction-manager.mts';
+import type { HealthMonitor } from './health-monitor.mts';
 
-export function startupReason(error) {
-  if (error.message === 'Port conflict') return 'portConflict';
-  return /^[a-zA-Z][a-zA-Z0-9]{0,40}$/.test(error.message) ? error.message : 'startupFailed';
+type StartOptions = { probe?: true; stable?: true };
+export type TransitionOptions = {
+  desired?: ComponentState['desired'];
+  snapshotSchema?: number;
+  systemRestore?: boolean;
+  sourceLayout?: (spec: SnapshotSpec) => SnapshotSpec;
+  prepare?: (target: string) => Promise<void>;
+};
+interface Services {
+  registry: Registry;
+  runMaintenance<T>(ids: ComponentId[], action: string, task: () => Promise<T>): Promise<T>;
+  start(id: ComponentId, pointer: VersionPointer, record?: ReleaseIdentity, config?: Registry, options?: StartOptions): Promise<void>;
+  stop(id: ComponentId): Promise<void>;
+  isRunning(id: ComponentId): boolean;
+  transactions: TransactionManager;
+  healthState: HealthMonitor;
 }
 
-export function createLifecycle({ registry, runMaintenance, start, stop, isRunning, transactions, healthState }) {
+export function startupReason(error: unknown) {
+  const message = error instanceof Error ? error.message : '';
+  if (message === 'Port conflict') return 'portConflict';
+  return /^[a-zA-Z][a-zA-Z0-9]{0,40}$/.test(message) ? message : 'startupFailed';
+}
+
+export function createLifecycle({ registry, runMaintenance, start, stop, isRunning, transactions, healthState }: Services) {
   const idValue = () => crypto.randomUUID().replaceAll('-', '');
 
-  async function repair(id, source) {
+  async function repair(id: ComponentId, source: string) {
     return runMaintenance([id], 'repair', async () => {
       const current = await state(id);
       if (!current) throw rejected('Component is missing');
@@ -41,7 +66,7 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
     });
   }
 
-  async function preflight(id, candidate, record) {
+  async function preflight(id: ComponentId, candidate: VersionPointer, record: ReleaseIdentity) {
     if (record.offlinePreflight !== 1) throw rejected('The selected build lacks isolated startup support. Choose a current package.');
     try { await start(id, candidate, record, await isolatedRegistry(registry, id), { probe: true }); }
     catch (error) {
@@ -51,7 +76,7 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
     }
   }
 
-  async function resume(id, active, verified) {
+  async function resume(id: ComponentId, active: VersionPointer, verified: ReleaseIdentity) {
     healthState.clearFailure(id);
     try { await start(id, active, verified, registry, { stable: true }); }
     catch (error) {
@@ -62,8 +87,8 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
     return true;
   }
 
-  async function verifyTrial(id, active) {
-    const record = await verifyRelease(codeDir(id, active.buildId), id);
+  async function verifyTrial(id: ComponentId, active: VersionPointer) {
+    const record: ReleaseIdentity = await verifyRelease(codeDir(id, active.buildId), id);
     const source = generation(id, active.generation);
     const candidate = { buildId: active.buildId, generation: idValue() };
     const target = generation(id, candidate.generation);
@@ -79,7 +104,8 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
     } finally { await fs.rm(target, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 }); }
   }
 
-  async function transition(id, old, candidate, verified, snapshot, options = {}) {
+  async function transition(id: ComponentId, old: ComponentState | null, candidate: VersionPointer,
+    verified: ReleaseIdentity, snapshot: string | null, options: TransitionOptions = {}) {
     // The active pointer remains committed to the old build until the candidate has passed health validation.
     if (verified.offlinePreflight !== 1) throw rejected('The selected build lacks isolated startup support. Choose a current package.');
     await transactions.begin(id, old?.active ?? null, candidate);
@@ -118,7 +144,7 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
       }
       if (!options.systemRestore) await transactions.finish(id);
       if (!options.systemRestore) await event(id, 'activate', old ? 'rolledBack' : 'failed');
-      if (error.expose) throw error;
+      if (error instanceof Error && 'expose' in error && error.expose) throw error;
       const outcome = options.systemRestore ? '' : old ? ' The previous build and data were restored.' : ' No release was selected.';
       throw rejected('Activation failed (' + startupReason(error) + ').' + outcome);
     }
@@ -127,7 +153,7 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
     return !options.systemRestore && desired === 'running' ? { restartPending: !await resume(id, candidate, verified) } : { restartPending: false };
   }
 
-  async function update(id, source, requireInstalled) {
+  async function update(id: ComponentId, source: string, requireInstalled: boolean) {
     return runMaintenance([id], 'update', async () => {
       const current = await state(id);
       if (requireInstalled && !current) throw rejected('Component is missing. Use Install.cmd.');
@@ -135,7 +161,7 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
         await assertFree(id, registry.ports).catch(() => { throw rejected('Port conflict. Check legacy services with Manage.cmd doctor.'); });
         if ((await legacySource(id)).length) throw rejected('Legacy data found. Use Manage.cmd migrate for the first activation.');
       }
-      const record = await copyRelease(id, source);
+      const record: ReleaseIdentity = await copyRelease(id, source);
       if (current?.active.buildId === record.buildId) return { unchanged: true, buildId: record.buildId };
       const sourceManifest = current ? await metadata(codeDir(id, current.active.buildId)) : record;
       requireDataSchema(registry.apps[id], record);
@@ -163,7 +189,7 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
     });
   }
 
-  async function change(id, action) {
+  async function change(id: ComponentId, action: 'start' | 'stop' | 'restart') {
     return runMaintenance([id], action, async () => {
       const current = await state(id);
       if (!current) throw rejected('Component is missing');
@@ -181,7 +207,7 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
             const reason = startupReason(error);
             healthState.fail(id, reason);
             await event(id, action, reason);
-            throw rejected(error.message === 'Port conflict' ? 'Port conflict' : 'Startup failed. Retry scheduled.');
+            throw rejected(reason === 'portConflict' ? 'Port conflict' : 'Startup failed. Retry scheduled.');
           }
         }
       }
@@ -190,12 +216,12 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
     });
   }
 
-  async function rollback(id, mode) {
+  async function rollback(id: ComponentId, mode?: string) {
     if (mode && mode !== 'code-only') throw rejected('Invalid rollback mode');
     return runMaintenance([id], 'rollback', async () => {
       const current = await state(id);
       if (!current?.previous) throw rejected('No previous release is available');
-      const record = await verifyRelease(codeDir(id, current.previous.buildId), id);
+      const record: ReleaseIdentity = await verifyRelease(codeDir(id, current.previous.buildId), id);
       if (id === 'dreame' && releaseDataSchema(record) < registry.apps.dreame.dataSchema) {
         throw rejected('Dreame rollback requires a build that supports account revocation.');
       }
@@ -203,7 +229,7 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
       const candidate = { buildId: current.previous.buildId, generation: idValue() };
       let snapshot = current.previous;
       if (mode === 'code-only') {
-        const active = await verifyRelease(codeDir(id, current.active.buildId), id);
+        const active: ReleaseIdentity = await verifyRelease(codeDir(id, current.active.buildId), id);
         if (record.offlinePreflight !== 1 || !Number.isInteger(record.dataSchema) || record.dataSchema !== active.dataSchema) {
           throw rejected('Code-only rollback requires matching declared data schemas and offline preflight');
         }
@@ -222,19 +248,20 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
     });
   }
 
-  async function migrate(id, sourcePackage, sourceDirectory, engineConfig) {
+  async function migrate(id: ComponentId, sourcePackage: string, sourceDirectory?: string, engineConfig?: string) {
     return runMaintenance([id], 'migrate', async () => {
       if (await state(id)) throw rejected('Migration requires a component without an active HomeHub release');
       const sources = sourceDirectory ? [resolve(sourceDirectory)] : await legacySource(id);
       if (sources.length !== 1) throw rejected('Choose the legacy data directory explicitly');
       await assertFree(id, registry.ports).catch(() => { throw rejected('Stop the legacy launcher and service before migration'); });
-      const source = sources[0];
+      const [source] = sources;
+      if (!source) throw rejected('Legacy data directory is missing');
       const stat = await fs.stat(source);
       if (!stat.isDirectory()) throw rejected('Legacy data directory is missing');
       const spec = dataLayout(registry.apps[id], 1);
       if (spec.database && !await exists(join(source, spec.database))) throw rejected('Legacy SQLite database is missing');
       if (id === 'camera' && !engineConfig) throw rejected('Supply the legacy go2rtc.yaml path');
-      const verified = await copyRelease(id, sourcePackage);
+      const verified: ReleaseIdentity = await copyRelease(id, sourcePackage);
       if (id === 'dreame' && await exists(join(source, 'session.dpapi'))) {
         const { execFile } = await import('node:child_process');
         const { promisify } = await import('node:util');
@@ -248,11 +275,13 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
         ].join('; ')], { windowsHide: true, timeout: 10000, env: { ...process.env, HOMEHUB_DPAPI_PROBE: path } })
           .catch(() => { throw rejected('The Dreame vault requires the original Windows account.'); });
       }
-      const prepare = id === 'camera' ? target => fs.copyFile(resolve(engineConfig), join(target, 'go2rtc.yaml')) : null;
       const { restartPending } = await transition(id, null, { buildId: verified.buildId, generation: idValue() }, verified, source, {
-        prepare, snapshotSchema: 1,
-        ...(id === 'camera' && { sourceLayout: spec => ({ ...spec,
-          requiredPersistent: spec.requiredPersistent?.filter(name => name !== 'go2rtc.yaml') }) }),
+        snapshotSchema: 1,
+        ...(id === 'camera' && engineConfig && {
+          prepare: (target: string) => fs.copyFile(resolve(engineConfig), join(target, 'go2rtc.yaml')),
+          sourceLayout: (spec: SnapshotSpec) => ({ ...spec,
+            requiredPersistent: (spec.requiredPersistent ?? []).filter(name => name !== 'go2rtc.yaml') }),
+        }),
       });
       await event(id, 'migrate', restartPending ? 'restartPending' : 'ready');
       return { id, version: verified.version, ...(restartPending && { restartPending }) };

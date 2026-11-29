@@ -23,7 +23,15 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - name: Camera stream, cancellation and catalogue contracts
-        run: node --experimental-strip-types --test apps/camera/tests/archive-{files,output,resources,session}.test.mjs
+        shell: bash
+        run: |
+          node --version | tee "$RUNNER_TEMP/homehub-streams.log"
+          node --experimental-strip-types --test apps/camera/tests/archive-{files,output,resources,session}.test.mjs | tee -a "$RUNNER_TEMP/homehub-streams.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: streams-${{ matrix.node }}-${{ github.sha }}
+          path: ${{ runner.temp }}/homehub-streams.log
 
   platform-and-camera:
     runs-on: windows-2025
@@ -56,11 +64,23 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:PLAYWRIGHT_PATH = (Resolve-Path 'apps/dreame/node_modules/playwright/index.mjs').Path
           $env:BROWSER_PATH = Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.exe'
-          node --test tests/device-ui.test.mjs
+          node --test tests/device-ui.test.mjs | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-browser.log"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Camera and Go regression
         run: |
-          ./scripts/Test.ps1 -Component camera -ReportPath "${{ runner.temp }}/homehub-camera.json"
+          go version | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-go.log"
+          ./scripts/Test.ps1 -Component camera -ReportPath "${{ runner.temp }}/homehub-camera.json" *>&1 |
+            Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-go.log" -Append
           node ./platform/build-evidence.mjs --test-report "${{ runner.temp }}/homehub-camera.json" camera
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: platform-camera-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/homehub-platform.json
+            ${{ runner.temp }}/homehub-camera.json
+            ${{ runner.temp }}/homehub-browser.log
+            ${{ runner.temp }}/homehub-go.log
 
   dreame:
     runs-on: windows-2025
@@ -82,7 +102,14 @@ jobs:
           rustup toolchain install 1.100.0 --profile minimal --target x86_64-pc-windows-msvc
           rustup default 1.100.0
       - name: Dreame Rust and browser regression
-        run: ./scripts/Test.ps1 -Component dreame
+        run: |
+          rustc --version | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-dreame.log"
+          ./scripts/Test.ps1 -Component dreame *>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-dreame.log" -Append
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dreame-${{ github.sha }}
+          path: ${{ runner.temp }}/homehub-dreame.log
 
   python-apps:
     runs-on: windows-2025
@@ -114,11 +141,17 @@ jobs:
         if: matrix.component == 'switcher'
         env:
           PYTHONPATH: shared/python/local_home
-        run: python -m unittest discover -s shared/python/local_home/tests
+        run: |
+          python -m unittest discover -s shared/python/local_home/tests *>&1 |
+            Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-shared-python.log"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Python application regression
         env:
           HOMEHUB_TEST_COMPONENT: ${{ matrix.component }}
-        run: ./scripts/Test.ps1 -Component $env:HOMEHUB_TEST_COMPONENT
+        run: |
+          python --version | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-python.log"
+          ./scripts/Test.ps1 -Component $env:HOMEHUB_TEST_COMPONENT *>&1 |
+            Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-python.log" -Append
       - name: Climate TypeScript and frontend build
         if: matrix.component == 'climate'
         working-directory: apps/climate
@@ -126,3 +159,10 @@ jobs:
           npm ci --no-fund
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run build
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: python-${{ matrix.component }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/homehub-python.log
+            ${{ runner.temp }}/homehub-shared-python.log

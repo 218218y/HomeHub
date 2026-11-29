@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import { isAbsolute, resolve, join } from 'node:path';
+import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeAtomicJson } from './atomic-json.mjs';
-import { validComponentSchema } from './schema-contract.mts';
+import { runtimeRegistry } from './runtime-contract.mts';
 export { stateId as safeId } from './component-state.mts';
 
 export const runtime = fileURLToPath(new URL('.', import.meta.url));
@@ -24,18 +24,7 @@ export const write = (path, value) => writeAtomicJson(path, value, 2, '\n');
 export async function registry() {
   const defaults = await read(process.env.HOMEHUB_REGISTRY || join(runtime, 'apps.json'));
   const settings = await optional(join(data, 'homehub.json'), {});
-  const overrides = settings.ports || {};
-  const ports = { ...defaults.ports, ...overrides };
-  const engine = settings.go2rtcExecutable;
-  if (!Object.values(defaults.apps).every(validComponentSchema)) throw new Error('Invalid component data manifest');
-  if ((engine !== undefined && (typeof engine !== 'string' || !isAbsolute(engine))) ||
-      Object.keys(settings).some(key => key !== 'ports' && key !== 'go2rtcExecutable') ||
-      Object.keys(overrides).some(key => !Object.hasOwn(defaults.ports, key)) ||
-      Object.values(ports).some(port => !Number.isInteger(port) || port < 1024 || port > 65535) ||
-      new Set(Object.values(ports)).size !== Object.keys(ports).length) {
-    throw new Error('Invalid or conflicting HomeHub ports');
-  }
-  return { ...defaults, ports, go2rtc: { ...defaults.go2rtc, executable: engine } };
+  return runtimeRegistry(defaults, settings);
 }
 export const codeDir = (id, build) => join(install, 'releases', id, build);
 export const generation = (id, name) => join(data, 'apps', id, name);

@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { optional, safeId } from './paths.mjs';
 import { verify } from './integrity.mjs';
+import { isBackupManifest } from './backup-contract.mts';
 
 export function backupPolicy(value) {
   if (value === null) return null;
@@ -26,8 +27,9 @@ export async function automaticBackups(root) {
   const records = [];
   for (const directory of directories.filter(entry => entry.isDirectory() && safeId(entry.name))) {
     const manifest = await optional(join(root, directory.name, 'backup.json'), null).catch(() => null);
-    if (manifest?.id === directory.name && manifest.format === 1 && manifest.automatic === true &&
-        Number.isFinite(Date.parse(manifest.createdAt))) records.push({ id: manifest.id, date: Date.parse(manifest.createdAt) });
+    if (isBackupManifest(manifest, directory.name) && manifest.format === 1 && manifest.automatic === true) {
+      records.push({ id: manifest.id, date: Date.parse(manifest.createdAt) });
+    }
   }
   return records.sort((left, right) => right.date - left.date || left.id.localeCompare(right.id));
 }
@@ -47,7 +49,7 @@ export async function pruneAutomatic(root, keep, inUse) {
     const target = join(root, id);
     if (!(await fs.lstat(target)).isDirectory() || dirname(await fs.realpath(target)) !== base) continue;
     const verified = await verify(target, 'backup.json', manifest =>
-      manifest.id === id && manifest.format === 1 && manifest.automatic === true).catch(() => null);
+      isBackupManifest(manifest, id) && manifest.format === 1 && manifest.automatic === true).catch(() => null);
     if (!verified || inUse(id)) continue;
     await fs.rm(target, { recursive: true });
     removed.push(id);

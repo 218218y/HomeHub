@@ -10,7 +10,7 @@ import test from 'node:test';
 import { gatewayAccess, gatewaySettings, gatewayTls } from '../platform/gateway-access.mjs';
 import { gatewayHost } from '../platform/gateway-host.mjs';
 import { mountedHtml } from '../platform/gateway-proxy.mjs';
-import { listenGateway } from '../platform/gateway.mjs';
+import { listenGateway } from '../platform/gateway.mts';
 import { testCertificate } from './tls-fixture.mjs';
 import { testWorkspace } from './workspace.mjs';
 

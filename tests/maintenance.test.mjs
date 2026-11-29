@@ -10,6 +10,9 @@ import { automaticBackups, backupPolicy, pruneAutomatic } from '../platform/back
 import { exportBackup, importBackup } from '../platform/backup-export.mjs';
 import { seal } from '../platform/integrity.mjs';
 import { operations } from '../platform/operations.mts';
+import { isBackupManifest } from '../platform/backup-contract.mts';
+import { runtimeRegistry } from '../platform/runtime-contract.mts';
+import { maintenanceRequest } from '../platform/supervisor-policy.mts';
 import { snapshotData, validateSnapshot } from '../platform/data.mjs';
 import { dataMigrations, validatorFor } from '../platform/data-migrations.mts';
 import { validateCameraSnapshot } from '../platform/camera-persistence.mts';
@@ -69,6 +72,25 @@ test('Dreame upgrades active credentials while backups and data restores never p
   await keepActiveDreameAccount(previous, source);
   assert.equal(await fs.readFile(join(previous, token), 'utf8'), 'current token fixture');
   await assert.rejects(fs.access(join(previous, revocation)), { code: 'ENOENT' });
+});
+
+test('Platform validates runtime registration, maintenance eligibility and historical backup identities', () => {
+  const config = runtimeRegistry(registry, { ports: { lighting: 40124 } });
+  assert.equal(config.ports.lighting, 40124);
+  assert.throws(() => runtimeRegistry(registry, { ports: { lighting: registry.ports.camera } }), /conflicting/);
+  assert.throws(() => runtimeRegistry({ ...registry, apps: { ...registry.apps, lighting: {} } }, {}), /manifest/);
+  assert.throws(() => runtimeRegistry(registry, { go2rtcExecutable: 'unqualified.exe' }), /Invalid/);
+
+  const id = '9'.repeat(32);
+  const app = { id: 'dreame', buildId: '8'.repeat(32) };
+  const snapshot = { id, format: 1, createdAt: '2025-01-02T00:00:00.000Z', apps: [app] };
+  assert.equal(isBackupManifest(snapshot, id), true);
+  assert.equal(isBackupManifest({ ...snapshot, apps: [app, app] }, id), false);
+  assert.equal(isBackupManifest({ ...snapshot, apps: [{ ...app, dataSchema: null }] }, id), false);
+  assert.equal(isBackupManifest({ ...snapshot, apps: [{ ...app, id: 'unknown' }] }, id), false);
+  assert.deepEqual(maintenanceRequest(['restore', 'dreame', id, id], true),
+    { action: 'restore', args: ['dreame', id], requestId: id });
+  assert.throws(() => maintenanceRequest(['restore', 'hub', id, id], true), /Invalid/);
 });
 
 test('Platform validates release metadata and the active generation schema before using them', async t => {
@@ -173,7 +195,7 @@ test('automatic backup retention touches verified automatic backups only', async
     await fs.mkdir(target);
     await fs.writeFile(join(target, 'snapshot.txt'), 'verified');
     await seal(target, { id, createdAt: new Date(Date.UTC(2025, 1, day)).toISOString(),
-      automatic, format: portable ? 2 : 1 }, 'backup.json');
+      automatic, apps: [{ id: 'hub', buildId: '1'.repeat(32) }], format: portable ? 2 : 1 }, 'backup.json');
     return id;
   }
   const expired = await backup(1);
@@ -203,7 +225,8 @@ test('encrypted export authenticates the archive and imports only complete backu
   const contents = Buffer.from('camera-secret-fixture'.repeat(7500));
   await fs.mkdir(join(source, 'empty'));
   await fs.writeFile(join(source, 'example.json'), contents);
-  await seal(source, { id, apps: [{ id: 'hub' }], format: 2 }, 'backup.json');
+  await seal(source, { id, createdAt: '2026-01-01T00:00:00.000Z',
+    apps: [{ id: 'hub', buildId: '1'.repeat(32) }], format: 2 }, 'backup.json');
   const passphrase = Buffer.from('test fixture passphrase one');
   const run = directory => exportBackup(backups, id, directory, [data], passphrase);
   await assert.rejects(run(data), /separate backup directory/);

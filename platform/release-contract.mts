@@ -1,12 +1,16 @@
 import { stateId } from './component-state.mts';
+import { versionOk } from './schema-contract.mts';
 
-interface ReleaseIdentity {
+export interface ReleaseIdentity {
   buildId: string;
   version: string;
   apiVersion: 1;
   commit?: string | null;
   dirty?: boolean;
   builtAt?: string;
+  dataSchema?: number;
+  gracefulStop?: 1;
+  offlinePreflight?: 1;
 }
 
 export function isReleaseIdentity(value: unknown): value is ReleaseIdentity {
@@ -17,5 +21,8 @@ export function isReleaseIdentity(value: unknown): value is ReleaseIdentity {
     /^\d+\.\d+\.\d+(?:[-+][\w.]+)?$/.test(value.version) &&
     (!('commit' in value) || value.commit === null || typeof value.commit === 'string') &&
     (!('dirty' in value) || typeof value.dirty === 'boolean') &&
-    (!('builtAt' in value) || typeof value.builtAt === 'string');
+    (!('builtAt' in value) || typeof value.builtAt === 'string') &&
+    (!('dataSchema' in value) || versionOk(value.dataSchema)) &&
+    (!('gracefulStop' in value) || value.gracefulStop === 1) &&
+    (!('offlinePreflight' in value) || value.offlinePreflight === 1);
 }
