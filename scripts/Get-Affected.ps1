@@ -20,7 +20,9 @@ function CompareSource([string]$Revision) {
         }
         '^(hub/|platform/rpc\.mjs$|shared/(ui|node)/)' { $null = $selected.Add('hub') }
         '^(shared/(ui|node)/|config/apps\.json$|shared/licenses/(go2rtc|XiaomiViewer)-)' { $null = $selected.Add('camera') }
-        '^shared/python/local_home/' { $null = $selected.Add('climate'); $null = $selected.Add('lighting') }
+        '^shared/python/local_home/' {
+            foreach ($id in 'climate','lighting','switcher') { $null = $selected.Add($id) }
+        }
         '^shared/powershell/InstallLocalHome\.ps1$' {
             foreach ($id in 'climate','lighting','switcher') { $null = $selected.Add($id) }
         }

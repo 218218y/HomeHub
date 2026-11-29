@@ -1,3 +1,5 @@
+use crate::{Api, App, robot_context};
+use axum::{Json, extract::State, http::StatusCode};
 use dreame::Robot;
 use dreame_cloud::{PropId, RawValue};
 use dreame_model::codec::{
@@ -10,6 +12,42 @@ use serde_json::{Value, json};
 use std::{collections::HashSet, time::Duration};
 use tokio::sync::watch;
 use uuid::Uuid;
+
+pub(super) async fn get_schedules(State(app): State<App>) -> Api<Value> {
+    let (robot, epoch) = robot_context(&app)?;
+    let mut stop = app.stop.subscribe();
+    let items = tokio::select! {
+        biased;
+        _ = stop.changed() => return Err(StatusCode::CONFLICT),
+        result = tokio::time::timeout(Duration::from_secs(8), read(&robot)) => {
+            result.map_err(|_| StatusCode::GATEWAY_TIMEOUT)?.map_err(|_| StatusCode::BAD_GATEWAY)?
+        }
+    };
+    if app.live.read().unwrap().epoch != epoch {
+        return Err(StatusCode::CONFLICT);
+    }
+    let device = app
+        .live
+        .read()
+        .unwrap()
+        .selected_device()
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let blocked = app
+        .journal
+        .for_device(device)
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .iter()
+        .any(|(_, entry)| entry.blocks_schedule());
+    Ok(Json(items.map_or_else(
+        || json!({"supported": false, "items": []}),
+        |list| {
+            let mut value = list.value();
+            value["supported"] = json!(true);
+            value["blocked"] = json!(blocked);
+            value
+        },
+    )))
+}
 
 const PROPERTY: PropId = PropId::new(8, 2);
 
@@ -620,4 +658,3 @@ mod tests {
     }
 }
 use crate::commands::{Dispatch, Failure, Outcome, send_once};
-use axum::http::StatusCode;

@@ -1,0 +1,419 @@
+use crate::{
+    App, Bridge, Live, account::device, commands, device_settings, maps, recovery, telemetry,
+    timestamp,
+};
+use dreame::robot::ConnectionState;
+use dreame::{Event, Robot};
+use dreame_cloud::{CachedProp, CloudClient, DeviceInfo, PropId};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use uuid::Uuid;
+
+struct ScopedJob(tokio::task::JoinHandle<()>);
+
+impl Drop for ScopedJob {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+pub(super) async fn run_worker(
+    app: &App,
+    epoch: u64,
+    client: Arc<CloudClient>,
+    id: Uuid,
+    info: DeviceInfo,
+) {
+    let mut robot = Robot::cloud(client.clone(), info.clone());
+    let _ =
+        tokio::time::timeout(Duration::from_secs(35), robot.discover(&Default::default())).await;
+    let mut robot = Arc::new(robot);
+    let started = Instant::now();
+    if let Ok(Ok((status, cache))) =
+        tokio::time::timeout(Duration::from_secs(12), telemetry::read(&robot)).await
+    {
+        publish_status(
+            app,
+            epoch,
+            &robot,
+            &status,
+            started,
+            Observation::Http(cache),
+        );
+    }
+    app.update(epoch, |live| {
+        live.robot = Some(robot.clone());
+        live.snapshot["device"] = device(id, &robot.cloud_link().device);
+        if live.snapshot["connection"] == "connecting" {
+            live.snapshot["connection"] = json!("stale");
+        }
+        live.snapshot["freshness"]["capabilities"] = json!(robot.capabilities().is_some());
+    });
+    // Map downloads have their own cadence, so they never block MQTT event consumption.
+    let (floor_sender, mut floor_receiver) = tokio::sync::mpsc::channel(1);
+    let (progress_sender, mut progress_receiver) = tokio::sync::mpsc::channel(1);
+    let mut maps_tick = tokio::time::interval(Duration::from_secs(120));
+    maps_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut progress_tick = tokio::time::interval(Duration::from_secs(20));
+    progress_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut refresh_tick = tokio::time::interval(Duration::from_secs(45));
+    refresh_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    refresh_tick.tick().await;
+    let mut freshness_tick = tokio::time::interval(Duration::from_secs(5));
+    freshness_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut version = maps::map_version(&robot);
+    let mut tracker = maps::LiveMap::new(version);
+    let mut active_id = None;
+    let mut floor_generation = 0;
+    let mut last_frame: Option<Instant> = None;
+    let mut cleaning_job = false;
+    let mut job_generation = 0;
+    let mut pending_map: Option<ScopedJob> = None;
+    let mut pending_progress: Option<ScopedJob> = None;
+    let mut pending_status: Option<ScopedJob> = None;
+    let mut pending_discovery: Option<ScopedJob> = None;
+    let (discovery_tx, mut discovery_rx) = tokio::sync::mpsc::channel(1);
+    let mut next_discovery = Instant::now() + Duration::from_secs(90);
+    let mut last_floor_read: Option<Instant> = None;
+    let mut requested_maps = app.map_updates.subscribe();
+    let mut map_refresh_pending = false;
+    let mut events = robot.events().ok();
+    loop {
+        let current_job = {
+            let live = app.live.read().unwrap();
+            if live.epoch != epoch || live.snapshot["connection"] == "reauthRequired" {
+                break;
+            }
+            live.snapshot["cleaningJob"].as_bool().unwrap_or(false)
+        };
+        if current_job && !cleaning_job {
+            job_generation += 1;
+            tracker = maps::LiveMap::new(version);
+            last_frame = None;
+            pending_progress = None;
+            app.update(epoch, |live| {
+                if let Some(overlay) = live.snapshot["live"].as_object_mut() {
+                    overlay.remove("path");
+                    overlay.remove("coverage");
+                    overlay.insert("activeRooms".into(), json!([]));
+                }
+            });
+            progress_tick.reset_immediately();
+        }
+        cleaning_job = current_job;
+        tokio::select! {
+            _ = freshness_tick.tick() => { app.update(epoch, update_freshness); }
+            Ok(()) = requested_maps.changed() => {
+                map_refresh_pending = true;
+                maps_tick.reset_immediately();
+            }
+            _ = maps_tick.tick() => {
+                if pending_map.as_ref().is_none_or(|job| job.0.is_finished()) {
+                    map_refresh_pending = false;
+                    last_floor_read = Some(Instant::now());
+                    let robot = Arc::clone(&robot);
+                    let send = floor_sender.clone();
+                    let generation = floor_generation;
+                    pending_map = Some(ScopedJob(tokio::spawn(async move {
+                        if let Ok(Ok(floors)) = tokio::time::timeout(Duration::from_secs(20), maps::read_floors(&robot)).await {
+                            let _ = send.send((generation, floors)).await;
+                        }
+                    })));
+                } else if map_refresh_pending {
+                    maps_tick.reset_after(Duration::from_secs(1));
+                }
+            }
+            _ = progress_tick.tick() => {
+                if let Some(floor) = active_id.filter(|_| cleaning_job)
+                    && pending_progress.as_ref().is_none_or(|job| job.0.is_finished())
+                    && (tracker.needs_full_frame() || last_frame.is_none_or(|time| time.elapsed() > Duration::from_secs(45)))
+                {
+                    let robot = Arc::clone(&robot);
+                    let send = progress_sender.clone();
+                    let generation = job_generation;
+                    pending_progress = Some(ScopedJob(tokio::spawn(async move {
+                        if let Ok(Ok(frame)) = tokio::time::timeout(Duration::from_secs(14), maps::refresh_live_frame(&robot)).await {
+                            let _ = send.send((floor, generation, frame)).await;
+                        }
+                    })));
+                }
+            }
+            _ = refresh_tick.tick() => {
+                let (mqtt, last_state) = {
+                    let live = app.live.read().unwrap();
+                    (live.snapshot["freshness"]["mqtt"] == "online",
+                     live.snapshot["freshness"]["robotAt"].as_u64())
+                };
+                let seconds = match (cleaning_job, mqtt) {
+                    (true, false) => 15,
+                    (true, true) => 30,
+                    (false, false) => 35,
+                    (false, true) => 65,
+                };
+                refresh_tick.reset_after(Duration::from_secs(seconds));
+                if events.is_none() { events = robot.events().ok(); }
+                if robot.capabilities().is_none() && Instant::now() >= next_discovery
+                    && last_state.is_some_and(|seen| timestamp().saturating_sub(seen) < 90_000)
+                    && pending_discovery.as_ref().is_none_or(|job| job.0.is_finished())
+                {
+                    next_discovery = Instant::now() + Duration::from_secs(180);
+                    let mut candidate = Robot::cloud(client.clone(), info.clone());
+                    let send = discovery_tx.clone();
+                    pending_discovery = Some(ScopedJob(tokio::spawn(async move {
+                        if matches!(tokio::time::timeout(Duration::from_secs(35), candidate.discover(&Default::default())).await, Ok(Ok(_))) {
+                            let _ = send.send(candidate).await;
+                        }
+                    })));
+                }
+                if pending_status.as_ref().is_none_or(|job| job.0.is_finished()) {
+                    let robot = Arc::clone(&robot);
+                    let app = Arc::clone(app);
+                    pending_status = Some(ScopedJob(tokio::spawn(async move {
+                        let started = Instant::now();
+                        match tokio::time::timeout(Duration::from_secs(12), telemetry::read(&robot)).await
+                            .unwrap_or_else(|error| Err(error.into()))
+                        {
+                            Ok((status, cache)) => publish_status(&app, epoch, &robot, &status, started, Observation::Http(cache)),
+                            Err(error) => {
+                                app.update(epoch, |live| {
+                                    let failure = error.downcast_ref::<dreame_cloud::Error>().map(recovery::failure);
+                                    let no_ack = matches!(error.downcast_ref::<dreame_cloud::Error>(), Some(dreame_cloud::Error::NoAck));
+                                    live.snapshot["freshness"]["http"] = json!(if no_ack { "online" } else { failure.unwrap_or("cloud") });
+                                    if no_ack { live.snapshot["freshness"]["httpAt"] = json!(timestamp()); }
+                                    if failure == Some("authorization") {
+                                        live.snapshot["connection"] = json!("reauthRequired");
+                                    }
+                                    update_freshness(live);
+                                });
+                            }
+                        }
+                    })));
+                }
+            }
+            Some(candidate) = discovery_rx.recv() => {
+                if let Ok(_gate) = app.commands.try_lock() {
+                    let candidate = Arc::new(candidate);
+                    let detected = maps::map_version(&candidate);
+                    if detected != version {
+                        version = detected;
+                        tracker = maps::LiveMap::new(version);
+                        last_frame = None;
+                        pending_progress = None;
+                        pending_map = None;
+                        floor_generation += 1;
+                        maps_tick.reset_immediately();
+                    }
+                    pending_status = None;
+                    events = candidate.events().ok();
+                    robot = candidate;
+                    app.update(epoch, |live| {
+                        live.robot = Some(robot.clone());
+                        live.snapshot["freshness"]["capabilities"] = json!(true);
+                        live.snapshot["freshness"]["mqtt"] = json!("unknown");
+                    });
+                    refresh_tick.reset_immediately();
+                }
+            }
+            Some((generation, floors)) = floor_receiver.recv() => {
+                if generation != floor_generation {
+                    continue;
+                }
+                let changed_floor = active_id != floors.active;
+                if changed_floor {
+                    tracker = maps::LiveMap::new(version);
+                    last_frame = None;
+                    pending_progress = None;
+                    progress_tick.reset_immediately();
+                }
+                active_id = floors.active;
+                let listing = maps::listing(&floors);
+                let applied = active_id.zip(floors.current).is_some_and(|(id, frame)| tracker.push(id, frame, true));
+                if applied { last_frame = Some(Instant::now()); }
+                let current = active_id.and_then(|id| tracker.view(id));
+                let mut changed = HashMap::new();
+                {
+                    let live = app.live.read().unwrap();
+                    for (floor, item) in floors.entries.into_iter().zip(&listing) {
+                        if let Some(saved) = live.geometry.get(&floor.id).filter(|saved| {
+                            saved["revision"] == item["revision"] && saved["name"] == item["name"] && saved["rotation"] == floor.map.rotation
+                        }) {
+                            changed.insert(floor.id, saved.clone());
+                        } else {
+                            changed.insert(floor.id, maps::geometry(floor));
+                        }
+                    }
+                }
+                if !app.update(epoch, |live| {
+                    live.geometry = changed;
+                    live.snapshot["maps"] = json!(listing);
+                    live.snapshot["freshness"]["geometryAt"] = json!(timestamp());
+                    let id = active_id.map(|n| n.to_string());
+                    if changed_floor || applied {
+                        live.snapshot["live"] = json!(current);
+                        live.snapshot["freshness"]["progressAt"] = if applied { json!(timestamp()) } else { Value::Null };
+                    }
+                    live.snapshot["activeMap"] = json!(id);
+                }) { break }
+            }
+            Some((floor, generation, frame)) = progress_receiver.recv() => {
+                if generation == job_generation && active_id == Some(floor) && tracker.push(floor, frame, true) {
+                    last_frame = Some(Instant::now());
+                    app.update(epoch, |live| {
+                        live.snapshot["live"] = json!(tracker.view(floor));
+                        live.snapshot["freshness"]["progressAt"] = json!(timestamp());
+                    });
+                }
+            }
+            event = next_event(&mut events) => match event {
+                Some(Event::Status { status, changed }) => {
+                    publish_status(app, epoch, &robot, &status, Instant::now(), Observation::Mqtt(&changed));
+                },
+                Some(Event::MapFrame(frame)) => {
+                    if active_id.is_some() && frame.trailer.curid.as_ref().is_some_and(|id| Some(id.value) != active_id)
+                    {
+                        active_id = None;
+                        floor_generation += 1;
+                        tracker = maps::LiveMap::new(version);
+                        last_frame = None;
+                        pending_map = None;
+                        pending_progress = None;
+                        app.update(epoch, |live| {
+                            live.snapshot["activeMap"] = Value::Null;
+                            live.snapshot["live"] = Value::Null;
+                            live.snapshot["freshness"]["progressAt"] = Value::Null;
+                        });
+                    }
+                    if active_id.is_none() && frame.trailer.curid.is_some()
+                        && (pending_map.is_none() || last_floor_read.is_none_or(|time| time.elapsed() > Duration::from_secs(12)))
+                    {
+                        maps_tick.reset_immediately();
+                    }
+                    if let Some(id) = active_id && tracker.push(id, *frame, false) {
+                        last_frame = Some(Instant::now());
+                        app.update(epoch, |live| {
+                            live.snapshot["live"] = json!(tracker.view(id));
+                            live.snapshot["freshness"]["progressAt"] = json!(timestamp());
+                        });
+                    }
+                }
+                Some(Event::Connection(ConnectionState::Connected)) => {
+                    app.update(epoch, |live| live.snapshot["freshness"]["mqtt"] = json!("online"));
+                    refresh_tick.reset_immediately();
+                }
+                Some(Event::Connection(ConnectionState::Waiting { .. } | ConnectionState::Stopped)) => {
+                    app.update(epoch, |live| live.snapshot["freshness"]["mqtt"] = json!("reconnecting"));
+                }
+                None => {
+                    events = None;
+                    app.update(epoch, |live| live.snapshot["freshness"]["mqtt"] = json!("offline"));
+                }
+                _ => {}
+            },
+        }
+    }
+}
+
+async fn next_event(events: &mut Option<dreame::Events>) -> Option<Event> {
+    match events {
+        Some(events) => events.next().await,
+        None => std::future::pending().await,
+    }
+}
+
+pub(super) enum Observation<'a> {
+    Http(Vec<CachedProp>),
+    Mqtt(&'a [PropId]),
+    Command,
+}
+
+pub(super) fn update_freshness(live: &mut Live) {
+    let stale = live
+        .telemetry
+        .robot_at
+        .is_none_or(|at| at.elapsed() >= telemetry::ROBOT_MAX_AGE);
+    if stale && live.snapshot["connection"] == "online" {
+        live.snapshot["connection"] = json!("stale");
+    }
+    let now = timestamp();
+    let age = |key: &str, limit| {
+        live.snapshot["freshness"][key]
+            .as_u64()
+            .map_or("unknown", |at| {
+                if now.saturating_sub(at) >= limit {
+                    "stale"
+                } else {
+                    "fresh"
+                }
+            })
+    };
+    let (http, mqtt, geometry, progress) = (
+        age("httpAt", 90_000),
+        age("mqttAt", 90_000),
+        age("geometryAt", 240_000),
+        age("progressAt", 90_000),
+    );
+    let freshness = &mut live.snapshot["freshness"];
+    freshness["robot"] = json!(if stale { "stale" } else { "fresh" });
+    freshness["httpData"] = json!(http);
+    freshness["mqttData"] = json!(mqtt);
+    freshness["geometry"] = json!(geometry);
+    freshness["progress"] = json!(progress);
+    freshness["stationSettingsStale"] = json!(
+        live.telemetry
+            .is_stale(device_settings::AUTO_EMPTY_FREQUENCY)
+    );
+}
+
+pub(super) fn publish_status(
+    app: &Bridge,
+    epoch: u64,
+    robot: &Robot,
+    status: &dreame_model::Status,
+    observed: Instant,
+    source: Observation<'_>,
+) {
+    app.update(epoch, |live| {
+        if live
+            .robot
+            .as_ref()
+            .is_some_and(|current| !std::ptr::eq(current.as_ref(), robot))
+        {
+            return;
+        }
+        let (transport, seen, changed) = match source {
+            Observation::Http(ref cache) => {
+                live.telemetry.merge(status, observed, None);
+                live.telemetry.merge_cache(cache, observed);
+                (Some(("http", "httpAt")), status.state.is_some(), None)
+            }
+            Observation::Mqtt(changed) => (
+                Some(("mqtt", "mqttAt")),
+                telemetry::mqtt_reports_state(status, changed),
+                Some(changed),
+            ),
+            Observation::Command => (None, false, None),
+        };
+        if !matches!(source, Observation::Http(_)) {
+            live.telemetry.merge(status, observed, changed);
+        }
+        let fields = commands::snapshot(robot, &live.telemetry.status);
+        if let (Some(target), Value::Object(fields)) = (live.snapshot.as_object_mut(), fields) {
+            target.extend(fields);
+        }
+        if let Some((transport, at)) = transport {
+            live.snapshot["freshness"][transport] = json!("online");
+            live.snapshot["freshness"][at] = json!(timestamp());
+        }
+        if seen
+            && live.snapshot["connection"] != "reauthRequired"
+            && live.telemetry.observe_robot(observed)
+        {
+            live.snapshot["freshness"]["robotAt"] =
+                json!(timestamp().saturating_sub(observed.elapsed().as_millis() as u64));
+            live.snapshot["connection"] = json!("online");
+        }
+        update_freshness(live);
+    });
+}

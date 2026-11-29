@@ -4,6 +4,8 @@ from collections import defaultdict
 from time import monotonic, time
 from uuid import uuid4
 
+from local_home.command_state import CommandAttempt, verify_readback
+
 from . import lan
 from .models import validate_action
 
@@ -171,30 +173,33 @@ class Controller:
                 fields["SlpMod"] = fields["SwhSlp"]
             if "SetTem" in fields and "fraction" in device["state"]:
                 fields["TemRec"] = 0
+            attempt = CommandAttempt()
             try:
-                await self.sessions[id].write(fields)
+                await attempt.send(lambda: self.sessions[id].write(fields))
             except lan.ERRORS:
                 # A lost acknowledgement does not establish whether the write reached the device.
                 pass
-            reported = None
-            for delay in (0, .35):
-                await asyncio.sleep(delay)
-                try:
-                    reported = await self.read_locked(id, external=False)
-                    if all(reported.get(k) == v for k, v in fields.items()):
-                        if action.get("clean") == 1:
-                            # These controllers can echo AutoClean=1 and roll it
-                            # back shortly afterward, even while already off.
-                            await asyncio.sleep(CLEAN_CONFIRM_DELAY)
-                            settled = await self.read_locked(id, external=False)
-                            if settled.get("AutoClean") == 0:
-                                return "clean_reverted"
-                            if not all(settled.get(k) == v for k, v in fields.items()):
-                                return "unverified"
-                        return "verified"
-                except lan.ERRORS:
-                    self.offline(id)
-                    break
+            def matches_all(reading):
+                return all(reading.get(key) == value for key, value in fields.items())
+
+            read = lambda: self.read_locked(id, external=False)
+            observed = await verify_readback(read, matches_all, delays=(0, .35), errors=lan.ERRORS, stop_on_error=True)
+            if observed.failed:
+                self.offline(id)
+            if observed.matched:
+                if action.get("clean") == 1:
+                    # These controllers can echo AutoClean=1 and then roll it back.
+                    settled = await verify_readback(read, matches_all, delays=(CLEAN_CONFIRM_DELAY,),
+                                                    errors=lan.ERRORS, stop_on_error=True)
+                    if settled.failed:
+                        self.offline(id)
+                    if settled.value is not None and settled.value.get("AutoClean") == 0:
+                        return "clean_reverted"
+                    if not settled.matched:
+                        return attempt.finish()
+                attempt.verify()
+                return attempt.finish()
+            reported = observed.value
             if report and reported is not None and "clean" not in action:
                 def matches(fields):
                     if "sleep" in fields and reported.get("SlpMod", fields["sleep"]) != fields["sleep"]:
@@ -203,7 +208,7 @@ class Controller:
                         return False
                     return all(reported.get(lan.FIELDS[key][0]) == value for key, value in fields.items())
                 report(matches)
-            return "unverified"
+            return attempt.finish()
 
     async def manual(self, id, action):
         receipt_id = str(uuid4())

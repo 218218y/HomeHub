@@ -64,6 +64,9 @@ foreach ($id in $components) {
                 $cameraValidator = Join-Path $bundle 'camera-config.exe'
                 & go -C "$root/apps/camera/build" build -mod=readonly -trimpath -buildvcs=false -o $cameraValidator ./config-check
                 CheckExit 'Camera configuration validator build'
+                $yamlModule = & go -C "$root/apps/camera/build" list -m -f '{{.Dir}}' gopkg.in/yaml.v3
+                CheckExit 'Camera configuration parser license'
+                Copy-Item -LiteralPath (Join-Path $yamlModule 'LICENSE') -Destination "$bundle/yaml-LICENSE.txt"
                 Copy-Item -LiteralPath "$root/config/apps.json","$root/scripts/Watch.ps1","$root/shared/licenses/node-LICENSE.txt" -Destination $bundle
                 & "$root/windows/Build.ps1" -OutputDirectory $bundle
                 if ($certificate) {

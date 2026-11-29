@@ -250,7 +250,7 @@ function timer(device) {
 }
 
 async function schedules(device) {
-  const scope = openPanel(`תזמונים · ${device.alias || device.name}`);
+  const scope = openPanel(`תזמונים במכשיר · ${device.alias || device.name}`);
   const endpoint = `devices/${device.id}/schedules`;
   const content = element('div');
   panelBody.append(content);

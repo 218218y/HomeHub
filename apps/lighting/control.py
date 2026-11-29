@@ -8,7 +8,7 @@ from time import monotonic, time
 from typing import Annotated, Literal
 
 from local_home.scheduler import event_time, wall_time
-from local_home.command_state import recovered_receipts
+from local_home.command_state import CommandAttempt, recovered_receipts
 from local_home.storage import SQLiteStore
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StringConstraints, model_validator
 
@@ -344,7 +344,7 @@ class Controller:
             action = Action(**action).model_dump(exclude_none=True)
         except ValueError:
             return "unsupported"
-        sent = 0
+        attempt = CommandAttempt()
         interrupted = False
         try:
             before = await self.refresh(external=external)
@@ -390,39 +390,42 @@ class Controller:
             self.budget(writes=len(plan), reads=int(bool(plan)))
             for method, params, fields in plan:
                 if guard and not guard():
-                    if not sent:
+                    if not attempt.writes:
                         return "canceled"
                     interrupted = True
                     break
-                sent += 1
                 checked.update(fields)
-                await self.send(method, params)
-            if sent:
+                await attempt.send(lambda: self.send(method, params))
+            if attempt.writes:
                 await asyncio.sleep(max(.12, duration / 1000 + .08))
-            current = await self.refresh(external=False) if sent else before
+            current = await self.refresh(external=False) if attempt.writes else before
             if report:
                 report(lambda fields: fields.keys() <= checked and equal(fields, current))
             if (not interrupted or action.keys() <= checked) and equal(expected, current):
-                return "verified"
-            return "partial" if interrupted or any(
+                attempt.verify()
+                return attempt.finish()
+            partial = interrupted or any(
                 before.get(key) != current.get(key) for key in expected if key != "transition_ms"
-            ) else "unverified"
+            )
+            return attempt.finish(uncertain="partial" if partial else "unverified")
         except RateLimit:
-            return "partial" if sent else "busy"
+            return attempt.finish(uncertain="partial") if attempt.writes else "busy"
         except lan.ERRORS:
-            if sent:
+            if attempt.writes:
                 try:
                     await asyncio.sleep(max(.12, duration / 1000 + .08))
                     current = await self.refresh(external=False)
                 except (*lan.ERRORS, RateLimit):
                     await self.lost()
-                    return "unverified"
+                    return attempt.finish()
                 if report:
                     report(lambda fields: fields.keys() <= checked and equal(fields, current))
                 if action.keys() <= checked and equal(expected, current):
-                    return "verified"
-                return "partial" if any(equal({key: value}, current) and before.get(key) != current.get(key)
-                                        for key, value in expected.items() if key != "transition_ms") else "unverified"
+                    attempt.verify()
+                    return attempt.finish()
+                partial = any(equal({key: value}, current) and before.get(key) != current.get(key)
+                              for key, value in expected.items() if key != "transition_ms")
+                return attempt.finish(uncertain="partial" if partial else "unverified")
             await self.lost()
             return "offline"
 

@@ -9,6 +9,7 @@ from datetime import datetime
 
 from aioswitcher.api import Command
 from aioswitcher.device import DeviceCategory, DeviceState, SwitcherBase, SwitcherPowerBase, SwitcherTimedBase
+from local_home.command_state import CommandAttempt, verify_readback
 
 from protocol import (
     ISRAEL, DeviceApi, DeviceError, DiscoveryBridge, local_clock_stamp, next_schedule,
@@ -197,12 +198,12 @@ class Control:
         except sqlite3.Error as error:
             self.storage_failed()
             raise DeviceError("storage_unavailable", 503) from error
-        outcome = {"result": "unverified"}
+        outcome = CommandAttempt()
         try:
             yield outcome
         finally:
             try:
-                self.store.finish(event, outcome["result"])
+                self.store.finish(event, outcome.finish())
             except sqlite3.Error:
                 self.storage_failed()
 
@@ -269,24 +270,21 @@ class Control:
                 "control_device", (Command.ON if on else Command.OFF, minutes or 0)
             )
             await self.write_once(live, method, args, outcome)
-            for delay in (0.2, 0.5):
-                await asyncio.sleep(delay)
-                try:
-                    reading = await self.read_state(live)
-                except READ_ERRORS:
-                    continue
-                if reading.state == desired.display and (not minutes or timer_matches(reading.remaining, minutes)):
-                    if outcome["result"] != "failed":
-                        outcome["result"] = "verified"
-                    break
-            return outcome["result"]
+            observed = await verify_readback(
+                lambda: self.read_state(live),
+                lambda reading: reading.state == desired.display and (not minutes or timer_matches(reading.remaining, minutes)),
+                delays=(0.2, 0.5), errors=READ_ERRORS,
+            )
+            if observed.matched:
+                outcome.verify()
+            return outcome.finish()
 
     async def write_once(self, live, method, args, outcome):
         try:
-            await self.call(live, method, *args)
+            await outcome.send(lambda: self.call(live, method, *args))
         except DeviceError as error:
             if error.code in {"not_sent", "device_rejected"}:
-                outcome["result"] = "failed"
+                outcome.reject()
         except READ_ERRORS:
             pass
 
@@ -316,16 +314,11 @@ class Control:
             async with self.journal(uid, "auto_shutdown_set" if minutes else "auto_shutdown_disable") as outcome:
                 live.auto_seconds = None
                 await self.write_once(live, "set_plug_auto_shutdown", (minutes,), outcome)
-                for delay in (0.2, 0.5):
-                    await asyncio.sleep(delay)
-                    try:
-                        if await read() == minutes * 60:
-                            if outcome["result"] != "failed":
-                                outcome["result"] = "verified"
-                            break
-                    except READ_ERRORS:
-                        continue
-                return {"result": outcome["result"], "seconds": live.auto_seconds}
+                observed = await verify_readback(read, lambda seconds: seconds == minutes * 60,
+                                                 delays=(0.2, 0.5), errors=READ_ERRORS)
+                if observed.matched:
+                    outcome.verify()
+                return {"result": outcome.finish(), "seconds": live.auto_seconds}
 
     async def read_schedules(self, live):
         try:
@@ -361,11 +354,11 @@ class Control:
                                     and added[0][1:12] == schedule_creation_fields(*args))
                     else:
                         verified = after == wanted
-                    if verified and outcome["result"] != "failed":
-                        outcome["result"] = "verified"
+                    if verified:
+                        outcome.verify()
                 except READ_ERRORS:
                     pass
-                return outcome["result"]
+                return outcome.finish()
 
     @staticmethod
     def schedule_change(before, new, delete, toggle, edit, category):

@@ -4,6 +4,8 @@ from datetime import UTC, datetime, timedelta
 from time import time
 from zoneinfo import ZoneInfo
 
+from .command_state import retryable_before_dispatch
+
 ZONE = ZoneInfo("Asia/Jerusalem")
 START_GRACE = 12
 RETRY_WINDOW = 55
@@ -221,7 +223,7 @@ class Scheduler:
                     break
                 relevant = remaining
             # Only outcomes that establish no write was sent can be retried.
-            if outcome not in {"offline", "busy"} or superseded():
+            if not retryable_before_dispatch(outcome) or superseded():
                 break
 
         with self.store.transaction():
