@@ -260,6 +260,29 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
   });
   if (!installed) return;
 
+  await t.test('the packaged React Hub home shares navigation and status with the management page', async () => {
+    const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
+    const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH, headless: true });
+    try {
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      await page.goto(url);
+      await page.getByRole('heading', { name: 'מצלמות' }).waitFor();
+      assert.equal(await page.locator('.app-card').count(), 5);
+      await page.locator('.app-camera .home-status').getByText('פעיל').waitFor();
+      assert.equal(await page.locator('html').getAttribute('dir'), 'rtl');
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), true);
+      await page.getByRole('button', { name: 'מעבר למצב בהיר' }).click();
+      await page.getByRole('link', { name: 'ניהול מערכת' }).click();
+      await page.locator('#services [data-app="camera"]').waitFor();
+      assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+
   await t.test('use the configured Hub port and correlate operator errors on the local API', async () => {
     for (const name of ['dreame', 'climate', 'lighting', 'switcher']) {
       const redirect = await fetch('http://127.0.0.1:' + ports[name] + '/home', { redirect: 'manual' });

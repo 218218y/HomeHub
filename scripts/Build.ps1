@@ -72,7 +72,13 @@ foreach ($id in $components) {
             }
             'hub' {
                 & "$PSScriptRoot/Test.ps1" -Component hub -NodeBinary $NodeBinary
-                Copy-Item -LiteralPath "$root/hub/server.mjs","$root/hub/frontend","$root/platform/rpc.mjs" -Destination $bundle -Recurse
+                Copy-Item -LiteralPath "$root/hub/server.mjs","$root/platform/rpc.mjs" -Destination $bundle
+                $frontend = New-Item -ItemType Directory -Path "$bundle/frontend"
+                Get-ChildItem -LiteralPath "$root/hub/frontend" -File |
+                    Where-Object { $_.Extension -in '.html','.css' -or $_.Name -eq 'camera-browser-state.js' } |
+                    Copy-Item -Destination $frontend.FullName
+                & $NodeBinary "$root/hub/build.mjs" $frontend.FullName
+                CheckExit 'Hub frontend bundle'
                 Copy-Item -LiteralPath "$root/shared/node/managed-http.mjs" -Destination $bundle
                 Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/theme.js","$root/shared/ui/icons.svg","$root/shared/ui/favicon.svg" -Destination "$bundle/frontend"
             }
@@ -141,7 +147,7 @@ foreach ($id in $components) {
         if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid build version for $id." }
         $suites = switch ($id) {
             'platform' { 'Node syntax'; 'TypeScript strict check'; 'Platform regression'; 'Windows compilation and ffprobe smoke' }
-            'hub' { 'Node syntax' }
+            'hub' { 'Node syntax'; 'Hub TypeScript and frontend build' }
             'camera' { 'Camera Node regression'; 'Go device regression' }
             'dreame' { 'Rust engine regression'; 'Web browser regression' }
             default { 'Python regression and frozen application build' }

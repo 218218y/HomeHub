@@ -1,4 +1,4 @@
-import { api, labels, operationFailure, refreshTime } from './home.js';
+import { api, labels, operationFailure, refreshTime } from './system-client.ts';
 
 const template = document.querySelector('#service-template');
 const services = document.querySelector('#services');

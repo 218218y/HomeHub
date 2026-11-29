@@ -23,6 +23,16 @@ foreach ($id in $targets) {
                 & $NodeBinary --check $file.FullName
                 if ($LASTEXITCODE) { throw "Syntax check failed for $($file.Name)." }
             }
+            if ($id -eq 'hub') {
+                if (!(Test-Path -LiteralPath "$root/node_modules/vite/package.json")) {
+                    & npm.cmd --prefix $root ci --ignore-scripts --no-audit --no-fund
+                    if ($LASTEXITCODE) { throw 'Could not restore the pinned Hub frontend tools.' }
+                }
+                & $NodeBinary "$root/node_modules/typescript/bin/tsc" --project "$root/hub/tsconfig.json"
+                if ($LASTEXITCODE) { throw 'Hub strict type check failed.' }
+                & $NodeBinary "$root/hub/build.mjs" --check
+                if ($LASTEXITCODE) { throw 'Hub frontend build check failed.' }
+            }
             if ($id -eq 'platform') {
                 $tools = Get-Content -LiteralPath "$root/package.json" -Raw | ConvertFrom-Json
                 $compiler = Join-Path $root 'node_modules/typescript/bin/tsc'

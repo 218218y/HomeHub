@@ -97,8 +97,10 @@ const server = createServer(async (req, res) => {
       const result = await call(command[0], command.slice(1), 120000);
       return json(res, 200, result);
     }
-    if (!get || !Object.hasOwn(routes, path)) return json(res, 404, { error: 'notFound' });
-    const [file, type] = routes[path];
+    const chunk = /^\/assets\/(hub-[\w-]{8,32}\.js)$/.exec(path);
+    const assetRoute = Object.hasOwn(routes, path) ? routes[path] : chunk && [chunk[1], 'text/javascript'];
+    if (!get || !assetRoute) return json(res, 404, { error: 'notFound' });
+    const [file, type] = assetRoute;
     const asset = await readFile(new URL('./frontend/' + file, import.meta.url)).catch(error => {
       if (error.code === 'ENOENT' && ['base.css', 'theme.js', 'icons.svg', 'favicon.svg'].includes(file)) {
         return readFile(new URL('../shared/ui/' + file, import.meta.url));

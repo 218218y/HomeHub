@@ -21,6 +21,7 @@
     "tests/lifecycle.test.mjs": [
       "packaged publisher policy covers install, update, repair, rollback and portable restore",
       "install, identify and link all packaged components",
+      "the packaged React Hub home shares navigation and status with the management page",
       "open all five packaged applications through one authenticated HTTPS origin",
       "update one component, snapshot SQLite with WAL, roll back and restore",
       "restore restores each original state if a later component fails",
