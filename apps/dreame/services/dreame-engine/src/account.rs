@@ -310,7 +310,16 @@ async fn manual_sign_in(
     drop(account.attempt.take());
     let outcome = match result {
         Ok((client, found)) => {
-            finish_sign_in(&app, &mut account, client, found, vault.clone(), false).await
+            match finish_sign_in(&app, &mut account, client, found, vault.clone(), false).await {
+                Ok(devices) => Ok(devices),
+                Err(issue) => {
+                    vault.suspend();
+                    let mut snapshot = empty(fallback);
+                    snapshot["vaultIssue"] = json!(issue.code());
+                    app.reset(snapshot);
+                    return Err(StatusCode::INTERNAL_SERVER_ERROR);
+                }
+            }
         }
         Err(error) => Err(error),
     };
@@ -330,7 +339,7 @@ async fn finish_sign_in(
     found: Vec<DeviceInfo>,
     vault: Arc<Vault>,
     restoring: bool,
-) -> Result<Vec<Value>, StatusCode> {
+) -> Result<Vec<Value>, VaultIssue> {
     if !accept_sign_in(&vault, &found, restoring)? {
         account.client = None;
         account.devices.clear();
@@ -360,15 +369,13 @@ fn accept_sign_in(
     vault: &Vault,
     found: &[DeviceInfo],
     restoring: bool,
-) -> Result<bool, StatusCode> {
+) -> Result<bool, VaultIssue> {
     if !found.iter().any(DeviceInfo::is_vacuum) {
         vault.suspend();
         return Ok(false);
     }
     if !restoring {
-        vault
-            .promote()
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        vault.promote()?;
     }
     Ok(true)
 }

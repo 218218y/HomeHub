@@ -1,11 +1,11 @@
-import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
-import { codeDir, exists, safeId } from './paths.mjs';
-import { backupAccount, backupRoot } from './backup-store.mjs';
+import { codeDir, safeId } from './paths.mjs';
+import { backupRoot } from './backup-store.mjs';
 import { verify } from './integrity.mjs';
 import { trustedRelease as verifyRelease } from './release-trust.mjs';
 import { copyRelease } from './release-store.mjs';
 import { releaseDataSchema, requireDataSchema } from './data-schema.mjs';
+import { restoreWithoutDreameAccount, withoutDreameToken } from './dreame-data.mts';
 import { beginRestore, commitRestore, finishRestore } from './restore-journal.mjs';
 import { state } from './state.mjs';
 import { event } from './events.mjs';
@@ -21,37 +21,41 @@ export async function restoreBackup(registry, backups, { id, backupId, portable,
   if (!targets.length || new Set(targets).size !== targets.length) throw rejected('Invalid backup component list');
   if (portable) await verifyRelease(join(directory, 'platform'), 'platform');
 
-  const account = backupAccount();
   const plan = [];
   for (const name of targets) {
     const snapshot = record.apps.find(app => app.id === name);
     const current = await state(name);
     if (!snapshot || (!current && !portable) || !safeId(snapshot.buildId)) throw rejected('Backup or installed component is missing');
-    const dropSession = name === 'dreame' && await exists(join(directory, name, 'session.dpapi')) &&
-      (!account.sid || account.sid !== record.account?.sid || account.computer !== record.account?.computer);
-    if (dropSession && !portable) throw rejected('Dreame account backup requires the original Windows account and computer');
-    const packageDir = portable ? join(directory, 'releases', name) : codeDir(name, snapshot.buildId);
+    const snapshotSchema = releaseDataSchema(snapshot);
+    const historicalDreame = name === 'dreame' && snapshotSchema < registry.apps.dreame.dataSchema;
+    if (historicalDreame && !current) throw rejected('Install a current Dreame component before restoring historical Dreame data.');
+    const importRelease = portable && !historicalDreame;
+    const buildId = historicalDreame ? current.active.buildId : snapshot.buildId;
+    const packageDir = importRelease ? join(directory, 'releases', name) : codeDir(name, buildId);
     const verified = await verifyRelease(packageDir, name);
-    if (verified.buildId !== snapshot.buildId) throw rejected('Release ID differs from the backup manifest');
-    requireDataSchema(registry.apps[name], verified, snapshot);
-    plan.push({ name, current, verified, packageDir, dropSession, snapshotSchema: releaseDataSchema(snapshot),
+    if (verified.buildId !== buildId) throw rejected('Release ID differs from the expected build');
+    if (historicalDreame) {
+      requireDataSchema(registry.apps[name], snapshot);
+      requireDataSchema(registry.apps[name], verified, { dataSchema: registry.apps.dreame.dataSchema });
+    } else {
+      requireDataSchema(registry.apps[name], verified, snapshot);
+    }
+    plan.push({ name, current, verified, packageDir, importRelease, snapshotSchema,
       candidate: { buildId: verified.buildId, generation: crypto.randomUUID().replaceAll('-', '') } });
   }
 
   const installed = plan.filter(item => item.current);
   const point = installed.length && !disaster ? await backups.create(registry, installed.map(item => item.name)) : null;
   const preserved = installed.length && disaster ? await backups.preserveForRecovery(backupId, installed) : null;
-  if (portable) {
-    for (const item of plan) await copyRelease(item.name, item.packageDir);
-  }
+  for (const item of plan) if (item.importRelease) await copyRelease(item.name, item.packageDir);
   const entries = plan.map(({ name, current, candidate }) => ({ id: name, before: current, candidate,
     ...(disaster && { holdOriginal: true }) }));
   await beginRestore(entries);
   try {
-    for (const { name, current, verified, dropSession, candidate, snapshotSchema } of plan) {
+    for (const { name, current, verified, candidate, snapshotSchema } of plan) {
       await lifecycle.transition(name, current, candidate, verified, join(directory, name), {
         desired: 'stopped', systemRestore: true, snapshotSchema,
-        prepare: dropSession ? target => fs.rm(join(target, 'session.dpapi'), { force: true }) : undefined,
+        ...(name === 'dreame' && { sourceLayout: withoutDreameToken, prepare: restoreWithoutDreameAccount }),
       });
     }
     await commitRestore(entries);
@@ -72,5 +76,5 @@ export async function restoreBackup(registry, backups, { id, backupId, portable,
   return { restored: targets, safetyBackupId: point?.id ?? null,
     ...(restartPending.length && { restartPending }),
     ...(disaster && { recoveryCopyId: preserved?.id ?? null }),
-    reauthenticate: plan.filter(item => item.dropSession).map(item => item.name) };
+    reauthenticate: targets.filter(name => name === 'dreame') };
 }

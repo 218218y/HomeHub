@@ -134,15 +134,23 @@ impl Vault {
         Ok(result?)
     }
 
-    pub fn promote(&self) -> anyhow::Result<()> {
+    pub fn promote(&self) -> Result<(), VaultIssue> {
         let mut access = self.access.lock().unwrap();
         let Access::Staging(Some(session)) = &*access else {
-            anyhow::bail!("No staged Dreame session");
+            return Err(VaultIssue::Invalid);
         };
-        self.persist(session)?;
+        self.persist(session).map_err(|_| VaultIssue::Unreadable)?;
         match std::fs::remove_file(self.revocation()) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
-            result => result?,
+            Err(_) => {
+                // The revocation is still authoritative. Discard the inactive
+                // credential where possible and require a new explicit sign-in.
+                *access = Access::Suspended;
+                let _ = self.remove();
+                eprintln!("Could not clear the Dreame session revocation after sign-in");
+                return Err(VaultIssue::CleanupPending);
+            }
+            Ok(()) => (),
         }
         *access = Access::Active;
         Ok(())
@@ -234,6 +242,40 @@ fn protect(_: &[u8], _: bool) -> anyhow::Result<Vec<u8>> {
 mod tests {
     use super::*;
     use dreame_cloud::Region;
+
+    #[test]
+    fn revocation_cleanup_failure_keeps_sign_in_uncommitted_and_allows_a_new_attempt() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("session.dpapi");
+        let vault = Vault::staged(path.clone());
+        let marker = vault.revocation();
+        let locked = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(1 | 2) // Allow reads and writes. Deny deletion.
+            .open(&marker)
+            .unwrap();
+        let session = StoredSession {
+            refresh_token: "synthetic-after-logout".into(),
+            region: Region::Eu,
+            uid: "test".into(),
+            tenant_id: "test".into(),
+        };
+        vault.save(&session);
+        assert_eq!(vault.promote(), Err(VaultIssue::CleanupPending));
+        assert!(marker.is_file());
+        assert!(!path.exists());
+        assert!(vault.load().is_none());
+        assert!(Vault::new(path.clone()).load().is_none());
+        drop(locked);
+        let retry = Vault::staged(path.clone());
+        retry.save(&session);
+        retry.promote().unwrap();
+        assert_eq!(Vault::new(path).read().unwrap(), session);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn diagnostics_and_tentative_login_preserve_the_last_committed_session() {

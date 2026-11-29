@@ -563,6 +563,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const bytes = '[{"name":"Test shortcut"}]';
     await fs.mkdir(join(source, name, '..'), { recursive: true });
     await fs.writeFile(join(source, name), bytes);
+    await fs.writeFile(join(source, 'session.dpapi'), 'historical credential fixture');
     const candidate = await variant('dreame');
     await cli('update', 'dreame', candidate.folder);
     const current = await state('dreame');
@@ -570,12 +571,32 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     assert.equal(current.desired, 'stopped');
     assert.equal(await fs.readFile(active, 'utf8'), bytes);
     const point = await cli('backup', 'dreame');
-    assert.equal(await fs.readFile(join(data, 'backups', point.id, 'dreame', 'room-shortcuts', name), 'utf8'), bytes);
+    const backupFolder = join(data, 'backups', point.id);
+    assert.equal(await fs.readFile(join(backupFolder, 'dreame', 'room-shortcuts', name), 'utf8'), bytes);
+    await assert.rejects(fs.access(join(backupFolder, 'dreame', 'session.dpapi')), { code: 'ENOENT' });
     await fs.unlink(active);
     assert.equal((await cli('dreame-shortcuts')).find(item => item.id === prior.active.generation).files, 1);
     assert.deepEqual(await cli('dreame-shortcuts', prior.active.generation), { recovered: 1 });
     const restored = await state('dreame');
     assert.equal(await fs.readFile(join(data, 'apps', 'dreame', restored.active.generation, 'room-shortcuts', name), 'utf8'), bytes);
+
+    const currentData = join(data, 'apps', 'dreame', restored.active.generation);
+    await fs.unlink(join(currentData, 'session.dpapi'));
+    await fs.writeFile(join(currentData, 'session.dpapi.revoked'), '');
+    await cli('rollback', 'dreame');
+    const rolledBack = join(data, 'apps', 'dreame', (await state('dreame')).active.generation);
+    await assert.rejects(fs.access(join(rolledBack, 'session.dpapi')), { code: 'ENOENT' });
+    assert.equal(await fs.readFile(join(rolledBack, 'session.dpapi.revoked'), 'utf8'), '');
+
+    // Model a backup created before the exclusion policy.
+    await fs.writeFile(join(backupFolder, 'dreame', 'session.dpapi'), 'old backup credential fixture');
+    const { files, ...backupManifest } = JSON.parse(await fs.readFile(join(backupFolder, 'backup.json'), 'utf8'));
+    await seal(backupFolder, backupManifest, 'backup.json');
+    assert.deepEqual((await cli('restore', 'dreame', point.id)).reauthenticate, ['dreame']);
+    const fromBackup = join(data, 'apps', 'dreame', (await state('dreame')).active.generation);
+    await assert.rejects(fs.access(join(fromBackup, 'session.dpapi')), { code: 'ENOENT' });
+    assert.equal(await fs.readFile(join(fromBackup, 'session.dpapi.revoked'), 'utf8'), '');
+    assert.equal(await fs.readFile(join(fromBackup, 'room-shortcuts', name), 'utf8'), bytes);
     await cli('start', 'dreame');
   });
 

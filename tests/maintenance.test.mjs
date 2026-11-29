@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import test from 'node:test';
 import { automaticBackups, backupPolicy, pruneAutomatic } from '../platform/backup-policy.mjs';
 import { exportBackup, importBackup } from '../platform/backup-export.mjs';
@@ -10,13 +12,16 @@ import { seal } from '../platform/integrity.mjs';
 import { operations } from '../platform/operations.mjs';
 import { snapshotData, validateSnapshot } from '../platform/data.mjs';
 import { dataMigrations, validatorFor } from '../platform/data-migrations.mts';
+import { validateCameraSnapshot } from '../platform/camera-persistence.mts';
+import { keepActiveDreameAccount, restoreWithoutDreameAccount, withoutDreameToken } from '../platform/dreame-data.mts';
+import { addressKey } from '../shared/node/camera-persistence.mts';
 import { generationSchema, migrationPlan, prepareGeneration, requireDataSchema, requireGeneration } from '../platform/data-schema.mjs';
 import { recoveryDecision } from '../platform/health-monitor.mts';
 import { fault, faults, publicFault, recordFault } from '../platform/faults.mjs';
 import { testWorkspace } from './workspace.mjs';
 import registry from '../config/apps.json' with { type: 'json' };
 
-test('Dreame upgrades old data without losing credentials and snapshots revocations in schema 2', async t => {
+test('Dreame upgrades active credentials while backups and data restores never publish historical credentials', async t => {
   const directory = await testWorkspace(t, 'maintenance');
   const source = join(directory, 'source');
   const target = join(directory, 'snapshot');
@@ -31,17 +36,38 @@ test('Dreame upgrades old data without losing credentials and snapshots revocati
   assert.throws(() => migrationPlan(2, 1, migrations), { code: 'DATA_SCHEMA_MISMATCH' });
   await fs.mkdir(source);
   await fs.writeFile(join(source, token), 'token fixture');
+  await fs.writeFile(join(source, 'device'), 'historical selection');
   await prepareGeneration(source, 1, 2, migrations, validate);
   assert.equal(await generationSchema(source), 2);
   assert.equal(await fs.readFile(join(source, token), 'utf8'), 'token fixture');
 
   await fs.writeFile(join(source, revocation), 'invalid marker');
-  await assert.rejects(snapshotData(newLayout, source, target, validate), { code: 'SNAPSHOT_CONTENT_INVALID' });
+  const backupLayout = withoutDreameToken(newLayout);
+  await assert.rejects(snapshotData(backupLayout, source, target, validate), { code: 'SNAPSHOT_CONTENT_INVALID' });
   await assert.rejects(fs.access(target), { code: 'ENOENT' });
   await fs.writeFile(join(source, revocation), '');
-  await snapshotData(newLayout, source, target, validate);
+  await snapshotData(backupLayout, source, target, validate);
   assert.equal(await fs.readFile(join(target, revocation), 'utf8'), '');
-  assert.equal(await fs.readFile(join(target, token), 'utf8'), 'token fixture');
+  await assert.rejects(fs.access(join(target, token)), { code: 'ENOENT' });
+
+  const historical = join(directory, 'historical');
+  await snapshotData(withoutDreameToken(oldLayout), source, historical);
+  await restoreWithoutDreameAccount(historical);
+  await prepareGeneration(historical, 1, 2, migrations, validate);
+  assert.equal(await fs.readFile(join(historical, 'device'), 'utf8'), 'historical selection');
+  assert.equal(await fs.readFile(join(historical, revocation), 'utf8'), '');
+  await assert.rejects(fs.access(join(historical, token)), { code: 'ENOENT' });
+
+  const previous = join(directory, 'previous');
+  await snapshotData(withoutDreameToken(newLayout), source, previous);
+  await keepActiveDreameAccount(previous, source);
+  assert.equal(await fs.readFile(join(previous, revocation), 'utf8'), '');
+  await assert.rejects(fs.access(join(previous, token)), { code: 'ENOENT' });
+  await fs.unlink(join(source, revocation));
+  await fs.writeFile(join(source, token), 'current token fixture');
+  await keepActiveDreameAccount(previous, source);
+  assert.equal(await fs.readFile(join(previous, token), 'utf8'), 'current token fixture');
+  await assert.rejects(fs.access(join(previous, revocation)), { code: 'ENOENT' });
 });
 
 test('maintenance tasks persist their status and interrupted tasks do not rerun', { timeout: 10000 }, async t => {
@@ -320,23 +346,36 @@ test('watchdog bounds persistent infrastructure faults and leaves non-ready devi
   assert.equal(recoveryDecision({ missed: 2 }, dead, 2).restart, true);
 });
 
-test('camera snapshots publish only a recoverable pair of address settings and recovery journal', async t => {
+test('camera snapshots publish valid go2rtc YAML and recoverable or orphaned address records', { timeout: 120000 }, async t => {
   const folder = await testWorkspace(t, 'maintenance');
   const source = join(folder, 'live');
   const target = join(folder, 'snapshot');
   const settings = 'camera-addresses.json';
   const journal = 'camera-address-recovery.json';
   const spec = { persistent: ['go2rtc.yaml', settings, journal], requiredPersistent: ['go2rtc.yaml'] };
-  const validate = validatorFor('camera', 1);
-  const key = 'a'.repeat(64);
-  const pending = { [key]: { previous: '192.168.4.2', desired: '192.168.4.3', channels: ['Channel'] } };
+  const validator = join(folder, 'camera-config.exe');
+  await promisify(execFile)('go', ['-C', 'apps/camera/build', 'build', '-mod=readonly', '-o', validator, './config-check'],
+    { cwd: new URL('../', import.meta.url), windowsHide: true });
+  const validate = directory => validateCameraSnapshot(directory, validator);
+  const host = '192.168.4.2';
+  const key = addressKey({ host, did: 'test', model: 'camera' });
+  const pending = { [key]: { previous: host, desired: '192.168.4.3', channels: ['Channel'] } };
+  const config = join(source, 'go2rtc.yaml');
+  const fixture = 'xiaomi: {test: example}\nstreams:\n  Channel: ["xiaomi://test@192.168.4.2?did=test&model=camera"]\n' +
+    '  spare: null\n  Secondary: {url: "rtsp://localhost/example"}';
   await fs.mkdir(source);
-  await fs.writeFile(join(source, 'go2rtc.yaml'), 'streams: {}');
+  for (const invalid of ['streams: [', 'streams: {Channel: [42]}', 'streams: {}\n---\nstreams: [',
+    'streams: {Channel: false}', 'streams: {Channel: [], Channel: []}']) {
+    await fs.writeFile(config, invalid);
+    await assert.rejects(snapshotData(spec, source, target, validate), { code: 'SNAPSHOT_CONTENT_INVALID' });
+    await assert.rejects(fs.access(target), { code: 'ENOENT' });
+  }
+  await fs.writeFile(config, fixture);
   await fs.writeFile(join(source, journal), JSON.stringify(pending));
   await fs.writeFile(join(source, settings), JSON.stringify({ [key]: '192.168.4.9' }));
   await assert.rejects(snapshotData(spec, source, target, validate), { code: 'SNAPSHOT_CONTENT_INVALID' });
   await assert.rejects(fs.access(target), { code: 'ENOENT' });
-  assert.deepEqual(await fs.readdir(folder), ['live']);
+  assert.deepEqual((await fs.readdir(folder)).sort(), ['camera-config.exe', 'live']);
   assert.equal(JSON.parse(await fs.readFile(join(source, settings), 'utf8'))[key], '192.168.4.9');
   for (const [index, address] of [pending[key].previous, pending[key].desired].entries()) {
     await fs.writeFile(join(source, settings), JSON.stringify({ [key]: address }));
@@ -345,4 +384,12 @@ test('camera snapshots publish only a recoverable pair of address settings and r
     await validateSnapshot(spec, coherent, validate);
     assert.deepEqual(JSON.parse(await fs.readFile(join(coherent, journal), 'utf8')), pending);
   }
+  await fs.unlink(join(source, settings));
+  await fs.writeFile(join(source, journal), JSON.stringify({
+    [key]: { ...pending[key], previous: '192.168.4.8' },
+  }));
+  await assert.rejects(snapshotData(spec, source, target, validate), { code: 'SNAPSHOT_CONTENT_INVALID' });
+  await fs.writeFile(config, 'streams: {}');
+  await snapshotData(spec, source, target, validate);
+  assert.equal(JSON.parse(await fs.readFile(join(target, journal), 'utf8'))[key].previous, '192.168.4.8');
 });

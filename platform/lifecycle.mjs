@@ -8,6 +8,7 @@ import { legacySource, snapshotData, validateSnapshot } from './data.mjs';
 import { manageBackups } from './backup-store.mjs';
 import { dataLayout, generationSchema, migrationPlan, prepareGeneration, releaseDataSchema, requireDataSchema, requireGeneration } from './data-schema.mjs';
 import * as schemaHooks from './data-migrations.mts';
+import { keepActiveDreameAccount, withoutDreameToken } from './dreame-data.mts';
 import { event } from './events.mjs';
 import { metadata, save, state } from './state.mjs';
 import { rejected } from './operation-coordinator.mts';
@@ -101,7 +102,7 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
       if (options.prepare) await options.prepare(target);
       const validate = schemaHooks.validatorFor(id, targetSchema);
       await prepareGeneration(target, sourceSchema, targetSchema, migrations,
-        snapshot ? directory => validateSnapshot(targetLayout, directory, validate) : validate);
+        snapshot ? directory => validateSnapshot(targetLayout, directory, validate) : id === 'camera' ? undefined : validate);
       await preflight(id, candidate, verified);
       await validateSnapshot(targetLayout, target, validate);
       await save(id, { active: candidate, previous: old?.active || null, desired });
@@ -195,6 +196,9 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
       const current = await state(id);
       if (!current?.previous) throw rejected('No previous release is available');
       const record = await verifyRelease(codeDir(id, current.previous.buildId), id);
+      if (id === 'dreame' && releaseDataSchema(record) < registry.apps.dreame.dataSchema) {
+        throw rejected('Dreame rollback requires a build that supports account revocation.');
+      }
       requireDataSchema(registry.apps[id], record);
       const candidate = { buildId: current.previous.buildId, generation: idValue() };
       let snapshot = current.previous;
@@ -208,7 +212,11 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
       const source = generation(id, snapshot.generation);
       await requireGeneration(source, record);
       const point = await manageBackups(backups => backups.create(registry, [id]));
-      const { restartPending } = await transition(id, current, candidate, record, source);
+      const { restartPending } = await transition(id, current, candidate, record, source,
+        id === 'dreame' && mode !== 'code-only' ? {
+          sourceLayout: withoutDreameToken,
+          prepare: target => keepActiveDreameAccount(target, generation(id, current.active.generation)),
+        } : undefined);
       await event(id, 'rollback', restartPending ? 'restartPending' : 'ready');
       return { version: record.version, buildId: record.buildId, safetyBackupId: point.id, ...(restartPending && { restartPending }) };
     });

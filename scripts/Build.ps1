@@ -59,11 +59,15 @@ foreach ($id in $components) {
                 Copy-Item -LiteralPath $NodeBinary -Destination (Join-Path $bundle 'node.exe')
                 Copy-Item -Path "$root/platform/*.mjs" -Exclude 'seal-build.mjs','build-evidence.mjs' -Destination $bundle
                 Copy-Item -Path "$root/platform/*.mts" -Destination $bundle
-                Copy-Item -LiteralPath "$root/shared/node/atomic-json.mjs","$root/shared/node/camera-persistence.mts" -Destination $bundle -Force
+                Copy-Item -LiteralPath "$root/shared/node/atomic-json.mjs" -Destination $bundle -Force
+                Copy-Item -LiteralPath "$root/shared/node/camera-persistence.mts" -Destination "$bundle/camera-data-contract.mts" -Force
+                $cameraValidator = Join-Path $bundle 'camera-config.exe'
+                & go -C "$root/apps/camera/build" build -mod=readonly -trimpath -buildvcs=false -o $cameraValidator ./config-check
+                CheckExit 'Camera configuration validator build'
                 Copy-Item -LiteralPath "$root/config/apps.json","$root/scripts/Watch.ps1","$root/shared/licenses/node-LICENSE.txt" -Destination $bundle
                 & "$root/windows/Build.ps1" -OutputDirectory $bundle
                 if ($certificate) {
-                    foreach ($name in 'HomeHub.exe','HomeHub-Updater.exe','HomeHub-Entry.exe','HomeHub-Job.exe') {
+                    foreach ($name in 'HomeHub.exe','HomeHub-Updater.exe','HomeHub-Entry.exe','HomeHub-Job.exe','camera-config.exe') {
                         SignHomeHubExecutable "$bundle/$name" $certificate $TimestampServer
                     }
                 }

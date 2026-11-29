@@ -1,11 +1,6 @@
-import { createHash } from 'node:crypto';
-import { addressOverrides, privateAddress } from './camera-persistence.mts';
-export { privateAddress } from './camera-persistence.mts';
+import { addressKey, addressOverrides, privateAddress } from './camera-persistence.mts';
+export { addressKey, privateAddress } from './camera-persistence.mts';
 import { readSettings, serialSettings, writeSettings } from './settings-file.mjs';
-
-export function addressKey(source) {
-  return createHash('sha256').update(JSON.stringify([source.did, source.model, source.host])).digest('hex');
-}
 
 // Change only the host. Keep the account, stream options and lens encoded in
 // the source that go2rtc is actually using.

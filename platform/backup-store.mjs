@@ -6,6 +6,7 @@ import { codeDir, data, exists, generation, install, optional, runtime, safeId, 
 import { seal } from './integrity.mjs';
 import { trustedRelease as verifyRelease } from './release-trust.mjs';
 import { snapshotData } from './data.mjs';
+import { withoutDreameToken } from './dreame-data.mts';
 import { gatewaySettings } from './gateway-access.mjs';
 import { backupPolicy, pruneAutomatic } from './backup-policy.mjs';
 import { metadata, state } from './state.mjs';
@@ -104,7 +105,8 @@ async function writeBackup(registry, targets, portable = false, automatic = fals
       const info = await metadata(installed);
       const source = generation(app, current.active.generation);
       await requireGeneration(source, info).catch(error => { if (error.code !== 'ENOENT') throw error; });
-      await snapshotData(requireDataSchema(registry.apps[app], info), source, join(stage, app),
+      const layout = requireDataSchema(registry.apps[app], info);
+      await snapshotData(app === 'dreame' ? withoutDreameToken(layout) : layout, source, join(stage, app),
         validatorFor(app, releaseDataSchema(info)));
       apps.push({ id: app, ...info, desired: current.desired });
       if (portable) {
