@@ -5,7 +5,8 @@ import { lanPath } from './gateway-policy.mjs';
 
 const inbound = ['accept', 'content-type', 'content-length', 'range', 'if-range'];
 const outbound = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'content-disposition',
-  'retry-after', 'x-camera-download', 'x-camera-start-offset', 'content-security-policy', 'x-frame-options'];
+  'retry-after', 'x-camera-download', 'x-camera-start-offset', 'x-camera-video-type',
+  'x-camera-media-speed', 'x-camera-run-end', 'server-timing', 'content-security-policy', 'x-frame-options'];
 const sessionValue = /^[A-Za-z0-9_-]{1,128}$/;
 
 function upstreamHeaders(req, target) {

@@ -106,6 +106,14 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
       res.writeHead(206, { 'Content-Type': 'video/mp4', 'Content-Range': 'bytes 4-7/8', 'Accept-Ranges': 'bytes' });
       return res.end('clip');
     }
+    if (req.url.includes('/archive/12?')) {
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream', 'X-Camera-Video-Type': 'video/mp4',
+        'X-Camera-Media-Speed': new URL(req.url, 'http://localhost').searchParams.get('speed'),
+        'X-Camera-Run-End': '120', 'X-Camera-Start-Offset': '182', 'Server-Timing': 'archive;dur=8',
+      });
+      return res.end('framed-data');
+    }
     res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"ok":true}');
   });
   upstream.on('upgrade', (req, socket) => {
@@ -177,6 +185,17 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   assert.equal(range.status, 206);
   assert.equal(range.headers['content-range'], 'bytes 4-7/8');
   assert.equal(range.body, 'clip');
+  for (const speed of ['4', '16']) {
+    const recording = await send(`${media}?speed=${speed}`, { headers: withSession(session) });
+    assert.equal(recording.status, 200);
+    assert.equal(recording.headers['content-type'], 'application/octet-stream');
+    assert.equal(recording.headers['x-camera-video-type'], 'video/mp4');
+    assert.equal(recording.headers['x-camera-media-speed'], speed);
+    assert.equal(recording.headers['x-camera-run-end'], '120');
+    assert.equal(recording.headers['x-camera-start-offset'], '182');
+    assert.equal(recording.headers['server-timing'], 'archive;dur=8');
+    assert.equal(recording.body, 'framed-data');
+  }
   const stream = await send('/apps/switcher/api/events', { streaming: true, headers: withSession(session) });
   const [chunk] = await once(stream, 'data');
   assert.match(chunk.toString(), /data: update/);
