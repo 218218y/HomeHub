@@ -55,7 +55,11 @@ export type MapEdit =
   | { kind: 'roomProfile'; roomId: number; profileRevision: string; values: RoomProfileValues }
   | { kind: 'mergeRooms'; roomId: number; otherRoomId: number }
   | { kind: 'splitRoom'; roomId: number; points: Bounds };
+export const vaultIssues = ['unreadable', 'invalid', 'undecryptable', 'cleanupPending'] as const;
+export type VaultIssue = typeof vaultIssues[number];
+
 export type Snapshot = {
+  vaultIssue?: VaultIssue;
   connection: 'signedOut' | 'selectDevice' | 'connecting' | 'online' | 'stale' | 'reconnecting' | 'reauthRequired';
   recovery?: { reason: 'network' | 'cloud'; nextAttemptAt: number };
   freshness?: { http: string; mqtt: string; httpAt?: number; mqttAt?: number; robotAt?: number;
