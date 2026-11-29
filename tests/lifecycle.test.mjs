@@ -277,6 +277,38 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       await page.getByRole('link', { name: 'ניהול מערכת' }).click();
       await page.locator('#services [data-app="camera"]').waitFor();
       assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), true);
+      let invalid = true;
+      await page.route('**/api/v1/system/status', route => invalid
+        ? route.fulfill({ json: { apiVersion: 1, apps: [{ id: 'camera', status: 'ready' }] } })
+        : route.continue());
+      await page.locator('#services [data-app="camera"][data-state="stale"]').waitFor();
+      assert.equal(await page.locator('#services [data-app="camera"]').getByRole('button', { name: 'הפעל מחדש' }).isDisabled(), true);
+      invalid = false;
+      await page.locator('#services [data-app="camera"][data-state="ready"]').waitFor();
+
+      let posts = 0;
+      let operationId;
+      let disconnected = true;
+      await page.route('**/api/v1/system/backups', async route => {
+        if (route.request().method() !== 'POST') return route.continue();
+        posts++;
+        const response = await route.fetch();
+        operationId = (await response.json()).id;
+        await route.fulfill({ response });
+      });
+      await page.route(/\/api\/v1\/system\/operations\/[a-f0-9]{32}$/, route => disconnected
+        ? route.fulfill({ status: 503, json: { error: 'unavailable' } })
+        : route.continue());
+      await page.getByRole('button', { name: 'גבה את המערכת' }).click();
+      await page.locator('#feedback').getByText('המעקב מנותק', { exact: false }).waitFor();
+      assert.match(operationId, /^[a-f0-9]{32}$/);
+      await page.reload();
+      await page.locator('#feedback').getByText(operationId.slice(0, 8), { exact: true }).waitFor();
+      assert.equal(await page.getByRole('button', { name: 'גבה את המערכת' }).isDisabled(), true);
+      disconnected = false;
+      await page.locator('#feedback').getByText('הגיבוי נשמר', { exact: false }).waitFor();
+      assert.equal(posts, 1);
       assert.deepEqual(errors, []);
     } finally {
       await browser.close();

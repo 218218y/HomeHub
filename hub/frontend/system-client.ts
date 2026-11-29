@@ -3,27 +3,175 @@ export const labels: Readonly<Record<string, string>> = {
   conflict: 'הפורט תפוס', stopped: 'עצור', maintenance: 'בתחזוקה', missing: 'טרם הותקן',
   invalid: 'מצב התקנה פגום',
 };
-export async function api<T = unknown>(route: string, options?: RequestInit): Promise<T> {
-  const response = await fetch('/api/v1/system/' + route, options);
-  if (response.ok) return response.json();
-  const issue = await response.json().catch(() => ({}));
-  throw new Error(operationFailure(issue));
+export class SystemRequestError extends Error {
+  readonly status: number;
+
+  constructor(status: number, issue: unknown) {
+    super(operationFailure(issue));
+    this.status = status;
+  }
 }
 
-interface Failure {
-  errorCode?: string;
-  errorId?: string;
+type Decoder<T> = (value: unknown) => T;
+
+async function api<T>(route: string, decode: Decoder<T>, options?: RequestInit): Promise<T> {
+  const response = await fetch('/api/v1/system/' + route, { cache: 'no-store', ...options });
+  if (response.ok) return decode(await response.json());
+  throw new SystemRequestError(response.status, await response.json().catch(() => null));
 }
 
-export function operationFailure({ errorCode, errorId }: Failure = {}) {
+export function operationFailure(issue: unknown) {
+  const { errorCode, errorId } = record(issue) ? issue : {};
   const messages: Readonly<Record<string, string>> = {
     snapshotChanged: 'הנתונים השתנו בזמן הגיבוי. נסו שוב לאחר שהפעולה הנוכחית תסתיים.',
     accessDenied: 'לא ניתן לגשת לקובץ הנדרש.', fileMissing: 'קובץ נדרש חסר.',
     resourceBusy: 'משאב נדרש נמצא בשימוש.', diskFull: 'אין מספיק מקום פנוי.',
     databaseFailed: 'מסד הנתונים לא השלים את הפעולה.', ioFailed: 'אירעה שגיאה בגישה לאחסון.',
   };
-  const message = errorCode && Object.hasOwn(messages, errorCode) ? messages[errorCode] : 'הפעולה נכשלה. אפשר לבדוק את יומן הפעולות.';
-  return /^[a-f0-9]{32}$/.test(errorId ?? '') ? message + ' מזהה תקלה ' + errorId : message;
+  const message = typeof errorCode === 'string' && Object.hasOwn(messages, errorCode)
+    ? messages[errorCode]! : 'הפעולה נכשלה. אפשר לבדוק את יומן הפעולות.';
+  return validId(errorId) ? message + ' מזהה תקלה ' + errorId : message;
 }
 
 export const refreshTime = 5000;
+
+export function validId(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+const text = (value: unknown): value is string => typeof value === 'string';
+const date = (value: unknown): value is string => text(value) && Number.isFinite(Date.parse(value));
+const integer = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+const nullable = (value: unknown, check: (input: unknown) => boolean) => value === null || check(value);
+const optional = (value: unknown, check: (input: unknown) => boolean) => value === undefined || check(value);
+
+const appIds = ['hub', 'camera', 'dreame', 'climate', 'lighting', 'switcher'] as const;
+type AppId = typeof appIds[number];
+const appId = (value: unknown): value is AppId => text(value) && appIds.some(id => id === value);
+const statuses = ['queued', 'running', 'completed', 'failed', 'interrupted'] as const;
+export type JobStatus = typeof statuses[number];
+
+interface Version { version: string; buildId: string }
+export interface AppStatus {
+  id: AppId;
+  label: string;
+  url: string;
+  port: number;
+  status: string;
+  active: Version | null;
+  previous: Version | null;
+  desired: 'running' | 'stopped' | null;
+  processId: number | null;
+  startedAt: string | null;
+  checkedAt: string | null;
+  reason: string | null;
+  inMaintenance: boolean;
+  recovery: { failures: number; nextAttemptAt: string | null } | null;
+  dependency?: { ready: boolean };
+}
+
+interface SystemStatus {
+  apiVersion: 1;
+  apps: AppStatus[];
+  operationJournal?: string;
+  eventJournal?: { status: string; discarded?: number };
+  versionRecovery?: { id: string }[];
+  restoreRecovery?: { status: string };
+}
+
+export interface SystemEvent { date: string; id: string; action: string; outcome: string }
+export interface SystemBackup { id: string; createdAt: string; apps: AppId[]; portable: boolean; automatic: boolean }
+export interface MaintenanceJob {
+  id: string;
+  action: string;
+  args: string[];
+  status: JobStatus;
+  queuedAt: string;
+  result?: unknown;
+  errorCode?: string;
+  errorId?: string;
+}
+
+function checked<T>(input: unknown, valid: boolean | undefined): T {
+  if (!valid) throw new Error('תשובת המערכת אינה תקינה.');
+  return input as T;
+}
+
+const version = (value: unknown) => record(value) && text(value.version) && validId(value.buildId);
+const recovery = (value: unknown) => record(value) && integer(value.failures) && nullable(value.nextAttemptAt, date);
+const healthUrl = (url: unknown, port: number) =>
+  text(url) && url.startsWith('http://127.0.0.1:' + port + '/') && !/[\\\s]/u.test(url);
+
+function app(value: unknown): value is AppStatus {
+  return record(value) && appId(value.id) && text(value.label) && integer(value.port) &&
+    value.port > 0 && value.port <= 65535 && healthUrl(value.url, value.port) &&
+    text(value.status) && Object.hasOwn(labels, value.status) &&
+    nullable(value.active, version) && nullable(value.previous, version) && nullable(value.processId, integer) &&
+    (value.desired === null || value.desired === 'running' || value.desired === 'stopped') &&
+    nullable(value.startedAt, date) && nullable(value.checkedAt, date) && nullable(value.reason, text) &&
+    typeof value.inMaintenance === 'boolean' && nullable(value.recovery, recovery) &&
+    optional(value.dependency, item => record(item) && typeof item.ready === 'boolean');
+}
+
+function status(value: unknown): SystemStatus {
+  return checked(value, record(value) && value.apiVersion === 1 && Array.isArray(value.apps) && value.apps.every(app) &&
+    new Set(value.apps.map(item => item.id)).size === value.apps.length &&
+    optional(value.operationJournal, text) &&
+    optional(value.eventJournal, item => record(item) && text(item.status) && optional(item.discarded, integer)) &&
+    optional(value.versionRecovery, item => Array.isArray(item) && item.every(row => record(row) && appId(row.id))) &&
+    optional(value.restoreRecovery, item => record(item) && text(item.status)));
+}
+
+function events(value: unknown): SystemEvent[] {
+  return checked(value, Array.isArray(value) && value.every(item =>
+    record(item) && date(item.date) && text(item.id) && text(item.action) && text(item.outcome)));
+}
+
+function backups(value: unknown): SystemBackup[] {
+  return checked(value, Array.isArray(value) && value.every(item => record(item) && validId(item.id) &&
+    date(item.createdAt) && Array.isArray(item.apps) && item.apps.every(appId) &&
+    typeof item.portable === 'boolean' && typeof item.automatic === 'boolean'));
+}
+
+function isJob(value: unknown): value is MaintenanceJob {
+  return record(value) && validId(value.id) && text(value.action) &&
+    Array.isArray(value.args) && value.args.length > 0 && value.args.every(text) &&
+    statuses.some(status => status === value.status) && date(value.queuedAt) &&
+    optional(value.errorCode, text) && optional(value.errorId, validId);
+}
+
+export const pendingJob = (job: MaintenanceJob) => job.status === 'queued' || job.status === 'running';
+export const readStatus = (signal: AbortSignal) => api('status', status, { signal });
+export const readEvents = (signal: AbortSignal) => api('events', events, { signal });
+export const readBackups = (signal: AbortSignal) => api('backups', backups, { signal });
+export const readOperations = (signal: AbortSignal) =>
+  api('operations', value => checked<MaintenanceJob[]>(value, Array.isArray(value) && value.every(isJob)), { signal });
+export const readOperation = (id: string, signal: AbortSignal) =>
+  api('operations/' + id, value => checked<MaintenanceJob>(value, isJob(value) && value.id === id), { signal });
+
+export function submitOperation(route: string) {
+  return api(route, value => checked<MaintenanceJob>(value, isJob(value)), {
+    method: 'POST', headers: { 'X-HomeHub-Client': 'management', Prefer: 'respond-async' },
+    signal: AbortSignal.timeout(10000),
+  });
+}
+
+export function operationResult(job: MaintenanceJob): string {
+  if (job.status === 'interrupted') return 'הפעולה נקטעה. בדקו את מצב הרכיב ואת היומן.';
+  if (job.status === 'failed') return operationFailure(job);
+  if (job.status !== 'completed') return 'הפעולה מתבצעת…';
+  if (record(job.result)) {
+    if (job.action === 'backup' && validId(job.result.id)) return 'הגיבוי נשמר. מזהה גיבוי ' + job.result.id;
+    if (Array.isArray(job.result.reauthenticate) && job.result.reauthenticate.includes('dreame')) {
+      return 'השחזור הושלם. יש להתחבר מחדש ל־Dreame.';
+    }
+    if (job.result.restartPending === true || (Array.isArray(job.result.restartPending) && job.result.restartPending.length)) {
+      return 'הפעולה הושלמה. הפעלת הרכיב עדיין ממתינה.';
+    }
+  }
+  return 'הפעולה הושלמה.';
+}

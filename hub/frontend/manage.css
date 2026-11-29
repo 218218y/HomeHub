@@ -14,6 +14,7 @@
 .service-meta dd { margin: 0; overflow-wrap: anywhere; }
 .status-text { font-size: .85rem; font-weight: 700; }
 [data-state="ready"] .status-text { color: var(--live); }
+.system-freshness, [data-state="stale"] .status-text { color: var(--muted); }
 .system-feed { list-style: none; padding: 0; }
 .system-feed li { padding: .4rem 0; border-block-end: 1px solid var(--edge); overflow-wrap: anywhere; }
 #feedback:empty { display: none; }

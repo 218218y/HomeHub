@@ -32,6 +32,8 @@ foreach ($id in $targets) {
                 if ($LASTEXITCODE) { throw 'Hub strict type check failed.' }
                 & $NodeBinary "$root/hub/build.mjs" --check
                 if ($LASTEXITCODE) { throw 'Hub frontend build check failed.' }
+                & $NodeBinary --test "$root/tests/hub-contracts.test.mjs"
+                if ($LASTEXITCODE) { throw 'Hub system contracts failed.' }
             }
             if ($id -eq 'platform') {
                 $tools = Get-Content -LiteralPath "$root/package.json" -Raw | ConvertFrom-Json
