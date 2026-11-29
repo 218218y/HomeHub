@@ -2,26 +2,58 @@ use dreame_cloud::{StoredSession, TokenStore};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum VaultIssue {
+    Missing,
+    Unreadable,
+    Invalid,
+    Undecryptable,
+}
+
+impl VaultIssue {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Missing => "missing",
+            Self::Unreadable => "unreadable",
+            Self::Invalid => "invalid",
+            Self::Undecryptable => "undecryptable",
+        }
+    }
+}
+
+enum Access {
+    Active,
+    Staging(Option<StoredSession>),
+    Suspended,
+}
+
 pub struct Vault {
     path: PathBuf,
-    active: Mutex<bool>,
+    access: Mutex<Access>,
 }
 
 impl Vault {
     pub fn new(path: PathBuf) -> Self {
         Self {
             path,
-            active: Mutex::new(true),
+            access: Mutex::new(Access::Active),
+        }
+    }
+
+    pub fn staged(path: PathBuf) -> Self {
+        Self {
+            path,
+            access: Mutex::new(Access::Staging(None)),
         }
     }
 
     pub fn suspend(&self) {
-        *self.active.lock().unwrap() = false;
+        *self.access.lock().unwrap() = Access::Suspended;
     }
 
     pub fn disable(&self) -> std::io::Result<()> {
-        let mut active = self.active.lock().unwrap();
-        *active = false;
+        let mut access = self.access.lock().unwrap();
+        *access = Access::Suspended;
         self.remove()
     }
 
@@ -31,53 +63,83 @@ impl Vault {
             result => result,
         }
     }
+
+    pub fn read(&self) -> Result<StoredSession, VaultIssue> {
+        use std::io::Read;
+        const MAX: u64 = 128 * 1024;
+        let mut bytes = Vec::new();
+        std::fs::File::open(&self.path)
+            .map_err(|error| {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    VaultIssue::Missing
+                } else {
+                    VaultIssue::Unreadable
+                }
+            })?
+            .take(MAX + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| VaultIssue::Unreadable)?;
+        if bytes.is_empty() || bytes.len() as u64 > MAX {
+            return Err(VaultIssue::Invalid);
+        }
+        let clear = protect(&bytes, false).map_err(|_| VaultIssue::Undecryptable)?;
+        serde_json::from_slice(&clear).map_err(|_| VaultIssue::Invalid)
+    }
+
+    fn persist(&self, session: &StoredSession) -> anyhow::Result<()> {
+        let data = protect(&serde_json::to_vec(session)?, true)?;
+        let parent = self
+            .path
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("vault path"))?;
+        std::fs::create_dir_all(parent)?;
+        let draft = parent.join(format!("{}.pending", uuid::Uuid::new_v4()));
+        let result =
+            std::fs::write(&draft, data).and_then(|()| std::fs::rename(&draft, &self.path));
+        if result.is_err() {
+            let _ = std::fs::remove_file(draft);
+        }
+        Ok(result?)
+    }
+
+    pub fn promote(&self) -> anyhow::Result<()> {
+        let mut access = self.access.lock().unwrap();
+        let Access::Staging(Some(session)) = &*access else {
+            anyhow::bail!("No staged Dreame session");
+        };
+        self.persist(session)?;
+        *access = Access::Active;
+        Ok(())
+    }
 }
 
 impl TokenStore for Vault {
     fn load(&self) -> Option<StoredSession> {
-        let active = self.active.lock().ok()?;
-        if !*active {
-            return None;
+        match &*self.access.lock().ok()? {
+            Access::Active => self.read().ok(),
+            Access::Staging(session) => session.clone(),
+            Access::Suspended => None,
         }
-        let data = std::fs::read(&self.path).ok()?;
-        if data.len() > 128 * 1024 {
-            return None;
-        }
-        let clear = protect(&data, false).ok()?;
-        serde_json::from_slice(&clear).ok()
     }
 
     fn save(&self, session: &StoredSession) {
-        let active = self.active.lock().unwrap();
-        if !*active {
-            return;
-        }
-        let save = || -> anyhow::Result<()> {
-            let data = protect(&serde_json::to_vec(session)?, true)?;
-            let parent = self
-                .path
-                .parent()
-                .ok_or_else(|| anyhow::anyhow!("vault path"))?;
-            std::fs::create_dir_all(parent)?;
-            let draft = parent.join(format!("{}.pending", uuid::Uuid::new_v4()));
-            let result =
-                std::fs::write(&draft, data).and_then(|()| std::fs::rename(&draft, &self.path));
-            if result.is_err() {
-                let _ = std::fs::remove_file(draft);
+        match &mut *self.access.lock().unwrap() {
+            Access::Active if cfg!(windows) => {
+                if self.persist(session).is_err() {
+                    eprintln!("Could not persist the protected Dreamehome session");
+                }
             }
-            Ok(result?)
-        };
-        if cfg!(windows) && save().is_err() {
-            eprintln!("Could not persist the protected Dreamehome session");
+            Access::Staging(staged) => *staged = Some(session.clone()),
+            _ => {}
         }
     }
 
     fn clear(&self) {
-        let mut active = self.active.lock().unwrap();
-        if *active {
-            *active = false;
+        let mut access = self.access.lock().unwrap();
+        if matches!(*access, Access::Active) {
             let _ = self.remove();
         }
+        *access = Access::Suspended;
     }
 }
 
@@ -136,6 +198,37 @@ fn protect(_: &[u8], _: bool) -> anyhow::Result<Vec<u8>> {
 mod tests {
     use super::*;
     use dreame_cloud::Region;
+
+    #[test]
+    fn diagnostics_and_tentative_login_preserve_the_last_committed_session() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("token");
+        let active = Vault::new(path.clone());
+        assert_eq!(active.read().unwrap_err(), VaultIssue::Missing);
+        std::fs::write(&path, []).unwrap();
+        assert_eq!(active.read().unwrap_err(), VaultIssue::Invalid);
+        std::fs::write(&path, b"not-encrypted").unwrap();
+        assert_eq!(active.read().unwrap_err(), VaultIssue::Undecryptable);
+        let mut session = StoredSession {
+            refresh_token: "old".into(),
+            region: Region::Eu,
+            uid: "test".into(),
+            tenant_id: "test".into(),
+        };
+        active.save(&session);
+        let failed = Vault::staged(path.clone());
+        session.refresh_token = "new".into();
+        failed.save(&session);
+        failed.clear();
+        assert_eq!(active.read().unwrap().refresh_token, "old");
+        let next = Vault::staged(path);
+        next.save(&session);
+        next.promote().unwrap();
+        assert_eq!(active.read().unwrap(), session);
+        next.disable().unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn suspended_attempt_cannot_clear_a_new_protected_session() {

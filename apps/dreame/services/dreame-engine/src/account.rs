@@ -1,6 +1,6 @@
 use crate::{Api, App, empty, recovery, run_worker, timestamp, vault::Vault};
 use axum::{Json, extract::State, http::StatusCode};
-use dreame_cloud::{CloudClient, CloudConfig, DeviceInfo, Region, TokenStore};
+use dreame_cloud::{CloudClient, CloudConfig, DeviceInfo, Region};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -15,18 +15,19 @@ pub(super) struct Account {
     pub(super) devices: Vec<(Uuid, DeviceInfo)>,
     pub(super) worker: Option<tokio::task::JoinHandle<()>>,
     last_login: Option<Instant>,
-    restoring: Option<RestoreAttempt>,
+    attempt: Option<SignInAttempt>,
 }
 
-struct RestoreAttempt {
+struct SignInAttempt {
     epoch: u64,
     vault: Arc<Vault>,
     cancelled: oneshot::Sender<()>,
+    reauth: bool,
 }
 
 impl Account {
-    fn cancel_restore(&mut self) -> bool {
-        let Some(attempt) = self.restoring.take() else {
+    fn cancel_sign_in(&mut self) -> bool {
+        let Some(attempt) = self.attempt.take() else {
             return false;
         };
         attempt.vault.suspend();
@@ -35,7 +36,7 @@ impl Account {
     }
 
     pub(super) async fn shutdown(&mut self) {
-        self.cancel_restore();
+        self.cancel_sign_in();
         self.stop_worker().await;
     }
 
@@ -99,20 +100,26 @@ async fn begin_worker(app: &App, account: &mut Account, id: Uuid, info: DeviceIn
 
 pub(super) async fn restore(app: App) {
     let vault = vault(&app);
-    if vault.load().is_none() {
-        return;
-    }
     let (epoch, mut cancelled) = {
         let mut account = app.account.lock().await;
-        if account.client.is_some() || account.last_login.is_some() || account.restoring.is_some() {
+        if account.client.is_some() || account.last_login.is_some() || account.attempt.is_some() {
+            return;
+        }
+        if let Err(issue) = vault.read() {
+            if issue != crate::vault::VaultIssue::Missing {
+                let mut snapshot = empty("reauthRequired");
+                snapshot["vaultIssue"] = json!(issue.code());
+                app.reset(snapshot);
+            }
             return;
         }
         let epoch = app.reset(empty("connecting"));
         let (send, receive) = oneshot::channel();
-        account.restoring = Some(RestoreAttempt {
+        account.attempt = Some(SignInAttempt {
             epoch,
             vault: vault.clone(),
             cancelled: send,
+            reauth: true,
         });
         (epoch, receive)
     };
@@ -133,7 +140,7 @@ pub(super) async fn restore(app: App) {
             result = tokio::time::timeout(Duration::from_secs(25), attempt_restore) => result,
         };
         let mut account = app.account.lock().await;
-        if account.restoring.as_ref().map(|restore| restore.epoch) != Some(epoch)
+        if account.attempt.as_ref().map(|restore| restore.epoch) != Some(epoch)
             || app.live.read().unwrap().epoch != epoch
         {
             return;
@@ -146,7 +153,7 @@ pub(super) async fn restore(app: App) {
                     _ => "network",
                 };
                 if reason == "authorization" {
-                    account.cancel_restore();
+                    account.cancel_sign_in();
                     app.update(epoch, |live| {
                         live.snapshot["connection"] = json!("reauthRequired")
                     });
@@ -169,20 +176,12 @@ pub(super) async fn restore(app: App) {
                 continue;
             }
         };
-        drop(account.restoring.take());
-        register(&mut account, client, found, vault.clone());
-        let previous = std::fs::read_to_string(app.data_dir.join("device"))
-            .ok()
-            .and_then(|id| id.parse::<Uuid>().ok());
-        if let Some((id, info)) = account
-            .devices
-            .iter()
-            .find(|(id, _)| previous == Some(*id))
-            .cloned()
+        drop(account.attempt.take());
+        if finish_sign_in(&app, &mut account, client, found, vault.clone(), true)
+            .await
+            .is_err()
         {
-            begin_worker(&app, &mut account, id, info).await;
-        } else {
-            app.reset(account_snapshot("selectDevice", &account));
+            app.reset(empty("reauthRequired"));
         }
         return;
     }
@@ -218,55 +217,142 @@ pub(super) async fn login(
     {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let mut account = app.account.try_lock().map_err(|_| StatusCode::CONFLICT)?;
-    if account.client.is_some()
-        && app.live.read().unwrap().snapshot["connection"] != "reauthRequired"
-    {
-        return Err(StatusCode::CONFLICT);
-    }
-    if account
-        .last_login
-        .is_some_and(|last| last.elapsed() < Duration::from_secs(4))
-    {
-        return Err(StatusCode::TOO_MANY_REQUESTS);
-    }
-    account.last_login = Some(Instant::now());
-    if account.cancel_restore() {
-        app.reset(empty("reauthRequired"));
-    }
-    if let Some(previous) = &account.vault {
-        previous.suspend();
-    }
-    account.stop_worker().await;
-    let vault = vault(&app);
     let regions: Vec<_> = (!input.region.is_empty())
         .then(|| Region::parse(&input.region))
         .into_iter()
         .collect();
-    let client = Arc::new(
-        CloudClient::login_any_with(config(vault.clone()), &regions, email, &input.password)
+    let network = async move |vault: Arc<Vault>| {
+        let client = Arc::new(
+            CloudClient::login_any_with(
+                config(vault),
+                &regions,
+                input.email.trim(),
+                &input.password,
+            )
             .await
             .map_err(|_| StatusCode::UNAUTHORIZED)?,
-    );
-    match client.list_devices().await {
-        Ok(found) => {
-            register(&mut account, client, found, vault);
-            if account.devices.is_empty() {
-                account.client = None;
-                if let Some(vault) = account.vault.take() {
-                    let _ = vault.disable();
-                }
-                app.reset(empty("signedOut"));
-            } else {
-                app.reset(account_snapshot("selectDevice", &account));
-            }
-            Ok(Json(devices(&account)))
+        );
+        let found = client
+            .list_devices()
+            .await
+            .map_err(|_| StatusCode::BAD_GATEWAY)?;
+        Ok::<_, StatusCode>((client, found))
+    };
+    tokio::spawn(manual_sign_in(app, network))
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+}
+
+async fn manual_sign_in(
+    app: App,
+    network: impl AsyncFnOnce(Arc<Vault>) -> Result<(Arc<CloudClient>, Vec<DeviceInfo>), StatusCode>,
+) -> Api<Vec<Value>> {
+    let (epoch, vault, cancelled, fallback) = {
+        let mut account = app.account.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+        let _command = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+        let previous = app.live.read().unwrap().snapshot["connection"] == "reauthRequired";
+        if account.client.is_some() && !previous {
+            return Err(StatusCode::CONFLICT);
         }
-        Err(_) => {
-            let _ = vault.disable();
-            Err(StatusCode::BAD_GATEWAY)
+        if account
+            .last_login
+            .is_some_and(|last| last.elapsed() < Duration::from_secs(4))
+        {
+            return Err(StatusCode::TOO_MANY_REQUESTS);
         }
+        let reauth = previous
+            || account
+                .attempt
+                .as_ref()
+                .is_some_and(|attempt| attempt.reauth);
+        account.cancel_sign_in();
+        let fallback = if reauth {
+            "reauthRequired"
+        } else {
+            "signedOut"
+        };
+        account.last_login = Some(Instant::now());
+        if let Some(previous) = account.vault.take() {
+            previous.suspend();
+        }
+        account.client = None;
+        account.devices.clear();
+        let epoch = app.reset(empty("connecting"));
+        account.stop_worker().await;
+        let vault = Arc::new(Vault::staged(app.data_dir.join("session.dpapi")));
+        let (send, receive) = oneshot::channel();
+        account.attempt = Some(SignInAttempt {
+            epoch,
+            vault: vault.clone(),
+            cancelled: send,
+            reauth,
+        });
+        (epoch, vault, receive, fallback)
+    };
+    let result = tokio::select! {
+        _ = cancelled => return Err(StatusCode::CONFLICT),
+        result = tokio::time::timeout(Duration::from_secs(30), network(vault.clone())) =>
+            result.unwrap_or(Err(StatusCode::GATEWAY_TIMEOUT)),
+    };
+    let mut account = app.account.lock().await;
+    if account.attempt.as_ref().map(|attempt| attempt.epoch) != Some(epoch) {
+        return Err(StatusCode::CONFLICT);
     }
+    drop(account.attempt.take());
+    let outcome = match result {
+        Ok((client, found)) => {
+            finish_sign_in(&app, &mut account, client, found, vault.clone(), false).await
+        }
+        Err(error) => Err(error),
+    };
+    if outcome.is_err() {
+        vault.suspend();
+        account.client = None;
+        account.devices.clear();
+        app.reset(empty(fallback));
+    }
+    outcome.map(Json)
+}
+
+async fn finish_sign_in(
+    app: &App,
+    account: &mut Account,
+    client: Arc<CloudClient>,
+    found: Vec<DeviceInfo>,
+    vault: Arc<Vault>,
+    restoring: bool,
+) -> Result<Vec<Value>, StatusCode> {
+    if !found.iter().any(DeviceInfo::is_vacuum) {
+        vault
+            .disable()
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        account.client = None;
+        account.devices.clear();
+        account.vault = None;
+        app.reset(empty("signedOut"));
+        return Ok(Vec::new());
+    }
+    if !restoring {
+        vault
+            .promote()
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+    register(account, client, found, vault);
+    let previous = restoring
+        .then(|| std::fs::read_to_string(app.data_dir.join("device")).ok())
+        .flatten()
+        .and_then(|id| id.parse::<Uuid>().ok());
+    if let Some((id, info)) = account
+        .devices
+        .iter()
+        .find(|(id, _)| previous == Some(*id))
+        .cloned()
+    {
+        begin_worker(app, account, id, info).await;
+    } else {
+        app.reset(account_snapshot("selectDevice", account));
+    }
+    Ok(devices(account))
 }
 
 #[derive(Deserialize)]
@@ -322,25 +408,55 @@ fn persist_device(dir: &std::path::Path, id: Uuid) -> std::io::Result<()> {
 pub(super) async fn logout(State(app): State<App>) -> Api<Value> {
     let mut account = app.account.try_lock().map_err(|_| StatusCode::CONFLICT)?;
     let _command = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
-    account.cancel_restore();
-    account
+    account.cancel_sign_in();
+    let result = account
         .vault
         .as_ref()
         .cloned()
         .unwrap_or_else(|| vault(&app))
-        .disable()
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .disable();
     account.stop_worker().await;
     *account = Account::default();
     let _ = std::fs::remove_file(app.data_dir.join("device"));
     app.receipts.lock().unwrap().clear();
     app.reset(empty("signedOut"));
+    result.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(json!({ "disconnected": true })))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn manual_login_failure_restores_signed_out_and_logout_cancels_inflight_login() {
+        let directory = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        std::fs::create_dir(&directory).unwrap();
+        let app = crate::Bridge::new(
+            "127.0.0.1:38731".into(),
+            directory.clone(),
+            directory.clone(),
+        );
+        assert!(matches!(
+            manual_sign_in(app.clone(), async |_| Err(StatusCode::UNAUTHORIZED)).await,
+            Err(StatusCode::UNAUTHORIZED)
+        ));
+        assert_eq!(app.live.read().unwrap().snapshot["connection"], "signedOut");
+        assert!(app.account.lock().await.attempt.is_none());
+
+        app.account.lock().await.last_login = None;
+        let (started, pending) = oneshot::channel();
+        let login = tokio::spawn(manual_sign_in(app.clone(), async move |_| {
+            let _ = started.send(());
+            std::future::pending().await
+        }));
+        pending.await.unwrap();
+        let Json(result) = logout(State(app.clone())).await.unwrap();
+        assert_eq!(result["disconnected"], true);
+        assert!(matches!(login.await.unwrap(), Err(StatusCode::CONFLICT)));
+        assert_eq!(app.live.read().unwrap().snapshot["connection"], "signedOut");
+        std::fs::remove_dir(directory).unwrap();
+    }
 
     #[tokio::test]
     async fn logout_cancels_a_pending_restore_and_retains_signed_out_state() {
@@ -356,14 +472,16 @@ mod tests {
 
         let (cancelled, observed) = oneshot::channel();
         let epoch = app.reset(empty("connecting"));
-        app.account.lock().await.restoring = Some(RestoreAttempt {
+        app.account.lock().await.attempt = Some(SignInAttempt {
             epoch,
             vault: vault(&app),
             cancelled,
+            reauth: true,
         });
-        logout(State(app.clone())).await.unwrap();
+        let Json(result) = logout(State(app.clone())).await.unwrap();
+        assert_eq!(result["disconnected"], true);
         assert_eq!(observed.await, Ok(()));
-        assert!(app.account.lock().await.restoring.is_none());
+        assert!(app.account.lock().await.attempt.is_none());
         assert_eq!(app.live.read().unwrap().snapshot["connection"], "signedOut");
         assert_eq!(
             std::fs::read(path).unwrap_err().kind(),
