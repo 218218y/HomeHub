@@ -28,14 +28,14 @@ const policy = {
   },
   lighting: {
     page: '/', cookie: 'yeelight_diagnostics', socket: '/api/events', headers: ['x-lighting-client'],
-    read: [route('/|/app\\.(?:css|js)|/lamp\\.svg|/lighting\\.webmanifest'),
+    read: [route('/|/app\\.(?:css|js)|/lamp\\.svg|/lighting\\.webmanifest|' + file),
       route('/api/lighting/(?:overview|devices(?:/' + segment + '(?:/capabilities|/timer)?)?|profiles|schedules)')],
     control: [route('/api/lighting/devices/' + segment + '/(?:state|main|ambient)', 'PATCH'),
       route('/api/lighting/(?:devices/' + segment + '/timer|profiles/' + segment + '/apply)', 'POST')],
   },
   switcher: {
     page: '/', headers: ['x-switcher-client'],
-    read: [route('/|/dashboard\\.js|/style\\.css'),
+    read: [route('/|/dashboard\\.js|/style\\.css|' + file),
       route('/api/(?:devices(?:/' + segment + '/(?:state|auto-shutdown|schedules))?|summary|events|history)')],
     control: [route('/api/devices/' + segment + '/power', 'POST')],
   },

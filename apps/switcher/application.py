@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import sqlite3
+import sys
 from contextlib import asynccontextmanager, suppress
 from importlib.metadata import version
 from pathlib import Path
@@ -18,7 +19,7 @@ from store import Store
 
 PORT = 38735
 VERSION = "0.2.0"
-WEB = Path(__file__).resolve().parent / "web"
+WEB = Path(__file__).resolve().parent / ("web" if getattr(sys, "frozen", False) else "build/web")
 Uid = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{24}$")]
 Clock = Annotated[str, StringConstraints(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")]
 

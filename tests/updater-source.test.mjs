@@ -9,7 +9,7 @@ import { testWorkspace } from './workspace.mjs';
 const run = promisify(execFile);
 
 test('changed updates compare committed source with each installed build', {
-  skip: process.platform !== 'win32', timeout: 30000,
+  skip: process.platform !== 'win32', timeout: 60000,
 }, async t => {
   const root = await testWorkspace(t, 'maintenance');
   const install = join(root, 'install');
@@ -53,4 +53,17 @@ test('changed updates compare committed source with each installed build', {
   assert.deepEqual(await affected('-Since', current), []);
   await file(join(root, 'apps', 'camera', 'build', 'config-check', 'main.go'), 'package main\n');
   assert.deepEqual(await affected('-Since', current), ['platform', 'camera']);
+  await fs.unlink(join(root, 'apps', 'camera', 'build', 'config-check', 'main.go'));
+  const cameraPackage = join(root, 'apps', 'camera', 'build', 'internal', 'configprofile', 'config.go');
+  await file(cameraPackage, 'package configprofile\n');
+  assert.deepEqual(await affected('-Since', current), ['platform', 'camera']);
+  await fs.unlink(cameraPackage);
+  await file(join(root, 'shared', 'node', 'camera-persistence.mts'), 'export {};');
+  assert.deepEqual(await affected('-Since', current), ['platform', 'hub', 'camera']);
+  await fs.unlink(join(root, 'shared', 'node', 'camera-persistence.mts'));
+  await file(join(root, 'shared', 'ui', 'react', 'device-ui.tsx'), 'export {};');
+  assert.deepEqual(await affected('-Since', current), ['hub', 'camera', 'lighting', 'switcher']);
+  await fs.unlink(join(root, 'shared', 'ui', 'react', 'device-ui.tsx'));
+  await file(join(root, 'shared', 'ui', 'react', 'device-client.ts'), 'export {};');
+  assert.deepEqual(await affected('-Since', current), ['hub', 'camera', 'dreame', 'climate', 'lighting', 'switcher']);
 });

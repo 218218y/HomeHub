@@ -63,7 +63,8 @@ export function rpcServer(operator, web, handler, reportFailure = error => ({
     try {
       return send(200, await handler(command, args, mode));
     } catch (error) {
-      return send(409, await reportFailure(error, command, command === 'queue-operation' ? args[1] : args[0]));
+      return send(409, await reportFailure(error, command,
+        command === 'queue-operation' || command === 'queue-operation-keyed' ? args[1] : args[0]));
     }
   });
 }

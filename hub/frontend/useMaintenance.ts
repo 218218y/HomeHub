@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { SystemRequestError, operationResult, pendingJob, readOperation, submitOperation, validId } from './system-client.ts';
+import { SystemRequestError, newOperationId, operationResult, pendingJob, readOperation, submitOperation, validId } from './system-client.ts';
 
 const trackingKey = 'homehub.management.operations.v1';
-type TrackedJob = { id: string; target: string };
+type TrackedJob = { id: string; target: string; route?: string };
 
 function loadTracked(): TrackedJob[] {
   try {
     const data: unknown = JSON.parse(sessionStorage.getItem(trackingKey) ?? '[]');
     if (Array.isArray(data)) return data.filter((job): job is TrackedJob =>
-      validId(job?.id) && typeof job?.target === 'string').slice(0, 8);
+      validId(job?.id) && typeof job?.target === 'string' && (job.route === undefined ||
+        /^(?:backups(?:\/[a-f0-9]{32}\/(?:camera|dreame|climate|lighting|switcher)\/restore)?|apps\/(?:camera|dreame|climate|lighting|switcher)\/(?:start|stop|restart|rollback))$/.test(job.route))).slice(0, 8);
   } catch { /* The server journal remains available when browser storage is blocked. */ }
   return [];
 }
@@ -18,40 +19,49 @@ function persist(jobs: TrackedJob[]) {
   catch { /* Keep tracking in memory. */ }
 }
 
-export function useMaintenance() {
+export function useMaintenance(keyed: boolean) {
   const [tracked, setTracked] = useState(loadTracked);
   const [submitting, setSubmitting] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [settledAt, setSettledAt] = useState(0);
   const awaiting = useRef(new Set<string>());
+  const jobs = useRef(tracked);
 
-  // Persist the accepted ID independently of the operation list, which can be unavailable or truncated.
-  function track(job: TrackedJob) {
-    setTracked(current => current.some(item => item.id === job.id) ? current : [...current, job]);
+  function updateJobs(next: TrackedJob[]) {
+    jobs.current = next;
+    persist(next);
+    setTracked(next);
   }
-  useEffect(() => { persist(tracked); }, [tracked]);
 
   useEffect(() => {
     if (!tracked.length) return;
     const stop = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function check() {
-      const details = await Promise.all(tracked.map(async ({ id }) => {
+      const details = await Promise.all(tracked.map(async ({ id, route }) => {
+        const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(10000)]);
         try {
-          const job = await readOperation(id, AbortSignal.any([stop.signal, AbortSignal.timeout(5000)]));
-          return { id, message: operationResult(job), done: !pendingJob(job) };
+          const job = await readOperation(id, signal).catch(error => {
+            if (!route || !keyed || !(error instanceof SystemRequestError) || error.status !== 404) throw error;
+            return submitOperation(route, id, signal);
+          });
+          return { id, message: operationResult(job), done: !pendingJob(job), accepted: Boolean(route) };
         } catch (error) {
           return error instanceof SystemRequestError && error.status === 404
-            ? { id, message: 'תוצאת המשימה אינה זמינה ביומן. בדקו את מצב הרכיב.', done: true }
+            ? { id, message: 'תוצאת המשימה אינה זמינה ביומן. בדקו את מצב הרכיב.', done: !route }
+            : error instanceof SystemRequestError && error.status < 500
+            ? { id, message: error.message, done: true }
             : { id, message: 'המעקב מנותק. המערכת תנסה להתחבר שוב.', done: false };
         }
       }));
       if (stop.signal.aborted) return;
       setFeedback(current => new Map([...current, ...details.map(({ id, message }) => [id, message] as const)]));
       const terminal = new Set(details.filter(item => item.done).map(item => item.id));
-      if (terminal.size) {
-        setSettledAt(Date.now());
-        setTracked(current => current.filter(item => !terminal.has(item.id)));
+      const accepted = new Set(details.filter(item => item.accepted).map(item => item.id));
+      if (terminal.size || accepted.size) {
+        if (terminal.size) setSettledAt(Date.now());
+        updateJobs(jobs.current.filter(item => !terminal.has(item.id)).map(item =>
+          accepted.has(item.id) ? { id: item.id, target: item.target } : item));
       } else {
         timer = setTimeout(check, 1500);
       }
@@ -61,16 +71,22 @@ export function useMaintenance() {
       stop.abort();
       clearTimeout(timer);
     };
-  }, [tracked]);
+  }, [tracked, keyed]);
 
   async function submit(route: string, target: string) {
-    if (awaiting.current.has(target)) return;
+    if (awaiting.current.has(target) || jobs.current.some(job => job.target === target) || jobs.current.length >= 8) return;
+    if (keyed) {
+      const id = newOperationId();
+      setFeedback(current => new Map([...current, [id, 'ממתין לקבלת הפעולה…']]));
+      updateJobs([...jobs.current, { id, target, route }]);
+      return;
+    }
     awaiting.current.add(target);
     setSubmitting([...awaiting.current]);
     setFeedback(new Map());
     try {
       const job = await submitOperation(route);
-      track({ id: job.id, target });
+      updateJobs([...jobs.current, { id: job.id, target }]);
       setFeedback(current => new Map([...current, [job.id, operationResult(job)]]));
     } catch (error) {
       const message = error instanceof SystemRequestError && error.status < 500 ? error.message :

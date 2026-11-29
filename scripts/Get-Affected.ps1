@@ -14,7 +14,14 @@ function CompareSource([string]$Revision) {
   foreach ($path in $paths + $untracked) {
     switch -Regex ($path) {
         '^apps/(camera|dreame|climate|lighting|switcher)/' { $null = $selected.Add($Matches[1]) }
-        '^apps/camera/build/(config-check/|go\.(mod|sum)$)' { $null = $selected.Add('platform') }
+        '^apps/camera/build/(config-check/|internal/configprofile/|go\.(mod|sum)$)' { $null = $selected.Add('platform') }
+        '^shared/node/camera-persistence\.mts$' { $null = $selected.Add('platform') }
+        '^(shared/ui/react/|package(-lock)?\.json$|hub/tsconfig\.json$|scripts/(Build-DeviceWeb\.ps1|build-device-web\.mjs)$)' {
+            foreach ($id in 'lighting','switcher') { $null = $selected.Add($id) }
+        }
+        '^shared/ui/react/device-client\.ts$' {
+            foreach ($id in 'climate','dreame') { $null = $selected.Add($id) }
+        }
         '^(platform/|windows/|config/apps\.json$|package(-lock)?\.json$|tsconfig\.platform\.json$|scripts/(Common|Watch|Provision-FFprobe)\.ps1$|shared/node/atomic-json\.mjs$|shared/licenses/node-)' {
             $null = $selected.Add('platform')
         }

@@ -4,6 +4,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 import sys
 from logging.handlers import RotatingFileHandler
@@ -23,7 +24,7 @@ from application import add_controls, service_lifespan
 
 PORT = 38734
 VERSION = "0.2.1"
-STATIC = Path(__file__).resolve().parent / "web"
+STATIC = Path(__file__).resolve().parent / ("web" if getattr(sys, "frozen", False) else "build/web")
 COOKIE = "yeelight_diagnostics"
 API = "/api/lighting"
 
@@ -90,13 +91,14 @@ def create_app(port=PORT, data=None, *, preflight=False):
                              "websocket_clients": len(app.state.controller.events)},
                             status_code=200 if health["running"] else 503)
 
-    @app.get("/app.css", include_in_schema=False)
-    async def style():
-        return FileResponse(STATIC / "app.css", media_type="text/css")
-
-    @app.get("/app.js", include_in_schema=False)
-    async def script():
-        return FileResponse(STATIC / "app.js", media_type="text/javascript")
+    @app.get("/assets/{name}", include_in_schema=False)
+    async def asset(name: str):
+        if not re.fullmatch(r"[\w-]+\.(?:js|css|svg)", name, re.ASCII):
+            raise HTTPException(404)
+        path = STATIC / "assets" / name
+        if not path.is_file():
+            raise HTTPException(404)
+        return FileResponse(path)
 
     @app.get("/lighting.webmanifest", include_in_schema=False)
     async def manifest():

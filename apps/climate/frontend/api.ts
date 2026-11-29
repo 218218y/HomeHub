@@ -1,3 +1,6 @@
+import { appMount, array, bool, decode, nullable, num, object, str } from '../../../shared/ui/react/device-client';
+import type { Decoder } from '../../../shared/ui/react/device-client';
+
 export type Action = Record<string, number>;
 export type Device = {
   id: string; name: string; area: string; favorite: boolean; online: boolean; ip: string;
@@ -25,9 +28,9 @@ export type Diagnostic = {
   networks: { name: string; ip: string; broadcast: string }[];
 };
 
-export const mount = location.pathname.startsWith('/apps/climate/') ? '/apps/climate' : '';
+export const mount = appMount('climate');
 
-export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+export async function api<T>(path: string, method = 'GET', body?: unknown, parse?: Decoder<T>): Promise<T> {
   const response = await fetch(mount + '/api' + path, {
     method, headers: { 'X-Climate-Client': 'web', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
     body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(45_000),
@@ -36,8 +39,31 @@ export async function api<T>(path: string, method = 'GET', body?: unknown): Prom
     const detail = await response.json().catch(() => ({}));
     throw new Error(typeof detail.detail === 'string' ? detail.detail : 'הפעולה לא הושלמה. בדקו את הנתונים ונסו שוב.');
   }
-  return response.json();
+  const value: unknown = await response.json();
+  return parse ? parse(value) : value as T;
 }
+
+const action = (x: unknown): x is Action => object(x) && Object.values(x).every(num);
+const device = (x: unknown): x is Device => object(x) && str(x.id) && str(x.name) && str(x.area) &&
+  bool(x.favorite) && bool(x.online) && str(x.ip) && num(x.version) && str(x.firmware) &&
+  nullable(x.last_seen, num) && array(x.capabilities, str) && object(x.state);
+const schedule = (x: unknown): x is Schedule => object(x) && str(x.id) && str(x.name) &&
+  array(x.devices, str) && action(x.action) && ['weekly', 'once', 'range'].some(kind => kind === x.kind) &&
+  nullable(x.time, str) && nullable(x.end, str) && nullable(x.at, str) && array(x.days, num) &&
+  bool(x.enabled) && nullable(x.paused_until, str) && nullable(x.next, num) && nullable(x.next_action, action) && bool(x.skipping);
+const group = (x: unknown): x is Group => object(x) && str(x.id) && str(x.name) &&
+  object(x.actions) && Object.values(x.actions).every(action);
+const receipt = (x: unknown): x is Receipt => object(x) && str(x.id) && str(x.device) &&
+  str(x.status) && str(x.name) && num(x.time) && action(x.action);
+const health = (x: unknown): x is Health => object(x) && bool(x.running) && object(x.components) &&
+  Object.values(x.components).every(item => object(item) && str(item.state));
+const display = (x: unknown): x is Display => object(x) && ['system', 'dark', 'light'].some(theme => theme === x.theme) &&
+  (x.layout === 'cards' || x.layout === 'list') && ['normal', 'small', 'large'].some(size => size === x.size) &&
+  ['manual', 'area', 'favorite'].some(sort => sort === x.sort) && array(x.order, str) && nullable(x.network, str);
+export const decodeOverview = (x: unknown): Overview => decode(x, object(x) && array(x.devices, device) &&
+  array(x.schedules, schedule) && array(x.groups, group) && display(x.display) && array(x.history, receipt) && nullable(x.health, health) &&
+  (x.discovery === null || (object(x.discovery) && num(x.discovery.count) && num(x.discovery.time))));
+export const decodeResult = (x: unknown): Result => decode(x, object(x) && str(x.device) && str(x.status));
 
 export const modes = ['אוטומטי', 'קירור', 'ייבוש', 'אוורור', 'חימום'];
 export const fans = ['אוטומטי', '1', '2', '3', '4', '5'];

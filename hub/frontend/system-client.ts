@@ -78,6 +78,7 @@ interface SystemStatus {
   apiVersion: 1;
   apps: AppStatus[];
   operationJournal?: string;
+  operationRequests?: 1;
   eventJournal?: { status: string; discarded?: number };
   versionRecovery?: { id: string }[];
   restoreRecovery?: { status: string };
@@ -121,6 +122,7 @@ function status(value: unknown): SystemStatus {
   return checked(value, record(value) && value.apiVersion === 1 && Array.isArray(value.apps) && value.apps.every(app) &&
     new Set(value.apps.map(item => item.id)).size === value.apps.length &&
     optional(value.operationJournal, text) &&
+    optional(value.operationRequests, item => item === 1) &&
     optional(value.eventJournal, item => record(item) && text(item.status) && optional(item.discarded, integer)) &&
     optional(value.versionRecovery, item => Array.isArray(item) && item.every(row => record(row) && appId(row.id))) &&
     optional(value.restoreRecovery, item => record(item) && text(item.status)));
@@ -153,10 +155,16 @@ export const readOperations = (signal: AbortSignal) =>
 export const readOperation = (id: string, signal: AbortSignal) =>
   api('operations/' + id, value => checked<MaintenanceJob>(value, isJob(value) && value.id === id), { signal });
 
-export function submitOperation(route: string) {
-  return api(route, value => checked<MaintenanceJob>(value, isJob(value)), {
-    method: 'POST', headers: { 'X-HomeHub-Client': 'management', Prefer: 'respond-async' },
-    signal: AbortSignal.timeout(10000),
+export function newOperationId(now = Date.now()) {
+  return now.toString(16).padStart(12, '0') +
+    Array.from(crypto.getRandomValues(new Uint8Array(10)), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export function submitOperation(route: string, id?: string, signal?: AbortSignal) {
+  return api(route, value => checked<MaintenanceJob>(value, isJob(value) && (!id || id === value.id)), {
+    method: 'POST', headers: { 'X-HomeHub-Client': 'management', Prefer: 'respond-async',
+      ...(id && { 'Idempotency-Key': id }) },
+    signal: signal ?? AbortSignal.timeout(10000),
   });
 }
 
@@ -166,12 +174,10 @@ export function operationResult(job: MaintenanceJob): string {
   if (job.status !== 'completed') return 'הפעולה מתבצעת…';
   if (record(job.result)) {
     if (job.action === 'backup' && validId(job.result.id)) return 'הגיבוי נשמר. מזהה גיבוי ' + job.result.id;
-    if (Array.isArray(job.result.reauthenticate) && job.result.reauthenticate.includes('dreame')) {
-      return 'השחזור הושלם. יש להתחבר מחדש ל־Dreame.';
-    }
-    if (job.result.restartPending === true || (Array.isArray(job.result.restartPending) && job.result.restartPending.length)) {
-      return 'הפעולה הושלמה. הפעלת הרכיב עדיין ממתינה.';
-    }
+    const reauthenticate = Array.isArray(job.result.reauthenticate) && job.result.reauthenticate.includes('dreame');
+    const restart = job.result.restartPending === true || (Array.isArray(job.result.restartPending) && job.result.restartPending.length > 0);
+    return [reauthenticate ? 'השחזור הושלם.' : 'הפעולה הושלמה.',
+      reauthenticate && 'יש להתחבר מחדש ל־Dreame.', restart && 'הפעלת הרכיב עדיין ממתינה.'].filter(Boolean).join(' ');
   }
   return 'הפעולה הושלמה.';
 }

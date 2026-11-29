@@ -123,7 +123,7 @@ async function status() {
   const rows = await listeners().catch(() => null);
   return { apiVersion: 1, platformBuildId, supervisorProcessId: process.pid, platformTrial: trial, lan: lan.status(), automaticBackup: backupScheduler,
     restoreRecovery: restoreState.report, restoreResumeFailures: restoreState.resumeFailures, versionRecovery: transactions.report,
-    operationJournal: maintenance?.status() ?? 'journalUnavailable', eventJournal: eventJournal.report,
+    operationJournal: maintenance?.status() ?? 'journalUnavailable', operationRequests: 1, eventJournal: eventJournal.report,
     apps: await Promise.all(ids.map(id => describe(id, rows))) };
 }
 
@@ -337,7 +337,7 @@ async function dispatch(command, args, mode) {
   const webActions = ['start', 'stop', 'restart', 'backup', 'rollback', 'restore'];
   const webAllowed = (action, target) => webActions.includes(action) &&
     (target !== 'hub' || action === 'backup') && (target !== 'all' || action === 'backup');
-  if (mode === 'web' && !['status', 'events', 'backups', 'operations', 'queue-operation', 'support'].includes(command) &&
+  if (mode === 'web' && !['status', 'events', 'backups', 'operations', 'queue-operation', 'queue-operation-keyed', 'support'].includes(command) &&
       !webAllowed(command, id)) throw rejected('Forbidden');
   if (await platformIsTrial() && !['ping', 'status', 'support', 'lan-status', 'shutdown'].includes(command)) {
     throw rejected('Platform activation is being verified');
@@ -360,10 +360,16 @@ async function dispatch(command, args, mode) {
       if (id && !safeId(id)) throw rejected('Invalid operation ID');
       return maintenance.get(id);
     case 'queue-operation':
+    case 'queue-operation-keyed': {
       if (!maintenance || coordinator.closing) throw rejected('Maintenance operations are unavailable');
+      const size = id === 'restore' ? 3 : 2;
+      const keyed = command === 'queue-operation-keyed';
+      const requestId = keyed ? args[size] : undefined;
       if (!webAllowed(id, value) || (!ids.includes(value) && value !== 'all') ||
-          (id === 'restore' ? !safeId(third) : third !== undefined)) throw rejected('Invalid maintenance operation');
-      return maintenance.enqueue(id, args.slice(1));
+          (id === 'restore' && !safeId(third)) || args.length !== size + Number(keyed) ||
+          (keyed && !safeId(requestId))) throw rejected('Invalid maintenance operation');
+      return maintenance.enqueue(id, args.slice(1, size), requestId);
+    }
     case 'backups': return listBackups();
     case 'recovery-copies': return recoveryCopies();
     case 'restore-recovery':

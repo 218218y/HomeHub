@@ -295,9 +295,10 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
         posts++;
         const response = await route.fetch();
         operationId = (await response.json()).id;
-        await route.fulfill({ response });
+        // The server accepted the request, but the browser never received the response.
+        await route.abort();
       });
-      await page.route(/\/api\/v1\/system\/operations\/[a-f0-9]{32}$/, route => disconnected
+      await page.route(/\/api\/v1\/system\/operations\/[a-f0-9]{32}$/, route => disconnected && operationId
         ? route.fulfill({ status: 503, json: { error: 'unavailable' } })
         : route.continue());
       await page.getByRole('button', { name: 'גבה את המערכת' }).click();

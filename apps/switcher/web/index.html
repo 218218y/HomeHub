@@ -3,91 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#141a18">
+  <meta name="theme-color" content="#15191a">
   <title>Switcher | מתגים חכמים</title>
-  <link rel="stylesheet" href="/style.css">
-  <script type="module" src="/dashboard.js"></script>
+  <script type="module" src="./app.tsx"></script>
 </head>
-<body>
-  <header class="top">
-    <nav class="frame bar" aria-label="ניווט ראשי">
-      <a class="home" href="/home" aria-label="דף הבית" title="דף הבית">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M9 21v-8h6v8"/></svg>
-      </a>
-      <h1 lang="en" dir="ltr">Switcher</h1>
-      <p class="service" id="connection-badge" role="status"><span class="dot" aria-hidden="true"></span><span id="connection">מתחבר</span></p>
-      <button id="theme" type="button" aria-label="שינוי ערכת צבעים">מצב בהיר</button>
-    </nav>
-  </header>
-  <main class="frame">
-    <dl class="metrics">
-      <div><dt>מכשירים</dt><dd id="total">—</dd></div>
-      <div><dt>פעילים</dt><dd id="active">—</dd></div>
-      <div><dt>לא זמינים</dt><dd id="offline">—</dd></div>
-      <div><dt>הספק מדווח</dt><dd id="watts" dir="ltr">—</dd></div>
-    </dl>
-    <section class="work" aria-labelledby="devices-heading">
-      <header class="section-bar">
-        <h2 id="devices-heading">המכשירים שלי</h2>
-        <div class="filters" aria-label="סינון מכשירים">
-          <button data-filter="all" aria-pressed="true">הכול</button>
-          <button data-filter="on" aria-pressed="false">פעילים</button>
-          <button data-filter="favorite" aria-pressed="false">מועדפים</button>
-        </div>
-      </header>
-      <div class="toolbar">
-        <input id="search" type="search" aria-label="חיפוש מכשיר או חדר" placeholder="חיפוש מכשיר או חדר">
-        <button id="calendar" type="button">לוח תזמוני מכשירים</button>
-        <button id="alerts" type="button">התראות</button>
-      </div>
-      <p id="storage-status" class="notice" data-error="true" role="status" hidden>נרשמה תקלה באחסון המקומי. בדקו את מצב המכשיר ואת יומן הפעולות.</p>
-      <p id="notice" class="notice" role="status" hidden></p>
-      <div id="devices" class="grid"></div>
-      <div id="empty" class="empty">
-        <h3 id="empty-title">ממתין לגילוי מכשירים</h3>
-        <p id="empty-copy">כאשר יתקבל עדכון ראשון ממתג Switcher ברשת המקומית, הוא יופיע כאן.</p>
-      </div>
-    </section>
-    <footer class="footer">
-      <button id="history" type="button">יומן פעולות</button>
-      <button id="diagnostics" type="button">אבחון חיבור</button>
-      <button id="backup" type="button">גיבוי ושחזור</button>
-    </footer>
-  </main>
-  <template id="card">
-    <article class="device">
-      <div class="device-top">
-        <span class="socket" aria-hidden="true"><i></i></span>
-        <button class="favorite" type="button" aria-label="מועדף" aria-pressed="false">☆</button>
-      </div>
-      <div class="identity">
-        <h3 class="device-name" dir="auto"></h3>
-        <p class="meta" dir="auto"></p>
-      </div>
-      <div class="reading">
-        <span class="state"></span>
-        <span class="reading-value" dir="ltr"></span>
-        <span class="countdown" dir="auto"></span>
-      </div>
-      <div class="device-details">
-        <span class="freshness"></span>
-        <button class="quick-auto" type="button" hidden></button>
-        <span class="next-schedule"></span>
-        <span class="device-alert" hidden>פעולה ממתינה לבדיקה</span>
-      </div>
-      <div class="actions">
-        <button type="button" class="power primary">⏻ הפעלה</button>
-        <button type="button" class="timer" hidden>טיימר</button>
-        <button type="button" class="schedules" hidden>תזמונים</button>
-        <button type="button" class="edit">הגדרות</button>
-        <button type="button" class="refresh-state">בדוק מצב</button>
-      </div>
-    </article>
-  </template>
-  <dialog id="panel" aria-labelledby="panel-title">
-    <header class="panel-header"><h2 id="panel-title" dir="auto"></h2><form method="dialog"><button aria-label="סגירה">✕</button></form></header>
-    <div id="panel-body"></div>
-    <p id="panel-note" class="notice" role="status" hidden></p>
-  </dialog>
-</body>
+<body><div id="app"></div></body>
 </html>

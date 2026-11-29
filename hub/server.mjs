@@ -89,8 +89,13 @@ const server = createServer(async (req, res) => {
         return json(res, 403, { error: 'forbidden' });
       }
       const command = action ? [action[2], action[1]] : restore ? ['restore', restore[2], restore[1]] : ['backup', 'all'];
+      const key = req.headers['idempotency-key'];
+      if (key !== undefined && (req.headers.prefer !== 'respond-async' ||
+          typeof key !== 'string' || !/^[a-f0-9]{32}$/.test(key))) {
+        return json(res, 400, { error: 'invalidRequestId' });
+      }
       if (req.headers.prefer === 'respond-async') {
-        const job = await call('queue-operation', command);
+        const job = key ? await call('queue-operation-keyed', [...command, key]) : await call('queue-operation', command);
         res.setHeader('Location', '/api/v1/system/operations/' + job.id);
         return json(res, 202, job);
       }

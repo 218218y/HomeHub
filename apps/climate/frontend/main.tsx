@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { CalendarClock, CirclePower, Download, Fan, LayoutGrid, List, Moon, Plus, Power, Radar, RefreshCw, Search, Settings2, Snowflake, Sun, Upload, Wind, X, Zap } from 'lucide-react';
-import { api, clock, mount, status, type Action, type Device, type Diagnostic, type Display, type Group, type Overview, type Result, type Schedule } from './api';
+import { api, clock, decodeOverview, decodeResult, mount, status, type Action, type Device, type Diagnostic, type Display, type Group, type Overview, type Result, type Schedule } from './api';
+import { applicationSocket } from '../../../shared/ui/react/device-client';
 import { DeviceCard, DeviceControl, Modal } from './Controls';
 import { ActionFields, ScheduleEditor, Schedules } from './Schedules';
 import './style.css';
@@ -35,7 +36,7 @@ function App() {
   const [confirm, setConfirm] = useState<{ text: string; run: () => void } | null>(null);
   const drag = useRef<string | null>(null);
   const pendingIds = useRef(new Set<string>());
-  const refresh = () => api<Overview>('/overview').then(setData);
+  const refresh = () => api('/overview', 'GET', undefined, decodeOverview).then(setData);
 
   useEffect(() => {
     let closed = false;
@@ -44,14 +45,17 @@ function App() {
     let timer = 0;
     const connect = () => {
       if (closed) return;
-      const events = new URL(mount + '/api/events', location.origin);
-      events.protocol = events.protocol === 'https:' ? 'wss:' : 'ws:';
-      socket = new WebSocket(events);
+      socket = applicationSocket(mount + '/api/events');
       socket.onmessage = e => {
         if (closed) return;
-        setData(JSON.parse(e.data));
-        setConnected(true);
-        delay = 800;
+        try {
+          setData(decodeOverview(JSON.parse(e.data)));
+          setConnected(true);
+          delay = 800;
+        } catch {
+          setConnected(false);
+          socket.close();
+        }
       };
       socket.onclose = () => {
         if (closed) return;
@@ -111,7 +115,7 @@ function App() {
     pendingIds.current.add(id);
     setPending([...pendingIds.current]);
     try {
-      const result = await api<Result>(`/devices/${id}/state`, 'PATCH', action);
+      const result = await api(`/devices/${id}/state`, 'PATCH', action, decodeResult);
       setFeedback(previous => ({ ...previous, [id]: status[result.status] || result.status }));
       if (result.status === 'verified') setMessage(status.verified);
       else setFailure(status[result.status] || 'הפקודה לא הושלמה');

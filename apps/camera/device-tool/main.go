@@ -2,18 +2,16 @@ package main
 
 import (
 	"encoding/json"
-	"io"
 	"net"
 	"net/url"
 	"os"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/cloud"
+	"github.com/spec8472/xiaomi-viewer/bridge/internal/configprofile"
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/miss"
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/stream"
-	"gopkg.in/yaml.v3"
 )
 
 type request struct {
@@ -28,37 +26,10 @@ type request struct {
 	Single    bool   `json:"single"`
 }
 
-type config struct {
-	Xiaomi  map[string]string    `yaml:"xiaomi"`
-	Streams map[string]yaml.Node `yaml:"streams"`
-}
-
-func configuredSources() (config, error) {
-	var setup config
-	file, err := os.Open(os.Getenv("CAMERA_GO2RTC_CONFIG"))
-	if err != nil {
-		return setup, err
-	}
-	defer file.Close()
-	err = yaml.NewDecoder(io.LimitReader(file, 1024*1024)).Decode(&setup)
-	return setup, err
-}
-
-func sourceValues(entry yaml.Node) []*yaml.Node {
-	if entry.Kind == yaml.ScalarNode {
-		return []*yaml.Node{&entry}
-	}
-	return entry.Content
-}
-
 type inventoryEntry struct {
-	DID          string `json:"did"`
-	Model        string `json:"model"`
-	Lens         string `json:"lens"`
-	Host         string `json:"host"`
-	Recordings   bool   `json:"recordings"`
-	Move         bool   `json:"move"`
-	SingleSource bool   `json:"singleSource"`
+	configprofile.Camera
+	Recordings bool `json:"recordings"`
+	Move       bool `json:"move"`
 }
 
 func supportsRecordings(model, lens string) bool {
@@ -75,37 +46,14 @@ func supportsMove(model, lens string) bool {
 }
 
 func inventory() {
-	setup, err := configuredSources()
+	setup, err := configprofile.Load(os.Getenv("CAMERA_GO2RTC_CONFIG"), false)
 	if err != nil {
 		stop("profileUnavailable")
 	}
 	result := make(map[string]inventoryEntry)
-	for name, entry := range setup.Streams {
-		for _, source := range sourceValues(entry) {
-			u, err := url.Parse(source.Value)
-			if err != nil || u.Scheme != "xiaomi" || u.User == nil || setup.Xiaomi[u.User.Username()] == "" {
-				continue
-			}
-			ip := net.ParseIP(u.Hostname())
-			if ip == nil || !ip.IsPrivate() {
-				continue
-			}
-			q := u.Query()
-			did, model, channel := q.Get("did"), q.Get("model"), q.Get("channel")
-			if did == "" || model == "" || !slices.Contains([]string{"", "0", "1", "2"}, channel) {
-				continue
-			}
-			lens := "0"
-			if model == "mxiang.camera.c500os" && channel == "2" {
-				lens = "1"
-			}
-			result[name] = inventoryEntry{
-				DID: did, Model: model, Lens: lens, Host: u.Hostname(),
-				Recordings: supportsRecordings(model, lens), Move: supportsMove(model, lens),
-				SingleSource: len(sourceValues(entry)) == 1 && !strings.Contains(source.Value, "{input}"),
-			}
-			break
-		}
+	for name, camera := range setup.Inventory() {
+		result[name] = inventoryEntry{Camera: camera,
+			Recordings: supportsRecordings(camera.Model, camera.Lens), Move: supportsMove(camera.Model, camera.Lens)}
 	}
 	_ = json.NewEncoder(os.Stdout).Encode(result)
 }
@@ -116,21 +64,18 @@ func stop(code string) {
 }
 
 func credentials(req request) (string, string, string) {
-	setup, err := configuredSources()
+	setup, err := configprofile.Load(os.Getenv("CAMERA_GO2RTC_CONFIG"), false)
 	if err != nil {
 		stop("profileUnavailable")
 	}
 	for _, entry := range setup.Streams {
-		for _, source := range sourceValues(entry) {
-			u, err := url.Parse(source.Value)
+		for _, source := range configprofile.DirectSources(entry) {
+			u, err := url.Parse(source)
 			if err != nil || u.Scheme != "xiaomi" || u.User == nil || u.Hostname() != req.Host {
 				continue
 			}
 			query := u.Query()
-			lens := "0"
-			if req.Model == "mxiang.camera.c500os" && query.Get("channel") == "2" {
-				lens = "1"
-			}
+			lens := configprofile.Lens(req.Model, query.Get("channel"))
 			if query.Get("did") != req.DID || query.Get("model") != req.Model || lens != req.Lens {
 				continue
 			}

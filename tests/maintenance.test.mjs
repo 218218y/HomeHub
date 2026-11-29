@@ -134,6 +134,35 @@ test('a completed maintenance task leaves running state during a journal outage 
   assert.equal(executions, 1);
 });
 
+test('a maintenance request survives a lost response and cannot be replayed after journal rotation', async t => {
+  const directory = await testWorkspace(t, 'maintenance');
+  let executions = 0;
+  const run = async () => ({ count: ++executions });
+  const key = Date.now().toString(16).padStart(12, '0') + 'a'.repeat(20);
+  const journal = await operations(directory, run);
+  const [first, repeated] = await Promise.all([
+    journal.enqueue('restore', ['dreame', 'backup-id'], key),
+    journal.enqueue('restore', ['dreame', 'backup-id'], key),
+  ]);
+  assert.equal(first.id, repeated.id);
+  await assert.rejects(journal.enqueue('restore', ['dreame', 'another-backup-id'], key), /another action/);
+  while (journal.pending()) await delay(10);
+  const file = join(directory, 'operations.json');
+  const saved = JSON.parse(await fs.readFile(file, 'utf8'));
+  const entries = Array.from({ length: 100 }, (_, i) => ({
+    id: i.toString(16).padStart(32, '0'), status: 'completed', action: 'backup', args: ['all'],
+  }));
+  await fs.writeFile(file, JSON.stringify([...saved, ...entries]));
+  const recovered = await operations(directory, run);
+  const extra = await recovered.enqueue('backup', ['all']);
+  while (recovered.pending()) await delay(10);
+  assert.equal(recovered.get().some(job => job.id === extra.id), true);
+  assert.deepEqual((await recovered.enqueue('restore', ['dreame', 'backup-id'], key)).result, { count: 1 });
+  assert.equal(executions, 2);
+  const expired = (Date.now() - 86_460_000).toString(16).padStart(12, '0') + 'b'.repeat(20);
+  await assert.rejects(recovered.enqueue('restart', ['dreame'], expired), /expired/);
+});
+
 test('automatic backup retention touches verified automatic backups only', async t => {
   const root = await testWorkspace(t, 'maintenance');
   const options = backupPolicy({ enabled: true, intervalHours: 24, keep: 2, minimumFreeMiB: 1024 });

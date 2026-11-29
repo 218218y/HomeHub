@@ -132,6 +132,7 @@ try {
     if ($sourceHash -ne $pin.internalSha256) { throw 'The Xiaomi bridge source differs from the verified build. Use the recorded source snapshot.' }
     Copy-Item -LiteralPath (Join-Path $build 'go.mod'),(Join-Path $build 'go.sum') -Destination $stage
     Copy-Item -LiteralPath (Join-Path $bridge 'internal') -Destination $stage -Recurse
+    Copy-Item -LiteralPath (Join-Path $build 'internal/configprofile') -Destination (Join-Path $stage 'internal') -Recurse
     Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'device-tool') -Filter '*.go' -File |
         Copy-Item -Destination $commandDirectory
     Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'device-tool\bridge') -Filter '*.go' -File |

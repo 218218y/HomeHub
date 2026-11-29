@@ -33,6 +33,9 @@ try {
             $start.Arguments = '--background'
         } else {
             if (!(Test-Path -LiteralPath $python -PathType Leaf)) { throw 'Build the lighting release or create the Python environment first.' }
+            if (!(Test-Path -LiteralPath "$PSScriptRoot/build/web/index.html" -PathType Leaf)) {
+                & "$PSScriptRoot/../../scripts/Build-DeviceWeb.ps1" lighting "$PSScriptRoot/build/web"
+            }
             $start.FileName = $python
             $start.Arguments = '"{0}" --background' -f $entry
         }

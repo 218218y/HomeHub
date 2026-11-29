@@ -1,8 +1,9 @@
 import type { MapPreference, Receipt, ReceiptRecord, Snapshot } from '../../../packages/api-contracts';
 import { receiptRecordStatuses, receiptStatuses, vaultIssues } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
+import { appMount, object } from '../../../../../shared/ui/react/device-client';
 
-export const mount = location.pathname.startsWith('/apps/dreame/') ? '/apps/dreame' : '';
+export const mount = appMount('dreame');
 export const prefix = mount + '/api/v1';
 
 export class ApiError extends Error {
@@ -41,7 +42,7 @@ export async function saveMapPreference(path: string, view: MapPreference, csrf:
 }
 
 export function isSnapshot(value: unknown): value is Snapshot {
-  if (!value || typeof value !== 'object') return false;
+  if (!object(value)) return false;
   const next = value as Snapshot;
   return ['signedOut', 'selectDevice', 'connecting', 'online', 'stale', 'reconnecting', 'reauthRequired'].includes(next.connection)
     && ['idle', 'docked', 'cleaning', 'paused', 'returning', 'error', 'stationBusy', 'unknown'].includes(next.phase)
@@ -53,7 +54,7 @@ export function isSnapshot(value: unknown): value is Snapshot {
 }
 
 export function isReceiptRecord(value: unknown): value is ReceiptRecord {
-  if (!value || typeof value !== 'object') return false;
+  if (!object(value)) return false;
   const record = value as ReceiptRecord;
   return typeof record.id === 'string' && receiptRecordStatuses.includes(record.status)
     && (record.kind == null || typeof record.kind === 'string')

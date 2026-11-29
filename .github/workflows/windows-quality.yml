@@ -50,6 +50,13 @@ jobs:
           node ./platform/build-evidence.mjs --test-report "${{ runner.temp }}/homehub-platform.json" platform
       - name: Hub syntax, types and frontend bundle
         run: ./scripts/Test.ps1 -Component hub
+      - name: Lighting and Switcher browser contracts
+        run: |
+          npm.cmd --prefix apps/dreame ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:PLAYWRIGHT_PATH = (Resolve-Path 'apps/dreame/node_modules/playwright/index.mjs').Path
+          $env:BROWSER_PATH = Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.exe'
+          node --test tests/device-ui.test.mjs
       - name: Camera and Go regression
         run: |
           ./scripts/Test.ps1 -Component camera -ReportPath "${{ runner.temp }}/homehub-camera.json"
@@ -97,11 +104,12 @@ jobs:
           cache: pip
           cache-dependency-path: apps/${{ matrix.component }}/requirements.txt
       - uses: actions/setup-node@v4
-        if: matrix.component == 'climate'
         with:
           node-version: 24.22.2
           cache: npm
-          cache-dependency-path: apps/climate/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            apps/climate/package-lock.json
       - name: Shared SQLite and command recovery
         if: matrix.component == 'switcher'
         env:

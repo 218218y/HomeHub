@@ -1,0 +1,57 @@
+export type Decoder<T> = (input: unknown) => T;
+export const object = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+export const str = (value: unknown): value is string => typeof value === 'string';
+export const num = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+export const bool = (value: unknown): value is boolean => typeof value === 'boolean';
+export const nullable = <T>(value: unknown, is: (input: unknown) => input is T): value is T | null =>
+  value === null || is(value);
+export const array = <T>(value: unknown, is: (input: unknown) => input is T): value is T[] =>
+  Array.isArray(value) && value.every(is);
+export function decode<T>(input: unknown, valid: boolean): T {
+  if (!valid) throw new Error('תשובת השירות אינה תקינה.');
+  return input as T;
+}
+export const jsonObject: Decoder<Record<string, unknown>> = value => decode(value, object(value));
+export const appMount = (name: string) => location.pathname.startsWith('/apps/' + name + '/') ? '/apps/' + name : '';
+
+export function applicationSocket(path: string) {
+  const url = new URL(path, location.origin);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  return new WebSocket(url);
+}
+
+export function deviceClient(base: string, headers: Record<string, string>, options: {
+  error?: (code: string) => string;
+  renew?: () => Promise<void>;
+  timeout?: number;
+} = {}) {
+  return async function request<T>(path: string, parse: Decoder<T>, method = 'GET', data?: unknown, signal?: AbortSignal) {
+    const limit = AbortSignal.timeout(options.timeout ?? 22000);
+    const send = () => fetch(base + path, { method, headers: { ...headers, ...(data !== undefined && { 'Content-Type': 'application/json' }) },
+      body: data === undefined ? undefined : JSON.stringify(data), cache: 'no-store',
+      signal: signal ? AbortSignal.any([signal, limit]) : limit });
+    let response = await send();
+    if (response.status === 401 && options.renew) {
+      // Authentication middleware rejects the request before delivering it to the actuator.
+      await options.renew();
+      response = await send();
+    }
+    const value: unknown = await response.json().catch(() => null);
+    if (!response.ok) {
+      const detail = object(value) ? value.detail : null;
+      const issue = Array.isArray(detail) && object(detail[0]) ? detail[0].msg : detail;
+      throw new Error(str(issue) ? options.error?.(issue) ?? issue.replace(/^Value error, /, '') : 'לא ניתן להשלים את הפעולה.');
+    }
+    return parse(value);
+  };
+}
+
+export function downloadJson(filename: string, value: unknown) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

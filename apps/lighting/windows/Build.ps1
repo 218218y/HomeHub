@@ -32,6 +32,8 @@ try {
     & $python -m pip install -r (Join-Path $root 'requirements.txt') pyinstaller==6.22.3 pywin32==312
     if ($LASTEXITCODE) { throw 'Could not install build dependencies.' }
     Install-LocalHomePackage $python $work
+    $web = Join-Path $work 'web'
+    & "$root/../../scripts/Build-DeviceWeb.ps1" lighting $web
     if ($RunTests -or $TestOnly) {
         Test-HomeHubPython $python $root
         if ($TestOnly) { return }
@@ -40,7 +42,7 @@ try {
     if ($LASTEXITCODE) { throw 'Could not read the application version.' }
     $arguments = @('--noconfirm', '--onedir', '--name', 'HomeLighting', '--paths', $root,
         '--hidden-import', 'win32timezone', '--collect-all', 'tzdata', '--collect-submodules', 'uvicorn',
-        '--collect-submodules', 'websockets', '--add-data', "$(Join-Path $root 'web');web",
+        '--collect-submodules', 'websockets', '--add-data', "$web;web",
         '--distpath', $release, '--workpath', $work, '--specpath', $work, (Join-Path $root 'run.py'))
     & $python -m PyInstaller @arguments
     if ($LASTEXITCODE) { throw 'Could not build Home Lighting.' }

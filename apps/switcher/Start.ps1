@@ -39,6 +39,9 @@ try {
     if (!(Test-Switcher)) {
         $python = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
         if (!(Test-Path -LiteralPath $python -PathType Leaf)) { throw 'Run Install.cmd first.' }
+        if (!(Test-Path -LiteralPath "$PSScriptRoot/build/web/index.html" -PathType Leaf)) {
+            & "$PSScriptRoot/../../scripts/Build-DeviceWeb.ps1" switcher "$PSScriptRoot/build/web"
+        }
         $start = New-Object Diagnostics.ProcessStartInfo
         $start.FileName = $python
         $start.WorkingDirectory = $PSScriptRoot
