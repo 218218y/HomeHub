@@ -9,6 +9,22 @@ permissions:
   contents: read
 
 jobs:
+  portable-streams:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        node: ['22.16.0', '24.11.1', '24.22.2']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Camera stream, cancellation and catalogue contracts
+        run: node --experimental-strip-types --test apps/camera/tests/archive-{files,output,resources,session}.test.mjs
+
   platform-and-camera:
     runs-on: windows-2025
     timeout-minutes: 20

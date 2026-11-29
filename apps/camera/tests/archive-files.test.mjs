@@ -82,4 +82,9 @@ test('spools downloads above 16 MiB, retains earlier clips, and removes cancelle
   const bytes = [];
   for await (const chunk of files.read(first, first.bytes - 16, first.bytes - 1)) bytes.push(chunk);
   assert.deepEqual(Buffer.concat(bytes), part.subarray(0, 16));
+  const pending = await files.begin('shutdown');
+  pending.append(init);
+  await files.close();
+  assert.deepEqual(await readdir(dir), []);
+  assert.equal(await files.begin('after-shutdown'), null);
 });

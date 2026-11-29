@@ -16,8 +16,9 @@ interface RecordingIndex {
   days: string[];
   eventDays: string[];
   ordered: Clip[];
-  expires: number;
-  checkedAt: string;
+  accessedAt: number;
+  verifiedAt: number;
+  attemptedAt: number;
   partial: boolean;
   stale: boolean;
 }
@@ -42,31 +43,45 @@ function catalogEntries(input: unknown) {
   return { clips, partial: input.partial };
 }
 
-export function recordingCatalog({ lifetime = 15 * 60 * 1000, capacity = 128, now = Date.now } = {}) {
+export function recordingCatalog({ lifetime = 15 * 60 * 1000, maxAge = 60000,
+  retryAfter = 15000, maxRetention = 60 * 60 * 1000, capacity = 128, now = Date.now } = {}) {
   const indexes = new Map<string, RecordingIndex>();
   function get(key: string) {
     const index = indexes.get(key);
-    if (index && index.expires <= now()) { indexes.delete(key); return undefined; }
+    if (index) {
+      const time = now();
+      if (time - index.accessedAt >= lifetime || time - index.verifiedAt >= maxRetention) {
+        indexes.delete(key);
+        return undefined;
+      }
+      if (time - index.verifiedAt >= maxAge) index.stale = true;
+    }
     return index;
   }
   function touch(key: string, index: RecordingIndex) {
     if (indexes.get(key) !== index) return;
-    index.expires = now() + lifetime;
+    index.accessedAt = now();
     indexes.delete(key);
     indexes.set(key, index);
   }
   function stale(key: string) {
     const index = get(key);
-    if (index) index.stale = true;
+    if (index) {
+      index.stale = true;
+      index.attemptedAt = now();
+    }
     return index;
   }
   return {
     get, touch, stale,
+    needsRefresh(index: RecordingIndex | undefined) {
+      return !index || (index.stale || index.partial) && now() - index.attemptedAt >= retryAfter;
+    },
     replace(key: string, input: unknown) {
       const { clips, partial } = catalogEntries(input);
       const previous = get(key);
       if (partial && previous && !previous.partial) {
-        previous.stale = true;
+        stale(key);
         return previous;
       }
       const byDay = new Map<string, Clip[]>();
@@ -84,8 +99,9 @@ export function recordingCatalog({ lifetime = 15 * 60 * 1000, capacity = 128, no
       }
       const days = [...byDay.keys()].sort().reverse();
       const eventDays = days.filter(day => byDay.get(day)?.some(clip => clip.event));
+      const time = now();
       const index: RecordingIndex = { byDay, starts, days, eventDays, ordered,
-        expires: 0, checkedAt: new Date(now()).toISOString(), partial, stale: false };
+        accessedAt: time, verifiedAt: time, attemptedAt: time, partial, stale: false };
       indexes.set(key, index);
       touch(key, index);
       if (indexes.size > capacity) {
@@ -103,7 +119,7 @@ export function catalogDay(index: RecordingIndex, requestedDate: string | null, 
   const date = at === undefined ? requestedDate ?? days[0] ?? null : localDate(at);
   const clips = date ? index.byDay.get(date) ?? [] : [];
   const catalogStatus = index.stale ? 'stale' : index.partial ? 'partial' : 'complete';
-  const result = { timeZone, days, eventDays, date, clips, catalogStatus, checkedAt: index.checkedAt };
+  const result = { timeZone, days, eventDays, date, clips, catalogStatus, checkedAt: new Date(index.verifiedAt).toISOString() };
   if (at === undefined) return result;
   return { ...result,
     match: clips.findLast(clip => clip.start <= at && at < clip.start + clip.duration) ?? null,

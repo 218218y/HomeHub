@@ -104,3 +104,24 @@ test('a partial or malformed refresh preserves the last complete catalogue until
   assert.equal(empty.date, null);
   assert.deepEqual(empty.clips, []);
 });
+
+test('reading a recording index does not extend its freshness or absolute retention', () => {
+  let time = 0;
+  const store = recordingCatalog({ now: () => time, lifetime: 90, maxAge: 60, retryAfter: 20, maxRetention: 150 });
+  const index = store.replace('lens', { clips: [], partial: false });
+  time = 50;
+  store.touch('lens', store.get('lens'));
+  assert.equal(store.needsRefresh(index), false);
+  time = 61;
+  assert.equal(store.needsRefresh(store.get('lens')), true);
+  assert.equal(catalogDay(index, null).checkedAt, new Date(0).toISOString());
+  store.stale('lens');
+  time = 75;
+  assert.equal(store.needsRefresh(index), false);
+  store.touch('lens', index);
+  time = 130;
+  store.touch('lens', store.get('lens'));
+  assert.equal(store.needsRefresh(index), true);
+  time = 150;
+  assert.equal(store.get('lens'), undefined);
+});

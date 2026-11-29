@@ -450,11 +450,12 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
         throw new DeviceError('invalidRequest', 400);
       }
       if (owner) currentSession(target, session, id, owner);
-      if (!index || refresh) {
+      if (indexes.needsRefresh(index) || refresh) {
         index = await archives.run(target.group, abort.signal, async () => {
           if (owner) currentSession(target, session, id, owner);
           const latest = indexes.get(indexKey);
-          if (!refresh && latest) return latest;
+          if (latest && (!refresh && !indexes.needsRefresh(latest) ||
+              refresh && latest !== index && !indexes.needsRefresh(latest))) return latest;
           try {
             const entries = owner ? await session.command('catalog', {}, abort.signal)
               : JSON.parse(await exclusive(target, abort.signal, async () => {
@@ -520,6 +521,7 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
     const deadline = Date.now() + 8000;
     while ((activeWorkers() || archives.size) && Date.now() < deadline) await delay(100);
     await stopWorkers();
+    await files.close();
     indexes.clear();
   }
 

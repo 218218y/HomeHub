@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 
 const MiB = 1024 * 1024;
 const limits = { size: 256 * MiB, total: 1024 * MiB, reserve: 128 * MiB, captures: 3, files: 12, ttl: 15 * 60000 };
-const cacheFile = /^clip-\d+-[0-9a-f-]{36}\.mp4$/;
+const cacheFile = /^clip-(\d+)-[0-9a-f-]{36}\.mp4$/;
 const probe = promisify(execFile);
 
 export function archiveReport(bytes) {
@@ -117,11 +117,20 @@ export function mp4Boxes() {
 
 export function archiveFiles(directory) {
   const files = new Map();
+  const captures = new Set();
+  const readers = new Set();
+  const removals = new Set();
+  let closing = false;
   let active = 0;
   let bytes = 0;
   let initialized;
 
-  const remove = file => unlink(file).catch(() => {});
+  function remove(file) {
+    const pending = unlink(file).catch(() => {});
+    removals.add(pending);
+    void pending.then(() => removals.delete(pending));
+    return pending;
+  }
   function drop(entry) {
     if (files.get(entry.key) === entry) files.delete(entry.key);
     clearTimeout(entry.timer);
@@ -136,25 +145,29 @@ export function archiveFiles(directory) {
 
   async function sweep() {
     for (const item of await readdir(directory).catch(() => [])) {
-      if (!cacheFile.test(item)) continue;
+      const owner = cacheFile.exec(item);
+      if (!owner) continue;
       const file = path.join(directory, item);
       const info = await stat(file).catch(() => null);
-      // Leave other Camera Hub instances' active or recently saved clips alone.
-      if (info?.isFile() && Date.now() - info.mtimeMs > 3 * limits.ttl) await remove(file);
+      if (!info?.isFile() || Date.now() - info.mtimeMs <= 3 * limits.ttl) continue;
+      // Skip files belonging to any live process, including a paused reader.
+      try { process.kill(Number(owner[1]), 0); }
+      catch (error) { if (error.code === 'ESRCH') await remove(file); }
     }
   }
-  const sweepLater = () => void sweep().catch(() => {});
+  let sweeping;
+  const sweepLater = () => { sweeping ??= sweep().catch(() => {}).finally(() => { sweeping = undefined; }); };
   sweepLater();
-  setInterval(sweepLater, limits.ttl).unref();
+  const timer = setInterval(sweepLater, limits.ttl).unref();
 
   async function begin(key) {
-    if (active >= limits.captures) return null;
+    if (closing || active >= limits.captures) return null;
     active++;
     try {
       initialized ??= mkdir(directory, { recursive: true, mode: 0o700 });
       await initialized;
       const disk = await statfs(directory);
-      if (disk.bavail * disk.bsize < limits.size * active + limits.reserve) {
+      if (closing || disk.bavail * disk.bsize < limits.size * active + limits.reserve) {
         active--;
         return null;
       }
@@ -168,21 +181,20 @@ export function archiveFiles(directory) {
     const closed = finished(writer, { cleanup: true }).then(() => true, () => false);
     const boxes = mp4Boxes();
     let length = 0;
-    let settled = false;
+    let settlement;
     let failed = false;
     writer.once('error', () => { failed = true; });
     function stop() {
       failed = true;
       writer.destroy();
     }
-    async function settle(meta, verify) {
-      if (settled) return false;
-      settled = true;
+    const settle = (meta, verify) => settlement ??= finishCapture(meta, verify);
+    async function finishCapture(meta, verify) {
       if (!meta || !boxes.complete || failed) stop();
       else writer.end();
       let retained = false;
       try {
-        if (!(await closed) || failed || verify && !(await verify(file))) return false;
+        if (!(await closed) || failed || verify && !(await verify(file)) || closing) return false;
         if (files.has(key)) return true;
         while (bytes + length > limits.total || files.size >= limits.files) {
           const expired = [...files.values()].find(entry => !entry.readers);
@@ -197,13 +209,16 @@ export function archiveFiles(directory) {
         return true;
       } finally {
         if (!retained) await remove(file);
+        captures.delete(discard);
         active--;
       }
     }
+    const discard = () => settle();
+    captures.add(discard);
     return {
       append(part, signal) {
         signal?.throwIfAborted();
-        if (failed || settled) return;
+        if (failed || settlement) return;
         if (length + part.length > limits.size || writer.writableLength + part.length > 4 * MiB) return stop();
         length += part.length;
         boxes.append(part);
@@ -216,18 +231,30 @@ export function archiveFiles(directory) {
         }
       },
       commit: settle,
-      discard: () => settle(),
+      discard,
     };
   }
 
   function read(entry, start, end) {
     entry.readers++;
     const stream = createReadStream(entry.file, { start, end });
+    readers.add(stream);
     stream.once('close', () => {
+      readers.delete(stream);
       if (--entry.readers === 0 && entry.retired) retire(entry);
     });
     return stream;
   }
 
-  return { begin, get: key => files.get(key), read };
+  async function close() {
+    closing = true;
+    clearInterval(timer);
+    const drained = [...readers].map(stream => finished(stream, { cleanup: true }).catch(() => {}));
+    for (const stream of readers) stream.destroy();
+    for (const entry of files.values()) drop(entry);
+    await Promise.all([...drained, sweeping, ...[...captures].map(discard => discard())]);
+    await Promise.all(removals);
+  }
+
+  return { begin, get: key => files.get(key), read, close };
 }

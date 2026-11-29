@@ -1,19 +1,37 @@
 import { pipeline } from 'node:stream/promises';
-import { once } from 'node:events';
+import { addAbortListener } from 'node:events';
 import { DeviceError, videoType } from './device-protocol.mts';
 import { timeZone } from './recording-catalog.mts';
+
+// A write callback follows the bytes, including when HTTP flushes a corked
+// write without emitting drain. Wait for that callback or a closed sink.
+function writeFrame(res, bytes, signal) {
+  signal?.throwIfAborted();
+  if (res.destroyed || res.writableEnded) throw new DeviceError('cameraUnavailable');
+  return new Promise((resolve, reject) => {
+    const close = () => finish(new DeviceError('cameraUnavailable'));
+    const abort = signal && addAbortListener(signal, () => finish(signal.reason));
+    function finish(error) {
+      res.removeListener('close', close);
+      abort?.[Symbol.dispose]();
+      if (error) reject(error);
+      else resolve();
+    }
+    res.once('close', close);
+    try { res.write(bytes, finish); }
+    catch (error) { finish(error); }
+  });
+}
 
 export function archiveOutput(res, headers, framed, receipt) {
   let offset = '0';
   let format;
   function packet(kind, bytes = Buffer.alloc(0)) {
-    const prefix = Buffer.alloc(5);
-    prefix[0] = kind.charCodeAt(0);
-    prefix.writeUInt32BE(bytes.length, 1);
-    res.cork();
-    res.write(prefix);
-    if (bytes.length) res.write(bytes);
-    res.uncork();
+    const frame = Buffer.allocUnsafe(5 + bytes.length);
+    frame[0] = kind.charCodeAt(0);
+    frame.writeUInt32BE(bytes.length, 1);
+    bytes.copy(frame, 5);
+    return frame;
   }
   return {
     response: res,
@@ -35,21 +53,18 @@ export function archiveOutput(res, headers, framed, receipt) {
     },
     media(bytes, signal) {
       if (!bytes.length) return;
-      if (framed) packet('M', bytes);
-      else res.write(bytes);
-      // Uncork may already have drained a write which initially returned false.
-      if (res.writableNeedDrain) return once(res, 'drain', { signal });
+      return writeFrame(res, framed ? packet('M', bytes) : bytes, signal);
     },
     report(value) {
-      if (framed && value && res.headersSent && !res.destroyed) packet('A', Buffer.from(JSON.stringify(value)));
+      if (framed && value && res.headersSent && !res.destroyed) res.write(packet('A', Buffer.from(JSON.stringify(value))));
     },
     end(error, next, downloadable) {
       if (res.destroyed || res.writableEnded) return;
       if (framed) {
-        if (error) packet('E', Buffer.from(error));
+        if (error) res.write(packet('E', Buffer.from(error)));
         else {
-          if (downloadable && receipt) packet('D');
-          packet('X', next ? Buffer.from(String(next)) : undefined);
+          if (downloadable && receipt) res.write(packet('D'));
+          res.write(packet('X', next ? Buffer.from(String(next)) : undefined));
         }
       } else if (error) return res.destroy();
       res.end();
