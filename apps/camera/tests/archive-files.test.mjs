@@ -3,7 +3,6 @@ import { mkdtemp, readdir, rmdir, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 import { archiveFiles, archiveReport, coversClip, mp4Boxes } from '../archive-files.mjs';
 
 const MiB = 1024 * 1024;
@@ -59,9 +58,11 @@ test('spools downloads above 16 MiB, retains earlier clips, and removes cancelle
   const part = Buffer.alloc(MiB, 0x56);
   capture.append(init);
   capture.append(header('mdat', 8 + 18 * MiB));
+  const producer = new AbortController();
   for (let i = 0; i < 18; i++) {
-    capture.append(part);
-    await delay(12);
+    const pending = capture.append(part, producer.signal);
+    assert.ok(pending instanceof Promise, 'The download waits for large writes to drain');
+    await pending;
   }
   assert.equal(await capture.commit(metadata), true);
   const second = await files.begin('second');

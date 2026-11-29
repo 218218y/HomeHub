@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { createReadStream, createWriteStream } from 'node:fs';
+import { once } from 'node:events';
 import { mkdir, readdir, stat, statfs, unlink } from 'node:fs/promises';
 import { finished } from 'node:stream/promises';
 import path from 'node:path';
@@ -200,12 +201,19 @@ export function archiveFiles(directory) {
       }
     }
     return {
-      append(part) {
+      append(part, signal) {
+        signal?.throwIfAborted();
         if (failed || settled) return;
         if (length + part.length > limits.size || writer.writableLength + part.length > 4 * MiB) return stop();
         length += part.length;
         boxes.append(part);
         writer.write(part);
+        if (signal && writer.writableNeedDrain) {
+          return once(writer, 'drain', { signal }).catch(() => {
+            stop();
+            signal.throwIfAborted();
+          });
+        }
       },
       commit: settle,
       discard: () => settle(),

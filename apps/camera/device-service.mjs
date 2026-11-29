@@ -374,19 +374,19 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
             let format, report;
             let offset = '0', bytes = 0, last = 0;
             try {
-              await readClip(target, id, owner, session, clip, { speed: 1, offset: 0 }, abort.signal, (kind, part) => {
+              await readClip(target, id, owner, session, clip, { speed: 1, offset: 0 }, abort.signal, (kind, part, pipeSignal) => {
                 abort.signal.throwIfAborted();
                 if (kind === 'F') {
                   [format, offset = '0'] = part.toString('ascii').split('\t');
                   if (!videoType.test(format) || !/^\d{1,6}$/.test(offset)) throw new DeviceError('clipIncomplete');
                 } else if (kind === 'M' && format) {
-                  capture.append(part);
                   bytes += part.length;
                   if (Date.now() - last >= 350) {
                     if (res.writableLength > 32768) throw new DeviceError('timedOut', 504);
                     notify({ phase: 'reading', bytes });
                     last = Date.now();
                   }
+                  return capture.append(part, pipeSignal);
                 }
               }, value => { report = value; });
               abort.signal.throwIfAborted();
