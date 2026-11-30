@@ -136,6 +136,22 @@ class CloudTests(unittest.IsolatedAsyncioTestCase):
                 await cloud.confirm(Login(PNG, POLL, 120))
             self.assertEqual((captured.exception.code, captured.exception.stage, captured.exception.status), (code, "approval", 418))
 
+    async def test_rejection_observations_omit_the_poll_ticket_and_body(self):
+        tls = SimpleNamespace(getpeercert=lambda: {"issuer": ((('commonName', 'NetFree Node Intermediate CA'),),)})
+        stream = SimpleNamespace(get_extra_info=lambda name: tls if name == "ssl_object" else None)
+        cloud = XiaomiCloud(httpx.MockTransport(lambda _: httpx.Response(403, extensions={"network_stream": stream},
+            text='<title>example</title><a href="https://netfree.link/blocked">Blocked</a>session-fixture-value',
+            headers={"Content-Type": "text/html"})))
+        with self.assertRaises(CloudError) as captured:
+            await cloud.confirm(Login(PNG, POLL, 120))
+        error = captured.exception
+        self.assertEqual((error.code, error.stage, error.status), ("xiaomiNetFree", "approval", 403))
+        self.assertEqual(error.target, "sgp.lp.account.xiaomi.com/lp/s")
+        self.assertEqual(error.response_type, "html-with-netfree-link")
+        plain = XiaomiCloud(httpx.MockTransport(lambda _: httpx.Response(403, json={"code": 1})))
+        with self.assertRaisesRegex(CloudError, "xiaomiAuthorization"):
+            await plain.confirm(Login(PNG, POLL, 120))
+
 
 class ImportApiTests(unittest.TestCase):
     def setUp(self):

@@ -31,11 +31,13 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 
 class CloudError(Exception):
-    def __init__(self, code, *, stage=None, status=None):
+    def __init__(self, code, *, stage=None, status=None, target=None, response_type=None):
         super().__init__(code)
         self.code = code
         self.stage = stage
         self.status = status
+        self.target = target
+        self.response_type = response_type
 
 
 @dataclass(frozen=True)
@@ -106,7 +108,7 @@ def b64(value):
     return base64.b64encode(value).decode("ascii")
 
 
-def network_rejection(response):
+def uses_netfree(response):
     network = response.extensions.get("network_stream")
     try:
         tls = network.get_extra_info("ssl_object") if network else None
@@ -114,9 +116,25 @@ def network_rejection(response):
     except (OSError, ValueError):
         certificate = None
     issuer = (certificate or {}).get("issuer", ())
-    if any("netfree" in value.casefold() for group in issuer for _, value in group):
-        return "xiaomiNetFree"
-    return "xiaomiRequestRejected"
+    return any("netfree" in value.casefold() for group in issuer for _, value in group)
+
+
+async def rejection_type(response):
+    content_type = response.headers.get("content-type", "").partition(";")[0].lower().strip()
+    if content_type not in {"text/html", "application/xhtml+xml"}:
+        return "json" if content_type == "application/json" else "other"
+    # Keep only an observation about the error page. URLs, cookies, and body
+    # content must not reach diagnostics even when authenticating fails.
+    try:
+        async with asyncio.timeout(1.5):
+            preview = bytearray()
+            async for chunk in response.aiter_bytes(1024):
+                preview.extend(chunk)
+                if len(preview) >= 8192:
+                    break
+    except (TimeoutError, httpx.HTTPError):
+        return "html"
+    return "html-with-netfree-link" if b"netfree.link/" in preview.lower() else "html"
 
 
 def cloud_fields(path, body, security, nonce):
@@ -153,12 +171,14 @@ class XiaomiCloud:
                         # cookie is sufficient, and the target is never followed.
                         return b"", result.cookies
                     if status != 200:
-                        if status == 418:
-                            raise CloudError(network_rejection(result), stage=stage, status=status)
                         codes = {401: "xiaomiAuthorization", 403: "xiaomiAuthorization", 429: "xiaomiRateLimit",
                                  408: "xiaomiTransport", 500: "xiaomiTransport", 502: "xiaomiTransport",
-                                 503: "xiaomiTransport", 504: "xiaomiTransport"}
-                        raise CloudError(codes.get(status, "xiaomiUnavailable"), stage=stage, status=status)
+                                 503: "xiaomiTransport", 504: "xiaomiTransport", 418: "xiaomiRequestRejected"}
+                        filtered = status in {403, 418} and uses_netfree(result)
+                        endpoint = urlsplit(url)
+                        raise CloudError("xiaomiNetFree" if filtered else codes.get(status, "xiaomiUnavailable"),
+                                         stage=stage, status=status, target=f"{endpoint.hostname}{endpoint.path}",
+                                         response_type=await rejection_type(result) if status in {403, 418} else None)
                     body = bytearray()
                     async for chunk in result.aiter_bytes(16384):
                         body += chunk

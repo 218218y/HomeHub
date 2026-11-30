@@ -41,6 +41,8 @@ class Flow:
     phase: str = "starting"
     error: str | None = None
     error_stage: str | None = None
+    error_status: int | None = None
+    error_target: str | None = None
     expires: float | None = None
     account: object = field(default=None, repr=False)
     login: object = field(default=None, repr=False)
@@ -51,7 +53,8 @@ class Flow:
     expiry: asyncio.Task | None = field(default=None, repr=False)
 
     def public(self, devices):
-        return {"id": self.id, "phase": self.phase, "error": self.error, "errorStage": self.error_stage, "restricted": self.restricted,
+        return {"id": self.id, "phase": self.phase, "error": self.error, "errorStage": self.error_stage,
+                "errorStatus": self.error_status, "errorTarget": self.error_target, "restricted": self.restricted,
                 "seconds": max(0, int(self.expires - monotonic())) if self.phase == "qr" and self.expires else None,
                 "devices": [entry.public(devices) for entry in self.catalog.values()] if self.phase in {"ready", "importing", "done"} else [],
                 "results": self.results.copy()}
@@ -113,6 +116,7 @@ class XiaomiImport:
     def fail(flow, code, stage=None):
         flow.phase, flow.error = "failed", code
         flow.error_stage = stage
+        flow.error_status, flow.error_target = None, None
         flow.login, flow.account = None, None
         flow.catalog.clear()
 
@@ -120,8 +124,10 @@ class XiaomiImport:
         stage = error.stage or stage
         if error.code == "xiaomiRateLimit":
             self.next_start = max(self.next_start, monotonic() + 60)
-        LOG.warning("AirCare Xiaomi connection stage=%s reason=%s status=%s", stage, error.code, error.status or "none")
+        LOG.warning("AirCare Xiaomi connection stage=%s reason=%s status=%s endpoint=%s response=%s",
+                    stage, error.code, error.status or "none", error.target or "none", error.response_type or "none")
         self.fail(flow, error.code, stage)
+        flow.error_status, flow.error_target = error.status, error.target
 
     async def stop(self, flow_id=None):
         flow = self.flow if flow_id is None else self.get(flow_id)

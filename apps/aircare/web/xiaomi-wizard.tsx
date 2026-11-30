@@ -14,7 +14,7 @@ const problems: Record<string, string> = {
   xiaomiUnavailable: 'השירות של Xiaomi אינו זמין כרגע. בדקו את החיבור לאינטרנט ונסו שוב.',
   xiaomiTransport: 'הקשר עם שרת Xiaomi נותק. נסו להתחבר שוב.',
   xiaomiTls: 'Windows לא הצליח לאמת את תעודת האבטחה של שרת Xiaomi. נסו שוב מאוחר יותר.',
-  xiaomiNetFree: 'בקשת האישור קיבלה HTTP 418 בחיבור שעובר דרך נטפרי. פנו לתמיכה של נטפרי עם שעת התקלה וכתובת השירות.',
+  xiaomiNetFree: 'בקשת החיבור נדחתה בחיבור שעובר דרך נטפרי. מסרו לתמיכה את שעת התקלה ואת פרטי הבקשה שמופיעים כאן.',
   xiaomiRequestRejected: 'בקשת החיבור ל־Xiaomi נדחתה עם HTTP 418. פנו לתמיכה עם שלב החיבור ושעת התקלה.',
   xiaomiTimeout: 'החיבור ל־Xiaomi ארך זמן רב מדי. נסו שוב.',
   xiaomiQrExpired: 'תוקף הקוד פג. קבלו קוד חדש כדי להתחבר.',
@@ -40,7 +40,8 @@ const api = deviceClient('/api/xiaomi', { 'X-AirCare-Client': 'web' }, { error: 
 type Candidate = { key: string; model: string; name: string; room: string; shared: boolean; availability: keyof typeof statuses;
   registered: boolean; selectable: boolean };
 type Result = { key: string; name: string; code: string; id: string | null };
-type Attempt = { id: string; phase: string; error: string | null; errorStage: string | null; restricted: boolean; seconds: number | null;
+type Attempt = { id: string; phase: string; error: string | null; errorStage: string | null; errorStatus?: number | null;
+  errorTarget?: string | null; restricted: boolean; seconds: number | null;
   devices: Candidate[]; results: Result[] };
 const phases = new Set(['starting', 'qr', 'loading', 'ready', 'importing', 'done', 'failed']);
 const isCandidate = (x: unknown): x is Candidate => object(x) && str(x.key) && /^[a-f0-9]{24}$/.test(x.key) && str(x.model) && str(x.name) && str(x.room) &&
@@ -49,6 +50,7 @@ const isResult = (x: unknown): x is Result => object(x) && str(x.key) && str(x.n
   (x.id === null || str(x.id) && /^[a-f0-9]{8}$/.test(x.id));
 const isAttempt = (x: unknown): x is Attempt => object(x) && str(x.id) && /^[a-f0-9]{32}$/.test(x.id) && str(x.phase) && phases.has(x.phase) &&
   (x.error === null || str(x.error)) && (x.errorStage === null || str(x.errorStage)) && bool(x.restricted) &&
+  (x.errorStatus == null || num(x.errorStatus)) && (x.errorTarget == null || str(x.errorTarget)) &&
   (x.seconds === null || num(x.seconds)) && array(x.devices, isCandidate) && array(x.results, isResult);
 const current = (x: unknown) => decode<{ attempt: Attempt | null }>(x, object(x) && (x.attempt === null || isAttempt(x.attempt)));
 const attempt = (x: unknown) => decode<Attempt>(x, isAttempt(x));
@@ -125,6 +127,7 @@ export function XiaomiWizard({ close, manual, imported }: { close: () => void; m
     {flow && progress[flow.phase] && <p className="xiaomi-progress" role="status">{progress[flow.phase]} {flow.phase === 'importing' && `(${flow.results.length})`}</p>}
     {flow?.phase === 'failed' && <div role="alert">{flow.errorStage && stages[flow.errorStage] && <p><strong>{stages[flow.errorStage]}</strong></p>}
       <p>{flow.error ? problems[flow.error] ?? 'ההתחברות נכשלה.' : 'ההתחברות נכשלה.'}</p>
+      {flow.errorStatus && flow.errorTarget && <p dir="ltr"><code>HTTP {flow.errorStatus} · {flow.errorTarget}</code></p>}
       {flow.error === 'xiaomiNetFree' && <p><a href="https://netfree.link/quick-support" target="_blank" rel="noreferrer">תמיכת נטפרי</a></p>}</div>}
     {flow && (flow.phase === 'ready' || flow.phase === 'done') && <>
       {flow.restricted && <p className="muted">לחשבון יש גישה מוגבלת לחלק מהמכשירים המשותפים.</p>}
