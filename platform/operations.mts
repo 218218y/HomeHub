@@ -86,7 +86,10 @@ export async function operations(
     return mutate(entries => entries.map(entry => entry.id === id ? { ...entry, ...fields } : entry), terminal);
   }
   const flush = () => dirty || journalUnavailable || expiryUnavailable ? mutate(async entries => {
-    if (expiryUnavailable) await advanceExpiry(Date.now());
+    if (expiryUnavailable) {
+      try { await advanceExpiry(Date.now()); }
+      catch { /* Keep retrying the expiry checkpoint without interrupting the supervisor. */ }
+    }
     return entries;
   }, true) : Promise.resolve();
   await flush();

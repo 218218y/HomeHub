@@ -222,6 +222,8 @@ test('a checkpoint write failure keeps the journal intact and prevents dispatch'
   await fs.mkdir(checkpoint);
   await assert.rejects(journal.enqueue('backup', ['all'], requestIdAt(Date.now())));
   assert.equal(journal.status(), 'journalUnavailable');
+  await journal.flush();
+  assert.equal(journal.status(), 'journalUnavailable');
   await assert.rejects(fs.access(join(directory, 'operations.json')), { code: 'ENOENT' });
   await fs.rmdir(checkpoint);
   await journal.flush();
