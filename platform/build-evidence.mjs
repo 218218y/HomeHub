@@ -28,6 +28,21 @@ export async function sourceEvidence() {
 }
 
 const cases = JSON.parse(await fs.readFile(new URL('../scripts/test-suites.json', import.meta.url), 'utf8'));
+const pythonSuites = ['Python regression and frozen application build'];
+const componentSuites = {
+  platform: ['Node syntax', 'TypeScript strict check', 'Platform regression', 'Windows compilation and ffprobe smoke'],
+  hub: ['Node syntax', 'Hub TypeScript and frontend build'],
+  camera: ['Camera Node regression', 'Go device regression'],
+  dreame: ['Rust engine regression', 'Web browser regression'],
+  climate: pythonSuites,
+  lighting: pythonSuites,
+  switcher: pythonSuites,
+};
+
+export function buildSuites(component) {
+  if (!Object.hasOwn(componentSuites, component)) throw new Error('Unknown build evidence component.');
+  return [...componentSuites[component]];
+}
 
 export function validateTestReport(report, suite, version = process.version) {
   const counts = report?.counts;

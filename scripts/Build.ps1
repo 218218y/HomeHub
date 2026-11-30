@@ -153,14 +153,7 @@ foreach ($id in $components) {
             }
         }
         if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid build version for $id." }
-        $suites = switch ($id) {
-            'platform' { 'Node syntax'; 'TypeScript strict check'; 'Platform regression'; 'Windows compilation and ffprobe smoke' }
-            'hub' { 'Node syntax'; 'Hub TypeScript and frontend build' }
-            'camera' { 'Camera Node regression'; 'Go device regression' }
-            'dreame' { 'Rust engine regression'; 'Web browser regression' }
-            default { 'Python regression and frozen application build' }
-        }
-        & $NodeBinary "$root/platform/seal-build.mjs" $id $version $build $bundle $sourceEvidence @suites
+        & $NodeBinary "$root/platform/seal-build.mjs" $id $version $build $bundle $sourceEvidence
         CheckExit 'Package manifest'
         if ($certificate) { SignHomeHubDigest "$bundle/release.json" $certificate -ReleaseManifest }
         $releasePath = Join-Path $artifacts "$id-$build"

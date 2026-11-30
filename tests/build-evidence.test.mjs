@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import test from 'node:test';
-import { validateTestReport } from '../platform/build-evidence.mjs';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { sourceEvidence, validateTestReport } from '../platform/build-evidence.mjs';
+import { testWorkspace } from './workspace.mjs';
 
 function setupReport() {
   return { format: 2, tool: 'node:test', version: process.version, success: true, durationMs: 1.5,
@@ -24,4 +30,17 @@ test('release test evidence requires the suite identity, not just a matching tot
   assert.throws(() => validateTestReport({ ...report, passed: [['../tests/setup.test.mjs', report.passed[0][1]]] }, 'setup'), /Invalid Node test identity/);
   assert.throws(() => validateTestReport({ ...report, passed: [...report.passed, ...report.passed],
     counts: { ...report.counts, tests: 2, passed: 2 } }, 'setup'), /Duplicate Node test identity/);
+});
+
+test('a Python component manifest preserves a single test suite label', async t => {
+  const folder = await testWorkspace(t, 'build-evidence');
+  const bundle = join(folder, 'lighting');
+  const evidence = join(folder, 'source.json');
+  await mkdir(bundle);
+  await writeFile(join(bundle, 'fixture.txt'), 'test payload');
+  await writeFile(evidence, JSON.stringify(await sourceEvidence()));
+  const seal = fileURLToPath(new URL('../platform/seal-build.mjs', import.meta.url));
+  await promisify(execFile)(process.execPath, [seal, 'lighting', '0.2.1', 'a'.repeat(32), bundle, evidence]);
+  const manifest = JSON.parse(await readFile(join(bundle, 'release.json'), 'utf8'));
+  assert.deepEqual(manifest.verification.suites, ['Python regression and frozen application build']);
 });

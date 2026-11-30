@@ -1,15 +1,16 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { seal } from './integrity.mjs';
-import { sourceEvidence, testEvidence } from './build-evidence.mjs';
+import { buildSuites, sourceEvidence, testEvidence } from './build-evidence.mjs';
 
-const [id, version, buildId, target, evidenceFile, ...suites] = process.argv.slice(2);
+const [id, version, buildId, target, evidenceFile] = process.argv.slice(2);
+const suites = buildSuites(id);
 const registry = JSON.parse(await readFile(new URL('../config/apps.json', import.meta.url), 'utf8'));
 const dataSchema = registry.apps[id]?.dataSchema;
 if (id !== 'platform' && (!Number.isSafeInteger(dataSchema) || dataSchema < 1)) throw new Error('Missing component data schema');
 const recorded = JSON.parse(await readFile(evidenceFile, 'utf8'));
 const current = await sourceEvidence();
-if (!suites.length || JSON.stringify(current) !== JSON.stringify(recorded)) {
+if (JSON.stringify(current) !== JSON.stringify(recorded)) {
   throw new Error('The build and verification must use the same source snapshot.');
 }
 const verification = { format: 1, runId: buildId, status: 'passed', suites, sourceSha256: current.sourceSha256,
