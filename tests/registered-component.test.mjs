@@ -67,7 +67,8 @@ test('a registered synthetic component installs, updates, backs up, rolls back a
       const state = join(data, 'state.json');
       if (!existsSync(state)) writeFileSync(state, '{"value":"initial"}');
       const server = createServer((request, response) => response.writeHead(200, { 'Content-Type': 'application/json' })
-        .end(JSON.stringify({ service: 'fixture-device', version: '${version}', processId: process.pid })));
+        .end(JSON.stringify({ service: 'fixture-device', version: '${version}', processId: process.pid,
+          preflight: process.env.HOMEHUB_PREFLIGHT === '1' })));
       server.listen(port, '127.0.0.1');
       setInterval(() => { if (process.env.HOMEHUB_STOP_FILE && existsSync(process.env.HOMEHUB_STOP_FILE)) server.close(() => process.exit()); }, 100);
     `);
