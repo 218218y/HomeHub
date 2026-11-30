@@ -3,5 +3,5 @@
   "internalSha256": "cf42f2aa292853ca635bb326e15c9767ca16d9c6a9c26fa1723c76e3520297b3",
   "archiveSha256": "547d717ddacd5ab1e4271d0cd9fa5804343efdd2971b693c5f53367c586903e5",
   "go": "1.26.0",
-  "go2rtc": "1.9.15"
+  "go2rtc": "1.10.0"
 }
