@@ -18,6 +18,14 @@ async function snapshotDatabase(source, destination) {
   const database = new DatabaseSync(source, { readOnly: true, timeout: 5000 });
   try { await backup(database, destination); }
   finally { database.close(); }
+  // The backup API copies WAL mode from the source. Normalize only the staged
+  // copy so integrity checks and portable archives need no WAL or SHM files.
+  const staged = new DatabaseSync(destination, { timeout: 5000 });
+  try {
+    if (staged.prepare('PRAGMA journal_mode=DELETE').get()?.journal_mode !== 'delete') {
+      throw new Error('SQLite snapshot could not leave WAL mode');
+    }
+  } finally { staged.close(); }
   if (!databaseOk(destination)) throw new Error('SQLite integrity check failed');
 }
 

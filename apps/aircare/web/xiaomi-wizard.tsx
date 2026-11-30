@@ -106,13 +106,18 @@ export function XiaomiWizard({ close, manual, imported }: { close: () => void; m
     {flow?.phase === 'failed' && <p role="alert">{flow.error ? problems[flow.error] ?? 'ההתחברות נכשלה.' : 'ההתחברות נכשלה.'}</p>}
     {flow && (flow.phase === 'ready' || flow.phase === 'done') && <>
       {flow.restricted && <p className="muted">לחשבון יש גישה מוגבלת לחלק מהמכשירים המשותפים.</p>}
-      {flow.devices.length ? <fieldset className="xiaomi-list"><legend>בחירת מטהרים</legend>{flow.devices.map(item => <label key={item.key} className="xiaomi-device">
+      {flow.devices.length ? <fieldset className="xiaomi-list"><legend>בחירת מטהרים</legend>{flow.devices.map(item => {
+        const result = flow.results.find(row => row.key === item.key);
+        const status = result ? outcomes[result.code] : !item.selectable && (item.availability === 'reachable' || item.availability === 'offline')
+          ? 'אין הרשאה מקומית זמינה בחשבון' : statuses[item.availability];
+        return <label key={item.key} className="xiaomi-device">
         <input type="checkbox" checked={selected.includes(item.key)} disabled={operation.busy || !item.selectable || selected.length === 16 && !selected.includes(item.key)}
           onChange={event => { const checked = event.target.checked; select(old => checked ? [...old, item.key] : old.filter(key => key !== item.key)); }} />
         <span><strong>{item.name}</strong>{item.room && <span className="muted"> · {item.room}</span>}
           <small><bdi>{item.model}</bdi>{item.shared && ' · משותף'}{item.registered && ' · נוסף בעבר'}</small>
-          <small>{item.selectable ? statuses[item.availability] : item.availability === 'reachable' ? 'אין הרשאה מקומית זמינה בחשבון' : statuses[item.availability]}</small></span>
-      </label>)}</fieldset> : <p>לא נמצאו מטהרים נתמכים באזור הזה. אפשר לבחור אזור אחר לאחר ניתוק החשבון.</p>}
+          <small>{status ?? 'הייבוא לא הושלם'}</small></span>
+      </label>;
+      })}</fieldset> : <p>לא נמצאו מטהרים נתמכים באזור הזה. אפשר לבחור אזור אחר לאחר ניתוק החשבון.</p>}
       {flow.results.length > 0 && <ul className="xiaomi-results" aria-label="תוצאות הייבוא">{flow.results.map(item => <li key={item.key}>
         <strong>{item.name}</strong> · {outcomes[item.code] ?? 'הייבוא לא הושלם'}
       </li>)}</ul>}

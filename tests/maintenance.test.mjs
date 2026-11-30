@@ -307,6 +307,26 @@ test('encrypted export authenticates the archive and imports only complete backu
   await assert.rejects(importBackup(archive, imported, passphrase), /already exists/);
 });
 
+test('SQLite snapshots preserve committed WAL writes in one portable database', async t => {
+  const folder = await testWorkspace(t, 'sqlite-snapshot');
+  const source = join(folder, 'source');
+  const target = join(folder, 'target');
+  const layout = { database: 'state.sqlite3' };
+  await fs.mkdir(source);
+  const original = new DatabaseSync(join(source, layout.database));
+  try {
+    original.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE samples (value INTEGER); INSERT INTO samples VALUES (17)");
+    assert.ok((await fs.stat(join(source, layout.database + '-wal'))).size > 0);
+    await snapshotData(layout, source, target);
+    await validateSnapshot(layout, target);
+    assert.deepEqual(await fs.readdir(target), [layout.database]);
+    const staged = new DatabaseSync(join(target, layout.database), { readOnly: true });
+    try { assert.equal(staged.prepare('SELECT value FROM samples').get().value, 17); }
+    finally { staged.close(); }
+    assert.equal(original.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
+  } finally { original.close(); }
+});
+
 test('snapshot retries a mid-copy edit and refuses to publish a persistently changing tree', async t => {
   const root = await testWorkspace(t, 'maintenance');
   const source = join(root, 'data');
