@@ -508,11 +508,36 @@ function EnableHomeHubBootStartup {
         throw 'Windows did not apply the expected HomeHub boot startup settings.'
     }
 }
+function ExpandPinnedGo2RtcArchive([string]$Archive, [string]$Destination, $Engine) {
+    $asset = $Engine.windowsArchive
+    if (!$asset -or $asset.entry -cnotmatch '^[A-Za-z0-9_-]+\.exe$' -or
+        $asset.sha256 -cnotmatch '^[a-f0-9]{64}$' -or $Engine.sha256 -cnotmatch '^[a-f0-9]{64}$') {
+        throw 'The Windows go2rtc archive pin is missing or invalid.'
+    }
+    if ((FileDigest $Archive) -ne $asset.sha256) { throw 'Downloaded go2rtc archive does not match its pinned SHA-256.' }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::OpenRead($Archive)
+    try {
+        $entries = @($zip.Entries | Where-Object { $_.FullName -ceq $asset.entry })
+        if ($entries.Count -ne 1) { throw 'The pinned go2rtc executable is missing or duplicated in the archive.' }
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0], $Destination, $true)
+    } finally { $zip.Dispose() }
+    if ((FileDigest $Destination) -ne $Engine.sha256) { throw 'Downloaded go2rtc executable does not match its pinned SHA-256.' }
+}
+
 function EnableHomeHubCameraNetwork {
     VerifyPlatform $Platform | Out-Null
     $settings = Get-Content -LiteralPath "$Platform/apps.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-    $digest = $settings.go2rtc.sha256
-    if ($digest -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid go2rtc pin.' }
+    $stateFile = Join-Path $DataRoot 'state/camera.json'
+    if (!(Test-Path -LiteralPath $stateFile -PathType Leaf)) { throw 'Install and start the camera component first.' }
+    $buildId = (Get-Content -LiteralPath $stateFile -Raw -Encoding UTF8 | ConvertFrom-Json).active.buildId
+    if ($buildId -cnotmatch '^[a-f0-9]{32}$') { throw 'Invalid Camera build ID.' }
+    $releaseDirectory = Join-Path $InstallRoot "releases/camera/$buildId"
+    & $Node --no-warnings "$Platform/verify-package.mjs" $releaseDirectory camera | Out-Null
+    if ($LASTEXITCODE) { throw 'Camera package verification failed.' }
+    $digest = (FileDigest (Join-Path $releaseDirectory 'go2rtc.exe')).ToLowerInvariant()
+    $pins = @($settings.go2rtc.sha256) + @($settings.go2rtc.compatible | ForEach-Object sha256)
+    if ($digest -cnotmatch '^[a-f0-9]{64}$' -or $digest -cnotin $pins) { throw 'The active Camera package does not contain a pinned go2rtc executable.' }
     $engine = Join-Path $InstallRoot "tools/go2rtc/$digest/go2rtc.exe"
     if (!(Test-Path -LiteralPath $engine -PathType Leaf) -or (FileDigest $engine) -ne $digest) {
         throw 'Install and start the camera component first.'

@@ -21,11 +21,15 @@ export interface RuntimeComponent extends ComponentSchema {
   build?: { script: string; versionModule: string };
 }
 
-export interface Engine {
+export interface EnginePin {
   version: string;
   sha256: string;
+}
+
+export interface Engine extends EnginePin {
   entry: string;
   executable?: string;
+  compatible?: EnginePin[];
 }
 
 export interface Registry {
@@ -52,6 +56,12 @@ export function componentPort(registry: Registry, id: ComponentId): number {
   const port = Object.hasOwn(registry.ports, id) && registry.ports[id];
   if (!port) throw new Error('Missing component port');
   return port;
+}
+
+export function cameraEnginePin(engine: Engine, digest: string): EnginePin {
+  const pin = [engine, ...(engine.compatible ?? [])].find(candidate => candidate.sha256 === digest);
+  if (!pin) throw new Error('Camera package contains an unrecognized go2rtc executable');
+  return { version: pin.version, sha256: pin.sha256 };
 }
 
 const route = (value: unknown) => typeof value === 'string' && /^\/(?!\/)[a-zA-Z0-9/_-]*$/.test(value);
@@ -87,6 +97,12 @@ export function runtimeRegistry(defaults: unknown, settings: unknown): Registry 
   const { apps, go2rtc } = defaults;
   const entry = go2rtc.entry;
   if (!filename(entry)) throw new Error('Invalid runtime manifest');
+  const compatible = go2rtc.compatible === undefined ? [] : go2rtc.compatible;
+  if (!Array.isArray(compatible) || compatible.length > 8 || !compatible.every(tool) ||
+      new Set([go2rtc.sha256, ...compatible.map(item => item.sha256)]).size !== compatible.length + 1 ||
+      new Set([go2rtc.version, ...compatible.map(item => item.version)]).size !== compatible.length + 1) {
+    throw new Error('Invalid go2rtc compatibility pins');
+  }
   if (!isObject(apps) || !component(apps.hub) || !component(apps.camera) ||
       Object.entries(apps).some(([id, spec]) => !isComponentId(id) || !component(spec))) throw new Error('Invalid component data manifest');
   if (!isObject(settings) || Object.keys(settings).some(key => key !== 'ports' && key !== 'go2rtcExecutable')) {
@@ -105,5 +121,6 @@ export function runtimeRegistry(defaults: unknown, settings: unknown): Registry 
   // Both maps have been checked for every key in the runtime contract.
   return { apiVersion: 1, node: defaults.node, ports: ports as Registry['ports'],
     apps: apps as Registry['apps'], go2rtc: { version: go2rtc.version, sha256: go2rtc.sha256, entry,
+      ...(compatible.length && { compatible }),
       ...(executable && { executable }) } };
 }

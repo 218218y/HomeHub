@@ -90,7 +90,8 @@ async function doctor() {
     .then(() => true, () => false);
   return {
     apiVersion: 1, supervisor: Boolean(live), components: diagnostics,
-    go2rtc: { version: go2rtc.version, port: ports.go2rtc,
+    go2rtc: { version: live?.apps.find(app => app.id === 'camera')?.dependency?.version ?? null,
+      defaultVersion: go2rtc.version, port: ports.go2rtc,
       status: live?.apps.find(app => app.id === 'camera')?.dependency || null,
       listeners: rows.filter(row => [ports.go2rtc, ports.rtsp, ports.webrtc].includes(row.port))
         .map(row => ({ port: row.port, transport: row.protocol, loopback: row.loopback, processId: row.pid })),

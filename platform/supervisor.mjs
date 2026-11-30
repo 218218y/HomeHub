@@ -116,7 +116,7 @@ async function describe(id, rows) {
     ...(trial && { trialVerification: trialChecks.get(id) ?? 'pending' }),
     desired, processId, active, previous: previous || null, startedAt: group?.startedAt || null,
     ...(id === 'camera' && { dependency: { id: 'go2rtc', port: registry.ports.go2rtc,
-      version: registry.go2rtc.version, processId: alive(group?.engine) ? group.engine.pid : null,
+      version: group?.engineVersion ?? null, processId: alive(group?.engine) ? group.engine.pid : null,
       ready: Boolean(engineReady && alive(group?.engine)) } }),
   };
 }

@@ -12,6 +12,15 @@ const origin = 'http://' + host + ':' + port;
 const engine = 'http://127.0.0.1:' + Number(process.env.CAMERA_GO2RTC_PORT || 38736);
 const home = 'http://127.0.0.1:' + Number(process.env.HOMEHUB_PORT || 38732);
 const version = process.env.HOMEHUB_RELEASE_VERSION || '1.0.0';
+const engineVersion = await readFile(new URL('./release.json', import.meta.url), 'utf8').then(text => {
+  const expected = JSON.parse(text).go2rtcVersion;
+  if (expected === undefined) return null;
+  if (typeof expected !== 'string' || !/^\d+\.\d+\.\d+$/.test(expected)) throw new Error('Invalid Camera engine version in release manifest');
+  return expected;
+}, error => {
+  if (error.code !== 'ENOENT') throw error;
+  return null;
+});
 const assets = new Map([
   ['/cameras/', ['cameras.html', 'text/html']],
   ['/cameras/recordings/', ['recordings.html', 'text/html']],
@@ -84,8 +93,9 @@ async function serviceHealth() {
       .then(list => Boolean(list && typeof list === 'object' && !Array.isArray(list)), () => false),
     deviceService.health(),
   ]);
-  const ready = go2rtc.available && streamsReadable && device.available && device.manifestVerified;
-  const degradation = device.addressRecoveryIssue ?? device.addressSettingsIssue ??
+  const versionMatches = engineVersion === null || go2rtc.version?.replace(/^v/, '') === engineVersion;
+  const ready = go2rtc.available && versionMatches && streamsReadable && device.available && device.manifestVerified;
+  const degradation = go2rtc.available && !versionMatches ? 'engineVersionMismatch' : device.addressRecoveryIssue ?? device.addressSettingsIssue ??
     (device.addressRecoveryOrphans ? 'addressRecoveryOrphaned' : device.addressRecoveryPending ? 'addressRecoveryPending' :
       device.archiveCache.failedDeletions ? 'archiveCacheCleanupPending' : null);
   return { service: 'camera-hub', version, processId: process.pid, ready, status: ready && !degradation ? 'ready' : 'degraded', degradation,

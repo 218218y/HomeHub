@@ -15,7 +15,7 @@ import { requireDataSchema } from './data-schema.mts';
 import type { HealthObservation, PortListener } from './health-monitor.mts';
 import type { ReleaseIdentity } from './release-contract.mts';
 import type { ComponentId, Engine, Registry } from './runtime-contract.mts';
-import { componentPort, componentSpec } from './runtime-contract.mts';
+import { cameraEnginePin, componentPort, componentSpec } from './runtime-contract.mts';
 
 const exec = promisify(execFile);
 let readingPorts: Promise<PortListener[]> | null;
@@ -24,6 +24,7 @@ type ManagedProcess = ChildProcess & { launchError?: string };
 type Group = {
   app: ManagedProcess;
   engine?: ManagedProcess;
+  engineVersion?: string;
   dataDir: string;
   release: ReleaseIdentity;
   offline: boolean;
@@ -81,19 +82,24 @@ function launch(executable: string, args: readonly string[], env: NodeJS.Process
 }
 
 async function engineExecutable(spec: Engine, releaseDir: string) {
-  const managed = join(install, 'tools', 'go2rtc', spec.sha256, spec.entry);
-  const executable = spec.executable || managed;
-  if (!spec.executable && !await exists(managed)) {
+  const source = join(releaseDir, spec.entry);
+  const pin = cameraEnginePin(spec, await sha256(source));
+  if (spec.executable) {
+    const override = cameraEnginePin(spec, await sha256(spec.executable));
+    if (override.sha256 === pin.sha256) return { path: spec.executable, pin };
+  }
+  const managed = join(install, 'tools', 'go2rtc', pin.sha256, spec.entry);
+  if (!await exists(managed)) {
     const temporary = managed + '.' + crypto.randomUUID() + '.tmp';
     await fs.mkdir(dirname(managed), { recursive: true });
     try {
-      await fs.copyFile(join(releaseDir, spec.entry), temporary);
-      if (await sha256(temporary) !== spec.sha256) throw new Error('Engine digest differs from the pinned release');
+      await fs.copyFile(source, temporary);
+      if (await sha256(temporary) !== pin.sha256) throw new Error('Engine digest differs from the pinned release');
       await fs.rename(temporary, managed);
     } finally { await fs.rm(temporary, { force: true }); }
   }
-  if (await sha256(executable) !== spec.sha256) throw new Error('Engine digest differs from the pinned release');
-  return executable;
+  if (await sha256(managed) !== pin.sha256) throw new Error('Engine digest differs from the pinned release');
+  return { path: managed, pin };
 }
 
 export async function stopGroup(id: ComponentId, group: Group | undefined) {
@@ -155,7 +161,8 @@ export async function startGroup(id: ComponentId, registry: Registry, release: R
     // Use only the loopback listener config in preflight. The copied YAML is read
     // by the offline inventory validator, separate from the running go2rtc engine.
     const engineArgs = group.offline ? ['-c', localConfig] : ['-c', config, '-c', localConfig];
-    group.engine = launch(executable, engineArgs, env, dataDir, 'go2rtc', release.buildId, preflight);
+    group.engineVersion = executable.pin.version;
+    group.engine = launch(executable.path, engineArgs, env, dataDir, 'go2rtc', release.buildId, preflight);
   } else if (id === 'dreame') {
     Object.assign(env, { DREAME_PORT: port, DREAME_DATA_DIR: dataDir, DREAME_WEB_DIR: join(directory, 'dist') });
   } else if (id === 'hub') {
@@ -179,7 +186,7 @@ export async function startGroup(id: ComponentId, registry: Registry, release: R
 }
 
 export async function health(id: ComponentId, registry: Registry, group: Group, rows: readonly PortListener[]): Promise<HealthObservation> {
-  const { ports, go2rtc } = registry;
+  const { ports } = registry;
   const spec = componentSpec(registry, id);
   const port = componentPort(registry, id);
   if (portOwnership(rows, port, group.app.pid ?? null) !== 'owned') return { live: false, ready: false, reason: 'listenerNotOwned' };
@@ -191,7 +198,7 @@ export async function health(id: ComponentId, registry: Registry, group: Group, 
         engineBindings.every(row => row.pid === group.engine?.pid && row.loopback === true)) {
       const result = await probe(ports.go2rtc, '/api').catch(() => null);
       engine = Boolean(result?.ok && typeof result.json.version === 'string' &&
-        result.json.version.replace(/^v/, '') === go2rtc.version);
+        result.json.version.replace(/^v/, '') === group.engineVersion);
       engineFailure = 'engineUnresponsive';
     } else {
       engine = false;

@@ -11,7 +11,7 @@ import { exportBackup, importBackup } from '../platform/backup-export.mjs';
 import { seal } from '../platform/integrity.mjs';
 import { operations } from '../platform/operations.mts';
 import { isBackupManifest } from '../platform/backup-contract.mts';
-import { runtimeRegistry } from '../platform/runtime-contract.mts';
+import { cameraEnginePin, runtimeRegistry } from '../platform/runtime-contract.mts';
 import { maintenanceRequest } from '../platform/supervisor-policy.mts';
 import { snapshotData, validateSnapshot } from '../platform/data.mjs';
 import { dataMigrations, validatorFor } from '../platform/data-migrations.mts';
@@ -91,6 +91,17 @@ test('Platform validates runtime registration, maintenance eligibility and histo
   assert.deepEqual(maintenanceRequest(['restore', 'dreame', id, id], true),
     { action: 'restore', args: ['dreame', id], requestId: id });
   assert.throws(() => maintenanceRequest(['restore', 'hub', id, id], true), /Invalid/);
+});
+
+test('Camera rollback resolves the engine from the executable bundled in that package', () => {
+  const current = runtimeRegistry(registry, {}).go2rtc;
+  const previous = current.compatible[0];
+  assert.deepEqual(cameraEnginePin(current, registry.go2rtc.sha256), { version: '1.10.0', sha256: registry.go2rtc.sha256 });
+  assert.deepEqual(cameraEnginePin(current, previous.sha256), previous);
+  assert.equal(previous.version, '1.9.15');
+  assert.throws(() => cameraEnginePin(current, '0'.repeat(64)), /unrecognized go2rtc/);
+  const conflicting = { ...registry, go2rtc: { ...registry.go2rtc, compatible: [{ ...previous, sha256: current.sha256 }] } };
+  assert.throws(() => runtimeRegistry(conflicting, {}), /compatibility pins/);
 });
 
 test('Platform validates release metadata and the active generation schema before using them', async t => {

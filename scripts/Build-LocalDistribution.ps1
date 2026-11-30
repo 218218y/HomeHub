@@ -100,14 +100,7 @@ try {
             $archive = "$cachedGo.zip"
             try {
                 Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/AlexxIT/go2rtc/releases/download/v$($registry.go2rtc.version)/go2rtc_win64.zip" -OutFile $archive -TimeoutSec 120
-                Add-Type -AssemblyName System.IO.Compression.FileSystem
-                $zip = [IO.Compression.ZipFile]::OpenRead($archive)
-                try {
-                    $entry = $zip.GetEntry($registry.go2rtc.entry)
-                    if (!$entry) { throw 'The go2rtc archive is missing the executable.' }
-                    [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, "$cachedGo.download", $true)
-                } finally { $zip.Dispose() }
-                if ((FileDigest "$cachedGo.download") -ne $registry.go2rtc.sha256) { throw 'Downloaded go2rtc does not match the pinned SHA-256.' }
+                ExpandPinnedGo2RtcArchive $archive "$cachedGo.download" $registry.go2rtc
                 Move-Item -LiteralPath "$cachedGo.download" -Destination $cachedGo -Force
                 $Go2RtcBinary = $cachedGo
             } finally { [IO.File]::Delete($archive); [IO.File]::Delete("$cachedGo.download") }

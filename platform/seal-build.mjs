@@ -20,6 +20,7 @@ await seal(target, {
   id, version, buildId, apiVersion: 1, builtAt: new Date().toISOString(), testsPassed: verification.status === 'passed',
   commit: current.commit, dirty: current.dirty, verification,
   ...(id === 'platform' && { platformActivation: 1, offlineComponentTrial: 1, encryptedBackups: 1 }),
+  ...(id === 'camera' && { go2rtcVersion: registry.go2rtc.version }),
   ...(id !== 'platform' && { offlinePreflight: 1, gracefulStop: 1, dataSchema }),
   ...(registry.apps[id]?.gateway === true && { gatewayPath: 1 }),
 });
