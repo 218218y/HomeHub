@@ -62,3 +62,30 @@ test('distribution source evidence requires every passing CI lane and report fro
   await writeFile(file, JSON.stringify({ ...report, reports: report.reports.slice(1) }));
   await assert.rejects(qualityEvidence(file, commit), /required reports/);
 });
+
+test('Go license paths retain Unicode in Windows PowerShell with a legacy console code page', {
+  skip: process.platform !== 'win32', timeout: 15000,
+}, async t => {
+  const folder = await testWorkspace(t, 'build-evidence');
+  const name = 'רישיון Go';
+  const module = join(folder, name);
+  await mkdir(module);
+  await writeFile(join(module, 'go.mod'), 'module example.invalid/license\n\ngo 1.23.0\n');
+  await writeFile(join(module, 'LICENSE'), 'license fixture');
+  await writeFile(join(folder, 'go.mod'), 'module example.invalid/fixture\n\ngo 1.23.0\n' +
+    `\nrequire example.invalid/license v1.0.0\nreplace example.invalid/license => "./${name}"\n`);
+  const script = join(folder, 'license-test.ps1');
+  await writeFile(script, [
+    "$ErrorActionPreference = 'Stop'",
+    '[Console]::OutputEncoding = [Text.Encoding]::GetEncoding(437)',
+    '. $env:HOMEHUB_TEST_GO_HELPER',
+    "$resolved = Get-GoModuleDirectory -WorkingDirectory $PSScriptRoot -Module 'example.invalid/license'",
+    "if ($resolved -cne $env:HOMEHUB_TEST_GO_MODULE -or (Get-Content -LiteralPath (Join-Path $resolved 'LICENSE') -Raw) -ne 'license fixture') { throw 'Wrong module license path.' }",
+    "if ([Console]::OutputEncoding.CodePage -ne 437) { throw 'The console code page changed.' }",
+  ].join('\n'));
+  await promisify(execFile)('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', script], {
+    cwd: folder, windowsHide: true, env: { ...process.env, GOWORK: 'off', GOPROXY: 'off',
+      HOMEHUB_TEST_GO_HELPER: fileURLToPath(new URL('../apps/camera/build/Get-GoModuleDirectory.ps1', import.meta.url)),
+      HOMEHUB_TEST_GO_MODULE: module },
+  });
+});

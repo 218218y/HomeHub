@@ -18,7 +18,7 @@
     "tests/release-store.test.mjs": [],
     "tests/updater-source.test.mjs": [],
     "tests/workspace-storage.test.mjs": [],
-    "tests/build-evidence.test.mjs": []
+    "tests/build-evidence.test.mjs": ["Go license paths retain Unicode in Windows PowerShell with a legacy console code page"]
   },
   "camera": {
     "apps/camera/tests/archive-files.test.mjs": ["a failed eviction stays charged until a later removal succeeds", "spools downloads above 16 MiB, retains earlier clips, and removes cancelled files"],

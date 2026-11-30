@@ -58,6 +58,10 @@ test('changed updates compare committed source with each installed build', {
   await file(cameraPackage, 'package configprofile\n');
   assert.deepEqual(await affected('-Since', current), ['platform', 'camera']);
   await fs.unlink(cameraPackage);
+  const goModuleLookup = join(root, 'apps', 'camera', 'build', 'Get-GoModuleDirectory.ps1');
+  await file(goModuleLookup, 'function Get-GoModuleDirectory {}');
+  assert.deepEqual(await affected('-Since', current), ['platform', 'camera']);
+  await fs.unlink(goModuleLookup);
   await file(join(root, 'shared', 'node', 'camera-persistence.mts'), 'export {};');
   assert.deepEqual(await affected('-Since', current), ['platform', 'hub', 'camera']);
   await fs.unlink(join(root, 'shared', 'node', 'camera-persistence.mts'));

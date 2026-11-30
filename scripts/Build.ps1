@@ -51,6 +51,8 @@ foreach ($id in $components) {
         $version = '1.0.0'
         switch ($id) {
             'platform' {
+                $cameraBuild = Join-Path $root 'apps/camera/build'
+                . "$cameraBuild/Get-GoModuleDirectory.ps1"
                 & "$PSScriptRoot/Test.ps1" -Component platform -NodeBinary $NodeBinary -ReportPath "$bundle/test-results.json"
                 if (($nodeVersion -ne $registry.node.version) -or
                     ((FileDigest $NodeBinary) -ne $registry.node.sha256)) {
@@ -62,10 +64,9 @@ foreach ($id in $components) {
                 Copy-Item -LiteralPath "$root/shared/node/atomic-json.mjs" -Destination $bundle -Force
                 Copy-Item -LiteralPath "$root/shared/node/camera-persistence.mts" -Destination "$bundle/camera-data-contract.mts" -Force
                 $cameraValidator = Join-Path $bundle 'camera-config.exe'
-                & go -C "$root/apps/camera/build" build -mod=readonly -trimpath -buildvcs=false -o $cameraValidator ./config-check
+                & go -C $cameraBuild build -mod=readonly -trimpath -buildvcs=false -o $cameraValidator ./config-check
                 CheckExit 'Camera configuration validator build'
-                $yamlModule = & go -C "$root/apps/camera/build" list -m -f '{{.Dir}}' gopkg.in/yaml.v3
-                CheckExit 'Camera configuration parser license'
+                $yamlModule = Get-GoModuleDirectory -WorkingDirectory $cameraBuild -Module 'gopkg.in/yaml.v3'
                 Copy-Item -LiteralPath (Join-Path $yamlModule 'LICENSE') -Destination "$bundle/yaml-LICENSE.txt"
                 Copy-Item -LiteralPath "$root/config/apps.json","$root/scripts/Watch.ps1","$root/shared/licenses/node-LICENSE.txt" -Destination $bundle
                 & "$root/windows/Build.ps1" -OutputDirectory $bundle

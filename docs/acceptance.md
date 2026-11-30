@@ -43,11 +43,14 @@ $go2rtc = 'C:\go2rtc_win64\go2rtc.exe'
 if ($LASTEXITCODE) { throw 'CI evidence does not match this checkout.' }
 ```
 
-לבניית חבילת בדיקה מקומית עבור התקנת פיתוח מבודדת הריצו את שתי הפקודות הבאות. ההתקנה הפעילה נשארת זמינה בזמן הבנייה.
+לבניית חבילת בדיקה מקומית עבור התקנת פיתוח מבודדת הדביקו את הבלוק הבא בשלמותו. האריזה מתחילה רק אם הבנייה הסתיימה בהצלחה. ההתקנה הפעילה נשארת זמינה בזמן הבנייה.
 
 ```powershell
-.\scripts\Build.ps1 -Component all -NodeBinary $node -Go2RtcBinary $go2rtc
-.\scripts\Package.ps1 -QualityReport $receipt
+& {
+    $ErrorActionPreference = 'Stop'
+    .\scripts\Build.ps1 -Component all -NodeBinary $node -Go2RtcBinary $go2rtc
+    .\scripts\Package.ps1 -QualityReport $receipt
+}
 ```
 
 לבניית מועמדת חתומה הריצו את `Release.ps1` ממחשב מורשה שבו תעודת חתימת הקוד זמינה ב־`Cert:/CurrentUser/My` ו־Windows Sandbox זמין לבדיקה. משתני הסביבה בדוגמה הם טביעת SHA‑1 שבוחרת את תעודת החתימה וכתובת שרת חותמת הזמן של המפרסם. התקנת היעד משתמשת בטביעת SHA‑256 של המפרסם לפי נוהל האמון.
@@ -57,7 +60,7 @@ if ($LASTEXITCODE) { throw 'CI evidence does not match this checkout.' }
   -SigningThumbprint $env:HOMEHUB_SIGNING_THUMBPRINT -TimestampServer $env:HOMEHUB_TIMESTAMP_SERVER
 ```
 
-ההפצה יוצרת בתיקיית `artifacts` את `HomeHub-Windows-x64-<build>.zip`, קובץ `.sha256` ותיקייה באותו שם עם `HomeHub-Setup.exe`, גיבוב ודוח המתקין. להפצה חתומה נוסף `zip.p7s`. השוו את `Get-FileHash -Algorithm SHA256` לשני קובצי `.sha256`. בתוך ה־ZIP, `HomeHub/build-verification.json` מקשר את שבעת המניפסטים, בדיקות מחזור החיים ודוח `source-ci.json` לאותו מקור. `setup-verification.json` מקשר את גיבובי ה־ZIP והמתקין לבדיקות Setup ולמצבי החתימה ובדיקת Windows נקי. [מסלולי CI לפי מקור](https://github.com/218218y/HomeHub/actions/workflows/windows-quality.yml)
+האריזה מדפיסה את הנתיב המלא של ה־ZIP ואת הנתיב המלא של `HomeHub-Setup.exe` בשתי השורות האחרונות. שניהם נמצאים תחת `artifacts` לצד קובצי `.sha256`. להפצה חתומה נוסף `zip.p7s`. השוו את `Get-FileHash -Algorithm SHA256` לשני קובצי `.sha256`. בתוך ה־ZIP, `HomeHub/build-verification.json` מקשר את שבעת המניפסטים, בדיקות מחזור החיים ודוח `source-ci.json` לאותו מקור. `setup-verification.json` מקשר את גיבובי ה־ZIP והמתקין לבדיקות Setup ולמצבי החתימה ובדיקת Windows נקי. [מסלולי CI לפי מקור](https://github.com/218218y/HomeHub/actions/workflows/windows-quality.yml)
 
 בנייה מלאה עוברת על שבע חבילות וכוללת אריזת יישומי Python, הידור Rust ו־Go, ובדיקות בכל רכיב. האריזה מריצה בנפרד מחזור חיים ותרחישי מתקין על החבילה המדויקת. עדכון בפועל גם מאמת את החבילה, מכין דורות נתונים ומפעיל בדיקת מוכנות לפני המעבר. את משך הבנייה והעדכון רושמים בנפרד כדי לזהות אם ההמתנה שייכת לקומפילציה, לאריזה או לניסוי ההפעלה.
 

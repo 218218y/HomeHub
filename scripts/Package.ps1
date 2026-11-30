@@ -19,7 +19,15 @@ $certificate = $null
 $publisherPin = $null
 $componentSignatures = @{}
 $components = [ordered]@{}
+$strictSource = [bool]($SigningThumbprint -or $QualityReport)
+$expectedCommit = $null
 $productionSource = $null
+if ($strictSource) {
+    $expectedCommit = & git -C $RootDirectory rev-parse HEAD
+    if ($LASTEXITCODE -or $expectedCommit -cnotmatch '^[a-f0-9]{40}$') {
+        throw 'Could not identify the source checkout for this distribution.'
+    }
+}
 if ($SigningThumbprint) {
     $certificate = Get-Item -LiteralPath "Cert:/CurrentUser/My/$SigningThumbprint"
     if (!$certificate.HasPrivateKey) { throw 'The signing certificate has no private key.' }
@@ -37,12 +45,15 @@ try {
             Copy-Item -LiteralPath $package -Destination "$bundle/artifacts" -Recurse
             [IO.File]::WriteAllText("$bundle/artifacts/$id.latest", $name)
             $manifest = Get-Content -LiteralPath "$bundle/artifacts/$name/release.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($strictSource -and $manifest.commit -cne $expectedCommit) {
+                throw "The latest $id package is from commit $($manifest.commit), but this checkout is $expectedCommit. Finish Build.ps1 -Component all before packaging."
+            }
             $evidence = $manifest.verification
             if ($manifest.testsPassed -ne $true -or $evidence.format -ne 1 -or $evidence.status -ne 'passed' -or
                 $evidence.runId -cne $manifest.buildId -or $evidence.sourceSha256 -cnotmatch '^[a-f0-9]{64}$' -or !$evidence.suites.Count) {
                 throw "Build and test $id with source verification before packaging it."
             }
-            if ($certificate -or $QualityReport) {
+            if ($strictSource) {
                 $origin = $manifest.commit + '/' + $evidence.sourceSha256
                 if ($manifest.dirty -or ($productionSource -and $origin -cne $productionSource)) {
                     throw 'Release evidence requires component builds from the same clean checkout.'
@@ -82,7 +93,7 @@ try {
     & $verifyNode $evidenceTool $sourceSnapshot
     if ($LASTEXITCODE) { throw 'Could not capture the distribution source.' }
     $installerSource = Get-Content -LiteralPath $sourceSnapshot -Raw -Encoding UTF8 | ConvertFrom-Json
-    if (($certificate -or $QualityReport) -and ($installerSource.dirty -or
+    if ($strictSource -and ($installerSource.dirty -or
         "$($installerSource.commit)/$($installerSource.sourceSha256)" -cne $productionSource)) {
         throw 'The installer and component packages require the same clean checkout.'
     }

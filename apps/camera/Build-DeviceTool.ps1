@@ -14,6 +14,7 @@ $previous = Join-Path $runtime 'camera-device.previous.exe'
 $metadata = Join-Path $runtime 'camera-device.json'
 $previousMetadata = Join-Path $runtime 'camera-device.previous.json'
 $build = Join-Path $PSScriptRoot 'build'
+. "$build/Get-GoModuleDirectory.ps1"
 $pin = Get-Content -LiteralPath (Join-Path $build 'bridge-source.json') -Raw | ConvertFrom-Json
 $stage = Join-Path $runtime ('build-' + [guid]::NewGuid().ToString('N'))
 $commandDirectory = Join-Path $stage 'cmd\camera-hub'
@@ -146,8 +147,7 @@ try {
         if ($TestOnly) { return }
         & go build -mod=readonly -trimpath -buildvcs=false -o 'camera-device.exe' ./cmd/camera-hub
         if ($LASTEXITCODE -ne 0) { throw 'Could not build the camera device tool.' }
-        $go2rtcModule = & go list -m -f '{{.Dir}}' github.com/AlexxIT/go2rtc
-        if ($LASTEXITCODE -ne 0) { throw 'Could not find the go2rtc license.' }
+        $go2rtcModule = Get-GoModuleDirectory -WorkingDirectory $stage -Module 'github.com/AlexxIT/go2rtc'
         $goVersion = (& go version) -replace '^go version ', ''
     } finally {
         $env:CGO_ENABLED = $previousCgo
