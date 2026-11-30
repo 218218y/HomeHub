@@ -8,6 +8,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 from fastapi.testclient import TestClient
@@ -125,6 +126,15 @@ class CloudTests(unittest.IsolatedAsyncioTestCase):
         challenge = XiaomiCloud(httpx.MockTransport(lambda _: httpx.Response(200, json={"notificationUrl": "https://account.xiaomi.com/identity/list"})))
         with self.assertRaisesRegex(CloudError, "xiaomiVerification"):
             await challenge.confirm(Login(PNG, POLL, 120))
+
+    async def test_distinguishes_http_418_on_a_verified_filtered_connection(self):
+        for issuer, code in (("NetFree Node Intermediate CA", "xiaomiNetFree"), ("Example CA", "xiaomiRequestRejected")):
+            tls = SimpleNamespace(getpeercert=lambda: {"issuer": ((('commonName', issuer),),)})
+            stream = SimpleNamespace(get_extra_info=lambda name: tls if name == "ssl_object" else None)
+            cloud = XiaomiCloud(httpx.MockTransport(lambda _: httpx.Response(418, extensions={"network_stream": stream})))
+            with self.assertRaises(CloudError) as captured:
+                await cloud.confirm(Login(PNG, POLL, 120))
+            self.assertEqual((captured.exception.code, captured.exception.stage, captured.exception.status), (code, "approval", 418))
 
 
 class ImportApiTests(unittest.TestCase):

@@ -10,7 +10,7 @@ import { testWorkspace } from '../../../tests/workspace.mjs';
 
 const application = fileURLToPath(new URL('..', import.meta.url));
 
-test('AirCare enrolls two devices, presents real responses and keeps each device state separate in the browser', { timeout: 45000 }, async t => {
+test('AirCare imports devices and recovers its browser session after a service restart', { timeout: 55000 }, async t => {
   let stop;
   const folder = await testWorkspace(t, 'aircare-browser', () => stop?.());
   const { chromium } = await import(pathToFileURL(resolve(process.env.PLAYWRIGHT_PATH)).href);
@@ -34,22 +34,25 @@ transport = Transport()
 app = create_app(port, root / 'aircare.sqlite3', root / 'credentials',
                  device_factory=lambda path, vault: Devices(path, vault, connection=transport.connect),
                  import_factory=lambda ctl: XiaomiImport(ctl, cloud=FakeCloud(delay=2),
-                     probe=lambda ip: transport.states.get(ip, {}).get('id')))
+                     probe=lambda ip: transport.states.get(ip, {}).get('id'), cooldown=0))
 uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
 `;
-  const child = spawn(join(application, '.venv', 'Scripts', 'python.exe'), ['-c', bootstrap, String(port), folder], {
-    cwd: application, env: { ...process.env, PYTHONPATH: join(application, 'tests') }, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
-  });
-  let errors = '';
-  child.stderr.on('data', chunk => { errors += chunk; });
-  const closed = once(child, 'close');
-  stop = async () => { child.kill(); await closed; };
   const base = 'http://127.0.0.1:' + port;
-  for (let attempts = 0; ; attempts++) {
-    if (await fetch(base + '/health').then(response => response.ok, () => false)) break;
-    assert.ok(attempts < 50 && child.exitCode === null, errors);
-    await delay(200);
+  async function start() {
+    const child = spawn(join(application, '.venv', 'Scripts', 'python.exe'), ['-c', bootstrap, String(port), folder], {
+      cwd: application, env: { ...process.env, PYTHONPATH: join(application, 'tests') }, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    let errors = '';
+    child.stderr.on('data', chunk => { errors += chunk; });
+    const closed = once(child, 'close');
+    stop = async () => { child.kill(); await closed; };
+    for (let attempts = 0; ; attempts++) {
+      if (await fetch(base + '/health').then(response => response.ok, () => false)) break;
+      assert.ok(attempts < 50 && child.exitCode === null, errors);
+      await delay(200);
+    }
   }
+  await start();
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 850 } });
@@ -58,6 +61,8 @@ uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
   page.on('pageerror', error => pageErrors.push(error.message));
   await page.goto(base, { waitUntil: 'networkidle' });
   assert.equal(await page.locator('html').getAttribute('dir'), 'rtl');
+  const icon = new URL(await page.locator('link[rel=icon]').getAttribute('href'), base);
+  assert.equal((await page.request.get(icon.href)).status(), 200);
   await page.getByText('אין מטהרים ברשימה', { exact: true }).waitFor();
   async function add(ip, name) {
     await page.getByRole('button', { name: 'הוספת מטהר' }).click();
@@ -104,6 +109,17 @@ uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
   await wizard.waitFor({ state: 'hidden' });
   await page.getByLabel('מטהר נבחר').selectOption('386af412');
   await page.getByRole('heading', { name: 'מטהר ראשון' }).waitFor();
+  assert.equal(await page.locator('.gauge strong').innerText(), '8');
+
+  await page.getByRole('button', { name: 'הוספת מטהר' }).click();
+  await wizard.getByRole('button', { name: 'התחברות לחשבון Xiaomi' }).click();
+  await qr.waitFor();
+  await stop();
+  await wizard.getByText('הדפדפן ממתין לחיבור מחדש לשירות AirCare במחשב הזה.').waitFor();
+  await start();
+  await wizard.getByText('ניסיון ההתחברות הסתיים כשהשירות חזר לפעול. בקשו קוד חדש.').waitFor();
+  await wizard.getByRole('button', { name: 'התחברות לחשבון Xiaomi' }).waitFor();
+  await page.locator('.badge.online').waitFor();
   assert.equal(await page.locator('.gauge strong').innerText(), '8');
   assert.deepEqual(pageErrors, []);
 });

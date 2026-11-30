@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { array, bool, decode, deviceClient, num, object, str } from '../../../shared/ui/react/device-client.ts';
 import { DeviceDialog, useOperation } from '../../../shared/ui/react/device-ui.tsx';
 import { usePolling } from '../../../shared/ui/react/usePolling.ts';
@@ -14,6 +14,8 @@ const problems: Record<string, string> = {
   xiaomiUnavailable: 'השירות של Xiaomi אינו זמין כרגע. בדקו את החיבור לאינטרנט ונסו שוב.',
   xiaomiTransport: 'הקשר עם שרת Xiaomi נותק. נסו להתחבר שוב.',
   xiaomiTls: 'Windows לא הצליח לאמת את תעודת האבטחה של שרת Xiaomi. נסו שוב מאוחר יותר.',
+  xiaomiNetFree: 'בקשת האישור קיבלה HTTP 418 בחיבור שעובר דרך נטפרי. פנו לתמיכה של נטפרי עם שעת התקלה וכתובת השירות.',
+  xiaomiRequestRejected: 'בקשת החיבור ל־Xiaomi נדחתה עם HTTP 418. פנו לתמיכה עם שלב החיבור ושעת התקלה.',
   xiaomiTimeout: 'החיבור ל־Xiaomi ארך זמן רב מדי. נסו שוב.',
   xiaomiQrExpired: 'תוקף הקוד פג. קבלו קוד חדש כדי להתחבר.',
   xiaomiRateLimit: 'Xiaomi הגבילה את מספר הניסיונות. המתינו מעט לפני ניסיון נוסף.',
@@ -66,8 +68,8 @@ function Qr({ id, seconds }: { id: string; seconds: number }) {
     }).catch(() => { if (!abort.signal.aborted) setFailed(true); });
     return () => { abort.abort(); if (url) URL.revokeObjectURL(url); };
   }, [id]);
-  return <div className="xiaomi-qr"><h3>סרקו את הקוד בטלפון</h3>
-    <p>אשרו את הכניסה לחשבון Xiaomi שמופיע באפליקציית Xiaomi Home. המסך יתקדם באופן אוטומטי.</p>
+  return <div className="xiaomi-qr"><h3>סרקו בטלפון שכבר מחובר ל־Xiaomi Home</h3>
+    <p>סרקו עם הטלפון שבו המטהר מופיע ב־Xiaomi Home ואשרו את הכניסה. אם Xiaomi מבקשת אימות נוסף, השלימו אותו באתר שלה בטלפון.</p>
     {image ? <img src={image} width="230" height="230" alt="קוד QR להתחברות לחשבון Xiaomi" /> :
       <p role="status">{failed ? 'טעינת הקוד נכשלה. בטלו את ההתחברות כדי לקבל קוד חדש.' : 'טוען קוד…'}</p>}
     <span className="muted">תוקף הקוד · {Math.ceil(seconds / 60)} דקות</span></div>;
@@ -78,16 +80,28 @@ export function XiaomiWizard({ close, manual, imported }: { close: () => void; m
   const [selected, select] = useState<string[]>([]);
   const [latest, setLatest] = useState<Attempt | null>();
   const [revision, revise] = useState(0);
+  const [interrupted, setInterrupted] = useState(false);
+  const observed = useRef<string | null>(null);
   const reload = (next?: Attempt | null) => { setLatest(next); revise(value => value + 1); };
   const operation = useOperation();
   const load = useCallback((signal: AbortSignal) => api('', current, 'GET', undefined, signal), [revision]);
   const poll = usePolling(load, 1000);
   const flow = poll.freshness === 'current' ? poll.value?.attempt : latest;
   const reachable = poll.freshness === 'current' || latest !== undefined;
+  const localOffline = poll.freshness === 'stale' || poll.freshness === 'unavailable';
   const perform = (action: () => Promise<void>) => { void operation.perform(action); };
+
+  useEffect(() => {
+    if (poll.freshness !== 'current') return;
+    const id = poll.value.attempt?.id ?? null;
+    if (!id && observed.current) setInterrupted(true);
+    if (id) setInterrupted(false);
+    observed.current = id;
+  }, [poll]);
 
   async function disconnect() {
     const active = (await api('', current)).attempt;
+    observed.current = null;
     if (active) await api(`/${active.id}`, () => undefined, 'DELETE');
     reload(null);
     select([]);
@@ -98,18 +112,20 @@ export function XiaomiWizard({ close, manual, imported }: { close: () => void; m
     if (!operation.busy) perform(async () => { await disconnect(); action(); });
   };
   return <DeviceDialog title="הוספת מטהרים מחשבון Xiaomi" close={() => leave(close)}>
-    {flow === undefined && !reachable && <p role="status">בודק את מצב ההתחברות…</p>}
-    {poll.freshness === 'stale' && <p role="status">הקשר עם AirCare נותק. מנסה להתחבר מחדש.</p>}
-    {flow === null && <><p>ייבאו מטהרים שכבר משויכים ל־Xiaomi Home. לאחר החיבור, השליטה במטהרים מתבצעת ברשת הביתית.</p>
+    {flow === undefined && !reachable && !localOffline && <p role="status">בודק את מצב ההתחברות…</p>}
+    {localOffline && <p role="status">הדפדפן ממתין לחיבור מחדש לשירות AirCare במחשב הזה.</p>}
+    {!localOffline && interrupted && flow === null && <p role="status">ניסיון ההתחברות הסתיים כשהשירות חזר לפעול. בקשו קוד חדש.</p>}
+    {flow === null && !localOffline && <><p>ייבאו מטהרים שכבר משויכים ל־Xiaomi Home. לאחר החיבור, השליטה במטהרים מתבצעת ברשת הביתית.</p>
       <label>אזור החשבון<select value={region} onChange={event => setRegion(event.target.value)} disabled={operation.busy}>
         {regions.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
       </select></label><p className="muted">בחרו את האזור שמוגדר באפליקציית Xiaomi Home.</p>
       <button className="primary" disabled={operation.busy} onClick={() => perform(async () => { reload(await api('', attempt, 'POST', { region })); })}>התחברות לחשבון Xiaomi</button>
     </>}
-    {flow?.phase === 'qr' && reachable && <Qr key={flow.id} id={flow.id} seconds={flow.seconds ?? 0} />}
+    {flow?.phase === 'qr' && reachable && !localOffline && <Qr key={flow.id} id={flow.id} seconds={flow.seconds ?? 0} />}
     {flow && progress[flow.phase] && <p className="xiaomi-progress" role="status">{progress[flow.phase]} {flow.phase === 'importing' && `(${flow.results.length})`}</p>}
-    {flow?.phase === 'failed' && <p role="alert">{flow.errorStage && stages[flow.errorStage] && <><strong>{stages[flow.errorStage]}</strong><br/></>}
-      {flow.error ? problems[flow.error] ?? 'ההתחברות נכשלה.' : 'ההתחברות נכשלה.'}</p>}
+    {flow?.phase === 'failed' && <div role="alert">{flow.errorStage && stages[flow.errorStage] && <p><strong>{stages[flow.errorStage]}</strong></p>}
+      <p>{flow.error ? problems[flow.error] ?? 'ההתחברות נכשלה.' : 'ההתחברות נכשלה.'}</p>
+      {flow.error === 'xiaomiNetFree' && <p><a href="https://netfree.link/quick-support" target="_blank" rel="noreferrer">תמיכת נטפרי</a></p>}</div>}
     {flow && (flow.phase === 'ready' || flow.phase === 'done') && <>
       {flow.restricted && <p className="muted">לחשבון יש גישה מוגבלת לחלק מהמכשירים המשותפים.</p>}
       {flow.devices.length ? <fieldset className="xiaomi-list"><legend>בחירת מטהרים</legend>{flow.devices.map(item => {

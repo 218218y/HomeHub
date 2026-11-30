@@ -106,6 +106,19 @@ def b64(value):
     return base64.b64encode(value).decode("ascii")
 
 
+def network_rejection(response):
+    network = response.extensions.get("network_stream")
+    try:
+        tls = network.get_extra_info("ssl_object") if network else None
+        certificate = tls.getpeercert() if tls else None
+    except (OSError, ValueError):
+        certificate = None
+    issuer = (certificate or {}).get("issuer", ())
+    if any("netfree" in value.casefold() for group in issuer for _, value in group):
+        return "xiaomiNetFree"
+    return "xiaomiRequestRejected"
+
+
 def cloud_fields(path, body, security, nonce):
     key = hashlib.sha256(base64.b64decode(security, validate=True) + nonce).digest()
     signed = b64(key)
@@ -140,6 +153,8 @@ class XiaomiCloud:
                         # cookie is sufficient, and the target is never followed.
                         return b"", result.cookies
                     if status != 200:
+                        if status == 418:
+                            raise CloudError(network_rejection(result), stage=stage, status=status)
                         codes = {401: "xiaomiAuthorization", 403: "xiaomiAuthorization", 429: "xiaomiRateLimit",
                                  408: "xiaomiTransport", 500: "xiaomiTransport", 502: "xiaomiTransport",
                                  503: "xiaomiTransport", 504: "xiaomiTransport"}
