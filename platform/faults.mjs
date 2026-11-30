@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { data, optional, safeId, write } from './paths.mjs';
+import { isComponentId } from './runtime-contract.mts';
 
 const file = join(data, 'operation-faults.json');
 const actions = new Set([
@@ -16,7 +17,7 @@ const codes = new Map([
   ['ENOENT', 'fileMissing'], ['EBUSY', 'resourceBusy'], ['ENOSPC', 'diskFull'],
   ['ERR_SQLITE_ERROR', 'databaseFailed'], ['EIO', 'ioFailed'],
 ]);
-const components = new Set(['hub', 'camera', 'dreame', 'climate', 'lighting', 'switcher', 'all']);
+const knownTarget = value => value === 'all' || isComponentId(value);
 const categories = new Set(['rejected', 'operationFailed', ...codes.values()]);
 const fileOperations = new Set(['open', 'stat', 'lstat', 'scandir', 'mkdir', 'copyfile', 'rename', 'unlink', 'rmdir']);
 const horizon = 7 * 86400000;
@@ -25,7 +26,7 @@ let saving = Promise.resolve();
 
 export function fault(error, action, component, id = crypto.randomUUID().replaceAll('-', '')) {
   return { id, recordedAt: new Date().toISOString(), action: actions.has(action) ? action : 'unknown',
-    component: components.has(component) ? component : null,
+    component: knownTarget(component) ? component : null,
     ...(fileOperations.has(error?.syscall) && { fileOperation: error.syscall }),
     code: codes.get(error?.code) ?? (error?.expose === true ? 'rejected' : 'operationFailed') };
 }
@@ -41,7 +42,7 @@ export async function faults(location = file) {
   const cutoff = Date.now() - horizon;
   return entries.filter(entry => entry && safeId(entry.id) && Date.parse(entry.recordedAt) >= cutoff &&
     categories.has(entry.code)).slice(-limit).map(({ id, recordedAt, action, component, code, fileOperation }) => ({
-    id, recordedAt, action: actions.has(action) ? action : 'unknown', component: components.has(component) ? component : null, code,
+    id, recordedAt, action: actions.has(action) ? action : 'unknown', component: knownTarget(component) ? component : null, code,
     ...(fileOperations.has(fileOperation) && { fileOperation }),
   }));
 }

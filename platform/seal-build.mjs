@@ -21,5 +21,5 @@ await seal(target, {
   commit: current.commit, dirty: current.dirty, verification,
   ...(id === 'platform' && { platformActivation: 1, offlineComponentTrial: 1, encryptedBackups: 1 }),
   ...(id !== 'platform' && { offlinePreflight: 1, gracefulStop: 1, dataSchema }),
-  ...(['camera','dreame','climate','lighting','switcher'].includes(id) && { gatewayPath: 1 }),
+  ...(registry.apps[id]?.gateway === true && { gatewayPath: 1 }),
 });

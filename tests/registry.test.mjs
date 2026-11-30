@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import { access, readFile } from 'node:fs/promises';
+import test from 'node:test';
+import { requireGatewayPolicies, appPolicy } from '../platform/gateway-policy.mts';
+import { componentPort, componentSpec, runtimeRegistry } from '../platform/runtime-contract.mts';
+import { isBackupManifest } from '../platform/backup-contract.mts';
+import { buildSuites } from '../platform/build-evidence.mjs';
+
+const root = new URL('../', import.meta.url);
+const load = async file => (await readFile(new URL(file, root), 'utf8'));
+
+test('the registry covers Gateway policies, build assets and the CI matrix', async () => {
+  const registry = runtimeRegistry(JSON.parse(await load('config/apps.json')), {});
+  requireGatewayPolicies(registry.apps);
+  const workflow = await load('.github/workflows/windows-quality.yml');
+  const matrix = /^\s+component: \[([^\]\r\n]*)\]/m.exec(workflow)?.[1]?.split(',').map(id => id.trim());
+  const python = Object.entries(registry.apps).filter(([, spec]) => spec.adapter === 'python');
+  assert.deepEqual(matrix, python.map(([id]) => id));
+  const icons = await load('shared/ui/icons.svg');
+  for (const [id, spec] of Object.entries(registry.apps)) {
+    assert.ok(buildSuites(id).length);
+    if (spec.home) assert.ok(icons.includes('id="' + spec.home.icon + '"'), `Missing Hub icon for ${id}`);
+    if (spec.adapter === 'python') {
+      assert.ok(spec.build, `Missing Python build registration for ${id}`);
+      await access(new URL('apps/' + id + '/' + spec.build.script, root));
+    }
+  }
+});
+
+test('a synthetic local component uses registered identity, schema and ports without gaining LAN access', async () => {
+  const defaults = JSON.parse(await load('config/apps.json'));
+  const id = 'fixture-device';
+  const spec = { label: 'Fixture device', adapter: 'python', entry: 'Fixture.exe', page: '/', health: '/health/homehub',
+    service: 'fixture-device', dataSchema: 1, database: 'fixture.sqlite3', gateway: false,
+    build: { script: 'Build.ps1', versionModule: 'main' }, home: { icon: 'settings', summary: 'Synthetic device' } };
+  defaults.apps[id] = spec;
+  defaults.ports[id] = 39990;
+  const registry = runtimeRegistry(defaults, { ports: { [id]: 39991 } });
+  assert.equal(componentSpec(registry, id).database, 'fixture.sqlite3');
+  assert.equal(componentPort(registry, id), 39991);
+  assert.throws(() => componentSpec(registry, 'constructor'), /Unknown component/);
+  requireGatewayPolicies(registry.apps);
+  assert.equal(appPolicy('/apps/' + id + '/', 'GET', { apps: [id], role: 'control' }), null);
+  const key = 'a'.repeat(32);
+  assert.equal(isBackupManifest({ id: key, format: 1, createdAt: new Date().toISOString(),
+    apps: [{ id, buildId: key, dataSchema: 1 }] }, key), true);
+  assert.throws(() => runtimeRegistry(defaults, { ports: { [id]: registry.ports.hub } }), /conflicting/);
+  assert.throws(() => runtimeRegistry({ ...defaults, apps: { ...defaults.apps, [id]: { ...spec,
+    build: { ...spec.build, script: '../Install.ps1' } } } }, {}), /manifest/);
+  assert.throws(() => requireGatewayPolicies({ ...registry.apps, [id]: { ...spec, gateway: true } }), /permissions/);
+});

@@ -15,6 +15,7 @@ import { rejected } from './operation-coordinator.mts';
 import type { ComponentState, VersionPointer } from './component-state.mts';
 import type { ReleaseIdentity } from './release-contract.mts';
 import type { ComponentId, Registry } from './runtime-contract.mts';
+import { componentSpec } from './runtime-contract.mts';
 import type { SnapshotSpec } from './schema-contract.mts';
 import type { TransactionManager } from './transaction-manager.mts';
 import type { HealthMonitor } from './health-monitor.mts';
@@ -95,7 +96,7 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
     const schema = releaseDataSchema(record);
     await requireGeneration(source, record);
     try {
-      const layout = requireDataSchema(registry.apps[id], record);
+      const layout = requireDataSchema(componentSpec(registry, id), record);
       const validate = schemaHooks.validatorFor(id, schema);
       await snapshotData(layout, source, target, validate);
       await prepareGeneration(target, schema, schema);
@@ -115,7 +116,7 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
       await stop(id);
       stopped = true;
       const target = generation(id, candidate.generation);
-      const spec = registry.apps[id];
+      const spec = componentSpec(registry, id);
       const targetLayout = requireDataSchema(spec, verified);
       const targetSchema = releaseDataSchema(verified);
       const sourceSchema = snapshot ? options.snapshotSchema ?? await generationSchema(snapshot) : targetSchema;
@@ -164,10 +165,10 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
       const record: ReleaseIdentity = await copyRelease(id, source);
       if (current?.active.buildId === record.buildId) return { unchanged: true, buildId: record.buildId };
       const sourceManifest = current ? await metadata(codeDir(id, current.active.buildId)) : record;
-      requireDataSchema(registry.apps[id], record);
+      requireDataSchema(componentSpec(registry, id), record);
       const from = current && generation(id, current.active.generation);
       if (from) {
-        requireDataSchema(registry.apps[id], sourceManifest);
+        requireDataSchema(componentSpec(registry, id), sourceManifest);
         await requireGeneration(from, sourceManifest);
       }
       migrationPlan(releaseDataSchema(sourceManifest), releaseDataSchema(record), schemaHooks.dataMigrations.get(id));
@@ -222,10 +223,11 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
       const current = await state(id);
       if (!current?.previous) throw rejected('No previous release is available');
       const record: ReleaseIdentity = await verifyRelease(codeDir(id, current.previous.buildId), id);
-      if (id === 'dreame' && releaseDataSchema(record) < registry.apps.dreame.dataSchema) {
+      const spec = componentSpec(registry, id);
+      if (id === 'dreame' && releaseDataSchema(record) < spec.dataSchema) {
         throw rejected('Dreame rollback requires a build that supports account revocation.');
       }
-      requireDataSchema(registry.apps[id], record);
+      requireDataSchema(spec, record);
       const candidate = { buildId: current.previous.buildId, generation: idValue() };
       let snapshot = current.previous;
       if (mode === 'code-only') {
@@ -258,7 +260,7 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
       if (!source) throw rejected('Legacy data directory is missing');
       const stat = await fs.stat(source);
       if (!stat.isDirectory()) throw rejected('Legacy data directory is missing');
-      const spec = dataLayout(registry.apps[id], 1);
+      const spec = dataLayout(componentSpec(registry, id), 1);
       if (spec.database && !await exists(join(source, spec.database))) throw rejected('Legacy SQLite database is missing');
       if (id === 'camera' && !engineConfig) throw rejected('Supply the legacy go2rtc.yaml path');
       const verified: ReleaseIdentity = await copyRelease(id, sourcePackage);

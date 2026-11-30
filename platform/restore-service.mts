@@ -4,6 +4,7 @@ import { isBackupManifest } from './backup-contract.mts';
 import type { BackupManifest } from './backup-contract.mts';
 import type { BackupTools, Installed } from './backup-store.mts';
 import type { ComponentId, Registry } from './runtime-contract.mts';
+import { componentSpec } from './runtime-contract.mts';
 import type { ReleaseIdentity } from './release-contract.mts';
 import type { RecoveryReport } from './restore-coordinator.mts';
 import type { createLifecycle } from './lifecycle.mts';
@@ -37,11 +38,12 @@ export async function restoreBackup(registry: Registry, backups: BackupTools, { 
 
   const plan = [];
   for (const name of targets) {
+    const spec = componentSpec(registry, name);
     const snapshot = record.apps.find(app => app.id === name);
     const current = await state(name);
     if (!snapshot || (!current && !portable)) throw rejected('Backup or installed component is missing');
     const snapshotSchema = releaseDataSchema(snapshot);
-    const historicalDreame = name === 'dreame' && snapshotSchema < registry.apps.dreame.dataSchema;
+    const historicalDreame = name === 'dreame' && snapshotSchema < spec.dataSchema;
     if (historicalDreame && !current) throw rejected('Install a current Dreame component before restoring historical Dreame data.');
     const importRelease = portable && !historicalDreame;
     const buildId = historicalDreame && current ? current.active.buildId : snapshot.buildId;
@@ -49,10 +51,10 @@ export async function restoreBackup(registry: Registry, backups: BackupTools, { 
     const verified: ReleaseIdentity = await verifyRelease(packageDir, name);
     if (verified.buildId !== buildId) throw rejected('Release ID differs from the expected build');
     if (historicalDreame) {
-      requireDataSchema(registry.apps[name], snapshot);
-      requireDataSchema(registry.apps[name], verified, { dataSchema: registry.apps.dreame.dataSchema });
+      requireDataSchema(spec, snapshot);
+      requireDataSchema(spec, verified, { dataSchema: spec.dataSchema });
     } else {
-      requireDataSchema(registry.apps[name], verified, snapshot);
+      requireDataSchema(spec, verified, snapshot);
     }
     plan.push({ name, current, verified, packageDir, importRelease, snapshotSchema,
       candidate: { buildId: verified.buildId, generation: crypto.randomUUID().replaceAll('-', '') } });

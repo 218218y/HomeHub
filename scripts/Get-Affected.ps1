@@ -2,7 +2,9 @@
 param([string]$Since = 'HEAD', [switch]$AgainstInstalled)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$order = @('platform','hub','camera','dreame','climate','lighting','switcher')
+$registry = Get-Content -LiteralPath "$root/config/apps.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$order = @('platform') + @($registry.apps.PSObject.Properties.Name)
+$pythonApps = @($registry.apps.PSObject.Properties | Where-Object { $_.Value.adapter -eq 'python' } | ForEach-Object Name)
 $untracked = @(git -C $root -c core.quotepath=false ls-files --others --exclude-standard)
 if ($LASTEXITCODE) { throw 'Could not list new source files.' }
 function CompareSource([string]$Revision) {
@@ -13,7 +15,7 @@ function CompareSource([string]$Revision) {
   if ($LASTEXITCODE) { throw 'Could not compare the source tree.' }
   foreach ($path in $paths + $untracked) {
     switch -Regex ($path) {
-        '^apps/(camera|dreame|climate|lighting|switcher)/' { $null = $selected.Add($Matches[1]) }
+        '^apps/([a-z][a-z0-9-]*)/' { if ($Matches[1] -cin $order) { $null = $selected.Add($Matches[1]) } }
         '^apps/camera/build/(config-check/|internal/configprofile/|go\.(mod|sum)$|Get-GoModuleDirectory\.ps1$)' { $null = $selected.Add('platform') }
         '^shared/node/camera-persistence\.mts$' { $null = $selected.Add('platform') }
         '^(shared/ui/react/|package(-lock)?\.json$|hub/tsconfig\.json$|scripts/(Build-DeviceWeb\.ps1|build-device-web\.mjs)$)' {
@@ -28,12 +30,12 @@ function CompareSource([string]$Revision) {
         '^(hub/|platform/rpc\.m[tj]s$|shared/(ui|node)/)' { $null = $selected.Add('hub') }
         '^(shared/(ui|node)/|config/apps\.json$|shared/licenses/(go2rtc|XiaomiViewer)-)' { $null = $selected.Add('camera') }
         '^shared/python/local_home/' {
-            foreach ($id in 'climate','lighting','switcher') { $null = $selected.Add($id) }
+            foreach ($id in $pythonApps) { $null = $selected.Add($id) }
         }
         '^shared/powershell/InstallLocalHome\.ps1$' {
-            foreach ($id in 'climate','lighting','switcher') { $null = $selected.Add($id) }
+            foreach ($id in $pythonApps) { $null = $selected.Add($id) }
         }
-        '^scripts/(Build|Test)\.ps1$' {
+        '^(scripts/(Build|Test)\.ps1|config/apps\.json)$' {
             foreach ($id in $order) { $null = $selected.Add($id) }
         }
     }

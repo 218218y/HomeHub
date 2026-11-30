@@ -1,9 +1,9 @@
 [CmdletBinding()]
 param([string]$Component, [switch]$PackagesOnly, [string]$Since = 'HEAD')
 . "$PSScriptRoot/Common.ps1"
-$ids = @('hub','camera','dreame','climate','lighting','switcher')
+$ids = @((ReadHomeHubRegistry).apps.PSObject.Properties.Name)
 if (!$Component) {
-    Write-Host 'Choose: all, hub, camera, dreame, climate, lighting, switcher, platform'
+    Write-Host ('Choose: ' + ((@('all') + $ids + 'platform') -join ', '))
     $Component = Read-Host 'Component'
 }
 $requested = @()

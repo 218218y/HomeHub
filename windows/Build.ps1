@@ -12,6 +12,8 @@ foreach ($app in $entries.GetEnumerator()) {
     $options = @('/nologo','/warnaserror','/optimize+','/platform:x64','/target:winexe','/codepage:65001',
                  '/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll','/reference:System.Web.Extensions.dll',
                  '/reference:System.Security.dll',"/main:$($app.Name)","/out:$target")
+    $registry = Join-Path (Split-Path -Parent $PSScriptRoot) 'config/apps.json'
+    $options += "/resource:$registry,HomeHub.Registry,private"
     $sources = @($source)
     if ($SetupPayload) {
         $payloadPath = (Resolve-Path -LiteralPath $SetupPayload).Path

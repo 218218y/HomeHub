@@ -25,6 +25,7 @@ test('changed updates compare committed source with each installed build', {
   for (const name of ['Common.ps1', 'Get-Affected.ps1']) {
     await file(join(root, 'scripts', name), await fs.readFile(new URL(`../scripts/${name}`, import.meta.url)));
   }
+  await file(join(root, 'config', 'apps.json'), await fs.readFile(new URL('../config/apps.json', import.meta.url)));
   const shared = join(root, 'shared', 'python', 'local_home', 'source.py');
   await file(shared, 'value = 1\n');
   const commit = async message => {
@@ -73,4 +74,14 @@ test('changed updates compare committed source with each installed build', {
   await fs.unlink(join(root, 'shared', 'ui', 'react', 'device-client.ts'));
   await file(join(root, 'scripts', 'build-device-web.mjs'), 'export {};');
   assert.deepEqual(await affected('-Since', current), ['camera', 'lighting', 'switcher']);
+  const configPath = join(root, 'config', 'apps.json');
+  const registry = JSON.parse(await fs.readFile(configPath, 'utf8'));
+  registry.apps['fixture-device'] = { ...registry.apps.lighting };
+  registry.ports['fixture-device'] = 40121;
+  await file(configPath, JSON.stringify(registry));
+  const withFixture = await commit('register a synthetic component');
+  await file(join(root, 'apps', 'fixture-device', 'application.py'), 'VERSION = "1.0.0"\n');
+  assert.deepEqual(await affected('-Since', withFixture), ['fixture-device']);
+  await file(shared, 'value = 3\n');
+  assert.deepEqual(await affected('-Since', withFixture), ['climate', 'lighting', 'switcher', 'fixture-device']);
 });

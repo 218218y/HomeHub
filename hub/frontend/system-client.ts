@@ -49,9 +49,8 @@ const integer = (value: unknown): value is number => typeof value === 'number' &
 const nullable = (value: unknown, check: (input: unknown) => boolean) => value === null || check(value);
 const optional = (value: unknown, check: (input: unknown) => boolean) => value === undefined || check(value);
 
-const appIds = ['hub', 'camera', 'dreame', 'climate', 'lighting', 'switcher'] as const;
-type AppId = typeof appIds[number];
-const appId = (value: unknown): value is AppId => text(value) && appIds.some(id => id === value);
+type AppId = string;
+const appId = (value: unknown): value is AppId => text(value) && /^[a-z][a-z0-9-]{0,31}$/.test(value);
 const statuses = ['queued', 'running', 'completed', 'failed', 'interrupted'] as const;
 export type JobStatus = typeof statuses[number];
 

@@ -5,7 +5,11 @@ import { managedShutdown, preflight } from './managed-http.mjs';
 
 const port = Number(process.env.HOMEHUB_PORT || 38732);
 const origin = 'http://127.0.0.1:' + port;
-const cameraOrigin = 'http://127.0.0.1:' + Number(process.env.HOMEHUB_CAMERA_PORT || 38737);
+const registry = JSON.parse(await readFile(new URL('./apps.json', import.meta.url), 'utf8').catch(error => {
+  if (error.code !== 'ENOENT') throw error;
+  return readFile(new URL('../config/apps.json', import.meta.url), 'utf8');
+}));
+const cameraOrigin = 'http://127.0.0.1:' + Number(process.env.HOMEHUB_CAMERA_PORT || registry.ports.camera);
 const routes = {
   '/': ['index.html', 'text/html'],
   '/manage/': ['manage.html', 'text/html'],
@@ -20,8 +24,8 @@ const routes = {
   '/camera-browser-state': ['camera-browser-state.html', 'text/html'],
   '/assets/camera-browser-state.js': ['camera-browser-state.js', 'text/javascript'],
 };
-const defaults = { dreame: 38731, climate: 38733, lighting: 38734, switcher: 38735 };
-const appPorts = { ...defaults, ...JSON.parse(process.env.HOMEHUB_APP_PORTS || '{}') };
+const appPorts = { ...registry.ports, ...JSON.parse(process.env.HOMEHUB_APP_PORTS || '{}') };
+const manageable = id => id !== 'hub' && Object.hasOwn(registry.apps, id);
 const pageRequests = new Set(['/', '/manage/', '/cameras', '/cameras/', '/cameras/recordings', '/cameras/recordings/']);
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
   "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors ";
@@ -47,13 +51,14 @@ const server = createServer(async (req, res) => {
   try { url = new URL(req.url, origin); }
   catch { return json(res, 400, { error: 'invalidUrl' }); }
   const path = url.pathname;
-  const appLink = /^\/apps\/(dreame|climate|lighting|switcher)$/.exec(path);
+  const appLink = /^\/apps\/([a-z][a-z0-9-]{0,31})$/.exec(path)?.[1];
+  const linked = appLink && appLink !== 'camera' && manageable(appLink);
   const foreign = ['cross-site', 'same-site'].includes(req.headers['sec-fetch-site']);
   const transfer = (path === '/camera-browser-state' && get && req.headers['sec-fetch-dest'] === 'iframe') ||
     (path === '/assets/camera-browser-state.js' && get && req.headers['sec-fetch-dest'] === 'script');
   if (req.headers.host !== '127.0.0.1:' + port ||
       (req.headers.origin && req.headers.origin !== origin) ||
-      (foreign && !transfer && !(get && req.headers['sec-fetch-mode'] === 'navigate' && (pageRequests.has(path) || appLink)))) {
+      (foreign && !transfer && !(get && req.headers['sec-fetch-mode'] === 'navigate' && (pageRequests.has(path) || linked)))) {
     return json(res, 403, { error: 'forbidden' });
   }
   try {
@@ -68,7 +73,7 @@ const server = createServer(async (req, res) => {
       const destination = path.startsWith('/cameras/recordings') ? '/cameras/recordings/' : '/cameras/';
       return redirect(res, cameraOrigin + destination + url.search);
     }
-    if (get && appLink) return redirect(res, 'http://127.0.0.1:' + appPorts[appLink[1]] + '/');
+    if (get && linked) return redirect(res, 'http://127.0.0.1:' + appPorts[appLink] + registry.apps[appLink].page);
     if (get && path === '/api/v1/system/status') return json(res, 200, await call('status', []));
     if (get && path === '/api/v1/system/apps') {
       const result = await call('status', []);
@@ -82,8 +87,9 @@ const server = createServer(async (req, res) => {
       const detail = await call('operations', operation[1] ? [operation[1]] : []);
       return json(res, detail ? 200 : 404, detail || { error: 'notFound' });
     }
-    const action = /^\/api\/v1\/system\/apps\/(camera|dreame|climate|lighting|switcher)\/(start|stop|restart|rollback)$/.exec(path);
-    const restore = /^\/api\/v1\/system\/backups\/([a-f0-9]{32})\/(camera|dreame|climate|lighting|switcher)\/restore$/.exec(path);
+    const action = /^\/api\/v1\/system\/apps\/([a-z][a-z0-9-]{0,31})\/(start|stop|restart|rollback)$/.exec(path);
+    const restore = /^\/api\/v1\/system\/backups\/([a-f0-9]{32})\/([a-z][a-z0-9-]{0,31})\/restore$/.exec(path);
+    if ((action && !manageable(action[1])) || (restore && !manageable(restore[2]))) return json(res, 404, { error: 'notFound' });
     if (req.method === 'POST' && (action || restore || path === '/api/v1/system/backups')) {
       if (req.headers.origin !== origin || req.headers['x-homehub-client'] !== 'management') {
         return json(res, 403, { error: 'forbidden' });

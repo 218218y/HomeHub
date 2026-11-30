@@ -37,15 +37,15 @@ export async function sourceEvidence(directory = root) {
 }
 
 const cases = JSON.parse(await fs.readFile(new URL('../scripts/test-suites.json', import.meta.url), 'utf8'));
+const registry = JSON.parse(await fs.readFile(new URL('../config/apps.json', import.meta.url), 'utf8'));
+const pythonComponents = Object.entries(registry.apps).filter(([, spec]) => spec.adapter === 'python').map(([id]) => id);
 const pythonSuites = ['Python regression and frozen application build'];
 const componentSuites = {
   platform: ['Node syntax', 'TypeScript strict check', 'Platform regression', 'Windows compilation and ffprobe smoke'],
   hub: ['Node syntax', 'Hub TypeScript and frontend build'],
   camera: ['Camera Node regression', 'Go device regression'],
   dreame: ['Rust engine regression', 'Web browser regression'],
-  climate: pythonSuites,
-  lighting: pythonSuites,
-  switcher: pythonSuites,
+  ...Object.fromEntries(pythonComponents.map(id => [id, pythonSuites])),
 };
 
 export function buildSuites(component) {
@@ -57,7 +57,7 @@ const qualityReports = new Map([
   ['platform-and-camera', 'platform-camera'],
   ['dreame', 'dreame'],
   ...['22.16.0', '24.11.1', '24.22.2'].map(version => ['portable-streams (' + version + ')', 'streams-' + version]),
-  ...['climate', 'lighting', 'switcher'].map(component => ['python-apps (' + component + ')', 'python-' + component]),
+  ...pythonComponents.map(component => ['python-apps (' + component + ')', 'python-' + component]),
 ]);
 
 export async function qualityEvidence(path, commit) {

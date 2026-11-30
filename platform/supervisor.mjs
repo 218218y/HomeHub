@@ -101,7 +101,8 @@ async function inspect(id, rows) {
     pointerMatches: Boolean(current && sameVersion(group?.active, current.active)),
     recoveryReason: restoreState.holds(id) ? 'restoreRecoveryRequired' : transactions.blocksRuntime(id) ? 'versionRecoveryRequired' : null });
   return { current, group, desired, processId, health: { ...health, inMaintenance },
-    target: health.routable && group?.release.gatewayPath === 1 && !coordinator.closing ? local(registry.ports[id]) : null };
+    target: health.routable && registry.apps[id].gateway !== false && group?.release.gatewayPath === 1 &&
+      !coordinator.closing ? local(registry.ports[id]) : null };
 }
 
 async function describe(id, rows) {
@@ -361,6 +362,7 @@ async function dispatch(command, args, mode) {
     case 'queue-operation-clock': {
       if (!maintenance || coordinator.closing) throw rejected('Maintenance operations are unavailable');
       const request = maintenanceRequest(args, command !== 'queue-operation');
+      if (request.args[0] !== 'all') validate(request.args[0]);
       return maintenance.enqueue(request.action, request.args, request.requestId);
     }
     case 'backups': return listBackups();

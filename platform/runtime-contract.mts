@@ -2,10 +2,9 @@ import { isAbsolute } from 'node:path';
 import { validComponentSchema } from './schema-contract.mts';
 import type { ComponentSchema } from './schema-contract.mts';
 
-export const componentIds = ['hub', 'camera', 'dreame', 'climate', 'lighting', 'switcher'] as const;
-export type ComponentId = typeof componentIds[number];
-type PortName = ComponentId | 'go2rtc' | 'rtsp' | 'webrtc';
-const portNames: readonly PortName[] = [...componentIds, 'go2rtc', 'rtsp', 'webrtc'];
+export type ComponentId = string;
+const enginePorts = ['go2rtc', 'rtsp', 'webrtc'];
+const reserved = new Set([...enginePorts, 'all', 'platform', 'system', 'constructor', 'prototype']);
 
 export interface RuntimeComponent extends ComponentSchema {
   label: string;
@@ -16,6 +15,9 @@ export interface RuntimeComponent extends ComponentSchema {
   service: string;
   liveness?: string;
   ready?: string;
+  gateway?: boolean;
+  home?: { summary: string; icon: string; art?: string; ltr?: boolean };
+  build?: { script: string; versionModule: string };
 }
 
 export interface Engine {
@@ -27,15 +29,29 @@ export interface Engine {
 
 export interface Registry {
   apiVersion: 1;
-  apps: Record<ComponentId, RuntimeComponent>;
-  ports: Record<PortName, number>;
+  apps: Record<ComponentId, RuntimeComponent> & { hub: RuntimeComponent };
+  ports: Record<string, number> & { hub: number; camera: number; go2rtc: number; rtsp: number; webrtc: number };
   node: { version: string; sha256: string };
   go2rtc: Engine;
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
-export const isComponentId = (value: unknown): value is ComponentId => componentIds.some(id => id === value);
+export const isComponentId = (value: unknown): value is ComponentId =>
+  typeof value === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(value) && !reserved.has(value) &&
+  !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(value);
+
+export function componentSpec(registry: Registry, id: ComponentId): RuntimeComponent {
+  const spec = Object.hasOwn(registry.apps, id) && registry.apps[id];
+  if (!spec) throw new Error('Unknown component');
+  return spec;
+}
+
+export function componentPort(registry: Registry, id: ComponentId): number {
+  const port = Object.hasOwn(registry.ports, id) && registry.ports[id];
+  if (!port) throw new Error('Missing component port');
+  return port;
+}
 
 const route = (value: unknown) => typeof value === 'string' && /^\/(?!\/)[a-zA-Z0-9/_-]*$/.test(value);
 const text = (value: unknown) => typeof value === 'string' && value.length > 0;
@@ -48,8 +64,16 @@ function component(value: unknown): value is RuntimeComponent {
   return isObject(value) && validComponentSchema(value) && text(value.label) &&
     ['node', 'rust', 'python'].some(adapter => value.adapter === adapter) && filename(value.entry) &&
     route(value.page) && route(value.health) && text(value.service) &&
-    (value.liveness === undefined || route(value.liveness)) && (value.ready === undefined || text(value.ready));
+    (value.liveness === undefined || route(value.liveness)) && (value.ready === undefined || text(value.ready)) &&
+    (value.gateway === undefined || typeof value.gateway === 'boolean') &&
+    (value.home === undefined || (isObject(value.home) && text(value.home.summary) && token(value.home.icon) &&
+      (value.home.art === undefined || token(value.home.art)) && (value.home.ltr === undefined || typeof value.home.ltr === 'boolean'))) &&
+    (value.build === undefined || (value.adapter === 'python' && isObject(value.build) && typeof value.build.script === 'string' &&
+      /^(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.ps1$/.test(value.build.script) && typeof value.build.versionModule === 'string' &&
+      /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/.test(value.build.versionModule)));
 }
+
+const token = (value: unknown) => typeof value === 'string' && /^[a-z][a-z0-9-]*$/.test(value);
 
 function port(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1024 && value <= 65535;
@@ -61,8 +85,8 @@ export function runtimeRegistry(defaults: unknown, settings: unknown): Registry 
   const { apps, go2rtc } = defaults;
   const entry = go2rtc.entry;
   if (!filename(entry)) throw new Error('Invalid runtime manifest');
-  if (!isObject(apps) || !componentIds.every(id => component(apps[id])) ||
-      Object.keys(apps).some(id => !isComponentId(id))) throw new Error('Invalid component data manifest');
+  if (!isObject(apps) || !component(apps.hub) || !component(apps.camera) ||
+      Object.entries(apps).some(([id, spec]) => !isComponentId(id) || !component(spec))) throw new Error('Invalid component data manifest');
   if (!isObject(settings) || Object.keys(settings).some(key => key !== 'ports' && key !== 'go2rtcExecutable')) {
     throw new Error('Invalid or conflicting HomeHub ports');
   }
@@ -73,6 +97,7 @@ export function runtimeRegistry(defaults: unknown, settings: unknown): Registry 
     throw new Error('Invalid or conflicting HomeHub ports');
   }
   const ports = { ...defaults.ports, ...overrides };
+  const portNames = [...Object.keys(apps), ...enginePorts];
   if (Object.keys(ports).length !== portNames.length || !portNames.every(name => port(ports[name])) ||
       new Set(Object.values(ports)).size !== portNames.length) throw new Error('Invalid or conflicting HomeHub ports');
   // Both maps have been checked for every key in the runtime contract.

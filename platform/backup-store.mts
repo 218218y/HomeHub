@@ -16,7 +16,7 @@ import { releaseDataSchema, requireDataSchema, requireGeneration } from './data-
 import { validatorFor } from './data-migrations.mts';
 import { retryFileAccess } from './atomic-json.mjs';
 import { isBackupManifest } from './backup-contract.mts';
-import { isComponentId } from './runtime-contract.mts';
+import { componentSpec, isComponentId } from './runtime-contract.mts';
 import type { ComponentId, Registry } from './runtime-contract.mts';
 import type { ComponentState, VersionPointer } from './component-state.mts';
 
@@ -126,7 +126,7 @@ async function writeBackup(registry: Registry, targets: readonly ComponentId[], 
       const info = await metadata(installed);
       const source = generation(app, current.active.generation);
       await requireGeneration(source, info).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; });
-      const layout = requireDataSchema(registry.apps[app], info);
+      const layout = requireDataSchema(componentSpec(registry, app), info);
       await snapshotData(app === 'dreame' ? withoutDreameToken(layout) : layout, source, join(stage, app),
         validatorFor(app, releaseDataSchema(info)));
       apps.push({ id: app, ...info, desired: current.desired });

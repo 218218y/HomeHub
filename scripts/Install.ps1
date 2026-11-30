@@ -2,7 +2,7 @@
 param([string]$Component = 'all', [switch]$AutoStart, [switch]$PackagesOnly, [switch]$RefreshPlatform,
       [switch]$ConfigureSwitcherNetwork)
 . "$PSScriptRoot/Common.ps1"
-$ids = @('hub','camera','dreame','climate','lighting','switcher')
+$ids = @((ReadHomeHubRegistry).apps.PSObject.Properties.Name)
 $target = if ($Component -eq 'all') { $ids } elseif ($Component -ne 'platform') { @($Component.ToLowerInvariant().Split(',')) }
 foreach ($id in $target) { if ($ids -notcontains $id) { throw "Unknown component $id." } }
 if (!$PackagesOnly -and (Test-Path -LiteralPath "$PSScriptRoot/Build.ps1")) {

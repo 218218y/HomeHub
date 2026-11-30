@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param([string]$Component = 'all')
 . "$PSScriptRoot/Common.ps1"
-$known = 'hub','camera','dreame','climate','lighting','switcher'
+$known = @((ReadHomeHubRegistry).apps.PSObject.Properties.Name)
 $selected = if ($Component -eq 'all') { $known } else { $Component.ToLowerInvariant().Split(',') }
 foreach ($id in $selected) {
     if ($known -notcontains $id) { throw "Unknown component $id." }

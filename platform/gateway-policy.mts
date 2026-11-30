@@ -1,3 +1,5 @@
+import type { Registry } from './runtime-contract.mts';
+
 const segment = '[A-Za-z0-9_.:%-]+';
 const cameraId = '[a-f0-9]{24}';
 type Route = readonly [RegExp, readonly string[]];
@@ -50,8 +52,15 @@ const isLanApp = (id: string | undefined): id is LanApp => id !== undefined && O
 export const lanPath = (id: LanApp) => '/apps/' + id;
 export const lanPage = (id: LanApp) => lanPath(id) + policy[id].page;
 
+export function requireGatewayPolicies(apps: Registry['apps']) {
+  const declared = Object.entries(apps).filter(([, app]) => app.gateway === true);
+  if (lanApps.length !== declared.length || declared.some(([id, app]) => !isLanApp(id) || policy[id].page !== app.page)) {
+    throw new Error('Gateway permissions and entry pages must match the registered LAN applications.');
+  }
+}
+
 export function appPolicy(path: string, method: string | undefined, account: Account, upgrade = false) {
-  const match = /^\/apps\/([a-z]+)(\/.*)$/.exec(path);
+  const match = /^\/apps\/([a-z][a-z0-9-]{0,31})(\/.*)$/.exec(path);
   const id = match?.[1];
   const upstream = match?.[2];
   if (!isLanApp(id) || !upstream || !method || !account.apps.includes(id)) return null;

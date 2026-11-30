@@ -17,6 +17,20 @@ $Node = Join-Path $Platform 'node.exe'
 $PowerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $env:NODE_OPTIONS = $null
 
+function ReadHomeHubRegistry {
+    $path = Join-Path $RootDirectory 'config/apps.json'
+    if (!(Test-Path -LiteralPath $path -PathType Leaf)) { $path = Join-Path $Platform 'apps.json' }
+    if (!(Test-Path -LiteralPath $path -PathType Leaf) -and (Test-Path -LiteralPath "$RootDirectory/artifacts/platform.latest")) {
+        $path = Join-Path (PackagePath 'platform') 'apps.json'
+    }
+    $registry = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+    $ids = @($registry.apps.PSObject.Properties.Name)
+    if ('hub' -cnotin $ids -or ($ids | Where-Object { $_ -cnotmatch '^[a-z][a-z0-9-]{0,31}$' -or $_ -in 'all','platform','system','constructor','prototype','go2rtc','rtsp','webrtc' })) {
+        throw 'Invalid HomeHub component registry.'
+    }
+    $registry
+}
+
 function OpenHomeHubArtifacts([switch]$Write) {
     # Packaged distributions are immutable to the build tools and can be read-only.
     if (!(Test-Path -LiteralPath "$PSScriptRoot/Build.ps1" -PathType Leaf)) { return }

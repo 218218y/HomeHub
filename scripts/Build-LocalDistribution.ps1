@@ -37,7 +37,7 @@ if ((Get-Item -LiteralPath $artifacts).Attributes -band [IO.FileAttributes]::Rep
 $buildLock = [IO.File]::Open((Join-Path $artifacts '.local-build.lock'), 'OpenOrCreate', 'Write', 'None')
 $logging = $false
 try {
-    $registry = Get-Content -LiteralPath "$RootDirectory/config/apps.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+    $registry = ReadHomeHubRegistry
     $evidenceTool = Join-Path $RootDirectory 'platform/build-evidence.mjs'
     $toolCache = Join-Path $artifacts 'build-tools'
     $null = New-Item -Path $toolCache -ItemType Directory -Force

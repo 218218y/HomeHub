@@ -323,9 +323,26 @@ internal static class Launcher
 
 }
 
+internal static class ComponentRegistry
+{
+    internal static readonly KeyValuePair<string, string>[] Apps = Load();
+
+    private static KeyValuePair<string, string>[] Load()
+    {
+        using (var reader = new StreamReader(System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("HomeHub.Registry")))
+        {
+            var manifest = new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<Dictionary<string, object>>(reader.ReadToEnd());
+            var apps = (Dictionary<string, object>)manifest["apps"];
+            if (!apps.ContainsKey("hub") || apps.Keys.Any(id => !System.Text.RegularExpressions.Regex.IsMatch(id, @"\A[a-z][a-z0-9-]{0,31}\z")))
+                throw new InvalidDataException("Invalid embedded component registry.");
+            return apps.Select(app => new KeyValuePair<string, string>(app.Key, (string)((Dictionary<string, object>)app.Value)["label"])).ToArray();
+        }
+    }
+}
+
 internal static class Updater
 {
-    private static readonly string[] Components = { "all", "hub", "camera", "dreame", "climate", "lighting", "switcher", "platform" };
+    private static readonly string[] Components = new[] { "all" }.Concat(ComponentRegistry.Apps.Select(app => app.Key)).Concat(new[] { "platform" }).ToArray();
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     private static readonly string SourcePreference = Path.Combine(Runtime.Data, "updater-source.txt");
 

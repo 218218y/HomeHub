@@ -4,6 +4,7 @@ param([string]$OutputDirectory, [string]$SigningThumbprint, [string]$TimestampSe
 . "$PSScriptRoot/Common.ps1"
 . "$PSScriptRoot/WorkspaceStorage.ps1"
 . "$PSScriptRoot/Test-Evidence.ps1"
+$registry = ReadHomeHubRegistry
 if (!$OutputDirectory) { $OutputDirectory = Join-Path $RootDirectory 'artifacts' }
 $destination = [IO.Path]::GetFullPath($OutputDirectory)
 $defaultOutput = $destination.TrimEnd('\') -eq [IO.Path]::GetFullPath((Join-Path $RootDirectory 'artifacts'))
@@ -40,7 +41,7 @@ try {
     New-Item -ItemType Directory -Path "$bundle/artifacts","$bundle/scripts" -Force | Out-Null
     $sourceLock = OpenHomeHubArtifacts
     try {
-        foreach ($id in 'platform','hub','camera','dreame','climate','lighting','switcher') {
+        foreach ($id in @('platform') + @($registry.apps.PSObject.Properties.Name)) {
             $package = PackagePath $id
             $name = Split-Path -Leaf $package
             Copy-Item -LiteralPath $package -Destination "$bundle/artifacts" -Recurse
@@ -109,7 +110,7 @@ try {
     Copy-Item -LiteralPath "$PSScriptRoot/Install.ps1","$PSScriptRoot/Common.ps1","$PSScriptRoot/Update.ps1","$PSScriptRoot/Manage.ps1","$PSScriptRoot/Uninstall.ps1","$PSScriptRoot/Repair.ps1" -Destination "$bundle/scripts"
     Copy-Item -LiteralPath "$RootDirectory/windows/DistributionTrust.cs","$RootDirectory/windows/DirectoryReplacement.cs" -Destination "$bundle/scripts"
     New-Item -ItemType Directory -Path "$bundle/config" | Out-Null
-    Copy-Item -LiteralPath "$RootDirectory/config/lan.example.json","$RootDirectory/config/backup-policy.example.json" -Destination "$bundle/config"
+    Copy-Item -LiteralPath "$RootDirectory/config/apps.json","$RootDirectory/config/lan.example.json","$RootDirectory/config/backup-policy.example.json" -Destination "$bundle/config"
     # Synthetic lifecycle builds reseal tampered and crashing fixtures in a development installation.
     # Restore verified signatures before creating the release ZIP and running signed Setup acceptance.
     try {

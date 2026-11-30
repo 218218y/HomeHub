@@ -15,6 +15,7 @@ import { requireDataSchema } from './data-schema.mts';
 import type { HealthObservation, PortListener } from './health-monitor.mts';
 import type { ReleaseIdentity } from './release-contract.mts';
 import type { ComponentId, Engine, Registry } from './runtime-contract.mts';
+import { componentPort, componentSpec } from './runtime-contract.mts';
 
 const exec = promisify(execFile);
 let readingPorts: Promise<PortListener[]> | null;
@@ -118,9 +119,9 @@ export async function stopGroup(id: ComponentId, group: Group | undefined) {
 
 export async function startGroup(id: ComponentId, registry: Registry, release: ReleaseIdentity, directory: string,
   dataDir: string, hubToken: string, preflight: boolean): Promise<Group> {
-  const { apps, ports, go2rtc } = registry;
+  const { ports, go2rtc } = registry;
   await assertFree(id, ports);
-  const spec = apps[id];
+  const spec = componentSpec(registry, id);
   const group: Omit<Group, 'app'> = { dataDir, release, offline: preflight && release.offlinePreflight === 1 };
   const env = { ...process.env };
   delete env.NODE_OPTIONS;
@@ -134,7 +135,7 @@ export async function startGroup(id: ComponentId, registry: Registry, release: R
     group.stopFile = join(dataDir, '.stop-' + crypto.randomUUID());
     env.HOMEHUB_STOP_FILE = group.stopFile;
   }
-  const port = String(ports[id]);
+  const port = String(componentPort(registry, id));
   env.HOMEHUB_HOME_PORT = String(ports.hub);
   if (id === 'switcher' && !preflight) {
     directory = await switcherRuntime(directory, release);
@@ -160,9 +161,7 @@ export async function startGroup(id: ComponentId, registry: Registry, release: R
   } else if (id === 'hub') {
     Object.assign(env, {
       HOMEHUB_PORT: port, HOMEHUB_CAMERA_PORT: String(ports.camera), HOMEHUB_PIPE: pipe,
-      HOMEHUB_WEB_TOKEN: preflight ? '' : hubToken, HOMEHUB_APP_PORTS: JSON.stringify({
-        dreame: ports.dreame, climate: ports.climate, lighting: ports.lighting, switcher: ports.switcher,
-      }),
+      HOMEHUB_WEB_TOKEN: preflight ? '' : hubToken, HOMEHUB_APP_PORTS: JSON.stringify(ports),
     });
   } else {
     let location = dataDir;
@@ -180,9 +179,10 @@ export async function startGroup(id: ComponentId, registry: Registry, release: R
 }
 
 export async function health(id: ComponentId, registry: Registry, group: Group, rows: readonly PortListener[]): Promise<HealthObservation> {
-  const { apps, ports, go2rtc } = registry;
-  const spec = apps[id];
-  if (portOwnership(rows, ports[id], group.app.pid ?? null) !== 'owned') return { live: false, ready: false, reason: 'listenerNotOwned' };
+  const { ports, go2rtc } = registry;
+  const spec = componentSpec(registry, id);
+  const port = componentPort(registry, id);
+  if (portOwnership(rows, port, group.app.pid ?? null) !== 'owned') return { live: false, ready: false, reason: 'listenerNotOwned' };
   let engine: boolean | null = null;
   let engineFailure = 'engineListenerNotOwned';
   if (id === 'camera') {
@@ -199,12 +199,12 @@ export async function health(id: ComponentId, registry: Registry, group: Group, 
   }
   if (engine === false) return { live: false, ready: false, reason: engineFailure, engine };
   if (spec.liveness) {
-    const result = await probe(ports[id], spec.liveness).catch(() => null);
+    const result = await probe(port, spec.liveness).catch(() => null);
     if (!result?.ok || result.json.service !== spec.service) {
       return { live: false, ready: false, reason: 'appUnresponsive', engine };
     }
   }
-  const result = await probe(ports[id], spec.health).catch(() => null);
+  const result = await probe(port, spec.health).catch(() => null);
   if (!result) return { live: Boolean(spec.liveness), ready: false, reason: 'healthUnavailable', engine };
   return applicationHealth(id, { service: spec.service, version: group.release.version, processId: group.app.pid,
     offline: group.offline === true, readyField: spec.ready }, result, engine);

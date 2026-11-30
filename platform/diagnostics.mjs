@@ -1,8 +1,9 @@
 import { join } from 'node:path';
 import { data, optional, safeId, write } from './paths.mjs';
+import { isComponentId } from './runtime-contract.mts';
 
 const location = join(data, 'process-events.json');
-const component = value => ['hub','camera','go2rtc','dreame','climate','lighting','switcher'].includes(value);
+const component = value => value === 'go2rtc' || isComponentId(value);
 const kinds = ['start','exit','output','spawnError'];
 const knownErrors = ['EACCES', 'ENOENT', 'EPERM', 'EBUSY', 'EINVAL', 'EMFILE', 'UNKNOWN'];
 const signals = ['SIGTERM', 'SIGKILL', 'SIGINT', 'SIGABRT'];

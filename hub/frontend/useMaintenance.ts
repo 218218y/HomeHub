@@ -9,7 +9,7 @@ function loadTracked(): TrackedJob[] {
     const data: unknown = JSON.parse(sessionStorage.getItem(trackingKey) ?? '[]');
     if (Array.isArray(data)) return data.filter((job): job is TrackedJob =>
       validId(job?.id) && typeof job?.target === 'string' && (job.route === undefined ||
-        /^(?:backups(?:\/[a-f0-9]{32}\/(?:camera|dreame|climate|lighting|switcher)\/restore)?|apps\/(?:camera|dreame|climate|lighting|switcher)\/(?:start|stop|restart|rollback))$/.test(job.route))).slice(0, 8);
+        /^(?:backups(?:\/[a-f0-9]{32}\/[a-z][a-z0-9-]{0,31}\/restore)?|apps\/[a-z][a-z0-9-]{0,31}\/(?:start|stop|restart|rollback))$/.test(job.route))).slice(0, 8);
   } catch { /* The server journal remains available when browser storage is blocked. */ }
   return [];
 }

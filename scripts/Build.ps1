@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/WorkspaceStorage.ps1"
 . "$PSScriptRoot/Test-Evidence.ps1"
 $root = Split-Path -Parent $PSScriptRoot
-$registry = Get-Content -LiteralPath "$root/config/apps.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$registry = ReadHomeHubRegistry
 $apps = @($registry.apps.PSObject.Properties.Name)
 $components = if ($Component -eq 'all') { @('platform') + $apps } else { @($Component) }
 if (!$NodeBinary) { $NodeBinary = (Get-Command node.exe).Source }
@@ -88,6 +88,7 @@ foreach ($id in $components) {
                 & $NodeBinary "$root/hub/build.mjs" $frontend.FullName
                 CheckExit 'Hub frontend bundle'
                 Copy-Item -LiteralPath "$root/shared/node/managed-http.mjs" -Destination $bundle
+                Copy-Item -LiteralPath "$root/config/apps.json" -Destination $bundle
                 Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/theme.js","$root/shared/ui/icons.svg","$root/shared/ui/favicon.svg" -Destination "$bundle/frontend"
             }
             'camera' {
@@ -129,15 +130,19 @@ foreach ($id in $components) {
                 CheckExit 'Dreame version'
                 Copy-Item -LiteralPath $bridge,"$source/dist","$source/licenses" -Destination $bundle -Recurse
             }
-            { $_ -in 'climate','lighting','switcher' } {
+            { $registry.apps.$id.adapter -eq 'python' } {
                 $freeze = Join-Path $stage 'freeze'
-                $builder = if ($id -eq 'switcher') { "$source/Build.ps1" } else { "$source/windows/Build.ps1" }
+                $spec = $registry.apps.$id.build
+                if ($spec.script -cnotmatch '^(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.ps1$' -or
+                    $spec.versionModule -cnotmatch '^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$') {
+                    throw "Invalid Python build registration for $id."
+                }
+                $builder = Join-Path $source $spec.script
                 & $builder -BundleDirectory $freeze -RunTests
                 $python = Join-Path $source '.venv/Scripts/python.exe'
                 Push-Location $source
                 try {
-                    $module = @{ climate = 'backend.app'; lighting = 'run'; switcher = 'application' }[$id]
-                    $version = & $python -c "from $module import VERSION; print(VERSION)"
+                    $version = & $python -c "from $($spec.versionModule) import VERSION; print(VERSION)"
                     CheckExit 'Python application version'
                 } finally { Pop-Location }
                 $entry = $registry.apps.$id.entry -replace '\.exe$',''
@@ -152,6 +157,7 @@ foreach ($id in $components) {
                     }
                 }
             }
+            default { throw "No build adapter is registered for $id." }
         }
         if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid build version for $id." }
         & $NodeBinary "$root/platform/seal-build.mjs" $id $version $build $bundle $sourceEvidence

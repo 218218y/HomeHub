@@ -87,7 +87,7 @@ test('Platform validates runtime registration, maintenance eligibility and histo
   assert.equal(isBackupManifest(snapshot, id), true);
   assert.equal(isBackupManifest({ ...snapshot, apps: [app, app] }, id), false);
   assert.equal(isBackupManifest({ ...snapshot, apps: [{ ...app, dataSchema: null }] }, id), false);
-  assert.equal(isBackupManifest({ ...snapshot, apps: [{ ...app, id: 'unknown' }] }, id), false);
+  assert.equal(isBackupManifest({ ...snapshot, apps: [{ ...app, id: 'platform' }] }, id), false);
   assert.deepEqual(maintenanceRequest(['restore', 'dreame', id, id], true),
     { action: 'restore', args: ['dreame', id], requestId: id });
   assert.throws(() => maintenanceRequest(['restore', 'hub', id, id], true), /Invalid/);

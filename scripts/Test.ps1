@@ -1,6 +1,5 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('all','platform','hub','camera','dreame','climate','lighting','switcher','lifecycle')]
     [string]$Component = 'all',
     [string]$Distribution,
     [string]$ReportPath,
@@ -11,7 +10,10 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/WorkspaceStorage.ps1"
 . "$PSScriptRoot/Test-Evidence.ps1"
 $root = Split-Path -Parent $PSScriptRoot
-$targets = if ($Component -eq 'all') { 'platform','hub','camera','dreame','climate','lighting','switcher' } else { @($Component) }
+$registry = ReadHomeHubRegistry
+$known = @('platform') + @($registry.apps.PSObject.Properties.Name)
+if ($Component -notin (@('all','lifecycle') + $known)) { throw "Unknown test component $Component." }
+$targets = if ($Component -eq 'all') { $known } else { @($Component.ToLowerInvariant()) }
 if ($ReportPath -and $Component -notin 'platform','camera','lifecycle') { throw 'Select one supported Node test suite for a report.' }
 $nodeReport = @(if ($ReportPath) { Get-HomeHubTestReporter $ReportPath })
 foreach ($id in $targets) {
@@ -51,7 +53,8 @@ foreach ($id in $targets) {
                 if ($LASTEXITCODE) { throw 'Platform strict type check failed.' }
                 & $NodeBinary --test @nodeReport "$root/tests/gateway.test.mjs" "$root/tests/maintenance.test.mjs" `
                     "$root/tests/workspace-storage.test.mjs" "$root/tests/updater-source.test.mjs" "$root/tests/distribution-trust.test.mjs" `
-                    "$root/tests/coordinators.test.mjs" "$root/tests/release-store.test.mjs" "$root/tests/build-evidence.test.mjs"
+                    "$root/tests/coordinators.test.mjs" "$root/tests/release-store.test.mjs" "$root/tests/build-evidence.test.mjs" `
+                    "$root/tests/registry.test.mjs"
                 if ($LASTEXITCODE) { throw 'Platform behavior tests failed.' }
             }
         }
@@ -77,8 +80,9 @@ foreach ($id in $targets) {
                 if ($item) { Remove-WorkspaceEntry $item -Apply | Out-Null }
             }
         }
-        { $_ -in 'climate','lighting','switcher' } {
-            $builder = if ($id -eq 'switcher') { "$source/Build.ps1" } else { "$source/windows/Build.ps1" }
+        { $registry.apps.$id.adapter -eq 'python' } {
+            if ($registry.apps.$id.build.script -cnotmatch '^(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.ps1$') { throw "Invalid test script for $id." }
+            $builder = Join-Path $source $registry.apps.$id.build.script
             & $builder -TestOnly
         }
         'lifecycle' {
