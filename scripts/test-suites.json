@@ -33,9 +33,11 @@
     "tests/registered-component.test.mjs": ["a registered synthetic component installs, updates, backs up, rolls back and restores"],
     "tests/lifecycle.test.mjs": [
       "packaged publisher policy covers install, update, repair, rollback and portable restore",
-      "install, identify and link all packaged components",
+      "update all reports components absent from a partial installation",
+      "install default components and identify all registered components",
       "the packaged React Hub home shares navigation and status with the management page",
-      "open all five packaged applications through one authenticated HTTPS origin",
+      "open all Gateway-enabled packaged applications through one authenticated HTTPS origin",
+      "queue a backup over HTTP and retrieve its durable result independently",
       "update one component, snapshot SQLite with WAL, roll back and restore",
       "restore restores each original state if a later component fails",
       "preserve Dreame shortcuts when updating a stopped component, with backup and recovery",

@@ -154,8 +154,16 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
   const env = { ...process.env, HOMEHUB_DATA: data, HOMEHUB_INSTALL: install,
     HOMEHUB_TEST_LOCAL_ONLY: '1',
     LOCALAPPDATA: legacy, ProgramData: join(workspace, 'legacy-system') };
-  const expected = ['hub', 'camera', 'dreame', 'climate', 'lighting', 'switcher'];
-  const ports = await reserve([...expected, 'go2rtc', 'rtsp', 'webrtc']);
+  // Use the source registry as the expected contract, not the installed runtime's response.
+  // Registration, default installation, Home cards and LAN exposure are distinct policies.
+  const registry = JSON.parse(await fs.readFile(join(source, 'config', 'apps.json'), 'utf8'));
+  const entries = Object.entries(registry.apps);
+  const registered = entries.map(([name]) => name);
+  const defaultInstalled = entries.filter(([, spec]) => spec.installDefault !== false).map(([name]) => name);
+  const optional = registered.filter(name => !defaultInstalled.includes(name));
+  const homeCards = entries.filter(([, spec]) => spec.home).map(([name]) => name);
+  const gatewayApps = entries.filter(([, spec]) => spec.gateway === true).map(([name]) => name);
+  const ports = await reserve([...registered, 'go2rtc', 'rtsp', 'webrtc']);
   const url = 'http://127.0.0.1:' + ports.hub;
   const cameraUrl = 'http://127.0.0.1:' + ports.camera;
   await fs.mkdir(data, { recursive: true });
@@ -236,23 +244,36 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const { stdout } = await ps('Update', ['all', '-PackagesOnly']);
     const summary = JSON.parse(stdout.trim().split(/\r?\n/).at(-1));
     assert.deepEqual(summary.components.map(({ id, result }) => [id, result]), [
-      ['platform', 'unchanged'], ['hub', 'unchanged'], ...expected.slice(1).map(id => [id, 'notInstalled']),
+      ['platform', 'unchanged'], ...registered.map(name => [name, name === 'hub' ? 'unchanged' : 'notInstalled']),
     ]);
     const apps = (await cli('status')).apps;
+    assert.deepEqual(apps.map(app => [app.id, app.status]),
+      registered.map(name => [name, name === 'hub' ? 'ready' : 'missing']));
     assert.deepEqual(apps.filter(app => app.active).map(app => app.id), ['hub']);
   });
-  await t.test('install, identify and link all packaged components', async () => {
+  await t.test('install default components and identify all registered components', async () => {
     await ps('Install', ['all', '-PackagesOnly']);
     installed = true;
     const { apps } = await cli('status');
-    assert.deepEqual(apps.map(app => [app.id, app.status]), expected.map(name => [name, 'ready']));
+    assert.deepEqual(apps.map(app => [app.id, app.status]),
+      registered.map(name => [name, defaultInstalled.includes(name) ? 'ready' : 'missing']));
+    assert.deepEqual(apps.filter(app => app.active).map(app => app.id), defaultInstalled);
+    for (const name of optional) {
+      const app = apps.find(app => app.id === name);
+      assert.equal(app.active, null, name);
+      assert.equal(app.desired, null, name);
+      assert.equal(app.processId, null, name);
+      await assert.rejects(fs.access(join(data, 'state', name + '.json')), { code: 'ENOENT' });
+    }
     assert.equal(apps.find(app => app.id === 'camera').dependency.ready, true);
     const redirect = await fetch(url + '/cameras/recordings?age=2', { redirect: 'manual' });
     assert.equal(redirect.status, 302);
     assert.equal(redirect.headers.get('location'), cameraUrl + '/cameras/recordings/?age=2');
     const endpoints = await fetch(url + '/api/v1/system/apps').then(response => response.json());
     assert.equal(endpoints.apiVersion, 1);
-    assert.equal(endpoints.apps.length, 6);
+    assert.deepEqual(endpoints.apps, entries.map(([name, spec]) => ({
+      id: name, label: spec.label, url: 'http://127.0.0.1:' + ports[name] + spec.page,
+    })));
     const rejected = await fetch(url + '/api/v1/system/apps/camera/stop', {
       method: 'POST', headers: { Origin: 'https://example.invalid', 'X-HomeHub-Client': 'management' },
     });
@@ -269,13 +290,20 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       page.on('pageerror', error => errors.push(error.message));
       await page.goto(url);
       await page.getByRole('heading', { name: 'מצלמות' }).waitFor();
-      assert.equal(await page.locator('.app-card').count(), 5);
+      assert.deepEqual(await page.locator('.app-card').evaluateAll(cards => cards.map(card => card.dataset.app)), homeCards);
+      for (const name of homeCards.filter(name => optional.includes(name))) {
+        await page.locator(`.app-card[data-app="${name}"] .home-status`).getByText('טרם הותקן').waitFor();
+      }
       await page.locator('.app-camera .home-status').getByText('פעיל').waitFor();
       assert.equal(await page.locator('html').getAttribute('dir'), 'rtl');
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), true);
       await page.getByRole('button', { name: 'מעבר למצב בהיר' }).click();
       await page.getByRole('link', { name: 'ניהול מערכת' }).click();
       await page.locator('#services [data-app="camera"]').waitFor();
+      assert.deepEqual(await page.locator('#services [data-app]').evaluateAll(rows => rows.map(row => row.dataset.app)), registered);
+      for (const name of optional) {
+        await page.locator(`#services [data-app="${name}"][data-state="missing"]`).waitFor();
+      }
       assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), true);
       let invalid = true;
@@ -332,7 +360,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     assert.ok((await cli('faults')).some(fault => fault.id === issue.errorId && fault.component === 'switcher'));
   });
 
-  await t.test('open all five packaged applications through one authenticated HTTPS origin', async () => {
+  await t.test('open all Gateway-enabled packaged applications through one authenticated HTTPS origin', async () => {
     assert.equal((await cli('lan-status')).listening, false);
     const account = await cli('lan-account', 'set', 'local-operator-test', 'view', 'camera');
     assert.match(account.accessKey, /^[A-Za-z0-9_-]{43}$/);
@@ -363,11 +391,18 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       await page.locator('#key').fill(credentials.accessKey);
       await page.locator('#login button').click();
       await page.locator('#apps a').first().waitFor();
-      assert.equal(await page.locator('#apps a').count(), 5);
+      assert.deepEqual(await page.locator('#apps a').evaluateAll(links => links.map(link => link.getAttribute('href'))),
+        gatewayApps.map(name => lanPage(name)));
+      for (const [name, spec] of entries.filter(([name, spec]) => name !== 'hub' && spec.gateway !== true)) {
+        const denied = await page.request.get(settings.origin + '/apps/' + name + spec.page, { failOnStatusCode: false });
+        assert.equal(denied.status(), 403, name);
+      }
       const endpoints = {
         camera: '/api/cameras', dreame: '/api/v1/session', climate: '/api/overview',
         lighting: '/api/lighting/overview', switcher: '/api/events',
       };
+      // A new LAN application needs a real application-specific browser probe as well.
+      assert.deepEqual(Object.keys(endpoints).sort(), [...gatewayApps].sort());
       for (const [name, endpoint] of Object.entries(endpoints)) {
         const seen = page.waitForResponse(response => response.url() === settings.origin + '/apps/' + name + endpoint &&
           response.ok(), { timeout: 15000 });
@@ -413,9 +448,12 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     await waitFor(async () => !['queued', 'running'].includes((await cli('operations', job.id)).status));
     const finished = await fetch(url + accepted.headers.get('location')).then(response => response.json());
     assert.equal(finished.status, 'completed', JSON.stringify(finished));
-    assert.equal((await cli('backups')).some(item => item.id === finished.result.id), true);
+    assert.deepEqual(finished.result.apps, defaultInstalled);
+    const backup = (await cli('backups')).find(item => item.id === finished.result.id);
+    assert.ok(backup, 'Completed backup must be independently listed');
+    assert.deepEqual(backup.apps, defaultInstalled);
     const support = await fetch(url + '/api/v1/system/support').then(response => response.json());
-    assert.equal(support.apps.length, 6);
+    assert.deepEqual(support.apps.map(app => app.id), registered);
     assert.ok(support.processes.some(process => process.id === 'camera' && process.kind === 'start'));
     assert.equal(JSON.stringify(support).includes(workspace), false);
   });
