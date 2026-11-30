@@ -103,7 +103,7 @@ foreach ($id in $targets) {
                     [IO.Path]::GetFullPath($env:HOMEHUB_TEST_DISTRIBUTION).TrimEnd('\') -eq $root) {
                     $lock = OpenHomeHubArtifacts
                 }
-                & $NodeBinary --test @nodeReport "$root/tests/lifecycle.test.mjs" "$root/tests/registered-component.test.mjs"
+                & $NodeBinary --test --test-concurrency=1 @nodeReport "$root/tests/lifecycle.test.mjs" "$root/tests/registered-component.test.mjs"
                 if ($LASTEXITCODE) { throw 'Mandatory Windows lifecycle tests failed.' }
             } finally {
                 if ($lock) { $lock.Dispose() }

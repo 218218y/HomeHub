@@ -32,6 +32,7 @@ test('a registered synthetic component installs, updates, backs up, rolls back a
   for (const name of ['Common.ps1', 'Install.ps1', 'Update.ps1', 'Manage.ps1', 'Repair.ps1']) {
     await cp(join(source, 'scripts', name), join(scripts, name));
   }
+  await cp(join(source, 'windows', 'DirectoryReplacement.cs'), join(scripts, 'DirectoryReplacement.cs'));
   const socket = createServer();
   const port = await new Promise((listen, reject) => {
     socket.once('error', reject);
