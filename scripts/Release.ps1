@@ -5,7 +5,7 @@ param(
     [string]$OutputDirectory,
     [string]$NodeBinary,
     [string]$Go2RtcBinary,
-    [string]$QualityReport
+    [Parameter(Mandatory)][string]$QualityReport
 )
 $ErrorActionPreference = 'Stop'
 $build = @{ Component='all'; SigningThumbprint=$SigningThumbprint; TimestampServer=$TimestampServer }

@@ -29,6 +29,7 @@ if ($strictSource) {
     }
 }
 if ($SigningThumbprint) {
+    if (!$QualityReport) { throw 'Signed distributions require complete CI evidence for the source commit. Supply -QualityReport.' }
     $certificate = Get-Item -LiteralPath "Cert:/CurrentUser/My/$SigningThumbprint"
     if (!$certificate.HasPrivateKey) { throw 'The signing certificate has no private key.' }
     $sha = [Security.Cryptography.SHA256]::Create()

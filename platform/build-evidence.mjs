@@ -6,22 +6,31 @@ import { fileURLToPath } from 'node:url';
 import { sha256 } from './integrity.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const git = (...args) => execFileSync('git', ['--no-optional-locks', ...args], { cwd: root, encoding: 'utf8' });
-
-export async function sourceEvidence() {
+export async function sourceEvidence(directory = root) {
+  const git = (...args) => execFileSync('git', ['--no-optional-locks', ...args], { cwd: directory, encoding: 'utf8' });
   const commit = git('rev-parse', 'HEAD').trim();
-  const status = git('status', '--porcelain=v1', '-z');
-  const names = [...new Set(git('ls-files', '-z', '--cached', '--others', '--exclude-standard').split('\0').filter(Boolean))].sort();
-  const hash = createHash('sha256');
-  for (const name of names) {
-    const path = join(root, name);
-    const stat = await fs.lstat(path).catch(error => {
-      if (error.code !== 'ENOENT') throw error;
-    });
-    const content = !stat ? 'missing' : stat.isSymbolicLink() ? 'link:' + await fs.readlink(path) : await sha256(path);
-    hash.update(JSON.stringify([name, content]) + '\n');
+  const readStatus = () => git('-c', 'core.fsmonitor=false', 'status', '--porcelain=v1', '--untracked-files=all', '-z');
+  const status = readStatus();
+  const flags = git('ls-files', '-v', '-z');
+  if (flags.split('\0').some(entry => /^[a-zS] /.test(entry))) {
+    throw new Error('Source verification requires a full checkout without hidden tracked changes.');
   }
-  if (commit !== git('rev-parse', 'HEAD').trim() || status !== git('status', '--porcelain=v1', '-z')) {
+  const hash = createHash('sha256');
+  if (!status) {
+    // File modes, names and content identities are independent of checkout line endings.
+    hash.update('homehub-committed-tree-v1\0').update(git('ls-tree', '-rz', '--full-tree', commit));
+  } else {
+    const names = [...new Set(git('ls-files', '-z', '--cached', '--others', '--exclude-standard').split('\0').filter(Boolean))].sort();
+    for (const name of names) {
+      const path = join(directory, name);
+      const stat = await fs.lstat(path).catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      const content = !stat ? 'missing' : stat.isSymbolicLink() ? 'link:' + await fs.readlink(path) : await sha256(path);
+      hash.update(JSON.stringify([name, content]) + '\n');
+    }
+  }
+  if (commit !== git('rev-parse', 'HEAD').trim() || status !== readStatus() || flags !== git('ls-files', '-v', '-z')) {
     throw new Error('The source changed while its digest was being captured.');
   }
   return { commit, dirty: Boolean(status), sourceSha256: hash.digest('hex') };
@@ -106,5 +115,6 @@ export async function testEvidence(path, suite) {
 if (import.meta.main) {
   if (process.argv[2] === '--test-report') console.log(JSON.stringify(await testEvidence(process.argv[3], process.argv[4])));
   else if (process.argv[2] === '--quality-report') console.log(JSON.stringify(await qualityEvidence(process.argv[3], process.argv[4])));
+  else if (process.argv[2] === '--source') console.log(JSON.stringify(await sourceEvidence()));
   else await fs.writeFile(process.argv[2], JSON.stringify(await sourceEvidence()), { flag: 'wx' });
 }

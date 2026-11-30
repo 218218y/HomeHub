@@ -32,6 +32,34 @@ test('release test evidence requires the suite identity, not just a matching tot
     counts: { ...report.counts, tests: 2, passed: 2 } }, 'setup'), /Duplicate Node test identity/);
 });
 
+test('source evidence is stable across clean Git checkout line endings and detects edits', async t => {
+  const folder = await testWorkspace(t, 'build-evidence');
+  const original = join(folder, 'original');
+  const copy = join(folder, 'copy');
+  await mkdir(original);
+  const git = async (...args) => (await promisify(execFile)('git', args)).stdout.trim();
+  await git('-C', original, 'init', '--quiet');
+  await git('-C', original, 'config', 'core.autocrlf', 'false');
+  const file = join(original, 'code.txt');
+  await writeFile(join(original, '.gitattributes'), '*.txt text\n');
+  await writeFile(file, 'first\nsecond\n');
+  await git('-C', original, 'add', '.gitattributes', 'code.txt');
+  await git('-C', original, '-c', 'user.name=HomeHub Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false',
+    'commit', '--quiet', '--no-verify', '-m', 'Initial source');
+  const lf = await sourceEvidence(original);
+  assert.equal(lf.dirty, false);
+  await git('clone', '--quiet', '-c', 'core.autocrlf=true', original, copy);
+  const copiedFile = join(copy, 'code.txt');
+  assert.equal(await readFile(copiedFile, 'utf8'), 'first\r\nsecond\r\n');
+  assert.deepEqual(await sourceEvidence(copy), lf);
+  await writeFile(copiedFile, 'first\r\nchanged\r\n');
+  const dirty = await sourceEvidence(copy);
+  assert.equal(dirty.dirty, true);
+  assert.notEqual(dirty.sourceSha256, lf.sourceSha256);
+  await git('-C', copy, 'update-index', '--assume-unchanged', 'code.txt');
+  await assert.rejects(sourceEvidence(copy), /hidden tracked changes/);
+});
+
 test('a Python component manifest preserves a single test suite label', async t => {
   const folder = await testWorkspace(t, 'build-evidence');
   const bundle = join(folder, 'lighting');
