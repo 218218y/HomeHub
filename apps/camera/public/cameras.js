@@ -115,8 +115,12 @@ function samePhysical(camera, other) {
 
 function usesNative(camera) {
   const expanded = camera.id === (fullscreenId || focusId);
-  return Boolean(expanded && camera.features?.move && camera.features.direct && !camera.nativeFailed && !camera.useWebRTC &&
-    (window.ManagedMediaSource || window.MediaSource));
+  if (!camera.features?.direct || camera.nativeFailed || camera.useWebRTC || !(window.ManagedMediaSource || window.MediaSource)) return false;
+  if (expanded && camera.features.move) return true;
+  if (!camera.engineAuthorization) return false;
+  // A direct session owns the physical device. Keep multi-lens cameras on
+  // their existing focus path so two tiles do not compete for that session.
+  return ![...devices.values()].some(other => other !== camera && samePhysical(camera, other));
 }
 
 function readPreferences() {
@@ -305,6 +309,14 @@ function recoverPlayback(camera, player, failure) {
     clearPlayback(camera, true);
     retryAfter(camera, 500);
     return;
+  }
+  if (failure === 'engineAuthorization' && !camera.nativeFailed) {
+    camera.engineAuthorization = true;
+    if (usesNative(camera)) {
+      clearPlayback(camera, true);
+      retryAfter(camera, 500);
+      return;
+    }
   }
   if (!mount && failure === 'format' && !camera.useWebRTC && window.RTCPeerConnection) {
     camera.useWebRTC = true;
@@ -500,6 +512,8 @@ function setWanted(camera, wanted, retry = false) {
     camera.networkWarning = undefined;
     camera.error = undefined;
     if (!wanted) {
+      camera.engineAuthorization = false;
+      camera.nativeFailed = false;
       camera.useWebRTC = false;
       if (soundId === camera.id) soundId = undefined;
       camera.preview?.remove();

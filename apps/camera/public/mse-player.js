@@ -10,6 +10,7 @@ const seekInterval = 5000;
 
 export function mseFailureReason(message) {
   if (typeof message !== 'string') return undefined;
+  if (/^mse:\s*streams:.*\b401 Unauthorized\b/i.test(message)) return 'engineAuthorization';
   if (/\b(?:read|write) udp\b.*(?:timeout|deadline|unreachable)/i.test(message)) return 'transport';
   if (/codec|format/i.test(message)) return 'format';
 }

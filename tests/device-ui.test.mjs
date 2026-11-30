@@ -350,7 +350,8 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   const server = createServer((req, res) => {
     const path = new URL(req.url, 'http://127.0.0.1').pathname.slice(mount.length);
     if (path === '/api/cameras' || path === '/api/device-capabilities') {
-      const value = path === '/api/cameras' ? { cameras } : { devices: cameras.map(({ id }) => ({ id, recordings: true })) };
+      const value = path === '/api/cameras' ? { cameras } : { devices: cameras.map(({ id }) => ({ id, recordings: true,
+        ...(id === deviceId && { direct: true, group: 'fixture-single' }) })) };
       return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
     }
     if (path === '/assets/runtime.js') return res.writeHead(200, { 'Content-Type': types.js })
@@ -386,6 +387,17 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   assert.equal(await cards.first().getAttribute('data-id'), cameras[1].id);
   assert.equal(await page.locator('#camera-grid').getAttribute('data-columns'), '2');
   await page.getByText('שער צפוני', { exact: true }).waitFor();
+  const engineAttempts = [];
+  await page.routeWebSocket(url => new URL(url).pathname === mount + '/stream', socket => {
+    engineAttempts.push(new URL(socket.url()).searchParams.get('id'));
+    socket.onMessage(() => socket.send(JSON.stringify({ type: 'error', value: 'mse: streams: 401 Unauthorized' })));
+  });
+  const directAttempt = page.waitForRequest(request => new URL(request.url()).pathname === `${mount}/api/devices/${deviceId}/session`);
+  await cards.filter({ hasText: 'שער צפוני' }).locator('[data-action=play]').click();
+  assert.equal((await directAttempt).method(), 'GET');
+  assert.deepEqual(engineAttempts, [deviceId]);
+  await page.locator('#stop-all').click();
+  await page.locator('#stop-all:disabled').waitFor();
   await page.locator('.view-settings summary').click();
   await page.locator('#saved-layouts').selectOption('תצוגה קודמת');
   assert.equal(await page.locator('#camera-grid').getAttribute('data-columns'), '3');

@@ -51,6 +51,9 @@ test('MSE distinguishes a producer UDP timeout from unsupported formats and gene
   assert.equal(mseFailureReason('streams: miss: read udp [::]:55411: i/o timeout'), 'transport');
   assert.equal(mseFailureReason('streams: write udp 192.168.10.11:32100: network unreachable'), 'transport');
   assert.equal(mseFailureReason('unsupported audio codec'), 'format');
+  assert.equal(mseFailureReason('mse: streams: 401 Unauthorized'), 'engineAuthorization');
+  assert.equal(mseFailureReason('mse: streams: miss: 401 Unauthorized'), 'engineAuthorization');
+  assert.equal(mseFailureReason('mse: streams: 403 Forbidden'), undefined);
   assert.equal(mseFailureReason('gateway unavailable'), undefined);
   assert.equal(mseFailureReason(null), undefined);
 });
