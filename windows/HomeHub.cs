@@ -325,9 +325,15 @@ internal static class Launcher
 
 internal static class ComponentRegistry
 {
-    internal static readonly KeyValuePair<string, string>[] Apps = Load();
+    internal sealed class Component
+    {
+        internal string Id, Label;
+        internal bool DefaultInstall;
+    }
 
-    private static KeyValuePair<string, string>[] Load()
+    internal static readonly Component[] Apps = Load();
+
+    private static Component[] Load()
     {
         using (var reader = new StreamReader(System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("HomeHub.Registry")))
         {
@@ -335,14 +341,19 @@ internal static class ComponentRegistry
             var apps = (Dictionary<string, object>)manifest["apps"];
             if (!apps.ContainsKey("hub") || apps.Keys.Any(id => !System.Text.RegularExpressions.Regex.IsMatch(id, @"\A[a-z][a-z0-9-]{0,31}\z")))
                 throw new InvalidDataException("Invalid embedded component registry.");
-            return apps.Select(app => new KeyValuePair<string, string>(app.Key, (string)((Dictionary<string, object>)app.Value)["label"])).ToArray();
+            return apps.Select(app => {
+                var spec = (Dictionary<string, object>)app.Value;
+                object defaultInstall;
+                return new Component { Id = app.Key, Label = (string)spec["label"],
+                    DefaultInstall = !spec.TryGetValue("installDefault", out defaultInstall) || (bool)defaultInstall };
+            }).ToArray();
         }
     }
 }
 
 internal static class Updater
 {
-    private static readonly string[] Components = new[] { "all" }.Concat(ComponentRegistry.Apps.Select(app => app.Key)).Concat(new[] { "platform" }).ToArray();
+    private static readonly string[] Components = new[] { "all" }.Concat(ComponentRegistry.Apps.Select(app => app.Id)).Concat(new[] { "platform" }).ToArray();
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     private static readonly string SourcePreference = Path.Combine(Runtime.Data, "updater-source.txt");
 

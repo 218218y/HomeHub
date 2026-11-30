@@ -1,7 +1,7 @@
 {
   "apiVersion": 1,
   "node": { "version": "24.22.2", "sha256": "1c331340fa6cac5e4294725959070a143fa0507195a78ad77eed7943f719aac9" },
-  "ports": { "hub": 38732, "camera": 38737, "dreame": 38731, "climate": 38733, "lighting": 38734, "switcher": 38735, "go2rtc": 38736, "rtsp": 8554, "webrtc": 8555 },
+  "ports": { "hub": 38732, "camera": 38737, "dreame": 38731, "climate": 38733, "lighting": 38734, "switcher": 38735, "aircare": 38738, "go2rtc": 38736, "rtsp": 8554, "webrtc": 8555 },
   "apps": {
     "hub": { "label": "מרכז הבית", "adapter": "node", "entry": "server.mjs", "page": "/", "health": "/health", "service": "homehub", "dataSchema": 1 },
     "camera": { "label": "מצלמות", "adapter": "node", "entry": "server.mjs", "page": "/cameras/", "health": "/health", "liveness": "/health/live", "service": "camera-hub", "ready": "ready", "dataSchema": 1, "persistent": ["camera-addresses.json", "camera-address-recovery.json", "camera-presentation.json", "go2rtc.yaml"], "requiredPersistent": ["go2rtc.yaml"],
@@ -18,7 +18,10 @@
       "gateway": true, "home": { "summary": "שליטה, פרופילים ותזמונים", "icon": "lighting", "art": "lighting" } },
     "switcher": { "label": "Switcher", "adapter": "python", "entry": "SwitcherLocal.exe", "page": "/", "health": "/health", "service": "switcher-local", "ready": "ready", "dataSchema": 1, "database": "switcher.sqlite3",
       "build": { "script": "Build.ps1", "versionModule": "application" },
-      "gateway": true, "home": { "summary": "מתגים חכמים ותזמונים", "icon": "switcher", "art": "switcher", "ltr": true } }
+      "gateway": true, "home": { "summary": "מתגים חכמים ותזמונים", "icon": "switcher", "art": "switcher", "ltr": true } },
+    "aircare": { "label": "מטהרי אוויר", "adapter": "python", "entry": "AirCare.exe", "page": "/", "health": "/health", "service": "aircare", "ready": "running", "dataSchema": 1, "database": "aircare.sqlite3",
+      "build": { "script": "Build.ps1", "versionModule": "run" }, "installDefault": false,
+      "gateway": false, "home": { "summary": "איכות אוויר ושליטה במטהרים", "icon": "aircare" } }
   },
   "go2rtc": { "version": "1.9.15", "sha256": "994aa42768d2d6e1bbcf561c85bf9c46cafa705a90a13537cd38be2faee287de", "entry": "go2rtc.exe" }
 }

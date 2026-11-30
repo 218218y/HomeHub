@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
+import { join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+import test from 'node:test';
+import { testWorkspace } from '../../../tests/workspace.mjs';
+
+const application = fileURLToPath(new URL('..', import.meta.url));
+
+test('AirCare enrolls two devices, presents real responses and keeps each device state separate in the browser', { timeout: 45000 }, async t => {
+  let stop;
+  const folder = await testWorkspace(t, 'aircare-browser', () => stop?.());
+  const { chromium } = await import(pathToFileURL(resolve(process.env.PLAYWRIGHT_PATH)).href);
+  const reserve = createServer();
+  reserve.listen(0, '127.0.0.1');
+  await once(reserve, 'listening');
+  const port = reserve.address().port;
+  await new Promise(done => reserve.close(done));
+  const bootstrap = `
+import sys
+from pathlib import Path
+from devices import Devices
+from run import create_app
+from test_aircare import Transport
+import uvicorn
+port = int(sys.argv[1])
+root = Path(sys.argv[2])
+transport = Transport()
+app = create_app(port, root / 'aircare.sqlite3', root / 'credentials',
+                 device_factory=lambda path, vault: Devices(path, vault, connection=transport.connect))
+uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
+`;
+  const child = spawn(join(application, '.venv', 'Scripts', 'python.exe'), ['-c', bootstrap, String(port), folder], {
+    cwd: application, env: { ...process.env, PYTHONPATH: join(application, 'tests') }, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  let errors = '';
+  child.stderr.on('data', chunk => { errors += chunk; });
+  const closed = once(child, 'close');
+  stop = async () => { child.kill(); await closed; };
+  const base = 'http://127.0.0.1:' + port;
+  for (let attempts = 0; ; attempts++) {
+    if (await fetch(base + '/health').then(response => response.ok, () => false)) break;
+    assert.ok(attempts < 50 && child.exitCode === null, errors);
+    await delay(200);
+  }
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 850 } });
+  page.setDefaultTimeout(8000);
+  const pageErrors = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  await page.goto(base, { waitUntil: 'networkidle' });
+  assert.equal(await page.locator('html').getAttribute('dir'), 'rtl');
+  await page.getByText('אין מטהרים ברשימה', { exact: true }).waitFor();
+  async function add(ip, name) {
+    await page.getByRole('button', { name: 'הוספת מטהר' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('שם המטהר').fill(name);
+    await dialog.getByLabel('חדר').fill('סלון');
+    await dialog.getByLabel('כתובת IPv4').fill(ip);
+    await dialog.getByLabel('אסימון miIO').fill('00112233445566778899aabbccddeeff');
+    await dialog.getByRole('button', { name: 'אימות ושמירה' }).click();
+    await page.getByRole('heading', { name, exact: true }).waitFor();
+  }
+  await add('192.168.1.20', 'מטהר ראשון');
+  assert.equal(await page.locator('.gauge strong').innerText(), '8');
+  await page.getByRole('button', { name: 'שינה', exact: true }).click();
+  await page.getByText('מצב המטהר אומת.', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'שינה', exact: true }).getAttribute('aria-pressed'), 'true');
+  await add('192.168.1.21', 'מטהר שני');
+  assert.equal(await page.locator('.gauge strong').innerText(), '22');
+  assert.equal(await page.getByRole('button', { name: 'שינה', exact: true }).count(), 0);
+  await page.getByLabel('מטהר נבחר').selectOption('386af412');
+  await page.getByRole('heading', { name: 'מטהר ראשון' }).waitFor();
+  assert.equal(await page.locator('.gauge strong').innerText(), '8');
+  await page.getByRole('button', { name: 'מצב בהיר' }).click();
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+  assert.deepEqual(pageErrors, []);
+  if (process.env.AIRCARE_PREVIEW_SCREENSHOT) {
+    await page.getByRole('button', { name: 'מצב כהה' }).click();
+    await page.screenshot({ path: process.env.AIRCARE_PREVIEW_SCREENSHOT, fullPage: true });
+  }
+});

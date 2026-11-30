@@ -16,6 +16,7 @@ export interface RuntimeComponent extends ComponentSchema {
   liveness?: string;
   ready?: string;
   gateway?: boolean;
+  installDefault?: boolean;
   home?: { summary: string; icon: string; art?: string; ltr?: boolean };
   build?: { script: string; versionModule: string };
 }
@@ -66,6 +67,7 @@ function component(value: unknown): value is RuntimeComponent {
     route(value.page) && route(value.health) && text(value.service) &&
     (value.liveness === undefined || route(value.liveness)) && (value.ready === undefined || text(value.ready)) &&
     (value.gateway === undefined || typeof value.gateway === 'boolean') &&
+    (value.installDefault === undefined || typeof value.installDefault === 'boolean') &&
     (value.home === undefined || (isObject(value.home) && text(value.home.summary) && token(value.home.icon) &&
       (value.home.art === undefined || token(value.home.art)) && (value.home.ltr === undefined || typeof value.home.ltr === 'boolean'))) &&
     (value.build === undefined || (value.adapter === 'python' && isObject(value.build) && typeof value.build.script === 'string' &&

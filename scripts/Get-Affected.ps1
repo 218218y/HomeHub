@@ -19,7 +19,7 @@ function CompareSource([string]$Revision) {
         '^apps/camera/build/(config-check/|internal/configprofile/|go\.(mod|sum)$|Get-GoModuleDirectory\.ps1$)' { $null = $selected.Add('platform') }
         '^shared/node/camera-persistence\.mts$' { $null = $selected.Add('platform') }
         '^(shared/ui/react/|package(-lock)?\.json$|hub/tsconfig\.json$|scripts/(Build-DeviceWeb\.ps1|build-device-web\.mjs)$)' {
-            foreach ($id in 'camera','lighting','switcher') { $null = $selected.Add($id) }
+            foreach ($id in 'camera','lighting','switcher','aircare') { $null = $selected.Add($id) }
         }
         '^shared/ui/react/device-client\.ts$' {
             foreach ($id in 'climate','dreame') { $null = $selected.Add($id) }

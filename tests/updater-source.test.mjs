@@ -50,7 +50,7 @@ test('changed updates compare committed source with each installed build', {
     return stdout.trim().split(/\r?\n/).filter(Boolean);
   }
   assert.deepEqual(await affected('-AgainstInstalled'), ['climate', 'switcher']);
-  assert.deepEqual(await affected('-Since', previous), ['climate', 'lighting', 'switcher']);
+  assert.deepEqual(await affected('-Since', previous), ['climate', 'lighting', 'switcher', 'aircare']);
   assert.deepEqual(await affected('-Since', current), []);
   await file(join(root, 'apps', 'camera', 'build', 'config-check', 'main.go'), 'package main\n');
   assert.deepEqual(await affected('-Since', current), ['platform', 'camera']);
@@ -67,13 +67,13 @@ test('changed updates compare committed source with each installed build', {
   assert.deepEqual(await affected('-Since', current), ['platform', 'hub', 'camera']);
   await fs.unlink(join(root, 'shared', 'node', 'camera-persistence.mts'));
   await file(join(root, 'shared', 'ui', 'react', 'device-ui.tsx'), 'export {};');
-  assert.deepEqual(await affected('-Since', current), ['hub', 'camera', 'lighting', 'switcher']);
+  assert.deepEqual(await affected('-Since', current), ['hub', 'camera', 'lighting', 'switcher', 'aircare']);
   await fs.unlink(join(root, 'shared', 'ui', 'react', 'device-ui.tsx'));
   await file(join(root, 'shared', 'ui', 'react', 'device-client.ts'), 'export {};');
-  assert.deepEqual(await affected('-Since', current), ['hub', 'camera', 'dreame', 'climate', 'lighting', 'switcher']);
+  assert.deepEqual(await affected('-Since', current), ['hub', 'camera', 'dreame', 'climate', 'lighting', 'switcher', 'aircare']);
   await fs.unlink(join(root, 'shared', 'ui', 'react', 'device-client.ts'));
   await file(join(root, 'scripts', 'build-device-web.mjs'), 'export {};');
-  assert.deepEqual(await affected('-Since', current), ['camera', 'lighting', 'switcher']);
+  assert.deepEqual(await affected('-Since', current), ['camera', 'lighting', 'switcher', 'aircare']);
   const configPath = join(root, 'config', 'apps.json');
   const registry = JSON.parse(await fs.readFile(configPath, 'utf8'));
   registry.apps['fixture-device'] = { ...registry.apps.lighting };
@@ -83,5 +83,5 @@ test('changed updates compare committed source with each installed build', {
   await file(join(root, 'apps', 'fixture-device', 'application.py'), 'VERSION = "1.0.0"\n');
   assert.deepEqual(await affected('-Since', withFixture), ['fixture-device']);
   await file(shared, 'value = 3\n');
-  assert.deepEqual(await affected('-Since', withFixture), ['climate', 'lighting', 'switcher', 'fixture-device']);
+  assert.deepEqual(await affected('-Since', withFixture), ['climate', 'lighting', 'switcher', 'aircare', 'fixture-device']);
 });

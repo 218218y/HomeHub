@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { build } from 'vite';
 
 const [app, output] = process.argv.slice(2);
-if (!['camera', 'lighting', 'switcher'].includes(app) || !output) throw new Error('Select a device application and output directory.');
+if (!['camera', 'lighting', 'switcher', 'aircare'].includes(app) || !output) throw new Error('Select a device application and output directory.');
 const root = fileURLToPath(new URL('../apps/' + app + '/web/', import.meta.url));
 const outDir = resolve(output);
 const config = {

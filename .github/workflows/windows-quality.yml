@@ -117,7 +117,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        component: [climate, lighting, switcher]
+        component: [climate, lighting, switcher, aircare]
     defaults:
       run:
         shell: pwsh
@@ -159,6 +159,15 @@ jobs:
           npm ci --no-fund
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run build
+      - name: AirCare browser enrollment and command readback
+        if: matrix.component == 'aircare'
+        run: |
+          npm.cmd --prefix apps/dreame ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:PLAYWRIGHT_PATH = (Resolve-Path 'apps/dreame/node_modules/playwright/index.mjs').Path
+          $env:BROWSER_PATH = Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.exe'
+          node --test apps/aircare/tests/browser.test.mjs | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-aircare-browser.log"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -166,3 +175,4 @@ jobs:
           path: |
             ${{ runner.temp }}/homehub-python.log
             ${{ runner.temp }}/homehub-shared-python.log
+            ${{ runner.temp }}/homehub-aircare-browser.log

@@ -1,0 +1,145 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from devices import Devices, Vault
+from miot import ConnectionFailure, IdentityMismatch, Wire, local_address
+from run import create_app
+
+
+SECRET = bytes.fromhex("00112233445566778899aabbccddeeff")
+HOST = "http://127.0.0.1:38738"
+HEADERS = {"origin": HOST, "x-aircare-client": "web"}
+
+
+class Transport:
+    def __init__(self):
+        self.states = {"192.168.1.20": {"id": "386af412", "model": "zhimi.airp.mb5", "power": True, "mode": 0,
+                                        "pm25": 8, "temperature": 24.0, "humidity": 48, "filterRemaining": 78},
+                       "192.168.1.21": {"id": "786af400", "model": "zhimi.airp.mb5a", "power": False, "pm25": 22}}
+        self.writes = []
+        self.apply = True
+        self.drop_ack = False
+
+    def connect(self, ip, token, expected):
+        fake = self
+        class Device:
+            def __enter__(self):
+                if token != SECRET or ip not in fake.states:
+                    raise ConnectionFailure()
+                self.data = fake.states[ip]
+                if expected and expected != self.data["id"]:
+                    raise IdentityMismatch()
+                return self
+
+            def __exit__(self, *_):
+                pass
+
+            def identify(self):
+                return self.data["id"], self.data["model"]
+
+            def read(self, fields):
+                return {name: self.data[name] for name in fields if name in self.data}
+
+            def write(self, field, value):
+                fake.writes.append((self.data["id"], field, value))
+                if fake.apply:
+                    self.data[field] = value
+                if fake.drop_ack:
+                    raise ConnectionFailure()
+                return 0
+        return Device()
+
+
+class WireTests(unittest.TestCase):
+    def test_known_frame_rejects_wrong_device_and_checksum(self):
+        wire = Wire(SECRET)
+        message = {"id": 23456, "method": "miIO.info", "params": []}
+        packet = wire.encode(0x12345678, 7200, message)
+        self.assertEqual(packet.hex(), "21310050000000001234567800001c20dc5996fe1160ac9d6ac351c4224b2385da0cdb293203ea508bd57663cedc92645755cf182724e2e0f8b4e13c1d7aee60c2e990000d0bddc146cc85de2099af11")
+        self.assertEqual(wire.decode(packet, 0x12345678), message)
+        self.assertIsNone(wire.decode(packet, 0x12345679))
+        self.assertIsNone(wire.decode(packet[:-1] + bytes([packet[-1] ^ 1]), 0x12345678))
+        for address in ("127.0.0.1", "8.8.8.8", "169.254.0.2", "192.168.1.2/24", "router.local"):
+            with self.assertRaises(ValueError, msg=address):
+                local_address(address)
+
+
+class LocalApiTests(unittest.TestCase):
+    def setUp(self):
+        self.scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(self.scratch.cleanup)
+        self.folder = Path(self.scratch.name)
+        self.web = self.folder / "web"
+        self.web.mkdir()
+        (self.web / "index.html").write_text("AirCare", encoding="utf8")
+        self.transport = Transport()
+        self.app = create_app(38738, self.folder / "store" / "aircare.sqlite3", self.folder / "vault",
+                              web=self.web, device_factory=lambda path, vault: Devices(path, vault, connection=self.transport.connect))
+        self.client = self.enterContext(TestClient(self.app, base_url=HOST))
+
+    def enroll(self, ip="192.168.1.20", token=SECRET.hex()):
+        return self.client.post("/api/devices", headers=HEADERS, json={"ip": ip, "token": token, "name": "מטהר", "room": "סלון"})
+
+    def command(self, identity, field, value):
+        return self.client.post(f"/api/devices/{identity}/command", headers=HEADERS, json={"field": field, "value": value})
+
+    def test_onboarding_requires_authenticated_transport_and_keeps_two_devices_separate(self):
+        self.assertEqual(self.enroll().status_code, 401)
+        self.client.get("/")
+        rejected = self.enroll(token="secret-that-must-not-be-echoed")
+        self.assertEqual(rejected.json(), {"detail": "invalidInput"})
+        self.assertEqual(self.enroll(token="f" * 32).status_code, 502)
+        first, second = self.enroll(), self.enroll("192.168.1.21")
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(second.status_code, 201)
+        self.assertNotEqual(first.json()["id"], second.json()["id"])
+        self.assertEqual(self.enroll().json(), {"detail": "alreadyRegistered"})
+        published = self.client.get("/api/devices", headers=HEADERS).json()
+        self.assertEqual({item["values"]["pm25"] for item in published["devices"]}, {8, 22})
+        self.assertNotIn("credential", json.dumps(published))
+        self.assertNotIn(SECRET.hex(), json.dumps(published))
+        for path in (self.folder / "vault").glob("*.dpapi"):
+            self.assertNotIn(SECRET, path.read_bytes())
+            self.assertEqual(Vault(path.parent).get(path.stem), SECRET)
+        for path in (self.folder / "store").glob("aircare.sqlite3*"):
+            self.assertNotIn(SECRET, path.read_bytes())
+
+    def test_command_is_sent_once_and_lost_ack_can_only_be_resolved_by_readback(self):
+        self.client.get("/")
+        identity = self.enroll().json()["id"]
+        self.transport.drop_ack = True
+        self.assertEqual(self.command(identity, "mode", 1).json()["outcome"]["state"], "verified")
+        self.assertEqual(len(self.transport.writes), 1)
+        self.assertEqual(self.command(identity, "mode", 1).json()["outcome"]["state"], "verified")
+        self.assertEqual(len(self.transport.writes), 1)
+        self.transport.apply = False
+        self.transport.drop_ack = False
+        self.assertEqual(self.command(identity, "mode", 2).json()["outcome"]["state"], "uncertain")
+        self.assertEqual(len(self.transport.writes), 2)
+        self.assertEqual(self.command(identity, "brightness", 255).json()["outcome"]["state"], "rejected")
+        self.assertEqual(self.command(identity, "anion", True).json()["outcome"]["state"], "rejected")
+        self.assertEqual(len(self.transport.writes), 2)
+
+    def test_reconnect_refuses_wrong_identity_and_removal_revokes_dpapi_grant(self):
+        self.client.get("/")
+        identity = self.enroll().json()["id"]
+        url = f"/api/devices/{identity}"
+        body = {"ip": "192.168.1.21", "token": SECRET.hex(), "name": "קריאה", "room": ""}
+        self.assertEqual(self.client.patch(url, json=body, headers=HEADERS).status_code, 409)
+        self.assertEqual(self.client.delete(url, headers={**HEADERS, "origin": "http://elsewhere"}).status_code, 403)
+        self.assertEqual(self.client.delete(url, headers=HEADERS).status_code, 204)
+        self.assertEqual(list((self.folder / "vault").glob("*.dpapi")), [])
+        self.assertEqual(self.client.get("/api/devices", headers=HEADERS).json()["devices"], [])
+
+    def test_offline_preflight_has_health_and_blocks_enrollment(self):
+        app = create_app(38738, self.folder / "isolated.sqlite3", self.folder / "unused", preflight=True, web=self.web)
+        with TestClient(app, base_url=HOST) as client:
+            health = client.get("/health").json()
+            self.assertTrue(health["preflight"])
+            self.assertTrue(health["running"])
+            self.assertEqual(client.get("/").status_code, 403)
+            self.assertFalse((self.folder / "unused").exists())

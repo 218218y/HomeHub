@@ -2,8 +2,10 @@
 param([string]$Component = 'all', [switch]$AutoStart, [switch]$PackagesOnly, [switch]$RefreshPlatform,
       [switch]$ConfigureSwitcherNetwork)
 . "$PSScriptRoot/Common.ps1"
-$ids = @((ReadHomeHubRegistry).apps.PSObject.Properties.Name)
-$target = if ($Component -eq 'all') { $ids } elseif ($Component -ne 'platform') { @($Component.ToLowerInvariant().Split(',')) }
+$apps = @((ReadHomeHubRegistry).apps.PSObject.Properties)
+$ids = @($apps.Name)
+$target = if ($Component -eq 'all') { @($apps | Where-Object { $_.Value.installDefault -ne $false } | ForEach-Object Name) }
+    elseif ($Component -ne 'platform') { @($Component.ToLowerInvariant().Split(',')) }
 foreach ($id in $target) { if ($ids -notcontains $id) { throw "Unknown component $id." } }
 if (!$PackagesOnly -and (Test-Path -LiteralPath "$PSScriptRoot/Build.ps1")) {
     foreach ($id in @('platform') + @($target)) {

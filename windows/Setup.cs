@@ -11,8 +11,8 @@ using Microsoft.Win32;
 internal static class Setup
 {
     private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\HomeHub";
-    private static readonly KeyValuePair<string, string>[] Options = ComponentRegistry.Apps.Where(app => app.Key != "hub").ToArray();
-    private static readonly string[] Apps = Options.Select(app => app.Key).ToArray();
+    private static readonly ComponentRegistry.Component[] Options = ComponentRegistry.Apps.Where(app => app.Id != "hub").ToArray();
+    private static readonly string[] Apps = Options.Select(app => app.Id).ToArray();
     private static readonly string AppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     private static readonly string Maintenance = Path.Combine(AppData, "Programs", "HomeHubInstaller");
     private static readonly string Registration = Path.Combine(Maintenance, "HomeHub-Setup.exe");
@@ -29,7 +29,7 @@ internal static class Setup
             var repair = args.Contains("--repair");
             var quiet = args.Contains("--quiet");
             var selection = args.SingleOrDefault(arg => arg.StartsWith("--components=", StringComparison.Ordinal));
-            var selected = selection == null ? Apps : selection.Substring("--components=".Length)
+            var selected = selection == null ? Options.Where(app => app.DefaultInstall).Select(app => app.Id).ToArray() : selection.Substring("--components=".Length)
                 .Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
             if ((uninstall && repair) || selected.Any(app => !Apps.Contains(app)) || args.Any(arg => arg != "--uninstall" && arg != "--repair" &&
                 arg != "--quiet" && arg != "--switcher-lan" && arg != "--autostart" && arg != selection)) return 2;
@@ -48,7 +48,7 @@ internal static class Setup
                 Padding = new Padding(14), WrapContents = false };
             controls.Controls.Add(new Label { Text = "מרכז הבית והתשתית כלולים בכל התקנה.", AutoSize = true });
             var options = new CheckedListBox { Width = 370, Height = 105, CheckOnClick = true };
-            foreach (var app in Options) options.Items.Add(app.Value, true);
+            foreach (var app in Options) options.Items.Add(app.Label, app.DefaultInstall);
             var network = new CheckBox { Text = "אישור גילוי Switcher ברשת הפרטית", Checked = true, AutoSize = true };
             var startup = new CheckBox { Text = "הפעלה בכניסה ל־Windows", AutoSize = true };
             var repair = new CheckBox { Text = "תיקון גרסה מותקנת מתוך החבילה הזו", AutoSize = true };

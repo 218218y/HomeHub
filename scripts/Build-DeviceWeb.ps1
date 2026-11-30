@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([ValidateSet('camera','lighting','switcher')][string]$Component, [Parameter(Mandatory)][string]$OutputDirectory)
+param([ValidateSet('camera','lighting','switcher','aircare')][string]$Component, [Parameter(Mandatory)][string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $lock = [Threading.Mutex]::new($false, 'Local\HomeHub-WebDependencies')
