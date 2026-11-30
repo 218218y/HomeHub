@@ -1,4 +1,4 @@
-import { createMsePlayer } from './mse-player.js';
+import { createMsePlayer, observeLiveFrames } from './mse-player.js';
 import { attachZoom } from './video-zoom.js';
 import { bindMove, createArchive } from './camera-tools.js';
 import { checked } from './recording-player.js';
@@ -192,7 +192,8 @@ function updateTile(camera) {
   card.dataset.size = preferences.large.has(camera.layoutId) ? 'large' : 'regular';
   camera.status.textContent = camera.locating?.checkingNetwork ? 'בודק חיבור רשת…' : camera.locating ? 'בודק כתובת מצלמה…'
     : isArchived(camera) && wanted ? 'מושהה לצפייה בהקלטות'
-    : isSuspended(camera) && wanted ? 'מושהה זמנית' : error || stateLabels[state];
+    : isSuspended(camera) && wanted ? 'מושהה זמנית'
+    : camera.autoplayBlocked ? 'לחצו לנגן כדי להתחיל צפייה' : camera.stalled ? 'ממתין לחידוש הווידאו…' : error || stateLabels[state];
   const showPad = Boolean(camera.features?.move && usesNative(camera));
   if (camera.pad.hidden !== !showPad) {
     camera.pad.hidden = !showPad;
@@ -200,9 +201,10 @@ function updateTile(camera) {
   }
   const disabled = !camera.native || !live;
   for (const direction of camera.pad.querySelectorAll('button')) direction.disabled = disabled;
-  camera.caption.textContent = wanted ? 'השהה' : 'נגן';
-  icon(buttons.play, wanted ? 'pause' : 'play');
-  label(buttons.play, wanted ? 'השהה' : 'נגן', name);
+  const playing = wanted && !camera.autoplayBlocked;
+  camera.caption.textContent = playing ? 'השהה' : 'נגן';
+  icon(buttons.play, playing ? 'pause' : 'play');
+  label(buttons.play, playing ? 'השהה' : 'נגן', name);
   buttons.retry.hidden = !wanted || !error;
   label(buttons.retry, 'נסה לנגן שוב', name);
   const hasSound = soundId === camera.id;
@@ -246,7 +248,7 @@ function canStartPlayback(camera) {
 }
 
 function updatePlaybackTimer(camera) {
-  if (!camera.player || camera.live || camera.archivePaused || !isDisplayed(camera)) {
+  if (!camera.player || camera.live || camera.archivePaused || camera.autoplayBlocked || !isDisplayed(camera)) {
     clearTimeout(camera.streamTimer);
     camera.streamTimer = undefined;
   } else if (!camera.streamTimer) {
@@ -264,9 +266,11 @@ function clearPlayback(camera, preserveSound = false) {
   camera.native = false;
   camera.archivePaused = false;
   camera.live = false;
-  clearTimeout(camera.stallTimer);
+  camera.stalled = false;
+  camera.autoplayBlocked = false;
+  camera.stopWatchingFrames?.();
+  camera.stopWatchingFrames = undefined;
   clearTimeout(camera.stableTimer);
-  camera.stallTimer = undefined;
   camera.stableTimer = undefined;
   updatePlaybackTimer(camera);
   if (!preserveSound && soundId === camera.id) soundId = undefined;
@@ -327,11 +331,12 @@ function recoverPlayback(camera, player, failure) {
   const delay = [750, 2000][camera.retries++];
   const checkNetwork = failure === 'transport';
   if (delay) retryAfter(camera, delay);
-  else if (!mount && (checkNetwork || camera.features?.locate) && Date.now() >= (camera.nextLocateAt ?? 0) && canStartPlayback(camera)) {
+  else if (!mount && failure !== 'mediaBuffer' && (checkNetwork || camera.features?.locate) && Date.now() >= (camera.nextLocateAt ?? 0) && canStartPlayback(camera)) {
     clearPlayback(camera, true);
     void locateCamera(camera, checkNetwork);
     return;
-  } else waitForCamera(camera, checkNetwork ? camera.networkWarning || transportError : undefined);
+  } else waitForCamera(camera, checkNetwork ? camera.networkWarning || transportError :
+    failure === 'mediaBuffer' ? 'הנגן לא הצליח להמשיך לעבד את הווידאו. הצפייה תחודש אוטומטית.' : undefined);
   clearPlayback(camera, true);
   reconcile();
 }
@@ -408,7 +413,7 @@ async function mountPlayback(camera) {
       return;
     }
     if (!Mse) await loadPlayer();
-    if (!devices.has(camera.id) || !canStartPlayback(camera)) return;
+    if (devices.get(camera.id) !== camera || !canStartPlayback(camera)) return;
     const native = usesNative(camera);
     const url = mount + (native ? '/api/devices/' + camera.id + '/session?view=' + camera.owner : '/stream?id=' + camera.id);
     const recover = failure => recoverPlayback(camera, player, failure);
@@ -429,24 +434,21 @@ async function mountPlayback(camera) {
     const { video } = player;
     video.setAttribute('aria-label', camera.name);
     const whenStalled = () => {
-      if (camera.player !== player || !camera.live || camera.stallTimer) return;
+      if (camera.player !== player || !camera.live) return;
       clearTimeout(camera.stableTimer);
       camera.stableTimer = undefined;
-      camera.stallTimer = setTimeout(() => {
-        camera.stallTimer = undefined;
-        if (camera.player !== player) return;
-        camera.live = false;
-        updatePlaybackTimer(camera);
-        updateTile(camera);
-        updateToolbar();
-      }, 1600);
+      camera.live = false;
+      camera.stalled = true;
+      updatePlaybackTimer(camera);
+      updateTile(camera);
+      updateToolbar();
     };
     const whenPlaying = () => {
       if (camera.player !== player) return;
       camera.preview?.remove();
       camera.preview = undefined;
-      clearTimeout(camera.stallTimer);
-      camera.stallTimer = undefined;
+      camera.stalled = false;
+      camera.autoplayBlocked = false;
       if (!camera.stableTimer && camera.retries) {
         camera.stableTimer = setTimeout(() => {
           camera.stableTimer = undefined;
@@ -461,11 +463,14 @@ async function mountPlayback(camera) {
       updateTile(camera);
       updateToolbar();
     };
-    video.addEventListener('playing', whenPlaying);
-    video.addEventListener('timeupdate', () => {
-      if (!video.paused && !video.seeking && video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) whenPlaying();
+    camera.stopWatchingFrames = observeLiveFrames(video,
+      () => camera.player === player && !camera.archivePaused && isDisplayed(camera), whenPlaying, whenStalled);
+    video.addEventListener('homehub-play-blocked', () => {
+      if (camera.player !== player) return;
+      camera.autoplayBlocked = true;
+      updatePlaybackTimer(camera);
+      updateTile(camera);
     });
-    video.addEventListener('waiting', whenStalled);
     video.addEventListener('error', () => recover(video.error?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED ? 'format' : undefined));
     updateTile(camera);
   } catch {
@@ -655,6 +660,13 @@ function buildCard(id, name, layoutId, presentation) {
   });
   buttons.play.addEventListener('click', event => {
     if (event.detail > 1) return;
+    if (camera.autoplayBlocked && camera.player) {
+      camera.autoplayBlocked = false;
+      camera.player.resume();
+      updatePlaybackTimer(camera);
+      updateTile(camera);
+      return;
+    }
     camera.focusAutoplay = false;
     setWanted(camera, !camera.wanted);
     if (preferences.resumeSelection) savePreferences();
