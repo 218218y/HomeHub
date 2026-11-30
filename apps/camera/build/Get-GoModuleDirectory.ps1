@@ -5,7 +5,7 @@ function Get-GoModuleDirectory {
     )
 
     $info = [Diagnostics.ProcessStartInfo]::new()
-    $info.FileName = (Get-Command go.exe -CommandType Application -ErrorAction Stop).Source
+    $info.FileName = (Get-Command go.exe -CommandType Application -TotalCount 1 -ErrorAction Stop).Source
     $info.WorkingDirectory = (Resolve-Path -LiteralPath $WorkingDirectory -ErrorAction Stop).Path
     $info.Arguments = 'list -mod=readonly -m -f "{{.Dir}}" ' + $Module
     $info.UseShellExecute = $false

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -69,7 +69,10 @@ test('Go license paths retain Unicode in Windows PowerShell with a legacy consol
   const folder = await testWorkspace(t, 'build-evidence');
   const name = 'רישיון Go';
   const module = join(folder, name);
+  const fallback = join(folder, 'fallback tools');
   await mkdir(module);
+  await mkdir(fallback);
+  await writeFile(join(fallback, 'go.exe'), 'A lower-priority Go installation should never be started.');
   await writeFile(join(module, 'go.mod'), 'module example.invalid/license\n\ngo 1.23.0\n');
   await writeFile(join(module, 'LICENSE'), 'license fixture');
   await writeFile(join(folder, 'go.mod'), 'module example.invalid/fixture\n\ngo 1.23.0\n' +
@@ -85,6 +88,7 @@ test('Go license paths retain Unicode in Windows PowerShell with a legacy consol
   ].join('\n'));
   await promisify(execFile)('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', script], {
     cwd: folder, windowsHide: true, env: { ...process.env, GOWORK: 'off', GOPROXY: 'off',
+      PATH: process.env.PATH + delimiter + fallback,
       HOMEHUB_TEST_GO_HELPER: fileURLToPath(new URL('../apps/camera/build/Get-GoModuleDirectory.ps1', import.meta.url)),
       HOMEHUB_TEST_GO_MODULE: module },
   });
