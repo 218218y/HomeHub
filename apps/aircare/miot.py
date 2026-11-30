@@ -40,6 +40,37 @@ def local_address(value):
     return str(address)
 
 
+def exchange(sock, timeout, packet, identify):
+    expires = monotonic() + timeout
+    try:
+        sock.send(packet)
+        while (remaining := expires - monotonic()) > 0:
+            sock.settimeout(remaining)
+            reply = identify(sock.recv(4097))
+            if reply is not None:
+                return reply
+    except OSError:
+        pass
+    raise ConnectionFailure()
+
+
+def hello(packet):
+    if len(packet) != 32:
+        return None
+    magic, size, _, identity, stamp = HEADER.unpack_from(packet)
+    return (identity, stamp) if magic == 0x2131 and size == 32 and 0 < identity < 0xffffffff else None
+
+
+def probe_identity(ip):
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect((local_address(ip), 54321))
+            identity, _ = exchange(sock, 0.8, HELLO, hello)
+            return f"{identity:08x}"
+    except (ConnectionFailure, OSError):
+        return None
+
+
 @dataclass(frozen=True)
 class Property:
     siid: int
@@ -138,12 +169,7 @@ class Session:
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             self.sock.connect((self.ip, self.port))
-            def hello(packet):
-                if len(packet) != 32:
-                    return None
-                magic, size, _, identity, stamp = HEADER.unpack_from(packet)
-                return (identity, stamp) if magic == 0x2131 and size == 32 and 0 < identity < 0xffffffff else None
-            self.device, self.stamp = self._exchange(HELLO, hello)
+            self.device, self.stamp = exchange(self.sock, self.timeout, HELLO, hello)
             self.synced = monotonic()
             if self.expected is not None and f"{self.device:08x}" != self.expected:
                 raise IdentityMismatch()
@@ -157,19 +183,6 @@ class Session:
     def __exit__(self, *_):
         self.sock.close()
 
-    def _exchange(self, packet, identify):
-        expires = monotonic() + self.timeout
-        try:
-            self.sock.send(packet)
-            while (remaining := expires - monotonic()) > 0:
-                self.sock.settimeout(remaining)
-                reply = identify(self.sock.recv(4097))
-                if reply is not None:
-                    return reply
-        except OSError:
-            pass
-        raise ConnectionFailure()
-
     def request(self, method, params):
         self.sequence += 1
         request = {"id": self.sequence, "method": method, "params": params}
@@ -177,7 +190,7 @@ class Session:
         def matching(packet):
             response = self.wire.decode(packet, self.device)
             return response if response and response.get("id") == self.sequence else None
-        return self._exchange(frame, matching).get("result")
+        return exchange(self.sock, self.timeout, frame, matching).get("result")
 
     @staticmethod
     def address(name):

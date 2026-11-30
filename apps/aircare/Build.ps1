@@ -28,6 +28,7 @@ $options = @('--noconfirm', '--onedir', '--name', 'AirCare', '--paths', $PSScrip
 if ($LASTEXITCODE) { throw 'Could not freeze AirCare.' }
 $licenses = Join-Path $output 'AirCare/licenses'
 $null = New-Item -ItemType Directory -Path $licenses -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Xiaomi-cloud-tokens-extractor-LICENSE.txt') -Destination $licenses
 foreach ($metadata in Get-ChildItem -LiteralPath "$PSScriptRoot/.venv/Lib/site-packages" -Directory -Filter '*.dist-info') {
     $path = Join-Path $metadata.FullName 'licenses'
     if (Test-Path -LiteralPath $path -PathType Container) {

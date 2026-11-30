@@ -4,10 +4,11 @@ import { array, bool, decode, deviceClient, num, object, optionalOutcome, str } 
 import type { CommandOutcome } from '../../../shared/ui/react/device-client.ts';
 import { DeviceDialog, freshnessLabel, ThemeButton, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
 import { usePolling } from '../../../shared/ui/react/usePolling.ts';
+import { XiaomiWizard } from './xiaomi-wizard.tsx';
 import './style.css';
 
 const availability = { waiting: 'ממתין לקריאה', online: 'מחובר', offline: 'המטהר אינו זמין', needsAuthorization: 'נדרש חיבור מחדש',
-  identityMismatch: 'נמצא מכשיר אחר בכתובת', unverified: 'תוצאת הפקודה לא אומתה' };
+  identityMismatch: 'נמצא מכשיר אחר בכתובת', unverified: 'תוצאת הפקודה לא אומתה', pendingVerification: 'ממתין לאימות מקומי' };
 const messages: Record<string, string> = { invalidInput: 'בדקו את הכתובת, האסימון ושם המטהר.', sessionExpired: 'רעננו את הדף ונסו שוב.',
   authorizationUnverified: 'המטהר לא החזיר תשובה מאומתת. בדקו את החיבור ואת האסימון של המטהר הזה.',
   alreadyRegistered: 'המטהר נמצא כבר ב־AirCare. אפשר לעדכן את החיבור מכרטיס המכשיר.', notFound: 'המטהר לא נמצא.',
@@ -92,6 +93,7 @@ function App() {
   const [epoch, setEpoch] = useState(0);
   const reload = () => setEpoch(value => value + 1);
   const [selection, select] = useState('');
+  const [showXiaomi, setShowXiaomi] = useState(false);
   const [enroll, setEnroll] = useState<Device | 'new'>();
   const [settings, setSettings] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -127,10 +129,10 @@ function App() {
     <header className="top"><div><a className="home" href="/home">HomeHub</a><h1>AirCare <span>מטהרי אוויר</span></h1></div>
       <ThemeButton theme={theme} toggle={() => setTheme(theme === 'light' ? 'dark' : 'light')} /></header>
     <div className="toolbar"><span className="muted">{stream.freshness === 'current' ? `${devices.length} מטהרים` : freshnessLabel(stream)}</span>
-      <button className="primary" onClick={() => setEnroll('new')}>＋ הוספת מטהר</button></div>
+      <button className="primary" onClick={() => setShowXiaomi(true)}>＋ הוספת מטהר</button></div>
     <div className="notice" role="status">{operation.notice}</div>
     {!device && <section className="panel empty"><h2>{stream.freshness === 'loading' ? 'טוען את רשימת המטהרים…' : 'אין מטהרים ברשימה'}</h2>
-      <p>יש לחבר מטהר שכבר מופיע באפליקציית Xiaomi Home.</p><button onClick={() => setEnroll('new')}>חיבור מטהר</button></section>}
+      <p>יש לחבר מטהר שכבר מופיע באפליקציית Xiaomi Home.</p><button onClick={() => setShowXiaomi(true)}>חיבור מטהר</button></section>}
     {device && <>
       {devices.length > 1 && <label className="picker">מטהר נבחר<select value={id} onChange={e => { select(e.target.value); operation.setNotice(''); }}>
         {devices.map(item => <option key={item.id} value={item.id}>{item.name}{item.room ? ' · ' + item.room : ''}</option>)}
@@ -179,10 +181,13 @@ function App() {
           .filter(item => bool(values[item.key])).map(item => <button key={item.key} aria-pressed={Boolean(values[item.key])}
             disabled={!controllable(item.key) || operation.busy} onClick={() => command(item.key, !values[item.key])}>{item.name}</button>)}</div>
       {operation.notice && <p role="status">{operation.notice}</p>}
-      <div className="actions"><button onClick={() => { setSettings(false); setEnroll(device); }}>עדכון כתובת או אסימון</button>
+      <div className="actions"><button onClick={() => { setSettings(false); setShowXiaomi(true); }}>עדכון חיבור מחשבון Xiaomi</button>
+        <button onClick={() => { setSettings(false); setEnroll(device); }}>עדכון כתובת או אסימון ידנית</button>
         {confirm ? <button onClick={() => void operation.perform(async () => { await api('/devices/' + id, none, 'DELETE'); setSettings(false); reload(); })}>אישור הסרה מ־HomeHub</button> :
           <button onClick={() => setConfirm(true)}>הסרת מטהר</button>}</div>
     </DeviceDialog>}
+    {showXiaomi && <XiaomiWizard close={() => setShowXiaomi(false)} manual={() => { setShowXiaomi(false); setEnroll('new'); }}
+      imported={deviceId => { if (deviceId) select(deviceId); reload(); }} />}
     {enroll && <Enrollment existing={enroll === 'new' ? undefined : enroll} close={() => setEnroll(undefined)} saved={id => {
       select(id); setEnroll(undefined); operation.setNotice('המטהר נוסף לאחר קריאה מאומתת.'); reload();
     }} />}

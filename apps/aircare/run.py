@@ -19,9 +19,11 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, Strict
 
 from devices import DeviceError, Devices, Vault
 from miot import ConnectionFailure, IdentityMismatch, UnsupportedModel, local_address
+from xiaomi_cloud import CloudError, REGIONS
+from xiaomi_import import XiaomiImport
 
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 PORT = 38738
 COOKIE = "homehub_aircare"
 ROOT = Path(__file__).resolve().parent
@@ -54,7 +56,31 @@ class Command(BaseModel):
     value: StrictBool | StrictInt
 
 
-def create_app(port, database, credentials, *, preflight=False, web=WEB, device_factory=Devices):
+class XiaomiRegion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    region: str = Field(min_length=2, max_length=2)
+
+    @field_validator("region")
+    @classmethod
+    def valid_region(cls, value):
+        if value not in REGIONS:
+            raise ValueError("Invalid Xiaomi region")
+        return value
+
+
+class XiaomiSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    keys: list[str] = Field(min_length=1, max_length=16)
+
+    @field_validator("keys")
+    @classmethod
+    def valid_keys(cls, values):
+        if len(values) != len(set(values)) or any(not re.fullmatch(r"[a-f0-9]{24}", key) for key in values):
+            raise ValueError("Invalid device selection")
+        return values
+
+
+def create_app(port, database, credentials, *, preflight=False, web=WEB, device_factory=Devices, import_factory=XiaomiImport):
     host = f"127.0.0.1:{port}"
     origin = "http://" + host
     session = secrets.token_urlsafe(32)
@@ -63,10 +89,12 @@ def create_app(port, database, credentials, *, preflight=False, web=WEB, device_
     async def lifespan(app):
         ctl = device_factory(database, Vault(credentials))
         app.state.ctl = ctl
+        app.state.xiaomi = import_factory(ctl)
         app.state.workers = [] if preflight else [Worker("deviceMonitor", ctl.monitor, 45, lambda: None)]
         try:
             yield
         finally:
+            await app.state.xiaomi.stop()
             for worker in app.state.workers:
                 worker.task.cancel()
             await asyncio.gather(*(worker.task for worker in app.state.workers), return_exceptions=True)
@@ -81,6 +109,10 @@ def create_app(port, database, credentials, *, preflight=False, web=WEB, device_
     @app.exception_handler(DeviceError)
     async def device_error(_request, error):
         return JSONResponse({"detail": error.code}, 404 if error.code == "notFound" else 409)
+
+    @app.exception_handler(CloudError)
+    async def xiaomi_error(_request, error):
+        return JSONResponse({"detail": error.code}, 404 if error.code == "xiaomiNoAttempt" else 409)
 
     @app.middleware("http")
     async def boundary(request: Request, call_next):
@@ -102,7 +134,7 @@ def create_app(port, database, credentials, *, preflight=False, web=WEB, device_
         reply = await call_next(request)
         reply.headers.update({"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
                               "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; "
-                              "img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"})
+                              "img-src 'self' blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"})
         return reply
 
     @app.get("/")
@@ -127,8 +159,38 @@ def create_app(port, database, credentials, *, preflight=False, web=WEB, device_
 
     @app.get("/api/devices")
     async def overview():
-        ctl = app.state.ctl
-        return {"devices": [ctl.view(row) for row in ctl.entries()]}
+        return {"devices": app.state.ctl.overview()}
+
+    def xiaomi_view(flow):
+        return flow.public(app.state.ctl) if flow is not None else None
+
+    @app.get("/api/xiaomi")
+    async def xiaomi_current():
+        return {"attempt": xiaomi_view(app.state.xiaomi.flow)}
+
+    @app.post("/api/xiaomi", status_code=202)
+    async def xiaomi_start(body: XiaomiRegion):
+        return xiaomi_view(app.state.xiaomi.start(body.region))
+
+    @app.get("/api/xiaomi/{flow_id}/qr")
+    async def xiaomi_qr(flow_id: str):
+        flow = app.state.xiaomi.get(flow_id)
+        if flow.phase != "qr" or flow.login is None:
+            raise CloudError("xiaomiNoAttempt")
+        return Response(flow.login.qr, media_type="image/png")
+
+    @app.delete("/api/xiaomi/{flow_id}", status_code=204, response_class=Response)
+    async def xiaomi_disconnect(flow_id: str):
+        await app.state.xiaomi.stop(flow_id)
+        return Response(status_code=204)
+
+    @app.post("/api/xiaomi/{flow_id}/refresh", status_code=202)
+    async def xiaomi_refresh(flow_id: str):
+        return xiaomi_view(app.state.xiaomi.refresh(flow_id))
+
+    @app.post("/api/xiaomi/{flow_id}/import", status_code=202)
+    async def xiaomi_enroll(flow_id: str, body: XiaomiSelection):
+        return xiaomi_view(app.state.xiaomi.import_selected(flow_id, body.keys))
 
     async def enroll(body, expected=None):
         try:

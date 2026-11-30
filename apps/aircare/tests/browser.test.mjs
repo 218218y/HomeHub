@@ -25,12 +25,16 @@ from pathlib import Path
 from devices import Devices
 from run import create_app
 from test_aircare import Transport
+from test_xiaomi import FakeCloud
+from xiaomi_import import XiaomiImport
 import uvicorn
 port = int(sys.argv[1])
 root = Path(sys.argv[2])
 transport = Transport()
 app = create_app(port, root / 'aircare.sqlite3', root / 'credentials',
-                 device_factory=lambda path, vault: Devices(path, vault, connection=transport.connect))
+                 device_factory=lambda path, vault: Devices(path, vault, connection=transport.connect),
+                 import_factory=lambda ctl: XiaomiImport(ctl, cloud=FakeCloud(delay=2),
+                     probe=lambda ip: transport.states.get(ip, {}).get('id')))
 uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
 `;
   const child = spawn(join(application, '.venv', 'Scripts', 'python.exe'), ['-c', bootstrap, String(port), folder], {
@@ -57,6 +61,7 @@ uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
   await page.getByText('אין מטהרים ברשימה', { exact: true }).waitFor();
   async function add(ip, name) {
     await page.getByRole('button', { name: 'הוספת מטהר' }).click();
+    await page.getByRole('button', { name: 'אפשרויות מתקדמות · הוספה ידנית' }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByLabel('שם המטהר').fill(name);
     await dialog.getByLabel('חדר').fill('סלון');
@@ -83,4 +88,22 @@ uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
     await page.getByRole('button', { name: 'מצב כהה' }).click();
     await page.screenshot({ path: process.env.AIRCARE_PREVIEW_SCREENSHOT, fullPage: true });
   }
+  await page.getByRole('button', { name: 'הוספת מטהר' }).click();
+  const wizard = page.getByRole('dialog');
+  await wizard.getByRole('button', { name: 'התחברות לחשבון Xiaomi' }).click();
+  const qr = wizard.getByRole('img', { name: 'קוד QR להתחברות לחשבון Xiaomi' });
+  await qr.waitFor();
+  await qr.evaluate(image => image.decode());
+  await wizard.getByLabel(/מטהר מהחשבון/).check();
+  await wizard.getByLabel(/מטהר שני/).check();
+  assert.equal(await wizard.getByLabel(/מטהר משותף/).isDisabled(), true);
+  await wizard.getByRole('button', { name: 'ייבוא המטהרים שנבחרו' }).click();
+  await wizard.getByRole('list', { name: 'תוצאות הייבוא' }).getByText('חובר ואומת מול המטהר', { exact: false }).first().waitFor();
+  if (process.env.AIRCARE_IMPORT_SCREENSHOT) await page.screenshot({ path: process.env.AIRCARE_IMPORT_SCREENSHOT, fullPage: true });
+  await wizard.getByRole('button', { name: 'סיום ומעבר למטהרים' }).click();
+  await wizard.waitFor({ state: 'hidden' });
+  await page.getByLabel('מטהר נבחר').selectOption('386af412');
+  await page.getByRole('heading', { name: 'מטהר ראשון' }).waitFor();
+  assert.equal(await page.locator('.gauge strong').innerText(), '8');
+  assert.deepEqual(pageErrors, []);
 });

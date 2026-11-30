@@ -17,6 +17,8 @@ SCHEMA = (
     "name TEXT NOT NULL, room TEXT NOT NULL, credential TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS samples (device TEXT NOT NULL, minute INTEGER NOT NULL, pm25 REAL NOT NULL, "
     "PRIMARY KEY (device, minute)) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS pending_imports (id TEXT PRIMARY KEY, model TEXT NOT NULL, ip TEXT UNIQUE NOT NULL, "
+    "name TEXT NOT NULL, room TEXT NOT NULL, credential TEXT NOT NULL)",
 )
 
 
@@ -91,8 +93,17 @@ class Devices:
     def entries(self):
         return self.db.execute("SELECT * FROM devices ORDER BY name, id").fetchall()
 
+    def pending(self, identity=None):
+        query = "SELECT * FROM pending_imports"
+        if identity is None:
+            return self.db.execute(query + " ORDER BY name,id").fetchall()
+        return self.db.execute(query + " WHERE id=?", (identity,)).fetchone()
+
+    def active(self, identity):
+        return self.db.execute("SELECT * FROM devices WHERE id=?", (identity,)).fetchone()
+
     def entry(self, identity):
-        row = self.db.execute("SELECT * FROM devices WHERE id=?", (identity,)).fetchone()
+        row = self.active(identity)
         if row is None:
             raise DeviceError("notFound")
         return row
@@ -105,8 +116,17 @@ class Devices:
         return {**{field: row[field] for field in ("id", "model", "ip", "name", "room")}, **reading,
                 "controls": [name for name in reading["values"] if FIELDS[name].writable] if reading["availability"] == "online" else []}
 
+    def pending_view(self, row):
+        return {**{field: row[field] for field in ("id", "model", "ip", "name", "room")},
+                "availability": self.readings.get(row["id"], {}).get("availability", "pendingVerification"),
+                "checkedAt": None, "values": {}, "controls": []}
+
+    def overview(self):
+        return [self.view(row) for row in self.entries()] + [self.pending_view(row) for row in self.pending()]
+
     def history(self, identity):
-        self.entry(identity)
+        if self.active(identity) is None and self.pending(identity) is None:
+            raise DeviceError("notFound")
         start = int(time()) // 60 - 24 * 60
         return [{"time": row["minute"] * 60, "pm25": row["pm25"]} for row in self.db.execute(
             "SELECT minute, pm25 FROM samples WHERE device=? AND minute>=? ORDER BY minute", (identity, start))]
@@ -121,53 +141,99 @@ class Devices:
     def unavailable(self, identity, reason):
         self.readings[identity] = {**self.readings.get(identity, {"checkedAt": None, "values": {}}), "availability": reason}
 
-    async def add(self, ip, token, name, room, expected=None):
+    def verify_slot(self, identity, ip):
+        for table in ("devices", "pending_imports"):
+            if self.db.execute(f"SELECT id FROM {table} WHERE ip=? AND id<>?", (ip, identity)).fetchone():
+                raise DeviceError("addressInUse")
+        if self.active(identity) is None and self.pending(identity) is None and len(self.entries()) + len(self.pending()) >= 16:
+            raise DeviceError("deviceLimit")
+
+    def remove_old_credential(self, row):
+        if row is not None:
+            try:
+                self.vault.revoke(row["credential"])
+            except OSError:
+                # A previous reference must never be used by the current database.
+                pass
+
+    async def queue_import(self, item):
+        async with self.registration, self.lock(item.identity):
+            if self.active(item.identity) is not None:
+                return "retained"
+            old = self.pending(item.identity)
+            self.verify_slot(item.identity, item.ip)
+            credential = uuid4().hex
+            self.vault.put(credential, item.token)
+            try:
+                with self.store.transaction():
+                    self.db.execute("INSERT OR REPLACE INTO pending_imports VALUES (?,?,?,?,?,?)",
+                                    (item.identity, item.model, item.ip, item.name, item.room, credential))
+            except BaseException:
+                self.vault.revoke(credential)
+                raise
+            self.readings.pop(item.identity, None)
+            self.remove_old_credential(old)
+            return "pending"
+
+    async def add(self, ip, token, name, room, expected=None, *, cloud_model=None, pending_reference=None):
         if self.registration.locked():
             raise DeviceError("busy")
         async with self.registration:
-            if expected is not None:
-                self.entry(expected)
+            if pending_reference is not None:
+                queued = self.pending(expected)
+                if queued is None or queued["credential"] != pending_reference:
+                    raise DeviceError("notFound")
+            if expected is not None and cloud_model is None and not (self.active(expected) or self.pending(expected)):
+                raise DeviceError("notFound")
 
             def inspect():
                 with self.connection(ip, token, expected) as session:
                     identity, model = session.identify()
+                    if cloud_model is not None and model != cloud_model:
+                        raise IdentityMismatch()
                     return identity, model, snapshot(session)
 
             identity, model, values = await asyncio.to_thread(inspect)
             async with self.lock(identity):
-                current = self.db.execute("SELECT * FROM devices WHERE id=?", (identity,)).fetchone()
+                current = self.active(identity)
+                queued = self.pending(identity)
                 if current and expected is None:
                     raise DeviceError("alreadyRegistered")
                 if expected is not None and expected != identity:
                     raise IdentityMismatch()
-                if len(self.entries()) >= 16 and current is None:
-                    raise DeviceError("deviceLimit")
-                if self.db.execute("SELECT id FROM devices WHERE ip=? AND id<>?", (ip, identity)).fetchone():
-                    raise DeviceError("addressInUse")
-                credential = current["credential"] if current else uuid4().hex
+                self.verify_slot(identity, ip)
+                if cloud_model is not None and current:
+                    name, room = current["name"], current["room"]
+                credential = uuid4().hex
                 self.vault.put(credential, token)
                 try:
                     with self.store.transaction():
                         self.db.execute("INSERT INTO devices VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
-                                        "model=excluded.model,ip=excluded.ip,name=excluded.name,room=excluded.room",
+                                        "model=excluded.model,ip=excluded.ip,name=excluded.name,room=excluded.room,credential=excluded.credential",
                                         (identity, model, ip, name, room, credential))
+                        self.db.execute("DELETE FROM pending_imports WHERE id=?", (identity,))
                 except BaseException:
-                    if current is None:
-                        self.vault.revoke(credential)
+                    self.vault.revoke(credential)
                     raise
+                self.remove_old_credential(current)
+                self.remove_old_credential(queued)
                 self.record(identity, values)
                 return self.view(self.entry(identity))
 
     async def remove(self, identity):
         async with self.registration, self.lock(identity):
-            row = self.entry(identity)
+            row = self.active(identity) or self.pending(identity)
+            if row is None:
+                raise DeviceError("notFound")
             self.vault.revoke(row["credential"])
             with self.store.transaction():
                 self.db.execute("DELETE FROM devices WHERE id=?", (identity,))
+                self.db.execute("DELETE FROM pending_imports WHERE id=?", (identity,))
             self.readings.pop(identity, None)
 
     async def refresh(self, identity):
-        self.entry(identity)
+        if self.active(identity) is None:
+            return await self.refresh_pending(identity)
         async with self.lock(identity):
             row = self.entry(identity)
             token = self.vault.get(row["credential"])
@@ -185,6 +251,29 @@ class Devices:
                     self.unavailable(identity, "offline")
             return self.view(row)
 
+    async def refresh_pending(self, identity):
+        row = self.pending(identity)
+        if row is None:
+            raise DeviceError("notFound")
+        token = self.vault.get(row["credential"])
+        if token is None:
+            self.unavailable(identity, "needsAuthorization")
+            return self.pending_view(row)
+        try:
+            return await self.add(row["ip"], token, row["name"], row["room"], identity,
+                                  cloud_model=row["model"], pending_reference=row["credential"])
+        except IdentityMismatch:
+            self.unavailable(identity, "identityMismatch")
+        except (ConnectionFailure, DeviceError):
+            pass
+        current = self.active(identity)
+        if current is not None:
+            return self.view(current)
+        row = self.pending(identity)
+        if row is None:
+            raise DeviceError("notFound")
+        return self.pending_view(row)
+
     async def monitor(self, beat):
         while True:
             # A slow or disconnected device is isolated from the other purifiers.
@@ -192,6 +281,13 @@ class Devices:
             for result in results:
                 if isinstance(result, Exception) and not isinstance(result, DeviceError):
                     raise result
+            for row in self.pending():
+                if self.readings.get(row["id"], {}).get("availability") not in {"identityMismatch", "needsAuthorization"}:
+                    try:
+                        await self.refresh_pending(row["id"])
+                    except DeviceError:
+                        pass
+                beat()
             with self.store.transaction():
                 self.db.execute("DELETE FROM samples WHERE minute<?", (int(time()) // 60 - 7 * 24 * 60,))
             beat()

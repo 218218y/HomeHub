@@ -63,6 +63,19 @@ form, label { display: grid; gap: 8px; }
 label { gap: 4px; }
 .settings-grid { display: grid; gap: 8px; grid-template-columns: 1fr 1fr; align-items: end; }
 .model { text-align: right; color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
+.xiaomi-qr { display: grid; gap: 10px; justify-items: center; text-align: center; }
+.xiaomi-qr img { display: block; max-width: 100%; height: auto; background: #fff; padding: 9px; border-radius: 12px; }
+.xiaomi-qr h3 { margin: 0; }
+.xiaomi-list { display: grid; gap: 6px; border: 0; padding: 0; margin: 0; min-inline-size: 0; max-height: 50vh; overflow: auto; }
+.xiaomi-list legend { font-weight: 700; margin-bottom: 8px; }
+.xiaomi-device { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 12px; padding: 10px; border-radius: 10px; background: var(--raised); }
+.xiaomi-device input { width: 19px; height: 19px; accent-color: var(--accent); }
+.xiaomi-device span { overflow-wrap: anywhere; }
+.xiaomi-device small { display: block; color: var(--muted); }
+.xiaomi-progress { border: 1px solid var(--line); border-radius: 9px; padding: 12px; }
+.xiaomi-results { margin: 0; padding-inline-start: 20px; }
+.xiaomi-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
+.xiaomi-footer .advanced { color: var(--muted); background: transparent; border-color: transparent; }
 @media (max-width: 650px) {
   main { padding: 14px 12px; }
   .dashboard { grid-template-columns: minmax(0,1fr); }
