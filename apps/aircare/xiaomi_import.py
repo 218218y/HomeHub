@@ -1,5 +1,6 @@
 """Ephemeral Xiaomi account access and explicit local device enrollment."""
 import asyncio
+import logging
 import re
 import sqlite3
 from dataclasses import dataclass, field
@@ -11,6 +12,8 @@ import pywintypes
 from devices import DeviceError
 from miot import ConnectionFailure, IdentityMismatch, MODELS, local_address, probe_identity
 from xiaomi_cloud import CloudError, XiaomiCloud, numeric
+
+LOG = logging.getLogger("uvicorn.error")
 
 
 @dataclass
@@ -37,6 +40,7 @@ class Flow:
     id: str = field(default_factory=lambda: token_hex(16))
     phase: str = "starting"
     error: str | None = None
+    error_stage: str | None = None
     expires: float | None = None
     account: object = field(default=None, repr=False)
     login: object = field(default=None, repr=False)
@@ -47,7 +51,7 @@ class Flow:
     expiry: asyncio.Task | None = field(default=None, repr=False)
 
     def public(self, devices):
-        return {"id": self.id, "phase": self.phase, "error": self.error, "restricted": self.restricted,
+        return {"id": self.id, "phase": self.phase, "error": self.error, "errorStage": self.error_stage, "restricted": self.restricted,
                 "seconds": max(0, int(self.expires - monotonic())) if self.phase == "qr" and self.expires else None,
                 "devices": [entry.public(devices) for entry in self.catalog.values()] if self.phase in {"ready", "importing", "done"} else [],
                 "results": self.results.copy()}
@@ -106,10 +110,18 @@ class XiaomiImport:
                 flow.job.cancel()
 
     @staticmethod
-    def fail(flow, code):
+    def fail(flow, code, stage=None):
         flow.phase, flow.error = "failed", code
+        flow.error_stage = stage
         flow.login, flow.account = None, None
         flow.catalog.clear()
+
+    def cloud_failure(self, flow, error, stage):
+        stage = error.stage or stage
+        if error.code == "xiaomiRateLimit":
+            self.next_start = max(self.next_start, monotonic() + 60)
+        LOG.warning("AirCare Xiaomi connection stage=%s reason=%s status=%s", stage, error.code, error.status or "none")
+        self.fail(flow, error.code, stage)
 
     async def stop(self, flow_id=None):
         flow = self.flow if flow_id is None else self.get(flow_id)
@@ -127,10 +139,19 @@ class XiaomiImport:
             flow.login = await self.cloud.begin()
             flow.expires = monotonic() + flow.login.seconds
             flow.phase = "qr"
+            failures = 0
             try:
                 async with asyncio.timeout_at(asyncio.get_running_loop().time() + flow.login.seconds):
                     for _ in range(80):
-                        flow.account = await self.cloud.confirm(flow.login)
+                        try:
+                            flow.account = await self.cloud.confirm(flow.login)
+                        except CloudError as error:
+                            if error.stage != "approval" or error.code != "xiaomiTransport" or failures >= 2:
+                                raise
+                            failures += 1
+                            await asyncio.sleep(self.poll_delay * (2 ** failures))
+                            continue
+                        failures = 0
                         if flow.account is not None:
                             break
                         await asyncio.sleep(self.poll_delay)
@@ -141,9 +162,7 @@ class XiaomiImport:
             flow.login = None
             await self.load(flow)
         except CloudError as error:
-            if error.code == "xiaomiRateLimit":
-                self.next_start = max(self.next_start, monotonic() + 60)
-            self.fail(flow, error.code)
+            self.cloud_failure(flow, error, "qr" if flow.phase == "starting" else "approval")
 
     async def load(self, flow):
         flow.phase = "loading"
@@ -174,11 +193,9 @@ class XiaomiImport:
                 flow.catalog = {item.key: item for item in sorted(unique.values(), key=lambda item: (item.name.casefold(), item.identity))}
                 flow.phase = "ready"
         except TimeoutError:
-            self.fail(flow, "xiaomiTimeout")
+            self.fail(flow, "xiaomiTimeout", "inventory")
         except CloudError as error:
-            if error.code == "xiaomiRateLimit":
-                self.next_start = max(self.next_start, monotonic() + 60)
-            self.fail(flow, error.code)
+            self.cloud_failure(flow, error, "inventory")
 
     def refresh(self, flow_id):
         flow = self.get(flow_id)

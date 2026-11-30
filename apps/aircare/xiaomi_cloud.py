@@ -31,9 +31,11 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 
 class CloudError(Exception):
-    def __init__(self, code):
+    def __init__(self, code, *, stage=None, status=None):
         super().__init__(code)
         self.code = code
+        self.stage = stage
+        self.status = status
 
 
 @dataclass(frozen=True)
@@ -123,7 +125,7 @@ class XiaomiCloud:
         self.transport = transport
         self.tls = ssl.create_default_context() if transport is None else None
 
-    async def request(self, method, url, *, timeout=8, limit=2_000_000, jar=None, **options):
+    async def request(self, method, url, *, stage, timeout=8, limit=2_000_000, jar=None, **options):
         # Account cookies are scoped by host. Regional requests get only the
         # explicit cloud credentials. Redirects stay disabled.
         try:
@@ -131,41 +133,51 @@ class XiaomiCloud:
                     follow_redirects=False, timeout=timeout, cookies=jar, verify=self.tls or True,
                     headers={"Accept-Encoding": "identity"}) as client:
                 async with client.stream(method, url, **options) as result:
-                    if result.status_code == 429:
-                        raise CloudError("xiaomiRateLimit")
-                    if result.status_code in (401, 403):
-                        raise CloudError("xiaomiAuthorization")
-                    if result.status_code != 200:
-                        raise CloudError("xiaomiUnavailable")
+                    status = result.status_code
+                    if stage == "handshake" and status in (301, 302, 303, 307, 308) and any(
+                            cookie.name == "serviceToken" for cookie in result.cookies.jar):
+                        # Xiaomi can issue the cookie on a redirect response. The
+                        # cookie is sufficient, and the target is never followed.
+                        return b"", result.cookies
+                    if status != 200:
+                        codes = {401: "xiaomiAuthorization", 403: "xiaomiAuthorization", 429: "xiaomiRateLimit",
+                                 408: "xiaomiTransport", 500: "xiaomiTransport", 502: "xiaomiTransport",
+                                 503: "xiaomiTransport", 504: "xiaomiTransport"}
+                        raise CloudError(codes.get(status, "xiaomiUnavailable"), stage=stage, status=status)
                     body = bytearray()
                     async for chunk in result.aiter_bytes(16384):
                         body += chunk
                         if len(body) > limit:
-                            raise CloudError("xiaomiProtocol")
+                            raise CloudError("xiaomiProtocol", stage=stage)
                     if jar is not None:
                         jar.update(result.cookies)
                     return bytes(body), result.cookies
         except (httpx.TimeoutException, TimeoutError):
-            raise CloudError("xiaomiTimeout") from None
-        except httpx.HTTPError:
-            raise CloudError("xiaomiUnavailable") from None
+            raise CloudError("xiaomiTimeout", stage=stage) from None
+        except httpx.HTTPError as error:
+            current = error
+            while current is not None:
+                if isinstance(current, ssl.SSLCertVerificationError):
+                    raise CloudError("xiaomiTls", stage=stage) from None
+                current = current.__cause__
+            raise CloudError("xiaomiTransport", stage=stage) from None
 
     async def begin(self):
         jar = httpx.Cookies()
-        body, _ = await self.request("GET", ACCOUNT + "/longPolling/loginUrl", limit=65536, jar=jar, params={
+        body, _ = await self.request("GET", ACCOUNT + "/longPolling/loginUrl", stage="qr", limit=65536, jar=jar, params={
             "_qrsize": "480", "qs": "%3Fsid%3Dxiaomiio%26_json%3Dtrue", "callback": STS,
             "_hasLogo": "false", "sid": "xiaomiio", "serviceParam": "", "_locale": "en_GB", "_dc": str(int(time() * 1000))})
         reply = parse_object(body)
         if not (seconds := numeric(reply.get("timeout"), 900)):
             raise CloudError("xiaomiProtocol")
-        qr, _ = await self.request("GET", checked_url(reply.get("qr"), "qr"), limit=262144, jar=jar)
+        qr, _ = await self.request("GET", checked_url(reply.get("qr"), "qr"), stage="qr", limit=262144, jar=jar)
         if not qr.startswith(QR_MAGIC):
             raise CloudError("xiaomiProtocol")
         return Login(qr, checked_url(reply.get("lp"), "poll"), min(seconds, 300), jar)
 
     async def confirm(self, login):
         try:
-            body, _ = await self.request("GET", login.poll, timeout=10, limit=65536, jar=login.cookies)
+            body, _ = await self.request("GET", login.poll, stage="approval", timeout=10, limit=65536, jar=login.cookies)
         except CloudError as error:
             if error.code == "xiaomiTimeout":
                 return None
@@ -183,7 +195,7 @@ class XiaomiCloud:
                 raise ValueError()
         except ValueError:
             raise CloudError("xiaomiProtocol") from None
-        _, cookies = await self.request("GET", checked_url(reply.get("location"), "callback"), limit=65536,
+        _, cookies = await self.request("GET", checked_url(reply.get("location"), "callback"), stage="handshake", limit=65536,
                                         headers={"Content-Type": "application/x-www-form-urlencoded"})
         try:
             token = cookies.get("serviceToken")
@@ -199,7 +211,7 @@ class XiaomiCloud:
         host = "api.io.mi.com" if region == "cn" else f"{region}.api.io.mi.com"
         nonce = secrets.token_bytes(8) + int(time() // 60).to_bytes(4, "big")
         fields, key = cloud_fields(path, body, account.security, nonce)
-        response, _ = await self.request("POST", f"https://{host}/app{path}", params=fields, headers={
+        response, _ = await self.request("POST", f"https://{host}/app{path}", stage="inventory", params=fields, headers={
             "User-Agent": AGENT, "Content-Type": "application/x-www-form-urlencoded", "x-xiaomi-protocal-flag-cli": "PROTOCAL-HTTP2",
             "MIOT-ENCRYPT-ALGORITHM": "ENCRYPT-RC4", "Cookie": f"userId={account.user}; yetAnotherServiceToken={account.token}; "
             f"serviceToken={account.token}; locale=en_GB; timezone=GMT%2B00%3A00; channel=MI_APP_STORE"})

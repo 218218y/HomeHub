@@ -79,7 +79,7 @@ class CloudTests(unittest.IsolatedAsyncioTestCase):
                                                  "location": "https://sts.api.io.mi.com/sts?fixture=callback"})
             if url.path == "/sts":
                 self.assertNotIn("cookie", request.headers)
-                return httpx.Response(200, headers={"Set-Cookie": f"serviceToken={TOKEN}; Secure"})
+                return httpx.Response(302, headers={"Set-Cookie": f"serviceToken={TOKEN}; Secure", "Location": "https://redirect-not-followed.test/"})
             self.assertEqual(url.host, "de.api.io.mi.com")
             self.assertIn(f"serviceToken={TOKEN}", request.headers["cookie"])
             self.assertNotIn("loginContext", request.headers["cookie"])
@@ -208,7 +208,24 @@ class ImportApiTests(unittest.TestCase):
         self.client.post("/api/xiaomi", headers=HEADERS, json={"region": "de"})
         failed = self.wait_phase("failed")
         self.assertEqual(failed["error"], "xiaomiQrExpired")
+        self.assertEqual(failed["errorStage"], "approval")
         self.assertEqual(self.client.get("/api/devices", headers=HEADERS).json()["devices"], [])
+
+    def test_retries_a_temporary_poll_failure_without_resubmitting_login(self):
+        confirm = self.cloud.confirm
+        counts = {"poll": 0}
+
+        async def temporary(login):
+            counts["poll"] += 1
+            if counts["poll"] <= 2:
+                raise CloudError("xiaomiTransport", stage="approval", status=502)
+            return await confirm(login)
+
+        self.cloud.confirm = temporary
+        self.cloud.allow.set()
+        self.client.post("/api/xiaomi", headers=HEADERS, json={"region": "de"})
+        self.assertEqual(len(self.wait_phase("ready")["devices"]), 3)
+        self.assertEqual(counts["poll"], 3)
 
     def test_portable_snapshot_requires_local_reauthorization(self):
         response = self.client.post("/api/devices", headers=HEADERS, json={"ip": "192.168.1.20", "token": SECRET.hex(),
