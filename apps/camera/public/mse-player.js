@@ -12,6 +12,8 @@ const seekInterval = 5000;
 export function mseFailureReason(message) {
   if (typeof message !== 'string') return undefined;
   if (/^mse:\s*streams:.*\b401 Unauthorized\b/i.test(message)) return 'engineAuthorization';
+  // go2rtc 1.10 also reports an incomplete Xiaomi login by the missing credential.
+  if (/^mse:\s*streams:\s*xiaomi:\s*missing (?:userId or passToken|serviceToken|ssecurity)\s*$/i.test(message)) return 'engineAuthorization';
   if (/\b(?:read|write) udp\b.*(?:timeout|deadline|unreachable)/i.test(message)) return 'transport';
   if (/codec|format/i.test(message)) return 'format';
 }

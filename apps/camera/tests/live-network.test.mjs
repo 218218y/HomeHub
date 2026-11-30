@@ -53,6 +53,10 @@ test('MSE distinguishes a producer UDP timeout from unsupported formats and gene
   assert.equal(mseFailureReason('unsupported audio codec'), 'format');
   assert.equal(mseFailureReason('mse: streams: 401 Unauthorized'), 'engineAuthorization');
   assert.equal(mseFailureReason('mse: streams: miss: 401 Unauthorized'), 'engineAuthorization');
+  assert.equal(mseFailureReason('mse: streams: xiaomi: missing serviceToken'), 'engineAuthorization');
+  assert.equal(mseFailureReason('mse: streams: xiaomi: missing userId or passToken'), 'engineAuthorization');
+  assert.equal(mseFailureReason('mse: streams: xiaomi: missing ssecurity'), 'engineAuthorization');
+  assert.equal(mseFailureReason('mse: streams: xiaomi: missing video'), undefined);
   assert.equal(mseFailureReason('mse: streams: 403 Forbidden'), undefined);
   assert.equal(mseFailureReason('gateway unavailable'), undefined);
   assert.equal(mseFailureReason(null), undefined);
