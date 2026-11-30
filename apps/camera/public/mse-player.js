@@ -3,6 +3,7 @@ const codecs = [
   'mp4a.40.2', 'mp4a.40.5', 'flac', 'opus',
 ];
 const maxPendingBytes = 8 * 1024 * 1024;
+const maxAppendBatch = 256 * 1024;
 const bufferSeconds = 8;
 const liveMargin = 0.65;
 const maxLatency = 3;
@@ -10,8 +11,55 @@ const seekInterval = 5000;
 
 export function mseFailureReason(message) {
   if (typeof message !== 'string') return undefined;
+  if (/^mse:\s*streams:.*\b401 Unauthorized\b/i.test(message)) return 'engineAuthorization';
   if (/\b(?:read|write) udp\b.*(?:timeout|deadline|unreachable)/i.test(message)) return 'transport';
   if (/codec|format/i.test(message)) return 'format';
+}
+
+export function observeLiveFrames(video, visible, presented, stalled) {
+  const frameCallbacks = typeof video.requestVideoFrameCallback === 'function';
+  let stopped = false;
+  let frameId;
+  let lastTime;
+  let lastPresented;
+  let wasVisible = false;
+  let live = false;
+
+  function report(time) {
+    if (!visible() || time === lastTime) return;
+    lastTime = time;
+    lastPresented = performance.now();
+    if (live) return;
+    live = true;
+    presented();
+  }
+
+  function next(_, metadata) {
+    if (stopped) return;
+    report(metadata.mediaTime);
+    if (!stopped) frameId = video.requestVideoFrameCallback(next);
+  }
+
+  if (frameCallbacks) frameId = video.requestVideoFrameCallback(next);
+  const watchdog = setInterval(() => {
+    const visibleNow = visible();
+    if (!visibleNow || !wasVisible) lastPresented = performance.now();
+    wasVisible = visibleNow;
+    if (!visibleNow) return;
+    if (!frameCallbacks && !video.paused && !video.seeking && video.videoWidth && video.readyState >= 2) {
+      const progress = video.getVideoPlaybackQuality?.().totalVideoFrames ?? video.currentTime;
+      if (progress > 0) report(progress);
+    }
+    if (live && performance.now() - lastPresented >= 3000) {
+      live = false;
+      stalled();
+    }
+  }, 1000);
+  return () => {
+    stopped = true;
+    clearInterval(watchdog);
+    if (frameId !== undefined) video.cancelVideoFrameCallback?.(frameId);
+  };
 }
 
 export function createMsePlayer(Source, layer, path, visible, failed, direct = false) {
@@ -29,7 +77,7 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
   let lastSeek = -Infinity;
   let pending = [];
   let pendingBytes = 0;
-  let quotaTrim = false;
+  let retryBatch;
   const margin = direct ? 0.24 : liveMargin;
 
   function ondisconnect() {
@@ -37,13 +85,53 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
     closed = true;
     listeners.abort();
     socket?.close();
-    pending = [];
+    pending.length = 0;
+    pendingBytes = 0;
+    retryBatch = undefined;
+    sourceBuffer = undefined;
     video.pause();
     video.srcObject = null;
     video.removeAttribute('src');
     video.load();
     video.remove();
     if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+
+  function fail(reason) {
+    if (closed) return;
+    ondisconnect();
+    failed(reason);
+  }
+
+  function play() {
+    void video.play().catch(error => {
+      if (!closed && error.name === 'NotAllowedError') video.dispatchEvent(new Event('homehub-play-blocked'));
+    });
+  }
+
+  function batch() {
+    let count = 1;
+    let bytes = pending[0].byteLength;
+    while (count < pending.length && bytes + pending[count].byteLength <= maxAppendBatch) {
+      bytes += pending[count++].byteLength;
+    }
+    if (count === 1) return { data: pending[0], count, bytes };
+    const data = new Uint8Array(bytes);
+    let offset = 0;
+    for (let index = 0; index < count; index++) {
+      data.set(pending[index], offset);
+      offset += pending[index].byteLength;
+    }
+    return { data, count, bytes };
+  }
+
+  function evict(ranges, keep, minimum) {
+    if (!ranges.length) return false;
+    const end = ranges.end(ranges.length - 1);
+    const cutoff = Math.min(end - keep, visible() ? video.currentTime - 1 : end);
+    if (cutoff - ranges.start(0) < minimum) return false;
+    sourceBuffer.remove(0, cutoff);
+    return true;
   }
 
   function drain() {
@@ -64,25 +152,24 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
           }
           desiredAlignment = false;
         }
-        const keep = quotaTrim ? 3 : bufferSeconds;
-        const trimTo = onscreen ? Math.min(end - keep, video.currentTime - 1) : end - keep;
-        if (trimTo - ranges.start(0) >= 2) {
-          sourceBuffer.remove(0, trimTo);
-          return;
-        }
       }
+      if (!retryBatch && evict(ranges, bufferSeconds, 2)) return;
       if (!pending.length) return;
+      const next = retryBatch ?? batch();
+      const { data, count, bytes } = next;
       try {
-        sourceBuffer.appendBuffer(pending[0]);
-        pendingBytes -= pending.shift().byteLength;
-        quotaTrim = false;
+        sourceBuffer.appendBuffer(data);
+        pending.splice(0, count);
+        pendingBytes -= bytes;
+        retryBatch = undefined;
       } catch (error) {
-        if (error.name !== 'QuotaExceededError' || quotaTrim) throw error;
-        quotaTrim = true;
-        drain();
+        if (error.name !== 'QuotaExceededError') throw error;
+        if (retryBatch || !evict(ranges, 3, 0.25)) return fail('mediaBuffer');
+        // The same ordered bytes stay at the front until remove's updateend.
+        retryBatch = next;
       }
     } catch {
-      failed();
+      fail('mediaBuffer');
     }
   }
 
@@ -98,13 +185,16 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
     if (!Source.isTypeSupported(type)) throw new DOMException('Unsupported camera format', 'NotSupportedError');
     sourceBuffer = media.addSourceBuffer(type);
     sourceBuffer.addEventListener('updateend', drain, options);
-    sourceBuffer.addEventListener('error', failed, options);
+    sourceBuffer.addEventListener('error', () => fail('mediaBuffer'), options);
   }
 
   function append(data) {
-    if (!sourceBuffer || pendingBytes + data.byteLength > maxPendingBytes) return failed();
-    pending.push(data);
-    pendingBytes += data.byteLength;
+    if (closed) return;
+    const chunk = data instanceof Uint8Array ? data : new Uint8Array(data);
+    if (!chunk.byteLength) return;
+    if (!sourceBuffer || pendingBytes + chunk.byteLength > maxPendingBytes) return fail('mediaBuffer');
+    pending.push(chunk);
+    pendingBytes += chunk.byteLength;
     drain();
   }
 
@@ -124,16 +214,16 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
       } finally {
         reader.releaseLock();
       }
-      if (!closed) failed();
+      fail();
     } catch (error) {
-      if (!closed) failed(error.name === 'NotSupportedError' ? 'format' : undefined);
+      fail(error.name === 'NotSupportedError' ? 'format' : undefined);
     }
   }
 
   if (socket) {
     socket.binaryType = 'arraybuffer';
     socket.addEventListener('open', negotiate, options);
-    socket.addEventListener('close', failed, options);
+    socket.addEventListener('close', () => fail(), options);
   }
   media.addEventListener('sourceopen', () => {
     if (objectUrl) {
@@ -143,15 +233,16 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
     if (direct) void receive();
     else negotiate();
   }, options);
+  media.addEventListener('sourceclose', () => fail('mediaBuffer'), options);
   socket?.addEventListener('message', event => {
     if (typeof event.data === 'string') {
       try {
         const message = JSON.parse(event.data);
-        if (message.type === 'error') return failed(mseFailureReason(message.value));
+        if (message.type === 'error') return fail(mseFailureReason(message.value));
         if (message.type !== 'mse' || sourceBuffer) return;
         addBuffer(message.value);
       } catch (error) {
-        failed(error.name === 'NotSupportedError' ? 'format' : undefined);
+        fail(error.name === 'NotSupportedError' ? 'format' : undefined);
       }
       return;
     }
@@ -166,15 +257,16 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
     video.src = objectUrl;
   }
   layer.append(video);
-  void video.play().catch(() => {});
+  play();
 
   return {
     video,
     ondisconnect,
     resume() {
+      if (closed) return;
       desiredAlignment = true;
       drain();
-      if (video.paused) void video.play().catch(() => {});
+      if (video.paused) play();
     },
   };
 }
