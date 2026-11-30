@@ -1,19 +1,20 @@
 [CmdletBinding()]
 param([switch]$NoBrowser)
 $ErrorActionPreference = 'Stop'
-$origin = 'http://127.0.0.1:38738'
+$pilotPort = 38748
+$origin = "http://127.0.0.1:$pilotPort"
 function Ready {
     try { (Invoke-RestMethod "$origin/health" -TimeoutSec 2).service -ceq 'aircare' } catch { $false }
 }
 if (!(Ready)) {
-    if (Get-NetTCPConnection -LocalPort 38738 -State Listen -ErrorAction SilentlyContinue) { throw 'Port 38738 is in use.' }
+    if (Get-NetTCPConnection -LocalPort $pilotPort -State Listen -ErrorAction SilentlyContinue) { throw "AirCare pilot port $pilotPort is in use." }
     $python = Join-Path $PSScriptRoot '.venv/Scripts/python.exe'
     if (!(Test-Path -LiteralPath $python -PathType Leaf) -or !(Test-Path -LiteralPath "$PSScriptRoot/build/web/index.html" -PathType Leaf)) {
         & "$PSScriptRoot/Build.ps1" -PrepareWeb
     }
     $log = Join-Path $env:LOCALAPPDATA 'HomeHub-AirCare'
     $null = New-Item -ItemType Directory -Path $log -Force
-    $process = Start-Process -FilePath $python -ArgumentList ('"{0}" --pilot' -f (Join-Path $PSScriptRoot 'run.py')) `
+    $process = Start-Process -FilePath $python -ArgumentList ('"{0}" --pilot --port {1}' -f (Join-Path $PSScriptRoot 'run.py'), $pilotPort) `
         -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru -RedirectStandardError (Join-Path $log 'startup.log')
     $deadline = [DateTime]::UtcNow.AddSeconds(15)
     do {
