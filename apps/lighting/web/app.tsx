@@ -3,12 +3,13 @@ import { createRoot } from 'react-dom/client';
 import { downloadJson, jsonObject } from '../../../shared/ui/react/device-client.ts';
 import { freshnessLabel, ThemeButton, useDeviceFeed, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
 import { api, actions, clock, colorNumber, connect, hex, mount, overview, result, status, timer, weekdays } from './contracts.ts';
-import type { Action, LampState, Profile, Rule, Schedule } from './contracts.ts';
+import type { Action, LampState, Profile, Result, Rule, Schedule } from './contracts.ts';
 import { ProfileEditor, ScheduleEditor, rulePayload } from './Editors.tsx';
 import './app.css';
 
 const tabs = { light: 'שליטה', profiles: 'פרופילים', schedules: 'תזמונים', settings: 'הגדרות' };
 type Tab = keyof typeof tabs;
+type LivePreview = { closed: boolean; token?: string; restoring?: Promise<Result> };
 const icon: Record<string, string> = { sun: '☀', moon: '☾', work: '◇', color: '◉' };
 const statesRequiringReview = new Set(['missed', 'offline', 'busy', 'partial', 'unverified', 'channel_off', 'unknown', 'conflict', 'unsupported']);
 const fieldNames: Record<string, string> = {
@@ -44,8 +45,20 @@ function Slider({ label, min, max, value, suffix, disabled, apply }: {
 
 function Channels({ state, disabled, apply }: { state: LampState; disabled: boolean; apply: (action: Action) => void }) {
   const color = hex(state.ambient_rgb ?? 15494281);
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState<string>();
   const [transition, setTransition] = useState(0);
+  const colorPicker = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const picker = colorPicker.current;
+    if (!picker) return;
+    function commit() {
+      if (!picker || picker.disabled) return;
+      apply({ ambient_rgb: colorNumber(picker.value), transition_ms: transition });
+      setDraft(undefined);
+    }
+    picker.addEventListener('change', commit);
+    return () => picker.removeEventListener('change', commit);
+  }, [apply, transition]);
   const write = (action: Action) => apply({ ...action, transition_ms: transition });
   return <>
     <div className="power-actions" role="group" aria-label="מצבי תאורה">
@@ -69,10 +82,10 @@ function Channels({ state, disabled, apply }: { state: LampState; disabled: bool
           onClick={() => write({ ambient_power: !state.ambient_power })}>{state.ambient_power ? 'כיבוי' : 'הדלקה'}</button></div>
         <Slider label="עוצמת הילה" min={1} max={100} value={state.ambient_brightness} suffix="%" disabled={disabled || !state.ambient_power}
           apply={ambient_brightness => write({ ambient_brightness })} />
-        <form className="color-row" onSubmit={e => { e.preventDefault(); write({ ambient_rgb: colorNumber(draft || color) }); setDraft(''); }}>
-          <label>צבע ההילה<input type="color" value={/^#[0-9a-f]{6}$/i.test(draft) ? draft : color} disabled={disabled || !state.ambient_power}
+        <form className="color-row" onSubmit={e => { e.preventDefault(); write({ ambient_rgb: colorNumber(draft ?? color) }); setDraft(undefined); }}>
+          <label>צבע ההילה<input ref={colorPicker} type="color" value={draft && /^#[0-9a-f]{6}$/i.test(draft) ? draft : color} disabled={disabled || !state.ambient_power}
             onChange={e => setDraft(e.target.value)} /></label>
-          <label>צבע HEX<input value={draft || color} dir="ltr" maxLength={7} pattern="#[0-9a-fA-F]{6}" disabled={disabled || !state.ambient_power} onChange={e => setDraft(e.target.value)} /></label>
+          <label>צבע HEX<input value={draft ?? color} dir="ltr" maxLength={7} required pattern="#[0-9a-fA-F]{6}" disabled={disabled || !state.ambient_power} onChange={e => setDraft(e.target.value)} /></label>
           <button disabled={disabled || !state.ambient_power}>החל צבע</button>
         </form>
         <Slider label="רוויה" min={0} max={100} value={state.ambient_saturation} suffix="%" disabled={disabled || !state.ambient_power}
@@ -144,7 +157,7 @@ function App() {
   const [day, setDay] = useState<number>();
   const operation = useOperation();
   const { theme, setTheme } = useTheme('homehub.theme');
-  const preview = useRef<string | undefined>(undefined);
+  const preview = useRef<LivePreview | undefined>(undefined);
   const current = feed.freshness === 'current';
   const readonly = Boolean(mount);
   const editDisabled = !current || operation.busy || readonly;
@@ -156,27 +169,56 @@ function App() {
   const describe = (reply: { status: string; unverified_fields?: string[] }) =>
     (status[reply.status] ?? reply.status) + (reply.unverified_fields?.length
       ? ' · לא אומתו ' + reply.unverified_fields.map(key => fieldNames[key] ?? key).join(', ') : '');
-  async function endPreview() {
-    const token = preview.current;
-    if (!token) return;
-    preview.current = undefined;
-    const reply = await api('/preview/' + token, result, 'DELETE');
-    operation.setNotice(reply.status === 'verified' ? 'מצב התאורה הקודם שוחזר' : describe(reply));
+  const restored = (reply: Result) => reply.status === 'verified' ? 'מצב התאורה הקודם שוחזר' : describe(reply);
+  function endPreview(demo: LivePreview | undefined) {
+    if (!demo) return;
+    demo.closed = true;
+    if (!demo.token) return;
+    return demo.restoring ??= api('/preview/' + encodeURIComponent(demo.token), result, 'DELETE').then(reply => {
+      delete demo.token;
+      return reply;
+    }).catch(error => {
+      delete demo.restoring;
+      throw error;
+    });
   }
   function closeProfile() {
     setProfile(undefined);
-    if (preview.current) void operation.perform(endPreview);
+    const demo = preview.current;
+    void endPreview(demo)?.then(reply => {
+      if (preview.current === demo) operation.setNotice(restored(reply));
+    }).catch(error => {
+      if (preview.current === demo) operation.setNotice(error instanceof Error ? error.message : 'שחזור התאורה לא אומת');
+    });
   }
   function changeTab(next: Tab) {
-    if (next !== 'profiles' && preview.current) void operation.perform(endPreview);
+    if (tab === 'profiles' && next !== 'profiles') closeProfile();
     setTab(next);
+  }
+  function startPreview(action: Action) {
+    void operation.perform(async () => {
+      const previous = preview.current;
+      const demo: LivePreview = { closed: false };
+      preview.current = demo;
+      try { await endPreview(previous); }
+      catch (error) { preview.current = previous; throw error; }
+      if (demo.closed) return '';
+
+      const reply = await api('/preview', result, 'POST', action);
+      if (reply.token) demo.token = reply.token;
+      if (demo.closed) {
+        const canceled = await endPreview(demo);
+        return canceled ? restored(canceled) : '';
+      }
+      return reply.token ? 'התצוגה החיה פעילה לדקה' : describe(reply);
+    }, message => message);
   }
   function mutate(path: string, method: string, body: unknown, feedback: string) {
     return operation.perform(() => api(path, jsonObject, method, body), feedback);
   }
   function saveProfile(body: Omit<Profile, 'id'>) {
     void operation.perform(async () => {
-      await endPreview();
+      await endPreview(preview.current);
       await api('/profiles' + (profile?.id ? '/' + profile.id : ''), jsonObject, profile?.id ? 'PATCH' : 'POST', body);
       setProfile(undefined);
     }, 'הפרופיל נשמר');
@@ -236,12 +278,7 @@ function App() {
         </article>
         {profile !== undefined && <ProfileEditor key={profile?.id ?? 'new'} existing={profile ?? undefined} state={state}
           busy={editDisabled} canPreview={!liveDisabled && !readonly} close={closeProfile} save={saveProfile}
-          preview={action => void operation.perform(async () => {
-            await endPreview();
-            const reply = await api('/preview', result, 'POST', action);
-            preview.current = reply.token;
-            return reply;
-          }, reply => reply.token ? 'התצוגה החיה פעילה לדקה' : describe(reply))} />}
+          preview={startPreview} />}
       </section>}
       {tab === 'schedules' && <section className="screen">
         <article className="panel"><div className="section-head"><div><h2>תזמונים</h2><p>שעון ישראל · דורש שרת HomeHub פעיל.</p></div>

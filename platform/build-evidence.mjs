@@ -44,6 +44,29 @@ export function buildSuites(component) {
   return [...componentSuites[component]];
 }
 
+const qualityReports = new Map([
+  ['platform-and-camera', 'platform-camera'],
+  ['dreame', 'dreame'],
+  ...['22.16.0', '24.11.1', '24.22.2'].map(version => ['portable-streams (' + version + ')', 'streams-' + version]),
+  ...['climate', 'lighting', 'switcher'].map(component => ['python-apps (' + component + ')', 'python-' + component]),
+]);
+
+export async function qualityEvidence(path, commit) {
+  const bytes = await fs.readFile(path);
+  const report = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, ''));
+  const { headSha, run, conclusion, jobs, reports } = report ?? {};
+  if (headSha !== commit || !/^[a-f0-9]{40}$/.test(commit) || conclusion !== 'success' ||
+      typeof run !== 'string' || !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+$/.test(run) ||
+      !Array.isArray(jobs) || jobs.length !== qualityReports.size || !Array.isArray(reports) ||
+      new Set(jobs.map(job => job?.name)).size !== jobs.length ||
+      !jobs.every(job => qualityReports.has(job?.name) && job.conclusion === 'success') ||
+      !Array.from(qualityReports.values()).every(prefix =>
+        reports.some(item => item?.name === prefix + '-' + commit && Number.isSafeInteger(item.id) && item.id > 0))) {
+    throw new Error('Source CI evidence does not match the release commit or required reports.');
+  }
+  return { headSha, run, sha256: createHash('sha256').update(bytes).digest('hex') };
+}
+
 export function validateTestReport(report, suite, version = process.version) {
   const counts = report?.counts;
   if (!Object.hasOwn(cases, suite)) throw new Error('Unknown release test suite.');
@@ -82,5 +105,6 @@ export async function testEvidence(path, suite) {
 
 if (import.meta.main) {
   if (process.argv[2] === '--test-report') console.log(JSON.stringify(await testEvidence(process.argv[3], process.argv[4])));
+  else if (process.argv[2] === '--quality-report') console.log(JSON.stringify(await qualityEvidence(process.argv[3], process.argv[4])));
   else await fs.writeFile(process.argv[2], JSON.stringify(await sourceEvidence()), { flag: 'wx' });
 }

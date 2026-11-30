@@ -14,20 +14,204 @@ import { testWorkspace } from './workspace.mjs';
 
 const run = promisify(execFile);
 const deviceId = 'a'.repeat(24);
+const profile = { id: '52a37cb9-138e-4694-8a8c-665871f7e4ff', name: 'ערב בסלון', icon: 'moon', favorite: true,
+  action: { main_power: true, main_brightness: 45, ambient_power: true, ambient_kelvin: 4100, transition_ms: 1000 } };
+const pause = '2026-10-25T01:35:37+02:00';
+const lightingRule = { name: 'כיבוי קבוע', kind: 'weekly', action: null, profile: profile.id, time: '22:30:00',
+  end: null, at: null, days: [0, 2], enabled: true, paused_until: pause, next: 1801730400, skipping: false };
+const lightingRules = [{ ...lightingRule, id: 'weekly' },
+  { ...lightingRule, id: 'once', name: 'כיבוי חד פעמי', kind: 'once', time: null, at: '2027-02-04T20:00:00+02:00', days: [] },
+  { ...lightingRule, id: 'range', name: 'תאורת כניסה', kind: 'range', end: '23:30:00' }];
 const lamp = { name: 'מנורת בדיקה', online: true, pending: false, seen: 100, active_profile: null,
   device: { id: deviceId, model: 'lamp.test', ip: '192.168.1.2', firmware: '1', commands: ['cron_get'] },
   state: { main_power: true, ambient_power: true, main_brightness: 45, ambient_rgb: 0xefa045 },
-  profiles: [], schedules: [], history: [], health: { components: { scheduler: { state: 'running' } } } };
+  profiles: [profile], schedules: lightingRules, history: [{ id: 'lighting-history', name: 'הדלקת ערב', time: 1796035000, status: 'verified' }],
+  health: { components: { scheduler: { state: 'running' } } } };
 const plug = { id: deviceId, name: 'מתג בדיקה', alias: '', room: 'מטבח', model: 'plug', favorite: 0, busy: false,
   online: true, auth_required: false, state: 'off', watts: null, remaining: null, reading_age: 0, source: 'udp', tcp: null, power: true,
-  timer: false, schedules: true, auto_shutdown: false, auto_seconds: null,
+  timer: true, schedules: true, auto_shutdown: true, auto_seconds: 1800,
   schedule_summary: { active: 0, stale: false, next: null } };
-const snapshot = { discovery: 'listening', storage_error: false, devices: [plug], alerts: [] };
+const activity = { id: 91, name: plug.name, device_id: plug.id, action: 'timer', result: 'unverified', at: 1796035000, finished: 1796035001 };
+const snapshot = { discovery: 'listening', storage_error: false, devices: [plug], alerts: [activity] };
+const revision = 'a'.repeat(24);
+const weeklySlot = { id: '0', start: '07:30', end: '08:00', days: [0], start_at: null, end_at: null, editable: true, enabled: true };
+const oneTimeSlot = { ...weeklySlot, id: '1', days: [], start_at: '2027-02-04T07:30:00+02:00', end_at: '2027-02-04T08:00:00+02:00', editable: false };
 
 async function listen(server) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   return server.address().port;
+}
+
+async function exerciseLighting(page, actions) {
+  page.on('dialog', dialog => dialog.accept());
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.getByLabel('צבע ההילה', { exact: true }).fill('#a126ce');
+  await page.locator('#notice').getByText('מצב התאורה אומת').waitFor();
+  assert.deepEqual(actions.at(-1).body, { ambient_rgb: 0xa126ce, transition_ms: 0 });
+  await button('תאורת לילה').click();
+  await page.locator('#notice').getByText('מצב התאורה אומת').waitFor();
+  assert.equal(actions.at(-1).body.main_night, true);
+
+  let posted, release;
+  const deletes = [];
+  await page.route('**/api/lighting/preview**', async route => {
+    if (route.request().method() === 'POST') {
+      posted.resolve();
+      const token = await release.promise;
+      return route.fulfill({ json: { status: 'verified', token } });
+    }
+    deletes.push(new URL(route.request().url()).pathname.split('/').at(-1));
+    return route.fulfill({ json: { status: 'verified' } });
+  });
+  const profileRow = page.locator('.row').filter({ hasText: profile.name });
+  for (const [index, close] of ['סגירה', 'שליטה'].entries()) {
+    posted = Promise.withResolvers();
+    release = Promise.withResolvers();
+    await button('פרופילים').click();
+    await profileRow.getByRole('button', { name: 'ערוך' }).click();
+    await button('הדגמה חיה לדקה').click();
+    await posted.promise;
+    await button(close).click();
+    assert.equal(await page.getByRole('heading', { name: 'עריכת פרופיל' }).count(), 0);
+    const token = 'preview-' + index;
+    release.resolve(token);
+    await page.locator('#notice').getByText('מצב התאורה הקודם שוחזר').waitFor();
+    assert.deepEqual(deletes, ['preview-0', ...(index ? ['preview-1'] : [])]);
+  }
+
+  await button('פרופילים').click();
+  await profileRow.getByRole('button', { name: 'שכפל' }).click();
+  await button('שמירת הפרופיל').click();
+  await page.locator('#notice').getByText('הפרופיל נשמר').waitFor();
+  assert.equal(actions.at(-1).method, 'POST');
+  assert.equal(actions.at(-1).body.action.ambient_kelvin, 4100);
+  await profileRow.getByRole('button', { name: 'ערוך' }).click();
+  await page.getByRole('textbox', { name: 'שם', exact: true }).fill('ערב חדש');
+  await button('שמירת הפרופיל').click();
+  await page.locator('#notice').getByText('הפרופיל נשמר').waitFor();
+  assert.equal(actions.at(-1).path, '/api/lighting/profiles/' + profile.id);
+  assert.equal(actions.at(-1).method, 'PATCH');
+  await page.getByRole('textbox', { name: 'שמירת המצב הנוכחי' }).fill('צילום מצב');
+  await button('שמור מצב').click();
+  await page.locator('#notice').getByText('מצב התאורה נשמר').waitFor();
+  assert.equal(actions.at(-1).path, '/api/lighting/profiles/capture');
+  await profileRow.getByRole('button', { name: 'מחק' }).click();
+  await page.locator('#notice').getByText('הפרופיל נמחק').waitFor();
+  assert.equal(actions.at(-1).method, 'DELETE');
+
+  await button('תזמונים').click();
+  for (const item of lightingRules) await page.getByText(item.name, { exact: true }).waitFor();
+  await page.getByText('היסטוריית ביצועים').click();
+  await page.getByText('הדלקת ערב', { exact: false }).waitFor();
+  for (const item of lightingRules) {
+    await page.locator('.row').filter({ hasText: item.name }).getByRole('button', { name: 'ערוך' }).click();
+    await button('שמירת התזמון').click();
+    await page.locator('#notice').getByText('התזמון נשמר').waitFor();
+    const { id, next: _next, skipping: _skipping, ...record } = item;
+    assert.equal(actions.at(-1).path, '/api/lighting/schedules/' + id);
+    assert.deepEqual(actions.at(-1).body, { ...record, time: record.time?.slice(0, 5) ?? null, end: record.end?.slice(0, 5) ?? null });
+  }
+
+  await button('הגדרות').click();
+  await page.getByText('טיימר בהתקן וברירת מחדל').click();
+  await button('הפעל טיימר').click();
+  await page.locator('#notice').getByText('מצב הטיימר נקרא מההתקן').waitFor();
+  assert.deepEqual(actions.at(-1).body, { minutes: 30 });
+  const download = page.waitForEvent('download');
+  await button('ייצוא גיבוי').click();
+  assert.equal((await download).suggestedFilename(), 'lighting-backup.json');
+  const saved = { version: 1, profiles: [profile], schedules: lightingRules };
+  await page.locator('input[type=file]').setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(saved)) });
+  await page.locator('#notice').getByText('הגיבוי שוחזר').waitFor();
+  assert.deepEqual(actions.at(-1).body, saved);
+}
+
+async function exerciseSwitcher(page, clients, actions) {
+  page.on('dialog', dialog => dialog.accept());
+  const button = name => page.getByRole('button', { name, exact: true });
+  for (const client of clients) client.destroy();
+  await page.getByRole('status').filter({ hasText: 'מידע ישן' }).waitFor();
+  await page.getByRole('status').filter({ hasText: 'מחובר' }).waitFor();
+  const delayed = { ...snapshot, devices: [{ ...plug, alias: 'מכשיר מחיבור ישן' }] };
+  await page.evaluate(value => {
+    window.capturedStreams[0].message({ data: JSON.stringify(value) });
+    window.capturedStreams[1].error();
+  }, delayed);
+  assert.equal(await page.getByRole('heading', { name: 'מכשיר מחיבור ישן' }).count(), 0);
+  assert.equal(await button('⏻ הפעלה').isEnabled(), true);
+
+  await button('תזמונים').click();
+  await page.getByText('חד־פעמי', { exact: false }).waitFor();
+  await page.getByRole('switch', { name: 'תזמון 07:30 עד 08:00' }).first().click();
+  await page.getByRole('status').filter({ hasText: 'אומת' }).waitFor();
+  assert.deepEqual(actions.at(-1).body, { revision, enabled: false });
+  await button('ערוך').click();
+  await page.getByLabel('שעת הפעלה').fill('09:10');
+  await page.getByLabel('שעת כיבוי').fill('10:10');
+  await button('שמירה במכשיר').click();
+  await page.getByRole('status').filter({ hasText: 'אומת' }).waitFor();
+  assert.equal(actions.at(-1).method, 'PUT');
+  assert.deepEqual(actions.at(-1).body, { revision, start: '09:10', end: '10:10', days: [0] });
+  await page.getByLabel('שעת הפעלה').fill('11:10');
+  await page.getByLabel('שעת כיבוי').fill('12:10');
+  await page.getByLabel('ב׳', { exact: true }).check();
+  await button('שמירה במכשיר').click();
+  await page.getByRole('status').filter({ hasText: 'אומת' }).waitFor();
+  assert.equal(actions.at(-1).method, 'POST');
+  assert.deepEqual(actions.at(-1).body, { revision, start: '11:10', end: '12:10', days: [0] });
+  await button('מחק').first().click();
+  await page.getByRole('status').filter({ hasText: 'אומת' }).waitFor();
+  assert.equal(actions.at(-1).method, 'DELETE');
+  await button('סגירה').click();
+
+  await button('לוח תזמוני מכשירים').click();
+  await page.getByLabel('תצוגת תזמונים').selectOption('week');
+  await page.getByRole('button', { name: /07:30.*מתג בדיקה/ }).waitFor();
+  await button('סגירה').click();
+  await button('טיימר').click();
+  await button('הפעלה עם טיימר').click();
+  await page.getByRole('status').filter({ hasText: 'אומת' }).waitFor();
+  assert.deepEqual(actions.at(-1).body, { on: true, minutes: 30 });
+  await button('סגירה').click();
+  await page.getByRole('button', { name: /^כיבוי אוטומטי/ }).click();
+  await page.getByText('מוגדר בשקע', { exact: false }).waitFor();
+  await page.getByLabel('דקות מהדלקה').fill('60');
+  await button('שמירה בשקע').click();
+  await page.getByRole('status').filter({ hasText: 'אומת' }).waitFor();
+  assert.deepEqual(actions.at(-1).body, { minutes: 60, expected_seconds: 1800 });
+  await button('סגירה').click();
+  await button('הגדרות').click();
+  await page.getByLabel('שם לתצוגה').fill('מתג מטבח');
+  await page.getByLabel('חדר', { exact: true }).fill('מטבח');
+  await button('שמירה').click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  assert.deepEqual(actions.at(-1).body, { alias: 'מתג מטבח', room: 'מטבח' });
+  await button('יומן פעולות').click();
+  await page.getByRole('dialog').getByText(plug.name, { exact: false }).last().waitFor();
+  await button('סגירה').click();
+  await button('התראות (1)').click();
+  await button('סגירה לאחר בדיקה').click();
+  await page.getByRole('status').filter({ hasText: 'ההתראה נסגרה' }).waitFor();
+  assert.equal(actions.at(-1).path, '/api/alerts/91');
+  await button('סגירה').click();
+  await button('אבחון חיבור').click();
+  await page.getByRole('dialog').getByText('Switcher fixture', { exact: false }).waitFor();
+  const diagnostics = page.waitForEvent('download');
+  await button('הורדת דוח').click();
+  assert.equal((await diagnostics).suggestedFilename(), 'switcher-diagnostics.json');
+  await button('סגירה').click();
+  await button('גיבוי ושחזור').click();
+  const backup = page.waitForEvent('download');
+  await button('הורדת גיבוי').click();
+  assert.equal((await backup).suggestedFilename(), 'switcher-backup.json');
+  const devices = [{ id: plug.id, alias: 'שם היסטורי', room: 'מטבח', favorite: true }];
+  const saved = { version: 1, devices, display: { theme: 'dark', filter: 'all' } };
+  await page.locator('input[type=file]').setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(saved)) });
+  await button('שחזור העדפות').click();
+  await page.getByRole('status').filter({ hasText: 'שוחזרו העדפות' }).waitFor();
+  assert.deepEqual(actions.at(-1).body, { version: 1, devices });
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
 }
 
 test('Lighting and Switcher render on loopback and mounted HTTPS and recover freshness without replaying writes', { timeout: 120000 }, async t => {
@@ -62,16 +246,24 @@ test('Lighting and Switcher render on loopback and mounted HTTPS and recover fre
           const chunks = [];
           req.on('data', part => chunks.push(part));
           req.on('end', () => {
-            const body = JSON.parse(Buffer.concat(chunks).toString());
-            actions.push({ path, body });
+            const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
+            actions.push({ path, body, method: req.method });
             const outcome = { state: 'verified', code: 'verified', retryable: false };
+            if (path.endsWith('/auto-shutdown')) return json({ result: 'verified', seconds: body.minutes * 60 });
+            if (path.endsWith('/timer')) return json({ timers: [], verified: true });
+            if (app === 'switcher' && path === '/api/backup') return json({ restored: 1 });
             json(app === 'lighting' ? { status: 'verified', state: lamp.state, outcome } : { result: 'verified', outcome });
           });
           return;
         }
         if (path === '/api/lighting/overview') return reachable ? json(lamp) : json({}, 503);
-        if (path.endsWith('/schedules')) return json({ items: [], revision: 'a'.repeat(24), read_at: 100 });
+        if (path.endsWith('/schedules')) return json({ items: [weeklySlot, oneTimeSlot], revision, read_at: Date.now() / 1000 });
         if (path.endsWith('/timer')) return json({ timers: [], verified: true });
+        if (path.endsWith('/auto-shutdown')) return json({ seconds: plug.auto_seconds });
+        if (path === '/api/history') return json([activity]);
+        if (path === '/api/diagnostics') return json({ version: 'fixture', aioswitcher: 'test', ready: true,
+          discovery_restarts: 2, storage_error: false, alerts: 1, devices: [plug] });
+        if (path.endsWith('/backup')) return json({ version: 1, devices: [plug], profiles: [profile], schedules: lightingRules });
         return json({});
       }
       const asset = path === '/' ? 'index.html' : path.slice(1);
@@ -98,6 +290,18 @@ test('Lighting and Switcher render on loopback and mounted HTTPS and recover fre
           if (reachable) socket.send(JSON.stringify(lamp));
           else void socket.close();
         });
+        if (app === 'switcher' && !https) await page.addInitScript(() => {
+          window.capturedStreams = [];
+          window.EventSource = class extends EventSource {
+            constructor(url) {
+              super(url);
+              this.callbacks = {};
+              window.capturedStreams.push(this.callbacks);
+            }
+            set onmessage(handler) { if (handler) this.callbacks.message = handler; super.onmessage = handler; }
+            set onerror(handler) { if (handler) this.callbacks.error = handler; super.onerror = handler; }
+          };
+        });
         await page.goto(https ? `https://localhost:${securePort}/apps/${app}/` : `http://127.0.0.1:${localPort}/`);
         const name = page.getByRole('heading', { name: app === 'lighting' ? lamp.name : plug.name });
         await name.waitFor();
@@ -119,6 +323,8 @@ test('Lighting and Switcher render on loopback and mounted HTTPS and recover fre
           assert.equal(actions.length, 1);
           const expected = app === 'lighting' ? { main_power: false, ambient_power: false, transition_ms: 0 } : { on: true };
           assert.deepEqual(actions[0].body, expected);
+          if (app === 'lighting') await exerciseLighting(page, actions);
+          else await exerciseSwitcher(page, clients, actions);
         } else {
           await page.getByRole('button', { name: 'תזמונים', exact: true }).click();
           await page.getByText(app === 'lighting' ? 'דורש שרת HomeHub פעיל' : 'התזמונים נשמרים ומופעלים במכשיר.', { exact: false }).waitFor();
@@ -138,7 +344,8 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   const workspace = await testWorkspace(t, 'camera-ui');
   await run(process.execPath, ['scripts/build-device-web.mjs', 'camera', workspace]);
   const mount = '/apps/camera';
-  const cameras = [{ id: deviceId, name: 'כניסה' }, { id: 'b'.repeat(24), name: 'חצר' }];
+  const cameras = [{ id: deviceId, name: 'כניסה', alias: 'שער צפוני', room: 'חוץ' },
+    ...Array.from({ length: 10 }, (_, i) => ({ id: (i + 1).toString(16).padStart(24, '0'), name: 'מצלמה ' + (i + 2) }))];
   const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml' };
   const server = createServer((req, res) => {
     const path = new URL(req.url, 'http://127.0.0.1').pathname.slice(mount.length);
@@ -163,13 +370,34 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 840 } });
+  await page.addInitScript(({ id, first }) => {
+    const key = 'camera-hub.layout.v1';
+    if (localStorage.getItem(key)) return;
+    localStorage.setItem(key, JSON.stringify({ columns: '2', order: [first, id], large: [],
+      volume: 45, layouts: [{ name: 'תצוגה קודמת', columns: '3', order: [id, first], large: [id] }] }));
+  }, { id: deviceId, first: cameras[1].id });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('http://127.0.0.1:' + port + mount + '/cameras/');
   await page.getByRole('button', { name: 'מעבר למצב בהיר' }).click();
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
   const cards = page.locator('#camera-grid > [data-id]');
-  await cards.nth(1).waitFor();
+  await cards.nth(10).waitFor();
+  assert.equal(await cards.first().getAttribute('data-id'), cameras[1].id);
+  assert.equal(await page.locator('#camera-grid').getAttribute('data-columns'), '2');
+  await page.getByText('שער צפוני', { exact: true }).waitFor();
+  await page.locator('.view-settings summary').click();
+  await page.locator('#saved-layouts').selectOption('תצוגה קודמת');
+  assert.equal(await page.locator('#camera-grid').getAttribute('data-columns'), '3');
+  assert.equal(await page.locator('#live-volume').inputValue(), '45');
+  assert.equal(await cards.first().getAttribute('data-id'), deviceId);
+  assert.equal(await cards.first().getAttribute('data-size'), 'large');
+  await page.locator('.view-settings summary').click();
+  await cards.first().locator('[data-action=size]').waitFor({ state: 'hidden' });
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await cards.first().locator('[data-action=size]').click();
+  assert.equal(await cards.first().getAttribute('data-size'), 'regular');
+  await page.setViewportSize({ width: 390, height: 840 });
   await cards.first().locator('[data-action=focus]').click();
   await page.locator('#focus-bar').waitFor();
   assert.equal(await cards.nth(1).isVisible(), false);
@@ -179,7 +407,7 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   await page.getByRole('link', { name: 'הקלטות', exact: true }).click();
   await page.getByRole('heading', { name: 'הקלטות מצלמות' }).waitFor();
   await page.locator('#review-camera:enabled').waitFor();
-  assert.equal(await page.locator('#review-camera option').count(), 2);
+  assert.equal(await page.locator('#review-camera option').count(), 11);
   await page.getByRole('button', { name: 'מעבר למצב כהה' }).waitFor();
   assert.equal(await page.locator('html').getAttribute('dir'), 'rtl');
   assert.deepEqual(errors, []);

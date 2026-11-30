@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { sourceEvidence, validateTestReport } from '../platform/build-evidence.mjs';
+import { qualityEvidence, sourceEvidence, validateTestReport } from '../platform/build-evidence.mjs';
 import { testWorkspace } from './workspace.mjs';
 
 function setupReport() {
@@ -43,4 +43,22 @@ test('a Python component manifest preserves a single test suite label', async t 
   await promisify(execFile)(process.execPath, [seal, 'lighting', '0.2.1', 'a'.repeat(32), bundle, evidence]);
   const manifest = JSON.parse(await readFile(join(bundle, 'release.json'), 'utf8'));
   assert.deepEqual(manifest.verification.suites, ['Python regression and frozen application build']);
+});
+
+test('distribution source evidence requires every passing CI lane and report from the package commit', async t => {
+  const folder = await testWorkspace(t, 'build-evidence');
+  const file = join(folder, 'source-ci.json');
+  const commit = 'b'.repeat(40);
+  const names = ['platform-and-camera', 'dreame', 'python-apps (climate)', 'python-apps (lighting)', 'python-apps (switcher)',
+    'portable-streams (22.16.0)', 'portable-streams (24.11.1)', 'portable-streams (24.22.2)'];
+  const reports = ['platform-camera', 'dreame', 'python-climate', 'python-lighting', 'python-switcher',
+    'streams-22.16.0', 'streams-24.11.1', 'streams-24.22.2'];
+  const report = { headSha: commit, run: 'https://github.com/example/HomeHub/actions/runs/1234', conclusion: 'success',
+    jobs: names.map(name => ({ name, conclusion: 'success' })),
+    reports: reports.map((name, index) => ({ id: index + 1, name: name + '-' + commit })) };
+  await writeFile(file, JSON.stringify(report));
+  assert.equal((await qualityEvidence(file, commit)).headSha, commit);
+  await assert.rejects(qualityEvidence(file, 'a'.repeat(40)), /release commit/);
+  await writeFile(file, JSON.stringify({ ...report, reports: report.reports.slice(1) }));
+  await assert.rejects(qualityEvidence(file, commit), /required reports/);
 });

@@ -125,6 +125,10 @@ function App() {
   const { theme, setTheme } = useTheme('switcher-theme');
   const readonly = Boolean(mount);
   const summaryAt = useRef(0);
+  function openPanel(next?: Panel) {
+    operation.setNotice('');
+    setPanel(next);
+  }
   useEffect(() => { try { localStorage.setItem('switcher-filter', filter); } catch {} }, [filter]);
   useEffect(() => {
     function refresh() {
@@ -167,8 +171,8 @@ function App() {
         <header className="section-bar"><h2 id="devices-heading">המכשירים שלי</h2><div className="filters" aria-label="סינון מכשירים">
           {(Object.keys(filters) as Filter[]).map(id => <button key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>{filters[id]}</button>)}</div></header>
         <div className="toolbar"><input value={query} onChange={e => setQuery(e.target.value)} type="search" aria-label="חיפוש מכשיר או חדר" placeholder="חיפוש מכשיר או חדר" />
-          <button onClick={() => setPanel({ kind: 'calendar' })}>לוח תזמוני מכשירים</button>
-          <button onClick={() => setPanel({ kind: 'alerts' })}>התראות{alerts.length ? ' (' + alerts.length + ')' : ''}</button></div>
+          <button onClick={() => openPanel({ kind: 'calendar' })}>לוח תזמוני מכשירים</button>
+          <button onClick={() => openPanel({ kind: 'alerts' })}>התראות{alerts.length ? ' (' + alerts.length + ')' : ''}</button></div>
         {feed.value?.storage_error && <p className="notice" role="alert">נרשמה תקלה באחסון המקומי.</p>}
         {!panel && operation.notice && <p className="notice" role="status">{operation.notice}</p>}
         <div className="grid">{shown.map(device => {
@@ -187,7 +191,7 @@ function App() {
             <div className="device-details">{online && device.reading_age !== null && <span>
               {device.source === 'tcp' ? 'קריאת TCP' : device.source === 'udp' ? 'עדכון מהמכשיר' : 'ממתין לקריאה'} · לפני {device.reading_age} שנ׳
               {device.tcp === false && ' · קריאת TCP נכשלה'}</span>}
-              {device.auto_shutdown && <button className="quick-auto" disabled={disabled} onClick={() => setPanel({ kind: 'auto', id: device.id })}>
+              {device.auto_shutdown && <button className="quick-auto" disabled={disabled} onClick={() => openPanel({ kind: 'auto', id: device.id })}>
                 כיבוי אוטומטי{online && device.auto_seconds !== null ?
                   device.auto_seconds ? ' · ' + Math.ceil(device.auto_seconds / 60) + ' דק׳' : ' · ללא הגבלה' : ''}</button>}
               {summary && <span>{summary.stale || !connected ? 'נתוני התזמונים דורשים רענון' :
@@ -198,19 +202,19 @@ function App() {
               {device.power && <><button className="primary" disabled={disabled || !['on', 'off'].includes(device.state ?? '')}
                 onClick={() => void power(device, device.state !== 'on')}>{device.state === 'on' ? '⏻ כיבוי' : '⏻ הפעלה'}</button>
                 <button disabled={disabled} onClick={() => refresh(device.id)}>בדוק מצב</button></>}
-              {device.timer && <button disabled={disabled} onClick={() => setPanel({ kind: 'timer', id: device.id })}>טיימר</button>}
-              {device.schedules && <button disabled={disabled} onClick={() => setPanel({ kind: 'schedule', id: device.id })}>תזמונים</button>}
-              <button disabled={!connected || readonly} onClick={() => setPanel({ kind: 'settings', id: device.id })}>הגדרות</button>
+              {device.timer && <button disabled={disabled} onClick={() => openPanel({ kind: 'timer', id: device.id })}>טיימר</button>}
+              {device.schedules && <button disabled={disabled} onClick={() => openPanel({ kind: 'schedule', id: device.id })}>תזמונים</button>}
+              <button disabled={!connected || readonly} onClick={() => openPanel({ kind: 'settings', id: device.id })}>הגדרות</button>
             </div>
           </article>;
         })}</div>
         {!shown.length && <div className="empty"><h3>{!connected ? 'ממתין לשירות המקומי' : devices.length ? 'אין מכשירים בתצוגה זו' : 'ממתין לגילוי מכשירים'}</h3></div>}
       </section>
-      <footer className="footer"><button onClick={() => setPanel({ kind: 'history' })}>יומן פעולות</button>
-        <button disabled={readonly} onClick={() => setPanel({ kind: 'diagnostics' })}>אבחון חיבור</button>
-        <button disabled={readonly} onClick={() => setPanel({ kind: 'backup' })}>גיבוי ושחזור</button></footer>
+      <footer className="footer"><button onClick={() => openPanel({ kind: 'history' })}>יומן פעולות</button>
+        <button disabled={readonly} onClick={() => openPanel({ kind: 'diagnostics' })}>אבחון חיבור</button>
+        <button disabled={readonly} onClick={() => openPanel({ kind: 'backup' })}>גיבוי ושחזור</button></footer>
     </main>
-    {panel && <DeviceDialog title={labelsForPanel[panel.kind] + (selected ? ' · ' + heading(selected) : '')} close={() => setPanel(undefined)}>
+    {panel && <DeviceDialog title={labelsForPanel[panel.kind] + (selected ? ' · ' + heading(selected) : '')} close={() => openPanel()}>
       {operation.notice && <p className="notice" role="status">{operation.notice}</p>}
       {panel.kind === 'settings' && selected && <form className="fields" onSubmit={e => {
         e.preventDefault();
@@ -225,7 +229,7 @@ function App() {
         <button disabled={!connected || !selected.online || selected.busy || operation.busy}>הפעלה עם טיימר</button></form>}
       {panel.kind === 'auto' && selected && <AutoShutdown key={selected.id} device={selected} connected={connected && selected.online} writable={!readonly} />}
       {panel.kind === 'schedule' && selected && <Schedules key={selected.id} device={selected} connected={connected} writable={!readonly} />}
-      {panel.kind === 'calendar' && <Calendar devices={devices} connected={connected} open={id => setPanel({ kind: 'schedule', id })} />}
+      {panel.kind === 'calendar' && <Calendar devices={devices} connected={connected} open={id => openPanel({ kind: 'schedule', id })} />}
       {panel.kind === 'history' && <History />}
       {panel.kind === 'diagnostics' && <Diagnostics />}
       {panel.kind === 'alerts' && <ul className="schedule-list">{alerts.length ? alerts.map(event => <li key={event.id}>

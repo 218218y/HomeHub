@@ -1,5 +1,6 @@
 [CmdletBinding()]
-param([string]$OutputDirectory, [string]$SigningThumbprint, [string]$TimestampServer, [switch]$TestCleanWindows)
+param([string]$OutputDirectory, [string]$SigningThumbprint, [string]$TimestampServer, [switch]$TestCleanWindows,
+      [string]$QualityReport)
 . "$PSScriptRoot/Common.ps1"
 . "$PSScriptRoot/WorkspaceStorage.ps1"
 . "$PSScriptRoot/Test-Evidence.ps1"
@@ -41,10 +42,10 @@ try {
                 $evidence.runId -cne $manifest.buildId -or $evidence.sourceSha256 -cnotmatch '^[a-f0-9]{64}$' -or !$evidence.suites.Count) {
                 throw "Build and test $id with source verification before packaging it."
             }
-            if ($certificate) {
+            if ($certificate -or $QualityReport) {
                 $origin = $manifest.commit + '/' + $evidence.sourceSha256
                 if ($manifest.dirty -or ($productionSource -and $origin -cne $productionSource)) {
-                    throw 'Signed distribution requires component builds from the same clean checkout.'
+                    throw 'Release evidence requires component builds from the same clean checkout.'
                 }
                 $productionSource = $origin
             }
@@ -81,9 +82,16 @@ try {
     & $verifyNode $evidenceTool $sourceSnapshot
     if ($LASTEXITCODE) { throw 'Could not capture the distribution source.' }
     $installerSource = Get-Content -LiteralPath $sourceSnapshot -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($certificate -and ($installerSource.dirty -or
+    if (($certificate -or $QualityReport) -and ($installerSource.dirty -or
         "$($installerSource.commit)/$($installerSource.sourceSha256)" -cne $productionSource)) {
-        throw 'The signed installer and component packages require the same clean checkout.'
+        throw 'The installer and component packages require the same clean checkout.'
+    }
+    $sourceQuality = $null
+    if ($QualityReport) {
+        $qualityFile = Join-Path $bundle 'source-ci.json'
+        Copy-Item -LiteralPath $QualityReport -Destination $qualityFile
+        $sourceQuality = & $verifyNode $evidenceTool --quality-report $qualityFile $installerSource.commit | ConvertFrom-Json
+        if ($LASTEXITCODE -or !$sourceQuality) { throw 'Source CI verification failed.' }
     }
     Copy-Item -LiteralPath "$RootDirectory/Install.cmd","$RootDirectory/Start.cmd","$RootDirectory/Update.cmd","$RootDirectory/Manage.cmd","$RootDirectory/README.md","$RootDirectory/docs" -Destination $bundle -Recurse
     Copy-Item -LiteralPath "$PSScriptRoot/Install.ps1","$PSScriptRoot/Common.ps1","$PSScriptRoot/Update.ps1","$PSScriptRoot/Manage.ps1","$PSScriptRoot/Uninstall.ps1","$PSScriptRoot/Repair.ps1" -Destination "$bundle/scripts"
@@ -102,6 +110,7 @@ try {
     if ($LASTEXITCODE) { throw 'Distribution lifecycle results are incomplete.' }
     $record = [ordered]@{ format=1; build="$stamp-$unique"; lifecycle='passed'; installerSource=$installerSource;
         lifecycleReport=$lifecycleReport; components=$components }
+    if ($sourceQuality) { $record.sourceQuality = $sourceQuality }
     [IO.File]::WriteAllText((Join-Path $bundle 'build-verification.json'), ($record | ConvertTo-Json -Depth 10))
     $archiveCandidate = Join-Path $stage 'distribution.zip'
     & tar.exe -a -cf $archiveCandidate -C $stage HomeHub

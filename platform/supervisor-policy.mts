@@ -3,7 +3,8 @@ import { rejected } from './operation-coordinator.mts';
 import { isComponentId } from './runtime-contract.mts';
 
 const actions = ['start', 'stop', 'restart', 'backup', 'rollback', 'restore'] as const;
-const queries = ['status', 'events', 'backups', 'operations', 'support', 'queue-operation', 'queue-operation-keyed'];
+const queueCommands = ['queue-operation', 'queue-operation-keyed', 'queue-operation-clock'];
+const queries = ['status', 'events', 'backups', 'operations', 'support', ...queueCommands];
 
 function webAction(value: unknown): value is typeof actions[number] {
   return actions.some(action => action === value);

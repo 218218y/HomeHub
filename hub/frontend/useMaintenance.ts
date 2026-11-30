@@ -42,13 +42,13 @@ export function useMaintenance(keyed: boolean) {
         const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(10000)]);
         try {
           const job = await readOperation(id, signal).catch(error => {
-            if (!route || !keyed || !(error instanceof SystemRequestError) || error.status !== 404) throw error;
+            if (!route || !keyed || !id.startsWith('ff') || !(error instanceof SystemRequestError) || error.status !== 404) throw error;
             return submitOperation(route, id, signal);
           });
           return { id, message: operationResult(job), done: !pendingJob(job), accepted: Boolean(route) };
         } catch (error) {
           return error instanceof SystemRequestError && error.status === 404
-            ? { id, message: 'תוצאת המשימה אינה זמינה ביומן. בדקו את מצב הרכיב.', done: !route }
+            ? { id, message: 'תוצאת המשימה אינה זמינה ביומן. בדקו את מצב הרכיב.', done: !route || !id.startsWith('ff') }
             : error instanceof SystemRequestError && error.status < 500
             ? { id, message: error.message, done: true }
             : { id, message: 'המעקב מנותק. המערכת תנסה להתחבר שוב.', done: false };

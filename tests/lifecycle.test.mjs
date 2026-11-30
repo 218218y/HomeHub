@@ -303,7 +303,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
         : route.continue());
       await page.getByRole('button', { name: 'גבה את המערכת' }).click();
       await page.locator('#feedback').getByText('המעקב מנותק', { exact: false }).waitFor();
-      assert.match(operationId, /^[a-f0-9]{32}$/);
+      assert.match(operationId, /^ff[a-f0-9]{30}$/);
       await page.reload();
       await page.locator('#feedback').getByText(operationId.slice(0, 8), { exact: true }).waitFor();
       assert.equal(await page.getByRole('button', { name: 'גבה את המערכת' }).isDisabled(), true);

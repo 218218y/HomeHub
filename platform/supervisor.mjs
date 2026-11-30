@@ -124,7 +124,7 @@ async function status() {
   const rows = await listeners().catch(() => null);
   return { apiVersion: 1, platformBuildId, supervisorProcessId: process.pid, platformTrial: trial, lan: lan.status(), automaticBackup: backupScheduler,
     restoreRecovery: restoreState.report, restoreResumeFailures: restoreState.resumeFailures, versionRecovery: transactions.report,
-    operationJournal: maintenance?.status() ?? 'journalUnavailable', operationRequests: 1, eventJournal: eventJournal.report,
+    operationJournal: maintenance?.status() ?? 'journalUnavailable', operationClock: 1, eventJournal: eventJournal.report,
     apps: await Promise.all(ids.map(id => describe(id, rows))) };
 }
 
@@ -357,9 +357,10 @@ async function dispatch(command, args, mode) {
       if (id && !safeId(id)) throw rejected('Invalid operation ID');
       return maintenance.get(id);
     case 'queue-operation':
-    case 'queue-operation-keyed': {
+    case 'queue-operation-keyed':
+    case 'queue-operation-clock': {
       if (!maintenance || coordinator.closing) throw rejected('Maintenance operations are unavailable');
-      const request = maintenanceRequest(args, command === 'queue-operation-keyed');
+      const request = maintenanceRequest(args, command !== 'queue-operation');
       return maintenance.enqueue(request.action, request.args, request.requestId);
     }
     case 'backups': return listBackups();

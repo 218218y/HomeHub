@@ -3,7 +3,7 @@ import { data, optional, safeId, write } from './paths.mjs';
 
 const file = join(data, 'operation-faults.json');
 const actions = new Set([
-  'status', 'support', 'lan-status', 'lan-account', 'events', 'operations', 'queue-operation', 'queue-operation-keyed',
+  'status', 'support', 'lan-status', 'lan-account', 'events', 'operations', 'queue-operation', 'queue-operation-keyed', 'queue-operation-clock',
   'backups', 'backup', 'backup-portable', 'restore', 'restore-portable', 'dreame-shortcuts',
   'shutdown', 'install', 'update', 'repair', 'start', 'stop', 'restart', 'rollback', 'migrate',
 ]);

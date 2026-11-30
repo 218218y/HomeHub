@@ -7,45 +7,53 @@ type Stream = (message: (data: string) => void, failure: () => void) => () => vo
 
 export function useDeviceFeed<T>(connect: Stream, parse: Decoder<T>, silence: number) {
   const [value, setValue] = useState<Reading<T>>({ freshness: 'loading' });
-  const receive = useRef<(data: T) => void>(() => {});
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
-    let watchdog: ReturnType<typeof setTimeout>;
+    type Attempt = { watchdog?: ReturnType<typeof setTimeout>; disconnect?: () => void };
+    let active: Attempt | undefined;
     let closed = false;
-    let disconnect = () => {};
     let delay = 800;
-    function retry() {
-      if (closed) return;
-      disconnect();
-      clearTimeout(timer);
-      clearTimeout(watchdog);
-      setValue(previous => previous.checkedAt === undefined ? { freshness: 'unavailable' } : { ...previous, freshness: 'stale' });
-      timer = setTimeout(start, delay);
-      delay = Math.min(delay * 2, 8000);
+
+    function retire() {
+      const attempt = active;
+      active = undefined;
+      if (!attempt) return;
+      clearTimeout(attempt.watchdog);
+      attempt.disconnect?.();
     }
     function start() {
-      watchdog = setTimeout(retry, silence);
+      if (closed) return;
+      const attempt: Attempt = {};
+      active = attempt;
+      function retry() {
+        if (active !== attempt) return;
+        retire();
+        setValue(previous => previous.checkedAt === undefined ? { freshness: 'unavailable' } : { ...previous, freshness: 'stale' });
+        timer = setTimeout(start, delay);
+        delay = Math.min(delay * 2, 8000);
+      }
+      attempt.watchdog = setTimeout(retry, silence);
       try {
-        disconnect = connect(data => {
-          if (closed) return;
-          try { receive.current(parse(JSON.parse(data))); }
+        const disconnect = connect(data => {
+          if (active !== attempt) return;
+          try {
+            const reading = parse(JSON.parse(data));
+            clearTimeout(attempt.watchdog);
+            attempt.watchdog = setTimeout(retry, silence);
+            delay = 800;
+            setValue({ freshness: 'current', value: reading, checkedAt: Date.now() });
+          }
           catch { retry(); }
         }, retry);
+        if (active === attempt) attempt.disconnect = disconnect;
+        else disconnect();
       } catch { retry(); }
     }
-    receive.current = data => {
-      if (closed) return;
-      clearTimeout(watchdog);
-      watchdog = setTimeout(retry, silence);
-      delay = 800;
-      setValue({ freshness: 'current', value: data, checkedAt: Date.now() });
-    };
     start();
     return () => {
       closed = true;
       clearTimeout(timer);
-      clearTimeout(watchdog);
-      disconnect();
+      retire();
     };
   }, [connect, parse, silence]);
   return value;

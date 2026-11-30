@@ -82,7 +82,7 @@ export function rpcServer(operator: string, web: string,
       return send(200, await handler(command, args, mode));
     } catch (error) {
       return send(409, await reportFailure(error, command,
-        command === 'queue-operation' || command === 'queue-operation-keyed' ? args[1] : args[0]));
+        ['queue-operation', 'queue-operation-keyed', 'queue-operation-clock'].includes(command) ? args[1] : args[0]));
     }
   });
 }

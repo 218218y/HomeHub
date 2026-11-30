@@ -110,7 +110,7 @@ function Management() {
   const events = usePolling(readEvents, refreshTime);
   const backups = usePolling(readBackups, refreshTime);
   const operations = usePolling(readOperations, refreshTime);
-  const maintenance = useMaintenance(system.value?.operationRequests === 1);
+  const maintenance = useMaintenance(system.value?.operationClock === 1);
   const status = system.value;
   const apps = status?.apps ?? [];
   const jobs = operations.value ?? [];

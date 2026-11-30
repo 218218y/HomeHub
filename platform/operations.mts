@@ -17,8 +17,10 @@ type Entry = Partial<Failure> & {
 };
 const pending = (entry: Entry) => entry.status === 'queued' || entry.status === 'running';
 const requestTTL = 24 * 60 * 60 * 1000;
-const requestTime = (id: string) => Number.parseInt(id.slice(0, 12), 16);
-const protect = (entry: Entry, now: number) => entry.clientRequest === true && requestTime(entry.id) >= now - requestTTL;
+// A legacy supervisor interprets the ff namespace as a far-future timestamp
+// and refuses to accept those IDs as new requests.
+const requestTime = (id: string) => Number.parseInt(id.startsWith('ff') ? id.slice(2, 14) : id.slice(0, 12), 16);
+const protect = (entry: Entry, cutoff: number) => entry.clientRequest === true && requestTime(entry.id) >= cutoff;
 const invalidRequest = (message: string) => Object.assign(new Error(message), { expose: true });
 
 function validEntry(value: unknown): value is Entry {
@@ -38,10 +40,19 @@ export async function operations(
       ? error.message : 'Operation failed. See the local event log.' }),
 ) {
   const file = join(directory, 'operations.json');
+  const expiration = join(directory, 'operations-expiry.json');
   const input: unknown = await optional(file, []);
   if (!Array.isArray(input) || !input.every(validEntry) || new Set(input.map(entry => entry.id)).size !== input.length) {
     throw new Error('Invalid operations journal');
   }
+  const checkpoint: unknown = await optional(expiration, { format: 1, cutoff: 0 });
+  if (!checkpoint || typeof checkpoint !== 'object' || !('format' in checkpoint) || checkpoint.format !== 1 ||
+      !('cutoff' in checkpoint) || typeof checkpoint.cutoff !== 'number' ||
+      !Number.isSafeInteger(checkpoint.cutoff) || checkpoint.cutoff < 0) {
+    throw new Error('Invalid operations expiry checkpoint');
+  }
+  let cutoff = checkpoint.cutoff;
+  let observedCutoff = cutoff;
   let records: Entry[] = input;
   let dirty = records.some(pending);
   if (dirty) {
@@ -50,10 +61,11 @@ export async function operations(
   }
   let saving = Promise.resolve();
   let journalUnavailable = false;
+  let expiryUnavailable = false;
 
-  function mutate(change: (entries: Entry[]) => Entry[], terminal = false) {
+  function mutate(change: (entries: Entry[]) => Entry[] | Promise<Entry[]>, terminal = false) {
     const transaction = saving.then(async () => {
-      const next = change(records);
+      const next = await change(records);
       if (next === records && !dirty && !journalUnavailable) return;
       try { await write(file, next); }
       catch (error) {
@@ -73,8 +85,26 @@ export async function operations(
   function set(id: string, fields: Partial<Entry>, terminal = false) {
     return mutate(entries => entries.map(entry => entry.id === id ? { ...entry, ...fields } : entry), terminal);
   }
-  const flush = () => dirty || journalUnavailable ? mutate(entries => entries, true) : Promise.resolve();
+  const flush = () => dirty || journalUnavailable || expiryUnavailable ? mutate(async entries => {
+    if (expiryUnavailable) await advanceExpiry(Date.now());
+    return entries;
+  }, true) : Promise.resolve();
   await flush();
+  async function advanceExpiry(now: number) {
+    observedCutoff = Math.max(observedCutoff, now - requestTTL);
+    const next = observedCutoff;
+    if (next <= cutoff) return;
+    try {
+      // Publish the rejection boundary before making any expired entry
+      // eligible for rotation. The legacy record array stays readable.
+      await write(expiration, { format: 1, cutoff: next });
+      cutoff = next;
+      expiryUnavailable = false;
+    } catch (error) {
+      expiryUnavailable = true;
+      throw error;
+    }
+  }
   async function execute(entry: Entry) {
     try { await set(entry.id, { status: 'running', startedAt: new Date().toISOString() }); }
     catch {
@@ -95,13 +125,14 @@ export async function operations(
   return {
     get: (id?: string) => id ? records.find(entry => entry.id === id) || null : records.toReversed().slice(0, 100),
     pending: () => records.some(pending),
-    status: () => journalUnavailable ? 'journalUnavailable' : 'ready',
+    status: () => journalUnavailable || expiryUnavailable ? 'journalUnavailable' : 'ready',
     flush,
     async enqueue(action: string, args: string[], requestId?: string) {
       let entry: Entry | undefined;
       let existing: Entry | undefined;
-      await mutate(entries => {
+      await mutate(async entries => {
         const now = Date.now();
+        await advanceExpiry(now);
         if (requestId !== undefined) {
           if (!safeId(requestId)) throw invalidRequest('Invalid maintenance request ID');
           existing = entries.find(item => item.id === requestId);
@@ -112,9 +143,10 @@ export async function operations(
             }
             return entries;
           }
+          if (!requestId.startsWith('ff')) throw invalidRequest('Legacy maintenance request cannot be replayed');
           const issued = requestTime(requestId);
-          if (issued < now - requestTTL || issued > now + 60_000) throw invalidRequest('Maintenance request has expired');
-          if (entries.filter(item => protect(item, now)).length >= 512) {
+          if (issued < cutoff || issued > now + 60_000) throw invalidRequest('Maintenance request has expired');
+          if (entries.filter(item => protect(item, cutoff)).length >= 512) {
             throw invalidRequest('Maintenance request limit reached');
           }
         }
@@ -125,7 +157,7 @@ export async function operations(
         const recent = new Set(entries.filter(other => !pending(other)).slice(-99));
         entry = { id: requestId ?? crypto.randomUUID().replaceAll('-', ''), action, args: [...args],
           status: 'queued', queuedAt: new Date(now).toISOString(), ...(requestId && { clientRequest: true }) };
-        return [...entries.filter(other => pending(other) || recent.has(other) || protect(other, now)), entry];
+        return [...entries.filter(other => pending(other) || recent.has(other) || protect(other, cutoff)), entry];
       });
       if (existing) return existing;
       if (!entry) throw new Error('Maintenance request was not recorded');

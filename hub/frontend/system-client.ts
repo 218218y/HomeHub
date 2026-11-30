@@ -79,6 +79,7 @@ interface SystemStatus {
   apps: AppStatus[];
   operationJournal?: string;
   operationRequests?: 1;
+  operationClock?: 1;
   eventJournal?: { status: string; discarded?: number };
   versionRecovery?: { id: string }[];
   restoreRecovery?: { status: string };
@@ -123,6 +124,7 @@ function status(value: unknown): SystemStatus {
     new Set(value.apps.map(item => item.id)).size === value.apps.length &&
     optional(value.operationJournal, text) &&
     optional(value.operationRequests, item => item === 1) &&
+    optional(value.operationClock, item => item === 1) &&
     optional(value.eventJournal, item => record(item) && text(item.status) && optional(item.discarded, integer)) &&
     optional(value.versionRecovery, item => Array.isArray(item) && item.every(row => record(row) && appId(row.id))) &&
     optional(value.restoreRecovery, item => record(item) && text(item.status)));
@@ -156,8 +158,8 @@ export const readOperation = (id: string, signal: AbortSignal) =>
   api('operations/' + id, value => checked<MaintenanceJob>(value, isJob(value) && value.id === id), { signal });
 
 export function newOperationId(now = Date.now()) {
-  return now.toString(16).padStart(12, '0') +
-    Array.from(crypto.getRandomValues(new Uint8Array(10)), byte => byte.toString(16).padStart(2, '0')).join('');
+  return 'ff' + now.toString(16).padStart(12, '0') +
+    Array.from(crypto.getRandomValues(new Uint8Array(9)), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
 export function submitOperation(route: string, id?: string, signal?: AbortSignal) {

@@ -156,11 +156,13 @@ test('a completed maintenance task leaves running state during a journal outage 
   assert.equal(executions, 1);
 });
 
+const requestIdAt = (time, suffix = 'a') => 'ff' + time.toString(16).padStart(12, '0') + suffix.repeat(18);
+
 test('a maintenance request survives a lost response and cannot be replayed after journal rotation', async t => {
   const directory = await testWorkspace(t, 'maintenance');
   let executions = 0;
   const run = async () => ({ count: ++executions });
-  const key = Date.now().toString(16).padStart(12, '0') + 'a'.repeat(20);
+  const key = requestIdAt(Date.now());
   const journal = await operations(directory, run);
   const [first, repeated] = await Promise.all([
     journal.enqueue('restore', ['dreame', 'backup-id'], key),
@@ -181,8 +183,60 @@ test('a maintenance request survives a lost response and cannot be replayed afte
   assert.equal(recovered.get().some(job => job.id === extra.id), true);
   assert.deepEqual((await recovered.enqueue('restore', ['dreame', 'backup-id'], key)).result, { count: 1 });
   assert.equal(executions, 2);
-  const expired = (Date.now() - 86_460_000).toString(16).padStart(12, '0') + 'b'.repeat(20);
+  const expired = requestIdAt(Date.now() - 86_460_000, 'b');
   await assert.rejects(recovered.enqueue('restart', ['dreame'], expired), /expired/);
+});
+
+test('rotating an expired request commits its rejection boundary across restart and clock rollback', async t => {
+  const directory = await testWorkspace(t, 'maintenance');
+  const originalTime = Date.now();
+  let now = originalTime;
+  t.mock.method(Date, 'now', () => now);
+  const id = requestIdAt(now);
+  let journal = await operations(directory, async () => ({ verified: true }));
+  await journal.enqueue('restart', ['camera'], id);
+  while (journal.pending()) await delay(10);
+
+  const file = join(directory, 'operations.json');
+  const records = JSON.parse(await fs.readFile(file, 'utf8'));
+  const recent = Array.from({ length: 99 }, (_, i) => ({
+    id: i.toString(16).padStart(32, '0'), status: 'completed', action: 'backup', args: ['all'],
+  }));
+  await fs.writeFile(file, JSON.stringify([...records, ...recent]));
+  now += 86_460_000;
+  journal = await operations(directory, () => null);
+  await journal.enqueue('backup', ['all']);
+  while (journal.pending()) await delay(10);
+  assert.equal(journal.get(id), null);
+  assert.ok(Array.isArray(JSON.parse(await fs.readFile(file, 'utf8'))));
+
+  now = originalTime;
+  journal = await operations(directory, () => assert.fail('Expired operation was dispatched again'));
+  await assert.rejects(journal.enqueue('restart', ['camera'], id), /expired/);
+});
+
+test('a checkpoint write failure keeps the journal intact and prevents dispatch', async t => {
+  const directory = await testWorkspace(t, 'maintenance');
+  const checkpoint = join(directory, 'operations-expiry.json');
+  const journal = await operations(directory, () => assert.fail('Dispatched during a failed checkpoint'));
+  await fs.mkdir(checkpoint);
+  await assert.rejects(journal.enqueue('backup', ['all'], requestIdAt(Date.now())));
+  assert.equal(journal.status(), 'journalUnavailable');
+  await assert.rejects(fs.access(join(directory, 'operations.json')), { code: 'ENOENT' });
+  await fs.rmdir(checkpoint);
+  await journal.flush();
+  assert.equal(journal.status(), 'ready');
+  assert.ok(JSON.parse(await fs.readFile(checkpoint, 'utf8')).cutoff > 0);
+});
+
+test('an existing legacy receipt remains readable and a missing legacy key is never resubmitted', async t => {
+  const directory = await testWorkspace(t, 'maintenance');
+  const id = Date.now().toString(16).padStart(12, '0') + 'b'.repeat(20);
+  const receipt = { id, action: 'restart', args: ['camera'], status: 'completed', clientRequest: true };
+  await fs.writeFile(join(directory, 'operations.json'), JSON.stringify([receipt]));
+  const journal = await operations(directory, () => assert.fail('Missing legacy request was dispatched'));
+  assert.deepEqual(await journal.enqueue('restart', ['camera'], id), receipt);
+  await assert.rejects(journal.enqueue('restart', ['camera'], id.slice(0, -1) + 'a'), /Legacy/);
 });
 
 test('automatic backup retention touches verified automatic backups only', async t => {

@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
+import { join } from 'node:path';
 import test from 'node:test';
-import { readOperation, readStatus, submitOperation, operationResult } from '../hub/frontend/system-client.ts';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { newOperationId, readOperation, readStatus, submitOperation, operationResult } from '../hub/frontend/system-client.ts';
+import { operations } from '../platform/operations.mts';
+import { rpcServer } from '../platform/rpc.mts';
+import { maintenanceRequest } from '../platform/supervisor-policy.mts';
+import { testWorkspace } from './workspace.mjs';
 
 const id = 'a'.repeat(32);
 const date = '2026-11-28T18:00:00Z';
@@ -33,4 +43,72 @@ test('Hub validates operation identities and keeps terminal effects visible', as
   assert.equal(request.mock.calls[1].arguments[0], '/api/v1/system/operations/' + id);
   reply = { ...reply, id: 'b'.repeat(32) };
   await assert.rejects(readOperation(id, signal), /אינה תקינה/);
+});
+
+test('hardened request identities are readable by both journals and rejected as new by the legacy clock', () => {
+  const now = Date.parse(date);
+  const id = newOperationId(now);
+  assert.match(id, /^ff[a-f0-9]{30}$/);
+  assert.equal(Number.parseInt(id.slice(2, 14), 16), now);
+  assert.ok(Number.parseInt(id.slice(0, 12), 16) > now + 60_000);
+});
+
+test('Hub keeps ordinary maintenance compatible and will not send a hardened retry through the legacy route', { timeout: 20000 }, async t => {
+  const directory = await testWorkspace(t, 'hub-operations');
+  const pipe = process.platform === 'win32' ? '\\\\.\\pipe\\HomeHub-test-' + crypto.randomUUID() : join(directory, 'op.sock');
+  const secret = 'test-web-token';
+  let modern = false;
+  let executions = 0;
+  let legacyKeyed = 0;
+  const journal = await operations(directory, async () => ({ executed: ++executions }));
+  const server = rpcServer('test-operator-token', secret, (command, args) => {
+    if (command === 'status') return { apiVersion: 1, apps: [], ...(modern ? { operationClock: 1 } : { operationRequests: 1 }) };
+    if (command === 'operations') return journal.get(args[0]);
+    if (command === 'queue-operation-keyed') { legacyKeyed++; throw new Error('Unexpected legacy keyed dispatch'); }
+    if (command === 'queue-operation-clock' && !modern) throw new Error('Unavailable on the legacy Platform');
+    const request = maintenanceRequest(args, command === 'queue-operation-clock');
+    return journal.enqueue(request.action, request.args, request.requestId);
+  });
+  server.listen(pipe);
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const reserve = createServer();
+  reserve.listen(0, '127.0.0.1');
+  await once(reserve, 'listening');
+  const port = reserve.address().port;
+  await new Promise(resolve => reserve.close(resolve));
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../hub/server.mjs', import.meta.url))], {
+    env: { ...process.env, HOMEHUB_PORT: String(port), HOMEHUB_WEB_TOKEN: secret, HOMEHUB_PIPE: pipe, HOMEHUB_PREFLIGHT: '' },
+    stdio: 'ignore', windowsHide: true,
+  });
+  const closed = once(child, 'close');
+  t.after(async () => { child.kill(); await closed; });
+  const origin = 'http://127.0.0.1:' + port;
+  async function waitFor(check) {
+    for (let i = 0; i < 75; i++) {
+      if (await check()) return;
+      await delay(100);
+    }
+    assert.fail('Hub operation did not reach its expected state');
+  }
+  await waitFor(() => fetch(origin + '/health').then(reply => reply.ok, () => false));
+  const submit = key => fetch(origin + '/api/v1/system/backups', { method: 'POST',
+    headers: { Origin: origin, 'X-HomeHub-Client': 'management', Prefer: 'respond-async',
+      ...(key && { 'Idempotency-Key': key }) } });
+  assert.equal((await submit()).status, 202);
+  await waitFor(() => executions === 1 && !journal.pending());
+  const request = newOperationId();
+  assert.equal((await submit(request)).status, 503);
+  assert.equal(executions, 1);
+  modern = true;
+  assert.equal((await submit(request)).status, 202);
+  await waitFor(() => executions === 2 && !journal.pending());
+  const duplicate = await submit(request);
+  assert.equal(duplicate.status, 202);
+  assert.equal((await duplicate.json()).id, request);
+  modern = false;
+  assert.equal((await submit(request)).status, 503);
+  assert.equal((await fetch(origin + '/api/v1/system/operations/' + request).then(reply => reply.json())).status, 'completed');
+  assert.equal(legacyKeyed, 0);
+  assert.equal(executions, 2);
 });

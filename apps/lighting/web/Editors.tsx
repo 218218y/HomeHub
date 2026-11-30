@@ -69,7 +69,10 @@ export function ProfileEditor({ existing, state, busy, canPreview, save, preview
 
 const local = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Jerusalem', dateStyle: 'short', timeStyle: 'medium' });
 function localInput(value?: string | null) {
-  return value && /(?:Z|[+-]\d{2}:\d{2})$/i.test(value) ? local.format(new Date(value)).replace(' ', 'T') : value ?? '';
+  const wall = value && /(?:Z|[+-]\d{2}:\d{2})$/i.test(value)
+    ? local.format(new Date(value)).replace(' ', 'T') : value ?? '';
+  // datetime-local normalizes zero seconds and the form edits at second precision.
+  return wall.replace(/\.\d+$/, '').replace(/(T\d{2}:\d{2}):00$/, '$1');
 }
 function scheduleChoice(rule?: Rule) {
   if (!rule) return 'off';
@@ -94,12 +97,14 @@ export function ScheduleEditor({ existing, profiles, busy, save, close }: {
   const [kind, setKind] = useState<Rule['kind'] | 'countdown'>(existing?.kind ?? 'weekly');
   const [choice, setChoice] = useState(scheduleChoice(existing));
   const initialAt = localInput(existing?.at);
+  const initialPause = localInput(existing?.paused_until);
   const repeating = kind === 'weekly' || kind === 'range';
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const profile = choice.startsWith('profile:') ? choice.slice(8) : null;
     const at = text(form, 'at');
+    const paused = text(form, 'paused_until');
     const action: Action | null = profile ? null : { ...(choice === 'existing' ? existing?.action : actions[choice]),
       transition_ms: number(form, 'transition_ms'),
       ...(choice === 'main-level' && { main_brightness: number(form, 'level') }),
@@ -110,7 +115,7 @@ export function ScheduleEditor({ existing, profiles, busy, save, close }: {
         kind === 'once' ? (at === initialAt ? existing?.at ?? null : at || null) : null,
       time: repeating ? text(form, 'time') : null, end: kind === 'range' ? text(form, 'end') : null,
       days: repeating ? form.getAll('day').map(Number) : [], enabled: form.has('enabled'),
-      paused_until: text(form, 'paused_until') || null });
+      paused_until: paused === initialPause ? existing?.paused_until ?? null : paused || null });
   }
   return <form className="panel editor" onSubmit={submit}>
     <div className="section-head"><h2>{existing?.id ? 'עריכת תזמון' : 'תזמון חדש'}</h2><button type="button" onClick={close}>סגירה</button></div>
@@ -130,7 +135,7 @@ export function ScheduleEditor({ existing, profiles, busy, save, close }: {
         <label hidden={!repeating}>שעה<input name="time" type="time" required={repeating} defaultValue={existing?.time?.slice(0, 5) ?? '20:00'} /></label>
         <label hidden={kind !== 'range'}>סיום<input name="end" type="time" required={kind === 'range'} defaultValue={existing?.end?.slice(0, 5) ?? '22:00'} /></label>
         <label hidden={kind !== 'countdown'}>דקות<input name="minutes" type="number" min="1" max="1440" defaultValue={30} required={kind === 'countdown'} /></label>
-        <label>מושהה עד<input name="paused_until" type="datetime-local" defaultValue={localInput(existing?.paused_until)} /></label>
+        <label>מושהה עד<input name="paused_until" type="datetime-local" step="1" defaultValue={initialPause} /></label>
         <label className="check"><input name="enabled" type="checkbox" defaultChecked={existing?.enabled ?? true} />תזמון פעיל</label>
       </div>
       <fieldset hidden={!repeating}><legend>ימי חזרה</legend><div className="weekdays">{[6, 0, 1, 2, 3, 4, 5].map(day =>

@@ -95,7 +95,7 @@ const server = createServer(async (req, res) => {
         return json(res, 400, { error: 'invalidRequestId' });
       }
       if (req.headers.prefer === 'respond-async') {
-        const job = key ? await call('queue-operation-keyed', [...command, key]) : await call('queue-operation', command);
+        const job = key ? await call('queue-operation-clock', [...command, key]) : await call('queue-operation', command);
         res.setHeader('Location', '/api/v1/system/operations/' + job.id);
         return json(res, 202, job);
       }
