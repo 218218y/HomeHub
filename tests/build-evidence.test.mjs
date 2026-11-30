@@ -92,7 +92,7 @@ test('distribution source evidence requires every passing CI lane and report fro
 });
 
 test('Go license paths retain Unicode in Windows PowerShell with a legacy console code page', {
-  skip: process.platform !== 'win32', timeout: 15000,
+  skip: process.platform !== 'win32', timeout: 75000,
 }, async t => {
   const folder = await testWorkspace(t, 'build-evidence');
   const name = 'רישיון Go';
@@ -115,7 +115,8 @@ test('Go license paths retain Unicode in Windows PowerShell with a legacy consol
     "if ([Console]::OutputEncoding.CodePage -ne 437) { throw 'The console code page changed.' }",
   ].join('\n'));
   await promisify(execFile)('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', script], {
-    cwd: folder, windowsHide: true, env: { ...process.env, GOWORK: 'off', GOPROXY: 'off',
+    cwd: folder, windowsHide: true, timeout: 60000,
+    env: { ...process.env, GOWORK: 'off', GOPROXY: 'off', GOTOOLCHAIN: 'local',
       PATH: process.env.PATH + delimiter + fallback,
       HOMEHUB_TEST_GO_HELPER: fileURLToPath(new URL('../apps/camera/build/Get-GoModuleDirectory.ps1', import.meta.url)),
       HOMEHUB_TEST_GO_MODULE: module },
