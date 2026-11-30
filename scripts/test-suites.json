@@ -30,6 +30,7 @@
     "apps/camera/tests/live-network.test.mjs": ["checks for both lenses share one probe and recover when the Windows profile changes"]
   },
   "lifecycle": {
+    "tests/registered-component.test.mjs": ["a registered synthetic component installs, updates, backs up, rolls back and restores"],
     "tests/lifecycle.test.mjs": [
       "packaged publisher policy covers install, update, repair, rollback and portable restore",
       "install, identify and link all packaged components",

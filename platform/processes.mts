@@ -170,7 +170,7 @@ export async function startGroup(id: ComponentId, registry: Registry, release: R
       if (!database) throw new Error('Missing Lighting database declaration');
       location = join(dataDir, database);
     }
-    args = ['--port', port, '--data', location];
+    args.push('--port', port, '--data', location);
     if (id === 'switcher' && preflight) args.push('--homehub-preflight');
   }
   env.HOMEHUB_RELEASE_VERSION = release.version;
