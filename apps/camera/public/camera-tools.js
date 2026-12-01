@@ -97,10 +97,16 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
     status: element('.archive-player-status'), download: element('.archive-download'), downloadStatus: element('.archive-download-status'),
     onSeek: seekDay,
     onPosition(instant) { rail.position(instant); },
-    onEnded(end) {
+    onEnded(end, gapStart) {
+      if (gapStart !== undefined) {
+        gapDestination = end;
+        gapNext.hidden = false;
+        element('.archive-player-status').textContent = 'חסר סוף הקטע שהתקבל. אפשר להמשיך להקלטה הבאה.';
+        return false;
+      }
       const next = adjacentClip(dayClips, end);
       if (next) {
-        void playClip(next, Math.max(0, end - next.start), true);
+        void playClip(next, Math.max(0, end - next.start));
         return true;
       }
       else if (currentDay && localParts(end).date !== currentDay) void loadDay(localParts(end).date, false, 0, end);
@@ -133,7 +139,7 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
     const clip = coveringClip(dayClips, instant);
     if (clip) {
       if (clipsByHour.has(hourOf(clip)) && activeHour !== hourOf(clip)) chooseHour(hourOf(clip));
-      playClip(clip, instant - clip.start, true);
+      playClip(clip, instant - clip.start);
     } else {
       resetPlayer();
       element('.archive-player-status').textContent = 'אין הקלטה בשעה שנבחרה.';
@@ -146,7 +152,7 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
     return connection.open(active.id, active.features.group, true);
   }
 
-  async function playClip(clip, offset = 0, continuous = false) {
+  async function playClip(clip, offset = 0) {
     const active = camera;
     const operation = selection = {};
     selected = clip.start;
@@ -157,12 +163,11 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
       entry.setAttribute('aria-pressed', String(Number(entry.dataset.start) === selected));
     }
     try {
-      const query = new URLSearchParams();
+      const query = new URLSearchParams({ continuous: '1' });
       if (active.archivePaused) query.set('view', active.owner);
       else if (active.features.direct) query.set('view', await connection.open(active.id, active.features.group));
       if (selection !== operation) return;
       const path = mount + '/api/devices/' + active.id + '/archive/' + clip.start;
-      if (continuous) query.set('continuous', '1');
       void player.play(clip, path + '?' + query, offset, active.features.direct ? () => reopenArchive(active) : undefined);
     } catch (error) {
       if (selection === operation) element('.archive-player-status').textContent = error.message;

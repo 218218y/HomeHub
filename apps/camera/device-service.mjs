@@ -6,7 +6,7 @@ import { archiveFiles, archiveReport, coversClip, probeArchiveFile } from './arc
 import { addressKey, applyCameraAddress, cameraAddresses, privateAddress } from './camera-addresses.mjs';
 import { addressRecovery, classifyAddressRecovery, reconcileAddress } from './address-recovery.mjs';
 import { dataDirectory } from './runtime-paths.mjs';
-import { archiveOutput, archiveRun, writeMedia } from './archive-output.mjs';
+import { archiveOutput, archiveRun, nextArchiveWindow, writeMedia } from './archive-output.mjs';
 import { archiveQueue } from './archive-queue.mjs';
 import { catalogDay, recordingCatalog } from './recording-catalog.mts';
 import { playbackOptions, requireArchiveSession } from './archive-request.mts';
@@ -432,9 +432,11 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
           let report;
           let received = false;
           try {
+            const nextWindow = run && speed === 1 && process.env.CAMERA_ARCHIVE_ROLLING === '1'
+              ? (end = clip.start + clip.duration) => nextArchiveWindow(index, end) : undefined;
             const continuation = await readClip(target, id, owner, session, clip, { offset, speed, following: run?.following },
               abort.signal, (kind, part, pipeSignal, openMs) => {
-                if (kind === 'F') { output.format(part.toString('ascii'), run?.end, openMs); return; }
+                if (kind === 'F') { output.format(part.toString('ascii'), run?.end, openMs, nextWindow); return; }
                 if (kind !== 'M') return;
                 if (res.writableLength > mediaQueueLimit || res.destroyed) throw new DeviceError('cameraUnavailable');
                 received ||= part.length > 0;

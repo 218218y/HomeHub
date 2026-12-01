@@ -38,7 +38,12 @@ const player = recordingPlayer({
   download: element('.archive-download'), downloadStatus: element('.archive-download-status'),
   onSeek: seek,
   onPosition(value) { position.textContent = localParts(Math.floor(value)).time; rail.position(value); },
-  onEnded(end) {
+  onEnded(end, gapStart) {
+    if (gapStart !== undefined) {
+      offerNext(end, gapStart);
+      message.textContent = 'חסר סוף הקטע שהתקבל. אפשר להמשיך להקלטה הבאה.';
+      return false;
+    }
     const next = adjacentClip(dayData?.clips ?? [], end);
     if (next) {
       void showAt(Math.max(end, next.start));

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { createServer, get } from 'node:http';
 import test from 'node:test';
-import { archiveOutput, archiveRun } from '../archive-output.mjs';
+import { archiveOutput, archiveRun, nextArchiveWindow } from '../archive-output.mjs';
 
 test('archive response preserves timing headers and framed playback receipts', async () => {
   const chunks = [];
@@ -102,4 +102,13 @@ test('archive groups adjacent card clips but stops at gaps or the playback limit
   assert.deepEqual(archiveRun({ ordered }, ordered[0]), { following: [ordered[1]], end: 360 });
   const gap = [{ start: 0, duration: 60 }, { start: 62, duration: 20 }];
   assert.deepEqual(archiveRun({ ordered: gap }, gap[0]), { following: [], end: 60 });
+});
+
+test('rolling window offers an exact indexed successor only from a complete catalogue', () => {
+  const ordered = [{ start: 60, duration: 60 }, { start: 120, duration: 30 }, { start: 151, duration: 10 }];
+  const starts = new Map(ordered.map(clip => [clip.start, clip]));
+  assert.equal(nextArchiveWindow({ ordered, starts }, 120), ordered[1]);
+  assert.equal(nextArchiveWindow({ ordered, starts }, 150), undefined);
+  assert.equal(nextArchiveWindow({ ordered, starts }, 151), undefined);
+  assert.equal(nextArchiveWindow({ ordered, starts, partial: true }, 120), undefined);
 });

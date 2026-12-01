@@ -37,16 +37,18 @@ export function archiveOutput(res, headers, framed, receipt) {
     response: res,
     get offset() { return offset; },
     get type() { return format; },
-    format(line, requestedEnd, openMs) {
+    format(line, requestedEnd, openMs, nextWindow) {
       const [type, firstFrame = '0', declaredEnd, speed] = line.split('\t');
       if (!videoType.test(type) || res.headersSent) throw new DeviceError('clipIncomplete');
       format = type;
       offset = /^\d{1,6}$/.test(firstFrame) ? firstFrame : '0';
       const runEnd = /^\d{1,10}$/.test(declaredEnd ?? '') && Number(declaredEnd) <= requestedEnd ? declaredEnd : null;
+      const window = framed && type !== 'video/mp4' && nextWindow?.(runEnd ? Number(runEnd) : undefined);
       const timing = { ...headers, 'X-Camera-Start-Offset': offset,
         ...(Number.isFinite(openMs) ? { 'Server-Timing': 'camera-open;dur=' + Math.round(openMs) } : {}),
         ...(/^(4|16)$/.test(speed) ? { 'X-Camera-Media-Speed': speed } : {}),
-        ...(runEnd ? { 'X-Camera-Run-End': runEnd } : {}) };
+        ...(runEnd ? { 'X-Camera-Run-End': runEnd } : {}),
+        ...(window ? { 'X-Camera-Next-Window': '1:' + window.start + ':' + window.duration } : {}) };
       res.writeHead(200, framed ? { ...timing, 'Content-Type': 'application/octet-stream', 'X-Camera-Video-Type': type }
         : { ...timing, 'Content-Type': type });
       res.flushHeaders();
@@ -86,6 +88,16 @@ export function archiveRun(index, clip) {
     end = nextEnd;
   }
   return { following, end };
+}
+
+// Require an exact indexed successor. The legacy playback path still handles
+// rounded or uncertain boundaries without appending them to the same clock.
+export function nextArchiveWindow(index, end) {
+  const next = index.starts.get(end);
+  if (!next || index.partial) return;
+  const position = index.ordered.indexOf(next);
+  const previous = index.ordered[position - 1];
+  if (previous && previous.start + previous.duration === end) return next;
 }
 
 export async function writeMedia(res, req, files, entry, start, name, headers, download, signal) {
