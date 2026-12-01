@@ -175,6 +175,12 @@ function verifiedWindow(end, completion, batch, offset, requireTiming) {
         !Number.isSafeInteger(track.timescale) || track.timescale <= 0) return 'missing-fragment-timing';
     const mediaEnd = report.firstMs + track.endTick * 1000 / track.timescale;
     if (Math.abs(mediaEnd - (end - batch.start) * 1000) > boundaryTolerance * 1000) return 'fragment-end-boundary';
+    if (requireTiming && (report.audioSeen || timing.audio)) {
+      const audio = timing.audio;
+      if (!audio || !Number.isSafeInteger(audio.endTick) || !Number.isSafeInteger(audio.timescale) ||
+          audio.timescale <= 0 || Math.abs(audio.endTick * 1000 / audio.timescale -
+          track.endTick * 1000 / track.timescale) > boundaryTolerance * 1000) return 'audio-coverage';
+    }
   }
   // Last observed PTS and the duration assigned by the muxer are distinct.
   if (Math.abs(report.lastMs - (end - batch.start) * 1000) > boundaryTolerance * 1000) return 'last-pts-boundary';

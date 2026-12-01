@@ -71,7 +71,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
   const lateResponse = Promise.withResolvers();
   const server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://127.0.0.1');
-    const match = /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated)\/(\d+)$/.exec(pathname);
+    const match = /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated|provisional-audio-short)\/(\d+)$/.exec(pathname);
     if (match) {
       const [, mode, key] = match;
       const at = Number(key);
@@ -88,9 +88,9 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
           ? { reason: 'partial-candidate', next: { start: at + 2, duration: 2, provisional: true } } : { reason: 'last-indexed-clip' } });
         await output.media(init);
         await output.media(media);
-        output.report({ start: at, firstMs: 0, lastMs: 1960, maxGapMs: 40, speed: 1, reason: 'finished',
+        output.report({ start: at, firstMs: 0, lastMs: 1960, maxGapMs: 40, speed: 1, reason: 'finished', audioSeen: true,
           timing: { version: 1, compressedMs: 0, segmentShiftMs: 0, indexedMs: 2000, ackMs: 2000,
-            video: { endTick: 180000, timescale: 90000 }, audio: null } });
+            video: { endTick: 180000, timescale: 90000 }, audio: { endTick: 96000, timescale: 48000 } } });
         output.end();
         return;
       }
@@ -99,12 +99,17 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
         return;
       }
       const offer = mode !== 'legacy' && at < start + 4;
+      const provisional = mode === 'provisional-truncated' || mode === 'provisional-audio-short';
       res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'X-Camera-Video-Type': type,
         'X-Camera-Start-Offset': mode === 'offset' && at === start + 2 ? '1000' : '0',
-        ...(offer ? { 'X-Camera-Next-Window': (mode === 'provisional-truncated' ? '2:' : '1:') + (at + 2) + ':2' } : {}) });
+        ...(offer ? { 'X-Camera-Next-Window': (provisional ? '2:' : '1:') + (at + 2) + ':2' } : {}) });
       const report = { start: at, firstMs: 0, lastMs: mode === 'tail' ? 1600 : 1960, maxGapMs: 40, speed: 1, reason: 'finished' };
-      if (mode === 'provisional-truncated') report.timing = { version: 1, compressedMs: 0, segmentShiftMs: 0,
+      if (provisional) report.timing = { version: 1, compressedMs: 0, segmentShiftMs: 0,
         indexedMs: 2000, ackMs: 2000, video: { endTick: 180000, timescale: 90000 } };
+      if (mode === 'provisional-audio-short' && at === start + 2) {
+        report.audioSeen = true;
+        report.timing.audio = { endTick: 48000, timescale: 48000 };
+      }
       if (mode === 'adjusted') report.timing = { version: 1, compressedMs: 160, segmentShiftMs: 0 };
       const initial = mode === 'init' && at === start + 2 ? Buffer.concat([init, Buffer.from([0, 0, 0, 8, 102, 114, 101, 101])]) : init;
       // Put a header across writes, then coalesce media with the terminal frames.
@@ -172,7 +177,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
     } finally { await page.close(); }
   });
 
-  for (const [mode, count] of [['legacy', 1], ['tail', 1], ['offset', 2], ['init', 2], ['adjusted', 1], ['provisional-truncated', 2]]) {
+  for (const [mode, count] of [['legacy', 1], ['tail', 1], ['offset', 2], ['init', 2], ['adjusted', 1], ['provisional-truncated', 2], ['provisional-audio-short', 2]]) {
     await t.test('preserves the existing fallback for ' + mode, async () => {
       const page = await open(mode);
       try {
@@ -181,9 +186,10 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
         assert.equal(await page.locator('video').evaluate(video => video.duration), 2);
         assert.equal(requests.filter(([kind]) => kind === mode).length, count);
         if (mode === 'adjusted') assert.ok(await page.evaluate(() => window.decisions.some(event => event.reason === 'clock-adjusted')));
-        if (mode === 'provisional-truncated') {
+        if (mode.startsWith('provisional-')) {
           assert.deepEqual(await page.evaluate(() => window.decisions.filter(event => event.stage === 'append').map(event => event.from)), [0]);
-          assert.ok(await page.evaluate(() => window.decisions.some(event => event.reason === 'probation-interrupted')));
+          const expected = mode === 'provisional-truncated' ? 'probation-interrupted' : 'audio-coverage';
+          assert.ok(await page.evaluate(reason => window.decisions.some(event => event.reason === reason), expected));
         }
       } finally { await page.close(); }
     });
