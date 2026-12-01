@@ -590,16 +590,17 @@ export function App() {
                       </select></span>
                     </label>}
                   </>}
-                  {geniusActive && <p className="info-copy" role="status">{t('geniusManualLevels')}</p>}
-                  <CleaningLevels key={deviceId} snapshot={snapshot} disabled={settingsDisabled || geniusActive} change={requestChange} t={t}/>
-                  <div className="route-group"><h3>{t('route')}</h3><p>{t('routeNote')}</p>
-                    {snapshot.routes.length ? <div className="route-choices">
-                      {snapshot.routes.map(value => <button key={value} disabled={settingsDisabled || geniusActive || snapshot.mode === 'sweep'}
-                        aria-pressed={snapshot.route === value} onClick={() => { if (snapshot.route !== value) requestChange({ kind: 'route', value }); }}>
-                        <svg viewBox="0 0 28 24" width="28" height="24" aria-hidden="true"><path d={routePaths[value]}/></svg>{t(value)}
-                      </button>)}
-                    </div> : <p className="info-copy">{t('routeUnavailable')}</p>}
-                  </div>
+                  {geniusActive ? <p className="info-copy" role="status">{t('geniusManualLevels')}</p> : <>
+                    <CleaningLevels key={deviceId} snapshot={snapshot} disabled={settingsDisabled} change={requestChange} t={t}/>
+                    <div className="route-group"><h3>{t('route')}</h3><p>{t('routeNote')}</p>
+                      {snapshot.routes.length ? <div className="route-choices">
+                        {snapshot.routes.map(value => <button key={value} disabled={settingsDisabled || snapshot.mode === 'sweep'}
+                          aria-pressed={snapshot.route === value} onClick={() => { if (snapshot.route !== value) requestChange({ kind: 'route', value }); }}>
+                          <svg viewBox="0 0 28 24" width="28" height="24" aria-hidden="true"><path d={routePaths[value]}/></svg>{t(value)}
+                        </button>)}
+                      </div> : <p className="info-copy">{t('routeUnavailable')}</p>}
+                    </div>
+                  </>}
                   {dashboardExtras}
                 </div>
                 {actions}
