@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
+import { rename, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -10,7 +11,7 @@ import { testWorkspace } from '../../../tests/workspace.mjs';
 
 const application = fileURLToPath(new URL('..', import.meta.url));
 
-test('AirCare imports devices and recovers its browser session after a service restart', { timeout: 55000 }, async t => {
+test('AirCare imports devices and recovers its browser session after a service restart', { timeout: 85000 }, async t => {
   let stop;
   const folder = await testWorkspace(t, 'aircare-browser', () => stop?.());
   const { chromium } = await import(pathToFileURL(resolve(process.env.PLAYWRIGHT_PATH)).href);
@@ -21,6 +22,8 @@ test('AirCare imports devices and recovers its browser session after a service r
   await new Promise(done => reserve.close(done));
   const bootstrap = `
 import sys
+import threading
+import time
 from pathlib import Path
 from devices import Devices
 from run import create_app
@@ -31,6 +34,14 @@ import uvicorn
 port = int(sys.argv[1])
 root = Path(sys.argv[2])
 transport = Transport()
+def external_changes():
+    signal = root / 'external-pm25'
+    while True:
+        if signal.exists():
+            transport.states['192.168.1.20']['pm25'] = int(signal.read_text())
+            signal.unlink()
+        time.sleep(.1)
+threading.Thread(target=external_changes, daemon=True).start()
 app = create_app(port, root / 'aircare.sqlite3', root / 'credentials',
                  device_factory=lambda path, vault: Devices(path, vault, connection=transport.connect),
                  import_factory=lambda ctl: XiaomiImport(ctl, cloud=FakeCloud(delay=2),
@@ -77,6 +88,19 @@ uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
   }
   await add('192.168.1.20', 'מטהר ראשון');
   assert.equal(await page.locator('.gauge strong').innerText(), '8');
+  async function externalPM(value) {
+    await writeFile(join(folder, 'external-pm25.tmp'), String(value));
+    await rename(join(folder, 'external-pm25.tmp'), join(folder, 'external-pm25'));
+  }
+  await externalPM(19);
+  await page.waitForFunction(() => document.querySelector('.gauge strong')?.textContent === '19', { }, { timeout: 15000 });
+  await externalPM(8);
+  await page.waitForFunction(() => document.querySelector('.gauge strong')?.textContent === '8', { }, { timeout: 15000 });
+  const range = page.getByRole('slider', { name: 'עוצמה מועדפת' });
+  await range.focus();
+  await range.press('ArrowRight');
+  await page.getByText('מצב המטהר אומת.', { exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelector('input[type=range]')?.value === '5');
   await page.getByRole('button', { name: 'שינה', exact: true }).click();
   await page.getByText('מצב המטהר אומת.', { exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: 'שינה', exact: true }).getAttribute('aria-pressed'), 'true');

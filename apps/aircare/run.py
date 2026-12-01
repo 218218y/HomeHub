@@ -23,7 +23,7 @@ from xiaomi_cloud import CloudError, REGIONS
 from xiaomi_import import XiaomiImport
 
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 PORT = 38738
 COOKIE = "homehub_aircare"
 ROOT = Path(__file__).resolve().parent
@@ -158,8 +158,8 @@ def create_app(port, database, credentials, *, preflight=False, web=WEB, device_
                             200 if result["running"] else 503)
 
     @app.get("/api/devices")
-    async def overview():
-        return {"devices": app.state.ctl.overview()}
+    async def overview(viewing: str | None = None):
+        return {"devices": app.state.ctl.overview(viewing)}
 
     def xiaomi_view(flow):
         return flow.public(app.state.ctl) if flow is not None else None

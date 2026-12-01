@@ -20,7 +20,7 @@ function Home() {
         </div>
       </div>}
       <div className="app-content">
-        <span className="app-icon"><Icon name={card.icon} /></span>
+        <span className="app-icon">{card.icon === 'aircare' ? <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" aria-hidden="true"><rect x="5.5" y="2.5" width="13" height="19" rx="3"/><path d="M8 6h8M8 16h8M8 18.5h8"/><circle cx="12" cy="11" r="2.5"/></svg> : <Icon name={card.icon} />}</span>
         <div className="app-copy">
           <h2 dir={card.ltr ? 'ltr' : undefined}>{card.label}</h2>
           <p>{card.summary}</p>

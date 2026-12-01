@@ -18,7 +18,8 @@ HEADERS = {"origin": HOST, "x-aircare-client": "web"}
 class Transport:
     def __init__(self):
         self.states = {"192.168.1.20": {"id": "386af412", "model": "zhimi.airp.mb5", "power": True, "mode": 0,
-                                        "pm25": 8, "temperature": 24.0, "humidity": 48, "filterRemaining": 78},
+                                        "pm25": 8, "temperature": 24.0, "humidity": 48, "filterRemaining": 78,
+                                        "favoriteLevel": 4, "sound": True},
                        "192.168.1.21": {"id": "786af400", "model": "zhimi.airp.mb5a", "power": False, "pm25": 22}}
         self.writes = []
         self.apply = True

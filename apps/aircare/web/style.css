@@ -83,3 +83,69 @@ label { gap: 4px; }
   .modes button { padding-inline: 2px; }
 }
 @media (max-width: 350px) { .top h1 span { display: none; } .panel { padding: 12px; } .modes { grid-template-columns: repeat(2,1fr); } }
+
+/* AirCare dashboard: touch-friendly controls and a quiet, high-contrast layout. */
+:root { --canvas: #101a23; --panel: #192a35; --raised: #243947; --line: #344c59; --accent: #86edc7; }
+:root[data-theme='light'] { --canvas: #edf4f3; --panel: #fff; --raised: #edf5f3; --line: #cbded9; --accent: #08745d; }
+body { background: radial-gradient(ellipse at 85% 0%, var(--accent-bg), transparent 38rem), var(--canvas); min-height: 100vh; }
+main { max-width: 1120px; padding: clamp(16px, 3vw, 32px); }
+.brand { display: flex; gap: 12px; align-items: center; }
+.brand-icon { width: 43px; height: 52px; color: var(--accent); }
+.top { border: 0; padding-bottom: 4px; }
+.top h1 { font-size: 1.9rem; }
+.toolbar { margin-block: 18px 8px; }
+.notice:empty { min-height: 0; }
+.notice:not(:empty) { margin-block: 8px 14px; }
+.dashboard { gap: 16px; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); }
+.panel { border-radius: 23px; padding: clamp(16px, 2.4vw, 24px); box-shadow: 0 8px 24px #0000000c; }
+.air { background: radial-gradient(ellipse at 50% 40%, var(--accent-bg), transparent 72%), var(--panel); }
+.air h2 { font-size: 1.35rem; }
+.gauge { max-width: 340px; margin-block: 28px 8px; }
+.gauge-value strong { font-size: clamp(3.2rem, 8vw, 5rem); }
+.gauge-value span { font-size: .9rem; }
+.gauge.reading-stale { opacity: .65; }
+.gauge.reading-stale .fill { stroke: var(--muted); }
+.metrics { gap: 10px; }
+.metrics div { padding: 13px 4px; border-radius: 13px; }
+.metrics b { font-size: 1.15rem; }
+.controls { gap: 13px; }
+.power-button { min-height: 54px; width: 54px; border-radius: 50%; display: grid; place-items: center; padding: 0; }
+.power-button svg { width: 26px; height: 26px; }
+.power-button[aria-pressed='true'] { background: var(--accent); color: var(--canvas); border-color: var(--accent); }
+:root[data-theme='light'] .power-button[aria-pressed='true'] { color: #fff; }
+.modes { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; margin-block: 18px 4px; }
+.modes button { display: grid; justify-items: center; gap: 4px; padding: 9px 2px; border-radius: 14px; min-height: 74px; font-size: .9rem; }
+.modes button span { font-size: 1.4rem; line-height: 1.15; }
+.direct-controls, .quick-settings { display: grid; gap: 15px; }
+.direct-controls:not(:empty) { margin-block-start: 20px; }
+.range-control { padding: 12px 0 2px; border-block-start: 1px solid var(--line); }
+.range-control label, .segment-control > span { font-weight: 600; }
+.range-control output { color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums; }
+.range-control input[type='range'] { display: block; width: 100%; margin: 7px 0 0; padding: 0; border: 0; background: transparent; appearance: none; min-height: 38px; cursor: pointer; touch-action: pan-y; }
+.range-control input[type='range']::-webkit-slider-runnable-track { height: 11px; border-radius: 999px; background: linear-gradient(to right, var(--accent) var(--progress), var(--raised) var(--progress)); border: 1px solid var(--line); }
+.range-control input[type='range']::-webkit-slider-thumb { appearance: none; width: 27px; height: 27px; margin-top: -9px; border-radius: 50%; background: var(--accent); border: 3px solid var(--panel); box-shadow: 0 1px 7px #0003; }
+.range-control input[type='range']::-moz-range-track { height: 11px; border-radius: 999px; background: var(--raised); }
+.range-control input[type='range']::-moz-range-progress { height: 11px; border-radius: 999px; background: var(--accent); }
+.range-control input[type='range']::-moz-range-thumb { width: 23px; height: 23px; border-radius: 50%; background: var(--accent); border: 3px solid var(--panel); }
+.range-control input:disabled { opacity: .45; cursor: default; }
+.range-ends { display: flex; justify-content: space-between; font-size: .78rem; color: var(--muted); }
+.segment-control { display: grid; gap: 7px; }
+.segments { display: flex; gap: 5px; padding: 4px; background: var(--canvas); border-radius: 13px; }
+.segments button { flex: 1; min-width: 0; border: 1px solid transparent; background: transparent; padding: 6px 4px; border-radius: 10px; }
+.segments button[aria-pressed='true'] { background: var(--accent-bg); border-color: var(--accent); }
+.toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: transparent; border: 0; padding: 5px 0; text-align: start; min-height: 44px; }
+.toggle-row:hover:not(:disabled) { background: transparent; }
+.switch-track { width: 49px; height: 29px; display: flex; align-items: center; padding: 3px; border-radius: 999px; background: var(--raised); border: 1px solid var(--line); direction: ltr; }
+.switch-track i { width: 21px; height: 21px; border-radius: 50%; background: var(--muted); transition: transform .16s ease; }
+.toggle-row[aria-checked='true'] .switch-track { background: var(--accent); border-color: var(--accent); }
+.toggle-row[aria-checked='true'] .switch-track i { transform: translateX(19px); background: var(--panel); }
+.filter-progress { display: block; width: 100%; height: 9px; margin-block-start: 14px; border: 0; border-radius: 999px; overflow: hidden; background: var(--raised); accent-color: var(--accent); }
+.filter-progress::-webkit-progress-bar { background: var(--raised); }
+.filter-progress::-webkit-progress-value { background: var(--accent); border-radius: 999px; }
+.filter-progress::-moz-progress-bar { background: var(--accent); }
+@media (max-width: 760px) { .dashboard { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 350px) { .modes { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (prefers-reduced-motion: reduce) { .switch-track i { transition: none; } }
+
+.readings-column { display: grid; gap: 16px; min-width: 0; }
+@media (max-width: 760px) { .readings-column { display: contents; } .air { order: 0; } .controls { order: 1; } .filter-panel { order: 2; } .history { order: 3; } }

@@ -4,11 +4,12 @@ import { array, bool, decode, deviceClient, num, object, optionalOutcome, str } 
 import type { CommandOutcome } from '../../../shared/ui/react/device-client.ts';
 import { DeviceDialog, freshnessLabel, ThemeButton, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
 import { usePolling } from '../../../shared/ui/react/usePolling.ts';
+import { RangeControl, Toggle, Segments, PurifierIcon } from './controls.tsx';
 import { XiaomiWizard } from './xiaomi-wizard.tsx';
 import './style.css';
 
 const availability = { waiting: 'ממתין לקריאה', online: 'מחובר', offline: 'המטהר אינו זמין', needsAuthorization: 'נדרש חיבור מחדש',
-  identityMismatch: 'נמצא מכשיר אחר בכתובת', unverified: 'תוצאת הפקודה לא אומתה', pendingVerification: 'ממתין לאימות מקומי' };
+  identityMismatch: 'נמצא מכשיר אחר בכתובת', unverified: 'תוצאת הפקודה לא אומתה', pendingVerification: 'ממתין לאימות מקומי', stale: 'המדידה אינה עדכנית' };
 const messages: Record<string, string> = { invalidInput: 'בדקו את הכתובת, האסימון ושם המטהר.', sessionExpired: 'רעננו את הדף ונסו שוב.',
   authorizationUnverified: 'המטהר לא החזיר תשובה מאומתת. בדקו את החיבור ואת האסימון של המטהר הזה.',
   alreadyRegistered: 'המטהר נמצא כבר ב־AirCare. אפשר לעדכן את החיבור מכרטיס המכשיר.', notFound: 'המטהר לא נמצא.',
@@ -17,7 +18,7 @@ const messages: Record<string, string> = { invalidInput: 'בדקו את הכתו
   vaultUnavailable: 'לא ניתן לשמור את ההרשאה המוצפנת ב־Windows.', busy: 'פעולה אחרת עדיין מתבצעת.', deviceLimit: 'רשימת המטהרים מלאה.' };
 const modeNames = ['אוטומטי', 'שינה', 'מועדף', 'ידני'];
 const api = deviceClient('/api', { 'X-AirCare-Client': 'web' }, { error: code => messages[code] ?? 'הפעולה לא הושלמה.',
-  renew: async () => { await fetch('/', { cache: 'no-store', signal: AbortSignal.timeout(4000) }); } });
+  timeout: 35000, renew: async () => { await fetch('/', { cache: 'no-store', signal: AbortSignal.timeout(4000) }); } });
 type Device = { id: string; name: string; room: string; model: string; ip: string; availability: keyof typeof availability;
   checkedAt: number | null; values: Record<string, number | boolean>; controls: string[] };
 type Sample = { time: number; pm25: number };
@@ -98,7 +99,13 @@ function App() {
   const [settings, setSettings] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const operation = useOperation();
-  const load = useCallback((signal: AbortSignal) => api('/devices', overview, 'GET', undefined, signal), [epoch]);
+  const [visible, setVisible] = useState(() => !document.hidden);
+  useEffect(() => {
+    const changed = () => { setVisible(!document.hidden); if (!document.hidden) reload(); };
+    document.addEventListener('visibilitychange', changed);
+    return () => document.removeEventListener('visibilitychange', changed);
+  }, []);
+  const load = useCallback((signal: AbortSignal) => api('/devices' + (visible ? '?viewing=' + encodeURIComponent(selection || 'first') : ''), overview, 'GET', undefined, signal), [epoch, selection, visible]);
   const stream = usePolling(load, 2500);
   const devices = stream.value?.devices ?? [];
   const device = devices.find(item => item.id === selection) ?? devices[0];
@@ -121,69 +128,72 @@ function App() {
     }, result);
   }
   const measure = (key: string, unit: string) => typeof values[key] === 'number' ? `${values[key]}${unit}` : '—';
+  const disabled = (field: string) => operation.busy || !controllable(field);
   const selectors = [{ key: 'manualLevel', title: 'דרגה ידנית', options: [1, 2, 3] }, { key: 'fanLevel', title: 'דרגת מאוורר', options: [1, 2, 3] },
-    { key: 'favoriteLevel', title: 'דרגה מועדפת', options: Array.from({ length: 12 }, (_, j) => j) },
     { key: 'brightness', title: 'בהירות תצוגה', options: [0, 1, 2], names: ['כבויה', 'עמומה', 'מלאה'] },
     { key: 'temperatureUnit', title: 'יחידות תצוגה', options: [1, 2], names: ['צלזיוס', 'פרנהייט'] }];
   return <main>
-    <header className="top"><div><a className="home" href="/home">HomeHub</a><h1>AirCare <span>מטהרי אוויר</span></h1></div>
+    <header className="top"><div className="brand"><PurifierIcon className="brand-icon"/><div><a className="home" href="/home">HomeHub</a><h1>AirCare <span>מטהרי אוויר</span></h1></div></div>
       <ThemeButton theme={theme} toggle={() => setTheme(theme === 'light' ? 'dark' : 'light')} /></header>
     <div className="toolbar"><span className="muted">{stream.freshness === 'current' ? `${devices.length} מטהרים` : freshnessLabel(stream)}</span>
       <button className="primary" onClick={() => setShowXiaomi(true)}>＋ הוספת מטהר</button></div>
-    <div className="notice" role="status">{operation.notice}</div>
-    {!device && <section className="panel empty"><h2>{stream.freshness === 'loading' ? 'טוען את רשימת המטהרים…' : 'אין מטהרים ברשימה'}</h2>
+    <div className="notice" role="status">{operation.busy ? 'מבצע פעולה וממתין לאימות מהמטהר…' : operation.notice}</div>
+    {!device && <section className="panel empty"><h2>{stream.freshness === 'loading' ? 'טוען את רשימת המטהרים…' : stream.freshness === 'current' ? 'אין מטהרים ברשימה' : 'לא ניתן לקרוא את רשימת המטהרים'}</h2>
       <p>יש לחבר מטהר שכבר מופיע באפליקציית Xiaomi Home.</p><button onClick={() => setShowXiaomi(true)}>חיבור מטהר</button></section>}
     {device && <>
       {devices.length > 1 && <label className="picker">מטהר נבחר<select value={id} onChange={e => { select(e.target.value); operation.setNotice(''); }}>
         {devices.map(item => <option key={item.id} value={item.id}>{item.name}{item.room ? ' · ' + item.room : ''}</option>)}
       </select></label>}
       <div className="dashboard">
+        <div className="readings-column">
         <section className="panel air"><div className="section-head"><div><h2>{device.name}</h2>
           <span className="muted">{device.room || 'Xiaomi Smart Air Purifier 4'}</span></div>
           <span className={'badge' + (online ? ' online' : '')}>{stream.freshness === 'current' ? availability[device.availability] : 'מידע ישן'}</span></div>
-          <div className="gauge">
+          <div className={"gauge" + (!online ? " reading-stale" : "")}>
             <svg viewBox="0 0 260 160" aria-hidden="true"><path className="track" d="M32 140a104 104 0 1 1 196 0" pathLength="100" />
               {num(pm25) && <path className="fill" d="M32 140a104 104 0 1 1 196 0" pathLength="100" strokeDasharray={`${Math.max(2, Math.min(100, pm25))} 100`} />}</svg>
             <div className="gauge-value"><strong>{num(pm25) ? pm25 : '—'}</strong><span dir="ltr">PM2.5 · µg/m³</span></div>
           </div>
-          <p className="freshness">{device.checkedAt !== null ? `${online ? 'נמדד' : 'מדידה אחרונה'} ב־${time.format(device.checkedAt * 1000)}` : 'אין עדיין מדידה'}</p>
+          <p className="freshness">{device.checkedAt !== null ? `${online ? 'נמדד' : 'מדידה אחרונה'} ב־${new Date(device.checkedAt * 1000).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : 'אין עדיין מדידה'} · {online ? 'עדכון אוטומטי' : 'הנתונים אינם חיים'}</p>
           <div className="metrics"><div><b dir="ltr">{measure('temperature', '°C')}</b><span>טמפרטורה</span></div>
             <div><b dir="ltr">{measure('humidity', '%')}</b><span>לחות</span></div><div><b dir="ltr">{measure('motorRpm', '')}</b><span>סל״ד</span></div></div>
         </section>
-        <div className="controls">
-          <section className="panel"><div className="section-head"><h2>מצב פעולה</h2>
-            {bool(values.power) && <button type="button" disabled={operation.busy || !controllable('power')} onClick={() => command('power', !values.power)}>
-              {values.power ? 'כיבוי' : 'הפעלה'}</button>}</div>
-            {num(values.mode) && <div className="modes">{modeNames.map((name, index) => <button key={name} type="button" aria-pressed={values.mode === index}
-              disabled={operation.busy || !controllable('mode')} onClick={() => command('mode', index)}>{name}</button>)}</div>}
+          <section className="panel filter-panel"><div className="section-head"><div><h2>מצב המסנן</h2><p className="muted">{num(values.filterDays) ? `${values.filterDays} ימים מדווחים` : 'זמן נותר לפי המטהר'}</p></div>
+            <span className="filter" dir="ltr">{num(filter) ? `${filter}%` : '—'}</span></div>
+            {num(filter) && <progress className="filter-progress" aria-label="חיי המסנן" value={filter} max={100}/>}
           </section>
-          <section className="panel"><div className="section-head"><div><h2>מצב המסנן</h2><p className="muted">{num(values.filterDays) ? `${values.filterDays} ימים מדווחים` : 'זמן נותר לפי המטהר'}</p></div>
-            <span className="filter" dir="ltr">{num(filter) ? `${filter}%` : '—'}</span></div></section>
+        <History id={device.id} key={device.id} />
+        </div>
+        <div className="controls">
+          <section className="panel control-panel" key={id}><div className="section-head"><div><h2>שליטה במטהר</h2><p className="muted">{values.power === true ? 'המטהר פועל' : values.power === false ? 'המטהר כבוי' : 'מצב הפעלה לא ידוע'}</p></div>
+            {bool(values.power) && <button className="power-button" type="button" aria-label={values.power ? 'כיבוי' : 'הפעלה'} aria-pressed={values.power} disabled={disabled('power')} onClick={() => command('power', !values.power)}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 3v9M6 6a8 8 0 1 0 12 0"/></svg></button>}</div>
+            {num(values.mode) && <div className="modes" role="group" aria-label="מצב פעולה">{modeNames.map((name, index) => <button key={name} type="button" aria-pressed={values.mode === index}
+              disabled={disabled('mode')} onClick={() => command('mode', index)}><span aria-hidden="true">{['◉', '☾', '♡', '≋'][index]}</span>{name}</button>)}</div>}
+            <div className="direct-controls">
+              {num(values.favoriteLevel) && <RangeControl title="עוצמה מועדפת" value={values.favoriteLevel} min={0} max={11} disabled={disabled('favoriteLevel')} commit={value => command('favoriteLevel', value)}/>}
+              {num(values.favoriteSpeed) && <RangeControl title="מהירות מועדפת" value={values.favoriteSpeed} min={200} max={2300} unit=" RPM" disabled={disabled('favoriteSpeed')} commit={value => command('favoriteSpeed', value)}/>}
+              {selectors.slice(0, 2).filter(item => num(values[item.key])).map(item => <Segments key={item.key} title={item.title} value={Number(values[item.key])} options={item.options} disabled={disabled(item.key)} change={value => command(item.key, value)}/>)}
+            </div>
+          </section>
+          {['sound', 'childLock', 'anion', 'brightness', 'temperatureUnit'].some(key => key in values) && <section className="panel quick-settings" key={'quick-' + id}><h2>הגדרות מהירות</h2>
+            {([{ key: 'sound', name: 'צלילים' }, { key: 'childLock', name: 'נעילת ילדים' }, { key: 'anion', name: 'יונים שליליים' }])
+              .filter(item => bool(values[item.key])).map(item => <Toggle key={item.key} title={item.name} checked={Boolean(values[item.key])} disabled={disabled(item.key)} change={() => command(item.key, !values[item.key])}/>)}
+            {selectors.slice(2).filter(item => num(values[item.key])).map(item => <Segments key={item.key} title={item.title} value={Number(values[item.key])} options={item.options} names={item.names} disabled={disabled(item.key)} change={value => command(item.key, value)}/>)}
+          </section>}
           <section className="panel actions"><button disabled={operation.busy || stream.freshness !== 'current'} onClick={() => void operation.perform(async () => {
             const item = await api('/devices/' + id + '/refresh', single, 'POST'); reload(); return item;
           }, item => availability[item.availability])}>רענון מצב</button>
-            <button onClick={() => setSettings(true)}>הגדרות המטהר</button></section>
+            <button onClick={() => setSettings(true)}>ניהול חיבור המטהר</button></section>
         </div>
-        <History id={device.id} key={device.id} />
       </div>
     </>}
-    {settings && device && <DeviceDialog title="הגדרות המטהר" close={() => setSettings(false)}>
+    {settings && device && <DeviceDialog title="ניהול חיבור המטהר" close={() => setSettings(false)}>
       <p dir="ltr" className="model">{device.model} · {device.ip}</p>
-      <div className="settings-grid">{selectors.filter(item => num(values[item.key])).map(item => <label key={item.key}>{item.title}
-        <select value={String(values[item.key])} disabled={!controllable(item.key) || operation.busy} onChange={e => command(item.key, Number(e.target.value))}>
-          {item.options.map((value, index) => <option key={value} value={value}>{item.names?.[index] ?? value}</option>)}
-        </select></label>)}
-        {num(values.favoriteSpeed) && <form onSubmit={event => { event.preventDefault();
-          command('favoriteSpeed', Number(new FormData(event.currentTarget).get('speed'))); }}><label>סל״ד מועדף
-          <input name="speed" type="number" min={200} max={2300} defaultValue={values.favoriteSpeed} required /></label>
-          <button disabled={!controllable('favoriteSpeed') || operation.busy}>שמירה</button></form>}
-        {([{ key: 'sound', name: 'צלילים' }, { key: 'childLock', name: 'נעילת ילדים' }, { key: 'anion', name: 'יונים שליליים' }])
-          .filter(item => bool(values[item.key])).map(item => <button key={item.key} aria-pressed={Boolean(values[item.key])}
-            disabled={!controllable(item.key) || operation.busy} onClick={() => command(item.key, !values[item.key])}>{item.name}</button>)}</div>
       {operation.notice && <p role="status">{operation.notice}</p>}
       <div className="actions"><button onClick={() => { setSettings(false); setShowXiaomi(true); }}>עדכון חיבור מחשבון Xiaomi</button>
         <button onClick={() => { setSettings(false); setEnroll(device); }}>עדכון כתובת או אסימון ידנית</button>
-        {confirm ? <button onClick={() => void operation.perform(async () => { await api('/devices/' + id, none, 'DELETE'); setSettings(false); reload(); })}>אישור הסרה מ־HomeHub</button> :
+        {confirm ? <button disabled={operation.busy} onClick={() => void operation.perform(async () => { await api('/devices/' + id, none, 'DELETE'); setSettings(false); select(''); reload(); })}>אישור הסרה מ־HomeHub</button> :
           <button onClick={() => setConfirm(true)}>הסרת מטהר</button>}</div>
     </DeviceDialog>}
     {showXiaomi && <XiaomiWizard close={() => setShowXiaomi(false)} manual={() => { setShowXiaomi(false); setEnroll('new'); }}

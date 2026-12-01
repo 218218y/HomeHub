@@ -1,7 +1,7 @@
 import asyncio
 import os
 from pathlib import Path
-from time import time
+from time import monotonic, time
 from uuid import uuid4
 
 import pywintypes
@@ -11,6 +11,12 @@ from local_home.storage import SQLiteStore
 
 from miot import ConnectionFailure, FIELDS, IdentityMismatch, Session
 
+
+ACTIVE_INTERVAL = 5
+BACKGROUND_INTERVAL = 25
+VIEW_LEASE = 15
+STALE_AFTER = 45
+ACTIVE_STALE_AFTER = 20
 
 SCHEMA = (
     "CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, model TEXT NOT NULL, ip TEXT UNIQUE NOT NULL, "
@@ -89,6 +95,9 @@ class Devices:
         self.readings = {}
         self.locks = {}
         self.registration = asyncio.Lock()
+        self.viewing = {}
+        self.last_poll = {}
+        self.commanding = set()
 
     def entries(self):
         return self.db.execute("SELECT * FROM devices ORDER BY name, id").fetchall()
@@ -113,6 +122,9 @@ class Devices:
 
     def view(self, row):
         reading = self.readings.get(row["id"], {"availability": "waiting", "checkedAt": None, "values": {}})
+        max_age = ACTIVE_STALE_AFTER if self.viewing.get(row["id"], 0) > monotonic() else STALE_AFTER
+        if reading["availability"] == "online" and time() - reading["checkedAt"] > max_age:
+            reading = {**reading, "availability": "stale"}
         return {**{field: row[field] for field in ("id", "model", "ip", "name", "room")}, **reading,
                 "controls": [name for name in reading["values"] if FIELDS[name].writable] if reading["availability"] == "online" else []}
 
@@ -121,8 +133,14 @@ class Devices:
                 "availability": self.readings.get(row["id"], {}).get("availability", "pendingVerification"),
                 "checkedAt": None, "values": {}, "controls": []}
 
-    def overview(self):
-        return [self.view(row) for row in self.entries()] + [self.pending_view(row) for row in self.pending()]
+    def overview(self, viewing=None):
+        rows = self.entries()
+        if viewing is not None and rows:
+            # A visible browser renews only its selected device. Unknown IDs never create leases.
+            identity = rows[0]["id"] if viewing == "first" else viewing
+            if any(row["id"] == identity for row in rows):
+                self.viewing[identity] = monotonic() + VIEW_LEASE
+        return [self.view(row) for row in rows] + [self.pending_view(row) for row in self.pending()]
 
     def history(self, identity):
         if self.active(identity) is None and self.pending(identity) is None:
@@ -133,6 +151,7 @@ class Devices:
 
     def record(self, identity, values):
         now = int(time())
+        self.last_poll[identity] = monotonic()
         self.readings[identity] = {"availability": "online", "checkedAt": now, "values": values}
         if "pm25" in values:
             with self.store.transaction():
@@ -230,12 +249,19 @@ class Devices:
                 self.db.execute("DELETE FROM devices WHERE id=?", (identity,))
                 self.db.execute("DELETE FROM pending_imports WHERE id=?", (identity,))
             self.readings.pop(identity, None)
+            self.last_poll.pop(identity, None)
+            self.viewing.pop(identity, None)
 
     async def refresh(self, identity):
         if self.active(identity) is None:
             return await self.refresh_pending(identity)
+        previous = self.readings.get(identity)
         async with self.lock(identity):
             row = self.entry(identity)
+            # If another refresh completed while we waited, reuse that result.
+            if previous is not self.readings.get(identity):
+                return self.view(row)
+            self.last_poll[identity] = monotonic()
             token = self.vault.get(row["credential"])
             if token is None:
                 self.unavailable(identity, "needsAuthorization")
@@ -275,33 +301,70 @@ class Devices:
         return self.pending_view(row)
 
     async def monitor(self, beat):
-        while True:
-            # A slow or disconnected device is isolated from the other purifiers.
-            results = await asyncio.gather(*(self.refresh(row["id"]) for row in self.entries()), return_exceptions=True)
-            for result in results:
-                if isinstance(result, Exception) and not isinstance(result, DeviceError):
-                    raise result
+        # Independent tasks: a slow device or pending import cannot delay other devices.
+        active = {}
+        pending_task = None
+        next_pending = next_cleanup = 0.0
+
+        async def pending_pass():
             for row in self.pending():
                 if self.readings.get(row["id"], {}).get("availability") not in {"identityMismatch", "needsAuthorization"}:
                     try:
                         await self.refresh_pending(row["id"])
                     except DeviceError:
                         pass
+
+        try:
+            while True:
+                now = monotonic()
+                for identity, task in list(active.items()):
+                    if task.done():
+                        del active[identity]
+                        try:
+                            task.result()
+                        except DeviceError:
+                            pass
+                self.viewing = {identity: expiry for identity, expiry in self.viewing.items() if expiry > now}
+                for row in self.entries():
+                    identity = row["id"]
+                    interval = ACTIVE_INTERVAL if identity in self.viewing else BACKGROUND_INTERVAL
+                    if identity not in active and identity not in self.commanding and not self.lock(identity).locked() and (
+                            now - self.last_poll.get(identity, -BACKGROUND_INTERVAL) >= interval):
+                        active[identity] = asyncio.create_task(self.refresh(identity))
+                if pending_task is not None and pending_task.done():
+                    pending_task.result()
+                    pending_task = None
+                    next_pending = now + BACKGROUND_INTERVAL
+                if pending_task is None and now >= next_pending:
+                    pending_task = asyncio.create_task(pending_pass())
+                if now >= next_cleanup:
+                    with self.store.transaction():
+                        self.db.execute("DELETE FROM samples WHERE minute<?", (int(time()) // 60 - 7 * 24 * 60,))
+                    next_cleanup = now + 60
                 beat()
-            with self.store.transaction():
-                self.db.execute("DELETE FROM samples WHERE minute<?", (int(time()) // 60 - 7 * 24 * 60,))
-            beat()
-            await asyncio.sleep(25)
+                await asyncio.sleep(1)
+        finally:
+            tasks = list(active.values()) + ([pending_task] if pending_task is not None else [])
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def command(self, identity, field, value):
-        row = self.entry(identity)
+        self.entry(identity)
         prop = FIELDS.get(field)
         if not prop or not prop.writable or not prop.valid(value):
             return command_outcome("unsupported")
-        lock = self.lock(identity)
-        if lock.locked():
+        if identity in self.commanding:
             return command_outcome("busy")
-        async with lock:
+        self.commanding.add(identity)
+        try:
+            return await self._command(identity, field, value)
+        finally:
+            self.commanding.discard(identity)
+
+    async def _command(self, identity, field, value):
+        async with self.lock(identity):
+            row = self.entry(identity)
             token = self.vault.get(row["credential"])
             if token is None:
                 self.unavailable(identity, "needsAuthorization")
@@ -322,10 +385,15 @@ class Devices:
                 try:
                     before = await read()
                 except ConnectionFailure:
+                    self.unavailable(identity, "offline")
+                    self.last_poll.pop(identity, None)
                     return command_outcome("offline")
                 if field not in before:
                     return command_outcome("unsupported")
                 if before[field] == value:
+                    if identity in self.readings:
+                        self.readings[identity]["values"].update(before)
+                    self.last_poll.pop(identity, None)
                     return command_outcome("verified")
                 attempt = CommandAttempt()
                 async def write():
@@ -341,7 +409,9 @@ class Devices:
                     attempt.verify()
                     if identity in self.readings:
                         self.readings[identity]["values"].update(verified.value)
+                    self.last_poll.pop(identity, None)
                     return command_outcome(attempt.finish())
+                self.last_poll.pop(identity, None)
                 self.unavailable(identity, "unverified")
                 # A negative or absent acknowledgment after dispatch is still not an invitation to replay it.
                 return command_outcome(attempt.finish())
