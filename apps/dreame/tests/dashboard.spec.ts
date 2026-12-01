@@ -643,6 +643,7 @@ test('CleanGenius controls apply to the whole home and regular mode restores tar
   const snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device,
     activeMap: floor.id, maps: [{ id: floor.id, name: floor.name, revision: floor.revision }],
     mode: 'both', modes: ['sweep', 'mop', 'both', 'sweepThenMop'], cleanGenius: { level: 'off', mode: 'both' },
+    wetness: 20,
   };
   const sent: { kind: string; value: string }[] = [];
   await page.addInitScript(() => {
@@ -675,6 +676,14 @@ test('CleanGenius controls apply to the whole home and regular mode restores tar
   const rooms = page.getByRole('button', { name: 'חדרים', exact: true });
   const zone = page.getByRole('button', { name: 'אזור', exact: true });
   const start = page.getByRole('button', { name: 'התחל ניקיון', exact: true });
+  const scopeHint = page.getByRole('status').and(page.getByText(
+    'CleanGenius מיועד לכל הבית. בחרו מצב ניקיון רגיל לניקוי חדרים או אזור.', { exact: true }));
+  const manualHint = page.getByRole('status').and(page.getByText(
+    'במצב CleanGenius ההגדרות הידניות נעולות כאן. לשליטה ברטיבות בחרו מצב ניקיון רגיל. הערך המוצג אינו מבטיח את כמות המים בפועל במצב החכם.', { exact: true }));
+  const wetness = page.getByRole('slider', { name: 'רטיבות מגבים', exact: true });
+  await expect(manualHint).toHaveCount(0);
+  await expect(wetness).toBeEnabled();
+  await expect(wetness).toHaveValue('20');
   await rooms.click();
   await expect(group).toHaveCount(0);
   await zone.click();
@@ -687,6 +696,9 @@ test('CleanGenius controls apply to the whole home and regular mode restores tar
   await routine.click();
   await expect(routine).toHaveAttribute('aria-pressed', 'true');
   await expect(manual).toHaveAttribute('aria-pressed', 'false');
+  await expect(manualHint).toBeVisible();
+  await expect(scopeHint).toHaveCount(0);
+  await expect(wetness).toBeDisabled();
   await routine.click();
   await deep.click();
   await expect(deep).toHaveAttribute('aria-pressed', 'true');
@@ -696,18 +708,29 @@ test('CleanGenius controls apply to the whole home and regular mode restores tar
   await zone.click();
   await expect(group).toHaveCount(0);
   await expect(sequence).toHaveCount(0);
+  await expect(scopeHint).toBeVisible();
+  await expect(manualHint).toBeVisible();
+  await expect(wetness).toBeDisabled();
   await all.click();
   await expect(deep).toHaveAttribute('aria-pressed', 'true');
   await expect(sequence).toBeVisible();
+  await expect(scopeHint).toHaveCount(0);
+  await expect(manualHint).toBeVisible();
   await rooms.click();
   await expect(group).toHaveCount(0);
   await expect(sequence).toHaveCount(0);
   await page.locator('[data-room-shape="1"]').click();
   await expect(start).toBeDisabled();
-  await expect(page.getByText(/בחרו מצב ניקיון רגיל/)).toBeVisible();
+  await expect(scopeHint).toBeVisible();
+  await expect(manualHint).toBeVisible();
+  await expect(wetness).toBeDisabled();
   await manual.click();
   await expect(manual).toHaveAttribute('aria-pressed', 'true');
   await expect(start).toBeEnabled();
+  await expect(scopeHint).toHaveCount(0);
+  await expect(manualHint).toHaveCount(0);
+  await expect(wetness).toBeEnabled();
+  await expect(wetness).toHaveValue('20');
   await all.click();
   await expect(deep).toHaveAttribute('aria-pressed', 'false');
   expect(sent).toEqual([
