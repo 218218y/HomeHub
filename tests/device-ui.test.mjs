@@ -44,6 +44,44 @@ async function listen(server) {
   return server.address().port;
 }
 
+// Check the actual computed colors, including the combined mouse/keyboard
+// interaction that previously replaced a primary button's background.
+async function assertPrimaryContrast(page, button) {
+  async function check(state) {
+    const style = await button.evaluate(element => {
+      const css = getComputedStyle(element);
+      const luminance = color => {
+        const channels = color.match(/\d+(?:\.\d+)?/g).slice(0, 3).map(value => {
+          const c = Number(value) / 255;
+          return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
+        });
+        return channels[0] * .2126 + channels[1] * .7152 + channels[2] * .0722;
+      };
+      const fg = luminance(css.color), bg = luminance(css.backgroundColor);
+      return { ratio: (Math.max(fg, bg) + .05) / (Math.min(fg, bg) + .05),
+        background: css.backgroundColor, outline: css.outlineStyle, focusVisible: element.matches(':focus-visible') };
+    });
+    assert.ok(style.ratio >= 4.5, `${state}: insufficient contrast ${style.ratio}`);
+    return style;
+  }
+  await page.mouse.move(0, 0);
+  const normal = await check('normal');
+  await button.hover();
+  const hover = await check('hover');
+  assert.notEqual(hover.background, normal.background);
+  await page.keyboard.press('Tab');
+  await button.focus();
+  const focused = await check('focus + hover');
+  assert.equal(focused.focusVisible, true);
+  assert.equal(focused.outline, 'solid');
+  await page.mouse.move(0, 0);
+  await check('focus without hover');
+  await button.hover();
+  await page.mouse.down();
+  try { assert.notEqual((await check('active')).background, hover.background); }
+  finally { await page.mouse.move(0, 0); await page.mouse.up(); }
+}
+
 async function exerciseLighting(page, actions) {
   page.on('dialog', dialog => dialog.accept());
   const button = name => page.getByRole('button', { name, exact: true });
@@ -324,6 +362,22 @@ test('Lighting and Switcher render on loopback and mounted HTTPS and recover fre
           await header.getByRole('status').filter({ hasText: 'מחובר' }).waitFor();
           assert.equal(await page.locator('#fixture').count(), 0);
           await page.getByRole('button', { name: profile.name }).first().waitFor();
+          const initialActions = actions.length;
+          const power = page.getByRole('button', { name: 'הדלקת הכול', exact: true });
+          const profiles = header.getByRole('button', { name: 'פרופילים', exact: true });
+          const control = header.getByRole('button', { name: 'שליטה', exact: true });
+          for (const theme of ['dark', 'light']) {
+            if (theme === 'light') await themeButton.click();
+            await assertPrimaryContrast(page, power);
+            await profiles.click();
+            const newProfile = page.getByRole('button', { name: 'פרופיל חדש', exact: true });
+            // Mounted HTTPS intentionally makes profile editing read-only.
+            if (!https) await assertPrimaryContrast(page, newProfile);
+            else assert.equal(await newProfile.isDisabled(), true);
+            await control.click();
+          }
+          await header.getByRole('button', { name: 'מצב כהה' }).click();
+          assert.equal(actions.length, initialActions, 'style tests must not send device commands');
         } else {
           const search = header.getByRole('searchbox', { name: 'חיפוש מכשיר או חדר' });
           await search.fill('לא נמצא');

@@ -35,6 +35,38 @@ const history = (value: unknown) => decode<{ samples: Sample[] }>(value, object(
 const none = () => undefined;
 const time = new Intl.DateTimeFormat('he-IL', { hour: '2-digit', minute: '2-digit' });
 
+type NoticeTone = 'success' | 'info' | 'warning';
+type Feedback = { message: string; tone: NoticeTone };
+const pendingMessage = 'מבצע פעולה וממתין לאימות מהמטהר…';
+
+function OperationToast({ busy, notice, tone, source, dismiss }: {
+  busy: boolean; notice: string; tone: NoticeTone; source?: string; dismiss: () => void;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const text = busy ? pendingMessage : notice;
+  const kind = busy ? 'pending' : tone;
+  // The dismiss button is removed during an operation; do not retain its old focus.
+  useEffect(() => { if (busy) setFocused(false); }, [busy]);
+  useEffect(() => {
+    // Only verified successes expire. Unverified outcomes/errors remain available to read.
+    if (!notice || busy || tone !== 'success' || hovered || focused) return;
+    const timer = setTimeout(dismiss, 6000);
+    return () => clearTimeout(timer);
+  }, [busy, notice, tone, hovered, focused, dismiss]);
+  return <div className="operation-toast-slot">
+    <div className={text ? 'operation-toast' : 'operation-toast-empty'} data-kind={kind}
+      onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}>
+      <div className="toast-content" role="status" aria-atomic="true">
+        {text && <><span className="toast-icon" aria-hidden="true">{busy ? '' : tone === 'success' ? '✓' : tone === 'warning' ? '!' : 'i'}</span>
+          <div className="toast-copy">{source && <bdi className="toast-source">{source}</bdi>}<p>{text}</p></div></>}
+      </div>
+      {!busy && notice && <button type="button" className="toast-dismiss" aria-label="סגירת הודעה" onClick={() => { setFocused(false); setHovered(false); dismiss(); }}>×</button>}
+    </div>
+  </div>;
+}
+
 function Graph({ samples }: { samples: Sample[] }) {
   if (samples.length < 2) return <p className="empty-chart">הגרף יתעדכן לאחר שיצטברו מדידות.</p>;
   const first = samples[0]!;
@@ -100,6 +132,18 @@ function App() {
   const [settings, setSettings] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const operation = useOperation();
+  const [feedback, setFeedback] = useState<{ tone: NoticeTone; source?: string }>({ tone: 'warning' });
+  const dismissNotice = useCallback(() => operation.setNotice(''), [operation.setNotice]);
+  // Keep the originating device attached to the message even if the user switches cards.
+  function perform<T>(source: string | undefined, task: () => Promise<T>, describe: (value: T) => Feedback) {
+    if (operation.busy) return;
+    setFeedback({ tone: 'warning', source }); // Exceptions from useOperation are warnings by default.
+    return operation.perform(task, value => {
+      const result = describe(value);
+      setFeedback({ tone: result.tone, source });
+      return result.message;
+    });
+  }
   const [visible, setVisible] = useState(() => !document.hidden);
   useEffect(() => {
     const changed = () => { setVisible(!document.hidden); if (!document.hidden) reload(); };
@@ -117,12 +161,13 @@ function App() {
   const pm25 = values.pm25;
   const filter = values.filterRemaining;
   const online = stream.freshness === 'current' && device?.availability === 'online';
-  const result = (reply: { outcome: CommandOutcome }) => ({ verified: 'מצב המטהר אומת.', uncertain: 'התוצאה לא אומתה. קראו שוב את מצב המטהר.',
+  const result = (reply: { outcome: CommandOutcome }): Feedback => ({ tone: reply.outcome.state === 'verified' ? 'success' :
+    ['uncertain', 'rejected', 'partial'].includes(reply.outcome.state) ? 'warning' : 'info', message: ({ verified: 'מצב המטהר אומת.', uncertain: 'התוצאה לא אומתה. קראו שוב את מצב המטהר.',
     rejected: reply.outcome.code === 'busy' ? 'המטהר עסוק בקריאה. נסו שוב בעוד רגע.' : 'הפקודה לא נשלחה. בדקו את הזמינות ואת היכולת.',
-    sent: 'הפקודה נשלחה.', acknowledged: 'הפקודה אושרה וממתינה לאימות.', accepted: 'הפקודה התקבלה.', partial: 'הפעולה אומתה חלקית.' })[reply.outcome.state];
+    sent: 'הפקודה נשלחה.', acknowledged: 'הפקודה אושרה וממתינה לאימות.', accepted: 'הפקודה התקבלה.', partial: 'הפעולה אומתה חלקית.' })[reply.outcome.state] });
   function command(field: string, value: number | boolean) {
     if (!id || !controllable(field)) return;
-    void operation.perform(async () => {
+    void perform(device?.name, async () => {
       const reply = await api('/devices/' + id + '/command', outcome, 'POST', { field, value });
       reload();
       return reply;
@@ -142,14 +187,15 @@ function App() {
     { key: 'temperatureUnit', title: 'יחידות תצוגה', options: [1, 2], names: ['צלזיוס', 'פרנהייט'] }];
   return <>
     <AppHeader title="מטהר אוויר" home="/home" theme={theme} toggleTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')}
-      actions={<button type="button" className="primary add-purifier" onClick={() => setShowXiaomi(true)}>＋ הוספת מטהר</button>}>
-      {device && devices.length > 1 && <select className="header-picker" aria-label="מטהר נבחר" value={id} onChange={e => { select(e.target.value); operation.setNotice(''); }}>
-        {devices.map(item => <option key={item.id} value={item.id}>{item.name}{item.room ? ' · ' + item.room : ''}</option>)}
-      </select>}
+      actions={<button type="button" className="primary add-purifier" disabled={operation.busy} onClick={() => setShowXiaomi(true)}>＋ הוספת מטהר</button>}>
+      {device && devices.length > 1 && <div className="purifier-picker" role="group" aria-label="בחירת מטהר">
+        {devices.map(item => <button key={item.id} type="button" aria-pressed={item.id === id} onClick={() => select(item.id)}>
+          <bdi>{item.name}</bdi>{item.room && <small><bdi>{item.room}</bdi></small>}
+        </button>)}
+      </div>}
     </AppHeader>
     <main>
     {stream.freshness !== 'current' && <p className="feed-status muted" role="status">{freshnessLabel(stream)}</p>}
-    <div className="notice" role="status">{operation.busy ? 'מבצע פעולה וממתין לאימות מהמטהר…' : operation.notice}</div>
     {!device && <section className="panel empty"><h2>{stream.freshness === 'loading' ? 'טוען את רשימת המטהרים…' : stream.freshness === 'current' ? 'אין מטהרים ברשימה' : 'לא ניתן לקרוא את רשימת המטהרים'}</h2>
       <p>יש לחבר מטהר שכבר מופיע באפליקציית Xiaomi Home.</p><button onClick={() => setShowXiaomi(true)}>חיבור מטהר</button></section>}
     {device && <>
@@ -197,28 +243,29 @@ function App() {
               .filter(item => bool(values[item.key])).map(item => <Toggle key={item.key} title={item.name} checked={Boolean(values[item.key])} disabled={disabled(item.key)} change={() => command(item.key, !values[item.key])}/>)}
             {selectors.filter(item => num(values[item.key])).map(item => <Segments key={item.key} title={item.title} value={Number(values[item.key])} options={item.options} names={item.names} disabled={disabled(item.key)} change={value => command(item.key, value)}/>)}
           </section>}
-          <section className="panel actions"><button disabled={operation.busy || stream.freshness !== 'current'} onClick={() => void operation.perform(async () => {
+          <section className="panel actions"><button disabled={operation.busy || stream.freshness !== 'current'} onClick={() => void perform(device.name, async () => {
             const item = await api('/devices/' + id + '/refresh', single, 'POST'); reload(); return item;
-          }, item => availability[item.availability])}>רענון מצב</button>
-            <button onClick={() => setSettings(true)}>ניהול חיבור המטהר</button></section>
+          }, item => ({ message: availability[item.availability], tone: item.availability === 'online' ? 'success' : 'warning' }))}>רענון מצב</button>
+            <button disabled={operation.busy} onClick={() => setSettings(true)}>ניהול חיבור המטהר</button></section>
         </div>
       </div>
     </>}
     {settings && device && <DeviceDialog title="ניהול חיבור המטהר" close={() => setSettings(false)}>
       <p dir="ltr" className="model">{device.model} · {device.ip}</p>
-      {operation.notice && <p role="status">{operation.notice}</p>}
+      {(operation.busy || operation.notice) && <p role="status">{feedback.source && <><bdi>{feedback.source}</bdi> · </>}{operation.busy ? pendingMessage : operation.notice}</p>}
       <div className="actions"><button onClick={() => { setSettings(false); setShowXiaomi(true); }}>עדכון חיבור מחשבון Xiaomi</button>
         <button onClick={() => { setSettings(false); setEnroll(device); }}>עדכון כתובת או אסימון ידנית</button>
-        {confirm ? <button disabled={operation.busy} onClick={() => void operation.perform(async () => { await api('/devices/' + id, none, 'DELETE'); setSettings(false); select(''); reload(); })}>אישור הסרה מ־HomeHub</button> :
+        {confirm ? <button disabled={operation.busy} onClick={() => void perform(device.name, async () => { await api('/devices/' + id, none, 'DELETE'); setSettings(false); select(''); reload(); }, () => ({ message: 'המטהר הוסר מ־HomeHub.', tone: 'success' }))}>אישור הסרה מ־HomeHub</button> :
           <button onClick={() => setConfirm(true)}>הסרת מטהר</button>}</div>
     </DeviceDialog>}
     {showXiaomi && <XiaomiWizard close={() => setShowXiaomi(false)} manual={() => { setShowXiaomi(false); setEnroll('new'); }}
       imported={deviceId => { if (deviceId) select(deviceId); reload(); }} />}
     {enroll && <Enrollment existing={enroll === 'new' ? undefined : enroll} close={() => setEnroll(undefined)} saved={id => {
-      select(id); setEnroll(undefined); operation.setNotice('המטהר נוסף לאחר קריאה מאומתת.'); reload();
+      select(id); setEnroll(undefined); setFeedback({ tone: 'success' }); operation.setNotice('המטהר נוסף לאחר קריאה מאומתת.'); reload();
     }} />}
     <footer>שליטה מקומית · הנתונים נקראים מהמטהר</footer>
     </main>
+    {!settings && !showXiaomi && !enroll && <OperationToast busy={operation.busy} notice={operation.notice} tone={feedback.tone} source={feedback.source} dismiss={dismissNotice}/>}
   </>;
 }
 

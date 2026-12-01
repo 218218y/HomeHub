@@ -4,14 +4,14 @@
   font-family: "Segoe UI", Arial, sans-serif;
   --background: #101c1b; --surface: #182725; --subtle: #1d302c; --text: #eaf4ed;
   --muted: #aac1b7; --edge: #2e453e; --accent: #8de1ba; --accent-soft: #254b3b;
-  --button: #a0e6c2; --button-text: #10372b; --warm: #ffbc86; --warn: #ffb9a4;
+  --button: #a0e6c2; --button-hover: #b6efd2; --button-active: #8dd6b2; --button-text: #10372b; --warm: #ffbc86; --warn: #ffb9a4;
   --shadow: 0 12px 28px #0002;
 }
 :root[data-theme="light"] {
   color-scheme: light;
   --background: #f4f7f5; --surface: #fff; --subtle: #f0f5f2; --text: #172c28;
   --muted: #566e65; --edge: #dbe6df; --accent: #176649; --accent-soft: #e0f2e9;
-  --button: #176649; --button-text: #fff; --warm: #a95927; --warn: #853b2b;
+  --button: #176649; --button-hover: #12563d; --button-active: #104632; --button-text: #fff; --warm: #a95927; --warn: #853b2b;
   --shadow: 0 9px 28px #143d2110;
 }
 *, *::before, *::after { box-sizing: border-box; }
@@ -26,11 +26,12 @@ button, input, select, .button { font: inherit; color: inherit; min-height: 40px
 button, .button, select { cursor: pointer; }
 button, .button { padding: 7px 12px; background: var(--surface); text-align: center; }
 .button { display: inline-flex; align-items: center; }
-button:hover:not(:disabled), .button:hover { background: var(--subtle); }
+button:where(:not(.primary)):hover:not(:disabled), .button:hover { background: var(--subtle); }
 button:disabled, input:disabled { cursor: default; opacity: .52; }
 button.primary { color: var(--button-text); background: var(--button); border-color: var(--button); font-weight: 700; }
-button.primary:hover:not(:disabled) { filter: brightness(1.08); }
-button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+button.primary:hover:not(:disabled) { background: var(--button-hover); border-color: var(--button-hover); }
+button.primary:active:not(:disabled) { background: var(--button-active); border-color: var(--button-active); }
+button:where(:not(.primary))[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
 input:not([type="range"], [type="checkbox"]), select { padding: 6px 8px; width: 100%; background: var(--surface); }
 input[type="checkbox"] { min-height: auto; width: 16px; height: 16px; accent-color: var(--accent); }
 input[type="color"] { padding: 3px; min-width: 42px; }

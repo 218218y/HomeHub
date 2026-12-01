@@ -121,7 +121,7 @@ uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
   const homeBox = await homeLink.boundingBox(), addBox = await addButton.boundingBox(), themeBox = await themeButton.boundingBox();
   assert.ok(homeBox.x > addBox.x && addBox.x > themeBox.x);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-  assert.equal(await header.getByLabel('מטהר נבחר').count(), 0);
+  assert.equal(await header.getByRole('group', { name: 'בחירת מטהר' }).count(), 0);
   async function add(ip, name) {
     await page.getByRole('button', { name: 'הוספת מטהר' }).click();
     await page.getByRole('button', { name: 'אפשרויות מתקדמות · הוספה ידנית' }).click();
@@ -134,7 +134,7 @@ uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
     await page.getByRole('heading', { name, exact: true }).waitFor();
   }
   await add('192.168.1.20', 'מטהר ראשון');
-  assert.equal(await header.getByLabel('מטהר נבחר').count(), 0);
+  assert.equal(await header.getByRole('group', { name: 'בחירת מטהר' }).count(), 0);
   assert.equal(await page.getByText('1 מטהרים', { exact: true }).count(), 0);
   assert.equal(await page.locator('.gauge strong').innerText(), '8');
   async function externalPM(value) {
@@ -165,7 +165,7 @@ uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
   assert.equal(await fan.count(), 0);
   await range.focus();
   await range.press('ArrowRight');
-  await page.getByText('מצב המטהר אומת.', { exact: true }).waitFor();
+  await page.locator('.operation-toast[data-kind=success]').getByText('מצב המטהר אומת.', { exact: true }).waitFor();
   await page.waitForFunction(() => document.querySelector('input[type=range]')?.value === '5');
   assert.equal(await range.getAttribute('aria-valuetext'), '19–33 מ״ר');
   await speed.focus();
@@ -196,28 +196,72 @@ uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
   await fan.getByRole('button', { name: 'גבוהה' }).click();
   await page.waitForFunction(() => [...document.querySelectorAll('.segments button')].some(button => button.textContent === 'גבוהה' && button.getAttribute('aria-pressed') === 'true'));
   await page.getByRole('button', { name: 'שינה', exact: true }).click();
-  await page.getByText('מצב המטהר אומת.', { exact: true }).waitFor();
+  await page.locator('.operation-toast[data-kind=success]').getByText('מצב המטהר אומת.', { exact: true }).waitFor();
   await page.waitForFunction(() => [...document.querySelectorAll('.modes button')].some(button => button.textContent === 'שינה' && button.getAttribute('aria-pressed') === 'true'));
   assert.equal(await range.count(), 0);
   assert.equal(await speed.count(), 0);
   assert.equal(await fan.count(), 0);
   await add('192.168.1.21', 'מטהר שני');
-  const picker = header.getByLabel('מטהר נבחר');
-  assert.match(await picker.locator('option:checked').innerText(), /מטהר שני/);
+  const picker = header.getByRole('group', { name: 'בחירת מטהר' });
+  const firstPurifier = picker.getByRole('button', { name: /מטהר ראשון/ });
+  const secondPurifier = picker.getByRole('button', { name: /מטהר שני/ });
+  assert.equal(await picker.getByRole('button').count(), 2);
+  assert.equal(await picker.locator('select').count(), 0);
+  assert.equal(await secondPurifier.getAttribute('aria-pressed'), 'true');
+  assert.equal(await firstPurifier.getAttribute('aria-pressed'), 'false');
   await page.setViewportSize({ width: 1280, height: 850 });
   const pickerBox = await picker.boundingBox();
   const headerBox = await header.boundingBox();
   assert.ok(Math.abs(pickerBox.y + pickerBox.height / 2 - headerBox.y - headerBox.height / 2) < 3);
+  const firstBox = await firstPurifier.boundingBox(), secondBox = await secondPurifier.boundingBox();
+  assert.ok(Math.abs(firstBox.y - secondBox.y) < 2 && firstBox.x !== secondBox.x);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.setViewportSize({ width: 390, height: 850 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   assert.equal(await page.locator('.gauge strong').innerText(), '22');
   assert.equal(await page.getByRole('button', { name: 'שינה', exact: true }).count(), 0);
-  await page.getByLabel('מטהר נבחר').selectOption('386af412');
+  await firstPurifier.click();
   await page.getByRole('heading', { name: 'מטהר ראשון' }).waitFor();
   assert.equal(await page.locator('.gauge strong').innerText(), '8');
+  assert.equal(await firstPurifier.getAttribute('aria-pressed'), 'true');
+  assert.equal(await secondPurifier.getAttribute('aria-pressed'), 'false');
+
+  // A pending operation must not add a row above the dashboard, and switching
+  // devices must not misattribute its eventual unverified outcome.
+  const dashboard = page.locator('.dashboard');
+  const beforeToast = await dashboard.evaluate(element => element.getBoundingClientRect().top + scrollY);
+  const toast = page.locator('.operation-toast');
+  const held = Promise.withResolvers();
+  const commandUrl = '**/api/devices/386af412/command';
+  await page.route(commandUrl, async route => {
+    await held.promise;
+    await route.fulfill({ json: { outcome: { state: 'uncertain', code: 'unverified', retryable: false } } });
+  });
+  await page.getByRole('button', { name: 'מועדף', exact: true }).click();
+  await toast.getByText('מבצע פעולה וממתין לאימות מהמטהר…').waitFor();
+  assert.equal(await toast.getAttribute('data-kind'), 'pending');
+  assert.equal(await toast.getByRole('button').count(), 0);
+  assert.ok(Math.abs(await dashboard.evaluate(element => element.getBoundingClientRect().top + scrollY) - beforeToast) < 1);
+  const toastBox = await page.locator('.operation-toast-slot').boundingBox();
+  assert.ok(toastBox.x >= 0 && toastBox.x <= 20 && Math.abs(850 - toastBox.y - toastBox.height - 16) < 2);
+  assert.equal(await page.locator('main').getByText('מבצע פעולה וממתין לאימות מהמטהר…').count(), 0);
+  await secondPurifier.click();
+  await page.getByRole('heading', { name: 'מטהר שני', exact: true }).waitFor();
+  held.resolve();
+  await toast.getByText('התוצאה לא אומתה. קראו שוב את מצב המטהר.').waitFor();
+  assert.equal(await toast.getAttribute('data-kind'), 'warning');
+  assert.equal(await toast.locator('.toast-source').innerText(), 'מטהר ראשון');
+  await toast.getByRole('button', { name: 'סגירת הודעה' }).click();
+  await toast.waitFor({ state: 'hidden' });
+  await page.unroute(commandUrl);
+  await firstPurifier.click();
+  await page.getByRole('heading', { name: 'מטהר ראשון', exact: true }).waitFor();
   await page.getByRole('button', { name: 'מצב בהיר' }).click();
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+  await page.getByRole('button', { name: 'רענון מצב' }).click();
+  await page.locator('.operation-toast[data-kind=success]').getByText('מחובר', { exact: true }).waitFor();
+  await page.mouse.move(0, 0);
+  await toast.waitFor({ state: 'hidden', timeout: 8000 });
   assert.deepEqual(pageErrors, []);
   if (process.env.AIRCARE_PREVIEW_SCREENSHOT) {
     await page.getByRole('button', { name: 'מצב כהה' }).click();
@@ -269,7 +313,7 @@ uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
   if (process.env.AIRCARE_IMPORT_SCREENSHOT) await page.screenshot({ path: process.env.AIRCARE_IMPORT_SCREENSHOT, fullPage: true });
   await wizard.getByRole('button', { name: 'סיום ומעבר למטהרים' }).click();
   await wizard.waitFor({ state: 'hidden' });
-  await page.getByLabel('מטהר נבחר').selectOption('386af412');
+  await firstPurifier.click();
   await page.getByRole('heading', { name: 'מטהר ראשון' }).waitFor();
   assert.equal(await page.locator('.gauge strong').innerText(), '8');
 
