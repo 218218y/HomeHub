@@ -65,6 +65,7 @@ export function LiveWorkspace() {
             <button type="button" className="button" id="check-service">בדיקת שירותים</button>
             <output id="service-status" role="status" hidden></output>
             <a className="button" id="save-service-report" href="/health" download="camera-hub-health.json" hidden>הורדת דוח אבחון</a>
+            <button type="button" className="button" id="save-playback-report">הורדת מדדי צפייה חיה</button>
           </div>
         </details>
         <ThemeSlot />

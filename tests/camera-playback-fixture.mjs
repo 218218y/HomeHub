@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 
 // Real browser/video DOM and frame callbacks, but no physical camera or network
 // decoder. The transport factory is the only replaced module export.
@@ -13,12 +14,12 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds) {
         canvas.width = 160; canvas.height = 90;
         const ctx = canvas.getContext('2d');
         let frame = 0;
-        const draw = () => { ctx.fillStyle = frame++ % 2 ? '#456' : '#789'; ctx.fillRect(0, 0, 160, 90); };
+        const session = { path, direct, closed: false, freeze: false };
+        const draw = () => { if (!session.freeze) { ctx.fillStyle = frame++ % 2 ? '#456' : '#789'; ctx.fillRect(0, 0, 160, 90); } };
         draw();
         const stream = canvas.captureStream(20);
         const timer = setInterval(draw, 50);
         const sessions = window.fixtureSessions ??= [];
-        const session = { path, direct, closed: false };
         sessions.push(session);
         video.srcObject = stream; layer.append(video); void video.play().catch(() => {});
         return { video, resume() { void video.play().catch(() => {}); }, ondisconnect() {
@@ -133,9 +134,30 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds) {
   await page.locator('#start-all').click();
   await Promise.all(allIds.map(key => live(key, key === peerId ? 'go2rtc' : 'xiaomi')));
   assert.ok(await page.evaluate(() => window.fixtureSessions.filter(s => s.direct && !s.closed).length) > 5);
+  await page.route(url => url.pathname === mount + '/health', route => route.fulfill({ json: { go2rtc: { version: '1.10.0' } } }));
+  await page.locator('.view-settings summary').click();
+  const download = page.waitForEvent('download');
+  await page.locator('#save-playback-report').click();
+  const report = JSON.parse(await readFile(await (await download).path(), 'utf8'));
+  assert.equal(report.go2rtcVersion, '1.10.0');
+  assert.equal(report.activePlayers, allIds.length);
+  const direct = report.channels.find(channel => channel.path === 'xiaomi-mse');
+  assert.ok(direct.firstFrameMs >= 0 && direct.queueMs >= 0);
+  assert.ok(report.channels.every(channel => !('id' in channel || 'name' in channel || 'url' in channel)));
+  await page.locator('.view-settings summary').click();
   await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname === `${mount}/api/devices/${id}/step`),
     tile.locator('[data-direction="up"]').click()]);
   assert.equal(moves, 2);
+  const steady = await tile.locator('video').elementHandle();
+  const frozen = await peer.locator('video').elementHandle();
+  await page.evaluate(peerId => {
+    const session = window.fixtureSessions.find(entry => !entry.closed && new URL(entry.path, location.href).searchParams.get('id') === peerId);
+    session.freeze = true;
+  }, peerId);
+  await peer.getByText('ממתין לחידוש הווידאו…', { exact: true }).waitFor({ timeout: 7000 });
+  await frozen.waitForElementState('hidden', { timeout: 11000 });
+  await live(peerId, 'go2rtc');
+  assert.equal(await same(tile, steady), true);
   // Leave the streams active: the caller tests the recordings navigation.
 
 }

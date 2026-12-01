@@ -16,6 +16,8 @@ const devices = new Map();
 const storageKey = 'camera-hub.layout.v1';
 const columnOptions = new Set(['auto', '1', '2', '3', '4']);
 const streamTimeout = 22000;
+const stalledTimeout = 8000;
+const streamStartInterval = 160;
 const policies = new Set(['balanced', 'keep', 'economy']);
 const engines = new Set(['go2rtc', 'xiaomi']);
 const defaultPreferences = () => ({ columns: 'auto', order: [], large: new Set(), policy: 'keep', engine: 'go2rtc', volume: 100,
@@ -35,6 +37,8 @@ let engineOffline = false;
 let catalogRetry;
 let pageActive = true;
 let queueTimer;
+let lastStreamStart = -Infinity;
+let catalogReadyMs;
 let modulePromise;
 let moduleAttempt = 0;
 let archiveGroup;
@@ -280,13 +284,35 @@ function updatePlaybackTimer(camera) {
     const player = camera.player;
     camera.streamTimer = setTimeout(() => {
       camera.streamTimer = undefined;
-      if (isDisplayed(camera)) recoverPlayback(camera, player);
-    }, streamTimeout);
+      if (isDisplayed(camera)) recoverPlayback(camera, player, camera.stalled ? 'playbackStalled' : 'initialFrameTimeout');
+    }, camera.stalled ? stalledTimeout : streamTimeout);
   }
+}
+
+function playbackMetrics(camera) {
+  const { attempt, player } = camera;
+  if (!attempt) return null;
+  const video = player?.video;
+  const ranges = video?.buffered;
+  const edge = ranges?.length ? ranges.end(ranges.length - 1) : null;
+  const quality = video?.getVideoPlaybackQuality?.();
+  const stalledMs = attempt.stalledSince === null ? 0 : Math.round(performance.now() - attempt.stalledSince);
+  const { path, queueMs, firstFrameMs, freezeCount, freezeMs, reason, attempts } = attempt;
+  return { path, queueMs, firstFrameMs, freezeCount, freezeMs: freezeMs + stalledMs, reason, attempts,
+    ...player?.metrics, bufferedWindowMs: edge === null ? null : Math.round((edge - ranges.start(0)) * 1000),
+    bufferLagMs: edge === null ? null : Math.max(0, Math.round((edge - video.currentTime) * 1000)),
+    droppedFrames: quality?.droppedVideoFrames ?? null };
+}
+
+function finishFreeze(attempt, now) {
+  if (!attempt || attempt.stalledSince === null) return;
+  attempt.freezeMs += Math.round((now ?? performance.now()) - attempt.stalledSince);
+  attempt.stalledSince = null;
 }
 
 function clearPlayback(camera, preserveSound = false) {
   const player = camera.player;
+  if (player && camera.attempt) camera.lastPlayback = playbackMetrics(camera);
   camera.player = null;
   camera.native = false;
   camera.archivePaused = false;
@@ -329,6 +355,7 @@ function waitForCamera(camera, message = disconnected) {
 
 function recoverPlayback(camera, player, failure) {
   if (!camera.wanted || camera.player !== player) return;
+  if (camera.attempt) camera.attempt.reason = failure ?? 'playbackError';
   if (isArchived(camera)) {
     clearPlayback(camera, true);
     return;
@@ -357,7 +384,8 @@ function recoverPlayback(camera, player, failure) {
   const delay = [750, 2000][camera.retries++];
   const checkNetwork = failure === 'transport';
   if (delay) retryAfter(camera, delay);
-  else if (!mount && failure !== 'mediaBuffer' && (checkNetwork || camera.features?.locate) && Date.now() >= (camera.nextLocateAt ?? 0) && canStartPlayback(camera)) {
+  else if (!mount && !['mediaBuffer', 'playbackStalled', 'format'].includes(failure) && (checkNetwork || camera.features?.locate) &&
+      Date.now() >= (camera.nextLocateAt ?? 0) && canStartPlayback(camera)) {
     clearPlayback(camera, true);
     void locateCamera(camera, checkNetwork);
     return;
@@ -429,6 +457,7 @@ function loadPlayer() {
 }
 
 async function mountPlayback(camera) {
+  const queuedAt = camera.queuedAt;
   camera.mounting = true;
   try {
     const native = usesNative(camera);
@@ -441,6 +470,10 @@ async function mountPlayback(camera) {
     }
     if (!Mse) await loadPlayer();
     if (devices.get(camera.id) !== camera || !canStartPlayback(camera) || native !== usesNative(camera)) return;
+    const startedAt = performance.now();
+    const attempt = camera.attempt = { path: native ? 'xiaomi-mse' : Mse ? 'go2rtc-mse' : 'go2rtc-webrtc',
+      queueMs: queuedAt === undefined ? null : Math.round(startedAt - queuedAt),
+      attempts: (camera.attempt?.attempts ?? 0) + 1, firstFrameMs: null, freezeCount: 0, freezeMs: 0, stalledSince: null, reason: null };
     const url = mount + '/stream?id=' + camera.id + (native ? '&engine=xiaomi&view=' + camera.owner : '');
     const recover = failure => recoverPlayback(camera, player, failure);
     const player = camera.player = Mse
@@ -461,8 +494,10 @@ async function mountPlayback(camera) {
     }
     const { video } = player;
     video.setAttribute('aria-label', camera.name);
-    const whenStalled = () => {
+    const whenStalled = lastFrame => {
       if (camera.player !== player || !camera.live) return;
+      attempt.freezeCount++;
+      attempt.stalledSince = lastFrame;
       clearTimeout(camera.stableTimer);
       camera.stableTimer = undefined;
       camera.live = false;
@@ -473,6 +508,9 @@ async function mountPlayback(camera) {
     };
     const whenPlaying = () => {
       if (camera.player !== player) return;
+      const now = performance.now();
+      attempt.firstFrameMs ??= Math.round(now - startedAt);
+      finishFreeze(attempt, now);
       camera.preview?.remove();
       camera.preview = undefined;
       camera.stalled = false;
@@ -515,28 +553,37 @@ async function mountPlayback(camera) {
 }
 
 function reconcile() {
+  let queued;
   for (const camera of devices.values()) {
     if (camera.player && (!camera.wanted || !pageActive)) clearPlayback(camera);
     else {
       const displayed = isDisplayed(camera);
-      if (displayed && !camera.displayed && !camera.archivePaused) camera.player?.resume?.();
+      if (!displayed || camera.archivePaused) finishFreeze(camera.attempt);
+      else if (!camera.displayed) {
+        if (camera.stalled && camera.attempt) camera.attempt.stalledSince = performance.now();
+        camera.player?.resume?.();
+      }
       camera.displayed = displayed;
       updatePlaybackTimer(camera);
     }
+    if (!camera.player && !camera.mounting && canStartPlayback(camera)) {
+      camera.queuedAt ??= performance.now();
+      queued = true;
+    } else camera.queuedAt = undefined;
   }
   updateToolbar();
-  if (queueTimer || !order.some(id => {
-    const camera = devices.get(id);
-    return canStartPlayback(camera) && !camera.player && !camera.mounting;
-  })) return;
+  if (queueTimer || !queued) return;
 
   queueTimer = setTimeout(() => {
     queueTimer = undefined;
     const camera = order.map(id => devices.get(id)).find(item =>
       canStartPlayback(item) && !item.player && !item.mounting);
-    if (camera) void mountPlayback(camera);
+    if (camera) {
+      lastStreamStart = performance.now();
+      void mountPlayback(camera);
+    }
     reconcile();
-  }, 160);
+  }, Math.max(0, streamStartInterval - (performance.now() - lastStreamStart)));
 }
 
 function setWanted(camera, wanted, retry = false) {
@@ -876,6 +923,7 @@ async function refreshCatalog() {
     const response = await fetch(mount + '/api/cameras', { signal: AbortSignal.timeout(4500) });
     if (!response.ok) throw new Error('Catalog request failed');
     const { cameras, presentationIssue } = await response.json();
+    catalogReadyMs ??= Math.round(performance.now());
     engineOffline = false;
     const previousOrder = order.length ? order.map(id => devices.get(id).layoutId) : preferences.order;
     const available = new Set(cameras.map(camera => camera.id));
@@ -1093,6 +1141,28 @@ byId('check-service').addEventListener('click', async () => {
   } catch {
     status.textContent = 'לא התקבל מענה מהשירות המקומי';
   }
+});
+byId('save-playback-report').addEventListener('click', async event => {
+  const channels = order.flatMap((id, index) => {
+    const camera = devices.get(id);
+    const metrics = camera.player ? playbackMetrics(camera) : camera.lastPlayback;
+    return metrics ? [{ slot: index + 1, active: Boolean(camera.player), ...metrics,
+      previousAttempt: camera.player ? camera.lastPlayback ?? null : null }] : [];
+  });
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const go2rtcVersion = await fetch(mount + '/health', { signal: AbortSignal.timeout(4500) })
+      .then(response => response.ok ? response.json() : null)
+      .then(health => /^v?\d+(?:\.\d+){1,3}$/.test(health?.go2rtc?.version ?? '') ? health.go2rtc.version : null)
+      .catch(() => null);
+    const report = { schemaVersion: 1, go2rtcVersion, catalogReadyMs, activePlayers: channels.filter(channel => channel.active).length, channels };
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }));
+    link.download = 'homehub-camera-playback.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+  } finally { button.disabled = false; }
 });
 byId('columns').addEventListener('change', event => {
   preferences.columns = event.target.value;

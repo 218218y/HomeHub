@@ -174,6 +174,10 @@ test('direct Xiaomi receives format and binary media on a socket without an HTTP
   socket.frame(Uint8Array.of(4, 5, 6).buffer);
   assert.deepEqual(ops, [{ append: [4, 5, 6] }]);
   assert.deepEqual(sent, []);
+  assert.ok(player.metrics.connectionMs >= 0);
+  assert.ok(player.metrics.firstMediaMs >= 0);
+  assert.equal(player.metrics.peakPendingBytes, 3);
+  assert.equal(player.metrics.mimeType, null);
   media.dispatchEvent(new Event('sourceopen'));
   player.ondisconnect();
   assert.equal(socket.closed, 1);

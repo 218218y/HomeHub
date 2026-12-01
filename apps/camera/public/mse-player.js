@@ -54,7 +54,7 @@ export function observeLiveFrames(video, visible, presented, stalled) {
     }
     if (live && performance.now() - lastPresented >= 3000) {
       live = false;
-      stalled();
+      stalled(lastPresented);
     }
   }, 1000);
   return () => {
@@ -80,6 +80,8 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
   let pending = [];
   let pendingBytes = 0;
   let retryBatch;
+  const startedAt = performance.now();
+  const metrics = { connectionMs: null, firstMediaMs: null, mimeType: null, peakPendingBytes: 0 };
   const margin = direct ? 0.24 : liveMargin;
   const webkit = /AppleWebKit/.test(window.navigator?.userAgent ?? '') && !/(Chrome|Chromium|Edg|OPR)/.test(window.navigator?.userAgent ?? '');
 
@@ -214,6 +216,7 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
     if (sourceBuffer || !type) throw new Error('Missing video format');
     if (!Source.isTypeSupported(type)) throw new DOMException('Unsupported camera format', 'NotSupportedError');
     sourceBuffer = media.addSourceBuffer(type);
+    metrics.mimeType = /^video\/mp4;\s*codecs="[\w., -]+"$/i.test(type) ? type : null;
     sourceBuffer.mode = 'segments';
     sourceBuffer.addEventListener('updateend', drain, options);
     sourceBuffer.addEventListener('error', () => fail('mediaBuffer'), options);
@@ -224,8 +227,10 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
     const chunk = data instanceof Uint8Array ? data : new Uint8Array(data);
     if (!chunk.byteLength) return;
     if (!sourceBuffer || pendingBytes + chunk.byteLength > maxPendingBytes) return fail('mediaBuffer');
+    metrics.firstMediaMs ??= Math.round(performance.now() - startedAt);
     pending.push(chunk);
     pendingBytes += chunk.byteLength;
+    if (pendingBytes > metrics.peakPendingBytes) metrics.peakPendingBytes = pendingBytes;
     drain();
   }
 
@@ -233,13 +238,16 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
     if (closed || socket) return;
     socket = new WebSocket(address);
     socket.binaryType = 'arraybuffer';
-    if (!direct) socket.addEventListener('open', negotiate, options);
-    socket.addEventListener('close', () => fail(), options);
+    socket.addEventListener('open', () => {
+      metrics.connectionMs = Math.round(performance.now() - startedAt);
+      if (!direct) negotiate();
+    }, options);
+    socket.addEventListener('close', () => fail('connectionClosed'), options);
     socket.addEventListener('message', event => {
       if (typeof event.data === 'string') {
         try {
           const message = JSON.parse(event.data);
-          if (message.type === 'error') return fail(mseFailureReason(message.value));
+        if (message.type === 'error') return fail(mseFailureReason(message.value) ?? 'engineError');
           if (message.type !== 'mse' || sourceBuffer) return;
           addBuffer(message.value);
         } catch (error) {
@@ -274,6 +282,7 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
 
   return {
     video,
+    metrics,
     ondisconnect,
     resume() {
       if (closed) return;
