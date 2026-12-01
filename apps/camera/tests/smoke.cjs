@@ -118,28 +118,23 @@ async function consumerCounts(names) {
       await page.setViewportSize({ width: 1366, height: 900 });
     }
 
-    const nonMotor = cameras.findIndex(camera => baselineCapabilities.some(device => device.id === camera.id &&
-      device.recordings && !device.move));
-    if (nonMotor >= 0) {
-      await action(nonMotor, 'play').click();
-      await waitVideo(nonMotor);
-      const player = await tile(nonMotor).locator('video').elementHandle();
+    const motor = cameras.findIndex(camera => baselineCapabilities.some(device => device.id === camera.id && device.move));
+    if (motor >= 0) {
+      await action(motor, 'play').click();
+      await waitVideo(motor);
+      const player = await tile(motor).locator('video').elementHandle();
       const before = streamConnections;
-      await action(nonMotor, 'focus').click();
-      assert.equal(await tile(nonMotor).locator('video').evaluate((video, original) => video === original, player), true);
-      await page.locator('#leave-focus').click();
+      const cycles = Math.max(1, Number(process.env.CAMERA_FOCUS_CYCLES || 0));
+      for (let i = 0; i < cycles; i++) {
+        await action(motor, 'fullscreen').click();
+        await page.waitForFunction(() => document.fullscreenElement !== null);
+        assert.equal(await tile(motor).locator('.ptz-controls').isVisible(), false);
+        assert.equal(await tile(motor).locator('video').evaluate((video, original) => video === original, player), true);
+        await action(motor, 'fullscreen').click();
+        await page.waitForFunction(() => document.fullscreenElement === null);
+        assert.equal(await tile(motor).locator('video').evaluate((video, original) => video === original, player), true);
+      }
       assert.equal(streamConnections, before);
-      const focusCycles = Number(process.env.CAMERA_FOCUS_CYCLES || 0);
-      await player.evaluate((video, count) => {
-        const card = video.closest('.camera-card');
-        for (let i = 0; i < count; i++) {
-          card.querySelector('[data-action="focus"]').click();
-          document.querySelector('#leave-focus').click();
-          if (!video.isConnected) throw Error('Focus replaced the active player');
-        }
-      }, focusCycles);
-      assert.equal(streamConnections, before);
-      if (focusCycles) console.log('Verified focus and return with the same player for', focusCycles, 'cycles');
       await page.locator('#stop-all').click();
       await waitFor(backToBaseline);
     }
@@ -181,6 +176,7 @@ async function consumerCounts(names) {
     }));
     assert.equal(streamConnections, connectionsBeforeSwitching);
 
+    await tile(0).locator('.tile-screen').hover();
     await action(0, 'play').click();
     await waitFor(async () => {
       const counts = await consumerCounts(names);
@@ -188,7 +184,10 @@ async function consumerCounts(names) {
     });
     await action(0, 'focus').click();
     await waitVideo(0);
-    await waitFor(async () => (await consumerCounts(names))[1] === baseline[1]);
+    const first = baselineCapabilities.find(device => device.id === cameras[0].id);
+    const second = baselineCapabilities.find(device => device.id === cameras[1].id);
+    const sibling = first?.direct && first.group && first.group === second?.group;
+    await waitFor(async () => (await consumerCounts(names))[1] === baseline[1] + (sibling ? 0 : 1));
     await page.locator('#leave-focus').click();
     await waitVideo(1);
     assert.equal(await tile(0).locator('video').count(), 0);
@@ -200,9 +199,6 @@ async function consumerCounts(names) {
     await action(1, 'sound').click();
     assert.equal(await tile(0).locator('video').evaluate(video => video.muted), true);
     assert.equal(await tile(1).locator('video').evaluate(video => video.muted), false);
-    await page.locator('.view-settings summary').click();
-    await page.locator('#stream-policy').selectOption('keep');
-    await page.locator('.view-settings summary').click();
     const connectionsBeforeFullscreen = streamConnections;
     const screen = tile(0).locator('.tile-screen');
     const enterCursor = await screen.evaluate(node => getComputedStyle(node).cursor);

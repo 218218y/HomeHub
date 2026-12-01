@@ -1,4 +1,5 @@
 import { createMsePlayer, observeLiveFrames } from './mse-player.js';
+import { liveEngine, suspendLive } from './live-policy.js';
 import { attachZoom } from './video-zoom.js';
 import { bindMove, createArchive } from './camera-tools.js';
 import { checked } from './recording-player.js';
@@ -16,13 +17,15 @@ const storageKey = 'camera-hub.layout.v1';
 const columnOptions = new Set(['auto', '1', '2', '3', '4']);
 const streamTimeout = 22000;
 const policies = new Set(['balanced', 'keep', 'economy']);
-const defaultPreferences = () => ({ columns: 'auto', order: [], large: new Set(), policy: 'balanced', volume: 100,
+const engines = new Set(['go2rtc', 'xiaomi']);
+const defaultPreferences = () => ({ columns: 'auto', order: [], large: new Set(), policy: 'balanced', engine: 'go2rtc', volume: 100,
   resumeSelection: false, selected: new Set(), layouts: [] });
 const layoutLimit = 6;
 await browserState;
 const preferences = readPreferences();
 let order = [];
 let focusId;
+let focusControls = false;
 let soundId;
 let dragId;
 let fullscreenId;
@@ -102,25 +105,39 @@ function isArchived(camera) {
 }
 
 function isSuspended(camera) {
-  if (camera.id === archiveLiveId) return false;
-  if (isArchived(camera)) return true;
   const solo = devices.get(fullscreenId || focusId);
-  if (solo && usesNative(solo) && samePhysical(camera, solo) && camera !== solo) return true;
-  return preferences.policy !== 'keep' && (backgroundPaused || archiveGroup !== undefined || Boolean(solo && camera !== solo));
+  return suspendLive({
+    archiveOwner: camera.id === archiveLiveId,
+    archived: isArchived(camera),
+    conflictingDevice: Boolean(solo && camera !== solo && usesNative(solo) && samePhysical(camera, solo)),
+    policy: preferences.policy, background: backgroundPaused, reviewing: archiveGroup !== undefined,
+    otherControl: Boolean(focusControls && solo && camera !== solo),
+  });
 }
 
 function samePhysical(camera, other) {
   return camera.features?.group && camera.features.group === other.features?.group;
 }
 
+function wantsNative(camera) {
+  return preferences.engine === 'xiaomi' || (focusControls && focusId === camera.id);
+}
+
+function engineChoice(camera) {
+  return liveEngine({
+    preference: preferences.engine, control: focusControls && focusId === camera.id,
+    supported: Boolean(camera.features?.direct && (window.ManagedMediaSource || window.MediaSource)),
+    failed: camera.nativeFailed,
+    shared: [...devices.values()].some(other => other !== camera && samePhysical(camera, other)),
+  });
+}
+
 function usesNative(camera) {
-  const expanded = camera.id === (fullscreenId || focusId);
-  if (!camera.features?.direct || camera.nativeFailed || camera.useWebRTC || !(window.ManagedMediaSource || window.MediaSource)) return false;
-  if (expanded && camera.features.move) return true;
-  if (!camera.engineAuthorization) return false;
-  // A direct session owns the physical device. Keep multi-lens cameras on
-  // their existing focus path so two tiles do not compete for that session.
-  return ![...devices.values()].some(other => other !== camera && samePhysical(camera, other));
+  return engineChoice(camera).engine === 'xiaomi';
+}
+
+function engineNotice(camera) {
+  return ({ unsupported: ' · שיאומי לא נתמך', failed: ' · שיאומי לא זמין', shared: ' · מצלמה מרובת ערוצים' })[engineChoice(camera).reason] || '';
 }
 
 function readPreferences() {
@@ -131,6 +148,7 @@ function readPreferences() {
       order: Array.isArray(layout?.order) ? layout.order.filter(id => typeof id === 'string') : [],
       large: new Set(Array.isArray(layout?.large) ? layout.large : []),
       policy: policies.has(layout?.policy) ? layout.policy : 'balanced',
+      engine: engines.has(layout?.engine) ? layout.engine : 'go2rtc',
       volume: Number.isInteger(layout?.volume) && layout.volume >= 0 && layout.volume <= 100 ? layout.volume : 100,
       resumeSelection: layout?.resumeSelection === true,
       selected: new Set(Array.isArray(layout?.selected) ? layout.selected.filter(id => typeof id === 'string') : []),
@@ -157,6 +175,7 @@ function savePreferences() {
       order: order.length ? order.map(id => devices.get(id).layoutId) : preferences.order,
       large: Array.from(preferences.large),
       policy: preferences.policy,
+      engine: preferences.engine,
       volume: preferences.volume,
       resumeSelection: preferences.resumeSelection,
       selected: Array.from(preferences.selected),
@@ -194,6 +213,9 @@ function updateTile(camera) {
     : isArchived(camera) && wanted ? 'מושהה לצפייה בהקלטות'
     : isSuspended(camera) && wanted ? 'מושהה זמנית'
     : camera.autoplayBlocked ? 'לחצו לנגן כדי להתחיל צפייה' : camera.stalled ? 'ממתין לחידוש הווידאו…' : error || stateLabels[state];
+  const actualEngine = player ? (camera.native ? 'xiaomi' : 'go2rtc') : (usesNative(camera) ? 'xiaomi' : 'go2rtc');
+  card.dataset.engine = actualEngine;
+  camera.engineLabel.textContent = (actualEngine === 'xiaomi' ? 'Xiaomi' : 'go2rtc') + engineNotice(camera);
   const showPad = Boolean(camera.features?.move && usesNative(camera));
   if (camera.pad.hidden !== !showPad) {
     camera.pad.hidden = !showPad;
@@ -205,8 +227,8 @@ function updateTile(camera) {
   camera.caption.textContent = playing ? 'השהה' : 'נגן';
   icon(buttons.play, playing ? 'pause' : 'play');
   label(buttons.play, playing ? 'השהה' : 'נגן', name);
-  buttons.retry.hidden = !wanted || !error;
-  label(buttons.retry, 'נסה לנגן שוב', name);
+  buttons.retry.hidden = !wanted || (!error && !(wantsNative(camera) && camera.nativeFailed));
+  label(buttons.retry, wantsNative(camera) && camera.nativeFailed ? 'נסה שוב את מנוע שיאומי' : 'נסה לנגן שוב', name);
   const hasSound = soundId === camera.id;
   icon(buttons.sound, hasSound ? 'volume' : 'mute');
   label(buttons.sound, hasSound ? 'השתק' : 'הפעל שמע', name);
@@ -215,9 +237,10 @@ function updateTile(camera) {
   label(buttons.size, preferences.large.has(camera.layoutId) ? 'הקטן חלון' : 'הגדל חלון', name);
   icon(buttons.size, preferences.large.has(camera.layoutId) ? 'narrow' : 'widen');
   buttons.size.setAttribute('aria-pressed', String(preferences.large.has(camera.layoutId)));
-  label(buttons.focus, 'פתח מצלמה', name);
-  label(buttons.fullscreen, fullscreenId === camera.id ? 'צא ממסך מלא' : 'מסך מלא', name);
-  icon(buttons.fullscreen, fullscreenId === camera.id ? 'fullscreen-exit' : 'fullscreen');
+  label(buttons.focus, 'פתח מצלמה עם שליטה', name);
+  const enlarged = fullscreenId === camera.id || (focusId === camera.id && !focusControls);
+  label(buttons.fullscreen, enlarged ? 'צא ממסך מלא' : 'מסך מלא', name);
+  icon(buttons.fullscreen, enlarged ? 'fullscreen-exit' : 'fullscreen');
   if (player?.video) {
     player.video.muted = !hasSound;
     player.video.volume = preferences.volume / 100;
@@ -234,7 +257,7 @@ function updateToolbar() {
   byId('focus-previous').disabled = index <= 0;
   byId('focus-next').disabled = index < 0 || index >= order.length - 1;
   const focused = devices.get(focusId);
-  byId('retry-direct').hidden = !(focused?.features?.move && focused.nativeFailed);
+  byId('retry-direct').hidden = !(focused && wantsNative(focused) && focused.nativeFailed);
 }
 
 function isDisplayed(camera) {
@@ -310,17 +333,18 @@ function recoverPlayback(camera, player, failure) {
   }
   if (camera.native) {
     camera.nativeFailed = true;
+    camera.desiredNative = false;
     clearPlayback(camera, true);
     retryAfter(camera, 500);
     return;
   }
-  if (failure === 'engineAuthorization' && !camera.nativeFailed) {
-    camera.engineAuthorization = true;
-    if (usesNative(camera)) {
-      clearPlayback(camera, true);
-      retryAfter(camera, 500);
-      return;
-    }
+  if (failure === 'engineAuthorization') {
+    clearPlayback(camera, true);
+    camera.recoveryBlocked = true;
+    camera.error = 'go2rtc דורש אימות חשבון Xiaomi. אפשר לנסות את מנוע שיאומי באמצעות פתח או בהגדרות.';
+    updateTile(camera);
+    reconcile();
+    return;
   }
   if (!mount && failure === 'format' && !camera.useWebRTC && window.RTCPeerConnection) {
     camera.useWebRTC = true;
@@ -405,7 +429,8 @@ function loadPlayer() {
 async function mountPlayback(camera) {
   camera.mounting = true;
   try {
-    const Mse = (mount || !camera.useWebRTC) && (window.ManagedMediaSource || window.MediaSource);
+    const native = usesNative(camera);
+    const Mse = (native || mount || !camera.useWebRTC) && (window.ManagedMediaSource || window.MediaSource);
     if (mount && !Mse) {
       camera.wanted = false;
       camera.error = 'הדפדפן אינו תומך בנגן הווידאו דרך הרשת.';
@@ -413,19 +438,20 @@ async function mountPlayback(camera) {
       return;
     }
     if (!Mse) await loadPlayer();
-    if (devices.get(camera.id) !== camera || !canStartPlayback(camera)) return;
-    const native = usesNative(camera);
+    if (devices.get(camera.id) !== camera || !canStartPlayback(camera) || native !== usesNative(camera)) return;
     const url = mount + (native ? '/api/devices/' + camera.id + '/session?view=' + camera.owner : '/stream?id=' + camera.id);
     const recover = failure => recoverPlayback(camera, player, failure);
     const player = camera.player = Mse
       ? createMsePlayer(Mse, camera.layer, url, () => isDisplayed(camera), recover, native)
       : document.createElement('camera-stream');
     camera.native = native;
+    camera.desiredNative = native;
     if (!Mse) {
       player.mode = 'webrtc';
       player.pcConfig.iceServers = [];
       player.visibilityCheck = false;
       player.DISCONNECT_TIMEOUT = 0;
+      player.resume = () => { if (player.video.paused) player.play(); };
       camera.layer.append(player);
       player.video.controls = false;
       player.video.muted = true;
@@ -465,6 +491,11 @@ async function mountPlayback(camera) {
     };
     camera.stopWatchingFrames = observeLiveFrames(video,
       () => camera.player === player && !camera.archivePaused && isDisplayed(camera), whenPlaying, whenStalled);
+    video.addEventListener('homehub-auto-muted', () => {
+      if (camera.player !== player || soundId !== camera.id) return;
+      soundId = undefined;
+      updateTile(camera);
+    });
     video.addEventListener('homehub-play-blocked', () => {
       if (camera.player !== player) return;
       camera.autoplayBlocked = true;
@@ -517,9 +548,9 @@ function setWanted(camera, wanted, retry = false) {
     camera.networkWarning = undefined;
     camera.error = undefined;
     if (!wanted) {
-      camera.engineAuthorization = false;
       camera.nativeFailed = false;
       camera.useWebRTC = false;
+      camera.desiredNative = usesNative(camera);
       if (soundId === camera.id) soundId = undefined;
       camera.preview?.remove();
       camera.preview = undefined;
@@ -529,7 +560,7 @@ function setWanted(camera, wanted, retry = false) {
   updateTile(camera);
 }
 
-function setFocus(id) {
+function setFocus(id, controls = true) {
   const previous = focusId;
   const leaving = devices.get(previous);
   if (previous !== id && leaving?.focusAutoplay) {
@@ -537,16 +568,18 @@ function setFocus(id) {
     setWanted(leaving, false);
   }
   focusId = id;
+  focusControls = Boolean(id && controls);
   if (id) {
     const camera = devices.get(id);
-    camera.nativeFailed = false;
+    if (focusControls && camera.nativeFailed) camera.nativeFailed = false;
     if (!camera.wanted) camera.focusAutoplay = true;
     setWanted(camera, true);
   }
   byId('focus-bar').hidden = !id;
   byId('reorder-hint').hidden = !editing || !!id;
   grid.classList.toggle('is-focused', !!id);
-  renderOrder();
+  grid.classList.toggle('has-control-focus', focusControls);
+  for (const camera of devices.values()) camera.card.hidden = Boolean(id && camera.id !== id);
   syncPresentation();
   if (id) {
     byId('leave-focus').focus({ preventScroll: true });
@@ -558,7 +591,18 @@ function setFocus(id) {
 
 function syncPresentation() {
   for (const camera of devices.values()) {
-    if (!camera.player || camera.native === usesNative(camera)) continue;
+    const desired = usesNative(camera);
+    if (camera.desiredNative !== desired) {
+      camera.desiredNative = desired;
+      camera.locating?.abort();
+      camera.locating = undefined;
+      clearTimeout(camera.retryTimer);
+      camera.retryTimer = undefined;
+      camera.recoveryBlocked = false;
+      camera.retries = 0;
+      camera.error = undefined;
+    }
+    if (!camera.player || camera.native === desired) continue;
     if (camera.wanted) holdLastFrame(camera);
     clearPlayback(camera, true);
   }
@@ -566,17 +610,21 @@ function syncPresentation() {
 }
 
 async function toggleFullscreen(camera) {
+  if (document.fullscreenElement) {
+    await document.exitFullscreen().catch(() => {});
+    return;
+  }
+  if (!document.fullscreenEnabled) {
+    if (focusId === camera.id && focusControls) return;
+    setFocus(focusId === camera.id ? undefined : camera.id, false);
+    return;
+  }
   try {
-    if (document.fullscreenElement) {
-      await document.exitFullscreen();
-    } else {
-      if (focusId !== camera.id) camera.nativeFailed = false;
-      await camera.card.requestFullscreen();
-      setWanted(camera, true);
-      reconcile();
-    }
+    await camera.card.requestFullscreen();
+    setWanted(camera, true);
+    reconcile();
   } catch {
-    setFocus(camera.id);
+    if (focusId !== camera.id || !focusControls) setFocus(focusId === camera.id ? undefined : camera.id, false);
   }
 }
 
@@ -637,26 +685,51 @@ byId('camera-edit-form').addEventListener('submit', async event => {
   } finally { save.disabled = false; }
 });
 
+function bindPlaybackActivity(screen) {
+  let timer;
+  let lastX, lastY;
+  const hide = () => {
+    clearTimeout(timer);
+    screen.classList.remove('playback-active');
+  };
+  const reveal = () => {
+    clearTimeout(timer);
+    screen.classList.add('playback-active');
+    timer = setTimeout(hide, 2500);
+  };
+  screen.addEventListener('pointerenter', reveal);
+  screen.addEventListener('pointermove', event => {
+    if (event.clientX === lastX && event.clientY === lastY) return;
+    lastX = event.clientX;
+    lastY = event.clientY;
+    reveal();
+  });
+  screen.addEventListener('pointerleave', hide);
+  screen.addEventListener('pointerdown', reveal);
+}
+
 function buildCard(id, name, layoutId, presentation) {
   const card = template.content.firstElementChild.cloneNode(true);
   const camera = {
     id, layoutId, sourceName: name.replaceAll('_', ' '), card, wanted: preferences.resumeSelection && preferences.selected.has(layoutId),
     live: false, inView: false, player: null, retries: 0,
-    owner: crypto.randomUUID(),
+    owner: crypto.randomUUID(), desiredNative: false,
     pad: card.querySelector('.ptz-controls'),
     layer: card.querySelector('.video-layer'),
     status: card.querySelector('.status-text'),
+    engineLabel: card.querySelector('.engine-label'),
     caption: card.querySelector('.playback-caption'),
     buttons: Object.fromEntries(Array.from(card.querySelectorAll('[data-action]'), button => [button.dataset.action, button])),
   };
   card.dataset.id = id;
   setPresentation(camera, presentation);
-  if (!document.fullscreenEnabled) camera.buttons.fullscreen.hidden = true;
   const { buttons } = camera;
   buttons.edit.addEventListener('click', () => editPresentation(camera));
   buttons.retry.addEventListener('click', () => {
+    camera.nativeFailed = false;
+    camera.useWebRTC = false;
     setWanted(camera, true, true);
-    reconcile();
+    syncPresentation();
   });
   buttons.play.addEventListener('click', event => {
     if (event.detail > 1) return;
@@ -674,14 +747,13 @@ function buildCard(id, name, layoutId, presentation) {
   });
   const screen = camera.layer.parentElement;
   camera.zoom = attachZoom(screen, camera.layer, () => camera.zoomEnabled && camera.live);
-  if (document.fullscreenEnabled) {
-    screen.classList.add('fullscreen-gesture');
-    screen.addEventListener('dblclick', event => {
-      if (event.target.closest('button, .ptz-controls')) return;
-      event.preventDefault();
-      void toggleFullscreen(camera);
-    });
-  }
+  bindPlaybackActivity(screen);
+  screen.classList.add('fullscreen-gesture');
+  screen.addEventListener('dblclick', event => {
+    if (event.target.closest('button, .ptz-controls')) return;
+    event.preventDefault();
+    void toggleFullscreen(camera);
+  });
   buttons.sound.addEventListener('click', () => {
     const previous = devices.get(soundId);
     soundId = soundId === id ? undefined : id;
@@ -694,11 +766,10 @@ function buildCard(id, name, layoutId, presentation) {
     savePreferences();
     updateTile(camera);
   });
-  buttons.focus.addEventListener('click', () => setFocus(focusId === id ? undefined : id));
+  buttons.focus.addEventListener('click', () => setFocus(focusId === id && focusControls ? undefined : id));
   buttons.fullscreen.addEventListener('click', () => void toggleFullscreen(camera));
   bindMove(camera);
   buttons.archive.addEventListener('click', () => {
-    if (fullscreenId === id && focusId !== id) setFocus(id);
     void archive.open(camera);
   });
   buttons.previous.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) - 1]));
@@ -737,7 +808,7 @@ function buildCard(id, name, layoutId, presentation) {
 
 function renderOrder() {
   const rooms = new Map();
-  const groupRooms = !focusId && !editing && order.some(id => devices.get(id).room);
+  const groupRooms = !editing && order.some(id => devices.get(id).room);
   const rows = [];
   grid.querySelectorAll('.camera-room-heading').forEach(heading => heading.remove());
   order.forEach((id, index) => {
@@ -864,6 +935,16 @@ async function refreshCatalog() {
 byId('columns').value = preferences.columns;
 grid.dataset.columns = preferences.columns;
 byId('stream-policy').value = preferences.policy;
+byId('live-engine').value = preferences.engine;
+byId('live-engine').addEventListener('change', event => {
+  if (!engines.has(event.target.value)) return;
+  preferences.engine = event.target.value;
+  if (preferences.engine === 'xiaomi') {
+    for (const camera of devices.values()) camera.nativeFailed = false;
+  }
+  savePreferences();
+  syncPresentation();
+});
 byId('live-volume').value = preferences.volume;
 byId('resume-selection').checked = preferences.resumeSelection;
 byId('resume-selection').addEventListener('change', event => {
@@ -1001,8 +1082,8 @@ byId('stop-all').addEventListener('click', () => {
   reconcile();
 });
 byId('leave-focus').addEventListener('click', () => setFocus(undefined));
-byId('focus-previous').addEventListener('click', () => setFocus(order[order.indexOf(focusId) - 1]));
-byId('focus-next').addEventListener('click', () => setFocus(order[order.indexOf(focusId) + 1]));
+byId('focus-previous').addEventListener('click', () => setFocus(order[order.indexOf(focusId) - 1], focusControls));
+byId('focus-next').addEventListener('click', () => setFocus(order[order.indexOf(focusId) + 1], focusControls));
 byId('retry-direct').addEventListener('click', () => {
   const camera = devices.get(focusId);
   if (!camera) return;

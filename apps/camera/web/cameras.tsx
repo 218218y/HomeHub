@@ -37,11 +37,16 @@ export function LiveWorkspace() {
             <svg aria-hidden="true"><use href="/assets/icons.svg#settings" /></svg>
           </summary>
           <div className="view-options">
+            <label htmlFor="live-engine">מנוע צפייה חיה</label>
+            <select id="live-engine">
+              <option value="go2rtc">go2rtc – צפייה מהירה</option>
+              <option value="xiaomi">Xiaomi – צפייה ושליטה</option>
+            </select>
             <label htmlFor="stream-policy">שידורים ברקע</label>
             <select id="stream-policy">
-              <option value="balanced">חיסכון במיקוד ובהקלטות</option>
+              <option value="balanced">שמירה בהגדלה, חיסכון בהקלטות</option>
               <option value="keep">שמירה על שידורים פתוחים</option>
-              <option value="economy">השהיה גם אחרי דקה ברקע</option>
+              <option value="economy">חיסכון במיקוד ואחרי דקה ברקע</option>
             </select>
             <label htmlFor="live-volume">עוצמת שמע חי</label>
             <input id="live-volume" type="range" min="0" max="100" defaultValue="100" />
@@ -184,7 +189,7 @@ export function LiveWorkspace() {
       </div>
       <div className="tile-screen">
         <div className="video-layer"></div>
-        <div className="tile-screen-status"><span className="status-dot"></span><span className="status-text"></span></div>
+        <div className="tile-screen-status"><span className="status-dot"></span><span className="status-text"></span><span className="engine-label" dir="auto"></span></div>
         <button type="button" className="open-camera" data-action="focus"><svg aria-hidden="true"><use href="/assets/icons.svg#focus" /></svg>פתח</button>
         <div className="playback">
           <button type="button" className="play-control" data-action="play"><svg aria-hidden="true"><use href="/assets/icons.svg#play" /></svg></button>

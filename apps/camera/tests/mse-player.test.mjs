@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createMsePlayer, observeLiveFrames } from '../public/mse-player.js';
 
-function fixture(t) {
+function fixture(t, { visible = () => true, userAgent = "Chromium" } = {}) {
   const video = Object.assign(new EventTarget(), {
     paused: true, currentTime: 6, buffered: { length: 1, start: () => 0, end: () => 8 },
     play: async () => {}, pause() {}, load() {}, remove() {}, removeAttribute() {},
@@ -24,6 +24,7 @@ function fixture(t) {
   class Source extends EventTarget {
     constructor() { super(); media = this; this.readyState = 'open'; }
     addSourceBuffer() { return buffer; }
+    setLiveSeekableRange(start, end) { this.range = [start, end]; }
     static isTypeSupported() { return true; }
   }
   class Socket extends EventTarget {
@@ -34,7 +35,7 @@ function fixture(t) {
     frame(data) { this.dispatchEvent(new MessageEvent('message', { data })); }
   }
   const saved = new Map();
-  for (const [key, value] of Object.entries({ document: { createElement: () => video }, window: { ManagedMediaSource: Source },
+  for (const [key, value] of Object.entries({ document: { createElement: () => video }, window: { ManagedMediaSource: Source, navigator: { userAgent } },
     location: new URL('http://127.0.0.1/'), WebSocket: Socket })) {
     saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
     Object.defineProperty(globalThis, key, { configurable: true, value });
@@ -46,10 +47,10 @@ function fixture(t) {
     }
   });
   const failures = [];
-  const player = createMsePlayer(Source, { append() {} }, '/stream', () => true, reason => failures.push(reason));
+  const player = createMsePlayer(Source, { append() {} }, '/stream', visible, reason => failures.push(reason));
   media.dispatchEvent(new Event('sourceopen'));
   socket.frame(JSON.stringify({ type: 'mse', value: 'video/mp4' }));
-  return { player, video, buffer, socket, ops, failures, quota: value => { quota = value; } };
+  return { player, video, buffer, socket, media, ops, failures, quota: value => { quota = value; } };
 }
 
 test('the live buffer keeps media in order and retries mixed chunks only after eviction completes', t => {
@@ -115,4 +116,52 @@ test('real frame callbacks establish playback and callbacks after disposal are i
   assert.equal(cancelled, 41);
   current(103, { mediaTime: 5 });
   assert.equal(presented, 1);
+});
+
+
+test('moderate go2rtc drift is corrected by playback rate, not a seek or a new connection', t => {
+  let visible = true;
+  const { player, video, buffer, socket, media, failures } = fixture(t, { visible: () => visible });
+  video.paused = false;
+  video.currentTime = 5.5;
+  socket.frame(Uint8Array.of(1).buffer);
+  assert.equal(video.currentTime, 5.5);
+  assert.equal(video.playbackRate, 1.1);
+  assert.deepEqual(media.range, [0, 8]);
+  visible = false;
+  buffer.done();
+  assert.equal(video.playbackRate, 1);
+  video.currentTime = 1;
+  visible = true;
+  player.resume();
+  assert.equal(video.currentTime, 7.35);
+  assert.equal(video.playbackRate, 1);
+  assert.deepEqual(failures, []);
+  assert.equal(socket.closed, undefined);
+  player.ondisconnect();
+});
+
+test('a gap is recovered near the live edge without repeatedly seeking at the buffered end', t => {
+  const { player, video, buffer, socket } = fixture(t);
+  video.paused = false;
+  video.buffered = { length: 2, start: i => [0, 5][i], end: i => [2, 8][i] };
+  video.currentTime = 3;
+  socket.frame(Uint8Array.of(1).buffer);
+  assert.equal(video.currentTime, 7.35);
+  video.currentTime = 8;
+  buffer.done();
+  player.resume();
+  assert.equal(video.currentTime, 8);
+  player.ondisconnect();
+});
+
+test('WebKit avoids playback-rate changes', t => {
+  const { player, video, socket } = fixture(t, { userAgent: 'AppleWebKit Safari' });
+  video.paused = false;
+  video.playbackRate = 1;
+  video.currentTime = 5.5;
+  socket.frame(Uint8Array.of(1).buffer);
+  assert.equal(video.currentTime, 5.5);
+  assert.equal(video.playbackRate, 1);
+  player.ondisconnect();
 });

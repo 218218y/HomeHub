@@ -81,6 +81,7 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
   let pendingBytes = 0;
   let retryBatch;
   const margin = direct ? 0.24 : liveMargin;
+  const webkit = /AppleWebKit/.test(window.navigator?.userAgent ?? '') && !/(Chrome|Chromium|Edg|OPR)/.test(window.navigator?.userAgent ?? '');
 
   function ondisconnect() {
     if (closed) return;
@@ -91,6 +92,7 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
     pendingBytes = 0;
     retryBatch = undefined;
     sourceBuffer = undefined;
+    video.playbackRate = 1;
     video.pause();
     video.srcObject = null;
     video.removeAttribute('src');
@@ -107,7 +109,15 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
 
   function play() {
     void video.play().catch(error => {
-      if (!closed && error.name === 'NotAllowedError') video.dispatchEvent(new Event('homehub-play-blocked'));
+      if (closed || error.name !== 'NotAllowedError') return;
+      // Match the upstream player's autoplay recovery without losing video.
+      if (!video.muted) {
+        video.muted = true;
+        video.dispatchEvent(new Event('homehub-auto-muted'));
+        void video.play().catch(retryError => {
+          if (!closed && retryError.name === 'NotAllowedError') video.dispatchEvent(new Event('homehub-play-blocked'));
+        });
+      } else video.dispatchEvent(new Event('homehub-play-blocked'));
     });
   }
 
@@ -146,13 +156,31 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
         const start = ranges.start(latest);
         const time = video.currentTime;
         const onscreen = visible();
-        // Do not chase the live edge in the background or interrupt an in-flight seek.
+        const gap = end - time;
+        let inRange = false;
+        for (let index = 0; index < ranges.length; index++) {
+          // At the live edge the next fragment can extend the same range.
+          if (time >= ranges.start(index) && time <= ranges.end(index)) {
+            inRange = true;
+            break;
+          }
+        }
+        // Like go2rtc 1.10, advertise the actual buffered window and recover
+        // gently from drift. Keep the bridge's low-latency policy unchanged.
+        if (!direct) media.setLiveSeekableRange?.(ranges.start(0), end);
         if (onscreen && !video.seeking && (desiredAlignment || performance.now() - lastSeek >= seekInterval)) {
-          if (end - start >= margin && (time < start || time > end || end - time > maxLatency)) {
+          const seek = !inRange || gap > (direct ? maxLatency : webkit ? 5 : 8) || (desiredAlignment && gap > maxLatency);
+          if (seek && end - start >= margin) {
             video.currentTime = Math.max(start, end - margin);
+            video.playbackRate = 1;
             lastSeek = performance.now();
           }
-          desiredAlignment = false;
+          if (end - start >= margin) desiredAlignment = false;
+        }
+        if (!direct && !webkit) {
+          const lag = end - video.currentTime;
+          if (!onscreen || video.paused || video.seeking || lag < 1) video.playbackRate = 1;
+          else if (lag > 2) video.playbackRate = 1.1;
         }
       }
       if (!retryBatch && evict(ranges, bufferSeconds, 2)) return;
@@ -186,6 +214,7 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
     if (sourceBuffer || !type) throw new Error('Missing video format');
     if (!Source.isTypeSupported(type)) throw new DOMException('Unsupported camera format', 'NotSupportedError');
     sourceBuffer = media.addSourceBuffer(type);
+    sourceBuffer.mode = 'segments';
     sourceBuffer.addEventListener('updateend', drain, options);
     sourceBuffer.addEventListener('error', () => fail('mediaBuffer'), options);
   }

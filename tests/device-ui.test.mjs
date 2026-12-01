@@ -11,6 +11,7 @@ import test from 'node:test';
 import { mountedHtml } from '../platform/gateway-proxy.mjs';
 import { testCertificate } from './tls-fixture.mjs';
 import { testWorkspace } from './workspace.mjs';
+import { exerciseCameraPlayback } from './camera-playback-fixture.mjs';
 
 const run = promisify(execFile);
 const deviceId = 'a'.repeat(24);
@@ -385,7 +386,7 @@ test('the Camera React shell preserves the live workspace, recording navigation 
     const path = new URL(req.url, 'http://127.0.0.1').pathname.slice(mount.length);
     if (path === '/api/cameras' || path === '/api/device-capabilities') {
       const value = path === '/api/cameras' ? { cameras } : { devices: cameras.map(({ id }) => ({ id, recordings: true,
-        ...(id === deviceId && { direct: true, group: 'fixture-single' }) })) };
+        ...(id === deviceId && { direct: true, move: true, group: 'fixture-single' }) })) };
       return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
     }
     if (path === '/assets/runtime.js') return res.writeHead(200, { 'Content-Type': types.js })
@@ -426,10 +427,19 @@ test('the Camera React shell preserves the live workspace, recording navigation 
     engineAttempts.push(new URL(socket.url()).searchParams.get('id'));
     socket.onMessage(() => socket.send(JSON.stringify({ type: 'error', value: 'mse: streams: 401 Unauthorized' })));
   });
-  const directAttempt = page.waitForRequest(request => new URL(request.url()).pathname === `${mount}/api/devices/${deviceId}/session`);
-  await cards.filter({ hasText: 'שער צפוני' }).locator('[data-action=play]').click();
-  assert.equal((await directAttempt).method(), 'GET');
+  const directRequests = [];
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === `${mount}/api/devices/${deviceId}/session`) directRequests.push(request);
+  });
+  const motorTile = cards.filter({ hasText: 'שער צפוני' });
+  await motorTile.locator('[data-action=play]').click();
+  await motorTile.getByText('go2rtc דורש אימות חשבון Xiaomi.', { exact: false }).waitFor();
   assert.deepEqual(engineAttempts, [deviceId]);
+  assert.equal(directRequests.length, 0);
+  const directAttempt = page.waitForRequest(request => new URL(request.url()).pathname === `${mount}/api/devices/${deviceId}/session`);
+  await motorTile.locator('[data-action=focus]').click();
+  assert.equal((await directAttempt).method(), 'GET');
+  await page.locator('#leave-focus').click();
   await page.locator('#stop-all').click();
   await page.locator('#stop-all:disabled').waitFor();
   await page.locator('.view-settings summary').click();
@@ -450,6 +460,7 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   await page.locator('#leave-focus').click();
   await cards.nth(1).waitFor();
   assert.equal(await page.locator('#stop-all').isDisabled(), true);
+  await exerciseCameraPlayback(page, mount, deviceId, cameras[1].id);
   await page.getByRole('link', { name: 'הקלטות', exact: true }).click();
   await page.getByRole('heading', { name: 'הקלטות מצלמות' }).waitFor();
   await page.locator('#review-camera:enabled').waitFor();
