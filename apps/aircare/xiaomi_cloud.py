@@ -1,4 +1,4 @@
-"""Xiaomi Home QR sign-in and read-only inventory.
+"""Xiaomi Home password / QR sign-in and read-only inventory.
 
 Adapted from Xiaomi-cloud-tokens-extractor v1.5.1 (MIT), copyright Piotr Machowski.
 The legacy cloud wrapping is required by Xiaomi; the transport is verified TLS.
@@ -12,8 +12,9 @@ import re
 import secrets
 import ssl
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from time import time
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urljoin
 
 import httpx
 from cryptography.hazmat.decrepit.ciphers.algorithms import ARC4
@@ -24,6 +25,7 @@ REGIONS = frozenset({"cn", "de", "us", "ru", "tw", "sg", "in", "i2"})
 ACCOUNT = "https://account.xiaomi.com"
 STS = "https://sts.api.io.mi.com/sts"
 AGENT = "Android APP/com.xiaomi.mihome APPV/10.5.201"
+JPEG_MAGIC = b"\xff\xd8\xff"
 QR_MAGIC = b"\x89PNG\r\n\x1a\n"
 COOKIE = re.compile(r"[A-Za-z0-9_+/=.%~:-]{1,2048}\Z")
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -31,13 +33,15 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 
 class CloudError(Exception):
-    def __init__(self, code, *, stage=None, status=None, target=None, response_type=None):
+    def __init__(self, code, *, stage=None, status=None, target=None, response_type=None, via_netfree=False, occurred_at=None):
         super().__init__(code)
         self.code = code
         self.stage = stage
         self.status = status
         self.target = target
         self.response_type = response_type
+        self.via_netfree = via_netfree
+        self.occurred_at = occurred_at
 
 
 @dataclass(frozen=True)
@@ -46,6 +50,17 @@ class Login:
     poll: str = field(repr=False)
     seconds: int
     cookies: httpx.Cookies = field(default_factory=httpx.Cookies, repr=False)
+
+
+@dataclass
+class PasswordLogin:
+    username: str = field(repr=False)
+    password_hash: str = field(repr=False)
+    cookies: httpx.Cookies = field(default_factory=httpx.Cookies, repr=False)
+    sign: str = field(default="", repr=False)
+    captcha: bytes | None = field(default=None, repr=False)
+    captcha_type: str | None = None
+    challenge: int = 0
 
 
 @dataclass(frozen=True)
@@ -73,7 +88,8 @@ def checked_url(value, kind):
         raise CloudError("xiaomiProtocol") from None
     rules = {"qr": (r"(?:[a-z0-9-]+\.)?account\.xiaomi\.com", "/pass/qr/login"),
              "poll": (r"(?:[a-z0-9-]+\.)?lp\.account\.xiaomi\.com", "/lp/s"),
-             "callback": (r"sts\.api\.io\.mi\.com", "/sts")}
+             "callback": (r"sts\.api\.io\.mi\.com", "/sts"),
+             "captcha": (r"account\.xiaomi\.com", "/pass/getCode")}
     pattern, path = rules[kind]
     if parsed.scheme != "https" or parsed.netloc.lower() != host or not re.fullmatch(pattern, host) or parsed.path != path or parsed.fragment:
         raise CloudError("xiaomiProtocol")
@@ -171,14 +187,18 @@ class XiaomiCloud:
                         # cookie is sufficient, and the target is never followed.
                         return b"", result.cookies
                     if status != 200:
-                        codes = {401: "xiaomiAuthorization", 403: "xiaomiAuthorization", 429: "xiaomiRateLimit",
+                        codes = {401: "xiaomiAuthorization", 403: "xiaomiForbidden", 429: "xiaomiRateLimit",
                                  408: "xiaomiTransport", 500: "xiaomiTransport", 502: "xiaomiTransport",
                                  503: "xiaomiTransport", 504: "xiaomiTransport", 418: "xiaomiRequestRejected"}
-                        filtered = status in {403, 418} and uses_netfree(result)
+                        # A filtering CA identifies the TLS route, not the source
+                        # of a 403. Preserve the evidence independently of the error.
+                        via_netfree = uses_netfree(result)
+                        occurred_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
                         endpoint = urlsplit(url)
-                        raise CloudError("xiaomiNetFree" if filtered else codes.get(status, "xiaomiUnavailable"),
-                                         stage=stage, status=status, target=f"{endpoint.hostname}{endpoint.path}",
-                                         response_type=await rejection_type(result) if status in {403, 418} else None)
+                        response_type = await rejection_type(result) if status in {403, 418} else None
+                        code = "xiaomiNetFree" if status == 418 and via_netfree else codes.get(status, "xiaomiUnavailable")
+                        raise CloudError(code, stage=stage, status=status, target=f"{endpoint.hostname}{endpoint.path}",
+                                         response_type=response_type, via_netfree=via_netfree, occurred_at=occurred_at)
                     body = bytearray()
                     async for chunk in result.aiter_bytes(16384):
                         body += chunk
@@ -210,6 +230,63 @@ class XiaomiCloud:
             raise CloudError("xiaomiProtocol")
         return Login(qr, checked_url(reply.get("lp"), "poll"), min(seconds, 300), jar)
 
+    @staticmethod
+    def password_session(username, password):
+        # Xiaomi's legacy serviceLoginAuth2 requires an uppercase MD5 digest.
+        # It is a password-equivalent secret, kept only in this short-lived flow.
+        login = PasswordLogin(username, hashlib.md5(password.encode("utf-8")).hexdigest().upper())
+        device = "".join(secrets.choice("abcdefghijklmnopqrstuvwxyz") for _ in range(6))
+        for domain in ("xiaomi.com", "mi.com"):
+            login.cookies.set("sdkVersion", "accountsdk-18.8.15", domain=domain)
+            login.cookies.set("deviceId", device, domain=domain)
+        return login
+
+    async def begin_password(self, login):
+        initial = httpx.Cookies(login.cookies)
+        initial.set("userId", login.username, domain="account.xiaomi.com")
+        body, cookies = await self.request("GET", ACCOUNT + "/pass/serviceLogin", stage="password", limit=65536,
+            jar=initial, params={"sid": "xiaomiio", "_json": "true"},
+            headers={"User-Agent": AGENT, "Content-Type": "application/x-www-form-urlencoded"})
+        login.cookies.update(cookies)
+        reply = parse_object(body)
+        sign = reply.get("_sign")
+        if not isinstance(sign, str) or not sign or len(sign) > 2048:
+            raise CloudError("xiaomiAuthorization", stage="password")
+        login.sign = sign
+        return await self.submit_password(login)
+
+    async def submit_password(self, login, captcha=None):
+        login.captcha = None
+        login.captcha_type = None
+        fields = {"sid": "xiaomiio", "hash": login.password_hash, "callback": STS,
+                  "qs": "%3Fsid%3Dxiaomiio%26_json%3Dtrue", "user": login.username,
+                  "_sign": login.sign, "_json": "true"}
+        if captcha is not None:
+            fields["captCode"] = captcha
+        body, _ = await self.request("POST", ACCOUNT + "/pass/serviceLoginAuth2", stage="password", limit=65536,
+            jar=login.cookies, params=fields, headers={"User-Agent": AGENT, "Content-Type": "application/x-www-form-urlencoded"})
+        reply = parse_object(body)
+        if reply.get("captchaUrl"):
+            if login.challenge >= 4:
+                raise CloudError("xiaomiCaptchaLimit", stage="captcha")
+            value = reply["captchaUrl"]
+            if not isinstance(value, str):
+                raise CloudError("xiaomiProtocol", stage="captcha")
+            url = checked_url(urljoin(ACCOUNT, value), "captcha")
+            image, _ = await self.request("GET", url, stage="captcha", limit=262144, jar=login.cookies,
+                                          headers={"User-Agent": AGENT})
+            kind = "image/png" if image.startswith(QR_MAGIC) else "image/jpeg" if image.startswith(JPEG_MAGIC) else None
+            if kind is None:
+                raise CloudError("xiaomiCaptchaImage", stage="captcha")
+            login.captcha, login.captcha_type = image, kind
+            login.challenge += 1
+            return None
+        if reply.get("code") == 87001:
+            raise CloudError("xiaomiCaptchaInvalid", stage="captcha")
+        if reply.get("notificationUrl"):
+            raise CloudError("xiaomiVerification", stage="password")
+        return await self.finish_account(reply, jar=login.cookies)
+
     async def confirm(self, login):
         try:
             body, _ = await self.request("GET", login.poll, stage="approval", timeout=10, limit=65536, jar=login.cookies)
@@ -221,6 +298,9 @@ class XiaomiCloud:
         # Xiaomi may require verification from its own account interface.
         if reply.get("notificationUrl") or reply.get("captchaUrl"):
             raise CloudError("xiaomiVerification")
+        return await self.finish_account(reply)
+
+    async def finish_account(self, reply, jar=None):
         user = numeric(reply.get("userId"))
         security = reply.get("ssecurity")
         if not user or not isinstance(security, str) or len(security) > 128:
@@ -230,8 +310,8 @@ class XiaomiCloud:
                 raise ValueError()
         except ValueError:
             raise CloudError("xiaomiProtocol") from None
-        _, cookies = await self.request("GET", checked_url(reply.get("location"), "callback"), stage="handshake", limit=65536,
-                                        headers={"Content-Type": "application/x-www-form-urlencoded"})
+        _, cookies = await self.request("GET", checked_url(reply.get("location"), "callback"), stage="handshake", limit=65536, jar=jar,
+                                        headers={"User-Agent": AGENT, "Content-Type": "application/x-www-form-urlencoded"})
         try:
             token = cookies.get("serviceToken")
         except httpx.CookieConflict:

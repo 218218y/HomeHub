@@ -39,10 +39,15 @@ class Flow:
     region: str
     id: str = field(default_factory=lambda: token_hex(16))
     phase: str = "starting"
+    method: str = "qr"
+    password_login: object = field(default=None, repr=False)
     error: str | None = None
     error_stage: str | None = None
     error_status: int | None = None
     error_target: str | None = None
+    error_response_type: str | None = None
+    error_via_netfree: bool = False
+    error_at: str | None = None
     expires: float | None = None
     account: object = field(default=None, repr=False)
     login: object = field(default=None, repr=False)
@@ -53,8 +58,10 @@ class Flow:
     expiry: asyncio.Task | None = field(default=None, repr=False)
 
     def public(self, devices):
-        return {"id": self.id, "phase": self.phase, "error": self.error, "errorStage": self.error_stage,
-                "errorStatus": self.error_status, "errorTarget": self.error_target, "restricted": self.restricted,
+        return {"id": self.id, "phase": self.phase, "error": self.error, "errorStage": self.error_stage, "method": self.method,
+                "challenge": self.password_login.challenge if self.phase == "captcha" and self.password_login else None,
+                "errorStatus": self.error_status, "errorTarget": self.error_target, "errorResponseType": self.error_response_type,
+                "errorViaNetFree": self.error_via_netfree, "errorAt": self.error_at, "restricted": self.restricted,
                 "seconds": max(0, int(self.expires - monotonic())) if self.phase == "qr" and self.expires else None,
                 "devices": [entry.public(devices) for entry in self.catalog.values()] if self.phase in {"ready", "importing", "done"} else [],
                 "results": self.results.copy()}
@@ -96,12 +103,17 @@ class XiaomiImport:
             raise CloudError("xiaomiNoAttempt")
         return self.flow
 
-    def start(self, region):
+    def start(self, region, *, username=None, password=None):
         if self.flow is not None or monotonic() < self.next_start:
             raise CloudError("xiaomiBusy")
         self.next_start = monotonic() + self.cooldown
         flow = self.flow = Flow(region)
-        flow.job = asyncio.create_task(self.sign_in(flow))
+        if username is not None and password is not None:
+            flow.method = "password"
+            flow.password_login = self.cloud.password_session(username, password)
+            flow.job = asyncio.create_task(self.password_sign_in(flow))
+        else:
+            flow.job = asyncio.create_task(self.sign_in(flow))
         flow.expiry = asyncio.create_task(self.expire(flow))
         return flow
 
@@ -117,17 +129,20 @@ class XiaomiImport:
         flow.phase, flow.error = "failed", code
         flow.error_stage = stage
         flow.error_status, flow.error_target = None, None
-        flow.login, flow.account = None, None
+        flow.error_response_type, flow.error_via_netfree, flow.error_at = None, False, None
+        flow.login, flow.account, flow.password_login = None, None, None
         flow.catalog.clear()
 
     def cloud_failure(self, flow, error, stage):
         stage = error.stage or stage
         if error.code == "xiaomiRateLimit":
             self.next_start = max(self.next_start, monotonic() + 60)
-        LOG.warning("AirCare Xiaomi connection stage=%s reason=%s status=%s endpoint=%s response=%s",
-                    stage, error.code, error.status or "none", error.target or "none", error.response_type or "none")
+        LOG.warning("AirCare Xiaomi connection stage=%s reason=%s status=%s endpoint=%s response=%s netfree_tls=%s at=%s",
+                    stage, error.code, error.status or "none", error.target or "none", error.response_type or "none",
+                    error.via_netfree, error.occurred_at or "none")
         self.fail(flow, error.code, stage)
         flow.error_status, flow.error_target = error.status, error.target
+        flow.error_response_type, flow.error_via_netfree, flow.error_at = error.response_type, error.via_netfree, error.occurred_at
 
     async def stop(self, flow_id=None):
         flow = self.flow if flow_id is None else self.get(flow_id)
@@ -139,6 +154,30 @@ class XiaomiImport:
             task.cancel()
         self.fail(flow, "xiaomiCancelled")
         await asyncio.gather(*tasks, return_exceptions=True)
+
+    def answer_captcha(self, flow_id, challenge, code):
+        flow = self.get(flow_id)
+        if flow.phase != "captcha" or flow.password_login is None or flow.password_login.challenge != challenge:
+            raise CloudError("xiaomiBusy")
+        flow.phase = "starting"
+        flow.job = asyncio.create_task(self.password_sign_in(flow, code))
+        return flow
+
+    async def password_sign_in(self, flow, captcha=None):
+        try:
+            login = flow.password_login
+            flow.account = (await self.cloud.begin_password(login) if captcha is None else
+                            await self.cloud.submit_password(login, captcha))
+            if flow.account is None:
+                if login.captcha is None:
+                    raise CloudError("xiaomiProtocol", stage="password")
+                flow.phase = "captcha"
+                return
+            flow.password_login = None
+            login = None
+            await self.load(flow)
+        except CloudError as error:
+            self.cloud_failure(flow, error, "password")
 
     async def sign_in(self, flow):
         try:

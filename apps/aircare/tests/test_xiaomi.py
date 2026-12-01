@@ -60,6 +60,92 @@ class FakeCloud:
 
 
 class CloudTests(unittest.IsolatedAsyncioTestCase):
+    async def test_password_captcha_same_cookie_session_and_callback(self):
+        auth_calls = []
+        password = "fixture-secret-123"
+        digest = hashlib.md5(password.encode()).hexdigest().upper()
+
+        def handler(request):
+            path = request.url.path
+            cookies = request.headers.get("cookie", "")
+            if path == "/pass/serviceLogin":
+                self.assertIn("sdkVersion=accountsdk-18.8.15", cookies)
+                self.assertIn("deviceId=", cookies)
+                self.assertIn("userId=fixture@example.test", cookies)
+                return httpx.Response(200, content=b'&&&START&&&{"_sign":"fixture-sign"}',
+                    headers={"Set-Cookie": "context=first; Path=/; Secure"})
+            if path == "/pass/serviceLoginAuth2":
+                self.assertEqual(request.method, "POST")
+                self.assertEqual(request.url.params["hash"], digest)
+                self.assertEqual(request.url.params["_sign"], "fixture-sign")
+                self.assertIn("context=first", cookies)
+                self.assertNotIn(password, str(request.url))
+                code = request.url.params.get("captCode")
+                auth_calls.append(code)
+                if code is None or code == "Wrong":
+                    if code is not None:
+                        self.assertIn("ick=first", cookies)
+                    return httpx.Response(200, json={"code": 87001, "captchaUrl": "/pass/getCode?fixture=one"})
+                self.assertEqual(code, "Ab12")
+                self.assertIn("ick=second", cookies)
+                return httpx.Response(200, json={"userId": 123, "ssecurity": SECURITY,
+                    "location": "https://sts.api.io.mi.com/sts?fixture=private"})
+            if path == "/pass/getCode":
+                self.assertIn("context=first", cookies)
+                return httpx.Response(200, content=PNG, headers={"Set-Cookie": "ick=" +
+                    ("first" if len(auth_calls) == 1 else "second") + "; Path=/; Secure"})
+            self.assertEqual(path, "/sts")
+            self.assertNotIn("ick=", cookies)
+            self.assertNotIn("context=", cookies)
+            return httpx.Response(302, headers={"Set-Cookie": f"serviceToken={TOKEN}; Secure", "Location": "https://not-followed.test/"})
+
+        cloud = XiaomiCloud(httpx.MockTransport(handler))
+        login = cloud.password_session("fixture@example.test", password)
+        self.assertNotIn(password, repr(login))
+        self.assertNotIn(digest, repr(login))
+        self.assertIsNone(await cloud.begin_password(login))
+        self.assertEqual((login.captcha, login.challenge), (PNG, 1))
+        self.assertIsNone(await cloud.submit_password(login, "Wrong"))
+        self.assertEqual(login.challenge, 2)
+        self.assertEqual(await cloud.submit_password(login, "Ab12"), Account(123, SECURITY, TOKEN))
+        self.assertEqual(auth_calls, [None, "Wrong", "Ab12"])
+
+    async def test_password_no_captcha_and_unsafe_challenges(self):
+        for reply, error in (({"captchaUrl": "https://evil.test/pass/getCode"}, "xiaomiProtocol"),
+                             ({"notificationUrl": "https://account.xiaomi.com/identity/authStart"}, "xiaomiVerification"),
+                             ({"code": 87001}, "xiaomiCaptchaInvalid"),
+                             ({"code": 70016}, "xiaomiAuthorization"),
+                             ({"userId": 123, "ssecurity": SECURITY, "location": "https://sts.api.io.mi.com/sts"}, None)):
+            def handler(request):
+                if request.url.path == "/pass/serviceLogin":
+                    return httpx.Response(200, json={"_sign": "fixture-sign"})
+                if request.url.path == "/pass/serviceLoginAuth2":
+                    return httpx.Response(200, json=reply)
+                self.assertEqual(request.url.path, "/sts")
+                return httpx.Response(200, headers={"Set-Cookie": f"serviceToken={TOKEN}; Secure"})
+            cloud = XiaomiCloud(httpx.MockTransport(handler))
+            login = cloud.password_session("fixture@example.test", "fixture-password")
+            if error:
+                with self.assertRaisesRegex(CloudError, error):
+                    await cloud.begin_password(login)
+            else:
+                self.assertEqual(await cloud.begin_password(login), Account(123, SECURITY, TOKEN))
+
+    async def test_password_captcha_limit_and_reject_nonimage(self):
+        def handler(request):
+            if request.url.path == "/pass/serviceLogin":
+                return httpx.Response(200, json={"_sign": "fixture"})
+            if request.url.path == "/pass/getCode":
+                return httpx.Response(200, content=b"<html>not an image</html>")
+            return httpx.Response(200, json={"captchaUrl": "/pass/getCode"})
+        cloud = XiaomiCloud(httpx.MockTransport(handler))
+        login = cloud.password_session("fixture@example.test", "fixture-password")
+        with self.assertRaisesRegex(CloudError, "xiaomiCaptchaImage"):
+            await cloud.begin_password(login)
+        login.challenge = 4
+        with self.assertRaisesRegex(CloudError, "xiaomiCaptchaLimit"):
+            await cloud.submit_password(login, "abc")
+
     async def test_upstream_qr_sts_encrypted_rooms_and_pagination(self):
         requested = []
 
@@ -145,12 +231,21 @@ class CloudTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(CloudError) as captured:
             await cloud.confirm(Login(PNG, POLL, 120))
         error = captured.exception
-        self.assertEqual((error.code, error.stage, error.status), ("xiaomiNetFree", "approval", 403))
+        self.assertEqual((error.code, error.stage, error.status), ("xiaomiForbidden", "approval", 403))
         self.assertEqual(error.target, "sgp.lp.account.xiaomi.com/lp/s")
         self.assertEqual(error.response_type, "html-with-netfree-link")
+        self.assertTrue(error.via_netfree)
+        self.assertTrue(error.occurred_at.endswith("+00:00"))
         plain = XiaomiCloud(httpx.MockTransport(lambda _: httpx.Response(403, json={"code": 1})))
-        with self.assertRaisesRegex(CloudError, "xiaomiAuthorization"):
+        with self.assertRaisesRegex(CloudError, "xiaomiForbidden") as plain_error:
             await plain.confirm(Login(PNG, POLL, 120))
+        self.assertFalse(plain_error.exception.via_netfree)
+        filtered_json = XiaomiCloud(httpx.MockTransport(lambda _: httpx.Response(403, json={"code": 1},
+            extensions={"network_stream": stream})))
+        with self.assertRaisesRegex(CloudError, "xiaomiForbidden") as json_error:
+            await filtered_json.confirm(Login(PNG, POLL, 120))
+        self.assertTrue(json_error.exception.via_netfree)
+        self.assertEqual(json_error.exception.response_type, "json")
 
 
 class ImportApiTests(unittest.TestCase):
@@ -181,6 +276,71 @@ class ImportApiTests(unittest.TestCase):
                 return snapshot
             time.sleep(0.02)
         self.fail(f"Expected {phase}; got {snapshot}")
+
+    def test_password_cancel_and_expire_while_waiting_for_captcha(self):
+        def handler(request):
+            if request.url.path == "/pass/serviceLogin":
+                return httpx.Response(200, json={"_sign": "fixture-sign"})
+            if request.url.path == "/pass/serviceLoginAuth2":
+                return httpx.Response(200, json={"captchaUrl": "/pass/getCode"})
+            self.assertEqual(request.url.path, "/pass/getCode")
+            return httpx.Response(200, content=PNG)
+        self.app.state.xiaomi.cloud = XiaomiCloud(httpx.MockTransport(handler))
+        payload = {"region": "de", "username": "fixture@example.test", "password": "fixture-password"}
+        for expires in (False, True):
+            if expires:
+                self.app.state.xiaomi.lifetime = 0.2
+            self.assertEqual(self.client.post("/api/xiaomi/password", headers=HEADERS, json=payload).status_code, 202)
+            flow = self.wait_phase("captcha")
+            internal = self.app.state.xiaomi.flow
+            if expires:
+                failed = self.wait_phase("failed")
+                self.assertEqual(failed["error"], "xiaomiSessionExpired")
+            self.assertEqual(self.client.delete(f"/api/xiaomi/{flow['id']}", headers=HEADERS).status_code, 204)
+            self.assertIsNone(internal.password_login)
+            self.assertEqual(self.client.get(f"/api/xiaomi/{flow['id']}/captcha/1", headers=HEADERS).status_code, 404)
+
+    def test_password_api_captcha_and_secret_lifecycle(self):
+        # Use the real password protocol against a simulated Xiaomi account server,
+        # then the existing inventory fixture for the shared import path.
+        def handler(request):
+            if request.url.path == "/pass/serviceLogin":
+                return httpx.Response(200, json={"_sign": "fixture-sign"})
+            if request.url.path == "/pass/serviceLoginAuth2":
+                if request.url.params.get("captCode") != "Ab12":
+                    return httpx.Response(200, json={"captchaUrl": "/pass/getCode"})
+                return httpx.Response(200, json={"userId": 123, "ssecurity": SECURITY,
+                    "location": "https://sts.api.io.mi.com/sts"})
+            if request.url.path == "/pass/getCode":
+                return httpx.Response(200, content=PNG)
+            self.assertEqual(request.url.path, "/sts")
+            return httpx.Response(200, headers={"Set-Cookie": f"serviceToken={TOKEN}; Secure"})
+        cloud = XiaomiCloud(httpx.MockTransport(handler))
+        cloud.inventory = self.cloud.inventory
+        self.app.state.xiaomi.cloud = cloud
+        payload = {"region": "de", "username": "fixture@example.test", "password": "fixture-password"}
+        self.assertEqual(self.client.post("/api/xiaomi/password", json=payload).status_code, 403)
+        reply = self.client.post("/api/xiaomi/password", headers=HEADERS, json=payload)
+        self.assertEqual(reply.status_code, 202)
+        for secret in (payload["username"], payload["password"], "fixture-sign"):
+            self.assertNotIn(secret, reply.text)
+        flow = self.wait_phase("captcha")
+        self.assertEqual((flow["method"], flow["challenge"]), ("password", 1))
+        path = f"/api/xiaomi/{flow['id']}/captcha"
+        self.assertEqual(self.client.get(path + "/1").status_code, 403)
+        self.assertEqual(self.client.get(path + "/1", headers=HEADERS).content, PNG)
+        self.assertEqual(self.client.post(path, headers=HEADERS, json={"challenge": 2, "code": "Ab12"}).status_code, 409)
+        self.assertEqual(self.client.post(path, headers=HEADERS, json={"challenge": 1, "code": "Wrong"}).status_code, 202)
+        flow = self.wait_phase("captcha")
+        self.assertEqual(flow["challenge"], 2)
+        self.assertEqual(self.client.get(path + "/1", headers=HEADERS).status_code, 404)
+        self.assertEqual(self.client.post(path, headers=HEADERS, json={"challenge": 2, "code": "Ab12"}).status_code, 202)
+        ready = self.wait_phase("ready")
+        self.assertEqual(len(ready["devices"]), 3)
+        self.assertIsNone(self.app.state.xiaomi.flow.password_login)
+        self.assertEqual(self.client.get(path + "/2", headers=HEADERS).status_code, 404)
+        self.assertEqual(self.client.delete(f"/api/xiaomi/{flow['id']}", headers=HEADERS).status_code, 204)
+        self.assertIsNone(self.app.state.xiaomi.flow)
 
     def test_qr_batch_import_pending_then_verified_without_cloud_and_preserves_history(self):
         self.assertEqual(self.client.post("/api/xiaomi", json={"region": "de"}).status_code, 403)
@@ -236,6 +396,27 @@ class ImportApiTests(unittest.TestCase):
         self.assertEqual(failed["error"], "xiaomiQrExpired")
         self.assertEqual(failed["errorStage"], "approval")
         self.assertEqual(self.client.get("/api/devices", headers=HEADERS).json()["devices"], [])
+
+    def test_forbidden_is_terminal_and_publishes_only_safe_evidence(self):
+        calls = []
+
+        async def denied(login):
+            calls.append(login)
+            raise CloudError("xiaomiForbidden", stage="approval", status=403,
+                             target="sgp.lp.account.xiaomi.com/lp/s", response_type="json",
+                             via_netfree=True, occurred_at="2026-12-01T08:00:00+00:00")
+
+        self.cloud.confirm = denied
+        self.client.post("/api/xiaomi", headers=HEADERS, json={"region": "de"})
+        failed = self.wait_phase("failed")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(failed["error"], "xiaomiForbidden")
+        self.assertEqual(failed["errorStatus"], 403)
+        self.assertEqual(failed["errorResponseType"], "json")
+        self.assertTrue(failed["errorViaNetFree"])
+        self.assertEqual(failed["errorAt"], "2026-12-01T08:00:00+00:00")
+        self.assertNotIn("private-challenge", json.dumps(failed))
+        self.assertEqual(self.client.get(f"/api/xiaomi/{failed['id']}/qr", headers=HEADERS).status_code, 404)
 
     def test_retries_a_temporary_poll_failure_without_resubmitting_login(self):
         confirm = self.cloud.confirm

@@ -68,6 +68,39 @@ class XiaomiRegion(BaseModel):
         return value
 
 
+class XiaomiPassword(XiaomiRegion):
+    username: SecretStr
+    password: SecretStr
+
+    @field_validator("username")
+    @classmethod
+    def valid_username(cls, value):
+        if not re.fullmatch(r"[A-Za-z0-9@.+_\-]{1,256}", value.get_secret_value()):
+            raise ValueError("Invalid username")
+        return value
+
+    @field_validator("username", "password")
+    @classmethod
+    def valid_secret(cls, value):
+        text = value.get_secret_value()
+        if not 1 <= len(text) <= 256 or any(ord(char) < 32 or ord(char) == 127 or 0xD800 <= ord(char) <= 0xDFFF for char in text):
+            raise ValueError("Invalid credential")
+        return value
+
+
+class XiaomiCaptcha(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    challenge: StrictInt = Field(ge=1, le=4)
+    code: SecretStr
+
+    @field_validator("code")
+    @classmethod
+    def valid_code(cls, value):
+        if not re.fullmatch(r"[A-Za-z0-9]{1,32}", value.get_secret_value()):
+            raise ValueError("Invalid CAPTCHA")
+        return value
+
+
 class XiaomiSelection(BaseModel):
     model_config = ConfigDict(extra="forbid")
     keys: list[str] = Field(min_length=1, max_length=16)
@@ -172,6 +205,23 @@ def create_app(port, database, credentials, *, preflight=False, web=WEB, device_
     @app.post("/api/xiaomi", status_code=202)
     async def xiaomi_start(body: XiaomiRegion):
         return xiaomi_view(app.state.xiaomi.start(body.region))
+
+    @app.post("/api/xiaomi/password", status_code=202)
+    async def xiaomi_password(body: XiaomiPassword):
+        return xiaomi_view(app.state.xiaomi.start(body.region, username=body.username.get_secret_value(),
+                                                 password=body.password.get_secret_value()))
+
+    @app.get("/api/xiaomi/{flow_id}/captcha/{challenge}")
+    async def xiaomi_captcha_image(flow_id: str, challenge: int):
+        flow = app.state.xiaomi.get(flow_id)
+        login = flow.password_login
+        if flow.phase != "captcha" or login is None or login.challenge != challenge or login.captcha is None:
+            raise CloudError("xiaomiNoAttempt")
+        return Response(login.captcha, media_type=login.captcha_type)
+
+    @app.post("/api/xiaomi/{flow_id}/captcha", status_code=202)
+    async def xiaomi_captcha_answer(flow_id: str, body: XiaomiCaptcha):
+        return xiaomi_view(app.state.xiaomi.answer_captcha(flow_id, body.challenge, body.code.get_secret_value()))
 
     @app.get("/api/xiaomi/{flow_id}/qr")
     async def xiaomi_qr(flow_id: str):
