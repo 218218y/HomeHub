@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { archiveOutput } from '../apps/camera/archive-output.mjs';
 
@@ -32,7 +33,8 @@ function boxes(bytes) {
 }
 
 const init = Buffer.concat(boxes(fixture).filter(([kind]) => ['ftyp', 'moov'].includes(kind)).map(([, box]) => box));
-const media = Buffer.concat(boxes(fixture).filter(([kind]) => ['moof', 'mdat'].includes(kind)).map(([, box]) => box));
+const fragments = boxes(fixture).filter(([kind]) => ['moof', 'mdat'].includes(kind)).map(([, box]) => box);
+const media = Buffer.concat(fragments);
 
 function frame(kind, body = Buffer.alloc(0)) {
   const header = Buffer.alloc(5);
@@ -71,7 +73,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
   const lateResponse = Promise.withResolvers();
   const server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://127.0.0.1');
-    const match = /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated|provisional-audio-short)\/(\d+)$/.exec(pathname);
+    const match = /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated|provisional-audio-short|slow-scan)\/(\d+)$/.exec(pathname);
     if (match) {
       const [, mode, key] = match;
       const at = Number(key);
@@ -92,6 +94,15 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
           timing: { version: 1, compressedMs: 0, segmentShiftMs: 0, indexedMs: 2000, ackMs: 2000,
             video: { endTick: 180000, timescale: 90000 }, audio: { endTick: 96000, timescale: 48000 } } });
         output.end();
+        return;
+      }
+      if (mode === 'slow-scan') {
+        const output = archiveOutput(res, {}, true, false);
+        output.format(type);
+        await output.media(init);
+        await output.media(Buffer.concat(fragments.slice(0, 2)));
+        await delay(2600);
+        if (!res.destroyed) await output.media(Buffer.concat(fragments.slice(2)));
         return;
       }
       if (mode === 'next-error' && at === start + 2) {
@@ -140,7 +151,13 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
     await page.waitForFunction(() => window.player);
     await page.evaluate(({ mode, start, type }) => {
       if (!MediaSource.isTypeSupported(type)) throw new Error('Chromium needs H.264 fMP4 support');
-      window.player.play({ start, duration: 2 }, '/' + mode + '/' + start + '?continuous=1');
+      const slowScan = mode === 'slow-scan';
+      if (slowScan) {
+        const speed = document.querySelector('.recording-speed');
+        speed.value = '4';
+        speed.dispatchEvent(new Event('change'));
+      }
+      window.player.play({ start, duration: slowScan ? 4 : 2 }, '/' + mode + '/' + start + '?continuous=1');
     }, { mode, start, type: mode === 'join' ? avType : type });
     return page;
   }
@@ -194,6 +211,14 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
       } finally { await page.close(); }
     });
   }
+
+  await t.test('a measured slow full-media read explains why a selected fast rate is buffering', async () => {
+    const page = await open('slow-scan');
+    try {
+      await page.locator('#status').getByText('הקריאה איטית מהקצב שנבחר.', { exact: false }).waitFor({ timeout: 8000 });
+      assert.equal(await page.locator('video').evaluate(video => video.paused), true);
+    } finally { await page.close(); }
+  });
 
   await t.test('a next-window HTTP error preserves the first window and retries only at its verified successor', async () => {
     const page = await open('next-error');

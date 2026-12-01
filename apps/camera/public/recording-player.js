@@ -254,6 +254,7 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
   let waitingTimer;
   const waitingMessage = 'ממתין להמשך ההקלטה…';
   const scanMessage = 'מכין רצף לצפייה מהירה…';
+  const slowScanMessage = 'הקריאה איטית מהקצב שנבחר. הצפייה תימשך כשהמאגר יספיק.';
   const downloading = new DOMException('Download requested', 'AbortError');
   const initialPrompt = placeholder.querySelector('p').textContent;
 
@@ -334,11 +335,14 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
       const lead = Math.min(remaining, Math.max(2 * rate, remaining * (1 - 0.9 * feedRate / rate) + rate));
       const observedBoundary = last * mediaSpeed + startOffset >= firstClipEnd;
       if (seconds < 2 || !observedBoundary || last - at < lead) {
-        if (!status.textContent || status.textContent === waitingMessage) status.textContent = scanMessage;
+        if (!status.textContent || status.textContent === waitingMessage ||
+            status.textContent === scanMessage || status.textContent === slowScanMessage) {
+          status.textContent = seconds >= 2 && feedRate < rate ? slowScanMessage : scanMessage;
+        }
         return;
       }
     }
-    if (status.textContent === scanMessage) status.textContent = '';
+    if (status.textContent === scanMessage || status.textContent === slowScanMessage) status.textContent = '';
     const current = request;
     void video.play().catch(error => {
       if (request === current && error.name === 'NotAllowedError' && wantsPlay && readyToPlay) {
