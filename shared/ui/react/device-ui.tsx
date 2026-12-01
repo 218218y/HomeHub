@@ -97,10 +97,6 @@ export function useTheme(key: string) {
   return { theme, setTheme };
 }
 
-export function ThemeButton({ theme, toggle }: { theme: string; toggle: () => void }) {
-  return <button type="button" onClick={toggle}>{theme === 'light' ? 'מצב כהה' : 'מצב בהיר'}</button>;
-}
-
 export function DeviceDialog({ title, close, children }: {title: string; close: () => void; children: ReactNode}) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {

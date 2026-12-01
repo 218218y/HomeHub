@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
 import { array, bool, decode, deviceClient, num, object, optionalOutcome, str } from '../../../shared/ui/react/device-client.ts';
 import type { CommandOutcome } from '../../../shared/ui/react/device-client.ts';
-import { DeviceDialog, freshnessLabel, ThemeButton, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
+import { DeviceDialog, freshnessLabel, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
 import { usePolling } from '../../../shared/ui/react/usePolling.ts';
-import { RangeControl, Toggle, Segments, PurifierIcon, ModeIcon, coverage } from './controls.tsx';
+import { RangeControl, Toggle, Segments, ModeIcon, coverage } from './controls.tsx';
 import { XiaomiWizard } from './xiaomi-wizard.tsx';
 import './style.css';
 
@@ -136,18 +137,19 @@ function App() {
   const level = values[levelField];
   const selectors = [{ key: 'brightness', title: 'בהירות תצוגה', options: [0, 1, 2], names: ['כבויה', 'עמומה', 'מלאה'] },
     { key: 'temperatureUnit', title: 'יחידות תצוגה', options: [1, 2], names: ['צלזיוס', 'פרנהייט'] }];
-  return <main>
-    <header className="top"><div className="brand"><PurifierIcon className="brand-icon"/><div><a className="home" href="/home">HomeHub</a><h1>AirCare <span>מטהרי אוויר</span></h1></div></div>
-      <ThemeButton theme={theme} toggle={() => setTheme(theme === 'light' ? 'dark' : 'light')} /></header>
-    <div className="toolbar"><span className="muted">{stream.freshness === 'current' ? `${devices.length} מטהרים` : freshnessLabel(stream)}</span>
-      <button className="primary" onClick={() => setShowXiaomi(true)}>＋ הוספת מטהר</button></div>
+  return <>
+    <AppHeader title="מטהר אוויר" home="/home" theme={theme} toggleTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+      actions={<button type="button" className="primary add-purifier" onClick={() => setShowXiaomi(true)}>＋ הוספת מטהר</button>}>
+      {device && devices.length > 1 && <select className="header-picker" aria-label="מטהר נבחר" value={id} onChange={e => { select(e.target.value); operation.setNotice(''); }}>
+        {devices.map(item => <option key={item.id} value={item.id}>{item.name}{item.room ? ' · ' + item.room : ''}</option>)}
+      </select>}
+    </AppHeader>
+    <main>
+    {stream.freshness !== 'current' && <p className="feed-status muted" role="status">{freshnessLabel(stream)}</p>}
     <div className="notice" role="status">{operation.busy ? 'מבצע פעולה וממתין לאימות מהמטהר…' : operation.notice}</div>
     {!device && <section className="panel empty"><h2>{stream.freshness === 'loading' ? 'טוען את רשימת המטהרים…' : stream.freshness === 'current' ? 'אין מטהרים ברשימה' : 'לא ניתן לקרוא את רשימת המטהרים'}</h2>
       <p>יש לחבר מטהר שכבר מופיע באפליקציית Xiaomi Home.</p><button onClick={() => setShowXiaomi(true)}>חיבור מטהר</button></section>}
     {device && <>
-      {devices.length > 1 && <label className="picker">מטהר נבחר<select value={id} onChange={e => { select(e.target.value); operation.setNotice(''); }}>
-        {devices.map(item => <option key={item.id} value={item.id}>{item.name}{item.room ? ' · ' + item.room : ''}</option>)}
-      </select></label>}
       <div className="dashboard">
         <div className="readings-column">
         <section className="panel air"><div className="section-head"><div><h2>{device.name}</h2>
@@ -213,7 +215,8 @@ function App() {
       select(id); setEnroll(undefined); operation.setNotice('המטהר נוסף לאחר קריאה מאומתת.'); reload();
     }} />}
     <footer>שליטה מקומית · הנתונים נקראים מהמטהר</footer>
-  </main>;
+    </main>
+  </>;
 }
 
 const root = document.getElementById('app');

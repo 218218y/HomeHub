@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
 import { downloadJson, jsonObject, num, object } from '../../../shared/ui/react/device-client.ts';
-import { DeviceDialog, freshnessLabel, ThemeButton, useDeviceFeed, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
+import { DeviceDialog, freshnessLabel, useDeviceFeed, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
 import { api, connect, dateTime, history, labels, mount, result, results, setting, snapshot } from './contracts.ts';
 import type { ActionEvent, Device } from './contracts.ts';
 import { Calendar, Schedules } from './Schedules.tsx';
@@ -157,22 +158,28 @@ function App() {
   const labelsForPanel = { settings: 'הגדרות מכשיר', timer: 'טיימר במכשיר', auto: 'כיבוי אוטומטי בשקע', schedule: 'תזמונים במכשיר',
     calendar: 'לוח תזמונים', alerts: 'התראות פתוחות', history: 'יומן פעולות', diagnostics: 'אבחון חיבור', backup: 'גיבוי ושחזור' };
   return <>
-    <header className="top"><nav className="frame bar" aria-label="ניווט ראשי"><a className="home" href={mount ? '/' : '/home'} aria-label="דף הבית">⌂</a>
-      <h1 lang="en" dir="ltr">Switcher</h1>
-      <p className="service" role="status"><span className="dot" />{connected && feed.value?.discovery !== 'listening' ? 'ממתין לגילוי' : freshnessLabel(feed)}</p>
-      <ThemeButton theme={theme} toggle={() => setTheme(theme === 'light' ? 'dark' : 'light')} /></nav></header>
-    <main className="frame"><dl className="metrics">
-      <div><dt>מכשירים</dt><dd>{connected ? devices.length : '—'}</dd></div>
-      <div><dt>פעילים</dt><dd>{connected ? available.filter(device => device.state === 'on').length : '—'}</dd></div>
-      <div><dt>לא זמינים</dt><dd>{connected ? devices.length - available.length : '—'}</dd></div>
-      <div><dt>הספק מדווח</dt><dd dir="ltr">{measured.length ? measured.reduce((sum, device) => sum + (device.watts ?? 0), 0) + ' W' : '—'}</dd></div>
-    </dl>
-      <section className="work" aria-labelledby="devices-heading">
-        <header className="section-bar"><h2 id="devices-heading">המכשירים שלי</h2><div className="filters" aria-label="סינון מכשירים">
-          {(Object.keys(filters) as Filter[]).map(id => <button key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>{filters[id]}</button>)}</div></header>
-        <div className="toolbar"><input value={query} onChange={e => setQuery(e.target.value)} type="search" aria-label="חיפוש מכשיר או חדר" placeholder="חיפוש מכשיר או חדר" />
-          <button onClick={() => openPanel({ kind: 'calendar' })}>לוח תזמוני מכשירים</button>
-          <button onClick={() => openPanel({ kind: 'alerts' })}>התראות{alerts.length ? ' (' + alerts.length + ')' : ''}</button></div>
+    <AppHeader title="Switcher" home={mount ? '/' : '/home'} theme={theme} toggleTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+      subtitle={<p className="service" data-connected={connected} role="status">{connected && feed.value?.discovery !== 'listening' ? 'ממתין לגילוי' : freshnessLabel(feed)}</p>}>
+      <div className="header-tools" role="group" aria-label="חיפוש ופעולות מכשירים">
+        <label className="header-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></svg>
+          <input value={query} onChange={e => setQuery(e.target.value)} type="search" aria-label="חיפוש מכשיר או חדר" placeholder="חיפוש מכשיר או חדר" /></label>
+        <button type="button" onClick={() => openPanel({ kind: 'calendar' })}>לוח תזמוני מכשירים</button>
+        <button type="button" onClick={() => openPanel({ kind: 'alerts' })}>התראות{alerts.length ? ' (' + alerts.length + ')' : ''}</button>
+      </div>
+    </AppHeader>
+    <main className="frame">
+      <div className="device-summary">
+        <dl className="metrics">
+          <div><dt>מכשירים</dt><dd>{connected ? devices.length : '—'}</dd></div>
+          <div><dt>פעילים</dt><dd>{connected ? available.filter(device => device.state === 'on').length : '—'}</dd></div>
+          <div><dt>לא זמינים</dt><dd>{connected ? devices.length - available.length : '—'}</dd></div>
+          <div><dt>הספק מדווח</dt><dd dir="ltr">{measured.length ? measured.reduce((sum, device) => sum + (device.watts ?? 0), 0) + ' W' : '—'}</dd></div>
+        </dl>
+        <div className="filters" role="group" aria-label="סינון מכשירים">
+          {(Object.keys(filters) as Filter[]).map(id => <button type="button" key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>{filters[id]}</button>)}
+        </div>
+      </div>
+      <section className="work" aria-label="מכשירים">
         {feed.value?.storage_error && <p className="notice" role="alert">נרשמה תקלה באחסון המקומי.</p>}
         {!panel && operation.notice && <p className="notice" role="status">{operation.notice}</p>}
         <div className="grid">{shown.map(device => {

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
 import { downloadJson, jsonObject } from '../../../shared/ui/react/device-client.ts';
-import { freshnessLabel, ThemeButton, useDeviceFeed, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
+import { freshnessLabel, useDeviceFeed, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
 import { api, actions, clock, colorNumber, connect, hex, mount, overview, result, status, timer, weekdays } from './contracts.ts';
 import type { Action, LampState, Profile, Result, Rule, Schedule } from './contracts.ts';
 import { ProfileEditor, ScheduleEditor, rulePayload } from './Editors.tsx';
@@ -230,20 +231,23 @@ function App() {
   }
   const applyProfile = (id: string) => void operation.perform(() => api('/profiles/' + id + '/apply', result, 'POST'), describe);
   return <>
-    <header className="topbar"><a className="home" href={mount ? '/' : '/home'} aria-label="דף הבית">⌂</a>
-      <figure id="fixture" aria-label="המחשה של התאורה" style={appearance(state)}><div className="aura" /><div className="shade" /><div className="lens" /></figure>
-      <div className="lamp-heading"><h1 dir="auto">{data?.name ?? 'המנורה שלי'}</h1>
-        <p id="active-profile">{data?.profiles.find(item => item.id === data.active_profile)?.name}</p></div>
-      <p className="connection" role="status">{current ? data?.online ? 'המנורה מחוברת' : 'המנורה לא זמינה' : freshnessLabel(feed)}</p>
-      <ThemeButton theme={theme} toggle={() => setTheme(theme === 'light' ? 'dark' : 'light')} />
-    </header>
-    <main>
-      <nav className="tabbar" aria-label="מסכי תאורה"><div className="tabs">{Object.entries(tabs).map(([id, label]) =>
-        <button type="button" key={id} aria-pressed={tab === id} onClick={() => changeTab(id as Tab)}>{label}</button>)}</div>
-        <div className="favorites">{data?.profiles.filter(item => item.favorite).map(item =>
-          <button key={item.id} className="profile-button" disabled={liveDisabled} aria-pressed={data?.active_profile === item.id} onClick={() => applyProfile(item.id)}>
-            <span aria-hidden="true">{icon[item.icon]}</span><bdi>{item.name}</bdi></button>)}</div>
+    <AppHeader title="תאורה" home={mount ? '/' : '/home'} theme={theme} toggleTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')}>
+      <nav className="app-header-tabs" aria-label="מסכי תאורה">{Object.entries(tabs).map(([id, label]) =>
+        <button type="button" key={id} aria-pressed={tab === id} onClick={() => changeTab(id as Tab)}>{label}</button>)}
       </nav>
+    </AppHeader>
+    <main>
+      <div className="lamp-summary"><div className="lamp-identity">
+        <figure id="fixture" aria-label="המחשה של התאורה" style={appearance(state)}><div className="aura" /><div className="shade" /><div className="lens" /></figure>
+        <div className="lamp-heading">{data?.name && data.name !== 'המנורה שלי' && <h2 dir="auto">{data.name}</h2>}
+          <p id="active-profile">{data?.profiles.find(item => item.id === data.active_profile)?.name}</p>
+          <p className="connection" data-online={current && data?.online === true} role="status">{current ? data?.online ? 'המנורה מחוברת' : 'המנורה לא זמינה' : freshnessLabel(feed)}</p>
+        </div>
+      </div>
+      <div className="favorites">{data?.profiles.filter(item => item.favorite).map(item =>
+        <button key={item.id} className="profile-button" disabled={liveDisabled} aria-pressed={data?.active_profile === item.id} onClick={() => applyProfile(item.id)}>
+          <span aria-hidden="true">{icon[item.icon]}</span><bdi>{item.name}</bdi></button>)}</div>
+      </div>
       {operation.notice && <output role="status" id="notice">{operation.notice}</output>}
       {data?.health.components.scheduler?.state && data.health.components.scheduler.state !== 'running' &&
         <p className="service-alert" role="alert">מנוע התזמונים אינו פעיל כרגע.</p>}

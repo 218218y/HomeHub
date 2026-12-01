@@ -60,7 +60,3 @@ export function Segments({ title, value, options, names, disabled, change }: { t
     {options.map((option, index) => <button type="button" key={option} aria-pressed={value === option} disabled={disabled} onClick={() => change(option)}>{names?.[index] ?? option}</button>)}
   </div></div>;
 }
-
-export function PurifierIcon({ className }: { className?: string }) {
-  return <svg className={className} viewBox="0 0 48 60" fill="none" aria-hidden="true"><rect x="8" y="5" width="32" height="50" rx="8" stroke="currentColor" strokeWidth="2.5"/><path d="M12 12h24M12 15h24" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/><circle cx="24" cy="25" r="6" stroke="currentColor" strokeWidth="2"/><path d="M15 39h18M15 43h18M15 47h18" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeDasharray="1 3"/></svg>;
-}

@@ -110,6 +110,18 @@ uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
   const icon = new URL(await page.locator('link[rel=icon]').getAttribute('href'), base);
   assert.equal((await page.request.get(icon.href)).status(), 200);
   await page.getByText('אין מטהרים ברשימה', { exact: true }).waitFor();
+  const header = page.locator('.app-header');
+  const homeLink = header.getByRole('link', { name: 'דף הבית' });
+  const addButton = header.getByRole('button', { name: 'הוספת מטהר' });
+  const themeButton = header.getByRole('button', { name: 'מצב בהיר' });
+  await header.getByRole('heading', { name: 'מטהר אוויר', exact: true }).waitFor();
+  assert.equal(await homeLink.getAttribute('href'), '/home');
+  assert.equal(await homeLink.locator('svg').count(), 1);
+  assert.equal(await themeButton.locator('svg').count(), 1);
+  const homeBox = await homeLink.boundingBox(), addBox = await addButton.boundingBox(), themeBox = await themeButton.boundingBox();
+  assert.ok(homeBox.x > addBox.x && addBox.x > themeBox.x);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  assert.equal(await header.getByLabel('מטהר נבחר').count(), 0);
   async function add(ip, name) {
     await page.getByRole('button', { name: 'הוספת מטהר' }).click();
     await page.getByRole('button', { name: 'אפשרויות מתקדמות · הוספה ידנית' }).click();
@@ -122,6 +134,8 @@ uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
     await page.getByRole('heading', { name, exact: true }).waitFor();
   }
   await add('192.168.1.20', 'מטהר ראשון');
+  assert.equal(await header.getByLabel('מטהר נבחר').count(), 0);
+  assert.equal(await page.getByText('1 מטהרים', { exact: true }).count(), 0);
   assert.equal(await page.locator('.gauge strong').innerText(), '8');
   async function externalPM(value) {
     await writeFile(join(folder, 'external-pm25.tmp'), String(value));
@@ -184,6 +198,15 @@ uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
   assert.equal(await speed.count(), 0);
   assert.equal(await fan.count(), 0);
   await add('192.168.1.21', 'מטהר שני');
+  const picker = header.getByLabel('מטהר נבחר');
+  assert.match(await picker.locator('option:checked').innerText(), /מטהר שני/);
+  await page.setViewportSize({ width: 1280, height: 850 });
+  const pickerBox = await picker.boundingBox();
+  const headerBox = await header.boundingBox();
+  assert.ok(Math.abs(pickerBox.y + pickerBox.height / 2 - headerBox.y - headerBox.height / 2) < 3);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.setViewportSize({ width: 390, height: 850 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   assert.equal(await page.locator('.gauge strong').innerText(), '22');
   assert.equal(await page.getByRole('button', { name: 'שינה', exact: true }).count(), 0);
   await page.getByLabel('מטהר נבחר').selectOption('386af412');

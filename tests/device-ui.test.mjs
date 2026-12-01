@@ -307,7 +307,39 @@ test('Lighting and Switcher render on loopback and mounted HTTPS and recover fre
         await name.waitFor();
         assert.equal(await page.locator('html').getAttribute('dir'), 'rtl');
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-        await page.getByRole('button', { name: 'מצב בהיר' }).click();
+        const header = page.locator('.app-header');
+        const homeLink = header.getByRole('link', { name: 'דף הבית' });
+        const themeButton = header.getByRole('button', { name: 'מצב בהיר' });
+        assert.equal(await homeLink.getAttribute('href'), https ? '/' : '/home');
+        assert.equal(await homeLink.locator('svg').count(), 1);
+        assert.equal(await themeButton.locator('svg').count(), 1);
+        const homeBox = await homeLink.boundingBox();
+        const themeBox = await themeButton.boundingBox();
+        assert.ok(homeBox.x > themeBox.x && Math.abs(homeBox.y - themeBox.y) < 2, 'RTL header places home on the right and theme on the left');
+        if (app === 'lighting') {
+          await header.getByRole('heading', { name: 'תאורה', exact: true }).waitFor();
+          for (const label of ['שליטה', 'פרופילים', 'תזמונים', 'הגדרות'])
+            await header.getByRole('button', { name: label, exact: true }).waitFor();
+          await page.getByRole('button', { name: profile.name }).first().waitFor();
+        } else {
+          const search = header.getByRole('searchbox', { name: 'חיפוש מכשיר או חדר' });
+          await search.fill('לא נמצא');
+          await name.waitFor({ state: 'hidden' });
+          await search.fill('');
+          await name.waitFor();
+          await header.getByRole('button', { name: 'לוח תזמוני מכשירים' }).waitFor();
+          await header.getByRole('button', { name: 'התראות (1)' }).waitFor();
+          const summary = page.locator('.device-summary');
+          const metrics = await summary.locator('.metrics').boundingBox();
+          const filters = await summary.getByRole('group', { name: 'סינון מכשירים' }).boundingBox();
+          if (!https) assert.ok(metrics.x > filters.x && Math.abs(metrics.y + metrics.height / 2 - filters.y - filters.height / 2) < 2);
+          assert.equal(await page.getByRole('heading', { name: 'המכשירים שלי' }).count(), 0);
+          await summary.getByRole('button', { name: 'מועדפים' }).click();
+          await name.waitFor({ state: 'hidden' });
+          await summary.getByRole('button', { name: 'הכול' }).click();
+          await name.waitFor();
+        }
+        await themeButton.click();
         assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
         if (!https) {
           const action = page.getByRole('button', { name: app === 'lighting' ? 'כיבוי הכול' : '⏻ הפעלה', exact: true });
