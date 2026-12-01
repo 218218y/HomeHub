@@ -35,3 +35,7 @@
 - `config/apps.json` מגדיר פורטים, נקודות כניסה, בריאות ותלויות.
 - `scripts/` מכיל את פקודות ההתקנה, הבנייה, העדכון וההפצה.
 - `windows/` מכיל את תוכנות ההתקנה, ההפעלה והעדכון ל־Windows.
+
+## Source development (DEV)
+
+Run `Dev.cmd aircare` (or `Dev.cmd all`) to preview source UI changes with Vite and isolated demo data without building an installer. See [development guide](docs/development.md) for commands, scope, safety and verification.

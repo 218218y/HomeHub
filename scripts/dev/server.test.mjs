@@ -1,0 +1,37 @@
+// Run after npm dependencies are restored, with all DEV ports free.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { components } from './config.mjs';
+import { startComponent } from './server.mjs';
+const selected=Object.keys(components);
+const controls={status:id=>({service:'homehub-dev',component:id}),authorize:()=>false,stop:()=>{}};
+const expected={hub:'/home.tsx',camera:'/client.tsx',aircare:'/app.tsx',lighting:'/app.tsx',switcher:'/app.tsx',climate:'/main.tsx',dreame:'/src/main.tsx'};
+test('All real source pages and entry modules are served by Vite', {timeout:180000}, async t=>{
+  for(const id of selected) {
+    await t.test(id, async()=>{
+      const c=components[id]; const server=await startComponent(c,selected,controls);
+      try {
+        const page=await fetch(c.origin+c.page);
+        assert.equal(page.status,200); const html=await page.text();
+        assert.match(html,/DEV ·/); assert.ok(html.includes(expected[id]),html.slice(0,500));
+        const module=await fetch(c.origin+expected[id]); assert.equal(module.status,200); assert.match(module.headers.get('content-type'),/javascript/);
+        const hmr=await fetch(c.origin+'/@vite/client'); assert.equal(hmr.status,200);
+        const foreign=await fetch(c.origin+'/health',{headers:{Origin:'https://foreign.invalid'}}); assert.equal(foreign.status,403);
+        if(id==='hub') {
+          const manage=await fetch(c.origin+'/manage/'); assert.equal(manage.status,200); assert.match(await manage.text(),/\/manage\.tsx/);
+          const link=await fetch(c.origin+'/apps/aircare',{redirect:'manual'}); assert.equal(link.headers.get('location'),components.aircare.origin+'/');
+        }
+        if(id==='camera') {
+          const recordings=await fetch(c.origin+'/cameras/recordings/'); assert.equal(recordings.status,200); assert.match(await recordings.text(),/review-camera/);
+          const script=await fetch(c.origin+'/assets/cameras.js'); assert.equal(script.status,200); assert.match(await script.text(),/refreshCatalog/);
+        }
+        if(id==='aircare') {
+          const data=await fetch(c.origin+'/api/devices').then(r=>r.json());
+          const update=await fetch(c.origin+`/api/devices/${data.devices[0].id}/command`,{method:'POST',headers:{Origin:c.origin,'Content-Type':'application/json'},body:JSON.stringify({field:'favoriteLevel',value:7})});
+          assert.equal(update.status,200);
+          assert.equal((await fetch(c.origin+'/api/devices').then(r=>r.json())).devices[0].values.favoriteLevel,7);
+        }
+      } finally { await server.close(); }
+    });
+  }
+});

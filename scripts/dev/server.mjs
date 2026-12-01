@@ -1,0 +1,118 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createServer } from 'vite';
+import { components, root } from './config.mjs';
+import { createFixtures } from './fixtures.mjs';
+import { eventTransport } from './events.mjs';
+
+const ui = join(root, 'shared/ui');
+const cameraPublic = join(root, 'apps/camera/public');
+const sharedAssets = ['base.css','theme.js','icons.svg','favicon.svg'];
+const cameraAssets = ['style.css','cameras.js','recordings.js','browser-state.js','mse-player.js','camera-tools.js','recording-player.js','archive-timeline.js','archive-presence.js','video-zoom.js'];
+const types = { css:'text/css', js:'text/javascript', svg:'image/svg+xml', html:'text/html' };
+function send(res, status, body, type = 'application/json') {
+  res.writeHead(status, { 'Content-Type': `${type}; charset=utf-8`, 'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'no-referrer' });
+  res.end(status === 204 ? undefined : type === 'application/json' ? JSON.stringify(body) : body);
+}
+function redirect(res, target) { res.writeHead(302, { Location: target, 'Cache-Control':'no-store' }); res.end(); }
+function validRequest(req, c) {
+  return req.headers.host === `127.0.0.1:${c.port}` && (!req.headers.origin || req.headers.origin === c.origin) &&
+    (req.method === 'GET' || req.method === 'HEAD' || req.headers.origin === c.origin) &&
+    (!['cross-site','same-site'].includes(req.headers['sec-fetch-site']) || (req.method === 'GET' && req.headers['sec-fetch-mode'] === 'navigate'));
+}
+async function jsonBody(req) {
+  if (req.method === 'GET' || req.method === 'HEAD') return {};
+  const chunks = []; let size = 0;
+  for await (const chunk of req) { size += chunk.length; if (size > 256*1024) throw new Error('Request too large'); chunks.push(chunk); }
+  if (!size) return {};
+  if (!(req.headers['content-type'] || '').startsWith('application/json')) throw new Error('JSON required');
+  const value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('JSON object required');
+  return value;
+}
+function staticFile(c, path) {
+  if (c.id !== 'hub' && c.id !== 'camera') return null;
+  const name = path.startsWith('/assets/') ? path.slice(8) : path.slice(1);
+  if (sharedAssets.includes(name)) return join(ui, name);
+  if (c.id === 'camera' && cameraAssets.includes(name)) return join(cameraPublic, name);
+  if (c.id === 'hub' && ['style.css','manage.css','camera-browser-state.js'].includes(name)) return join(c.source, name);
+  return null;
+}
+export async function startComponent(c, selected, controls) {
+  const fixture = createFixtures(c.id, selected);
+  let events;
+  const plugin = {
+    name: 'homehub-source-preview',
+    transformIndexHtml: { order:'post', handler() { return [{ tag:'div', attrs:{ role:'note', dir:'rtl', style:'position:fixed;bottom:6px;left:6px;z-index:2147483647;padding:5px 10px;background:#8c3909;color:white;border:1px solid #ffce91;border-radius:6px;font:600 12px system-ui;pointer-events:none' }, children:'DEV · הדמיה בלבד', injectTo:'body' }]; } },
+    configureServer(server) {
+      events = eventTransport(server.httpServer, c, fixture.eventSnapshot);
+      server.watcher.add([ui, ...(c.id === 'camera' ? [cameraPublic] : []), ...(c.id === 'hub' ? [join(root,'config/apps.json')] : [])]);
+      // Static and server-rendered camera templates are not all in Vite's client graph.
+      // Reload the page for these files; CSS/regular modules use Vite's usual HMR.
+      server.watcher.on('change', file => {
+        if (c.id === 'camera' || c.id === 'hub' || file.replaceAll('\\','/').startsWith(ui.replaceAll('\\','/'))) (server.hot ?? server.ws).send({ type:'full-reload', path:'*' });
+      });
+      server.middlewares.use(async (req, res, next) => {
+        try {
+          if (!validRequest(req,c)) return send(res,403,{detail:'devForbidden'});
+          const url = new URL(req.url,c.origin), path = url.pathname;
+          if (path === '/__homehub_dev/status' && req.method === 'GET') return send(res,200,controls.status(c.id));
+          if (path === '/__homehub_dev/stop' && c.id === 'hub' && req.method === 'POST') {
+            if (!controls.authorize(req.headers['x-homehub-dev-key'])) return send(res,403,{detail:'devForbidden'});
+            send(res,200,{stopping:true}); setImmediate(controls.stop); return;
+          }
+          if (path === '/home' || (c.id === 'camera' && path === '/')) return redirect(res,components.hub.origin + '/');
+          if (c.id === 'hub') {
+            const app = /^\/apps\/([a-z]+)\/?$/.exec(path)?.[1] ?? (path.startsWith('/cameras') ? 'camera' : null);
+            if (app && Object.hasOwn(components,app)) {
+              if (!selected.includes(app)) return send(res,503,`<!doctype html><html lang="he" dir="rtl"><meta charset="utf-8"><title>DEV</title><h1>הרכיב לא הופעל בסביבת הפיתוח</h1><p>הפעל Dev.cmd ${app} לאחר עצירת ההפעלה הנוכחית.</p><a href="/">חזרה</a></html>`,'text/html');
+              return redirect(res,components[app].origin + (app === 'camera' && path.includes('/recordings') ? '/cameras/recordings/' : components[app].page) + url.search);
+            }
+          }
+          if (path === '/api/events' && c.id === 'switcher' && req.method === 'GET') return events.sse(req,res);
+          if (path.startsWith('/api/') || path === '/health' || path === '/health/homehub' || path === '/stream') {
+            let body;
+            try { body = await jsonBody(req); } catch { return send(res,400,{detail:'invalidInput'}); }
+            const result = fixture.handle(req.method,url,body);
+            send(res,result.status,result.body);
+            if (req.method !== 'GET' && result.status < 300 && fixture.eventSnapshot()) events.send();
+            return;
+          }
+          if (c.id === 'camera' && ['/assets/runtime.js','/runtime.js'].includes(path)) return send(res,200,`export const mount = ''; export const home = ${JSON.stringify(components.hub.origin)};`,'text/javascript');
+          const file = staticFile(c,path);
+          if (file && ['GET','HEAD'].includes(req.method)) return send(res,200,req.method === 'HEAD' ? '' : await readFile(file),types[file.split('.').at(-1)]);
+          if (c.id === 'hub' && ['/','/manage','/manage/','/manage.html','/camera-browser-state'].includes(path)) {
+            const name = path === '/' ? 'index' : path === '/camera-browser-state' ? 'camera-browser-state' : 'manage';
+            let html = await readFile(join(c.source,name+'.html'),'utf8');
+            html = html.replace('/assets/home.js','/home.tsx').replace('/assets/manage.js','/manage.tsx');
+            // Prevent migration of browser preferences from an installed application.
+            if (name === 'camera-browser-state') return send(res,200,'<!doctype html><title>DEV preferences are isolated</title>','text/html');
+            return send(res,200,await server.transformIndexHtml(path,html),'text/html');
+          }
+          if (c.id === 'camera' && ['/cameras','/cameras/','/cameras/recordings','/cameras/recordings/'].includes(path)) {
+            const { renderPage } = await server.ssrLoadModule('/shell.tsx');
+            const html = renderPage(path.includes('recordings') ? 'recordings' : 'cameras').replace('/assets/camera-shell.js','/client.tsx');
+            return send(res,200,await server.transformIndexHtml(path,html),'text/html');
+          }
+          return next();
+        } catch (error) {
+          server.config.logger.error(`[${c.id}] ${error.stack || error}`);
+          if (!res.headersSent) send(res,500,{detail:'devServerError'}); else res.end();
+        }
+      });
+    },
+  };
+  const packageRoot = ['dreame','climate'].includes(c.id) ? join(root,'apps',c.id) : root;
+  const server = await createServer({
+    root:c.source, configFile:false, base:'/', publicDir:['hub','camera'].includes(c.id) ? false : undefined,
+    cacheDir:join(root,'.dev-state','vite',c.id), clearScreen:false,
+    resolve:{ dedupe:['react','react-dom'] },
+    optimizeDeps:{ entries:c.id === 'hub' ? ['home.tsx','manage.tsx'] : c.id === 'camera' ? ['client.tsx','shell.tsx'] : ['index.html'] },
+    plugins:[plugin],
+    server:{ host:'127.0.0.1', port:c.port, strictPort:true, cors:false, open:false,
+      fs:{ strict:true, allow:[c.source,ui,join(root,'node_modules'),join(packageRoot,'node_modules'),join(root,'config/apps.json'), ...(c.id === 'dreame' ? [join(packageRoot,'packages')] : [])] } },
+  });
+  try { await server.listen(); }
+  catch (error) { events?.close(); await server.close(); throw error; }
+  return { async close() { events?.close(); await server.close(); } };
+}
