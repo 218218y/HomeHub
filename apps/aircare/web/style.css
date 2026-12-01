@@ -149,3 +149,24 @@ main { max-width: 1120px; padding: clamp(16px, 3vw, 32px); }
 
 .readings-column { display: grid; gap: 16px; min-width: 0; }
 @media (max-width: 760px) { .readings-column { display: contents; } .air { order: 0; } .controls { order: 1; } .filter-panel { order: 2; } .history { order: 3; } }
+
+/* Mode-specific controls, matching the original four-mode layout. */
+.modes button { border-color: transparent; background: transparent; color: var(--muted); min-height: 82px; gap: 8px; }
+.modes button[aria-pressed='true'] { background: transparent; border-color: transparent; color: var(--accent); }
+.mode-icon { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; background: var(--raised); color: var(--muted); }
+.mode-icon svg { width: 25px; height: 25px; }
+.modes button[aria-pressed='true'] .mode-icon { background: var(--accent); color: var(--canvas); }
+:root[data-theme='light'] .modes button[aria-pressed='true'] .mode-icon { color: #fff; }
+.modes button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.favorite-controls, .level-controls { margin-block-start: 15px; padding: 14px; border-radius: 17px; background: var(--canvas); gap: 10px; }
+.favorite-controls .range-control:first-child { border: 0; padding-block-start: 0; }
+.favorite-controls .range-control input[type='range']::-webkit-slider-runnable-track { height: 23px; }
+.favorite-controls .range-control input[type='range']::-webkit-slider-thumb { width: 27px; height: 27px; margin-top: -3px; background: var(--panel); border: 2px solid var(--accent); }
+.favorite-controls .range-control input[type='range']::-moz-range-track { height: 23px; }
+.favorite-controls .range-control input[type='range']::-moz-range-progress { height: 23px; }
+.favorite-controls .range-control input[type='range']::-moz-range-thumb { background: var(--panel); border: 2px solid var(--accent); }
+.range-unset output { color: var(--muted); font-size: .83rem; }
+.range-unset input:not(:focus)::-webkit-slider-thumb { opacity: 0; }
+.range-unset input:not(:focus)::-moz-range-thumb { opacity: 0; }
+.mode-note { color: var(--muted); font-size: .83rem; margin: 0; line-height: 1.5; }
+.level-controls .segments { background: var(--raised); }

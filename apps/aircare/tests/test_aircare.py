@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from devices import Devices, Vault
-from miot import ConnectionFailure, IdentityMismatch, Wire, local_address
+from miot import ConnectionFailure, FIELDS, IdentityMismatch, Wire, local_address
 from run import create_app
 
 
@@ -19,7 +19,7 @@ class Transport:
     def __init__(self):
         self.states = {"192.168.1.20": {"id": "386af412", "model": "zhimi.airp.mb5", "power": True, "mode": 0,
                                         "pm25": 8, "temperature": 24.0, "humidity": 48, "filterRemaining": 78,
-                                        "favoriteLevel": 4, "sound": True},
+                                        "favoriteLevel": 4, "favoriteSpeed": 800, "fanLevel": 1, "manualLevel": 2, "sound": True},
                        "192.168.1.21": {"id": "786af400", "model": "zhimi.airp.mb5a", "power": False, "pm25": 22}}
         self.writes = []
         self.apply = True
@@ -43,12 +43,16 @@ class Transport:
                 return self.data["id"], self.data["model"]
 
             def read(self, fields):
-                return {name: self.data[name] for name in fields if name in self.data}
+                return {name: self.data[name] for name in fields if name in self.data and FIELDS[name].valid(self.data[name])}
 
             def write(self, field, value):
                 fake.writes.append((self.data["id"], field, value))
                 if fake.apply:
                     self.data[field] = value
+                    # Simulate the reported behavior, not a claim about a
+                    # particular firmware's raw sentinel or RPM conversion.
+                    if field == "favoriteSpeed":
+                        self.data["favoriteLevel"] = 65535
                 if fake.drop_ack:
                     raise ConnectionFailure()
                 return 0

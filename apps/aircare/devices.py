@@ -9,7 +9,7 @@ import win32crypt
 from local_home.command_state import CommandAttempt, command_outcome, verify_readback
 from local_home.storage import SQLiteStore
 
-from miot import ConnectionFailure, FIELDS, IdentityMismatch, Session
+from miot import ConnectionFailure, FIELDS, IdentityMismatch, MODELS, Session
 
 
 ACTIVE_INTERVAL = 5
@@ -71,9 +71,29 @@ class DeviceError(Exception):
         self.code = code
 
 
+# Read the operating mode and its related properties together. A valid write
+# range is not the same thing as a value currently reported by the firmware.
+MODE_FIELDS = ("mode", "favoriteLevel", "favoriteSpeed", "fanLevel", "manualLevel")
+FAVORITE_FIELDS = frozenset({"favoriteLevel", "favoriteSpeed"})
+LEVEL_FIELDS = frozenset({"fanLevel", "manualLevel"})
+REQUIRED_MODE = {**dict.fromkeys(FAVORITE_FIELDS, 2), **dict.fromkeys(LEVEL_FIELDS, 3)}
+
+
+def controls_for(model, values):
+    controls = {name for name in values if FIELDS[name].writable and name not in REQUIRED_MODE}
+    mode = values.get("mode")
+    if mode == 2 and model in MODELS:
+        # Both profiles document these absolute writes. A custom RPM can leave
+        # no valid preset level; a missing read must not prevent choosing one.
+        controls.update(FAVORITE_FIELDS)
+    elif mode == 3:
+        controls.update(name for name in LEVEL_FIELDS if name in values)
+    return [name for name in FIELDS if name in controls]
+
+
 def snapshot(session):
     values = {}
-    names = list(FIELDS)
+    names = [*MODE_FIELDS, *(name for name in FIELDS if name not in MODE_FIELDS)]
     for index in range(0, len(names), 5):
         try:
             values.update(session.read(names[index:index + 5]))
@@ -127,7 +147,7 @@ class Devices:
         if reading["availability"] == "online" and time() - reading["checkedAt"] > max_age:
             reading = {**reading, "availability": "stale"}
         return {**{field: row[field] for field in ("id", "model", "ip", "name", "room")}, **reading,
-                "controls": [name for name in reading["values"] if FIELDS[name].writable] if reading["availability"] == "online" else []}
+                "controls": controls_for(row["model"], reading["values"]) if reading["availability"] == "online" else []}
 
     def pending_view(self, row):
         return {**{field: row[field] for field in ("id", "model", "ip", "name", "room")},
@@ -153,7 +173,8 @@ class Devices:
     def record(self, identity, values):
         now = int(time())
         self.last_poll[identity] = monotonic()
-        self.readings[identity] = {"availability": "online", "checkedAt": now, "values": values}
+        last_mode = values.get("mode", self.readings.get(identity, {}).get("lastMode"))
+        self.readings[identity] = {"availability": "online", "checkedAt": now, "values": values, "lastMode": last_mode}
         if "pm25" in values:
             with self.store.transaction():
                 self.db.execute("INSERT OR IGNORE INTO samples (device,minute,pm25) VALUES (?,?,?)", (identity, now // 60, values["pm25"]))
@@ -389,6 +410,17 @@ class Devices:
         finally:
             self.commanding.discard(identity)
 
+    def record_readback(self, identity, fields, observed):
+        reading = self.readings.get(identity)
+        if reading is not None:
+            # Replace this group, not just the requested value: favorite RPM
+            # can invalidate a preset, and mode changes affect both selectors.
+            values = {name: value for name, value in reading["values"].items() if name not in fields}
+            values.update(observed)
+            self.readings[identity] = {**reading, "values": values,
+                                      "lastMode": observed.get("mode", reading.get("lastMode"))}
+        self.last_poll.pop(identity, None)
+
     async def _command(self, identity, field, value):
         async with self.lock(identity):
             row = self.entry(identity)
@@ -406,8 +438,11 @@ class Devices:
                 self.unavailable(identity, "offline")
                 return command_outcome("offline")
             try:
+                fields = list(MODE_FIELDS) if field in MODE_FIELDS else [field]
+                required_mode = REQUIRED_MODE.get(field)
+
                 async def read():
-                    return await asyncio.to_thread(peer.read, [field])
+                    return await asyncio.to_thread(peer.read, fields)
 
                 try:
                     before = await read()
@@ -415,12 +450,16 @@ class Devices:
                     self.unavailable(identity, "offline")
                     self.last_poll.pop(identity, None)
                     return command_outcome("offline")
-                if field not in before:
+                # Recheck the live mode under the device lock, not the browser's
+                # potentially outdated selection. Never switch modes implicitly.
+                if required_mode is not None and before.get("mode") != required_mode:
+                    self.record_readback(identity, fields, before)
                     return command_outcome("unsupported")
-                if before[field] == value:
-                    if identity in self.readings:
-                        self.readings[identity]["values"].update(before)
-                    self.last_poll.pop(identity, None)
+                if field not in controls_for(row["model"], before):
+                    self.record_readback(identity, fields, before)
+                    return command_outcome("unsupported")
+                if before.get(field) == value:
+                    self.record_readback(identity, fields, before)
                     return command_outcome("verified")
                 attempt = CommandAttempt()
                 async def write():
@@ -430,14 +469,15 @@ class Devices:
                     await attempt.send(write)
                 except ConnectionFailure:
                     pass
-                verified = await verify_readback(read, lambda fields: fields.get(field) == value,
+                verified = await verify_readback(read, lambda observed: observed.get(field) == value and
+                                                 (required_mode is None or observed.get("mode") == required_mode),
                                                  delays=(0.20, 0.40), errors=(ConnectionFailure,))
                 if verified.matched:
                     attempt.verify()
-                    if identity in self.readings:
-                        self.readings[identity]["values"].update(verified.value)
-                    self.last_poll.pop(identity, None)
+                    self.record_readback(identity, fields, verified.value)
                     return command_outcome(attempt.finish())
+                if verified.value is not None:
+                    self.record_readback(identity, fields, verified.value)
                 self.last_poll.pop(identity, None)
                 self.unavailable(identity, "unverified")
                 # A negative or absent acknowledgment after dispatch is still not an invitation to replay it.

@@ -23,7 +23,7 @@ from xiaomi_cloud import CloudError, REGIONS
 from xiaomi_import import XiaomiImport
 
 
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 PORT = 38738
 COOKIE = "homehub_aircare"
 ROOT = Path(__file__).resolve().parent

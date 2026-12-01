@@ -200,3 +200,109 @@ class LiveMonitorTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.ctl.pending(self.second))
         self.assertIsNotNone(self.ctl.active(self.second))
         self.assertEqual(len(self.ctl.vault.tokens), 2)
+
+    async def test_mode_controls_match_operating_mode(self):
+        state = self.transport.states['192.168.1.20']
+        intensity = {'favoriteLevel', 'favoriteSpeed', 'fanLevel', 'manualLevel'}
+        for mode, expected in [(0, set()), (1, set()), (2, {'favoriteLevel', 'favoriteSpeed'}),
+                               (3, {'fanLevel', 'manualLevel'})]:
+            with self.subTest(mode=mode):
+                state['mode'] = mode
+                view = await self.ctl.refresh(self.first)
+                self.assertEqual(set(view['controls']) & intensity, expected)
+                self.assertEqual(view['lastMode'], mode)
+
+    async def test_custom_speed_does_not_prevent_restoring_preset(self):
+        state = self.transport.states['192.168.1.20']
+        state['mode'] = 2
+        await self.ctl.refresh(self.first)
+        self.assertEqual((await self.ctl.command(self.first, 'favoriteSpeed', 975))['state'], 'verified')
+        view = self.ctl.view(self.ctl.entry(self.first))
+        self.assertEqual(view['values']['favoriteSpeed'], 975)
+        self.assertNotIn('favoriteLevel', view['values'])
+        self.assertIn('favoriteLevel', view['controls'])
+        view = await self.ctl.refresh(self.first)
+        self.assertNotIn('favoriteLevel', view['values'])
+        self.assertIn('favoriteLevel', view['controls'])
+        self.assertEqual((await self.ctl.command(self.first, 'favoriteLevel', 0))['state'], 'verified')
+        self.assertEqual(self.ctl.view(self.ctl.entry(self.first))['values']['favoriteLevel'], 0)
+        self.assertEqual(self.transport.writes, [(self.first, 'favoriteSpeed', 975), (self.first, 'favoriteLevel', 0)])
+
+    async def test_partial_read_does_not_invent_values_or_remove_favorite_actions(self):
+        state = self.transport.states['192.168.1.20']
+        state['mode'] = 2
+        await self.ctl.refresh(self.first)
+        del state['favoriteLevel'], state['favoriteSpeed'], state['manualLevel']
+        view = await self.ctl.refresh(self.first)
+        self.assertEqual(view['values']['mode'], 2)
+        self.assertNotIn('favoriteLevel', view['values'])
+        self.assertNotIn('favoriteSpeed', view['values'])
+        self.assertIn('favoriteLevel', view['controls'])
+        self.assertIn('favoriteSpeed', view['controls'])
+        self.assertNotIn('fanLevel', view['controls'])
+        self.assertEqual((await self.ctl.command(self.first, 'favoriteLevel', 11))['state'], 'verified')
+        self.assertEqual((await self.ctl.refresh(self.first))['values']['favoriteLevel'], 11)
+
+    async def test_missing_mode_preserves_display_only_and_blocks_commands(self):
+        state = self.transport.states['192.168.1.20']
+        state['mode'] = 2
+        await self.ctl.refresh(self.first)
+        del state['mode']
+        view = await self.ctl.refresh(self.first)
+        self.assertNotIn('mode', view['values'])
+        self.assertEqual(view['lastMode'], 2)
+        self.assertNotIn('favoriteLevel', view['controls'])
+        self.assertNotIn('mode', view['controls'])
+        self.assertEqual((await self.ctl.command(self.first, 'favoriteLevel', 5))['state'], 'rejected')
+        self.assertEqual(self.transport.writes, [])
+        state['mode'] = 1
+        view = await self.ctl.refresh(self.first)
+        self.assertEqual(view['lastMode'], 1)
+        self.assertNotIn('favoriteLevel', view['controls'])
+        self.assertIsNone(self.ctl.view(self.ctl.entry(self.second))['lastMode'])
+
+    async def test_external_mode_change_is_checked_before_write(self):
+        state = self.transport.states['192.168.1.20']
+        state['mode'] = 2
+        await self.ctl.refresh(self.first)
+        state['mode'] = 1
+        self.assertEqual((await self.ctl.command(self.first, 'favoriteSpeed', 900))['state'], 'rejected')
+        self.assertEqual(self.transport.writes, [])
+        self.assertEqual(self.ctl.view(self.ctl.entry(self.first))['values']['mode'], 1)
+        self.assertEqual((await self.ctl.command(self.first, 'fanLevel', 2))['state'], 'rejected')
+        self.assertEqual(self.transport.writes, [])
+
+    async def test_mode_change_publishes_related_controls_immediately(self):
+        self.assertEqual((await self.ctl.command(self.first, 'mode', 2))['state'], 'verified')
+        view = self.ctl.view(self.ctl.entry(self.first))
+        self.assertEqual(view['values']['mode'], 2)
+        self.assertIn('favoriteLevel', view['controls'])
+        self.assertEqual((await self.ctl.command(self.first, 'mode', 3))['state'], 'verified')
+        view = self.ctl.view(self.ctl.entry(self.first))
+        self.assertEqual(view['values']['mode'], 3)
+        self.assertIn('fanLevel', view['controls'])
+        self.assertNotIn('favoriteLevel', view['controls'])
+
+    async def test_later_batch_failure_keeps_mode_and_does_not_fake_other_values(self):
+        from miot import ConnectionFailure
+        state = self.transport.states['192.168.1.20']
+        state['mode'] = 2
+        original = self.ctl.connection
+
+        def partially_available(*args):
+            peer = original(*args)
+            read = peer.read
+            def read_batch(fields):
+                if 'mode' not in fields:
+                    raise ConnectionFailure()
+                return read(fields)
+            peer.read = read_batch
+            return peer
+
+        self.ctl.connection = partially_available
+        view = await self.ctl.refresh(self.first)
+        self.assertEqual(view['values']['mode'], 2)
+        self.assertEqual(view['values']['favoriteLevel'], 4)
+        self.assertIn('favoriteLevel', view['controls'])
+        self.assertNotIn('pm25', view['values'])
+        self.assertNotIn('sound', view['controls'])

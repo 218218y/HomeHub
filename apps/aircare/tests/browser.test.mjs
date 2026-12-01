@@ -11,7 +11,7 @@ import { testWorkspace } from '../../../tests/workspace.mjs';
 
 const application = fileURLToPath(new URL('..', import.meta.url));
 
-test('AirCare imports devices and recovers its browser session after a service restart', { timeout: 85000 }, async t => {
+test('AirCare imports devices and recovers its browser session after a service restart', { timeout: 115000 }, async t => {
   let stop;
   const folder = await testWorkspace(t, 'aircare-browser', () => stop?.());
   const { chromium } = await import(pathToFileURL(resolve(process.env.PLAYWRIGHT_PATH)).href);
@@ -22,6 +22,7 @@ test('AirCare imports devices and recovers its browser session after a service r
   await new Promise(done => reserve.close(done));
   const bootstrap = `
 import sys
+import json
 import threading
 import time
 from pathlib import Path
@@ -40,6 +41,15 @@ def external_changes():
         if signal.exists():
             transport.states['192.168.1.20']['pm25'] = int(signal.read_text())
             signal.unlink()
+        state_signal = root / 'external-state'
+        if state_signal.exists():
+            changes = json.loads(state_signal.read_text())
+            for key, value in changes.items():
+                if value is None:
+                    transport.states['192.168.1.20'].pop(key, None)
+                else:
+                    transport.states['192.168.1.20'][key] = value
+            state_signal.unlink()
         time.sleep(.1)
 threading.Thread(target=external_changes, daemon=True).start()
 app = create_app(port, root / 'aircare.sqlite3', root / 'credentials',
@@ -92,18 +102,62 @@ uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
     await writeFile(join(folder, 'external-pm25.tmp'), String(value));
     await rename(join(folder, 'external-pm25.tmp'), join(folder, 'external-pm25'));
   }
+  async function externalState(changes) {
+    await writeFile(join(folder, 'external-state.tmp'), JSON.stringify(changes));
+    await rename(join(folder, 'external-state.tmp'), join(folder, 'external-state'));
+  }
   await externalPM(19);
   await page.waitForFunction(() => document.querySelector('.gauge strong')?.textContent === '19', { }, { timeout: 15000 });
   await externalPM(8);
   await page.waitForFunction(() => document.querySelector('.gauge strong')?.textContent === '8', { }, { timeout: 15000 });
   const range = page.getByRole('slider', { name: 'עוצמה מועדפת' });
+  const speed = page.getByRole('slider', { name: 'מהירות מועדפת' });
+  const fan = page.getByRole('group', { name: 'דרגת מאוורר' });
+  assert.equal(await range.count(), 0);
+  assert.equal(await speed.count(), 0);
+  assert.equal(await fan.count(), 0);
+  await page.getByRole('button', { name: 'מועדף', exact: true }).click();
+  await range.waitFor();
+  assert.equal(await range.getAttribute('aria-valuetext'), '17–28 מ״ר');
+  assert.equal(await fan.count(), 0);
   await range.focus();
   await range.press('ArrowRight');
   await page.getByText('מצב המטהר אומת.', { exact: true }).waitFor();
   await page.waitForFunction(() => document.querySelector('input[type=range]')?.value === '5');
+  assert.equal(await range.getAttribute('aria-valuetext'), '19–33 מ״ר');
+  await speed.focus();
+  await speed.press('ArrowRight');
+  await page.waitForFunction(() => document.querySelectorAll('input[type=range]')[1]?.value === '801' &&
+    document.querySelector('input[type=range]')?.getAttribute('aria-valuetext') === 'לא נבחרה דרגה מדווחת');
+  assert.equal(await range.isEnabled(), true);
+  await range.focus();
+  await range.press('Home');
+  await page.waitForFunction(() => document.querySelector('input[type=range]')?.getAttribute('aria-valuetext') === '5–9 מ״ר');
+  await externalState({ mode: null });
+  await page.getByText('מצב אחרון ידוע · ממתין לקריאה עדכנית').waitFor({ timeout: 15000 });
+  assert.equal(await range.count(), 1);
+  assert.equal(await speed.count(), 1);
+  assert.equal(await range.isDisabled(), true);
+  await externalState({ mode: 2 });
+  await page.getByText('מצב אחרון ידוע · ממתין לקריאה עדכנית').waitFor({ state: 'hidden', timeout: 15000 });
+  await page.getByRole('button', { name: 'דרגות', exact: true }).click();
+  await fan.waitFor();
+  assert.equal(await range.count(), 0);
+  assert.equal(await speed.count(), 0);
+  assert.equal(await page.getByRole('group', { name: 'דרגה ידנית' }).count(), 0);
+  await fan.getByRole('button', { name: 'גבוהה' }).click();
+  await page.waitForFunction(() => [...document.querySelectorAll('.segments button')].some(button => button.textContent === 'גבוהה' && button.getAttribute('aria-pressed') === 'true'));
+  await externalState({ fanLevel: null, manualLevel: 2 });
+  await page.waitForFunction(() => [...document.querySelectorAll('.segments button')].some(button => button.textContent === 'בינונית' && button.getAttribute('aria-pressed') === 'true'), {}, { timeout: 15000 });
+  assert.equal(await fan.count(), 1);
+  await fan.getByRole('button', { name: 'גבוהה' }).click();
+  await page.waitForFunction(() => [...document.querySelectorAll('.segments button')].some(button => button.textContent === 'גבוהה' && button.getAttribute('aria-pressed') === 'true'));
   await page.getByRole('button', { name: 'שינה', exact: true }).click();
   await page.getByText('מצב המטהר אומת.', { exact: true }).waitFor();
-  assert.equal(await page.getByRole('button', { name: 'שינה', exact: true }).getAttribute('aria-pressed'), 'true');
+  await page.waitForFunction(() => [...document.querySelectorAll('.modes button')].some(button => button.textContent === 'שינה' && button.getAttribute('aria-pressed') === 'true'));
+  assert.equal(await range.count(), 0);
+  assert.equal(await speed.count(), 0);
+  assert.equal(await fan.count(), 0);
   await add('192.168.1.21', 'מטהר שני');
   assert.equal(await page.locator('.gauge strong').innerText(), '22');
   assert.equal(await page.getByRole('button', { name: 'שינה', exact: true }).count(), 0);
