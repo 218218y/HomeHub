@@ -1,0 +1,41 @@
+package main
+
+import (
+	"testing"
+
+	"github.com/AlexxIT/go2rtc/pkg/iso"
+)
+
+func TestArchiveTimingUsesExclusiveDecodeEnd(t *testing.T) {
+	var track archiveTrackTiming
+	// Beyond a 90 kHz uint32 RTP wrap; tfdt is the actual 64-bit clock.
+	const base = uint64(1)<<32 + 180
+	for n, start := range []uint64{base, base + 3600, base + 14400} {
+		fragment := iso.NewMovie(1024)
+		fragment.WriteMovieFragment(uint32(n+1), 1, 3600, 1, iso.SampleVideoIFrame, start, 0)
+		fragment.WriteData([]byte{1})
+		track.observe(fragment.Bytes(), 1, 90000)
+	}
+	got := track.receipt()
+	if got == nil || got.FirstTick != base || got.EndTick != base+18000 || got.LargestGap != 7200 ||
+		got.LastDuration != 3600 || got.Samples != 3 || got.Timescale != 90000 {
+		t.Fatalf("unexpected timing %+v", got)
+	}
+}
+
+func TestArchiveTimingDeclinesUnsupportedCompositionOrTruncation(t *testing.T) {
+	for _, composition := range []uint32{0, 60} {
+		var track archiveTrackTiming
+		fragment := iso.NewMovie(1024)
+		fragment.WriteMovieFragment(1, 2, 960, 1, iso.SampleAudio, 0, composition)
+		fragment.WriteData([]byte{1})
+		if composition > 0 {
+			track.observe(fragment.Bytes(), 2, 48000)
+		} else {
+			track.observe(fragment.Bytes()[:22], 2, 48000)
+		}
+		if track.receipt() != nil {
+			t.Fatal("unsupported fragment was reported as covered")
+		}
+	}
+}

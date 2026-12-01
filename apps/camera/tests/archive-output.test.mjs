@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { createServer, get } from 'node:http';
 import test from 'node:test';
-import { archiveOutput, archiveRun, nextArchiveWindow } from '../archive-output.mjs';
+import { archiveOutput, archiveRun, planArchiveWindow } from '../archive-output.mjs';
 
 test('archive response preserves timing headers and framed playback receipts', async () => {
   const chunks = [];
@@ -14,7 +14,7 @@ test('archive response preserves timing headers and framed playback receipts', a
     end() { this.writableEnded = true; },
   });
   const output = archiveOutput(response, { 'Cache-Control': 'no-store' }, true, true);
-  output.format('video/mp4; codecs="avc1.42E01E"\t182\t120\t4', 120);
+  output.format('video/mp4; codecs="avc1.42E01E"\t182\t120\t4', { run: { clipEnd: 100, end: 120 } });
   assert.equal(response.status, 200);
   assert.equal(response.headers['Content-Type'], 'application/octet-stream');
   assert.equal(response.headers['X-Camera-Start-Offset'], '182');
@@ -99,16 +99,42 @@ test('a cancelled frame removes its close listener before the write callback arr
 
 test('archive groups adjacent card clips but stops at gaps or the playback limit', () => {
   const ordered = [{ start: 60, duration: 60 }, { start: 121, duration: 239 }, { start: 360, duration: 1 }];
-  assert.deepEqual(archiveRun({ ordered }, ordered[0]), { following: [ordered[1]], end: 360 });
+  assert.deepEqual(archiveRun({ ordered }, ordered[0]), { clip: ordered[0], clipEnd: 120, following: [ordered[1]], end: 360 });
   const gap = [{ start: 0, duration: 60 }, { start: 62, duration: 20 }];
-  assert.deepEqual(archiveRun({ ordered: gap }, gap[0]), { following: [], end: 60 });
+  assert.deepEqual(archiveRun({ ordered: gap }, gap[0]), { clip: gap[0], clipEnd: 60, following: [], end: 60 });
 });
 
-test('rolling window offers an exact indexed successor only from a complete catalogue', () => {
+test('window planning distinguishes an indexed offer, partial catalogue, rounded gap and invalid metadata', () => {
   const ordered = [{ start: 60, duration: 60 }, { start: 120, duration: 30 }, { start: 151, duration: 10 }];
-  const starts = new Map(ordered.map(clip => [clip.start, clip]));
-  assert.equal(nextArchiveWindow({ ordered, starts }, 120), ordered[1]);
-  assert.equal(nextArchiveWindow({ ordered, starts }, 150), undefined);
-  assert.equal(nextArchiveWindow({ ordered, starts }, 151), undefined);
-  assert.equal(nextArchiveWindow({ ordered, starts, partial: true }, 120), undefined);
+  const run = archiveRun({ ordered }, ordered[0]);
+  const options = { rolling: true, speed: 1, endType: 'absent' };
+  assert.deepEqual(planArchiveWindow({ ordered }, run, options), {
+    reason: 'offered', catalogue: 'complete', boundaryMs: 0, next: ordered[1],
+  });
+  assert.deepEqual(planArchiveWindow({ ordered, partial: true }, run, options), {
+    reason: 'partial-candidate', catalogue: 'partial', boundaryMs: 0, next: { ...ordered[1], provisional: true },
+  });
+  assert.equal(planArchiveWindow({ ordered, partial: true }, run, { ...options, declaredEnd: 150, endType: 'valid' }).reason, 'one-second-gap');
+  assert.equal(planArchiveWindow({ ordered, stale: true }, run, options).catalogue, 'stale');
+  assert.equal(planArchiveWindow({ ordered }, run, { ...options, declaredEnd: 150, endType: 'valid' }).reason, 'one-second-gap');
+  assert.equal(planArchiveWindow({ ordered }, run, { ...options, endType: 'invalid' }).reason, 'invalid-end');
+  assert.equal(planArchiveWindow({ ordered }, run, { ...options, rolling: false }).reason, 'disabled');
+});
+
+test('worker end omitted uses the clip boundary, invalid end cannot offer a successor', () => {
+  for (const [field, endType] of [['', 'absent'], ['\t0', 'invalid'], ['\t129', 'invalid'], ['\tbroken', 'invalid']]) {
+    const ordered = [{ start: 60, duration: 60 }, { start: 120, duration: 8 }];
+    const run = archiveRun({ ordered }, ordered[0]);
+    const response = { writeHead(_status, headers) { this.headers = headers; }, flushHeaders() {} };
+    archiveOutput(response, {}, true, false).format('video/mp4; codecs="avc1.42E01E"\t0' + field, {
+      run, trace: { started: performance.now(), queuedMs: 7 },
+      planWindow: (declaredEnd, endType) => planArchiveWindow({ ordered }, run, { rolling: true, speed: 1, declaredEnd, endType }),
+    });
+    const trace = JSON.parse(response.headers['X-Camera-Archive-Decision']);
+    assert.equal(trace.declaredEnd, endType);
+    assert.equal(trace.reason, endType === 'absent' ? 'offered' : 'invalid-end');
+    assert.equal(trace.queuedMs, 7);
+    assert.equal(response.headers['X-Camera-Next-Window'], endType === 'absent' ? '1:120:8' : undefined);
+    assert.equal(trace.start, undefined);
+  }
 });

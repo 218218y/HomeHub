@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { archiveQueue } from '../archive-queue.mjs';
-import { catalogDay, recordingCatalog } from '../recording-catalog.mts';
+import { catalogDay, recordingCatalog, needsPlaybackCatalog } from '../recording-catalog.mts';
 
 test('archive work is serialized per camera, and cancelling a queued request releases capacity', async () => {
   const queue = archiveQueue({ perCamera: 2, capacity: 3 });
@@ -124,4 +124,24 @@ test('reading a recording index does not extend its freshness or absolute retent
   assert.equal(store.needsRefresh(index), true);
   time = 150;
   assert.equal(store.get('lens'), undefined);
+});
+
+test('continuous playback revalidates an exact miss after absolute retention without pinning the catalogue', () => {
+  let now = 0;
+  const store = recordingCatalog({ now: () => now });
+  const clip = { start: 1794434100, duration: 60, event: false };
+  const missing = () => needsPlaybackCatalog(store.get('lens'), clip.start, store.needsRefresh);
+  store.replace('lens', { clips: [clip], partial: false });
+  for (now = 300000; now < 3600000; now += 300000) {
+    assert.equal(missing(), false);
+    store.touch('lens', store.get('lens'));
+  }
+  assert.equal(missing(), true);
+  store.replace('lens', { clips: [{ ...clip, start: clip.start + 1 }], partial: false });
+  assert.equal(missing(), false);
+  assert.equal(store.get('lens').starts.get(clip.start), undefined);
+  now += 61000;
+  assert.equal(missing(), true);
+  store.stale('lens');
+  assert.equal(missing(), false);
 });

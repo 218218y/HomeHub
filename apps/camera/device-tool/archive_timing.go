@@ -1,0 +1,82 @@
+package main
+
+import "encoding/binary"
+
+// The muxers used by Camera Device write one sample per fragment. Measure the
+// emitted decode clock instead of treating camera PTS or RTP ticks as coverage.
+type archiveTrackTiming struct {
+	Timescale    uint32 `json:"timescale"`
+	FirstTick    uint64 `json:"firstTick"`
+	EndTick      uint64 `json:"endTick"`
+	LastDuration uint32 `json:"lastDuration"`
+	Samples      uint32 `json:"samples"`
+	LargestGap   uint64 `json:"largestGap"`
+	invalid      bool
+}
+
+type archiveMediaTiming struct {
+	Version        int                 `json:"version"`
+	Video          *archiveTrackTiming `json:"video"`
+	Audio          *archiveTrackTiming `json:"audio"`
+	CompressedMs   int64               `json:"compressedMs"`
+	SegmentShiftMs int64               `json:"segmentShiftMs"`
+	IndexedMs      int64               `json:"indexedMs"`
+	AckMs          *int64              `json:"ackMs"`
+}
+
+func mp4Child(data []byte, name string) []byte {
+	for len(data) >= 8 {
+		size := int(binary.BigEndian.Uint32(data))
+		if size < 8 || size > len(data) {
+			return nil
+		}
+		if string(data[4:8]) == name {
+			return data[8:size]
+		}
+		data = data[size:]
+	}
+	return nil
+}
+
+func (t *archiveTrackTiming) observe(payload []byte, trackID, rate uint32) {
+	if t.invalid {
+		return
+	}
+	traf := mp4Child(mp4Child(payload, "moof"), "traf")
+	tfhd := mp4Child(traf, "tfhd")
+	tfdt := mp4Child(traf, "tfdt")
+	trun := mp4Child(traf, "trun")
+	// Flags match iso.WriteMovieFragment. Changes to composition or fragment
+	// layout must be measured explicitly before using these intervals.
+	if len(tfhd) != 20 || len(tfdt) != 12 || len(trun) != 12 ||
+		binary.BigEndian.Uint32(tfhd) != 0x020038 ||
+		binary.BigEndian.Uint32(tfhd[4:]) != trackID ||
+		binary.BigEndian.Uint32(tfdt) != 0x01000000 ||
+		binary.BigEndian.Uint32(trun) != 1 || binary.BigEndian.Uint32(trun[4:]) != 1 ||
+		rate == 0 || (t.Samples > 0 && t.Timescale != rate) {
+		t.invalid = true
+		return
+	}
+	start := binary.BigEndian.Uint64(tfdt[4:])
+	duration := binary.BigEndian.Uint32(tfhd[8:])
+	end := start + uint64(duration)
+	if duration == 0 || end <= start || (t.Samples > 0 && start < t.EndTick) {
+		t.invalid = true
+		return
+	}
+	if t.Samples == 0 {
+		t.FirstTick = start
+		t.Timescale = rate
+	} else {
+		t.LargestGap = max(t.LargestGap, start-t.EndTick)
+	}
+	t.EndTick, t.LastDuration = end, duration
+	t.Samples++
+}
+
+func (t *archiveTrackTiming) receipt() *archiveTrackTiming {
+	if t.invalid || t.Samples == 0 {
+		return nil
+	}
+	return t
+}

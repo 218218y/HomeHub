@@ -1,21 +1,40 @@
 const { existsSync } = require('node:fs');
 const { parseArgs } = require('node:util');
+const { setTimeout: delay } = require('node:timers/promises');
+
+async function idle(origin, timeoutMs = 12000) {
+  const deadline = performance.now() + timeoutMs;
+  do {
+    try {
+      const response = await fetch(origin + '/health', { signal: AbortSignal.timeout(3000), redirect: 'error' });
+      if (!response.ok) return false;
+      const { device } = await response.json();
+      if (device && ['processes', 'cameraLeases', 'sessions', 'archiveRequests'].every(key => device[key] === 0)) return true;
+    } catch { return false; }
+    await delay(250);
+  } while (performance.now() < deadline);
+  return false;
+}
 
 async function measure() {
   const { values } = parseArgs({ options: {
-    port: { type: 'string', default: process.env.CAMERA_HUB_PORT || '38737' },
+    port: { type: 'string', default: process.env.CAMERA_HUB_PORT || '38737' }, 'compare-port': { type: 'string' },
     channel: { type: 'string' }, at: { type: 'string' },
     seconds: { type: 'string', default: '120' }, speed: { type: 'string', default: '1' },
-    model: { type: 'string' },
+    model: { type: 'string' }, latest: { type: 'boolean' },
   } });
   const port = Number(values.port), channel = Number(values.channel), seconds = Number(values.seconds);
-  const rate = Number(values.speed), instant = Date.parse(values.at) / 1000;
-  if (!Number.isInteger(port) || port < 1024 || port > 65535 || !Number.isInteger(channel) || channel < 1 ||
+  const rate = Number(values.speed), compare = values['compare-port'] === undefined ? null : Number(values['compare-port']);
+  let instant = Date.parse(values.at) / 1000;
+  const validPort = value => Number.isInteger(value) && value >= 1024 && value <= 65535;
+  if (!validPort(port) || compare !== null && (!validPort(compare) || compare === port) ||
+      !Number.isInteger(channel) || channel < 1 ||
       !Number.isInteger(seconds) || seconds < 5 || seconds > 14400 || ![0.5, 1, 4, 16].includes(rate) ||
-      !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:Z|[+-]\d\d:\d\d)$/.test(values.at ?? '') ||
-      !Number.isInteger(instant) || instant <= 0 || instant > 0xffffffff ||
+      (values.latest ? values.at !== undefined || channel !== 1 :
+        !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:Z|[+-]\d\d:\d\d)$/.test(values.at ?? '') ||
+        !Number.isInteger(instant) || instant <= 0 || instant > 0xffffffff) ||
       (values.model !== undefined && !/^[\w.-]{1,60}$/.test(values.model))) {
-    console.error('Use --channel 1 --at 2026-11-24T10:12:30+02:00 --seconds 120 --speed 1 [--port 38737] [--model model.code]');
+    console.error('Use --channel 1 --at 2026-11-24T10:12:30+02:00 (or --latest for channel 1) --seconds 120 --speed 1 [--port 38737] [--compare-port 40898] [--model model.code]');
     return 1;
   }
 
@@ -24,118 +43,199 @@ async function measure() {
     'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
     'C:/Program Files/Google/Chrome/Application/chrome.exe',
   ].find(file => existsSync(file));
-  const origin = 'http://127.0.0.1:' + port;
-  const health = await fetch(origin + '/health/live', { signal: AbortSignal.timeout(5000), redirect: 'error' });
-  if (!health.ok || (await health.json()).service !== 'camera-hub') {
-    console.error('Expected Camera Hub on the selected loopback port.');
-    return 1;
-  }
-
-  const browser = await chromium.launch({ executablePath, headless: true });
-  try {
-    const page = await browser.newPage();
-    // Reach the production recordings selector without opening a recording.
-    await page.goto(origin + '/cameras/recordings/');
-    const selector = page.locator('#review-camera:enabled');
-    await selector.waitFor({ timeout: 15000 });
-    const camera = await selector.evaluate((select, channel) => select.options[channel - 1]?.value, channel);
-    if (!/^[0-9a-f]{24}$/.test(camera ?? '')) {
-      console.error('No archive-enabled camera at that position in the recordings selector.');
+  let comparisonCamera;
+  let allPassed = true;
+  const ports = compare === null ? [port] : [port, compare];
+  for (const [index, samplePort] of ports.entries()) {
+    const origin = 'http://127.0.0.1:' + samplePort;
+    const health = await fetch(origin + '/health/live', { signal: AbortSignal.timeout(5000), redirect: 'error' });
+    if (!health.ok || (await health.json()).service !== 'camera-hub') {
+      console.error('Expected Camera Hub on the selected loopback port.');
       return 1;
     }
 
-    let windows = 0, sessionRequests = 0, rollingOffers = 0;
-    const failures = {};
-    let compression = 1;
-    const bodyStatistics = [];
-    const isWindow = (request) => {
-      const url = new URL(request.url());
-      return url.origin === origin && /\/archive\/\d+$/.test(url.pathname);
-    };
-    page.on('request', request => {
-      if (isWindow(request)) windows++;
-      if (new URL(request.url()).pathname.endsWith('/session')) sessionRequests++;
-    });
-    page.on('response', response => {
-      if (!isWindow(response.request())) return;
-      if (!response.ok()) failures[response.status()] = (failures[response.status()] ?? 0) + 1;
-      const headers = response.headers();
-      compression = Number(headers['x-camera-media-speed'] || 1);
-      if (headers['x-camera-next-window']) rollingOffers++;
-    });
-    page.on('requestfinished', request => {
-      if (isWindow(request)) bodyStatistics.push(request.sizes().then(size => size.responseBodySize, () => 0));
-    });
+    if (compare !== null && !await idle(origin)) throw new Error('The comparison server still owns a camera reader');
+    const browser = await chromium.launch({ executablePath, headless: true });
+    let report;
+    try {
+      const page = await browser.newPage({ extraHTTPHeaders: { 'X-Camera-Archive-Trace': '1' } });
+      const preview = values.latest && !Number.isSafeInteger(instant) && page.waitForResponse(response =>
+        response.ok() && new URL(response.url()).pathname.endsWith('/archive'), { timeout: 50000 });
+      if (preview) void preview.catch(() => {});
+      // Reach the production recordings selector without opening a recording.
+      await page.goto(origin + '/cameras/recordings/');
+      const selector = page.locator('#review-camera:enabled');
+      await selector.waitFor({ timeout: 15000 });
+      const camera = await selector.evaluate((select, channel) => select.options[channel - 1]?.value, channel);
+      if (!/^[0-9a-f]{24}$/.test(camera ?? '')) {
+        console.error('No archive-enabled camera at that position in the recordings selector.');
+        return 1;
+      }
 
-    await page.exposeFunction('archiveCompression', () => compression);
-    await page.addInitScript(requestedRate => {
-      const entered = performance.now();
-      document.addEventListener('DOMContentLoaded', () => {
-        const video = document.querySelector('.archive-screen video');
-        const select = document.querySelector('.recording-speed');
-        if (!video || !select || !video.requestVideoFrameCallback) return;
-        select.value = String(requestedRate);
-        select.dispatchEvent(new Event('change'));
-        const values = window.archiveMeasurement = { entered, firstFrameMs: null, presented: 0, largestFrameGapMs: 0,
-          sources: 0, mediaSeconds: 0, droppedFrames: 0, waits: 0, waitMs: 0, waitingSince: null };
-        let source, previous, sourceSpeed, lastFrame, previousDrops = 0, callback;
-        function endWait(now) {
-          if (values.waitingSince === null) return;
-          values.waitMs += now - values.waitingSince;
-          values.waitingSince = null;
+      if (comparisonCamera && camera !== comparisonCamera) throw new Error('Selected cameras differ between the two servers');
+      comparisonCamera = camera;
+
+      if (preview) {
+        const { clips } = await (await preview).json();
+        const ordered = [...(clips ?? [])].sort((left, right) => left.start - right.start);
+        let first, end, longest = 0;
+        for (const clip of ordered) {
+          if (end !== clip.start) first = clip.start;
+          end = clip.start + clip.duration;
+          if (end - first > longest) {
+            longest = end - first;
+            instant = first + 1;
+          }
         }
-        video.addEventListener('waiting', () => {
-          if (values.presented && !video.seeking && values.waitingSince === null) {
-            values.waitingSince = performance.now();
-            values.waits++;
+        if (!Number.isSafeInteger(instant) || longest < 2) throw new Error('No usable sample in the loaded catalogue');
+      }
+
+      let windows = 0, sessionRequests = 0, rollingOffers = 0;
+      const failures = {}, offers = {}, catalogues = {}, timings = [];
+      const reasons = /^(disabled|not-continuous|not-requested|scan|unframed|whole-file|invalid-end|predecessor-missing|predecessor-end|last-indexed-clip|one-second-gap|one-second-overlap|catalogue-gap|catalogue-overlap|partial-catalogue|partial-candidate|offered)$/;
+      const bodyStatistics = [];
+      const isWindow = (request) => {
+        const url = new URL(request.url());
+        return url.origin === origin && /\/archive\/\d+$/.test(url.pathname);
+      };
+      page.on('request', request => {
+        if (isWindow(request)) windows++;
+        if (new URL(request.url()).pathname.endsWith('/session')) sessionRequests++;
+      });
+      page.on('response', response => {
+        if (!isWindow(response.request())) return;
+        if (!response.ok()) failures[response.status()] = (failures[response.status()] ?? 0) + 1;
+        const headers = response.headers();
+        if (headers['x-camera-next-window']) rollingOffers++;
+        const value = headers['x-camera-archive-decision'];
+        if (!value || value.length > 512) return;
+        try {
+          const record = JSON.parse(value);
+          if (!reasons.test(record?.reason ?? '')) return;
+          offers[record.reason] = (offers[record.reason] ?? 0) + 1;
+          if (['complete', 'partial', 'stale'].includes(record.catalogue)) {
+            catalogues[record.catalogue] = (catalogues[record.catalogue] ?? 0) + 1;
           }
-        });
-        video.addEventListener('ended', () => endWait(performance.now()));
-        async function presented(now, meta) {
-          const current = video.srcObject ?? video.currentSrc;
-          if (current !== source) {
-            source = current;
-            values.sources++;
-            previous = undefined;
-            previousDrops = 0;
-            sourceSpeed = await window.archiveCompression();
+          if (timings.length < 64) timings.push({ reason: record.reason, declaredEnd: ['absent', 'valid', 'invalid'].includes(record.declaredEnd) ? record.declaredEnd : undefined,
+            boundaryMs: Number.isSafeInteger(record.boundaryMs) ? record.boundaryMs : undefined,
+            queuedMs: Number.isSafeInteger(record.queuedMs) ? record.queuedMs : undefined,
+            formatMs: Number.isSafeInteger(record.formatMs) ? record.formatMs : undefined });
+        } catch { /* Never report unvalidated headers. */ }
+      });
+      page.on('requestfinished', request => {
+        if (isWindow(request)) bodyStatistics.push(request.sizes().then(size => size.responseBodySize, () => 0));
+      });
+
+      await page.addInitScript(requestedRate => {
+        window.homehubArchiveDiagnostics = true;
+        const entered = performance.now();
+        document.addEventListener('DOMContentLoaded', () => {
+          const video = document.querySelector('.archive-screen video');
+          const select = document.querySelector('.recording-speed');
+          if (!video || !select || !video.requestVideoFrameCallback) return;
+          select.value = String(requestedRate);
+          select.dispatchEvent(new Event('change'));
+          const values = window.archiveMeasurement = { entered, firstFrameMs: null, presented: 0, largestFrameGapMs: 0,
+            sources: 0, mediaSeconds: 0, mappedFrames: 0, droppedFrames: 0, waits: 0, waitMs: 0, waitingSince: null,
+            boundaries: [], decisions: {}, mediaTimings: [], deliveredBytes: 0 };
+          let source, previous, lastFrame, previousDrops = 0, callback, sourceSpeed, displayedWindow, windows = [];
+          video.addEventListener('homehub-archive-measurement', ({ detail }) => {
+            if (detail.stage === 'source') {
+              windows = [];
+              sourceSpeed = detail.speed;
+              displayedWindow = undefined;
+            } else if (detail.stage === 'append') {
+              windows.push({ from: detail.from });
+            } else if (detail.stage === 'bytes') {
+              values.deliveredBytes += detail.bytes;
+            } else if (detail.stage === 'timing') {
+              const { video, audio, indexedMs, ackMs, compressedMs, segmentShiftMs } = detail.timing;
+              if (values.mediaTimings.length < 64) values.mediaTimings.push({
+                videoEndMs: video ? video.endTick * 1000 / video.timescale : null,
+                audioEndMs: audio ? audio.endTick * 1000 / audio.timescale : null,
+                videoSamples: video?.samples ?? 0, audioSamples: audio?.samples ?? 0,
+                indexedMs, ackMs, compressedMs, segmentShiftMs,
+              });
+            } else if (/^[a-z-]{1,20}$/.test(detail.stage) && /^[a-z-]{1,40}$/.test(detail.reason)) {
+              const key = detail.stage + ':' + detail.reason;
+              values.decisions[key] = (values.decisions[key] ?? 0) + 1;
+            }
+          });
+          video.addEventListener('seeking', () => { previous = undefined; lastFrame = undefined; });
+          function endWait(now) {
+            if (values.waitingSince === null) return;
+            values.waitMs += now - values.waitingSince;
+            values.waitingSince = null;
           }
-          const dropped = video.getVideoPlaybackQuality().droppedVideoFrames;
-          values.droppedFrames += Math.max(0, dropped - previousDrops);
-          previousDrops = dropped;
-          if (previous !== undefined) values.mediaSeconds += Math.max(0, meta.mediaTime - previous) * sourceSpeed;
-          previous = meta.mediaTime;
-          if (lastFrame !== undefined) values.largestFrameGapMs = Math.max(values.largestFrameGapMs, now - lastFrame);
-          lastFrame = now;
-          values.firstFrameMs ??= now - entered;
-          values.presented++;
-          endWait(now);
+          video.addEventListener('waiting', () => {
+            if (values.presented && !video.seeking && values.waitingSince === null) {
+              values.waitingSince = performance.now();
+              values.waits++;
+            }
+          });
+          video.addEventListener('ended', () => endWait(performance.now()));
+          function presented(now, meta) {
+            const current = video.srcObject ?? video.currentSrc;
+            if (current !== source) {
+              source = current;
+              values.sources++;
+              previous = undefined;
+              previousDrops = 0;
+            }
+            const dropped = video.getVideoPlaybackQuality().droppedVideoFrames;
+            values.droppedFrames += Math.max(0, dropped - previousDrops);
+            previousDrops = dropped;
+            const active = windows.findLast(window => window.from <= meta.mediaTime + 0.001);
+            if (active && active !== displayedWindow) {
+              if (displayedWindow && lastFrame !== undefined) values.boundaries.push(now - lastFrame);
+              displayedWindow = active;
+            }
+            if (sourceSpeed !== undefined) {
+              values.mappedFrames++;
+              if (previous !== undefined) values.mediaSeconds += Math.max(0, meta.mediaTime - previous) * sourceSpeed;
+            }
+            previous = meta.mediaTime;
+            if (lastFrame !== undefined) values.largestFrameGapMs = Math.max(values.largestFrameGapMs, now - lastFrame);
+            lastFrame = now;
+            values.firstFrameMs ??= now - entered;
+            values.presented++;
+            endWait(now);
+            callback = video.requestVideoFrameCallback(presented);
+          }
+          values.stop = () => {
+            video.cancelVideoFrameCallback(callback);
+            endWait(performance.now());
+            const { entered, stop, waitingSince, ...statistics } = values;
+            return { ...statistics, elapsedMs: performance.now() - entered };
+          };
           callback = video.requestVideoFrameCallback(presented);
-        }
-        values.stop = () => {
-          video.cancelVideoFrameCallback(callback);
-          endWait(performance.now());
-          const { entered, stop, waitingSince, ...statistics } = values;
-          return { ...statistics, elapsedMs: performance.now() - entered };
-        };
-        callback = video.requestVideoFrameCallback(presented);
-      }, { once: true });
-    }, rate);
+        }, { once: true });
+      }, rate);
 
-    await page.goto(origin + '/cameras/recordings/?camera=' + camera + '&at=' + instant);
-    await page.waitForFunction(() => typeof window.archiveMeasurement?.stop === 'function', null, { timeout: 10000 });
-    await page.evaluate(seconds => new Promise(resolve => setTimeout(resolve, Math.max(0, seconds * 1000 - performance.now()))), seconds);
-    const stats = await page.evaluate(() => window.archiveMeasurement.stop());
-    const completedResponseBytes = (await Promise.all(bodyStatistics)).reduce((sum, bytes) => sum + bytes, 0);
-    const result = stats.presented > 1 && stats.mediaSeconds > 0;
-    const effectiveRate = stats.mediaSeconds / (stats.elapsedMs / 1000);
-    console.log(JSON.stringify({ result: result ? 'PASS' : 'FAIL', model: values.model ?? null, sampleSeconds: seconds,
-      requestedRate: rate, ...stats, effectiveRate, windowsRequested: windows, sessionRequests, rollingOffers,
-      completedResponseBytes, httpFailures: failures }, null, 2));
-    return result ? 0 : 2;
-  } finally {
-    await browser.close();
+      await page.goto(origin + '/cameras/recordings/?camera=' + camera + '&at=' + instant);
+      await page.waitForFunction(() => typeof window.archiveMeasurement?.stop === 'function', null, { timeout: 10000 });
+      await page.evaluate(seconds => new Promise(resolve => setTimeout(resolve, Math.max(0, seconds * 1000 - performance.now()))), seconds);
+      const stats = await page.evaluate(() => window.archiveMeasurement.stop());
+      const completedResponseBytes = (await Promise.all(bodyStatistics)).reduce((sum, bytes) => sum + bytes, 0);
+      const result = stats.presented > 1;
+      allPassed &&= result;
+      const effectiveRate = stats.mappedFrames > 1 ? stats.mediaSeconds / (stats.elapsedMs / 1000) : null;
+      const { boundaries, ...presentation } = stats;
+      const freeze = boundaries.sort((left, right) => left - right);
+      const percentile = p => freeze.length ? freeze[Math.ceil(freeze.length * p) - 1] : null;
+      report = { run: index === 0 ? 'primary' : 'comparison',
+        result: result ? 'SMOKE_PASS' : 'SMOKE_FAIL', model: values.model ?? null, sampleSeconds: seconds,
+        requestedRate: rate, ...presentation, effectiveRate, windowsRequested: windows, sessionRequests, rollingOffers,
+        displayedJoins: freeze.length, boundaryFreezeMs: { p50: percentile(0.5), p95: percentile(0.95), max: percentile(1) },
+        serverDecisions: offers, catalogues, timings, completedResponseBytes, httpFailures: failures };
+    } finally {
+      await browser.close();
+    }
+    const cleanedUp = await idle(origin);
+    console.log(JSON.stringify({ ...report, cleanup: cleanedUp ? 'IDLE' : 'UNVERIFIED' }, null, 2));
+    if (compare !== null && !cleanedUp) return 1;
   }
+  return allPassed ? 0 : 2;
 }
 
 measure().then(code => { process.exitCode = code; }, error => {

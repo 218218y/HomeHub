@@ -6,9 +6,9 @@ import { archiveFiles, archiveReport, coversClip, probeArchiveFile } from './arc
 import { addressKey, applyCameraAddress, cameraAddresses, privateAddress } from './camera-addresses.mjs';
 import { addressRecovery, classifyAddressRecovery, reconcileAddress } from './address-recovery.mjs';
 import { dataDirectory } from './runtime-paths.mjs';
-import { archiveOutput, archiveRun, nextArchiveWindow, writeMedia } from './archive-output.mjs';
+import { archiveOutput, archiveRun, planArchiveWindow, writeMedia } from './archive-output.mjs';
 import { archiveQueue } from './archive-queue.mjs';
-import { catalogDay, recordingCatalog } from './recording-catalog.mts';
+import { catalogDay, recordingCatalog, needsPlaybackCatalog } from './recording-catalog.mts';
 import { playbackOptions, requireArchiveSession } from './archive-request.mts';
 import { cameraInventory, configuredCameras } from './device-inventory.mjs';
 import { activeWorkers, runTool, startTool, stopWorkers, verifyBuild } from './device-tool.mjs';
@@ -360,9 +360,41 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
 
       const indexKey = target.group + ':' + target.lens;
       let index = indexes.get(indexKey);
+      function refreshIndex(start, refresh = false) {
+        return archives.run(target.group, abort.signal, async () => {
+          if (owner) currentSession(target, session, id, owner);
+          const latest = indexes.get(indexKey);
+          if (start !== undefined ? !needsPlaybackCatalog(latest, start, indexes.needsRefresh)
+            : latest && (!refresh && !indexes.needsRefresh(latest) ||
+              refresh && latest !== index && !indexes.needsRefresh(latest))) return latest;
+          try {
+            const entries = owner ? await session.command('catalog', {}, abort.signal)
+              : JSON.parse(await exclusive(target, abort.signal, async () => {
+                await waitCamera(target.did, abort.signal);
+                return runTool(target, 'catalog', {}, abort.signal);
+              }));
+            abort.signal.throwIfAborted();
+            if (owner) currentSession(target, session, id, owner);
+            return indexes.replace(indexKey, entries);
+          } catch (error) {
+            if (abort.signal.aborted || error.status < 500) throw error;
+            const previous = indexes.stale(indexKey);
+            if (previous) return previous;
+            if (error instanceof SyntaxError) throw new DeviceError('archiveCatalogInvalid');
+            throw error;
+          }
+        });
+      }
       if (startText !== undefined) {
         if (owner) currentSession(target, session, id, owner);
         const start = Number(startText);
+        if (req.method === 'GET' && !download && url.searchParams.has('continuous')) {
+          // Reject invalid flags, offsets and speeds before querying the card.
+          const { continuous } = playbackOptions(url.searchParams, 900);
+          if (continuous && needsPlaybackCatalog(index, start, indexes.needsRefresh)) {
+            index = await refreshIndex(start);
+          }
+        }
         const clip = index?.starts.get(start);
         if (!clip) throw new DeviceError('clipMissing', 404);
         indexes.touch(indexKey, index);
@@ -424,19 +456,23 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
           await writeMedia(res, req, files, cached, start, name, headers, false, abort.signal);
           return true;
         }
+        const trace = process.env.CAMERA_ARCHIVE_DIAGNOSTICS === '1' && req.headers['x-camera-archive-trace'] === '1'
+          ? { started: performance.now() } : undefined;
         output = archiveOutput(res, headers, framed, receipt);
         await archives.run(target.group, abort.signal, async () => {
+          if (trace) trace.queuedMs = Math.round(performance.now() - trace.started);
           if (owner) currentSession(target, session, id, owner);
           const capture = speed === 1 && !continuous && !offset && !files.get(key) ? await files.begin(key) : null;
           const run = continuous ? archiveRun(index, clip) : null;
           let report;
           let received = false;
           try {
-            const nextWindow = run && speed === 1 && process.env.CAMERA_ARCHIVE_ROLLING === '1'
-              ? (end = clip.start + clip.duration) => nextArchiveWindow(index, end) : undefined;
+            const rolling = process.env.CAMERA_ARCHIVE_ROLLING === '1';
+            const planWindow = rolling || trace
+              ? (declaredEnd, endType) => planArchiveWindow(index, run, { rolling, speed, declaredEnd, endType }) : undefined;
             const continuation = await readClip(target, id, owner, session, clip, { offset, speed, following: run?.following },
               abort.signal, (kind, part, pipeSignal, openMs) => {
-                if (kind === 'F') { output.format(part.toString('ascii'), run?.end, openMs, nextWindow); return; }
+                if (kind === 'F') { output.format(part.toString('ascii'), { run, openMs, planWindow, trace }); return; }
                 if (kind !== 'M') return;
                 if (res.writableLength > mediaQueueLimit || res.destroyed) throw new DeviceError('cameraUnavailable');
                 received ||= part.length > 0;
@@ -464,30 +500,7 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
         throw new DeviceError('invalidRequest', 400);
       }
       if (owner) currentSession(target, session, id, owner);
-      if (indexes.needsRefresh(index) || refresh) {
-        index = await archives.run(target.group, abort.signal, async () => {
-          if (owner) currentSession(target, session, id, owner);
-          const latest = indexes.get(indexKey);
-          if (latest && (!refresh && !indexes.needsRefresh(latest) ||
-              refresh && latest !== index && !indexes.needsRefresh(latest))) return latest;
-          try {
-            const entries = owner ? await session.command('catalog', {}, abort.signal)
-              : JSON.parse(await exclusive(target, abort.signal, async () => {
-                await waitCamera(target.did, abort.signal);
-                return runTool(target, 'catalog', {}, abort.signal);
-              }));
-            abort.signal.throwIfAborted();
-            if (owner) currentSession(target, session, id, owner);
-            return indexes.replace(indexKey, entries);
-          } catch (error) {
-            if (abort.signal.aborted || error.status < 500) throw error;
-            const previous = indexes.stale(indexKey);
-            if (previous) return previous;
-            if (error instanceof SyntaxError) throw new DeviceError('archiveCatalogInvalid');
-            throw error;
-          }
-        });
-      }
+      if (indexes.needsRefresh(index) || refresh) index = await refreshIndex(undefined, refresh);
       if (abort.signal.aborted) return true;
       indexes.touch(indexKey, index);
       json(catalogDay(index, url.searchParams.get('date'), instant === null ? undefined : Number(instant)));

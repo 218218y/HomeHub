@@ -154,6 +154,7 @@ export function bindDeviceSession({ worker, done }, { signal, review, keepIdle =
           }
         } catch (error) { cancel(error); }
       } });
+      if (commandSignal.aborted) abort();
       return promise;
     },
   };

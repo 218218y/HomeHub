@@ -127,6 +127,11 @@ func TestRecordingIncludesAudioThatArrivesAfterFirstKeyframe(t *testing.T) {
 	if err != nil || !strings.Contains(format, ",opus") || clip.mux.audioTime == 0 {
 		t.Fatalf("late audio missing from MP4: %q (%v)", format, err)
 	}
+	video, audio := clip.mux.videoTiming.receipt(), clip.mux.audioTiming.receipt()
+	if video == nil || audio == nil || video.EndTick != 3600 || audio.FirstTick != 0 ||
+		audio.EndTick != uint64(clip.mux.audioTime) || audio.Timescale != 48000 {
+		t.Fatalf("unexpected two-track timing: video=%+v, audio=%+v", video, audio)
+	}
 }
 
 func TestRelativeRecordingSwitchRejectsOutgoingClip(t *testing.T) {

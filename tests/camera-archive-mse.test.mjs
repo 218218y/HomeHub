@@ -5,9 +5,19 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
+import { archiveOutput } from '../apps/camera/archive-output.mjs';
 
 const start = 1796040000;
 const type = 'video/mp4; codecs="avc1.42c00a"';
+const avType = 'video/mp4; codecs="avc1.42c00a,mp4a.40.2"';
+const av = await Promise.all(['red', 'lime', 'blue'].map(async colour => {
+  const atoms = boxes(await readFile(new URL('fixtures/archive-av-' + colour + '.mp4', import.meta.url)));
+  return {
+    init: Buffer.concat(atoms.filter(([kind]) => ['ftyp', 'moov'].includes(kind)).map(([, box]) => box)),
+    media: Buffer.concat(atoms.filter(([kind]) => ['moof', 'mdat'].includes(kind)).map(([, box]) => box)),
+  };
+}));
+assert.ok(av.every(chunk => chunk.init.equals(av[0].init)));
 const fixture = await readFile(new URL('fixtures/archive-blue.mp4', import.meta.url));
 
 function boxes(bytes) {
@@ -37,6 +47,9 @@ const markup = '<div id="screen"><video muted playsinline hidden></video><div cl
   '<p id="status"></p><button id="download"><span></span></button><p id="downloadStatus"></p>';
 const bootstrap = String.raw`
 import { recordingPlayer } from '/recording-player.js';
+window.homehubArchiveDiagnostics = true;
+window.decisions = [];
+document.querySelector('video').addEventListener('homehub-archive-measurement', event => window.decisions.push(event.detail));
 window.ends = [];
 window.positions = [];
 window.player = recordingPlayer({
@@ -44,12 +57,12 @@ window.player = recordingPlayer({
   status: document.querySelector('#status'), download: document.querySelector('#download'),
   downloadStatus: document.querySelector('#downloadStatus'),
   onPosition: value => window.positions.push(value),
-  onSeek: () => {},
+  onSeek: value => { window.seekedTo = value; },
   onEnded: end => window.ends.push(end) && false,
 });
 `;
 
-test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary checks', { timeout: 35000 }, async t => {
+test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary checks', { timeout: 45000 }, async t => {
   const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
   t.after(() => browser.close());
@@ -58,7 +71,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
   const lateResponse = Promise.withResolvers();
   const server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://127.0.0.1');
-    const match = /^\/(join|legacy|tail|offset|init|late)\/(\d+)$/.exec(pathname);
+    const match = /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated)\/(\d+)$/.exec(pathname);
     if (match) {
       const [, mode, key] = match;
       const at = Number(key);
@@ -68,16 +81,37 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
         await lateResponse.promise;
       }
       if (res.destroyed) return;
+      if (mode === 'join') {
+        const { init, media } = av[(at - start) / 2];
+        const output = archiveOutput(res, {}, true, false);
+        output.format(avType, { planWindow: () => at < start + 4
+          ? { reason: 'partial-candidate', next: { start: at + 2, duration: 2, provisional: true } } : { reason: 'last-indexed-clip' } });
+        await output.media(init);
+        await output.media(media);
+        output.report({ start: at, firstMs: 0, lastMs: 1960, maxGapMs: 40, speed: 1, reason: 'finished',
+          timing: { version: 1, compressedMs: 0, segmentShiftMs: 0, indexedMs: 2000, ackMs: 2000,
+            video: { endTick: 180000, timescale: 90000 }, audio: null } });
+        output.end();
+        return;
+      }
+      if (mode === 'next-error' && at === start + 2) {
+        res.writeHead(503, { 'Content-Type': 'application/json' }).end('{"error":"cameraUnavailable"}');
+        return;
+      }
       const offer = mode !== 'legacy' && at < start + 4;
       res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'X-Camera-Video-Type': type,
         'X-Camera-Start-Offset': mode === 'offset' && at === start + 2 ? '1000' : '0',
-        ...(offer ? { 'X-Camera-Next-Window': '1:' + (at + 2) + ':2' } : {}) });
+        ...(offer ? { 'X-Camera-Next-Window': (mode === 'provisional-truncated' ? '2:' : '1:') + (at + 2) + ':2' } : {}) });
       const report = { start: at, firstMs: 0, lastMs: mode === 'tail' ? 1600 : 1960, maxGapMs: 40, speed: 1, reason: 'finished' };
+      if (mode === 'provisional-truncated') report.timing = { version: 1, compressedMs: 0, segmentShiftMs: 0,
+        indexedMs: 2000, ackMs: 2000, video: { endTick: 180000, timescale: 90000 } };
+      if (mode === 'adjusted') report.timing = { version: 1, compressedMs: 160, segmentShiftMs: 0 };
       const initial = mode === 'init' && at === start + 2 ? Buffer.concat([init, Buffer.from([0, 0, 0, 8, 102, 114, 101, 101])]) : init;
       // Put a header across writes, then coalesce media with the terminal frames.
       const packet = frame('M', initial);
       res.write(packet.subarray(0, 3));
-      res.end(Buffer.concat([packet.subarray(3), frame('M', media), frame('A', Buffer.from(JSON.stringify(report))), frame('X')]));
+      res.end(Buffer.concat([packet.subarray(3), frame('M', media), frame('A', Buffer.from(JSON.stringify(report))),
+        ...(mode === 'missing-terminal' || (mode === 'provisional-truncated' && at === start + 2) ? [] : [frame('X')])]));
       return;
     }
     if (pathname === '/') return res.writeHead(200, { 'Content-Type': 'text/html' })
@@ -102,11 +136,11 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
     await page.evaluate(({ mode, start, type }) => {
       if (!MediaSource.isTypeSupported(type)) throw new Error('Chromium needs H.264 fMP4 support');
       window.player.play({ start, duration: 2 }, '/' + mode + '/' + start + '?continuous=1');
-    }, { mode, start, type });
+    }, { mode, start, type: mode === 'join' ? avType : type });
     return page;
   }
 
-  await t.test('three independent windows decode on one source and accept a buffered backward seek', async () => {
+  await t.test('three distinct A/V windows decode on one source and support backward seek', async () => {
     const page = await open('join');
     try {
       await page.waitForFunction(() => document.querySelector('video').buffered.length === 1 &&
@@ -114,13 +148,23 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
       const src = await page.locator('video').getAttribute('src');
       await page.evaluate(() => {
         const video = document.querySelector('video');
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 1;
+        const context = canvas.getContext('2d', { willReadFrequently: true });
+        window.decodedColours = {};
         function presented(_now, info) {
-          window.lastPresented = info.mediaTime;
+          const segment = Math.floor(info.mediaTime / 2);
+          if (info.mediaTime % 2 > 0.1 && !window.decodedColours[segment]) {
+            context.drawImage(video, 0, 0, 1, 1);
+            const [r, g, b] = context.getImageData(0, 0, 1, 1).data;
+            window.decodedColours[segment] = r > g && r > b ? 'red' : g > b ? 'lime' : 'blue';
+          }
           video.requestVideoFrameCallback(presented);
         }
         video.requestVideoFrameCallback(presented);
       });
-      await page.waitForFunction(() => window.lastPresented > 2.1);
+      await page.waitForFunction(() => document.querySelector('video').webkitAudioDecodedByteCount > 0 && window.decodedColours[2]);
+      assert.deepEqual(await page.evaluate(() => Object.values(window.decodedColours)), ['red', 'lime', 'blue']);
       assert.equal(await page.locator('video').getAttribute('src'), src);
       assert.equal(await page.evaluate(start => window.player.seekBuffered(start + 1.02), start), true);
       await page.waitForFunction(start => Math.abs(window.player.instant - start - 1.02) < 0.25, start);
@@ -128,7 +172,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
     } finally { await page.close(); }
   });
 
-  for (const [mode, count] of [['legacy', 1], ['tail', 1], ['offset', 2], ['init', 2]]) {
+  for (const [mode, count] of [['legacy', 1], ['tail', 1], ['offset', 2], ['init', 2], ['adjusted', 1], ['provisional-truncated', 2]]) {
     await t.test('preserves the existing fallback for ' + mode, async () => {
       const page = await open(mode);
       try {
@@ -136,9 +180,33 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
         assert.deepEqual(await page.evaluate(() => window.ends), [start + 2]);
         assert.equal(await page.locator('video').evaluate(video => video.duration), 2);
         assert.equal(requests.filter(([kind]) => kind === mode).length, count);
+        if (mode === 'adjusted') assert.ok(await page.evaluate(() => window.decisions.some(event => event.reason === 'clock-adjusted')));
+        if (mode === 'provisional-truncated') {
+          assert.deepEqual(await page.evaluate(() => window.decisions.filter(event => event.stage === 'append').map(event => event.from)), [0]);
+          assert.ok(await page.evaluate(() => window.decisions.some(event => event.reason === 'probation-interrupted')));
+        }
       } finally { await page.close(); }
     });
   }
+
+  await t.test('a next-window HTTP error preserves the first window and retries only at its verified successor', async () => {
+    const page = await open('next-error');
+    try {
+      await page.waitForFunction(() => document.querySelector('video').ended);
+      assert.deepEqual(await page.evaluate(() => window.ends), []);
+      await page.locator('.recording-play').click();
+      assert.equal(await page.evaluate(() => window.seekedTo), start + 2);
+    } finally { await page.close(); }
+  });
+
+  await t.test('HTTP success without X does not commit or request the offered window', async () => {
+    const page = await open('missing-terminal');
+    try {
+      await page.waitForFunction(() => window.decisions.some(event => event.stage === 'terminal' && event.reason === 'interrupted'));
+      assert.deepEqual(requests.filter(([mode]) => mode === 'missing-terminal'), [['missing-terminal', start]]);
+      assert.deepEqual(await page.evaluate(() => window.ends), []);
+    } finally { await page.close(); }
+  });
 
   await t.test('a newer selection cancels the old continuation before it can append', async () => {
     const page = await open('late');

@@ -72,6 +72,7 @@ async function* mediaChunks(body, framed, completion, separateInit = false) {
   let pending = new Uint8Array();
   let finished = false;
   for await (const chunk of body) {
+    completion.bytes = (completion.bytes ?? 0) + chunk.length;
     if (!framed) { yield chunk; continue; }
     let bytes = chunk;
     if (pending.length) {
@@ -98,14 +99,23 @@ async function* mediaChunks(body, framed, completion, separateInit = false) {
       }
       else if (kind === 77) { parts.push(payload); length += size; }
       else if (kind === 68 && size === 0) completion.downloadable = true;
-      else if (kind === 65 && size <= 1024) completion.report = JSON.parse(new TextDecoder().decode(payload));
+      else if (kind === 65 && size <= 1024 && completion.report === undefined) {
+        const report = JSON.parse(new TextDecoder().decode(payload));
+        if (!report || typeof report !== 'object' || Array.isArray(report)) throw new Error(cameraErrors.clipIncomplete);
+        completion.report = report;
+      }
       else if (kind === 88) {
         const next = size ? new TextDecoder().decode(payload) : '';
         if (size && !/^\d{1,10}$/.test(next)) throw new Error(cameraErrors.clipIncomplete);
         finished = true;
+        completion.terminal = 'complete';
         completion.next = next ? Number(next) : undefined;
       }
-      else if (kind === 69) { finished = true; failure = new TextDecoder().decode(payload); }
+      else if (kind === 69 && size > 0 && size <= 64) {
+        finished = true;
+        completion.terminal = 'producer-error';
+        failure = new TextDecoder().decode(payload);
+      }
       else throw new Error(cameraErrors.clipIncomplete);
     }
     pending = bytes.slice(cursor);
@@ -142,19 +152,43 @@ function until(target, event, signal, action) {
 const boundaryTolerance = 0.075; // Only absorb sample-level rounding.
 const archiveLookahead = 20; // Playback seconds before requesting the next window.
 const archiveBackBuffer = 45; // Source seconds retained for short backward seeks.
+const provisionalLimit = 16 * 1024 * 1024; // Match the Camera Device whole-file budget.
+
+function verifiedWindow(end, completion, batch, offset, requireTiming) {
+  const report = completion.report;
+  if (!report) return 'missing-report';
+  if (report.start !== batch.start || report.speed !== 1 || !Number.isSafeInteger(report.maxGapMs) ||
+      report.maxGapMs < 0 || !Number.isSafeInteger(report.lastMs) || !Number.isSafeInteger(report.firstMs) ||
+      report.firstMs < 0 || report.lastMs < report.firstMs) return 'invalid-report';
+  if (completion.terminal !== 'complete' || (completion.next !== undefined && completion.next !== end) ||
+      report.reason !== (completion.next === undefined ? 'finished' : 'continuation')) return 'terminal-mismatch';
+  if (report.firstMs !== Math.round(offset * 1000)) return 'first-pts-mismatch';
+  if (report.maxGapMs > 300) return 'source-gap';
+  const timing = report.timing;
+  if (requireTiming && timing?.version !== 1) return 'missing-fragment-timing';
+  if (timing?.version === 1) {
+    if (timing.compressedMs || timing.segmentShiftMs) return 'clock-adjusted';
+    if (requireTiming && (timing.indexedMs !== batch.duration * 1000 ||
+        timing.ackMs !== null && timing.ackMs !== timing.indexedMs)) return 'duration-mismatch';
+    const track = timing.video;
+    if (!track || !Number.isSafeInteger(track.endTick) || track.endTick <= 0 ||
+        !Number.isSafeInteger(track.timescale) || track.timescale <= 0) return 'missing-fragment-timing';
+    const mediaEnd = report.firstMs + track.endTick * 1000 / track.timescale;
+    if (Math.abs(mediaEnd - (end - batch.start) * 1000) > boundaryTolerance * 1000) return 'fragment-end-boundary';
+  }
+  // Last observed PTS and the duration assigned by the muxer are distinct.
+  if (Math.abs(report.lastMs - (end - batch.start) * 1000) > boundaryTolerance * 1000) return 'last-pts-boundary';
+  return 'validated';
+}
 
 function nextWindow(header, end, completion, batch, offset) {
-  const match = /^1:(\d{1,10}):(\d{1,3})$/.exec(header ?? '');
-  const report = completion.report;
-  if (!match || Number(match[1]) !== end || end <= batch.start || end > 0xffffffff ||
-      Number(match[2]) < 1 || Number(match[2]) > 900 ||
-      (completion.next !== undefined && completion.next !== end) ||
-      report?.start !== batch.start || report.speed !== 1 ||
-      report.reason !== (completion.next === undefined ? 'finished' : 'continuation') ||
-      report.firstMs !== Math.round(offset * 1000) || !Number.isSafeInteger(report.maxGapMs) ||
-      report.maxGapMs < 0 || report.maxGapMs > 300 || !Number.isSafeInteger(report.lastMs) ||
-      Math.abs(report.lastMs - (end - batch.start) * 1000) > boundaryTolerance * 1000) return;
-  return { start: end, duration: Number(match[2]) };
+  if (!header) return { reason: 'no-offer' };
+  const match = /^([12]):(\d{1,10}):(\d{1,3})$/.exec(header);
+  if (!match || Number(match[2]) !== end || end <= batch.start || end > 0xffffffff ||
+      Number(match[3]) < 1 || Number(match[3]) > 900) return { reason: 'invalid-offer' };
+  const provisional = match[1] === '2';
+  const reason = verifiedWindow(end, completion, batch, offset, provisional);
+  return { reason, next: reason === 'validated' ? { start: end, duration: Number(match[3]), provisional } : undefined };
 }
 
 function identicalInit(previous, incoming) {
@@ -193,7 +227,7 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
   sound.after(volume);
   volume.addEventListener('input', () => { video.volume = Number(volume.value) / 100; });
   const zoom = attachZoom(screen, video, () => !video.hidden && video.videoWidth > 0);
-  let request, clip, objectUrl, pendingSeek, previewOffset, completed;
+  let request, clip, objectUrl, pendingSeek, previewOffset, completed, retryAt;
   let downloadRequest, downloadClip;
   const downloadLabel = download.querySelector('span');
   function setDownloadLabel(label) {
@@ -201,6 +235,9 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
     download.setAttribute('aria-label', label);
     download.title = label;
   }
+  const recordingStamp = new Intl.DateTimeFormat('he-IL', {
+    timeZone: 'Asia/Jerusalem', dateStyle: 'short', timeStyle: 'medium',
+  });
   const megabytes = new Intl.NumberFormat('he-IL', { maximumFractionDigits: 1 });
   let startOffset = 0, firstClipEnd = 0;
   let mediaSpeed = 1, requestedSpeed = 1;
@@ -332,9 +369,11 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
       setDownloadLabel('הורדת קטע');
     }
     downloadClip = undefined;
+    download.removeAttribute('aria-description');
     clearTimeout(waitingTimer);
     request?.abort();
     request = clip = pendingSeek = previewOffset = completed = receivedStart = receivedAt = streamFinished = undefined;
+    retryAt = undefined;
     mediaSpeed = requestedSpeed = 1;
     readyToPlay = false;
     wantsPlay = true;
@@ -374,6 +413,7 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
     renderIntent();
     const url = new URL(path, location.href);
     downloadClip = { url, reopen, duration: next.duration };
+    download.setAttribute('aria-description', 'הקטע שנבחר · ' + recordingStamp.format(next.start * 1000));
     download.hidden = false;
     requestedSpeed = Math.max(1, Number(speed.value));
     if (requestedSpeed > 1) {
@@ -396,6 +436,16 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
     let trimmedTo = 0;
     let batch = next;
     let windowUrl = url;
+    let completion;
+    let appendStarted;
+    let previousFetchMs;
+    const generation = window.homehubArchiveDiagnostics === true ? crypto.randomUUID() : undefined;
+    let traceId;
+    const diagnostic = window.homehubArchiveDiagnostics === true
+      ? (stage, detail) => video.dispatchEvent(new CustomEvent('homehub-archive-measurement', {
+        detail: { stage, generation, traceId, ...detail },
+      }))
+      : undefined;
 
     async function fetchWindow(signal) {
       try {
@@ -435,11 +485,40 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
       let firstType;
       for (;;) {
         const initial = batch === next;
-        const signal = AbortSignal.any([controller.signal,
+        appendStarted = false;
+        traceId = undefined;
+        const started = performance.now();
+        let probation;
+        const playbackSignal = AbortSignal.any([controller.signal,
           AbortSignal.timeout((Math.max(batch.duration + 25, continuous ? 330 : 85) + 6) * 1000)]);
-        const response = await fetchWindow(signal);
+        let signal = playbackSignal;
+        if (batch.provisional) {
+          const end = video.buffered.length ? video.buffered.end(video.buffered.length - 1) : 0;
+          const lead = (end - video.currentTime) / video.playbackRate * 1000;
+          if (lead <= previousFetchMs) {
+            diagnostic?.('join', { reason: 'insufficient-probation-lead' });
+            break;
+          }
+          probation = AbortSignal.timeout(Math.ceil(lead));
+          signal = AbortSignal.any([playbackSignal, probation]);
+        }
+        let response;
+        try { response = await fetchWindow(signal); }
+        catch (error) {
+          if (!controller.signal.aborted && probation?.aborted) {
+            diagnostic?.('join', { reason: 'probation-deadline' });
+            break;
+          }
+          throw error;
+        }
         signal.throwIfAborted();
-        const completion = {};
+        completion = {};
+        if (diagnostic) {
+          try {
+            const id = JSON.parse(response.headers.get('X-Camera-Archive-Decision'))?.id;
+            if (typeof id === 'string' && /^[0-9a-f-]{36}$/.test(id)) traceId = id;
+          } catch { /* Leave the request uncorrelated if the header is unavailable. */ }
+        }
         const offsetMs = response.headers.get('X-Camera-Start-Offset') ?? '0';
         const batchOffset = Number(offsetMs) / 1000;
         const compression = Number(response.headers.get('X-Camera-Media-Speed'));
@@ -452,10 +531,18 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
         // Work in offsets from the first selected clip, before applying the
         // response's media compression. Independent windows restart at zero.
         const newOrigin = (batch.start - next.start + batchOffset - startOffset) / mediaSpeed;
-        if (!initial && (!framed || type !== firstType || batchSpeed !== mediaSpeed || !/^\d{1,6}$/.test(offsetMs) ||
-            !video.buffered.length || Math.abs(newOrigin - video.buffered.end(video.buffered.length - 1)) > boundaryTolerance)) {
-          await response.body.cancel();
-          break;
+        if (!initial) {
+          const reason = !framed || type !== firstType ? 'type-mismatch'
+            : batchSpeed !== mediaSpeed ? 'speed-mismatch'
+              : !/^\d{1,6}$/.test(offsetMs) ? 'invalid-offset'
+                : !video.buffered.length ? 'empty-buffer'
+                  : Math.abs(newOrigin - video.buffered.end(video.buffered.length - 1)) > boundaryTolerance ? 'buffer-boundary'
+                    : undefined;
+          if (reason) {
+            diagnostic?.('join', { reason });
+            await response.body.cancel();
+            break;
+          }
         }
 
         function extendProgress() {
@@ -471,11 +558,17 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
           extendProgress();
           if (type === 'video/mp4') {
             const chunks = [];
-            for await (const chunk of mediaChunks(response.body, framed, completion)) chunks.push(chunk);
+            let size = 0;
+            for await (const chunk of mediaChunks(response.body, framed, completion)) {
+              size += chunk.length;
+              if (size > 256 * 1024 * 1024) throw new Error(cameraErrors.clipTooLarge);
+              chunks.push(chunk);
+            }
             signal.throwIfAborted();
             const file = new Blob(chunks, { type });
             if (!file.size) throw new Error(cameraErrors.clipIncomplete);
             objectUrl = URL.createObjectURL(file);
+            diagnostic?.('source', { speed: mediaSpeed });
             video.src = objectUrl;
             completed = { end: windowEnd };
             break;
@@ -485,6 +578,7 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
           source = new Source();
           const opened = until(source, 'sourceopen', signal);
           video.disableRemotePlayback = true;
+          diagnostic?.('source', { speed: mediaSpeed });
           if (Source === window.ManagedMediaSource) video.srcObject = source;
           else { objectUrl = URL.createObjectURL(source); video.src = objectUrl; }
           await opened;
@@ -496,7 +590,35 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
         const nextHeader = response.headers.get('X-Camera-Next-Window');
         let firstChunk = true;
         let incompatibleInit = false;
-        for await (const chunk of mediaChunks(response.body, framed, completion, Boolean(nextHeader) || !initial)) {
+        let chunks = mediaChunks(response.body, framed, completion, Boolean(nextHeader) || !initial);
+        if (batch.provisional) {
+          const held = [];
+          let size = 0;
+          let reason;
+          try {
+            for await (const chunk of chunks) {
+              signal.throwIfAborted();
+              size += chunk.length;
+              if (size > provisionalLimit || completion.bytes > provisionalLimit) {
+                reason = 'probation-capacity';
+                break;
+              }
+              held.push(chunk);
+            }
+            signal.throwIfAborted();
+          } catch (error) {
+            if (controller.signal.aborted) throw error;
+            reason = probation.aborted ? 'probation-deadline' : 'probation-interrupted';
+          }
+          reason ??= verifiedWindow(windowEnd, completion, batch, batchOffset, true);
+          if (reason !== 'validated') {
+            diagnostic?.('join', { reason });
+            break;
+          }
+          chunks = held;
+          signal = playbackSignal;
+        }
+        for await (const chunk of chunks) {
           signal.throwIfAborted();
           if (firstChunk) {
             firstChunk = false;
@@ -505,6 +627,7 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
             } else {
               if (!identicalInit(init, chunk)) {
                 incompatibleInit = true;
+                diagnostic?.('join', { reason: 'init-mismatch' });
                 break;
               }
               buffer.timestampOffset = newOrigin;
@@ -513,6 +636,10 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
             }
           }
           await append(chunk, signal);
+          if (!appendStarted) {
+            appendStarted = true;
+            diagnostic?.('append', { from: initial ? 0 : newOrigin });
+          }
           if (receivedAt === undefined && video.buffered.length) {
             receivedStart = video.buffered.end(0);
             receivedAt = performance.now();
@@ -523,11 +650,13 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
         }
         signal.throwIfAborted();
         if (firstChunk || incompatibleInit) {
+          if (firstChunk) diagnostic?.('join', { reason: 'no-media' });
           if (initial) throw new Error(cameraErrors.clipIncomplete);
           break;
         }
 
         const report = completion.report;
+        if (report?.timing && diagnostic) diagnostic('timing', { timing: report.timing });
         if (report?.speed === 1 && (report.maxGapMs > 750 ||
             (windowEnd - batch.start) * 1000 - report.lastMs > 1500 ||
             report.firstMs > (initial ? offset : 0) * 1000 + 1500)) {
@@ -537,13 +666,19 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
         const coveredUntil = batch.start + report?.lastMs / 1000;
         const missingTail = report?.speed === 1 && completion.next !== undefined && coveredUntil < windowEnd - 1.5;
         completed = { end, gapStart: missingTail ? coveredUntil : undefined };
-        const following = init && nextWindow(nextHeader, windowEnd, completion, batch, batchOffset);
-        if (!following) break;
-        while ((windowEnd - next.start - startOffset) / mediaSpeed - video.currentTime > archiveLookahead * video.playbackRate) {
+        previousFetchMs = performance.now() - started;
+        const decision = nextWindow(nextHeader, windowEnd, completion, batch, batchOffset);
+        diagnostic?.('terminal', { reason: completion.terminal ?? 'unframed' });
+        diagnostic?.('window', { reason: decision.next && !init ? 'init-missing-or-too-large' : decision.reason });
+        if (!decision.next || !init) break;
+        diagnostic?.('bytes', { bytes: completion.bytes ?? 0 });
+        completion = undefined;
+        while (!decision.next.provisional &&
+            (windowEnd - next.start - startOffset) / mediaSpeed - video.currentTime > archiveLookahead * video.playbackRate) {
           await until(video, 'timeupdate', controller.signal);
         }
         controller.signal.throwIfAborted();
-        batch = following;
+        batch = decision.next;
         windowUrl = new URL(url);
         windowUrl.pathname = windowUrl.pathname.replace(/\d+$/, String(batch.start));
         windowUrl.searchParams.delete('offset');
@@ -555,6 +690,7 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
       if (pendingSeek !== undefined && source) status.textContent = 'נקודת הזמן שבחרת נמצאת מעבר לחלק שהתקבל.';
     } catch (error) {
       if (request !== controller) return;
+      diagnostic?.('terminal', { reason: completion?.terminal ?? (error.name === 'TimeoutError' ? 'timeout' : 'interrupted') });
       streamFinished = true;
       completed = undefined;
       if (source?.readyState === 'open' && !buffer?.updating) {
@@ -566,6 +702,7 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
         status.textContent = 'העברת ההקלטה הושהתה להכנת ההורדה.';
         return;
       }
+      if (batch !== next && !appendStarted) retryAt = batch.start;
       controller.abort();
       if (!readyToPlay) {
         wantsPlay = false;
@@ -575,6 +712,9 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
       status.textContent = error.name === 'TimeoutError' ? cameraErrors.timedOut
         : error.name === 'QuotaExceededError' ? 'מאגר הניגון מלא. נסו להפעיל מחדש מהנקודה הנוכחית.'
           : error instanceof TypeError ? cameraErrors.clipIncomplete : error.message;
+      if (retryAt !== undefined) status.textContent += ' בסוף הקטע אפשר ללחוץ על נגן כדי לנסות שוב.';
+    } finally {
+      if (completion && request === controller) diagnostic?.('bytes', { bytes: completion.bytes ?? 0 });
     }
   }
 
@@ -684,7 +824,7 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
     if ((!readyToPlay || video.ended) && request?.signal.aborted && clip) {
       wantsPlay = true;
       renderIntent();
-      onSeek(clip.start + currentOffset());
+      onSeek(retryAt ?? clip.start + currentOffset());
       return;
     }
     wantsPlay = !wantsPlay;

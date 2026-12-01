@@ -73,6 +73,9 @@ type sessionMux struct {
 	needKey      bool
 	runEnd       int64
 	fast         fastVideo
+	videoTiming  archiveTrackTiming
+	audioTiming  archiveTrackTiming
+	compressedMs int64
 }
 
 // Xiaomi omits interframes during accelerated reads. Keep the recording's
@@ -84,6 +87,7 @@ type fastVideo struct {
 	origin   int64
 	cursor   int64
 	sequence uint32
+	timing   archiveTrackTiming
 }
 
 func (f *fastVideo) flush(w mediaOutput, id uint32, end int64) {
@@ -100,6 +104,7 @@ func (f *fastVideo) flush(w mediaOutput, id uint32, end int64) {
 	movie := iso.NewMovie(1024 + len(f.sample))
 	movie.WriteMovieFragment(f.sequence, 1, uint32(finish-start), uint32(len(f.sample)), flags, start, 0)
 	movie.WriteData(f.sample)
+	f.timing.observe(movie.Bytes(), 1, 90000)
 	w.send(packetMedia, id, movie.Bytes())
 	f.sample = nil
 }
@@ -162,13 +167,28 @@ func (m *sessionMux) feed(w mediaOutput, id uint32, frame *stream.Frame, pts int
 		m.maxVideoGap = max(m.maxVideoGap, delta)
 	}
 	if m.needKey || delta <= 0 || delta > 300 {
+		if id != 0 && m.videoTiming.Samples > 0 {
+			m.compressedMs += max(0, delta-40)
+		}
 		delta = 40
 	}
 	m.needKey = false
 	m.previous = pts
 	m.videoTime += uint32(delta) * 90
 	packet := &rtp.Packet{Header: rtp.Header{Timestamp: m.videoTime}, Payload: sample}
-	w.send(packetMedia, id, m.mux.GetPayload(0, packet))
+	payload := m.mux.GetPayload(0, packet)
+	if id != 0 {
+		m.videoTiming.observe(payload, 1, m.videoCodec.ClockRate)
+	}
+	w.send(packetMedia, id, payload)
+}
+
+func (m *sessionMux) sendAudio(w mediaOutput, id uint32, packet *rtp.Packet) {
+	payload := m.mux.GetPayload(1, packet)
+	if id != 0 {
+		m.audioTiming.observe(payload, 2, m.audioCodec.ClockRate)
+	}
+	w.send(packetMedia, id, payload)
 }
 
 func (m *sessionMux) audio(w mediaOutput, id uint32, frame *stream.Frame) {
@@ -184,7 +204,7 @@ func (m *sessionMux) audio(w mediaOutput, id uint32, frame *stream.Frame) {
 			m.audioCodec = &core.Codec{Name: name, ClockRate: 48000, Channels: 1}
 		case core.CodecPCMA, core.CodecPCMU, core.CodecPCML:
 			m.audioEncoder = pcm.FLACEncoder(name, rate, func(packet *rtp.Packet) {
-				w.send(packetMedia, id, m.mux.GetPayload(1, packet))
+				m.sendAudio(w, id, packet)
 			})
 			if m.audioEncoder != nil {
 				m.audioCodec = &core.Codec{Name: core.CodecFLAC, ClockRate: rate, Channels: 1}
@@ -222,11 +242,14 @@ func (m *sessionMux) audio(w mediaOutput, id uint32, frame *stream.Frame) {
 	if m.audioEncoder != nil {
 		m.audioEncoder(packet)
 	} else {
-		w.send(packetMedia, id, m.mux.GetPayload(1, packet))
+		m.sendAudio(w, id, packet)
 	}
 }
 
 type sessionRecording struct {
+	indexedMs    int64
+	ackMs        *int64
+	shiftedMs    int64
 	id           uint32
 	clock        recordingClock
 	mux          sessionMux
@@ -248,15 +271,16 @@ type sessionRecording struct {
 }
 
 type archiveReport struct {
-	Start     int64   `json:"start"`
-	FirstMs   int64   `json:"firstMs"`
-	LastMs    int64   `json:"lastMs"`
-	VideoMs   uint32  `json:"videoMs"`
-	AudioMs   *uint64 `json:"audioMs"`
-	AudioSeen bool    `json:"audioSeen"`
-	MaxGapMs  int64   `json:"maxGapMs"`
-	Speed     int     `json:"speed"`
-	Reason    string  `json:"reason"`
+	Start     int64              `json:"start"`
+	FirstMs   int64              `json:"firstMs"`
+	LastMs    int64              `json:"lastMs"`
+	VideoMs   uint32             `json:"videoMs"`
+	AudioMs   *uint64            `json:"audioMs"`
+	AudioSeen bool               `json:"audioSeen"`
+	MaxGapMs  int64              `json:"maxGapMs"`
+	Speed     int                `json:"speed"`
+	Reason    string             `json:"reason"`
+	Timing    archiveMediaTiming `json:"timing"`
 }
 
 func (r *sessionRecording) report(out mediaOutput, reason string) {
@@ -267,6 +291,14 @@ func (r *sessionRecording) report(out mediaOutput, reason string) {
 		Start: r.origin / 1000, FirstMs: r.mux.firstVideo, LastMs: r.mux.previous,
 		VideoMs: r.mux.videoTime / 90, MaxGapMs: r.mux.maxVideoGap, AudioSeen: r.audioSeen,
 		Speed: max(1, r.mux.fast.rate), Reason: reason,
+	}
+	video := r.mux.videoTiming.receipt()
+	if r.mux.fast.rate > 1 {
+		video = r.mux.fast.timing.receipt()
+	}
+	report.Timing = archiveMediaTiming{
+		Version: 1, Video: video, Audio: r.mux.audioTiming.receipt(), CompressedMs: r.mux.compressedMs,
+		SegmentShiftMs: r.shiftedMs, IndexedMs: r.indexedMs, AckMs: r.ackMs,
 	}
 	if r.mux.audioCodec != nil {
 		duration := uint64(r.mux.audioTime) * 1000 / uint64(r.mux.audioCodec.ClockRate)
@@ -298,7 +330,7 @@ func (c videoCursor) follows(frame *stream.Frame) bool {
 
 func newRecording(id uint32, start, duration, lastLive, priorClip int64) *sessionRecording {
 	return &sessionRecording{id: id, mux: sessionMux{needKey: true},
-		origin: start * 1000, runEnd: (start + duration) * 1000,
+		origin: start * 1000, runEnd: (start + duration) * 1000, indexedMs: duration * 1000,
 		clock: recordingClock{lastLive: lastLive, priorClip: priorClip, begin: start * 1000, length: duration * 1000}}
 }
 
@@ -343,6 +375,7 @@ func (r *sessionRecording) advance(frame *stream.Frame, previous int64) (int64, 
 	}
 	abs := r.clock.begin - r.origin + pts
 	r.segmentShift = max(0, previous+1-abs)
+	r.shiftedMs += r.segmentShift
 	return abs + r.segmentShift, true
 }
 
@@ -680,6 +713,11 @@ func serveSession(session *stream.Session, model string, channel uint32, review,
 			duration = int64(reply.Duration)
 		}
 		current := newRecording(cmd.ID, cmd.Start, duration, lastLive, priorClip)
+		current.indexedMs = cmd.Duration * 1000
+		if reply.Duration > 0 && reply.Duration <= 900 {
+			ackMs := int64(reply.Duration) * 1000
+			current.ackMs = &ackMs
+		}
 		if cmd.Speed > 1 {
 			current.mux.fast.rate = cmd.Speed
 			// Allow an omitted GOP and the index's whole-second precision.

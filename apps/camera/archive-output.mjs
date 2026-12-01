@@ -1,4 +1,5 @@
 import { pipeline } from 'node:stream/promises';
+import { randomUUID } from 'node:crypto';
 import { addAbortListener } from 'node:events';
 import { DeviceError, videoType } from './device-protocol.mts';
 import { timeZone } from './recording-catalog.mts';
@@ -37,18 +38,29 @@ export function archiveOutput(res, headers, framed, receipt) {
     response: res,
     get offset() { return offset; },
     get type() { return format; },
-    format(line, requestedEnd, openMs, nextWindow) {
+    format(line, { run, openMs, planWindow, trace } = {}) {
       const [type, firstFrame = '0', declaredEnd, speed] = line.split('\t');
       if (!videoType.test(type) || res.headersSent) throw new DeviceError('clipIncomplete');
       format = type;
       offset = /^\d{1,6}$/.test(firstFrame) ? firstFrame : '0';
-      const runEnd = /^\d{1,10}$/.test(declaredEnd ?? '') && Number(declaredEnd) <= requestedEnd ? declaredEnd : null;
-      const window = framed && type !== 'video/mp4' && nextWindow?.(runEnd ? Number(runEnd) : undefined);
+      const declared = Number(declaredEnd);
+      const endType = declaredEnd === undefined ? 'absent'
+        : /^\d{1,10}$/.test(declaredEnd) && run && declared >= run.clipEnd && declared <= run.end ? 'valid' : 'invalid';
+      const runEnd = endType === 'valid' ? declared : null;
+      const decision = !framed ? { reason: 'unframed' }
+        : type === 'video/mp4' ? { reason: 'whole-file' }
+          : planWindow?.(runEnd, endType) ?? { reason: 'not-requested' };
+      const window = decision.next;
+      const diagnostic = trace && JSON.stringify({
+        id: randomUUID(), reason: decision.reason, catalogue: decision.catalogue, boundaryMs: decision.boundaryMs,
+        declaredEnd: endType, queuedMs: trace.queuedMs, formatMs: Math.round(performance.now() - trace.started),
+      });
       const timing = { ...headers, 'X-Camera-Start-Offset': offset,
         ...(Number.isFinite(openMs) ? { 'Server-Timing': 'camera-open;dur=' + Math.round(openMs) } : {}),
         ...(/^(4|16)$/.test(speed) ? { 'X-Camera-Media-Speed': speed } : {}),
-        ...(runEnd ? { 'X-Camera-Run-End': runEnd } : {}),
-        ...(window ? { 'X-Camera-Next-Window': '1:' + window.start + ':' + window.duration } : {}) };
+        ...(runEnd ? { 'X-Camera-Run-End': String(runEnd) } : {}),
+        ...(diagnostic ? { 'X-Camera-Archive-Decision': diagnostic } : {}),
+        ...(window ? { 'X-Camera-Next-Window': (window.provisional ? '2:' : '1:') + window.start + ':' + window.duration } : {}) };
       res.writeHead(200, framed ? { ...timing, 'Content-Type': 'application/octet-stream', 'X-Camera-Video-Type': type }
         : { ...timing, 'Content-Type': type });
       res.flushHeaders();
@@ -76,8 +88,9 @@ export function archiveOutput(res, headers, framed, receipt) {
 
 export function archiveRun(index, clip) {
   const following = [];
-  let end = clip.start + clip.duration;
-  if (clip.duration > 300) return { following, end };
+  const clipEnd = clip.start + clip.duration;
+  let end = clipEnd;
+  if (clip.duration > 300) return { clip, clipEnd, following, end };
   const position = index.ordered.findIndex(entry => entry.start === clip.start);
   for (let i = position + 1; i < index.ordered.length; i++) {
     const next = index.ordered[i];
@@ -87,17 +100,34 @@ export function archiveRun(index, clip) {
     following.push(next);
     end = nextEnd;
   }
-  return { following, end };
+  return { clip, clipEnd, following, end };
 }
 
-// Require an exact indexed successor. The legacy playback path still handles
-// rounded or uncertain boundaries without appending them to the same clock.
-export function nextArchiveWindow(index, end) {
-  const next = index.starts.get(end);
-  if (!next || index.partial) return;
-  const position = index.ordered.indexOf(next);
-  const previous = index.ordered[position - 1];
-  if (previous && previous.start + previous.duration === end) return next;
+// An indexed boundary can offer work. Receipts and decoded ranges determine
+// whether the browser can append that work to its current source.
+export function planArchiveWindow(index, run, { rolling, speed, declaredEnd, endType }) {
+  const catalogue = index.stale ? 'stale' : index.partial ? 'partial' : 'complete';
+  if (!rolling) return { reason: 'disabled', catalogue };
+  if (!run) return { reason: 'not-continuous', catalogue };
+  if (speed !== 1) return { reason: 'scan', catalogue };
+  if (endType === 'invalid') return { reason: 'invalid-end', catalogue };
+  const end = declaredEnd ?? run.clipEnd;
+  const last = end === run.clipEnd ? run.clip
+    : run.following.find(clip => clip.start + clip.duration === end);
+  const position = index.ordered.indexOf(last);
+  if (position < 0) return { reason: 'predecessor-missing', catalogue };
+  const next = index.ordered[position + 1];
+  if (!next) return { reason: 'last-indexed-clip', catalogue };
+  const boundaryMs = (next.start - end) * 1000;
+  if (last.start + last.duration !== end) return { reason: 'predecessor-end', catalogue, boundaryMs };
+  if (boundaryMs !== 0) return {
+    reason: boundaryMs === 1000 ? 'one-second-gap' : boundaryMs === -1000 ? 'one-second-overlap'
+      : boundaryMs > 0 ? 'catalogue-gap' : 'catalogue-overlap', catalogue, boundaryMs,
+  };
+  // A damaged row elsewhere in the card does not prove or disprove this
+  // boundary. Require a complete, verified read on each side of it.
+  if (index.partial) return { reason: 'partial-candidate', catalogue, boundaryMs, next: { ...next, provisional: true } };
+  return { reason: 'offered', catalogue, boundaryMs, next };
 }
 
 export async function writeMedia(res, req, files, entry, start, name, headers, download, signal) {

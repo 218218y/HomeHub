@@ -126,3 +126,18 @@ test('spools downloads above 16 MiB, retains earlier clips, and removes cancelle
   assert.deepEqual(await readdir(dir), []);
   assert.equal(await files.begin('after-shutdown'), null);
 });
+
+test('archive receipt validates versioned fragment timing without treating scan footage as an export', () => {
+  const clip = { start: 1700000000, duration: 60 };
+  const timing = { version: 1, video: { timescale: 90000, firstTick: 0, endTick: 5400000,
+    lastDuration: 3600, samples: 1500, largestGap: 0 }, audio: null, ackMs: 60000,
+    indexedMs: 60000, compressedMs: 0, segmentShiftMs: 0 };
+  const report = { start: clip.start, firstMs: 0, lastMs: 59960, videoMs: 60000, maxGapMs: 40,
+    audioMs: null, audioSeen: false, speed: 4, reason: 'finished', timing };
+  assert.deepEqual(archiveReport(JSON.stringify(report)), report);
+  assert.equal(coversClip(clip, report), false);
+  for (const change of [
+    { version: 2 }, { ackMs: 0 }, { audio: {} }, { video: { ...timing.video, endTick: 100 } },
+  ]) assert.equal(archiveReport(JSON.stringify({ ...report, timing: { ...timing, ...change } })), null);
+  assert.equal(archiveReport(JSON.stringify({ ...report, extra: 'x'.repeat(1024) })), null);
+});

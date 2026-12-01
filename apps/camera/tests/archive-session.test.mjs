@@ -85,3 +85,22 @@ test('one-shot playback holds the command until the device acknowledges cancella
   await session.stop();
   assert.equal(session.closing, true);
 });
+
+test('playback cancels if the command signal aborts during a synchronous pipe write', async () => {
+  const fixture = fakeWorker();
+  const client = new AbortController();
+  const lifetime = new AbortController();
+  const session = bindDeviceSession(fixture, { signal: lifetime.signal, review: true });
+  fixture.packet('J', 0);
+  await session.ready;
+  const seen = [];
+  fixture.commands.on('command', command => {
+    seen.push(command.operation);
+    if (command.operation === 'play') client.abort();
+    if (command.operation === 'cancel') fixture.packet('E', command.id, 'cameraCancelled');
+  });
+  try {
+    await assert.rejects(session.command('play', { start: 1794434100, duration: 60 }, client.signal), { status: 504 });
+    assert.deepEqual(seen, ['play', 'cancel']);
+  } finally { await session.stop(); }
+});

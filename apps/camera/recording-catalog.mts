@@ -114,6 +114,12 @@ export function recordingCatalog({ lifetime = 15 * 60 * 1000, maxAge = 60000,
   };
 }
 
+export function needsPlaybackCatalog(index: RecordingIndex | undefined, start: number, needsRefresh: (index: RecordingIndex | undefined) => boolean) {
+  // Revalidate a miss using the existing cooldown. The exact requested start
+  // must still exist after refresh; a nearby clip is never substituted.
+  return !index?.starts.has(start) && needsRefresh(index);
+}
+
 export function catalogDay(index: RecordingIndex, requestedDate: string | null, at?: number) {
   const { days, eventDays } = index;
   const date = at === undefined ? requestedDate ?? days[0] ?? null : localDate(at);

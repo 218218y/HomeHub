@@ -12,15 +12,33 @@ const limits = { size: 256 * MiB, total: 1024 * MiB, reserve: 128 * MiB, capture
 const cacheFile = /^clip-(\d+)-[0-9a-f-]{36}\.mp4$/;
 const probe = promisify(execFile);
 
+function validTrackTiming(track) {
+  if (track === null) return true;
+  return track && ['timescale', 'firstTick', 'endTick', 'lastDuration', 'samples', 'largestGap'].every(field =>
+    Number.isSafeInteger(track[field]) && track[field] >= 0) &&
+    track.timescale > 0 && track.timescale <= 1000000 &&
+    track.samples > 0 && track.lastDuration > 0 && track.endTick > track.firstTick &&
+    track.endTick - track.firstTick >= track.lastDuration + track.largestGap;
+}
+
+function validMediaTiming(timing) {
+  return timing?.version === 1 && validTrackTiming(timing.video) && validTrackTiming(timing.audio) &&
+    ['compressedMs', 'segmentShiftMs'].every(field => Number.isSafeInteger(timing[field]) && timing[field] >= 0) &&
+    Number.isInteger(timing.indexedMs) && timing.indexedMs > 0 && timing.indexedMs <= 900000 &&
+    (timing.ackMs === null || Number.isInteger(timing.ackMs) && timing.ackMs > 0 && timing.ackMs <= 900000);
+}
+
 export function archiveReport(bytes) {
   try {
+    if (bytes.length > 1024) return null;
     const report = JSON.parse(bytes);
     if (!['start', 'firstMs', 'lastMs', 'videoMs', 'maxGapMs'].every(key =>
       Number.isSafeInteger(report[key]) && report[key] >= 0) ||
       report.lastMs < report.firstMs || ![1, 4, 16].includes(report.speed) ||
       !['finished', 'continuation', 'clipIncomplete', 'cameraUnavailable'].includes(report.reason) ||
       typeof report.audioSeen !== 'boolean' ||
-      !(report.audioMs === null || Number.isSafeInteger(report.audioMs) && report.audioMs >= 0)) return null;
+      !(report.audioMs === null || Number.isSafeInteger(report.audioMs) && report.audioMs >= 0) ||
+      (report.timing !== undefined && !validMediaTiming(report.timing))) return null;
     return report;
   } catch { return null; }
 }
