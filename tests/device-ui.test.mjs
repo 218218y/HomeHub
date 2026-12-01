@@ -319,7 +319,9 @@ test('Lighting and Switcher render on loopback and mounted HTTPS and recover fre
         if (app === 'lighting') {
           await header.getByRole('heading', { name: 'תאורה', exact: true }).waitFor();
           for (const label of ['שליטה', 'פרופילים', 'תזמונים', 'הגדרות'])
-            await header.getByRole('button', { name: label, exact: true }).waitFor();
+            assert.equal(await header.getByRole('button', { name: label, exact: true }).locator('svg').count(), 1);
+          await header.getByRole('status').filter({ hasText: 'מחובר' }).waitFor();
+          assert.equal(await page.locator('#fixture').count(), 0);
           await page.getByRole('button', { name: profile.name }).first().waitFor();
         } else {
           const search = header.getByRole('searchbox', { name: 'חיפוש מכשיר או חדר' });
@@ -351,7 +353,7 @@ test('Lighting and Switcher render on loopback and mounted HTTPS and recover fre
           await page.getByRole('status').filter({ hasText: 'מידע ישן' }).waitFor();
           assert.equal(await action.isDisabled(), true);
           reachable = true;
-          await page.getByRole('status').filter({ hasText: app === 'lighting' ? 'המנורה מחוברת' : 'מחובר' }).waitFor();
+          await page.getByRole('status').filter({ hasText: 'מחובר' }).waitFor();
           assert.equal(actions.length, 1);
           const expected = app === 'lighting' ? { main_power: false, ambient_power: false, transition_ms: 0 } : { on: true };
           assert.deepEqual(actions[0].body, expected);

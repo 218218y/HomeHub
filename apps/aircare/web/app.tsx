@@ -128,7 +128,10 @@ function App() {
       return reply;
     }, result);
   }
-  const measure = (key: string, unit: string) => typeof values[key] === 'number' ? `${values[key]}${unit}` : '—';
+  const measure = (key: string, unit: string, digits?: number) => {
+    const value = values[key];
+    return num(value) ? `${digits === undefined ? value : value.toFixed(digits)}${unit}` : '—';
+  };
   const disabled = (field: string) => operation.busy || !controllable(field);
   const mode = num(values.mode) ? values.mode : device?.lastMode;
   const modeConfirmed = online && num(values.mode);
@@ -161,7 +164,7 @@ function App() {
             <div className="gauge-value"><strong>{num(pm25) ? pm25 : '—'}</strong><span dir="ltr">PM2.5 · µg/m³</span></div>
           </div>
           <p className="freshness">{device.checkedAt !== null ? `${online ? 'נמדד' : 'מדידה אחרונה'} ב־${new Date(device.checkedAt * 1000).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : 'אין עדיין מדידה'} · {online ? 'עדכון אוטומטי' : 'הנתונים אינם חיים'}</p>
-          <div className="metrics"><div><b dir="ltr">{measure('temperature', '°C')}</b><span>טמפרטורה</span></div>
+          <div className="metrics"><div><b dir="ltr">{measure('temperature', '°C', 1)}</b><span>טמפרטורה</span></div>
             <div><b dir="ltr">{measure('humidity', '%')}</b><span>לחות</span></div><div><b dir="ltr">{measure('motorRpm', '')}</b><span>סל״ד</span></div></div>
         </section>
           <section className="panel filter-panel"><div className="section-head"><div><h2>מצב המסנן</h2><p className="muted">{num(values.filterDays) ? `${values.filterDays} ימים מדווחים` : 'זמן נותר לפי המטהר'}</p></div>

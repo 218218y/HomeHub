@@ -83,7 +83,9 @@ pub async fn read(robot: &Robot) -> anyhow::Result<(Status, Vec<CachedProp>)> {
     let core: Vec<_> = ids
         .iter()
         .copied()
-        .filter(|id| matches!(id.siid, 2..=4))
+        .filter(|id| matches!(id.siid, 2..=4)
+            || (robot.has(Feature::AutoEmptyBase) == Some(true)
+                && [crate::commands::DUST_COLLECTION, crate::commands::AUTO_EMPTY_STATUS].contains(id)))
         .filter(|id| {
             robot
                 .profile()

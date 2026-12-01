@@ -30,6 +30,12 @@ pub(crate) const MODE: PropId = PropId::new(4, 23);
 pub(crate) const ROUTE: PropId = PropId::new(4, 50);
 pub(crate) const GENIUS_MODE: PropId = PropId::new(28, 5);
 const STATION: PropId = PropId::new(4, 25);
+const WATER_TANK: PropId = PropId::new(4, 6);
+const MOP_IN_STATION: PropId = PropId::new(4, 52);
+const MOP_PAD_INSTALLED: PropId = PropId::new(4, 53);
+pub(crate) const DUST_COLLECTION: PropId = PropId::new(15, 3);
+pub(crate) const AUTO_EMPTY_STATUS: PropId = PropId::new(15, 5);
+const STATION_READINESS: &[PropId] = &[WATER_TANK, MOP_IN_STATION, MOP_PAD_INSTALLED, DUST_COLLECTION, AUTO_EMPTY_STATUS];
 const TASK: PropId = PropId::new(4, 7);
 const CLEANING_PAUSED: PropId = PropId::new(4, 17);
 const CHARGING: PropId = PropId::new(3, 2);
@@ -497,33 +503,61 @@ fn route_options(s: &Status) -> Option<RouteOptions> {
     None
 }
 
-fn station_options(robot: &Robot, s: &Status, after_cancel: bool) -> Vec<&'static str> {
+// A direct station command is not a replacement task. Require a reported cleaning
+// task and an idle station; do not infer availability from a generic busy phase.
+fn mid_job_station_options(s: &Status, wash_base: bool, empty_base: bool) -> Vec<&'static str> {
     let mut out = Vec::new();
-    if robot.has(Feature::SelfWashBase) == Some(true) {
-        if !after_cancel {
-            match station_state(s) {
-                Some(SelfWashBaseStatus::Washing | SelfWashBaseStatus::CleanAddWater) => {
-                    return vec!["stopWash"];
-                }
-                Some(SelfWashBaseStatus::Drying) => return vec!["stopDry"],
-                _ if washing_paused(s) => return vec!["wash"],
-                _ => {}
-            }
-        }
-        if after_cancel || (free_for_work(s) && station_state(s) == Some(SelfWashBaseStatus::Idle))
-        {
-            out.push("wash");
-            if at_dock(s) {
-                out.push("dry");
-            }
-        }
-    }
-    if at_dock(s)
-        && (after_cancel || free_for_work(s))
-        && robot.has(Feature::AutoEmptyBase) == Some(true)
+    if !matches!(phase(s), "cleaning" | "paused")
+        || !s.task_status.and_then(|value| value.known()).is_some_and(|task| matches!(task,
+            TaskStatus::AutoCleaning | TaskStatus::ZoneCleaning | TaskStatus::SegmentCleaning | TaskStatus::SpotCleaning
+            | TaskStatus::AutoCleaningPaused | TaskStatus::ZoneCleaningPaused | TaskStatus::SegmentCleaningPaused
+            | TaskStatus::SpotCleaningPaused | TaskStatus::MoppingPaused | TaskStatus::AutoMoppingPaused
+            | TaskStatus::ZoneMoppingPaused | TaskStatus::SegmentMoppingPaused))
+        || s.raw.get(&CLEANING_PAUSED).is_some_and(|value| matches!(value, RawValue::Bool(true)) || value.as_i64() == Some(1))
+        || (wash_base && station_state(s) != Some(SelfWashBaseStatus::Idle))
     {
+        return out;
+    }
+    let raw = |id| s.raw.get(&id).and_then(RawValue::as_i64);
+    // Tasshack: 15:3 == 1 means dust collection available; 15:5 == 1/3
+    // means emptying/returning. Require a known non-running state for auto-empty docks.
+    if empty_base && !matches!(raw(AUTO_EMPTY_STATUS), Some(0 | 2)) {
+        return out;
+    }
+    // Reported mop/tank presence, or pads waiting in the station (4:52).
+    if wash_base && (matches!(raw(WATER_TANK), Some(1 | 2 | 3 | 10))
+        || raw(MOP_PAD_INSTALLED) == Some(0) || matches!(raw(MOP_IN_STATION), Some(1 | 4))) {
+        out.push("wash");
+    }
+    if empty_base && raw(DUST_COLLECTION) == Some(1) {
         out.push("empty");
     }
+    out
+}
+
+fn station_options(robot: &Robot, s: &Status, after_cancel: bool) -> Vec<&'static str> {
+    let wash_base = robot.has(Feature::SelfWashBase) == Some(true);
+    let empty_base = robot.has(Feature::AutoEmptyBase) == Some(true);
+    // Only drying may be offered as a replacement. Washing/emptying never
+    // authorize a stop, even from an older client sending interrupt=true.
+    if after_cancel {
+        return if wash_base && at_dock(s) { vec!["dry"] } else { vec![] };
+    }
+    let mut out = Vec::new();
+    if wash_base {
+        match station_state(s) {
+            Some(SelfWashBaseStatus::Washing | SelfWashBaseStatus::CleanAddWater) => return vec!["stopWash"],
+            Some(SelfWashBaseStatus::Drying) => return vec!["stopDry"],
+            _ if washing_paused(s) => return vec!["wash"],
+            _ => {}
+        }
+        if free_for_work(s) && station_state(s) == Some(SelfWashBaseStatus::Idle) {
+            out.push("wash");
+            if at_dock(s) { out.push("dry"); }
+        }
+    }
+    if at_dock(s) && free_for_work(s) && empty_base { out.push("empty"); }
+    out.extend(mid_job_station_options(s, wash_base, empty_base));
     out
 }
 
@@ -820,9 +854,7 @@ impl Request {
                 | Self::Suction { .. }
                 | Self::Water { .. }
                 | Self::Wetness { .. }
-                | Self::Wash
                 | Self::Dry
-                | Self::Empty
         )
     }
 }
@@ -863,6 +895,7 @@ async fn prepare(
         Suction { .. } => &[SUCTION],
         Water { .. } => &[MODE, ROUTE, WATER, WETNESS],
         Wetness { .. } => &[WETNESS],
+        Wash | Empty => STATION_READINESS,
         _ => &[],
     };
     let status = fresh(robot, &[ACTIVITY, extras].concat()).await?;
@@ -1063,7 +1096,7 @@ async fn prepare(
         Wash | Dry | Empty | StopWash | StopDry => {
             let (name, setting) = match request {
                 Wash if !after_cancel
-                    && station_state(&status) == Some(SelfWashBaseStatus::Paused) =>
+                    && washing_paused(&status) =>
                 {
                     ("wash", StationOp::ResumeWashing)
                 }
@@ -1686,6 +1719,27 @@ mod tests {
         std::fs::remove_dir(dir.join("command-receipts")).unwrap();
         std::fs::remove_dir(dir).unwrap();
         result
+    }
+
+    #[test]
+    fn station_service_during_cleaning_never_requires_cancel() {
+        assert!(!Request::Wash.can_replace_work());
+        assert!(!Request::Empty.can_replace_work());
+        let mut status = Status::default();
+        status.update(STATE, &RawValue::Int(State::Sweeping.code()));
+        status.update(TASK, &RawValue::Int(TaskStatus::AutoCleaning.code()));
+        status.update(STATION, &RawValue::Int(SelfWashBaseStatus::Idle.code()));
+        status.update(WATER_TANK, &RawValue::Int(1));
+        status.update(DUST_COLLECTION, &RawValue::Int(1));
+        status.update(AUTO_EMPTY_STATUS, &RawValue::Int(0));
+        assert_eq!(mid_job_station_options(&status, true, true), vec!["wash", "empty"]);
+        status.update(DUST_COLLECTION, &RawValue::Int(0));
+        assert_eq!(mid_job_station_options(&status, true, true), vec!["wash"]);
+        status.update(AUTO_EMPTY_STATUS, &RawValue::Int(3));
+        assert!(mid_job_station_options(&status, true, true).is_empty());
+        status.update(AUTO_EMPTY_STATUS, &RawValue::Int(0));
+        status.update(STATION, &RawValue::Int(SelfWashBaseStatus::Washing.code()));
+        assert!(mid_job_station_options(&status, true, true).is_empty());
     }
 
     #[test]

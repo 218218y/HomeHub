@@ -145,6 +145,10 @@ uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
     await writeFile(join(folder, 'external-state.tmp'), JSON.stringify(changes));
     await rename(join(folder, 'external-state.tmp'), join(folder, 'external-state'));
   }
+  await externalState({ temperature: 21.299999 });
+  await page.getByText('21.3°C', { exact: true }).waitFor();
+  await externalState({ temperature: 24 });
+  await page.getByText('24.0°C', { exact: true }).waitFor();
   await externalPM(19);
   await page.waitForFunction(() => document.querySelector('.gauge strong')?.textContent === '19', { }, { timeout: 15000 });
   await externalPM(8);

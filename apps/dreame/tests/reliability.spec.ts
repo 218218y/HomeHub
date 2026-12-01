@@ -248,3 +248,30 @@ test('SettingsChanged is displayed as an action-required warning', async ({ page
   await page.clock.fastForward(6000);
   await expect(warning).toBeVisible();
 });
+
+
+test('station service during cleaning never sends a task replacement', async ({ page }) => {
+  await mockBridge(page, { phase: 'cleaning', workActive: true, canCancel: true,
+    station: ['wash', 'empty'], stationAfterCancel: ['wash', 'empty', 'dry'] });
+  const sent: string[] = [];
+  await page.route('**/api/v1/commands', async route => {
+    const body = route.request().postDataJSON();
+    expect(body.interrupt).toBeUndefined();
+    sent.push(body.command.kind);
+    await route.fulfill({ json: { id: body.id, status: 'accepted' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Wash pads and continue cleaning', exact: true }).click();
+  await expect.poll(() => sent).toEqual(['wash']);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Empty dust and continue cleaning', exact: true }).click();
+  await expect.poll(() => sent).toEqual(['wash', 'empty']);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('a legacy bridge offering station service only after cancellation cannot cancel cleaning', async ({ page }) => {
+  await mockBridge(page, { phase: 'cleaning', workActive: true, canCancel: true,
+    station: [], stationAfterCancel: ['wash', 'empty'] });
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: /Wash pads|Empty dust/ })).toHaveCount(0);
+});

@@ -9,6 +9,8 @@ import { ProfileEditor, ScheduleEditor, rulePayload } from './Editors.tsx';
 import './app.css';
 
 const tabs = { light: 'שליטה', profiles: 'פרופילים', schedules: 'תזמונים', settings: 'הגדרות' };
+const tabPaths = { light: 'M4 7h16M4 17h16M9 4v6m6 4v6', profiles: 'm13 2-9 12h7l-1 8 10-12h-7z',
+  schedules: 'M4 5h16v16H4zM8 3v4m8-4v4M4 10h16m-8 3v3l2 1', settings: 'M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-6 0v6' };
 type Tab = keyof typeof tabs;
 type LivePreview = { closed: boolean; token?: string; restoring?: Promise<Result> };
 const icon: Record<string, string> = { sun: '☀', moon: '☾', work: '◇', color: '◉' };
@@ -18,16 +20,6 @@ const fieldNames: Record<string, string> = {
   ambient_power: 'הפעלת הילה', ambient_brightness: 'בהירות הילה', ambient_kelvin: 'גוון הילה',
   ambient_rgb: 'צבע הילה', ambient_hue: 'גוון הילה', ambient_saturation: 'רוויה',
 };
-const temperature = (value = 3900) => 'hsl(' + Math.max(25, Math.min(48, 25 + (value - 2700) / 165)) + ' 86% 76%)';
-
-function appearance(state: LampState): React.CSSProperties {
-  const ambient = state.ambient_mode === 2 ? temperature(state.ambient_kelvin) : state.ambient_mode === 3
-    ? `hsl(${state.ambient_hue ?? 0} ${state.ambient_saturation ?? 0}% 64%)` : hex(state.ambient_rgb ?? 15559817);
-  return { '--ambient': ambient, '--ambient-intensity': state.ambient_power ? .18 + (state.ambient_brightness ?? 35) / 100 : 0,
-    '--main-color': state.main_power ? temperature(state.main_kelvin) : '#81786c',
-    '--main-intensity': state.main_power ? .3 + (state.main_brightness ?? 40) / 148 : .13 } as React.CSSProperties;
-}
-
 function Slider({ label, min, max, value, suffix, disabled, apply }: {
   label: string; min: number; max: number; value?: number; suffix: string; disabled: boolean; apply: (value: number) => void;
 }) {
@@ -230,24 +222,24 @@ function App() {
     }
   }
   const applyProfile = (id: string) => void operation.perform(() => api('/profiles/' + id + '/apply', result, 'POST'), describe);
+  const favorites = data?.profiles.filter(item => item.favorite) ?? [];
+  const activeProfile = data?.profiles.find(item => item.id === data.active_profile)?.name;
+  const customName = data?.name && data.name !== 'המנורה שלי' ? data.name : undefined;
   return <>
-    <AppHeader title="תאורה" home={mount ? '/' : '/home'} theme={theme} toggleTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')}>
+    <AppHeader title="תאורה" home={mount ? '/' : '/home'} theme={theme} toggleTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+      subtitle={<span className="connection" data-online={current && data?.online === true} role="status">{current ? data?.online ? 'מחובר' : 'לא זמין' : freshnessLabel(feed)}</span>}>
       <nav className="app-header-tabs" aria-label="מסכי תאורה">{Object.entries(tabs).map(([id, label]) =>
-        <button type="button" key={id} aria-pressed={tab === id} onClick={() => changeTab(id as Tab)}>{label}</button>)}
+        <button type="button" key={id} aria-pressed={tab === id} onClick={() => changeTab(id as Tab)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={tabPaths[id as Tab]}/></svg>{label}</button>)}
       </nav>
     </AppHeader>
     <main>
-      <div className="lamp-summary"><div className="lamp-identity">
-        <figure id="fixture" aria-label="המחשה של התאורה" style={appearance(state)}><div className="aura" /><div className="shade" /><div className="lens" /></figure>
-        <div className="lamp-heading">{data?.name && data.name !== 'המנורה שלי' && <h2 dir="auto">{data.name}</h2>}
-          <p id="active-profile">{data?.profiles.find(item => item.id === data.active_profile)?.name}</p>
-          <p className="connection" data-online={current && data?.online === true} role="status">{current ? data?.online ? 'המנורה מחוברת' : 'המנורה לא זמינה' : freshnessLabel(feed)}</p>
-        </div>
-      </div>
-      <div className="favorites">{data?.profiles.filter(item => item.favorite).map(item =>
-        <button key={item.id} className="profile-button" disabled={liveDisabled} aria-pressed={data?.active_profile === item.id} onClick={() => applyProfile(item.id)}>
-          <span aria-hidden="true">{icon[item.icon]}</span><bdi>{item.name}</bdi></button>)}</div>
-      </div>
+      {(customName || activeProfile || favorites.length > 0) && <div className="lamp-summary">
+        {(customName || activeProfile) && <div className="lamp-heading">{customName && <h2 dir="auto">{customName}</h2>}
+          {activeProfile && <p id="active-profile">{activeProfile}</p>}</div>}
+        {favorites.length > 0 && <div className="favorites">{favorites.map(item =>
+          <button key={item.id} className="profile-button" disabled={liveDisabled} aria-pressed={data?.active_profile === item.id} onClick={() => applyProfile(item.id)}>
+            <span aria-hidden="true">{icon[item.icon]}</span><bdi>{item.name}</bdi></button>)}</div>}
+      </div>}
       {operation.notice && <output role="status" id="notice">{operation.notice}</output>}
       {data?.health.components.scheduler?.state && data.health.components.scheduler.state !== 'running' &&
         <p className="service-alert" role="alert">מנוע התזמונים אינו פעיל כרגע.</p>}

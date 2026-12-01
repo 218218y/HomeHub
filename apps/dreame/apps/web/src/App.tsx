@@ -422,11 +422,11 @@ export function App() {
   const connectionAction = needsLogin ? 'reauthRequired' : realState.device ? 'liveMode' : realState.connection === 'selectDevice' ? 'selectDevice' : 'connect';
   const recorded = demo ? demoHistory : history?.deviceId === deviceId ? history?.records : undefined;
   const directStation = snapshot.station;
-  const stationAfterCancel: StationAction[] = snapshot.stationAfterCancel ??
-    (demo && canCancel ? ['wash'] : []);
-  const stationActions = [...new Set([...directStation, ...stationAfterCancel.filter(action =>
-    !(action === 'wash' && directStation.includes('stopWash')) && !(action === 'dry' && directStation.includes('stopDry')))])].map(action => {
-    const label = action === 'wash' && snapshot.stationStatus === 'stationPaused' ? 'resumeWash' : action;
+  const stationAfterCancel: StationAction[] = (snapshot.stationAfterCancel ?? []).filter(action => action === 'dry' && !directStation.includes('stopDry'));
+  const stationActions = [...new Set([...directStation, ...stationAfterCancel])].map(action => {
+    const label = action === 'wash' && snapshot.stationStatus === 'stationPaused' ? 'resumeWash'
+      : (phase === 'cleaning' || phase === 'paused') && action === 'wash' ? 'washDuringJob'
+      : (phase === 'cleaning' || phase === 'paused') && action === 'empty' ? 'emptyDuringJob' : action;
     const Icon = action === 'empty' || action === 'dry' ? Wind : action === 'stopDry' ? Square : action === 'stopWash' ? Pause : Waves;
     const activeAction = directStation.includes(action) && (action === 'stopDry' || action === 'stopWash' || label === 'resumeWash');
     return <button type="button" key={action} className="secondary-button" data-active-action={activeAction || undefined} disabled={disabled}
@@ -590,6 +590,7 @@ export function App() {
                       </select></span>
                     </label>}
                   </>}
+                  {geniusActive && <p className="info-copy" role="status">{t('geniusManualLevels')}</p>}
                   <CleaningLevels key={deviceId} snapshot={snapshot} disabled={settingsDisabled || geniusActive} change={requestChange} t={t}/>
                   <div className="route-group"><h3>{t('route')}</h3><p>{t('routeNote')}</p>
                     {snapshot.routes.length ? <div className="route-choices">
