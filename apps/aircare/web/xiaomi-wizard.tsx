@@ -13,7 +13,12 @@ const problems: Record<string, string> = {
   xiaomiCaptchaImage: 'לא התקבלה תמונת אימות תקינה מ־Xiaomi. התחברו מחדש.',
   xiaomiAuthorization: 'Xiaomi לא אישרה את החיבור או שההרשאה פגה. התחברו מחדש.',
   xiaomiForbidden: 'בקשת ההתחברות נדחתה (HTTP 403). לא ניתן לקבוע מהתשובה בלבד אם המקור הוא Xiaomi או גורם בדרך. מסרו לתמיכה את פרטי האבחון שלהלן. אין צורך לשנות את אזור החשבון בגלל שגיאה זו.',
-  xiaomiVerification: 'Xiaomi דורשת אימות חשבון נוסף שאינו נתמך באשף הזה. השתמשו בכלי החיצוני והוספה ידנית, או השלימו את האימות באתר Xiaomi ונסו שוב.',
+  xiaomiVerification: 'Xiaomi דורשת אימות חשבון שלא ניתן להשלים במסלול הזה. נסו להתחבר מחדש או להשתמש בכלי החיצוני ובהוספה ידנית.',
+  xiaomiEmailUnsupported: 'החשבון אינו מציע אימות במייל. אפשר להשתמש בכלי החיצוני ובהוספה ידנית.',
+  xiaomiEmailLimit: 'הגעתם למגבלת ניסיונות האימות או שליחת הקוד. המתינו לפני התחברות מחדש.',
+  xiaomiEmailSend: 'Xiaomi לא אישרה שליחת קוד למייל. ייתכן שקיימת הגבלת שליחה או דרישת אימות נוספת. אין לבצע ניסיונות רבים ברצף.',
+  xiaomiEmailInvalid: 'Xiaomi לא אישרה את הקוד. בדקו שהזנתם את הקוד העדכני ונסו שוב.',
+  xiaomiEmailFinish: 'לא ניתן היה להשלים את הרשאת החשבון לאחר האימות. התחברו מחדש או השתמשו בהוספה ידנית.', 
   xiaomiProtocol: 'התקבלה תשובה לא מזוהה מ־Xiaomi. אפשר לנסות שוב או להשתמש בהוספה ידנית.',
   xiaomiUnavailable: 'השירות של Xiaomi אינו זמין כרגע. בדקו את החיבור לאינטרנט ונסו שוב.',
   xiaomiTransport: 'הקשר עם שרת Xiaomi נותק. נסו להתחבר שוב.',
@@ -36,9 +41,9 @@ const outcomes: Record<string, string> = {
   vaultUnavailable: 'שמירת פרטי החיבור נכשלה', addressInUse: 'הכתובת משויכת למטהר אחר', busy: 'המטהר עסוק. אפשר לנסות שוב.',
   deviceLimit: 'רשימת המטהרים מלאה',
 };
-const progress: Record<string, string> = { starting: 'מתחבר ל־Xiaomi…', loading: 'קורא את רשימת המטהרים ובודק זמינות ברשת…',
+const progress: Record<string, string> = { emailSending: 'מבקש מ־Xiaomi לשלוח קוד למייל…', emailVerifying: 'מאמת את הקוד ומשלים את החיבור לחשבון…', starting: 'מתחבר ל־Xiaomi…', loading: 'קורא את רשימת המטהרים ובודק זמינות ברשת…',
   importing: 'מאמת את המטהרים שנבחרו ושומר את החיבורים…' };
-const stages: Record<string, string> = { password: 'התחברות באמצעות סיסמה', captcha: 'אימות תמונה', qr: 'טעינת הקוד', approval: 'המתנה לאישור בטלפון', handshake: 'אימות הכניסה', inventory: 'טעינת רשימת המטהרים' };
+const stages: Record<string, string> = { password: 'התחברות באמצעות סיסמה', email: 'אימות חשבון במייל', captcha: 'אימות תמונה', qr: 'טעינת הקוד', approval: 'המתנה לאישור בטלפון', handshake: 'אימות הכניסה', inventory: 'טעינת רשימת המטהרים' };
 const api = deviceClient('/api/xiaomi', { 'X-AirCare-Client': 'web' }, { error: code => problems[code] ?? 'הפעולה מול Xiaomi לא הושלמה.',
   renew: async () => { await fetch('/', { cache: 'no-store', signal: AbortSignal.timeout(4000) }); } });
 
@@ -46,15 +51,16 @@ type Candidate = { key: string; model: string; name: string; room: string; share
   registered: boolean; selectable: boolean };
 type Result = { key: string; name: string; code: string; id: string | null };
 type Attempt = { id: string; phase: string; method: string; challenge: number | null; error: string | null; errorStage: string | null; errorStatus?: number | null;
-  errorTarget?: string | null; errorResponseType?: string | null; errorViaNetFree?: boolean; errorAt?: string | null; restricted: boolean; seconds: number | null;
+  emailSent: boolean; emailRetrySeconds: number; emailCanSend: boolean; emailError: string | null; errorTarget?: string | null; errorResponseType?: string | null; errorViaNetFree?: boolean; errorAt?: string | null; restricted: boolean; seconds: number | null;
   devices: Candidate[]; results: Result[] };
-const phases = new Set(['starting', 'qr', 'captcha', 'loading', 'ready', 'importing', 'done', 'failed']);
+const phases = new Set(['starting', 'qr', 'captcha', 'email', 'emailSending', 'emailVerifying', 'loading', 'ready', 'importing', 'done', 'failed']);
 const isCandidate = (x: unknown): x is Candidate => object(x) && str(x.key) && /^[a-f0-9]{24}$/.test(x.key) && str(x.model) && str(x.name) && str(x.room) &&
   bool(x.shared) && bool(x.registered) && bool(x.selectable) && str(x.availability) && Object.hasOwn(statuses, x.availability);
 const isResult = (x: unknown): x is Result => object(x) && str(x.key) && str(x.name) && str(x.code) &&
   (x.id === null || str(x.id) && /^[a-f0-9]{8}$/.test(x.id));
 const isAttempt = (x: unknown): x is Attempt => object(x) && str(x.id) && /^[a-f0-9]{32}$/.test(x.id) && str(x.phase) && phases.has(x.phase) && (x.method === 'qr' || x.method === 'password') &&
   (x.challenge === null || num(x.challenge) && Number.isInteger(x.challenge) && x.challenge >= 1 && x.challenge <= 4) &&
+  bool(x.emailSent) && num(x.emailRetrySeconds) && bool(x.emailCanSend) && (x.emailError === null || str(x.emailError)) &&
   (x.error === null || str(x.error)) && (x.errorStage === null || str(x.errorStage)) && bool(x.restricted) &&
   (x.errorStatus == null || num(x.errorStatus)) && (x.errorTarget == null || str(x.errorTarget)) &&
   (x.errorResponseType == null || str(x.errorResponseType)) && (x.errorViaNetFree === undefined || bool(x.errorViaNetFree)) &&
@@ -117,6 +123,25 @@ function Captcha({ id, challenge, busy, submit }: { id: string; challenge: numbe
     <p className="muted">יש להקפיד על אותיות גדולות וקטנות. אם התמונה אינה קריאה, ניתן לבטל ולהתחבר מחדש.</p>
     <button className="primary" disabled={busy || !image || !/^[A-Za-z0-9]{1,32}$/.test(code.trim())}>אימות והמשך</button>
   </form>;
+}
+
+function EmailVerification({ flow, busy, send, submit }: { flow: Attempt; busy: boolean; send: () => void; submit: (code: string) => void }) {
+  const [code, setCode] = useState('');
+  return <div>
+    <h3>אימות נוסף באמצעות המייל</h3>
+    <p>{flow.emailSent ? 'Xiaomi אישרה את בקשת שליחת הקוד. בדקו את תיבת המייל המשויכת לחשבון (גם בתיקיית הספאם). הזינו כאן את הקוד האחרון שהתקבל.' :
+      'Xiaomi דורשת אימות נוסף כדי להשלים את ההתחברות. לחצו על שליחת קוד למייל המשויך לחשבון.'}</p>
+    {flow.emailError && <p role="alert">{problems[flow.emailError] ?? 'האימות לא הושלם.'}</p>}
+    {flow.emailSent && <form onSubmit={event => { event.preventDefault(); if (!busy && /^[0-9]{6}$/.test(code)) { submit(code); setCode(''); } }}>
+      <label>קוד האימות מהמייל<input dir="ltr" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6}
+        value={code} onChange={event => setCode(event.target.value.replace(/[^0-9]/g, ''))} disabled={busy} required /></label>
+      <button className="primary" disabled={busy || !/^[0-9]{6}$/.test(code)}>אימות והמשך</button>
+    </form>}
+    <button type="button" className={flow.emailSent ? undefined : 'primary'} disabled={busy || !flow.emailCanSend || flow.emailRetrySeconds > 0} onClick={send}>
+      {flow.emailSent ? `שליחה חוזרת${flow.emailRetrySeconds > 0 ? ` (${flow.emailRetrySeconds} שניות)` : ''}` : 'שליחת קוד למייל (Get code)'}</button>
+    {!flow.emailCanSend && <p className="muted">הגעתם למגבלת השליחה בניסיון זה. אפשר עדיין להזין את הקוד האחרון.</p>}
+    <p className="muted">אין להזין את הקוד בחלון אחר. Xiaomi עשויה להגביל את מספר הקודים ביום.</p>
+  </div>;
 }
 
 export function XiaomiWizard({ close, manual, imported }: { close: () => void; manual: () => void; imported: (id?: string) => void }) {
@@ -188,6 +213,9 @@ export function XiaomiWizard({ close, manual, imported }: { close: () => void; m
     {flow?.phase === 'qr' && reachable && !localOffline && <Qr key={flow.id} id={flow.id} seconds={flow.seconds ?? 0} />}
     {flow?.phase === 'captcha' && flow.challenge !== null && reachable && !localOffline && <Captcha key={`${flow.id}:${flow.challenge}`} id={flow.id} challenge={flow.challenge} busy={operation.busy}
       submit={code => perform(async () => { reload(await api(`/${flow.id}/captcha`, attempt, 'POST', { challenge: flow.challenge, code })); })} />}
+    {flow?.phase === 'email' && reachable && !localOffline && <EmailVerification key={flow.id} flow={flow} busy={operation.busy}
+      send={() => perform(async () => { reload(await api(`/${flow.id}/email/send`, attempt, 'POST')); })}
+      submit={code => perform(async () => { reload(await api(`/${flow.id}/email/verify`, attempt, 'POST', { code })); })} />}
     {flow && progress[flow.phase] && <p className="xiaomi-progress" role="status">{progress[flow.phase]} {flow.phase === 'importing' && `(${flow.results.length})`}</p>}
     {flow?.phase === 'failed' && <div role="alert">{flow.errorStage && stages[flow.errorStage] && <p><strong>{stages[flow.errorStage]}</strong></p>}
       <p>{flow.error ? problems[flow.error] ?? 'ההתחברות נכשלה.' : 'ההתחברות נכשלה.'}</p>
@@ -226,7 +254,7 @@ export function XiaomiWizard({ close, manual, imported }: { close: () => void; m
     {operation.notice && <p role="alert">{operation.notice}</p>}
     <div className="xiaomi-footer">
       {flow && <button disabled={operation.busy} onClick={() => perform(disconnect)}>{flow.phase === 'failed' ? 'התחברות מחדש' :
-        flow.phase === 'qr' || flow.phase === 'captcha' || flow.phase === 'starting' ? 'ביטול ההתחברות' : 'ניתוק חשבון Xiaomi'}</button>}
+        flow.phase === 'qr' || flow.phase === 'captcha' || flow.phase === 'email' || flow.phase === 'emailSending' || flow.phase === 'emailVerifying' || flow.phase === 'starting' ? 'ביטול ההתחברות' : 'ניתוק חשבון Xiaomi'}</button>}
       <button className="advanced" disabled={operation.busy} onClick={() => leave(manual)}>אפשרויות מתקדמות · הוספה ידנית</button>
     </div>
   </DeviceDialog>;

@@ -41,6 +41,8 @@ class Flow:
     phase: str = "starting"
     method: str = "qr"
     password_login: object = field(default=None, repr=False)
+    email_retry_at: float = 0
+    email_error: str | None = None
     error: str | None = None
     error_stage: str | None = None
     error_status: int | None = None
@@ -60,6 +62,10 @@ class Flow:
     def public(self, devices):
         return {"id": self.id, "phase": self.phase, "error": self.error, "errorStage": self.error_stage, "method": self.method,
                 "challenge": self.password_login.challenge if self.phase == "captcha" and self.password_login else None,
+                "emailSent": bool(self.password_login and self.password_login.email_sends),
+                "emailRetrySeconds": max(0, int(self.email_retry_at - monotonic() + 0.999)) if self.phase == "email" else 0,
+                "emailCanSend": bool(self.phase == "email" and self.password_login and self.password_login.email_sends < 3),
+                "emailError": self.email_error if self.phase == "email" else None,
                 "errorStatus": self.error_status, "errorTarget": self.error_target, "errorResponseType": self.error_response_type,
                 "errorViaNetFree": self.error_via_netfree, "errorAt": self.error_at, "restricted": self.restricted,
                 "seconds": max(0, int(self.expires - monotonic())) if self.phase == "qr" and self.expires else None,
@@ -169,15 +175,57 @@ class XiaomiImport:
             flow.account = (await self.cloud.begin_password(login) if captcha is None else
                             await self.cloud.submit_password(login, captcha))
             if flow.account is None:
-                if login.captcha is None:
+                if login.email_context:
+                    flow.phase = "email"
+                elif login.captcha is not None:
+                    flow.phase = "captcha"
+                else:
                     raise CloudError("xiaomiProtocol", stage="password")
-                flow.phase = "captcha"
                 return
             flow.password_login = None
             login = None
             await self.load(flow)
         except CloudError as error:
             self.cloud_failure(flow, error, "password")
+
+    def send_email(self, flow_id):
+        flow = self.get(flow_id)
+        login = flow.password_login
+        if flow.phase != "email" or login is None or monotonic() < flow.email_retry_at:
+            raise CloudError("xiaomiBusy")
+        if login.email_sends >= 3:
+            raise CloudError("xiaomiEmailLimit")
+        flow.phase, flow.email_error = "emailSending", None
+        flow.job = asyncio.create_task(self.email_action(flow))
+        return flow
+
+    def answer_email(self, flow_id, code):
+        flow = self.get(flow_id)
+        login = flow.password_login
+        if flow.phase != "email" or login is None or not login.email_sends:
+            raise CloudError("xiaomiBusy")
+        flow.phase, flow.email_error = "emailVerifying", None
+        flow.job = asyncio.create_task(self.email_action(flow, code))
+        return flow
+
+    async def email_action(self, flow, code=None):
+        try:
+            login = flow.password_login
+            if code is None:
+                await self.cloud.send_email(login)
+                flow.email_retry_at = monotonic() + 60
+                flow.phase = "email"
+                return
+            flow.account = await self.cloud.verify_email(login, code)
+            flow.password_login = None
+            login = None
+            await self.load(flow)
+        except CloudError as error:
+            if error.code == "xiaomiEmailInvalid":
+                flow.email_error = error.code
+                flow.phase = "email"
+            else:
+                self.cloud_failure(flow, error, "email")
 
     async def sign_in(self, flow):
         try:

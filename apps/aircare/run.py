@@ -101,6 +101,18 @@ class XiaomiCaptcha(BaseModel):
         return value
 
 
+class XiaomiEmailCode(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    code: SecretStr
+
+    @field_validator("code")
+    @classmethod
+    def valid_code(cls, value):
+        if not re.fullmatch(r"[0-9]{6}", value.get_secret_value()):
+            raise ValueError("Invalid email verification code")
+        return value
+
+
 class XiaomiSelection(BaseModel):
     model_config = ConfigDict(extra="forbid")
     keys: list[str] = Field(min_length=1, max_length=16)
@@ -222,6 +234,14 @@ def create_app(port, database, credentials, *, preflight=False, web=WEB, device_
     @app.post("/api/xiaomi/{flow_id}/captcha", status_code=202)
     async def xiaomi_captcha_answer(flow_id: str, body: XiaomiCaptcha):
         return xiaomi_view(app.state.xiaomi.answer_captcha(flow_id, body.challenge, body.code.get_secret_value()))
+
+    @app.post("/api/xiaomi/{flow_id}/email/send", status_code=202)
+    async def xiaomi_email_send(flow_id: str):
+        return xiaomi_view(app.state.xiaomi.send_email(flow_id))
+
+    @app.post("/api/xiaomi/{flow_id}/email/verify", status_code=202)
+    async def xiaomi_email_verify(flow_id: str, body: XiaomiEmailCode):
+        return xiaomi_view(app.state.xiaomi.answer_email(flow_id, body.code.get_secret_value()))
 
     @app.get("/api/xiaomi/{flow_id}/qr")
     async def xiaomi_qr(flow_id: str):

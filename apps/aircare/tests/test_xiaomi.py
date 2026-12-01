@@ -9,6 +9,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import parse_qs
 
 import httpx
 from fastapi.testclient import TestClient
@@ -59,7 +60,129 @@ class FakeCloud:
         return self.rows, True
 
 
+class EmailFixture:
+    """Synthetic account protocol; no real credentials or network requests."""
+    def __init__(self, case, *, finish="json", options=None, send_code=0):
+        self.case, self.finish, self.options, self.send_code = case, finish, options or [8], send_code
+        self.paths = []
+        self.sent = 0
+        self.verified = 0
+        self.end_calls = 0
+
+    def __call__(self, request):
+        path = request.url.path
+        self.paths.append(path)
+        self.case.assertIn(request.url.host, {"account.xiaomi.com", "sts.api.io.mi.com"})
+        if path == "/pass/serviceLogin":
+            return httpx.Response(200, json={"_sign": "fixture-sign"})
+        if path == "/pass/serviceLoginAuth2":
+            if request.url.params.get("captCode") != "Ab12":
+                return httpx.Response(200, json={"captchaUrl": "/pass/getCode"})
+            return httpx.Response(200, json={"notificationUrl": "https://account.xiaomi.com/fe/service/identity/authStart?context=private-mfa-context&sid=xiaomiio"})
+        if path == "/pass/getCode":
+            return httpx.Response(200, content=PNG, headers={"Set-Cookie": "ick=fixture-ick; Path=/; Secure"})
+        if path == "/fe/service/identity/authStart":
+            return httpx.Response(200, content=b"<html>Identity verification</html>")
+        if path == "/identity/list":
+            self.case.assertEqual(request.url.params["context"], "private-mfa-context")
+            return httpx.Response(200, content=b'&&&START&&&' + json.dumps({"code": 0, "options": self.options}).encode(),
+                                  headers={"Set-Cookie": "identity_session=fixture-session; Path=/identity; Secure"})
+        if path in {"/identity/auth/sendEmailTicket", "/identity/auth/verifyEmail"}:
+            self.case.assertIn("identity_session=fixture-session", request.headers["cookie"])
+            self.case.assertEqual(request.url.params["context"], "private-mfa-context")
+            data = parse_qs(request.content.decode(), keep_blank_values=True)
+            self.case.assertEqual(data["ick"], ["fixture-ick"])
+            if path.endswith("sendEmailTicket"):
+                self.sent += 1
+                self.case.assertEqual(data["retry"], ["0"])
+                return httpx.Response(200, content=b'&&&START&&&' + json.dumps({"code": self.send_code}).encode())
+            self.verified += 1
+            self.case.assertNotIn("ticket", request.url.params)
+            self.case.assertEqual(data["trust"], ["false"])
+            if data["ticket"] != ["012345"]:
+                return httpx.Response(200, content=b'&&&START&&&{"code":2}')
+            if self.finish == "unsafe":
+                return httpx.Response(200, json={"code": 0, "location": "https://evil.test/identity/result/check"})
+            if self.finish == "fallback":
+                return httpx.Response(200, content=b"")
+            if self.finish == "redirect":
+                return httpx.Response(302, headers={"Location": "/identity/result/check?context=private-mfa-context"})
+            return httpx.Response(200, content=b'&&&START&&&{"code":0,"location":"/identity/result/check?context=private-mfa-context"}')
+        if path == "/identity/result/check":
+            return httpx.Response(302, headers={"Location": "/pass/serviceLoginAuth2/end?context=private-mfa-context"})
+        if path == "/pass/serviceLoginAuth2/end":
+            self.end_calls += 1
+            if self.finish == "fallback" and self.end_calls == 1:
+                return httpx.Response(200, content=b"<title>Xiaomi Account - Tips</title>")
+            return httpx.Response(302, headers={"Location": "https://sts.api.io.mi.com/sts?fixture=callback",
+                "extension-pragma": json.dumps({"ssecurity": SECURITY}), "Set-Cookie": "userId=123; Domain=.xiaomi.com; Path=/; Secure"})
+        if path == "/sts":
+            self.case.assertNotIn("identity_session", request.headers.get("cookie", ""))
+            return httpx.Response(200, headers={"Set-Cookie": f"serviceToken={TOKEN}; Secure"})
+        self.case.fail(f"Unexpected fixture path: {path}")
+
+
 class CloudTests(unittest.IsolatedAsyncioTestCase):
+    async def test_email_password_flow_and_completion_variants(self):
+        for finish in ("json", "redirect", "fallback"):
+            with self.subTest(finish=finish):
+                fixture = EmailFixture(self, finish=finish)
+                cloud = XiaomiCloud(httpx.MockTransport(fixture))
+                login = cloud.password_session("fixture@example.test", "fixture-password")
+                self.assertIsNone(await cloud.begin_password(login))
+                self.assertIsNone(await cloud.submit_password(login, "Ab12"))
+                self.assertEqual(login.password_hash, "")
+                self.assertEqual(fixture.sent, 0)
+                self.assertNotIn("private-mfa-context", repr(login))
+                with self.assertRaisesRegex(CloudError, "xiaomiEmailLimit"):
+                    await cloud.verify_email(login, "012345")
+                await cloud.send_email(login)
+                with self.assertRaisesRegex(CloudError, "xiaomiEmailInvalid"):
+                    await cloud.verify_email(login, "000000")
+                self.assertEqual(await cloud.verify_email(login, "012345"), Account(123, SECURITY, TOKEN))
+                self.assertEqual(fixture.sent, 1)
+                self.assertEqual(fixture.verified, 2)
+                self.assertEqual(fixture.paths.count("/identity/list"), 1)
+
+    async def test_email_unsafe_redirect_unsupported_and_send_failure(self):
+        for finish, options, send_code, expected in (("unsafe", [8], 0, "xiaomiProtocol"),
+                ("json", [4], 0, "xiaomiEmailUnsupported"), ("json", [8], 70022, "xiaomiEmailLimit"),
+                ("json", [8], 123, "xiaomiEmailSend")):
+            with self.subTest(expected=expected):
+                fixture = EmailFixture(self, finish=finish, options=options, send_code=send_code)
+                cloud = XiaomiCloud(httpx.MockTransport(fixture))
+                login = cloud.password_session("fixture@example.test", "fixture-password")
+                await cloud.begin_password(login)
+                with self.assertRaisesRegex(CloudError, expected):
+                    await cloud.submit_password(login, "Ab12")
+                    await cloud.send_email(login)
+                    await cloud.verify_email(login, "012345")
+                self.assertNotIn("/sts", fixture.paths)
+
+    async def test_email_attempt_limits_and_untrusted_start(self):
+        fixture = EmailFixture(self)
+        cloud = XiaomiCloud(httpx.MockTransport(fixture))
+        login = cloud.password_session("fixture@example.test", "fixture-password")
+        for url in ("https://evil.test/identity/authStart?context=abc", "https://[bad/identity/authStart", "https://account.xiaomi.com/private?context=abc"):
+            with self.assertRaisesRegex(CloudError, "xiaomiProtocol"):
+                await cloud.prepare_email(login, url)
+        self.assertEqual(fixture.paths, [])
+        await cloud.begin_password(login)
+        await cloud.submit_password(login, "Ab12")
+        for _ in range(3):
+            await cloud.send_email(login)
+        with self.assertRaisesRegex(CloudError, "xiaomiEmailLimit"):
+            await cloud.send_email(login)
+        for _ in range(3):
+            with self.assertRaisesRegex(CloudError, "xiaomiEmailInvalid"):
+                await cloud.verify_email(login, "000000")
+        with self.assertRaisesRegex(CloudError, "xiaomiEmailLimit"):
+            await cloud.verify_email(login, "000000")
+        with self.assertRaisesRegex(CloudError, "xiaomiEmailLimit"):
+            await cloud.verify_email(login, "012345")
+        self.assertEqual((fixture.sent, fixture.verified), (3, 4))
+        self.assertNotIn("/sts", fixture.paths)
+
     async def test_password_captcha_same_cookie_session_and_callback(self):
         auth_calls = []
         password = "fixture-secret-123"
@@ -276,6 +399,59 @@ class ImportApiTests(unittest.TestCase):
                 return snapshot
             time.sleep(0.02)
         self.fail(f"Expected {phase}; got {snapshot}")
+
+    def test_email_api_explicit_send_retry_and_inventory(self):
+        fixture = EmailFixture(self)
+        cloud = XiaomiCloud(httpx.MockTransport(fixture))
+        cloud.inventory = self.cloud.inventory
+        self.app.state.xiaomi.cloud = cloud
+        payload = {"region": "de", "username": "fixture@example.test", "password": "fixture-password"}
+        self.assertEqual(self.client.post("/api/xiaomi/password", headers=HEADERS, json=payload).status_code, 202)
+        flow = self.wait_phase("captcha")
+        path = f"/api/xiaomi/{flow['id']}"
+        self.assertEqual(self.client.post(path + "/captcha", headers=HEADERS, json={"challenge": 1, "code": "Ab12"}).status_code, 202)
+        flow = self.wait_phase("email")
+        self.assertFalse(flow["emailSent"])
+        self.assertEqual(fixture.sent, 0)
+        self.assertEqual(self.client.post(path + "/email/verify", headers=HEADERS, json={"code": "012345"}).status_code, 409)
+        self.assertEqual(self.client.post(path + "/email/send").status_code, 403)
+        self.assertEqual(self.client.post(path + "/email/send", headers=HEADERS).status_code, 202)
+        flow = self.wait_phase("email")
+        self.assertTrue(flow["emailSent"])
+        self.assertGreater(flow["emailRetrySeconds"], 0)
+        self.assertEqual(self.client.post(path + "/email/send", headers=HEADERS).status_code, 409)
+        self.assertEqual(self.client.post(path + "/email/verify", headers=HEADERS, json={"code": "bad"}).status_code, 422)
+        self.assertEqual(self.client.post(path + "/email/verify", headers=HEADERS, json={"code": "000000"}).status_code, 202)
+        flow = self.wait_phase("email")
+        self.assertEqual(flow["emailError"], "xiaomiEmailInvalid")
+        for secret in ("private-mfa-context", "fixture-session", "000000", "fixture-password"):
+            self.assertNotIn(secret, json.dumps(flow))
+        self.assertEqual(self.client.post(path + "/email/verify", headers=HEADERS, json={"code": "012345"}).status_code, 202)
+        ready = self.wait_phase("ready")
+        self.assertEqual(len(ready["devices"]), 3)
+        self.assertIsNone(self.app.state.xiaomi.flow.password_login)
+        self.assertEqual(fixture.sent, 1)
+        self.assertEqual(self.client.post(path + "/email/send", headers=HEADERS).status_code, 409)
+
+    def test_email_api_cancel_and_expire(self):
+        payload = {"region": "de", "username": "fixture@example.test", "password": "fixture-password"}
+        for expires in (False, True):
+            fixture = EmailFixture(self)
+            self.app.state.xiaomi.cloud = XiaomiCloud(httpx.MockTransport(fixture))
+            if expires:
+                self.app.state.xiaomi.lifetime = 0.5
+            self.assertEqual(self.client.post("/api/xiaomi/password", headers=HEADERS, json=payload).status_code, 202)
+            flow = self.wait_phase("captcha")
+            path = f"/api/xiaomi/{flow['id']}"
+            self.assertEqual(self.client.post(path + "/captcha", headers=HEADERS, json={"challenge": 1, "code": "Ab12"}).status_code, 202)
+            self.wait_phase("email")
+            internal = self.app.state.xiaomi.flow
+            if expires:
+                self.assertEqual(self.wait_phase("failed")["error"], "xiaomiSessionExpired")
+            self.assertEqual(self.client.delete(path, headers=HEADERS).status_code, 204)
+            self.assertIsNone(internal.password_login)
+            self.assertEqual(self.client.post(path + "/email/send", headers=HEADERS).status_code, 404)
+            self.assertEqual(fixture.sent, 0)
 
     def test_password_cancel_and_expire_while_waiting_for_captcha(self):
         def handler(request):

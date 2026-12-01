@@ -14,7 +14,8 @@ import ssl
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from time import time
-from urllib.parse import urlsplit, urljoin
+from urllib.parse import urlsplit, urljoin, parse_qs
+from html import unescape
 
 import httpx
 from cryptography.hazmat.decrepit.ciphers.algorithms import ARC4
@@ -61,6 +62,9 @@ class PasswordLogin:
     captcha: bytes | None = field(default=None, repr=False)
     captcha_type: str | None = None
     challenge: int = 0
+    email_context: str | None = field(default=None, repr=False)
+    email_sends: int = 0
+    email_attempts: int = 0
 
 
 @dataclass(frozen=True)
@@ -89,11 +93,31 @@ def checked_url(value, kind):
     rules = {"qr": (r"(?:[a-z0-9-]+\.)?account\.xiaomi\.com", "/pass/qr/login"),
              "poll": (r"(?:[a-z0-9-]+\.)?lp\.account\.xiaomi\.com", "/lp/s"),
              "callback": (r"sts\.api\.io\.mi\.com", "/sts"),
-             "captcha": (r"account\.xiaomi\.com", "/pass/getCode")}
+             "captcha": (r"account\.xiaomi\.com", "/pass/getCode"),
+             "identity_start": (r"account\.xiaomi\.com", ("/identity/authStart", "/fe/service/identity/authStart")),
+             "identity_check": (r"account\.xiaomi\.com", "/identity/result/check"),
+             "identity_end": (r"account\.xiaomi\.com", "/pass/serviceLoginAuth2/end")}
     pattern, path = rules[kind]
-    if parsed.scheme != "https" or parsed.netloc.lower() != host or not re.fullmatch(pattern, host) or parsed.path != path or parsed.fragment:
+    if parsed.scheme != "https" or parsed.netloc.lower() != host or not re.fullmatch(pattern, host) or parsed.path not in ((path,) if isinstance(path, str) else path) or parsed.fragment:
         raise CloudError("xiaomiProtocol")
     return value
+
+
+def identity_url(value, *kinds):
+    # Resolve relative account URLs, but validate the raw input before urljoin
+    # can normalize it. Never forward account cookies to an arbitrary host.
+    if not isinstance(value, str) or not value or len(value) > 8192 or re.search(r"[\x00-\x20\x7f\\]", value):
+        raise CloudError("xiaomiProtocol", stage="email")
+    try:
+        url = urljoin(ACCOUNT, value)
+    except ValueError:
+        raise CloudError("xiaomiProtocol", stage="email") from None
+    for kind in kinds:
+        try:
+            return checked_url(url, kind)
+        except CloudError:
+            continue
+    raise CloudError("xiaomiProtocol", stage="email")
 
 
 def parse_object(body):
@@ -172,7 +196,7 @@ class XiaomiCloud:
         self.transport = transport
         self.tls = ssl.create_default_context() if transport is None else None
 
-    async def request(self, method, url, *, stage, timeout=8, limit=2_000_000, jar=None, **options):
+    async def request(self, method, url, *, stage, timeout=8, limit=2_000_000, jar=None, metadata=None, **options):
         # Account cookies are scoped by host. Regional requests get only the
         # explicit cloud credentials. Redirects stay disabled.
         try:
@@ -181,6 +205,14 @@ class XiaomiCloud:
                     headers={"Accept-Encoding": "identity"}) as client:
                 async with client.stream(method, url, **options) as result:
                     status = result.status_code
+                    if metadata is not None:
+                        metadata.update(status=status, location=result.headers.get("location"),
+                                        extension=result.headers.get("extension-pragma"))
+                        if status in (301, 302, 303, 307, 308):
+                            if jar is not None:
+                                jar.jar.clear()
+                                jar.update(client.cookies)
+                            return b"", result.cookies
                     if stage == "handshake" and status in (301, 302, 303, 307, 308) and any(
                             cookie.name == "serviceToken" for cookie in result.cookies.jar):
                         # Xiaomi can issue the cookie on a redirect response. The
@@ -205,7 +237,8 @@ class XiaomiCloud:
                         if len(body) > limit:
                             raise CloudError("xiaomiProtocol", stage=stage)
                     if jar is not None:
-                        jar.update(result.cookies)
+                        jar.jar.clear()
+                        jar.update(client.cookies)
                     return bytes(body), result.cookies
         except (httpx.TimeoutException, TimeoutError):
             raise CloudError("xiaomiTimeout", stage=stage) from None
@@ -284,8 +317,121 @@ class XiaomiCloud:
         if reply.get("code") == 87001:
             raise CloudError("xiaomiCaptchaInvalid", stage="captcha")
         if reply.get("notificationUrl"):
-            raise CloudError("xiaomiVerification", stage="password")
+            await self.prepare_email(login, reply["notificationUrl"])
+            return None
         return await self.finish_account(reply, jar=login.cookies)
+
+    @staticmethod
+    def identity_params(login):
+        return {"sid": "xiaomiio", "context": login.email_context, "_locale": "en_US"}
+
+    @staticmethod
+    def identity_cookie(jar, name):
+        # Use only cookies issued for Xiaomi account endpoints, never unrelated domains.
+        values = {c.value for c in jar.jar if c.name == name and
+                  c.domain.lstrip(".") in {"xiaomi.com", "account.xiaomi.com"} and not c.is_expired()}
+        if len(values) > 1:
+            raise CloudError("xiaomiProtocol", stage="email")
+        return next(iter(values), "")
+
+    async def identity_request(self, login, method, url, **options):
+        return await self.request(method, url, stage="email", jar=login.cookies, limit=262144,
+                                  headers={"User-Agent": AGENT, "Content-Type": "application/x-www-form-urlencoded"}, **options)
+
+    async def prepare_email(self, login, notification):
+        url = identity_url(notification, "identity_start")
+        contexts = parse_qs(urlsplit(url).query).get("context", [])
+        if len(contexts) != 1 or not 1 <= len(contexts[0]) <= 4096:
+            raise CloudError("xiaomiVerification", stage="email")
+        login.email_context = contexts[0]
+        # The password is no longer necessary once the identity challenge exists.
+        login.password_hash = login.username = login.sign = ""
+        # The start page may redirect to the Xiaomi front-end. The following
+        # identity/list call is the actual API initialization (no HTML execution).
+        meta = {}
+        await self.identity_request(login, "GET", url, metadata=meta)
+        if meta.get("location"):
+            target = identity_url(meta["location"], "identity_start")
+            await self.identity_request(login, "GET", target)
+        body, _ = await self.identity_request(login, "GET", ACCOUNT + "/identity/list", params=self.identity_params(login))
+        reply = parse_object(body)
+        if reply.get("code") != 0:
+            raise CloudError("xiaomiVerification", stage="email")
+        options = reply.get("options", [reply.get("flag")])
+        if not isinstance(options, list) or 8 not in options:
+            raise CloudError("xiaomiEmailUnsupported", stage="email")
+        if not self.identity_cookie(login.cookies, "identity_session"):
+            raise CloudError("xiaomiProtocol", stage="email")
+
+    async def send_email(self, login):
+        if not login.email_context or login.email_sends >= 3:
+            raise CloudError("xiaomiEmailLimit", stage="email")
+        login.email_sends += 1
+        body, _ = await self.identity_request(login, "POST", ACCOUNT + "/identity/auth/sendEmailTicket",
+            params={**self.identity_params(login), "mask": "0", "_dc": str(int(time() * 1000))},
+            data={"retry": "0", "icode": "", "_json": "true", "ick": self.identity_cookie(login.cookies, "ick")})
+        reply = parse_object(body)
+        if reply.get("code") == 70022:
+            raise CloudError("xiaomiEmailLimit", stage="email")
+        if reply.get("code") != 0:
+            raise CloudError("xiaomiEmailSend", stage="email")
+
+    async def verify_email(self, login, code):
+        if not login.email_context or not login.email_sends or login.email_attempts >= 4:
+            raise CloudError("xiaomiEmailLimit", stage="email")
+        login.email_attempts += 1
+        meta = {}
+        body, _ = await self.identity_request(login, "POST", ACCOUNT + "/identity/auth/verifyEmail", metadata=meta,
+            params={**self.identity_params(login), "_flag": "8", "_json": "true", "mask": "0"},
+            data={"_flag": "8", "ticket": code, "trust": "false", "_json": "true", "ick": self.identity_cookie(login.cookies, "ick")})
+        try:
+            reply = parse_object(body)
+        except CloudError:
+            reply = {}
+        if reply.get("code") not in (None, 0):
+            if reply.get("code") == 70022 or login.email_attempts >= 4:
+                raise CloudError("xiaomiEmailLimit", stage="email")
+            raise CloudError("xiaomiEmailInvalid", stage="email")
+        location = reply.get("location") or meta.get("location")
+        if not location:
+            match = re.search(rb'https://account\.xiaomi\.com/identity/result/check\?[^"\'<>\s]+', body)
+            if match:
+                location = unescape(match.group().decode("ascii", errors="replace"))
+        if not location:
+            # Upstream also supports empty/non-JSON responses. Never treat those
+            # as success; the subsequent verified STS handshake is mandatory.
+            meta = {}
+            await self.identity_request(login, "GET", ACCOUNT + "/identity/result/check", metadata=meta,
+                                        params=self.identity_params(login))
+            location = meta.get("location")
+        if not isinstance(location, str) or not location:
+            raise CloudError("xiaomiEmailFinish", stage="email")
+        location = identity_url(location, "identity_check", "identity_end")
+        if urlsplit(location).path == "/identity/result/check":
+            meta = {}
+            await self.identity_request(login, "GET", location, metadata=meta)
+            location = meta.get("location")
+        if not location:
+            raise CloudError("xiaomiEmailFinish", stage="email")
+        end = identity_url(location, "identity_end")
+        meta = {}
+        body, _ = await self.identity_request(login, "GET", end, metadata=meta)
+        if meta["status"] == 200 and b"Xiaomi Account - Tips" in body:
+            meta = {}
+            body, _ = await self.identity_request(login, "GET", end, metadata=meta)
+        extension = meta.get("extension")
+        if not extension or len(extension) > 8192:
+            raise CloudError("xiaomiEmailFinish", stage="email")
+        security = parse_object(extension.encode()).get("ssecurity")
+        location = meta.get("location")
+        if not location:
+            match = re.search(rb'https://sts\.api\.io\.mi\.com/sts(?:\?[^"\'<>\s]+)?', body)
+            if match:
+                location = unescape(match.group().decode("ascii", errors="replace"))
+        if not location:
+            raise CloudError("xiaomiEmailFinish", stage="email")
+        location = identity_url(location, "callback")
+        return await self.finish_account({"ssecurity": security, "location": location}, jar=login.cookies, identity=True)
 
     async def confirm(self, login):
         try:
@@ -300,10 +446,10 @@ class XiaomiCloud:
             raise CloudError("xiaomiVerification")
         return await self.finish_account(reply)
 
-    async def finish_account(self, reply, jar=None):
+    async def finish_account(self, reply, jar=None, *, identity=False):
         user = numeric(reply.get("userId"))
         security = reply.get("ssecurity")
-        if not user or not isinstance(security, str) or len(security) > 128:
+        if (not user and not identity) or not isinstance(security, str) or len(security) > 128:
             raise CloudError("xiaomiAuthorization")
         try:
             if not 16 <= len(base64.b64decode(security, validate=True)) <= 64:
@@ -318,6 +464,15 @@ class XiaomiCloud:
             raise CloudError("xiaomiProtocol") from None
         if not isinstance(token, str) or not COOKIE.fullmatch(token):
             raise CloudError("xiaomiAuthorization")
+        if identity:
+            # The email flow provides userId in account/STS cookies rather than
+            # serviceLoginAuth2 JSON. Do not use the user-entered login name.
+            ids = {numeric(c.value) for c in (*jar.jar, *cookies.jar) if c.name == "userId"
+                   and c.domain.lstrip(".") in {"xiaomi.com", "account.xiaomi.com", "sts.api.io.mi.com"} and not c.is_expired()}
+            ids.discard(None)
+            if len(ids) != 1:
+                raise CloudError("xiaomiEmailFinish", stage="email")
+            user = ids.pop()
         return Account(user, security, token)
 
     async def api(self, account, region, path, body):
