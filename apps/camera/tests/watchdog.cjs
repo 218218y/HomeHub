@@ -23,6 +23,10 @@ async function testPort() {
   let watcher;
   try {
     await fs.copyFile(path.join(__dirname, '..', 'Start.ps1'), launcher);
+    // The mock HTTP server needs no frontend. Mark its isolated asset as
+    // present so the launcher does not invoke a repository build from TEMP.
+    await fs.mkdir(path.join(directory, '.web'));
+    await fs.writeFile(path.join(directory, '.web', 'camera-shell.js'), '');
     await fs.writeFile(path.join(directory, 'server.mjs'), `
       import { createServer } from 'node:http';
       import { existsSync, writeFileSync } from 'node:fs';
