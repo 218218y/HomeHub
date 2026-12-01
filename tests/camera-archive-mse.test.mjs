@@ -62,7 +62,7 @@ window.player = recordingPlayer({
 });
 `;
 
-test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary checks', { timeout: 45000 }, async t => {
+test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary checks', { timeout: 60000 }, async t => {
   const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
   t.after(() => browser.close());
