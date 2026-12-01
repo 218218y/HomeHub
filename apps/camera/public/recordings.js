@@ -21,8 +21,87 @@ let directCameras = new Map();
 let dayData;
 let gapDestination;
 
+const workspace = element('.review-video');
+const screen = element('.archive-screen');
+const overlay = element('.archive-overlay');
+const video = screen.querySelector('video');
+const fullscreenButton = element('.archive-fullscreen');
+const timePreview = element('.archive-time-preview');
+const pressed = new Set();
+let idleTimer, fallbackFullscreen = false;
+const inFullscreen = () => document.fullscreenElement === workspace || fallbackFullscreen;
+
+function revealControls() {
+  workspace.classList.remove('archive-idle');
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(hideControls, 3200);
+}
+function hideControls() {
+  // Keep controls reachable while loading, selecting a time, or using the keyboard.
+  if (video.hidden || pressed.size || !timePreview.hidden || workspace.querySelector(':focus-visible') ||
+      (document.activeElement instanceof HTMLSelectElement && overlay.contains(document.activeElement))) return;
+  workspace.classList.add('archive-idle');
+}
+function fullscreenState() {
+  const active = inFullscreen();
+  fullscreenButton.setAttribute('aria-label', active ? 'צא ממסך מלא' : 'מסך מלא');
+  fullscreenButton.title = fullscreenButton.getAttribute('aria-label');
+  fullscreenButton.querySelector('use').setAttribute('href', '/assets/icons.svg#' + (active ? 'fullscreen-exit' : 'fullscreen'));
+  revealControls();
+}
+async function toggleFullscreen() {
+  if (fallbackFullscreen) {
+    fallbackFullscreen = false;
+    workspace.classList.remove('archive-fallback-fullscreen');
+    document.body.classList.remove('archive-fullscreen-open');
+    fullscreenState();
+    return;
+  }
+  if (document.fullscreenElement === workspace) {
+    try { await document.exitFullscreen(); } catch { revealControls(); }
+    return;
+  }
+  if (document.fullscreenElement) return;
+  try {
+    if (!workspace.requestFullscreen) throw new Error('Fullscreen unavailable');
+    await workspace.requestFullscreen();
+  } catch {
+    fallbackFullscreen = true;
+    workspace.classList.add('archive-fallback-fullscreen');
+    document.body.classList.add('archive-fullscreen-open');
+    fullscreenState();
+  }
+}
+fullscreenButton.addEventListener('click', () => void toggleFullscreen());
+screen.addEventListener('dblclick', event => {
+  if (!event.target.closest('button')) { event.preventDefault(); void toggleFullscreen(); }
+});
+document.addEventListener('fullscreenchange', fullscreenState);
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && fallbackFullscreen) { event.preventDefault(); void toggleFullscreen(); }
+});
+workspace.addEventListener('pointermove', event => {
+  const bounds = workspace.getBoundingClientRect();
+  if (!inFullscreen() || event.clientY >= bounds.bottom - Math.max(100, overlay.offsetHeight + 20) ||
+      event.clientY < bounds.top + 80 || pressed.size) revealControls();
+});
+workspace.addEventListener('pointerdown', event => { pressed.add(event.pointerId); revealControls(); });
+for (const name of ['pointerup', 'pointercancel']) window.addEventListener(name, event => {
+  if (pressed.delete(event.pointerId)) revealControls();
+});
+window.addEventListener('blur', () => { pressed.clear(); revealControls(); });
+workspace.addEventListener('focusin', revealControls);
+workspace.addEventListener('focusout', revealControls);
+workspace.addEventListener('wheel', revealControls, { passive: true });
+new MutationObserver(revealControls).observe(video, { attributes: true, attributeFilter: ['hidden'] });
+
 const rail = archiveTimeline(element('.archive-day-rail'), {
   onSeek: seek,
+  onPreview(at) {
+    timePreview.hidden = at === null;
+    if (at !== null) timePreview.textContent = localParts(at).time;
+    revealControls();
+  },
   onDate(day, hour) { void showAt(localSeconds(day, hour) ?? localSeconds(day, '00:00:00')); },
 });
 
@@ -94,7 +173,12 @@ function requestedInstant() {
 
 function seek(at) {
   if (!player.seekBuffered(at)) void showAt(at);
-  else request?.abort();
+  else {
+    request?.abort();
+    setInstant(Math.floor(at));
+    rail.position(at);
+    history.replaceState(null, '', '?' + new URLSearchParams({ camera: camera.value, at: String(instant) }));
+  }
 }
 
 async function showAt(value) {
@@ -188,7 +272,7 @@ camera.addEventListener('change', () => {
   available.hidden = true;
   void showAt(at);
 });
-window.addEventListener('pagehide', () => { request?.abort(); player.reset(); connection.close(); });
+window.addEventListener('pagehide', () => { clearTimeout(idleTimer); request?.abort(); player.reset(); connection.close(); });
 
 async function load() {
   try {

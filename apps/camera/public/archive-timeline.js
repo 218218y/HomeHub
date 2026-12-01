@@ -51,150 +51,252 @@ export function adjacentClip(clips, end) {
   return clips.find(clip => Math.abs(clip.start - end) <= 1 && clip.start + clip.duration > end + 1);
 }
 
-export function archiveTimeline(container, { onSeek, onDate }) {
+// Keep the viewport in real elapsed seconds, including 23/25-hour days.
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+export function timelineViewport(start, end, center, duration) {
+  const span = clamp(duration, Math.min(60, end - start), end - start);
+  const from = clamp(center - span / 2, start, end - span);
+  return { from, to: from + span };
+}
+
+export function archiveTimeline(container, { onSeek, onDate, onPreview = () => {} }) {
   container.innerHTML = `
-    <div class="day-rail-header">
-      <div class="day-rail-dates" role="group" aria-label="ימי הקלטה"></div>
-      <div class="day-rail-zoom" role="group" aria-label="טווח הצגת ציר הזמן">
-        <button type="button" data-scale="out" class="icon-button" aria-label="הצג טווח שעות רחב יותר">−</button>
-        <button type="button" data-scale="in" class="icon-button" aria-label="הצג טווח שעות מצומצם יותר">+</button>
-      </div>
+    <div class="day-rail-dates" role="group" aria-label="ימי הקלטה"></div>
+    <div class="day-rail-track" dir="ltr">
+      <div class="day-rail-spans" aria-hidden="true"></div>
+      <div class="day-rail-ticks" aria-hidden="true"></div>
+      <div class="day-rail-marker" aria-hidden="true"></div>
+      <input type="range" min="0" max="1" step="1" aria-label="שעה בציר ההקלטות" aria-describedby="day-rail-help">
     </div>
-    <div class="day-rail-row" dir="ltr">
-      <button type="button" data-shift="-1" class="icon-button" aria-label="הצג שעות מוקדמות יותר">‹</button>
-      <div class="day-rail-track">
-        <div class="day-rail-spans" aria-hidden="true"></div>
-        <div class="day-rail-ticks" aria-hidden="true"></div>
-        <input type="range" min="0" max="1" step="1" aria-label="שעה בציר ההקלטות">
-      </div>
-      <button type="button" data-shift="1" class="icon-button" aria-label="הצג שעות מאוחרות יותר">›</button>
-    </div>
-    <div class="day-rail-footer"><time class="day-rail-clock" dir="ltr"></time><span>שעון ישראל</span></div>`;
+    <div class="day-rail-footer"><time class="day-rail-clock" dir="ltr"></time>
+      <div class="day-rail-legend"><span class="rail-recorded">הקלטה</span><span class="rail-event" title="המצלמה אינה מספקת הבחנה בין סוגי האירועים">אירוע (סוג לא ידוע)</span></div>
+      <span>שעון ישראל</span></div>
+    <p id="day-rail-help" class="day-rail-help">גלגלת או צביטה לזום · גרירה לניווט · מקלדת: חצים, + ו־−</p>`;
   const find = selector => container.querySelector(selector);
   const dates = find('.day-rail-dates');
+  const track = find('.day-rail-track');
   const spans = find('.day-rail-spans');
   const ticks = find('.day-rail-ticks');
+  const marker = find('.day-rail-marker');
   const range = find('input');
   const label = find('.day-rail-clock');
-  const scales = [86400, 43200, 21600, 10800, 3600];
-  let start, end, from, to, position, day;
-  let scale = 0;
-  let dragging = false;
-  let coverage = [];
-  let events = [];
+  const pointers = new Map();
+  let start, end, from, to, position, day, preview, gesture, wheelTimer, frame;
+  let coverage = [], events = [];
+  const width = () => to - from;
+  const midpoint = () => (from + to) / 2;
+  const fraction = x => clamp((x - track.getBoundingClientRect().left) / Math.max(1, track.clientWidth), 0, 1);
+  const atX = x => from + fraction(x) * width();
+  const valid = at => clamp(Math.floor(at), start, end - 1);
+  const percent = at => (at - from) * 100 / width() + '%';
 
-  function width() { return scale === 0 ? end - start : scales[scale]; }
-
-  function track(center) {
-    const span = Math.min(width(), end - start);
-    from = Math.round(Math.min(end - span, Math.max(start, center - span / 2)));
-    to = from + span;
-    range.min = String(from);
-    range.max = String(to - 1);
-    range.step = '1';
-    find('[data-shift="-1"]').disabled = from <= start;
-    find('[data-shift="1"]').disabled = to >= end;
-    find('[data-scale="out"]').disabled = scale === 0;
-    find('[data-scale="in"]').disabled = scale >= scales.length - 1;
-    const widthPercent = time => (time - from) * 100 / (to - from) + '%';
+  function place(value) {
+    const at = valid(value);
+    range.min = String(start);
+    range.max = String(end - 1);
+    range.value = String(at);
+    marker.hidden = at < from || at >= to;
+    marker.style.left = percent(at);
+    const local = localParts(at);
+    label.textContent = local.time;
+    range.setAttribute('aria-valuetext', local.time);
+  }
+  function paint() {
+    frame = undefined;
+    if (container.hidden || !Number.isFinite(from)) return;
     function segments(values, event) {
       return values.filter(value => value.start < to && value.end > from).map(value => {
         const segment = document.createElement('span');
         if (event) segment.className = 'day-rail-event';
-        segment.style.left = widthPercent(Math.max(from, value.start));
-        segment.style.right = 100 - Math.min(100, (value.end - from) * 100 / (to - from)) + '%';
+        segment.style.left = percent(Math.max(from, value.start));
+        segment.style.right = 100 - Math.min(100, (value.end - from) * 100 / width()) + '%';
         return segment;
       });
     }
     spans.replaceChildren(...segments(coverage, false), ...segments(events, true));
-    const interval = [14400, 7200, 3600, 1800, 900][scale];
+    const desired = width() * 86 / Math.max(1, track.clientWidth);
+    const interval = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 14400, 21600, 43200].find(value => value >= desired) ?? 86400;
     const marks = [];
-    for (let at = Math.ceil(from / interval) * interval; at < to - interval * 0.22; at += interval) {
-      if (at - from < interval * 0.14) continue;
+    for (let at = start + Math.ceil((from - start) / interval) * interval; at < to; at += interval) {
+      if (at - from < width() * 24 / Math.max(1, track.clientWidth) || to - at < width() * 24 / Math.max(1, track.clientWidth)) continue;
       const mark = document.createElement('span');
-      mark.style.left = widthPercent(at);
-      mark.textContent = localParts(at).time.slice(0, 5);
+      mark.style.left = percent(at);
+      mark.textContent = localParts(at).time.slice(0, interval < 60 ? 8 : 5);
       marks.push(mark);
     }
     ticks.replaceChildren(...marks);
-    place(position);
+    place(preview ?? position);
   }
-
-  function place(value) {
-    const clamped = Math.min(end - 1, Math.max(start, Math.floor(value)));
-    range.value = String(clamped);
-    range.toggleAttribute('data-offscreen', clamped < from || clamped >= to);
-    const local = localParts(clamped);
-    label.textContent = local.time;
-    range.setAttribute('aria-valuetext', local.time);
+  function schedulePaint() { if (frame === undefined) frame = requestAnimationFrame(paint); }
+  function viewport(center, duration = width()) {
+    ({ from, to } = timelineViewport(start, end, center, duration));
+    schedulePaint();
   }
-
-  range.addEventListener('pointerdown', () => { dragging = true; });
-  for (const name of ['pointercancel', 'lostpointercapture', 'blur']) {
-    range.addEventListener(name, () => { dragging = false; });
+  function zoom(factor, anchor, f) {
+    const span = clamp(width() * factor, Math.min(60, end - start), end - start);
+    viewport(anchor + (0.5 - f) * span, span);
   }
-  range.addEventListener('input', () => place(Number(range.value)));
-  range.addEventListener('change', () => {
-    dragging = false;
-    position = Number(range.value);
-    void onSeek(position);
-  });
-  range.addEventListener('keydown', event => {
-    const delta = { ArrowRight: 15, ArrowLeft: -15, ArrowUp: 60, ArrowDown: -60 }[event.key];
-    if (!delta) return;
+  function showPreview(at) {
+    preview = valid(at);
+    place(preview);
+    onPreview(preview);
+  }
+  function clearPreview(commit = false) {
+    clearTimeout(wheelTimer);
+    wheelTimer = undefined;
+    const at = preview;
+    preview = undefined;
+    onPreview(null);
+    if (commit && at !== undefined) {
+      position = at;
+      place(position);
+      void onSeek(position);
+    } else if (Number.isFinite(position)) place(position);
+  }
+  function cancelGesture() {
+    gesture = undefined;
+    const ids = [...pointers.keys()];
+    pointers.clear();
+    for (const id of ids) if (track.hasPointerCapture(id)) track.releasePointerCapture(id);
+    clearPreview();
+  }
+  function pair() {
+    const [a, b] = pointers.values();
+    return { x: (a.x + b.x) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) };
+  }
+  track.addEventListener('pointerdown', event => {
+    if (container.hidden || pointers.size >= 2 || (event.pointerType === 'mouse' && event.button !== 0)) return;
     event.preventDefault();
-    dragging = true;
-    position = Math.min(to - 1, Math.max(from, Number(range.value) + delta));
-    place(position);
+    if (event.pointerType === 'mouse') range.focus({ preventScroll: true });
+    if (!pointers.size) {
+      clearPreview();
+      gesture = { x: event.clientX, from, width: width(), moved: false, pinch: false };
+      showPreview(atX(event.clientX));
+    }
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    track.setPointerCapture(event.pointerId);
+    if (pointers.size === 2) {
+      gesture.pinch = true;
+      clearPreview();
+    }
+  });
+  track.addEventListener('pointermove', event => {
+    if (!pointers.has(event.pointerId)) return;
+    const before = pointers.size === 2 ? pair() : null;
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (before) {
+      const after = pair();
+      if (before.distance > 0 && after.distance > 0) zoom(before.distance / after.distance, atX(before.x), fraction(after.x));
+      return;
+    }
+    if (gesture.pinch) return;
+    const dx = event.clientX - gesture.x;
+    if (Math.abs(dx) > 5) gesture.moved = true;
+    if (gesture.moved && gesture.width < end - start - 1) {
+      viewport(gesture.from + gesture.width / 2 - dx * gesture.width / Math.max(1, track.clientWidth));
+      showPreview(midpoint());
+    } else showPreview(atX(event.clientX));
+  });
+  track.addEventListener('pointerup', event => {
+    if (!pointers.delete(event.pointerId)) return;
+    if (pointers.size) return;
+    const commit = !gesture.pinch;
+    gesture = undefined;
+    clearPreview(commit);
+  });
+  for (const name of ['pointercancel', 'lostpointercapture']) track.addEventListener(name, event => {
+    if (pointers.has(event.pointerId)) cancelGesture();
+  });
+  track.addEventListener('wheel', event => {
+    if (container.hidden || pointers.size) return;
+    event.preventDefault();
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? track.clientWidth : 1;
+    if (!event.ctrlKey && (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY))) {
+      if (width() >= end - start - 1) return;
+      const dx = (event.deltaX || event.deltaY) * unit;
+      const previous = from;
+      viewport(midpoint() + dx * width() / Math.max(1, track.clientWidth));
+      if (from === previous) return;
+      showPreview(midpoint());
+      clearTimeout(wheelTimer);
+      wheelTimer = setTimeout(() => clearPreview(true), 220);
+    } else {
+      clearPreview();
+      zoom(Math.exp(clamp(event.deltaY * unit, -180, 180) * 0.004), atX(event.clientX), fraction(event.clientX));
+    }
+  }, { passive: false });
+  range.addEventListener('keydown', event => {
+    if (container.hidden || pointers.size) return;
+    const delta = { ArrowRight: 15, ArrowLeft: -15, ArrowUp: 60, ArrowDown: -60 }[event.key];
+    if (event.key === '+' || event.key === '=' || event.key === '-') {
+      event.preventDefault();
+      const center = clamp(position, from, to);
+      zoom(event.key === '-' ? 2 : 0.5, center, (center - from) / width());
+      return;
+    }
+    if (!delta && !['Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    if (event.shiftKey && delta) {
+      viewport(midpoint() + Math.sign(delta) * width() / 3);
+      showPreview(midpoint());
+    } else {
+      const at = valid(event.key === 'Home' ? start : event.key === 'End' ? end - 1 : (preview ?? position) + delta);
+      if (at < from || at >= to) viewport(at);
+      showPreview(at);
+    }
   });
   range.addEventListener('keyup', event => {
-    if (!['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
-    dragging = false;
-    void onSeek(position);
+    if (['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key) && preview !== undefined) clearPreview(true);
   });
-  for (const button of container.querySelectorAll('[data-scale]')) button.addEventListener('click', () => {
-    scale += button.dataset.scale === 'in' ? 1 : -1;
-    track(position >= from && position < to ? position : (from + to) / 2);
-  });
-  for (const button of container.querySelectorAll('[data-shift]')) button.addEventListener('click', () => {
-    track((from + to) / 2 + Number(button.dataset.shift) * width() / 2);
-  });
+  range.addEventListener('blur', () => { if (!pointers.size && wheelTimer === undefined) clearPreview(); });
+  // Support assistive technology that changes the native slider directly.
+  range.addEventListener('change', () => { if (!pointers.size) { showPreview(Number(range.value)); clearPreview(true); } });
+  new ResizeObserver(schedulePaint).observe(track);
 
   return {
-    hide() { container.hidden = true; dragging = false; },
+    hide() { cancelGesture(); container.hidden = true; day = undefined; },
     setDay({ date, days, clips }, at) {
       if (!date) return this.hide();
+      const sameDay = day === date && !container.hidden;
+      // A catalog refresh during a gesture must not replace its viewport or preview.
+      if (!sameDay) cancelGesture();
       day = date;
       [start, end] = dayBounds(day);
       if (!Number.isFinite(start) || !Number.isFinite(end)) return this.hide();
-      position = Math.min(end - 1, Math.max(start, Math.floor(at ?? clips[0]?.start ?? start)));
+      position = valid(at ?? clips[0]?.start ?? start);
       coverage = merged(clips);
       events = merged(clips.filter(clip => clip.event));
-      dates.replaceChildren(...[...new Set([...(days ?? []), day])].sort().reverse().map(value => {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.textContent = value.slice(8, 10) + '/' + value.slice(5, 7);
-        button.title = dayTitle.format(new Date(value + 'T12:00:00Z'));
-        button.setAttribute('aria-label', button.title);
-        button.setAttribute('aria-pressed', String(value === day));
-        button.addEventListener('click', () => {
-          if (value !== day) void onDate(value, localParts(position).time);
-        });
-        return button;
-      }));
-      container.hidden = false;
-      track(position);
-      if (dates.scrollWidth > dates.clientWidth) {
-        const selected = dates.querySelector('[aria-pressed="true"]');
-        dates.scrollLeft += selected.getBoundingClientRect().left - dates.getBoundingClientRect().left - dates.clientWidth / 2;
+      const dayList = [...new Set([...(days ?? []), day])].sort();
+      const dateKey = dayList.join(',') + ':' + day;
+      if (dates.dataset.key !== dateKey) {
+        dates.dataset.key = dateKey;
+        dates.replaceChildren(...dayList.map(value => {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = value.slice(8, 10) + '/' + value.slice(5, 7);
+          button.title = dayTitle.format(new Date(value + 'T12:00:00Z'));
+          button.setAttribute('aria-label', button.title);
+          button.setAttribute('aria-pressed', String(value === day));
+          button.addEventListener('click', () => {
+            if (value !== day) { cancelGesture(); void onDate(value, localParts(position).time); }
+          });
+          return button;
+        }));
       }
+      container.hidden = false;
+      if (!sameDay) viewport(position, end - start);
+      else if (preview === undefined && !pointers.size && (position < from || position >= to)) viewport(position);
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      paint();
+      const selected = dates.querySelector('[aria-pressed="true"]');
+      if (selected && !sameDay) dates.scrollLeft += selected.getBoundingClientRect().left - dates.getBoundingClientRect().left - (dates.clientWidth - selected.clientWidth) / 2;
     },
     position(at) {
-      if (container.hidden || dragging || at < start || at >= end) return;
+      if (container.hidden || at < start || at >= end) return;
       const old = position;
-      position = Math.floor(at);
-      if (old === position) return;
-      if (old >= from && old < to && position >= to) track(position);
+      position = valid(at);
+      if (old === position || preview !== undefined || pointers.size) return;
+      if (old >= from && old < to && (position < from || position >= to)) viewport(position);
       else place(position);
     },
   };

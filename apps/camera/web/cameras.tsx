@@ -120,6 +120,7 @@ export function LiveWorkspace() {
             <p>בחרו הקלטה כדי לצפות בה</p>
           </div>
           <video playsInline muted preload="none" hidden></video>
+          <output className="archive-time-preview" dir="ltr" aria-hidden="true" hidden></output>
         </div>
         <div className="recording-controls" hidden>
           <button className="icon-button recording-play" type="button" aria-label="נגן"><svg aria-hidden="true"><use href="/assets/icons.svg#play" /></svg></button>

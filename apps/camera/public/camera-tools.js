@@ -84,6 +84,11 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
 
   const rail = archiveTimeline(element('.archive-day-rail'), {
     onSeek: seekDay,
+    onPreview(at) {
+      const preview = element('.archive-time-preview');
+      preview.hidden = at === null;
+      if (at !== null) preview.textContent = localParts(at).time;
+    },
     onDate(day, hour) { void loadDay(day, false, 0, localSeconds(day, hour)); },
   });
 

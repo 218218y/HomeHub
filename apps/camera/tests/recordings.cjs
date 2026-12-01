@@ -97,8 +97,20 @@ const executablePath = process.env.BROWSER_PATH || [
     const rail = page.locator('.archive-day-rail');
     assert.equal(await rail.locator('.day-rail-dates button').count(), 2);
     assert.equal(await rail.locator('input').getAttribute('aria-valuetext'), '10:12:30');
-    await rail.locator('[data-scale="in"]').click();
     const track = rail.locator('input');
+    assert.equal(await rail.locator('[data-scale]').count(), 0);
+    const tickLabels = await rail.locator('.day-rail-ticks').textContent();
+    await track.hover();
+    await page.mouse.wheel(0, -180);
+    await page.waitForFunction(old => document.querySelector('.day-rail-ticks').textContent !== old, tickLabels);
+    assert.deepEqual(queryTimes, [lookup, lookup]);
+    const screen = page.locator('.archive-screen');
+    await screen.dblclick({ position: { x: 80, y: 70 } });
+    await page.waitForFunction(() => document.fullscreenElement?.matches('.review-video') || document.querySelector('.review-video').classList.contains('archive-fallback-fullscreen'));
+    assert.equal(await rail.locator('input').getAttribute('aria-valuetext'), '10:12:30');
+    await page.getByRole('button', { name: 'צא ממסך מלא' }).click();
+    await page.waitForFunction(() => !document.fullscreenElement && !document.querySelector('.review-video').classList.contains('archive-fallback-fullscreen'));
+    assert.deepEqual(queryTimes, [lookup, lookup]);
     await track.press('ArrowLeft');
     await page.locator('.archive-gap-next').waitFor();
     assert.equal(queryTimes.at(-1), lookup - 15);
@@ -108,7 +120,7 @@ const executablePath = process.env.BROWSER_PATH || [
     assert.equal(await speed.inputValue(), '16');
     assert.equal(await page.locator('.archive-screen video').evaluate(video => video.defaultPlaybackRate), 16);
     assert.equal(await rail.locator('input').getAttribute('aria-valuetext'), '10:12:22');
-    await rail.locator('.day-rail-dates button').last().click();
+    await rail.locator('.day-rail-dates button').first().click();
     await page.waitForFunction(() => document.querySelector('#review-date').value === '2026-11-23');
     const dstWidths = await page.evaluate(async () => {
       const { localSeconds } = await import('/assets/archive-timeline.js');
@@ -124,9 +136,25 @@ const executablePath = process.env.BROWSER_PATH || [
     await page.locator('#review-show').click();
     await page.getByText('אין הקלטה במצלמה הזו ברגע שנבחר.').waitFor();
     assert.equal(queryTimes.at(-1), Date.parse('2026-10-25T01:30:00+02:00') / 1000);
+    const beforeDrag = queryTimes.length;
+    await track.hover();
+    await page.mouse.wheel(0, -180);
+    const box = await track.boundingBox();
+    await page.mouse.move(box.x + box.width * 0.55, box.y + 15);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.35, box.y + 15, { steps: 6 });
+    assert.equal(await page.locator('.archive-time-preview').isVisible(), true);
+    assert.equal(queryTimes.length, beforeDrag);
+    const chosen = Number(await track.inputValue());
+    await page.mouse.up();
+    await page.waitForFunction(at => new URLSearchParams(location.search).get('at') === String(at), chosen);
+    await page.waitForFunction(() => document.querySelector('#review-message').textContent !== 'בודק הקלטות בשעה שנבחרה…');
+    assert.equal(queryTimes.length, beforeDrag + 1);
+    assert.equal(queryTimes.at(-1), chosen);
+    assert.equal(await page.locator('.archive-time-preview').isVisible(), false);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
     assert.deepEqual(errors, []);
-    console.log('Shared recording time, fixed scale and missing recordings passed');
+    console.log('Shared recording time, gesture zoom, fullscreen and missing recordings passed');
   } finally {
     await browser.close();
   }
