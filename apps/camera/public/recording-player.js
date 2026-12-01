@@ -106,7 +106,7 @@ async function* mediaChunks(body, framed, completion, separateInit = false) {
       }
       else if (kind === 88) {
         const next = size ? new TextDecoder().decode(payload) : '';
-        if (size && !/^\d{1,10}$/.test(next)) throw new Error(cameraErrors.clipIncomplete);
+        if (size && (!/^[1-9]\d{0,9}$/.test(next) || Number(next) > 0xffffffff)) throw new Error(cameraErrors.clipIncomplete);
         finished = true;
         completion.terminal = 'complete';
         completion.next = next ? Number(next) : undefined;

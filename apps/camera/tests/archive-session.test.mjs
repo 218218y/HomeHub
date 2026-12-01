@@ -104,3 +104,21 @@ test('playback cancels if the command signal aborts during a synchronous pipe wr
     assert.deepEqual(seen, ['play', 'cancel']);
   } finally { await session.stop(); }
 });
+
+test('a malformed worker continuation rejects instead of completing the archive response', async () => {
+  const fixture = fakeWorker();
+  const signal = new AbortController().signal;
+  const session = bindDeviceSession(fixture, { signal, review: true });
+  fixture.packet('J', 0);
+  await session.ready;
+  try {
+    for (const [payload, expected] of [['', undefined], ['1794434160', 1794434160], ['0'], ['4294967296'], ['bad']]) {
+      const issued = once(fixture.commands, 'command');
+      const play = session.command('play', { start: 1794434100, duration: 60 }, signal);
+      const [{ id }] = await issued;
+      fixture.packet('X', id, payload);
+      if (payload && expected === undefined) await assert.rejects(play, { message: 'clipIncomplete' });
+      else assert.equal(await play, expected);
+    }
+  } finally { await session.stop(); }
+});

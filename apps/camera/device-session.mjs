@@ -143,8 +143,12 @@ export function bindDeviceSession({ worker, done }, { signal, review, keepIdle =
             if (kind === 'E' || kind === 'X') finish(cancelling);
           } else if (kind === 'J') finish(null, JSON.parse(bytes));
           else if (kind === 'X') {
-            const next = bytes.toString('ascii');
-            finish(null, /^\d{1,10}$/.test(next) ? Number(next) : undefined);
+            if (!bytes.length) finish(null);
+            else {
+              const next = bytes.toString('latin1');
+              if (!/^[1-9]\d{0,9}$/.test(next) || Number(next) > 0xffffffff) finish(new DeviceError('clipIncomplete'));
+              else finish(null, Number(next));
+            }
           } else if (kind === 'E') {
             const issue = bytes.toString('ascii');
             const code = workerErrors.has(issue) ? issue : 'cameraUnavailable';
