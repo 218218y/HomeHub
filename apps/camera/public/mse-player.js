@@ -71,7 +71,7 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
   const media = new Source();
   const address = new URL(path, location.href);
   address.protocol = address.protocol === 'https:' ? 'wss:' : 'ws:';
-  const socket = direct ? null : new WebSocket(address);
+  let socket;
   const listeners = new AbortController();
   const options = { signal: listeners.signal };
   let sourceBuffer, objectUrl, closed, requested;
@@ -229,56 +229,38 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
     drain();
   }
 
-  async function receive() {
-    try {
-      const response = await fetch(path, options);
-      if (!response.ok) throw new Error('Camera session unavailable');
-      if (closed) return;
-      addBuffer(response.headers.get('Content-Type'));
-      const reader = response.body.getReader();
-      try {
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done || closed) break;
-          append(value);
+  function connect() {
+    if (closed || socket) return;
+    socket = new WebSocket(address);
+    socket.binaryType = 'arraybuffer';
+    if (!direct) socket.addEventListener('open', negotiate, options);
+    socket.addEventListener('close', () => fail(), options);
+    socket.addEventListener('message', event => {
+      if (typeof event.data === 'string') {
+        try {
+          const message = JSON.parse(event.data);
+          if (message.type === 'error') return fail(mseFailureReason(message.value));
+          if (message.type !== 'mse' || sourceBuffer) return;
+          addBuffer(message.value);
+        } catch (error) {
+          fail(error.name === 'NotSupportedError' ? 'format' : undefined);
         }
-      } finally {
-        reader.releaseLock();
+        return;
       }
-      fail();
-    } catch (error) {
-      fail(error.name === 'NotSupportedError' ? 'format' : undefined);
-    }
+      append(event.data);
+    }, options);
   }
 
-  if (socket) {
-    socket.binaryType = 'arraybuffer';
-    socket.addEventListener('open', negotiate, options);
-    socket.addEventListener('close', () => fail(), options);
-  }
+  if (!direct) connect();
   media.addEventListener('sourceopen', () => {
     if (objectUrl) {
       URL.revokeObjectURL(objectUrl);
       objectUrl = undefined;
     }
-    if (direct) void receive();
+    if (direct) connect();
     else negotiate();
   }, options);
   media.addEventListener('sourceclose', () => fail('mediaBuffer'), options);
-  socket?.addEventListener('message', event => {
-    if (typeof event.data === 'string') {
-      try {
-        const message = JSON.parse(event.data);
-        if (message.type === 'error') return fail(mseFailureReason(message.value));
-        if (message.type !== 'mse' || sourceBuffer) return;
-        addBuffer(message.value);
-      } catch (error) {
-        fail(error.name === 'NotSupportedError' ? 'format' : undefined);
-      }
-      return;
-    }
-    append(event.data);
-  }, options);
 
   if (Source === window.ManagedMediaSource) {
     video.disableRemotePlayback = true;

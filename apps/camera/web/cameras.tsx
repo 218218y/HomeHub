@@ -44,8 +44,8 @@ export function LiveWorkspace() {
             </select>
             <label htmlFor="stream-policy">שידורים ברקע</label>
             <select id="stream-policy">
-              <option value="balanced">שמירה בהגדלה, חיסכון בהקלטות</option>
               <option value="keep">שמירה על שידורים פתוחים</option>
+              <option value="balanced">שמירה בהגדלה, חיסכון בהקלטות</option>
               <option value="economy">חיסכון במיקוד ואחרי דקה ברקע</option>
             </select>
             <label htmlFor="live-volume">עוצמת שמע חי</label>

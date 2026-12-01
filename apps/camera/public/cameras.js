@@ -1,5 +1,5 @@
 import { createMsePlayer, observeLiveFrames } from './mse-player.js';
-import { liveEngine, suspendLive } from './live-policy.js';
+import { liveEngine, savedStreamPolicy, suspendLive } from './live-policy.js';
 import { attachZoom } from './video-zoom.js';
 import { bindMove, createArchive } from './camera-tools.js';
 import { checked } from './recording-player.js';
@@ -18,7 +18,7 @@ const columnOptions = new Set(['auto', '1', '2', '3', '4']);
 const streamTimeout = 22000;
 const policies = new Set(['balanced', 'keep', 'economy']);
 const engines = new Set(['go2rtc', 'xiaomi']);
-const defaultPreferences = () => ({ columns: 'auto', order: [], large: new Set(), policy: 'balanced', engine: 'go2rtc', volume: 100,
+const defaultPreferences = () => ({ columns: 'auto', order: [], large: new Set(), policy: 'keep', engine: 'go2rtc', volume: 100,
   resumeSelection: false, selected: new Set(), layouts: [] });
 const layoutLimit = 6;
 await browserState;
@@ -147,7 +147,7 @@ function readPreferences() {
       columns: columnOptions.has(layout?.columns) ? layout.columns : 'auto',
       order: Array.isArray(layout?.order) ? layout.order.filter(id => typeof id === 'string') : [],
       large: new Set(Array.isArray(layout?.large) ? layout.large : []),
-      policy: policies.has(layout?.policy) ? layout.policy : 'balanced',
+      policy: savedStreamPolicy(layout),
       engine: engines.has(layout?.engine) ? layout.engine : 'go2rtc',
       volume: Number.isInteger(layout?.volume) && layout.volume >= 0 && layout.volume <= 100 ? layout.volume : 100,
       resumeSelection: layout?.resumeSelection === true,
@@ -175,6 +175,7 @@ function savePreferences() {
       order: order.length ? order.map(id => devices.get(id).layoutId) : preferences.order,
       large: Array.from(preferences.large),
       policy: preferences.policy,
+      policyVersion: 1,
       engine: preferences.engine,
       volume: preferences.volume,
       resumeSelection: preferences.resumeSelection,
@@ -237,6 +238,7 @@ function updateTile(camera) {
   label(buttons.size, preferences.large.has(camera.layoutId) ? 'הקטן חלון' : 'הגדל חלון', name);
   icon(buttons.size, preferences.large.has(camera.layoutId) ? 'narrow' : 'widen');
   buttons.size.setAttribute('aria-pressed', String(preferences.large.has(camera.layoutId)));
+  buttons.focus.hidden = actualEngine === 'xiaomi' || (focusControls && focusId === camera.id);
   label(buttons.focus, 'פתח מצלמה עם שליטה', name);
   const enlarged = fullscreenId === camera.id || (focusId === camera.id && !focusControls);
   label(buttons.fullscreen, enlarged ? 'צא ממסך מלא' : 'מסך מלא', name);
@@ -439,7 +441,7 @@ async function mountPlayback(camera) {
     }
     if (!Mse) await loadPlayer();
     if (devices.get(camera.id) !== camera || !canStartPlayback(camera) || native !== usesNative(camera)) return;
-    const url = mount + (native ? '/api/devices/' + camera.id + '/session?view=' + camera.owner : '/stream?id=' + camera.id);
+    const url = mount + '/stream?id=' + camera.id + (native ? '&engine=xiaomi&view=' + camera.owner : '');
     const recover = failure => recoverPlayback(camera, player, failure);
     const player = camera.player = Mse
       ? createMsePlayer(Mse, camera.layer, url, () => isDisplayed(camera), recover, native)
@@ -585,7 +587,8 @@ function setFocus(id, controls = true) {
     byId('leave-focus').focus({ preventScroll: true });
     grid.scrollIntoView({ block: 'nearest' });
   } else if (previous && devices.has(previous)) {
-    devices.get(previous).buttons.focus.focus();
+    const camera = devices.get(previous);
+    (camera.buttons.focus.hidden ? camera.buttons.fullscreen : camera.buttons.focus).focus({ preventScroll: true });
   }
 }
 
@@ -766,7 +769,12 @@ function buildCard(id, name, layoutId, presentation) {
     savePreferences();
     updateTile(camera);
   });
-  buttons.focus.addEventListener('click', () => setFocus(focusId === id && focusControls ? undefined : id));
+  buttons.focus.addEventListener('click', () => {
+    setFocus(id, true);
+    if (document.fullscreenElement === camera.card) {
+      void document.exitFullscreen().then(() => byId('leave-focus').focus({ preventScroll: true }), () => {});
+    }
+  });
   buttons.fullscreen.addEventListener('click', () => void toggleFullscreen(camera));
   bindMove(camera);
   buttons.archive.addEventListener('click', () => {
@@ -932,6 +940,37 @@ async function refreshCatalog() {
   }
 }
 
+const viewSettings = document.querySelector('.view-settings');
+const viewSummary = viewSettings.querySelector('summary');
+const viewOptions = viewSettings.querySelector('.view-options');
+function positionSettings() {
+  if (!viewSettings.open) return;
+  const anchor = viewSummary.getBoundingClientRect();
+  const gutter = 12;
+  const width = Math.min(320, innerWidth - gutter * 2);
+  const top = Math.min(anchor.bottom + 8, Math.max(gutter, innerHeight - 140));
+  viewOptions.style.left = Math.max(gutter, Math.min(anchor.left, innerWidth - width - gutter)) + 'px';
+  viewOptions.style.top = top + 'px';
+  viewOptions.style.width = width + 'px';
+  viewOptions.style.maxHeight = Math.max(0, innerHeight - top - gutter) + 'px';
+}
+viewSettings.addEventListener('toggle', positionSettings);
+window.addEventListener('resize', positionSettings);
+window.addEventListener('scroll', positionSettings, { passive: true });
+document.addEventListener('pointerdown', event => {
+  if (viewSettings.open && !viewSettings.contains(event.target)) viewSettings.open = false;
+});
+document.addEventListener('focusin', event => {
+  if (viewSettings.open && !viewSettings.contains(event.target)) viewSettings.open = false;
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && viewSettings.open) {
+    event.preventDefault();
+    viewSettings.open = false;
+    viewSummary.focus();
+  }
+});
+
 byId('columns').value = preferences.columns;
 grid.dataset.columns = preferences.columns;
 byId('stream-policy').value = preferences.policy;
@@ -953,6 +992,7 @@ byId('resume-selection').addEventListener('change', event => {
   savePreferences();
 });
 byId('stream-policy').addEventListener('change', event => {
+  if (!policies.has(event.target.value)) return;
   preferences.policy = event.target.value;
   savePreferences();
   syncVisibility();
@@ -1123,7 +1163,7 @@ document.addEventListener('fullscreenchange', () => {
   syncPresentation();
 });
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && focusId && !fullscreenId && !archive.active) setFocus(undefined);
+  if (event.key === 'Escape' && !event.defaultPrevented && focusId && !fullscreenId && !archive.active) setFocus(undefined);
 });
 window.addEventListener('pagehide', () => {
   pageActive = false;

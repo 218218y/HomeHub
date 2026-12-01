@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 // Real browser/video DOM and frame callbacks, but no physical camera or network
 // decoder. The transport factory is the only replaced module export.
-export async function exerciseCameraPlayback(page, mount, id, peerId) {
+export async function exerciseCameraPlayback(page, mount, id, peerId, allIds) {
   await page.route(url => url.pathname === `${mount}/assets/mse-player.js` && !url.search, route => route.fulfill({
     contentType: 'text/javascript', body: `
       export { observeLiveFrames } from './mse-player.js?real=1';
@@ -66,6 +66,7 @@ export async function exerciseCameraPlayback(page, mount, id, peerId) {
   for (let i = 0; i < 3; i++) {
     await full(true);
     assert.equal(await tile.locator('.ptz-controls').isVisible(), false);
+    assert.equal(await action(tile, 'focus').isVisible(), true);
     assert.equal(await same(tile, original), true);
     if (!i) {
       await screen.hover({ position: { x: 130, y: 100 } });
@@ -77,7 +78,9 @@ export async function exerciseCameraPlayback(page, mount, id, peerId) {
     assert.equal(await same(peer, peerVideo), true);
   }
   assert.equal(await count(), 2);
+  await full(true);
   await action(tile, 'focus').click();
+  await page.waitForFunction(() => !document.fullscreenElement);
   await live(id, 'xiaomi');
   assert.equal(await same(tile, original), false);
   await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname === `${mount}/api/devices/${id}/step`),
@@ -89,16 +92,25 @@ export async function exerciseCameraPlayback(page, mount, id, peerId) {
   await choose('xiaomi');
   await live(id, 'xiaomi');
   assert.equal(await tile.locator('.ptz-controls').isVisible(), true);
+  assert.equal(await action(tile, 'focus').isVisible(), false);
+  for (const name of ['sound', 'size', 'fullscreen']) {
+    const button = action(tile, name);
+    assert.equal(await button.isVisible(), true);
+    assert.ok((await button.boundingBox()).width >= 28);
+    assert.equal(await button.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      const card = el.closest('.camera-card').getBoundingClientRect();
+      return rect.left >= card.left && rect.right <= card.right;
+    }), true);
+  }
   const smallWidth = (await tile.locator('[data-direction="up"]').boundingBox()).width;
   const xiaomi = await tile.locator('video').elementHandle();
   const before = await count();
   await full(true);
   assert.equal(await same(tile, xiaomi), true);
   assert.ok((await tile.locator('[data-direction="up"]').boundingBox()).width > smallWidth);
+  assert.equal(await action(tile, 'focus').isVisible(), false);
   await full(false);
-  await action(tile, 'focus').click();
-  assert.equal(await same(tile, xiaomi), true);
-  await page.locator('#leave-focus').click();
   assert.equal(await same(tile, xiaomi), true);
   assert.equal(await same(peer, peerVideo), true);
   assert.equal(await count(), before);
@@ -106,4 +118,24 @@ export async function exerciseCameraPlayback(page, mount, id, peerId) {
   await page.waitForFunction(() => window.fixtureSessions.every(session => session.closed));
   await page.reload();
   assert.equal(await page.locator('#live-engine').inputValue(), 'xiaomi');
+  await page.locator('.view-settings summary').click();
+  await page.locator('#stream-policy').selectOption('balanced');
+  await page.locator('.cameras-main').click({ position: { x: 2, y: 2 } });
+  assert.equal(await page.locator('.view-settings').getAttribute('open'), null);
+  await page.reload();
+  assert.equal(await page.locator('#stream-policy').inputValue(), 'balanced');
+  await page.locator('.view-settings summary').click();
+  await page.locator('#stream-policy').selectOption('keep');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.view-settings').getAttribute('open'), null);
+  await page.setViewportSize({ width: 1560, height: 1650 });
+  await page.locator('#columns').selectOption('4');
+  await page.locator('#start-all').click();
+  await Promise.all(allIds.map(key => live(key, key === peerId ? 'go2rtc' : 'xiaomi')));
+  assert.ok(await page.evaluate(() => window.fixtureSessions.filter(s => s.direct && !s.closed).length) > 5);
+  await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname === `${mount}/api/devices/${id}/step`),
+    tile.locator('[data-direction="up"]').click()]);
+  assert.equal(moves, 2);
+  // Leave the streams active: the caller tests the recordings navigation.
+
 }

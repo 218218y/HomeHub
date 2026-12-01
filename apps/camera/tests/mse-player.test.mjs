@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createMsePlayer, observeLiveFrames } from '../public/mse-player.js';
 
-function fixture(t, { visible = () => true, userAgent = "Chromium" } = {}) {
+function fixture(t, { visible = () => true, userAgent = "Chromium", direct = false } = {}) {
   const video = Object.assign(new EventTarget(), {
     paused: true, currentTime: 6, buffered: { length: 1, start: () => 0, end: () => 8 },
     play: async () => {}, pause() {}, load() {}, remove() {}, removeAttribute() {},
   });
   const ops = [];
+  const sent = [];
   let quota = 0;
   const buffer = Object.assign(new EventTarget(), {
     updating: false,
@@ -30,7 +31,7 @@ function fixture(t, { visible = () => true, userAgent = "Chromium" } = {}) {
   class Socket extends EventTarget {
     static OPEN = 1;
     constructor() { super(); socket = this; this.readyState = 1; }
-    send() {}
+    send(value) { sent.push(value); }
     close() { this.closed = (this.closed || 0) + 1; this.dispatchEvent(new Event('close')); }
     frame(data) { this.dispatchEvent(new MessageEvent('message', { data })); }
   }
@@ -47,10 +48,10 @@ function fixture(t, { visible = () => true, userAgent = "Chromium" } = {}) {
     }
   });
   const failures = [];
-  const player = createMsePlayer(Source, { append() {} }, '/stream', visible, reason => failures.push(reason));
+  const player = createMsePlayer(Source, { append() {} }, '/stream', visible, reason => failures.push(reason), direct);
   media.dispatchEvent(new Event('sourceopen'));
   socket.frame(JSON.stringify({ type: 'mse', value: 'video/mp4' }));
-  return { player, video, buffer, socket, media, ops, failures, quota: value => { quota = value; } };
+  return { player, video, buffer, socket, media, ops, failures, sent, quota: value => { quota = value; } };
 }
 
 test('the live buffer keeps media in order and retries mixed chunks only after eviction completes', t => {
@@ -164,4 +165,17 @@ test('WebKit avoids playback-rate changes', t => {
   assert.equal(video.currentTime, 5.5);
   assert.equal(video.playbackRate, 1);
   player.ondisconnect();
+});
+
+
+test('direct Xiaomi receives format and binary media on a socket without an HTTP stream or go2rtc negotiation', t => {
+  const { player, socket, media, ops, sent, failures } = fixture(t, { direct: true });
+  socket.dispatchEvent(new Event('open'));
+  socket.frame(Uint8Array.of(4, 5, 6).buffer);
+  assert.deepEqual(ops, [{ append: [4, 5, 6] }]);
+  assert.deepEqual(sent, []);
+  media.dispatchEvent(new Event('sourceopen'));
+  player.ondisconnect();
+  assert.equal(socket.closed, 1);
+  assert.deepEqual(failures, []);
 });

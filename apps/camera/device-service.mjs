@@ -115,20 +115,17 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
     }
   }
 
-  async function startSession(target, id, owner, res, signal, review) {
+  async function startSession(target, id, owner, signal, review, onLive, onReady) {
     await exclusive(target, signal, async () => {
       await waitCamera(target.did, signal);
       signal.throwIfAborted();
       const session = bindDeviceSession(startTool(target, 'session', { review }, signal),
-        { signal, review, onLive: (kind, bytes) => writeVideo(res, kind, bytes) });
+        { signal, review, onLive });
       Object.assign(session, { id, owner });
       sessions.set(target.group, session);
       try {
         await session.ready;
-        if (review && !signal.aborted) {
-          res.writeHead(200, { ...headers, 'Content-Type': 'text/plain' });
-          res.flushHeaders();
-        }
+        if (review && !signal.aborted) onReady();
         const error = await session.closed;
         if (error) throw error;
         if (!signal.aborted) throw new DeviceError('cameraUnavailable');
@@ -249,6 +246,18 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
     }
   }
 
+  async function prepareTarget(target, configured) {
+    if (!await settleAddress(target, configured)) throw new DeviceError('addressRecoveryPending', 503);
+    if (target.singleSource) target.connect = await addresses.get(target);
+  }
+
+  function rememberError(error, signal) {
+    if (signal.aborted || (error.status ?? 502) < 500) return;
+    const code = error instanceof DeviceError ? error.message : 'cameraUnavailable';
+    recentErrors.push({ code, at: new Date().toISOString() });
+    if (recentErrors.length > 12) recentErrors.shift();
+  }
+
   async function handle(req, res, url) {
     const handler = url.pathname.match(/^\/api\/(?:device-capabilities|devices\/([a-f0-9]{24})\/(step|archive|session|locate)(?:\/(\d{1,10}))?)$/);
     if (!handler) return false;
@@ -292,8 +301,7 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
         : action === 'locate' ? target.singleSource : target.recordings)) {
         throw new DeviceError('unsupported', 404);
       }
-      if (!await settleAddress(target, configured)) throw new DeviceError('addressRecoveryPending', 503);
-      if (target.singleSource) target.connect = await addresses.get(target);
+      await prepareTarget(target, configured);
       if (action === 'locate') {
         const issue = await addresses.issue();
         if (issue) throw new DeviceError(issue, 409);
@@ -322,7 +330,11 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
       if (owner !== null && !/^[a-f0-9-]{36}$/.test(owner)) throw new DeviceError('invalidRequest', 400);
       if (action === 'session') {
         if (req.method !== 'GET' || startText !== undefined || !owner) throw new DeviceError('invalidRequest', 405);
-        await startSession(target, id, owner, res, abort.signal, url.searchParams.get('mode') === 'archive');
+        await startSession(target, id, owner, abort.signal, url.searchParams.get('mode') === 'archive',
+          (kind, bytes) => writeVideo(res, kind, bytes), () => {
+            res.writeHead(200, { ...headers, 'Content-Type': 'text/plain' });
+            res.flushHeaders();
+          });
         return true;
       }
       let active = sessions.get(target.group);
@@ -479,10 +491,7 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
       json(catalogDay(index, url.searchParams.get('date'), instant === null ? undefined : Number(instant)));
     } catch (error) {
       const code = error instanceof DeviceError ? error.message : 'cameraUnavailable';
-      if (!abort.signal.aborted && (error.status ?? 502) >= 500) {
-        recentErrors.push({ code, at: new Date().toISOString() });
-        if (recentErrors.length > 12) recentErrors.shift();
-      }
+      rememberError(error, abort.signal);
       if (res.headersSent && !res.writableEnded && !res.destroyed) {
         if (output) output.end(code);
         else res.end();
@@ -490,6 +499,21 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
     }
     return true;
   }
+  async function streamLive(id, owner, signal, onLive) {
+    try {
+      const [{ sources: configured }, inventory] = await Promise.all([cameraInventory(), streams()]);
+      const name = Object.keys(inventory).find(name => cameraId(name) === id);
+      const target = targetFor(configured.get(name));
+      if (!target?.direct) throw new DeviceError('unsupported', 404);
+      await prepareTarget(target, configured);
+      signal.throwIfAborted();
+      await startSession(target, id, owner, signal, false, onLive);
+    } catch (error) {
+      rememberError(error, signal);
+      throw error;
+    }
+  }
+
   async function identities() {
     const sources = await configuredCameras();
     return new Map([...sources].map(([name, source]) => [name,
@@ -526,5 +550,5 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
     indexes.clear();
   }
 
-  return { handle, holdLive, identities, health, drain };
+  return { handle, holdLive, streamLive, identities, health, drain };
 }

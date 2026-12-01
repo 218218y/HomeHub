@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import { createDeviceService } from './device-service.mjs';
+import { serveLiveSocket } from './live-socket.mjs';
 import { liveNetworkCheck } from './live-network.mjs';
 import { cameraPresentation, presentationInput, saveCameraPresentation } from './camera-presentation.mjs';
 import { managedShutdown, preflight } from './managed-http.mjs';
@@ -234,11 +235,22 @@ server.on('upgrade', async (req, socket, head) => {
   if (!req.url?.startsWith('/stream?')) return rejectUpgrade(socket, '400 Bad Request');
   const url = new URL(req.url, origin);
   const id = url.searchParams.get('id');
-  if (url.pathname !== '/stream' || !/^[0-9a-f]{24}$/.test(id ?? '') ||
+  if (req.method !== 'GET' || url.pathname !== '/stream' || !/^[0-9a-f]{24}$/.test(id ?? '') ||
       req.headers.upgrade?.toLowerCase() !== 'websocket' ||
       req.headers['sec-websocket-version'] !== '13' ||
       !/^[A-Za-z0-9+/]{22}==$/.test(req.headers['sec-websocket-key'] ?? '')) {
     return rejectUpgrade(socket, '400 Bad Request');
+  }
+
+  if (url.searchParams.has('engine')) {
+    const owner = url.searchParams.get('view');
+    if (url.searchParams.get('engine') !== 'xiaomi' || !/^[a-f0-9-]{36}$/.test(owner ?? '') ||
+        [...url.searchParams.keys()].some(name => !['id', 'engine', 'view'].includes(name) || url.searchParams.getAll(name).length !== 1)) {
+      return rejectUpgrade(socket, '400 Bad Request');
+    }
+    await serveLiveSocket(socket, head, req.headers['sec-websocket-key'],
+      (signal, onLive) => deviceService.streamLive(id, owner, signal, onLive));
+    return;
   }
 
   let channel;

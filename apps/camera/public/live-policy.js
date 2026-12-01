@@ -1,3 +1,11 @@
+// Legacy layouts automatically saved the old default (balanced). Migrate that
+// value once; an explicit selection after this version is always respected.
+export function savedStreamPolicy(layout) {
+  const policy = layout?.policy;
+  if (policy === 'economy' || policy === 'keep' || (policy === 'balanced' && layout.policyVersion === 1)) return policy;
+  return 'keep';
+}
+
 // Engine intent is independent of enlargement and DOM visibility. A physical
 // multi-channel device has only one exclusive bridge lease.
 export function liveEngine({ preference, control, supported, failed, shared }) {

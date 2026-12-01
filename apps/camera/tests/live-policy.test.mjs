@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { liveEngine, suspendLive } from '../public/live-policy.js';
+import { liveEngine, savedStreamPolicy, suspendLive } from '../public/live-policy.js';
 
 const camera = { preference: 'go2rtc', control: false, supported: true, failed: false, shared: false };
 test('enlargement does not request a new engine; only the explicit control or grid preference does', () => {
@@ -27,4 +27,10 @@ test('balanced and keep preserve existing peers during enlargement and control f
     assert.equal(suspendLive({ policy, archived: true }), true);
     assert.equal(suspendLive({ policy, archived: true, archiveOwner: true }), false);
   }
+});
+
+test('keep is the default for new and legacy layouts but explicit newer choices persist', () => {
+  for (const layout of [null, {}, { policy: 'balanced' }, { policy: 'invalid' }]) assert.equal(savedStreamPolicy(layout), 'keep');
+  for (const policy of ['keep', 'balanced', 'economy']) assert.equal(savedStreamPolicy({ policy, policyVersion: 1 }), policy);
+  assert.equal(savedStreamPolicy({ policy: 'economy' }), 'economy');
 });
