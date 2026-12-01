@@ -98,6 +98,7 @@ class Devices:
         self.viewing = {}
         self.last_poll = {}
         self.commanding = set()
+        self.refresh_tasks = {}
 
     def entries(self):
         return self.db.execute("SELECT * FROM devices ORDER BY name, id").fetchall()
@@ -253,14 +254,40 @@ class Devices:
             self.viewing.pop(identity, None)
 
     async def refresh(self, identity):
+        # Single flight per device, independent of executor completion timing.
+        # The task owns the I/O and lock; callers only await its result.
+        task = self.refresh_tasks.get(identity)
+        if task is None or task.done():
+            task = asyncio.create_task(self._refresh_once(identity), name=f"aircare:refresh:{identity}")
+            self.refresh_tasks[identity] = task
+            task.add_done_callback(lambda done: self._refresh_finished(identity, done))
+        # A cancelled HTTP request or monitor must not release the device lock
+        # while its blocking transport is still running in an executor thread.
+        return await asyncio.shield(task)
+
+    def _refresh_finished(self, identity, task):
+        if self.refresh_tasks.get(identity) is task:
+            del self.refresh_tasks[identity]
+        if not task.cancelled():
+            # Retrieve errors even if every caller was cancelled. Remaining
+            # callers still receive the original exception through shield().
+            error = task.exception()
+            if error is not None and not isinstance(error, DeviceError):
+                task.get_loop().call_exception_handler({
+                    "message": "AirCare refresh failed", "exception": error, "task": task,
+                })
+
+    async def drain_refreshes(self):
+        # Stop request producers before calling this during service shutdown.
+        # Wait for detached I/O before closing SQLite; do not cancel the tasks.
+        if self.refresh_tasks:
+            await asyncio.gather(*self.refresh_tasks.values(), return_exceptions=True)
+
+    async def _refresh_once(self, identity):
         if self.active(identity) is None:
-            return await self.refresh_pending(identity)
-        previous = self.readings.get(identity)
+            return await self._refresh_pending(identity)
         async with self.lock(identity):
             row = self.entry(identity)
-            # If another refresh completed while we waited, reuse that result.
-            if previous is not self.readings.get(identity):
-                return self.view(row)
             self.last_poll[identity] = monotonic()
             token = self.vault.get(row["credential"])
             if token is None:
@@ -277,7 +304,7 @@ class Devices:
                     self.unavailable(identity, "offline")
             return self.view(row)
 
-    async def refresh_pending(self, identity):
+    async def _refresh_pending(self, identity):
         row = self.pending(identity)
         if row is None:
             raise DeviceError("notFound")
@@ -310,7 +337,7 @@ class Devices:
             for row in self.pending():
                 if self.readings.get(row["id"], {}).get("availability") not in {"identityMismatch", "needsAuthorization"}:
                     try:
-                        await self.refresh_pending(row["id"])
+                        await self.refresh(row["id"])
                     except DeviceError:
                         pass
 

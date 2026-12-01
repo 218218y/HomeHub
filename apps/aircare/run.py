@@ -23,7 +23,7 @@ from xiaomi_cloud import CloudError, REGIONS
 from xiaomi_import import XiaomiImport
 
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 PORT = 38738
 COOKIE = "homehub_aircare"
 ROOT = Path(__file__).resolve().parent
@@ -98,6 +98,7 @@ def create_app(port, database, credentials, *, preflight=False, web=WEB, device_
             for worker in app.state.workers:
                 worker.task.cancel()
             await asyncio.gather(*(worker.task for worker in app.state.workers), return_exceptions=True)
+            await ctl.drain_refreshes()
             ctl.db.close()
 
     app = FastAPI(title="AirCare", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
