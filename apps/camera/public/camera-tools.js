@@ -1,5 +1,6 @@
 import { cameraErrors as errors, catalogNotice, checked, recordingConnection, recordingPlayer } from './recording-player.js';
 import { adjacentClip, archiveTimeline, coveringClip, localParts, localSeconds } from './archive-timeline.js';
+import { archivePresentation } from './archive-presentation.js';
 import { mount } from './runtime.js';
 
 export function bindMove(camera) {
@@ -81,20 +82,19 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
   let time;
   let gapDestination;
   const connection = recordingConnection();
+  const presentation = archivePresentation(element('.archive-playback'), { initiallyActive: false });
 
   const rail = archiveTimeline(element('.archive-day-rail'), {
     onSeek: seekDay,
     onPreview(at) {
-      const preview = element('.archive-time-preview');
-      preview.hidden = at === null;
-      if (at !== null) preview.textContent = localParts(at).time;
+      presentation.preview(at, value => localParts(value).time);
     },
     onDate(day, hour) { void loadDay(day, false, 0, localSeconds(day, hour)); },
   });
 
   const player = recordingPlayer({
     screen: element('.archive-screen'), controls: element('.recording-controls'),
-    status: element('.archive-player-status'), download: element('.archive-download'),
+    status: element('.archive-player-status'), download: element('.archive-download'), downloadStatus: element('.archive-download-status'),
     onSeek: seekDay,
     onPosition(instant) { rail.position(instant); },
     onEnded(end) {
@@ -369,6 +369,8 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
     camera = undefined;
     loading?.abort();
     loading = undefined;
+    rail.hide();
+    presentation.close();
     resetPlayer();
     connection.close();
     if (dialog.open) dialog.close();
@@ -407,7 +409,8 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
   element('.archive-close').addEventListener('click', close);
   dialog.addEventListener('cancel', event => {
     event.preventDefault();
-    if (calendar.hidden) close();
+    if (presentation.fullscreen) presentation.exitFullscreen();
+    else if (calendar.hidden) close();
     else { closeCalendar(); date.focus(); }
   });
   window.addEventListener('pagehide', close);
@@ -425,6 +428,7 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
       eventsOnly.setAttribute('aria-pressed', 'false');
       setArchiveCamera(next);
       dialog.showModal();
+      presentation.open();
       void loadDay();
     },
   };

@@ -106,9 +106,46 @@ const motorCamera = Number(process.env.CAMERA_MOTOR_TEST || 0);
     await dialog.locator('.archive-list button').first().waitFor({ timeout: 25000 });
     const catalogMs = Date.now() - catalogStarted;
     assert.equal(await dialog.locator('.archive-timeline button').count(), 24);
+    // The single-camera archive is a viewport-sized modal, and fullscreen
+    // changes presentation only (the existing player and catalog survive).
+    const archiveScreen = dialog.locator('.archive-screen');
+    const playbackVideo = await archiveScreen.locator('video').elementHandle();
+    const assertViewport = async () => assert.equal(await dialog.evaluate(el => {
+      const bounds = el.getBoundingClientRect();
+      return Math.abs(bounds.width - innerWidth) < 1 && Math.abs(bounds.height - innerHeight) < 1;
+    }), true);
+    await assertViewport();
+    assert.equal(await dialog.locator('.day-rail-header .archive-download').count(), 1);
+    assert.equal(await dialog.locator('.day-rail-header .day-rail-clock').count(), 1);
+    assert.equal(await dialog.locator('.day-rail-footer, .day-rail-help').count(), 0);
+    await archiveScreen.dblclick({ position: { x: 80, y: 70 } });
+    await page.waitForFunction(() => document.fullscreenElement?.matches('.archive-playback') ||
+      document.querySelector('.archive-playback').classList.contains('archive-fallback-fullscreen'));
+    assert.equal(await archiveScreen.locator('video').evaluate((video, original) => video === original, playbackVideo), true);
+    await dialog.getByRole('button', { name: 'צא ממסך מלא' }).click();
+    await page.waitForFunction(() => !document.fullscreenElement && !document.querySelector('.archive-playback').classList.contains('archive-fallback-fullscreen'));
+    assert.equal(await dialog.isVisible(), true);
+    await assertViewport();
     assert.equal(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), true);
     await page.setViewportSize({ width: 390, height: 720 });
+    await assertViewport();
     assert.equal(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    if (!archiveCamera) {
+      // A blocked Fullscreen API must still provide a viewport-sized player
+      // above the modal; Escape exits the player, not the archive session.
+      const workspace = dialog.locator('.archive-playback');
+      await workspace.evaluate(el => { el.requestFullscreen = () => Promise.reject(new Error('Fullscreen blocked')); });
+      await archiveScreen.dblclick({ position: { x: 80, y: 70 } });
+      await page.waitForFunction(() => document.querySelector('.archive-playback').classList.contains('archive-fallback-fullscreen'));
+      assert.equal(await archiveScreen.evaluate(el => {
+        const bounds = el.getBoundingClientRect();
+        return Math.abs(bounds.width - innerWidth) < 1 && Math.abs(bounds.height - innerHeight) < 1;
+      }), true);
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('.archive-playback').classList.contains('archive-fallback-fullscreen'));
+      assert.equal(await dialog.isVisible(), true);
+      await workspace.evaluate(el => { delete el.requestFullscreen; });
+    }
     if (archiveCamera) {
       await dialog.locator('.archive-older').click();
       const clipStarted = Date.now();

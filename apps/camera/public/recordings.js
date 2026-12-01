@@ -1,6 +1,7 @@
 import { catalogNotice, checked, recordingConnection, recordingPlayer } from './recording-player.js';
 import { adjacentClip, archiveTimeline, localInstants, localParts, localSeconds } from './archive-timeline.js';
 import { claimArchive } from './archive-presence.js';
+import { archivePresentation } from './archive-presentation.js';
 import { mount } from './runtime.js';
 
 const element = selector => document.querySelector(selector);
@@ -21,93 +22,20 @@ let directCameras = new Map();
 let dayData;
 let gapDestination;
 
-const workspace = element('.review-video');
-const screen = element('.archive-screen');
-const overlay = element('.archive-overlay');
-const video = screen.querySelector('video');
-const fullscreenButton = element('.archive-fullscreen');
-const timePreview = element('.archive-time-preview');
-const pressed = new Set();
-let idleTimer, fallbackFullscreen = false;
-const inFullscreen = () => document.fullscreenElement === workspace || fallbackFullscreen;
-
-function revealControls() {
-  workspace.classList.remove('archive-idle');
-  clearTimeout(idleTimer);
-  idleTimer = setTimeout(hideControls, 3200);
-}
-function hideControls() {
-  // Keep controls reachable while loading, selecting a time, or using the keyboard.
-  if (video.hidden || pressed.size || !timePreview.hidden || workspace.querySelector(':focus-visible') ||
-      (document.activeElement instanceof HTMLSelectElement && overlay.contains(document.activeElement))) return;
-  workspace.classList.add('archive-idle');
-}
-function fullscreenState() {
-  const active = inFullscreen();
-  fullscreenButton.setAttribute('aria-label', active ? 'צא ממסך מלא' : 'מסך מלא');
-  fullscreenButton.title = fullscreenButton.getAttribute('aria-label');
-  fullscreenButton.querySelector('use').setAttribute('href', '/assets/icons.svg#' + (active ? 'fullscreen-exit' : 'fullscreen'));
-  revealControls();
-}
-async function toggleFullscreen() {
-  if (fallbackFullscreen) {
-    fallbackFullscreen = false;
-    workspace.classList.remove('archive-fallback-fullscreen');
-    document.body.classList.remove('archive-fullscreen-open');
-    fullscreenState();
-    return;
-  }
-  if (document.fullscreenElement === workspace) {
-    try { await document.exitFullscreen(); } catch { revealControls(); }
-    return;
-  }
-  if (document.fullscreenElement) return;
-  try {
-    if (!workspace.requestFullscreen) throw new Error('Fullscreen unavailable');
-    await workspace.requestFullscreen();
-  } catch {
-    fallbackFullscreen = true;
-    workspace.classList.add('archive-fallback-fullscreen');
-    document.body.classList.add('archive-fullscreen-open');
-    fullscreenState();
-  }
-}
-fullscreenButton.addEventListener('click', () => void toggleFullscreen());
-screen.addEventListener('dblclick', event => {
-  if (!event.target.closest('button')) { event.preventDefault(); void toggleFullscreen(); }
-});
-document.addEventListener('fullscreenchange', fullscreenState);
-document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && fallbackFullscreen) { event.preventDefault(); void toggleFullscreen(); }
-});
-workspace.addEventListener('pointermove', event => {
-  const bounds = workspace.getBoundingClientRect();
-  if (!inFullscreen() || event.clientY >= bounds.bottom - Math.max(100, overlay.offsetHeight + 20) ||
-      event.clientY < bounds.top + 80 || pressed.size) revealControls();
-});
-workspace.addEventListener('pointerdown', event => { pressed.add(event.pointerId); revealControls(); });
-for (const name of ['pointerup', 'pointercancel']) window.addEventListener(name, event => {
-  if (pressed.delete(event.pointerId)) revealControls();
-});
-window.addEventListener('blur', () => { pressed.clear(); revealControls(); });
-workspace.addEventListener('focusin', revealControls);
-workspace.addEventListener('focusout', revealControls);
-workspace.addEventListener('wheel', revealControls, { passive: true });
-new MutationObserver(revealControls).observe(video, { attributes: true, attributeFilter: ['hidden'] });
+const presentation = archivePresentation(element('.review-video'));
+const catalogStatus = element('#review-catalog-notice');
 
 const rail = archiveTimeline(element('.archive-day-rail'), {
   onSeek: seek,
   onPreview(at) {
-    timePreview.hidden = at === null;
-    if (at !== null) timePreview.textContent = localParts(at).time;
-    revealControls();
+    presentation.preview(at, value => localParts(value).time);
   },
   onDate(day, hour) { void showAt(localSeconds(day, hour) ?? localSeconds(day, '00:00:00')); },
 });
 
 const player = recordingPlayer({
   screen: element('.archive-screen'), controls: element('.recording-controls'), status: element('.archive-player-status'),
-  download: element('.archive-download'),
+  download: element('.archive-download'), downloadStatus: element('.archive-download-status'),
   onSeek: seek,
   onPosition(value) { position.textContent = localParts(Math.floor(value)).time; rail.position(value); },
   onEnded(end) {
@@ -191,6 +119,7 @@ async function showAt(value) {
   const controller = request = new AbortController();
   const state = new URLSearchParams({ camera: id, at: String(requested) });
   history.replaceState(null, '', '?' + state);
+  catalogStatus.textContent = '';
   message.textContent = 'בודק הקלטות בשעה שנבחרה…';
   const path = mount + '/api/devices/' + id + '/archive';
   try {
@@ -209,15 +138,16 @@ async function showAt(value) {
     const data = await response.json();
     if (request !== controller) return;
     dayData = data;
+    catalogStatus.textContent = catalogNotice(data);
     rail.setDay({ ...data, date: data.date ?? localParts(requested).date, days: data.days ?? [] }, requested);
     showHours(data.clips, requested);
     if (!data.match) {
       player.reset();
-      message.textContent = catalogNotice(data) || 'אין הקלטה במצלמה הזו ברגע שנבחר.';
+      message.textContent = 'אין הקלטה במצלמה הזו ברגע שנבחר.';
       offerNext(data.next?.start, requested);
       return;
     }
-    message.textContent = catalogNotice(data);
+    message.textContent = '';
     const playback = new URLSearchParams({ continuous: '1' });
     if (owner) playback.set('view', owner);
     void player.play(data.match, path + '/' + data.match.start + '?' + playback, requested - data.match.start, reopen);
@@ -231,7 +161,7 @@ async function previewDay() {
   try {
     const id = camera.value;
     const owner = directCameras.has(id) ? await connection.open(id, directCameras.get(id)) : undefined;
-  const path = mount + '/api/devices/' + id + '/archive' + (owner ? '?view=' + owner : '');
+    const path = mount + '/api/devices/' + id + '/archive' + (owner ? '?view=' + owner : '');
     const result = await checked(fetch(path, { signal: controller.signal }));
     const data = await result.json();
     if (request !== controller) return;
@@ -244,7 +174,8 @@ async function previewDay() {
     if (!editedTime) setInstant(start);
     rail.setDay(data, start);
     showHours(data.clips, start);
-    message.textContent = catalogNotice(data);
+    catalogStatus.textContent = catalogNotice(data);
+    message.textContent = '';
   } catch (error) {
     if (request === controller && !controller.signal.aborted) message.textContent = error.message;
   }
@@ -272,7 +203,7 @@ camera.addEventListener('change', () => {
   available.hidden = true;
   void showAt(at);
 });
-window.addEventListener('pagehide', () => { clearTimeout(idleTimer); request?.abort(); player.reset(); connection.close(); });
+window.addEventListener('pagehide', () => { presentation.close(); request?.abort(); player.reset(); connection.close(); });
 
 async function load() {
   try {

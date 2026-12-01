@@ -60,18 +60,6 @@ export function timelineViewport(start, end, center, duration) {
 }
 
 export function archiveTimeline(container, { onSeek, onDate, onPreview = () => {} }) {
-  container.innerHTML = `
-    <div class="day-rail-dates" role="group" aria-label="ימי הקלטה"></div>
-    <div class="day-rail-track" dir="ltr">
-      <div class="day-rail-spans" aria-hidden="true"></div>
-      <div class="day-rail-ticks" aria-hidden="true"></div>
-      <div class="day-rail-marker" aria-hidden="true"></div>
-      <input type="range" min="0" max="1" step="1" aria-label="שעה בציר ההקלטות" aria-describedby="day-rail-help">
-    </div>
-    <div class="day-rail-footer"><time class="day-rail-clock" dir="ltr"></time>
-      <div class="day-rail-legend"><span class="rail-recorded">הקלטה</span><span class="rail-event" title="המצלמה אינה מספקת הבחנה בין סוגי האירועים">אירוע (סוג לא ידוע)</span></div>
-      <span>שעון ישראל</span></div>
-    <p id="day-rail-help" class="day-rail-help">גלגלת או צביטה לזום · גרירה לניווט · מקלדת: חצים, + ו־−</p>`;
   const find = selector => container.querySelector(selector);
   const dates = find('.day-rail-dates');
   const track = find('.day-rail-track');
@@ -98,7 +86,7 @@ export function archiveTimeline(container, { onSeek, onDate, onPreview = () => {
     marker.hidden = at < from || at >= to;
     marker.style.left = percent(at);
     const local = localParts(at);
-    label.textContent = local.time;
+    label.textContent = localParts(position).time;
     range.setAttribute('aria-valuetext', local.time);
   }
   function paint() {
@@ -295,7 +283,9 @@ export function archiveTimeline(container, { onSeek, onDate, onPreview = () => {
       if (container.hidden || at < start || at >= end) return;
       const old = position;
       position = valid(at);
-      if (old === position || preview !== undefined || pointers.size) return;
+      if (old === position) return;
+      label.textContent = localParts(position).time;
+      if (preview !== undefined || pointers.size) return;
       if (old >= from && old < to && (position < from || position >= to)) viewport(position);
       else place(position);
     },

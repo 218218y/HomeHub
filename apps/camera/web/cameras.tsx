@@ -1,3 +1,4 @@
+import { ArchivePlayer } from './archive-player.tsx';
 import { ThemeSlot } from './theme.tsx';
 
 export function LiveWorkspace() {
@@ -114,26 +115,7 @@ export function LiveWorkspace() {
     </header>
     <div className="archive-body">
       <section className="archive-playback" aria-label="נגן הקלטות">
-        <div className="archive-screen">
-          <div className="archive-placeholder">
-            <svg aria-hidden="true"><use href="/assets/icons.svg#play" /></svg>
-            <p>בחרו הקלטה כדי לצפות בה</p>
-          </div>
-          <video playsInline muted preload="none" hidden></video>
-          <output className="archive-time-preview" dir="ltr" aria-hidden="true" hidden></output>
-        </div>
-        <div className="recording-controls" hidden>
-          <button className="icon-button recording-play" type="button" aria-label="נגן"><svg aria-hidden="true"><use href="/assets/icons.svg#play" /></svg></button>
-          <div className="recording-progress" dir="ltr"><time className="recording-elapsed">0:00</time><input type="range" min="0" max="60" step="0.1" aria-label="מיקום בהקלטה" /><time className="recording-total">1:00</time></div>
-          <button className="icon-button recording-audio" type="button" aria-label="הפעל שמע"><svg aria-hidden="true"><use href="/assets/icons.svg#mute" /></svg></button>
-        </div>
-        <section className="archive-day-rail" aria-label="ציר זמן יומי" hidden></section>
-        <button type="button" className="button archive-gap-next" hidden>המשך להקלטה הבאה</button>
-        <div className="archive-media-bar">
-          <p className="archive-player-status" role="status"></p>
-          <p className="archive-download-status" role="status"></p>
-          <button type="button" className="button archive-download" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#download" /></svg><span>הורדת קטע</span></button>
-        </div>
+        <ArchivePlayer />
       </section>
       <section className="archive-picker" aria-label="בחירת הקלטה">
         <div className="archive-filters">

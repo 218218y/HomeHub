@@ -137,7 +137,7 @@ function elapsed(value) {
   return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
 }
 
-export function recordingPlayer({ screen, controls, status, download, onSeek, onPosition = () => {}, onEnded = () => false }) {
+export function recordingPlayer({ screen, controls, status, download, downloadStatus, onSeek, onPosition = () => {}, onEnded = () => false }) {
   const video = screen.querySelector('video');
   const placeholder = screen.querySelector('.archive-placeholder');
   const progress = controls.querySelector('input');
@@ -166,8 +166,12 @@ export function recordingPlayer({ screen, controls, status, download, onSeek, on
   const zoom = attachZoom(screen, video, () => !video.hidden && video.videoWidth > 0);
   let request, clip, objectUrl, pendingSeek, previewOffset, completed;
   let downloadRequest, downloadClip;
-  const downloadStatus = download.parentElement.querySelector('.archive-download-status');
   const downloadLabel = download.querySelector('span');
+  function setDownloadLabel(label) {
+    downloadLabel.textContent = label;
+    download.setAttribute('aria-label', label);
+    download.title = label;
+  }
   const megabytes = new Intl.NumberFormat('he-IL', { maximumFractionDigits: 1 });
   let startOffset = 0, firstClipEnd = 0;
   let mediaSpeed = 1, requestedSpeed = 1;
@@ -296,7 +300,7 @@ export function recordingPlayer({ screen, controls, status, download, onSeek, on
       downloadRequest?.abort();
       downloadRequest = undefined;
       downloadStatus.textContent = '';
-      downloadLabel.textContent = 'הורדת קטע';
+      setDownloadLabel('הורדת קטע');
     }
     downloadClip = undefined;
     clearTimeout(waitingTimer);
@@ -472,7 +476,7 @@ export function recordingPlayer({ screen, controls, status, download, onSeek, on
     if (view) url.searchParams.set('view', view);
     const controller = downloadRequest = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout((duration + 390) * 1000)]);
-    downloadLabel.textContent = 'ביטול הורדה';
+    setDownloadLabel('ביטול הורדה');
     downloadStatus.textContent = 'ממתין לחיבור למצלמה…';
     async function prepare() {
       signal.throwIfAborted();
@@ -518,7 +522,7 @@ export function recordingPlayer({ screen, controls, status, download, onSeek, on
       if (downloadRequest === controller) {
         downloadRequest = undefined;
         download.hidden = !downloadClip;
-        downloadLabel.textContent = 'הורדת קטע';
+        setDownloadLabel('הורדת קטע');
       }
     }
   });

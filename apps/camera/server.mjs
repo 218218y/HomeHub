@@ -37,6 +37,7 @@ const assets = new Map([
   ['/assets/live-policy.js', ['live-policy.js', 'text/javascript']],
   ['/assets/camera-tools.js', ['camera-tools.js', 'text/javascript']],
   ['/assets/recording-player.js', ['recording-player.js', 'text/javascript']],
+  ['/assets/archive-presentation.js', ['archive-presentation.js', 'text/javascript']],
   ['/assets/archive-timeline.js', ['archive-timeline.js', 'text/javascript']],
   ['/assets/archive-presence.js', ['archive-presence.js', 'text/javascript']],
   ['/assets/video-zoom.js', ['video-zoom.js', 'text/javascript']],

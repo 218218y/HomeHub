@@ -1,3 +1,4 @@
+import { ArchivePlayer } from './archive-player.tsx';
 import { ThemeSlot } from './theme.tsx';
 
 export function RecordingWorkspace() {
@@ -10,27 +11,7 @@ export function RecordingWorkspace() {
     <h1>הקלטות מצלמות</h1>
     <div className="review-layout">
       <section className="review-video" aria-label="נגן ההקלטות">
-        <div className="archive-screen">
-          <div className="archive-placeholder"><svg aria-hidden="true"><use href="/assets/icons.svg#sd-card" /></svg><p>בחרו תאריך ושעה לצפייה</p></div>
-          <video playsInline muted preload="none" hidden></video>
-          <output className="archive-time-preview" dir="ltr" aria-hidden="true" hidden></output>
-          <button className="icon-button archive-fullscreen" type="button" aria-label="מסך מלא" title="מסך מלא"><svg aria-hidden="true"><use href="/assets/icons.svg#fullscreen" /></svg></button>
-        </div>
-        <div className="archive-overlay">
-          <div className="recording-controls" hidden>
-            <button className="icon-button recording-play" type="button" aria-label="נגן"><svg aria-hidden="true"><use href="/assets/icons.svg#play" /></svg></button>
-            <div className="recording-progress" dir="ltr"><time className="recording-elapsed">0:00</time><input type="range" min="0" max="60" step="0.1" aria-label="מיקום בהקלטה" /><time className="recording-total">1:00</time></div>
-            <button className="icon-button recording-audio" type="button" aria-label="הפעל שמע"><svg aria-hidden="true"><use href="/assets/icons.svg#mute" /></svg></button>
-          </div>
-          <section className="archive-day-rail" aria-label="ציר זמן יומי" hidden></section>
-          <div className="archive-media-bar">
-            <p className="archive-player-status" role="status"></p>
-            <p className="archive-download-status" role="status"></p>
-            <button type="button" className="button archive-download" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#download" /></svg><span>הורדת קטע</span></button>
-          </div>
-          <p id="review-message" role="status"></p>
-          <button type="button" className="button archive-gap-next" hidden>המשך להקלטה הבאה</button>
-        </div>
+        <ArchivePlayer review />
       </section>
       <aside className="review-navigation">
         <form id="review-time-form">
@@ -48,6 +29,7 @@ export function RecordingWorkspace() {
           </label>
           <button type="submit" className="button primary" id="review-show" disabled><svg aria-hidden="true"><use href="/assets/icons.svg#play" /></svg>הצג בשעה שנבחרה</button>
         </form>
+        <p id="review-catalog-notice" className="archive-status" role="status"></p>
         <div className="review-position"><span>זמן צפייה</span><time id="review-position" dir="ltr">—</time></div>
         <section id="review-available" className="archive-time" hidden>
           <div className="archive-time-header"><h3>שעות עם הקלטות במצלמה</h3></div>

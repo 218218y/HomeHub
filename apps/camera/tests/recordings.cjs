@@ -28,7 +28,7 @@ const executablePath = process.env.BROWSER_PATH || [
       queryTimes.push(Number(url.searchParams.get('at')));
       const first = url.pathname.includes(ids[0]);
       const covered = first && Number(url.searchParams.get('at')) >= clip.start && Number(url.searchParams.get('at')) < clip.start + clip.duration;
-      return route.fulfill({ json: { match: covered ? clip : null, clips: first ? [clip] : [], days: dates,
+      return route.fulfill({ json: { match: covered ? clip : null, clips: first ? [clip] : [], days: dates, catalogStatus: 'partial',
         next: Number(url.searchParams.get('at')) < clip.start ? clip : null } });
     });
     await page.route(/\/archive\/\d+/, async route => {
@@ -56,6 +56,11 @@ const executablePath = process.env.BROWSER_PATH || [
     await page.locator('#review-show').click();
     await page.locator('.recording-total').getByText('1:00').waitFor();
     const playbackButton = page.locator('.recording-play');
+    assert.equal(await page.locator('.day-rail-header .archive-download').isVisible(), true);
+    assert.equal(await page.locator('.day-rail-header .day-rail-clock').textContent(), '10:12:30');
+    assert.equal(await page.locator('.day-rail-footer, .day-rail-help').count(), 0);
+    assert.match(await page.locator('#review-catalog-notice').textContent(), /רשימת הקלטות חלקית/);
+    assert.equal(await page.locator('#review-message').textContent(), '');
     assert.equal(await playbackButton.getAttribute('aria-label'), 'השהה');
     await playbackButton.click();
     assert.equal(await playbackButton.getAttribute('aria-label'), 'נגן');
@@ -105,9 +110,12 @@ const executablePath = process.env.BROWSER_PATH || [
     await page.waitForFunction(old => document.querySelector('.day-rail-ticks').textContent !== old, tickLabels);
     assert.deepEqual(queryTimes, [lookup, lookup]);
     const screen = page.locator('.archive-screen');
+    const archiveVideo = await screen.locator('video').elementHandle();
     await screen.dblclick({ position: { x: 80, y: 70 } });
     await page.waitForFunction(() => document.fullscreenElement?.matches('.review-video') || document.querySelector('.review-video').classList.contains('archive-fallback-fullscreen'));
     assert.equal(await rail.locator('input').getAttribute('aria-valuetext'), '10:12:30');
+    assert.equal(await screen.locator('video').evaluate((video, original) => video === original, archiveVideo), true);
+    assert.equal(await page.locator('.review-video').getByText(/רשימת הקלטות חלקית/).count(), 0);
     await page.getByRole('button', { name: 'צא ממסך מלא' }).click();
     await page.waitForFunction(() => !document.fullscreenElement && !document.querySelector('.review-video').classList.contains('archive-fallback-fullscreen'));
     assert.deepEqual(queryTimes, [lookup, lookup]);
@@ -146,6 +154,7 @@ const executablePath = process.env.BROWSER_PATH || [
     assert.equal(await page.locator('.archive-time-preview').isVisible(), true);
     assert.equal(queryTimes.length, beforeDrag);
     const chosen = Number(await track.inputValue());
+    assert.equal(await rail.locator('.day-rail-clock').textContent(), '01:30:00');
     await page.mouse.up();
     await page.waitForFunction(at => new URLSearchParams(location.search).get('at') === String(at), chosen);
     await page.waitForFunction(() => document.querySelector('#review-message').textContent !== 'בודק הקלטות בשעה שנבחרה…');
