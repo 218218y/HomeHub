@@ -25,16 +25,41 @@ import sys
 import json
 import threading
 import time
+import unittest
+import httpx
 from pathlib import Path
 from devices import Devices
 from run import create_app
 from test_aircare import Transport
-from test_xiaomi import FakeCloud
+from test_xiaomi import EmailFixture, FakeCloud
+from xiaomi_cloud import XiaomiCloud
 from xiaomi_import import XiaomiImport
 import uvicorn
 port = int(sys.argv[1])
 root = Path(sys.argv[2])
 transport = Transport()
+# Run the real password/CAPTCHA/email protocol against the same synthetic
+# Xiaomi server used by the Python regression tests. QR remains pending until
+# the test signals approval, so stopping the service during QR is deterministic.
+class BrowserCloud(XiaomiCloud):
+    def __init__(self):
+        super().__init__(httpx.MockTransport(EmailFixture(unittest.TestCase())))
+        self.fixture = FakeCloud()
+
+    async def begin(self):
+        self.fixture.allow.clear()
+        return await self.fixture.begin()
+
+    async def confirm(self, login):
+        approval = root / 'approve-qr'
+        if approval.exists():
+            approval.unlink()
+            self.fixture.allow.set()
+        return await self.fixture.confirm(login)
+
+    async def inventory(self, account, region):
+        return await self.fixture.inventory(account, region)
+
 def external_changes():
     signal = root / 'external-pm25'
     while True:
@@ -54,7 +79,7 @@ def external_changes():
 threading.Thread(target=external_changes, daemon=True).start()
 app = create_app(port, root / 'aircare.sqlite3', root / 'credentials',
                  device_factory=lambda path, vault: Devices(path, vault, connection=transport.connect),
-                 import_factory=lambda ctl: XiaomiImport(ctl, cloud=FakeCloud(delay=2),
+                 import_factory=lambda ctl: XiaomiImport(ctl, cloud=BrowserCloud(),
                      probe=lambda ip: transport.states.get(ip, {}).get('id'), cooldown=0))
 uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
 `;
@@ -173,10 +198,42 @@ uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
   }
   await page.getByRole('button', { name: 'הוספת מטהר' }).click();
   const wizard = page.getByRole('dialog');
-  await wizard.getByRole('button', { name: 'התחברות לחשבון Xiaomi' }).click();
-  const qr = wizard.getByRole('img', { name: 'קוד QR להתחברות לחשבון Xiaomi' });
-  await qr.waitFor();
-  await qr.evaluate(image => image.decode());
+  const method = wizard.getByLabel('דרך ההתחברות');
+  const login = wizard.getByRole('button', { name: 'התחברות לחשבון Xiaomi' });
+  await login.waitFor();
+  assert.equal(await method.inputValue(), 'password');
+  assert.equal(await login.isDisabled(), true);
+  await wizard.getByLabel('חשבון Xiaomi (דוא״ל, טלפון או מזהה משתמש)').fill('fixture@example.test');
+  assert.equal(await login.isDisabled(), true);
+  const password = wizard.getByLabel('סיסמה', { exact: true });
+  await password.fill('fixture-password');
+  assert.equal(await password.getAttribute('type'), 'password');
+  await wizard.getByRole('button', { name: 'הצגת סיסמה' }).click();
+  assert.equal(await password.getAttribute('type'), 'text');
+  await wizard.getByRole('button', { name: 'הסתרת סיסמה' }).click();
+  assert.equal(await password.getAttribute('type'), 'password');
+  await login.click();
+  const captcha = wizard.getByRole('img', { name: 'תמונת האימות של Xiaomi' });
+  await captcha.waitFor();
+  await captcha.evaluate(image => image.decode());
+  const submit = wizard.getByRole('button', { name: 'אימות והמשך' });
+  assert.equal(await submit.isDisabled(), true);
+  await wizard.getByLabel('הקוד שמופיע בתמונה').fill('Ab12');
+  await submit.click();
+  const sendCode = wizard.getByRole('button', { name: 'שליחת קוד למייל (Get code)' });
+  const emailCode = wizard.getByLabel('קוד האימות מהמייל');
+  await sendCode.waitFor();
+  assert.equal(await emailCode.count(), 0);
+  await sendCode.click();
+  await emailCode.waitFor();
+  assert.equal(await submit.isDisabled(), true);
+  assert.equal(await wizard.getByRole('button', { name: /^שליחה חוזרת/ }).isDisabled(), true);
+  await emailCode.fill('000000');
+  await submit.click();
+  await wizard.getByRole('alert').filter({ hasText: 'Xiaomi לא אישרה את הקוד.' }).waitFor();
+  assert.equal(await emailCode.inputValue(), '');
+  await emailCode.fill('012345');
+  await submit.click();
   await wizard.getByLabel(/מטהר מהחשבון/).check();
   await wizard.getByLabel(/מטהר שני/).check();
   assert.equal(await wizard.getByLabel(/מטהר משותף/).isDisabled(), true);
@@ -190,13 +247,39 @@ uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
   assert.equal(await page.locator('.gauge strong').innerText(), '8');
 
   await page.getByRole('button', { name: 'הוספת מטהר' }).click();
-  await wizard.getByRole('button', { name: 'התחברות לחשבון Xiaomi' }).click();
+  await method.selectOption('qr');
+  const getQr = wizard.getByRole('button', { name: 'קבלת קוד QR' });
+  await getQr.click();
+  const qr = wizard.getByRole('img', { name: 'קוד QR להתחברות לחשבון Xiaomi' });
   await qr.waitFor();
+  await qr.evaluate(image => image.decode());
+  // Ensure the current-attempt polling loop has observed the pending QR,
+  // not just the optimistic result of the start request, before stopping.
+  for (let i = 0; i < 2; i++) {
+    await page.waitForResponse(async response => response.url() === base + '/api/xiaomi' &&
+      response.request().method() === 'GET' && response.ok() && (await response.json()).attempt?.phase === 'qr');
+  }
   await stop();
   await wizard.getByText('הדפדפן ממתין לחיבור מחדש לשירות AirCare במחשב הזה.').waitFor();
   await start();
-  await wizard.getByText('ניסיון ההתחברות הסתיים כשהשירות חזר לפעול. בקשו קוד חדש.').waitFor();
-  await wizard.getByRole('button', { name: 'התחברות לחשבון Xiaomi' }).waitFor();
+  await wizard.getByText('ניסיון ההתחברות הסתיים כשהשירות חזר לפעול. התחברו מחדש.').waitFor();
+  await getQr.waitFor();
+  assert.equal(await getQr.isEnabled(), true);
+  assert.equal(await qr.count(), 0);
+  // QR is still a supported alternative: approve a new attempt after restart
+  // and verify the account inventory before disconnecting.
+  await getQr.click();
+  await qr.waitFor();
+  await qr.evaluate(image => image.decode());
+  await writeFile(join(folder, 'approve-qr'), '1');
+  await wizard.getByLabel(/מטהר מהחשבון/).waitFor();
+  assert.equal(await wizard.getByLabel(/מטהר משותף/).isDisabled(), true);
+  await wizard.getByRole('button', { name: 'ניתוק חשבון Xiaomi' }).click();
+  await getQr.waitFor();
+  await method.selectOption('password');
+  await login.waitFor();
+  assert.equal(await login.isDisabled(), true);
+  assert.equal(await password.inputValue(), '');
   await page.locator('.badge.online').waitFor();
   assert.equal(await page.locator('.gauge strong').innerText(), '8');
   assert.deepEqual(pageErrors, []);
