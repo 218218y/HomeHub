@@ -57,7 +57,10 @@ test('native catalog and device operations survive a stopped engine and refuse a
         'export const verifyBuild = async () => ({ verified: true, build: null });' +
         'export const activeWorkers = () => 0, stopWorkers = async () => {};' +
         'export const startTool = async () => { throw new DeviceError("profileSignIn"); };' +
-        'export const runTool = startTool;' };
+        'export const runTool = async (target, operation) => {' +
+        'if (operation === "xiaomiStatus") return Buffer.from(JSON.stringify({ accounts: 0 }));' +
+        'if (operation === "xiaomiDiscovery") return Buffer.from(JSON.stringify({ refreshedAccounts: 1, matchedChannels: 1 }));' +
+        'return startTool(); };' };
       return next(url, context);
     } });
   `);
@@ -97,6 +100,13 @@ test('native catalog and device operations survive a stopped engine and refuse a
   assert.equal(native.features.direct, true);
   assert.doesNotMatch(JSON.stringify(online), /192\.168|private-identity|private-source/);
   assert.match(await directResponse(origin, native.id), /profileSignIn/);
+  assert.deepEqual(await json('/api/xiaomi-account'), { accounts: 0 });
+  const preview = origin + '/api/xiaomi-account/preview';
+  const headers = { Origin: origin, 'X-Camera-Action': 'xiaomi-account' };
+  assert.equal((await fetch(preview, { method: 'POST' })).status, 403);
+  assert.equal((await fetch(preview, { method: 'POST', headers, body: 'unexpected' })).status, 400);
+  assert.deepEqual(await (await fetch(preview, { method: 'POST', headers })).json(), { refreshedAccounts: 1, matchedChannels: 1 });
+  assert.equal((await fetch(preview, { method: 'POST', headers })).status, 429);
 
   activeProducer = true;
   assert.match(await directResponse(origin, native.id), /cameraInUse/);

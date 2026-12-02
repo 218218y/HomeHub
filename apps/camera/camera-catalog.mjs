@@ -8,7 +8,8 @@ const revisionOf = value => createHash('sha256').update(JSON.stringify(value)).d
 function readSnapshot(value, native) {
   if (!Array.isArray(value)) return null;
   const filtered = value.filter(row => row && validName(row.name) &&
-    (!native || (validId.test(row.identity) && validId.test(row.layoutId))));
+    (!native || (validId.test(row.identity) && validId.test(row.layoutId) &&
+      (row.label === undefined || validName(row.label)))));
   return filtered.length === value.length ? filtered : null;
 }
 
@@ -29,7 +30,7 @@ export function cameraCatalog(directory, identify) {
       const occurrences = new Map();
       for (const key of identities.values()) occurrences.set(key, (occurrences.get(key) ?? 0) + 1);
       native = [...identities].map(([name, identity]) => ({
-        name, identity,
+        name, identity, ...(features.get(name)?.displayName && { label: features.get(name).displayName }),
         layoutId: occurrences.get(identity) === 1 || previousByName.get(name)?.layoutId === identity ? identity : identify(name),
       }));
     }
@@ -44,7 +45,7 @@ export function cameraCatalog(directory, identify) {
     const names = new Set([...(engine ?? []).map(row => row.name), ...nativeByName.keys()]);
     const cameras = new Map([...names].map(name => {
       const id = identify(name);
-      return [id, { name, stream: streams && Object.hasOwn(streams, name) ? streams[name] : null,
+      return [id, { name, label: nativeByName.get(name)?.label, stream: streams && Object.hasOwn(streams, name) ? streams[name] : null,
         features: identities ? features.get(name) : undefined, layoutId: nativeByName.get(name)?.layoutId ?? id }];
     }));
     return { cameras, revision: revisionOf({ next, sources }), sources,

@@ -63,6 +63,7 @@ export function LiveWorkspace() {
               <button type="submit" className="button">שמור</button>
             </form>
             <button type="button" className="button" id="check-service">בדיקת שירותים</button>
+            <button type="button" className="button" id="xiaomi-account-open" aria-haspopup="dialog" hidden>חשבון Xiaomi</button>
             <output id="service-status" role="status" hidden></output>
             <a className="button" id="save-service-report" href="/health" download="camera-hub-health.json" hidden>הורדת דוח אבחון</a>
             <button type="button" className="button" id="save-playback-report">הורדת מדדי צפייה חיה</button>
@@ -92,6 +93,16 @@ export function LiveWorkspace() {
     </div>
     <p className="sr-only" id="layout-announcement" aria-live="polite"></p>
   </main>
+  <dialog className="camera-edit" id="xiaomi-account" aria-labelledby="xiaomi-account-heading">
+    <h2 id="xiaomi-account-heading">חשבון Xiaomi</h2>
+    <p id="xiaomi-account-status" role="status"></p>
+    <div className="camera-account-actions">
+      <button type="button" className="button" id="xiaomi-account-preview">בדיקת החשבון שהוגדר ל־Camera</button>
+      <button type="button" className="button" id="xiaomi-account-import" hidden>ייבוא מוגן של החשבון</button>
+      <button type="button" className="button" id="xiaomi-account-refresh" hidden>רענון מצלמות מהחשבון</button>
+    </div>
+    <form method="dialog"><button type="submit" className="button">סגור</button></form>
+  </dialog>
   <dialog className="camera-edit" id="camera-edit" aria-labelledby="edit-camera-heading">
     <form id="camera-edit-form">
       <h2 id="edit-camera-heading">שם וחדר</h2>

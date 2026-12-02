@@ -1081,6 +1081,68 @@ async function refreshCatalog() {
 const viewSettings = document.querySelector('.view-settings');
 const viewSummary = viewSettings.querySelector('summary');
 const viewOptions = viewSettings.querySelector('.view-options');
+const accountDialog = byId('xiaomi-account');
+if (!mount && accountDialog) {
+  const open = byId('xiaomi-account-open');
+  const status = byId('xiaomi-account-status');
+  const preview = byId('xiaomi-account-preview');
+  const enroll = byId('xiaomi-account-import');
+  const sync = byId('xiaomi-account-refresh');
+  const buttons = [preview, enroll, sync];
+  let task;
+  const showAccount = async () => {
+    const response = await fetch('/api/xiaomi-account', { signal: AbortSignal.timeout(6500) });
+    if (!response.ok) throw new Error('חשבון Xiaomi אינו זמין כרגע.');
+    const { accounts, lastRefresh } = await response.json();
+    preview.hidden = accounts > 0;
+    enroll.hidden = true;
+    sync.hidden = !accounts;
+    status.textContent = accounts
+      ? 'חשבונות מוגנים: ' + accounts + '. רענון אחרון: ' + new Date(lastRefresh).toLocaleString('he-IL')
+      : 'אפשר לבדוק ולייבא את החשבון שכבר הוגדר בשירות Camera.';
+  };
+  open.hidden = false;
+  open.addEventListener('click', async () => {
+    status.textContent = 'בודק את החשבון…';
+    buttons.forEach(button => { button.disabled = true; });
+    viewSettings.open = false;
+    accountDialog.showModal();
+    try { await showAccount(); }
+    catch (error) { status.textContent = error.message; }
+    finally { buttons.forEach(button => { button.disabled = false; }); }
+  });
+  accountDialog.addEventListener('close', () => task?.abort());
+  for (const [button, action] of [[preview, 'preview'], [enroll, 'import'], [sync, 'refresh']]) {
+    button.addEventListener('click', async () => {
+      if (task) return;
+      const controller = task = new AbortController();
+      buttons.forEach(item => { item.disabled = true; });
+      status.textContent = 'קורא את רשימת המצלמות מ־Xiaomi…';
+      try {
+        const response = await fetch('/api/xiaomi-account/' + action, { method: 'POST',
+          headers: { 'X-Camera-Action': 'xiaomi-account' }, signal: controller.signal });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error === 'profileSignIn'
+          ? 'Xiaomi לא קיבל את האימות של החשבון.' : 'הפעולה לא הושלמה. אפשר לנסות שוב בעוד רגע.');
+        if (action !== 'preview') {
+          await showAccount();
+          void refreshCatalog();
+        }
+        if (controller.signal.aborted) return;
+        const completed = result.refreshedAccounts > 0;
+        status.textContent = completed
+          ? 'נמצאו ' + result.discoveredDevices + ' מצלמות ו־' + result.matchedChannels + ' ערוצים תואמים. ערוצים קיימים נשמרו.'
+          : 'לא התקבלה רשימה מאומתת של מצלמות מהחשבון.';
+        if (action === 'preview') enroll.hidden = !completed || result.refreshedAccounts !== result.configuredAccounts;
+      } catch (error) {
+        if (!controller.signal.aborted) status.textContent = error.message;
+      } finally {
+        task = undefined;
+        buttons.forEach(item => { item.disabled = false; });
+      }
+    });
+  }
+}
 function positionSettings() {
   if (!viewSettings.open) return;
   const anchor = viewSummary.getBoundingClientRect();

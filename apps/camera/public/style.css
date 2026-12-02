@@ -338,6 +338,8 @@ body.archive-fullscreen-open { overflow: hidden; }
   padding-inline: 9px; background: var(--raised); color: var(--text); font: inherit;
 }
 .camera-edit-actions { display: flex; gap: 7px; }
+.camera-account-actions { display: grid; gap: 8px; margin-block-end: 12px; }
+.camera-account-actions .button { white-space: normal; }
 #camera-edit-status { margin: 0; color: var(--muted); font-size: 13px; }
 #camera-edit-status:empty { display: none; }
 .review-main .recording-controls { flex-wrap: wrap; }

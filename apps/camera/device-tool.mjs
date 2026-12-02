@@ -48,7 +48,8 @@ export async function verifyBuild() {
 
 const workers = new Set();
 
-const operationTimeouts = { inventory: 4000, locate: 15000, step: 10000, catalog: 53000, session: 15000 };
+const operationTimeouts = { inventory: 4000, locate: 15000, step: 10000, catalog: 53000, session: 15000,
+  xiaomiStatus: 4000, xiaomiDiscovery: 30000, xiaomiImport: 30000, xiaomiRefresh: 30000 };
 const cleanupTimeout = 1700;
 
 export async function startTool(target, operation, extra, abort) {
@@ -70,7 +71,8 @@ export async function startTool(target, operation, extra, abort) {
     signal = operation === 'session' ? abort : AbortSignal.any([abort, AbortSignal.timeout(timeoutMs + 300)]);
     const { CAMERA_ARCHIVE_LONG_NATIVE_TOKEN: _nativeToken, ...workerEnvironment } = process.env;
     worker = spawn(executable, [], {
-      env: { ...workerEnvironment, CAMERA_GO2RTC_CONFIG: config },
+      env: { ...workerEnvironment, CAMERA_GO2RTC_CONFIG: config,
+        CAMERA_DATA_DIR: process.env.CAMERA_DATA_DIR || fileURLToPath(new URL('./local/', import.meta.url)) },
       windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
     });
   } finally {
@@ -114,8 +116,8 @@ export async function startTool(target, operation, extra, abort) {
       resolve(code === 0 ? null : failure ?? new DeviceError('cameraUnavailable'));
     });
   });
-  const { did, model, host, lens, connect } = target;
-  const command = JSON.stringify({ ...extra, operation, did, model, host, lens, connect, managed: true, timeoutMs }) + '\n';
+  const { did, model, host, lens, connect, xiaomiRecord } = target;
+  const command = JSON.stringify({ ...extra, operation, did, model, host, lens, connect, xiaomiRecord, managed: true, timeoutMs }) + '\n';
   worker.stdin.write(command);
   signal.addEventListener('abort', stop, { once: true });
   if (signal.aborted) stop();
