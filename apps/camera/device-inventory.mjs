@@ -31,5 +31,3 @@ export async function cameraInventory() {
   }
   return sourceCatalog;
 }
-
-export async function configuredCameras() { return (await cameraInventory()).sources; }

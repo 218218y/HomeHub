@@ -20,8 +20,9 @@ const executablePath = process.env.BROWSER_PATH || [
     const page = await browser.newPage({ viewport: { width: 390, height: 780 } });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    await page.route('**/api/cameras', route => route.fulfill({ json: { cameras: ids.map((id, i) => ({ id, name: 'מצלמה ' + (i + 1) })) } }));
-    await page.route('**/api/device-capabilities', route => route.fulfill({ json: { devices: ids.map(id => ({ id, recordings: true })) } }));
+    await page.route('**/api/cameras', route => route.fulfill({ json: {
+      inventoryAvailable: true, cameras: ids.map((id, i) => ({ id, name: 'מצלמה ' + (i + 1), features: { recordings: true } })),
+    } }));
     await page.route('**/archive', route => route.fulfill({ json: { date: dates[0], days: dates, clips: [clip] } }));
     await page.route(/\/archive\?at=\d+/, route => {
       const url = new URL(route.request().url());

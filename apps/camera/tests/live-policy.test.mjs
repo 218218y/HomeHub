@@ -28,11 +28,11 @@ test('legacy engine preferences migrate once and a new explicit choice survives'
 test('Xiaomi retries temporary failures in place and stops retrying busy or permanent failures', () => {
   for (const failure of ['connectionClosed', 'mediaBuffer', 'playbackStalled', 'decodeError']) {
     for (const retries of [0, 1, 2]) assert.equal(recoverNative(failure, retries), 'retry');
-    assert.equal(recoverNative(failure, 3), 'blocked');
+    assert.equal(recoverNative(failure, 3), 'backoff');
   }
   for (const failure of ['cameraBusy', 'cameraInUse', 'archiveInUse']) {
     assert.equal(recoverNative(failure, 0), 'retry');
-    assert.equal(recoverNative(failure, 1), 'blocked');
+    assert.equal(recoverNative(failure, 1), 'backoff');
   }
   assert.equal(recoverNative('format', 0), 'blocked');
   assert.equal(recoverNative('profileSignIn', 0), 'blocked');

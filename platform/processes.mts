@@ -28,6 +28,7 @@ type Group = {
   startEngine?: () => Promise<void>;
   engineRetryAt?: number;
   engineMisses?: number;
+  engineStartFailure?: string;
   dataDir: string;
   release: ReleaseIdentity;
   offline: boolean;
@@ -105,6 +106,18 @@ async function engineExecutable(spec: Engine, releaseDir: string) {
   return { path: managed, pin };
 }
 
+export async function attemptCameraEngine(group: Pick<Group, 'startEngine' | 'engineRetryAt' | 'engineStartFailure'>, strict: boolean) {
+  try {
+    await group.startEngine?.();
+    delete group.engineStartFailure;
+  } catch (error) {
+    if (strict) throw error;
+    group.engineStartFailure = error instanceof Error && 'code' in error && error.code === 'ENOENT'
+      ? 'engineBinaryMissing' : 'engineStartFailed';
+    group.engineRetryAt = Date.now() + 30000;
+  }
+}
+
 export async function stopGroup(id: ComponentId, group: Group | undefined) {
   if (!group) return;
   const children = [group.app, group.engine].filter(Boolean);
@@ -168,7 +181,7 @@ export async function startGroup(id: ComponentId, registry: Registry, release: R
       group.engineVersion = executable.pin.version;
       group.engine = launch(executable.path, engineArgs, env, dataDir, 'go2rtc', release.buildId, preflight);
     };
-    await group.startEngine();
+    await attemptCameraEngine(group, preflight);
   } else if (id === 'dreame') {
     Object.assign(env, { DREAME_PORT: port, DREAME_DATA_DIR: dataDir, DREAME_WEB_DIR: join(directory, 'dist') });
   } else if (id === 'hub') {
@@ -204,7 +217,7 @@ export async function recoverCameraEngine(registry: Registry, group: Group, rows
   if (bindings.length || Date.now() < (group.engineRetryAt ?? 0)) return;
   group.engineMisses = 0;
   group.engineRetryAt = Date.now() + 30000;
-  await group.startEngine();
+  await attemptCameraEngine(group, false);
 }
 
 export async function health(id: ComponentId, registry: Registry, group: Group, rows: readonly PortListener[]): Promise<HealthObservation> {
@@ -225,6 +238,9 @@ export async function health(id: ComponentId, registry: Registry, group: Group, 
       engineFailure = 'engineUnresponsive';
     } else {
       engine = false;
+      if (!foreignEngineBinding && !engineBindings.length) {
+        engineFailure = group.engineStartFailure ?? (group.engine?.launchError ? 'engineStartFailed' : engineFailure);
+      }
     }
   }
   if (engine === false && group.offline) return { live: false, ready: false, reason: engineFailure, engine };

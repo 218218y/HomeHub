@@ -224,17 +224,14 @@ window.addEventListener('pagehide', () => { native.close(); presentation.close()
 async function load() {
   try {
     message.textContent = 'טוען מצלמות…';
-    const [catalog, capabilities] = await Promise.all(['/api/cameras', '/api/device-capabilities'].map(async path =>
-      (await checked(fetch(mount + path, { signal: AbortSignal.timeout(8000) }))).json()));
-    if (capabilities.inventoryAvailable === false) {
+    const catalog = await (await checked(fetch(mount + '/api/cameras', { signal: AbortSignal.timeout(8000) }))).json();
+    if (!catalog.inventoryAvailable) {
       message.textContent = 'מנוע ההקלטות לא הצליח לקרוא את קטלוג המצלמות. אפשר לבדוק את מצב השירותים במסך המצלמות.';
       return;
     }
-    const supported = new Set(capabilities.devices.filter(item => item.recordings).map(item => item.id));
-    directCameras = new Map(capabilities.devices.filter(item => item.direct).map(item => [item.id, item.group]));
-    const items = catalog.cameras.filter(item => supported.has(item.id));
-    const pilot = new Set(capabilities.devices.filter(item => item.archiveLocalPilot === true).map(item => item.id));
-    nativeCameras = new Map(items.filter(item => pilot.has(item.id)).map(item => [item.id, item.layoutId]));
+    const items = catalog.cameras.filter(item => item.features?.recordings);
+    directCameras = new Map(items.filter(item => item.features.direct).map(item => [item.id, item.features.group]));
+    nativeCameras = new Map(items.filter(item => item.features.archiveLocalPilot === true).map(item => [item.id, item.layoutId]));
     const groups = new Map();
     for (const item of items) {
       const option = new Option(item.alias || item.name.replaceAll('_', ' '), item.id);
@@ -251,7 +248,7 @@ async function load() {
     }));
     if (!camera.options.length) { message.textContent = 'אין מצלמות זמינות עם גישה לכרטיס זיכרון.'; return; }
     const query = new URLSearchParams(location.search);
-    if (supported.has(query.get('camera'))) camera.value = query.get('camera');
+    if (items.some(item => item.id === query.get('camera'))) camera.value = query.get('camera');
     native.enable(nativeCameras.has(camera.value));
     const stored = Number(query.get('at'));
     const requested = Number.isSafeInteger(stored) && stored > 0 && stored <= 0xffffffff ? stored : undefined;
