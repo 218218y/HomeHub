@@ -4,6 +4,8 @@ mod account;
 mod command_api;
 mod commands;
 mod device_runtime;
+mod drive_qualification;
+mod drive;
 mod device_settings;
 mod history_api;
 mod journal;
@@ -50,7 +52,8 @@ struct Bridge {
     account: tokio::sync::Mutex<Account>,
     live: RwLock<Live>,
     publish: watch::Sender<Arc<String>>,
-    commands: tokio::sync::Mutex<()>,
+    commands: Arc<tokio::sync::Mutex<()>>,
+    drive: drive::Drive,
     receipts: Mutex<VecDeque<Recorded>>,
     journal: journal::Journal,
     stop: watch::Sender<u64>,
@@ -108,6 +111,7 @@ impl Bridge {
             }),
             publish,
             commands: Default::default(),
+            drive: Default::default(),
             receipts: Default::default(),
             stop: watch::channel(0).0,
             map_updates: watch::channel(0).0,
@@ -135,6 +139,7 @@ impl Bridge {
     }
 
     fn reset(&self, snapshot: Value) -> u64 {
+        self.drive.revoke();
         let mut live = self.live.write().unwrap();
         live.epoch += 1;
         live.geometry.clear();
@@ -602,6 +607,7 @@ fn routes(app: App) -> Router {
         .route("/api/v1/diagnostics", get(diagnostics))
         .route("/api/v1/diagnostics/camera", get(camera_diagnostics))
         .route("/api/v1/diagnostics/hardware", get(hardware_probe))
+        .route("/api/v1/drive", get(drive::status).post(drive::command))
         .route("/api/v1/commands", get(command_api::recent_receipts).post(command_api::issue))
         .route("/api/v1/commands/{id}", get(command_api::command_receipt).post(command_api::review_receipt))
         .fallback(web)
@@ -836,6 +842,9 @@ async fn main() -> anyhow::Result<()> {
         println!("{}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    if std::env::args().nth(1).as_deref() == Some("--drive-qualification") {
+        return drive_qualification::run_from_command_line().await;
+    }
     let port = std::env::var("DREAME_PORT")
         .unwrap_or_else(|_| "38731".into())
         .parse::<u16>()?;
@@ -927,6 +936,7 @@ async fn main() -> anyhow::Result<()> {
     let outcome = axum::serve(listener, routes(Arc::clone(&app)))
         .with_graceful_shutdown(shutdown)
         .await;
+    app.drive.drain().await;
     restore.abort();
     maintenance.abort();
     let _ = tokio::join!(restore, maintenance);

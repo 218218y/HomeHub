@@ -21,8 +21,8 @@ const policy = {
   dreame: {
     page: '/', cookie: 'dreame_local', headers: ['x-dreame-csrf'],
     read: [route('/|/health|/favicon\\.svg|' + file),
-      route('/api/v1/(?:session|events|history|history/' + segment + '/map|schedules|obstacles|obstacles/' + segment + '/photo|commands(?:/' + segment + ')?|maps/' + segment + '(?:/profiles)?|devices/' + segment + '/maps/' + segment + '/(?:view|shortcuts))')],
-    control: [route('/api/v1/(?:commands(?:/' + segment + ')?|devices/' + segment + '/maps/' + segment + '/(?:view|shortcuts))', 'POST')],
+      route('/api/v1/(?:session|events|drive|history|history/' + segment + '/map|schedules|obstacles|obstacles/' + segment + '/photo|commands(?:/' + segment + ')?|maps/' + segment + '(?:/profiles)?|devices/' + segment + '/maps/' + segment + '/(?:view|shortcuts))')],
+    control: [route('/api/v1/(?:drive|commands(?:/' + segment + ')?|devices/' + segment + '/maps/' + segment + '/(?:view|shortcuts))', 'POST')],
   },
   climate: {
     page: '/', cookie: 'tadiran_climate_session', socket: '/api/events', headers: ['x-climate-client'],

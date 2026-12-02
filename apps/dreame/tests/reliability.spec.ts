@@ -27,6 +27,35 @@ test('the sign-in dialog explains why the saved Dreame account could not be rest
   );
 });
 
+test('manual drive starts on a held key only and terminates when the document loses focus', async ({ page }) => {
+  await mockBridge(page, { phase: 'idle' });
+  const commands: string[] = [];
+  await page.route('**/api/v1/drive', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { available: true } });
+    const command = route.request().postDataJSON();
+    commands.push(command.action);
+    if (command.action === 'hold') {
+      expect(command.direction).toBe('left');
+      expect(command.sequence).toBeGreaterThan(0);
+    }
+    return route.fulfill({ json: command.action === 'arm' ? { lease: 'fixture' }
+      : command.action === 'stop' ? { state: 'uncertain' } : { accepted: true } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Manual drive trial' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Manual drive trial' });
+  expect(commands).toEqual([]);
+  await dialog.locator('.manual-drive-pad').focus();
+  await page.keyboard.down('ArrowLeft');
+  await expect.poll(() => commands.includes('hold')).toBe(true);
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await page.keyboard.up('ArrowLeft');
+  await expect(dialog.getByRole('alert')).toHaveText('Stop could not be verified. Check the robot.');
+  expect(commands.filter(action => action === 'stop')).toHaveLength(1);
+  expect(commands.at(-1)).toBe('stop');
+});
+
 test('stop stays available with stale robot data and waits for verification', async ({ page }) => {
   await mockBridge(page, { connection: 'stale', phase: 'cleaning', canCancel: true });
   let reply!: () => void;

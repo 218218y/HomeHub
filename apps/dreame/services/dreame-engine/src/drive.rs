@@ -1,0 +1,310 @@
+use crate::{Api, App, Bridge, commands, timestamp};
+use axum::{Json, extract::State, http::StatusCode};
+use dreame::Robot;
+use dreame_model::commands::{REMOTE_REPEAT_MS, RemoteMove, remote_move};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+use tokio::sync::{OwnedMutexGuard, watch};
+use tokio::time::{Duration, Instant};
+use uuid::Uuid;
+
+const HEARTBEAT: Duration = Duration::from_millis(750);
+const MAX_HOLD: Duration = Duration::from_secs(30);
+const MODEL: &str = "dreame.vacuum.r2253w";
+const FIRMWARE: &str = "4.3.6_1639";
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Direction {
+    Forward,
+    Left,
+    Right,
+}
+
+impl Direction {
+    fn motion(self) -> RemoteMove {
+        match self {
+            Self::Forward => RemoteMove::FORWARD,
+            Self::Left => RemoteMove::LEFT,
+            Self::Right => RemoteMove::RIGHT,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "action",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub(super) enum Request {
+    Arm {
+        device: Uuid,
+    },
+    Hold {
+        lease: Uuid,
+        sequence: u64,
+        direction: Direction,
+    },
+    Stop {
+        lease: Uuid,
+    },
+}
+
+#[derive(Clone, Copy)]
+struct Intent {
+    direction: Direction,
+    sequence: u64,
+    updated: Instant,
+}
+
+struct Lease {
+    id: Uuid,
+    started: Instant,
+    intent: Mutex<Option<Intent>>,
+    cancel: watch::Sender<bool>,
+    outcome: watch::Sender<Option<&'static str>>,
+}
+
+impl Lease {
+    fn hold(&self, sequence: u64, direction: Direction, now: Instant) -> bool {
+        let mut intent = self.intent.lock().unwrap();
+        if *self.cancel.borrow()
+            || sequence == 0
+            || now.saturating_duration_since(intent.map_or(self.started, |old| old.updated))
+                >= HEARTBEAT
+            || now.saturating_duration_since(self.started) >= MAX_HOLD
+            || intent.is_some_and(|last| last.sequence >= sequence || last.direction != direction)
+        {
+            return false;
+        }
+        *intent = Some(Intent {
+            sequence,
+            direction,
+            updated: now,
+        });
+        true
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Drive {
+    active: Mutex<Option<Arc<Lease>>>,
+    last: Mutex<Option<(Uuid, &'static str)>>,
+}
+
+impl Drive {
+    pub(super) fn revoke(&self) {
+        if let Some(current) = self.active.lock().unwrap().as_ref() {
+            current.cancel.send_replace(true);
+        }
+    }
+
+    pub(super) async fn drain(&self) {
+        let active = self.active.lock().unwrap().clone();
+        if let Some(active) = active {
+            active.cancel.send_replace(true);
+            let _ = tokio::time::timeout(Duration::from_secs(6), wait_for_stop(&active)).await;
+        }
+    }
+}
+
+fn verified_unit(app: &Bridge) -> Option<Uuid> {
+    let enabled = std::env::var("DREAME_MANUAL_DRIVE_TRIAL").ok()?;
+    let selected = enabled.parse::<Uuid>().ok()?;
+    let live = app.live.read().unwrap();
+    let attached = &live.robot.as_ref()?.cloud_link().device;
+    (live.selected_device() == Some(selected)
+        && attached.model == MODEL
+        && attached.firmware == FIRMWARE)
+        .then_some(selected)
+}
+
+pub(super) async fn status(State(app): State<App>) -> Api<Value> {
+    Ok(Json(json!({ "available": verified_unit(&app).is_some() })))
+}
+
+pub(super) async fn command(State(app): State<App>, Json(request): Json<Request>) -> Api<Value> {
+    match request {
+        Request::Arm { device } => arm(app, device).await,
+        Request::Hold {
+            lease,
+            sequence,
+            direction,
+        } => {
+            let active = app.drive.active.lock().unwrap();
+            let current = active
+                .as_ref()
+                .filter(|current| current.id == lease)
+                .ok_or(StatusCode::CONFLICT)?;
+            if !current.hold(sequence, direction, Instant::now()) {
+                return Err(StatusCode::CONFLICT);
+            }
+            Ok(Json(json!({ "accepted": true })))
+        }
+        Request::Stop { lease } => {
+            let active = app.drive.active.lock().unwrap().clone();
+            if let Some(current) = active.filter(|current| current.id == lease) {
+                current.cancel.send_replace(true);
+                let result = tokio::time::timeout(Duration::from_secs(6), wait_for_stop(&current))
+                    .await
+                    .unwrap_or("uncertain");
+                return Ok(Json(json!({ "state": result })));
+            }
+            let last = app.drive.last.lock().unwrap();
+            let outcome = last
+                .filter(|(id, _)| *id == lease)
+                .map(|(_, result)| result)
+                .ok_or(StatusCode::CONFLICT)?;
+            Ok(Json(json!({ "state": outcome })))
+        }
+    }
+}
+
+async fn arm(app: App, device: Uuid) -> Api<Value> {
+    if verified_unit(&app) != Some(device) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let gate = app
+        .commands
+        .clone()
+        .try_lock_owned()
+        .map_err(|_| StatusCode::CONFLICT)?;
+    let (robot, epoch) = crate::robot_context(&app)?;
+    let mut explicit_stop = app.stop.subscribe();
+    let ready = tokio::select! {
+        _ = explicit_stop.changed() => false,
+        sample = tokio::time::timeout(Duration::from_secs(4), commands::drive_qualification_ready(&robot)) =>
+            sample.ok().and_then(Result::ok).unwrap_or(false),
+    };
+    if !ready || !healthy(&app, &robot, epoch) {
+        return Err(StatusCode::CONFLICT);
+    }
+    let lease = Arc::new(Lease {
+        id: Uuid::new_v4(),
+        started: Instant::now(),
+        intent: Mutex::new(None),
+        cancel: watch::channel(false).0,
+        outcome: watch::channel(None).0,
+    });
+    *app.drive.active.lock().unwrap() = Some(lease.clone());
+    let id = lease.id;
+    tokio::spawn(run(app, robot, epoch, lease, gate, explicit_stop));
+    Ok(Json(json!({ "lease": id })))
+}
+
+fn healthy(app: &Bridge, robot: &Robot, epoch: u64) -> bool {
+    let live = app.live.read().unwrap();
+    live.epoch == epoch
+        && live.snapshot["connection"] == "online"
+        && live.snapshot["freshness"]["robotAt"]
+            .as_u64()
+            .is_some_and(|at| timestamp().saturating_sub(at) < 20_000)
+        && commands::drive_status_safe(robot, &live.telemetry.status)
+}
+
+async fn run(
+    app: App,
+    robot: Arc<Robot>,
+    epoch: u64,
+    lease: Arc<Lease>,
+    gate: OwnedMutexGuard<()>,
+    mut explicit_stop: watch::Receiver<u64>,
+) {
+    let mut tick = tokio::time::interval(Duration::from_millis(80));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut shutdown = app.shutdown.subscribe();
+    let mut cancel = lease.cancel.subscribe();
+    let started = lease.started;
+    let mut next = started;
+    let mut nonce = u16::from_le_bytes(lease.id.as_bytes()[..2].try_into().unwrap());
+    let mut sent = false;
+    let mut motion_uncertain = false;
+    loop {
+        if *cancel.borrow() || *shutdown.borrow() {
+            break;
+        }
+        tokio::select! {
+            biased;
+            _ = explicit_stop.changed() => break,
+            _ = cancel.changed() => break,
+            _ = shutdown.changed() => break,
+            now = tick.tick() => {
+                let instant = Instant::now();
+                if instant.duration_since(started) >= MAX_HOLD || !healthy(&app, &robot, epoch) { break; }
+                let intent = *lease.intent.lock().unwrap();
+                let Some(intent) = intent else {
+                    if instant.duration_since(started) >= HEARTBEAT { break; }
+                    continue;
+                };
+                if instant.duration_since(intent.updated) >= HEARTBEAT { break; }
+                if now < next { continue; }
+                next = instant + Duration::from_millis(REMOTE_REPEAT_MS);
+                sent = true;
+                let move_step = remote_move(intent.direction.motion(), false, nonce);
+                nonce = nonce.wrapping_add(1);
+                let acknowledged = tokio::time::timeout(Duration::from_millis(1500), commands::send_once(&robot, &move_step))
+                    .await.ok().and_then(Result::ok).flatten() == Some(0);
+                if !acknowledged { motion_uncertain = true; break; }
+            }
+        }
+    }
+    lease.cancel.send_replace(true);
+    let outcome = if sent {
+        let stop = remote_move(RemoteMove::STOP, false, nonce);
+        if tokio::time::timeout(Duration::from_secs(3), commands::send_once(&robot, &stop))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .flatten()
+            == Some(0)
+            && !motion_uncertain
+        {
+            "stopAcknowledged"
+        } else {
+            "uncertain"
+        }
+    } else {
+        "noMovement"
+    };
+    *app.drive.last.lock().unwrap() = Some((lease.id, outcome));
+    *app.drive.active.lock().unwrap() = None;
+    drop(gate);
+    lease.outcome.send_replace(Some(outcome));
+}
+
+async fn wait_for_stop(lease: &Lease) -> &'static str {
+    let mut outcome = lease.outcome.subscribe();
+    outcome
+        .wait_for(|state| state.is_some())
+        .await
+        .ok()
+        .and_then(|state| *state)
+        .unwrap_or("uncertain")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancelled_lease_refuses_late_heartbeats_and_accepts_only_same_direction() {
+        let now = Instant::now();
+        let lease = Lease {
+            id: Uuid::nil(),
+            started: now,
+            intent: Mutex::new(None),
+            cancel: watch::channel(false).0,
+            outcome: watch::channel(None).0,
+        };
+        assert!(lease.hold(1, Direction::Left, now));
+        assert!(!lease.hold(1, Direction::Left, now));
+        assert!(!lease.hold(2, Direction::Right, now));
+        assert!(lease.hold(2, Direction::Left, now));
+        assert!(!lease.hold(3, Direction::Left, now + HEARTBEAT));
+        lease.cancel.send_replace(true);
+        assert!(!lease.hold(3, Direction::Left, now));
+    }
+}

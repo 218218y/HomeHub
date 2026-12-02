@@ -25,6 +25,7 @@ import { useLiveMap } from './useLiveMap';
 import { ApiError, isReceipt, isSnapshot, mount, prefix, read, readReceipt } from './api';
 import { CommandJournal } from './CommandJournal';
 import { CameraDiagnostics } from './CameraDiagnostics';
+import { ManualDrive } from './ManualDrive';
 import { HardwareValidation } from './HardwareValidation';
 import { RoomProfiles } from './RoomProfiles';
 import { DashboardResize, readDashboardWidth } from './DashboardResize';
@@ -645,6 +646,7 @@ export function App() {
               save={setting => command({ kind: 'setting', setting })}/>
             <div className="secondary-content">
             <section className="panel detail"><h2>{t('deviceSettings')}</h2>
+              {!demo && deviceId && csrf && <ManualDrive key={deviceId} device={deviceId} csrf={csrf} online={connection === 'online' && !streamLost} lang={lang}/>}
               {devices.length > 1 && <label className="device-picker">
                 <span>{t('switchRobot')}</span>
                 <select value={demo ? '' : realState.device?.id ?? ''} disabled={authBusy || pending || stopping || !available || !csrf}

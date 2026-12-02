@@ -1582,6 +1582,21 @@ pub(crate) async fn send_once(robot: &Robot, command: &Command) -> anyhow::Resul
     }
 }
 
+pub(crate) async fn drive_qualification_ready(robot: &Robot) -> anyhow::Result<bool> {
+    let mut properties = ACTIVITY.to_vec();
+    properties.extend([PropId::new(2, 2), PropId::new(3, 1)]);
+    let status = fresh(robot, &properties).await?;
+    Ok(phase(&status) == "idle" && drive_status_safe(robot, &status))
+}
+
+pub(crate) fn drive_status_safe(robot: &Robot, status: &Status) -> bool {
+    (phase(status) == "idle" || status.state.and_then(|state| state.known()) == Some(State::RemoteControl))
+        && !active_work(status)
+        && status.battery.is_some_and(|value| value >= 20)
+        && status.charging.and_then(|value| value.known()) != Some(ChargingStatus::Charging)
+        && visible_faults(status, &robot.cloud_link().device.model, true).is_empty()
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum Verification {
     Passed,
