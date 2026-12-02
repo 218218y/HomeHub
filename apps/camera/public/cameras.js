@@ -39,6 +39,8 @@ let pageActive = true;
 let queueTimer;
 let lastStreamStart = -Infinity;
 let catalogReadyMs;
+let firstLiveFrameMs;
+let allStreams;
 let modulePromise;
 let moduleAttempt = 0;
 let archiveGroup;
@@ -298,12 +300,20 @@ function playbackMetrics(camera) {
   const ranges = video?.buffered;
   const edge = ranges?.length ? ranges.end(ranges.length - 1) : null;
   const quality = video?.getVideoPlaybackQuality?.();
-  const stalledMs = attempt.stalledSince === null ? 0 : Math.round(performance.now() - attempt.stalledSince);
-  const { path, queueMs, firstFrameMs, freezeCount, freezeMs, reason, attempts } = attempt;
-  return { path, queueMs, firstFrameMs, freezeCount, freezeMs: freezeMs + stalledMs, reason, attempts,
+  const now = performance.now();
+  const elapsed = since => since === null ? 0 : Math.round(Math.max(0, now - since));
+  const { path, queueMs, firstFrameMs, freezeCount, freezeMs, watchMs, reason, attempts } = attempt;
+  return { path, queueMs, firstFrameMs, freezeCount, freezeMs: freezeMs + elapsed(attempt.stalledSince), reason, attempts,
+    watchMs: watchMs + elapsed(attempt.playingSince), stalledMedia: attempt.stalledMedia,
     ...player?.metrics, bufferedWindowMs: edge === null ? null : Math.round((edge - ranges.start(0)) * 1000),
     bufferLagMs: edge === null ? null : Math.max(0, Math.round((edge - video.currentTime) * 1000)),
     droppedFrames: quality?.droppedVideoFrames ?? null };
+}
+
+function finishWatching(attempt, now) {
+  if (!attempt || attempt.playingSince === null) return;
+  attempt.watchMs += Math.round(Math.max(0, (now ?? performance.now()) - attempt.playingSince));
+  attempt.playingSince = null;
 }
 
 function finishFreeze(attempt, now) {
@@ -312,9 +322,21 @@ function finishFreeze(attempt, now) {
   attempt.stalledSince = null;
 }
 
+function addPlaybackTotals(totals, attempt) {
+  if (!attempt) return;
+  totals.watchMs += attempt.watchMs;
+  totals.freezeMs += attempt.freezeMs;
+  totals.freezeCount += attempt.freezeCount;
+  totals.peakPendingBytes = Math.max(totals.peakPendingBytes, attempt.peakPendingBytes ?? 0);
+  if (attempt.reason) totals.failures[attempt.reason] = (totals.failures[attempt.reason] ?? 0) + 1;
+}
+
 function clearPlayback(camera, preserveSound = false) {
   const player = camera.player;
-  if (player && camera.attempt) camera.lastPlayback = playbackMetrics(camera);
+  if (player && camera.attempt) {
+    camera.lastPlayback = playbackMetrics(camera);
+    addPlaybackTotals(camera.playbackTotals, camera.lastPlayback);
+  }
   camera.player = null;
   camera.native = false;
   camera.archivePaused = false;
@@ -492,9 +514,14 @@ async function mountPlayback(camera) {
     if (!Mse) await loadPlayer();
     if (devices.get(camera.id) !== camera || !canStartPlayback(camera) || native !== usesNative(camera)) return;
     const startedAt = performance.now();
-    const attempt = camera.attempt = { path: native ? 'xiaomi-mse' : Mse ? 'go2rtc-mse' : 'go2rtc-webrtc',
+    const path = native ? 'xiaomi-mse' : Mse ? 'go2rtc-mse' : 'go2rtc-webrtc';
+    const previous = camera.attempt;
+    const totals = camera.playbackTotals ??= { watchMs: 0, freezeMs: 0, freezeCount: 0, peakPendingBytes: 0, engineChanges: 0, failures: {} };
+    if (previous && previous.path.startsWith('xiaomi') !== native) totals.engineChanges++;
+    const attempt = camera.attempt = { path,
       queueMs: queuedAt === undefined ? null : Math.round(startedAt - queuedAt),
-      attempts: (camera.attempt?.attempts ?? 0) + 1, firstFrameMs: null, freezeCount: 0, freezeMs: 0, stalledSince: null, reason: null };
+      attempts: (previous?.attempts ?? 0) + 1, firstFrameMs: null, freezeCount: 0, freezeMs: 0, stalledSince: null,
+      watchMs: 0, playingSince: null, stalledMedia: null, reason: null };
     const url = mount + '/stream?id=' + camera.id + (native ? '&engine=xiaomi&view=' + camera.owner : '');
     const recover = failure => recoverPlayback(camera, player, failure);
     const player = camera.player = Mse
@@ -519,6 +546,8 @@ async function mountPlayback(camera) {
       if (camera.player !== player || !camera.live) return;
       attempt.freezeCount++;
       attempt.stalledSince = lastFrame;
+      attempt.stalledMedia = player.mediaAfter?.(lastFrame) ?? null;
+      finishWatching(attempt, lastFrame);
       clearTimeout(camera.stableTimer);
       camera.stableTimer = undefined;
       camera.live = false;
@@ -531,6 +560,13 @@ async function mountPlayback(camera) {
       if (camera.player !== player) return;
       const now = performance.now();
       attempt.firstFrameMs ??= Math.round(now - startedAt);
+      attempt.playingSince ??= now;
+      firstLiveFrameMs ??= Math.round(now);
+      if (!allStreams?.cancelled && allStreams?.remaining.delete(camera.id)) {
+        const elapsed = Math.round(now - allStreams.startedAt);
+        allStreams.firstMs ??= elapsed;
+        if (!allStreams.remaining.size) allStreams.allMs = elapsed;
+      }
       finishFreeze(attempt, now);
       camera.preview?.remove();
       camera.preview = undefined;
@@ -580,8 +616,11 @@ function reconcile() {
   for (const camera of devices.values()) {
     if (camera.player && (!camera.wanted || !pageActive)) clearPlayback(camera);
     else {
-      const displayed = isDisplayed(camera);
-      if (!displayed || camera.archivePaused) finishFreeze(camera.attempt);
+      const displayed = isDisplayed(camera) && !camera.archivePaused;
+      if (!displayed) {
+        finishFreeze(camera.attempt);
+        finishWatching(camera.attempt);
+      }
       else if (!camera.displayed) {
         if (camera.stalled && camera.attempt) camera.attempt.stalledSince = performance.now();
         if (camera.live) {
@@ -615,6 +654,7 @@ function reconcile() {
 }
 
 function setWanted(camera, wanted, retry = false) {
+  if (!wanted && allStreams?.remaining.has(camera.id)) allStreams.cancelled = true;
   if (wanted !== camera.wanted || retry) {
     camera.locating?.abort();
     camera.locating = undefined;
@@ -1171,8 +1211,11 @@ byId('save-playback-report').addEventListener('click', async event => {
   const channels = order.flatMap((id, index) => {
     const camera = devices.get(id);
     const metrics = camera.player ? playbackMetrics(camera) : camera.lastPlayback;
-    return metrics ? [{ slot: index + 1, active: Boolean(camera.player), ...metrics,
-      previousAttempt: camera.player ? camera.lastPlayback ?? null : null }] : [];
+    if (!metrics) return [];
+    const totals = { ...camera.playbackTotals, failures: { ...camera.playbackTotals.failures } };
+    if (camera.player) addPlaybackTotals(totals, metrics);
+    return [{ slot: index + 1, active: Boolean(camera.player), ...metrics, totals,
+      previousAttempt: camera.player ? camera.lastPlayback ?? null : null }];
   });
   const button = event.currentTarget;
   button.disabled = true;
@@ -1181,7 +1224,10 @@ byId('save-playback-report').addEventListener('click', async event => {
       .then(response => response.ok ? response.json() : null)
       .then(health => /^v?\d+(?:\.\d+){1,3}$/.test(health?.go2rtc?.version ?? '') ? health.go2rtc.version : null)
       .catch(() => null);
-    const report = { schemaVersion: 1, go2rtcVersion, catalogReadyMs, activePlayers: channels.filter(channel => channel.active).length, channels };
+    const batch = allStreams ? { firstMs: allStreams.firstMs, allMs: allStreams.allMs, requested: allStreams.requested,
+      presented: allStreams.requested - allStreams.remaining.size, cancelled: allStreams.cancelled } : null;
+    const report = { schemaVersion: 2, go2rtcVersion, catalogReadyMs, firstLiveFrameMs, batch,
+      activePlayers: channels.filter(channel => channel.active).length, channels };
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }));
     link.download = 'homehub-camera-playback.json';
@@ -1204,6 +1250,9 @@ byId('reorder').addEventListener('click', event => {
 });
 byId('start-all').addEventListener('click', () => {
   if (focusId) setFocus(undefined);
+  const remaining = new Set(order.filter(id => !devices.get(id).live));
+  allStreams = { startedAt: performance.now(), requested: order.length, remaining, cancelled: false,
+    firstMs: remaining.size === order.length ? null : 0, allMs: remaining.size ? null : 0 };
   for (const camera of devices.values()) setWanted(camera, true);
   if (preferences.resumeSelection) savePreferences();
   reconcile();
@@ -1258,6 +1307,7 @@ document.addEventListener('keydown', event => {
 });
 window.addEventListener('pagehide', () => {
   pageActive = false;
+  if (allStreams?.remaining.size) allStreams.cancelled = true;
   clearTimeout(hiddenTimer);
   clearTimeout(catalogRetry);
   catalogRetry = undefined;

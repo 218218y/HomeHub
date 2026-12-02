@@ -88,6 +88,7 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
   let pendingBytes = 0;
   let retryBatch;
   const startedAt = performance.now();
+  let latestMediaAt;
   const metrics = { connectionMs: null, firstMediaMs: null, mimeType: null, peakPendingBytes: 0 };
   const margin = direct ? 0.24 : liveMargin;
   const webkit = /AppleWebKit/.test(window.navigator?.userAgent ?? '') && !/(Chrome|Chromium|Edg|OPR)/.test(window.navigator?.userAgent ?? '');
@@ -234,7 +235,8 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
     const chunk = data instanceof Uint8Array ? data : new Uint8Array(data);
     if (!chunk.byteLength) return;
     if (!sourceBuffer || pendingBytes + chunk.byteLength > maxPendingBytes) return fail('mediaBuffer');
-    metrics.firstMediaMs ??= Math.round(performance.now() - startedAt);
+    latestMediaAt = performance.now();
+    metrics.firstMediaMs ??= Math.round(latestMediaAt - startedAt);
     pending.push(chunk);
     pendingBytes += chunk.byteLength;
     if (pendingBytes > metrics.peakPendingBytes) metrics.peakPendingBytes = pendingBytes;
@@ -290,6 +292,7 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
   return {
     video,
     metrics,
+    mediaAfter(time) { return latestMediaAt > time; },
     ondisconnect,
     resume() {
       if (closed) return;

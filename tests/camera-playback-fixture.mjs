@@ -165,7 +165,10 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds) {
   await page.locator('#save-playback-report').click();
   const report = JSON.parse(await readFile(await (await download).path(), 'utf8'));
   assert.equal(report.go2rtcVersion, '1.10.0');
+  assert.equal(report.schemaVersion, 2);
   assert.equal(report.activePlayers, allIds.length);
+  assert.equal(report.batch.presented, allIds.length);
+  assert.ok(report.batch.allMs >= report.batch.firstMs);
   const direct = report.channels.find(channel => channel.path === 'xiaomi-mse');
   assert.ok(direct.firstFrameMs >= 0 && direct.queueMs >= 0);
   assert.ok(report.channels.every(channel => !('id' in channel || 'name' in channel || 'url' in channel)));
@@ -183,6 +186,15 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds) {
   await frozen.waitForElementState('hidden', { timeout: 11000 });
   await live(peerId, 'go2rtc');
   assert.equal(await same(tile, steady), true);
+  await page.locator('.view-settings summary').click();
+  const recoveryDownload = page.waitForEvent('download');
+  await page.locator('#save-playback-report').click();
+  const recoveredReport = JSON.parse(await readFile(await (await recoveryDownload).path(), 'utf8'));
+  const recovered = recoveredReport.channels.find(channel => channel.totals.failures.playbackStalled === 1);
+  assert.equal(recovered.previousAttempt.reason, 'playbackStalled');
+  assert.equal(recovered.totals.freezeCount, 1);
+  assert.ok(recovered.totals.watchMs > 0 && recovered.totals.freezeMs > 0);
+  await page.locator('.view-settings summary').click();
   // Leave the streams active: the caller tests the recordings navigation.
 
 }
