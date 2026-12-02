@@ -151,12 +151,14 @@ test('a bounded scan is sampled playback and cannot authorize continuation', () 
   const scan = { version: 1, requestedSpeed: 4, pacing: 'source-gop', audio: 'muted',
     firstSourceMs: 10, lastSourceMs: 59970, skippedSourceMs: 20000,
     spans: [{ sourceMs: 10, presentationMs: 10 }, { sourceMs: 45000, presentationMs: 25000 }],
-    stop: 'verified-window-boundary' };
+    stop: 'verified-window-boundary', observedMs: 62000 };
   const window = { ...sampleWindow, scan: 4 };
   const result = { terminal: 'complete', next: null, receipt: completeReceipt({ speed: 4, scan }) };
   assert.equal(sourceCompletion(result, window), 'source-scan-ended');
   assert.equal(nextRecording(result, window), null);
   assert.equal(sourceCompletion({ ...result, receipt: { ...result.receipt, scan: { ...scan, skippedSourceMs: 1 } } },
+    window), 'invalid-coverage');
+  assert.equal(sourceCompletion({ ...result, receipt: { ...result.receipt, scan: { ...scan, observedMs: 59000 } } },
     window), 'invalid-coverage');
 });
 

@@ -178,7 +178,8 @@ export function sourceAssessment(outcome, window) {
   if (!report) return result('missing-receipt', 'missing-source-receipt');
   if (window.scan === 4) {
     return report.speed === 4 && report.start === start && report.reason === 'finished' && outcome.next === null &&
-      evidence.scan?.stop === 'verified-window-boundary' && evidence.scan.spans.length > 1
+      evidence.scan?.stop === 'verified-window-boundary' && evidence.scan.observedMs >= durationMs &&
+      evidence.scan.spans.length > 1
       ? result('source-scan-ended', 'sampled-window-ended') : result('invalid-coverage', 'unverified-scan-receipt');
   }
   if (!epochs || epochs.some(point => point.sourceMs >= durationMs)) return result('invalid-epoch-map', 'invalid-epoch-map');

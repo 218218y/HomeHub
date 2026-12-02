@@ -38,6 +38,7 @@ type sessionCommand struct {
 	NativeWindow      bool              `json:"nativeWindow,omitempty"`
 	LongNative        bool              `json:"longNative,omitempty"`
 	ScanFour          bool              `json:"scanFour,omitempty"`
+	ScanBoundary      *recordings.Clip  `json:"scanBoundary,omitempty"`
 	Coverage          bool              `json:"coverage,omitempty"`
 	Epochs            bool              `json:"epochs,omitempty"`
 	NormalizeMedia    bool              `json:"normalizeMedia,omitempty"`
@@ -954,7 +955,7 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 			current.mux.runEnd = end
 			current.mux.scanFour = true
 			current.mux.source = &sourceArchiveMux{keepCoTimed: true}
-			current.scanFour = &archiveScanFour{clips: scanClips, receipt: archiveScanReceipt{
+			current.scanFour = &archiveScanFour{clips: scanClips, boundary: cmd.ScanBoundary, receipt: archiveScanReceipt{
 				Version: 1, RequestedSpeed: 4, Pacing: "source-gop", Audio: "muted",
 			}}
 			current.expires = time.Now().Add(7 * time.Second)

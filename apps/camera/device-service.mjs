@@ -505,6 +505,9 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
           if (owner) currentSession(target, session, id, owner);
           const capture = speed === 1 && !continuous && !offset && !files.get(key) ? await files.begin(key) : null;
           const run = continuous ? archiveRun(index, clip, longNative ? 660 : 300) : null;
+          const scanBoundary = scanFour && run && !index.stale
+            ? index.ordered.find(entry => entry.start === run.end)
+            : undefined;
           let report;
           let received = false;
           try {
@@ -519,7 +522,7 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
               process.env.CAMERA_ARCHIVE_HLC7_NATIVE_WINDOW === '1';
             const normalizeMedia = nativeWindow && process.env.CAMERA_ARCHIVE_HLC7_MEDIA_VALIDATION === '1';
             const continuation = await readClip(target, id, owner, session, clip, {
-              offset, speed, following: run?.following, ...(scanFour && { scanFour: true }), ...(sourceClock && { sourceClock,
+              offset, speed, following: run?.following, ...(scanFour && { scanFour: true, scanBoundary }), ...(sourceClock && { sourceClock,
                 hlc7OpenEnded: openEnded, hlc7StayInArchive: stayInArchive, nativeWindow,
                 normalizeMedia, coverage: Boolean(companion), epochs: Boolean(companion && normalizeMedia && process.env.CAMERA_ARCHIVE_HLC7_EPOCHS === '1'), ...(longNative && { longNative: true }),
               }),

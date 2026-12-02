@@ -23,6 +23,7 @@ type archiveScanReceipt struct {
 
 type archiveScanFour struct {
 	clips        []recordings.Clip
+	boundary     *recordings.Clip
 	clip         int
 	wire         videoCursor
 	presentation int64
@@ -75,7 +76,11 @@ func (r *sessionRecording) acceptScanFour(out mediaOutput, frame *stream.Frame, 
 		return stop("sequence-or-clock-discontinuity")
 	}
 	if atBoundary && nextClip == len(s.clips) {
-		if frame.PTS <= clip.End()*1000+1500 {
+		// This frame is never emitted. An indexed successor and an
+		// independent picture identify a finite scan's terminal boundary.
+		beyond := s.boundary
+		if beyond != nil && beyond.Start == clip.End() && beyond.End() <= now.Add(-15*time.Minute).Unix() &&
+			frame.PTS < beyond.End()*1000 && archiveReplayIDR(frame) {
 			return stop("verified-window-boundary")
 		}
 		return stop("scan-outside-window")

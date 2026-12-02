@@ -198,4 +198,12 @@ func TestScanFourSamplesNextIndexedClipWithoutAcceleratingItsGOP(t *testing.T) {
 	if !r.acceptScanFour(out, video(122007, 5, false), now) || r.scanFour.receipt.Stop != "scan-omission-without-idr" {
 		t.Fatalf("displayed an unverified transition: %+v", r.scanFour.receipt)
 	}
+	if r.acceptScanFour(out, video(122007, 5, true), now) {
+		t.Fatalf("verified next clip stopped the scan: %+v", r.scanFour.receipt)
+	}
+	r.scanFour.boundary = &recordings.Clip{Start: origin/1000 + 180, Duration: 60}
+	if !r.acceptScanFour(out, video(181669, 6, true), now) ||
+		r.scanFour.receipt.Stop != "verified-window-boundary" || r.scanFour.receipt.LastSourceMs != 122007 {
+		t.Fatalf("the indexed boundary was not recognized or entered the stream: %+v", r.scanFour.receipt)
+	}
 }
