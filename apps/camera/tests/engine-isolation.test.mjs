@@ -121,6 +121,19 @@ test('native catalog and device operations survive a stopped engine and refuse a
   assert.match(await directResponse(origin, native.id), /cameraInUse/);
   assert.match(await directResponse(origin, native.id, ticket), /profileSignIn/);
   assert.match(await directResponse(origin, native.id, ticket), /cameraInUse/);
+  for (let cycle = 0; cycle < 50; cycle++) {
+    const proposed = await reserve({ tab, owner: view });
+    assert.equal(proposed.status, 200);
+    const { ticket: current } = await proposed.json();
+    assert.notEqual(current, ticket);
+    if (cycle % 2) {
+      assert.equal((await reserve({ tab, owner: view, release: current })).status, 200);
+      assert.match(await directResponse(origin, native.id, current), /cameraInUse/);
+    } else {
+      assert.match(await directResponse(origin, native.id, current), /profileSignIn/);
+    }
+  }
+  assert.equal((await json('/health')).device.controlReservations, 0);
 
   activeProducer = true;
   assert.match(await directResponse(origin, native.id), /cameraInUse/);
