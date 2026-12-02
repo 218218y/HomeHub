@@ -206,6 +206,23 @@ fn config(vault: Arc<Vault>) -> CloudConfig {
     .with_token_store(vault)
 }
 
+pub(super) async fn qualification_robot(data: &std::path::Path, expected_model: &str) -> anyhow::Result<dreame::Robot> {
+    use dreame_cloud::TokenStore;
+    let selected = std::fs::read_to_string(data.join("device"))?.parse::<Uuid>()?;
+    let location = data.join("session.dpapi");
+    let saved = Vault::new(location.clone()).read()
+        .map_err(|_| anyhow::anyhow!("the current Dreame account is unavailable"))?;
+    // Store any token refresh in memory. This process cannot replace or clear the live vault.
+    let staged = Arc::new(Vault::staged(location));
+    staged.save(&saved);
+    let client = Arc::new(CloudClient::from_store(config(staged)).await?);
+    let namespace = Uuid::from_u128(0xf9312d98_8988_43da_a394_ec51e2870251);
+    let device = client.list_devices().await?.into_iter().find(|device| device.model == expected_model
+        && Uuid::new_v5(&namespace, device.did.as_bytes()) == selected)
+        .ok_or_else(|| anyhow::anyhow!("the selected model does not match the qualification"))?;
+    Ok(dreame::Robot::cloud(client, device))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Credentials {

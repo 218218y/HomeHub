@@ -432,3 +432,6 @@ th, td { text-align: start; padding: 9px; border-bottom: 1px solid var(--line); 
   .history-record-button { font-size: 12px; white-space: normal; text-align: start; }
   .history-records th, .history-records td { padding-inline: 4px; font-size: 12px; }
 }
+.manual-drive-pad { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
+.manual-drive-pad .secondary-button { min-height: 3rem; justify-content: center; touch-action: none; }
+.manual-drive-stop { grid-column: 1 / -1; }
