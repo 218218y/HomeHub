@@ -4,6 +4,13 @@ import { readFile } from 'node:fs/promises';
 // Real browser/video DOM and frame callbacks, but no physical camera or network
 // decoder. The transport factory is the only replaced module export.
 export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sharedIds) {
+  await page.route(url => url.pathname === `${mount}/api/devices/${id}/control`, route => {
+    const { tab, owner, release } = route.request().postDataJSON();
+    assert.match(tab, /^[a-f0-9-]{36}$/);
+    assert.match(owner, /^[a-f0-9-]{36}$/);
+    assert.equal(route.request().headers()['x-camera-action'], 'control');
+    return route.fulfill({ json: release ? {} : { ticket: 'a'.repeat(48) } });
+  });
   await page.route(url => url.pathname === `${mount}/assets/mse-player.js` && !url.search, route => route.fulfill({
     contentType: 'text/javascript', body: `
       export { observeLiveFrames } from './mse-player.js?real=1';

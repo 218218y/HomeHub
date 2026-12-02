@@ -494,6 +494,8 @@ test('the Camera React shell preserves the live workspace, recording navigation 
     }
   });
   const directRequests = [];
+  await page.route(url => url.pathname === `${mount}/api/devices/${deviceId}/control`, route =>
+    route.fulfill({ json: { ticket: 'b'.repeat(48) } }));
   page.on('request', request => {
     if (new URL(request.url()).pathname === `${mount}/api/devices/${deviceId}/session`) directRequests.push(request);
   });

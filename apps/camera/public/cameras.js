@@ -29,6 +29,8 @@ const preferences = readPreferences();
 let order = [];
 let focusId;
 let focusControls = false;
+let focusRequest;
+const liveTab = crypto.randomUUID();
 let soundId;
 let dragId;
 let fullscreenId;
@@ -131,9 +133,9 @@ function wantsNative(camera) {
   return preferences.engine === 'xiaomi' || (focusControls && focusId === camera.id);
 }
 
-function engineChoice(camera) {
+function engineChoice(camera, control = focusControls && focusId === camera.id) {
   return liveEngine({
-    preference: preferences.engine, control: focusControls && focusId === camera.id,
+    preference: preferences.engine, control,
     supported: inventoryAvailable ? Boolean(camera.features?.direct && (window.ManagedMediaSource || window.MediaSource)) : undefined,
     shared: [...devices.values()].some(other => other !== camera && samePhysical(camera, other)),
     go2rtcAvailable: camera.go2rtcAvailable,
@@ -520,6 +522,51 @@ function loadPlayer() {
   return modulePromise;
 }
 
+function handoffRequired(camera) {
+  return camera.features?.move && engineChoice(camera, false).engine === 'go2rtc';
+}
+
+async function controlTicket(camera, signal, release) {
+  const response = await checked(fetch(mount + '/api/devices/' + camera.id + '/control', {
+    method: 'POST', headers: { 'X-Camera-Action': 'control', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tab: liveTab, owner: camera.owner, ...(release && { release }) }),
+    signal, keepalive: Boolean(release),
+  }));
+  return (await response.json()).ticket;
+}
+
+function releaseControl(camera, ticket = camera?.controlTicket) {
+  if (!ticket) return;
+  camera.controlTicket = undefined;
+  void controlTicket(camera, undefined, ticket).catch(() => {});
+}
+
+async function requestFocus(id, controls = true) {
+  focusRequest?.abort();
+  const camera = devices.get(id);
+  if (!camera || !controls || !handoffRequired(camera) || (camera.native && camera.live)) {
+    setFocus(id, controls);
+    return;
+  }
+  const controller = focusRequest = new AbortController();
+  try {
+    const ticket = await controlTicket(camera, AbortSignal.any([controller.signal, AbortSignal.timeout(7500)]));
+    if (controller.signal.aborted || !pageActive || devices.get(id) !== camera) {
+      releaseControl(camera, ticket);
+      return;
+    }
+    camera.controlTicket = ticket;
+    setFocus(id, controls);
+  } catch {
+    if (!controller.signal.aborted) {
+      camera.error = 'המצלמה בשימוש או שלא התקבלה הרשאה לשליטה. אפשר לנסות שוב לאחר השחרור.';
+      updateTile(camera);
+    }
+  } finally {
+    if (focusRequest === controller) focusRequest = undefined;
+  }
+}
+
 async function mountPlayback(camera) {
   const queuedAt = camera.queuedAt;
   camera.mounting = true;
@@ -534,6 +581,26 @@ async function mountPlayback(camera) {
     }
     if (!Mse) await loadPlayer();
     if (devices.get(camera.id) !== camera || !canStartPlayback(camera) || native !== usesNative(camera)) return;
+    let ticket = camera.controlTicket;
+    if (native && focusControls && focusId === camera.id && handoffRequired(camera) && !ticket) {
+      const controller = camera.controlOpening = new AbortController();
+      try { ticket = await controlTicket(camera, AbortSignal.any([controller.signal, AbortSignal.timeout(7500)])); }
+      catch {
+        if (!controller.signal.aborted && camera.wanted && focusId === camera.id) {
+          camera.error = 'ממתין לשחרור החיבור לצורך שליטה.';
+          retryAfter(camera, 3000);
+          updateTile(camera);
+        }
+        return;
+      } finally {
+        camera.controlOpening = undefined;
+      }
+    }
+    if (devices.get(camera.id) !== camera || !canStartPlayback(camera) || native !== usesNative(camera)) {
+      releaseControl(camera, ticket);
+      return;
+    }
+    camera.controlTicket = undefined;
     const startedAt = performance.now();
     const path = native ? 'xiaomi-mse' : Mse ? 'go2rtc-mse' : 'go2rtc-webrtc';
     const previous = camera.attempt;
@@ -543,7 +610,8 @@ async function mountPlayback(camera) {
       queueMs: queuedAt === undefined ? null : Math.round(startedAt - queuedAt),
       attempts: (previous?.attempts ?? 0) + 1, firstFrameMs: null, freezeCount: 0, freezeMs: 0, stalledSince: null,
       watchMs: 0, playingSince: null, stalledMedia: null, reason: null };
-    const url = mount + '/stream?id=' + camera.id + (native ? '&engine=xiaomi&view=' + camera.owner : '');
+    const url = mount + '/stream?id=' + camera.id + (native
+      ? '&engine=xiaomi&view=' + camera.owner + (ticket ? '&control=' + ticket : '') : '&tab=' + liveTab);
     const recover = failure => recoverPlayback(camera, player, failure);
     const player = camera.player = Mse
       ? createMsePlayer(Mse, camera.layer, url, () => isDisplayed(camera), recover, native)
@@ -676,6 +744,7 @@ function reconcile() {
 
 function setWanted(camera, wanted, retry = false) {
   if (!wanted && allStreams?.remaining.has(camera.id)) allStreams.cancelled = true;
+  if (!wanted) { camera.controlOpening?.abort(); releaseControl(camera); }
   if (wanted !== camera.wanted || retry) {
     camera.locating?.abort();
     camera.locating = undefined;
@@ -702,6 +771,10 @@ function setWanted(camera, wanted, retry = false) {
 function setFocus(id, controls = true) {
   const previous = focusId;
   const leaving = devices.get(previous);
+  if (previous !== id || !controls) {
+    releaseControl(leaving);
+    leaving?.controlOpening?.abort();
+  }
   if (previous !== id && leaving?.focusAutoplay) {
     leaving.focusAutoplay = false;
     setWanted(leaving, false);
@@ -905,7 +978,7 @@ function buildCard(id, name, layoutId, presentation) {
     updateTile(camera);
   });
   buttons.focus.addEventListener('click', () => {
-    setFocus(id, true);
+    void requestFocus(id, true);
     if (document.fullscreenElement === camera.card) {
       void document.exitFullscreen().then(() => byId('leave-focus').focus({ preventScroll: true }), () => {});
     }
@@ -1342,6 +1415,7 @@ byId('reorder').addEventListener('click', event => {
   renderOrder();
 });
 byId('start-all').addEventListener('click', () => {
+  focusRequest?.abort();
   if (focusId) setFocus(undefined);
   const eligible = order.filter(id => engineChoice(devices.get(id)).available);
   const remaining = new Set(eligible.filter(id => !devices.get(id).live));
@@ -1352,6 +1426,7 @@ byId('start-all').addEventListener('click', () => {
   reconcile();
 });
 byId('stop-all').addEventListener('click', () => {
+  focusRequest?.abort();
   for (const camera of devices.values()) {
     camera.focusAutoplay = false;
     setWanted(camera, false);
@@ -1359,9 +1434,9 @@ byId('stop-all').addEventListener('click', () => {
   if (preferences.resumeSelection) savePreferences();
   reconcile();
 });
-byId('leave-focus').addEventListener('click', () => setFocus(undefined));
-byId('focus-previous').addEventListener('click', () => setFocus(order[order.indexOf(focusId) - 1], focusControls));
-byId('focus-next').addEventListener('click', () => setFocus(order[order.indexOf(focusId) + 1], focusControls));
+byId('leave-focus').addEventListener('click', () => { focusRequest?.abort(); setFocus(undefined); });
+byId('focus-previous').addEventListener('click', () => void requestFocus(order[order.indexOf(focusId) - 1], focusControls));
+byId('focus-next').addEventListener('click', () => void requestFocus(order[order.indexOf(focusId) + 1], focusControls));
 byId('retry-direct').addEventListener('click', () => {
   const camera = devices.get(focusId);
   if (!camera) return;
@@ -1400,6 +1475,11 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !event.defaultPrevented && focusId && !fullscreenId && !archive.active) setFocus(undefined);
 });
 window.addEventListener('pagehide', () => {
+  focusRequest?.abort();
+  for (const camera of devices.values()) {
+    camera.controlOpening?.abort();
+    releaseControl(camera);
+  }
   pageActive = false;
   if (allStreams?.remaining.size) allStreams.cancelled = true;
   clearTimeout(hiddenTimer);
