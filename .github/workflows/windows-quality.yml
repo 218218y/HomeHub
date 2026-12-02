@@ -66,6 +66,13 @@ jobs:
           node ./platform/build-evidence.mjs --test-report "${{ runner.temp }}/homehub-platform.json" platform
       - name: Hub syntax, types and frontend bundle
         run: ./scripts/Test.ps1 -Component hub
+      - name: Compile the optional LibVLC archive laboratory
+        run: |
+          $source = Join-Path $env:RUNNER_TEMP vlc-3.0.24.tar.xz
+          Invoke-WebRequest 'https://downloads.videolan.org/videolan/vlc/3.0.24/vlc-3.0.24.tar.xz' -TimeoutSec 90 -OutFile $source
+          ./windows/archive-player/Build.ps1 -CompileOnly -SourceArchive $source -OutputDirectory "$env:RUNNER_TEMP/archive-player"
+          node --check ./windows/archive-player/measure.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Lighting, Switcher and Camera browser contracts
         run: |
           npm.cmd --prefix apps/dreame ci --ignore-scripts --no-audit --no-fund
