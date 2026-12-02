@@ -1,9 +1,30 @@
 import { randomUUID } from 'node:crypto';
+import { get } from 'node:http';
 
 const maxFrame = 4 * 1024 * 1024;
 
 function incomplete() {
   return new Error('The camera sent an incomplete archive stream.');
+}
+
+// Unlike the media response, Camera Hub's review lease sends only headers
+// and intentionally stays quiet. fetch's inter-chunk deadline is therefore
+// the wrong lifetime for this socket. Bound setup and tie ownership to abort.
+export function openReviewLease(url, signal, openTimeoutMs = 18_000) {
+  return new Promise((resolve, reject) => {
+    const request = get(url, { signal, agent: false }, response => {
+      clearTimeout(timeout);
+      if (response.statusCode !== 200) {
+        response.destroy();
+        reject(new Error('Camera Hub rejected the review session (' + response.statusCode + ').'));
+        return;
+      }
+      resolve(response);
+    });
+    const timeout = setTimeout(() => request.destroy(new Error('Camera Hub did not open the review session.')), openTimeoutMs).unref();
+    request.once('error', reject);
+    request.once('close', () => clearTimeout(timeout));
+  });
 }
 
 // Yield only media from Camera Hub's framed archive response. A transport EOF
@@ -78,13 +99,17 @@ export async function openRecording({ port, channel, at, signal, longToken }) {
   const active = AbortSignal.any([signal, consumer.signal]);
   const owner = randomUUID();
   const device = '/api/devices/' + id;
+  const outcome = { inputBytes: 0, terminal: null, next: null, receipt: null, leaseEnded: null };
   try {
-    const session = await request(device + '/session?mode=archive&view=' + owner, active);
+    const session = await openReviewLease(origin + device + '/session?mode=archive&view=' + owner, active);
     // This request remains open while the same owner queries and plays the card.
     const closed = (async () => {
-      try { for await (const _ of session.body) { /* The archive session has no media payload. */ } }
+      try { for await (const _ of session) { /* The archive session has no media payload. */ } }
       catch { /* The media request observes the same cancellation below. */ }
-      finally { consumer.abort(); }
+      finally {
+        outcome.leaseEnded = active.aborted ? 'cancelled' : 'peer-closed';
+        consumer.abort();
+      }
     })();
     const archive = device + '/archive';
     const entry = (await (await request(archive + '?at=' + Math.floor(at / 1000) + '&view=' + owner, active)).json()).match;
@@ -101,7 +126,6 @@ export async function openRecording({ port, channel, at, signal, longToken }) {
       await response.body?.cancel();
       throw new Error('Unexpected camera media format.');
     }
-    const outcome = { inputBytes: 0, terminal: null, next: null, receipt: null };
     const startHeader = response.headers.get('x-camera-start-offset');
     const endHeader = response.headers.get('x-camera-run-end');
     const borders = (response.headers.get('x-camera-native-borders') ?? '').split(',').filter(value => /^\d{1,3}$/.test(value)).map(Number);

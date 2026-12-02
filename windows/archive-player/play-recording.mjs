@@ -78,6 +78,7 @@ async function run({ host, ffmpeg, hostSha256, ffmpegSha256, port, at, channel, 
   const report = {
     container, input, hostSha256, ffmpegSha256, nativeExit, remuxExit, outputFinished, transportBytes, forcedPlayer, forcedRemux,
     cameraTerminal: archive?.outcome.terminal ?? null, cameraInputBytes: archive?.outcome.inputBytes ?? 0,
+    cameraLeaseEnded: archive?.outcome.leaseEnded ?? null,
     nextWindowOffered: archive?.outcome.next != null,
     timing: archive?.timing ?? null, renderer, failure,
   };

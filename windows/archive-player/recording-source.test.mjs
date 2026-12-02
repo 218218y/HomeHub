@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { recordingMedia } from './recording-source.mjs';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { setTimeout as wait } from 'node:timers/promises';
+import { openReviewLease, recordingMedia } from './recording-source.mjs';
 import { loopbackMedia } from './loopback-media.mjs';
 
 function frame(kind, text) {
@@ -47,4 +50,32 @@ test('native media loopback rejects other origins, ranges and second consumers',
     assert.equal((await fetch(relay.url)).status, 404);
     assert.equal(connections, 1);
   } finally { relay.close(); }
+});
+
+test('review lease setup deadline ends at headers and only explicit cancellation closes an idle lease', async () => {
+  const closed = Promise.withResolvers();
+  const server = createServer((req, res) => {
+    if (req.url === '/waiting-for-headers') return;
+    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    res.flushHeaders();
+    res.once('close', closed.resolve);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const controller = new AbortController();
+  try {
+    const lease = await openReviewLease(origin + '/lease', controller.signal, 250);
+    lease.resume();
+    await wait(300);
+    assert.equal(lease.destroyed, false);
+    controller.abort();
+    await closed.promise;
+    await assert.rejects(openReviewLease(origin + '/waiting-for-headers', AbortSignal.timeout(1000), 100),
+      /did not open/);
+  } finally {
+    controller.abort();
+    server.close();
+    server.closeAllConnections();
+  }
 });

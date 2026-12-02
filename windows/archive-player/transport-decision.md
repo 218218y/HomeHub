@@ -10,6 +10,8 @@ In the same-asset HLC7 comparison, native file, seekable callback, and HTTP play
 
 MPEG-TS with copied video and AAC audio is an explicit comparison path. Buffered input is limited to 64 MiB and provides backward seeks inside bytes already received. Neither comparison is needed to use the default local companion. FFmpeg is supplied separately and verified against the selected executable digest. CI compiles the C++ host and checks the stream parser and loopback contract. Running without the companion requires no configuration changes.
 
+The media and review-lease requests have separate lifetimes. The lease has a bounded initial response, followed by a deliberately quiet body. Its cancellation is tied to the player and the finite request budget. This avoids treating the absence of lease-body bytes as an archive stall. [Node HTTP request options](https://nodejs.org/docs/latest-v24.x/api/http.html#httpgetoptions-callback) · [Undici body deadline](https://github.com/nodejs/undici/blob/v7.30.2/docs/docs/api/Client.md)
+
 ## Qualification
 
 Qualify wall-clock arrival from real hardware, presentation at catalogue borders, audio sample accounting and acoustic synchronization, valid seek and reopen across epochs, and lifecycle behavior before enabling the companion from the standard interface. Record the model, firmware, lens, transport, renderer version, test commit and payload hashes. The Go replay now classifies paired HEVC steps in either arrival order within an explicit lookahead bound. It reports sample losses, overlap depth, and shifts. Offline evidence does not retrofit clock reconstruction into the running Camera Hub session.
