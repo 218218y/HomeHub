@@ -1,0 +1,331 @@
+--- /dev/null
++++ b/bridge/internal/cloud/discovery.go
+@@ -0,0 +1,143 @@
++package cloud
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"strings"
++)
++
++const cameraDiscoveryPageLimit = 200
++const maxCameraDiscoveryPages = 16
++const maxSharedCameraHomes = 32
++
++type deviceRequest func(context.Context, string, string) ([]byte, error)
++
++type DeviceDiscovery struct {
++	Devices  []*Device
++	Complete bool
++}
++
++func (a *Account) DiscoverDevicesContext(ctx context.Context) (DeviceDiscovery, error) {
++	return discoverDevices(ctx, a.requestContext)
++}
++
++type devicePage struct {
++	List   []*Device
++	More   *bool
++	Cursor json.RawMessage
++}
++
++func requestDevicePage[T any](ctx context.Context, request deviceRequest, endpoint string, params any) (T, error) {
++	var page T
++	body, err := json.Marshal(params)
++	if err != nil {
++		return page, err
++	}
++	data, err := request(ctx, endpoint, string(body))
++	if err != nil {
++		return page, err
++	}
++	return page, json.Unmarshal(data, &page)
++}
++
++func deviceCursor(raw json.RawMessage) string {
++	var value string
++	if json.Unmarshal(raw, &value) == nil {
++		return strings.TrimSpace(value)
++	}
++	var number json.Number
++	if json.Unmarshal(raw, &number) == nil {
++		return number.String()
++	}
++	return ""
++}
++
++func collectDevicePages(ctx context.Context, load func(context.Context, string) (devicePage, error)) (DeviceDiscovery, error) {
++	var scan DeviceDiscovery
++	var cursor string
++	seen := map[string]bool{}
++	for range maxCameraDiscoveryPages {
++		if err := ctx.Err(); err != nil {
++			return scan, err
++		}
++		page, err := load(ctx, cursor)
++		if err != nil {
++			return scan, err
++		}
++		scan.Devices = append(scan.Devices, page.List...)
++		if page.More == nil || !*page.More {
++			scan.Complete = page.More != nil
++			return scan, nil
++		}
++		cursor = deviceCursor(page.Cursor)
++		if cursor == "" || len(cursor) > 256 || seen[cursor] {
++			return scan, errors.New("xiaomi: invalid device continuation")
++		}
++		seen[cursor] = true
++	}
++	return scan, errors.New("xiaomi: device page limit reached")
++}
++
++func discoverDevices(ctx context.Context, request deviceRequest) (DeviceDiscovery, error) {
++	receivedPage := false
++	owned, err := collectDevicePages(ctx, func(ctx context.Context, start string) (devicePage, error) {
++		page, err := requestDevicePage[struct {
++			List []*Device       `json:"list"`
++			More *bool           `json:"has_more"`
++			Next json.RawMessage `json:"next_start_did"`
++		}](ctx, request, "/v2/home/device_list_page", struct {
++			Limit    int    `json:"limit"`
++			StartDID string `json:"start_did,omitempty"`
++		}{cameraDiscoveryPageLimit, start})
++		if err == nil {
++			receivedPage = true
++		}
++		return devicePage{page.List, page.More, page.Next}, err
++	})
++	if err != nil && (ctx.Err() != nil || !receivedPage) {
++		return DeviceDiscovery{}, err
++	}
++	shared := discoverSharedDevices(ctx, request)
++	if ctx.Err() != nil {
++		return DeviceDiscovery{}, ctx.Err()
++	}
++	return DeviceDiscovery{Devices: cameraDevices(owned.Devices, shared.Devices), Complete: owned.Complete && shared.Complete}, nil
++}
++
++func discoverSharedDevices(ctx context.Context, request deviceRequest) DeviceDiscovery {
++	homes, err := requestDevicePage[sharedHomesResponse](ctx, request, "/v2/user/get_device_cnt", map[string]bool{"fetch_own": false, "fetch_share": true})
++	if err != nil || homes.Share == nil {
++		return DeviceDiscovery{}
++	}
++	scan := DeviceDiscovery{Complete: len(homes.Share.ShareFamily) <= maxSharedCameraHomes}
++	seen := map[[2]json.Number]bool{}
++	for _, home := range homes.Share.ShareFamily[:min(len(homes.Share.ShareFamily), maxSharedCameraHomes)] {
++		if ctx.Err() != nil {
++			break
++		}
++		key := [2]json.Number{home.HomeOwner, home.HomeID}
++		if seen[key] {
++			continue
++		}
++		seen[key] = true
++		if home.HomeID == "" || home.HomeOwner == "" {
++			scan.Complete = false
++			continue
++		}
++		found, err := collectDevicePages(ctx, func(ctx context.Context, start string) (devicePage, error) {
++			page, err := requestDevicePage[sharedHomeDevicesResponse](ctx, request, "/v2/home/home_device_list", struct {
++				Owner    json.Number `json:"home_owner"`
++				Home     json.Number `json:"home_id"`
++				Limit    int         `json:"limit"`
++				Split    bool        `json:"get_split_device"`
++				Smart    bool        `json:"support_smart_home"`
++				StartDID string      `json:"start_did,omitempty"`
++			}{home.HomeOwner, home.HomeID, cameraDiscoveryPageLimit, true, true, start})
++			return devicePage{page.DeviceInfo, page.More, page.Next}, err
++		})
++		scan.Devices = append(scan.Devices, found.Devices...)
++		scan.Complete = scan.Complete && err == nil && found.Complete
++	}
++	return scan
++}
+--- /dev/null
++++ b/bridge/internal/cloud/discovery_test.go
+@@ -0,0 +1,80 @@
++package cloud
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"reflect"
++	"testing"
++)
++
++func TestDeviceDiscoveryFollowsBothContinuationContracts(t *testing.T) {
++	var calls []string
++	fetch := func(_ context.Context, endpoint, body string) ([]byte, error) {
++		var args map[string]json.RawMessage
++		if err := json.Unmarshal([]byte(body), &args); err != nil {
++			t.Fatal(err)
++		}
++		name := endpoint + " " + string(args["start_did"])
++		calls = append(calls, name)
++		switch name {
++		case "/v2/home/device_list_page ":
++			return []byte(`{"list":[{"did":"owned","model":"a.camera.one"}],"has_more":true,"next_start_did":"blt.2"}`), nil
++		case "/v2/home/device_list_page \"blt.2\"":
++			return []byte(`{"list":[{"did":"owned-page-two","model":"a.camera.two"}],"has_more":false}`), nil
++		case "/v2/user/get_device_cnt ":
++			return []byte(`{"share":{"share_family":[{"home_id":5,"home_owner":"6"}]}}`), nil
++		case "/v2/home/home_device_list ":
++			return []byte(`{"device_info":[{"did":"owned","model":"a.camera.one"}],"has_more":true,"max_did":90071992547409939}`), nil
++		case "/v2/home/home_device_list \"90071992547409939\"":
++			return []byte(`{"device_info":[{"did":"shared","model":"a.camera.three"}],"has_more":false}`), nil
++		default:
++			t.Fatalf("unexpected discovery operation %q", name)
++			return nil, nil
++		}
++	}
++	result, err := discoverDevices(context.Background(), fetch)
++	var ids []string
++	for _, d := range result.Devices {
++		ids = append(ids, d.Did)
++	}
++	if err != nil || !result.Complete || len(calls) != 5 || !reflect.DeepEqual(ids, []string{"owned", "owned-page-two", "shared"}) {
++		t.Fatalf("discovery = %+v, ids = %v, error = %v", result, ids, err)
++	}
++}
++
++func TestDeviceDiscoveryPreservesObservedPagesWhenFollowupFails(t *testing.T) {
++	fetch := func(_ context.Context, endpoint, body string) ([]byte, error) {
++		switch endpoint {
++		case "/v2/home/device_list_page":
++			if containsRestart(body) {
++				return []byte(`{"list":[{"did":"later","model":"a.camera.two"}],"has_more":true,"next_start_did":"same"}`), nil
++			}
++			return []byte(`{"list":[{"did":"owned","model":"a.camera.one"}],"has_more":true,"next_start_did":"same"}`), nil
++		case "/v2/user/get_device_cnt":
++			return []byte(`{"share":{"share_family":[{"home_id":5,"home_owner":"6"},{"home_id":7,"home_owner":"8"}]}}`), nil
++		case "/v2/home/home_device_list":
++			var args map[string]json.RawMessage
++			if err := json.Unmarshal([]byte(body), &args); err != nil {
++				t.Fatal(err)
++			}
++			if string(args["home_id"]) == "5" {
++				return nil, errors.New("unavailable")
++			}
++			return []byte(`{"device_info":[{"did":"shared","model":"a.camera.three"}],"has_more":false}`), nil
++		default:
++			t.Fatalf("unexpected request %s", endpoint)
++			return nil, nil
++		}
++	}
++	result, err := discoverDevices(context.Background(), fetch)
++	if err != nil || result.Complete || len(result.Devices) != 3 {
++		t.Fatalf("partial discovery = %+v, error = %v", result, err)
++	}
++}
++
++func containsRestart(body string) bool {
++	var args map[string]json.RawMessage
++	_ = json.Unmarshal([]byte(body), &args)
++	return len(args["start_did"]) != 0
++}
+--- a/bridge/internal/cloud/api.go
++++ b/bridge/internal/cloud/api.go
+@@ -6,7 +6,6 @@
+ 	"encoding/json"
+ 	"errors"
+ 	"fmt"
+-	"log"
+ 	"strings"
+ 	"sync"
+ 
+@@ -61,26 +60,8 @@
+ }
+ 
+ func (a *Account) DevicesContext(ctx context.Context) ([]*Device, error) {
+-	res, err := a.requestContext(ctx, "/v2/home/device_list_page", "{}")
+-	if err != nil {
+-		return nil, err
+-	}
+-
+-	var v struct {
+-		List []*Device `json:"list"`
+-	}
+-	if err = json.Unmarshal(res, &v); err != nil {
+-		return nil, err
+-	}
+-
+-	shared, err := a.sharedDevices(ctx)
+-	if ctx.Err() != nil {
+-		return nil, ctx.Err()
+-	}
+-	if err != nil {
+-		log.Print("xiaomi: shared-camera discovery failed; returning owned cameras only")
+-	}
+-	return cameraDevices(v.List, shared), nil
++	result, err := a.DiscoverDevicesContext(ctx)
++	return result.Devices, err
+ }
+ 
+ type sharedHome struct {
+@@ -89,58 +70,15 @@
+ }
+ 
+ type sharedHomesResponse struct {
+-	Share struct {
++	Share *struct {
+ 		ShareFamily []sharedHome `json:"share_family"`
+ 	} `json:"share"`
+ }
+ 
+ type sharedHomeDevicesResponse struct {
+-	DeviceInfo []*Device `json:"device_info"`
+-}
+-
+-func (a *Account) sharedDevices(ctx context.Context) ([]*Device, error) {
+-	res, err := a.requestContext(ctx, "/v2/user/get_device_cnt", `{"fetch_own":false,"fetch_share":true}`)
+-	if err != nil {
+-		return nil, fmt.Errorf("list shared homes: %w", err)
+-	}
+-
+-	var homes sharedHomesResponse
+-	if err = json.Unmarshal(res, &homes); err != nil {
+-		return nil, fmt.Errorf("decode shared homes: %w", err)
+-	}
+-
+-	var devices []*Device
+-	for _, home := range homes.Share.ShareFamily {
+-		params, err := json.Marshal(struct {
+-			HomeOwner        json.Number `json:"home_owner"`
+-			HomeID           json.Number `json:"home_id"`
+-			Limit            int         `json:"limit"`
+-			GetSplitDevice   bool        `json:"get_split_device"`
+-			SupportSmartHome bool        `json:"support_smart_home"`
+-		}{
+-			HomeOwner:        home.HomeOwner,
+-			HomeID:           home.HomeID,
+-			Limit:            200,
+-			GetSplitDevice:   true,
+-			SupportSmartHome: true,
+-		})
+-		if err != nil {
+-			return nil, fmt.Errorf("encode shared home request: %w", err)
+-		}
+-
+-		res, err = a.requestContext(ctx, "/v2/home/home_device_list", string(params))
+-		if err != nil {
+-			return nil, fmt.Errorf("list shared-home devices: %w", err)
+-		}
+-
+-		var homeDevices sharedHomeDevicesResponse
+-		if err = json.Unmarshal(res, &homeDevices); err != nil {
+-			return nil, fmt.Errorf("decode shared-home devices: %w", err)
+-		}
+-		devices = append(devices, homeDevices.DeviceInfo...)
+-	}
+-
+-	return devices, nil
++	DeviceInfo []*Device       `json:"device_info"`
++	More       *bool           `json:"has_more"`
++	Next       json.RawMessage `json:"max_did"`
+ }
+ 
+ func cameraDevices(deviceGroups ...[]*Device) []*Device {
