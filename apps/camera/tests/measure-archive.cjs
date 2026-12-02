@@ -158,7 +158,7 @@ async function measure() {
           const values = window.archiveMeasurement = { entered, firstFrameMs: null, presented: 0, largestFrameGapMs: 0,
             sources: 0, mediaSeconds: 0, mappedFrames: 0, droppedFrames: 0, waits: 0, waitMs: 0, waitingSince: null,
             boundaries: [], decisions: {}, mediaTimings: [], deliveredBytes: 0, unverifiedJumpSeconds: 0 };
-          let source, previous, lastFrame, previousDrops = 0, callback, sourceSpeed, displayedWindow, windows = [];
+          let source, previous, lastFrame, lastPresentation, previousDrops = 0, callback, sourceSpeed, displayedWindow, windows = [];
           video.addEventListener('homehub-archive-measurement', ({ detail }) => {
             if (detail.stage === 'source') {
               windows = [];
@@ -207,6 +207,7 @@ async function measure() {
               values.sources++;
               previous = undefined;
               previousDrops = 0;
+              displayedWindow = undefined;
             }
             const dropped = video.getVideoPlaybackQuality().droppedVideoFrames;
             values.droppedFrames += Math.max(0, dropped - previousDrops);
@@ -219,14 +220,14 @@ async function measure() {
             if (sourceSpeed !== undefined) {
               values.mappedFrames++;
               if (previous !== undefined) {
-              const advance = Math.max(0, meta.mediaTime - previous) * sourceSpeed;
-              if (sourceSpeed === 1 && video.playbackRate <= 1 && advance > 0.3) values.unverifiedJumpSeconds += advance;
-              else values.mediaSeconds += advance;
-            }
+                const advance = Math.max(0, meta.mediaTime - previous) * sourceSpeed;
+                if (sourceSpeed === 1 && video.playbackRate <= 1 && advance > 0.3) values.unverifiedJumpSeconds += advance;
+                else values.mediaSeconds += advance;
+              }
             }
             previous = meta.mediaTime;
             if (lastFrame !== undefined) values.largestFrameGapMs = Math.max(values.largestFrameGapMs, now - lastFrame);
-            lastFrame = now;
+            lastFrame = lastPresentation = now;
             values.firstFrameMs ??= now - entered;
             values.presented++;
             endWait(now);
@@ -234,9 +235,13 @@ async function measure() {
           }
           values.stop = () => {
             video.cancelVideoFrameCallback(callback);
-            endWait(performance.now());
+            const endedAt = performance.now();
+            endWait(endedAt);
             const { entered, stop, waitingSince, ...statistics } = values;
-            return { ...statistics, elapsedMs: performance.now() - entered };
+            const terminalFrameGapMs = lastPresentation === undefined ? null : endedAt - lastPresentation;
+            return { ...statistics, elapsedMs: endedAt - entered, terminalFrameGapMs,
+              longestWithoutNewFrameMs: terminalFrameGapMs === null ? null
+                : Math.max(terminalFrameGapMs, statistics.largestFrameGapMs) };
           };
           callback = video.requestVideoFrameCallback(presented);
         }, { once: true });

@@ -18,17 +18,18 @@ import (
 )
 
 type request struct {
-	Operation string `json:"operation"`
-	DID       string `json:"did"`
-	Model     string `json:"model"`
-	Lens      string `json:"lens"`
-	Host      string `json:"host"`
-	Connect   string `json:"connect"`
-	Direction string `json:"direction"`
-	Review    bool   `json:"review"`
-	Single    bool   `json:"single"`
-	Managed   bool   `json:"managed"`
-	TimeoutMS int    `json:"timeoutMs"`
+	Operation  string             `json:"operation"`
+	DID        string             `json:"did"`
+	Model      string             `json:"model"`
+	Lens       string             `json:"lens"`
+	Host       string             `json:"host"`
+	Connect    string             `json:"connect"`
+	Direction  string             `json:"direction"`
+	Review     bool               `json:"review"`
+	Single     bool               `json:"single"`
+	Managed    bool               `json:"managed"`
+	TimeoutMS  int                `json:"timeoutMs"`
+	ArchiveLab *archiveLabOptions `json:"archiveLab,omitempty"`
 }
 
 type inventoryEntry struct {
@@ -133,7 +134,15 @@ func main() {
 	var req request
 	input := json.NewDecoder(os.Stdin)
 	input.DisallowUnknownFields()
-	if input.Decode(&req) != nil || !slices.Contains([]string{"catalog", "step", "session", "inventory", "locate"}, req.Operation) {
+	if input.Decode(&req) != nil || !slices.Contains([]string{"catalog", "step", "session", "inventory", "locate", "archiveLab"}, req.Operation) {
+		stop("invalidRequest")
+	}
+	if req.Operation == "archiveLab" {
+		if os.Getenv("CAMERA_ARCHIVE_LAB") != "1" || req.Managed || req.Connect != "" || req.Model != "isa.camera.hlc7" ||
+			(req.Lens != "" && req.Lens != "0") || !req.ArchiveLab.valid() {
+			stop("invalidRequest")
+		}
+	} else if req.ArchiveLab != nil {
 		stop("invalidRequest")
 	}
 	if req.Operation == "inventory" {
@@ -143,7 +152,7 @@ func main() {
 	lifetime, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var commands <-chan sessionCommand
-	if req.Operation == "session" || req.Managed {
+	if req.Operation == "session" || req.Operation == "archiveLab" || req.Managed {
 		commands = readCommands(lifetime, cancel, input)
 	}
 	opening, cancelOpening := requestContext(lifetime, req)
@@ -239,6 +248,9 @@ func main() {
 		// profile do not reliably open the transport used by the card.
 		p.Transport, p.Quality, p.Audio = "udp", "auto", true
 	}
+	if req.Operation == "archiveLab" {
+		p.Transport, p.Quality = req.ArchiveLab.Transport, "hd"
+	}
 	var session *stream.Session
 	if req.Operation == "session" && req.Model == "mxiang.camera.c500os" {
 		// The native viewer restarts the selected dual-lens channel on the same
@@ -253,6 +265,12 @@ func main() {
 	if opening.Err() != nil {
 		session.Close()
 		stop(openingIssue(opening, nil, "cameraUnavailable"))
+	}
+	if req.Operation == "archiveLab" {
+		cancelOpening()
+		report := runArchiveLab(lifetime, session, *req.ArchiveLab)
+		_ = json.NewEncoder(os.Stdout).Encode(report)
+		return
 	}
 	if req.Operation == "session" {
 		cancelOpening()

@@ -242,30 +242,9 @@ func (m *sessionMux) audio(w mediaOutput, id uint32, frame *stream.Frame, pts in
 	if m.videoCodec == nil || m.needKey || m.audioCodec == nil || frame.Codec != m.audioFormat {
 		return
 	}
-	samples := uint32(len(frame.Data))
-	if frame.Codec == stream.CodecPCM {
-		if samples%2 != 0 {
-			return
-		}
-		samples /= 2
-	}
-	if frame.Codec == stream.CodecOpus {
-		// Advance by the packet's decoded duration. Video may have arrived
-		// earlier or later; dropping audio based on that gap can leave the MP4
-		// audio track permanently behind and stall browser playback.
-		info := opus.UnmarshalHeader(frame.Data)
-		count := info.Frames
-		if count == 0xFF {
-			if len(frame.Data) < 2 {
-				return
-			}
-			count = frame.Data[1] & 0x3f
-		}
-		duration := time.Duration(count) * info.FrameSize
-		if duration <= 0 || duration > 120*time.Millisecond {
-			return
-		}
-		samples = uint32(duration * 48000 / time.Second)
+	samples := archiveAudioSamples(frame)
+	if samples == 0 {
+		return
 	}
 	if m.source != nil {
 		if frame.Codec != stream.CodecOpus && uint32(frame.SampleRate) != m.audioCodec.ClockRate {
@@ -281,6 +260,36 @@ func (m *sessionMux) audio(w mediaOutput, id uint32, frame *stream.Frame, pts in
 	} else {
 		m.sendAudio(w, id, packet)
 	}
+}
+
+// Advance by decoded duration, including multi-frame Opus packets.
+func archiveAudioSamples(frame *stream.Frame) uint32 {
+	n := uint32(len(frame.Data))
+	if n == 0 {
+		return 0
+	}
+	switch frame.Codec {
+	case stream.CodecPCMA, stream.CodecPCMU:
+		return n
+	case stream.CodecPCM:
+		if n%2 == 0 {
+			return n / 2
+		}
+	case stream.CodecOpus:
+		info := opus.UnmarshalHeader(frame.Data)
+		count := info.Frames
+		if count == 0xFF {
+			if n < 2 {
+				return 0
+			}
+			count = frame.Data[1] & 0x3f
+		}
+		duration := time.Duration(count) * info.FrameSize
+		if duration > 0 && duration <= 120*time.Millisecond {
+			return uint32(duration * 48000 / time.Second)
+		}
+	}
+	return 0
 }
 
 type sessionRecording struct {

@@ -108,14 +108,17 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds) {
   assert.equal(await count(), beforeRetry + 1);
   const returning = await currentSession(id);
   const returningVideo = await tile.locator('video').elementHandle();
-  await returning.evaluate(session => {
+  const stateOnReturn = await returning.evaluate((session, cameraId) => {
     session.freeze = true;
     Object.defineProperty(document, 'hidden', { configurable: true, value: true });
     document.dispatchEvent(new Event('visibilitychange'));
     Reflect.deleteProperty(document, 'hidden');
     document.dispatchEvent(new Event('visibilitychange'));
-  });
-  assert.equal(await tile.getAttribute('data-state'), 'loading');
+    // The browser can present an already queued canvas frame before the next
+    // automation call. Read the state in the event's own task.
+    return document.querySelector(`.camera-card[data-id="${cameraId}"]`).dataset.state;
+  }, id);
+  assert.equal(stateOnReturn, 'loading');
   assert.equal(await same(tile, returningVideo), true);
   await returning.evaluate(session => { session.freeze = false; });
   await live(id, 'xiaomi');

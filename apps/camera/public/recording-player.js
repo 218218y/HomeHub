@@ -169,7 +169,6 @@ function verifiedWindow(end, completion, batch, offset) {
   const timing = report.timing;
   if (timing?.version !== 1) return 'missing-fragment-timing';
   if (timing.compressedMs || timing.segmentShiftMs) return 'clock-adjusted';
-  if (timing.source && (timing.source.videoGaps || timing.source.lateVideo || timing.source.audioDrops)) return 'source-gap';
   if (timing.indexedMs !== batch.duration * 1000 ||
       timing.ackMs !== null && timing.ackMs !== timing.indexedMs) return 'duration-mismatch';
 
@@ -191,6 +190,8 @@ function verifiedWindow(end, completion, batch, offset) {
     if (!audio || audio.first > boundaryTolerance * 1000 || audio.gap > boundaryTolerance * 1000 ||
         Math.abs(audio.end - track.end) > boundaryTolerance * 1000) return 'audio-coverage';
   }
+  if (timing.source?.videoGaps) return 'source-gap';
+  if (timing.source?.lateVideo || timing.source?.audioDrops) return 'source-timing-unverified';
   return 'validated';
 }
 

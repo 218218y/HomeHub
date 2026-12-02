@@ -76,6 +76,10 @@ func encodeArchiveOpen(id int, start, end, offset int64, speed int, lenses []int
 // PlayArchive opens the indexed clip, optionally around a keyframe offset in
 // seconds. Match replies by ID so a cancelled seek cannot answer a later one.
 func (s *Session) PlayArchive(ctx context.Context, start, end, offset int64, speed int, lenses []int, policy ArchiveOpenPolicy) (recordings.Status, error) {
+	return s.playArchive(ctx, start, end, offset, speed, lenses, policy, nil)
+}
+
+func (s *Session) playArchive(ctx context.Context, start, end, offset int64, speed int, lenses []int, policy ArchiveOpenPolicy, observer func(ArchiveTransaction)) (recordings.Status, error) {
 	if err := ctx.Err(); err != nil {
 		return recordings.Status{}, err
 	}
@@ -89,20 +93,39 @@ func (s *Session) PlayArchive(ctx context.Context, start, end, offset int64, spe
 		return recordings.Status{}, err
 	}
 	client := s.mediaClient()
+	sent := time.Now()
 	if err := client.Until(ctx, func() error { return client.SendRaw(miss.CmdPlaybackReq, body) }); err != nil {
 		return recordings.Status{}, err
+	}
+	if observer != nil {
+		observer(archiveWrite(client.Protocol(), miss.CmdPlaybackReq, sent))
 	}
 	timer := time.NewTimer(playbackTimeout)
 	defer timer.Stop()
 	for {
 		select {
 		case message := <-s.replyFeed:
+			if observer != nil && message.cmd != miss.CmdPlaybackRes {
+				observer(ArchiveTransaction{Command: message.cmd, Stage: "application-reply-unmatched"})
+			}
 			if message.cmd != miss.CmdPlaybackRes {
 				continue
 			}
 			status, err := recordings.ParseStatus(message.body)
 			if err != nil {
+				if observer != nil {
+					observer(ArchiveTransaction{Command: message.cmd, Stage: "application-reply-invalid"})
+				}
 				return recordings.Status{}, err
+			}
+			if observer != nil {
+				match := "application-reply-unmatched"
+				if status.ID == 0 {
+					match = "application-reply-session-zero"
+				} else if !policy.ProbeSessionZero && status.ID == id {
+					match = "application-reply-matched"
+				}
+				observer(ArchiveTransaction{Command: message.cmd, Stage: match, Code: archiveReplyCode(status)})
 			}
 			if status.ID == 0 || status.ID == id {
 				return status, nil
