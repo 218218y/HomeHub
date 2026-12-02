@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { lstat, readFile, realpath, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
@@ -80,6 +80,32 @@ async function archiveIdle(port) {
   }
 }
 
+async function privateCapturePath(value) {
+  if (process.platform !== 'win32') throw new Error('Private capture requires the Windows Camera Device worker');
+  const root = await realpath(process.env.LOCALAPPDATA);
+  const directory = path.resolve(value);
+  const canonical = await realpath(directory);
+  const relative = path.relative(root, canonical);
+  if (!(await lstat(directory)).isDirectory() || canonical.toLowerCase() !== directory.toLowerCase() ||
+    !relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error('Use a private, non-reparse directory under LocalAppData');
+  }
+  const check = [
+    "$ErrorActionPreference='Stop'",
+    '$acl=Get-Acl -LiteralPath $env:HOMEHUB_ARCHIVE_PRIVATE_PATH',
+    '$user=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value',
+    '$rules=$acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])',
+    'if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $user -or !$rules.Count -or',
+    '    @($rules | Where-Object { $_.AccessControlType -eq "Allow" -and $_.IdentityReference.Value -notin @($user,"S-1-5-18") }).Count) { exit 1 }',
+  ].join('\n');
+  try {
+    execFileSync(path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      ['-NoProfile', '-NonInteractive', '-Command', check], { windowsHide: true, stdio: 'ignore', timeout: 7000,
+        env: { ...process.env, HOMEHUB_ARCHIVE_PRIVATE_PATH: canonical } });
+  } catch { throw new Error('The capture directory must grant access only to the current user and SYSTEM'); }
+  return path.join(canonical, 'archive.capture');
+}
+
 const schema = {
   runtime: { type: 'string' }, mode: { type: 'string', default: 'native' },
   transport: { type: 'string', default: 'tcp' }, before: { type: 'string' }, at: { type: 'string' },
@@ -87,6 +113,7 @@ const schema = {
   'open-end': { type: 'boolean', default: false }, stay: { type: 'boolean', default: false },
   'compare-mux': { type: 'boolean', default: false },
   'anchor-file': { type: 'string' },
+  'private-capture-directory': { type: 'string' },
   'health-port': { type: 'string', default: '38737' }, 'single-reader': { type: 'boolean' },
 };
 
@@ -104,6 +131,9 @@ async function main() {
     openEnd: values['open-end'], stay: values.stay, compareMux: values['compare-mux'],
     localAnchor: values['anchor-file'] !== undefined,
   };
+  if (values['private-capture-directory']) {
+    options.capture = await privateCapturePath(values['private-capture-directory']);
+  }
   if (![options.at, options.before, options.seconds, options.speed].every(Number.isSafeInteger) ||
     options.seconds < 0 || options.seconds > 660) throw new Error('Invalid sample limits');
   const runtime = await verifyRuntime(path.resolve(values.runtime));

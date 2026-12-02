@@ -1,9 +1,40 @@
 package main
 
-import "testing"
+import (
+	"bytes"
+	"encoding/binary"
+	"testing"
+)
 
 type archiveFragments struct {
 	packets [][]byte
+}
+
+func TestSourceArchiveMuxPreservesDistinctCoTimedAccessUnits(t *testing.T) {
+	mux := sourceArchiveMux{originMs: 120, coTimed: true}
+	var output archiveFragments
+	var track archiveTrackTiming
+	for i, pts := range []int64{120, 170, 170, 170, 220} {
+		mux.video(&output, 1, sourceVideoSample{pts: pts, key: i == 0, data: []byte{byte(i)}}, &track)
+	}
+	mux.finish(&output, 1, &track)
+	if track.Samples != 5 || track.EndTick != 150*90 || track.LargestGap != 0 || mux.lateVideo != 0 {
+		t.Fatalf("co-timed access units were lost or changed track coverage: %+v", track)
+	}
+	for i, packet := range output.packets {
+		if packet[len(packet)-1] != byte(i) {
+			t.Fatalf("access units reordered: packet %d", i)
+		}
+		trun := bytes.Index(packet, []byte("trun"))
+		if trun < 0 {
+			t.Fatal("missing trun")
+		}
+		if i == 2 || i == 3 {
+			if packet[trun+4] != 1 || int32(binary.BigEndian.Uint32(packet[trun+16:])) != 1-int32(i) {
+				t.Fatalf("sample %d did not retain the signed offset for its source PTS", i)
+			}
+		}
+	}
 }
 
 func (r *archiveFragments) send(kind byte, _ uint32, data []byte) {

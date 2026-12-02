@@ -55,18 +55,25 @@ func (t *archiveTrackTiming) observe(payload []byte, trackID, rate uint32) {
 	tfhd := mp4Child(traf, "tfhd")
 	tfdt := mp4Child(traf, "tfdt")
 	trun := mp4Child(traf, "trun")
-	// Flags match iso.WriteMovieFragment. Changes to composition or fragment
-	// layout must be measured explicitly before using these intervals.
-	if len(tfhd) != 20 || len(tfdt) != 12 || len(trun) != 12 ||
+	// This receipt describes decode intervals only. A signed composition
+	// offset is allowed in the known single-sample video fragment layout.
+	ordinary := len(trun) == 12 && binary.BigEndian.Uint32(trun) == 1
+	coTimed := trackID == 1 && len(trun) == 16 && binary.BigEndian.Uint32(trun) == 0x01000801 &&
+		int32(binary.BigEndian.Uint32(trun[12:])) < 0
+	if len(tfhd) != 20 || len(tfdt) != 12 || (!ordinary && !coTimed) ||
 		binary.BigEndian.Uint32(tfhd) != 0x020038 ||
 		binary.BigEndian.Uint32(tfhd[4:]) != trackID ||
 		binary.BigEndian.Uint32(tfdt) != 0x01000000 ||
-		binary.BigEndian.Uint32(trun) != 1 || binary.BigEndian.Uint32(trun[4:]) != 1 ||
+		binary.BigEndian.Uint32(trun[4:]) != 1 ||
 		rate == 0 || (t.Samples > 0 && t.Timescale != rate) {
 		t.invalid = true
 		return
 	}
 	start := binary.BigEndian.Uint64(tfdt[4:])
+	if coTimed && uint64(-int64(int32(binary.BigEndian.Uint32(trun[12:])))) > start {
+		t.invalid = true
+		return
+	}
 	duration := binary.BigEndian.Uint32(tfhd[8:])
 	end := start + uint64(duration)
 	if duration == 0 || end <= start || (t.Samples > 0 && start < t.EndTick) {

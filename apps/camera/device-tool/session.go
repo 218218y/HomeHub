@@ -36,6 +36,7 @@ type sessionCommand struct {
 	HLC7OpenEnded     bool              `json:"hlc7OpenEnded,omitempty"`
 	HLC7StayInArchive bool              `json:"hlc7StayInArchive,omitempty"`
 	NativeWindow      bool              `json:"nativeWindow,omitempty"`
+	NormalizeMedia    bool              `json:"normalizeMedia,omitempty"`
 	SourceClock       bool              `json:"sourceClock,omitempty"`
 	ID                uint32            `json:"id"`
 	Operation         string            `json:"operation"`
@@ -65,6 +66,7 @@ func (w sessionOutput) send(kind byte, id uint32, data []byte) {
 }
 
 type sessionMux struct {
+	observeInput       func(*stream.Frame)
 	mux                mp4.Muxer
 	videoCodec         *core.Codec
 	videoFormat        int32
@@ -155,6 +157,7 @@ func (m *sessionMux) feed(w mediaOutput, id uint32, frame *stream.Frame, pts int
 		if m.source != nil {
 			if frame.PTS >= epochMillis {
 				m.source.originMs, m.source.absolute = pts, true
+				m.source.coTimed = m.source.keepCoTimed && frame.Codec == stream.CodecH265
 			} else {
 				m.source = nil
 			}
@@ -178,6 +181,9 @@ func (m *sessionMux) feed(w mediaOutput, id uint32, frame *stream.Frame, pts int
 		}
 		w.send(packetFormat, id, []byte(typeLine))
 		w.send(packetMedia, id, init)
+	}
+	if m.observeInput != nil {
+		m.observeInput(frame)
 	}
 	if m.fast.rate > 1 {
 		m.fast.flush(w, id, pts)
@@ -251,9 +257,17 @@ func (m *sessionMux) audio(w mediaOutput, id uint32, frame *stream.Frame, pts in
 	if samples == 0 {
 		return
 	}
+	if m.observeInput != nil {
+		m.observeInput(frame)
+	}
 	if m.source != nil {
 		if frame.Codec != stream.CodecOpus && uint32(frame.SampleRate) != m.audioCodec.ClockRate {
 			m.source.audioDrops++
+			return
+		}
+		if m.audioCodec.Name == core.CodecFLAC && m.source.normalizeFLAC {
+			m.source.audioPacket(w, id, pts, samples, m.audioCodec.ClockRate, &m.audioTiming,
+				func(sampleNumber uint64) []byte { return encodeArchiveFLAC(frame, samples, sampleNumber) })
 			return
 		}
 		m.sourceAudioPts, m.sourceAudioSamples = pts, samples
@@ -539,10 +553,17 @@ func (r *sessionRecording) accept(out mediaOutput, frame *stream.Frame) (boundar
 			}
 		}
 		if pts <= previous {
-			if r.mux.source != nil {
-				r.mux.source.lateVideo++
+			if pts == previous && r.mux.source != nil && r.mux.source.coTimed && r.lastWire.valid &&
+				frame.Sequence-r.lastWire.sequence == 1 {
+				if !r.mux.source.canKeepCoTimed(len(frame.Data)) {
+					return true
+				}
+			} else {
+				if r.mux.source != nil {
+					r.mux.source.lateVideo++
+				}
+				return false
 			}
-			return false
 		}
 	}
 	if !belongs {
@@ -840,6 +861,9 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 			current.nextClip = cmd.Following[0].Start
 			if review && channel == 0 && !policy.StayInArchive && duration == cmd.Duration {
 				current.native.following = planNativeArchiveWindow(cmd, time.Now())
+				if current.mux.source != nil && cmd.NormalizeMedia && len(current.native.following) > 0 {
+					current.mux.source.normalizeFLAC, current.mux.source.keepCoTimed = true, true
+				}
 			}
 		} else {
 			current.setFollowing(cmd.Following)

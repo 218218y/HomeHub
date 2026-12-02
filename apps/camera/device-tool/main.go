@@ -131,6 +131,12 @@ func credentials(req request) (string, string, string) {
 }
 
 func main() {
+	if len(os.Args) == 4 && os.Args[1] == "archiveReplay" && os.Getenv("CAMERA_ARCHIVE_LAB") == "1" {
+		if err := replayArchiveFiles(os.Args[2], os.Args[3]); err != nil {
+			stop("archiveReplayFailed")
+		}
+		return
+	}
 	var req request
 	input := json.NewDecoder(os.Stdin)
 	input.DisallowUnknownFields()

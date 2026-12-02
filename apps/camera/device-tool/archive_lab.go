@@ -26,6 +26,7 @@ type archiveLabOptions struct {
 	Stay        bool   `json:"stay"`
 	CompareMux  bool   `json:"compareMux"`
 	LocalAnchor bool   `json:"localAnchor"`
+	Capture     string `json:"capture,omitempty"`
 }
 
 func (o *archiveLabOptions) valid() bool {
@@ -35,13 +36,14 @@ func (o *archiveLabOptions) valid() bool {
 	}
 	switch o.Mode {
 	case "rdt":
-		return o.Speed == 1 && !o.OpenEnd && !o.Stay && !o.CompareMux && o.Seconds == 0
+		return o.Speed == 1 && !o.OpenEnd && !o.Stay && !o.CompareMux && o.Seconds == 0 && o.Capture == ""
 	case "native", "rate":
 		maxSeconds := 90
 		if o.Mode == "native" && o.Speed == 1 {
 			maxSeconds = 660
 		}
-		return (!o.CompareMux || o.Mode == "native" && o.Speed == 1) &&
+		return (o.Capture == "" || o.Mode == "native" && o.Speed == 1 && !o.OpenEnd && !o.Stay) &&
+			(!o.CompareMux || o.Mode == "native" && o.Speed == 1) &&
 			o.Seconds >= 8 && o.Seconds <= maxSeconds && (o.Speed == 1 || o.Speed == 4 || o.Speed == 16) &&
 			(o.Mode != "rate" || o.Speed == 1 && o.Seconds <= 30)
 	}
@@ -257,6 +259,19 @@ func runArchiveLab(parent context.Context, session *stream.Session, o archiveLab
 		return report
 	}
 	origin := clips[0].Start * 1000
+	var capture *archiveCapture
+	if o.Capture != "" {
+		capture, err = newArchiveCapture(o.Capture, clips)
+		if err != nil {
+			report.Result = "capture-unavailable"
+			return report
+		}
+		defer func() {
+			if err := capture.close(); err != nil {
+				report.Result = "capture-incomplete"
+			}
+		}()
+	}
 	if o.LocalAnchor {
 		report.LocalAnchor = clips[0].Start
 	}
@@ -351,6 +366,12 @@ func runArchiveLab(parent context.Context, session *stream.Session, o archiveLab
 			}
 			report.Frames = append(report.Frames, entry)
 			stage.record(entry)
+			if capture != nil && entry.Clip != nil && archiveSeen {
+				if err := capture.frame(frame, entry.AtMS); err != nil {
+					report.Result = "capture-limit-or-write-failure"
+					break
+				}
+			}
 			if archiveSeen && entry.Clip != nil {
 				for _, replay := range replays {
 					replay.feed(frame, entry.AtMS)

@@ -491,9 +491,11 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
             const stayInArchive = process.env.CAMERA_ARCHIVE_HLC7_STAY === '1';
             const nativeWindow = sourceClock && framed && !offset && !openEnded && !stayInArchive &&
               process.env.CAMERA_ARCHIVE_HLC7_NATIVE_WINDOW === '1';
+            const normalizeMedia = nativeWindow && process.env.CAMERA_ARCHIVE_HLC7_MEDIA_VALIDATION === '1';
             const continuation = await readClip(target, id, owner, session, clip, {
               offset, speed, following: run?.following, ...(sourceClock && { sourceClock,
                 hlc7OpenEnded: openEnded, hlc7StayInArchive: stayInArchive, nativeWindow,
+                normalizeMedia,
               }),
             },
               abort.signal, (kind, part, pipeSignal, openMs) => {

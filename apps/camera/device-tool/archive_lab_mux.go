@@ -19,6 +19,7 @@ type labMuxResult struct {
 type labMuxReplay struct {
 	recording *sessionRecording
 	result    labMuxResult
+	output    mediaOutput
 }
 
 func newLabMuxReplay(clips []recordings.Clip, sourceClock, indexed bool) *labMuxReplay {
@@ -32,7 +33,10 @@ func newLabMuxReplay(clips []recordings.Clip, sourceClock, indexed bool) *labMux
 	return &labMuxReplay{recording: recording, result: labMuxResult{SourceClock: sourceClock, IndexedRun: indexed}}
 }
 
-func (r *labMuxReplay) send(kind byte, _ uint32, data []byte) {
+func (r *labMuxReplay) send(kind byte, id uint32, data []byte) {
+	if r.output != nil {
+		r.output.send(kind, id, data)
+	}
 	switch kind {
 	case packetMedia:
 		r.result.MP4Bytes += len(data)
