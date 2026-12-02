@@ -1,0 +1,80 @@
+diff --git a/bridge/internal/stream/shared.go b/bridge/internal/stream/shared.go
+--- a/bridge/internal/stream/shared.go
++++ b/bridge/internal/stream/shared.go
+@@ -25,6 +25,13 @@
+ // Attach reuses an existing physical connection. The bool is false when the
+ // caller must obtain fresh cloud key material and call Open instead.
+ func (p *SharedPool) Attach(key string, cfg Config) (*Session, bool, error) {
++	return p.AttachContext(context.Background(), key, cfg)
++}
++
++func (p *SharedPool) AttachContext(ctx context.Context, key string, cfg Config) (*Session, bool, error) {
++	if err := ctx.Err(); err != nil {
++		return nil, false, err
++	}
+ 	p.mu.Lock()
+ 	physical := p.entries[key]
+ 	p.mu.Unlock()
+@@ -32,7 +39,7 @@
+ 		return nil, false, nil
+ 	}
+ 
+-	session, err := physical.attach(cfg)
++	session, err := physical.attach(ctx, cfg)
+ 	return session, true, err
+ }
+ 
+@@ -47,7 +54,7 @@
+ 	defer p.mu.Unlock()
+ 
+ 	if physical := p.entries[key]; physical != nil {
+-		return physical.attach(cfg)
++		return physical.attach(ctx, cfg)
+ 	}
+ 
+ 	physical, session, err := newSharedPhysical(ctx, p, key, cfg)
+@@ -253,9 +260,12 @@
+ 
+ const dualAttachTimeout = 5 * time.Second
+ 
+-func (p *sharedPhysical) attach(cfg Config) (*Session, error) {
++func (p *sharedPhysical) attach(ctx context.Context, cfg Config) (*Session, error) {
+ 	p.upgradeMu.Lock()
+ 	defer p.upgradeMu.Unlock()
++	if err := ctx.Err(); err != nil {
++		return nil, err
++	}
+ 
+ 	lane := lensLane(cfg.Channel)
+ 
+@@ -284,6 +294,8 @@
+ 		case <-p.firstVideo:
+ 		case <-p.ended:
+ 			return nil, ErrClosed
++		case <-ctx.Done():
++			return nil, ctx.Err()
+ 		case <-time.After(dualAttachTimeout):
+ 			return nil, fmt.Errorf("stream: no video arrived before dual-lens upgrade")
+ 		}
+@@ -295,6 +307,10 @@
+ 		return nil, ErrClosed
+ 	}
+ 
++	if err := ctx.Err(); err != nil {
++		p.mu.Unlock()
++		return nil, err
++	}
+ 	session := p.newSession(cfg, lane)
+ 	p.sessions[session] = lane
+ 
+@@ -322,7 +338,9 @@
+ 	p.mu.Unlock()
+ 
+ 	if sendCombined {
+-		if err := p.client.StartMediaBoth(primaryQuality, secondaryQuality, audio); err != nil {
++		if err := p.client.Until(ctx, func() error {
++			return p.client.StartMediaBoth(primaryQuality, secondaryQuality, audio)
++		}); err != nil {
+ 			p.mu.Lock()
+ 			delete(p.sessions, session)
+ 			p.wantAudio = p.anyWantAudioLocked()

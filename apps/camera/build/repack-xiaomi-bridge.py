@@ -19,6 +19,7 @@ PATCHES = (
     ("xiaomi-cs2-backports.patch", ("miss/client.go", "miss/cs2/conn.go")),
     ("xiaomi-operation-context.patch", ("cloud/api.go", "cloud/cloud.go", "stream/shared.go", "stream/stream.go")),
     ("xiaomi-enrollment.patch", ("cloud/api.go", "cloud/cloud.go")),
+    ("xiaomi-shared-attach-context.patch", ("stream/shared.go",)),
 )
 
 

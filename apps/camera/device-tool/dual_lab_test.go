@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/configprofile"
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/stream"
@@ -50,9 +51,27 @@ func TestDualObservationReportsProgressAndPrematureTransportTermination(t *testi
 		frames = frames[1:]
 		return frame, nil
 	}
-	got := observeDualLens(context.Background(), "1", read)
+	got := observeDualLens(context.Background(), "1", read, 2*time.Second)
 	if got.Lens != "1" || got.VideoFrames != 2 || got.VideoSpanMs != 42 || got.AudioFrames != 1 ||
 		got.FirstKeyframe != nil || !got.ReadTerminated {
 		t.Fatalf("unexpected observation: %+v", got)
+	}
+}
+
+func TestDualReportSeparatesAbsentMediaFromMissingKeyframes(t *testing.T) {
+	at := int64(10)
+	picture := dualObservation{VideoFrames: 20, VideoSpanMs: 1000, FirstKeyframe: &at}
+	pair := [2]dualObservation{picture, picture}
+	report := dualLabReport{Initial: &picture, Shared: &pair, Remaining: &picture, Reattached: &pair}
+	if got := dualResult(report); got != "mediaProgress" {
+		t.Fatalf("complete report had result %q", got)
+	}
+	report.Reattached = &[2]dualObservation{picture, {VideoFrames: 20, VideoSpanMs: 1000}}
+	if got := dualResult(report); got != "keyframeMissing" {
+		t.Fatalf("missing random access point had result %q", got)
+	}
+	report.Reattached[1].ReadTerminated = true
+	if got := dualResult(report); got != "incomplete" {
+		t.Fatalf("prematurely terminated sample had result %q", got)
 	}
 }
