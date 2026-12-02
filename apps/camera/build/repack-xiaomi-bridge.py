@@ -31,8 +31,13 @@ def snapshot() -> tuple[bytes, bytes]:
         root = Path(folder)
         with zipfile.ZipFile(io.BytesIO(source)) as archive:
             archive.extractall(root)
+        # The old Windows archive stores these patch preimages with CRLF.
+        for path in ("bridge/internal/miss/client.go", "bridge/internal/miss/cs2/conn.go"):
+            file = root / path
+            file.write_bytes(file.read_bytes().replace(b"\r\n", b"\n"))
         subprocess.run(
-            ["git", "apply", "--no-index", "--whitespace=error-all", str(BUILD / "xiaomi-cs2-backports.patch")],
+            ["git", "-c", "core.autocrlf=false", "apply", "--no-index", "--whitespace=error-all",
+             str(BUILD / "xiaomi-cs2-backports.patch")],
             cwd=root,
             check=True,
         )
