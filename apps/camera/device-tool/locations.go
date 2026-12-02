@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 	"os"
@@ -11,10 +12,10 @@ import (
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/stream"
 )
 
-func locateCamera(account *cloud.Account, req request) {
-	devices, err := account.Devices()
+func locateCamera(ctx, cloudCall context.Context, account *cloud.Account, req request) {
+	devices, err := account.DevicesContext(cloudCall)
 	if err != nil {
-		stop("addressLookupFailed")
+		stop(openingIssue(ctx, nil, "addressLookupFailed"))
 	}
 	var host string
 	for _, device := range devices {
@@ -34,9 +35,9 @@ func locateCamera(account *cloud.Account, req request) {
 		known = req.Host
 	}
 	if host != known {
-		keys, err := account.MissVendor(req.DID)
+		keys, err := account.MissVendorContext(cloudCall, req.DID)
 		if err != nil || keys.Vendor != "cs2" {
-			stop("addressLookupFailed")
+			stop(openingIssue(ctx, nil, "addressLookupFailed"))
 		}
 		// An account listing can be stale. Require a decodable video keyframe
 		// using this device's own credentials before switching any source.
@@ -46,27 +47,30 @@ func locateCamera(account *cloud.Account, req request) {
 			config.Transport = "udp"
 			config.Quality = "auto"
 		}
-		session, err := stream.Open(config)
+		session, err := stream.OpenContext(ctx, config)
 		if err != nil {
-			stop("addressLookupFailed")
+			stop(openingIssue(ctx, err, "addressLookupFailed"))
 		}
-		timer := time.AfterFunc(3500*time.Millisecond, session.Close)
+		verification, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
 		valid := false
 		for {
-			frame, err := nextVideo(session)
+			frame, err := session.ReadContext(verification)
 			if err != nil {
 				break
 			}
-			if frame.Keyframe && videoCodec(frame.Codec, annexb.EncodeToAVCC(frame.Data)) != nil {
+			if frame.Kind == stream.KindVideo && frame.Keyframe && videoCodec(frame.Codec, annexb.EncodeToAVCC(frame.Data)) != nil {
 				valid = true
 				break
 			}
 		}
-		timer.Stop()
+		cancel()
 		session.Close()
 		if !valid {
 			stop("addressLookupFailed")
 		}
+	}
+	if ctx.Err() != nil {
+		stop(openingIssue(ctx, nil, "addressLookupFailed"))
 	}
 	_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"host": host})
 }

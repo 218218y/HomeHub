@@ -1,5 +1,5 @@
 import { stat } from 'node:fs/promises';
-import { config, executable, runTool } from './device-tool.mjs';
+import { config, executable, runTool, verifyBuild } from './device-tool.mjs';
 
 let sourceCatalog;
 let sourceRevision;
@@ -7,10 +7,12 @@ let retryInventoryAt = 0;
 const emptySources = new Map();
 
 export async function cameraInventory() {
-  const [binary, settings] = await Promise.all([executable, config].map(path => stat(path).catch(() => null)));
+  const [binary, settings] = await Promise.all([executable, config].map(path => stat(path, { bigint: true }).catch(() => null)));
   if (!binary?.isFile()) return { sources: emptySources, executable: false, issue: 'missingExecutable' };
   if (!settings?.isFile()) return { sources: emptySources, executable: null, issue: 'missingConfiguration' };
-  const revision = [binary, settings].map(file => [file.ino, file.size, file.mtimeMs, file.ctimeMs].join(':')).join(':');
+  const { verified, stamp } = await verifyBuild();
+  if (!verified) return { sources: emptySources, executable: true, issue: 'unverifiedBuild' };
+  const revision = [stamp, settings.dev, settings.ino, settings.size, settings.mtimeNs, settings.ctimeNs].join(':');
   if (sourceRevision !== revision || retryInventoryAt && retryInventoryAt <= Date.now()) {
     sourceRevision = revision;
     retryInventoryAt = 0;

@@ -80,7 +80,7 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
       await waitCamera(target.did, signal);
       signal.throwIfAborted();
       const started = performance.now();
-      const session = bindDeviceSession(startTool(target, 'session', { review: true, single: true }, signal),
+      const session = bindDeviceSession(await startTool(target, 'session', { review: true, single: true }, signal),
         { review: true, keepIdle: false, signal });
       try {
         await session.ready;
@@ -119,7 +119,7 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
     await exclusive(target, signal, async () => {
       await waitCamera(target.did, signal);
       signal.throwIfAborted();
-      const session = bindDeviceSession(startTool(target, 'session', { review }, signal),
+      const session = bindDeviceSession(await startTool(target, 'session', { review }, signal),
         { signal, review, onLive });
       Object.assign(session, { id, owner });
       sessions.set(target.group, session);

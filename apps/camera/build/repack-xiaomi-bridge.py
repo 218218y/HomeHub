@@ -15,6 +15,10 @@ PIN = "bridge-source.json"
 BASE = "3091807822c5238eb50ac02879e8f640450f9a9a"
 BASE_SHA = "547d717ddacd5ab1e4271d0cd9fa5804343efdd2971b693c5f53367c586903e5"
 BACKPORT_REVISION = "0024ebe8a550f8bbcf7f2ec8c96ee48878409a49"
+PATCHES = (
+    ("xiaomi-cs2-backports.patch", ("miss/client.go", "miss/cs2/conn.go")),
+    ("xiaomi-operation-context.patch", ("cloud/api.go", "cloud/cloud.go", "stream/shared.go", "stream/stream.go")),
+)
 
 
 def sha256(content: bytes) -> str:
@@ -32,15 +36,15 @@ def snapshot() -> tuple[bytes, bytes]:
         with zipfile.ZipFile(io.BytesIO(source)) as archive:
             archive.extractall(root)
         # The old Windows archive stores these patch preimages with CRLF.
-        for path in ("bridge/internal/miss/client.go", "bridge/internal/miss/cs2/conn.go"):
-            file = root / path
-            file.write_bytes(file.read_bytes().replace(b"\r\n", b"\n"))
-        subprocess.run(
-            ["git", "-c", "core.autocrlf=false", "apply", "--no-index", "--whitespace=error-all",
-             str(BUILD / "xiaomi-cs2-backports.patch")],
-            cwd=root,
-            check=True,
-        )
+        for patch, preimages in PATCHES:
+            for path in preimages:
+                file = root / "bridge" / "internal" / path
+                file.write_bytes(file.read_bytes().replace(b"\r\n", b"\n"))
+            subprocess.run(
+                ["git", "-c", "core.autocrlf=false", "apply", "--no-index", "--whitespace=error-all", str(BUILD / patch)],
+                cwd=root,
+                check=True,
+            )
         internal = sorted(
             (file.relative_to(root / "bridge").as_posix(), file.read_bytes())
             for file in (root / "bridge" / "internal").rglob("*")
@@ -60,6 +64,8 @@ def snapshot() -> tuple[bytes, bytes]:
     )
     pin = json.loads(base_pin)
     pin["backportRevision"] = BACKPORT_REVISION
+    pin["baseVersion"] = "0.7.11"
+    pin["backportVersion"] = "0.7.13"
     pin["internalSha256"] = sha256(
         "\n".join(f"{path}={sha256(data)}" for path, data in internal).encode("utf-8")
     )

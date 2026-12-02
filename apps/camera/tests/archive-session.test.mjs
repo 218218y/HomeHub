@@ -57,6 +57,33 @@ function fakeWorker() {
   return { worker, done, commands, packet };
 }
 
+test('a connected direct session awaiting first media is distinguished from an opening timeout', async () => {
+  for (const [connected, message] of [[false, 'timedOut'], [true, 'initialFrameTimeout']]) {
+    const fixture = fakeWorker();
+    // Keep the test alive for the unref'ed production deadline.
+    const keepAlive = setTimeout(() => {}, 1000);
+    try {
+      const session = bindDeviceSession(fixture, { signal: new AbortController().signal, openTimeout: 15 });
+      if (connected) fixture.packet('R', 0);
+      await assert.rejects(session.ready, { message, status: 504 });
+      await session.closed;
+      assert.equal(fixture.worker.exitCode, 0);
+    } finally { clearTimeout(keepAlive); }
+  }
+});
+
+test('closing before activation discards late packets and never creates a ready session', async () => {
+  const fixture = fakeWorker();
+  const lifetime = new AbortController();
+  const received = [];
+  const session = bindDeviceSession(fixture, { signal: lifetime.signal, onLive: kind => received.push(kind) });
+  lifetime.abort();
+  fixture.packet('R', 0);
+  fixture.packet('F', 0, 'video/mp4');
+  await assert.rejects(session.ready, { message: 'sessionExpired' });
+  assert.deepEqual(received, []);
+});
+
 test('one-shot playback holds the command until the device acknowledges cancellation', async () => {
   const fixture = fakeWorker();
   const client = new AbortController();

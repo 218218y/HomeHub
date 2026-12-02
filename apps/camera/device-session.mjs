@@ -25,26 +25,27 @@ function connectDeviceSession(worker, receive) {
       worker.stdin.write(JSON.stringify({ id, operation, ...fields }) + '\n');
       return id;
     },
-    stop() {
+    stop: worker.stopCameraTool ?? (() => {
       worker.stdin.end();
       const deadline = setTimeout(() => worker.kill(), 1700).unref();
       worker.once('close', () => clearTimeout(deadline));
-    },
+    }),
   };
 }
 
 // Own the pipe, command deadlines and cancellation acknowledgement for both
 // browser-owned sessions and one-shot archive playback.
-export function bindDeviceSession({ worker, done }, { signal, review, keepIdle = true, onLive, openTimeout = 8500 }) {
+export function bindDeviceSession({ worker, done }, { signal, review, keepIdle = true, onLive, openTimeout = 18000 }) {
   const opened = Promise.withResolvers();
   void opened.promise.catch(() => {});
   const receiving = new AbortController();
   const requests = new Map();
   let stopping = false;
   let openFailure;
+  let connected = false;
   let idleTimer;
   const readyTimer = setTimeout(() => {
-    openFailure = new DeviceError('timedOut', 504);
+    openFailure = new DeviceError(connected ? 'initialFrameTimeout' : 'timedOut', 504);
     stop();
   }, openTimeout).unref();
 
@@ -66,6 +67,10 @@ export function bindDeviceSession({ worker, done }, { signal, review, keepIdle =
   const transport = connectDeviceSession(worker, (kind, commandId, bytes) => {
     if (commandId) return requests.get(commandId)?.packet(kind, bytes);
     if (stopping) return;
+    if (kind === 'R') {
+      connected = true;
+      return;
+    }
     if (!review) onLive?.(kind, bytes);
     if (kind === (review ? 'J' : 'F')) {
       clearTimeout(readyTimer);

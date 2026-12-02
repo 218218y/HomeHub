@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createReadStream } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { open, readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { DeviceError, errorStatuses, workerErrors } from './device-protocol.mts';
 
@@ -10,45 +10,81 @@ export const executable = fileURLToPath(new URL('./local/camera-device.exe', imp
 export const config = process.env.CAMERA_GO2RTC_CONFIG || 'C:/go2rtc_win64/go2rtc.yaml';
 
 const manifestPath = new URL('./local/camera-device.json', import.meta.url);
+const buildLockPath = new URL('./local/camera-device.build.lock', import.meta.url);
 const buildPin = await readFile(new URL('./build/bridge-source.json', import.meta.url), 'utf8')
   .then(JSON.parse).catch(() => null);
 let manifestStamp;
 let manifestCheck;
 
+const unavailableBuild = { build: null, verified: false, stamp: null };
+async function buildStamp() {
+  const [binary, manifest] = await Promise.all([executable, manifestPath].map(path => stat(path, { bigint: true }).catch(() => null)));
+  if (!binary?.isFile() || !manifest?.isFile() || manifest.size > 8192n) return null;
+  return [binary, manifest].map(file => [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join(':')).join(':');
+}
+
 export async function verifyBuild() {
-  const [binary, manifest] = await Promise.all([executable, manifestPath].map(path => stat(path).catch(() => null)));
-  if (!binary?.isFile() || !manifest?.isFile() || manifest.size > 8192) {
-    return { build: null, verified: false };
-  }
-  const stamp = [binary, manifest].map(file => [file.ino, file.size, file.mtimeMs, file.ctimeMs].join(':')).join(':');
+  const stamp = await buildStamp();
+  if (!stamp) return unavailableBuild;
   if (manifestStamp !== stamp) {
     manifestStamp = stamp;
     manifestCheck = (async () => {
       const data = JSON.parse((await readFile(manifestPath, 'utf8')).replace(/^\uFEFF/, ''));
       if (!/^[a-f0-9]{64}$/.test(data.sha256) || !/^[a-f0-9]{40}$/.test(data.bridgeRevision) ||
-          !/^go1\.\d+(?:\.\d+)? windows\/(?:amd64|arm64|386)$/.test(data.go)) return { build: null, verified: false };
+          !/^go1\.\d+(?:\.\d+)? windows\/(?:amd64|arm64|386)$/.test(data.go)) return unavailableBuild;
       const build = { sha256: data.sha256, go: data.go, bridgeRevision: data.bridgeRevision,
-        go2rtcLibrary: data.go2rtcLibrary, bridgeBackportRevision: data.bridgeBackportRevision };
+        go2rtcLibrary: data.go2rtcLibrary, bridgeBackportRevision: data.bridgeBackportRevision,
+        baseVersion: buildPin?.baseVersion, backportVersion: buildPin?.backportVersion };
       const hash = createHash('sha256');
       for await (const part of createReadStream(executable)) hash.update(part);
-      return { build, verified: hash.digest('hex') === data.sha256 && data.bridgeRevision === buildPin?.revision &&
+      if (await buildStamp() !== stamp) return unavailableBuild;
+      return { build, stamp, verified: hash.digest('hex') === data.sha256 && data.bridgeRevision === buildPin?.revision &&
         data.bridgeSourceSha256 === buildPin?.internalSha256 && data.go2rtcLibrary === buildPin?.go2rtc &&
         data.bridgeBackportRevision === buildPin?.backportRevision };
-    })().catch(() => ({ build: null, verified: false }));
+    })().catch(() => unavailableBuild);
   }
   return manifestCheck;
 }
 
 const workers = new Set();
 
-export function startTool(target, operation, extra, abort) {
-  const timeout = operation === 'locate' ? 16000 : operation === 'step' ? 11000 : 55000;
-  const signal = operation === 'session' ? undefined : AbortSignal.any([abort, AbortSignal.timeout(timeout)]);
-  const worker = spawn(executable, [], {
-    env: { ...process.env, CAMERA_GO2RTC_CONFIG: config },
-    windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], signal,
-  });
+const operationTimeouts = { inventory: 4000, locate: 15000, step: 10000, catalog: 53000, session: 15000 };
+const cleanupTimeout = 1700;
+
+export async function startTool(target, operation, extra, abort) {
+  const managed = operation === 'session';
+  const timeoutMs = operationTimeouts[operation];
+  const signal = managed ? abort : AbortSignal.any([abort, AbortSignal.timeout(timeoutMs + 300)]);
+  let lock;
+  let worker;
+  try {
+    // A packaged release directory is immutable. In a development checkout,
+    // the Windows builder holds this same file exclusively during publication.
+    lock = await open(buildLockPath, 'r').catch(error => {
+      if (error.code !== 'ENOENT') throw new DeviceError('unverifiedBuild', 503);
+      return null;
+    });
+    const build = await verifyBuild();
+    if (!build.verified || await buildStamp() !== build.stamp) throw new DeviceError('unverifiedBuild', 503);
+    signal.throwIfAborted();
+    worker = spawn(executable, [], {
+      env: { ...process.env, CAMERA_GO2RTC_CONFIG: config },
+      windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+    });
+  } finally {
+    // The native process has loaded its image before spawn returns. Keep a
+    // rejection handler attached if closing the read lock completes later.
+    if (lock) void lock.close().catch(() => {});
+  }
   workers.add(worker);
+  let stopping = false;
+  let stopTimer;
+  const stop = () => {
+    if (stopping || worker.exitCode !== null || worker.signalCode !== null) return;
+    stopping = true;
+    worker.stdin.end();
+    stopTimer = setTimeout(() => worker.kill(), cleanupTimeout).unref();
+  };
   const done = new Promise(resolve => {
     let problem = '';
     let error;
@@ -58,8 +94,9 @@ export function startTool(target, operation, extra, abort) {
       if (problem.length < 2048) problem += bytes.toString();
     });
     worker.on('close', code => {
+      clearTimeout(stopTimer);
+      signal.removeEventListener('abort', stop);
       workers.delete(worker);
-      if (signal?.aborted) return resolve(new DeviceError('timedOut', 504));
       if (error) return resolve(error);
       let failure;
       for (const line of problem.split('\n')) {
@@ -70,24 +107,29 @@ export function startTool(target, operation, extra, abort) {
           // Only known error codes leave the worker.
         }
       }
+      if (signal.aborted) return resolve(signal.reason?.name === 'TimeoutError'
+        ? failure ?? new DeviceError('timedOut', 504) : new DeviceError('cameraCancelled', 499));
       resolve(code === 0 ? null : failure ?? new DeviceError('cameraUnavailable'));
     });
   });
   const { did, model, host, lens, connect } = target;
-  const command = JSON.stringify({ operation, did, model, host, lens, connect, ...extra }) + '\n';
-  if (operation === 'session') worker.stdin.write(command);
-  else worker.stdin.end(command);
-  return { worker, done };
+  const command = JSON.stringify({ ...extra, operation, did, model, host, lens, connect, managed: true, timeoutMs }) + '\n';
+  worker.stdin.write(command);
+  signal.addEventListener('abort', stop, { once: true });
+  if (signal.aborted) stop();
+  worker.stopCameraTool = stop;
+  return { worker, done, stop };
 }
 
 export async function runTool(target, operation, extra, abort) {
-  const { worker, done } = startTool(target, operation, extra, abort);
+  const { worker, done, stop } = await startTool(target, operation, extra, abort);
   const chunks = [];
   let length = 0;
   for await (const bytes of worker.stdout) {
     length += bytes.length;
     if (length > 2 * 1024 * 1024) {
-      worker.kill();
+      stop();
+      worker.stdout.resume();
       await done;
       throw new DeviceError('archiveUnavailable');
     }
@@ -103,7 +145,7 @@ export const activeWorkers = () => workers.size;
 export function stopWorkers() {
   return Promise.all([...workers].map(worker => {
     const closed = once(worker, 'close');
-    worker.kill();
+    worker.stopCameraTool();
     return closed;
   }));
 }

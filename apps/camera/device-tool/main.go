@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net"
@@ -26,6 +27,8 @@ type request struct {
 	Direction string `json:"direction"`
 	Review    bool   `json:"review"`
 	Single    bool   `json:"single"`
+	Managed   bool   `json:"managed"`
+	TimeoutMS int    `json:"timeoutMs"`
 }
 
 type inventoryEntry struct {
@@ -65,7 +68,13 @@ func stop(code string) {
 	os.Exit(1)
 }
 
-func openingIssue(err error, fallback string) string {
+func openingIssue(ctx context.Context, err error, fallback string) string {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return "timedOut"
+	}
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return "cameraCancelled"
+	}
 	var dial *cs2.DialError
 	if errors.As(err, &dial) {
 		return "transport"
@@ -73,7 +82,24 @@ func openingIssue(err error, fallback string) string {
 	if errors.Is(err, miss.ErrAuthentication) {
 		return "deviceAuthentication"
 	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timedOut"
+	}
 	return fallback
+}
+
+func requestContext(parent context.Context, req request) (context.Context, context.CancelFunc) {
+	limit := 15000
+	switch req.Operation {
+	case "step":
+		limit = 10000
+	case "catalog":
+		limit = 53000
+	}
+	if req.TimeoutMS > 0 && req.TimeoutMS < limit {
+		limit = req.TimeoutMS
+	}
+	return context.WithTimeout(parent, time.Duration(limit)*time.Millisecond)
 }
 
 func credentials(req request) (string, string, string) {
@@ -114,6 +140,14 @@ func main() {
 		inventory()
 		return
 	}
+	lifetime, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var commands <-chan sessionCommand
+	if req.Operation == "session" || req.Managed {
+		commands = readCommands(lifetime, cancel, input)
+	}
+	opening, cancelOpening := requestContext(lifetime, req)
+	defer cancelOpening()
 	ip := net.ParseIP(req.Host)
 	if ip == nil || !ip.IsPrivate() {
 		stop("invalidCamera")
@@ -141,17 +175,20 @@ func main() {
 		}
 	}
 	user, region, token := credentials(req)
-	account, err := cloud.NewRegistry().Restore(user, region, token)
+	cloudCall, cancelCloud := context.WithTimeout(opening, 6*time.Second)
+	defer cancelCloud()
+	account, err := cloud.NewRegistry().RestoreContext(cloudCall, user, region, token)
 	if err != nil {
-		stop("profileSignIn")
+		stop(openingIssue(opening, nil, "profileSignIn"))
 	}
 	if req.Operation == "locate" {
-		locateCamera(account, req)
+		locateCamera(opening, cloudCall, account, req)
 		return
 	}
-	keys, err := account.MissVendor(req.DID)
+	keys, err := account.MissVendorContext(cloudCall, req.DID)
+	cancelCloud()
 	if err != nil {
-		stop("cameraUnavailable")
+		stop(openingIssue(opening, nil, "profileUnavailable"))
 	}
 	if keys.Vendor != "cs2" {
 		stop("unsupported")
@@ -162,17 +199,20 @@ func main() {
 		ClientPrivate: keys.ClientPrivate, Sign: keys.Sign,
 	}
 	if req.Operation == "step" {
-		client, err := miss.Dial(base)
+		client, err := miss.DialContext(opening, base)
 		if err != nil {
-			stop(openingIssue(err, "cameraBusy"))
+			stop(openingIssue(opening, err, "cameraBusy"))
 		}
-		err = client.MotorStep(motor[req.Direction])
+		err = client.Until(opening, func() error { return client.MotorStep(motor[req.Direction]) })
 		if err == nil {
-			time.Sleep(120 * time.Millisecond)
+			select {
+			case <-time.After(120 * time.Millisecond):
+			case <-opening.Done():
+			}
 		}
 		_ = client.Close()
 		if err != nil {
-			stop("cameraUnavailable")
+			stop(openingIssue(opening, err, "cameraUnavailable"))
 		}
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]bool{"sent": true})
 		return
@@ -203,22 +243,30 @@ func main() {
 	if req.Operation == "session" && req.Model == "mxiang.camera.c500os" {
 		// The native viewer restarts the selected dual-lens channel on the same
 		// physical connection after playback-stop.
-		session, err = stream.NewSharedPool().Open(req.DID, p)
+		session, err = stream.NewSharedPool().OpenContext(opening, req.DID, p)
 	} else {
-		session, err = stream.Open(p)
+		session, err = stream.OpenContext(opening, p)
 	}
 	if err != nil {
-		stop(openingIssue(err, "cameraUnavailable"))
+		stop(openingIssue(opening, err, "cameraUnavailable"))
+	}
+	if opening.Err() != nil {
+		session.Close()
+		stop(openingIssue(opening, nil, "cameraUnavailable"))
 	}
 	if req.Operation == "session" {
+		cancelOpening()
 		defer session.Close()
-		serveSession(session, req.Model, channel, req.Review, req.Single, input, os.Stdout)
+		if req.Managed && !req.Review {
+			sessionOutput{os.Stdout}.send('R', 0, nil)
+		}
+		serveSession(lifetime, session, req.Model, channel, req.Review, req.Single, commands, os.Stdout)
 		return
 	}
-	catalog, err := session.ArchiveIndex(channel)
+	catalog, err := session.ArchiveIndexContext(opening, channel)
 	session.Close()
 	if err != nil {
-		stop(catalogIssue(err))
+		stop(openingIssue(opening, err, catalogIssue(err)))
 	}
 	_ = json.NewEncoder(os.Stdout).Encode(catalog)
 }

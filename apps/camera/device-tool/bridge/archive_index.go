@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -16,7 +17,11 @@ type ArchiveCatalog struct {
 var ErrArchiveCatalogInvalid = errors.New("recordings: invalid index reply")
 
 func (s *Session) ArchiveIndex(channel uint32) (ArchiveCatalog, error) {
-	payload, err := s.fetchIndex(channel)
+	return s.ArchiveIndexContext(context.Background(), channel)
+}
+
+func (s *Session) ArchiveIndexContext(ctx context.Context, channel uint32) (ArchiveCatalog, error) {
+	payload, err := s.fetchIndexContext(ctx, channel)
 	if err != nil {
 		return ArchiveCatalog{}, err
 	}

@@ -545,14 +545,10 @@ func catalogIssue(err error) string {
 	return "archiveUnavailable"
 }
 
-func serveSession(session *stream.Session, model string, channel uint32, review, single bool, input *json.Decoder, stdout io.Writer) {
-	w := sessionOutput{stdout}
-	commands := make(chan sessionCommand)
-	frames := make(chan *stream.Frame)
-	done := make(chan struct{})
-	defer close(done)
-	lifetime, stop := context.WithCancel(context.Background())
-	defer stop()
+// The decoder stays with the same reader from the initial request through
+// session takeover. EOF is cancellation even while the camera is opening.
+func readCommands(lifetime context.Context, stop context.CancelFunc, input *json.Decoder) <-chan sessionCommand {
+	commands := make(chan sessionCommand, 16)
 	go func() {
 		defer close(commands)
 		defer stop()
@@ -583,11 +579,21 @@ func serveSession(session *stream.Session, model string, channel uint32, review,
 			}
 			select {
 			case commands <- cmd:
-			case <-done:
+			case <-lifetime.Done():
+				return
+			default:
 				return
 			}
 		}
 	}()
+	return commands
+}
+
+func serveSession(lifetime context.Context, session *stream.Session, model string, channel uint32, review, single bool, commands <-chan sessionCommand, stdout io.Writer) {
+	w := sessionOutput{stdout}
+	frames := make(chan *stream.Frame)
+	done := make(chan struct{})
+	defer close(done)
 	go func() {
 		defer close(frames)
 		for {
@@ -754,19 +760,20 @@ func serveSession(session *stream.Session, model string, channel uint32, review,
 	defer timer.Stop()
 	for {
 		select {
+		case <-lifetime.Done():
+			session.ClosePlayback(playing != nil || !cancelPending.IsZero())
+			return
 		case cmd, ok := <-commands:
 			if !ok {
-				// Closing an archive viewer also closes stdin. End playback
-				// before dropping the camera transport, including when a
-				// cancel command is still waiting for its drain interval.
-				if playing != nil || !cancelPending.IsZero() {
-					_ = session.StopPlayback()
-				}
+				session.ClosePlayback(playing != nil || !cancelPending.IsZero())
 				return
 			}
 			switch cmd.Operation {
 			case "step":
-				if playing != nil || channel != 0 || session.Step(cmd.Direction) != nil {
+				step, cancel := context.WithTimeout(lifetime, 4*time.Second)
+				failed := playing != nil || channel != 0 || session.StepContext(step, cmd.Direction) != nil
+				cancel()
+				if failed {
 					w.send(packetError, cmd.ID, []byte("cameraUnavailable"))
 				} else {
 					w.send(packetJSON, cmd.ID, []byte(`{"sent":true}`))

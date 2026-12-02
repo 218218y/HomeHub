@@ -52,15 +52,6 @@ func (c *recordingClock) offset(pts int64) (int64, bool) {
 	return pts, pts >= 0 && pts < c.length
 }
 
-func nextVideo(session *stream.Session) (*stream.Frame, error) {
-	for {
-		frame, err := session.Read()
-		if err != nil || frame.Kind == stream.KindVideo {
-			return frame, err
-		}
-	}
-}
-
 func videoCodec(codec int32, sample []byte) *core.Codec {
 	if len(sample) < 8 {
 		return nil

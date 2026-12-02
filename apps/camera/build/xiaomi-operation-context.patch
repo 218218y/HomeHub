@@ -1,0 +1,872 @@
+diff --git a/bridge/internal/cloud/api.go b/bridge/internal/cloud/api.go
+index c02c28af8eb20f36c932d76669633eb273991c91..61b7bd7a0a2f570e5bd08bc48373c80a53775b00 100644
+--- a/bridge/internal/cloud/api.go
++++ b/bridge/internal/cloud/api.go
+@@ -1,6 +1,7 @@
+ package cloud
+ 
+ import (
++	"context"
+ 	"encoding/hex"
+ 	"encoding/json"
+ 	"errors"
+@@ -32,7 +33,11 @@ type Account struct {
+ }
+ 
+ func (a *Account) request(apiURL, params string) ([]byte, error) {
+-	return a.cloud.Request(GetBaseURL(a.Region), apiURL, params, nil)
++	return a.requestContext(context.Background(), apiURL, params)
++}
++
++func (a *Account) requestContext(ctx context.Context, apiURL, params string) ([]byte, error) {
++	return a.cloud.RequestContext(ctx, GetBaseURL(a.Region), apiURL, params, nil)
+ }
+ 
+ // Device is one entry from the account's device list.
+@@ -52,7 +57,11 @@ func (d *Device) IsCamera() bool {
+ 
+ // Devices returns cameras owned by the account and shared with it.
+ func (a *Account) Devices() ([]*Device, error) {
+-	res, err := a.request("/v2/home/device_list_page", "{}")
++	return a.DevicesContext(context.Background())
++}
++
++func (a *Account) DevicesContext(ctx context.Context) ([]*Device, error) {
++	res, err := a.requestContext(ctx, "/v2/home/device_list_page", "{}")
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -64,9 +73,12 @@ func (a *Account) Devices() ([]*Device, error) {
+ 		return nil, err
+ 	}
+ 
+-	shared, err := a.sharedDevices()
++	shared, err := a.sharedDevices(ctx)
++	if ctx.Err() != nil {
++		return nil, ctx.Err()
++	}
+ 	if err != nil {
+-		log.Printf("xiaomi: shared-camera discovery failed; returning owned cameras only: %v", err)
++		log.Print("xiaomi: shared-camera discovery failed; returning owned cameras only")
+ 	}
+ 	return cameraDevices(v.List, shared), nil
+ }
+@@ -86,8 +98,8 @@ type sharedHomeDevicesResponse struct {
+ 	DeviceInfo []*Device `json:"device_info"`
+ }
+ 
+-func (a *Account) sharedDevices() ([]*Device, error) {
+-	res, err := a.request("/v2/user/get_device_cnt", `{"fetch_own":false,"fetch_share":true}`)
++func (a *Account) sharedDevices(ctx context.Context) ([]*Device, error) {
++	res, err := a.requestContext(ctx, "/v2/user/get_device_cnt", `{"fetch_own":false,"fetch_share":true}`)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("list shared homes: %w", err)
+ 	}
+@@ -116,7 +128,7 @@ func (a *Account) sharedDevices() ([]*Device, error) {
+ 			return nil, fmt.Errorf("encode shared home request: %w", err)
+ 		}
+ 
+-		res, err = a.request("/v2/home/home_device_list", string(params))
++		res, err = a.requestContext(ctx, "/v2/home/home_device_list", string(params))
+ 		if err != nil {
+ 			return nil, fmt.Errorf("list shared-home devices: %w", err)
+ 		}
+@@ -168,6 +180,10 @@ type MissSession struct {
+ 
+ // MissVendor negotiates a media session for one device.
+ func (a *Account) MissVendor(did string) (*MissSession, error) {
++	return a.MissVendorContext(context.Background(), did)
++}
++
++func (a *Account) MissVendorContext(ctx context.Context, did string) (*MissSession, error) {
+ 	clientPublic, clientPrivate, err := crypto.GenerateKey()
+ 	if err != nil {
+ 		return nil, err
+@@ -178,7 +194,7 @@ func (a *Account) MissVendor(did string) (*MissSession, error) {
+ 		clientPublic, did,
+ 	)
+ 
+-	res, err := a.request("/v2/device/miss_get_vendor", params)
++	res, err := a.requestContext(ctx, "/v2/device/miss_get_vendor", params)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -367,8 +383,12 @@ func (r *Registry) CompletePending(region string) (*Account, error) {
+ 
+ // Restore signs in from a saved pass token.
+ func (r *Registry) Restore(userID, region, token string) (*Account, error) {
++	return r.RestoreContext(context.Background(), userID, region, token)
++}
++
++func (r *Registry) RestoreContext(ctx context.Context, userID, region, token string) (*Account, error) {
+ 	c := NewCloud(AppXiaomiHome)
+-	if err := c.LoginWithToken(userID, token); err != nil {
++	if err := c.LoginWithTokenContext(ctx, userID, token); err != nil {
+ 		return nil, err
+ 	}
+ 
+diff --git a/bridge/internal/cloud/cloud.go b/bridge/internal/cloud/cloud.go
+index 855f15508211b8c7bd3591e0ece7f9af2ebb5552..e8c13dc6522d2d051d7d7c211235677b619b936b 100644
+--- a/bridge/internal/cloud/cloud.go
++++ b/bridge/internal/cloud/cloud.go
+@@ -10,6 +10,7 @@ package cloud
+ 
+ import (
+ 	"bytes"
++	"context"
+ 	"crypto/md5"
+ 	"crypto/rand"
+ 	"crypto/rc4"
+@@ -342,7 +343,15 @@ func (l *LoginError) Error() string {
+ // finishAuth walks the redirect chain, harvesting the session cookies and the
+ // ssecurity value that request signing depends on.
+ func (c *Cloud) finishAuth(location string) error {
+-	res, err := c.client.Get(location)
++	return c.finishAuthContext(context.Background(), location)
++}
++
++func (c *Cloud) finishAuthContext(ctx context.Context, location string) error {
++	req, err := http.NewRequestWithContext(ctx, http.MethodGet, location, nil)
++	if err != nil {
++		return err
++	}
++	res, err := c.client.Do(req)
+ 	if err != nil {
+ 		return err
+ 	}
+@@ -389,7 +398,11 @@ func (c *Cloud) finishAuth(location string) error {
+ // LoginWithToken restores a session from a previously saved pass token, which
+ // is what lets the app start up without asking for the password again.
+ func (c *Cloud) LoginWithToken(userID, passToken string) error {
+-	req, err := http.NewRequest("GET", "https://account.xiaomi.com/pass/serviceLogin?_json=true&sid="+c.sid, nil)
++	return c.LoginWithTokenContext(context.Background(), userID, passToken)
++}
++
++func (c *Cloud) LoginWithTokenContext(ctx context.Context, userID, passToken string) error {
++	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://account.xiaomi.com/pass/serviceLogin?_json=true&sid="+c.sid, nil)
+ 	if err != nil {
+ 		return err
+ 	}
+@@ -417,7 +430,7 @@ func (c *Cloud) LoginWithToken(userID, passToken string) error {
+ 	c.ssecurity = v1.Ssecurity
+ 	c.passToken = v1.PassToken
+ 
+-	return c.finishAuth(v1.Location)
++	return c.finishAuthContext(ctx, v1.Location)
+ }
+ 
+ // UserToken returns the account id and the pass token worth persisting.
+@@ -428,6 +441,10 @@ func (c *Cloud) UserToken() (string, string) {
+ // Request performs a signed, RC4-encrypted IoT API call and returns the
+ // decrypted `result` member of the response.
+ func (c *Cloud) Request(baseURL, apiURL, params string, headers map[string]string) ([]byte, error) {
++	return c.RequestContext(context.Background(), baseURL, apiURL, params, headers)
++}
++
++func (c *Cloud) RequestContext(ctx context.Context, baseURL, apiURL, params string, headers map[string]string) ([]byte, error) {
+ 	c.mu.Lock()
+ 	cookies := c.cookies
+ 	ssecurity := c.ssecurity
+@@ -460,7 +477,7 @@ func (c *Cloud) Request(baseURL, apiURL, params string, headers map[string]strin
+ 	// 4. Publish the nonce so the server can derive the same key.
+ 	form.Set("_nonce", base64.StdEncoding.EncodeToString(nonce))
+ 
+-	req, err := http.NewRequest("POST", baseURL+apiURL, strings.NewReader(form.Encode()))
++	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+apiURL, strings.NewReader(form.Encode()))
+ 	if err != nil {
+ 		return nil, err
+ 	}
+diff --git a/bridge/internal/miss/client.go b/bridge/internal/miss/client.go
+index 6124304b556e53c6196b5ae0f3fba107a9f8e7b9..ee3ff9cbb46a8f77ab65376c458eeb6dfb102aed 100644
+--- a/bridge/internal/miss/client.go
++++ b/bridge/internal/miss/client.go
+@@ -13,6 +13,7 @@ package miss
+ 
+ import (
+ 	"bytes"
++	"context"
+ 	"encoding/binary"
+ 	"errors"
+ 	"fmt"
+@@ -113,17 +114,25 @@ var ErrAuthentication = errors.New("miss: authentication rejected")
+ 
+ // Dial performs the CS2 handshake and the MISS authentication exchange.
+ func Dial(cfg Config) (*Client, error) {
++	return DialContext(context.Background(), cfg)
++}
++
++func DialContext(ctx context.Context, cfg Config) (*Client, error) {
+ 	key, err := crypto.CalcSharedKey(cfg.DevicePublic, cfg.ClientPrivate)
+ 	if err != nil {
+ 		return nil, fmt.Errorf("miss: shared key: %w", err)
+ 	}
+ 
+-	conn, err := cs2.Dial(cfg.Host, cfg.Transport)
++	transport, cancelTransport := context.WithTimeout(ctx, 10*time.Second)
++	conn, err := cs2.DialContext(transport, cfg.Host, cfg.Transport)
++	cancelTransport()
+ 	if err != nil {
+ 		return nil, err
+ 	}
+ 
+-	if err = login(conn, cfg.ClientPublic, cfg.Sign); err != nil {
++	auth, cancelAuth := context.WithTimeout(ctx, 3500*time.Millisecond)
++	defer cancelAuth()
++	if err = conn.Until(auth, func() error { return login(conn, cfg.ClientPublic, cfg.Sign) }); err != nil {
+ 		_ = conn.Close()
+ 		return nil, err
+ 	}
+@@ -155,6 +164,27 @@ func (c *Client) RemoteAddr() net.Addr { return c.conn.RemoteAddr() }
+ func (c *Client) Model() string        { return c.model }
+ func (c *Client) Close() error         { return c.conn.Close() }
+ 
++// Until limits a command or a read while the caller owns the physical session.
++func (c *Client) Until(ctx context.Context, run func() error) error {
++	return c.conn.Until(ctx, run)
++}
++
++// Shutdown gives the stop command a short chance to complete before CS2 close.
++func (c *Client) Shutdown(stopPlayback func() error) {
++	ctx, cancel := context.WithTimeout(context.Background(), 450*time.Millisecond)
++	defer cancel()
++	_ = c.Until(ctx, func() error {
++		if stopPlayback != nil {
++			_ = stopPlayback()
++		}
++		if err := ctx.Err(); err != nil {
++			return err
++		}
++		return c.StopMedia()
++	})
++	_ = c.Close()
++}
++
+ // Unhandled passes through the transport's count of data on channels this
+ // bridge does not use, which is a diagnostic for a command that looks ignored.
+ func (c *Client) Unhandled() ([4]uint64, [4][]byte) { return c.conn.Unhandled() }
+@@ -192,11 +222,15 @@ func (c *Client) SetDeadline(t time.Time) error {
+ 
+ // writeCommand encrypts a command and sends it inside the 0x1001 envelope.
+ func (c *Client) writeCommand(data []byte) error {
++	return c.writeCommandContext(context.Background(), data)
++}
++
++func (c *Client) writeCommandContext(ctx context.Context, data []byte) error {
+ 	enc, err := crypto.Encode(data, c.key)
+ 	if err != nil {
+ 		return err
+ 	}
+-	return c.conn.WriteCommand(cmdEncoded, enc)
++	return c.conn.WriteCommandContext(ctx, cmdEncoded, enc)
+ }
+ 
+ func command(cmd uint32, body string) []byte {
+@@ -314,7 +348,11 @@ const (
+ // watching its reported position: the {"direction":...,"speed":...} form that
+ // third-party forks use does nothing on these models. See scripts/probe-ptz.ps1.
+ func (c *Client) MotorStep(operation int) error {
+-	return c.MotorRaw(fmt.Sprintf(`{"operation":%d}`, operation))
++	return c.MotorStepContext(context.Background(), operation)
++}
++
++func (c *Client) MotorStepContext(ctx context.Context, operation int) error {
++	return c.writeCommandContext(ctx, command(cmdMotorReq, fmt.Sprintf(`{"operation":%d}`, operation)))
+ }
+ 
+ // MotorRaw sends an arbitrary motor payload, for probing a model whose accepted
+diff --git a/bridge/internal/miss/cs2/conn.go b/bridge/internal/miss/cs2/conn.go
+index b348f3f56afb23369d0bc1cf3178967fc384987f..8b37f80fc42712acd78691e529b14978507d8a1d 100644
+--- a/bridge/internal/miss/cs2/conn.go
++++ b/bridge/internal/miss/cs2/conn.go
+@@ -33,7 +33,11 @@ func (e *DialError) Error() string { return e.Err.Error() }
+ func (e *DialError) Unwrap() error { return e.Err }
+ 
+ func Dial(host, transport string) (*Conn, error) {
+-	ctx, cancel := context.WithTimeout(context.Background(), HandshakeTimeout)
++	return DialContext(context.Background(), host, transport)
++}
++
++func DialContext(parent context.Context, host, transport string) (*Conn, error) {
++	ctx, cancel := context.WithTimeout(parent, HandshakeTimeout)
+ 	defer cancel()
+ 	conn, err := handshake(ctx, host, transport)
+ 	if err != nil {
+@@ -89,6 +93,7 @@ type Conn struct {
+ 	seqMu sync.Mutex
+ 	seq   [4]uint16
+ 
++	wireMu sync.Mutex
+ 	cmdMu  sync.Mutex
+ 	cmdAck atomic.Pointer[commandAck]
+ 
+@@ -245,6 +250,9 @@ const (
+ var HandshakeTimeout = 15 * time.Second
+ 
+ func handshake(ctx context.Context, host, transport string) (net.Conn, error) {
++	if err := ctx.Err(); err != nil {
++		return nil, err
++	}
+ 	udp, err := newUDPConn(host, 32108)
+ 	if err != nil {
+ 		return nil, err
+@@ -368,7 +376,7 @@ func (c *Conn) worker() {
+ 				if ch == 1 && !c.isTCP {
+ 					if c.offerRDTPacket(seq, buf[8:n]) {
+ 						ack := []byte{magic, msgDrwAck, 0, 6, magicDrw, ch, 0, 1, seqHI, seqLO}
+-						_, _ = c.Conn.Write(ack)
++						_, _ = c.writeFrame(ack)
+ 					}
+ 					continue
+ 				}
+@@ -380,7 +388,7 @@ func (c *Conn) worker() {
+ 				// one that sent a single message and stopped.
+ 				if !c.isTCP {
+ 					ack := []byte{magic, msgDrwAck, 0, 6, magicDrw, ch, 0, 1, seqHI, seqLO}
+-					_, _ = c.Conn.Write(ack)
++					_, _ = c.writeFrame(ack)
+ 				}
+ 				continue
+ 			}
+@@ -394,7 +402,7 @@ func (c *Conn) worker() {
+ 
+ 				if pushed >= 0 {
+ 					ack := []byte{magic, msgDrwAck, 0, 6, magicDrw, ch, 0, 1, seqHI, seqLO}
+-					_, _ = c.Conn.Write(ack)
++					_, _ = c.writeFrame(ack)
+ 				}
+ 			}
+ 
+@@ -404,7 +412,7 @@ func (c *Conn) worker() {
+ 			}
+ 
+ 		case msgPing:
+-			_, _ = c.Conn.Write([]byte{magic, msgPong, 0, 0})
++			_, _ = c.writeFrame([]byte{magic, msgPong, 0, 0})
+ 		case msgPong, msgP2PRdyUDP, msgP2PRdyTCP, msgClose, msgCloseAck:
+ 			// nothing to do
+ 		case msgDrwAck: // UDP only
+@@ -447,7 +455,7 @@ func (c *Conn) keepaliveLoop() {
+ 				return
+ 			default:
+ 			}
+-			if _, err := c.Conn.Write([]byte{magic, msgPing, 0, 0}); err != nil {
++			if _, err := c.writeFrame([]byte{magic, msgPing, 0, 0}); err != nil {
+ 				select {
+ 				case <-c.stopKeepalive:
+ 				default:
+@@ -492,6 +500,40 @@ func (c *Conn) setError(err error) {
+ 	}
+ }
+ 
++// Until limits an operation that exclusively owns the physical connection.
++// Cancellation interrupts the transport. The owner must close it on error.
++func (c *Conn) Until(ctx context.Context, run func() error) error {
++	if err := ctx.Err(); err != nil {
++		return err
++	}
++	interrupted := make(chan struct{})
++	stop := context.AfterFunc(ctx, func() {
++		if c.Conn.SetDeadline(time.Now()) != nil {
++			_ = c.Conn.Close()
++		}
++		close(interrupted)
++	})
++	err := run()
++	if !stop() {
++		<-interrupted
++	}
++	if cause := ctx.Err(); cause != nil {
++		return cause
++	}
++	return err
++}
++
++func (c *Conn) writeFrame(frame []byte) (int, error) {
++	c.wireMu.Lock()
++	defer c.wireMu.Unlock()
++	select {
++	case <-c.stopKeepalive:
++		return 0, net.ErrClosed
++	default:
++		return c.Conn.Write(frame)
++	}
++}
++
+ // Close retires the periodic sender before notifying the peer. The deadline
+ // bounds both draining an in-flight write and sending the close frame.
+ func (c *Conn) Close() error {
+@@ -504,8 +546,10 @@ func (c *Conn) Close() error {
+ 		}
+ 		<-c.keepaliveDone
+ 		if deadlineErr == nil {
++			c.wireMu.Lock()
+ 			_, notifyErr = c.Conn.Write([]byte{magic, msgClose, 0, 0})
+ 			socketErr = c.Conn.Close()
++			c.wireMu.Unlock()
+ 		}
+ 		<-c.closed
+ 		c.closeErr = errors.Join(deadlineErr, notifyErr, socketErr)
+@@ -533,14 +577,21 @@ func (c *Conn) ReadCommand() (cmd uint32, data []byte, err error) {
+ // WriteCommand sends on the command channel. Over UDP it retries until the
+ // camera acknowledges, since there is no transport-level reliability.
+ func (c *Conn) WriteCommand(cmd uint32, data []byte) error {
++	return c.WriteCommandContext(context.Background(), cmd, data)
++}
++
++func (c *Conn) WriteCommandContext(ctx context.Context, cmd uint32, data []byte) error {
+ 	c.cmdMu.Lock()
+ 	defer c.cmdMu.Unlock()
+ 
++	if err := ctx.Err(); err != nil {
++		return err
++	}
+ 	seq := c.nextSeq(0)
+ 	req := marshalCmd(0, seq, cmd, data)
+ 
+ 	if c.isTCP {
+-		_, err := c.Conn.Write(req)
++		_, err := c.writeFrame(req)
+ 		return err
+ 	}
+ 
+@@ -550,12 +601,17 @@ func (c *Conn) WriteCommand(cmd uint32, data []byte) error {
+ 	c.cmdAck.Store(ack)
+ 	defer c.cmdAck.CompareAndSwap(ack, nil)
+ 	for range 5 {
+-		if _, err := c.Conn.Write(req); err != nil {
++		if err := ctx.Err(); err != nil {
++			return err
++		}
++		if _, err := c.writeFrame(req); err != nil {
+ 			return err
+ 		}
+ 		select {
+ 		case <-ack.received:
+ 			return nil
++		case <-ctx.Done():
++			return ctx.Err()
+ 		case <-c.stopKeepalive:
+ 			return net.ErrClosed
+ 		case <-c.closed:
+@@ -602,7 +658,7 @@ func (c *Conn) WriteChannel(channel byte, payload []byte) error {
+ 	c.cmdMu.Lock()
+ 	defer c.cmdMu.Unlock()
+ 
+-	_, err := c.Conn.Write(marshalData(channel, c.nextSeq(channel), nil, payload))
++	_, err := c.writeFrame(marshalData(channel, c.nextSeq(channel), nil, payload))
+ 	return err
+ }
+ 
+@@ -859,12 +915,20 @@ type dataChannel struct {
+ 	closeOnce sync.Once
+ }
+ 
++// Apply the 4 MiB media-pipe limit before reassembly. This leaves the TCP
++// frame cap and the separate RDT file limits intact.
++const maxCS2Message = 4 * 1024 * 1024
++
+ func (c *dataChannel) Push(b []byte) error {
+ 	c.waitData = append(c.waitData, b...)
+ 
+-	for len(c.waitData) > 4 {
++	for len(c.waitData) >= 4 || c.waitSize > 0 {
+ 		if c.waitSize == 0 {
+-			c.waitSize = int(binary.BigEndian.Uint32(c.waitData))
++			size := binary.BigEndian.Uint32(c.waitData)
++			if size < 4 || size > maxCS2Message {
++				return fmt.Errorf("cs2: invalid message size")
++			}
++			c.waitSize = int(size)
+ 			c.waitData = c.waitData[4:]
+ 		}
+ 		if c.waitSize > len(c.waitData) {
+diff --git a/bridge/internal/miss/cs2/operation_test.go b/bridge/internal/miss/cs2/operation_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..1b4eff571d485111d8bfa24a13c89942403d8c7f
+--- /dev/null
++++ b/bridge/internal/miss/cs2/operation_test.go
+@@ -0,0 +1,89 @@
++package cs2
++
++import (
++	"context"
++	"encoding/binary"
++	"errors"
++	"io"
++	"net"
++	"testing"
++	"time"
++)
++
++func TestCommandReadAfterTransportDeliveryCanBeCancelled(t *testing.T) {
++	local, peer := net.Pipe()
++	defer peer.Close()
++	conn := startConn(local, true)
++	defer conn.Close()
++	ctx, cancel := context.WithCancel(context.Background())
++	defer cancel()
++	delivered := make(chan struct{})
++	go func() {
++		defer close(delivered)
++		_, _ = io.ReadFull(peer, make([]byte, len(marshalCmd(0, 0, 1, nil))))
++	}()
++	go func() {
++		<-delivered
++		cancel()
++		// The peer delivers no command reply, but will accept CS2 close.
++		_, _ = io.Copy(io.Discard, peer)
++	}()
++	err := conn.Until(ctx, func() error {
++		if err := conn.WriteCommand(1, nil); err != nil {
++			return err
++		}
++		_, _, err := conn.ReadCommand()
++		return err
++	})
++	if !errors.Is(err, context.Canceled) {
++		t.Fatal(err)
++	}
++}
++
++func TestClosingConnectionRejectsNewChannelWrites(t *testing.T) {
++	local, peer := net.Pipe()
++	defer peer.Close()
++	conn := startConn(local, true)
++	defer conn.Close()
++	closed := make(chan error, 1)
++	go func() { closed <- conn.Close() }()
++	<-conn.stopKeepalive
++	if err := peer.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
++		t.Fatal(err)
++	}
++	frame := make([]byte, 4)
++	if _, err := io.ReadFull(peer, frame); err != nil || frame[1] != msgClose {
++		t.Fatalf("expected terminal close frame: %x, %v", frame, err)
++	}
++	if err := conn.WriteCommand(1, nil); !errors.Is(err, net.ErrClosed) {
++		t.Fatalf("late command: %v", err)
++	}
++	if err := conn.WriteChannel(1, []byte("data")); !errors.Is(err, net.ErrClosed) {
++		t.Fatalf("late channel write: %v", err)
++	}
++	if err := <-closed; err != nil {
++		t.Fatal(err)
++	}
++}
++
++func TestReassemblyBoundsDeclaredSizeAndKeepsLargeValidMessages(t *testing.T) {
++	for _, length := range []uint32{0, 3, maxCS2Message + 1, ^uint32(0)} {
++		channel := newDataChannel(0, 1)
++		if err := channel.Push(binary.BigEndian.AppendUint32(nil, length)); err == nil {
++			t.Fatalf("accepted length %d", length)
++		}
++	}
++	channel := newDataChannel(0, 1)
++	const payload = 2 * maxCS2Frame
++	if err := channel.Push(binary.BigEndian.AppendUint32(nil, payload)); err != nil {
++		t.Fatal(err)
++	}
++	for range 2 {
++		if err := channel.Push(make([]byte, maxCS2Frame)); err != nil {
++			t.Fatal(err)
++		}
++	}
++	if got, ok := channel.Pop(); !ok || len(got) != payload {
++		t.Fatalf("large message: %d, %v", len(got), ok)
++	}
++}
+diff --git a/bridge/internal/stream/shared.go b/bridge/internal/stream/shared.go
+index 4623ce210e89f51f2c087b61bb928e74dce1fda8..390083755665427b15d39014498c6e5b020736a8 100644
+--- a/bridge/internal/stream/shared.go
++++ b/bridge/internal/stream/shared.go
+@@ -2,6 +2,7 @@ package stream
+ 
+ import (
+ 	"bytes"
++	"context"
+ 	"fmt"
+ 	"sync"
+ 	"sync/atomic"
+@@ -38,6 +39,10 @@ func (p *SharedPool) Attach(key string, cfg Config) (*Session, bool, error) {
+ // Open creates a physical connection, or attaches if another goroutine won the
+ // race while this caller was obtaining its per-session keys from the cloud.
+ func (p *SharedPool) Open(key string, cfg Config) (*Session, error) {
++	return p.OpenContext(context.Background(), key, cfg)
++}
++
++func (p *SharedPool) OpenContext(ctx context.Context, key string, cfg Config) (*Session, error) {
+ 	p.mu.Lock()
+ 	defer p.mu.Unlock()
+ 
+@@ -45,7 +50,7 @@ func (p *SharedPool) Open(key string, cfg Config) (*Session, error) {
+ 		return physical.attach(cfg)
+ 	}
+ 
+-	physical, session, err := newSharedPhysical(p, key, cfg)
++	physical, session, err := newSharedPhysical(ctx, p, key, cfg)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -150,26 +155,13 @@ func (p *sharedPhysical) MediaHeaders() []string {
+ }
+ 
+ func newSharedPhysical(
+-	pool *SharedPool, key string, cfg Config,
++	ctx context.Context, pool *SharedPool, key string, cfg Config,
+ ) (*sharedPhysical, *Session, error) {
+-	client, err := miss.Dial(miss.Config{
+-		Host:          cfg.Host,
+-		Transport:     cfg.Transport,
+-		Model:         cfg.Model,
+-		DevicePublic:  cfg.DevicePublic,
+-		ClientPublic:  cfg.ClientPublic,
+-		ClientPrivate: cfg.ClientPrivate,
+-		Sign:          cfg.Sign,
+-	})
++	client, err := startMedia(ctx, cfg)
+ 	if err != nil {
+ 		return nil, nil, err
+ 	}
+ 
+-	if err = client.StartMedia(cfg.Channel, cfg.Quality, cfg.Audio); err != nil {
+-		_ = client.Close()
+-		return nil, nil, fmt.Errorf("stream: start media: %w", err)
+-	}
+-
+ 	lane := lensLane(cfg.Channel)
+ 	physical := &sharedPhysical{
+ 		pool:          pool,
+@@ -478,7 +470,7 @@ func (p *sharedPhysical) laneForLocked(tag uint32) int {
+ 	return 1 - p.initial
+ }
+ 
+-func (p *sharedPhysical) detach(session *Session) {
++func (p *sharedPhysical) detach(session *Session, stopPlayback func() error) {
+ 	p.mu.Lock()
+ 	if _, exists := p.sessions[session]; !exists {
+ 		p.mu.Unlock()
+@@ -494,7 +486,9 @@ func (p *sharedPhysical) detach(session *Session) {
+ 	p.mu.Unlock()
+ 
+ 	if last {
+-		p.finish()
++		p.finish(stopPlayback)
++	} else if stopPlayback != nil {
++		_ = session.StopPlayback()
+ 	}
+ }
+ 
+@@ -505,16 +499,15 @@ func (p *sharedPhysical) fail(err error) {
+ 		session.end(err)
+ 	}
+ 	p.mu.Unlock()
+-	p.finish()
++	p.finish(nil)
+ }
+ 
+-func (p *sharedPhysical) finish() {
++func (p *sharedPhysical) finish(stopPlayback func() error) {
+ 	p.endOnce.Do(func() { close(p.ended) })
+-	p.pool.remove(p.key, p)
+ 	p.shutdownOnce.Do(func() {
+-		_ = p.client.StopMedia()
+-		_ = p.client.Close()
++		p.client.Shutdown(stopPlayback)
+ 	})
++	p.pool.remove(p.key, p)
+ }
+ 
+ func (p *sharedPhysical) anyWantAudioLocked() bool {
+diff --git a/bridge/internal/stream/stream.go b/bridge/internal/stream/stream.go
+index 06e3f711b71256ca3b6608bc7728e4c576bf9eae..3bf8f86b69ded9b18980347570baf5c9de8e1ca3 100644
+--- a/bridge/internal/stream/stream.go
++++ b/bridge/internal/stream/stream.go
+@@ -7,6 +7,7 @@
+ package stream
+ 
+ import (
++	"context"
+ 	"errors"
+ 	"fmt"
+ 	"sync"
+@@ -164,24 +165,15 @@ const replyLogDepth = 32
+ 
+ // Open connects, authenticates and starts the media flow.
+ func Open(cfg Config) (*Session, error) {
+-	client, err := miss.Dial(miss.Config{
+-		Host:          cfg.Host,
+-		Transport:     cfg.Transport,
+-		Model:         cfg.Model,
+-		DevicePublic:  cfg.DevicePublic,
+-		ClientPublic:  cfg.ClientPublic,
+-		ClientPrivate: cfg.ClientPrivate,
+-		Sign:          cfg.Sign,
+-	})
++	return OpenContext(context.Background(), cfg)
++}
++
++func OpenContext(ctx context.Context, cfg Config) (*Session, error) {
++	client, err := startMedia(ctx, cfg)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+ 
+-	if err = client.StartMedia(cfg.Channel, cfg.Quality, cfg.Audio); err != nil {
+-		_ = client.Close()
+-		return nil, fmt.Errorf("stream: start media: %w", err)
+-	}
+-
+ 	s := &Session{
+ 		client:     client,
+ 		wantAudio:  cfg.Audio,
+@@ -202,6 +194,28 @@ func Open(cfg Config) (*Session, error) {
+ 	return s, nil
+ }
+ 
++func startMedia(ctx context.Context, cfg Config) (*miss.Client, error) {
++	client, err := miss.DialContext(ctx, miss.Config{
++		Host:          cfg.Host,
++		Transport:     cfg.Transport,
++		Model:         cfg.Model,
++		DevicePublic:  cfg.DevicePublic,
++		ClientPublic:  cfg.ClientPublic,
++		ClientPrivate: cfg.ClientPrivate,
++		Sign:          cfg.Sign,
++	})
++	if err != nil {
++		return nil, err
++	}
++
++	if err = client.Until(ctx, func() error { return client.StartMedia(cfg.Channel, cfg.Quality, cfg.Audio) }); err != nil {
++		_ = client.Close()
++		return nil, fmt.Errorf("stream: start media: %w", err)
++	}
++
++	return client, nil
++}
++
+ // feedDepth bounds the answers held for a caller that may never come. Deep
+ // enough for the handful a single request provokes, shallow enough that a
+ // session nobody asks anything of costs nothing.
+@@ -430,14 +444,22 @@ func toFrame(pkt *miss.Packet) *Frame {
+ 
+ // Read blocks for the next access unit.
+ func (s *Session) Read() (*Frame, error) {
+-	frame, ok := <-s.frames
+-	if !ok {
+-		if e := s.err.Load(); e != nil {
+-			return nil, *e
++	return s.ReadContext(context.Background())
++}
++
++func (s *Session) ReadContext(ctx context.Context) (*Frame, error) {
++	select {
++	case <-ctx.Done():
++		return nil, ctx.Err()
++	case frame, ok := <-s.frames:
++		if ok {
++			return frame, nil
+ 		}
+-		return nil, ErrClosed
+ 	}
+-	return frame, nil
++	if e := s.err.Load(); e != nil {
++		return nil, *e
++	}
++	return nil, ErrClosed
+ }
+ 
+ // Step moves the lens one step in the given direction.
+@@ -451,11 +473,15 @@ func (s *Session) Read() (*Frame, error) {
+ // on both axes: the reported x grows as the lens turns left and y grows as it
+ // tilts down. Confirmed by watching the picture, not just the numbers.
+ func (s *Session) Step(direction string) error {
++	return s.StepContext(context.Background(), direction)
++}
++
++func (s *Session) StepContext(ctx context.Context, direction string) error {
+ 	operation, err := motorOperation(direction)
+ 	if err != nil {
+ 		return err
+ 	}
+-	return s.mediaClient().MotorStep(operation)
++	return s.mediaClient().MotorStepContext(ctx, operation)
+ }
+ 
+ func motorOperation(direction string) (int, error) {
+@@ -548,8 +574,15 @@ func (s *Session) InspectIndex(channel uint32) (recordings.IndexInspect, error)
+ }
+ 
+ func (s *Session) fetchIndex(channel uint32) ([]byte, error) {
++	return s.fetchIndexContext(context.Background(), channel)
++}
++
++func (s *Session) fetchIndexContext(ctx context.Context, channel uint32) ([]byte, error) {
+ 	unlock := s.lockRDTOperation()
+ 	defer unlock()
++	if err := ctx.Err(); err != nil {
++		return nil, err
++	}
+ 	if err := s.checkRDT(); err != nil {
+ 		return nil, err
+ 	}
+@@ -578,6 +611,9 @@ func (s *Session) fetchIndex(channel uint32) ([]byte, error) {
+ 		case <-deadline:
+ 			s.failRDT("recording index timed out; late replies cannot be attributed safely")
+ 			return nil, s.checkRDT()
++		case <-ctx.Done():
++			s.failRDT("recording index cancelled; late replies cannot be attributed safely")
++			return nil, ctx.Err()
+ 
+ 		case <-s.done:
+ 			return nil, ErrClosed
+@@ -829,8 +865,8 @@ func (s *Session) Play(start, end int64, lenses []int) (recordings.Status, error
+ // all -- a tile that goes black and stays black, with a session that is still
+ // open and still healthy, so nothing anywhere reports a fault.
+ func (s *Session) StopPlayback() error {
+-	if err := s.mediaClient().SendRaw(miss.CmdPlaybackReq, recordings.StopRequest(s.nextPlaybackID())); err != nil {
+-		return fmt.Errorf("stream: ask to stop playback: %w", err)
++	if err := s.stopPlaybackRequest(); err != nil {
++		return err
+ 	}
+ 	// A single-lens camera switches back to live on the zero timestamp alone.
+ 	// Asking it to start media again on top of that is what left a CW400 in
+@@ -843,6 +879,13 @@ func (s *Session) StopPlayback() error {
+ 	return nil
+ }
+ 
++func (s *Session) stopPlaybackRequest() error {
++	if err := s.mediaClient().SendRaw(miss.CmdPlaybackReq, recordings.StopRequest(s.nextPlaybackID())); err != nil {
++		return fmt.Errorf("stream: ask to stop playback: %w", err)
++	}
++	return nil
++}
++
+ // nextPlaybackID labels a request so its answer can be told from the answer to
+ // the one before it, which matters because a request that is refused and one
+ // that is ignored look alike until the ids are compared.
+@@ -963,14 +1006,21 @@ func (s *Session) mediaClient() *miss.Client {
+ 
+ // Close tears the session down and unblocks any waiting Read.
+ func (s *Session) Close() {
++	s.ClosePlayback(false)
++}
++
++func (s *Session) ClosePlayback(playing bool) {
+ 	s.closeOnce.Do(func() {
+ 		close(s.done)
++		var stop func() error
++		if playing {
++			stop = s.stopPlaybackRequest
++		}
+ 		if s.shared != nil {
+-			s.shared.detach(s)
++			s.shared.detach(s, stop)
+ 			return
+ 		}
+-		_ = s.client.StopMedia()
+-		_ = s.client.Close()
++		s.client.Shutdown(stop)
+ 		// The reader goroutine observes the closed connection and closes the
+ 		// frame channel, which is what actually releases a blocked Read.
+ 	})

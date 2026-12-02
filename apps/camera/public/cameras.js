@@ -16,6 +16,7 @@ const devices = new Map();
 const storageKey = 'camera-hub.layout.v1';
 const columnOptions = new Set(['auto', '1', '2', '3', '4']);
 const streamTimeout = 22000;
+const directStreamTimeout = 25000;
 const stalledTimeout = 8000;
 const streamStartInterval = 160;
 const policies = new Set(['balanced', 'keep', 'economy']);
@@ -289,7 +290,7 @@ function updatePlaybackTimer(camera) {
     camera.streamTimer = setTimeout(() => {
       camera.streamTimer = undefined;
       if (isDisplayed(camera)) recoverPlayback(camera, player, camera.stalled ? 'playbackStalled' : 'initialFrameTimeout');
-    }, camera.stalled ? stalledTimeout : streamTimeout);
+    }, camera.stalled ? stalledTimeout : camera.native ? directStreamTimeout : streamTimeout);
   }
 }
 
@@ -371,6 +372,14 @@ function retryAfter(camera, delay) {
 const disconnected = 'השידור נותק. המערכת תנסה להתחבר שוב.';
 const transportError = 'מנוע השידור לא קיבל תשובה מהמצלמה. המערכת תנסה להתחבר שוב.';
 const publicNetwork = 'Windows מסווג את רשת המצלמה כציבורית. ברשת ביתית מוכרת, שנה את פרופיל הרשת לפרטי.';
+const nativeFailureMessages = {
+  deviceAuthentication: 'המצלמה דחתה את אימות החיבור הישיר.',
+  profileSignIn: 'לא התקבל אישור מחשבון Xiaomi לחיבור הישיר.',
+  profileUnavailable: 'פרטי החיבור הישיר לחשבון Xiaomi אינם זמינים.',
+  timedOut: 'החיבור הישיר לא הושלם בזמן.',
+  initialFrameTimeout: 'החיבור הישיר נפתח, אך טרם התקבל פריים.',
+  unverifiedBuild: 'אימות מנוע Xiaomi נכשל. אפשר לבדוק את ההתקנה בבדיקת השירותים.',
+};
 
 function waitForCamera(camera, message = disconnected) {
   camera.error = message;
@@ -390,18 +399,23 @@ function recoverPlayback(camera, player, failure) {
   if (camera.native) {
     const action = recoverNative(failure, camera.nativeRetries ?? 0, camera.engineAuthorization);
     clearPlayback(camera, true);
+    const message = nativeFailureMessages[failure];
     if (action === 'retry') {
       camera.nativeRetries = 1;
       if (canLocate && camera.features?.locate) void locateCamera(camera, true);
-      else retryAfter(camera, nativeBusy(failure) ? 2000 : 750);
+      else {
+        if (message) camera.error = message;
+        retryAfter(camera, nativeBusy(failure) ? 2000 : 750);
+      }
     } else if (action === 'fallback') {
       camera.nativeFailed = true;
       camera.desiredNative = false;
+      if (message) camera.error = message;
       retryAfter(camera, 500);
     } else {
       camera.recoveryBlocked = true;
       camera.error = nativeBusy(failure) ? 'המצלמה בשימוש בחיבור אחר. אפשר לנסות שוב לאחר שחרור החיבור.'
-        : 'go2rtc דורש אימות חשבון Xiaomi וגם החיבור הישיר נכשל. אפשר לנסות שוב.';
+        : message ?? 'go2rtc דורש אימות חשבון Xiaomi וגם החיבור הישיר נכשל. אפשר לנסות שוב.';
     }
     updateTile(camera);
     reconcile();
@@ -1197,7 +1211,13 @@ byId('check-service').addEventListener('click', async () => {
       addressSettingsUnreadable: 'קובץ כתובות אינו נגיש',
     };
     const device = issues[health.device.issue] ?? 'מנוע ההקלטות זמין';
-    status.textContent = engine + ' · ' + device + ' · ' + health.device.sessions + ' חיבורים ישירים · ' +
+    const build = health.device.manifestVerified ? health.build : null;
+    const bridge = build && /^\d+\.\d+\.\d+$/.test(build.baseVersion ?? '') ? 'Xiaomi מותאם · בסיס ' + build.baseVersion +
+      (/^\d+\.\d+\.\d+$/.test(build.backportVersion ?? '') ? ' · תיקונים מ־' + build.backportVersion : '') +
+      (/^[a-f0-9]{64}$/.test(build.sha256 ?? '') ? ' · בנייה ' + build.sha256.slice(0, 8) : '') +
+      (/^\d+\.\d+\.\d+$/.test(build.go2rtcLibrary ?? '') ? ' · go2rtc פנימי ' + build.go2rtcLibrary : '') +
+      ' · גיבוב תואם' : '';
+    status.textContent = [engine, bridge, device].filter(Boolean).join(' · ') + ' · ' + health.device.sessions + ' חיבורים ישירים · ' +
       health.device.processes + ' תהליכי מצלמות' + (issues[health.device.addressSettingsIssue] ? ' · ' + issues[health.device.addressSettingsIssue] : '') +
       (health.device.addressRecoveryPending ? ' · שחזור כתובות ערוצים ממתין' : '') +
       (health.device.addressRecoveryOrphans ? ' · ' + health.device.addressRecoveryOrphans +
