@@ -8,9 +8,11 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <limits>
 #include <random>
 #include <stdexcept>
@@ -74,6 +76,7 @@ struct Vlc {
     decltype(&libvlc_new) create = Load<decltype(&libvlc_new)>(module.handle, "libvlc_new");
     VLC_ENTRY(release);
     VLC_ENTRY(media_new_path);
+    VLC_ENTRY(media_new_location);
     VLC_ENTRY(media_new_callbacks);
     VLC_ENTRY(media_add_option);
     VLC_ENTRY(media_release);
@@ -97,38 +100,170 @@ struct Vlc {
 
 struct Config {
     std::filesystem::path file;
-    const char* streamDemux{};
+    const char* demux{};
+    std::string loopback;
+    bool pipe{}, callbackFile{}, buffered{};
     bool software{}, mute{}, stress{}, directsound{};
     int probeMs{}, cycles{1};
 };
 
-// Anonymous stdin pipe owned by the laboratory launcher. Never wait in
-// ReadFile for new bytes: Stop joins the libVLC input thread.
+// ReadFile must never block waiting for the parent after cancellation.
+SSIZE_T ReadPipe(HANDLE handle, const std::atomic<bool>& cancelled, unsigned char* buffer, size_t count) {
+    while (!cancelled) {
+        DWORD available = 0;
+        if (!PeekNamedPipe(handle, nullptr, 0, nullptr, &available, nullptr))
+            return GetLastError() == ERROR_BROKEN_PIPE ? 0 : -1;
+        if (available) {
+            DWORD bytes = 0;
+            if (ReadFile(handle, buffer, static_cast<DWORD>(std::min<size_t>(available, count)), &bytes, nullptr)) return bytes;
+            return GetLastError() == ERROR_BROKEN_PIPE ? 0 : -1;
+        }
+        std::this_thread::sleep_for(5ms);
+    }
+    return -1;
+}
+
+// A bounded read-through buffer can seek backward inside an input whose
+// producer is still running. End of the current prefix is never EOF.
+struct BufferedPipe {
+    static constexpr size_t limit = 64 * 1024 * 1024;
+    std::mutex lock;
+    std::condition_variable ready;
+    std::vector<unsigned char> content;
+    bool eof{}, failed{};
+    std::jthread producer;
+
+    void Start(HANDLE handle, const std::atomic<bool>& cancelled) {
+        producer = std::jthread([this, handle, &cancelled] {
+            unsigned char segment[32768];
+            for (;;) {
+                auto size = ReadPipe(handle, cancelled, segment, sizeof(segment));
+                std::unique_lock guard(lock);
+                if (size <= 0 || static_cast<size_t>(size) > limit - content.size()) {
+                    eof = size == 0;
+                    failed = !eof;
+                    ready.notify_all();
+                    return;
+                }
+                try {
+                    const size_t end = content.size() + static_cast<size_t>(size);
+                    if (end > content.capacity())
+                        content.reserve(std::min(limit, std::max(end, content.capacity() * 2)));
+                    content.insert(content.end(), segment, segment + size);
+                }
+                catch (const std::bad_alloc&) { failed = true; ready.notify_all(); return; }
+                ready.notify_all();
+            }
+        });
+    }
+
+    SSIZE_T Read(uint64_t offset, unsigned char* buffer, size_t count, const std::atomic<bool>& cancelled) {
+        std::unique_lock guard(lock);
+        ready.wait(guard, [&] { return cancelled || failed || eof || offset < content.size(); });
+        if (cancelled || failed) return -1;
+        if (offset >= content.size()) return 0;
+        const size_t available = std::min(count, content.size() - static_cast<size_t>(offset));
+        std::copy_n(content.data() + offset, available, buffer);
+        return static_cast<SSIZE_T>(available);
+    }
+
+    bool HasOffset(uint64_t offset) {
+        std::lock_guard guard(lock);
+        return offset <= content.size() && !failed;
+    }
+};
+
 struct StreamInput {
-    HANDLE pipe = GetStdHandle(STD_INPUT_HANDLE);
-    std::atomic<bool> cancelled{}, opened{};
+    const std::filesystem::path* file{};
+    HANDLE handle = GetStdHandle(STD_INPUT_HANDLE);
+    std::atomic<bool> cancelled{};
+    std::mutex mutex;
+    std::unique_ptr<BufferedPipe> buffered;
+    unsigned opens{}, closes{}, reads{}, eof{}, errors{}, seeks{};
+    uint64_t bytes{}, requested{}, length{}, position{}, highestOffset{}, contiguousOffset{};
+    long long waitMs{};
+
+    void Cancel() {
+        cancelled = true;
+        if (buffered) { std::lock_guard guard(buffered->lock); buffered->ready.notify_all(); }
+    }
+
+    ~StreamInput() { Cancel(); }
+
     static int Open(void* opaque, void** data, uint64_t* size) {
         auto* input = static_cast<StreamInput*>(opaque);
-        if (GetFileType(input->pipe) != FILE_TYPE_PIPE || input->opened.exchange(true)) return -1;
+        std::lock_guard guard(input->mutex);
+        // libVLC can call open again for an input item. An anonymous stream
+        // is single-consumer. A local file can reopen after close.
+        if (input->opens != input->closes || (!input->file && input->opens)) return -1;
+        if (input->file) {
+            input->handle = CreateFileW(input->file->c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (input->handle == INVALID_HANDLE_VALUE) return -1;
+            LARGE_INTEGER sizeOnDisk{};
+            if (!GetFileSizeEx(input->handle, &sizeOnDisk) || sizeOnDisk.QuadPart <= 0) {
+                CloseHandle(input->handle);
+                return -1;
+            }
+            input->length = static_cast<uint64_t>(sizeOnDisk.QuadPart);
+        } else if (GetFileType(input->handle) != FILE_TYPE_PIPE) return -1;
+        ++input->opens;
+        input->position = 0;
         *data = input;
-        *size = std::numeric_limits<uint64_t>::max();
+        *size = input->file ? input->length : std::numeric_limits<uint64_t>::max();
         return 0;
     }
-    static SSIZE_T Read(void* data, unsigned char* buffer, size_t length) {
-        const auto& input = *static_cast<StreamInput*>(data);
-        while (!input.cancelled) {
-            DWORD available = 0;
-            if (!PeekNamedPipe(input.pipe, nullptr, 0, nullptr, &available, nullptr))
-                return GetLastError() == ERROR_BROKEN_PIPE ? 0 : -1;
-            if (available || !length) {
-                DWORD count = 0;
-                if (ReadFile(input.pipe, buffer, static_cast<DWORD>(std::min<size_t>(available, length)), &count, nullptr))
-                    return count;
-                return GetLastError() == ERROR_BROKEN_PIPE ? 0 : -1;
-            }
-            std::this_thread::sleep_for(5ms);
+
+    static int Seek(void* data, uint64_t offset) {
+        auto& input = *static_cast<StreamInput*>(data);
+        std::lock_guard guard(input.mutex);
+        if (input.cancelled) return -1;
+        if (input.file) {
+            if (offset > input.length) return -1;
+            LARGE_INTEGER distance{};
+            distance.QuadPart = static_cast<LONGLONG>(offset);
+            if (!SetFilePointerEx(input.handle, distance, nullptr, FILE_BEGIN)) return -1;
+        } else if (!input.buffered || !input.buffered->HasOffset(offset)) return -1;
+        ++input.seeks;
+        input.position = offset;
+        return 0;
+    }
+
+    static void Close(void* data) {
+        auto& input = *static_cast<StreamInput*>(data);
+        std::lock_guard guard(input.mutex);
+        if (input.file) CloseHandle(input.handle);
+        ++input.closes;
+    }
+
+    static SSIZE_T Read(void* data, unsigned char* buffer, size_t count) {
+        auto& input = *static_cast<StreamInput*>(data);
+        std::lock_guard guard(input.mutex);
+        ++input.reads;
+        input.requested += count;
+        const auto started = Clock::now();
+        const auto result = input.read(buffer, count);
+        input.waitMs += Milliseconds(Clock::now() - started);
+        if (result > 0) {
+            input.bytes += result;
+            if (input.position <= input.contiguousOffset)
+                input.contiguousOffset = std::max(input.contiguousOffset, input.position + result);
+            input.position += result;
+            input.highestOffset = std::max(input.highestOffset, input.position);
+        } else if (result == 0 && count) ++input.eof;
+        else if (result < 0 && !input.cancelled) ++input.errors;
+        return result;
+    }
+
+    SSIZE_T read(unsigned char* buffer, size_t count) const {
+        if (!count) return 0;
+        if (file && !cancelled) {
+            DWORD readBytes = 0;
+            if (!ReadFile(handle, buffer, static_cast<DWORD>(std::min<size_t>(count, 1u << 20)), &readBytes, nullptr))
+                return -1;
+            return readBytes;
         }
-        return -1;
+        return buffered ? buffered->Read(position, buffer, count, cancelled) : ReadPipe(handle, cancelled, buffer, count);
     }
 };
 
@@ -193,7 +328,7 @@ struct Player {
     }
 
     ~Player() {
-        input.cancelled = true;
+        input.Cancel();
         if (started) vlc.media_player_stop(handle.get());
     }
     Player(const Player&) = delete;
@@ -202,7 +337,8 @@ struct Player {
 
 struct Probe {
     libvlc_media_stats_t stats{};
-    long long first{-1}, last{-1}, maxGap{}, elapsed{}, clock{-1}, closeMs{};
+    long long first{-1}, last{-1}, maxGap{}, elapsed{}, clock{-1}, lastPictureClock{-1}, length{-1}, closeMs{};
+    const char* endedBy = "interrupted";
     libvlc_state_t state{libvlc_NothingSpecial};
     int seeks{};
     bool statsAvailable{};
@@ -211,6 +347,7 @@ struct Probe {
         elapsed = now;
         state = vlc.media_player_get_state(player);
         clock = vlc.media_player_get_time(player);
+        length = vlc.media_player_get_length(player);
         libvlc_media_stats_t current{};
         if (!vlc.media_get_stats(media, &current)) return;
         statsAvailable = true;
@@ -218,11 +355,12 @@ struct Probe {
             if (first < 0) first = now;
             if (last >= 0) maxGap = std::max(maxGap, now - last);
             last = now;
+            lastPictureClock = clock;
         }
         stats = current;
     }
 
-    void Print(int cycle, uint64_t cpuStart) const {
+    void Print(int cycle, uint64_t cpuStart, const StreamInput& input) const {
         DWORD handles = 0;
         GetProcessHandleCount(GetCurrentProcess(), &handles);
         PROCESS_MEMORY_COUNTERS_EX memory{};
@@ -232,12 +370,20 @@ struct Probe {
             "\"picturesDisplayed\":%d,\"picturesLost\":%d,\"audioBuffersPlayed\":%d,\"audioBuffersLost\":%d,"
             "\"firstPicturePollMs\":%lld,\"maxPicturePollGapMs\":%lld,\"terminalPicturePollGapMs\":%lld,"
             "\"closeMs\":%lld,\"seeksRequested\":%d,\"statsAvailable\":%s,\"handles\":%lu,\"privateBytes\":%llu,"
-            "\"workingSetBytes\":%llu,\"peakWorkingSetBytes\":%llu,\"cpuMs\":%llu}\n",
+            "\"workingSetBytes\":%llu,\"peakWorkingSetBytes\":%llu,\"cpuMs\":%llu,"
+            "\"endedBy\":\"%s\",\"engineLengthMs\":%lld,\"engineClockAtLastPicturePollMs\":%lld,"
+            "\"vlcDemuxBytes\":%d,\"input\":{\"open\":%u,\"close\":%u,\"read\":%u,\"eof\":%u,"
+            "\"errors\":%u,\"seeks\":%u,\"bytes\":%llu,\"requested\":%llu,\"highestOffset\":%llu,"
+            "\"contiguousOffset\":%llu,\"readWallMs\":%lld}}\n",
             cycle, state, elapsed, clock, stats.i_decoded_video, stats.i_displayed_pictures, stats.i_lost_pictures,
             stats.i_played_abuffers, stats.i_lost_abuffers, first, maxGap, last < 0 ? -1 : elapsed - last, closeMs,
             seeks, statsAvailable ? "true" : "false", handles, static_cast<unsigned long long>(memory.PrivateUsage),
             static_cast<unsigned long long>(memory.WorkingSetSize), static_cast<unsigned long long>(memory.PeakWorkingSetSize),
-            static_cast<unsigned long long>((ProcessCpuTicks() - cpuStart) / 10000));
+            static_cast<unsigned long long>((ProcessCpuTicks() - cpuStart) / 10000),
+            endedBy, length, lastPictureClock, stats.i_demux_read_bytes, input.opens, input.closes, input.reads,
+            input.eof, input.errors, input.seeks, static_cast<unsigned long long>(input.bytes),
+            static_cast<unsigned long long>(input.requested), static_cast<unsigned long long>(input.highestOffset),
+            static_cast<unsigned long long>(input.contiguousOffset), input.waitMs);
         std::fflush(stdout);
     }
 };
@@ -255,17 +401,26 @@ void Run(const Config& config, HWND hwnd, WindowState& controls) {
         const auto cpuStart = ProcessCpuTicks();
         Clock::time_point closing;
         StreamInput stream;
+        if (config.callbackFile) stream.file = &config.file;
+        if (config.buffered) {
+            stream.buffered = std::make_unique<BufferedPipe>();
+            stream.buffered->Start(stream.handle, stream.cancelled);
+        }
         {
             std::unique_ptr<libvlc_instance_t, decltype(&libvlc_release)> instance(
                 vlc.create(static_cast<int>(std::size(options)), options), vlc.release);
             if (!instance) throw std::runtime_error("LibVLC instance creation failed");
-            std::unique_ptr<libvlc_media_t, decltype(&libvlc_media_release)> media(
-                config.streamDemux ? vlc.media_new_callbacks(instance.get(), StreamInput::Open, StreamInput::Read,
-                    nullptr, nullptr, &stream) :
-                    vlc.media_new_path(instance.get(), reinterpret_cast<const char*>(filename.c_str())), vlc.media_release);
+            libvlc_media_t* created = nullptr;
+            if (config.pipe || config.callbackFile) {
+                created = vlc.media_new_callbacks(instance.get(), StreamInput::Open, StreamInput::Read,
+                    config.callbackFile || config.buffered ? StreamInput::Seek : nullptr, StreamInput::Close, &stream);
+            } else if (!config.loopback.empty()) {
+                created = vlc.media_new_location(instance.get(), config.loopback.c_str());
+            } else created = vlc.media_new_path(instance.get(), reinterpret_cast<const char*>(filename.c_str()));
+            std::unique_ptr<libvlc_media_t, decltype(&libvlc_media_release)> media(created, vlc.media_release);
             if (!media) throw std::runtime_error("LibVLC media creation failed");
             if (config.software) vlc.media_add_option(media.get(), ":avcodec-hw=none");
-            if (config.streamDemux) vlc.media_add_option(media.get(), config.streamDemux);
+            if (config.demux) vlc.media_add_option(media.get(), config.demux);
             if (config.mute) vlc.media_add_option(media.get(), ":no-audio");
             Player ownedPlayer(vlc, media.get(), stream);
             auto* player = ownedPlayer.handle.get();
@@ -280,8 +435,12 @@ void Run(const Config& config, HWND hwnd, WindowState& controls) {
             bool paused = false, muted = false;
             while (!controls.close) {
                 probe.Observe(vlc, player, media.get(), Milliseconds(Clock::now() - started));
-                if (probe.state == libvlc_Error || probe.state == libvlc_Ended || probe.state == libvlc_Stopped ||
-                    (budget && probe.elapsed >= budget)) break;
+                if (probe.state == libvlc_Error || probe.state == libvlc_Ended || probe.state == libvlc_Stopped) {
+                    probe.endedBy = probe.state == libvlc_Ended ? "player-ended" :
+                        probe.state == libvlc_Error ? "player-error" : "player-stopped";
+                    break;
+                }
+                if (budget && probe.elapsed >= budget) { probe.endedBy = "budget"; break; }
                 if (controls.togglePause.exchange(false)) vlc.media_player_set_pause(player, paused = !paused);
                 if (controls.toggleMute.exchange(false)) vlc.audio_set_mute(player, muted = !muted);
                 const auto delta = 1000LL * controls.seekSeconds.exchange(0);
@@ -301,7 +460,7 @@ void Run(const Config& config, HWND hwnd, WindowState& controls) {
             closing = Clock::now();
         } // Stop and release player, media and instance while the HWND keeps processing messages.
         probe.closeMs = Milliseconds(Clock::now() - closing);
-        probe.Print(cycle, cpuStart);
+        probe.Print(cycle, cpuStart, stream);
         if (probe.state == libvlc_Error)
             throw std::runtime_error("LibVLC produced no usable playback");
     }
@@ -320,9 +479,26 @@ Config Parse(int argc, wchar_t** argv) {
         "[--probe-ms MS] [--cycles COUNT] [--stress] [--directsound]. Use --stdin-mp4 or --stdin-mkv for a bounded pipe probe.");
     Config config;
     const std::wstring_view input = argv[1];
-    if (input == L"--stdin-mp4") config.streamDemux = ":demux=mp4";
-    else if (input == L"--stdin-mkv") config.streamDemux = ":demux=avformat";
-    else {
+    if (input == L"--stdin-mp4" || input == L"--stdin-mkv" || input == L"--stdin-ts") {
+        config.pipe = true;
+        config.demux = input == L"--stdin-mp4" ? ":demux=mp4" : input == L"--stdin-ts" ? ":demux=ts" : ":demux=avformat";
+    } else if (input == L"--loopback") {
+        // The parent supplies a secret URL through an inherited environment
+        // variable. Accept IPv4 loopback plus an opaque one-use path only.
+        wchar_t address[96]{};
+        auto length = GetEnvironmentVariableW(L"HOMEHUB_ARCHIVE_PROBE_URL", address, static_cast<DWORD>(std::size(address)));
+        std::wstring_view url(address, length < std::size(address) ? length : 0);
+        constexpr std::wstring_view prefix = L"http://127.0.0.1:";
+        if (!url.starts_with(prefix)) throw std::runtime_error("Archive loopback address is missing or invalid");
+        size_t slash = url.find(L'/', prefix.size());
+        if (slash == url.npos || url.size() - slash != 33 ||
+            url.substr(slash + 1).find_first_not_of(L"0123456789abcdef") != url.npos)
+            throw std::runtime_error("Archive loopback route is invalid");
+        Integer(url.substr(prefix.size(), slash - prefix.size()), 1024, 65535);
+        config.loopback.reserve(url.size());
+        for (const wchar_t character : url) config.loopback.push_back(static_cast<char>(character));
+        SetEnvironmentVariableW(L"HOMEHUB_ARCHIVE_PROBE_URL", nullptr);
+    } else {
         config.file = std::filesystem::canonical(argv[1]);
         const auto root = config.file.root_path().native();
         auto extension = config.file.extension().native();
@@ -337,6 +513,10 @@ Config Parse(int argc, wchar_t** argv) {
         if (arg == L"--software") config.software = true;
         else if (arg == L"--mute") config.mute = true;
         else if (arg == L"--directsound") config.directsound = true;
+        else if (arg == L"--callback-file" && !config.file.empty()) config.callbackFile = true;
+        else if (arg == L"--buffered-pipe" && config.pipe) config.buffered = true;
+        else if (arg == L"--avformat") config.demux = ":demux=avformat";
+        else if (arg == L"--mkv-demux") config.demux = ":demux=mkv";
         else if (arg == L"--stress") config.stress = true;
         else if (arg == L"--probe-ms" && i + 1 < argc) config.probeMs = Integer(argv[++i], 100, 14400000);
         else if (arg == L"--cycles" && i + 1 < argc) config.cycles = Integer(argv[++i], 1, 200);
@@ -345,7 +525,7 @@ Config Parse(int argc, wchar_t** argv) {
     if ((!config.probeMs && config.cycles != 1) ||
         (config.cycles > 1 && static_cast<long long>(config.probeMs) * config.cycles > 900000) ||
         (config.stress && (config.probeMs < 600 || config.cycles < 2)) ||
-        (config.streamDemux && (!config.probeMs || config.cycles != 1)))
+        ((config.pipe || !config.loopback.empty()) && (!config.probeMs || config.cycles != 1)))
         throw std::runtime_error("Stress mode requires bounded repeated probes");
     return config;
 }

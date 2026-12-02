@@ -73,6 +73,10 @@ jobs:
           ./windows/archive-player/Build.ps1 -CompileOnly -SourceArchive $source -OutputDirectory "$env:RUNNER_TEMP/archive-player"
           node --check ./windows/archive-player/measure.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --check ./windows/archive-player/play-recording.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test ./windows/archive-player/recording-source.test.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Lighting, Switcher and Camera browser contracts
         run: |
           npm.cmd --prefix apps/dreame ci --ignore-scripts --no-audit --no-fund

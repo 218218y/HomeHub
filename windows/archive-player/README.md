@@ -25,3 +25,17 @@ The Matroska pipe uses LibVLC's avformat demuxer. LibVLC 3.0.24's native Matrosk
 The JSON includes the identical-input check, video output and audio counters reported by LibVLC, and elapsed time since the final observed picture. A D3D11VA flag means the decoder reported selecting D3D11VA. Software mode applies the decoder restriction to the media and rejects a run if hardware decode is still reported. The audio-output selector allows independent comparison of MMDevice and DirectSound. Picture poll gaps describe the renderer counter and have 10 ms polling resolution plus scheduler jitter. The player clock has no source UTC attribution. An ordinary successful probe confirms normal exit and observed video output. Physical A/V sync, physical presentation timestamps, live-reader continuity, frame mapping, and scan speed require separate qualification.
 
 For real camera data, use the private capture and offline replay instructions. Compare `source.mp4` and `g711.mp4` to isolate G.711 and FLAC on the same sample timeline. The latter keeps PCMA or PCMU as received by the replay muxer. Both apply the same overlap policy and retain source gaps. Copy the JSON reports only, and keep the capture and all media outputs within the temporary protected directory. [Archive replay](../../apps/camera/ARCHIVE-PLAYBACK.md)
+
+## Open a camera recording in the local player
+
+The opt-in Windows companion takes a channel number and an ISO timestamp from an older recording. It uses the local Camera Hub archive API and holds one review session for the selected camera. FFmpeg remuxes the incoming stream as it arrives. The default candidate uses Matroska over a short-lived IPv4 loopback relay and DirectSound. Use a verified FFmpeg executable and the known SHA-256 from its trusted distribution.
+
+```powershell
+node ./windows/archive-player/play-recording.mjs --host $player --ffmpeg $ffmpeg --ffmpeg-sha256 $ffmpegSha256 --channel 1 --at '2026-11-24T10:12:30+02:00'
+```
+
+Pass `--port` for an isolated Camera Hub instance, `--output` for a new local JSON file, or `--budget-ms` for at most 315 seconds of playback. Close other archive viewers for the same camera before launch. The companion closes its review session when the native window closes. The current path plays one bounded catalogue window. A continuation is reported separately and stays subject to the source clock and catalogue evidence. Open another timestamp to seek beyond the window. The normal browser route is available from the HomeHub recordings page.
+
+`measure.mjs` accepts `--transport file|callback-file|pipe|buffered-pipe|http|http-fixed` and `--demux avformat|mkv`. Set `--min-media-ms` and `--min-pictures` from the fixture before comparing. The final result distinguishes producer EOF, write completion, callback EOF and byte coverage, and player termination. The renderer's clock at the last picture poll is an estimate of presentation progress. Saved-file mode and the companion do not measure physical audio sync or identify every displayed frame.
+
+[Transport decision and remaining gates](./transport-decision.md)
