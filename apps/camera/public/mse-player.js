@@ -10,7 +10,7 @@ const maxLatency = 3;
 const seekInterval = 5000;
 const deviceFailures = new Set(['unsupported', 'cameraBusy', 'sessionExpired', 'cameraUnavailable', 'profileUnavailable',
   'profileSignIn', 'timedOut', 'clipIncomplete', 'addressRecoveryPending', 'addressSettingsInvalid', 'addressSettingsUnreadable',
-  'cameraInUse', 'archiveInUse']);
+  'cameraInUse', 'archiveInUse', 'transport', 'deviceAuthentication']);
 
 export function mseFailureReason(message, direct = false) {
   if (typeof message !== 'string') return undefined;
@@ -19,7 +19,7 @@ export function mseFailureReason(message, direct = false) {
   // go2rtc 1.10 also reports an incomplete Xiaomi login by the missing credential.
   if (/^mse:\s*streams:\s*xiaomi:\s*missing (?:userId or passToken|serviceToken|ssecurity)\s*$/i.test(message)) return 'engineAuthorization';
   if (/\b(?:read|write) udp\b.*(?:timeout|deadline|unreachable)/i.test(message)) return 'transport';
-  if (/\b(?:dial|read|write) tcp\b.*(?:timeout|deadline|unreachable|refused|reset)/i.test(message)) return 'connectionClosed';
+  if (/\b(?:dial|read|write) tcp\b.*(?:timeout|deadline|unreachable|refused|reset)/i.test(message)) return 'transport';
   if (/codec|format/i.test(message)) return 'format';
 }
 

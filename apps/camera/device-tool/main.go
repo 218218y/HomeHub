@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net"
 	"net/url"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/cloud"
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/configprofile"
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/miss"
+	"github.com/spec8472/xiaomi-viewer/bridge/internal/miss/cs2"
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/stream"
 )
 
@@ -61,6 +63,17 @@ func inventory() {
 func stop(code string) {
 	_ = json.NewEncoder(os.Stderr).Encode(map[string]string{"error": code})
 	os.Exit(1)
+}
+
+func openingIssue(err error, fallback string) string {
+	var dial *cs2.DialError
+	if errors.As(err, &dial) {
+		return "transport"
+	}
+	if errors.Is(err, miss.ErrAuthentication) {
+		return "deviceAuthentication"
+	}
+	return fallback
 }
 
 func credentials(req request) (string, string, string) {
@@ -151,7 +164,7 @@ func main() {
 	if req.Operation == "step" {
 		client, err := miss.Dial(base)
 		if err != nil {
-			stop("cameraBusy")
+			stop(openingIssue(err, "cameraBusy"))
 		}
 		err = client.MotorStep(motor[req.Direction])
 		if err == nil {
@@ -195,7 +208,7 @@ func main() {
 		session, err = stream.Open(p)
 	}
 	if err != nil {
-		stop("cameraUnavailable")
+		stop(openingIssue(err, "cameraUnavailable"))
 	}
 	if req.Operation == "session" {
 		defer session.Close()

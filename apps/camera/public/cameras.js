@@ -385,12 +385,15 @@ function recoverPlayback(camera, player, failure) {
     clearPlayback(camera, true);
     return;
   }
+  const checkNetwork = failure === 'transport';
+  const canLocate = checkNetwork && !mount && Date.now() >= (camera.nextLocateAt ?? 0) && canStartPlayback(camera);
   if (camera.native) {
     const action = recoverNative(failure, camera.nativeRetries ?? 0, camera.engineAuthorization);
     clearPlayback(camera, true);
     if (action === 'retry') {
       camera.nativeRetries = 1;
-      retryAfter(camera, nativeBusy(failure) ? 2000 : 750);
+      if (canLocate && camera.features?.locate) void locateCamera(camera, true);
+      else retryAfter(camera, nativeBusy(failure) ? 2000 : 750);
     } else if (action === 'fallback') {
       camera.nativeFailed = true;
       camera.desiredNative = false;
@@ -425,10 +428,8 @@ function recoverPlayback(camera, player, failure) {
     return;
   }
   const delay = [750, 2000][camera.retries++];
-  const checkNetwork = failure === 'transport';
   if (delay) retryAfter(camera, delay);
-  else if (!mount && !['mediaBuffer', 'playbackStalled', 'format', 'decodeError'].includes(failure) && (checkNetwork || camera.features?.locate) &&
-      Date.now() >= (camera.nextLocateAt ?? 0) && canStartPlayback(camera)) {
+  else if (canLocate) {
     clearPlayback(camera, true);
     void locateCamera(camera, checkNetwork);
     return;

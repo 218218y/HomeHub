@@ -11,6 +11,8 @@ export const cameraErrors = {
   addressSettingsUnreadable: 'אין אפשרות לקרוא את קובץ כתובות המצלמות. בדקו הרשאות וגישה לקובץ.',
   addressRecoveryPending: 'עדכון הכתובת טרם הושלם. המערכת מנסה לשחזר את כתובות הערוצים.',
   cameraUnavailable: 'החיבור למצלמה הסתיים. אפשר לנסות שוב.',
+  transport: 'המצלמה לא השיבה לפתיחת החיבור.',
+  deviceAuthentication: 'המצלמה דחתה את אימות החיבור.',
   sessionExpired: 'החיבור להקלטות הסתיים. אפשר לנסות שוב.',
   unsupported: 'הפעולה אינה נתמכת במצלמה הזאת.',
   archiveUnavailable: 'כרטיס הזיכרון אינו זמין כרגע. בדקו שהוא מותקן ושההקלטה פעילה.',

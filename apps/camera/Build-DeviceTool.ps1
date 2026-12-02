@@ -3,10 +3,12 @@ param(
     [string] $SourceDirectory,
     [string] $RuntimeDirectory,
     [switch] $Rollback,
-    [switch] $TestOnly
+    [switch] $TestOnly,
+    [switch] $Race
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Race -and (!$TestOnly -or $Rollback)) { throw 'Use -Race with -TestOnly.' }
 if (!$RuntimeDirectory) { $RuntimeDirectory = Join-Path $PSScriptRoot 'local' }
 $runtime = [IO.Path]::GetFullPath($RuntimeDirectory)
 $installed = Join-Path $runtime 'camera-device.exe'
@@ -108,8 +110,13 @@ function Install-Build([string]$Binary, [string]$Manifest, [hashtable]$Licenses)
 try {
     New-Item -ItemType Directory -Path $commandDirectory -Force | Out-Null
     if ($Rollback) {
-        $rollbackManifest = if (Test-Path -LiteralPath $previousMetadata -PathType Leaf) { $previousMetadata }
-        Install-Build $previous $rollbackManifest @{}
+        if (!(Test-Path -LiteralPath $previousMetadata -PathType Leaf)) { throw 'No verified previous Camera Device build is available.' }
+        $rollbackManifest = Get-Content -LiteralPath $previousMetadata -Raw | ConvertFrom-Json
+        if ($rollbackManifest.bridgeRevision -ne $pin.revision -or $rollbackManifest.bridgeSourceSha256 -ne $pin.internalSha256 -or
+            $rollbackManifest.go2rtcLibrary -ne $pin.go2rtc -or $rollbackManifest.bridgeBackportRevision -ne $pin.backportRevision) {
+            throw 'The previous Camera Device build reads a different source pin. Roll back the matching Camera package instead.'
+        }
+        Install-Build $previous $previousMetadata @{}
         return
     }
     if (!$SourceDirectory) {
@@ -141,8 +148,11 @@ try {
     Push-Location -LiteralPath $stage
     $previousCgo = $env:CGO_ENABLED
     try {
-        $env:CGO_ENABLED = '0'
-        & go test -mod=readonly ./cmd/... ./internal/...
+        $env:CGO_ENABLED = if ($Race) { '1' } else { '0' }
+        $moduleVersion = & go list -mod=readonly -m -f '{{.Version}}' github.com/AlexxIT/go2rtc
+        if ($LASTEXITCODE -ne 0 -or $moduleVersion -cne ('v' + $pin.go2rtc)) { throw 'Camera Device go2rtc library does not match the source pin.' }
+        $testFlags = if ($Race) { @('-race') } else { @() }
+        & go test @testFlags -mod=readonly ./cmd/... ./internal/...
         if ($LASTEXITCODE -ne 0) { throw 'Camera device tool tests failed.' }
         if ($TestOnly) { return }
         & go build -mod=readonly -trimpath -buildvcs=false -o 'camera-device.exe' ./cmd/camera-hub
@@ -155,13 +165,15 @@ try {
     }
     $built = Join-Path $stage 'camera-device.exe'
     $manifest = Join-Path $stage 'camera-device.json'
-    [ordered]@{
+    $record = [ordered]@{
         sha256 = Get-BuildDigest $built
         bridgeRevision = $pin.revision
         bridgeSourceSha256 = $sourceHash
         go = $goVersion
-        go2rtcLibrary = $pin.go2rtc
-    } | ConvertTo-Json | Set-Content -LiteralPath $manifest -Encoding utf8
+        go2rtcLibrary = $moduleVersion.Substring(1)
+    }
+    if ($pin.backportRevision) { $record.bridgeBackportRevision = $pin.backportRevision }
+    $record | ConvertTo-Json | Set-Content -LiteralPath $manifest -Encoding utf8
     $licenses = @{}
     $licenses[(Join-Path $runtime 'XiaomiViewer-LICENSE.txt')] = Join-Path $SourceDirectory 'LICENSE'
     $licenses[(Join-Path $runtime 'go2rtc-LICENSE.txt')] = Join-Path $go2rtcModule 'LICENSE'

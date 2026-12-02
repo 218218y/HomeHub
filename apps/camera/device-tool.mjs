@@ -27,11 +27,13 @@ export async function verifyBuild() {
       const data = JSON.parse((await readFile(manifestPath, 'utf8')).replace(/^\uFEFF/, ''));
       if (!/^[a-f0-9]{64}$/.test(data.sha256) || !/^[a-f0-9]{40}$/.test(data.bridgeRevision) ||
           !/^go1\.\d+(?:\.\d+)? windows\/(?:amd64|arm64|386)$/.test(data.go)) return { build: null, verified: false };
-      const build = { sha256: data.sha256, go: data.go, bridgeRevision: data.bridgeRevision };
+      const build = { sha256: data.sha256, go: data.go, bridgeRevision: data.bridgeRevision,
+        go2rtcLibrary: data.go2rtcLibrary, bridgeBackportRevision: data.bridgeBackportRevision };
       const hash = createHash('sha256');
       for await (const part of createReadStream(executable)) hash.update(part);
       return { build, verified: hash.digest('hex') === data.sha256 && data.bridgeRevision === buildPin?.revision &&
-        data.bridgeSourceSha256 === buildPin?.internalSha256 };
+        data.bridgeSourceSha256 === buildPin?.internalSha256 && data.go2rtcLibrary === buildPin?.go2rtc &&
+        data.bridgeBackportRevision === buildPin?.backportRevision };
     })().catch(() => ({ build: null, verified: false }));
   }
   return manifestCheck;
