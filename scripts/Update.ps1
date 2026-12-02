@@ -2,13 +2,39 @@
 param([string]$Component, [switch]$PackagesOnly, [string]$Since = 'HEAD')
 . "$PSScriptRoot/Common.ps1"
 $ids = @((ReadHomeHubRegistry).apps.PSObject.Properties.Name)
+$choices = @('all') + $ids + @('platform', 'changed')
+$canSelectChanged = !$PackagesOnly -and (Test-Path -LiteralPath "$PSScriptRoot/Get-Affected.ps1" -PathType Leaf)
 if (!$Component) {
-    Write-Host ('Choose: ' + ((@('all') + $ids + 'platform') -join ', '))
+    Write-Host 'Choose a component by number or name:'
+    for ($i = 0; $i -lt $choices.Count; $i++) {
+        $description = switch ($choices[$i]) {
+            'all' { ' - Update all installed components' }
+            'changed' {
+                if ($canSelectChanged) { ' - Automatically detect and update affected components' }
+                else { ' - Unavailable (requires the development checkout)' }
+            }
+            default { '' }
+        }
+        Write-Host ('{0,2}. {1}{2}' -f ($i + 1), $choices[$i], $description)
+    }
     $Component = Read-Host 'Component'
+}
+$selection = ([string]$Component).Trim()
+$number = 0
+if ($selection -cmatch '^[0-9]+$') {
+    if (![int]::TryParse($selection, [ref]$number) -or $number -lt 1 -or $number -gt $choices.Count) {
+        throw "Invalid component number '$selection'. Choose a number from 1 to $($choices.Count)."
+    }
+    $Component = $choices[$number - 1]
+} else {
+    $Component = $selection.ToLowerInvariant()
+    if ($Component -notin $choices) {
+        throw "Unknown component '$selection'. Choose a number from 1 to $($choices.Count) or one of: $($choices -join ', ')."
+    }
 }
 $requested = @()
 if ($Component -eq 'changed') {
-    if ($PackagesOnly -or !(Test-Path -LiteralPath "$PSScriptRoot/Get-Affected.ps1")) {
+    if (!$canSelectChanged) {
         throw 'Changed component selection requires the development checkout.'
     }
     $requested = if ($PSBoundParameters.ContainsKey('Since')) { @(& "$PSScriptRoot/Get-Affected.ps1" -Since $Since) }
