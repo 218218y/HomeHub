@@ -258,8 +258,20 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
     const page = await open('gap-resume');
     try {
       const button = page.getByRole('button', { name: 'המשך אחרי הפער' });
+      await page.waitForFunction(() => document.querySelector('video').buffered.length >= 2);
+      await page.locator('video').evaluate(video => {
+        // Edge on HLC7 stopped while its reported range still had 176ms.
+        const stalledAt = video.buffered.end(0) - 0.176;
+        Object.defineProperty(video, 'currentTime', { configurable: true, get: () => stalledAt });
+        Object.defineProperty(video, 'readyState', { configurable: true, get: () => HTMLMediaElement.HAVE_CURRENT_DATA });
+        video.dispatchEvent(new Event('waiting'));
+      });
       await button.waitFor({ timeout: 8000 });
       assert.ok(await page.locator('video').evaluate(video => video.currentTime < 1.1));
+      await page.locator('video').evaluate(video => {
+        Reflect.deleteProperty(video, 'currentTime');
+        Reflect.deleteProperty(video, 'readyState');
+      });
       await button.click();
       await page.waitForFunction(() => document.querySelector('video').currentTime > 2.1);
     } finally { await page.close(); }

@@ -152,6 +152,7 @@ function until(target, event, signal, action) {
 }
 
 const boundaryTolerance = 0.075; // Only absorb sample-level rounding.
+const bufferedGapLookahead = 0.25; // The decoder can stall before the end of the current range.
 const archiveLookahead = 20; // Playback seconds before requesting the next window.
 const archiveBackBuffer = 45; // Source seconds retained for short backward seeks.
 const provisionalLimit = 16 * 1024 * 1024; // Match the Camera Device whole-file budget.
@@ -884,7 +885,10 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
         video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA || sourceGap !== undefined) return;
     const range = Array.from({ length: video.buffered.length }, (_, index) => index)
       .find(index => video.buffered.start(index) > video.currentTime + boundaryTolerance);
-    if (range === undefined || range === 0 || video.buffered.end(range - 1) - video.currentTime > boundaryTolerance) return;
+    if (range === undefined || range === 0) return;
+    const previousEnd = video.buffered.end(range - 1);
+    if (video.currentTime < video.buffered.start(range - 1) || previousEnd - video.currentTime > bufferedGapLookahead ||
+        video.buffered.start(range) - previousEnd <= boundaryTolerance) return;
     sourceGap = video.buffered.start(range);
     video.pause();
     renderIntent();
