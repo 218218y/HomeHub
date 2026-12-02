@@ -190,6 +190,7 @@ export function LiveWorkspace() {
           <button type="button" className="icon-button" data-action="retry" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#refresh" /></svg></button>
           <button type="button" className="icon-button action-device" data-action="archive" aria-haspopup="dialog" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#sd-card" /></svg><span>הקלטות</span></button>
           <button type="button" className="icon-button action-sound" data-action="sound"><svg aria-hidden="true"><use href="/assets/icons.svg#mute" /></svg></button>
+          <button type="button" className="icon-button action-talk" data-action="talk" aria-label="אפשר מיקרופון לדיבור" aria-pressed="false" hidden>דבר</button>
           <button type="button" className="icon-button action-size" data-action="size"><svg aria-hidden="true"><use href="/assets/icons.svg#widen" /></svg></button>
           <button type="button" className="icon-button action-fullscreen" data-action="fullscreen"><svg aria-hidden="true"><use href="/assets/icons.svg#fullscreen" /></svg></button>
         </div>
@@ -202,6 +203,7 @@ export function LiveWorkspace() {
       <div className="tile-screen">
         <div className="video-layer"></div>
         <div className="tile-screen-status"><span className="status-dot"></span><span className="status-text"></span><span className="engine-label" dir="auto"></span></div>
+        <p className="talk-status" role="status" hidden></p>
         <button type="button" className="open-camera" data-action="focus"><svg aria-hidden="true"><use href="/assets/icons.svg#focus" /></svg>פתח</button>
         <div className="playback">
           <button type="button" className="play-control" data-action="play"><svg aria-hidden="true"><use href="/assets/icons.svg#play" /></svg></button>

@@ -6,6 +6,7 @@ import { checked } from './recording-player.js';
 import { claimArchive, watchArchives } from './archive-presence.js';
 import { browserState } from './browser-state.js';
 import { mount } from './runtime.js';
+import { bindLiveTalk, supportsLiveTalk } from './live-talk.js';
 
 const byId = id => document.getElementById(id);
 const grid = byId('camera-grid');
@@ -259,6 +260,10 @@ function updateTile(camera) {
   label(buttons.sound, hasSound ? 'השתק' : 'הפעל שמע', name);
   buttons.sound.disabled = !live;
   buttons.sound.setAttribute('aria-pressed', String(hasSound));
+  const showTalk = !mount && supportsLiveTalk() && camera.features?.talk === true;
+  buttons.talk.hidden = !showTalk;
+  buttons.talk.disabled = !(showTalk && camera.native && live);
+  if (buttons.talk.disabled) camera.talk.stop();
   label(buttons.size, preferences.large.has(camera.layoutId) ? 'הקטן חלון' : 'הגדל חלון', name);
   icon(buttons.size, preferences.large.has(camera.layoutId) ? 'narrow' : 'widen');
   buttons.size.setAttribute('aria-pressed', String(preferences.large.has(camera.layoutId)));
@@ -348,6 +353,7 @@ function addPlaybackTotals(totals, attempt) {
 }
 
 function clearPlayback(camera, preserveSound = false) {
+  camera.talk.stop();
   const player = camera.player;
   if (player && camera.attempt) {
     camera.lastPlayback = playbackMetrics(camera);
@@ -945,6 +951,7 @@ function buildCard(id, name, layoutId, presentation) {
   card.dataset.id = id;
   setPresentation(camera, presentation);
   const { buttons } = camera;
+  camera.talk = bindLiveTalk(camera, card.querySelector('.talk-status'));
   buttons.edit.addEventListener('click', () => editPresentation(camera));
   buttons.retry.addEventListener('click', () => {
     setWanted(camera, true, true);

@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { bindDeviceSession } from './device-session.mjs';
+import { talkCommand, talkTrial } from './camera-talk.mjs';
 import { createSharedLive } from './shared-live.mjs';
 import { archiveFiles, archiveReport, coversClip, probeArchiveFile } from './archive-files.mjs';
 import { addressKey, applyCameraAddress, cameraAddresses, privateAddress } from './camera-addresses.mjs';
@@ -38,13 +39,13 @@ function targetFor(source) {
 // Older verified device binaries used a single live/SD model allowlist.
 const supportsDirect = source => (source.direct ?? source.recordings) === true;
 
-async function input(req) {
+async function input(req, limit = 1024) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/json') throw new DeviceError('invalidRequest', 415);
   const parts = [];
   let size = 0;
   for await (const part of req) {
     size += part.length;
-    if (size > 1024) throw new DeviceError('invalidRequest', 400);
+    if (size > limit) throw new DeviceError('invalidRequest', 400);
     parts.push(part);
   }
   try {
@@ -144,9 +145,10 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     await exclusive(target, signal, async () => {
       await waitCamera(target.did, configured, signal);
       signal.throwIfAborted();
-      const session = bindDeviceSession(await startTool(target, 'session', { review }, signal),
+      const talk = !review && talkTrial(id, target);
+      const session = bindDeviceSession(await startTool(target, 'session', { review, ...(talk && { talk }) }, signal),
         { signal, review, onLive });
-      Object.assign(session, { id, owner });
+      Object.assign(session, { id, owner, talk });
       sessions.set(target.group, session);
       try {
         await session.ready;
@@ -368,13 +370,14 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       const addressStatus = !pending ? 'unknown' : pending[addressKey(target)] ? 'recovering' : 'ready';
       return [name, { id: cameraId(name), group, recordings, move, direct, locate: singleSource === true, addressStatus,
         ...(sharedPair(configured, target) && { sharedLive: true }),
+        ...(talkTrial(cameraId(name), target) && { talk: true }),
         ...(target.label && { displayName: target.label }),
         archiveLocalPilot: direct && recordings && target.model === 'isa.camera.hlc7' && target.lens === '0' }];
     }));
   }
 
   async function handle(req, res, url) {
-    const handler = url.pathname.match(/^\/api\/(?:device-capabilities|devices\/([a-f0-9]{24})\/(step|archive|session|locate|control)(?:\/(\d{1,10}))?)$/);
+    const handler = url.pathname.match(/^\/api\/(?:device-capabilities|devices\/([a-f0-9]{24})\/(step|archive|session|locate|control|talk)(?:\/(\d{1,10}))?)$/);
     if (!handler) return false;
     const abort = new AbortController();
     res.once('close', () => abort.abort());
@@ -394,7 +397,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       }
       if (longNative && (action !== 'archive' || startText === undefined || download || req.method !== 'GET' ||
           !nativeWindowAuthorized(nativeToken))) throw new DeviceError('unsupported', 403);
-      if (action === 'step' || action === 'locate' || action === 'control') {
+      if (action === 'step' || action === 'locate' || action === 'control' || action === 'talk') {
         if (req.method !== 'POST' || req.headers.origin !== origin ||
             req.headers['x-camera-action'] !== action) throw new DeviceError('invalidRequest', 403);
       } else if (prepare) {
@@ -417,6 +420,14 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       const name = [...configured.keys()].find(name => cameraId(name) === id);
       const target = targetFor(configured.get(name));
       const review = url.searchParams.get('mode') === 'archive';
+      if (action === 'talk') {
+        if (!target || !talkTrial(id, target)) throw new DeviceError('unsupported', 404);
+        if (startText !== undefined || url.search) throw new DeviceError('invalidRequest', 400);
+        const session = sessions.get(target.group);
+        const value = await input(req, 4096);
+        json(await talkCommand(session, id, value, abort.signal));
+        return true;
+      }
       if (!target || !(action === 'step' || action === 'control' ? target.move : action === 'session' ? (review ? target.recordings : target.direct)
         : action === 'locate' ? target.singleSource : target.recordings)) {
         throw new DeviceError('unsupported', 404);
