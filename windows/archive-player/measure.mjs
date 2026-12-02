@@ -29,7 +29,8 @@ function number(value, min, max) {
 }
 
 async function measure(host, media, args, deadlineMs, streamRate, feedDelay) {
-  const child = spawn(host, [streamRate ? '--stdin-mp4' : media, ...args], {
+  const input = streamRate ? '--stdin-' + path.extname(media).slice(1).toLowerCase() : media;
+  const child = spawn(host, [input, ...args], {
     windowsHide: true, stdio: [streamRate ? 'pipe' : 'ignore', 'pipe', 'pipe'],
   });
   const feeder = new AbortController();
@@ -111,8 +112,8 @@ try {
   const feedDelay = number(values['feed-delay-ms'], 0, 60_000);
   if (cycles > 1 && cycles * probeMs > 900_000) throw new Error('Repeated probes must be bounded');
   const [host, media] = await Promise.all([realpath(values.host), realpath(values.media)]);
-  if (streamRate && (path.extname(media).toLowerCase() !== '.mp4' || cycles !== 1 || values.stress ||
-      (await stat(media)).size > 320 * 1024 * 1024)) throw new Error('The stream probe needs one bounded fMP4 file');
+  if (streamRate && (!['.mp4', '.mkv'].includes(path.extname(media).toLowerCase()) || cycles !== 1 || values.stress ||
+      (await stat(media)).size > 320 * 1024 * 1024)) throw new Error('The stream probe needs one bounded fMP4 or Matroska file');
   if (!streamRate && feedDelay) throw new Error('Feed delay requires stream mode');
   const [hostSha256, mediaSha256] = await Promise.all([sha256(host), sha256(media)]);
   const args = ['--probe-ms', String(probeMs), '--cycles', String(cycles)];

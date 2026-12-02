@@ -97,7 +97,8 @@ struct Vlc {
 
 struct Config {
     std::filesystem::path file;
-    bool software{}, mute{}, stress{}, stream{}, directsound{};
+    const char* streamDemux{};
+    bool software{}, mute{}, stress{}, directsound{};
     int probeMs{}, cycles{1};
 };
 
@@ -105,10 +106,10 @@ struct Config {
 // ReadFile for new bytes: Stop joins the libVLC input thread.
 struct StreamInput {
     HANDLE pipe = GetStdHandle(STD_INPUT_HANDLE);
-    std::atomic<bool> cancelled{};
+    std::atomic<bool> cancelled{}, opened{};
     static int Open(void* opaque, void** data, uint64_t* size) {
         auto* input = static_cast<StreamInput*>(opaque);
-        if (GetFileType(input->pipe) != FILE_TYPE_PIPE) return -1;
+        if (GetFileType(input->pipe) != FILE_TYPE_PIPE || input->opened.exchange(true)) return -1;
         *data = input;
         *size = std::numeric_limits<uint64_t>::max();
         return 0;
@@ -259,12 +260,12 @@ void Run(const Config& config, HWND hwnd, WindowState& controls) {
                 vlc.create(static_cast<int>(std::size(options)), options), vlc.release);
             if (!instance) throw std::runtime_error("LibVLC instance creation failed");
             std::unique_ptr<libvlc_media_t, decltype(&libvlc_media_release)> media(
-                config.stream ? vlc.media_new_callbacks(instance.get(), StreamInput::Open, StreamInput::Read,
+                config.streamDemux ? vlc.media_new_callbacks(instance.get(), StreamInput::Open, StreamInput::Read,
                     nullptr, nullptr, &stream) :
                     vlc.media_new_path(instance.get(), reinterpret_cast<const char*>(filename.c_str())), vlc.media_release);
             if (!media) throw std::runtime_error("LibVLC media creation failed");
             if (config.software) vlc.media_add_option(media.get(), ":avcodec-hw=none");
-            if (config.stream) vlc.media_add_option(media.get(), ":demux=mp4");
+            if (config.streamDemux) vlc.media_add_option(media.get(), config.streamDemux);
             if (config.mute) vlc.media_add_option(media.get(), ":no-audio");
             Player ownedPlayer(vlc, media.get(), stream);
             auto* player = ownedPlayer.handle.get();
@@ -316,10 +317,12 @@ int Integer(std::wstring_view text, int min, int max) {
 
 Config Parse(int argc, wchar_t** argv) {
     if (argc < 2) throw std::runtime_error("Usage: ArchivePlayerHost <local media file> [--software] [--mute] "
-        "[--probe-ms MS] [--cycles COUNT] [--stress] [--directsound]. Use --stdin-mp4 for a bounded pipe probe.");
+        "[--probe-ms MS] [--cycles COUNT] [--stress] [--directsound]. Use --stdin-mp4 or --stdin-mkv for a bounded pipe probe.");
     Config config;
-    config.stream = std::wstring_view(argv[1]) == L"--stdin-mp4";
-    if (!config.stream) {
+    const std::wstring_view input = argv[1];
+    if (input == L"--stdin-mp4") config.streamDemux = ":demux=mp4";
+    else if (input == L"--stdin-mkv") config.streamDemux = ":demux=avformat";
+    else {
         config.file = std::filesystem::canonical(argv[1]);
         const auto root = config.file.root_path().native();
         auto extension = config.file.extension().native();
@@ -342,7 +345,7 @@ Config Parse(int argc, wchar_t** argv) {
     if ((!config.probeMs && config.cycles != 1) ||
         (config.cycles > 1 && static_cast<long long>(config.probeMs) * config.cycles > 900000) ||
         (config.stress && (config.probeMs < 600 || config.cycles < 2)) ||
-        (config.stream && (!config.probeMs || config.cycles != 1)))
+        (config.streamDemux && (!config.probeMs || config.cycles != 1)))
         throw std::runtime_error("Stress mode requires bounded repeated probes");
     return config;
 }
