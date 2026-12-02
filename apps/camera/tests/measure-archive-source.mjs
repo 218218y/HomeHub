@@ -104,7 +104,8 @@ async function main() {
     openEnd: values['open-end'], stay: values.stay, compareMux: values['compare-mux'],
     localAnchor: values['anchor-file'] !== undefined,
   };
-  if (![options.at, options.before, options.seconds, options.speed].every(Number.isSafeInteger)) throw new Error('Invalid sample limits');
+  if (![options.at, options.before, options.seconds, options.speed].every(Number.isSafeInteger) ||
+    options.seconds < 0 || options.seconds > 660) throw new Error('Invalid sample limits');
   const runtime = await verifyRuntime(path.resolve(values.runtime));
   process.env.CAMERA_ARCHIVE_LAB = '1';
   const mutex = createServer(socket => socket.destroy());
@@ -119,9 +120,10 @@ async function main() {
       camera.lens === '0' && camera.recordings && camera.singleSource);
     if (candidates.length !== 1) throw new Error('Expected exactly one HLC7 primary camera in the configured inventory');
     const { did, model, host, lens } = candidates[0];
+    const workerBudget = Math.max(220000, (options.seconds + 75) * 1000);
     const { localAnchor, ...report } = await worker(runtime.binary, {
       operation: 'archiveLab', did, model, host, lens, archiveLab: options,
-    }, 220000);
+    }, workerBudget);
     if (values['anchor-file'] && Number.isSafeInteger(localAnchor)) {
       await writeFile(values['anchor-file'], new Date(localAnchor * 1000).toISOString().replace('.000Z', 'Z') + '\n',
         { flag: 'wx', mode: 0o600 });

@@ -4,6 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
+	"io"
+	"net"
 	"sort"
 	"strings"
 	"time"
@@ -34,8 +37,12 @@ func (o *archiveLabOptions) valid() bool {
 	case "rdt":
 		return o.Speed == 1 && !o.OpenEnd && !o.Stay && !o.CompareMux && o.Seconds == 0
 	case "native", "rate":
+		maxSeconds := 90
+		if o.Mode == "native" && o.Speed == 1 {
+			maxSeconds = 660
+		}
 		return (!o.CompareMux || o.Mode == "native" && o.Speed == 1) &&
-			o.Seconds >= 8 && o.Seconds <= 90 && (o.Speed == 1 || o.Speed == 4 || o.Speed == 16) &&
+			o.Seconds >= 8 && o.Seconds <= maxSeconds && (o.Speed == 1 || o.Speed == 4 || o.Speed == 16) &&
 			(o.Mode != "rate" || o.Speed == 1 && o.Seconds <= 30)
 	}
 	return false
@@ -318,13 +325,20 @@ func runArchiveLab(parent context.Context, session *stream.Session, o archiveLab
 		drops := session.Stats().Dropped
 		liveFloor := time.Now().Add(-time.Minute).UnixMilli()
 		for len(report.Frames) < 50000 {
-			frame, err := session.ReadContext(stageCtx)
+			// Silence in the raw connection is distinct from a broken bridge
+			// and from the normal end of the observation budget.
+			readCtx, cancelRead := context.WithTimeout(stageCtx, 25*time.Second)
+			frame, err := session.ReadContext(readCtx)
+			silent := readCtx.Err() != nil && stageCtx.Err() == nil
+			cancelRead()
 			session.DrainArchiveDiagnosticReplies(observe(generation))
 			if err != nil {
 				if parent.Err() != nil {
 					report.Result = "cancelled"
+				} else if silent {
+					report.Result = "bridge-quiet"
 				} else if stageCtx.Err() == nil {
-					report.Result = "bridge-ended"
+					report.Result = archiveLabEndReason(err)
 				}
 				break
 			}
@@ -380,6 +394,25 @@ func runArchiveLab(parent context.Context, session *stream.Session, o archiveLab
 		report.Mux = append(report.Mux, replay.finish())
 	}
 	return report
+}
+
+func archiveLabEndReason(err error) string {
+	switch {
+	case errors.Is(err, io.EOF):
+		return "bridge-eof"
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return "bridge-truncated"
+	case errors.Is(err, net.ErrClosed), errors.Is(err, stream.ErrClosed):
+		return "bridge-closed"
+	}
+	var network net.Error
+	if errors.As(err, &network) {
+		if network.Timeout() {
+			return "bridge-timeout"
+		}
+		return "bridge-network-error"
+	}
+	return "bridge-ended"
 }
 
 func runLabFiles(parent context.Context, session *stream.Session, report labReport, clips []recordings.Clip) labReport {
