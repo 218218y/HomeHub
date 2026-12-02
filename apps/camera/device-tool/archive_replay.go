@@ -63,6 +63,7 @@ type archiveReplayVariant struct {
 	SourceClock   bool
 	VideoOnly     bool
 	NormalizeFLAC bool
+	KeepG711      bool
 	KeepCoTimed   bool
 	replay        *labMuxReplay
 	file          *replayFile
@@ -94,6 +95,7 @@ func replayArchiveFiles(input, directory string) (failure error) {
 		{Name: "source-original", SourceClock: true},
 		{Name: "flac-only", SourceClock: true, NormalizeFLAC: true},
 		{Name: "source", SourceClock: true, NormalizeFLAC: true, KeepCoTimed: true},
+		{Name: "g711", SourceClock: true, KeepG711: true, KeepCoTimed: true},
 		{Name: "video-only", SourceClock: true, VideoOnly: true, KeepCoTimed: true},
 	}
 	digest, err := readArchiveCapture(input, func(clips []recordings.Clip) error {
@@ -104,9 +106,13 @@ func replayArchiveFiles(input, directory string) (failure error) {
 			if err != nil {
 				return err
 			}
-			v.replay = newLabMuxReplay(clips, v.SourceClock, true)
+			// This catalogue and every attributed frame are checked by the
+			// capture reader. The live run budget does not bound offline replay.
+			span := clips[len(clips)-1].End() - clips[0].Start
+			v.replay = newLabMuxReplay(clips, v.SourceClock, span*1000)
 			if mux := v.replay.recording.mux.source; mux != nil {
 				mux.normalizeFLAC, mux.keepCoTimed = v.NormalizeFLAC, v.KeepCoTimed
+				mux.replayG711 = v.KeepG711
 			}
 			v.input = newArchiveReplayInput()
 			v.replay.recording.mux.observeInput = v.input.observe

@@ -8,12 +8,27 @@ import (
 )
 
 type labMuxResult struct {
-	SourceClock  bool           `json:"sourceClock"`
-	IndexedRun   bool           `json:"indexedRun"`
-	BoundaryAtMS *int64         `json:"boundaryAtMs"`
-	Fragments    int            `json:"fragments"`
-	MP4Bytes     int            `json:"mp4Bytes"`
-	Timing       *archiveReport `json:"timing,omitempty"`
+	SourceClock  bool             `json:"sourceClock"`
+	IndexedRun   bool             `json:"indexedRun"`
+	BoundaryAtMS *int64           `json:"boundaryAtMs"`
+	Fragments    int              `json:"fragments"`
+	MP4Bytes     int              `json:"mp4Bytes"`
+	Timing       *archiveReport   `json:"timing,omitempty"`
+	VideoDecode  labDecodeReceipt `json:"videoDecode"`
+	AudioDecode  labDecodeReceipt `json:"audioDecode"`
+}
+
+type labDecodeReceipt struct {
+	AcceptedSamples uint32 `json:"acceptedSamples"`
+	Failure         string `json:"failure,omitempty"`
+}
+
+func (t *archiveTrackTiming) labReceipt() labDecodeReceipt {
+	receipt := labDecodeReceipt{AcceptedSamples: t.Samples, Failure: t.failure}
+	if receipt.AcceptedSamples == 0 && receipt.Failure == "" {
+		receipt.Failure = "no-samples"
+	}
+	return receipt
 }
 
 type labMuxReplay struct {
@@ -22,15 +37,15 @@ type labMuxReplay struct {
 	output    mediaOutput
 }
 
-func newLabMuxReplay(clips []recordings.Clip, sourceClock, indexed bool) *labMuxReplay {
+func newLabMuxReplay(clips []recordings.Clip, sourceClock bool, followingLimitMs int64) *labMuxReplay {
 	recording := newRecording(1, clips[0].Start, int64(clips[0].Duration), 0, 0)
 	if sourceClock {
 		recording.mux.source = &sourceArchiveMux{}
 	}
-	if indexed {
-		recording.setFollowing(clips[1:])
+	if followingLimitMs > 0 {
+		recording.extendFollowing(clips[1:], followingLimitMs)
 	}
-	return &labMuxReplay{recording: recording, result: labMuxResult{SourceClock: sourceClock, IndexedRun: indexed}}
+	return &labMuxReplay{recording: recording, result: labMuxResult{SourceClock: sourceClock, IndexedRun: followingLimitMs > 0}}
 }
 
 func (r *labMuxReplay) send(kind byte, id uint32, data []byte) {
@@ -66,5 +81,7 @@ func (r *labMuxReplay) finish() labMuxResult {
 		mux.finish(r, r.recording.id, &r.recording.mux.videoTiming)
 	}
 	r.recording.report(r, "diagnostic-replay")
+	r.result.VideoDecode = r.recording.mux.videoTiming.labReceipt()
+	r.result.AudioDecode = r.recording.mux.audioTiming.labReceipt()
 	return r.result
 }

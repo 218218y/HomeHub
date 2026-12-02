@@ -4,10 +4,39 @@ import (
 	"bytes"
 	"encoding/binary"
 	"testing"
+
+	"github.com/AlexxIT/go2rtc/pkg/core"
+	"github.com/spec8472/xiaomi-viewer/bridge/internal/stream"
 )
 
 type archiveFragments struct {
 	packets [][]byte
+}
+
+func TestReplayG711PreservesAudioCoverageAndPayload(t *testing.T) {
+	for _, codec := range []int32{stream.CodecPCMA, stream.CodecPCMU} {
+		frame := &stream.Frame{Codec: codec, SampleRate: 8000, Data: bytes.Repeat([]byte{0x95}, 320)}
+		flac := sessionMux{source: &sourceArchiveMux{normalizeFLAC: true}}
+		original := sessionMux{source: &sourceArchiveMux{replayG711: true}}
+		var flacOutput, g711Output archiveFragments
+		for _, mux := range []*sessionMux{&flac, &original} {
+			mux.audio(&archiveFragments{}, 1, frame, 25) // Set up the audio track before video.
+			mux.videoCodec = &core.Codec{Name: core.CodecH265, ClockRate: 90000}
+		}
+		for _, pts := range []int64{25, 65, 65, 1100} {
+			flac.audio(&flacOutput, 1, frame, pts)
+			original.audio(&g711Output, 1, frame, pts)
+		}
+		if flac.audioTiming != original.audioTiming || original.audioTiming.Samples != 3 ||
+			original.source.audioDrops != 1 || flac.source.audioDrops != 1 {
+			t.Fatalf("G.711 changed the timing or overlap policy: FLAC=%+v G.711=%+v", flac.audioTiming, original.audioTiming)
+		}
+		for _, packet := range g711Output.packets {
+			if !bytes.Equal(mp4Child(packet, "mdat"), frame.Data) {
+				t.Fatal("G.711 replay modified the audio payload")
+			}
+		}
+	}
 }
 
 func TestSourceArchiveMuxPreservesDistinctCoTimedAccessUnits(t *testing.T) {

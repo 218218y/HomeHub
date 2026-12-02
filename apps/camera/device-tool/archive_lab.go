@@ -309,9 +309,9 @@ func runArchiveLab(parent context.Context, session *stream.Session, o archiveLab
 	report.OpenReportedMS = int64(reply.Duration) * 1000
 	var replays []*labMuxReplay
 	if o.CompareMux {
-		for _, indexed := range []bool{false, true} {
+		for _, followingLimitMs := range []int64{0, recordingFollowingLimitMs} {
 			for _, sourceClock := range []bool{false, true} {
-				replays = append(replays, newLabMuxReplay(clips, sourceClock, indexed))
+				replays = append(replays, newLabMuxReplay(clips, sourceClock, followingLimitMs))
 			}
 		}
 	}

@@ -92,7 +92,7 @@ async function privateCapturePath(value) {
   }
   const check = [
     "$ErrorActionPreference='Stop'",
-    '$acl=Get-Acl -LiteralPath $env:HOMEHUB_ARCHIVE_PRIVATE_PATH',
+    '$acl=[IO.Directory]::GetAccessControl($env:HOMEHUB_ARCHIVE_PRIVATE_PATH)',
     '$user=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value',
     '$rules=$acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])',
     'if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $user -or !$rules.Count -or',

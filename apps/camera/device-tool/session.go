@@ -244,6 +244,10 @@ func (m *sessionMux) audio(w mediaOutput, id uint32, frame *stream.Frame, pts in
 		case core.CodecOpus:
 			m.audioCodec = &core.Codec{Name: name, ClockRate: 48000, Channels: 1}
 		case core.CodecPCMA, core.CodecPCMU, core.CodecPCML:
+			if m.source != nil && m.source.replayG711 && (name == core.CodecPCMA || name == core.CodecPCMU) {
+				m.audioCodec = &core.Codec{Name: name, ClockRate: rate, Channels: 1}
+				break
+			}
 			m.audioEncoder = pcm.FLACEncoder(name, rate, func(packet *rtp.Packet) {
 				m.sendAudio(w, id, packet)
 			})
@@ -412,12 +416,18 @@ func newRecording(id uint32, start, duration, lastLive, priorClip int64) *sessio
 		clock: recordingClock{lastLive: lastLive, priorClip: priorClip, begin: start * 1000, length: duration * 1000}}
 }
 
+const recordingFollowingLimitMs = 600000
+
 func (r *sessionRecording) setFollowing(clips []recordings.Clip) {
+	r.extendFollowing(clips, recordingFollowingLimitMs)
+}
+
+func (r *sessionRecording) extendFollowing(clips []recordings.Clip, maxRunMs int64) {
 	for _, clip := range clips {
 		begin, length := clip.Start*1000, int64(clip.Duration)*1000
 		end := begin + length
 		if begin <= r.clock.begin || length < 1000 || length > 900000 || end <= r.runEnd ||
-			begin-r.runEnd > 1500 || r.runEnd-begin > 1500 || end-r.origin > 600000 {
+			begin-r.runEnd > 1500 || r.runEnd-begin > 1500 || end-r.origin > maxRunMs {
 			break
 		}
 		r.following = append(r.following, clip)

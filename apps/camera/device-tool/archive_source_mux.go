@@ -20,6 +20,7 @@ type sourceArchiveMux struct {
 	videoGaps     uint32
 	lateVideo     uint32
 	normalizeFLAC bool
+	replayG711    bool
 	keepCoTimed   bool
 	coTimed       bool
 }

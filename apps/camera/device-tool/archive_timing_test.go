@@ -34,8 +34,21 @@ func TestArchiveTimingDeclinesUnsupportedCompositionOrTruncation(t *testing.T) {
 		} else {
 			track.observe(fragment.Bytes()[:22], 2, 48000)
 		}
-		if track.receipt() != nil {
+		if track.receipt() != nil || track.labReceipt().Failure != "unsupported-fragment" {
 			t.Fatal("unsupported fragment was reported as covered")
 		}
+	}
+}
+
+func TestArchiveTimingRejectsDecodeOverlapWithReason(t *testing.T) {
+	var track archiveTrackTiming
+	for n, start := range []uint64{0, 3599} {
+		fragment := iso.NewMovie(1024)
+		fragment.WriteMovieFragment(uint32(n+1), 1, 3600, 1, iso.SampleVideoIFrame, start, 0)
+		fragment.WriteData([]byte{1})
+		track.observe(fragment.Bytes(), 1, 90000)
+	}
+	if track.receipt() != nil || track.labReceipt() != (labDecodeReceipt{AcceptedSamples: 1, Failure: "decode-overlap"}) {
+		t.Fatalf("unexpected timing result: %+v", track.labReceipt())
 	}
 }

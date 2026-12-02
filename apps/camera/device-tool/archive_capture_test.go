@@ -61,3 +61,17 @@ func TestArchiveCaptureRoundTripRejectsCorruptionAndReuse(t *testing.T) {
 		t.Fatal("corrupt capture was accepted")
 	}
 }
+
+func TestOfflineReplayContinuesPastTheLiveWindowLimit(t *testing.T) {
+	start := int64(epochMillis / 1000)
+	var clips []recordings.Clip
+	for i := int64(0); i < 12; i++ {
+		clips = append(clips, recordings.Clip{Start: start + i*60, Duration: 60})
+	}
+	live := newLabMuxReplay(clips, true, recordingFollowingLimitMs)
+	offline := newLabMuxReplay(clips, true, (clips[len(clips)-1].End()-start)*1000)
+	if live.recording.runEnd != (start+600)*1000 || offline.recording.runEnd != (start+720)*1000 ||
+		len(offline.recording.following) != 11 {
+		t.Fatalf("unexpected live/offline bounds: %d/%d", live.recording.runEnd, offline.recording.runEnd)
+	}
+}
