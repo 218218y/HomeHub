@@ -17,7 +17,7 @@ const { values } = parseArgs({ options: {
   host: { type: 'string' }, media: { type: 'string' }, output: { type: 'string' },
   'probe-ms': { type: 'string', default: '12000' }, cycles: { type: 'string', default: '1' },
   'stream-bytes-per-second': { type: 'string' }, 'feed-delay-ms': { type: 'string', default: '0' },
-  software: { type: 'boolean' }, mute: { type: 'boolean' }, stress: { type: 'boolean' },
+  software: { type: 'boolean' }, mute: { type: 'boolean' }, stress: { type: 'boolean' }, directsound: { type: 'boolean' },
 } });
 
 function number(value, min, max) {
@@ -54,7 +54,8 @@ async function measure(host, media, args, deadlineMs, streamRate, feedDelay) {
       child.stdin.end();
     }
   })() : null;
-  let stdout = '', diagnostics = '', timedOut = false, overflow = false, cancelled = false;
+  let stdout = '', diagnosticTail = '', timedOut = false, overflow = false, cancelled = false;
+  let decoderD3D11vaObserved = false, decoderDxva2Observed = false, demuxFragmentDiscontinuityObserved = false;
   const timer = setTimeout(() => {
     timedOut = true;
     child.kill();
@@ -72,8 +73,12 @@ async function measure(host, media, args, deadlineMs, streamRate, feedDelay) {
     } else stdout += data;
   });
   child.stderr.setEncoding('utf8').on('data', data => {
-    // Drain the entire stream while keeping only a bounded in-memory diagnostic tail.
-    diagnostics = (diagnostics + data).slice(-65_536);
+    const lines = diagnosticTail + data;
+    decoderD3D11vaObserved ||= /Using D3D11VA\b/i.test(lines);
+    decoderDxva2Observed ||= /Using DXVA2\b/i.test(lines);
+    demuxFragmentDiscontinuityObserved ||= /Fragment sequence discontinuity/i.test(lines);
+    // Keep enough overlap to recognize messages split across pipe reads.
+    diagnosticTail = lines.slice(-80);
   });
   try {
     const exitCode = await new Promise((resolve, reject) => {
@@ -85,9 +90,7 @@ async function measure(host, media, args, deadlineMs, streamRate, feedDelay) {
     const reports = stdout.trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
     return {
       exitCode, timedOut, overflow, cancelled, reports, submittedBytes, sourceEof, feedFailed,
-      decoderD3D11vaObserved: /Using D3D11VA\b/i.test(diagnostics),
-      decoderDxva2Observed: /Using DXVA2\b/i.test(diagnostics),
-      demuxFragmentDiscontinuityObserved: /Fragment sequence discontinuity/i.test(diagnostics),
+      decoderD3D11vaObserved, decoderDxva2Observed, demuxFragmentDiscontinuityObserved,
     };
   } finally {
     clearTimeout(timer);
@@ -113,16 +116,18 @@ try {
   if (!streamRate && feedDelay) throw new Error('Feed delay requires stream mode');
   const [hostSha256, mediaSha256] = await Promise.all([sha256(host), sha256(media)]);
   const args = ['--probe-ms', String(probeMs), '--cycles', String(cycles)];
-  for (const flag of ['software', 'mute', 'stress']) if (values[flag]) args.push('--' + flag);
+  for (const flag of ['software', 'mute', 'stress', 'directsound']) if (values[flag]) args.push('--' + flag);
   const result = await measure(host, media, args, cycles * (probeMs + 3000) + 15_000, streamRate, feedDelay);
   const inputUnchanged = mediaSha256 === await sha256(media);
   await mkdir(path.dirname(path.resolve(values.output)), { recursive: true });
   await writeFile(values.output, JSON.stringify({
     hostSha256, mediaSha256, inputUnchanged,
     engine: 'LibVLC 3.0.24', hwnd: true, software: !!values.software, audioDisabled: !!values.mute,
+    audioOutput: values.directsound ? 'directsound' : 'mmdevice',
     probeMs, requestedCycles: cycles, stress: !!values.stress, streamRate, feedDelay, ...result,
   }, null, 2) + '\n', { flag: 'wx' });
   if (result.exitCode !== 0 || result.reports.length !== cycles || result.feedFailed || !inputUnchanged ||
+      (values.software && (result.decoderD3D11vaObserved || result.decoderDxva2Observed)) ||
       (!values.stress && feedDelay < probeMs && result.reports.some(report => !report.picturesDisplayed))) {
     process.exitCode = 1;
   }

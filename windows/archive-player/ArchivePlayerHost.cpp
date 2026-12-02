@@ -97,7 +97,7 @@ struct Vlc {
 
 struct Config {
     std::filesystem::path file;
-    bool software{}, mute{}, stress{}, stream{};
+    bool software{}, mute{}, stress{}, stream{}, directsound{};
     int probeMs{}, cycles{1};
 };
 
@@ -246,11 +246,7 @@ void Run(const Config& config, HWND hwnd, WindowState& controls) {
     if (!std::string_view(vlc.get_version()).starts_with("3.0.24 "))
         throw std::runtime_error("This harness requires LibVLC 3.0.24");
     const char* options[] = {"--ignore-config", "--no-media-library", "--no-video-title-show",
-        "--no-sub-autodetect-file", config.software ? "--avcodec-hw=none" : "--avcodec-hw=any"};
-    std::unique_ptr<libvlc_instance_t, decltype(&libvlc_release)> instance(
-        vlc.create(static_cast<int>(std::size(options)), options), vlc.release);
-    if (!instance) throw std::runtime_error("LibVLC instance creation failed");
-
+        "--no-sub-autodetect-file", config.directsound ? "--aout=directsound,none" : "--aout=mmdevice,none"};
     const auto filename = config.file.u8string();
     std::mt19937 random(0x48485542u);
     for (int cycle = 1; cycle <= config.cycles && !controls.close; ++cycle) {
@@ -259,11 +255,15 @@ void Run(const Config& config, HWND hwnd, WindowState& controls) {
         Clock::time_point closing;
         StreamInput stream;
         {
+            std::unique_ptr<libvlc_instance_t, decltype(&libvlc_release)> instance(
+                vlc.create(static_cast<int>(std::size(options)), options), vlc.release);
+            if (!instance) throw std::runtime_error("LibVLC instance creation failed");
             std::unique_ptr<libvlc_media_t, decltype(&libvlc_media_release)> media(
                 config.stream ? vlc.media_new_callbacks(instance.get(), StreamInput::Open, StreamInput::Read,
                     nullptr, nullptr, &stream) :
                     vlc.media_new_path(instance.get(), reinterpret_cast<const char*>(filename.c_str())), vlc.media_release);
             if (!media) throw std::runtime_error("LibVLC media creation failed");
+            if (config.software) vlc.media_add_option(media.get(), ":avcodec-hw=none");
             if (config.stream) vlc.media_add_option(media.get(), ":demux=mp4");
             if (config.mute) vlc.media_add_option(media.get(), ":no-audio");
             Player ownedPlayer(vlc, media.get(), stream);
@@ -298,7 +298,7 @@ void Run(const Config& config, HWND hwnd, WindowState& controls) {
                 std::this_thread::sleep_for(10ms);
             }
             closing = Clock::now();
-        } // Stop and release the player, then release its media, while the HWND keeps processing messages.
+        } // Stop and release player, media and instance while the HWND keeps processing messages.
         probe.closeMs = Milliseconds(Clock::now() - closing);
         probe.Print(cycle, cpuStart);
         if (probe.state == libvlc_Error)
@@ -316,7 +316,7 @@ int Integer(std::wstring_view text, int min, int max) {
 
 Config Parse(int argc, wchar_t** argv) {
     if (argc < 2) throw std::runtime_error("Usage: ArchivePlayerHost <local media file> [--software] [--mute] "
-        "[--probe-ms MS] [--cycles COUNT] [--stress]. Use --stdin-mp4 for a bounded pipe probe.");
+        "[--probe-ms MS] [--cycles COUNT] [--stress] [--directsound]. Use --stdin-mp4 for a bounded pipe probe.");
     Config config;
     config.stream = std::wstring_view(argv[1]) == L"--stdin-mp4";
     if (!config.stream) {
@@ -333,6 +333,7 @@ Config Parse(int argc, wchar_t** argv) {
         const std::wstring_view arg = argv[i];
         if (arg == L"--software") config.software = true;
         else if (arg == L"--mute") config.mute = true;
+        else if (arg == L"--directsound") config.directsound = true;
         else if (arg == L"--stress") config.stress = true;
         else if (arg == L"--probe-ms" && i + 1 < argc) config.probeMs = Integer(argv[++i], 100, 14400000);
         else if (arg == L"--cycles" && i + 1 < argc) config.cycles = Integer(argv[++i], 1, 200);
