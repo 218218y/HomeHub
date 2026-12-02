@@ -362,21 +362,25 @@ struct Player {
         if (!handle) throw std::runtime_error("LibVLC player creation failed");
     }
 
-    ~Player() {
+    void Close() {
+        if (!handle) return;
         input.Cancel();
         if (started) vlc.media_player_stop(handle.get());
+        handle.reset();
     }
+
+    ~Player() { Close(); }
     Player(const Player&) = delete;
     Player& operator=(const Player&) = delete;
 };
 
 struct Probe {
-    libvlc_media_stats_t stats{};
+    libvlc_media_stats_t stats{}, finalStats{};
     long long first{-1}, last{-1}, maxGap{}, elapsed{}, clock{-1}, lastPictureClock{-1}, length{-1}, closeMs{};
     const char* endedBy = "interrupted";
     libvlc_state_t state{libvlc_NothingSpecial};
     int seeks{};
-    bool statsAvailable{};
+    bool statsAvailable{}, finalStatsAvailable{};
 
     void Observe(Vlc& vlc, libvlc_media_player_t* player, libvlc_media_t* media, long long now) {
         elapsed = now;
@@ -396,12 +400,13 @@ struct Probe {
     }
 
     void Print(int cycle, uint64_t cpuStart, const StreamInput& input) const {
+        const auto& counts = finalStatsAvailable ? finalStats : stats;
         DWORD handles = 0;
         GetProcessHandleCount(GetCurrentProcess(), &handles);
         PROCESS_MEMORY_COUNTERS_EX memory{};
         GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory));
         std::printf(
-            "{\"cycle\":%d,\"state\":%d,\"sampledMs\":%lld,\"engineTimeMs\":%lld,\"videosDecoded\":%d,"
+            "{\"cycle\":%d,\"state\":%d,\"sampledMs\":%lld,\"engineTimeMs\":%lld,\"videosDecoded\":%d,\"finalStatsAvailable\":%s,\"picturesAtLastPoll\":%d,"
             "\"picturesDisplayed\":%d,\"picturesLost\":%d,\"audioBuffersPlayed\":%d,\"audioBuffersLost\":%d,"
             "\"firstPicturePollMs\":%lld,\"maxPicturePollGapMs\":%lld,\"terminalPicturePollGapMs\":%lld,"
             "\"closeMs\":%lld,\"seeksRequested\":%d,\"statsAvailable\":%s,\"handles\":%lu,\"privateBytes\":%llu,"
@@ -410,12 +415,13 @@ struct Probe {
             "\"vlcDemuxBytes\":%d,\"input\":{\"open\":%u,\"close\":%u,\"read\":%u,\"eof\":%u,"
             "\"errors\":%u,\"seeks\":%u,\"bytes\":%llu,\"requested\":%llu,\"highestOffset\":%llu,"
             "\"contiguousOffset\":%llu,\"readWallMs\":%lld}}\n",
-            cycle, state, elapsed, clock, stats.i_decoded_video, stats.i_displayed_pictures, stats.i_lost_pictures,
-            stats.i_played_abuffers, stats.i_lost_abuffers, first, maxGap, last < 0 ? -1 : elapsed - last, closeMs,
+            cycle, state, elapsed, clock, counts.i_decoded_video, finalStatsAvailable ? "true" : "false", stats.i_displayed_pictures,
+            counts.i_displayed_pictures, counts.i_lost_pictures, counts.i_played_abuffers, counts.i_lost_abuffers,
+            first, maxGap, last < 0 ? -1 : elapsed - last, closeMs,
             seeks, statsAvailable ? "true" : "false", handles, static_cast<unsigned long long>(memory.PrivateUsage),
             static_cast<unsigned long long>(memory.WorkingSetSize), static_cast<unsigned long long>(memory.PeakWorkingSetSize),
             static_cast<unsigned long long>((ProcessCpuTicks() - cpuStart) / 10000),
-            endedBy, length, lastPictureClock, stats.i_demux_read_bytes, input.opens, input.closes, input.reads,
+            endedBy, length, lastPictureClock, counts.i_demux_read_bytes, input.opens, input.closes, input.reads,
             input.eof, input.errors, input.seeks, static_cast<unsigned long long>(input.bytes),
             static_cast<unsigned long long>(input.requested), static_cast<unsigned long long>(input.highestOffset),
             static_cast<unsigned long long>(input.contiguousOffset), input.waitMs);
@@ -531,7 +537,11 @@ void Run(Config config, HWND hwnd, WindowState& controls) {
                 std::this_thread::sleep_for(10ms);
             }
             closing = Clock::now();
-        } // Stop and release player, media and instance while the HWND keeps processing messages.
+            // VLC publishes a last statistics snapshot when the input thread
+            // tears down. Keep media alive through player stop and release.
+            ownedPlayer.Close();
+            probe.finalStatsAvailable = vlc.media_get_stats(media.get(), &probe.finalStats) != 0;
+        } // Release media and instance while the HWND keeps processing messages.
         probe.closeMs = Milliseconds(Clock::now() - closing);
         probe.Print(cycle, cpuStart, stream);
         if (probe.state == libvlc_Error)

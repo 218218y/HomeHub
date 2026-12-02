@@ -77,6 +77,7 @@ try {
   assert.equal(result.cameraLeaseEnded, 'cancelled');
   assert.deepEqual(result.reports.map(item => item.status), Array(3).fill('source-and-player-ended'));
   for (const item of result.reports) {
+    assert.equal(item.renderer.finalStatsAvailable, true);
     assert.ok(item.renderer.picturesDisplayed >= minimumPictures);
     assert.ok(item.renderer.audioBuffersPlayed > 0);
     assert.equal(item.delivery.remuxInputBytes, media.length);
