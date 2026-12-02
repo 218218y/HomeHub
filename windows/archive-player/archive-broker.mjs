@@ -5,6 +5,11 @@ export const brokerPort = 40945;
 export const cameraOrigin = 'http://127.0.0.1:38737';
 const cameraId = /^device-[a-f0-9]{24}$/;
 const ticket = /^[a-f0-9]{48}$/;
+const finishStates = new Map([
+  ['source-and-player-ended', 'ended'],
+  ['window-closed', 'closed'],
+  ['budget-exhausted', 'time-limit'],
+]);
 
 export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCamera, now = Date.now }) {
   if (!ticket.test(secret)) throw new Error('Missing local pairing key');
@@ -53,7 +58,7 @@ export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCa
       const { camera, at } = body ?? {};
       if (Object.keys(body ?? {}).length !== 2 || typeof camera !== 'string' || !cameraId.test(camera) ||
           !Number.isSafeInteger(at) || at < 1577836800 || at * 1000 > now() - 15 * 60000) return respond(res, 400);
-      if (current && current.state !== 'ended' && current.state !== 'error') return respond(res, 409);
+      if (current && ['opening', 'opened'].includes(current.state)) return respond(res, 409);
       const session = { id: randomBytes(16).toString('hex'), state: 'opening', touched: performance.now(), stop: new AbortController() };
       current = session;
       session.done = (async () => {
@@ -66,14 +71,15 @@ export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCa
           session.state = 'opened';
           const result = await launch({ camera, at: at * 1000, signal: session.stop.signal });
           const terminal = result.reports.at(-1)?.status;
-          session.state = session.stop.signal.aborted || !result.failure && result.nativeExit === 0 &&
-            ['source-and-player-ended', 'window-closed', 'budget-exhausted'].includes(terminal) ? 'ended' : 'error';
+          if (session.stop.signal.aborted) session.state = 'closed';
+          else if (!result.failure && result.nativeExit === 0) session.state = finishStates.get(terminal) ?? 'error';
+          else session.state = 'error';
           if (session.state === 'error' && Number.isSafeInteger(result.recoveryAt) && result.recoveryAt > at &&
               result.recoveryAt * 1000 < now() && ['producer-error', 'partial-coverage', 'unexpected-source-boundary'].includes(terminal)) {
             session.recoveryAt = result.recoveryAt;
           }
         } catch {
-          session.state = session.stop.signal.aborted ? 'ended' : 'error';
+          session.state = session.stop.signal.aborted ? 'closed' : 'error';
         }
       })();
       return respond(res, 202, { id: session.id });

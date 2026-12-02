@@ -112,30 +112,122 @@ export function archiveEpochs(report) {
   return report.epochs.map(({ sourceMs, presentationMs }) => ({ sourceMs, presentationMs }));
 }
 
-export function sourceCompletion(outcome, window) {
-  if (outcome.terminal === 'producer-error') return 'producer-error';
-  if (outcome.terminal !== 'complete' || outcome.streamError) return 'truncated';
+const edgeToleranceMs = 1500;
+const maxPublishedDurationMs = 900000 + 20000 + 300;
+const coverageKeys = ['sourceStartMs', 'sourceEndMs', 'sourceUniqueMs', 'sourceLargestGapMs', 'presentationStartMs',
+  'presentationEndMs', 'presentationMs', 'repeatedSourceMs', 'intervals'];
+const trackKeys = ['timescale', 'firstTick', 'endTick', 'lastDuration', 'samples', 'largestGap'];
+
+function safeNumbers(input, keys) {
+  if (!input || !keys.every(key => Number.isSafeInteger(input[key]) && input[key] >= 0)) return null;
+  return Object.fromEntries(keys.map(key => [key, input[key]]));
+}
+
+function coverageReceipt(report) {
+  const value = report?.videoCoverage;
+  if (value?.version !== 1 || typeof value.overflow !== 'boolean') return null;
+  const numeric = safeNumbers(value, coverageKeys);
+  if (!numeric || numeric.intervals > 256 || numeric.sourceEndMs > maxPublishedDurationMs ||
+      numeric.presentationEndMs > maxPublishedDurationMs) return null;
+  return { version: 1, ...numeric, overflow: value.overflow };
+}
+
+function scanReceipt(report, duration) {
+  const raw = report?.scan;
+  if (raw?.version !== 1 || raw.requestedSpeed !== 4 || raw.pacing !== 'source-gop' || raw.audio !== 'muted' ||
+      !Array.isArray(raw.spans) || !raw.spans.length || raw.spans.length > 32) return null;
+  const nums = safeNumbers(raw, ['firstSourceMs', 'lastSourceMs', 'skippedSourceMs']);
+  if (!nums || nums.lastSourceMs < nums.firstSourceMs || nums.lastSourceMs >= duration ||
+      nums.skippedSourceMs > nums.lastSourceMs - nums.firstSourceMs) return null;
+  const spans = [];
+  for (const point of raw.spans) {
+    const entry = safeNumbers(point, ['sourceMs', 'presentationMs']);
+    const previous = spans.at(-1);
+    if (!entry || entry.sourceMs > nums.lastSourceMs || entry.presentationMs > entry.sourceMs || (previous
+      ? entry.sourceMs <= previous.sourceMs || entry.presentationMs <= previous.presentationMs
+      : entry.sourceMs !== nums.firstSourceMs || entry.presentationMs !== nums.firstSourceMs)) return null;
+    spans.push(entry);
+  }
+  const tail = spans.at(-1);
+  if (tail.sourceMs - tail.presentationMs !== nums.skippedSourceMs) return null;
+  const stop = ['verified-window-boundary', 'sequence-or-clock-discontinuity', 'scan-outside-window',
+    'scan-skipped-indexed-clip', 'scan-omission-without-idr', 'scan-span-limit',
+    'scan-format-changed', 'unverified-scan-cadence', 'scan-video-silence', 'scan-deadline',
+    'scan-bridge-disconnected'].includes(raw.stop) ? raw.stop : null;
+  const observedMs = Number.isSafeInteger(raw.observedMs) && Math.abs(raw.observedMs) <= 900000 ? raw.observedMs : null;
+  return { version: 1, requestedSpeed: 4, pacing: 'source-gop', audio: 'muted', ...nums, spans, stop, observedMs };
+}
+
+export function sourceAssessment(outcome, window) {
   const report = outcome.receipt;
-  if (!report) return 'missing-receipt';
   const { start, end, offset } = window;
-  const duration = (end - start) * 1000;
+  const durationMs = (end - start) * 1000;
+  const sample = Object.fromEntries(['firstMs', 'lastMs', 'videoMs', 'maxGapMs'].map(key => [key,
+    Number.isSafeInteger(report?.[key]) && report[key] >= 0 ? report[key] : null]));
+  const videoCoverage = coverageReceipt(report);
   const epochs = archiveEpochs(report);
-  if (!epochs || epochs.some(point => point.sourceMs >= duration)) return 'invalid-epoch-map';
+  const videoTrack = safeNumbers(report?.timing?.video, trackKeys);
+  const audioTrack = safeNumbers(report?.timing?.audio, trackKeys);
+  const evidence = { version: 1, durationMs, requestedOffsetMs: offset,
+    ...sample,
+    trackTimingUnit: 'ticks', videoTrack, audioTrack, videoCoverage, epochs,
+    ...(window.scan === 4 && { scan: scanReceipt(report, durationMs) }) };
+  const result = (status, reason) => ({ status, reason, ...evidence });
+  if (outcome.terminal === 'producer-error') return result('producer-error', 'producer-terminal-error');
+  if (outcome.terminal !== 'complete' || outcome.streamError) return result('truncated', 'terminal-or-frame-invalid');
+  if (!report) return result('missing-receipt', 'missing-source-receipt');
+  if (window.scan === 4) {
+    return report.speed === 4 && report.start === start && report.reason === 'finished' && outcome.next === null &&
+      evidence.scan?.stop === 'verified-window-boundary' && evidence.scan.spans.length > 1
+      ? result('source-scan-ended', 'sampled-window-ended') : result('invalid-coverage', 'unverified-scan-receipt');
+  }
+  if (!epochs || epochs.some(point => point.sourceMs >= durationMs)) return result('invalid-epoch-map', 'invalid-epoch-map');
   const finalEpoch = epochs.at(-1);
   const shift = finalEpoch ? finalEpoch.presentationMs - finalEpoch.sourceMs : 0;
   if (report.start !== start || report.speed !== 1 ||
       report.reason !== (outcome.next === null ? 'finished' : 'continuation') ||
       !Number.isSafeInteger(report.firstMs) || report.firstMs < offset ||
-      !Number.isSafeInteger(report.lastMs) || report.lastMs <= report.firstMs || report.lastMs >= duration ||
-      !Number.isSafeInteger(report.videoMs) || report.videoMs <= 0 || report.videoMs > duration + shift + 1500) {
-    return 'invalid-coverage';
+      !Number.isSafeInteger(report.lastMs) || report.lastMs <= report.firstMs || report.lastMs >= durationMs ||
+      !Number.isSafeInteger(report.videoMs) || report.videoMs <= 0 || report.videoMs > durationMs + shift + edgeToleranceMs) {
+    return result('invalid-coverage', 'receipt-window-mismatch');
   }
-  if (report.firstMs - offset > 3500 || duration - report.lastMs > 1500 ||
-      report.lastMs - report.firstMs - (report.videoMs - shift) > 1500) return 'partial-coverage';
+  if (report.firstMs - offset > 3500) return result('partial-coverage', 'late-source-onset');
+  if (durationMs - report.lastMs > edgeToleranceMs) return result('partial-coverage', 'early-source-tail');
+  if (report.videoCoverage !== undefined || epochs.length) {
+    const v = videoCoverage;
+    if (!v || v.overflow || !v.intervals || !videoTrack || videoTrack.timescale !== 90000 ||
+        !report.timing?.source?.absolute || v.presentationStartMs !== report.firstMs ||
+        v.presentationMs !== report.videoMs || v.presentationEndMs <= v.presentationStartMs ||
+        v.presentationEndMs - v.presentationStartMs < v.presentationMs ||
+        v.sourceStartMs > report.firstMs || v.sourceStartMs < offset ||
+        v.sourceEndMs <= report.lastMs || v.sourceEndMs > durationMs + 300 ||
+        v.presentationEndMs <= report.lastMs + shift || v.presentationEndMs > report.lastMs + shift + 300 ||
+        v.sourceUniqueMs <= 0 || v.sourceUniqueMs > v.sourceEndMs - v.sourceStartMs ||
+        v.repeatedSourceMs !== v.presentationMs - v.sourceUniqueMs ||
+        v.sourceLargestGapMs > v.sourceEndMs - v.sourceStartMs - v.sourceUniqueMs ||
+        videoTrack.firstTick !== 0 || videoTrack.endTick !== (v.presentationEndMs - v.presentationStartMs) * 90) {
+      return result('invalid-coverage', 'unverified-source-intervals');
+    }
+    evidence.internalSourceGapMs = v.sourceEndMs - v.sourceStartMs - v.sourceUniqueMs;
+    evidence.internalPresentationGapMs = v.presentationEndMs - v.presentationStartMs - v.presentationMs;
+    if (v.sourceLargestGapMs > edgeToleranceMs || evidence.internalSourceGapMs > edgeToleranceMs) {
+      return result('partial-coverage', 'source-interior-gaps');
+    }
+    if (evidence.internalPresentationGapMs > edgeToleranceMs) return result('partial-coverage', 'presentation-interior-gaps');
+    if (report.timing.source.lateVideo > 0) return result('partial-coverage', 'unaccounted-video-frames');
+  } else if (report.lastMs - report.firstMs - report.videoMs > edgeToleranceMs) {
+    return result('partial-coverage', 'legacy-sample-span-deficit');
+  }
   const stop = report.nativeStop;
   if (stop && (!['window-end', 'unattributed'].includes(stop.category) || !Number.isSafeInteger(stop.observedMs) ||
-      stop.observedMs < duration || stop.previousMs !== report.lastMs)) return 'unexpected-source-boundary';
-  return 'source-complete';
+      stop.observedMs < durationMs || stop.previousMs !== report.lastMs)) {
+    return result('unexpected-source-boundary', 'producer-stop-outside-window-contract');
+  }
+  return result('source-complete', 'validated-source-window');
+}
+
+export function sourceCompletion(outcome, window) {
+  return sourceAssessment(outcome, window).status;
 }
 
 export function sourceRecoverySecond({ outcome, window, timing }) {
@@ -163,7 +255,7 @@ export function nextRecording(outcome, window) {
   return window.next * 1000;
 }
 
-export async function openRecordingSession({ port, channel, camera, signal, longToken, browserHandoff = false }) {
+export async function openRecordingSession({ port, channel, camera, signal, longToken, scanToken, browserHandoff = false }) {
   const origin = 'http://127.0.0.1:' + port;
   const consumer = new AbortController();
   const active = AbortSignal.any([signal, consumer.signal]);
@@ -226,11 +318,12 @@ export async function openRecordingSession({ port, channel, camera, signal, long
           throw new Error('The selected time has no verified catalogue entry.');
         }
         const offset = at - entry.start * 1000;
-        const query = new URLSearchParams({ view: owner, stream: '1', continuous: '1', offset: String(offset) });
+        const query = new URLSearchParams({ view: owner, stream: '1', continuous: '1', offset: String(offset), ...(scanToken && { speed: '4' }) });
         const response = await request(archive + '/' + entry.start + '?' + query, streamSignal, {
           'x-camera-archive-trace': '1', 'x-camera-archive-companion': '1', ...(longToken && { 'x-camera-archive-long-native': longToken }),
+          ...(scanToken && { 'x-camera-archive-scan-four': scanToken }),
         });
-        if (!response.body || !/^video\/mp4(?:$|;)/i.test(response.headers.get('x-camera-video-type') ?? '')) {
+        if ((scanToken && response.headers.get('x-camera-native-scan') !== '4') || !response.body || !/^video\/mp4(?:$|;)/i.test(response.headers.get('x-camera-video-type') ?? '')) {
           await response.body?.cancel();
           throw new Error('Unexpected camera media format.');
         }
@@ -240,7 +333,7 @@ export async function openRecordingSession({ port, channel, camera, signal, long
         const declared = /^\d{1,10}$/.test(endHeader ?? '') && Number(endHeader) >= entry.start + entry.duration
           && Number(endHeader) <= entry.start + 900 ? Number(endHeader) : null;
         const offered = /^1:([1-9]\d{0,9}):([1-9]\d{0,2})$/.exec(response.headers.get('x-camera-next-window') ?? '');
-        const window = { start: entry.start, offset, end: declared ?? entry.start + entry.duration,
+        const window = { start: entry.start, offset, end: declared ?? entry.start + entry.duration, scan: scanToken ? 4 : 1,
           next: catalogue.catalogStatus === 'complete' && offered && Number(offered[1]) <= 0xffffffff ? Number(offered[1]) : null };
         const outcome = { inputBytes: 0, terminal: null, next: null, receipt: null };
         return {

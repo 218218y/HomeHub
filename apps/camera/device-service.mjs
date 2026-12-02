@@ -71,7 +71,7 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
   async function readClip(target, id, owner, expected, clip, options, signal, receive, onReport) {
     const fields = { start: clip.start, duration: clip.duration, ...options };
     const consume = (kind, part, pipeSignal, openMs) => {
-      if (kind === 'A') onReport(archiveReport(part, options.epochs));
+      if (kind === 'A') onReport(archiveReport(part, options.coverage || options.scanFour));
       else return receive(kind, part, pipeSignal, openMs);
     };
     if (owner) {
@@ -278,6 +278,12 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
       const prepare = download && req.method === 'POST';
       const nativeToken = req.headers['x-camera-archive-long-native'];
       const longNative = nativeToken !== undefined;
+      const scanToken = req.headers['x-camera-archive-scan-four'];
+      const scanFour = scanToken !== undefined;
+      if (scanFour && (longNative || action !== 'archive' || startText === undefined || download || req.method !== 'GET' ||
+          process.env.CAMERA_ARCHIVE_HLC7_SCAN_FOUR !== '1' || !nativeWindowAuthorized(scanToken))) {
+        throw new DeviceError('unsupported', 403);
+      }
       if (longNative && (action !== 'archive' || startText === undefined || download || req.method !== 'GET' ||
           !nativeWindowAuthorized(nativeToken))) throw new DeviceError('unsupported', 403);
       if (action === 'step' || action === 'locate') {
@@ -467,6 +473,8 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
         }
         if (req.method !== 'GET') throw new DeviceError('invalidRequest', 405);
         const { continuous, framed, receipt, speed, offset } = playbackOptions(url.searchParams, clip.duration);
+        if (scanFour && (!owner || !continuous || !framed || receipt || speed !== 4 || offset ||
+            target.model !== 'isa.camera.hlc7' || target.lens !== '0')) throw new DeviceError('unsupported', 403);
         if (longNative && (!owner || !continuous || !framed ||
             speed !== 1 || offset || clip.duration > 660 || target.model !== 'isa.camera.hlc7' || target.lens !== '0' ||
             process.env.CAMERA_ARCHIVE_SOURCE_CLOCK !== '1' || process.env.CAMERA_ARCHIVE_HLC7_NATIVE_WINDOW !== '1' ||
@@ -511,9 +519,9 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
               process.env.CAMERA_ARCHIVE_HLC7_NATIVE_WINDOW === '1';
             const normalizeMedia = nativeWindow && process.env.CAMERA_ARCHIVE_HLC7_MEDIA_VALIDATION === '1';
             const continuation = await readClip(target, id, owner, session, clip, {
-              offset, speed, following: run?.following, ...(sourceClock && { sourceClock,
+              offset, speed, following: run?.following, ...(scanFour && { scanFour: true }), ...(sourceClock && { sourceClock,
                 hlc7OpenEnded: openEnded, hlc7StayInArchive: stayInArchive, nativeWindow,
-                normalizeMedia, epochs: Boolean(companion && normalizeMedia && process.env.CAMERA_ARCHIVE_HLC7_EPOCHS === '1'), ...(longNative && { longNative: true }),
+                normalizeMedia, coverage: Boolean(companion), epochs: Boolean(companion && normalizeMedia && process.env.CAMERA_ARCHIVE_HLC7_EPOCHS === '1'), ...(longNative && { longNative: true }),
               }),
             },
               abort.signal, (kind, part, pipeSignal, openMs) => {

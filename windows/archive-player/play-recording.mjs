@@ -17,7 +17,7 @@ try {
     port: { type: 'string', default: '38737' },
     output: { type: 'string' }, container: { type: 'string', default: 'mkv' },
     input: { type: 'string', default: 'http' }, 'budget-ms': { type: 'string', default: '310000' },
-    'long-window': { type: 'boolean' }, 'max-windows': { type: 'string', default: '1' },
+    'long-window': { type: 'boolean' }, 'scan-four': { type: 'boolean' }, 'max-windows': { type: 'string', default: '1' },
     'require-complete': { type: 'boolean' },
   } });
   const { container, output, input, camera } = values;
@@ -25,6 +25,7 @@ try {
   const channel = Number(values.channel), port = Number(values.port), budget = Number(values['budget-ms']);
   const windows = Number(values['max-windows']);
   const longToken = values['long-window'] ? process.env.HOMEHUB_ARCHIVE_LONG_NATIVE_TOKEN : undefined;
+  const scanToken = values['scan-four'] ? process.env.HOMEHUB_ARCHIVE_LONG_NATIVE_TOKEN : undefined;
   const validCamera = camera !== undefined && values.channel === undefined && /^device-[0-9a-f]{24}$/.test(camera);
   if (process.platform !== 'win32' || !values.host || !values.ffmpeg ||
       !/^[a-f0-9]{64}$/i.test(values['ffmpeg-sha256'] ?? '') ||
@@ -33,6 +34,7 @@ try {
       !validCamera && (camera !== undefined || !Number.isInteger(channel) || channel < 1 || channel > 256) ||
       !Number.isInteger(port) || port < 1024 || port > 65535 ||
       (values['long-window'] && !/^[a-f0-9]{64}$/.test(longToken ?? '')) ||
+      (values['scan-four'] && (values['long-window'] || !/^[a-f0-9]{64}$/.test(scanToken ?? '') || windows !== 1 || !validCamera)) ||
       !Number.isInteger(budget) || budget < 1000 || budget > (longToken ? 690_000 : 315_000) ||
       !['mkv', 'ts'].includes(container) || !['http', 'buffered-pipe'].includes(input) ||
       !Number.isInteger(windows) || windows < 1 || windows > 16 || windows > 1 && (input !== 'http' || !camera)) {
@@ -47,7 +49,7 @@ try {
   process.once('SIGTERM', cancel);
   let result;
   try {
-    result = await playArchive({ host, ffmpeg, port, at, channel, camera, container, budget, input, longToken, windows,
+    result = await playArchive({ host, ffmpeg, port, at, channel, camera, container, budget, input, longToken, scanToken, windows,
       signal: controller.signal });
   } finally {
     process.removeListener('SIGINT', cancel);
@@ -56,7 +58,8 @@ try {
   const report = { format: 2, hostSha256, ffmpegSha256, ...result };
   if (output) await writeFile(output, JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });
   console.log(JSON.stringify(report));
-  const allowed = values['require-complete'] ? ['source-and-player-ended'] : ['source-and-player-ended', 'window-closed', 'budget-exhausted', 'cancelled'];
+  const expected = scanToken ? 'scan-window-ended' : 'source-and-player-ended';
+  const allowed = values['require-complete'] ? [expected] : [expected, 'window-closed', 'budget-exhausted', 'cancelled'];
   if (result.failure || result.forcedPlayer || result.nativeExit !== 0 || result.reports.length === 0 ||
       result.reports.some(item => !allowed.includes(item.status) || item.delivery?.forcedRemux)) process.exitCode = 1;
 } catch {

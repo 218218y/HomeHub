@@ -32,15 +32,19 @@ export function bindNativeArchive(root, { selection, beforeOpen, resume }) {
     try {
       const { state, recoveryAt } = await command('/status?id=' + current.id, current.key);
       if (session !== current) return;
-      if (state === 'ended' || state === 'error' || state === 'ready') {
+      if (['ended', 'closed', 'time-limit', 'error', 'ready'].includes(state)) {
         current.finished = true;
         if (state === 'error' && Number.isSafeInteger(recoveryAt) && recoveryAt > current.at && recoveryAt * 1000 <= Date.now()) {
           current.recoveryAt = recoveryAt;
           recover.hidden = false;
           status.textContent = 'ניגון VLC נעצר. הזמן האחרון שדווח מההקלטה הוא ' + sourceTime.format(recoveryAt * 1000) + '.';
         } else {
-          status.textContent = state === 'error' ? 'ניגון VLC הסתיים בעקבות שגיאה. אפשר לחזור לדפדפן.' :
-            'ניגון VLC הסתיים. אפשר לחזור לדפדפן מהזמן שנבחר.';
+          const reasons = {
+            error: 'ניגון VLC הסתיים בעקבות שגיאה.',
+            closed: 'חלון VLC נסגר.',
+            'time-limit': 'ניגון VLC הגיע למגבלת הזמן של ההפעלה הניסיונית.',
+          };
+          status.textContent = (reasons[state] ?? 'ניגון VLC הסתיים.') + ' אפשר לחזור לדפדפן מהזמן שנבחר.';
         }
         return;
       }

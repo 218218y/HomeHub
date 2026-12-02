@@ -83,7 +83,7 @@ jobs:
         run: |
           $output = New-Item -ItemType Directory "$env:RUNNER_TEMP/archive-player-distribution"
           Copy-Item -LiteralPath "$env:RUNNER_TEMP/archive-player/ArchivePlayerHost.exe","$env:RUNNER_TEMP/archive-player/archive-player.json" -Destination $output.FullName
-          Copy-Item -LiteralPath 'windows/archive-player/start-companion.mjs','windows/archive-player/archive-broker.mjs','windows/archive-player/archive-playback.mjs','windows/archive-player/loopback-media.mjs','windows/archive-player/recording-source.mjs','windows/archive-player/README.md' -Destination $output.FullName
+          Copy-Item -LiteralPath 'windows/archive-player/start-companion.mjs','windows/archive-player/play-recording.mjs','windows/archive-player/archive-broker.mjs','windows/archive-player/archive-playback.mjs','windows/archive-player/loopback-media.mjs','windows/archive-player/recording-source.mjs','windows/archive-player/README.md' -Destination $output.FullName
       - uses: actions/upload-artifact@v4
         with:
           name: homehub-archive-player-${{ github.sha }}

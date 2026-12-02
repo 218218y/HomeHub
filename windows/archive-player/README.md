@@ -64,3 +64,15 @@ node ./start-companion.mjs --ffmpeg $ffmpeg --ffmpeg-sha256 $ffmpegSha256
 Keep the companion window open and copy its temporary pairing code. Open Camera Hub directly at `http://127.0.0.1:38737/cameras/`. Select an eligible HLC7 primary-lens recording at least 15 minutes old in either recordings screen, expand the experimental VLC option, paste the code and open it. The return button stops that native session and reopens the selected time in the browser. After a source error with a usable absolute source receipt, a separate button can open the browser near the source's last reported time. The browser looks up that time in the catalogue again. Closing the companion also cancels playback. The optional route currently supports only 1×.
 
 On an isolated Camera Hub service, `CAMERA_ARCHIVE_HLC7_EPOCHS=1` additionally enables the paired-reset trial when the existing source clock, native window and media validation flags are enabled. It applies only to companion playback. Its finite reader reports an explicit mapping between absolute source and presentation coordinates and stops on an unconfirmed backstep. The native smoke accepts `--qualify`, which returns exit code 2 unless physical frame identity is established.
+
+The 1× companion receipt reports the union of source intervals, presentation duration, repeated source time and interior gaps separately. An unconfirmed boundary or invalid coverage prevents automatic continuation. This receipt describes intervals emitted by the muxer. Renderer qualification measures presentation separately.
+
+### Bounded 4× scan trial
+
+Use an isolated Camera Hub with `CAMERA_ARCHIVE_HLC7_SCAN_FOUR=1` and a fresh, private 64-character lowercase hex value in `CAMERA_ARCHIVE_LONG_NATIVE_TOKEN`. Give the interactive test process the same value through `HOMEHUB_ARCHIVE_LONG_NATIVE_TOKEN`. The scan requires the primary lens of an HLC7 on CS2/TCP and an exact older catalogue start with at least three adjacent clips. Close any other archive reader first.
+
+```powershell
+node ./play-recording.mjs --camera $layoutId --at $catalogueStartIso --port $isolatedPort --scan-four --budget-ms 87000 --host $player --ffmpeg $ffmpeg --ffmpeg-sha256 $ffmpegSha256 --output $metricsPath
+```
+
+Scan playback is muted and retains the camera's cadence within each group of pictures. The receipt records each sampled clip and the skipped source duration. Use a fresh output path for each run. Keep the token out of arguments, logs and reports. Stop the isolated service and clear both environment variables after testing.

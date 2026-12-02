@@ -37,6 +37,8 @@ type sessionCommand struct {
 	HLC7StayInArchive bool              `json:"hlc7StayInArchive,omitempty"`
 	NativeWindow      bool              `json:"nativeWindow,omitempty"`
 	LongNative        bool              `json:"longNative,omitempty"`
+	ScanFour          bool              `json:"scanFour,omitempty"`
+	Coverage          bool              `json:"coverage,omitempty"`
 	Epochs            bool              `json:"epochs,omitempty"`
 	NormalizeMedia    bool              `json:"normalizeMedia,omitempty"`
 	SourceClock       bool              `json:"sourceClock,omitempty"`
@@ -83,6 +85,7 @@ type sessionMux struct {
 	needKey            bool
 	runEnd             int64
 	nativeWindow       bool
+	scanFour           bool
 	fast               fastVideo
 	videoTiming        archiveTrackTiming
 	audioTiming        archiveTrackTiming
@@ -183,6 +186,9 @@ func (m *sessionMux) feed(w mediaOutput, id uint32, frame *stream.Frame, pts int
 				}
 				typeLine += "\tsource-clock-absolute"
 			}
+			if m.scanFour {
+				typeLine += "\tscan-four"
+			}
 		}
 		w.send(packetFormat, id, []byte(typeLine))
 		w.send(packetMedia, id, init)
@@ -201,7 +207,7 @@ func (m *sessionMux) feed(w mediaOutput, id uint32, frame *stream.Frame, pts int
 		m.maxVideoGap = max(m.maxVideoGap, delta)
 	}
 	if m.source != nil {
-		m.source.video(w, id, sourceVideoSample{data: sample, pts: pts, key: frame.Keyframe}, &m.videoTiming)
+		m.source.video(w, id, sourceVideoSample{data: sample, pts: pts, sourcePts: frame.PTS, key: frame.Keyframe}, &m.videoTiming)
 		m.needKey, m.previous = false, pts
 		return
 	}
@@ -345,6 +351,7 @@ type sessionRecording struct {
 	audioSeen    bool
 	nativeStop   *archiveNativeStop
 	epochs       *archiveNativeEpochs
+	scanFour     *archiveScanFour
 }
 
 type archiveNativeStop struct {
@@ -373,6 +380,8 @@ type archiveReport struct {
 	NativeStop      *archiveNativeStop      `json:"nativeStop,omitempty"`
 	Epochs          []archiveEpochPoint     `json:"epochs,omitempty"`
 	AudioAccounting *archiveAudioAccounting `json:"audioAccounting,omitempty"`
+	Scan            *archiveScanReceipt     `json:"scan,omitempty"`
+	VideoCoverage   *archiveCoverageReceipt `json:"videoCoverage,omitempty"`
 	AudioStageDrops *archiveAudioStageDrops `json:"audioStageDrops,omitempty"`
 }
 
@@ -400,6 +409,9 @@ func (r *sessionRecording) report(out mediaOutput, reason string) {
 			report.Epochs = r.epochs.points
 			report.AudioAccounting = source.audioAccount
 		}
+		if source.coverage != nil {
+			report.VideoCoverage = source.coverage.receipt()
+		}
 		report.VideoMs = uint32(source.videoTicks / 90)
 		report.Timing.Source = &archiveSourceTiming{Absolute: source.absolute, VideoGaps: source.videoGaps, LateVideo: source.lateVideo,
 			AudioDrops: source.audioDrops, TailEstimated: true}
@@ -411,6 +423,11 @@ func (r *sessionRecording) report(out mediaOutput, reason string) {
 		}
 		duration := samples * 1000 / uint64(r.mux.audioCodec.ClockRate)
 		report.AudioMs = &duration
+	}
+	if r.scanFour != nil {
+		report.Speed = 4
+		report.LastMs = r.scanFour.receipt.LastSourceMs
+		report.Scan = &r.scanFour.receipt
 	}
 	data, _ := json.Marshal(report)
 	out.send(packetReport, r.id, data)
@@ -691,6 +708,9 @@ func (cmd sessionCommand) validPlayback() bool {
 		return false
 	}
 	limit := int64(300)
+	if cmd.ScanFour && (cmd.LongNative || cmd.HLC7OpenEnded || cmd.HLC7StayInArchive || cmd.Offset != 0 || cmd.Speed != 4) {
+		return false
+	}
 	if cmd.LongNative {
 		if !cmd.NativeWindow || !cmd.SourceClock || cmd.Speed != 1 || cmd.Offset != 0 || cmd.Duration > 660 ||
 			cmd.HLC7OpenEnded || cmd.HLC7StayInArchive {
@@ -848,6 +868,14 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 		}
 	}
 	finishRecording := func() {
+		if playing.scanFour != nil {
+			if playing.scanFour.receipt.Stop == "verified-window-boundary" {
+				finish("", 0)
+			} else {
+				finish("clipIncomplete", 0)
+			}
+			return
+		}
 		if playing.mux.previous-playing.presentationShift() < playing.segmentEnd()-max(1500, playing.fastTail) {
 			// The HLC7 can omit the tail of a segment when reading the
 			// card. Restart the next indexed file on the existing session.
@@ -866,6 +894,13 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 		finish("", next)
 	}
 	beginRecording := func(cmd sessionCommand, seek archiveSeek) (*sessionRecording, string) {
+		var scanClips []recordings.Clip
+		if cmd.ScanFour {
+			scanClips = planScanFour(cmd, time.Now())
+			if len(scanClips) == 0 {
+				return nil, "unsupported"
+			}
+		}
 		var lenses []int
 		if model == "mxiang.camera.c500os" {
 			lenses = []int{int(channel)}
@@ -875,6 +910,9 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 			// Reading each indexed file directly avoids the holes this
 			// firmware produced when auto-advancing after a native seek.
 			end = cmd.Start + cmd.Duration
+		}
+		if len(scanClips) != 0 {
+			end = scanClips[len(scanClips)-1].End()
 		}
 		policy := stream.ArchiveOpenPolicy{}
 		if review && model == "isa.camera.hlc7" && cmd.SourceClock && cmd.Speed == 1 && channel == 0 && cmd.Offset == 0 {
@@ -902,11 +940,25 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 		current := newRecording(cmd.ID, cmd.Start, duration, lastLive, priorClip)
 		if cmd.SourceClock && model == "isa.camera.hlc7" && cmd.Speed == 1 && channel == 0 {
 			current.mux.source = &sourceArchiveMux{}
+			if cmd.Coverage {
+				current.mux.source.coverage = &archiveSourceCoverage{origin: current.origin}
+			}
 		}
 		current.indexedMs = cmd.Duration * 1000
 		if reply.Duration > 0 && reply.Duration <= 900 {
 			ackMs := int64(reply.Duration) * 1000
 			current.ackMs = &ackMs
+		}
+		if len(scanClips) != 0 {
+			current.runEnd = end * 1000
+			current.mux.runEnd = end
+			current.mux.scanFour = true
+			current.mux.source = &sourceArchiveMux{keepCoTimed: true}
+			current.scanFour = &archiveScanFour{clips: scanClips, receipt: archiveScanReceipt{
+				Version: 1, RequestedSpeed: 4, Pacing: "source-gop", Audio: "muted",
+			}}
+			current.expires = time.Now().Add(7 * time.Second)
+			return current, ""
 		}
 		if cmd.Speed > 1 {
 			current.mux.fast.rate = cmd.Speed
@@ -1008,6 +1060,11 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 					w.send(packetError, cmd.ID, []byte("invalidRequest"))
 					continue
 				}
+				if cmd.ScanFour && (!review || model != "isa.camera.hlc7" || channel != 0 ||
+					session.ArchiveDiagnosticTransport() != "cs2+tcp" || os.Getenv("CAMERA_ARCHIVE_HLC7_SCAN_FOUR") != "1") {
+					w.send(packetError, cmd.ID, []byte("unsupported"))
+					continue
+				}
 				if cmd.LongNative && (!review || model != "isa.camera.hlc7" || channel != 0 ||
 					session.ArchiveDiagnosticTransport() != "cs2+tcp") {
 					w.send(packetError, cmd.ID, []byte("unsupported"))
@@ -1035,7 +1092,9 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 				// clip. Only arm another when leaving this recording.
 				resumeFrom = time.Time{}
 				cancelPending = time.Time{}
-				cmd.Speed = archiveReadSpeed(model, cmd.Speed)
+				if !cmd.ScanFour {
+					cmd.Speed = archiveReadSpeed(model, cmd.Speed)
+				}
 				playRequest = cmd
 				seek := archiveReadSeek(model, cmd.Offset, cmd.Duration, cmd.Speed)
 				var failure string
@@ -1086,11 +1145,19 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 			}
 			if playing != nil && playing.mux.videoCodec != nil &&
 				!playing.lastVideoAt.IsZero() && time.Since(playing.lastVideoAt) >= 5500*time.Millisecond {
+				if playing.scanFour != nil {
+					playing.scanFour.receipt.Stop = "scan-video-silence"
+				}
 				playing.nativeBoundary("video-silence", playing.mux.previous, playing.mux.previous)
 				finishRecording()
 				continue
 			}
 			if playing != nil && time.Now().After(playing.expires) {
+				if playing.scanFour != nil {
+					playing.scanFour.receipt.Stop = "scan-deadline"
+					finishRecording()
+					continue
+				}
 				if playing.mux.videoCodec != nil {
 					playing.nativeBoundary("window-deadline", playing.mux.previous, playing.mux.previous)
 					finishRecording()
@@ -1127,6 +1194,9 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 		case frame, ok := <-frames:
 			if !ok {
 				if playing != nil {
+					if playing.scanFour != nil {
+						playing.scanFour.receipt.Stop = "scan-bridge-disconnected"
+					}
 					playing.nativeBoundary("bridge-disconnected", playing.mux.previous, playing.mux.previous)
 					playing.report(w, "clipIncomplete")
 					w.send(packetError, playing.id, []byte("clipIncomplete"))
@@ -1166,6 +1236,14 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 				continue
 			}
 			started := playing.mux.videoCodec != nil
+			if playing.scanFour != nil {
+				if playing.acceptScanFour(w, frame, time.Now()) {
+					finishRecording()
+				} else if !started && playing.mux.videoCodec != nil {
+					playing.expires = time.Now().Add(time.Duration((playing.runEnd-playing.origin)/4+10000) * time.Millisecond)
+				}
+				continue
+			}
 			if playing.acceptWithEpoch(w, frame, time.Now()) {
 				if playing.nativeStop != nil && playing.nativeStop.Category == "unconfirmed-epoch" {
 					finish("clipIncomplete", 0)

@@ -40,6 +40,8 @@ export function archiveOutput(res, headers, framed, receipt) {
     get type() { return format; },
     format(line, { run, openMs, planWindow, trace } = {}) {
       const fields = line.split('\t');
+      const scanFour = fields.at(-1) === 'scan-four';
+      if (scanFour) fields.pop();
       const absoluteClock = fields.length >= 3 && fields.at(-1) === 'source-clock-absolute';
       if (absoluteClock) fields.pop();
       const nativeWindow = absoluteClock && fields.at(-1) === 'native-window';
@@ -68,6 +70,7 @@ export function archiveOutput(res, headers, framed, receipt) {
         ...(Number.isFinite(openMs) ? { 'Server-Timing': 'camera-open;dur=' + Math.round(openMs) } : {}),
         ...(/^(4|16)$/.test(speed) ? { 'X-Camera-Media-Speed': speed } : {}),
         ...(runEnd ? { 'X-Camera-Run-End': String(runEnd) } : {}),
+        ...(scanFour && framed && runEnd ? { 'X-Camera-Native-Scan': '4' } : {}),
         ...(absoluteClock ? { 'X-Camera-Source-Clock': 'absolute' } : {}),
         ...(mediaTrial && framed ? { 'X-Camera-Archive-Media-Trial': '1' } : {}),
         ...(nativeBorders.length ? { 'X-Camera-Native-Borders': nativeBorders.join(',') } : {}),

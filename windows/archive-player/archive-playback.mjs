@@ -3,7 +3,7 @@ import { performance } from 'node:perf_hooks';
 import { Readable } from 'node:stream';
 import { finished, pipeline } from 'node:stream/promises';
 import { loopbackMedia } from './loopback-media.mjs';
-import { archiveEpochs, nextRecording, openRecordingSession, sourceCompletion, sourceRecoverySecond } from './recording-source.mjs';
+import { archiveEpochs, nextRecording, openRecordingSession, sourceAssessment, sourceRecoverySecond } from './recording-source.mjs';
 
 function workerExit(child) {
   return new Promise(resolve => {
@@ -77,14 +77,14 @@ export function classifyGeneration(delivery, renderer, remuxExit, signalAborted)
   if (renderer?.endedBy === 'budget') return 'budget-exhausted';
   if (renderer?.endedBy === 'interrupted') return 'window-closed';
   if (renderer?.endedBy !== 'player-ended' || !renderer.picturesDisplayed) return 'player-failure';
-  if (!delivery || delivery.source !== 'source-complete') return delivery?.source ?? 'no-media';
+  if (!delivery || !['source-complete', 'source-scan-ended'].includes(delivery.source)) return delivery?.source ?? 'no-media';
   if (remuxExit !== 0 || !delivery.outputFinished) return 'remux-failure';
-  return 'source-and-player-ended';
+  return delivery.source === 'source-scan-ended' ? 'scan-window-ended' : 'source-and-player-ended';
 }
 
 export async function playArchive(options) {
   const {
-    host, ffmpeg, port, at, channel, camera, container, budget, input, longToken, windows = 1, signal, includeRecovery = false, browserHandoff = false,
+    host, ffmpeg, port, at, channel, camera, container, budget, input, longToken, scanToken, windows = 1, signal, includeRecovery = false, browserHandoff = false,
   } = options;
   const abort = new AbortController();
   const active = AbortSignal.any([signal, abort.signal]);
@@ -106,7 +106,7 @@ export async function playArchive(options) {
     current.delivery = delivery;
     sink.on('error', () => {});
     try {
-      playback ??= await openRecordingSession({ port, at, channel, camera, signal: active, longToken, browserHandoff });
+      playback ??= await openRecordingSession({ port, at, channel, camera, signal: active, longToken, scanToken, browserHandoff });
       archive = await playback.open(current.at, { continuing: current.number > 1 });
       delivery.timing = archive.timing;
       delivery.timings.cameraHeadersMs = progress();
@@ -121,7 +121,8 @@ export async function playArchive(options) {
           yield chunk;
         }
         delivery.timings.sourceEofMs = progress();
-        delivery.source = sourceCompletion(archive.outcome, archive.window);
+        delivery.assessment = sourceAssessment(archive.outcome, archive.window);
+        delivery.source = delivery.assessment.status;
       }
       async function* received(readable) {
         for await (const chunk of readable) {
@@ -156,6 +157,7 @@ export async function playArchive(options) {
       archive?.close();
       if (archive) {
         const { outcome } = archive;
+        delivery.assessment ??= sourceAssessment(outcome, archive.window);
         delivery.sourceBytes = outcome.inputBytes;
         delivery.terminal = outcome.terminal;
         delivery.producerError = outcome.producerError ?? null;

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { setTimeout as wait } from 'node:timers/promises';
-import { nextRecording, openRecordingSession, openReviewLease, recordingMedia, sourceCompletion, sourceRecoverySecond } from './recording-source.mjs';
+import { nextRecording, openRecordingSession, openReviewLease, recordingMedia, sourceAssessment, sourceCompletion, sourceRecoverySecond } from './recording-source.mjs';
 import { classifyGeneration } from './archive-playback.mjs';
 import { loopbackMedia } from './loopback-media.mjs';
 
@@ -123,6 +123,41 @@ test('malformed, oversized, duplicate terminal and truncated frames retain disti
     await assert.rejects(read(Buffer.concat(frames), result), /incomplete/);
     assert.equal(result.streamError, expected);
   }
+});
+
+test('epoch overlap counts once on the source timeline and cannot conceal interior holes', () => {
+  const coverage = { version: 1, sourceStartMs: 10, sourceEndMs: 60000, sourceUniqueMs: 59990,
+    sourceLargestGapMs: 0, presentationStartMs: 10, presentationEndMs: 62000, presentationMs: 61990,
+    repeatedSourceMs: 2000, intervals: 1, overflow: false };
+  const timing = { source: { absolute: true, lateVideo: 0 },
+    video: { timescale: 90000, firstTick: 0, endTick: 61990 * 90, lastDuration: 2700, samples: 1240, largestGap: 0 } };
+  const receipt = completeReceipt({ videoMs: 61990, epochs: [{ sourceMs: 21000, presentationMs: 23000 }],
+    videoCoverage: coverage, timing });
+  const assess = changes => sourceAssessment({ terminal: 'complete', next: null, receipt: { ...receipt, ...changes } }, sampleWindow);
+  const complete = assess();
+  assert.equal(complete.status, 'source-complete');
+  assert.equal(complete.videoCoverage.repeatedSourceMs, 2000);
+  const hole = assess({ videoCoverage: { ...coverage, sourceUniqueMs: 57990, sourceLargestGapMs: 2000,
+    repeatedSourceMs: 4000, intervals: 2 } });
+  assert.equal(hole.reason, 'source-interior-gaps');
+  assert.equal(hole.internalSourceGapMs, 2000);
+  assert.equal(assess({ videoMs: 59990, videoCoverage: { ...coverage, presentationMs: 59990,
+    repeatedSourceMs: 0 } }).reason, 'presentation-interior-gaps');
+  assert.equal(assess({ timing: { ...timing, video: null } }).reason, 'unverified-source-intervals');
+  assert.equal(assess({ videoCoverage: undefined }).reason, 'unverified-source-intervals');
+});
+
+test('a bounded scan is sampled playback and cannot authorize continuation', () => {
+  const scan = { version: 1, requestedSpeed: 4, pacing: 'source-gop', audio: 'muted',
+    firstSourceMs: 10, lastSourceMs: 59970, skippedSourceMs: 20000,
+    spans: [{ sourceMs: 10, presentationMs: 10 }, { sourceMs: 45000, presentationMs: 25000 }],
+    stop: 'verified-window-boundary' };
+  const window = { ...sampleWindow, scan: 4 };
+  const result = { terminal: 'complete', next: null, receipt: completeReceipt({ speed: 4, scan }) };
+  assert.equal(sourceCompletion(result, window), 'source-scan-ended');
+  assert.equal(nextRecording(result, window), null);
+  assert.equal(sourceCompletion({ ...result, receipt: { ...result.receipt, scan: { ...scan, skippedSourceMs: 1 } } },
+    window), 'invalid-coverage');
 });
 
 test('renderer budget, truncated reads, and verified draining have distinct outcomes', () => {

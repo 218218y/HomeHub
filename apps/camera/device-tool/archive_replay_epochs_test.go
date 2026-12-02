@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spec8472/xiaomi-viewer/bridge/internal/recordings"
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/stream"
 )
 
@@ -125,8 +126,9 @@ func TestNativeEpochContinuesBothTracksWithAbsoluteSourceMap(t *testing.T) {
 			SampleRate: 8000, Data: make([]byte, 320)}
 	}
 	for name, tail := range map[string][]*stream.Frame{
-		"audio-first": {audio(21521, 3), video(21548, 3)},
-		"video-first": {video(21548, 3), audio(21521, 3)},
+		"audio-first":     {audio(21521, 3), video(21548, 3)},
+		"video-first":     {video(21548, 3), audio(21521, 3)},
+		"two-audio-first": {audio(21481, 3), audio(21521, 4), video(21548, 3)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRecording(1, origin/1000, 60, 0, 0)
@@ -144,10 +146,56 @@ func TestNativeEpochContinuesBothTracksWithAbsoluteSourceMap(t *testing.T) {
 			r.mux.source.finish(out, 1, &r.mux.videoTiming)
 			if len(r.epochs.points) != 1 || r.epochs.points[0].SourceMs != 21548 ||
 				r.epochs.points[0].PresentationMs < 23508 || r.lastWire.pts != origin+21548 ||
-				r.mux.videoTiming.Samples != 3 || r.mux.audioTiming.Samples != 3 {
+				r.mux.videoTiming.Samples != 3 || int(r.mux.audioTiming.Samples) != len(frames)-3 {
 				t.Fatalf("missing video or audio or invalid mapping: %+v, video=%+v audio=%+v",
 					r.epochs.points, r.mux.videoTiming, r.mux.audioTiming)
 			}
 		})
+	}
+}
+
+func TestScanFourSamplesNextIndexedClipWithoutAcceleratingItsGOP(t *testing.T) {
+	parameters, err := hex.DecodeString(
+		"0000000140010c01ffff01600000030090000003000003003fba0240" +
+			"0000000142010101600000030090000003000003003fa005020171f2e5ba4a4c2f016808000003000800000300a040" +
+			"000000014401c073c189")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const origin = epochMillis + 10000
+	now := time.UnixMilli(origin).Add(time.Hour)
+	clips := planScanFour(sessionCommand{ScanFour: true, Speed: 4, Start: origin / 1000, Duration: 60,
+		Following: []recordings.Clip{
+			{Start: origin/1000 + 60, Duration: 60},
+			{Start: origin/1000 + 120, Duration: 60},
+		}}, now)
+	if len(clips) != 3 {
+		t.Fatalf("expected a bounded three-clip scan, got %v", clips)
+	}
+	r := newRecording(1, origin/1000, 60, 0, 0)
+	r.scanFour = &archiveScanFour{clips: clips}
+	r.mux.source = &sourceArchiveMux{keepCoTimed: true}
+	out := &archiveFragments{}
+	video := func(pts int64, seq uint32, key bool) *stream.Frame {
+		data := []byte{0, 0, 1, 1 << 1, 1, 0x80}
+		if key {
+			data = append(bytes.Clone(parameters), 0, 0, 1, 19<<1, 1, 0x80)
+		}
+		return &stream.Frame{Kind: stream.KindVideo, Codec: stream.CodecH265, PTS: origin + pts,
+			Sequence: seq, Keyframe: key, Data: data}
+	}
+	for _, frame := range []*stream.Frame{video(14500, 1, true), video(14550, 2, false),
+		video(62013, 3, true), video(62064, 4, false)} {
+		if r.acceptScanFour(out, frame, now) {
+			t.Fatalf("valid scan sample stopped: %+v", r.scanFour.receipt)
+		}
+	}
+	receipt := r.scanFour.receipt
+	if len(receipt.Spans) != 2 || receipt.Spans[1] != (archiveEpochPoint{62013, 14600}) ||
+		receipt.SkippedSourceMs != 47413 || r.scanFour.presentation != 14651 {
+		t.Fatalf("unexpected cadence or source map: %+v", receipt)
+	}
+	if !r.acceptScanFour(out, video(122007, 5, false), now) || r.scanFour.receipt.Stop != "scan-omission-without-idr" {
+		t.Fatalf("displayed an unverified transition: %+v", r.scanFour.receipt)
 	}
 }

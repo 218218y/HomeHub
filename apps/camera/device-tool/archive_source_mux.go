@@ -24,12 +24,14 @@ type sourceArchiveMux struct {
 	keepCoTimed   bool
 	coTimed       bool
 	audioAccount  *archiveAudioAccounting
+	coverage      *archiveSourceCoverage
 }
 
 type sourceVideoSample struct {
-	data []byte
-	pts  int64
-	key  bool
+	data      []byte
+	pts       int64
+	sourcePts int64
+	key       bool
 }
 
 // Intervals over the normal archive continuity limit are gaps. The last
@@ -80,6 +82,9 @@ func (m *sourceArchiveMux) emitVideo(out mediaOutput, id uint32, duration uint32
 		}
 	}
 	m.videoTicks += uint64(total)
+	if m.coverage != nil {
+		m.coverage.add(m.pending.sourcePts, m.pending.pts, int64(duration))
+	}
 	m.pending = sourceVideoSample{}
 	clear(m.samePTS)
 	m.samePTS = m.samePTS[:0]
