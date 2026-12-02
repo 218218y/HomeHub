@@ -2,7 +2,7 @@ import { DeviceError, errorStatuses, workerErrors } from './device-protocol.mts'
 
 const maxPacket = 4 * 1024 * 1024;
 
-function connectDeviceSession(worker, receive) {
+export function connectDeviceSession(worker, receive) {
   let counter = 0;
   const drained = (async () => {
     let pending = Buffer.alloc(0);

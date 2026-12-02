@@ -1,0 +1,116 @@
+import { connectDeviceSession } from './device-session.mjs';
+import { DeviceError } from './device-protocol.mts';
+
+export function createSharedLive(open, empty) {
+  const controller = new AbortController();
+  const watchers = new Map();
+  const requests = new Map();
+  let sequence = 0;
+  let pipe;
+  let ready = false;
+  let stopped;
+
+  function stop() {
+    controller.abort();
+    pipe?.stop();
+  }
+
+  const closed = (async () => {
+    let failure;
+    try {
+      const { worker, done } = await open(controller.signal);
+      pipe = connectDeviceSession(worker, (kind, id, bytes) => {
+        if (!ready) {
+          if (kind !== 'J' || id !== 0 || bytes.toString('ascii') !== '1') throw new DeviceError('cameraUnavailable');
+          ready = true;
+          for (const watcher of watchers.values()) attach(watcher);
+          return;
+        }
+        const request = requests.get(id);
+        if (request) {
+          request.finish(kind === 'J' ? null : new DeviceError('cameraUnavailable'));
+          return;
+        }
+        const watcher = [...watchers.values()].find(entry => entry.id === id);
+        if (!watcher) return;
+        if (kind === 'E') {
+          watcher.finish(new DeviceError('cameraUnavailable'));
+          return;
+        }
+        try {
+          watcher.live(kind, bytes);
+          if (kind === 'F') {
+            watcher.ready = true;
+            clearTimeout(watcher.timer);
+          }
+        } catch (error) { watcher.finish(error); }
+      });
+      if (controller.signal.aborted) pipe.stop();
+      const drained = pipe.drained.catch(error => { stop(); return error; });
+      const [ended, streamError] = await Promise.all([done, drained]);
+      failure = ended ?? streamError;
+    } catch (error) {
+      failure = error;
+    } finally {
+      stopped = failure ?? new DeviceError('cameraUnavailable');
+      stop();
+      for (const watcher of watchers.values()) watcher.finish(stopped);
+      for (const request of requests.values()) request.finish(stopped);
+      empty();
+    }
+  })();
+
+  function attach(watcher) {
+    if (watcher.attached || controller.signal.aborted) return;
+    watcher.attached = true;
+    pipe.command('attach', { lens: watcher.lens }, watcher.id);
+  }
+
+  function watch(target, owner, signal, live) {
+    if (stopped || controller.signal.aborted) throw stopped ?? new DeviceError('cameraBusy', 409);
+    if (watchers.has(target.lens)) throw new DeviceError('cameraInUse', 409);
+    signal.throwIfAborted();
+    const { promise, resolve, reject } = Promise.withResolvers();
+    const watcher = { id: ++sequence, lens: target.lens, owner, signal, live, finish(error) {
+      if (!watchers.delete(target.lens)) return;
+      clearTimeout(watcher.timer);
+      signal.removeEventListener('abort', abort);
+      if (!watchers.size) stop();
+      else if (watcher.attached && !controller.signal.aborted) pipe.command('detach', { lens: target.lens }, watcher.id);
+      if (error) reject(error);
+      else resolve();
+    } };
+    const abort = () => watcher.finish();
+    watchers.set(target.lens, watcher);
+    watcher.timer = setTimeout(() => watcher.finish(new DeviceError('initialFrameTimeout', 504)), 22000).unref();
+    signal.addEventListener('abort', abort, { once: true });
+    if (ready) attach(watcher);
+    return promise;
+  }
+
+  function step(target, owner, signal, direction) {
+    const watcher = watchers.get(target.lens);
+    if (!watcher?.ready || watcher.owner !== owner || target.lens !== '0' || controller.signal.aborted) {
+      throw new DeviceError('cameraInUse', 409);
+    }
+    if (requests.size) throw new DeviceError('cameraBusy', 429);
+    signal.throwIfAborted();
+    const { promise, resolve, reject } = Promise.withResolvers();
+    const id = ++sequence;
+    const abort = () => finish(new DeviceError('timedOut', 504));
+    const timer = setTimeout(abort, 4500).unref();
+    function finish(error) {
+      clearTimeout(timer);
+      requests.delete(id);
+      signal.removeEventListener('abort', abort);
+      if (error) reject(error);
+      else resolve();
+    }
+    requests.set(id, { finish });
+    signal.addEventListener('abort', abort, { once: true });
+    pipe.command('sharedStep', { lens: target.lens, direction }, id);
+    return promise;
+  }
+
+  return { watch, step, closed, get stopping() { return controller.signal.aborted; } };
+}

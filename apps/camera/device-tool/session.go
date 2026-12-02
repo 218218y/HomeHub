@@ -46,6 +46,7 @@ type sessionCommand struct {
 	ID                uint32            `json:"id"`
 	Operation         string            `json:"operation"`
 	Direction         string            `json:"direction"`
+	Lens              string            `json:"lens,omitempty"`
 	Start             int64             `json:"start"`
 	Duration          int64             `json:"duration"`
 	Offset            int64             `json:"offset"`

@@ -55,7 +55,7 @@ let catalogOrder = [];
 let otherArchives = new Set();
 const archive = createArchive(byId('camera-archive'), camera => {
   archiveGroup = camera?.features.group;
-  archiveLiveId = camera?.native && camera.live ? camera.id : undefined;
+  archiveLiveId = camera?.native && camera.live && !camera.sharedNative ? camera.id : undefined;
   claimArchive(archiveGroup);
   syncCameraSessions();
 }, camera => {
@@ -119,7 +119,7 @@ function isSuspended(camera) {
   return suspendLive({
     archiveOwner: camera.id === archiveLiveId,
     archived: isArchived(camera),
-    conflictingDevice: Boolean(solo && camera !== solo && usesNative(solo) && samePhysical(camera, solo)),
+    conflictingDevice: Boolean(solo && camera !== solo && usesNative(solo) && !usesShared(solo) && samePhysical(camera, solo)),
     policy: preferences.policy, background: backgroundPaused, reviewing: archiveGroup !== undefined,
     otherControl: Boolean(focusControls && solo && camera !== solo),
   });
@@ -137,9 +137,13 @@ function engineChoice(camera, control = focusControls && focusId === camera.id) 
   return liveEngine({
     preference: preferences.engine, control,
     supported: inventoryAvailable ? Boolean(camera.features?.direct && (window.ManagedMediaSource || window.MediaSource)) : undefined,
-    shared: [...devices.values()].some(other => other !== camera && samePhysical(camera, other)),
+    shared: !usesShared(camera) && [...devices.values()].some(other => other !== camera && samePhysical(camera, other)),
     go2rtcAvailable: camera.go2rtcAvailable,
   });
+}
+
+function usesShared(camera) {
+  return preferences.engine === 'xiaomi' && camera.features?.sharedLive === true;
 }
 
 function usesNative(camera) {
@@ -351,6 +355,7 @@ function clearPlayback(camera, preserveSound = false) {
   }
   camera.player = null;
   camera.native = false;
+  camera.sharedNative = false;
   camera.archivePaused = false;
   camera.live = false;
   camera.stalled = false;
@@ -572,6 +577,7 @@ async function mountPlayback(camera) {
   camera.mounting = true;
   try {
     const native = usesNative(camera);
+    const dual = native && usesShared(camera);
     const Mse = (native || mount || !camera.useWebRTC) && (window.ManagedMediaSource || window.MediaSource);
     if (mount && !Mse) {
       camera.wanted = false;
@@ -596,7 +602,8 @@ async function mountPlayback(camera) {
         camera.controlOpening = undefined;
       }
     }
-    if (devices.get(camera.id) !== camera || !canStartPlayback(camera) || native !== usesNative(camera)) {
+    if (devices.get(camera.id) !== camera || !canStartPlayback(camera) || native !== usesNative(camera) ||
+        dual !== (native && usesShared(camera))) {
       releaseControl(camera, ticket);
       return;
     }
@@ -611,12 +618,13 @@ async function mountPlayback(camera) {
       attempts: (previous?.attempts ?? 0) + 1, firstFrameMs: null, freezeCount: 0, freezeMs: 0, stalledSince: null,
       watchMs: 0, playingSince: null, stalledMedia: null, reason: null };
     const url = mount + '/stream?id=' + camera.id + (native
-      ? '&engine=xiaomi&view=' + camera.owner + (ticket ? '&control=' + ticket : '') : '&tab=' + liveTab);
+      ? '&engine=xiaomi&view=' + camera.owner + (ticket ? '&control=' + ticket : '') + (dual ? '&dual=1' : '') : '&tab=' + liveTab);
     const recover = failure => recoverPlayback(camera, player, failure);
     const player = camera.player = Mse
       ? createMsePlayer(Mse, camera.layer, url, () => isDisplayed(camera), recover, native)
       : document.createElement('camera-stream');
     camera.native = native;
+    camera.sharedNative = dual;
     camera.desiredNative = native;
     if (!Mse) {
       player.mode = 'webrtc';
@@ -815,7 +823,7 @@ function syncPresentation() {
       camera.nativeRetries = 0;
       camera.error = undefined;
     }
-    if (!camera.player || camera.native === desired) continue;
+    if (!camera.player || (camera.native === desired && camera.sharedNative === (desired && usesShared(camera)))) continue;
     if (camera.wanted) holdLastFrame(camera);
     clearPlayback(camera, true);
   }

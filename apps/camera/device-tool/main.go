@@ -199,7 +199,7 @@ func main() {
 		return
 	}
 	if req.Enrollment != nil || !slices.Contains([]string{"catalog", "step", "session", "inventory", "locate", "archiveLab",
-		"dualLab", "xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh", "xiaomiStatus"}, req.Operation) {
+		"dualLab", "sharedLive", "xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh", "xiaomiStatus"}, req.Operation) {
 		stop("invalidRequest")
 	}
 	if req.Operation == "archiveLab" {
@@ -257,6 +257,11 @@ func main() {
 	motor := map[string]int{"left": miss.MotorPanPlus, "right": miss.MotorPanMinus, "up": miss.MotorTiltMinus, "down": miss.MotorTiltPlus}
 	switch req.Operation {
 	case "locate":
+	case "sharedLive":
+		if !req.Managed || os.Getenv("CAMERA_C500_SHARED_CAMERA") == "" ||
+			req.Model != dualLabModel || (req.Lens != "0" && req.Lens != "1") || req.Review || req.Single {
+			stop("unsupported")
+		}
 	case "step":
 		if motor[req.Direction] == 0 || !supportsMove(req.Model, req.Lens) {
 			stop("unsupported")
@@ -276,12 +281,13 @@ func main() {
 		vault, err := loadXiaomiVault()
 		if err == nil {
 			profile, found = vault.lookup(req)
+			found = found && (req.Operation != "sharedLive" || vault.hasDualPeer(req, profile))
 		}
 	} else if req.XiaomiRecord == "" {
 		setup, err := configprofile.Load(os.Getenv("CAMERA_GO2RTC_CONFIG"), false)
 		if err == nil {
 			profile, found = configuredProfile(setup, req)
-			found = found && (req.Operation != "dualLab" || configuredDualPair(setup, req, profile))
+			found = found && ((req.Operation != "dualLab" && req.Operation != "sharedLive") || configuredDualPair(setup, req, profile))
 		}
 	}
 	if !found {
@@ -347,7 +353,7 @@ func main() {
 		DevicePublic: base.DevicePublic, ClientPublic: base.ClientPublic, ClientPrivate: base.ClientPrivate,
 		Sign: base.Sign, Channel: lens, Quality: "sd", Audio: req.Operation != "catalog",
 	}
-	if req.Operation == "session" {
+	if req.Operation == "session" || req.Operation == "sharedLive" {
 		p.Quality, p.Audio = "hd", true
 	}
 	if req.Model == "chuangmi.camera.046c04" {
@@ -361,6 +367,16 @@ func main() {
 	}
 	if req.Operation == "archiveLab" {
 		p.Transport, p.Quality = req.ArchiveLab.Transport, "hd"
+	}
+	if req.Operation == "sharedLive" {
+		pool := stream.NewSharedPool()
+		initial, err := pool.OpenContext(opening, req.DID, p)
+		if err != nil {
+			stop(openingIssue(opening, err, "cameraUnavailable"))
+		}
+		cancelOpening()
+		serveSharedLive(lifetime, pool, req.DID, req.Lens, p, initial, commands, os.Stdout)
+		return
 	}
 	var session *stream.Session
 	if req.Operation == "session" && req.Model == "mxiang.camera.c500os" {

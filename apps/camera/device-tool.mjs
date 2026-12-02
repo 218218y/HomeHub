@@ -48,7 +48,7 @@ export async function verifyBuild() {
 
 const workers = new Set();
 
-const operationTimeouts = { inventory: 4000, locate: 15000, step: 10000, catalog: 53000, session: 15000,
+const operationTimeouts = { inventory: 4000, locate: 15000, step: 10000, catalog: 53000, session: 15000, sharedLive: 15000,
   xiaomiStatus: 4000, xiaomiDiscovery: 30000, xiaomiImport: 30000, xiaomiRefresh: 30000, xiaomiEnrollment: 120000 };
 const cleanupTimeout = 1700;
 
@@ -68,7 +68,7 @@ export async function startTool(target, operation, extra, abort) {
     const build = await verifyBuild();
     if (!build.verified || await buildStamp() !== build.stamp) throw new DeviceError('unverifiedBuild', 503);
     abort.throwIfAborted();
-    signal = operation === 'session' ? abort : AbortSignal.any([abort, AbortSignal.timeout(timeoutMs + 300)]);
+    signal = operation === 'session' || operation === 'sharedLive' ? abort : AbortSignal.any([abort, AbortSignal.timeout(timeoutMs + 300)]);
     const { CAMERA_ARCHIVE_LONG_NATIVE_TOKEN: _nativeToken, ...workerEnvironment } = process.env;
     worker = spawn(executable, [], {
       env: { ...workerEnvironment, CAMERA_GO2RTC_CONFIG: config,
