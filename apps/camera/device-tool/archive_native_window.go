@@ -28,6 +28,7 @@ type nativeArchiveWindow struct {
 	following  []recordings.Clip
 	audio      []*stream.Frame
 	audioBytes int
+	drops      archiveAudioStageDrops
 	long       bool
 }
 
@@ -49,6 +50,25 @@ func (n *nativeArchiveWindow) activate(r *sessionRecording, keyPTS int64) {
 	n.following = nil
 }
 
+type archiveAudioStageDrops struct {
+	OverflowPackets    uint32 `json:"overflowPackets"`
+	OverflowSamples    uint64 `json:"overflowSamples"`
+	UnconfirmedPackets uint32 `json:"unconfirmedPackets"`
+	UnconfirmedSamples uint64 `json:"unconfirmedSamples"`
+}
+
+func (n *nativeArchiveWindow) droppedAudio() *archiveAudioStageDrops {
+	drops := n.drops
+	for _, frame := range n.audio {
+		drops.UnconfirmedPackets++
+		drops.UnconfirmedSamples += uint64(archiveAudioSamples(frame))
+	}
+	if drops.OverflowPackets != 0 || drops.UnconfirmedPackets != 0 {
+		return &drops
+	}
+	return nil
+}
+
 // At a proven border audio may lead the picture. Keep only the next clip's
 // short prefix until a video frame confirms that the reader actually advanced.
 func (n *nativeArchiveWindow) stageAudio(frame *stream.Frame, nextMs int64) bool {
@@ -58,6 +78,9 @@ func (n *nativeArchiveWindow) stageAudio(frame *stream.Frame, nextMs int64) bool
 	if len(n.audio) < 16 && len(frame.Data) <= 64*1024-n.audioBytes {
 		n.audio = append(n.audio, frame)
 		n.audioBytes += len(frame.Data)
+	} else {
+		n.drops.OverflowPackets++
+		n.drops.OverflowSamples += uint64(archiveAudioSamples(frame))
 	}
 	return true
 }
@@ -66,4 +89,14 @@ func (n *nativeArchiveWindow) takeAudio() []*stream.Frame {
 	audio := n.audio
 	n.audio, n.audioBytes = nil, 0
 	return audio
+}
+
+// The finite window may be followed by a near-boundary absolute packet.
+// Do not identify this packet as archive media or use it to extend coverage.
+func (r *sessionRecording) onNativeEnd(observed, previous int64) bool {
+	if !r.mux.nativeWindow || observed < epochMillis {
+		return false
+	}
+	end := r.runEnd - r.origin
+	return previous >= end-1500 && previous < end && observed >= r.runEnd && observed-r.runEnd <= 1500
 }

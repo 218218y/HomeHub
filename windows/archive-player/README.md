@@ -28,16 +28,27 @@ For real camera data, use the private capture and offline replay instructions. C
 
 ## Open a camera recording in the local player
 
+At launch the host checks the Windows trust result and VideoLAN publisher for both LibVLC DLLs before loading them. It requires the installed x64 3.0.24 runtime and its plugin directory under Program Files. [WinVerifyTrust](https://learn.microsoft.com/en-us/windows/win32/api/wintrust/nf-wintrust-winverifytrust)
+
+
 The opt-in Windows companion takes a channel number and an ISO timestamp from an older recording. It uses the local Camera Hub archive API and holds one review session for the selected camera. FFmpeg remuxes the incoming stream as it arrives. The default candidate uses Matroska over a short-lived IPv4 loopback relay and DirectSound. Use a verified FFmpeg executable and the known SHA-256 from its trusted distribution.
 
 ```powershell
 node ./windows/archive-player/play-recording.mjs --host $player --ffmpeg $ffmpeg --ffmpeg-sha256 $ffmpegSha256 --channel 1 --at '2026-11-24T10:12:30+02:00'
 ```
 
-Pass `--port` for an isolated Camera Hub instance, `--output` for a new local JSON file, or `--budget-ms` for at most 315 seconds of playback. Close other archive viewers for the same camera before launch. The companion closes its review session when the native window closes. The current path plays one bounded catalogue window. A continuation is reported separately and stays subject to the source clock and catalogue evidence. Open another timestamp to seek beyond the window. The normal browser route is available from the HomeHub recordings page.
+Pass `--port` for an isolated Camera Hub instance, `--output` for a new local JSON file, or `--budget-ms` for at most 315 seconds of playback. Close other archive viewers for the same camera before launch. The companion closes its review session when the native window closes. The default plays one bounded catalogue window. To follow adjacent windows in the same native window, use the stable lens identifier from the local Camera Hub camera list as `--camera` instead of `--channel`, and add `--max-windows 2`. This option accepts up to sixteen windows. The successor must appear at the exact catalogue boundary, be advertised by a complete catalogue, and still be confirmed when opened. A missing receipt, a substantial coverage deficit, a producer error or a stale catalogue stops automatic continuation. Each handoff opens a new LibVLC media generation. Playback can pause while that generation opens. The companion supports pause and mute. Changing the archive time still requires opening another timestamp.
 
 An isolated HLC7 qualification run can request up to 660 seconds of old, adjacent recordings at 1×. This trial requires the HLC7 primary lens, negotiated CS2/TCP, and a timestamp at a catalogue boundary. In the isolated service, set `CAMERA_ARCHIVE_SOURCE_CLOCK=1`, `CAMERA_ARCHIVE_HLC7_NATIVE_WINDOW=1`, and `CAMERA_ARCHIVE_LONG_NATIVE_TOKEN` to a newly generated 32-byte secret encoded as lowercase hex. The companion requires the same secret in `HOMEHUB_ARCHIVE_LONG_NATIVE_TOKEN` and `--long-window --budget-ms 690000`. Supply the token through the environment, and remove it after qualification. The old recording and the finite camera open remain required.
 
 `measure.mjs` accepts `--transport file|callback-file|pipe|buffered-pipe|http|http-fixed` and `--demux avformat|mkv`. Set `--min-media-ms` and `--min-pictures` from the fixture before comparing. The final result distinguishes producer EOF, write completion, callback EOF and byte coverage, and player termination. The renderer's clock at the last picture poll is an estimate of presentation progress. Saved-file mode and the companion do not measure physical audio sync or identify every displayed frame.
+
+`play-recording.mjs` emits a version 2 report with one record per generation. Camera receipt coverage, remux input/output milestones, completed relay writes, LibVLC end state and failed or shortened runs are reported independently. Add `--require-complete` to make an early end or invalid coverage a failed command. LibVLC demux bytes are diagnostic and do not prove consumption or physical presentation. Remux errors are counted by category without logging private stderr text.
+
+A local native smoke can drive three six-second windows with one lease. Supply a small fragmented MP4 fixture and optionally the single-file LibVLC reference JSON for the same decoded input. The independent picture-coverage field remains false if the specimen fails its absolute frame-count criterion. Run it on an interactive Windows desktop with the verified VLC runtime.
+
+```powershell
+node ./windows/archive-player/native-continuation-smoke.mjs $player $ffmpeg $fragmentedFixture ./artifacts/native-continuation.json $fileProbeReport
+```
 
 [Transport decision and remaining gates](./transport-decision.md)

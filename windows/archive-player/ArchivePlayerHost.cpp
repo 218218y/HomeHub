@@ -3,6 +3,8 @@
 #include <windows.h>
 #include <shlobj.h>
 #include <psapi.h>
+#include <softpub.h>
+#include <wintrust.h>
 #include <vlc/vlc.h>
 
 #include <algorithm>
@@ -45,6 +47,34 @@ Function Load(HMODULE module, const char* name) {
     return entry;
 }
 
+void VerifyVideoLAN(const std::filesystem::path& file) {
+    WINTRUST_FILE_INFO subject{};
+    subject.cbStruct = sizeof(subject);
+    subject.pcwszFilePath = file.c_str();
+    WINTRUST_DATA trust{};
+    trust.cbStruct = sizeof(trust);
+    trust.dwUIChoice = WTD_UI_NONE;
+    trust.fdwRevocationChecks = WTD_REVOKE_NONE;
+    trust.dwUnionChoice = WTD_CHOICE_FILE;
+    trust.pFile = &subject;
+    trust.dwStateAction = WTD_STATEACTION_VERIFY;
+    trust.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL;
+    GUID policy = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+    const auto status = WinVerifyTrust(reinterpret_cast<HWND>(INVALID_HANDLE_VALUE), &policy, &trust);
+    bool videoLAN = false;
+    if (status == ERROR_SUCCESS) {
+        auto* provider = WTHelperProvDataFromStateData(trust.hWVTStateData);
+        auto* signer = provider ? WTHelperGetProvSignerFromChain(provider, 0, FALSE, 0) : nullptr;
+        auto* certificate = signer ? WTHelperGetProvCertFromChain(signer, 0) : nullptr;
+        wchar_t name[256]{};
+        videoLAN = certificate && CertGetNameStringW(certificate->pCert, CERT_NAME_SIMPLE_DISPLAY_TYPE,
+            0, nullptr, name, static_cast<DWORD>(std::size(name))) > 1 && std::wstring_view(name) == L"VideoLAN";
+    }
+    trust.dwStateAction = WTD_STATEACTION_CLOSE;
+    WinVerifyTrust(reinterpret_cast<HWND>(INVALID_HANDLE_VALUE), &policy, &trust);
+    if (!videoLAN) throw std::runtime_error("The installed VLC runtime failed VideoLAN signature verification");
+}
+
 struct Module {
     HMODULE handle{};
 
@@ -59,7 +89,12 @@ struct Module {
         // LibVLC discovers its own plugin tree. Discard any inherited override.
         SetEnvironmentVariableW(L"VLC_PLUGIN_PATH", nullptr);
         _wputenv_s(L"VLC_PLUGIN_PATH", L"");
-        handle = LoadLibraryExW((root / L"libvlc.dll").c_str(), nullptr,
+        const auto plugins = std::filesystem::symlink_status(root / L"plugins");
+        if (!std::filesystem::is_directory(plugins)) throw std::runtime_error("The installed VLC plugins are unavailable");
+        const auto library = root / L"libvlc.dll";
+        VerifyVideoLAN(library);
+        VerifyVideoLAN(root / L"libvlccore.dll");
+        handle = LoadLibraryExW(library.c_str(), nullptr,
             LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!handle) throw std::runtime_error("The installed x64 VideoLAN runtime could not be loaded");
     }
@@ -102,7 +137,7 @@ struct Config {
     std::filesystem::path file;
     const char* demux{};
     std::string loopback;
-    bool pipe{}, callbackFile{}, buffered{}, watchParent{};
+    bool pipe{}, callbackFile{}, buffered{}, watchParent{}, continueLoopback{};
     bool software{}, mute{}, stress{}, directsound{};
     int probeMs{}, cycles{1};
 };
@@ -388,7 +423,37 @@ struct Probe {
     }
 };
 
-void Run(const Config& config, HWND hwnd, WindowState& controls) {
+int Integer(std::wstring_view text, int min, int max);
+
+std::string LoopbackAddress(std::wstring_view url) {
+    constexpr std::wstring_view prefix = L"http://127.0.0.1:";
+    if (!url.starts_with(prefix)) throw std::runtime_error("Archive loopback address is missing or invalid");
+    const size_t slash = url.find(L'/', prefix.size());
+    if (slash == url.npos || url.size() - slash != 33 ||
+        url.substr(slash + 1).find_first_not_of(L"0123456789abcdef") != url.npos)
+        throw std::runtime_error("Archive loopback route is invalid");
+    Integer(url.substr(prefix.size(), slash - prefix.size()), 1024, 65535);
+    std::string address;
+    address.reserve(url.size());
+    for (const wchar_t character : url) address.push_back(static_cast<char>(character));
+    return address;
+}
+
+// An inherited, private pipe carries at most one bounded IPv4 loopback URL
+// between generations. EOF closes the window. The UI can cancel while idle.
+std::string NextLoopback(HANDLE parent, const std::atomic<bool>& cancelled) {
+    std::wstring next;
+    unsigned char ch;
+    while (next.size() < 80) {
+        const auto count = ReadPipe(parent, cancelled, &ch, 1);
+        if (count <= 0) return {};
+        if (ch == '\n') return LoopbackAddress(next);
+        next.push_back(static_cast<wchar_t>(ch));
+    }
+    throw std::runtime_error("Invalid archive continuation message");
+}
+
+void Run(Config config, HWND hwnd, WindowState& controls) {
     Vlc vlc;
     if (!std::string_view(vlc.get_version()).starts_with("3.0.24 "))
         throw std::runtime_error("This harness requires LibVLC 3.0.24");
@@ -396,7 +461,8 @@ void Run(const Config& config, HWND hwnd, WindowState& controls) {
         "--no-sub-autodetect-file", config.directsound ? "--aout=directsound,none" : "--aout=mmdevice,none"};
     const auto filename = config.file.u8string();
     std::mt19937 random(0x48485542u);
-    for (int cycle = 1; cycle <= config.cycles && !controls.close; ++cycle) {
+    const int cycles = config.continueLoopback ? 16 : config.cycles;
+    for (int cycle = 1; cycle <= cycles && !controls.close; ++cycle) {
         Probe probe;
         const auto cpuStart = ProcessCpuTicks();
         Clock::time_point closing;
@@ -470,6 +536,11 @@ void Run(const Config& config, HWND hwnd, WindowState& controls) {
         probe.Print(cycle, cpuStart, stream);
         if (probe.state == libvlc_Error)
             throw std::runtime_error("LibVLC produced no usable playback");
+        if (config.continueLoopback) {
+            if (controls.close || probe.state != libvlc_Ended || cycle == cycles) break;
+            config.loopback = NextLoopback(parent, controls.close);
+            if (config.loopback.empty()) break;
+        }
     }
 }
 
@@ -495,15 +566,7 @@ Config Parse(int argc, wchar_t** argv) {
         wchar_t address[96]{};
         auto length = GetEnvironmentVariableW(L"HOMEHUB_ARCHIVE_PROBE_URL", address, static_cast<DWORD>(std::size(address)));
         std::wstring_view url(address, length < std::size(address) ? length : 0);
-        constexpr std::wstring_view prefix = L"http://127.0.0.1:";
-        if (!url.starts_with(prefix)) throw std::runtime_error("Archive loopback address is missing or invalid");
-        size_t slash = url.find(L'/', prefix.size());
-        if (slash == url.npos || url.size() - slash != 33 ||
-            url.substr(slash + 1).find_first_not_of(L"0123456789abcdef") != url.npos)
-            throw std::runtime_error("Archive loopback route is invalid");
-        Integer(url.substr(prefix.size(), slash - prefix.size()), 1024, 65535);
-        config.loopback.reserve(url.size());
-        for (const wchar_t character : url) config.loopback.push_back(static_cast<char>(character));
+        config.loopback = LoopbackAddress(url);
         SetEnvironmentVariableW(L"HOMEHUB_ARCHIVE_PROBE_URL", nullptr);
     } else {
         config.file = std::filesystem::canonical(argv[1]);
@@ -523,6 +586,7 @@ Config Parse(int argc, wchar_t** argv) {
         else if (arg == L"--callback-file" && !config.file.empty()) config.callbackFile = true;
         else if (arg == L"--buffered-pipe" && config.pipe) config.buffered = true;
         else if (arg == L"--watch-parent" && !config.pipe) config.watchParent = true;
+        else if (arg == L"--follow-loopback" && !config.loopback.empty()) config.continueLoopback = true;
         else if (arg == L"--avformat") config.demux = ":demux=avformat";
         else if (arg == L"--mkv-demux") config.demux = ":demux=mkv";
         else if (arg == L"--stress") config.stress = true;
@@ -530,7 +594,7 @@ Config Parse(int argc, wchar_t** argv) {
         else if (arg == L"--cycles" && i + 1 < argc) config.cycles = Integer(argv[++i], 1, 200);
         else throw std::runtime_error("Invalid player options");
     }
-    if ((!config.probeMs && config.cycles != 1) ||
+    if ((config.continueLoopback && !config.watchParent) || (!config.probeMs && config.cycles != 1) ||
         (config.cycles > 1 && static_cast<long long>(config.probeMs) * config.cycles > 900000) ||
         (config.stress && (config.probeMs < 600 || config.cycles < 2)) ||
         ((config.pipe || !config.loopback.empty()) && (!config.probeMs || config.cycles != 1)))

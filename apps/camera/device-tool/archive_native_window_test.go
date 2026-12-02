@@ -38,12 +38,20 @@ func TestNativeArchiveWindowStagesABoundedAudioPrefix(t *testing.T) {
 	var window nativeArchiveWindow
 	const next = int64(epochMillis)
 	for i := range 20 {
-		frame := &stream.Frame{Kind: stream.KindAudio, PTS: next + int64(i*10), Data: make([]byte, 8)}
+		frame := &stream.Frame{Kind: stream.KindAudio, Codec: stream.CodecPCMA, SampleRate: 8000,
+			PTS: next + int64(i*10), Data: make([]byte, 8)}
 		if !window.stageAudio(frame, next) {
 			t.Fatal("the packet was not recognized as next-clip audio")
 		}
 	}
+	if drops := window.droppedAudio(); drops.OverflowPackets != 4 || drops.OverflowSamples != 32 ||
+		drops.UnconfirmedPackets != 16 || drops.UnconfirmedSamples != 128 {
+		t.Fatalf("wrong stage loss accounting: %+v", drops)
+	}
 	audio := window.takeAudio()
+	if window.droppedAudio().UnconfirmedPackets != 0 {
+		t.Fatal("confirmed audio was incorrectly counted as lost")
+	}
 	if len(audio) != 16 || audio[0].PTS != next || window.audioBytes != 0 ||
 		window.stageAudio(&stream.Frame{PTS: next - 1}, next) ||
 		window.stageAudio(&stream.Frame{PTS: next + 500}, next) {
@@ -79,5 +87,26 @@ func TestLongNativeWindowRequiresCapabilityAndStopsAfterElevenMinutes(t *testing
 	withLongTail.Following = append(cmd.Following, recordings.Clip{Start: start + 660, Duration: 60})
 	if scan.validPlayback() || withSeek.validPlayback() || withLongTail.validPlayback() {
 		t.Fatal("the extended window accepted scan, seek or a request above the bound")
+	}
+}
+
+func TestNativeArchiveEndDistinguishesUnknownInnerAndFarPackets(t *testing.T) {
+	start := int64(epochMillis) / 1000
+	r := newRecording(1, start, 60, 0, 0)
+	r.mux.nativeWindow = true
+	end := (start + 60) * 1000
+	for _, trial := range []struct {
+		observed, previous int64
+		atEnd              bool
+	}{
+		{end + 50, 59950, true},
+		{end - 50, 59850, false},
+		{end + 50, 56000, false},
+		{end + 50000, 59950, false},
+		{60050, 59950, false},
+	} {
+		if r.onNativeEnd(trial.observed, trial.previous) != trial.atEnd {
+			t.Fatalf("wrong boundary classification for %+v", trial)
+		}
 	}
 }

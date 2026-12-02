@@ -3,8 +3,9 @@ import { get } from 'node:http';
 
 const maxFrame = 4 * 1024 * 1024;
 
-function incomplete() {
-  return new Error('The camera sent an incomplete archive stream.');
+function streamError(result, code) {
+  result.streamError = code;
+  return new Error('The camera sent an incomplete archive stream (' + code + ').');
 }
 
 // Unlike the media response, Camera Hub's review lease sends only headers
@@ -36,7 +37,7 @@ export async function* recordingMedia(body, result) {
   for await (const input of body) {
     const chunk = Buffer.from(input.buffer, input.byteOffset, input.byteLength);
     for (let cursor = 0; cursor < chunk.length;) {
-      if (result.terminal) throw incomplete();
+      if (result.terminal) throw streamError(result, 'data-after-terminal');
       if (headerBytes < 5) {
         const count = Math.min(5 - headerBytes, chunk.length - cursor);
         chunk.copy(header, headerBytes, cursor, cursor + count);
@@ -45,7 +46,7 @@ export async function* recordingMedia(body, result) {
         if (headerBytes < 5) break;
         length = header.readUInt32BE(1);
         const kind = header[0];
-        if (length > maxFrame || (kind !== 77 && length > 1024)) throw incomplete();
+        if (length > maxFrame || (kind !== 77 && length > 1024)) throw streamError(result, 'oversized-frame');
         packet = Buffer.allocUnsafe(length);
         position = 0;
       }
@@ -56,18 +57,21 @@ export async function* recordingMedia(body, result) {
       if (position !== length) continue;
       switch (header[0]) {
         case 77: // Media
-          if (!length) throw incomplete();
+          if (!length) throw streamError(result, 'empty-media');
           result.inputBytes += length;
           yield packet;
           break;
         case 65: // Source receipt
-          if (!length || result.receipt) throw incomplete();
-          result.receipt = JSON.parse(packet.toString('utf8'));
-          if (!result.receipt || typeof result.receipt !== 'object' || Array.isArray(result.receipt)) throw incomplete();
+          if (!length || result.receipt) throw streamError(result, 'unexpected-receipt');
+          try { result.receipt = JSON.parse(packet.toString('utf8')); }
+          catch { throw streamError(result, 'invalid-receipt'); }
+          if (!result.receipt || typeof result.receipt !== 'object' || Array.isArray(result.receipt)) {
+            throw streamError(result, 'invalid-receipt');
+          }
           break;
         case 88: { // Verified producer terminal, optionally with catalogue continuation.
           const value = packet.toString('ascii');
-          if (!result.inputBytes || (length && (!/^[1-9]\d{0,9}$/.test(value) || Number(value) > 0xffffffff))) throw incomplete();
+          if (!result.inputBytes || (length && (!/^[1-9]\d{0,9}$/.test(value) || Number(value) > 0xffffffff))) throw streamError(result, 'invalid-terminal');
           result.next = length ? Number(value) : null;
           result.terminal = 'complete';
           break;
@@ -76,72 +80,132 @@ export async function* recordingMedia(body, result) {
           result.terminal = 'producer-error';
           result.producerError = /^(cameraUnavailable|cameraCancelled|sessionExpired|clipIncomplete|timedOut|unsupported)$/.test(packet.toString('ascii'))
             ? packet.toString('ascii') : 'invalid-producer-terminal';
-          throw incomplete();
+          throw streamError(result, 'producer-error');
         default:
-          throw incomplete();
+          throw streamError(result, 'unknown-frame');
       }
       headerBytes = 0;
     }
   }
-  if (headerBytes || result.terminal !== 'complete') throw incomplete();
+  if (headerBytes) throw streamError(result, 'truncated-frame');
+  if (result.terminal !== 'complete') throw streamError(result, 'missing-terminal');
 }
 
-export async function openRecording({ port, channel, at, signal, longToken }) {
+
+// This validates the producer's source endpoint. It does not certify the
+// interior samples, playback clock or renderer coverage.
+export function sourceCompletion(outcome, window) {
+  if (outcome.terminal === 'producer-error') return 'producer-error';
+  if (outcome.terminal !== 'complete' || outcome.streamError) return 'truncated';
+  const report = outcome.receipt;
+  if (!report) return 'missing-receipt';
+  const { start, end, offset } = window;
+  const duration = (end - start) * 1000;
+  if (report.start !== start || report.speed !== 1 ||
+      report.reason !== (outcome.next === null ? 'finished' : 'continuation') ||
+      !Number.isSafeInteger(report.firstMs) || report.firstMs < offset ||
+      !Number.isSafeInteger(report.lastMs) || report.lastMs <= report.firstMs || report.lastMs >= duration ||
+      !Number.isSafeInteger(report.videoMs) || report.videoMs <= 0 || report.videoMs > duration + 1500) {
+    return 'invalid-coverage';
+  }
+  if (report.firstMs - offset > 3500 || duration - report.lastMs > 1500 ||
+      report.lastMs - report.firstMs - report.videoMs > 1500) return 'partial-coverage';
+  const stop = report.nativeStop;
+  if (stop && (!['window-end', 'unattributed'].includes(stop.category) || !Number.isSafeInteger(stop.observedMs) ||
+      stop.observedMs < duration || stop.previousMs !== report.lastMs)) return 'unexpected-source-boundary';
+  return 'source-complete';
+}
+
+export function nextRecording(outcome, window) {
+  if (sourceCompletion(outcome, window) !== 'source-complete') return null;
+  // The header is only an offer. The terminal may contradict it (e.g. a
+  // worker opened only the first clip of a planned multi-clip window).
+  if (window.next !== window.end || outcome.next !== null && outcome.next !== window.next) return null;
+  return window.next * 1000;
+}
+
+export async function openRecordingSession({ port, channel, camera, signal, longToken }) {
   const origin = 'http://127.0.0.1:' + port;
-  const request = async (path, limits = signal, headers) => {
+  const consumer = new AbortController();
+  const active = AbortSignal.any([signal, consumer.signal]);
+  const request = async (path, limits = active, headers) => {
     const response = await fetch(origin + path, { redirect: 'error', signal: limits, headers });
     if (response.ok) return response;
     await response.body?.cancel();
     throw new Error('Camera Hub rejected an archive request (' + response.status + ').');
   };
-  const cameras = (await (await request('/api/cameras', AbortSignal.any([signal, AbortSignal.timeout(8000)]))).json()).cameras;
-  const id = cameras?.[channel - 1]?.id;
-  if (typeof id !== 'string' || !/^[a-f0-9]{24}$/.test(id)) throw new Error('This camera channel is unavailable.');
-  const consumer = new AbortController();
-  const active = AbortSignal.any([signal, consumer.signal]);
+  const list = await request('/api/cameras', AbortSignal.any([active, AbortSignal.timeout(8000)]));
+  const { cameras } = await list.json();
+  const selected = camera ? cameras?.find(item => item.layoutId === camera) : cameras?.[channel - 1];
+  const id = selected?.id;
+  if (typeof id !== 'string' || !/^[a-f0-9]{24}$/.test(id)) throw new Error('This camera is unavailable.');
   const owner = randomUUID();
   const device = '/api/devices/' + id;
-  const outcome = { inputBytes: 0, terminal: null, next: null, receipt: null, leaseEnded: null };
-  try {
-    const session = await openReviewLease(origin + device + '/session?mode=archive&view=' + owner, active);
-    // This request remains open while the same owner queries and plays the card.
-    const closed = (async () => {
-      try { for await (const _ of session) { /* The archive session has no media payload. */ } }
-      catch { /* The media request observes the same cancellation below. */ }
-      finally {
-        outcome.leaseEnded = active.aborted ? 'cancelled' : 'peer-closed';
-        consumer.abort();
+  const lease = await openReviewLease(origin + device + '/session?mode=archive&view=' + owner, active);
+  let leaseEnded = null;
+  let current;
+  const closed = (async () => {
+    try { for await (const _ of lease) { /* The archive lease has no media. */ } }
+    catch { /* The media reader observes the same cancellation below. */ }
+    finally {
+      leaseEnded = active.aborted ? 'cancelled' : 'peer-closed';
+      consumer.abort();
+    }
+  })();
+  return {
+    get leaseEnded() { return leaseEnded; },
+    signal: active,
+    async open(at, { continuing = false } = {}) {
+      active.throwIfAborted();
+      if (current) throw new Error('The previous archive response is still active.');
+      const mediaAbort = current = new AbortController();
+      const streamSignal = AbortSignal.any([active, mediaAbort.signal]);
+      function close() {
+        mediaAbort.abort();
+        if (current === mediaAbort) current = undefined;
       }
-    })();
-    const archive = device + '/archive';
-    const entry = (await (await request(archive + '?at=' + Math.floor(at / 1000) + '&view=' + owner, active)).json()).match;
-    if (!entry || !Number.isSafeInteger(entry.start) || entry.start < 1 || entry.start > 0xffffffff ||
-        !Number.isSafeInteger(entry.duration) || entry.duration < 1 || entry.duration > 900 ||
-        at < entry.start * 1000 || at >= (entry.start + entry.duration) * 1000) {
-      throw new Error('The selected time has no verified catalogue entry.');
-    }
-    const offset = at - entry.start * 1000;
-    const query = new URLSearchParams({ view: owner, stream: '1', continuous: '1', offset: String(offset) });
-    const response = await request(archive + '/' + entry.start + '?' + query, active,
-      { 'x-camera-archive-trace': '1', ...(longToken && { 'x-camera-archive-long-native': longToken }) });
-    if (!response.body || !/^video\/mp4(?:$|;)/i.test(response.headers.get('x-camera-video-type') ?? '')) {
-      await response.body?.cancel();
-      throw new Error('Unexpected camera media format.');
-    }
-    const startHeader = response.headers.get('x-camera-start-offset');
-    const endHeader = response.headers.get('x-camera-run-end');
-    const borders = (response.headers.get('x-camera-native-borders') ?? '').split(',').filter(value => /^\d{1,3}$/.test(value)).map(Number);
-    return {
-      outcome, media: recordingMedia(response.body, outcome), signal: active,
-      timing: { requestedOffsetMs: offset, sourceClockAbsolute: response.headers.get('x-camera-source-clock') === 'absolute',
-        firstSourceOffsetMs: /^\d{1,6}$/.test(startHeader ?? '') ? Number(startHeader) : null,
-        runDurationMs: /^\d{1,10}$/.test(endHeader ?? '') && Number(endHeader) > entry.start
-          ? (Number(endHeader) - entry.start) * 1000 : null,
-        indexedBorderOffsetsMs: borders.map(seconds => seconds * 1000) },
-      async close() { consumer.abort(); await closed; },
-    };
-  } catch (error) {
-    consumer.abort();
-    throw error;
-  }
+      try {
+        const archive = device + '/archive';
+        const catalogue = await (await request(archive + '?at=' + Math.floor(at / 1000) + '&view=' + owner, streamSignal)).json();
+        const entry = catalogue.match;
+        if (!entry || !Number.isSafeInteger(entry.start) || entry.start < 1 || entry.start > 0xffffffff ||
+            !Number.isSafeInteger(entry.duration) || entry.duration < 1 || entry.duration > 900 ||
+            at < entry.start * 1000 || at >= (entry.start + entry.duration) * 1000 ||
+            continuing && (catalogue.catalogStatus !== 'complete' || entry.start * 1000 !== at)) {
+          throw new Error('The selected time has no verified catalogue entry.');
+        }
+        const offset = at - entry.start * 1000;
+        const query = new URLSearchParams({ view: owner, stream: '1', continuous: '1', offset: String(offset) });
+        const response = await request(archive + '/' + entry.start + '?' + query, streamSignal, {
+          'x-camera-archive-trace': '1', 'x-camera-archive-companion': '1', ...(longToken && { 'x-camera-archive-long-native': longToken }),
+        });
+        if (!response.body || !/^video\/mp4(?:$|;)/i.test(response.headers.get('x-camera-video-type') ?? '')) {
+          await response.body?.cancel();
+          throw new Error('Unexpected camera media format.');
+        }
+        const startHeader = response.headers.get('x-camera-start-offset');
+        const endHeader = response.headers.get('x-camera-run-end');
+        const borders = (response.headers.get('x-camera-native-borders') ?? '').split(',').filter(value => /^\d{1,3}$/.test(value)).map(Number);
+        const declared = /^\d{1,10}$/.test(endHeader ?? '') && Number(endHeader) >= entry.start + entry.duration
+          && Number(endHeader) <= entry.start + 900 ? Number(endHeader) : null;
+        const offered = /^1:([1-9]\d{0,9}):([1-9]\d{0,2})$/.exec(response.headers.get('x-camera-next-window') ?? '');
+        const window = { start: entry.start, offset, end: declared ?? entry.start + entry.duration,
+          next: catalogue.catalogStatus === 'complete' && offered && Number(offered[1]) <= 0xffffffff ? Number(offered[1]) : null };
+        const outcome = { inputBytes: 0, terminal: null, next: null, receipt: null };
+        return {
+          outcome, window, media: recordingMedia(response.body, outcome), signal: streamSignal,
+          timing: { requestedOffsetMs: offset, sourceClockAbsolute: response.headers.get('x-camera-source-clock') === 'absolute',
+            firstSourceOffsetMs: /^\d{1,6}$/.test(startHeader ?? '') ? Number(startHeader) : null,
+            runDurationMs: (window.end - window.start) * 1000,
+            catalogueStatus: ['complete', 'stale', 'partial'].includes(catalogue.catalogStatus) ? catalogue.catalogStatus : null,
+            indexedBorderOffsetsMs: borders.map(seconds => seconds * 1000) },
+          close,
+        };
+      } catch (error) {
+        close();
+        throw error;
+      }
+    },
+    async close() { consumer.abort(); await closed; },
+  };
 }

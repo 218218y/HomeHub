@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { setTimeout as wait } from 'node:timers/promises';
-import { openReviewLease, recordingMedia } from './recording-source.mjs';
+import { nextRecording, openRecordingSession, openReviewLease, recordingMedia, sourceCompletion } from './recording-source.mjs';
+import { classifyGeneration } from './archive-playback.mjs';
 import { loopbackMedia } from './loopback-media.mjs';
 
 function frame(kind, text) {
@@ -81,4 +82,104 @@ test('review lease setup deadline ends at headers and only explicit cancellation
     server.close();
     server.closeAllConnections();
   }
+});
+
+
+function completeReceipt(change = {}) {
+  return { start: 1750000000, firstMs: 10, lastMs: 59970, videoMs: 59800, speed: 1, reason: 'finished', ...change };
+}
+
+const sampleWindow = { start: 1750000000, end: 1750000060, offset: 0, next: 1750000060 };
+
+test('producer terminal alone cannot qualify or authorize a continued window', async () => {
+  const noReceipt = { inputBytes: 0 };
+  await read(Buffer.concat([frame('M', 'init'), frame('X', '')]), noReceipt);
+  assert.equal(sourceCompletion(noReceipt, sampleWindow), 'missing-receipt');
+  assert.equal(nextRecording(noReceipt, sampleWindow), null);
+  const short = { ...noReceipt, receipt: completeReceipt({ lastMs: 5900, videoMs: 5800 }) };
+  assert.equal(sourceCompletion(short, sampleWindow), 'partial-coverage');
+  assert.equal(nextRecording(short, sampleWindow), null);
+  assert.equal(sourceCompletion({ ...noReceipt, receipt: completeReceipt({ videoMs: 1000 }) }, sampleWindow), 'partial-coverage');
+  const complete = { ...noReceipt, receipt: completeReceipt() };
+  assert.equal(sourceCompletion(complete, sampleWindow), 'source-complete');
+  assert.equal(nextRecording(complete, sampleWindow), sampleWindow.end * 1000);
+  assert.equal(nextRecording({ ...complete, next: sampleWindow.end + 1, receipt: completeReceipt({ reason: 'continuation' }) }, sampleWindow), null);
+  assert.equal(nextRecording(complete, { ...sampleWindow, next: null }), null);
+  assert.equal(nextRecording({ ...complete, streamError: 'data-after-terminal' }, sampleWindow), null);
+  const boundary = { category: 'unattributed', previousMs: 59970, observedMs: 60003 };
+  assert.equal(sourceCompletion({ ...complete, receipt: completeReceipt({ nativeStop: boundary }) }, sampleWindow), 'source-complete');
+  assert.equal(sourceCompletion({ ...complete, receipt: completeReceipt({ nativeStop: { ...boundary, observedMs: 59000 } }) }, sampleWindow),
+    'unexpected-source-boundary');
+});
+
+test('malformed, oversized, duplicate terminal and truncated frames retain distinct reasons', async () => {
+  for (const [frames, expected] of [
+    [[frame('A', '{')], 'invalid-receipt'],
+    [[frame('A', ' '.repeat(1025))], 'oversized-frame'],
+    [[frame('M', 'abc'), frame('X', ''), frame('X', '')], 'data-after-terminal'],
+    [[frame('M', 'abc').subarray(0, -1)], 'truncated-frame'],
+  ]) {
+    const result = { inputBytes: 0 };
+    await assert.rejects(read(Buffer.concat(frames), result), /incomplete/);
+    assert.equal(result.streamError, expected);
+  }
+});
+
+test('renderer budget, truncated reads, and verified draining have distinct outcomes', () => {
+  const renderer = { endedBy: 'player-ended', picturesDisplayed: 32 };
+  const delivery = { source: 'source-complete', outputFinished: true };
+  assert.equal(classifyGeneration(delivery, renderer, 0, false), 'source-and-player-ended');
+  assert.equal(classifyGeneration(delivery, { ...renderer, endedBy: 'budget' }, 0, false), 'budget-exhausted');
+  assert.equal(classifyGeneration({ ...delivery, source: 'truncated' }, renderer, 0, false), 'truncated');
+  assert.equal(classifyGeneration({ ...delivery, source: 'producer-error' }, renderer, 1, false), 'producer-error');
+  assert.equal(classifyGeneration({ ...delivery, outputFinished: false }, renderer, 0, false), 'remux-failure');
+  assert.equal(classifyGeneration(delivery, renderer, 0, true), 'cancelled');
+});
+
+test('continuation reuses one lease and refuses a stale successor before opening media', async () => {
+  const stable = 'device-' + 'a'.repeat(24);
+  const id = 'b'.repeat(24);
+  const first = sampleWindow.start;
+  const next = sampleWindow.end;
+  let owner, requests = 0, leases = 0;
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === '/api/cameras') return res.end(JSON.stringify({ cameras: [{ id, layoutId: stable }] }));
+    assert.ok(url.pathname.startsWith('/api/devices/' + id + '/'));
+    if (url.pathname.endsWith('/session')) {
+      leases++;
+      owner = url.searchParams.get('view');
+      res.writeHead(200).flushHeaders();
+      return;
+    }
+    assert.equal(url.searchParams.get('view'), owner);
+    if (url.pathname.endsWith('/archive')) {
+      const start = Number(url.searchParams.get('at'));
+      return res.end(JSON.stringify({ catalogStatus: start === first ? 'complete' : 'stale', match: { start, duration: 60 } }));
+    }
+    requests++;
+    res.writeHead(200, { 'X-Camera-Video-Type': 'video/mp4', 'X-Camera-Next-Window': '1:' + next + ':60' });
+    res.end(Buffer.concat([frame('M', 'init'), frame('A', JSON.stringify(completeReceipt())), frame('X', '')]));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const controller = new AbortController();
+  let session;
+  try {
+    session = await openRecordingSession({ port: server.address().port, camera: stable, signal: controller.signal });
+    const recording = await session.open(first * 1000);
+    for await (const _ of recording.media) { /* consume */ }
+    await assert.rejects(session.open(next * 1000), /still active/);
+    recording.close();
+    assert.equal(nextRecording(recording.outcome, recording.window), next * 1000);
+    await assert.rejects(session.open(next * 1000, { continuing: true }), /no verified catalogue/);
+    assert.equal(requests, 1);
+    assert.equal(leases, 1);
+  } finally {
+    controller.abort();
+    await session?.close();
+    server.close();
+    server.closeAllConnections();
+  }
+  assert.equal(session.leaseEnded, 'cancelled');
 });

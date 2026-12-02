@@ -75,6 +75,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --check ./windows/archive-player/play-recording.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --check ./windows/archive-player/native-continuation-smoke.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --test ./windows/archive-player/recording-source.test.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Lighting, Switcher and Camera browser contracts

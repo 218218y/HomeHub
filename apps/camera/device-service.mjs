@@ -487,7 +487,8 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
           await writeMedia(res, req, files, cached, start, name, headers, false, abort.signal);
           return true;
         }
-        const trace = process.env.CAMERA_ARCHIVE_DIAGNOSTICS === '1' && req.headers['x-camera-archive-trace'] === '1'
+        const companion = req.headers['x-camera-archive-companion'] === '1' && owner && framed && continuous && speed === 1;
+        const trace = (companion || process.env.CAMERA_ARCHIVE_DIAGNOSTICS === '1') && req.headers['x-camera-archive-trace'] === '1'
           ? { started: performance.now() } : undefined;
         output = archiveOutput(res, headers, framed, receipt);
         await archives.run(target.group, abort.signal, async () => {
@@ -500,7 +501,7 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
           try {
             const rolling = process.env.CAMERA_ARCHIVE_ROLLING === '1';
             const planWindow = rolling || trace
-              ? (declaredEnd, endType) => planArchiveWindow(index, run, { rolling, speed, declaredEnd, endType }) : undefined;
+              ? (declaredEnd, endType) => planArchiveWindow(index, run, { rolling: rolling || companion, speed, declaredEnd, endType }) : undefined;
             const sourceClock = speed === 1 && continuous && target.model === 'isa.camera.hlc7' &&
               process.env.CAMERA_ARCHIVE_SOURCE_CLOCK === '1';
             const openEnded = process.env.CAMERA_ARCHIVE_HLC7_OPEN_END === '1';

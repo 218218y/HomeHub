@@ -59,7 +59,7 @@ try {
     $arguments = @('/nologo', '/std:c++20', '/permissive-', '/EHsc', '/W4', '/WX', '/O2', '/guard:cf', '/utf-8',
         '/DUNICODE', '/D_UNICODE', "/external:I$include", '/external:W0', "/Fe:$binary", "/Fo:$object",
         (Join-Path $PSScriptRoot 'ArchivePlayerHost.cpp'), '/link', '/guard:cf', 'user32.lib', 'gdi32.lib',
-        'shell32.lib', 'ole32.lib', 'uuid.lib', 'psapi.lib')
+        'shell32.lib', 'ole32.lib', 'uuid.lib', 'psapi.lib', 'wintrust.lib', 'crypt32.lib')
     & cl.exe @arguments
     if ($LASTEXITCODE) { throw 'Could not build the LibVLC archive player.' }
     Write-Output $binary

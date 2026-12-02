@@ -352,23 +352,24 @@ type archiveNativeStop struct {
 }
 
 func (r *sessionRecording) nativeBoundary(category string, previous, observed int64) {
-	if r.native.long {
+	if r.mux.nativeWindow {
 		r.nativeStop = &archiveNativeStop{category, previous, observed}
 	}
 }
 
 type archiveReport struct {
-	Start      int64              `json:"start"`
-	FirstMs    int64              `json:"firstMs"`
-	LastMs     int64              `json:"lastMs"`
-	VideoMs    uint32             `json:"videoMs"`
-	AudioMs    *uint64            `json:"audioMs"`
-	AudioSeen  bool               `json:"audioSeen"`
-	MaxGapMs   int64              `json:"maxGapMs"`
-	Speed      int                `json:"speed"`
-	Reason     string             `json:"reason"`
-	Timing     archiveMediaTiming `json:"timing"`
-	NativeStop *archiveNativeStop `json:"nativeStop,omitempty"`
+	Start           int64                   `json:"start"`
+	FirstMs         int64                   `json:"firstMs"`
+	LastMs          int64                   `json:"lastMs"`
+	VideoMs         uint32                  `json:"videoMs"`
+	AudioMs         *uint64                 `json:"audioMs"`
+	AudioSeen       bool                    `json:"audioSeen"`
+	MaxGapMs        int64                   `json:"maxGapMs"`
+	Speed           int                     `json:"speed"`
+	Reason          string                  `json:"reason"`
+	Timing          archiveMediaTiming      `json:"timing"`
+	NativeStop      *archiveNativeStop      `json:"nativeStop,omitempty"`
+	AudioStageDrops *archiveAudioStageDrops `json:"audioStageDrops,omitempty"`
 }
 
 func (r *sessionRecording) report(out mediaOutput, reason string) {
@@ -379,7 +380,8 @@ func (r *sessionRecording) report(out mediaOutput, reason string) {
 		Start: r.origin / 1000, FirstMs: r.mux.firstVideo, LastMs: r.mux.previous,
 		VideoMs: r.mux.videoTime / 90, MaxGapMs: r.mux.maxVideoGap, AudioSeen: r.audioSeen,
 		Speed: max(1, r.mux.fast.rate), Reason: reason,
-		NativeStop: r.nativeStop,
+		NativeStop:      r.nativeStop,
+		AudioStageDrops: r.native.droppedAudio(),
 	}
 	video := r.mux.videoTiming.receipt()
 	if r.mux.fast.rate > 1 {
@@ -582,6 +584,8 @@ func (r *sessionRecording) accept(out mediaOutput, frame *stream.Frame) (boundar
 				category := "unattributed"
 				if belongs {
 					category = "clock-backstep"
+				} else if r.onNativeEnd(frame.PTS, previous) {
+					category = "window-end"
 				}
 				r.nativeBoundary(category, previous, pts)
 				r.flushVideo(out)
