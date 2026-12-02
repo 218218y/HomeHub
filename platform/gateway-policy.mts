@@ -14,7 +14,7 @@ const policy = {
       route('/api/(?:cameras|device-capabilities)'),
       route('/api/devices/' + cameraId + '/(?:session|archive(?:/\\d{1,10})?)'),
       route('/api/devices/' + cameraId + '/archive/\\d{1,10}', 'POST')],
-    control: [route('/api/devices/' + cameraId + '/step', 'POST'),
+    control: [route('/api/devices/' + cameraId + '/(?:step|control)', 'POST'),
       route('/api/cameras/' + cameraId + '/presentation', 'PATCH')],
     socket: '/stream', headers: ['x-camera-action'],
   },

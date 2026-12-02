@@ -18,9 +18,10 @@ function close(server) {
   return new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
 }
 
-function directResponse(origin, id) {
+const view = '44557700-18f4-4000-a100-76f20e08daa0';
+function directResponse(origin, id, ticket) {
   return new Promise((resolve, reject) => {
-    const req = request(origin + '/stream?id=' + id + '&engine=xiaomi&view=44557700-18f4-4000-a100-76f20e08daa0', {
+    const req = request(origin + '/stream?id=' + id + '&engine=xiaomi&view=' + view + (ticket ? '&control=' + ticket : ''), {
       headers: { Connection: 'Upgrade', Upgrade: 'websocket', Origin: origin, 'Sec-WebSocket-Version': '13',
         'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==' },
     });
@@ -45,7 +46,7 @@ test('native catalog and device operations survive a stopped engine and refuse a
     import { registerHooks } from 'node:module';
     const inventory = {
       entry: { did: 'private-identity', model: 'isa.camera.hlc7', lens: '0', host: '192.168.1.5',
-        direct: true, singleSource: true, recordings: true, move: false },
+        direct: true, singleSource: true, recordings: true, move: true },
     };
     registerHooks({ load(url, context, next) {
       if (url.endsWith('/device-inventory.mjs')) return { format: 'module', shortCircuit: true, source:
@@ -107,6 +108,19 @@ test('native catalog and device operations survive a stopped engine and refuse a
   assert.equal((await fetch(preview, { method: 'POST', headers, body: 'unexpected' })).status, 400);
   assert.deepEqual(await (await fetch(preview, { method: 'POST', headers })).json(), { refreshedAccounts: 1, matchedChannels: 1 });
   assert.equal((await fetch(preview, { method: 'POST', headers })).status, 429);
+
+  const control = origin + '/api/devices/' + native.id + '/control';
+  const tab = '2519d390-18f4-4000-a100-beef0e08daac';
+  const reserve = (body, originHeader = origin) => fetch(control, { method: 'POST',
+    headers: { Origin: originHeader, 'X-Camera-Action': 'control', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  assert.equal((await reserve({ tab, owner: view }, 'https://foreign.invalid')).status, 403);
+  const { ticket } = await (await reserve({ tab, owner: view })).json();
+  assert.match(ticket, /^[a-f0-9]{48}$/);
+  assert.deepEqual(await (await reserve({ tab, owner: view })).json(), { ticket });
+  assert.equal((await reserve({ tab: view, owner: tab })).status, 409);
+  assert.match(await directResponse(origin, native.id), /cameraInUse/);
+  assert.match(await directResponse(origin, native.id, ticket), /profileSignIn/);
+  assert.match(await directResponse(origin, native.id, ticket), /cameraInUse/);
 
   activeProducer = true;
   assert.match(await directResponse(origin, native.id), /cameraInUse/);

@@ -306,15 +306,22 @@ server.on('upgrade', async (req, socket, head) => {
 
   if (url.searchParams.has('engine')) {
     const owner = url.searchParams.get('view');
+    const ticket = url.searchParams.get('control');
     if (url.searchParams.get('engine') !== 'xiaomi' || !/^[a-f0-9-]{36}$/.test(owner ?? '') ||
-        [...url.searchParams.keys()].some(name => !['id', 'engine', 'view'].includes(name) || url.searchParams.getAll(name).length !== 1)) {
+        (ticket !== null && !/^[a-f0-9]{48}$/.test(ticket)) ||
+        [...url.searchParams.keys()].some(name => !['id', 'engine', 'view', 'control'].includes(name) || url.searchParams.getAll(name).length !== 1)) {
       return rejectUpgrade(socket, '400 Bad Request');
     }
     await serveLiveSocket(socket, head, req.headers['sec-websocket-key'],
-      (signal, onLive) => deviceService.streamLive(id, owner, signal, onLive));
+      (signal, onLive) => deviceService.streamLive(id, owner, signal, onLive, ticket));
     return;
   }
 
+  const tab = url.searchParams.get('tab');
+  if ((tab !== null && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(tab)) ||
+      [...url.searchParams.keys()].some(name => !['id', 'tab'].includes(name) || url.searchParams.getAll(name).length !== 1)) {
+    return rejectUpgrade(socket, '400 Bad Request');
+  }
   let channel;
   try {
     channel = (await getCatalog()).cameras.get(id);
@@ -325,7 +332,7 @@ server.on('upgrade', async (req, socket, head) => {
   if (!channel.stream) return rejectUpgrade(socket, '503 Service Unavailable');
   if (socket.destroyed) return;
   let release;
-  try { release = await deviceService.holdLive(channel.name); }
+  try { release = await deviceService.holdLive(channel.name, tab, () => socket.destroy()); }
   catch { return rejectUpgrade(socket, '503 Service Unavailable'); }
   if (!release) return rejectUpgrade(socket, '409 Conflict');
   if (socket.destroyed) { release(); return; }
