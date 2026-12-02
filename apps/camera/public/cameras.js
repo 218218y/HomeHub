@@ -949,9 +949,9 @@ function buildCard(id, name, layoutId, presentation) {
     buttons: Object.fromEntries(Array.from(card.querySelectorAll('[data-action]'), button => [button.dataset.action, button])),
   };
   card.dataset.id = id;
+  camera.talk = bindLiveTalk(camera, card.querySelector('.talk-status'));
   setPresentation(camera, presentation);
   const { buttons } = camera;
-  camera.talk = bindLiveTalk(camera, card.querySelector('.talk-status'));
   buttons.edit.addEventListener('click', () => editPresentation(camera));
   buttons.retry.addEventListener('click', () => {
     setWanted(camera, true, true);
