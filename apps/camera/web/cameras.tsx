@@ -100,7 +100,24 @@ export function LiveWorkspace() {
       <button type="button" className="button" id="xiaomi-account-preview">בדיקת החשבון שהוגדר ל־Camera</button>
       <button type="button" className="button" id="xiaomi-account-import" hidden>ייבוא מוגן של החשבון</button>
       <button type="button" className="button" id="xiaomi-account-refresh" hidden>רענון מצלמות מהחשבון</button>
+      <button type="button" className="button" id="xiaomi-signin-open">כניסה לחשבון או אימות מחדש</button>
     </div>
+    <form id="xiaomi-signin" hidden>
+      <label>אזור בחשבון
+        <select name="region" defaultValue="de">
+          <option value="de">אירופה</option><option value="cn">סין</option><option value="sg">סינגפור</option>
+          <option value="i2">הודו</option><option value="ru">רוסיה</option><option value="us">ארצות הברית</option>
+        </select>
+      </label>
+      <label>משתמש Xiaomi <input name="username" autoComplete="username" maxLength={254} required /></label>
+      <label>סיסמה <input name="password" type="password" autoComplete="current-password" maxLength={256} required /></label>
+      <button type="submit" className="button">התחבר</button>
+    </form>
+    <form id="xiaomi-confirm" hidden>
+      <img id="xiaomi-captcha" alt="תמונת אימות של Xiaomi" hidden />
+      <label>קוד האימות <input name="code" autoComplete="one-time-code" maxLength={16} required /></label>
+      <button type="submit" className="button">אמת</button>
+    </form>
     <form method="dialog"><button type="submit" className="button">סגור</button></form>
   </dialog>
   <dialog className="camera-edit" id="camera-edit" aria-labelledby="edit-camera-heading">

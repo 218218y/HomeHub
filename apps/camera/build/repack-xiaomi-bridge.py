@@ -18,6 +18,7 @@ BACKPORT_REVISION = "0024ebe8a550f8bbcf7f2ec8c96ee48878409a49"
 PATCHES = (
     ("xiaomi-cs2-backports.patch", ("miss/client.go", "miss/cs2/conn.go")),
     ("xiaomi-operation-context.patch", ("cloud/api.go", "cloud/cloud.go", "stream/shared.go", "stream/stream.go")),
+    ("xiaomi-enrollment.patch", ("cloud/api.go", "cloud/cloud.go")),
 )
 
 

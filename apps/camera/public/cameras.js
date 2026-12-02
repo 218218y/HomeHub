@@ -1163,6 +1163,22 @@ if (!mount && accountDialog) {
   const sync = byId('xiaomi-account-refresh');
   const buttons = [preview, enroll, sync];
   let task;
+  const signIn = byId('xiaomi-signin');
+  const confirmation = byId('xiaomi-confirm');
+  const captcha = byId('xiaomi-captcha');
+  let login;
+  let key;
+  function cancelSignIn() {
+    login?.abort();
+    if (key) void fetch('/api/xiaomi-account/signin', { method: 'POST', keepalive: true,
+      headers: { 'X-Camera-Action': 'xiaomi-account', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'cancel', key }) }).catch(() => {});
+    key = undefined;
+    signIn.reset();
+    confirmation.reset();
+    signIn.hidden = confirmation.hidden = captcha.hidden = true;
+    captcha.removeAttribute('src');
+  }
   const showAccount = async () => {
     const response = await fetch('/api/xiaomi-account', { signal: AbortSignal.timeout(6500) });
     if (!response.ok) throw new Error('חשבון Xiaomi אינו זמין כרגע.');
@@ -1184,7 +1200,60 @@ if (!mount && accountDialog) {
     catch (error) { status.textContent = error.message; }
     finally { buttons.forEach(button => { button.disabled = false; }); }
   });
-  accountDialog.addEventListener('close', () => task?.abort());
+  accountDialog.addEventListener('close', () => { task?.abort(); cancelSignIn(); });
+  window.addEventListener('pagehide', cancelSignIn);
+  byId('xiaomi-signin-open').addEventListener('click', () => {
+    if (!login && !key) {
+      signIn.hidden = false;
+      signIn.elements.username.focus();
+    }
+  });
+  for (const [form, action] of [[signIn, 'start'], [confirmation, 'answer']]) {
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (login || task) return;
+      const fields = Object.fromEntries(new FormData(form));
+      form.reset();
+      const controller = login = new AbortController();
+      form.querySelector('button').disabled = true;
+      buttons.forEach(item => { item.disabled = true; });
+      status.textContent = 'מתחבר ל־Xiaomi…';
+      try {
+        const response = await fetch('/api/xiaomi-account/signin', { method: 'POST',
+          headers: { 'X-Camera-Action': 'xiaomi-account', 'Content-Type': 'application/json' }, signal: controller.signal,
+          body: JSON.stringify({ ...fields, action, key }),
+        });
+        if (!response.ok) throw new Error(response.status === 429
+          ? 'אפשר לנסות שוב בעוד רגע.' : 'Xiaomi לא השלים את האימות. בדקו את הנתונים ונסו שוב.');
+        const result = await response.json();
+        if (controller.signal.aborted) return;
+        key = result.key;
+        signIn.hidden = true;
+        confirmation.hidden = result.state === 'connected';
+        captcha.hidden = result.state !== 'captcha';
+        if (result.state === 'captcha') captcha.src = result.image;
+        else captcha.removeAttribute('src');
+        if (result.state === 'connected') {
+          await showAccount();
+          void refreshCatalog();
+        } else {
+          status.textContent = result.state === 'captcha'
+            ? 'הקלידו את הקוד שבתמונה.' : 'הקלידו את קוד האימות ש־Xiaomi שלחה.';
+          confirmation.elements.code.focus();
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          cancelSignIn();
+          signIn.hidden = false;
+          status.textContent = error.message;
+        }
+      } finally {
+        login = undefined;
+        form.querySelector('button').disabled = false;
+        buttons.forEach(item => { item.disabled = false; });
+      }
+    });
+  }
   for (const [button, action] of [[preview, 'preview'], [enroll, 'import'], [sync, 'refresh']]) {
     button.addEventListener('click', async () => {
       if (task) return;

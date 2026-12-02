@@ -5,7 +5,8 @@ import { createDeviceService } from './device-service.mjs';
 import { cameraInventory } from './device-inventory.mjs';
 import { cameraCatalog } from './camera-catalog.mjs';
 import { dataDirectory } from './runtime-paths.mjs';
-import { runTool } from './device-tool.mjs';
+import { runTool, startTool } from './device-tool.mjs';
+import { cameraEnrollment } from './camera-enrollment.mjs';
 import { serveLiveSocket } from './live-socket.mjs';
 import { DeviceError } from './device-protocol.mts';
 import { liveNetworkCheck } from './live-network.mjs';
@@ -66,8 +67,28 @@ let catalog;
 let catalogTime = 0;
 let catalogRequest;
 let accountTask;
+const accountRefreshInterval = 15 * 60 * 1000;
 const nextAccountRequest = new Map();
 const accountOperations = new Map([['preview', 'xiaomiDiscovery'], ['import', 'xiaomiImport'], ['refresh', 'xiaomiRefresh']]);
+const enrollment = cameraEnrollment({ origin, send, start: startTool, busy: () => Boolean(accountTask), async changed() {
+  await catalogRequest?.catch(() => {});
+  catalogTime = 0;
+} });
+
+async function refreshImportedAccounts() {
+  if (accountTask || enrollment.active()) return;
+  accountTask = (async () => {
+    const status = JSON.parse(await runTool({}, 'xiaomiStatus', {}, AbortSignal.timeout(6000)));
+    if (status.accounts > 0 && Date.now() - Date.parse(status.lastRefresh) >= accountRefreshInterval) {
+      await runTool({}, 'xiaomiRefresh', {}, AbortSignal.timeout(32000));
+      await catalogRequest?.catch(() => {});
+      catalogTime = 0;
+    }
+  })();
+  try { await accountTask; }
+  catch { /* Keep the last account inventory after an unsuccessful background refresh. */ }
+  finally { accountTask = undefined; }
+}
 
 async function accountRequest(req, res, url) {
   if (url.search) return send(res, 400);
@@ -81,7 +102,7 @@ async function accountRequest(req, res, url) {
   if (req.method !== 'POST' || !operation) return send(res, 405);
   if (req.headers.origin !== origin || req.headers['x-camera-action'] !== 'xiaomi-account') return send(res, 403);
   if (req.headers['transfer-encoding'] || Number(req.headers['content-length'] || 0) !== 0) return send(res, 400);
-  if (accountTask || Date.now() < (nextAccountRequest.get(action) ?? 0)) return json({ error: 'cameraBusy' }, 429);
+  if (accountTask || enrollment.active() || Date.now() < (nextAccountRequest.get(action) ?? 0)) return json({ error: 'cameraBusy' }, 429);
   const controller = new AbortController();
   const disconnect = () => controller.abort();
   res.once('close', disconnect);
@@ -204,6 +225,7 @@ const server = createServer(async (req, res) => {
     const url = new URL(req.url, origin);
     const path = url.pathname;
     if (preflight && (req.method !== 'GET' || !['/health/live', '/health'].includes(path))) return send(res, 403);
+    if (path === '/api/xiaomi-account/signin') return await enrollment.handle(req, res, url);
     if (/^\/api\/xiaomi-account(?:\/(?:preview|import|refresh))?$/.test(path)) return await accountRequest(req, res, url);
     if (await deviceService.handle(req, res, url)) return;
     const presentation = /^\/api\/cameras\/([0-9a-f]{24})\/presentation$/.exec(path);
@@ -376,5 +398,10 @@ server.on('upgrade', async (req, socket, head) => {
   upstream.end();
 });
 
-managedShutdown(server, deviceService.drain);
+const accountRefresh = preflight ? null : setInterval(refreshImportedAccounts, accountRefreshInterval).unref();
+managedShutdown(server, async () => {
+  clearInterval(accountRefresh);
+  enrollment.stop();
+  await deviceService.drain();
+});
 server.listen(port, host, () => process.stdout.write('Camera Hub ' + origin + '/\n'));
