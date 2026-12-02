@@ -28,7 +28,8 @@ export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCa
         if (current?.id !== heartbeat[1]) return respond(res, 200, { state: 'ended', pilot: true });
         current.touched = performance.now();
       } else if (req.url !== '/status') return respond(res, 404);
-      return respond(res, 200, { state: current?.state ?? 'ready', pilot: true });
+      return respond(res, 200, { state: current?.state ?? 'ready', pilot: true,
+        ...(heartbeat && Number.isSafeInteger(current?.recoveryAt) && { recoveryAt: current.recoveryAt }) });
     }
     if (req.method !== 'POST' || !['/open', '/stop'].includes(req.url)) return respond(res, 404);
     const length = Number(req.headers['content-length']);
@@ -67,6 +68,10 @@ export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCa
           const terminal = result.reports.at(-1)?.status;
           session.state = session.stop.signal.aborted || !result.failure && result.nativeExit === 0 &&
             ['source-and-player-ended', 'window-closed', 'budget-exhausted'].includes(terminal) ? 'ended' : 'error';
+          if (session.state === 'error' && Number.isSafeInteger(result.recoveryAt) && result.recoveryAt > at &&
+              result.recoveryAt * 1000 < now() && ['producer-error', 'partial-coverage', 'unexpected-source-boundary'].includes(terminal)) {
+            session.recoveryAt = result.recoveryAt;
+          }
         } catch {
           session.state = session.stop.signal.aborted ? 'ended' : 'error';
         }

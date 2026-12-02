@@ -40,3 +40,29 @@ test('the broker requires an authenticated local owner and cancels only its sele
     assert.equal(launch.signal.aborted, true);
   } finally { await broker.stop(); }
 });
+
+test('a recovery time is available only to the authenticated owner of the failed generation', async () => {
+  const secret = 'b'.repeat(48);
+  const camera = 'device-' + 'c'.repeat(24);
+  const at = 1750000000;
+  const broker = archiveBroker({ secret, allowedCamera: async () => true,
+    async launch() { return { reports: [{ status: 'partial-coverage' }], nativeExit: 0, recoveryAt: at + 178 }; },
+  });
+  broker.server.listen(0, '127.0.0.1');
+  await once(broker.server, 'listening');
+  const url = 'http://127.0.0.1:' + broker.server.address().port;
+  function request(path, key = secret) {
+    return fetch(url + path, { method: path === '/open' ? 'POST' : 'GET',
+      headers: { Origin: cameraOrigin, 'X-HomeHub-Archive-Pair': key, 'Content-Type': 'application/json' },
+      ...(path === '/open' && { body: JSON.stringify({ camera, at }) }) });
+  }
+  try {
+    const opened = await request('/open');
+    assert.equal(opened.status, 202);
+    const { id } = await opened.json();
+    assert.deepEqual(await (await request('/status')).json(), { state: 'error', pilot: true });
+    assert.deepEqual(await (await request('/status?id=' + id)).json(), { state: 'error', pilot: true, recoveryAt: at + 178 });
+    assert.deepEqual(await (await request('/status?id=' + '0'.repeat(32))).json(), { state: 'ended', pilot: true });
+    assert.equal((await request('/status?id=' + id, 'a'.repeat(48))).status, 403);
+  } finally { await broker.stop(); }
+});

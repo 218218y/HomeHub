@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { setTimeout as wait } from 'node:timers/promises';
-import { nextRecording, openRecordingSession, openReviewLease, recordingMedia, sourceCompletion } from './recording-source.mjs';
+import { nextRecording, openRecordingSession, openReviewLease, recordingMedia, sourceCompletion, sourceRecoverySecond } from './recording-source.mjs';
 import { classifyGeneration } from './archive-playback.mjs';
 import { loopbackMedia } from './loopback-media.mjs';
 
@@ -182,4 +182,21 @@ test('continuation reuses one lease and refuses a stale successor before opening
     server.closeAllConnections();
   }
   assert.equal(session.leaseEnded, 'cancelled');
+});
+
+test('recovery offers only an absolute, bounded source time from the current stream receipt', () => {
+  const receipt = completeReceipt({ lastMs: 58494, reason: 'clipIncomplete',
+    epochs: [{ sourceMs: 19000, presentationMs: 21000 }] });
+  const outcome = { terminal: 'producer-error', producerError: 'clipIncomplete', streamError: 'producer-error',
+    inputBytes: 4000, receipt };
+  const context = { window: sampleWindow, outcome, timing: { sourceClockAbsolute: true } };
+  assert.equal(sourceRecoverySecond(context), sampleWindow.start + 58);
+  assert.equal(sourceRecoverySecond({ ...context, timing: {} }), undefined);
+  assert.equal(sourceRecoverySecond({ ...context, outcome: { ...outcome, receipt: null } }), undefined);
+  for (const change of [{ start: sampleWindow.start + 60 }, { lastMs: 60001 }, { speed: 4 },
+    { epochs: [{ sourceMs: 5400, presentationMs: 5200 }] }, { reason: 'finished' }]) {
+    assert.equal(sourceRecoverySecond({ ...context, outcome: { ...outcome, receipt: { ...receipt, ...change } } }), undefined);
+  }
+  assert.equal(sourceRecoverySecond({ ...context, window: { ...sampleWindow, offset: 20000 } }), undefined);
+  assert.equal(sourceRecoverySecond({ ...context, outcome: { ...outcome, streamError: 'truncated-frame' } }), undefined);
 });

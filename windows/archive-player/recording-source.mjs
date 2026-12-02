@@ -135,6 +135,23 @@ export function sourceCompletion(outcome, window) {
   return 'source-complete';
 }
 
+export function sourceRecoverySecond({ outcome, window, timing }) {
+  const { receipt, terminal, streamError, inputBytes, producerError } = outcome;
+  const validTerminal = (terminal === 'complete' && !streamError &&
+    receipt?.reason === (outcome.next === null ? 'finished' : 'continuation')) ||
+    (terminal === 'producer-error' && streamError === 'producer-error' &&
+      ['clipIncomplete', 'cameraUnavailable'].includes(producerError) && receipt?.reason === producerError);
+  // The receipt is for the source, not a claim about the last rendered frame.
+  if (!validTerminal || !timing.sourceClockAbsolute || !inputBytes || receipt?.start !== window.start ||
+      receipt.speed !== 1 || !Number.isSafeInteger(receipt.videoMs) || receipt.videoMs <= 0 ||
+      !Number.isSafeInteger(receipt.firstMs) || receipt.firstMs < window.offset ||
+      !Number.isSafeInteger(receipt.lastMs) || receipt.lastMs <= receipt.firstMs ||
+      receipt.lastMs >= (window.end - window.start) * 1000) return undefined;
+  const epochs = archiveEpochs(receipt);
+  if (!epochs || epochs.some(point => point.sourceMs >= (window.end - window.start) * 1000)) return undefined;
+  return window.start + Math.floor(receipt.lastMs / 1000);
+}
+
 export function nextRecording(outcome, window) {
   if (sourceCompletion(outcome, window) !== 'source-complete') return null;
   // The header is only an offer. The terminal may contradict it (e.g. a

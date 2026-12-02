@@ -34,6 +34,7 @@ export function ArchivePlayer({ review = false }: { review?: boolean }) {
         <label>קוד צימוד <input className="archive-native-pair" type="password" autoComplete="off" spellCheck={false} dir="ltr" /></label>
         <button type="button" className="button archive-native-open">פתח ב־VLC מקומי</button>
         <button type="button" className="button archive-native-return" hidden>חזור לנגן הדפדפן</button>
+        <button type="button" className="button archive-native-recover" hidden>נסה בדפדפן ליד נקודת העצירה</button>
         <p className="archive-native-status" role="status">יש להפעיל במחשב את רכיב VLC של HomeHub ולהדביק ממנו את קוד הצימוד.</p>
       </details>
       {review && <p id="review-message" role="status"></p>}

@@ -3,7 +3,7 @@ import { performance } from 'node:perf_hooks';
 import { Readable } from 'node:stream';
 import { finished, pipeline } from 'node:stream/promises';
 import { loopbackMedia } from './loopback-media.mjs';
-import { archiveEpochs, nextRecording, openRecordingSession, sourceCompletion } from './recording-source.mjs';
+import { archiveEpochs, nextRecording, openRecordingSession, sourceCompletion, sourceRecoverySecond } from './recording-source.mjs';
 
 function workerExit(child) {
   return new Promise(resolve => {
@@ -84,7 +84,7 @@ export function classifyGeneration(delivery, renderer, remuxExit, signalAborted)
 
 export async function playArchive(options) {
   const {
-    host, ffmpeg, port, at, channel, camera, container, budget, input, longToken, windows = 1, signal,
+    host, ffmpeg, port, at, channel, camera, container, budget, input, longToken, windows = 1, signal, includeRecovery = false,
   } = options;
   const abort = new AbortController();
   const active = AbortSignal.any([signal, abort.signal]);
@@ -162,6 +162,7 @@ export async function playArchive(options) {
         delivery.streamError = outcome.streamError ?? null;
         delivery.sourceFirstMs = outcome.receipt?.firstMs ?? null;
         delivery.sourceLastMs = outcome.receipt?.lastMs ?? null;
+        if (includeRecovery) current.recoveryAt = sourceRecoverySecond(archive);
         delivery.epochs = archiveEpochs(outcome.receipt);
         const audio = outcome.receipt?.audioAccounting;
         if (audio) {
@@ -272,5 +273,6 @@ export async function playArchive(options) {
     await playback?.close();
   }
   return { container, input, reports, nativeExit: nativeExit ?? null, forcedPlayer,
-    cameraLeaseEnded: playback?.leaseEnded ?? null, failure: failure ?? null };
+    cameraLeaseEnded: playback?.leaseEnded ?? null, failure: failure ?? null,
+    ...(includeRecovery && Number.isSafeInteger(generation?.recoveryAt) && { recoveryAt: generation.recoveryAt }) };
 }
