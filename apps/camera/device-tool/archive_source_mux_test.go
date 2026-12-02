@@ -109,3 +109,18 @@ func TestSourceArchiveMuxNeverExtendsAnIsolatedPictureToTheRequestedEnd(t *testi
 		t.Fatalf("bad PTS was used or a single sample was extended: %+v", video)
 	}
 }
+
+func TestArchiveAudioAccountingDistinguishesOverlapsFromLostSamples(t *testing.T) {
+	account := &archiveAudioAccounting{}
+	mux := sourceArchiveMux{originMs: 1000, audioAccount: account}
+	var output archiveFragments
+	var timing archiveTrackTiming
+	for _, pts := range []int64{990, 1000, 1039, 1078, 1140} {
+		mux.audio(&output, 1, pts, 320, 8000, []byte{1}, &timing)
+	}
+	if account.InputSamples != 1600 || account.WrittenSamples != 960 || account.BeforeOriginSamples != 320 ||
+		account.OverlapDroppedSamples != 320 || account.OverlapTicks != 16 || account.QuantizedShiftTicks != 8 ||
+		account.GapTicks != 480 || account.Rate != 8000 {
+		t.Fatalf("unexpected audio accounting: %+v", account)
+	}
+}

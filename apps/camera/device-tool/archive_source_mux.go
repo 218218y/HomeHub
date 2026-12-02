@@ -23,6 +23,7 @@ type sourceArchiveMux struct {
 	replayG711    bool
 	keepCoTimed   bool
 	coTimed       bool
+	audioAccount  *archiveAudioAccounting
 }
 
 type sourceVideoSample struct {
@@ -123,9 +124,24 @@ func (m *sourceArchiveMux) audio(out mediaOutput, id uint32, pts int64, samples,
 }
 
 func (m *sourceArchiveMux) audioPacket(out mediaOutput, id uint32, pts int64, samples, sampleRate uint32, track *archiveTrackTiming, encode func(uint64) []byte) {
+	account := m.audioAccount
+	if account != nil {
+		account.InputPackets++
+		account.InputSamples += uint64(samples)
+	}
 	if pts < m.originMs || sampleRate == 0 || samples == 0 {
 		m.audioDrops++
+		if account != nil {
+			if pts < m.originMs {
+				account.BeforeOriginSamples += uint64(samples)
+			} else {
+				account.InvalidClockSamples += uint64(samples)
+			}
+		}
 		return
+	}
+	if account != nil {
+		account.Rate = sampleRate
 	}
 	start := uint64(pts-m.originMs) * uint64(sampleRate) / 1000
 	if start < m.audioEnd {
@@ -133,14 +149,32 @@ func (m *sourceArchiveMux) audioPacket(out mediaOutput, id uint32, pts int64, sa
 		// A larger overlap is ambiguous and must not shift the remaining audio.
 		if m.audioEnd-start > uint64(sampleRate+999)/1000 {
 			m.audioDrops++
+			if account != nil {
+				account.OverlapDroppedPackets++
+				account.OverlapDroppedSamples += uint64(samples)
+				account.OverlapTicks += min(m.audioEnd-start, uint64(samples))
+			}
 			return
+		}
+		if account != nil {
+			account.QuantizedShiftTicks += m.audioEnd - start
 		}
 		start = m.audioEnd
 	}
 	data := encode(m.audioTicks)
 	if len(data) == 0 {
 		m.audioDrops++
+		if account != nil {
+			account.EncodeFailureSamples += uint64(samples)
+		}
 		return
+	}
+	if account != nil {
+		if m.audioEnd != 0 {
+			account.GapTicks += start - m.audioEnd
+		}
+		account.WrittenPackets++
+		account.WrittenSamples += uint64(samples)
 	}
 	payload := m.fragment(out, id, 2, samples, uint32(iso.SampleAudio), start, 0, data)
 	track.observe(payload, 2, sampleRate)

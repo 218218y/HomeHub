@@ -113,6 +113,7 @@ func replayArchiveFiles(input, directory string) (failure error) {
 			if mux := v.replay.recording.mux.source; mux != nil {
 				mux.normalizeFLAC, mux.keepCoTimed = v.NormalizeFLAC, v.KeepCoTimed
 				mux.replayG711 = v.KeepG711
+				mux.audioAccount = &archiveAudioAccounting{}
 			}
 			v.input = newArchiveReplayInput()
 			v.replay.recording.mux.observeInput = v.input.observe
@@ -165,6 +166,7 @@ func replayArchiveFiles(input, directory string) (failure error) {
 		Bytes    int                       `json:"bytes"`
 		Timing   labMuxResult              `json:"mux"`
 		MuxInput archiveReplayInputSummary `json:"muxInput"`
+		Audio    *archiveAudioAccounting   `json:"audioAccounting,omitempty"`
 	}
 	result := struct {
 		InputSHA256 string                    `json:"inputSha256"`
@@ -179,7 +181,11 @@ func replayArchiveFiles(input, directory string) (failure error) {
 	result.RawInput = rawInput.summary()
 	for _, v := range variants {
 		stats := v.replay.finish()
-		result.Outputs = append(result.Outputs, output{v.Name, v.file.format, hex.EncodeToString(v.file.hash.Sum(nil)), v.file.bytes, stats, v.input.summary()})
+		var audio *archiveAudioAccounting
+		if mux := v.replay.recording.mux.source; mux != nil {
+			audio = mux.audioAccount
+		}
+		result.Outputs = append(result.Outputs, output{v.Name, v.file.format, hex.EncodeToString(v.file.hash.Sum(nil)), v.file.bytes, stats, v.input.summary(), audio})
 	}
 	var closeFailures error
 	for _, f := range files {

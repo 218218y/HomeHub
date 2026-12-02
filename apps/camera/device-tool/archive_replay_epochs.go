@@ -15,17 +15,19 @@ import (
 const archiveEpochReplayLimit = 16
 
 type archiveEpochReceipt struct {
-	File            string           `json:"file"`
-	SHA256          string           `json:"sha256"`
-	SourceStartMs   int64            `json:"sourceStartMs"`
-	SourceLastMs    int64            `json:"sourceLastMs"`
-	MediaOriginMs   int64            `json:"mediaOriginMs"`
-	VideoBackstepMs int64            `json:"videoBackstepMs,omitempty"`
-	AudioBackstepMs int64            `json:"audioBackstepMs,omitempty"`
-	Video           labDecodeReceipt `json:"video"`
-	Audio           labDecodeReceipt `json:"audio"`
-	AudioDrops      uint32           `json:"audioDrops"`
-	LateVideo       uint32           `json:"lateVideo"`
+	File                 string                  `json:"file"`
+	SHA256               string                  `json:"sha256"`
+	SourceStartMs        int64                   `json:"sourceStartMs"`
+	SourceLastMs         int64                   `json:"sourceLastMs"`
+	MediaOriginMs        int64                   `json:"mediaOriginMs"`
+	VideoBackstepMs      int64                   `json:"videoBackstepMs,omitempty"`
+	AudioBackstepMs      int64                   `json:"audioBackstepMs,omitempty"`
+	Video                labDecodeReceipt        `json:"video"`
+	Audio                labDecodeReceipt        `json:"audio"`
+	AudioDrops           uint32                  `json:"audioDrops"`
+	LateVideo            uint32                  `json:"lateVideo"`
+	AudioAccounting      *archiveAudioAccounting `json:"audioAccounting"`
+	UnconfirmedBacksteps int                     `json:"unconfirmedBacksteps"`
 }
 
 type archiveEpochReplay struct {
@@ -39,6 +41,7 @@ type archiveEpochReplay struct {
 	firstAudio           *stream.Frame
 	pendingAudio         *stream.Frame
 	pendingAudioBackstep int64
+	lookahead            archiveClockLookahead
 }
 
 func (r *archiveEpochReplay) begin(video *stream.Frame, videoBackstep int64) error {
@@ -56,7 +59,9 @@ func (r *archiveEpochReplay) begin(video *stream.Frame, videoBackstep int64) err
 		MediaOriginMs:   video.PTS - r.origin,
 		VideoBackstepMs: videoBackstep, AudioBackstepMs: r.pendingAudioBackstep,
 	}
-	r.mux = sessionMux{needKey: true, source: &sourceArchiveMux{keepCoTimed: true, normalizeFLAC: true}}
+	r.mux = sessionMux{needKey: true, source: &sourceArchiveMux{
+		keepCoTimed: true, normalizeFLAC: true, audioAccount: &archiveAudioAccounting{},
+	}}
 	audio := r.pendingAudio
 	if audio == nil {
 		audio = r.firstAudio
@@ -97,6 +102,7 @@ func (r *archiveEpochReplay) finish() error {
 		r.current.SHA256 = hex.EncodeToString(r.file.hash.Sum(nil))
 		r.current.Video, r.current.Audio = r.mux.videoTiming.labReceipt(), r.mux.audioTiming.labReceipt()
 		r.current.AudioDrops, r.current.LateVideo = r.mux.source.audioDrops, r.mux.source.lateVideo
+		r.current.AudioAccounting = r.mux.source.audioAccount
 		r.reports = append(r.reports, r.current)
 	}
 	r.file = nil
@@ -113,14 +119,7 @@ func archiveReplayIDR(frame *stream.Frame) bool {
 
 func (r *archiveEpochReplay) pairedReset(frame *stream.Frame) bool {
 	audio := r.pendingAudio
-	if !r.video.valid || frame.Sequence-r.video.sequence != 1 || frame.PTS >= r.video.pts ||
-		audio == nil || r.pendingAudioBackstep >= 0 || audio.SampleRate <= 0 || !archiveReplayIDR(frame) {
-		return false
-	}
-	// Require independent wire continuity on each track and the new IDR
-	// within one audio packet's duration of the new audio timestamp.
-	duration := int64(archiveAudioSamples(audio)) * 1000 / int64(audio.SampleRate)
-	return duration > 0 && frame.PTS-audio.PTS >= -duration && frame.PTS-audio.PTS <= duration
+	return archiveVideoBackstep(r.video, frame) && r.pendingAudioBackstep < 0 && archivePairedOnset(frame, audio)
 }
 
 func (r *archiveEpochReplay) feed(frame *stream.Frame) error {
@@ -162,6 +161,60 @@ func (r *archiveEpochReplay) feed(frame *stream.Frame) error {
 	return r.file.err
 }
 
+func (r *archiveEpochReplay) feedAt(frame *stream.Frame, arrivalMS int64) error {
+	if r.lookahead.active() {
+		switch r.lookahead.observe(frame, arrivalMS) {
+		case archiveClockPending:
+			return nil
+		case archiveClockPaired:
+			// Old audio may have arrived after the new IDR. Send it to the
+			// preceding epoch before committing either track's new onset.
+			held := r.lookahead.take()
+			for _, older := range held[1:] {
+				if older.Kind == stream.KindAudio {
+					if err := r.feed(older); err != nil {
+						return err
+					}
+				}
+			}
+			if err := r.feed(frame); err != nil {
+				return err
+			}
+			for _, newer := range held {
+				if newer.Kind == stream.KindVideo {
+					if err := r.feed(newer); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		case archiveClockAmbiguous:
+			if err := r.flushLookahead(); err != nil {
+				return err
+			}
+		}
+	}
+	if r.file != nil && frame.Kind == stream.KindVideo && archiveVideoBackstep(r.video, frame) &&
+		!r.pairedReset(frame) && r.audio.valid {
+		if r.lookahead.begin(frame, r.audio, arrivalMS) {
+			return nil
+		}
+	}
+	return r.feed(frame)
+}
+
+func (r *archiveEpochReplay) flushLookahead() error {
+	if r.lookahead.active() {
+		r.current.UnconfirmedBacksteps++
+	}
+	for _, frame := range r.lookahead.take() {
+		if err := r.feed(frame); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func replayArchiveEpochs(input, directory string) error {
 	if !filepath.IsAbs(input) || !filepath.IsAbs(directory) || filepath.Dir(input) != directory {
 		return errors.New("epoch replay requires a local capture directory")
@@ -179,9 +232,12 @@ func replayArchiveEpochs(input, directory string) error {
 	if err != nil {
 		return err
 	}
-	digest, err := readArchiveCapture(input, func([]recordings.Clip) error { return nil }, func(frame *stream.Frame, _ int64) error {
-		return replay.feed(frame)
+	digest, err := readArchiveCapture(input, func([]recordings.Clip) error { return nil }, func(frame *stream.Frame, arrived int64) error {
+		return replay.feedAt(frame, arrived)
 	})
+	if err == nil {
+		err = replay.flushLookahead()
+	}
 	if err == nil && digest != verified {
 		err = errors.New("capture changed between validation and epoch replay")
 	}

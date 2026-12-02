@@ -29,24 +29,47 @@ func TestEpochReplayRetainsAudioOnsetAndAudioTrackFromLateDiscovery(t *testing.T
 	earlierAudio := *audio
 	earlierAudio.PTS, earlierAudio.Sequence = start+1, 3
 
-	r := archiveEpochReplay{directory: t.TempDir(), origin: start, firstAudio: audio}
-	for _, frame := range []*stream.Frame{
-		video(start, 1), audio, video(start+50, 2), &secondAudio, &earlierAudio, video(start+10, 3),
+	idr := video(start+10, 3)
+	for name, tail := range map[string][]*stream.Frame{
+		"audio-first": {&earlierAudio, idr},
+		"video-first": {idr, &earlierAudio},
 	} {
-		if err := r.feed(frame); err != nil {
-			t.Fatal(err)
-		}
+		t.Run(name, func(t *testing.T) {
+			r := archiveEpochReplay{directory: t.TempDir(), origin: start, firstAudio: audio}
+			frames := append([]*stream.Frame{video(start, 1), audio, video(start+50, 2), &secondAudio}, tail...)
+			for i, frame := range frames {
+				if err := r.feedAt(frame, int64(i*5)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if r.mux.audioTiming.FirstTick != 0 || r.current.MediaOriginMs != 1 {
+				t.Fatalf("the second epoch lost its leading audio or shifted its source: %+v", r.current)
+			}
+			if err := r.finish(); err != nil {
+				t.Fatal(err)
+			}
+			if len(r.reports) != 2 || r.reports[0].Audio.AcceptedSamples != 2 || r.reports[0].Video.AcceptedSamples != 2 ||
+				r.reports[1].Audio.AcceptedSamples != 1 || r.reports[1].Video.AcceptedSamples != 1 ||
+				r.reports[1].SourceStartMs != 10 || r.reports[1].SourceLastMs != 10 {
+				t.Fatalf("unexpected replay receipts: %+v", r.reports)
+			}
+		})
 	}
-	if r.mux.audioTiming.FirstTick != 0 || r.current.MediaOriginMs != 1 {
-		t.Fatalf("the second epoch lost its leading audio or shifted its source: %+v", r.current)
+}
+
+func TestArchiveClockLookaheadLimitsAndSequenceWrap(t *testing.T) {
+	video := &stream.Frame{Kind: stream.KindVideo, PTS: 1000, Sequence: 42}
+	audio := &stream.Frame{Kind: stream.KindAudio, PTS: 1010, Sequence: 0, SampleRate: 8000,
+		Codec: stream.CodecPCMA, Data: make([]byte, 320)}
+	var lookahead archiveClockLookahead
+	lookahead.begin(video, videoCursor{valid: true, pts: 1100, sequence: ^uint32(0)}, 100)
+	if lookahead.observe(audio, 260) != archiveClockPaired || lookahead.observe(audio, 261) != archiveClockAmbiguous {
+		t.Fatal("the sequence wrap or elapsed-time limit was not respected")
 	}
-	if err := r.finish(); err != nil {
-		t.Fatal(err)
-	}
-	if len(r.reports) != 2 || r.reports[0].Audio.AcceptedSamples != 2 || r.reports[0].Video.AcceptedSamples != 2 ||
-		r.reports[1].Audio.AcceptedSamples != 1 || r.reports[1].Video.AcceptedSamples != 1 ||
-		r.reports[1].SourceStartMs != 10 || r.reports[1].SourceLastMs != 10 {
-		t.Fatalf("unexpected replay receipts: %+v", r.reports)
+	missing := *audio
+	missing.Sequence = 1
+	if lookahead.observe(&missing, 120) != archiveClockAmbiguous {
+		t.Fatal("should not confirm a reset across an unexplained sequence gap")
 	}
 }
 
