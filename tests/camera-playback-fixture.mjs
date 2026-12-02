@@ -195,6 +195,19 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds) {
   assert.equal(recovered.totals.freezeCount, 1);
   assert.ok(recovered.totals.watchMs > 0 && recovered.totals.freezeMs > 0);
   await page.locator('.view-settings summary').click();
+  await action(tile, 'sound').click();
+  assert.equal(await steady.evaluate(video => video.muted), false);
+  await action(peer, 'sound').click();
+  assert.equal(await steady.evaluate(video => video.muted), true);
+  const playingSound = await peer.locator('video').elementHandle();
+  assert.equal(await playingSound.evaluate(video => video.muted), false);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+  await page.waitForFunction(() => window.fixtureSessions.every(session => session.closed));
+  assert.equal(await page.locator('.camera-card video').count(), 0);
+  assert.equal(await playingSound.evaluate(video => video.paused && !video.srcObject), true);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await Promise.all(allIds.map(key => live(key, key === peerId ? 'go2rtc' : 'xiaomi')));
+  assert.equal(await peer.locator('video').evaluate(video => video.muted), true);
   // Leave the streams active: the caller tests the recordings navigation.
 
 }
