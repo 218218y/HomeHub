@@ -42,6 +42,8 @@ export function archiveOutput(res, headers, framed, receipt) {
       const fields = line.split('\t');
       const absoluteClock = fields.length >= 3 && fields.at(-1) === 'source-clock-absolute';
       if (absoluteClock) fields.pop();
+      const nativeWindow = absoluteClock && fields.at(-1) === 'native-window';
+      if (nativeWindow) fields.pop();
       const [type, firstFrame = '0', declaredEnd, speed] = fields;
       if (!videoType.test(type) || res.headersSent) throw new DeviceError('clipIncomplete');
       format = type;
@@ -50,6 +52,8 @@ export function archiveOutput(res, headers, framed, receipt) {
       const endType = declaredEnd === undefined ? 'absent'
         : /^\d{1,10}$/.test(declaredEnd) && run && declared >= run.clipEnd && declared <= run.end ? 'valid' : 'invalid';
       const runEnd = endType === 'valid' ? declared : null;
+      const nativeBorders = trace && framed && nativeWindow && run && runEnd > run.clipEnd
+        ? run.following.filter(clip => clip.start < runEnd).map(clip => clip.start - run.clip.start) : [];
       const decision = !framed ? { reason: 'unframed' }
         : type === 'video/mp4' ? { reason: 'whole-file' }
           : planWindow?.(runEnd, endType) ?? { reason: 'not-requested' };
@@ -63,6 +67,7 @@ export function archiveOutput(res, headers, framed, receipt) {
         ...(/^(4|16)$/.test(speed) ? { 'X-Camera-Media-Speed': speed } : {}),
         ...(runEnd ? { 'X-Camera-Run-End': String(runEnd) } : {}),
         ...(absoluteClock ? { 'X-Camera-Source-Clock': 'absolute' } : {}),
+        ...(nativeBorders.length ? { 'X-Camera-Native-Borders': nativeBorders.join(',') } : {}),
         ...(diagnostic ? { 'X-Camera-Archive-Decision': diagnostic } : {}),
         ...(window ? { 'X-Camera-Next-Window': (window.provisional ? '2:' : '1:') + window.start + ':' + window.duration } : {}) };
       res.writeHead(200, framed ? { ...timing, 'Content-Type': 'application/octet-stream', 'X-Camera-Video-Type': type }

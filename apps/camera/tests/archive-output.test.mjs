@@ -56,6 +56,20 @@ test('framed archive output continues when uncork already drained a large packet
   assert.equal((await response.arrayBuffer()).byteLength, sizes.reduce((total, size) => total + size + 5, 5));
 });
 
+test('native window reports only interior catalogue borders on an opted-in diagnostic stream', () => {
+  const ordered = [{ start: 60, duration: 60 }, { start: 120, duration: 60 }, { start: 180, duration: 60 }];
+  const run = archiveRun({ ordered }, ordered[0]);
+  for (const traced of [false, true]) {
+    const response = { writeHead(_status, headers) { this.headers = headers; }, flushHeaders() {} };
+    archiveOutput(response, {}, true, false).format('video/mp4; codecs="avc1.42E01E"\t0\t180\tnative-window\tsource-clock-absolute', {
+      run, trace: traced ? { started: performance.now() } : undefined,
+    });
+    assert.equal(response.headers['X-Camera-Run-End'], '180');
+    assert.equal(response.headers['X-Camera-Source-Clock'], 'absolute');
+    assert.equal(response.headers['X-Camera-Native-Borders'], traced ? '60' : undefined);
+  }
+});
+
 test('a slow HTTP reader applies backpressure and disconnect settles the pending write', async t => {
   const writing = Promise.withResolvers();
   const settled = Promise.withResolvers();

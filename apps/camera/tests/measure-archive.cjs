@@ -157,15 +157,19 @@ async function measure() {
           select.dispatchEvent(new Event('change'));
           const values = window.archiveMeasurement = { entered, firstFrameMs: null, presented: 0, largestFrameGapMs: 0,
             sources: 0, mediaSeconds: 0, mappedFrames: 0, droppedFrames: 0, waits: 0, waitMs: 0, waitingSince: null,
-            boundaries: [], decisions: {}, mediaTimings: [], deliveredBytes: 0, unverifiedJumpSeconds: 0 };
+            boundaries: [], nativeBoundaries: [], decisions: {}, mediaTimings: [], deliveredBytes: 0, unverifiedJumpSeconds: 0 };
           let source, previous, lastFrame, lastPresentation, previousDrops = 0, callback, sourceSpeed, displayedWindow, windows = [];
+          let nativeBorders = [];
           video.addEventListener('homehub-archive-measurement', ({ detail }) => {
             if (detail.stage === 'source') {
               windows = [];
+              nativeBorders = [];
               sourceSpeed = detail.speed;
               displayedWindow = undefined;
             } else if (detail.stage === 'append') {
               windows.push({ from: detail.from });
+            } else if (detail.stage === 'native-borders') {
+              nativeBorders.push(...detail.borders);
             } else if (detail.stage === 'bytes') {
               values.deliveredBytes += detail.bytes;
             } else if (detail.stage === 'timing') {
@@ -221,6 +225,15 @@ async function measure() {
               values.mappedFrames++;
               if (previous !== undefined) {
                 const advance = Math.max(0, meta.mediaTime - previous) * sourceSpeed;
+                if (lastFrame !== undefined && advance > 0 && advance <= 0.3) {
+                  let crossings = 0;
+                  nativeBorders = nativeBorders.filter(border => {
+                    if (border > meta.mediaTime) return true;
+                    if (border > previous) crossings++;
+                    return false;
+                  });
+                  if (crossings === 1) values.nativeBoundaries.push(now - lastFrame);
+                }
                 if (sourceSpeed === 1 && video.playbackRate <= 1 && advance > 0.3) values.unverifiedJumpSeconds += advance;
                 else values.mediaSeconds += advance;
               }
@@ -255,13 +268,18 @@ async function measure() {
       const result = stats.presented > 1;
       allPassed &&= result;
       const effectiveRate = stats.mappedFrames > 1 ? stats.mediaSeconds / (stats.elapsedMs / 1000) : null;
-      const { boundaries, ...presentation } = stats;
+      const { boundaries, nativeBoundaries, ...presentation } = stats;
       const freeze = boundaries.sort((left, right) => left - right);
-      const percentile = p => freeze.length ? freeze[Math.ceil(freeze.length * p) - 1] : null;
+      const nativeFreeze = nativeBoundaries.sort((left, right) => left - right);
+      const allFreeze = [...freeze, ...nativeFreeze].sort((left, right) => left - right);
+      const percentile = (measurements, p) => measurements.length ? measurements[Math.ceil(measurements.length * p) - 1] : null;
       report = { run: index === 0 ? 'primary' : 'comparison',
         result: result ? 'SMOKE_PASS' : 'SMOKE_FAIL', model: values.model ?? null, sampleSeconds: seconds,
         requestedRate: rate, ...presentation, effectiveRate, windowsRequested: windows, sessionRequests, rollingOffers,
-        displayedJoins: freeze.length, boundaryFreezeMs: { p50: percentile(0.5), p95: percentile(0.95), max: percentile(1) },
+        displayedJoins: freeze.length, boundaryFreezeMs: { p50: percentile(freeze, 0.5), p95: percentile(freeze, 0.95), max: percentile(freeze, 1) },
+        displayedNativeBorders: nativeFreeze.length,
+        nativeBoundaryFreezeMs: { p95: percentile(nativeFreeze, 0.95), max: percentile(nativeFreeze, 1) },
+        displayedBoundaries: allFreeze.length, displayFreezeMs: { p95: percentile(allFreeze, 0.95), max: percentile(allFreeze, 1) },
         serverDecisions: offers, catalogues, timings, completedResponseBytes, httpFailures: failures };
     } finally {
       await browser.close();
@@ -269,8 +287,9 @@ async function measure() {
     const cleanedUp = await idle(origin);
     const continuity = values.qualification && rate === 1 ? {
       minimumDuration: report.sampleSeconds >= 600,
-      displayedJoins: report.displayedJoins >= 10,
-      frameGap: report.displayedJoins >= 10 && report.boundaryFreezeMs.p95 <= 250 && report.boundaryFreezeMs.max <= 750,
+      displayedBoundaries: report.displayedBoundaries >= 10 && report.sources === 1,
+      frameGap: report.displayedBoundaries >= 10 && report.displayFreezeMs.p95 <= 250 && report.displayFreezeMs.max <= 750,
+      noTerminalStall: report.terminalFrameGapMs !== null && report.terminalFrameGapMs <= 750,
       effectiveRate: report.effectiveRate >= 0.95,
       sourceClock: report.mediaTimings.length > 0 && report.mediaTimings.every(timing =>
         timing.sourceClock?.absolute && !timing.compressedMs && !timing.segmentShiftMs && !timing.sourceClock.lateVideo),

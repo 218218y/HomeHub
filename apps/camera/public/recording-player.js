@@ -545,6 +545,7 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
         const framed = Boolean(response.headers.get('X-Camera-Video-Type'));
         const type = response.headers.get('X-Camera-Video-Type') || response.headers.get('Content-Type');
         const declaredEnd = Number(response.headers.get('X-Camera-Run-End'));
+        const nativeBorders = diagnostic && response.headers.get('X-Camera-Native-Borders');
         const windowEnd = Number.isSafeInteger(declaredEnd) && declaredEnd > batch.start + batch.duration &&
           declaredEnd - batch.start <= 300 ? declaredEnd : batch.start + batch.duration;
         // Work in offsets from the first selected clip, before applying the
@@ -660,6 +661,14 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
           if (!appendStarted) {
             appendStarted = true;
             diagnostic?.('append', { from: initial ? 0 : newOrigin });
+            if (batchSpeed === 1 && /^[1-9]\d{0,2}(,[1-9]\d{0,2}){0,298}$/.test(nativeBorders)) {
+              const from = initial ? 0 : newOrigin;
+              const offsets = nativeBorders.split(',').map(Number);
+              if (offsets.every((value, index) => value > (offsets[index - 1] ?? batchOffset) &&
+                  value < windowEnd - batch.start)) {
+                diagnostic('native-borders', { borders: offsets.map(value => from + value - batchOffset) });
+              }
+            }
           }
           if (receivedAt === undefined && video.buffered.length) {
             receivedStart = video.buffered.end(0);

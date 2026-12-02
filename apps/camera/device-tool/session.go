@@ -35,6 +35,7 @@ type sessionCommand struct {
 	RateProbe         bool              `json:"rateProbe,omitempty"`
 	HLC7OpenEnded     bool              `json:"hlc7OpenEnded,omitempty"`
 	HLC7StayInArchive bool              `json:"hlc7StayInArchive,omitempty"`
+	NativeWindow      bool              `json:"nativeWindow,omitempty"`
 	SourceClock       bool              `json:"sourceClock,omitempty"`
 	ID                uint32            `json:"id"`
 	Operation         string            `json:"operation"`
@@ -77,6 +78,7 @@ type sessionMux struct {
 	audioTime          uint32
 	needKey            bool
 	runEnd             int64
+	nativeWindow       bool
 	fast               fastVideo
 	videoTiming        archiveTrackTiming
 	audioTiming        archiveTrackTiming
@@ -168,6 +170,9 @@ func (m *sessionMux) feed(w mediaOutput, id uint32, frame *stream.Frame, pts int
 				m.fast.origin = pts
 			}
 			if m.source != nil && m.source.absolute {
+				if m.nativeWindow {
+					typeLine += "\tnative-window"
+				}
 				typeLine += "\tsource-clock-absolute"
 			}
 		}
@@ -305,6 +310,7 @@ type sessionRecording struct {
 	queuedBytes  int
 	origin       int64
 	following    []recordings.Clip
+	native       nativeArchiveWindow
 	runEnd       int64
 	segmentShift int64
 	seek         archiveSeek
@@ -460,6 +466,9 @@ func (r *sessionRecording) accept(out mediaOutput, frame *stream.Frame) (boundar
 		if r.mux.fast.rate > 1 {
 			return false
 		}
+		if r.mux.nativeWindow && len(r.following) != 0 && r.native.stageAudio(frame, r.following[0].Start*1000) {
+			return false
+		}
 		pts := frame.PTS
 		if pts >= epochMillis {
 			pts -= r.clock.begin
@@ -518,6 +527,12 @@ func (r *sessionRecording) accept(out mediaOutput, frame *stream.Frame) (boundar
 		if !belongs || pts+1000 < previous {
 			if next, ok := r.advance(frame, previous); ok {
 				pts, belongs = next, true
+				if r.mux.nativeWindow {
+					pending := r.native.takeAudio()
+					for _, audio := range pending {
+						r.accept(out, audio)
+					}
+				}
 			} else {
 				r.flushVideo(out)
 				return true
@@ -543,6 +558,7 @@ func (r *sessionRecording) accept(out mediaOutput, frame *stream.Frame) (boundar
 		if !frame.Keyframe {
 			return false
 		}
+		r.native.activate(r, frame.PTS)
 		r.firstVideoAt = time.Now()
 	}
 	r.queued = append(r.queued, timedFrame{frame, pts})
@@ -822,6 +838,9 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 		}
 		if model == "isa.camera.hlc7" && !policy.OpenEnded && len(cmd.Following) > 0 {
 			current.nextClip = cmd.Following[0].Start
+			if review && channel == 0 && !policy.StayInArchive && duration == cmd.Duration {
+				current.native.following = planNativeArchiveWindow(cmd, time.Now())
+			}
 		} else {
 			current.setFollowing(cmd.Following)
 		}
