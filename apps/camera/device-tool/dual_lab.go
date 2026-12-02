@@ -15,7 +15,8 @@ const dualLabModel = "mxiang.camera.c500os"
 
 func validDualLab(req request, enabled string) bool {
 	return enabled == "1" && req.Model == dualLabModel && (req.Lens == "0" || req.Lens == "1") &&
-		!req.Managed && !req.Review && !req.Single && req.Direction == "" && req.Connect == ""
+		!req.Managed && !req.Review && !req.Single && req.Direction == "" && req.Connect == "" &&
+		(req.DualWindowMS == 0 || (req.DualWindowMS >= 2000 && req.DualWindowMS <= 30000))
 }
 
 func otherDualLens(lens string) string {
@@ -38,6 +39,7 @@ type dualObservation struct {
 	VideoSpanMs    int64  `json:"videoSpanMs"`
 	FirstKeyframe  *int64 `json:"firstKeyframeMs"`
 	ReadTerminated bool   `json:"readTerminated"`
+	ElapsedMS      int64  `json:"elapsedMs"`
 }
 
 type dualLabReport struct {
@@ -50,10 +52,11 @@ type dualLabReport struct {
 	Shared      *[2]dualObservation `json:"duringShared,omitempty"`
 	Remaining   *dualObservation    `json:"afterDetach,omitempty"`
 	Reattached  *[2]dualObservation `json:"afterReattach,omitempty"`
+	WindowMS    int64               `json:"windowMs"`
+	Result      string              `json:"result"`
 }
 
-func observeDualLens(ctx context.Context, lens string, read func(context.Context) (*stream.Frame, error)) dualObservation {
-	const window = 2 * time.Second
+func observeDualLens(ctx context.Context, lens string, read func(context.Context) (*stream.Frame, error), window time.Duration) dualObservation {
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, window)
 	defer cancel()
@@ -80,18 +83,44 @@ func observeDualLens(ctx context.Context, lens string, read func(context.Context
 			result.AudioFrames++
 		}
 	}
+	result.ElapsedMS = time.Since(start).Milliseconds()
 	return result
 }
 
-func observeDualPair(ctx context.Context, firstLens string, first, second *stream.Session) [2]dualObservation {
+func observeDualPair(ctx context.Context, firstLens string, first, second *stream.Session, window time.Duration) [2]dualObservation {
 	other := make(chan dualObservation, 1)
-	go func() { other <- observeDualLens(ctx, otherDualLens(firstLens), second.ReadContext) }()
-	primary := observeDualLens(ctx, firstLens, first.ReadContext)
+	go func() { other <- observeDualLens(ctx, otherDualLens(firstLens), second.ReadContext, window) }()
+	primary := observeDualLens(ctx, firstLens, first.ReadContext, window)
 	return [2]dualObservation{primary, <-other}
 }
 
+func dualResult(report dualLabReport) string {
+	if report.Shared == nil || report.Remaining == nil || report.Reattached == nil ||
+		(!report.EarlyAttach && report.Initial == nil) {
+		return "incomplete"
+	}
+	observations := []dualObservation{
+		report.Shared[0], report.Shared[1], *report.Remaining, report.Reattached[0], report.Reattached[1],
+	}
+	if report.Initial != nil {
+		observations = append(observations, *report.Initial)
+	}
+	result := "mediaProgress"
+	for _, observed := range observations {
+		if observed.ReadTerminated || observed.VideoFrames < 2 || observed.VideoSpanMs <= 0 {
+			return "incomplete"
+		}
+		if observed.FirstKeyframe == nil {
+			result = "keyframeMissing"
+		}
+	}
+	return result
+}
+
 func runDualLab(ctx context.Context, req request, base miss.Config) (dualLabReport, error) {
-	report := dualLabReport{Version: 1, Model: dualLabModel, FirstLens: req.Lens, EarlyAttach: req.DualEarly}
+	window := time.Duration(max(2000, req.DualWindowMS)) * time.Millisecond
+	report := dualLabReport{Version: 2, Model: dualLabModel, FirstLens: req.Lens, EarlyAttach: req.DualEarly,
+		WindowMS: window.Milliseconds(), Result: "incomplete"}
 	config := stream.Config{Host: base.Host, Model: base.Model, Transport: "tcp", Quality: "hd", Audio: true,
 		Channel: req.Lens, DevicePublic: base.DevicePublic, ClientPublic: base.ClientPublic,
 		ClientPrivate: base.ClientPrivate, Sign: base.Sign}
@@ -103,12 +132,12 @@ func runDualLab(ctx context.Context, req request, base miss.Config) (dualLabRepo
 	defer first.Close()
 	report.Transport = first.Protocol
 	if !req.DualEarly {
-		initial := observeDualLens(ctx, req.Lens, first.ReadContext)
+		initial := observeDualLens(ctx, req.Lens, first.ReadContext, window)
 		report.Initial = &initial
 	}
 	peer := config
 	peer.Channel = otherDualLens(req.Lens)
-	second, reused, err := pool.Attach(req.DID, peer)
+	second, reused, err := pool.AttachContext(ctx, req.DID, peer)
 	if err != nil {
 		return report, err
 	}
@@ -116,12 +145,12 @@ func runDualLab(ctx context.Context, req request, base miss.Config) (dualLabRepo
 		return report, errors.New("dual attach lost the original transport")
 	}
 	defer second.Close()
-	shared := observeDualPair(ctx, req.Lens, first, second)
+	shared := observeDualPair(ctx, req.Lens, first, second, window)
 	report.Shared = &shared
 	second.Close()
-	remaining := observeDualLens(ctx, req.Lens, first.ReadContext)
+	remaining := observeDualLens(ctx, req.Lens, first.ReadContext, window)
 	report.Remaining = &remaining
-	again, reused, err := pool.Attach(req.DID, peer)
+	again, reused, err := pool.AttachContext(ctx, req.DID, peer)
 	if err != nil {
 		return report, err
 	}
@@ -129,7 +158,14 @@ func runDualLab(ctx context.Context, req request, base miss.Config) (dualLabRepo
 		return report, errors.New("dual reattach lost the original transport")
 	}
 	defer again.Close()
-	reattached := observeDualPair(ctx, req.Lens, first, again)
+	reattached := observeDualPair(ctx, req.Lens, first, again, window)
 	report.Reattached = &reattached
-	return report, ctx.Err()
+	if ctx.Err() != nil {
+		return report, ctx.Err()
+	}
+	report.Result = dualResult(report)
+	if report.Result == "incomplete" {
+		return report, errors.New("dual-lens media did not progress")
+	}
+	return report, nil
 }

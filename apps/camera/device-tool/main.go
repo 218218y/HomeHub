@@ -31,6 +31,7 @@ type request struct {
 	TimeoutMS    int                `json:"timeoutMs"`
 	ArchiveLab   *archiveLabOptions `json:"archiveLab,omitempty"`
 	DualEarly    bool               `json:"dualEarly,omitempty"`
+	DualWindowMS int                `json:"dualWindowMs,omitempty"`
 	XiaomiRecord string             `json:"xiaomiRecord,omitempty"`
 	Enrollment   *enrollmentInput   `json:"enrollment,omitempty"`
 }
@@ -133,7 +134,7 @@ func requestContext(parent context.Context, req request) (context.Context, conte
 	case "catalog":
 		limit = 53000
 	case "dualLab":
-		limit = 30000
+		limit = 30000 + 4*req.DualWindowMS
 	case "xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh":
 		limit = 30000
 	}
@@ -210,7 +211,7 @@ func main() {
 		stop("invalidRequest")
 	}
 	if (req.Operation == "dualLab" && !validDualLab(req, os.Getenv("CAMERA_DUAL_LAB"))) ||
-		(req.Operation != "dualLab" && req.DualEarly) {
+		(req.Operation != "dualLab" && (req.DualEarly || req.DualWindowMS != 0)) {
 		stop("invalidRequest")
 	}
 	if req.Operation == "inventory" {
