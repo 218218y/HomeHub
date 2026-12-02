@@ -1,0 +1,794 @@
+diff --git a/bridge/internal/miss/client.go b/bridge/internal/miss/client.go
+--- a/bridge/internal/miss/client.go
++++ b/bridge/internal/miss/client.go
+@@ -14,6 +14,7 @@
+ import (
+ 	"bytes"
+ 	"encoding/binary"
++	"errors"
+ 	"fmt"
+ 	"net"
+ 	"time"
+@@ -108,6 +109,8 @@
+ 	model string
+ }
+ 
++var ErrAuthentication = errors.New("miss: authentication rejected")
++
+ // Dial performs the CS2 handshake and the MISS authentication exchange.
+ func Dial(cfg Config) (*Client, error) {
+ 	key, err := crypto.CalcSharedKey(cfg.DevicePublic, cfg.ClientPrivate)
+@@ -141,7 +144,7 @@
+ 	}
+ 
+ 	if !bytes.Contains(data, []byte(`"result":"success"`)) {
+-		return fmt.Errorf("miss: auth rejected: %s", data)
++		return ErrAuthentication
+ 	}
+ 
+ 	return nil
+diff --git a/bridge/internal/miss/cs2/conn.go b/bridge/internal/miss/cs2/conn.go
+--- a/bridge/internal/miss/cs2/conn.go
++++ b/bridge/internal/miss/cs2/conn.go
+@@ -12,10 +12,13 @@
+ import (
+ 	"bufio"
+ 	"bytes"
++	"context"
+ 	"encoding/binary"
++	"errors"
+ 	"fmt"
+ 	"io"
+ 	"net"
++	"net/netip"
+ 	"sync"
+ 	"sync/atomic"
+ 	"time"
+@@ -23,14 +26,25 @@
+ 	"github.com/spec8472/xiaomi-viewer/bridge/internal/lan"
+ )
+ 
++// DialError denotes failure before the MISS authentication exchange.
++type DialError struct{ Err error }
++
++func (e *DialError) Error() string { return e.Err.Error() }
++func (e *DialError) Unwrap() error { return e.Err }
++
+ func Dial(host, transport string) (*Conn, error) {
+-	conn, err := handshake(host, transport)
++	ctx, cancel := context.WithTimeout(context.Background(), HandshakeTimeout)
++	defer cancel()
++	conn, err := handshake(ctx, host, transport)
+ 	if err != nil {
+-		return nil, err
++		return nil, &DialError{Err: err}
+ 	}
+ 
+ 	_, isTCP := conn.(*tcpConn)
+-
++	return startConn(conn, isTCP), nil
++}
++
++func startConn(conn net.Conn, isTCP bool) *Conn {
+ 	c := &Conn{
+ 		Conn:  conn,
+ 		isTCP: isTCP,
+@@ -40,26 +54,21 @@
+ 		channels: [4]*dataChannel{
+ 			newDataChannel(0, 10), nil, newDataChannel(250, 100), nil,
+ 		},
+-		closed: make(chan struct{}),
++		closed:        make(chan struct{}),
++		stopKeepalive: make(chan struct{}),
++		keepaliveDone: make(chan struct{}),
+ 	}
+ 	go c.worker()
+-	if isTCP {
+-		// On its own timer rather than piggybacked on incoming media: a camera
+-		// whose stream has a gap of more than a second or two would otherwise see
+-		// no ping at all, since the old code only sent one in reaction to a data
+-		// message arriving. The comment it replaced already said what happens
+-		// without it -- the camera drops the session -- which is what an
+-		// intermittent CW300 stream was doing to itself.
+-		go c.keepaliveLoop()
+-	}
+-	return c, nil
++	go c.keepaliveLoop()
++	return c
+ }
+ 
+ type Conn struct {
+ 	net.Conn
+ 	isTCP bool
+ 
+-	err error
++	err   error
++	errMu sync.Mutex
+ 
+ 	channels [4]*dataChannel
+ 
+@@ -81,11 +90,20 @@
+ 	seq   [4]uint16
+ 
+ 	cmdMu  sync.Mutex
+-	cmdAck func()
++	cmdAck atomic.Pointer[commandAck]
+ 
+ 	// closed is closed once the worker's read loop returns, which is what stops
+ 	// keepaliveLoop from writing to a connection that is going away.
+-	closed chan struct{}
++	closed        chan struct{}
++	stopKeepalive chan struct{}
++	keepaliveDone chan struct{}
++	closeOnce     sync.Once
++	closeErr      error
++}
++
++type commandAck struct {
++	sequence uint16
++	received chan struct{}
+ }
+ 
+ // Unhandled reports, per channel, how much arrived that this transport has no
+@@ -221,24 +239,42 @@
+ 	msgCloseAck  = 0xF1
+ )
+ 
+-// HandshakeTimeout bounds each of the two handshake exchanges. Cameras that the
++// HandshakeTimeout bounds both exchanges and the TCP dial. Cameras that the
+ // cloud has just nudged awake can take several seconds to start listening, so
+ // this is deliberately longer than the round trip needs.
+ var HandshakeTimeout = 15 * time.Second
+ 
+-func handshake(host, transport string) (net.Conn, error) {
+-	conn, err := newUDPConn(host, 32108)
++func handshake(ctx context.Context, host, transport string) (net.Conn, error) {
++	udp, err := newUDPConn(host, 32108)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-
+-	_ = conn.SetDeadline(time.Now().Add(HandshakeTimeout))
++	keepUDP := false
++	defer func() {
++		if !keepUDP {
++			_ = udp.Close()
++		}
++	}()
++	if deadline, ok := ctx.Deadline(); ok {
++		if err = udp.SetDeadline(deadline); err != nil {
++			return nil, err
++		}
++	}
++	cancelled := make(chan struct{})
++	cancel := context.AfterFunc(ctx, func() {
++		_ = udp.SetDeadline(time.Now())
++		close(cancelled)
++	})
++	stopCancellation := sync.OnceFunc(func() {
++		if !cancel() {
++			<-cancelled
++		}
++	})
++	defer stopCancellation()
+ 
+ 	// Some models (the CW400 family among them) ignore a LAN search addressed
+ 	// to them directly and only answer the subnet broadcast, so ask both ways.
+ 	// Replies are still filtered to the camera we actually want.
+-	udp := conn.(*udpConn)
+-
+ 	var also []*net.UDPAddr
+ 	if b := lan.BroadcastFor(udp.addr.IP); b != nil {
+ 		also = []*net.UDPAddr{{IP: b, Port: 32108}}
+@@ -249,8 +285,7 @@
+ 		return res[1] == msgPunchPkt
+ 	})
+ 	if err != nil {
+-		_ = conn.Close()
+-		return nil, fmt.Errorf("cs2: lan search to %s: %w", host, err)
++		return nil, fmt.Errorf("cs2: lan search: %w", errors.Join(ctx.Err(), err))
+ 	}
+ 
+ 	var msgUDP, msgTCP byte
+@@ -265,21 +300,25 @@
+ 	// The camera's ephemeral port is known now, so the punch is a direct
+ 	// conversation and the broadcast would only be noise.
+ 	res, err = udp.WriteUntil(res, nil, func(res []byte) bool {
+-		return res[1] == msgUDP || res[1] == msgTCP
++		return (msgUDP != 0 && res[1] == msgUDP) || (msgTCP != 0 && res[1] == msgTCP)
+ 	})
+ 	if err != nil {
+-		_ = conn.Close()
+-		return nil, fmt.Errorf("cs2: punch to %s: %w", host, err)
+-	}
+-
+-	_ = conn.SetDeadline(time.Time{})
+-
++		return nil, fmt.Errorf("cs2: punch: %w", errors.Join(ctx.Err(), err))
++	}
++
++	stopCancellation()
++	if err = ctx.Err(); err != nil {
++		return nil, err
++	}
+ 	if res[1] == msgTCP {
+-		_ = conn.Close()
+-		return newTCPConn(conn.RemoteAddr().String())
+-	}
+-
+-	return conn, nil
++		return newTCPConn(ctx, udp.RemoteAddr().String())
++	}
++
++	if err = udp.SetDeadline(time.Time{}); err != nil {
++		return nil, err
++	}
++	keepUDP = true
++	return udp, nil
+ }
+ 
+ func (c *Conn) worker() {
+@@ -294,11 +333,11 @@
+ 	for {
+ 		n, err := c.Conn.Read(buf)
+ 		if err != nil {
+-			c.err = fmt.Errorf("cs2: %w", err)
++			c.setError(fmt.Errorf("cs2: %w", err))
+ 			return
+ 		}
+ 
+-		if n < 4 {
++		if n < 4 || buf[0] != magic {
+ 			continue
+ 		}
+ 		// 0  f1d0  magic
+@@ -360,7 +399,7 @@
+ 			}
+ 
+ 			if err != nil {
+-				c.err = fmt.Errorf("cs2: %w", err)
++				c.setError(fmt.Errorf("cs2: %w", err))
+ 				return
+ 			}
+ 
+@@ -369,28 +408,57 @@
+ 		case msgPong, msgP2PRdyUDP, msgP2PRdyTCP, msgClose, msgCloseAck:
+ 			// nothing to do
+ 		case msgDrwAck: // UDP only
+-			if c.cmdAck != nil {
+-				c.cmdAck()
+-			}
+-		}
+-	}
+-}
+-
+-// keepaliveLoop pings the camera about once a second over TCP, for as long as
++			c.acknowledgeCommand(buf[:n])
++		}
++	}
++}
++
++func (c *Conn) acknowledgeCommand(frame []byte) {
++	ack := c.cmdAck.Load()
++	if ack == nil || len(frame) < 10 || frame[4] != magicDrw || frame[5] != 0 {
++		return
++	}
++	count := int(binary.BigEndian.Uint16(frame[6:]))
++	if count > (len(frame)-8)/2 {
++		return
++	}
++	for i := 0; i < count; i++ {
++		if binary.BigEndian.Uint16(frame[8+2*i:]) == ack.sequence && c.cmdAck.CompareAndSwap(ack, nil) {
++			close(ack.received)
++			return
++		}
++	}
++}
++
++// keepaliveLoop pings the camera about once a second over TCP and UDP, for as long as
+ // the connection lives. The official Mi Home app does the same and the camera
+ // drops the session without it, so this cannot wait for an excuse: a stream
+ // with any gap in its own traffic must still be pinged on schedule.
+ func (c *Conn) keepaliveLoop() {
++	defer close(c.keepaliveDone)
+ 	ticker := time.NewTicker(time.Second)
+ 	defer ticker.Stop()
+ 
+ 	for {
+ 		select {
+ 		case <-ticker.C:
++			select {
++			case <-c.stopKeepalive:
++				return
++			default:
++			}
+ 			if _, err := c.Conn.Write([]byte{magic, msgPing, 0, 0}); err != nil {
++				select {
++				case <-c.stopKeepalive:
++				default:
++					c.setError(fmt.Errorf("cs2: keepalive: %w", err))
++					_ = c.Conn.Close()
++				}
+ 				return
+ 			}
+ 		case <-c.closed:
++			return
++		case <-c.stopKeepalive:
+ 			return
+ 		}
+ 	}
+@@ -408,10 +476,41 @@
+ }
+ 
+ func (c *Conn) Error() error {
++	c.errMu.Lock()
++	defer c.errMu.Unlock()
+ 	if c.err != nil {
+ 		return c.err
+ 	}
+ 	return io.EOF
++}
++
++func (c *Conn) setError(err error) {
++	c.errMu.Lock()
++	defer c.errMu.Unlock()
++	if c.err == nil {
++		c.err = err
++	}
++}
++
++// Close retires the periodic sender before notifying the peer. The deadline
++// bounds both draining an in-flight write and sending the close frame.
++func (c *Conn) Close() error {
++	c.closeOnce.Do(func() {
++		close(c.stopKeepalive)
++		deadlineErr := c.Conn.SetWriteDeadline(time.Now().Add(time.Second))
++		var notifyErr, socketErr error
++		if deadlineErr != nil {
++			socketErr = c.Conn.Close()
++		}
++		<-c.keepaliveDone
++		if deadlineErr == nil {
++			_, notifyErr = c.Conn.Write([]byte{magic, msgClose, 0, 0})
++			socketErr = c.Conn.Close()
++		}
++		<-c.closed
++		c.closeErr = errors.Join(deadlineErr, notifyErr, socketErr)
++	})
++	return c.closeErr
+ }
+ 
+ func (c *Conn) ReadCommand() (cmd uint32, data []byte, err error) {
+@@ -437,37 +536,39 @@
+ 	c.cmdMu.Lock()
+ 	defer c.cmdMu.Unlock()
+ 
+-	req := marshalCmd(0, c.nextSeq(0), cmd, data)
++	seq := c.nextSeq(0)
++	req := marshalCmd(0, seq, cmd, data)
+ 
+ 	if c.isTCP {
+ 		_, err := c.Conn.Write(req)
+ 		return err
+ 	}
+ 
+-	var repeat atomic.Int32
+-	repeat.Store(5)
+-
+ 	timeout := time.NewTicker(time.Second)
+ 	defer timeout.Stop()
+-
+-	c.cmdAck = func() {
+-		repeat.Store(0)
+-		timeout.Reset(1)
+-	}
+-
+-	for {
++	ack := &commandAck{sequence: seq, received: make(chan struct{})}
++	c.cmdAck.Store(ack)
++	defer c.cmdAck.CompareAndSwap(ack, nil)
++	for range 5 {
+ 		if _, err := c.Conn.Write(req); err != nil {
+ 			return err
+ 		}
+-		<-timeout.C
+-		r := repeat.Add(-1)
+-		if r < 0 {
++		select {
++		case <-ack.received:
+ 			return nil
+-		}
+-		if r == 0 {
+-			return fmt.Errorf("cs2: can't send command %d", cmd)
+-		}
+-	}
++		case <-c.stopKeepalive:
++			return net.ErrClosed
++		case <-c.closed:
++			return c.Error()
++		case <-timeout.C:
++			select {
++			case <-ack.received:
++				return nil
++			default:
++			}
++		}
++	}
++	return fmt.Errorf("cs2: can't send command %d", cmd)
+ }
+ 
+ const hdrSize = 32
+@@ -546,17 +647,29 @@
+ 	return req
+ }
+ 
+-func newUDPConn(host string, port int) (net.Conn, error) {
++func newUDPConn(host string, port uint16) (*udpConn, error) {
++	address, err := netip.ParseAddrPort(host)
++	if err != nil {
++		ip, ipErr := netip.ParseAddr(host)
++		if ipErr != nil {
++			return nil, errors.New("invalid CS2 peer address")
++		}
++		address = netip.AddrPortFrom(ip, port)
++	}
++	ip := address.Addr().Unmap()
++	if ip.IsUnspecified() || ip.IsMulticast() || address.Port() == 0 {
++		return nil, errors.New("invalid CS2 peer address")
++	}
++	addr := net.UDPAddrFromAddrPort(netip.AddrPortFrom(ip, address.Port()))
++	network := "udp"
++	if ip.Is4() {
++		network = "udp4"
++	}
+ 	// A raw UDPConn, because the peer address changes during the handshake when
+ 	// the camera answers from a different port than we punched to.
+-	conn, err := net.ListenUDP("udp", nil)
++	conn, err := net.ListenUDP(network, nil)
+ 	if err != nil {
+ 		return nil, err
+-	}
+-
+-	addr, err := net.ResolveUDPAddr("udp", host)
+-	if err != nil {
+-		addr = &net.UDPAddr{IP: net.ParseIP(host), Port: port}
+ 	}
+ 
+ 	return &udpConn{UDPConn: conn, addr: addr}, nil
+@@ -575,7 +688,7 @@
+ 			return 0, err
+ 		}
+ 
+-		if addr.IP.Equal(c.addr.IP) || n >= 8 {
++		if addr.IP.Equal(c.addr.IP) {
+ 			return
+ 		}
+ 	}
+@@ -597,17 +710,36 @@
+ // timeout indistinguishable from "the reply arrived but we rejected it". The
+ // counters exist so the timeout error can tell those apart.
+ func (c *udpConn) WriteUntil(req []byte, also []*net.UDPAddr, ok func(res []byte) bool) ([]byte, error) {
+-	var t *time.Timer
+-	t = time.AfterFunc(1, func() {
+-		_, err := c.Write(req)
+-		for _, addr := range also {
+-			_, _ = c.UDPConn.WriteToUDP(req, addr)
+-		}
+-		if err == nil && t != nil {
+-			t.Reset(time.Second)
+-		}
++	done := make(chan struct{})
++	stopped := make(chan struct{})
++	stop := sync.OnceFunc(func() {
++		close(done)
++		<-stopped
+ 	})
+-	defer t.Stop()
++	defer stop()
++
++	var lastSendErr error
++	go func() {
++		defer close(stopped)
++		ticker := time.NewTicker(time.Second)
++		defer ticker.Stop()
++		for {
++			select {
++			case <-done:
++				return
++			default:
++			}
++			_, lastSendErr = c.Write(req)
++			for _, addr := range also {
++				_, _ = c.UDPConn.WriteToUDP(req, addr)
++			}
++			select {
++			case <-done:
++				return
++			case <-ticker.C:
++			}
++		}
++	}()
+ 
+ 	buf := make([]byte, 1200)
+ 
+@@ -616,6 +748,10 @@
+ 	for {
+ 		n, addr, err := c.UDPConn.ReadFromUDP(buf)
+ 		if err != nil {
++			stop()
++			if lastSendErr != nil {
++				err = fmt.Errorf("%w (last unicast send failed: %w)", err, lastSendErr)
++			}
+ 			switch {
+ 			case wrongHost > 0 && tooShort == 0 && unmatched == 0:
+ 				// Other devices answered the broadcast, so the network and the
+@@ -643,7 +779,8 @@
+ 			continue
+ 		}
+ 
+-		if ok(buf[:n]) {
++		if buf[0] == magic && ok(buf[:n]) {
++			stop()
+ 			c.addr.Port = addr.Port
+ 			return buf[:n], nil
+ 		}
+@@ -651,8 +788,8 @@
+ 	}
+ }
+ 
+-func newTCPConn(addr string) (net.Conn, error) {
+-	conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
++func newTCPConn(ctx context.Context, addr string) (net.Conn, error) {
++	conn, err := (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "tcp", addr)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+diff --git a/bridge/internal/miss/cs2/lifecycle_test.go b/bridge/internal/miss/cs2/lifecycle_test.go
+new file mode 100644
+--- /dev/null
++++ b/bridge/internal/miss/cs2/lifecycle_test.go
+@@ -0,0 +1,244 @@
++package cs2
++
++import (
++	"bytes"
++	"context"
++	"errors"
++	"io"
++	"net"
++	"strings"
++	"testing"
++	"time"
++)
++
++func udpPeer(t *testing.T, ip string, port int) *net.UDPConn {
++	t.Helper()
++	peer, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(ip), Port: port})
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { _ = peer.Close() })
++	if err = peer.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
++		t.Fatal(err)
++	}
++	return peer
++}
++
++func readUDP(t *testing.T, peer *net.UDPConn, kind byte) *net.UDPAddr {
++	t.Helper()
++	var data [1200]byte
++	n, from, err := peer.ReadFromUDP(data[:])
++	if err != nil || n < 4 || data[0] != magic || data[1] != kind {
++		t.Fatalf("read CS2 kind %#x: bytes=%d, type=%#x, error=%v", kind, n, data[1], err)
++	}
++	return from
++}
++
++func replyUDP(t *testing.T, peer *net.UDPConn, to *net.UDPAddr, kind byte) {
++	t.Helper()
++	msg := []byte{magic, kind, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
++	if _, err := peer.WriteToUDP(msg, to); err != nil {
++		t.Fatal(err)
++	}
++}
++
++func TestHandshakeRetransmitsAndHandsOffToTheNominatedPort(t *testing.T) {
++	for _, transport := range []string{"udp", "tcp"} {
++		t.Run(transport, func(t *testing.T) {
++			search := udpPeer(t, "127.0.0.1", 0)
++			var listener *net.TCPListener
++			port := 0
++			if transport == "tcp" {
++				var err error
++				listener, err = net.ListenTCP("tcp4", &net.TCPAddr{IP: net.ParseIP("127.0.0.1")})
++				if err != nil {
++					t.Fatal(err)
++				}
++				defer listener.Close()
++				port = listener.Addr().(*net.TCPAddr).Port
++			}
++			nominee := udpPeer(t, "127.0.0.1", port)
++			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
++			defer cancel()
++			type result struct {
++				conn net.Conn
++				err  error
++			}
++			finished := make(chan result, 1)
++			go func() {
++				conn, err := handshake(ctx, search.LocalAddr().String(), transport)
++				finished <- result{conn, err}
++			}()
++			readUDP(t, search, msgLanSearch) // Drop the first reply.
++			from := readUDP(t, search, msgLanSearch)
++			if _, err := nominee.WriteToUDP([]byte{magic, msgPunchPkt}, from); err != nil {
++				t.Fatal(err)
++			}
++			replyUDP(t, nominee, from, msgPunchPkt)
++			readUDP(t, nominee, msgPunchPkt)
++			wrong, right := byte(msgP2PRdyTCP), byte(msgP2PRdyUDP)
++			if transport == "tcp" {
++				wrong, right = right, wrong
++			}
++			replyUDP(t, nominee, from, wrong)
++			replyUDP(t, nominee, from, right)
++			got := <-finished
++			if got.err != nil {
++				t.Fatal(got.err)
++			}
++			defer got.conn.Close()
++			if got.conn.RemoteAddr().String() != nominee.LocalAddr().String() {
++				t.Fatal("the handshake did not use the nominated port")
++			}
++			_, tcp := got.conn.(*tcpConn)
++			if tcp != (transport == "tcp") {
++				t.Fatal("the handshake ignored the requested transport")
++			}
++			if !tcp && got.conn.LocalAddr().(*net.UDPAddr).IP.To4() == nil {
++				t.Fatal("an IPv4 peer did not get an IPv4 socket")
++			}
++			_ = search.SetReadDeadline(time.Now())
++			if n, _, err := search.ReadFromUDP(make([]byte, 1200)); err == nil || n != 0 {
++				t.Fatal("LAN search still active after the punch")
++			}
++		})
++	}
++}
++
++func TestHandshakeCancellationUnblocksReceiverAndJoinsSender(t *testing.T) {
++	search := udpPeer(t, "127.0.0.1", 0)
++	ctx, cancel := context.WithCancel(context.Background())
++	defer cancel()
++	finished := make(chan error, 1)
++	go func() {
++		_, err := handshake(ctx, search.LocalAddr().String(), "udp")
++		finished <- err
++	}()
++	readUDP(t, search, msgLanSearch)
++	cancel()
++	select {
++	case err := <-finished:
++		if !errors.Is(err, context.Canceled) {
++			t.Fatal(err)
++		}
++	case <-time.After(time.Second):
++		t.Fatal("handshake did not stop")
++	}
++}
++
++func TestUDPReadIgnoresOtherHostsAndKeepsRepliesFromTheCamera(t *testing.T) {
++	peer := udpPeer(t, "127.0.0.1", 0)
++	alternate := udpPeer(t, "127.0.0.1", 0)
++	other, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP("127.0.0.2")})
++	if err != nil {
++		t.Skipf("secondary loopback address unavailable: %v", err)
++	}
++	defer other.Close()
++	c, err := newUDPConn(peer.LocalAddr().String(), 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer c.Close()
++	_ = c.SetDeadline(time.Now().Add(time.Second))
++	if _, err := c.Write([]byte{magic, msgPing, 0, 0}); err != nil {
++		t.Fatal(err)
++	}
++	local := readUDP(t, peer, msgPing)
++	replyUDP(t, other, local, msgP2PRdyUDP)
++	replyUDP(t, alternate, local, msgPong)
++	data := make([]byte, 32)
++	if n, err := c.Read(data); err != nil || n != 16 || data[1] != msgPong {
++		t.Fatalf("did not receive the camera's reply: bytes=%d, error=%v", n, err)
++	}
++}
++
++func TestHandshakeReportsTimeoutAndLastSendFailure(t *testing.T) {
++	peer := udpPeer(t, "127.0.0.1", 0)
++	c, err := newUDPConn(peer.LocalAddr().String(), 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer c.Close()
++	_ = c.SetWriteDeadline(time.Now().Add(-time.Second))
++	_ = c.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
++	_, err = c.WriteUntil([]byte{magic, msgLanSearch, 0, 0}, nil, func([]byte) bool { return true })
++	var network net.Error
++	if !errors.As(err, &network) || !network.Timeout() || !strings.Contains(err.Error(), "last unicast send failed") {
++		t.Fatalf("unexpected error: %v", err)
++	}
++	_, err = Dial("invalid host", "udp")
++	var dialError *DialError
++	if !errors.As(err, &dialError) {
++		t.Fatalf("transport failure lost its category: %v", err)
++	}
++}
++
++func TestCommandAckIdentifiesChannelAndPendingSequence(t *testing.T) {
++	c := &Conn{}
++	ack := &commandAck{sequence: 42, received: make(chan struct{})}
++	c.cmdAck.Store(ack)
++	for _, frame := range [][]byte{
++		{magic, msgDrwAck, 0, 6, magicDrw, 1, 0, 1, 0, 42},
++		{magic, msgDrwAck, 0, 6, magicDrw, 0, 0, 1, 0, 41},
++		{magic, msgDrwAck, 0, 6, magicDrw, 0, 0, 2, 0, 42},
++	} {
++		c.acknowledgeCommand(frame)
++	}
++	if c.cmdAck.Load() != ack {
++		t.Fatal("an unrelated or incomplete acknowledgement consumed the command")
++	}
++	reply := []byte{magic, msgDrwAck, 0, 8, magicDrw, 0, 0, 2, 0, 41, 0, 42}
++	c.acknowledgeCommand(reply)
++	c.acknowledgeCommand(reply)
++	select {
++	case <-ack.received:
++	default:
++		t.Fatal("the matching sequence did not complete the command")
++	}
++}
++
++func TestIdleKeepaliveAndConcurrentClose(t *testing.T) {
++	for _, tcp := range []bool{false, true} {
++		local, peer := net.Pipe()
++		c := startConn(local, tcp)
++		t.Cleanup(func() { _ = peer.Close(); _ = c.Close() })
++		_ = peer.SetDeadline(time.Now().Add(4 * time.Second))
++		buf := make([]byte, 4)
++		if _, err := io.ReadFull(peer, buf); err != nil || !bytes.Equal(buf, []byte{magic, msgPing, 0, 0}) {
++			t.Fatalf("idle keepalive (TCP=%v): bytes=%x, error=%v", tcp, buf, err)
++		}
++		waiting := make(chan error, 1)
++		go func() { _, _, err := c.ReadPacket(); waiting <- err }()
++		result := make(chan error, 2)
++		go func() { result <- c.Close() }()
++		go func() { result <- c.Close() }()
++		if _, err := io.ReadFull(peer, buf); err != nil || !bytes.Equal(buf, []byte{magic, msgClose, 0, 0}) {
++			t.Fatalf("one explicit close expected: bytes=%x, error=%v", buf, err)
++		}
++		if first, second := <-result, <-result; first != nil || second != nil {
++			t.Fatalf("concurrent close failed: %v / %v", first, second)
++		}
++		if err := <-waiting; err == nil {
++			t.Fatal("blocked media reader did not observe closure")
++		}
++		if _, err := peer.Read(buf); !errors.Is(err, io.EOF) {
++			t.Fatalf("expected no writes after close: %v", err)
++		}
++	}
++}
++
++func TestCloseReleasesReaderEvenWhenPeerDoesNotRead(t *testing.T) {
++	local, peer := net.Pipe()
++	defer peer.Close()
++	c := startConn(local, true)
++	err := c.Close()
++	var timeout net.Error
++	if !errors.As(err, &timeout) || !timeout.Timeout() {
++		t.Fatalf("expected notification timeout, got %v", err)
++	}
++	select {
++	case <-c.closed:
++	default:
++		t.Fatal("local read loop outlived close")
++	}
++}

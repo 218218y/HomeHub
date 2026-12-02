@@ -1,1 +1,2 @@
 shared/licenses/node-LICENSE.txt whitespace=-space-before-tab
+apps/camera/build/xiaomi-cs2-backports.patch text eol=lf whitespace=-blank-at-eol,-space-before-tab
