@@ -151,7 +151,7 @@ try {
         $env:CGO_ENABLED = if ($Race) { '1' } else { '0' }
         $moduleVersion = & go list -mod=readonly -m -f '{{.Version}}' github.com/AlexxIT/go2rtc
         if ($LASTEXITCODE -ne 0 -or $moduleVersion -cne ('v' + $pin.go2rtc)) { throw 'Camera Device go2rtc library does not match the source pin.' }
-        $testFlags = if ($Race) { @('-race') } else { @() }
+        $testFlags = @(if ($Race) { '-race' })
         & go test @testFlags -mod=readonly ./cmd/... ./internal/...
         if ($LASTEXITCODE -ne 0) { throw 'Camera device tool tests failed.' }
         if ($TestOnly) { return }
