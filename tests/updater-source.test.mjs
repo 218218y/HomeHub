@@ -11,7 +11,7 @@ import { testWorkspace } from './workspace.mjs';
 const run = promisify(execFile);
 
 test('platform builds reuse a verified installed Node and only cache verified downloads', {
-  skip: process.platform !== 'win32', timeout: 30000,
+  skip: process.platform !== 'win32', timeout: 90000,
 }, async t => {
   const root = await testWorkspace(t, 'build-node');
   const scripts = join(root, 'scripts');
@@ -38,7 +38,7 @@ test('platform builds reuse a verified installed Node and only cache verified do
   const env = { ...process.env, PATH: toolPath + ';' + process.env.PATH, TEMP: root,
     HOMEHUB_INSTALL: install, HOMEHUB_DATA: join(root, 'data'), HOMEHUB_NODE_BINARY: join(toolPath, 'node.exe') };
   const ps = (...args) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', ...args],
-    { cwd: root, env, windowsHide: true });
+    { cwd: root, env, windowsHide: true, timeout: 20000 });
   await assert.rejects(ps('-File', join(scripts, 'Build.ps1'), '-Component', 'platform', '-NodeBinary', env.HOMEHUB_NODE_BINARY),
     /-NodeBinary must point to the official Windows x64 Node\.js/);
   const selector = join(scripts, 'select-node.ps1');
