@@ -21,7 +21,7 @@ python apps/camera/build/repack-xiaomi-bridge.py --write
 ./apps/camera/Build-DeviceTool.ps1 -TestOnly -RuntimeDirectory ./artifacts/xiaomi-test
 ```
 
-הפקודה הראשונה משחזרת בזיכרון ומשווה את התוצרים. השנייה כותבת את הארכיון ואת ה־pin. קובץ `xiaomi-cs2-backports.patch` הוא ההפרש הקריא מול הארכיון המאומת. ה־ZIP מכיל את `bridge/internal` ואת הרישיון. הבנייה משלבת בו את `device-tool`, את הרחבות ההקלטות ואת `configprofile` בעץ זמני. הבנייה הרגילה משתמשת ב־`-mod=readonly`, ‏`-trimpath` ו־`-buildvcs=false`. בדיקת `-TestOnly -Race` רצה עם CGO במטריצת Linux של GitHub.
+הפקודה הראשונה משחזרת בזיכרון ומשווה את התוצרים. השנייה כותבת את הארכיון ואת ה־pin. קובץ `xiaomi-cs2-backports.patch` הוא ההפרש הקריא מול הארכיון המאומת. ה־ZIP מכיל את `bridge/internal` ואת הרישיון. הבנייה משלבת בו את `device-tool`, את הרחבות ההקלטות ואת `configprofile` בעץ זמני. הבנייה הרגילה משתמשת ב־`-mod=readonly`, ‏`-trimpath` ו־`-buildvcs=false`. CI משחזר את הארכיון גם ב־Linux, ומריץ `-TestOnly -Race` עם CGO ומהדר MinGW ב־Windows, סביבת היעד של גילוי הרשת.
 
 ## חזרה לגרסה קודמת
 

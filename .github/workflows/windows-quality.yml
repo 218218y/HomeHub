@@ -27,12 +27,7 @@ jobs:
         run: |
           node --version | tee "$RUNNER_TEMP/homehub-streams.log"
           node --experimental-strip-types --test apps/camera/tests/archive-{files,output,resources,session}.test.mjs | tee -a "$RUNNER_TEMP/homehub-streams.log"
-      - uses: actions/setup-go@v5
-        if: matrix.node == '24.22.2'
-        with:
-          go-version: '1.26.0'
-          cache: false
-      - name: Xiaomi bridge race tests
+      - name: Reconstruct the pinned Xiaomi bridge source
         if: matrix.node == '24.22.2'
         shell: pwsh
         run: |
@@ -40,8 +35,6 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python3 apps/camera/build/repack-xiaomi-bridge.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./apps/camera/Build-DeviceTool.ps1 -TestOnly -Race -RuntimeDirectory "${{ runner.temp }}/homehub-xiaomi-race" *>&1 |
-            Tee-Object -FilePath "${{ runner.temp }}/homehub-streams.log" -Append
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -87,6 +80,23 @@ jobs:
           ./scripts/Test.ps1 -Component camera -ReportPath "${{ runner.temp }}/homehub-camera.json" *>&1 |
             Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-go.log" -Append
           node ./platform/build-evidence.mjs --test-report "${{ runner.temp }}/homehub-camera.json" camera
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2
+        id: mingw
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc
+      - name: Xiaomi bridge race tests on Windows
+        env:
+          HOMEHUB_MINGW_ROOT: ${{ steps.mingw.outputs.msys2-location }}
+        run: |
+          $gcc = Join-Path $env:HOMEHUB_MINGW_ROOT 'ucrt64/bin/gcc.exe'
+          $env:CC = $gcc
+          $env:PATH = (Split-Path -Parent $gcc) + [IO.Path]::PathSeparator + $env:PATH
+          if ((& $gcc --print-file-name libsynchronization.a) -eq 'libsynchronization.a' -or $LASTEXITCODE) {
+            throw 'The Windows compiler does not support the Go race detector.'
+          }
+          ./apps/camera/Build-DeviceTool.ps1 -TestOnly -Race -RuntimeDirectory "${{ runner.temp }}/homehub-xiaomi-race" *>&1 |
+            Tee-Object -FilePath "${{ runner.temp }}/homehub-go.log" -Append
       - uses: actions/upload-artifact@v4
         if: always()
         with:
