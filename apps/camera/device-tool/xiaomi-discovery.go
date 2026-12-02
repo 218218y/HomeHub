@@ -154,6 +154,7 @@ func runXiaomiDiscovery(ctx context.Context, operation string) {
 		}
 	}
 	report := discoverySummary{ConfiguredAccounts: len(vault.Accounts), Completeness: "unconfirmed"}
+	completeAccounts := 0
 	for i := range vault.Accounts {
 		if ctx.Err() != nil {
 			break
@@ -164,31 +165,24 @@ func runXiaomiDiscovery(ctx context.Context, operation string) {
 		if err != nil || account.UserID != profile.user {
 			continue
 		}
-		devices, err := account.DevicesContext(ctx)
+		discovery, err := account.DiscoverDevicesContext(ctx)
 		if err == nil {
 			report.RefreshedAccounts++
+			if discovery.Complete {
+				completeAccounts++
+			}
 			existing := make(map[string]configprofile.Camera)
 			for name, channel := range stored.Channels {
 				existing[name] = channel.Camera
 			}
-			summarizeDiscovery(&report, devices, existing)
-			if operation == "xiaomiImport" {
-				observed := make(map[[2]string]bool)
-				for _, device := range devices {
-					if device != nil {
-						observed[[2]string{device.Did, device.Model}] = true
-					}
-				}
-				for name, channel := range stored.Channels {
-					if !observed[[2]string{channel.DID, channel.Model}] {
-						delete(stored.Channels, name)
-					}
-				}
-			}
+			summarizeDiscovery(&report, discovery.Devices, existing)
 			stored.Refreshed = time.Now().UTC()
 			stored.Token = account.Token
-			addDiscoveredChannels(stored, devices)
+			addDiscoveredChannels(stored, discovery.Devices)
 		}
+	}
+	if completeAccounts > 0 && completeAccounts == report.ConfiguredAccounts {
+		report.Completeness = "complete"
 	}
 	if operation != "xiaomiDiscovery" {
 		if ctx.Err() != nil {

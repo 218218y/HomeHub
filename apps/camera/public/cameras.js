@@ -1281,7 +1281,10 @@ if (!mount && accountDialog) {
         if (controller.signal.aborted) return;
         const completed = result.refreshedAccounts > 0;
         status.textContent = completed
-          ? 'נמצאו ' + result.discoveredDevices + ' מצלמות ו־' + result.matchedChannels + ' ערוצים תואמים. ערוצים קיימים נשמרו.'
+          ? 'נמצאו ' + result.discoveredDevices + ' מצלמות ו־' + result.matchedChannels + ' ערוצים תואמים. ' +
+            (result.completeness === 'complete'
+              ? 'ערוצים קיימים נשמרו.'
+              : 'ייתכן שרשימת Xiaomi חלקית. ערוצים קיימים נשמרו.')
           : 'לא התקבלה רשימה מאומתת של מצלמות מהחשבון.';
         if (action === 'preview') enroll.hidden = !completed || result.refreshedAccounts !== result.configuredAccounts;
       } catch (error) {
