@@ -912,8 +912,8 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
   function watchStalledArchive(signal) {
     if (!video.requestVideoFrameCallback) return;
     let frameCallback, lastFrame;
-    function presented(now) {
-      lastFrame = now;
+    function presented(now, frame) {
+      lastFrame = { wall: now, media: frame.mediaTime };
       frameCallback = video.requestVideoFrameCallback(presented);
     }
     frameCallback = video.requestVideoFrameCallback(presented);
@@ -924,9 +924,11 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
         lastFrame = undefined;
         return;
       }
-      const at = video.currentTime;
-      if (lastFrame === undefined || now - lastFrame < 2000 ||
+      if (lastFrame === undefined || now - lastFrame.wall < 2000 ||
           video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
+      // The playback clock can advance past a frozen picture. Base explicit
+      // recovery on the last presented frame, not that clock.
+      const at = lastFrame.media;
       for (let i = 1; i < video.buffered.length; i++) {
         const start = video.buffered.start(i);
         if (at < video.buffered.start(i - 1) || at > video.buffered.end(i - 1) || start <= at ||

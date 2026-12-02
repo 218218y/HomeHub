@@ -199,7 +199,9 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
           if (dispatched) return;
           dispatched = true;
           fn(now, frame);
-          Object.defineProperty(video, 'currentTime', { configurable: true, get: () => 0.4 });
+          // Simulate a playback clock that reached the next range without
+          // presenting another video frame.
+          Object.defineProperty(video, 'currentTime', { configurable: true, get: () => 2.35 });
           Object.defineProperty(video, 'readyState', { configurable: true, get: () => HTMLMediaElement.HAVE_CURRENT_DATA });
         });
       }
@@ -297,7 +299,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
       const video = page.locator('video');
       const recovery = page.getByRole('button', { name: 'דלג לטווח הבא' });
       await recovery.waitFor({ timeout: 8000 });
-      assert.equal(await video.evaluate(el => el.currentTime), 0.4);
+      assert.equal(await video.evaluate(el => el.currentTime), 2.35);
       assert.match(await page.locator('#status').textContent(), /הניגון נתקע/);
       await video.evaluate(el => {
         Reflect.deleteProperty(el, 'requestVideoFrameCallback');
