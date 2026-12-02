@@ -26,6 +26,7 @@ async function run({ host, ffmpeg, hostSha256, ffmpegSha256, port, at, channel, 
   const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(budget + 10_000)]);
   let relay, player, nativeClosed, transfer, archive, remux;
   let playerStdout = '', transportBytes = 0, outputFinished = false, failure, nativeExit, remuxExit;
+  let forcedPlayer = false, forcedRemux = false;
   const cancelled = () => abort.abort();
   const childEnv = { ...process.env };
   delete childEnv.CAMERA_ARCHIVE_LONG_NATIVE_TOKEN;
@@ -33,7 +34,7 @@ async function run({ host, ffmpeg, hostSha256, ffmpegSha256, port, at, channel, 
   process.once('SIGINT', cancelled);
   process.once('SIGTERM', cancelled);
   function stopWorker(process) {
-    if (process?.exitCode === null && process.signalCode === null) process.kill();
+    return process?.exitCode === null && process.signalCode === null ? process.kill() : false;
   }
   try {
     relay = input === 'http' ? await loopbackMedia({
@@ -57,10 +58,9 @@ async function run({ host, ffmpeg, hostSha256, ffmpegSha256, port, at, channel, 
       relay?.close();
       // The pipe close releases Read. The player has its own deadline.
       player.stdin?.destroy();
-      stopWorker(remux);
     };
     signal.addEventListener('abort', onTimeout, { once: true });
-    const force = setTimeout(() => stopWorker(player), budget + 16_000);
+    const force = setTimeout(() => { forcedPlayer = stopWorker(player); }, budget + 16_000);
     try { nativeExit = await nativeClosed; }
     finally {
       clearTimeout(force);
@@ -76,14 +76,14 @@ async function run({ host, ffmpeg, hostSha256, ffmpegSha256, port, at, channel, 
   }
   const renderer = playerStdout.trim() ? JSON.parse(playerStdout) : null;
   const report = {
-    container, input, hostSha256, ffmpegSha256, nativeExit, remuxExit, outputFinished, transportBytes,
+    container, input, hostSha256, ffmpegSha256, nativeExit, remuxExit, outputFinished, transportBytes, forcedPlayer, forcedRemux,
     cameraTerminal: archive?.outcome.terminal ?? null, cameraInputBytes: archive?.outcome.inputBytes ?? 0,
     nextWindowOffered: archive?.outcome.next != null,
     timing: archive?.timing ?? null, renderer, failure,
   };
   if (output) await writeFile(output, JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });
   console.log(JSON.stringify(report));
-  if (failure || nativeExit !== 0 || !renderer?.picturesDisplayed ||
+  if (failure || forcedPlayer || forcedRemux || nativeExit !== 0 || !renderer?.picturesDisplayed ||
       (renderer.endedBy === 'player-ended' && !outputFinished)) process.exitCode = 1;
 
   async function streamArchive(sink, downstream) {
@@ -120,8 +120,13 @@ async function run({ host, ffmpeg, hostSha256, ffmpegSha256, port, at, channel, 
       sink.destroy();
     } finally {
       await archive?.close();
-      stopWorker(remux);
-      if (closing) remuxExit = await closing.catch(() => null);
+      if (closing) {
+        // Aborting the pipelines closes FFmpeg's standard streams. Reserve
+        // forced termination for a subprocess that does not exit on closure.
+        const deadline = setTimeout(() => { forcedRemux = stopWorker(remux); }, 1900);
+        try { remuxExit = await closing.catch(() => null); }
+        finally { clearTimeout(deadline); }
+      }
     }
   }
 }
