@@ -34,7 +34,7 @@ jobs:
           python-version: '3.14.6'
       - name: Prepare Python environments from the tested interpreter
         run: |
-          $python = (Get-Command python.exe -CommandType Application).Source
+          $python = Join-Path $env:pythonLocation 'python.exe'
           if ((& $python --version) -cne 'Python 3.14.6') { throw 'Unexpected Python build interpreter.' }
           $registry = Get-Content -LiteralPath ./config/apps.json -Raw | ConvertFrom-Json
           foreach ($component in $registry.apps.PSObject.Properties) {
