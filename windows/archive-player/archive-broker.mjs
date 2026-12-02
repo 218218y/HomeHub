@@ -26,7 +26,7 @@ export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCa
       const heartbeat = /^\/status\?id=([a-f0-9]{32})$/.exec(req.url);
       if (heartbeat) {
         if (current?.id !== heartbeat[1]) return respond(res, 200, { state: 'ended', pilot: true });
-        current.touched = now();
+        current.touched = performance.now();
       } else if (req.url !== '/status') return respond(res, 404);
       return respond(res, 200, { state: current?.state ?? 'ready', pilot: true });
     }
@@ -53,7 +53,7 @@ export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCa
       if (Object.keys(body ?? {}).length !== 2 || typeof camera !== 'string' || !cameraId.test(camera) ||
           !Number.isSafeInteger(at) || at < 1577836800 || at * 1000 > now() - 15 * 60000) return respond(res, 400);
       if (current && current.state !== 'ended' && current.state !== 'error') return respond(res, 409);
-      const session = { id: randomBytes(16).toString('hex'), state: 'opening', touched: now(), stop: new AbortController() };
+      const session = { id: randomBytes(16).toString('hex'), state: 'opening', touched: performance.now(), stop: new AbortController() };
       current = session;
       session.done = (async () => {
         try {
@@ -74,8 +74,9 @@ export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCa
       return respond(res, 202, { id: session.id });
     } catch { return respond(res, 400); }
   });
+  // Chromium may run a hidden tab's chained timers only once a minute.
   const expiry = setInterval(() => {
-    if (current && ['opening', 'opened'].includes(current.state) && now() - current.touched > 15000) current.stop.abort();
+    if (current && ['opening', 'opened'].includes(current.state) && performance.now() - current.touched > 90000) current.stop.abort();
   }, 2500).unref();
   return { server, async stop() {
     clearInterval(expiry);
