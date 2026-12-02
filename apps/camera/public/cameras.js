@@ -1,5 +1,5 @@
 import { createMsePlayer, observeLiveFrames } from './mse-player.js';
-import { liveEngine, recoverNative, savedStreamPolicy, suspendLive } from './live-policy.js';
+import { liveEngine, nativeBusy, recoverNative, savedStreamPolicy, suspendLive } from './live-policy.js';
 import { attachZoom } from './video-zoom.js';
 import { bindMove, createArchive } from './camera-tools.js';
 import { checked } from './recording-player.js';
@@ -390,14 +390,14 @@ function recoverPlayback(camera, player, failure) {
     clearPlayback(camera, true);
     if (action === 'retry') {
       camera.nativeRetries = 1;
-      retryAfter(camera, failure === 'cameraBusy' ? 2000 : 750);
+      retryAfter(camera, nativeBusy(failure) ? 2000 : 750);
     } else if (action === 'fallback') {
       camera.nativeFailed = true;
       camera.desiredNative = false;
       retryAfter(camera, 500);
     } else {
       camera.recoveryBlocked = true;
-      camera.error = failure === 'cameraBusy' ? 'המצלמה בשימוש בחיבור אחר. אפשר לנסות שוב לאחר שחרור החיבור.'
+      camera.error = nativeBusy(failure) ? 'המצלמה בשימוש בחיבור אחר. אפשר לנסות שוב לאחר שחרור החיבור.'
         : 'go2rtc דורש אימות חשבון Xiaomi וגם החיבור הישיר נכשל. אפשר לנסות שוב.';
     }
     updateTile(camera);

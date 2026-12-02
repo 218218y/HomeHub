@@ -31,8 +31,10 @@ test('Xiaomi retries a transient failure once and avoids an engine loop or a com
     assert.equal(recoverNative(failure, 1, false), 'fallback');
     assert.equal(recoverNative(failure, 1, true), 'blocked');
   }
-  assert.equal(recoverNative('cameraBusy', 0, false), 'retry');
-  assert.equal(recoverNative('cameraBusy', 1, false), 'blocked');
+  for (const failure of ['cameraBusy', 'cameraInUse', 'archiveInUse']) {
+    assert.equal(recoverNative(failure, 0, false), 'retry');
+    assert.equal(recoverNative(failure, 1, false), 'blocked');
+  }
   assert.equal(recoverNative('format', 0, false), 'fallback');
   assert.equal(recoverNative('profileSignIn', 0, true), 'blocked');
 });

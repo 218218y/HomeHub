@@ -20,11 +20,14 @@ export function liveEngine({ preference, control, supported, failed, shared, aut
 }
 
 const nativeTransient = new Set(['connectionClosed', 'transport', 'timedOut', 'cameraUnavailable', 'mediaBuffer',
-  'initialFrameTimeout', 'playbackStalled', 'decodeError', 'clipIncomplete', 'sessionExpired', 'cameraBusy']);
+  'initialFrameTimeout', 'playbackStalled', 'decodeError', 'clipIncomplete', 'sessionExpired']);
+
+export const nativeBusy = failure => ['cameraBusy', 'cameraInUse', 'archiveInUse'].includes(failure);
 
 export function recoverNative(failure, retries, go2rtcRejected) {
-  if (nativeTransient.has(failure) && retries === 0) return 'retry';
-  return go2rtcRejected || failure === 'cameraBusy' ? 'blocked' : 'fallback';
+  const busy = nativeBusy(failure);
+  if ((busy || nativeTransient.has(failure)) && retries === 0) return 'retry';
+  return go2rtcRejected || busy ? 'blocked' : 'fallback';
 }
 
 export function suspendLive({ archiveOwner, archived, conflictingDevice, policy, background, reviewing, otherControl }) {
