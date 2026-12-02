@@ -32,7 +32,10 @@ test('native archive preserves media bytes across split headers and records term
 
 test('native archive rejects EOF without a producer terminal or with bytes after it', async () => {
   await assert.rejects(read(frame('M', 'init')), /incomplete/);
-  await assert.rejects(read(Buffer.concat([frame('M', 'init'), frame('E', 'clipIncomplete')])), /incomplete/);
+  const failure = { inputBytes: 0 };
+  await assert.rejects(read(Buffer.concat([frame('M', 'init'), frame('E', 'clipIncomplete')]), failure), /incomplete/);
+  assert.equal(failure.terminal, 'producer-error');
+  assert.equal(failure.producerError, 'clipIncomplete');
   await assert.rejects(read(Buffer.concat([frame('M', 'init'), frame('X', ''), frame('M', 'stale')])), /incomplete/);
   await assert.rejects(read(Buffer.concat([frame('M', 'init'), frame('X', '4294967296')])), /incomplete/);
 });

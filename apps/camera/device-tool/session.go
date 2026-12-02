@@ -342,19 +342,33 @@ type sessionRecording struct {
 	lastVideoAt  time.Time
 	fastTail     int64
 	audioSeen    bool
+	nativeStop   *archiveNativeStop
+}
+
+type archiveNativeStop struct {
+	Category string `json:"category"`
+	Previous int64  `json:"previousMs"`
+	Observed int64  `json:"observedMs"`
+}
+
+func (r *sessionRecording) nativeBoundary(category string, previous, observed int64) {
+	if r.native.long {
+		r.nativeStop = &archiveNativeStop{category, previous, observed}
+	}
 }
 
 type archiveReport struct {
-	Start     int64              `json:"start"`
-	FirstMs   int64              `json:"firstMs"`
-	LastMs    int64              `json:"lastMs"`
-	VideoMs   uint32             `json:"videoMs"`
-	AudioMs   *uint64            `json:"audioMs"`
-	AudioSeen bool               `json:"audioSeen"`
-	MaxGapMs  int64              `json:"maxGapMs"`
-	Speed     int                `json:"speed"`
-	Reason    string             `json:"reason"`
-	Timing    archiveMediaTiming `json:"timing"`
+	Start      int64              `json:"start"`
+	FirstMs    int64              `json:"firstMs"`
+	LastMs     int64              `json:"lastMs"`
+	VideoMs    uint32             `json:"videoMs"`
+	AudioMs    *uint64            `json:"audioMs"`
+	AudioSeen  bool               `json:"audioSeen"`
+	MaxGapMs   int64              `json:"maxGapMs"`
+	Speed      int                `json:"speed"`
+	Reason     string             `json:"reason"`
+	Timing     archiveMediaTiming `json:"timing"`
+	NativeStop *archiveNativeStop `json:"nativeStop,omitempty"`
 }
 
 func (r *sessionRecording) report(out mediaOutput, reason string) {
@@ -365,6 +379,7 @@ func (r *sessionRecording) report(out mediaOutput, reason string) {
 		Start: r.origin / 1000, FirstMs: r.mux.firstVideo, LastMs: r.mux.previous,
 		VideoMs: r.mux.videoTime / 90, MaxGapMs: r.mux.maxVideoGap, AudioSeen: r.audioSeen,
 		Speed: max(1, r.mux.fast.rate), Reason: reason,
+		NativeStop: r.nativeStop,
 	}
 	video := r.mux.videoTiming.receipt()
 	if r.mux.fast.rate > 1 {
@@ -542,12 +557,14 @@ func (r *sessionRecording) accept(out mediaOutput, frame *stream.Frame) (boundar
 		// a different format epoch and cannot enter the current MP4 track.
 		if codec := videoCodec(frame.Codec, annexb.EncodeToAVCC(frame.Data)); codec != nil && codec.FmtpLine != r.mux.videoCodec.FmtpLine {
 			r.mux.source.lateVideo++
+			r.nativeBoundary("parameter-change", r.latestVideoPTS(), frame.PTS-r.origin)
 			return true
 		}
 	}
 	pts, belongs := r.clock.offset(frame.PTS)
 	pts += r.clock.begin - r.origin + r.segmentShift
 	if r.mux.videoCodec != nil && r.mux.videoFormat != frame.Codec {
+		r.nativeBoundary("codec-change", r.latestVideoPTS(), pts)
 		return true
 	}
 	previous := r.latestVideoPTS()
@@ -562,6 +579,11 @@ func (r *sessionRecording) accept(out mediaOutput, frame *stream.Frame) (boundar
 					}
 				}
 			} else {
+				category := "unattributed"
+				if belongs {
+					category = "clock-backstep"
+				}
+				r.nativeBoundary(category, previous, pts)
 				r.flushVideo(out)
 				return true
 			}
@@ -570,6 +592,7 @@ func (r *sessionRecording) accept(out mediaOutput, frame *stream.Frame) (boundar
 			if pts == previous && r.mux.source != nil && r.mux.source.coTimed && r.lastWire.valid &&
 				frame.Sequence-r.lastWire.sequence == 1 {
 				if !r.mux.source.canKeepCoTimed(len(frame.Data)) {
+					r.nativeBoundary("co-timed-budget", previous, pts)
 					return true
 				}
 			} else {
@@ -1034,11 +1057,13 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 			}
 			if playing != nil && playing.mux.videoCodec != nil &&
 				!playing.lastVideoAt.IsZero() && time.Since(playing.lastVideoAt) >= 5500*time.Millisecond {
+				playing.nativeBoundary("video-silence", playing.mux.previous, playing.mux.previous)
 				finishRecording()
 				continue
 			}
 			if playing != nil && time.Now().After(playing.expires) {
 				if playing.mux.videoCodec != nil {
+					playing.nativeBoundary("window-deadline", playing.mux.previous, playing.mux.previous)
 					finishRecording()
 					continue
 				}
@@ -1073,6 +1098,7 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 		case frame, ok := <-frames:
 			if !ok {
 				if playing != nil {
+					playing.nativeBoundary("bridge-disconnected", playing.mux.previous, playing.mux.previous)
 					playing.report(w, "clipIncomplete")
 					w.send(packetError, playing.id, []byte("clipIncomplete"))
 				}

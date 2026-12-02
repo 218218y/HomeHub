@@ -74,6 +74,8 @@ export async function* recordingMedia(body, result) {
         }
         case 69:
           result.terminal = 'producer-error';
+          result.producerError = /^(cameraUnavailable|cameraCancelled|sessionExpired|clipIncomplete|timedOut|unsupported)$/.test(packet.toString('ascii'))
+            ? packet.toString('ascii') : 'invalid-producer-terminal';
           throw incomplete();
         default:
           throw incomplete();

@@ -75,10 +75,17 @@ async function run({ host, ffmpeg, hostSha256, ffmpegSha256, port, at, channel, 
     process.removeListener('SIGTERM', cancelled);
   }
   const renderer = playerStdout.trim() ? JSON.parse(playerStdout) : null;
+  const nativeStop = archive?.outcome.receipt?.nativeStop;
   const report = {
     container, input, hostSha256, ffmpegSha256, nativeExit, remuxExit, outputFinished, transportBytes, forcedPlayer, forcedRemux,
     cameraTerminal: archive?.outcome.terminal ?? null, cameraInputBytes: archive?.outcome.inputBytes ?? 0,
     cameraLeaseEnded: archive?.outcome.leaseEnded ?? null,
+    cameraProducerError: archive?.outcome.producerError ?? null,
+    sourceBoundary: nativeStop && ['parameter-change', 'codec-change', 'unattributed', 'clock-backstep',
+      'co-timed-budget', 'video-silence', 'window-deadline', 'bridge-disconnected'].includes(nativeStop.category) &&
+      Number.isSafeInteger(nativeStop.previousMs) && Number.isSafeInteger(nativeStop.observedMs)
+      ? nativeStop : null,
+    lastSourceSubmissionMs: Number.isSafeInteger(archive?.outcome.receipt?.lastMs) ? archive.outcome.receipt.lastMs : null,
     nextWindowOffered: archive?.outcome.next != null,
     timing: archive?.timing ?? null, renderer, failure,
   };
