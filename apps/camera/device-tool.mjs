@@ -52,12 +52,12 @@ const operationTimeouts = { inventory: 4000, locate: 15000, step: 10000, catalog
 const cleanupTimeout = 1700;
 
 export async function startTool(target, operation, extra, abort) {
-  const managed = operation === 'session';
   const timeoutMs = operationTimeouts[operation];
-  const signal = managed ? abort : AbortSignal.any([abort, AbortSignal.timeout(timeoutMs + 300)]);
   let lock;
   let worker;
+  let signal;
   try {
+    abort.throwIfAborted();
     // A packaged release directory is immutable. In a development checkout,
     // the Windows builder holds this same file exclusively during publication.
     lock = await open(buildLockPath, 'r').catch(error => {
@@ -66,7 +66,8 @@ export async function startTool(target, operation, extra, abort) {
     });
     const build = await verifyBuild();
     if (!build.verified || await buildStamp() !== build.stamp) throw new DeviceError('unverifiedBuild', 503);
-    signal.throwIfAborted();
+    abort.throwIfAborted();
+    signal = operation === 'session' ? abort : AbortSignal.any([abort, AbortSignal.timeout(timeoutMs + 300)]);
     worker = spawn(executable, [], {
       env: { ...process.env, CAMERA_GO2RTC_CONFIG: config },
       windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],

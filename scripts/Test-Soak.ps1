@@ -3,7 +3,9 @@ param(
     [Parameter(Mandatory)][string]$OutputFile,
     [ValidateRange(1,10080)][int]$DurationMinutes = 4320,
     [ValidateRange(5,60)][int]$IntervalSeconds = 30,
-    [ValidateRange(1,2147483647)][int]$BrowserProcessId
+    [ValidateRange(1,2147483647)][int]$BrowserProcessId,
+    [switch]$MeasureGpu,
+    [string]$NetworkAdapter
 )
 . "$PSScriptRoot/Common.ps1"
 $cameraPort = (ReadHomeHubRegistry).ports.camera
@@ -20,6 +22,7 @@ $file = [IO.File]::Open($path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write,
 $writer = New-Object IO.StreamWriter($file, (New-Object Text.UTF8Encoding($false)))
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $previous = @{}
+$previousNetwork = $null
 $samples = 0
 $unavailable = 0
 $metrics = @{}
@@ -72,6 +75,8 @@ try {
         catch { $unavailable++ }
         $processes = @()
         $cameraHealth = $null
+        $gpuDecode = $null
+        $network = $null
         $workerProbeAvailable = $false
         if ($status) {
             $targets = @([pscustomobject]@{ Id='platform'; ProcessId=$status.supervisorProcessId; Status='ready' }) + $status.apps
@@ -129,6 +134,36 @@ try {
             }
             $previous = $next
         } else { $previous = @{} }
+        if ($MeasureGpu) {
+            $browserIds = @($processes | Where-Object { $_.id -eq 'browser' -and $_.startUtcTicks } |
+                ForEach-Object { [int]$_.processId })
+            if ($browserIds.Count) {
+                try {
+                    $engineRows = @(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -ErrorAction Stop)
+                    $gpuDecode = 0
+                    foreach ($gpu in $engineRows) {
+                        if ($gpu.Name -match '^pid_(\d+)_.+_engtype_VideoDecode$' -and [int]$Matches[1] -in $browserIds) {
+                            $gpuDecode += [int]$gpu.UtilizationPercentage
+                        }
+                    }
+                    Track-Metric 'browser.videoDecodeEnginePercentSum' $gpuDecode
+                } catch { $gpuDecode = $null }
+            }
+        }
+        if ($NetworkAdapter) {
+            $sampleTime = $clock.Elapsed.TotalMilliseconds
+            try {
+                $adapter = Get-NetAdapterStatistics -Name $NetworkAdapter -ErrorAction Stop | Where-Object Name -eq $NetworkAdapter
+                if ($adapter -and $previousNetwork -and $sampleTime -gt $previousNetwork.At -and
+                    $adapter.ReceivedBytes -ge $previousNetwork.Received -and $adapter.SentBytes -ge $previousNetwork.Sent) {
+                    $scale = 8000 / ($sampleTime - $previousNetwork.At)
+                    $network = @{ receivedBitsPerSecond=[math]::Round(($adapter.ReceivedBytes - $previousNetwork.Received) * $scale);
+                        sentBitsPerSecond=[math]::Round(($adapter.SentBytes - $previousNetwork.Sent) * $scale) }
+                    foreach ($key in $network.Keys) { Track-Metric "adapter.$key" $network[$key] }
+                }
+                $previousNetwork = if ($adapter) { @{ At=$sampleTime; Received=$adapter.ReceivedBytes; Sent=$adapter.SentBytes } }
+            } catch { $previousNetwork = $null }
+        }
         foreach ($id in @('camera', 'go2rtc', 'camera-worker', 'camera-worker-untracked', 'browser')) {
             $rows = @($processes | Where-Object { $_.id -eq $id -and $_.startUtcTicks })
             if ($workerProbeAvailable -and $id -in @('camera-worker', 'camera-worker-untracked')) { Track-Metric "$id.count" $rows.Count }
@@ -143,6 +178,7 @@ try {
         }
         $writer.WriteLine((@{ at=$at; elapsedSeconds=[math]::Round($clock.Elapsed.TotalSeconds, 2);
             available=[bool]$status; workerProbeAvailable=$workerProbeAvailable; device=$cameraHealth;
+            videoDecodeEnginePercentSum=$gpuDecode; adapter=$network;
             components=@($processes) } | ConvertTo-Json -Depth 4 -Compress))
         $writer.Flush()
         $samples++
