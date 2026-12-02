@@ -5,6 +5,7 @@ import { createDeviceService } from './device-service.mjs';
 import { cameraInventory } from './device-inventory.mjs';
 import { cameraCatalog } from './camera-catalog.mjs';
 import { dataDirectory } from './runtime-paths.mjs';
+import { runTool } from './device-tool.mjs';
 import { serveLiveSocket } from './live-socket.mjs';
 import { DeviceError } from './device-protocol.mts';
 import { liveNetworkCheck } from './live-network.mjs';
@@ -64,6 +65,43 @@ const securityHeaders = {
 let catalog;
 let catalogTime = 0;
 let catalogRequest;
+let accountTask;
+const nextAccountRequest = new Map();
+const accountOperations = new Map([['preview', 'xiaomiDiscovery'], ['import', 'xiaomiImport'], ['refresh', 'xiaomiRefresh']]);
+
+async function accountRequest(req, res, url) {
+  if (url.search) return send(res, 400);
+  const action = url.pathname.split('/')[3];
+  const json = (value, status = 200) => send(res, status, 'application/json', JSON.stringify(value));
+  if (req.method === 'GET' && !action) {
+    try { return json(JSON.parse(await runTool({}, 'xiaomiStatus', {}, AbortSignal.timeout(6000)))); }
+    catch { return json({ error: 'profileUnavailable' }, 503); }
+  }
+  const operation = accountOperations.get(action);
+  if (req.method !== 'POST' || !operation) return send(res, 405);
+  if (req.headers.origin !== origin || req.headers['x-camera-action'] !== 'xiaomi-account') return send(res, 403);
+  if (req.headers['transfer-encoding'] || Number(req.headers['content-length'] || 0) !== 0) return send(res, 400);
+  if (accountTask || Date.now() < (nextAccountRequest.get(action) ?? 0)) return json({ error: 'cameraBusy' }, 429);
+  const controller = new AbortController();
+  const disconnect = () => controller.abort();
+  res.once('close', disconnect);
+  accountTask = runTool({}, operation, {}, AbortSignal.any([controller.signal, AbortSignal.timeout(32000)]));
+  try {
+    const result = JSON.parse(await accountTask);
+    if (operation !== 'xiaomiDiscovery') {
+      await catalogRequest?.catch(() => {});
+      catalogTime = 0;
+    }
+    if (!res.destroyed) return json(result);
+  } catch (error) {
+    const code = ['profileSignIn', 'invalidRequest', 'timedOut'].includes(error.message) ? error.message : 'profileUnavailable';
+    if (!res.destroyed) return json({ error: code }, code === 'invalidRequest' ? 409 : 503);
+  } finally {
+    nextAccountRequest.set(action, Date.now() + 15000);
+    accountTask = undefined;
+    res.removeListener('close', disconnect);
+  }
+}
 
 function send(res, status, type = 'text/plain', content = '') {
   res.writeHead(status, { ...securityHeaders, 'Content-Type': type + '; charset=utf-8' });
@@ -166,6 +204,7 @@ const server = createServer(async (req, res) => {
     const url = new URL(req.url, origin);
     const path = url.pathname;
     if (preflight && (req.method !== 'GET' || !['/health/live', '/health'].includes(path))) return send(res, 403);
+    if (/^\/api\/xiaomi-account(?:\/(?:preview|import|refresh))?$/.test(path)) return await accountRequest(req, res, url);
     if (await deviceService.handle(req, res, url)) return;
     const presentation = /^\/api\/cameras\/([0-9a-f]{24})\/presentation$/.exec(path);
     if (presentation && req.method === 'PATCH') {
@@ -207,8 +246,8 @@ const server = createServer(async (req, res) => {
       const [{ cameras, go2rtcAvailable, inventoryAvailable, revision, sources }, { labels, issue }] =
         await Promise.all([getCatalog(true), cameraPresentation()]);
       return send(res, 200, 'application/json', JSON.stringify({
-        cameras: Array.from(cameras, ([id, { name, layoutId, stream, features }]) =>
-          ({ id, name, layoutId, go2rtcAvailable: Boolean(stream), features, ...labels.get(layoutId) })),
+        cameras: Array.from(cameras, ([id, { name, label, layoutId, stream, features }]) =>
+          ({ id, name: label || name, layoutId, go2rtcAvailable: Boolean(stream), features, ...labels.get(layoutId) })),
         go2rtcAvailable, inventoryAvailable, revision, sources,
         presentationIssue: issue,
       }));

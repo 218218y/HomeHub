@@ -1,0 +1,148 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/spec8472/xiaomi-viewer/bridge/internal/configprofile"
+)
+
+const vaultLimit = 1024 * 1024
+
+type vaultChannel struct {
+	configprofile.Camera
+	Label string `json:"label,omitempty"`
+}
+
+type vaultAccount struct {
+	User      string                  `json:"user"`
+	Region    string                  `json:"region"`
+	Token     string                  `json:"token"`
+	Channels  map[string]vaultChannel `json:"channels"`
+	Refreshed time.Time               `json:"refreshed"`
+}
+
+func (a vaultAccount) profile() cameraProfile { return cameraProfile{a.User, a.Region, a.Token} }
+
+type xiaomiVault struct {
+	Version  int            `json:"version"`
+	Accounts []vaultAccount `json:"accounts"`
+}
+
+func vaultPath() (string, error) {
+	if directory := os.Getenv("CAMERA_DATA_DIR"); filepath.IsAbs(directory) {
+		return filepath.Join(directory, "camera-xiaomi.dpapi"), nil
+	}
+	return "", os.ErrNotExist
+}
+
+func loadXiaomiVault() (xiaomiVault, error) {
+	var vault xiaomiVault
+	path, err := vaultPath()
+	if err != nil {
+		return vault, err
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return vault, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, vaultLimit+1))
+	if err != nil || len(data) == 0 || len(data) > vaultLimit {
+		return vault, errors.New("invalid vault length")
+	}
+	cleartext, err := protectXiaomi(data, false)
+	if err != nil {
+		return vault, err
+	}
+	defer clear(cleartext)
+	if len(cleartext) > vaultLimit || json.Unmarshal(cleartext, &vault) != nil || !vault.valid() {
+		return xiaomiVault{}, errors.New("invalid vault contents")
+	}
+	return vault, nil
+}
+
+func (vault xiaomiVault) valid() bool {
+	if vault.Version != 1 || len(vault.Accounts) == 0 || len(vault.Accounts) > 16 {
+		return false
+	}
+	names := make(map[string]bool)
+	accounts := make(map[[2]string]bool)
+	for _, a := range vault.Accounts {
+		scope := [2]string{a.User, a.Region}
+		if a.User == "" || a.Token == "" || a.Region == "" || accounts[scope] || len(a.Channels) > 1024 {
+			return false
+		}
+		accounts[scope] = true
+		for name, c := range a.Channels {
+			if name == "" || names[name] || c.DID == "" || c.Model == "" ||
+				(c.Lens != "0" && c.Lens != "1") || net.ParseIP(c.Host) == nil || !net.ParseIP(c.Host).IsPrivate() {
+				return false
+			}
+			names[name] = true
+		}
+	}
+	return true
+}
+
+func saveXiaomiVault(vault xiaomiVault) error {
+	if !vault.valid() {
+		return errors.New("invalid vault contents")
+	}
+	path, err := vaultPath()
+	if err != nil {
+		return err
+	}
+	cleartext, err := json.Marshal(vault)
+	if err != nil {
+		return err
+	}
+	defer clear(cleartext)
+	if len(cleartext) > vaultLimit-4096 {
+		return errors.New("vault exceeds limit")
+	}
+	ciphertext, err := protectXiaomi(cleartext, true)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".camera-xiaomi-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, writeErr := f.Write(ciphertext)
+	syncErr := f.Sync()
+	closeErr := f.Close()
+	if err := errors.Join(writeErr, syncErr, closeErr); err != nil {
+		return err
+	}
+	return replaceXiaomiVault(f.Name(), path)
+}
+
+func xiaomiRecord(user, region, name string, camera configprofile.Camera) string {
+	value, _ := json.Marshal([5]string{user, region, name, camera.DID, camera.Lens})
+	sum := sha256.Sum256(value)
+	return hex.EncodeToString(sum[:])
+}
+
+func (vault xiaomiVault) lookup(req request) (cameraProfile, bool) {
+	for _, account := range vault.Accounts {
+		for name, camera := range account.Channels {
+			if req.DID == camera.DID && req.Model == camera.Model && req.Host == camera.Host && req.Lens == camera.Lens &&
+				req.XiaomiRecord == xiaomiRecord(account.User, account.Region, name, camera.Camera) {
+				return account.profile(), true
+			}
+		}
+	}
+	return cameraProfile{}, false
+}

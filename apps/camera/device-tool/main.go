@@ -18,26 +18,30 @@ import (
 )
 
 type request struct {
-	Operation  string             `json:"operation"`
-	DID        string             `json:"did"`
-	Model      string             `json:"model"`
-	Lens       string             `json:"lens"`
-	Host       string             `json:"host"`
-	Connect    string             `json:"connect"`
-	Direction  string             `json:"direction"`
-	Review     bool               `json:"review"`
-	Single     bool               `json:"single"`
-	Managed    bool               `json:"managed"`
-	TimeoutMS  int                `json:"timeoutMs"`
-	ArchiveLab *archiveLabOptions `json:"archiveLab,omitempty"`
-	DualEarly  bool               `json:"dualEarly,omitempty"`
+	Operation    string             `json:"operation"`
+	DID          string             `json:"did"`
+	Model        string             `json:"model"`
+	Lens         string             `json:"lens"`
+	Host         string             `json:"host"`
+	Connect      string             `json:"connect"`
+	Direction    string             `json:"direction"`
+	Review       bool               `json:"review"`
+	Single       bool               `json:"single"`
+	Managed      bool               `json:"managed"`
+	TimeoutMS    int                `json:"timeoutMs"`
+	ArchiveLab   *archiveLabOptions `json:"archiveLab,omitempty"`
+	DualEarly    bool               `json:"dualEarly,omitempty"`
+	XiaomiRecord string             `json:"xiaomiRecord,omitempty"`
 }
 
 type inventoryEntry struct {
 	configprofile.Camera
-	Direct     bool `json:"direct"`
-	Recordings bool `json:"recordings"`
-	Move       bool `json:"move"`
+	Direct       bool   `json:"direct"`
+	Recordings   bool   `json:"recordings"`
+	Move         bool   `json:"move"`
+	Label        string `json:"label,omitempty"`
+	XiaomiRecord string `json:"xiaomiRecord,omitempty"`
+	Unprojected  bool   `json:"unprojected,omitempty"`
 }
 
 func supportsRecordings(model, lens string) bool {
@@ -59,16 +63,40 @@ func supportsMove(model, lens string) bool {
 
 func inventory() {
 	setup, err := configprofile.Load(os.Getenv("CAMERA_GO2RTC_CONFIG"), false)
-	if err != nil {
+	vault, vaultErr := loadXiaomiVault()
+	if err != nil && vaultErr != nil {
 		stop("profileUnavailable")
 	}
+	if vaultErr != nil && !errors.Is(vaultErr, os.ErrNotExist) {
+		stop("profileUnavailable")
+	}
+	_ = json.NewEncoder(os.Stdout).Encode(inventoryEntries(setup, vault))
+}
+
+func inventoryEntries(setup configprofile.Config, vault xiaomiVault) map[string]inventoryEntry {
 	result := make(map[string]inventoryEntry)
 	for name, camera := range setup.Inventory() {
-		result[name] = inventoryEntry{Camera: camera,
-			Direct: supportsNativeMedia(camera.Model, camera.Lens), Recordings: supportsRecordings(camera.Model, camera.Lens),
-			Move: supportsMove(camera.Model, camera.Lens)}
+		result[name] = cameraCapabilities(camera)
 	}
-	_ = json.NewEncoder(os.Stdout).Encode(result)
+	for _, account := range vault.Accounts {
+		for name, channel := range account.Channels {
+			legacy, exists := result[name]
+			if exists && legacy.Camera != channel.Camera {
+				continue
+			}
+			entry := cameraCapabilities(channel.Camera)
+			entry.Label = channel.Label
+			entry.Unprojected = !exists
+			entry.XiaomiRecord = xiaomiRecord(account.User, account.Region, name, channel.Camera)
+			result[name] = entry
+		}
+	}
+	return result
+}
+
+func cameraCapabilities(camera configprofile.Camera) inventoryEntry {
+	return inventoryEntry{Camera: camera, Direct: supportsNativeMedia(camera.Model, camera.Lens),
+		Recordings: supportsRecordings(camera.Model, camera.Lens), Move: supportsMove(camera.Model, camera.Lens)}
 }
 
 func stop(code string) {
@@ -105,6 +133,8 @@ func requestContext(parent context.Context, req request) (context.Context, conte
 		limit = 53000
 	case "dualLab":
 		limit = 30000
+	case "xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh":
+		limit = 30000
 	}
 	if req.TimeoutMS > 0 && req.TimeoutMS < limit {
 		limit = req.TimeoutMS
@@ -114,23 +144,30 @@ func requestContext(parent context.Context, req request) (context.Context, conte
 
 type cameraProfile struct{ user, region, token string }
 
+func profileInSources(setup configprofile.Config, entry any, req request) (cameraProfile, bool) {
+	for _, source := range configprofile.DirectSources(entry) {
+		u, err := url.Parse(source)
+		if err != nil || u.Scheme != "xiaomi" || u.User == nil || u.Hostname() != req.Host {
+			continue
+		}
+		query := u.Query()
+		lens := configprofile.Lens(req.Model, query.Get("channel"))
+		if query.Get("did") != req.DID || query.Get("model") != req.Model || lens != req.Lens {
+			continue
+		}
+		user := u.User.Username()
+		region, _ := u.User.Password()
+		if token := setup.Xiaomi[user]; token != "" {
+			return cameraProfile{user, region, token}, true
+		}
+	}
+	return cameraProfile{}, false
+}
+
 func configuredProfile(setup configprofile.Config, req request) (cameraProfile, bool) {
 	for _, entry := range setup.Streams {
-		for _, source := range configprofile.DirectSources(entry) {
-			u, err := url.Parse(source)
-			if err != nil || u.Scheme != "xiaomi" || u.User == nil || u.Hostname() != req.Host {
-				continue
-			}
-			query := u.Query()
-			lens := configprofile.Lens(req.Model, query.Get("channel"))
-			if query.Get("did") != req.DID || query.Get("model") != req.Model || lens != req.Lens {
-				continue
-			}
-			user := u.User.Username()
-			region, _ := u.User.Password()
-			if token := setup.Xiaomi[user]; token != "" {
-				return cameraProfile{user, region, token}, true
-			}
+		if profile, found := profileInSources(setup, entry, req); found {
+			return profile, true
 		}
 	}
 	return cameraProfile{}, false
@@ -152,7 +189,7 @@ func main() {
 	var req request
 	input := json.NewDecoder(os.Stdin)
 	input.DisallowUnknownFields()
-	if input.Decode(&req) != nil || !slices.Contains([]string{"catalog", "step", "session", "inventory", "locate", "archiveLab", "dualLab"}, req.Operation) {
+	if input.Decode(&req) != nil || !slices.Contains([]string{"catalog", "step", "session", "inventory", "locate", "archiveLab", "dualLab", "xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh", "xiaomiStatus"}, req.Operation) {
 		stop("invalidRequest")
 	}
 	if req.Operation == "archiveLab" {
@@ -171,6 +208,13 @@ func main() {
 		inventory()
 		return
 	}
+	if req.Operation == "xiaomiStatus" {
+		if !req.Managed {
+			stop("invalidRequest")
+		}
+		writeXiaomiStatus()
+		return
+	}
 	lifetime, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var commands <-chan sessionCommand
@@ -179,6 +223,13 @@ func main() {
 	}
 	opening, cancelOpening := requestContext(lifetime, req)
 	defer cancelOpening()
+	if slices.Contains([]string{"xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh"}, req.Operation) {
+		if !req.Managed && (req.Operation != "xiaomiDiscovery" || os.Getenv("CAMERA_XIAOMI_DISCOVERY") != "1") {
+			stop("invalidRequest")
+		}
+		runXiaomiDiscovery(opening, req.Operation)
+		return
+	}
 	ip := net.ParseIP(req.Host)
 	if ip == nil || !ip.IsPrivate() {
 		stop("invalidCamera")
@@ -209,12 +260,21 @@ func main() {
 			stop("unsupported")
 		}
 	}
-	setup, err := configprofile.Load(os.Getenv("CAMERA_GO2RTC_CONFIG"), false)
-	if err != nil {
-		stop("profileUnavailable")
+	var profile cameraProfile
+	var found bool
+	if req.XiaomiRecord != "" && req.Managed && req.Operation != "dualLab" && req.Operation != "archiveLab" {
+		vault, err := loadXiaomiVault()
+		if err == nil {
+			profile, found = vault.lookup(req)
+		}
+	} else if req.XiaomiRecord == "" {
+		setup, err := configprofile.Load(os.Getenv("CAMERA_GO2RTC_CONFIG"), false)
+		if err == nil {
+			profile, found = configuredProfile(setup, req)
+			found = found && (req.Operation != "dualLab" || configuredDualPair(setup, req, profile))
+		}
 	}
-	profile, found := configuredProfile(setup, req)
-	if !found || (req.Operation == "dualLab" && !configuredDualPair(setup, req, profile)) {
+	if !found {
 		stop("profileUnavailable")
 	}
 	cloudCall, cancelCloud := context.WithTimeout(opening, 6*time.Second)

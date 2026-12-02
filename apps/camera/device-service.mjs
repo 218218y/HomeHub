@@ -300,6 +300,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       const { group, recordings, move, direct, singleSource } = target;
       const addressStatus = !pending ? 'unknown' : pending[addressKey(target)] ? 'recovering' : 'ready';
       return [name, { id: cameraId(name), group, recordings, move, direct, locate: singleSource === true, addressStatus,
+        ...(target.label && { displayName: target.label }),
         archiveLocalPilot: direct && recordings && target.model === 'isa.camera.hlc7' && target.lens === '0' }];
     }));
   }
@@ -369,7 +370,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
           const currentSources = await readEngineStreams({ signal: abort.signal });
           abort.signal.throwIfAborted();
           const moved = host !== (target.connect || target.host);
-          if (!currentSources) {
+          if (!currentSources || target.unprojected) {
             if (moved) await addresses.save(target, host);
             return { changed: moved };
           }

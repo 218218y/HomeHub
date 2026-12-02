@@ -1,5 +1,6 @@
 import { stat } from 'node:fs/promises';
 import { config, executable, runTool, verifyBuild } from './device-tool.mjs';
+import { dataDirectory } from './runtime-paths.mjs';
 
 let sourceCatalog;
 let sourceRevision;
@@ -7,12 +8,14 @@ let retryInventoryAt = 0;
 const emptySources = new Map();
 
 export async function cameraInventory() {
-  const [binary, settings] = await Promise.all([executable, config].map(path => stat(path, { bigint: true }).catch(() => null)));
+  const [binary, settings, vault] = await Promise.all([executable, config, new URL('camera-xiaomi.dpapi', dataDirectory)]
+    .map(path => stat(path, { bigint: true }).catch(() => null)));
   if (!binary?.isFile()) return { sources: emptySources, executable: false, issue: 'missingExecutable' };
-  if (!settings?.isFile()) return { sources: emptySources, executable: null, issue: 'missingConfiguration' };
+  if (!settings?.isFile() && !vault?.isFile()) return { sources: emptySources, executable: null, issue: 'missingConfiguration' };
   const { verified, stamp } = await verifyBuild();
   if (!verified) return { sources: emptySources, executable: true, issue: 'unverifiedBuild' };
-  const revision = [stamp, settings.dev, settings.ino, settings.size, settings.mtimeNs, settings.ctimeNs].join(':');
+  const revision = [stamp, ...[settings, vault].flatMap(file => file
+    ? [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs] : ['missing'])].join(':');
   if (sourceRevision !== revision || retryInventoryAt && retryInventoryAt <= Date.now()) {
     sourceRevision = revision;
     retryInventoryAt = 0;
