@@ -30,6 +30,7 @@ type request struct {
 	Managed    bool               `json:"managed"`
 	TimeoutMS  int                `json:"timeoutMs"`
 	ArchiveLab *archiveLabOptions `json:"archiveLab,omitempty"`
+	DualEarly  bool               `json:"dualEarly,omitempty"`
 }
 
 type inventoryEntry struct {
@@ -102,6 +103,8 @@ func requestContext(parent context.Context, req request) (context.Context, conte
 		limit = 10000
 	case "catalog":
 		limit = 53000
+	case "dualLab":
+		limit = 30000
 	}
 	if req.TimeoutMS > 0 && req.TimeoutMS < limit {
 		limit = req.TimeoutMS
@@ -109,11 +112,9 @@ func requestContext(parent context.Context, req request) (context.Context, conte
 	return context.WithTimeout(parent, time.Duration(limit)*time.Millisecond)
 }
 
-func credentials(req request) (string, string, string) {
-	setup, err := configprofile.Load(os.Getenv("CAMERA_GO2RTC_CONFIG"), false)
-	if err != nil {
-		stop("profileUnavailable")
-	}
+type cameraProfile struct{ user, region, token string }
+
+func configuredProfile(setup configprofile.Config, req request) (cameraProfile, bool) {
 	for _, entry := range setup.Streams {
 		for _, source := range configprofile.DirectSources(entry) {
 			u, err := url.Parse(source)
@@ -128,12 +129,11 @@ func credentials(req request) (string, string, string) {
 			user := u.User.Username()
 			region, _ := u.User.Password()
 			if token := setup.Xiaomi[user]; token != "" {
-				return user, region, token
+				return cameraProfile{user, region, token}, true
 			}
 		}
 	}
-	stop("profileUnavailable")
-	return "", "", ""
+	return cameraProfile{}, false
 }
 
 func main() {
@@ -152,7 +152,7 @@ func main() {
 	var req request
 	input := json.NewDecoder(os.Stdin)
 	input.DisallowUnknownFields()
-	if input.Decode(&req) != nil || !slices.Contains([]string{"catalog", "step", "session", "inventory", "locate", "archiveLab"}, req.Operation) {
+	if input.Decode(&req) != nil || !slices.Contains([]string{"catalog", "step", "session", "inventory", "locate", "archiveLab", "dualLab"}, req.Operation) {
 		stop("invalidRequest")
 	}
 	if req.Operation == "archiveLab" {
@@ -161,6 +161,10 @@ func main() {
 			stop("invalidRequest")
 		}
 	} else if req.ArchiveLab != nil {
+		stop("invalidRequest")
+	}
+	if (req.Operation == "dualLab" && !validDualLab(req, os.Getenv("CAMERA_DUAL_LAB"))) ||
+		(req.Operation != "dualLab" && req.DualEarly) {
 		stop("invalidRequest")
 	}
 	if req.Operation == "inventory" {
@@ -205,10 +209,17 @@ func main() {
 			stop("unsupported")
 		}
 	}
-	user, region, token := credentials(req)
+	setup, err := configprofile.Load(os.Getenv("CAMERA_GO2RTC_CONFIG"), false)
+	if err != nil {
+		stop("profileUnavailable")
+	}
+	profile, found := configuredProfile(setup, req)
+	if !found || (req.Operation == "dualLab" && !configuredDualPair(setup, req, profile)) {
+		stop("profileUnavailable")
+	}
 	cloudCall, cancelCloud := context.WithTimeout(opening, 6*time.Second)
 	defer cancelCloud()
-	account, err := cloud.NewRegistry().RestoreContext(cloudCall, user, region, token)
+	account, err := cloud.NewRegistry().RestoreContext(cloudCall, profile.user, profile.region, profile.token)
 	if err != nil {
 		stop(openingIssue(opening, nil, "profileSignIn"))
 	}
@@ -228,6 +239,14 @@ func main() {
 		Host: ip.String(), Model: req.Model,
 		DevicePublic: keys.DevicePublic, ClientPublic: keys.ClientPublic,
 		ClientPrivate: keys.ClientPrivate, Sign: keys.Sign,
+	}
+	if req.Operation == "dualLab" {
+		report, err := runDualLab(opening, req, base)
+		_ = json.NewEncoder(os.Stdout).Encode(report)
+		if err != nil {
+			stop(openingIssue(opening, err, "cameraUnavailable"))
+		}
+		return
 	}
 	if req.Operation == "step" {
 		client, err := miss.DialContext(opening, base)

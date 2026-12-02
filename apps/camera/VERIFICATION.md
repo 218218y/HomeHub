@@ -10,6 +10,30 @@
 
 בשלב הזה המלאי המקומי עדיין מבוסס על קובץ התצורה הקיים. גילוי מצלמות ישירות מהחשבון, חיבור ישיר משותף לשתי עדשות, שיחה דו־כיוונית ונהיגת Dreame עדיין דורשים קבלה נפרדת. המדיניות הקיימת לקבוצות מרובות ערוצים משאירה אותן ב־go2rtc בצפייה רגילה. בדיקת מפיק לפני פתיחה מסתמכת על דיווח go2rtc 1.10.0 וטרם אומתה במעבר פיזי חוזר על הדגם בבית. [שחרור המפיק ב־go2rtc 1.10.0](https://github.com/AlexxIT/go2rtc/blob/v1.10.0/internal/streams/stream.go)
 
+### בדיקת חיבור משותף ב־C500os
+
+כלי המכשיר כולל את הפעולה המקומית `dualLab`. היא משתמשת ב־`SharedPool` אחד, פותחת עדשה אחת ומצרפת את השנייה על אותו חיבור. אחר כך היא סוגרת את העדשה שנוספה, דוגמת את העדשה שנותרה ומצרפת שוב את העדשה שנסגרה. הדוח מכיל ספירות וידאו ושמע, התקדמות חותמות זמן והגעה לפריים מפתח שהמנתח הצליח לזהות. הנתונים אינם כוללים תמונות, שמע, מזהי מכשירים או כתובות. אין לפעולה נתיב HTTP.
+
+הפעילו את הבדיקה מקומית עם בינארי Camera תואם ותצורת מעבדה מוגנת. שחררו קודם את שתי העדשות מכל הצופים, כולל Xiaomi Home, ‏HomeHub ולקוחות RTSP. בדקו כל סדר עם `dualEarly` כבוי ופעיל. במצב המוקדם ההצטרפות מתחילה מיד עם פתיחת החיבור הראשון, לפני דגימת העדשה הראשונה. בחרו `$channel` לפי שם הערוץ שהוגדר בתצורה המקומית.
+
+```powershell
+$env:CAMERA_GO2RTC_CONFIG = $config
+$env:CAMERA_DUAL_LAB = '1'
+$inventory = '{"operation":"inventory"}' | & $worker | ConvertFrom-Json -AsHashtable
+$camera = $inventory[$channel]
+if (!$camera -or $camera.model -ne 'mxiang.camera.c500os') { throw 'Select a configured C500os channel.' }
+foreach ($lens in '0', '1') {
+  foreach ($early in $false, $true) {
+    @{ operation='dualLab'; did=$camera.did; model=$camera.model; host=$camera.host; lens=$lens; dualEarly=$early } |
+      ConvertTo-Json -Compress | & $worker
+    if ($LASTEXITCODE) { throw 'Dual-lens probe stopped before completing the current trial.' }
+  }
+}
+Remove-Item Env:CAMERA_DUAL_LAB
+```
+
+`$worker` הוא הנתיב ל־`camera-device.exe`, ו־`$config` הוא הנתיב לקובץ התצורה המוגן של המעבדה. ספירות מתקדמות בשתי העדשות הן תנאי להמשך. הפעלת Xiaomi כברירת מחדל לשתיהן דורשת גם צפייה בשתי תמונות שונות, בדיקת שיוך שמע ובדיקות חוזרות של שליטה והקלטות בהסכמה. הדוח אינו משנה את יכולות המצלמה או את מדיניות המנוע.
+
 ## השלמת פתיחה, ביטול ואימות מנוע Xiaomi ב־2.12.2026
 
 נקודת הייחוס היא `4486b849b7513c883a9b86444e9848103d9c3f9d`. שינויי ה־backport הקודמים נבדקו בראש `51bb0ff880cc9c622a6af458f2e5634f2da847bf`. בסבב הזה נקודת המוצא עברה 62 בדיקות Camera ב־Node והארכיון שוחזר לפני עריכה. [CI של נקודת הייחוס](https://github.com/218218y/HomeHub/actions/runs/46808110887) · [CI של ה־backport הקודם](https://github.com/218218y/HomeHub/actions/runs/46807083075)
