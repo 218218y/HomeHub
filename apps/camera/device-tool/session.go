@@ -173,6 +173,9 @@ func (m *sessionMux) feed(w mediaOutput, id uint32, frame *stream.Frame, pts int
 				m.fast.origin = pts
 			}
 			if m.source != nil && m.source.absolute {
+				if m.nativeWindow && m.source.keepCoTimed {
+					typeLine += "\tvalidated-media-trial"
+				}
 				if m.nativeWindow {
 					typeLine += "\tnative-window"
 				}

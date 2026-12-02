@@ -260,7 +260,7 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
   let soundOn = !video.muted;
   let wantsPlay = true;
   let readyToPlay = false;
-  let waitingTimer, sourceGap, absoluteMediaClock;
+  let waitingTimer, sourceGap, absoluteMediaClock, decoderRecovery;
   const gapMessage = 'יש פער בהקלטה. אפשר להמשיך מהתמונה הזמינה הבאה.';
   const waitingMessage = 'ממתין להמשך ההקלטה…';
   const scanMessage = 'מכין רצף לצפייה מהירה…';
@@ -304,10 +304,11 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
   });
 
   function renderIntent() {
-    const label = sourceGap !== undefined ? 'המשך אחרי הפער' : wantsPlay ? 'השהה' : 'נגן';
+    const action = decoderRecovery !== undefined ? 'דלג לטווח הבא' : sourceGap !== undefined ? 'המשך אחרי הפער' : undefined;
+    const label = action ?? (wantsPlay ? 'השהה' : 'נגן');
     if (playPause.getAttribute('aria-label') === label) return;
     playPause.setAttribute('aria-label', label);
-    playPause.querySelector('use').setAttribute('href', '/assets/icons.svg#' + (wantsPlay && sourceGap === undefined ? 'pause' : 'play'));
+    playPause.querySelector('use').setAttribute('href', '/assets/icons.svg#' + (wantsPlay && !action ? 'pause' : 'play'));
   }
 
   function update() {
@@ -329,7 +330,7 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
   }
 
   function playVideo() {
-    if (!wantsPlay || !readyToPlay || !video.paused || sourceGap !== undefined) return;
+    if (!wantsPlay || !readyToPlay || !video.paused || sourceGap !== undefined || decoderRecovery !== undefined) return;
     if (Number(speed.value) > 1 && !streamFinished) {
       const at = video.currentTime;
       const end = Array.from({ length: video.buffered.length }, (_, i) => i)
@@ -393,7 +394,7 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
     clearTimeout(waitingTimer);
     request?.abort();
     request = clip = pendingSeek = previewOffset = completed = receivedStart = receivedAt = streamFinished = undefined;
-    retryAt = sourceGap = absoluteMediaClock = undefined;
+    retryAt = sourceGap = absoluteMediaClock = decoderRecovery = undefined;
     mediaSpeed = requestedSpeed = 1;
     readyToPlay = false;
     wantsPlay = true;
@@ -575,6 +576,9 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
 
         if (initial) {
           absoluteMediaClock = response.headers.get('X-Camera-Source-Clock') === 'absolute';
+          if (absoluteMediaClock && response.headers.get('X-Camera-Archive-Media-Trial') === '1') {
+            watchStalledArchive(controller.signal);
+          }
           startOffset = batchOffset;
           mediaSpeed = batchSpeed;
           setPlaybackRate();
@@ -843,7 +847,7 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
     const covered = Array.from({ length: buffered.length }, (_, i) => i).some(i =>
       target >= buffered.start(i) - 0.015 && target <= buffered.end(i) - 0.025);
     if (!covered && (streamFinished || !buffered.length || target < end || target > end + 2 / mediaSpeed)) return false;
-    sourceGap = undefined;
+    sourceGap = decoderRecovery = undefined;
     renderIntent();
     pendingSeek = offset;
     readyToPlay = false;
@@ -855,6 +859,16 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
   }
 
   playPause.addEventListener('click', () => {
+    if (decoderRecovery !== undefined) {
+      const target = decoderRecovery;
+      decoderRecovery = undefined;
+      if (!seekBuffered(clip.start + startOffset + target * mediaSpeed)) {
+        wantsPlay = false;
+        renderIntent();
+        status.textContent = 'טווח ההמשך כבר אינו זמין במאגר. בחרו נקודת זמן או המשיכו מהמיקום הנוכחי.';
+      }
+      return;
+    }
     if (sourceGap !== undefined) {
       const instant = clip.start + startOffset + sourceGap * mediaSpeed;
       wantsPlay = true;
@@ -882,7 +896,7 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
   });
   function showBufferedGap() {
     if (!absoluteMediaClock || !wantsPlay || !readyToPlay || video.seeking ||
-        video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA || sourceGap !== undefined) return;
+        video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA || sourceGap !== undefined || decoderRecovery !== undefined) return;
     const range = Array.from({ length: video.buffered.length }, (_, index) => index)
       .find(index => video.buffered.start(index) > video.currentTime + boundaryTolerance);
     if (range === undefined || range === 0) return;
@@ -893,6 +907,42 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
     video.pause();
     renderIntent();
     status.textContent = gapMessage;
+  }
+
+  function watchStalledArchive(signal) {
+    if (!video.requestVideoFrameCallback) return;
+    let frameCallback, lastFrame;
+    function presented(now) {
+      lastFrame = now;
+      frameCallback = video.requestVideoFrameCallback(presented);
+    }
+    frameCallback = video.requestVideoFrameCallback(presented);
+    const monitor = setInterval(() => {
+      const now = performance.now();
+      if (document.hidden || !wantsPlay || !readyToPlay || video.ended || video.paused ||
+          video.seeking || sourceGap !== undefined || decoderRecovery !== undefined) {
+        lastFrame = undefined;
+        return;
+      }
+      const at = video.currentTime;
+      if (lastFrame === undefined || now - lastFrame < 2000 ||
+          video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
+      for (let i = 1; i < video.buffered.length; i++) {
+        const start = video.buffered.start(i);
+        if (at < video.buffered.start(i - 1) || at > video.buffered.end(i - 1) || start <= at ||
+            start - video.buffered.end(i - 1) <= boundaryTolerance || video.buffered.end(i) - start < 0.15) continue;
+        decoderRecovery = start + 0.04;
+        video.pause();
+        renderIntent();
+        const seconds = new Intl.NumberFormat('he-IL', { maximumFractionDigits: 1 }).format(decoderRecovery - at);
+        status.textContent = `הניגון נתקע. אפשר לדלג כ־${seconds} שניות לטווח הבא שבמאגר.`;
+        break;
+      }
+    }, 250);
+    signal.addEventListener('abort', () => {
+      clearInterval(monitor);
+      video.cancelVideoFrameCallback(frameCallback);
+    }, { once: true });
   }
 
   for (const event of ['timeupdate', 'play', 'pause', 'ended']) video.addEventListener(event, update);

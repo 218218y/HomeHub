@@ -44,6 +44,8 @@ export function archiveOutput(res, headers, framed, receipt) {
       if (absoluteClock) fields.pop();
       const nativeWindow = absoluteClock && fields.at(-1) === 'native-window';
       if (nativeWindow) fields.pop();
+      const mediaTrial = nativeWindow && fields.at(-1) === 'validated-media-trial';
+      if (mediaTrial) fields.pop();
       const [type, firstFrame = '0', declaredEnd, speed] = fields;
       if (!videoType.test(type) || res.headersSent) throw new DeviceError('clipIncomplete');
       format = type;
@@ -67,6 +69,7 @@ export function archiveOutput(res, headers, framed, receipt) {
         ...(/^(4|16)$/.test(speed) ? { 'X-Camera-Media-Speed': speed } : {}),
         ...(runEnd ? { 'X-Camera-Run-End': String(runEnd) } : {}),
         ...(absoluteClock ? { 'X-Camera-Source-Clock': 'absolute' } : {}),
+        ...(mediaTrial && framed ? { 'X-Camera-Archive-Media-Trial': '1' } : {}),
         ...(nativeBorders.length ? { 'X-Camera-Native-Borders': nativeBorders.join(',') } : {}),
         ...(diagnostic ? { 'X-Camera-Archive-Decision': diagnostic } : {}),
         ...(window ? { 'X-Camera-Next-Window': (window.provisional ? '2:' : '1:') + window.start + ':' + window.duration } : {}) };

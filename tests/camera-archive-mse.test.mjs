@@ -76,7 +76,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
   const progressiveTerminal = Promise.withResolvers();
   const server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://127.0.0.1');
-    const match = /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated|provisional-audio-short|slow-scan|progressive|complete-gap|gap-resume)\/(\d+)$/.exec(pathname);
+    const match = /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated|provisional-audio-short|slow-scan|progressive|complete-gap|gap-resume|decoder-stall)\/(\d+)$/.exec(pathname);
     if (match) {
       const [, mode, key] = match;
       const at = Number(key);
@@ -114,9 +114,10 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
         output.end();
         return;
       }
-      if (mode === 'gap-resume') {
+      if (mode === 'gap-resume' || mode === 'decoder-stall') {
         const output = archiveOutput(res, {}, true, false);
-        output.format(type + '\t0\tsource-clock-absolute');
+        output.format(type + (mode === 'decoder-stall'
+          ? '\t0\tvalidated-media-trial\tnative-window\tsource-clock-absolute' : '\t0\tsource-clock-absolute'));
         await output.media(init);
         await output.media(Buffer.concat(fragments.slice(0, 2)));
         const nextMoof = Buffer.from(fragments[2]);
@@ -190,7 +191,20 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
         speed.value = '4';
         speed.dispatchEvent(new Event('change'));
       }
-      window.player.play({ start, duration: slowScan ? 4 : mode === 'gap-resume' ? 3 : 2 }, '/' + mode + '/' + start + '?continuous=1');
+      if (mode === 'decoder-stall') {
+        const video = document.querySelector('video');
+        const callback = video.requestVideoFrameCallback.bind(video);
+        let dispatched = false;
+        video.requestVideoFrameCallback = fn => callback((now, frame) => {
+          if (dispatched) return;
+          dispatched = true;
+          fn(now, frame);
+          Object.defineProperty(video, 'currentTime', { configurable: true, get: () => 0.4 });
+          Object.defineProperty(video, 'readyState', { configurable: true, get: () => HTMLMediaElement.HAVE_CURRENT_DATA });
+        });
+      }
+      window.player.play({ start, duration: slowScan ? 4 : ['gap-resume', 'decoder-stall'].includes(mode) ? 3 : 2 },
+        '/' + mode + '/' + start + '?continuous=1');
     }, { mode, start, type: mode === 'join' ? avType : type });
     return page;
   }
@@ -274,6 +288,25 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
       });
       await button.click();
       await page.waitForFunction(() => document.querySelector('video').currentTime > 2.1);
+    } finally { await page.close(); }
+  });
+
+  await t.test('a stall inside a buffered range offers an explicit skip without seeking automatically', async () => {
+    const page = await open('decoder-stall');
+    try {
+      const video = page.locator('video');
+      const recovery = page.getByRole('button', { name: 'דלג לטווח הבא' });
+      await recovery.waitFor({ timeout: 8000 });
+      assert.equal(await video.evaluate(el => el.currentTime), 0.4);
+      assert.match(await page.locator('#status').textContent(), /הניגון נתקע/);
+      await video.evaluate(el => {
+        Reflect.deleteProperty(el, 'requestVideoFrameCallback');
+        Reflect.deleteProperty(el, 'currentTime');
+        Reflect.deleteProperty(el, 'readyState');
+      });
+      await recovery.click();
+      await page.waitForFunction(() => document.querySelector('video').currentTime > 2.1);
+      assert.equal(await page.evaluate(() => window.seekedTo), undefined);
     } finally { await page.close(); }
   });
 
