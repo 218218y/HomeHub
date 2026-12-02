@@ -1,0 +1,75 @@
+diff --git a/bridge/internal/cloud/api.go b/bridge/internal/cloud/api.go
+--- a/bridge/internal/cloud/api.go
++++ b/bridge/internal/cloud/api.go
+@@ -324,6 +324,16 @@
+ 	return &Registry{accounts: map[string]*Account{}}
+ }
+ 
++// BeginEnrollment keeps interactive login on documented Xiaomi identity endpoints.
++func (r *Registry) BeginEnrollment(ctx context.Context, username, password string) error {
++	r.mu.Lock()
++	c := NewCloud(AppXiaomiHome)
++	c.client.Transport = enrollmentTransport{ctx: ctx}
++	r.pending = c
++	r.mu.Unlock()
++	return c.Login(username, password)
++}
++
+ // BeginLogin starts a fresh username/password login, discarding any previous
+ // half-finished attempt.
+ func (r *Registry) BeginLogin(username, password string) error {
+@@ -375,6 +385,10 @@
+ 		return nil, errors.New("xiaomi: login did not complete")
+ 	}
+ 
++	if _, strict := r.pending.client.Transport.(enrollmentTransport); strict {
++		r.pending.client.Transport = nil
++		r.pending.auth = nil
++	}
+ 	acc := &Account{UserID: userID, Region: region, Token: token, cloud: r.pending}
+ 	r.accounts[userID] = acc
+ 	r.pending = nil
+diff --git a/bridge/internal/cloud/cloud.go b/bridge/internal/cloud/cloud.go
+--- a/bridge/internal/cloud/cloud.go
++++ b/bridge/internal/cloud/cloud.go
+@@ -56,6 +56,31 @@
+ 	}
+ }
+ 
++type enrollmentTransport struct{ ctx context.Context }
++
++func (transport enrollmentTransport) RoundTrip(req *http.Request) (*http.Response, error) {
++	u := req.URL
++	allowed := false
++	if u.Scheme == "https" && u.User == nil && u.Port() == "" && u.Fragment == "" {
++		switch u.Host {
++		case "sts.api.io.mi.com":
++			allowed = u.Path == "/sts"
++		case "account.xiaomi.com":
++			switch u.Path {
++			case "/pass/serviceLogin", "/pass/serviceLoginAuth2", "/pass/serviceLoginAuth2/end", "/pass/getCode",
++				"/identity/list", "/identity/authStart", "/identity/result/check", "/fe/service/identity/authStart",
++				"/identity/auth/verifyPhone", "/identity/auth/verifyEmail",
++				"/identity/auth/sendPhoneTicket", "/identity/auth/sendEmailTicket":
++				allowed = true
++			}
++		}
++	}
++	if !allowed {
++		return nil, errors.New("xiaomi: unexpected identity endpoint")
++	}
++	return http.DefaultTransport.RoundTrip(req.WithContext(transport.ctx))
++}
++
+ // Login starts a username/password sign-in. It returns a *LoginError when the
+ // service demands a captcha or a verification ticket; that is an expected
+ // control-flow signal, not a failure.
+@@ -169,7 +194,7 @@
+ 	req := Request{
+ 		Method:     "POST",
+ 		URL:        "https://account.xiaomi.com/identity/auth/verify" + c.verifyName(),
+-		RawParams:  "_flag" + c.auth["flag"] + "&ticket=" + ticket + "&trust=false&_json=true",
++		RawParams:  "_flag=" + c.auth["flag"] + "&ticket=" + ticket + "&trust=false&_json=true",
+ 		RawCookies: "identity_session=" + c.auth["identity_session"],
+ 	}.Encode()
+ 

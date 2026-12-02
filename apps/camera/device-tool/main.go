@@ -32,6 +32,7 @@ type request struct {
 	ArchiveLab   *archiveLabOptions `json:"archiveLab,omitempty"`
 	DualEarly    bool               `json:"dualEarly,omitempty"`
 	XiaomiRecord string             `json:"xiaomiRecord,omitempty"`
+	Enrollment   *enrollmentInput   `json:"enrollment,omitempty"`
 }
 
 type inventoryEntry struct {
@@ -189,7 +190,15 @@ func main() {
 	var req request
 	input := json.NewDecoder(os.Stdin)
 	input.DisallowUnknownFields()
-	if input.Decode(&req) != nil || !slices.Contains([]string{"catalog", "step", "session", "inventory", "locate", "archiveLab", "dualLab", "xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh", "xiaomiStatus"}, req.Operation) {
+	if input.Decode(&req) != nil {
+		stop("invalidRequest")
+	}
+	if req.Operation == "xiaomiEnrollment" && req.Managed && req.Enrollment != nil {
+		runXiaomiEnrollment(input, *req.Enrollment)
+		return
+	}
+	if req.Enrollment != nil || !slices.Contains([]string{"catalog", "step", "session", "inventory", "locate", "archiveLab",
+		"dualLab", "xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh", "xiaomiStatus"}, req.Operation) {
 		stop("invalidRequest")
 	}
 	if req.Operation == "archiveLab" {

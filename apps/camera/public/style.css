@@ -340,6 +340,9 @@ body.archive-fullscreen-open { overflow: hidden; }
 .camera-edit-actions { display: flex; gap: 7px; }
 .camera-account-actions { display: grid; gap: 8px; margin-block-end: 12px; }
 .camera-account-actions .button { white-space: normal; }
+#xiaomi-account form[hidden], #xiaomi-captcha[hidden] { display: none; }
+#xiaomi-account form { margin-block: 12px; }
+#xiaomi-captcha { max-inline-size: 100%; }
 #camera-edit-status { margin: 0; color: var(--muted); font-size: 13px; }
 #camera-edit-status:empty { display: none; }
 .review-main .recording-controls { flex-wrap: wrap; }
