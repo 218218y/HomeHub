@@ -33,6 +33,7 @@ const reasons: Readonly<Record<string, string>> = {
   startupFailed: 'ההפעלה נכשלה', processExited: 'התהליך נסגר', unhealthy: 'בדיקת הבריאות נכשלה',
   notReady: 'הרכיב מגיב ועדיין אינו מוכן', appUnresponsive: 'הרכיב אינו מגיב',
   engineUnresponsive: 'מנוע המצלמות אינו מגיב', engineCatalogUnavailable: 'רשימת ערוצי המצלמות אינה זמינה',
+  engineBinaryMissing: 'קובץ מנוע go2rtc חסר', engineStartFailed: 'הפעלת מנוע go2rtc נכשלה',
   waitingForHealth: 'ממתין לבדיקה', rollbackRestartFailed: 'ממתין להפעלת הגרסה הקודמת',
   engineListenerNotOwned: 'בעלות על פורט המנוע טרם אומתה', stateCheckFailed: 'קובץ מצב ההתקנה פגום',
   restoreRecoveryRequired: 'ממתין להשלמת התאוששות משחזור שנקטע',

@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import { createDeviceService } from './device-service.mjs';
 import { cameraInventory } from './device-inventory.mjs';
+import { cameraCatalog } from './camera-catalog.mjs';
+import { dataDirectory } from './runtime-paths.mjs';
 import { serveLiveSocket } from './live-socket.mjs';
 import { DeviceError } from './device-protocol.mts';
 import { liveNetworkCheck } from './live-network.mjs';
@@ -60,7 +62,6 @@ const securityHeaders = {
 };
 
 let catalog;
-let lastEngineNames = [];
 let catalogTime = 0;
 let catalogRequest;
 
@@ -96,6 +97,7 @@ async function readEngineStreams({ signal } = {}) {
 }
 
 const cameraId = name => createHash('sha256').update(name).digest('hex').slice(0, 24);
+const catalogSources = cameraCatalog(dataDirectory, cameraId);
 const checkLiveNetwork = liveNetworkCheck();
 const deviceService = createDeviceService({
   readEngineStreams,
@@ -139,23 +141,10 @@ function getCatalog(force = false) {
 
   catalogRequest = (async () => {
     const [streams, inventory] = await Promise.all([readEngineStreams().catch(() => null), cameraInventory()]);
-    const identities = deviceService.identities(inventory);
-    const features = await deviceService.capabilities(inventory.sources);
-    if (streams) lastEngineNames = Object.keys(streams);
-    const names = new Set([...lastEngineNames, ...features.keys()]);
-    if (!streams && inventory.issue && !names.size) throw new Error('Camera catalogs are unavailable');
-    const counts = new Map();
-    for (const name of names) {
-      const stable = identities.get(name);
-      if (stable) counts.set(stable, (counts.get(stable) || 0) + 1);
-    }
-    const cameras = new Map([...names].map(name => {
-      const id = cameraId(name);
-      const stable = identities.get(name);
-      const stream = streams && Object.hasOwn(streams, name) ? streams[name] : null;
-      return [id, { name, stream, features: features.get(name), layoutId: counts.get(stable) === 1 ? stable : id }];
-    }));
-    catalog = { cameras, go2rtcAvailable: Boolean(streams), inventoryAvailable: !inventory.issue };
+    const identities = inventory.issue ? null : deviceService.identities(inventory.sources);
+    const features = identities ? await deviceService.capabilities(inventory.sources) : new Map();
+    catalog = await catalogSources.update({ streams, identities, features });
+    if (!streams && !identities && !catalog.cameras.size) throw new Error('Camera catalogs are unavailable');
     catalogTime = Date.now();
     return catalog;
   })().finally(() => { catalogRequest = undefined; });
@@ -215,12 +204,12 @@ const server = createServer(async (req, res) => {
       return;
     }
     if (path === '/api/cameras') {
-      const [{ cameras, go2rtcAvailable, inventoryAvailable }, { labels, issue }] =
+      const [{ cameras, go2rtcAvailable, inventoryAvailable, revision, sources }, { labels, issue }] =
         await Promise.all([getCatalog(true), cameraPresentation()]);
       return send(res, 200, 'application/json', JSON.stringify({
         cameras: Array.from(cameras, ([id, { name, layoutId, stream, features }]) =>
           ({ id, name, layoutId, go2rtcAvailable: Boolean(stream), features, ...labels.get(layoutId) })),
-        go2rtcAvailable, inventoryAvailable,
+        go2rtcAvailable, inventoryAvailable, revision, sources,
         presentationIssue: issue,
       }));
     }
@@ -301,7 +290,6 @@ server.on('upgrade', async (req, socket, head) => {
   catch { return rejectUpgrade(socket, '503 Service Unavailable'); }
   if (!release) return rejectUpgrade(socket, '409 Conflict');
   if (socket.destroyed) { release(); return; }
-  socket.once('close', release);
 
   const target = new URL('/api/ws', engine);
   target.searchParams.set('src', channel.name);
@@ -316,6 +304,7 @@ server.on('upgrade', async (req, socket, head) => {
   });
 
   upstream.setTimeout(5000, () => upstream.destroy());
+  upstream.once('close', () => { if (!peer) release(); });
   upstream.on('error', () => rejectUpgrade(socket, '502 Bad Gateway'));
   upstream.on('response', response => {
     response.resume();
@@ -324,7 +313,7 @@ server.on('upgrade', async (req, socket, head) => {
   upstream.on('upgrade', (response, stream, upstreamHead) => {
     peer = stream;
     peer.on('error', () => socket.destroy());
-    peer.on('close', () => socket.destroy());
+    peer.once('close', () => { release(); socket.destroy(); });
     if (socket.destroyed) return peer.destroy();
     peer.setTimeout(0);
     const accept = response.headers['sec-websocket-accept'];

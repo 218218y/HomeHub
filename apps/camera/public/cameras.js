@@ -418,6 +418,11 @@ function recoverPlayback(camera, player, failure) {
         if (message) camera.error = message;
         retryAfter(camera, nativeBusy(failure) ? 2000 : 750 * 2 ** retries + Math.floor(Math.random() * 250));
       }
+    } else if (action === 'backoff') {
+      camera.nativeRetries = Math.min(7, retries + 1);
+      camera.error = nativeBusy(failure) ? 'ממתין לשחרור המצלמה. המערכת תנסה שוב.'
+        : message ?? disconnected;
+      retryAfter(camera, Math.min(60000, 1500 * 2 ** camera.nativeRetries) + Math.floor(Math.random() * 1000));
     } else {
       camera.nativeFailed = true;
       camera.recoveryBlocked = true;
@@ -734,6 +739,7 @@ function syncPresentation() {
       camera.retryTimer = undefined;
       camera.recoveryBlocked = false;
       camera.retries = 0;
+      camera.nativeRetries = 0;
       camera.error = undefined;
     }
     if (!camera.player || camera.native === desired) continue;
@@ -1006,6 +1012,7 @@ async function refreshCatalog() {
     if (!response.ok) throw new Error('Catalog request failed');
     const { cameras, presentationIssue, go2rtcAvailable, inventoryAvailable: inventoryReady } = await response.json();
     catalogReadyMs ??= Math.round(performance.now());
+    const previouslyAvailable = new Set([...devices.values()].filter(camera => engineChoice(camera).available).map(camera => camera.id));
     inventoryAvailable = inventoryReady;
     catalogNeedsRefresh = !go2rtcAvailable || !inventoryAvailable;
     const previousOrder = order.length ? order.map(id => devices.get(id).layoutId) : preferences.order;
@@ -1035,13 +1042,19 @@ async function refreshCatalog() {
       const camera = devices.get(id);
       camera.go2rtcAvailable = available;
       if (inventoryAvailable) camera.features = features;
-      camera.buttons.archive.hidden = !camera.features?.recordings;
+      camera.buttons.archive.hidden = !inventoryAvailable || !camera.features?.recordings;
     }
     const byLayout = new Map(cameras.map(camera => [camera.layoutId ?? camera.id, camera.id]));
     const ordered = previousOrder.map(key => byLayout.get(key) ?? key).filter(id => available.has(id));
     order = Array.from(new Set([...ordered, ...available]));
     renderOrder();
-    if (order.length) savePreferences();
+    if (order.length && !catalogNeedsRefresh) savePreferences();
+    for (const camera of devices.values()) {
+      if (!previouslyAvailable.has(camera.id) && engineChoice(camera).available && camera.retryTimer) {
+        clearTimeout(camera.retryTimer);
+        camera.retryTimer = undefined;
+      }
+    }
     syncPresentation();
     status.textContent = presentationIssue === 'presentationInvalid' ? 'חלק מהגדרות שמות המצלמות והחדרים פגומות. הקובץ המקורי נשמר.'
       : presentationIssue === 'presentationUnreadable' ? 'קובץ שמות המצלמות והחדרים אינו נגיש.'
@@ -1060,7 +1073,7 @@ async function refreshCatalog() {
     byId('empty-detail').textContent = 'הפעילו את Start.cmd במחשב ונסו שוב.';
   } finally {
     refreshing = false;
-    if (catalogNeedsRefresh && pageActive && !document.hidden) catalogRetry = setTimeout(refreshCatalog, 15000);
+    if (pageActive && !document.hidden) catalogRetry = setTimeout(refreshCatalog, catalogNeedsRefresh ? 15000 : 45000);
     reconcile();
   }
 }
@@ -1241,7 +1254,9 @@ byId('save-playback-report').addEventListener('click', async event => {
       .then(health => /^v?\d+(?:\.\d+){1,3}$/.test(health?.go2rtc?.version ?? '') ? health.go2rtc.version : null)
       .catch(() => null);
     const batch = allStreams ? { firstMs: allStreams.firstMs, allMs: allStreams.allMs, requested: allStreams.requested,
-      presented: allStreams.requested - allStreams.remaining.size, cancelled: allStreams.cancelled } : null;
+      eligible: allStreams.eligible, unavailable: allStreams.requested - allStreams.eligible,
+      blocked: [...allStreams.remaining].filter(id => devices.get(id)?.recoveryBlocked).length,
+      presented: allStreams.eligible - allStreams.remaining.size, cancelled: allStreams.cancelled } : null;
     const report = { schemaVersion: 2, go2rtcVersion, catalogReadyMs, firstLiveFrameMs, batch,
       activePlayers: channels.filter(channel => channel.active).length, channels };
     const link = document.createElement('a');
@@ -1266,9 +1281,10 @@ byId('reorder').addEventListener('click', event => {
 });
 byId('start-all').addEventListener('click', () => {
   if (focusId) setFocus(undefined);
-  const remaining = new Set(order.filter(id => !devices.get(id).live));
-  allStreams = { startedAt: performance.now(), requested: order.length, remaining, cancelled: false,
-    firstMs: remaining.size === order.length ? null : 0, allMs: remaining.size ? null : 0 };
+  const eligible = order.filter(id => engineChoice(devices.get(id)).available);
+  const remaining = new Set(eligible.filter(id => !devices.get(id).live));
+  allStreams = { startedAt: performance.now(), requested: order.length, eligible: eligible.length, remaining, cancelled: false,
+    firstMs: remaining.size === eligible.length ? null : 0, allMs: remaining.size ? null : 0 };
   for (const camera of devices.values()) setWanted(camera, true);
   if (preferences.resumeSelection) savePreferences();
   reconcile();
@@ -1306,7 +1322,7 @@ function syncVisibility() {
   if (document.hidden) {
     clearTimeout(catalogRetry);
     catalogRetry = undefined;
-  } else if (catalogNeedsRefresh) void refreshCatalog();
+  } else void refreshCatalog();
 }
 document.addEventListener('visibilitychange', syncVisibility);
 window.addEventListener('focus', () => {

@@ -9,7 +9,7 @@ import { OperationCoordinator } from '../platform/operation-coordinator.mts';
 import { RestoreCoordinator } from '../platform/restore-coordinator.mts';
 import { TransactionManager } from '../platform/transaction-manager.mts';
 import { isComponentState, sameVersion } from '../platform/component-state.mts';
-import { health, recoverCameraEngine } from '../platform/processes.mts';
+import { attemptCameraEngine, health, recoverCameraEngine } from '../platform/processes.mts';
 import { runtimeRegistry } from '../platform/runtime-contract.mts';
 
 test('component state uses the same version pointer at activation and recovery boundaries', () => {
@@ -160,6 +160,18 @@ test('health distinguishes capability degradation, old observations and unknown 
   assert.equal(health.isBackoff('camera', 3999), true);
   assert.equal(health.isBackoff('camera', 4000), false);
   assert.equal(health.describe('camera', { ...facts, processId: null, portOwnership: 'unbound' }, 4000).status, 'retrying');
+});
+
+test('cold-start engine failure is isolated during normal runtime and fatal during package verification', async () => {
+  const missing = Object.assign(new Error('fixture executable is missing'), { code: 'ENOENT' });
+  const group = { startEngine: async () => { throw missing; } };
+  await assert.rejects(attemptCameraEngine(group, true), missing);
+  await attemptCameraEngine(group, false);
+  assert.equal(group.engineStartFailure, 'engineBinaryMissing');
+  assert.ok(group.engineRetryAt > Date.now());
+  group.startEngine = async () => {};
+  await attemptCameraEngine(group, false);
+  assert.equal(group.engineStartFailure, undefined);
 });
 
 test('Camera remains routable and only the engine restarts when go2rtc exits', async t => {

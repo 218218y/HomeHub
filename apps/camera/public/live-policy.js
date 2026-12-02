@@ -28,7 +28,7 @@ export const nativeBusy = failure => ['cameraBusy', 'cameraInUse', 'archiveInUse
 
 export function recoverNative(failure, retries) {
   const busy = nativeBusy(failure);
-  if ((busy && retries === 0) || (nativeTransient.has(failure) && retries < 3)) return 'retry';
+  if (busy || nativeTransient.has(failure)) return retries < (busy ? 1 : 3) ? 'retry' : 'backoff';
   return 'blocked';
 }
 

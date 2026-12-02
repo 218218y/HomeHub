@@ -92,6 +92,10 @@ export function cameraAddresses(directory) {
   const write = serialSettings();
   return {
     async get(source) { return (await load()).values?.get(addressKey(source)); },
+    async committed(source) {
+      const { values, issue } = await load();
+      return { host: values?.get(addressKey(source)), issue };
+    },
     async issue() { return (await load()).issue ?? null; },
     save(source, host) {
       return write(async () => {
