@@ -8,13 +8,15 @@ import (
 )
 
 type archiveRateSample struct {
-	RequestedRate int   `json:"requestedRate"`
-	ElapsedMs     int64 `json:"elapsedMs"`
-	SourceSpanMs  int64 `json:"sourceSpanMs"`
-	MaxStepMs     int64 `json:"maxStepMs"`
-	VideoFrames   int   `json:"videoFrames"`
-	Keyframes     int   `json:"keyframes"`
-	AudioFrames   int   `json:"audioFrames"`
+	RequestedRate   int   `json:"requestedRate"`
+	ElapsedMs       int64 `json:"elapsedMs"`
+	SourceSpanMs    int64 `json:"sourceSpanMs"`
+	MaxStepMs       int64 `json:"maxStepMs"`
+	VideoFrames     int   `json:"videoFrames"`
+	Keyframes       int   `json:"keyframes"`
+	AfterClipFrames int   `json:"afterClipFrames"`
+	NearLiveFrames  int   `json:"nearLiveFrames"`
+	AudioFrames     int   `json:"audioFrames"`
 }
 
 type archiveRateProbe struct {
@@ -24,7 +26,7 @@ type archiveRateProbe struct {
 
 // Run outside normal playback output. A transport write or a change in frame
 // cadence is evidence for investigation, never an acknowledgement.
-func probeArchiveRate(ctx context.Context, device *stream.Session, frames <-chan *stream.Frame, command sessionCommand) archiveRateProbe {
+func probeArchiveRate(ctx context.Context, device *stream.Session, frames <-chan *stream.Frame, command sessionCommand, livePTS int64) archiveRateProbe {
 	result := archiveRateProbe{Result: "open-not-confirmed", Samples: []archiveRateSample{}}
 	defer device.StopPlayback()
 	reply, err := device.PlayArchive(ctx, command.Start, command.Start+command.Duration, 0, 1, nil,
@@ -55,6 +57,12 @@ func probeArchiveRate(ctx context.Context, device *stream.Session, frames <-chan
 					return sample, false
 				}
 				if frame.PTS < first || frame.PTS >= end {
+					if frame.Kind == stream.KindVideo && frame.PTS >= end {
+						sample.AfterClipFrames++
+						if livePTS >= epochMillis && frame.PTS >= livePTS-1000 {
+							sample.NearLiveFrames++
+						}
+					}
 					continue
 				}
 				if frame.Kind == stream.KindAudio {

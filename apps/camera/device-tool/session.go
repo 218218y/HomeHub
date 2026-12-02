@@ -715,6 +715,9 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 			outgoing = playing.lastWire
 		}
 		playing = nil
+		if finished.mux.source != nil {
+			finished.mux.source.finish(w, id, &finished.mux.videoTiming)
+		}
 		if err := resume(); err != nil && failure == "" {
 			failure = "cameraUnavailable"
 		}
@@ -726,9 +729,6 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 			reason = failure
 		} else if next > 0 {
 			reason = "continuation"
-		}
-		if finished.mux.source != nil {
-			finished.mux.source.finish(w, id, &finished.mux.videoTiming)
 		}
 		finished.report(w, reason)
 		if failure != "" {
@@ -893,7 +893,7 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 						return
 					}
 					ctx, cancel := context.WithTimeout(cmd.context, 30*time.Second)
-					probe := probeArchiveRate(ctx, session, frames, cmd)
+					probe := probeArchiveRate(ctx, session, frames, cmd, lastLive)
 					cancel()
 					data, _ := json.Marshal(probe)
 					w.send(packetJSON, cmd.ID, data)

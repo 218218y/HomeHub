@@ -117,6 +117,8 @@ func (s *Session) PlayArchive(ctx context.Context, start, end, offset int64, spe
 	}
 }
 
+const missPlaybackSetSpeed = 0x10F
+
 // ProbeArchiveRate sends the observed vendor request on a fresh diagnostic
 // playback opened with session zero. It does not read or drain replyFeed.
 func (s *Session) ProbeArchiveRate(ctx context.Context, rate int) error {
@@ -126,7 +128,7 @@ func (s *Session) ProbeArchiveRate(ctx context.Context, rate int) error {
 	}
 	client := s.mediaClient()
 	return client.Until(ctx, func() error {
-		return client.SendRaw(0x10F, body)
+		return client.SendRaw(missPlaybackSetSpeed, body)
 	})
 }
 
