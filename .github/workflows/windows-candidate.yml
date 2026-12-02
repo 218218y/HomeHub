@@ -32,6 +32,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14.6'
+      - name: Prepare Python environments from the tested interpreter
+        run: |
+          $python = (Get-Command python.exe -CommandType Application).Source
+          if ((& $python --version) -cne 'Python 3.14.6') { throw 'Unexpected Python build interpreter.' }
+          $registry = Get-Content -LiteralPath ./config/apps.json -Raw | ConvertFrom-Json
+          foreach ($component in $registry.apps.PSObject.Properties) {
+            if ($component.Value.adapter -ne 'python') { continue }
+            & $python -m venv "apps/$($component.Name)/.venv"
+            if ($LASTEXITCODE) { throw "Could not prepare the $($component.Name) build environment." }
+          }
       - name: Install the tested Rust toolchain
         run: |
           rustup toolchain install 1.100.0 --profile minimal --target x86_64-pc-windows-msvc
