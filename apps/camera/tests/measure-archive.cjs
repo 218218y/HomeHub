@@ -252,7 +252,11 @@ async function measure() {
             endWait(endedAt);
             const { entered, stop, waitingSince, ...statistics } = values;
             const terminalFrameGapMs = lastPresentation === undefined ? null : endedAt - lastPresentation;
+            const presentationAtStop = { mediaTime: video.currentTime, paused: video.paused, ended: video.ended,
+              readyState: video.readyState, buffered: Array.from({ length: Math.min(video.buffered.length, 20) },
+                (_, index) => [video.buffered.start(index), video.buffered.end(index)]) };
             return { ...statistics, elapsedMs: endedAt - entered, terminalFrameGapMs,
+              presentationAtStop,
               longestWithoutNewFrameMs: terminalFrameGapMs === null ? null
                 : Math.max(terminalFrameGapMs, statistics.largestFrameGapMs) };
           };
