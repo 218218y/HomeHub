@@ -146,3 +146,18 @@ func (vault xiaomiVault) lookup(req request) (cameraProfile, bool) {
 	}
 	return cameraProfile{}, false
 }
+
+func (vault xiaomiVault) hasDualPeer(req request, profile cameraProfile) bool {
+	for _, account := range vault.Accounts {
+		if account.profile() != profile {
+			continue
+		}
+		for _, camera := range account.Channels {
+			if camera.DID == req.DID && camera.Model == req.Model && camera.Host == req.Host &&
+				camera.Lens == otherDualLens(req.Lens) {
+				return true
+			}
+		}
+	}
+	return false
+}

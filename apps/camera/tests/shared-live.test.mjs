@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict';
+import { PassThrough } from 'node:stream';
+import { setImmediate } from 'node:timers/promises';
+import test from 'node:test';
+import { createSharedLive } from '../shared-live.mjs';
+
+function packet(stdout, kind, id, text) {
+  const body = Buffer.from(text);
+  const header = Buffer.alloc(9);
+  header[0] = kind.charCodeAt(0);
+  header.writeUInt32BE(id, 1);
+  header.writeUInt32BE(body.length, 5);
+  stdout.write(Buffer.concat([header, body]));
+}
+
+test('shared playback attaches each lens, fences reattachments and drains the worker once', async () => {
+  const worker = { stdin: new PassThrough(), stdout: new PassThrough() };
+  const ended = Promise.withResolvers();
+  const commands = [];
+  let closes = 0;
+  worker.stdin.on('data', bytes => commands.push(JSON.parse(bytes.toString())));
+  worker.stopCameraTool = () => {
+    worker.stdout.end();
+    ended.resolve(null);
+  };
+  const group = createSharedLive(async () => ({ worker, done: ended.promise }), () => closes++);
+  const a = new AbortController(), b = new AbortController(), c = new AbortController();
+  const frames = [[], [], []];
+  const open = (lens, owner, signal, index) =>
+    group.watch({ lens }, owner, signal, (kind, bytes) => frames[index].push(bytes.toString()));
+  const first = open('0', 'a', a.signal, 0);
+  packet(worker.stdout, 'J', 0, '1');
+  await setImmediate();
+  const second = open('1', 'b', b.signal, 1);
+  await setImmediate();
+  assert.deepEqual(commands.map(({ operation, lens }) => [operation, lens]), [['attach', '0'], ['attach', '1']]);
+  const [left, right] = commands;
+  packet(worker.stdout, 'F', left.id, 'left');
+  packet(worker.stdout, 'F', right.id, 'right');
+  await setImmediate();
+  assert.throws(() => group.step({ lens: '0' }, 'b', b.signal, 'up'), /cameraInUse/);
+  const move = group.step({ lens: '0' }, 'a', a.signal, 'up');
+  assert.equal(commands.at(-1).operation, 'sharedStep');
+  packet(worker.stdout, 'J', commands.at(-1).id, '');
+  await move;
+
+  a.abort();
+  await first;
+  assert.equal(commands.at(-1).operation, 'detach');
+  assert.equal(group.stopping, false);
+  const resumed = open('0', 'c', c.signal, 2);
+  const fresh = commands.at(-1);
+  assert.notEqual(fresh.id, left.id);
+  packet(worker.stdout, 'M', left.id, 'stale');
+  packet(worker.stdout, 'M', right.id, 'right continued');
+  packet(worker.stdout, 'F', fresh.id, 'left returned');
+  await setImmediate();
+  assert.deepEqual(frames, [['left'], ['right', 'right continued'], ['left returned']]);
+  b.abort();
+  c.abort();
+  await Promise.all([resumed, second, group.closed]);
+  assert.equal(closes, 1);
+});
