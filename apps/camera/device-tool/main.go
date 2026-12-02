@@ -137,6 +137,12 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) == 4 && os.Args[1] == "archiveEpochs" && os.Getenv("CAMERA_ARCHIVE_LAB") == "1" {
+		if err := replayArchiveEpochs(os.Args[2], os.Args[3]); err != nil {
+			stop("archiveEpochReplayFailed")
+		}
+		return
+	}
 	var req request
 	input := json.NewDecoder(os.Stdin)
 	input.DisallowUnknownFields()

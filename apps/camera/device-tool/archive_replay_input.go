@@ -61,7 +61,7 @@ func (e *archiveReplayInput) observe(frame *stream.Frame) {
 	if frame.Codec != stream.CodecH265 {
 		return
 	}
-	valid, pictures, irap := inspectReplayHEVC(frame.Data, func(kind byte, nal []byte) {
+	valid, pictures, irap, _ := inspectReplayHEVC(frame.Data, func(kind byte, nal []byte) {
 		parameter := sha256.Sum256(nal)
 		old := e.parameters[kind-32]
 		if old != [32]byte{} && old != parameter {
@@ -82,11 +82,11 @@ func (e *archiveReplayInput) observe(frame *stream.Frame) {
 
 // Count HEVC pictures from NAL envelopes and first_slice_segment_in_pic_flag.
 // The external decoder independently validates the slices and references.
-func inspectReplayHEVC(data []byte, parameter func(byte, []byte)) (valid bool, pictures int, irap bool) {
+func inspectReplayHEVC(data []byte, parameter func(byte, []byte)) (valid bool, pictures int, irap, idr bool) {
 	prefix := []byte{0, 0, 1}
 	start := bytes.Index(data, prefix)
 	if start < 0 || len(bytes.Trim(data[:start], "\x00")) != 0 {
-		return false, 0, false
+		return false, 0, false, false
 	}
 	data = data[start+len(prefix):]
 	for {
@@ -97,18 +97,19 @@ func inspectReplayHEVC(data []byte, parameter func(byte, []byte)) (valid bool, p
 		}
 		nal = bytes.TrimRight(nal, "\x00")
 		if len(nal) < 3 || nal[0]&0x80 != 0 || nal[1]&7 == 0 {
-			return false, pictures, irap
+			return false, pictures, irap, idr
 		}
 		kind := (nal[0] >> 1) & 0x3f
 		if kind < 32 && nal[2]&0x80 != 0 {
 			pictures++
 			irap = irap || kind >= 16 && kind <= 21
+			idr = idr || kind == 19 || kind == 20
 		}
-		if kind >= 32 && kind <= 34 {
+		if parameter != nil && kind >= 32 && kind <= 34 {
 			parameter(kind, nal)
 		}
 		if next < 0 {
-			return true, pictures, irap
+			return true, pictures, irap, idr
 		}
 		data = data[next+len(prefix):]
 	}
