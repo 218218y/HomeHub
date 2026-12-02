@@ -3,7 +3,7 @@ import { basename, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { codeDir, data, exists, generation, install, local, optional, pipe, registry as loadRegistry, runtime, safeId, stateDir } from './paths.mjs';
 import { trustedRelease as verifyRelease } from './release-trust.mjs';
-import { alive, health, listeners, startGroup, stopGroup, verifyStable, waitHealthy } from './processes.mts';
+import { alive, health, listeners, recoverCameraEngine, startGroup, stopGroup, verifyStable, waitHealthy } from './processes.mts';
 import { rpcServer } from './rpc.mts';
 import { allowedWebCommand, maintenanceRequest } from './supervisor-policy.mts';
 import { gatewayAccess, gatewaySettings, gatewayTls } from './gateway-access.mjs';
@@ -240,7 +240,7 @@ async function supervisorTick() {
         return;
       }
       if (current?.desired !== 'running') return;
-      if (alive(group?.app) && (id !== 'camera' || alive(group.engine))) {
+      if (alive(group?.app)) {
         const owners = await (rows ??= listeners().catch(() => null));
         if (!owners) {
           healthState.record(id, { live: null, ready: null, reason: 'networkOwnershipUnavailable' });
@@ -248,6 +248,9 @@ async function supervisorTick() {
         }
         const result = await health(id, registry, group, owners);
         healthState.record(id, result);
+        if (id === 'camera') {
+          await recoverCameraEngine(registry, group, owners, result).catch(() => event(id, 'watchdog', 'engineRestartFailed'));
+        }
         if (result.ready) {
           group.stableSince ??= Date.now();
           if (Date.now() - group.stableSince >= 60000) healthState.clearFailure(id);

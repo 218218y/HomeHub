@@ -101,7 +101,8 @@ interface HealthIdentity {
 }
 
 const cameraProblems = new Set(['addressSettingsInvalid', 'addressSettingsUnreadable', 'addressRecoveryUnreadable',
-  'addressRecoveryOrphaned', 'addressRecoveryPending', 'archiveCacheCleanupPending', 'unverifiedBuild', 'nativeDeviceUnavailable']);
+  'addressRecoveryOrphaned', 'addressRecoveryPending', 'archiveCacheCleanupPending', 'unverifiedBuild',
+  'nativeDeviceUnavailable', 'engineUnavailable', 'engineVersionMismatch']);
 
 export function applicationHealth(component: string, identity: HealthIdentity,
   response: { ok: boolean; json: Record<string, unknown> }, engine: boolean | null): HealthObservation {
@@ -130,7 +131,8 @@ const transientReadinessFailures = new Set(['healthUnavailable', 'engineCatalogU
 
 export function recoveryDecision(window: RecoveryWindow | null | undefined, health: HealthObservation, now: number): RecoveryWindow & { restart: boolean } {
   const missed = health.live === false ? (window?.missed ?? 0) + 1 : 0;
-  const persistent = health.live === true && health.ready === false && health.reason !== null && transientReadinessFailures.has(health.reason);
+  const persistent = health.live === true && health.ready === false && health.reason !== null &&
+    transientReadinessFailures.has(health.reason) && !(health.reason === 'engineCatalogUnavailable' && health.engine === false);
   const startedAt = persistent ? (window?.reason === health.reason ? window.startedAt ?? now : now) : null;
   return { missed, startedAt, reason: persistent ? health.reason : null,
     restart: missed >= 3 || (startedAt !== null && now - startedAt >= 120000) };

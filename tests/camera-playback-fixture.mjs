@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 
 // Real browser/video DOM and frame callbacks, but no physical camera or network
 // decoder. The transport factory is the only replaced module export.
-export async function exerciseCameraPlayback(page, mount, id, peerId, allIds) {
+export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sharedIds) {
   await page.route(url => url.pathname === `${mount}/assets/mse-player.js` && !url.search, route => route.fulfill({
     contentType: 'text/javascript', body: `
       export { observeLiveFrames } from './mse-player.js?real=1';
@@ -160,7 +160,7 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds) {
   await page.setViewportSize({ width: 1560, height: 1650 });
   await page.locator('#columns').selectOption('4');
   await page.locator('#start-all').click();
-  await Promise.all(allIds.map(key => live(key, key === peerId ? 'go2rtc' : 'xiaomi')));
+  await Promise.all(allIds.map(key => live(key, sharedIds.has(key) ? 'go2rtc' : 'xiaomi')));
   assert.ok(await page.evaluate(() => window.fixtureSessions.filter(s => s.direct && !s.closed).length) > 5);
   await page.route(url => url.pathname === mount + '/health', route => route.fulfill({ json: { go2rtc: { version: '1.10.0' } } }));
   await page.locator('.view-settings summary').click();
@@ -209,7 +209,7 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds) {
   assert.equal(await page.locator('.camera-card video').count(), 0);
   assert.equal(await playingSound.evaluate(video => video.paused && !video.srcObject), true);
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
-  await Promise.all(allIds.map(key => live(key, key === peerId ? 'go2rtc' : 'xiaomi')));
+  await Promise.all(allIds.map(key => live(key, sharedIds.has(key) ? 'go2rtc' : 'xiaomi')));
   assert.equal(await peer.locator('video').evaluate(video => video.muted), true);
   // Leave the streams active: the caller tests the recordings navigation.
 

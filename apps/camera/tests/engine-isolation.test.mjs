@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer, request } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import test from 'node:test';
+
+async function listen(server, port = 0) {
+  server.listen(port, '127.0.0.1');
+  await once(server, 'listening');
+  return server.address().port;
+}
+
+function close(server) {
+  return new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+}
+
+function directResponse(origin, id) {
+  return new Promise((resolve, reject) => {
+    const req = request(origin + '/stream?id=' + id + '&engine=xiaomi&view=44557700-18f4-4000-a100-76f20e08daa0', {
+      headers: { Connection: 'Upgrade', Upgrade: 'websocket', Origin: origin, 'Sec-WebSocket-Version': '13',
+        'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==' },
+    });
+    req.on('upgrade', (_, socket, head) => {
+      const chunks = [head];
+      socket.on('data', chunk => chunks.push(chunk));
+      socket.on('error', reject);
+      socket.on('end', () => { socket.destroy(); resolve(Buffer.concat(chunks).toString()); });
+    });
+    req.on('response', response => { response.resume(); reject(new Error('Upgrade failed: ' + response.statusCode)); });
+    req.on('error', reject);
+    req.setTimeout(6000, () => req.destroy(new Error('Upgrade timed out')));
+    req.end();
+  });
+}
+
+test('native catalog and device operations survive a stopped engine and refuse an unverified handoff', { timeout: 20000 }, async t => {
+  const data = await mkdtemp(join(tmpdir(), 'homehub-engine-isolation-'));
+  t.after(() => rm(data, { recursive: true, force: true }));
+  const hook = join(data, 'fixture.mjs');
+  await writeFile(hook, `
+    import { registerHooks } from 'node:module';
+    const inventory = {
+      entry: { did: 'private-identity', model: 'isa.camera.hlc7', lens: '0', host: '192.168.1.5',
+        direct: true, singleSource: true, recordings: true, move: false },
+    };
+    registerHooks({ load(url, context, next) {
+      if (url.endsWith('/device-inventory.mjs')) return { format: 'module', shortCircuit: true, source:
+        'const sources = new Map(Object.entries(' + JSON.stringify(inventory) + '));' +
+        'export const cameraInventory = async () => ({ sources, executable: true });' +
+        'export const configuredCameras = async () => sources;' };
+      if (url.endsWith('/device-tool.mjs')) return { format: 'module', shortCircuit: true, source:
+        'import { DeviceError } from "./device-protocol.mts";' +
+        'export const verifyBuild = async () => ({ verified: true, build: null });' +
+        'export const activeWorkers = () => 0, stopWorkers = async () => {};' +
+        'export const startTool = async () => { throw new DeviceError("profileSignIn"); };' +
+        'export const runTool = startTool;' };
+      return next(url, context);
+    } });
+  `);
+  let activeProducer = false;
+  let malformed = false;
+  const engine = createServer((req, res) => {
+    if (req.url === '/api') return res.end(JSON.stringify({ version: '1.10.0' }));
+    if (malformed) return res.end('bad catalog');
+    const producers = activeProducer ? [{ id: 42, format_name: 'xiaomi/miss' }] : [{ url: 'xiaomi://private-source' }];
+    res.end(JSON.stringify({ entry: { consumers: null, producers }, other: { consumers: null, producers: null } }));
+  });
+  t.after(() => engine.close());
+  const enginePort = await listen(engine);
+  const reservation = createServer();
+  const cameraPort = await listen(reservation);
+  await close(reservation);
+  const origin = 'http://127.0.0.1:' + cameraPort;
+  const child = spawn(process.execPath, ['--import', pathToFileURL(hook).href, fileURLToPath(new URL('../server.mjs', import.meta.url))], {
+    env: { ...process.env, CAMERA_DATA_DIR: data, CAMERA_HUB_PORT: String(cameraPort), CAMERA_GO2RTC_PORT: String(enginePort) },
+    stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+  });
+  const exited = once(child, 'exit');
+  t.after(async () => { child.kill(); await exited; });
+  let errors = '';
+  child.stderr.setEncoding('utf8').on('data', chunk => { errors += chunk; });
+  const ready = await Promise.race([once(child.stdout, 'data').then(() => true), exited.then(() => false)]);
+  assert.equal(ready, true, errors);
+  const json = async path => {
+    const response = await fetch(origin + path, { signal: AbortSignal.timeout(5000) });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const online = await json('/api/cameras');
+  assert.equal(online.go2rtcAvailable, true);
+  assert.equal(online.cameras.length, 2);
+  const [native] = online.cameras;
+  assert.equal(native.features.direct, true);
+  assert.doesNotMatch(JSON.stringify(online), /192\.168|private-identity|private-source/);
+  assert.match(await directResponse(origin, native.id), /profileSignIn/);
+
+  activeProducer = true;
+  assert.match(await directResponse(origin, native.id), /cameraInUse/);
+  activeProducer = false;
+  malformed = true;
+  assert.match(await directResponse(origin, native.id), /engineUnavailable/);
+  await close(engine);
+
+  const offline = await json('/api/cameras');
+  assert.equal(offline.go2rtcAvailable, false);
+  assert.deepEqual(offline.cameras.map(camera => camera.id), online.cameras.map(camera => camera.id));
+  assert.equal(offline.cameras[0].go2rtcAvailable, false);
+  const health = await json('/health');
+  assert.equal(health.ready, true);
+  assert.equal(health.status, 'degraded');
+  assert.deepEqual((await json('/api/device-capabilities')).devices, [native.features]);
+  assert.match(await directResponse(origin, native.id), /profileSignIn/);
+
+  malformed = false;
+  await listen(engine, enginePort);
+  assert.deepEqual(await json('/api/cameras'), online);
+});

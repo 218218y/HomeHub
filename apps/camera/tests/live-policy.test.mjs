@@ -1,42 +1,41 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { liveEngine, recoverNative, savedStreamPolicy, suspendLive } from '../public/live-policy.js';
+import { liveEngine, recoverNative, savedLiveEngine, savedStreamPolicy, suspendLive } from '../public/live-policy.js';
 
-const camera = { preference: 'go2rtc', control: false, supported: true, failed: false, shared: false };
+const camera = { preference: 'go2rtc', control: false, supported: true, shared: false, go2rtcAvailable: true };
 test('enlargement does not request a new engine; only the explicit control or grid preference does', () => {
   assert.equal(liveEngine(camera).engine, 'go2rtc');
   assert.equal(liveEngine({ ...camera, control: true }).engine, 'xiaomi');
   assert.equal(liveEngine({ ...camera, preference: 'xiaomi' }).engine, 'xiaomi');
   assert.equal(liveEngine({ ...camera, preference: 'xiaomi', control: true }).engine, 'xiaomi');
 });
-test('unsupported, failed, and shared physical cameras have explicit fallback reasons', () => {
+test('Xiaomi keeps its engine intent and reports unavailable or unknown support', () => {
   const selected = { ...camera, preference: 'xiaomi' };
-  assert.deepEqual(liveEngine({ ...selected, supported: false }), { engine: 'go2rtc', reason: 'unsupported' });
-  assert.deepEqual(liveEngine({ ...selected, failed: true }), { engine: 'go2rtc', reason: 'failed' });
-  assert.deepEqual(liveEngine({ ...selected, shared: true }), { engine: 'go2rtc', reason: 'shared' });
+  assert.deepEqual(liveEngine({ ...selected, supported: false }), { engine: 'xiaomi', available: false, reason: 'unsupported' });
+  assert.deepEqual(liveEngine({ ...selected, supported: undefined }), { engine: 'xiaomi', available: false, reason: 'inventory' });
+  assert.deepEqual(liveEngine({ ...selected, go2rtcAvailable: false }), { engine: 'xiaomi', available: true });
+  assert.deepEqual(liveEngine({ ...selected, shared: true }), { engine: 'go2rtc', available: true, reason: 'shared' });
+  assert.deepEqual(liveEngine({ ...selected, shared: true, go2rtcAvailable: false }),
+    { engine: 'go2rtc', available: false, reason: 'shared' });
   assert.equal(liveEngine({ ...selected, shared: true, control: true }).engine, 'xiaomi');
-  assert.deepEqual(liveEngine({ ...camera, failed: true }), { engine: 'go2rtc' });
 });
-test('an authorization failure enables direct playback only for a supported exclusive camera', () => {
-  const rejected = { ...camera, authorization: true };
-  assert.deepEqual(liveEngine(rejected), { engine: 'xiaomi', reason: 'authorization' });
-  for (const override of [{ shared: true }, { supported: false }, { failed: true }]) {
-    assert.equal(liveEngine({ ...rejected, ...override }).engine, 'go2rtc');
-  }
+test('legacy engine preferences migrate once and a new explicit choice survives', () => {
+  for (const layout of [null, {}, { engine: 'go2rtc' }, { engine: 'go2rtc', enginePreferenceVersion: 0 },
+    { engine: 'xiaomi' }, { engine: 'invalid', enginePreferenceVersion: 1 }]) assert.equal(savedLiveEngine(layout), 'xiaomi');
+  assert.equal(savedLiveEngine({ engine: 'go2rtc', enginePreferenceVersion: 1 }), 'go2rtc');
 });
 
-test('Xiaomi retries a transient failure once and avoids an engine loop or a competing busy stream', () => {
+test('Xiaomi retries temporary failures in place and stops retrying busy or permanent failures', () => {
   for (const failure of ['connectionClosed', 'mediaBuffer', 'playbackStalled', 'decodeError']) {
-    assert.equal(recoverNative(failure, 0, false), 'retry');
-    assert.equal(recoverNative(failure, 1, false), 'fallback');
-    assert.equal(recoverNative(failure, 1, true), 'blocked');
+    for (const retries of [0, 1, 2]) assert.equal(recoverNative(failure, retries), 'retry');
+    assert.equal(recoverNative(failure, 3), 'blocked');
   }
   for (const failure of ['cameraBusy', 'cameraInUse', 'archiveInUse']) {
-    assert.equal(recoverNative(failure, 0, false), 'retry');
-    assert.equal(recoverNative(failure, 1, false), 'blocked');
+    assert.equal(recoverNative(failure, 0), 'retry');
+    assert.equal(recoverNative(failure, 1), 'blocked');
   }
-  assert.equal(recoverNative('format', 0, false), 'fallback');
-  assert.equal(recoverNative('profileSignIn', 0, true), 'blocked');
+  assert.equal(recoverNative('format', 0), 'blocked');
+  assert.equal(recoverNative('profileSignIn', 0), 'blocked');
 });
 test('balanced and keep preserve existing peers during enlargement and control focus', () => {
   for (const policy of ['balanced', 'keep', 'economy']) {

@@ -29,9 +29,12 @@ function targetFor(source) {
   return {
     ...source,
     group: createHmac('sha256', groupKey).update(did).digest('hex').slice(0, 24),
-    direct: source.recordings === true,
+    direct: supportsDirect(source),
   };
 }
+
+// Older verified device binaries used a single live/SD model allowlist.
+const supportsDirect = source => (source.direct ?? source.recordings) === true;
 
 async function input(req) {
   if (req.headers['content-type']?.split(';')[0] !== 'application/json') throw new DeviceError('invalidRequest', 415);
@@ -49,7 +52,7 @@ async function input(req) {
   }
 }
 
-export function createDeviceService({ streams, updateSource, cameraId, send, headers, origin }) {
+export function createDeviceService({ readEngineStreams, updateSource, cameraId, send, headers, origin }) {
   const busy = new Map();
   const sessions = new Map();
   const live = new Map();
@@ -64,6 +67,12 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
   const archives = archiveQueue();
   const files = archiveFiles(fileURLToPath(new URL('archive-cache/', dataDirectory)));
   let verifiedIdentities = new Map();
+
+  async function streams() {
+    const state = await readEngineStreams();
+    if (!state) throw new DeviceError('engineUnavailable', 503);
+    return state;
+  }
 
   const currentSession = (target, expected, id, owner) =>
     requireArchiveSession(sessions.get(target.group), expected, id, owner);
@@ -214,7 +223,10 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
     if (!addressProjection.has(target.group) && !await settleAddress(target, configured)) throw new DeviceError('addressRecoveryPending', 503);
     if (busy.has(target.group)) return null;
     live.set(did, (live.get(did) ?? 0) + 1);
+    let released = false;
     const release = () => {
+      if (released) return;
+      released = true;
       const left = (live.get(did) ?? 1) - 1;
       if (left) live.set(did, left);
       else live.delete(did);
@@ -244,8 +256,10 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
     const deadline = performance.now() + 2300;
     for (;;) {
       signal.throwIfAborted();
-      const active = live.has(did) || Object.entries(await streams()).some(([name, stream]) =>
-        stream.consumers?.length && configured.get(name)?.did === did);
+      const state = live.has(did) ? null : await readEngineStreams({ signal });
+      const active = live.has(did) || Object.entries(state ?? {}).some(([name, stream]) =>
+        configured.get(name)?.did === did && (stream.consumers?.length ||
+          stream.producers?.some(producer => Object.keys(producer).some(key => key !== 'url'))));
       if (!active) return;
       const remaining = deadline - performance.now();
       if (remaining <= 0) throw new DeviceError('cameraInUse', 409);
@@ -263,6 +277,17 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
     const code = error instanceof DeviceError ? error.message : 'cameraUnavailable';
     recentErrors.push({ code, at: new Date().toISOString() });
     if (recentErrors.length > 12) recentErrors.shift();
+  }
+
+  async function capabilities(configured) {
+    const pending = await recovery.load().catch(() => null);
+    return new Map([...configured].map(([name, source]) => {
+      const target = targetFor(source);
+      const { group, recordings, move, direct, singleSource } = target;
+      const addressStatus = !pending ? 'unknown' : pending[addressKey(target)] ? 'recovering' : 'ready';
+      return [name, { id: cameraId(name), group, recordings, move, direct, locate: singleSource === true, addressStatus,
+        archiveLocalPilot: direct && recordings && target.model === 'isa.camera.hlc7' && target.lens === '0' }];
+    }));
   }
 
   async function handle(req, res, url) {
@@ -299,24 +324,17 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
       } else if (!(req.method === 'GET' || req.method === 'HEAD')) {
         throw new DeviceError('invalidRequest', 405);
       }
-      const [{ sources: configured, issue }, inventory] = await Promise.all([cameraInventory(), streams()]);
+      const { sources: configured, issue } = await cameraInventory();
       if (!id) {
-        const pending = await recovery.load().catch(() => null);
-        const devices = Object.keys(inventory).flatMap(name => {
-          const target = targetFor(configured.get(name));
-          if (!target) return [];
-          const { group, recordings, move, direct, singleSource } = target;
-          const addressStatus = !pending ? 'unknown' : pending[addressKey(target)] ? 'recovering' : 'ready';
-          return [{ id: cameraId(name), group, recordings, move, direct, locate: singleSource === true, addressStatus,
-            archiveLocalPilot: direct && recordings && target.model === 'isa.camera.hlc7' && target.lens === '0' }];
-        });
+        const devices = [...(await capabilities(configured)).values()];
         json({ devices, inventoryAvailable: !issue });
         return true;
       }
       if (issue === 'unverifiedBuild') throw new DeviceError(issue, 503);
-      const name = Object.keys(inventory).find(name => cameraId(name) === id);
+      const name = [...configured.keys()].find(name => cameraId(name) === id);
       const target = targetFor(configured.get(name));
-      if (!target || !(action === 'step' ? target.move : action === 'session' ? target.direct
+      const review = url.searchParams.get('mode') === 'archive';
+      if (!target || !(action === 'step' ? target.move : action === 'session' ? (review ? target.recordings : target.direct)
         : action === 'locate' ? target.singleSource : target.recordings)) {
         throw new DeviceError('unsupported', 404);
       }
@@ -334,9 +352,13 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
           const { host } = JSON.parse(await runTool(target, 'locate', {}, abort.signal));
           abort.signal.throwIfAborted();
           if (!privateAddress(host)) throw new DeviceError('addressLookupFailed');
-          const currentSources = await streams();
+          const currentSources = await readEngineStreams({ signal: abort.signal });
           abort.signal.throwIfAborted();
           const moved = host !== (target.connect || target.host);
+          if (!currentSources) {
+            if (moved) await addresses.save(target, host);
+            return { changed: moved };
+          }
           try {
             const updated = await applyCameraAddress(configured, currentSources, target, host, target.connect, updateSource, streams,
               moved ? () => addresses.save(target, host) : undefined,
@@ -351,7 +373,7 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
       if (owner !== null && !/^[a-f0-9-]{36}$/.test(owner)) throw new DeviceError('invalidRequest', 400);
       if (action === 'session') {
         if (req.method !== 'GET' || startText !== undefined || !owner) throw new DeviceError('invalidRequest', 405);
-        await startSession(target, id, owner, abort.signal, url.searchParams.get('mode') === 'archive',
+        await startSession(target, id, owner, abort.signal, review,
           (kind, bytes) => writeVideo(res, kind, bytes), () => {
             res.writeHead(200, { ...headers, 'Content-Type': 'text/plain' });
             res.flushHeaders();
@@ -572,9 +594,9 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
   }
   async function streamLive(id, owner, signal, onLive) {
     try {
-      const [{ sources: configured, issue }, inventory] = await Promise.all([cameraInventory(), streams()]);
+      const { sources: configured, issue } = await cameraInventory();
       if (issue === 'unverifiedBuild') throw new DeviceError(issue, 503);
-      const name = Object.keys(inventory).find(name => cameraId(name) === id);
+      const name = [...configured.keys()].find(name => cameraId(name) === id);
       const target = targetFor(configured.get(name));
       if (!target?.direct) throw new DeviceError('unsupported', 404);
       await prepareTarget(target, configured);
@@ -586,8 +608,7 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
     }
   }
 
-  async function identities() {
-    const { sources, issue } = await cameraInventory();
+  function identities({ sources, issue }) {
     if (!issue) {
       verifiedIdentities = new Map([...sources].map(([name, source]) => [name,
         'device-' + createHash('sha256').update(JSON.stringify([source.did, source.lens])).digest('hex').slice(0, 24)]));
@@ -610,7 +631,8 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
       addressRecoveryOrphans: recoveryState?.orphans ?? null,
       sessions: sessions.size, processes: activeWorkers(), cameraLeases: busy.size, archiveRequests: archives.size,
       archiveCache: files.health(),
-      configuredChannels: sources.size, liveClients: [...live.values()].reduce((sum, count) => sum + count, 0),
+      configuredChannels: sources.size, directChannels: [...sources.values()].filter(supportsDirect).length,
+      liveClients: [...live.values()].reduce((sum, count) => sum + count, 0),
       recentSignInFailure: recentErrors.findLast(error => error.code === 'profileSignIn')?.at ?? null,
       recentErrors: [...recentErrors],
     };
@@ -625,5 +647,5 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
     indexes.clear();
   }
 
-  return { handle, holdLive, streamLive, identities, health, drain };
+  return { handle, holdLive, streamLive, identities, capabilities, health, drain };
 }
