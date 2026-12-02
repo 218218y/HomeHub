@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import test from 'node:test';
 import { EventJournal } from '../platform/event-journal.mts';
-import { applicationHealth, HealthMonitor, portOwnership } from '../platform/health-monitor.mts';
+import { applicationHealth, HealthMonitor, portOwnership, recoveryDecision } from '../platform/health-monitor.mts';
 import { OperationCoordinator } from '../platform/operation-coordinator.mts';
 import { RestoreCoordinator } from '../platform/restore-coordinator.mts';
 import { TransactionManager } from '../platform/transaction-manager.mts';
 import { isComponentState, sameVersion } from '../platform/component-state.mts';
+import { health, recoverCameraEngine } from '../platform/processes.mts';
+import { runtimeRegistry } from '../platform/runtime-contract.mts';
 
 test('component state uses the same version pointer at activation and recovery boundaries', () => {
   const active = { buildId: 'a'.repeat(32), generation: 'b'.repeat(32) };
@@ -155,6 +160,33 @@ test('health distinguishes capability degradation, old observations and unknown 
   assert.equal(health.isBackoff('camera', 3999), true);
   assert.equal(health.isBackoff('camera', 4000), false);
   assert.equal(health.describe('camera', { ...facts, processId: null, portOwnership: 'unbound' }, 4000).status, 'retrying');
+});
+
+test('Camera remains routable and only the engine restarts when go2rtc exits', async t => {
+  const registry = runtimeRegistry(JSON.parse(await readFile(new URL('../config/apps.json', import.meta.url), 'utf8')), {});
+  let independentNative = true;
+  let started = 0;
+  const server = createServer((req, res) => res.end(JSON.stringify({ service: 'camera-hub', version: '1.0.0',
+    processId: process.pid, independentNative, ready: independentNative, degradation: 'engineUnavailable' })));
+  t.after(() => server.close());
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  registry.ports.camera = server.address().port;
+  const group = { app: { pid: process.pid }, release: { version: '1.0.0' }, startEngine: async () => { started++; } };
+  const rows = [{ protocol: 'TCP', port: registry.ports.camera, pid: process.pid, loopback: true }];
+  const result = await health('camera', registry, group, rows);
+  assert.deepEqual(result, { live: true, ready: true, degraded: true, engine: false, reason: 'engineListenerNotOwned' });
+  assert.equal(recoveryDecision(null, result, 1000).restart, false);
+  const conflict = [...rows, { protocol: 'TCP', port: registry.ports.go2rtc, pid: process.pid, loopback: true }];
+  assert.equal((await health('camera', registry, group, conflict)).ready, false);
+  await recoverCameraEngine(registry, group, conflict, result);
+  assert.equal(started, 0);
+  await recoverCameraEngine(registry, group, rows, result);
+  await recoverCameraEngine(registry, group, rows, result);
+  assert.equal(started, 1);
+  assert.equal((await health('camera', registry, { ...group, offline: true }, rows)).ready, false);
+  independentNative = false;
+  assert.equal((await health('camera', registry, group, rows)).ready, false);
 });
 
 test('event logging retains completed operations through a read or write failure', async () => {

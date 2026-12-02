@@ -1,5 +1,5 @@
 import { createMsePlayer, observeLiveFrames } from './mse-player.js';
-import { liveEngine, nativeBusy, recoverNative, savedStreamPolicy, suspendLive } from './live-policy.js';
+import { liveEngine, nativeBusy, recoverNative, savedLiveEngine, savedStreamPolicy, suspendLive } from './live-policy.js';
 import { attachZoom } from './video-zoom.js';
 import { bindMove, createArchive } from './camera-tools.js';
 import { checked } from './recording-player.js';
@@ -21,7 +21,7 @@ const stalledTimeout = 8000;
 const streamStartInterval = 160;
 const policies = new Set(['balanced', 'keep', 'economy']);
 const engines = new Set(['go2rtc', 'xiaomi']);
-const defaultPreferences = () => ({ columns: 'auto', order: [], large: new Set(), policy: 'keep', engine: 'go2rtc', volume: 100,
+const defaultPreferences = () => ({ columns: 'auto', order: [], large: new Set(), policy: 'keep', engine: 'xiaomi', volume: 100,
   resumeSelection: false, selected: new Set(), layouts: [] });
 const layoutLimit = 6;
 await browserState;
@@ -34,7 +34,8 @@ let dragId;
 let fullscreenId;
 let editing = false;
 let refreshing = false;
-let engineOffline = false;
+let catalogNeedsRefresh = false;
+let inventoryAvailable = false;
 let catalogRetry;
 let pageActive = true;
 let queueTimer;
@@ -133,10 +134,9 @@ function wantsNative(camera) {
 function engineChoice(camera) {
   return liveEngine({
     preference: preferences.engine, control: focusControls && focusId === camera.id,
-    supported: Boolean(camera.features?.direct && (window.ManagedMediaSource || window.MediaSource)),
-    failed: camera.nativeFailed,
+    supported: inventoryAvailable ? Boolean(camera.features?.direct && (window.ManagedMediaSource || window.MediaSource)) : undefined,
     shared: [...devices.values()].some(other => other !== camera && samePhysical(camera, other)),
-    authorization: camera.engineAuthorization && camera.features?.locate && Boolean(camera.features.group),
+    go2rtcAvailable: camera.go2rtcAvailable,
   });
 }
 
@@ -145,8 +145,14 @@ function usesNative(camera) {
 }
 
 function engineNotice(camera) {
-  return ({ unsupported: ' · שיאומי לא נתמך', failed: ' · שיאומי לא זמין', shared: ' · מצלמה מרובת ערוצים',
-    authorization: ' · חיבור ישיר בעקבות אימות go2rtc' })[engineChoice(camera).reason] || '';
+  return engineChoice(camera).reason === 'shared' ? ' · מצלמה מרובת ערוצים' : '';
+}
+
+function engineIssue({ engine, reason, available }) {
+  if (available) return '';
+  if (engine === 'go2rtc') return 'השידור דרך go2rtc אינו זמין כרגע.';
+  return reason === 'unsupported' ? 'חיבור Xiaomi אינו זמין לערוץ זה. אפשר לבחור go2rtc בהגדרות.'
+    : 'פרטי השידור הישיר אינם זמינים כרגע.';
 }
 
 function readPreferences() {
@@ -157,7 +163,7 @@ function readPreferences() {
       order: Array.isArray(layout?.order) ? layout.order.filter(id => typeof id === 'string') : [],
       large: new Set(Array.isArray(layout?.large) ? layout.large : []),
       policy: savedStreamPolicy(layout),
-      engine: engines.has(layout?.engine) ? layout.engine : 'go2rtc',
+      engine: savedLiveEngine(layout),
       volume: Number.isInteger(layout?.volume) && layout.volume >= 0 && layout.volume <= 100 ? layout.volume : 100,
       resumeSelection: layout?.resumeSelection === true,
       selected: new Set(Array.isArray(layout?.selected) ? layout.selected.filter(id => typeof id === 'string') : []),
@@ -186,6 +192,7 @@ function savePreferences() {
       policy: preferences.policy,
       policyVersion: 1,
       engine: preferences.engine,
+      enginePreferenceVersion: 1,
       volume: preferences.volume,
       resumeSelection: preferences.resumeSelection,
       selected: Array.from(preferences.selected),
@@ -206,7 +213,9 @@ function label(button, text, name = '') {
 }
 
 function updateTile(camera) {
-  const { card, buttons, name, wanted, player, error, live } = camera;
+  const { card, buttons, name, wanted, player, live } = camera;
+  const choice = engineChoice(camera);
+  const error = camera.error || (wanted && !player ? engineIssue(choice) : '');
   if (camera.zoom) {
     const expanded = camera.id === (fullscreenId || focusId);
     if (!expanded && camera.zoomEnabled) camera.zoom.reset();
@@ -223,7 +232,7 @@ function updateTile(camera) {
     : isArchived(camera) && wanted ? 'מושהה לצפייה בהקלטות'
     : isSuspended(camera) && wanted ? 'מושהה זמנית'
     : camera.autoplayBlocked ? 'לחצו לנגן כדי להתחיל צפייה' : camera.stalled ? 'ממתין לחידוש הווידאו…' : error || stateLabels[state];
-  const actualEngine = player ? (camera.native ? 'xiaomi' : 'go2rtc') : (usesNative(camera) ? 'xiaomi' : 'go2rtc');
+  const actualEngine = player ? (camera.native ? 'xiaomi' : 'go2rtc') : choice.engine;
   card.dataset.engine = actualEngine;
   camera.engineLabel.textContent = (actualEngine === 'xiaomi' ? 'Xiaomi' : 'go2rtc') + engineNotice(camera);
   const showPad = Boolean(camera.features?.move && usesNative(camera));
@@ -260,7 +269,7 @@ function updateTile(camera) {
 
 function updateToolbar() {
   const all = Array.from(devices.values());
-  byId('start-all').disabled = engineOffline || !all.some(camera => !camera.wanted);
+  byId('start-all').disabled = !all.some(camera => !camera.wanted && engineChoice(camera).available);
   byId('stop-all').disabled = !all.some(camera => camera.wanted);
   byId('refresh').disabled = refreshing;
   byId('reorder').disabled = !all.length || !!focusId;
@@ -278,7 +287,7 @@ function isDisplayed(camera) {
 
 function canStartPlayback(camera) {
   return camera.wanted && !camera.recoveryBlocked && !camera.retryTimer && !camera.locating &&
-    !isArchived(camera) && !isSuspended(camera) && pageActive && !engineOffline && isDisplayed(camera);
+    !isArchived(camera) && !isSuspended(camera) && pageActive && isDisplayed(camera) && engineChoice(camera).available;
 }
 
 function updatePlaybackTimer(camera) {
@@ -379,6 +388,7 @@ const nativeFailureMessages = {
   timedOut: 'החיבור הישיר לא הושלם בזמן.',
   initialFrameTimeout: 'החיבור הישיר נפתח, אך טרם התקבל פריים.',
   unverifiedBuild: 'אימות מנוע Xiaomi נכשל. אפשר לבדוק את ההתקנה בבדיקת השירותים.',
+  engineUnavailable: 'אי אפשר לאמת ששידור go2rtc השתחרר. רעננו את המצלמות ונסו שוב.',
 };
 
 function waitForCamera(camera, message = disconnected) {
@@ -397,40 +407,31 @@ function recoverPlayback(camera, player, failure) {
   const checkNetwork = failure === 'transport';
   const canLocate = checkNetwork && !mount && Date.now() >= (camera.nextLocateAt ?? 0) && canStartPlayback(camera);
   if (camera.native) {
-    const action = recoverNative(failure, camera.nativeRetries ?? 0, camera.engineAuthorization);
+    const retries = camera.nativeRetries ?? 0;
+    const action = recoverNative(failure, retries);
     clearPlayback(camera, true);
     const message = nativeFailureMessages[failure];
     if (action === 'retry') {
-      camera.nativeRetries = 1;
+      camera.nativeRetries = retries + 1;
       if (canLocate && camera.features?.locate) void locateCamera(camera, true);
       else {
         if (message) camera.error = message;
-        retryAfter(camera, nativeBusy(failure) ? 2000 : 750);
+        retryAfter(camera, nativeBusy(failure) ? 2000 : 750 * 2 ** retries + Math.floor(Math.random() * 250));
       }
-    } else if (action === 'fallback') {
-      camera.nativeFailed = true;
-      camera.desiredNative = false;
-      if (message) camera.error = message;
-      retryAfter(camera, 500);
     } else {
+      camera.nativeFailed = true;
       camera.recoveryBlocked = true;
       camera.error = nativeBusy(failure) ? 'המצלמה בשימוש בחיבור אחר. אפשר לנסות שוב לאחר שחרור החיבור.'
-        : message ?? 'go2rtc דורש אימות חשבון Xiaomi וגם החיבור הישיר נכשל. אפשר לנסות שוב.';
+        : message ?? 'החיבור הישיר נכשל. אפשר לנסות שוב.';
     }
     updateTile(camera);
     reconcile();
     return;
   }
   if (failure === 'engineAuthorization') {
-    camera.engineAuthorization = true;
     clearPlayback(camera, true);
-    if (usesNative(camera)) {
-      camera.desiredNative = true;
-      retryAfter(camera, 500);
-    } else {
-      camera.recoveryBlocked = true;
-      camera.error = 'go2rtc דורש אימות חשבון Xiaomi. אפשר לנסות את מנוע שיאומי באמצעות פתח או בהגדרות.';
-    }
+    camera.recoveryBlocked = true;
+    camera.error = 'go2rtc דורש אימות חשבון Xiaomi. אפשר לבחור Xiaomi בהגדרות.';
     updateTile(camera);
     reconcile();
     return;
@@ -677,7 +678,6 @@ function setWanted(camera, wanted, retry = false) {
     camera.retryTimer = undefined;
     camera.retries = 0;
     camera.nativeRetries = 0;
-    camera.engineAuthorization = false;
     camera.nativeFailed = false;
     camera.useWebRTC = false;
     camera.recoveryBlocked = false;
@@ -1004,9 +1004,10 @@ async function refreshCatalog() {
   try {
     const response = await fetch(mount + '/api/cameras', { signal: AbortSignal.timeout(4500) });
     if (!response.ok) throw new Error('Catalog request failed');
-    const { cameras, presentationIssue } = await response.json();
+    const { cameras, presentationIssue, go2rtcAvailable, inventoryAvailable: inventoryReady } = await response.json();
     catalogReadyMs ??= Math.round(performance.now());
-    engineOffline = false;
+    inventoryAvailable = inventoryReady;
+    catalogNeedsRefresh = !go2rtcAvailable || !inventoryAvailable;
     const previousOrder = order.length ? order.map(id => devices.get(id).layoutId) : preferences.order;
     const available = new Set(cameras.map(camera => camera.id));
     catalogOrder = [...available];
@@ -1019,7 +1020,7 @@ async function refreshCatalog() {
       camera.card.remove();
       devices.delete(id);
     }
-    for (const { id, name, layoutId = id, alias, room } of cameras) {
+    for (const { id, name, layoutId = id, alias, room, go2rtcAvailable: available, features } of cameras) {
       if (id !== layoutId && preferences.large.delete(id)) preferences.large.add(layoutId);
       if (!devices.has(id)) {
         const camera = buildCard(id, name, layoutId, { alias, room });
@@ -1031,41 +1032,35 @@ async function refreshCatalog() {
         camera.sourceName = name.replaceAll('_', ' ');
         setPresentation(camera, { alias, room });
       }
+      const camera = devices.get(id);
+      camera.go2rtcAvailable = available;
+      if (inventoryAvailable) camera.features = features;
+      camera.buttons.archive.hidden = !camera.features?.recordings;
     }
     const byLayout = new Map(cameras.map(camera => [camera.layoutId ?? camera.id, camera.id]));
     const ordered = previousOrder.map(key => byLayout.get(key) ?? key).filter(id => available.has(id));
     order = Array.from(new Set([...ordered, ...available]));
     renderOrder();
     if (order.length) savePreferences();
-    try {
-      const options = await fetch(mount + '/api/device-capabilities', { signal: AbortSignal.timeout(4500) });
-      if (!options.ok) throw new Error('Device capabilities unavailable');
-      const features = new Map((await options.json()).devices.map(entry => [entry.id, entry]));
-      for (const camera of devices.values()) {
-        camera.features = features.get(camera.id);
-        camera.buttons.archive.hidden = !camera.features?.recordings;
-      }
-      syncPresentation();
-    } catch {
-      // Keep previously discovered capabilities when the optional request fails.
-    }
-    status.className = presentationIssue ? '' : 'sr-only';
+    syncPresentation();
     status.textContent = presentationIssue === 'presentationInvalid' ? 'חלק מהגדרות שמות המצלמות והחדרים פגומות. הקובץ המקורי נשמר.'
-      : presentationIssue === 'presentationUnreadable' ? 'קובץ שמות המצלמות והחדרים אינו נגיש.' : '';
+      : presentationIssue === 'presentationUnreadable' ? 'קובץ שמות המצלמות והחדרים אינו נגיש.'
+        : !go2rtcAvailable ? 'go2rtc אינו זמין כרגע.' : !inventoryAvailable ? 'פרטי חיבור Xiaomi אינם זמינים כרגע.' : '';
+    status.className = status.textContent ? 'workspace-note' : 'sr-only';
     if (focusId && !devices.has(focusId)) setFocus(undefined);
     byId('empty').hidden = !!order.length;
     byId('empty-title').textContent = 'אין ערוצים מוגדרים';
-    byId('empty-detail').textContent = 'לאחר הוספת מצלמות ל־go2rtc, רעננו את הרשימה.';
+    byId('empty-detail').textContent = 'לאחר הגדרת מצלמות, רעננו את הרשימה.';
   } catch {
-    engineOffline = true;
+    catalogNeedsRefresh = true;
     status.className = order.length ? 'workspace-note' : 'sr-only';
-    status.textContent = order.length ? 'go2rtc אינו זמין כרגע' : '';
+    status.textContent = order.length ? 'רשימת המצלמות לא התעדכנה.' : '';
     byId('empty').hidden = !!order.length;
-    byId('empty-title').textContent = 'לא ניתן להתחבר ל־go2rtc';
+    byId('empty-title').textContent = 'רשימת המצלמות אינה זמינה';
     byId('empty-detail').textContent = 'הפעילו את Start.cmd במחשב ונסו שוב.';
   } finally {
     refreshing = false;
-    if (engineOffline && pageActive && !document.hidden) catalogRetry = setTimeout(refreshCatalog, 15000);
+    if (catalogNeedsRefresh && pageActive && !document.hidden) catalogRetry = setTimeout(refreshCatalog, 15000);
     reconcile();
   }
 }
@@ -1311,7 +1306,7 @@ function syncVisibility() {
   if (document.hidden) {
     clearTimeout(catalogRetry);
     catalogRetry = undefined;
-  } else if (engineOffline) void refreshCatalog();
+  } else if (catalogNeedsRefresh) void refreshCatalog();
 }
 document.addEventListener('visibilitychange', syncVisibility);
 window.addEventListener('focus', () => {

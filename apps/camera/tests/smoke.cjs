@@ -36,7 +36,7 @@ async function consumerCounts(names) {
   assert.ok(cameras.length > 1);
   assert.ok(cameras.every(camera => /^[0-9a-f]{24}$/.test(camera.id) &&
     /^(?:device-)?[0-9a-f]{24}$/.test(camera.layoutId) &&
-    Object.keys(camera).every(key => ['id', 'name', 'layoutId', 'alias', 'room'].includes(key))));
+    Object.keys(camera).every(key => ['id', 'name', 'layoutId', 'alias', 'room', 'go2rtcAvailable', 'features'].includes(key))));
   assert.equal((await fetch(origin + '/api/streams')).status, 404);
   assert.equal((await fetch(origin + '/api/cameras', { headers: { Origin: 'https://example.com' } })).status, 403);
   assert.equal((await fetch(origin + '/api/cameras', { method: 'POST' })).status, 405);
@@ -80,6 +80,10 @@ async function consumerCounts(names) {
       await page.screenshot({ path: path.join(os.tmpdir(), 'camera-hub-grid.png') });
     }
     assert.equal(await page.locator('.camera-grid video').count(), 0);
+    await page.locator('.view-settings summary').click();
+    assert.equal(await page.locator('#live-engine').inputValue(), 'xiaomi');
+    await page.locator('#live-engine').selectOption('go2rtc');
+    await page.locator('.view-settings summary').click();
     await waitFor(backToBaseline);
 
     const tile = index => page.locator('.camera-card[data-id="' + cameras[index].id + '"]');

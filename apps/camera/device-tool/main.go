@@ -34,11 +34,16 @@ type request struct {
 
 type inventoryEntry struct {
 	configprofile.Camera
+	Direct     bool `json:"direct"`
 	Recordings bool `json:"recordings"`
 	Move       bool `json:"move"`
 }
 
 func supportsRecordings(model, lens string) bool {
+	return supportsNativeMedia(model, lens)
+}
+
+func supportsNativeMedia(model, lens string) bool {
 	return (lens == "" || lens == "0" || (lens == "1" && model == "mxiang.camera.c500os")) && slices.Contains([]string{
 		"isa.camera.hlc7", "isa.camera.hlc9a", "chuangmi.camera.061a03", "chuangmi.camera.046c04",
 		"mxiang.camera.c301", "mxiang.camera.moc006", "mxiang.camera.c500os",
@@ -59,7 +64,8 @@ func inventory() {
 	result := make(map[string]inventoryEntry)
 	for name, camera := range setup.Inventory() {
 		result[name] = inventoryEntry{Camera: camera,
-			Recordings: supportsRecordings(camera.Model, camera.Lens), Move: supportsMove(camera.Model, camera.Lens)}
+			Direct: supportsNativeMedia(camera.Model, camera.Lens), Recordings: supportsRecordings(camera.Model, camera.Lens),
+			Move: supportsMove(camera.Model, camera.Lens)}
 	}
 	_ = json.NewEncoder(os.Stdout).Encode(result)
 }
@@ -188,6 +194,10 @@ func main() {
 	case "locate":
 	case "step":
 		if motor[req.Direction] == 0 || !supportsMove(req.Model, req.Lens) {
+			stop("unsupported")
+		}
+	case "session":
+		if !supportsNativeMedia(req.Model, req.Lens) || (req.Review && !supportsRecordings(req.Model, req.Lens)) {
 			stop("unsupported")
 		}
 	default:

@@ -8,26 +8,28 @@ export function savedStreamPolicy(layout) {
 
 // Engine intent is independent of enlargement and DOM visibility. A physical
 // multi-channel device has only one exclusive bridge lease.
-export function liveEngine({ preference, control, supported, failed, shared, authorization }) {
-  if (preference !== 'xiaomi' && !control) {
-    return authorization && supported && !shared && !failed
-      ? { engine: 'xiaomi', reason: 'authorization' } : { engine: 'go2rtc' };
+export function savedLiveEngine(layout) {
+  return layout?.enginePreferenceVersion === 1 && layout.engine === 'go2rtc' ? 'go2rtc' : 'xiaomi';
+}
+
+export function liveEngine({ preference, control, supported, shared, go2rtcAvailable }) {
+  if (!control && (preference === 'go2rtc' || shared)) {
+    return { engine: 'go2rtc', available: go2rtcAvailable,
+      ...(preference === 'xiaomi' && { reason: 'shared' }) };
   }
-  if (!supported) return { engine: 'go2rtc', reason: 'unsupported' };
-  if (failed) return { engine: 'go2rtc', reason: 'failed' };
-  if (shared && !control) return { engine: 'go2rtc', reason: 'shared' };
-  return { engine: 'xiaomi' };
+  if (supported !== true) return { engine: 'xiaomi', available: false, reason: supported === false ? 'unsupported' : 'inventory' };
+  return { engine: 'xiaomi', available: true };
 }
 
 const nativeTransient = new Set(['connectionClosed', 'transport', 'timedOut', 'cameraUnavailable', 'mediaBuffer',
-  'initialFrameTimeout', 'playbackStalled', 'decodeError', 'clipIncomplete', 'sessionExpired']);
+  'initialFrameTimeout', 'playbackStalled', 'decodeError', 'clipIncomplete', 'sessionExpired', 'engineUnavailable']);
 
 export const nativeBusy = failure => ['cameraBusy', 'cameraInUse', 'archiveInUse'].includes(failure);
 
-export function recoverNative(failure, retries, go2rtcRejected) {
+export function recoverNative(failure, retries) {
   const busy = nativeBusy(failure);
-  if ((busy || nativeTransient.has(failure)) && retries === 0) return 'retry';
-  return go2rtcRejected || busy ? 'blocked' : 'fallback';
+  if ((busy && retries === 0) || (nativeTransient.has(failure) && retries < 3)) return 'retry';
+  return 'blocked';
 }
 
 export function suspendLive({ archiveOwner, archived, conflictingDevice, policy, background, reviewing, otherControl }) {

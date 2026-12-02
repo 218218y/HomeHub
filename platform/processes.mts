@@ -25,6 +25,9 @@ type Group = {
   app: ManagedProcess;
   engine?: ManagedProcess;
   engineVersion?: string;
+  startEngine?: () => Promise<void>;
+  engineRetryAt?: number;
+  engineMisses?: number;
   dataDir: string;
   release: ReleaseIdentity;
   offline: boolean;
@@ -151,7 +154,6 @@ export async function startGroup(id: ComponentId, registry: Registry, release: R
   let args: string[] = [];
   if (spec.adapter === 'node') args = [entry];
   if (id === 'camera') {
-    const executable = await engineExecutable(go2rtc, directory);
     const { config, localConfig } = await ensureCameraConfig(dataDir, ports);
     Object.assign(env, {
       CAMERA_DATA_DIR: dataDir, CAMERA_HUB_PORT: port, CAMERA_GO2RTC_CONFIG: config,
@@ -161,8 +163,12 @@ export async function startGroup(id: ComponentId, registry: Registry, release: R
     // Use only the loopback listener config in preflight. The copied YAML is read
     // by the offline inventory validator, separate from the running go2rtc engine.
     const engineArgs = group.offline ? ['-c', localConfig] : ['-c', config, '-c', localConfig];
-    group.engineVersion = executable.pin.version;
-    group.engine = launch(executable.path, engineArgs, env, dataDir, 'go2rtc', release.buildId, preflight);
+    group.startEngine = async () => {
+      const executable = await engineExecutable(go2rtc, directory);
+      group.engineVersion = executable.pin.version;
+      group.engine = launch(executable.path, engineArgs, env, dataDir, 'go2rtc', release.buildId, preflight);
+    };
+    await group.startEngine();
   } else if (id === 'dreame') {
     Object.assign(env, { DREAME_PORT: port, DREAME_DATA_DIR: dataDir, DREAME_WEB_DIR: join(directory, 'dist') });
   } else if (id === 'hub') {
@@ -182,7 +188,23 @@ export async function startGroup(id: ComponentId, registry: Registry, release: R
   }
   env.HOMEHUB_RELEASE_VERSION = release.version;
   const app = launch(spec.adapter === 'node' ? process.execPath : entry, args, env, directory, id, release.buildId, preflight);
-  return { ...group, app };
+  return Object.assign(group, { app });
+}
+
+export async function recoverCameraEngine(registry: Registry, group: Group, rows: readonly PortListener[],
+  observation: HealthObservation) {
+  if (!group.startEngine || observation.engine == null) return;
+  group.engineMisses = observation.engine ? 0 : (group.engineMisses ?? 0) + 1;
+  const bindings = usedPorts('camera', registry.ports, rows).filter(row => row.port !== registry.ports.camera);
+  if (bindings.some(row => row.pid !== group.engine?.pid || !row.loopback)) return;
+  if (alive(group.engine)) {
+    if (group.engineMisses >= 3 && Date.now() >= (group.engineRetryAt ?? 0)) group.engine.kill();
+    return;
+  }
+  if (bindings.length || Date.now() < (group.engineRetryAt ?? 0)) return;
+  group.engineMisses = 0;
+  group.engineRetryAt = Date.now() + 30000;
+  await group.startEngine();
 }
 
 export async function health(id: ComponentId, registry: Registry, group: Group, rows: readonly PortListener[]): Promise<HealthObservation> {
@@ -192,10 +214,11 @@ export async function health(id: ComponentId, registry: Registry, group: Group, 
   if (portOwnership(rows, port, group.app.pid ?? null) !== 'owned') return { live: false, ready: false, reason: 'listenerNotOwned' };
   let engine: boolean | null = null;
   let engineFailure = 'engineListenerNotOwned';
+  let foreignEngineBinding = false;
   if (id === 'camera') {
     const engineBindings = usedPorts(id, ports, rows).filter(row => row.port !== ports.camera);
-    if (engineBindings.some(row => row.protocol === 'TCP' && row.port === ports.go2rtc) &&
-        engineBindings.every(row => row.pid === group.engine?.pid && row.loopback === true)) {
+    foreignEngineBinding = engineBindings.some(row => row.pid !== group.engine?.pid || !row.loopback);
+    if (!foreignEngineBinding && engineBindings.some(row => row.protocol === 'TCP' && row.port === ports.go2rtc)) {
       const result = await probe(ports.go2rtc, '/api').catch(() => null);
       engine = Boolean(result?.ok && typeof result.json.version === 'string' &&
         result.json.version.replace(/^v/, '') === group.engineVersion);
@@ -204,7 +227,7 @@ export async function health(id: ComponentId, registry: Registry, group: Group, 
       engine = false;
     }
   }
-  if (engine === false) return { live: false, ready: false, reason: engineFailure, engine };
+  if (engine === false && group.offline) return { live: false, ready: false, reason: engineFailure, engine };
   if (spec.liveness) {
     const result = await probe(port, spec.liveness).catch(() => null);
     if (!result?.ok || result.json.service !== spec.service) {
@@ -213,14 +236,23 @@ export async function health(id: ComponentId, registry: Registry, group: Group, 
   }
   const result = await probe(port, spec.health).catch(() => null);
   if (!result) return { live: Boolean(spec.liveness), ready: false, reason: 'healthUnavailable', engine };
-  return applicationHealth(id, { service: spec.service, version: group.release.version, processId: group.app.pid,
+  const catalog = result.json.go2rtc;
+  if (engine === true && catalog && typeof catalog === 'object' && 'streamsReadable' in catalog &&
+      catalog.streamsReadable === false) {
+    engine = false;
+    engineFailure = 'engineCatalogUnavailable';
+  }
+  const app = applicationHealth(id, { service: spec.service, version: group.release.version, processId: group.app.pid,
     offline: group.offline === true, readyField: spec.ready }, result, engine);
+  if (engine === false && app.live) return { ...app, ready: !foreignEngineBinding && app.ready && result.json.independentNative === true,
+    degraded: true, reason: engineFailure };
+  return app;
 }
 
 export async function waitHealthy(id: ComponentId, registry: Registry, group: Group) {
   const timeout = Date.now() + 30000;
   let reason = 'startupTimeout';
-  while (Date.now() < timeout && alive(group.app) && (id !== 'camera' || alive(group.engine))) {
+  while (Date.now() < timeout && alive(group.app) && (!group.offline || id !== 'camera' || alive(group.engine))) {
     const result = await health(id, registry, group, await listeners()).catch(() => null);
     if (result?.ready) return result;
     if (result?.reason) reason = result.reason;
@@ -234,7 +266,7 @@ export async function verifyStable(id: ComponentId, registry: Registry, group: G
     await delay(2500);
     if (!alive(group.app) || (id === 'camera' && !alive(group.engine))) throw new Error('processExited');
     const result = await health(id, registry, group, await listeners());
-    if (!result.ready) throw new Error(result.reason ?? 'notReady');
+    if (!result.ready || (id === 'camera' && result.engine !== true)) throw new Error(result.reason ?? 'notReady');
   }
 }
 

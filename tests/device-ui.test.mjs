@@ -434,15 +434,18 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   await run(process.execPath, ['scripts/build-device-web.mjs', 'camera', workspace]);
   const mount = '/apps/camera';
   const cameras = [{ id: deviceId, name: 'כניסה', alias: 'שער צפוני', room: 'חוץ' },
-    ...Array.from({ length: 10 }, (_, i) => ({ id: (i + 1).toString(16).padStart(24, '0'), name: 'מצלמה ' + (i + 2) }))];
+    ...Array.from({ length: 10 }, (_, i) => ({ id: (i + 1).toString(16).padStart(24, '0'), name: 'מצלמה ' + (i + 2) }))]
+    .map((camera, index) => ({ ...camera, go2rtcAvailable: true, features: { id: camera.id,
+      recordings: true, direct: true, move: index !== 2, locate: true,
+      group: [1, 2].includes(index) ? 'fixture-dual' : 'fixture-' + camera.id } }));
   const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml' };
   const server = createServer((req, res) => {
     const rawPath = new URL(req.url, 'http://127.0.0.1').pathname;
     if (rawPath === '/') return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<h1>HomeHub</h1>');
     const path = rawPath.slice(mount.length);
     if (path === '/api/cameras' || path === '/api/device-capabilities') {
-      const value = path === '/api/cameras' ? { cameras } : { devices: cameras.map(({ id }) => ({ id, recordings: true,
-        ...(id !== cameras[1].id && { direct: true, move: true, locate: true, group: 'fixture-' + id }) })) };
+      const value = path === '/api/cameras' ? { cameras, inventoryAvailable: true, go2rtcAvailable: true }
+        : { devices: cameras.map(({ features }) => features) };
       return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
     }
     if (path === '/assets/runtime.js') return res.writeHead(200, { 'Content-Type': types.js })
@@ -466,7 +469,7 @@ test('the Camera React shell preserves the live workspace, recording navigation 
     const key = 'camera-hub.layout.v1';
     if (localStorage.getItem(key)) return;
     localStorage.setItem(key, JSON.stringify({ columns: '2', order: [first, id], large: [],
-      volume: 45, layouts: [{ name: 'תצוגה קודמת', columns: '3', order: [id, first], large: [id] }] }));
+      engine: 'go2rtc', volume: 45, layouts: [{ name: 'תצוגה קודמת', columns: '3', order: [id, first], large: [id] }] }));
   }, { id: deviceId, first: cameras[1].id });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -484,7 +487,7 @@ test('the Camera React shell preserves the live workspace, recording navigation 
     const url = new URL(socket.url());
     if (url.searchParams.get('engine') === 'xiaomi') {
       directAttempts.push(url);
-      socket.send(JSON.stringify({ type: 'error', value: 'cameraUnavailable' }));
+      socket.send(JSON.stringify({ type: 'error', value: 'profileSignIn' }));
     } else {
       engineAttempts.push(url.searchParams.get('id'));
       socket.onMessage(() => socket.send(JSON.stringify({ type: 'error', value: 'mse: streams: 401 Unauthorized' })));
@@ -496,12 +499,19 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   });
   const motorTile = cards.filter({ hasText: 'שער צפוני' });
   await motorTile.locator('[data-action=play]').click();
-  await motorTile.getByText('וגם החיבור הישיר נכשל', { exact: false }).waitFor();
-  assert.deepEqual(engineAttempts, [deviceId]);
-  assert.equal(directAttempts.length, 2);
+  await motorTile.getByText('לא התקבל אישור מחשבון Xiaomi', { exact: false }).waitFor();
+  assert.deepEqual(engineAttempts, []);
+  assert.equal(directAttempts.length, 1);
   assert.ok(directAttempts.every(url => url.searchParams.get('id') === deviceId && url.searchParams.get('view')));
   assert.equal(directRequests.length, 0);
-  assert.equal(await page.locator('#live-engine').inputValue(), 'go2rtc');
+  assert.equal(await page.locator('#live-engine').inputValue(), 'xiaomi');
+  await page.locator('.view-settings summary').click();
+  await page.locator('#live-engine').selectOption('go2rtc');
+  await page.locator('.view-settings summary').click();
+  await motorTile.scrollIntoViewIfNeeded();
+  await motorTile.getByText('go2rtc דורש אימות', { exact: false }).waitFor();
+  assert.deepEqual(engineAttempts, [deviceId]);
+  assert.equal(directAttempts.length, 1);
   await page.locator('#stop-all').click();
   await page.locator('#stop-all:disabled').waitFor();
   await page.locator('.view-settings summary').click();
@@ -524,7 +534,8 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   await page.locator('#leave-focus').click();
   await cards.nth(1).waitFor();
   assert.equal(await page.locator('#stop-all').isDisabled(), true);
-  await exerciseCameraPlayback(page, mount, deviceId, cameras[1].id, cameras.map(camera => camera.id));
+  await exerciseCameraPlayback(page, mount, deviceId, cameras[1].id, cameras.map(camera => camera.id),
+    new Set([cameras[1].id, cameras[2].id]));
   await page.getByRole('link', { name: 'הקלטות', exact: true }).click();
   await page.getByRole('heading', { name: 'הקלטות מצלמות' }).waitFor();
   await page.locator('#review-camera:enabled').waitFor();

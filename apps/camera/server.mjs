@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import { createDeviceService } from './device-service.mjs';
+import { cameraInventory } from './device-inventory.mjs';
 import { serveLiveSocket } from './live-socket.mjs';
+import { DeviceError } from './device-protocol.mts';
 import { liveNetworkCheck } from './live-network.mjs';
 import { cameraPresentation, presentationInput, saveCameraPresentation } from './camera-presentation.mjs';
 import { managedShutdown, preflight } from './managed-http.mjs';
@@ -57,7 +59,8 @@ const securityHeaders = {
   'X-Content-Type-Options': 'nosniff',
 };
 
-let catalog = new Map();
+let catalog;
+let lastEngineNames = [];
 let catalogTime = 0;
 let catalogRequest;
 
@@ -66,16 +69,36 @@ function send(res, status, type = 'text/plain', content = '') {
   res.end(content);
 }
 
-async function fetchEngine(path) {
-  const response = await fetch(engine + path, { signal: AbortSignal.timeout(3000), redirect: 'error' });
+async function fetchEngine(path, signal = AbortSignal.timeout(3000)) {
+  const response = await fetch(engine + path, { signal, redirect: 'error' });
   if (!response.ok) throw new Error('go2rtc is unavailable');
   return response;
+}
+
+async function readEngineStreams({ signal } = {}) {
+  const deadline = AbortSignal.timeout(3000);
+  try {
+    const response = await fetchEngine('/api/streams', signal ? AbortSignal.any([deadline, signal]) : deadline);
+    const list = await response.json();
+    if (!list || typeof list !== 'object' || Array.isArray(list) || Object.values(list).some(stream =>
+      !stream || typeof stream !== 'object' || Array.isArray(stream) ||
+      (stream.consumers != null && !Array.isArray(stream.consumers)) ||
+      (stream.producers != null && (!Array.isArray(stream.producers) || stream.producers.some(producer =>
+        !producer || typeof producer !== 'object' || Array.isArray(producer)))))) throw new Error('Unexpected go2rtc catalog');
+    return list;
+  } catch (error) {
+    signal?.throwIfAborted();
+    // The configured engine is local. A refused connection means there is no
+    // listener; a timeout or bad response leaves producer ownership unknown.
+    if (error.cause?.code === 'ECONNREFUSED') return null;
+    throw new DeviceError('engineUnavailable', 503);
+  }
 }
 
 const cameraId = name => createHash('sha256').update(name).digest('hex').slice(0, 24);
 const checkLiveNetwork = liveNetworkCheck();
 const deviceService = createDeviceService({
-  streams: async () => (await fetchEngine('/api/streams')).json(),
+  readEngineStreams,
   async updateSource(name, source) {
     const query = new URLSearchParams({ name, src: source });
     const response = await fetch(engine + '/api/streams?' + query, {
@@ -88,24 +111,26 @@ const deviceService = createDeviceService({
 });
 
 async function serviceHealth() {
-  const [go2rtc, streamsReadable, { build, ...device }] = await Promise.all([
+  const [go2rtc, streamState, { build, ...device }] = await Promise.all([
     fetchEngine('/api').then(response => response.json()).then(info => {
       const version = /^v?\d+(?:\.\d+){1,3}(?:[-+][\w.]+)?$/.test(info.version) ? info.version : null;
       return { available: Boolean(version), version };
     }).catch(() => ({ available: false, version: null })),
-    fetchEngine('/api/streams').then(response => response.json())
-      .then(list => Boolean(list && typeof list === 'object' && !Array.isArray(list)), () => false),
+    readEngineStreams().catch(() => undefined),
     deviceService.health(),
   ]);
   const versionMatches = engineVersion === null || go2rtc.version?.replace(/^v/, '') === engineVersion;
+  const streamsReadable = Boolean(streamState);
+  const engineReady = go2rtc.available && versionMatches && streamsReadable;
   const nativeReady = device.available && device.manifestVerified;
-  const ready = go2rtc.available && versionMatches && streamsReadable && (!preflight || nativeReady);
+  const independentNative = nativeReady && device.directChannels > 0;
+  const ready = preflight ? engineReady && nativeReady : engineReady || independentNative;
   const degradation = go2rtc.available && !versionMatches ? 'engineVersionMismatch' : device.addressRecoveryIssue ?? device.addressSettingsIssue ??
     (device.addressRecoveryOrphans ? 'addressRecoveryOrphaned' : device.addressRecoveryPending ? 'addressRecoveryPending' :
       !device.manifestVerified ? 'unverifiedBuild' : !device.available ? 'nativeDeviceUnavailable' :
-        device.archiveCache.failedDeletions ? 'archiveCacheCleanupPending' : null);
+        device.archiveCache.failedDeletions ? 'archiveCacheCleanupPending' : !engineReady ? 'engineUnavailable' : null);
   return { service: 'camera-hub', version, processId: process.pid, ready, status: ready && !degradation ? 'ready' : 'degraded', degradation,
-    go2rtc: { ...go2rtc, streamsReadable }, device, build };
+    go2rtc: { ...go2rtc, streamsReadable }, independentNative, device, build };
 }
 
 function getCatalog(force = false) {
@@ -113,22 +138,24 @@ function getCatalog(force = false) {
   if (!force && Date.now() - catalogTime < 5000) return Promise.resolve(catalog);
 
   catalogRequest = (async () => {
-    const [response, identities] = await Promise.all([fetchEngine('/api/streams'), deviceService.identities()]);
-    const configured = await response.json();
-    if (!configured || typeof configured !== 'object' || Array.isArray(configured)) {
-      throw new Error('Unexpected go2rtc catalog');
-    }
-
+    const [streams, inventory] = await Promise.all([readEngineStreams().catch(() => null), cameraInventory()]);
+    const identities = deviceService.identities(inventory);
+    const features = await deviceService.capabilities(inventory.sources);
+    if (streams) lastEngineNames = Object.keys(streams);
+    const names = new Set([...lastEngineNames, ...features.keys()]);
+    if (!streams && inventory.issue && !names.size) throw new Error('Camera catalogs are unavailable');
     const counts = new Map();
-    for (const name of Object.keys(configured)) {
+    for (const name of names) {
       const stable = identities.get(name);
       if (stable) counts.set(stable, (counts.get(stable) || 0) + 1);
     }
-    catalog = new Map(Object.entries(configured).map(([name, stream]) => {
+    const cameras = new Map([...names].map(name => {
       const id = cameraId(name);
       const stable = identities.get(name);
-      return [id, { name, stream, layoutId: counts.get(stable) === 1 ? stable : id }];
+      const stream = streams && Object.hasOwn(streams, name) ? streams[name] : null;
+      return [id, { name, stream, features: features.get(name), layoutId: counts.get(stable) === 1 ? stable : id }];
     }));
+    catalog = { cameras, go2rtcAvailable: Boolean(streams), inventoryAvailable: !inventory.issue };
     catalogTime = Date.now();
     return catalog;
   })().finally(() => { catalogRequest = undefined; });
@@ -154,7 +181,7 @@ const server = createServer(async (req, res) => {
     const presentation = /^\/api\/cameras\/([0-9a-f]{24})\/presentation$/.exec(path);
     if (presentation && req.method === 'PATCH') {
       if (req.headers.origin !== origin || req.headers['x-camera-action'] !== 'presentation') return send(res, 403);
-      const camera = (await getCatalog()).get(presentation[1]);
+      const camera = (await getCatalog()).cameras.get(presentation[1]);
       if (!camera) return send(res, 404);
       const value = await presentationInput(req);
       if (!value) return send(res, 400);
@@ -188,15 +215,18 @@ const server = createServer(async (req, res) => {
       return;
     }
     if (path === '/api/cameras') {
-      const [list, { labels, issue }] = await Promise.all([getCatalog(true), cameraPresentation()]);
+      const [{ cameras, go2rtcAvailable, inventoryAvailable }, { labels, issue }] =
+        await Promise.all([getCatalog(true), cameraPresentation()]);
       return send(res, 200, 'application/json', JSON.stringify({
-        cameras: Array.from(list, ([id, { name, layoutId }]) => ({ id, name, layoutId, ...labels.get(layoutId) })),
+        cameras: Array.from(cameras, ([id, { name, layoutId, stream, features }]) =>
+          ({ id, name, layoutId, go2rtcAvailable: Boolean(stream), features, ...labels.get(layoutId) })),
+        go2rtcAvailable, inventoryAvailable,
         presentationIssue: issue,
       }));
     }
     const liveNetwork = /^\/api\/cameras\/([0-9a-f]{24})\/live-network$/.exec(path);
     if (liveNetwork) {
-      const channel = (await getCatalog()).get(liveNetwork[1]);
+      const channel = (await getCatalog()).cameras.get(liveNetwork[1]);
       if (!channel) return send(res, 404);
       return send(res, 200, 'application/json', JSON.stringify({ issue: await checkLiveNetwork(channel.stream) }));
     }
@@ -259,11 +289,12 @@ server.on('upgrade', async (req, socket, head) => {
 
   let channel;
   try {
-    channel = (await getCatalog()).get(id);
+    channel = (await getCatalog()).cameras.get(id);
   } catch {
     return rejectUpgrade(socket, '503 Service Unavailable');
   }
   if (!channel) return rejectUpgrade(socket, '404 Not Found');
+  if (!channel.stream) return rejectUpgrade(socket, '503 Service Unavailable');
   if (socket.destroyed) return;
   let release;
   try { release = await deviceService.holdLive(channel.name); }
