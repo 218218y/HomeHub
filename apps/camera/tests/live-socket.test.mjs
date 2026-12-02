@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { Agent, createServer, get } from 'node:http';
 import { once } from 'node:events';
+import { connect as connectTcp } from 'node:net';
 import test from 'node:test';
 import { serveLiveSocket } from '../live-socket.mjs';
-import { DeviceError } from '../device-protocol.mts';
+import { DeviceError, mediaQueueLimit } from '../device-protocol.mts';
 
 async function fixture(t, stream) {
   const peers = new Set();
@@ -91,6 +92,44 @@ test('a failed direct session sends a bounded error and terminates the socket', 
   const connection = connect(origin);
   assert.equal((await connection.closed).code, 1011);
   assert.deepEqual(connection.messages, [{ type: 'error', value: 'cameraBusy' }]);
+});
+
+test('a client that stops reading is released without interrupting a second video socket', { timeout: 5000 }, async t => {
+  const cancelled = Promise.withResolvers();
+  const peer = Promise.withResolvers();
+  const fragment = Buffer.alloc(2 * 1024 * 1024);
+  const origin = await fixture(t, async (req, signal, write) => {
+    write('F', Buffer.from('video/mp4'));
+    if (req.url.endsWith('slow')) {
+      let submitted = 0;
+      try {
+        for (; submitted < 4 * mediaQueueLimit; submitted += fragment.length) write('M', fragment);
+      } finally {
+        if (!signal.aborted) await once(signal, 'abort');
+        cancelled.resolve(submitted);
+      }
+      return;
+    }
+    write('M', Buffer.from([1]));
+    write('M', Buffer.from([2]));
+    peer.resolve(signal);
+    if (!signal.aborted) await once(signal, 'abort');
+  });
+  const stable = connect(origin);
+  await stable.ready;
+  const endpoint = new URL(origin);
+  const slow = connectTcp({ host: endpoint.hostname, port: Number(endpoint.port) });
+  t.after(() => slow.destroy());
+  slow.on('error', () => {});
+  await once(slow, 'connect');
+  slow.pause();
+  slow.write('GET /stream?slow HTTP/1.1\r\nHost: ' + endpoint.host + '\r\nConnection: Upgrade\r\n' +
+    'Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n');
+  assert.ok(await cancelled.promise < 4 * mediaQueueLimit);
+  assert.equal((await peer.promise).aborted, false);
+  assert.equal(stable.socket.readyState, WebSocket.OPEN);
+  stable.socket.close();
+  await stable.closed;
 });
 
 test('the receive-only stream rejects application commands on the socket and cancels the session', { timeout: 5000 }, async t => {
