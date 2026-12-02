@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { get } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const maxFrame = 4 * 1024 * 1024;
 
@@ -17,7 +18,9 @@ export function openReviewLease(url, signal, openTimeoutMs = 18_000) {
       clearTimeout(timeout);
       if (response.statusCode !== 200) {
         response.destroy();
-        reject(new Error('Camera Hub rejected the review session (' + response.statusCode + ').'));
+        const error = new Error('Camera Hub rejected the review session (' + response.statusCode + ').');
+        error.status = response.statusCode;
+        reject(error);
         return;
       }
       resolve(response);
@@ -160,7 +163,7 @@ export function nextRecording(outcome, window) {
   return window.next * 1000;
 }
 
-export async function openRecordingSession({ port, channel, camera, signal, longToken }) {
+export async function openRecordingSession({ port, channel, camera, signal, longToken, browserHandoff = false }) {
   const origin = 'http://127.0.0.1:' + port;
   const consumer = new AbortController();
   const active = AbortSignal.any([signal, consumer.signal]);
@@ -177,7 +180,19 @@ export async function openRecordingSession({ port, channel, camera, signal, long
   if (typeof id !== 'string' || !/^[a-f0-9]{24}$/.test(id)) throw new Error('This camera is unavailable.');
   const owner = randomUUID();
   const device = '/api/devices/' + id;
-  const lease = await openReviewLease(origin + device + '/session?mode=archive&view=' + owner, active);
+  const leaseUrl = origin + device + '/session?mode=archive&view=' + owner;
+  let lease;
+  // Closing the browser request races the service's release of its reader.
+  // Only retry a conflict, with the same owner and a finite cancellable budget.
+  for (const wait of browserHandoff ? [0, 300, 700] : [0]) {
+    if (wait) await delay(wait, undefined, { signal: active });
+    try {
+      lease = await openReviewLease(leaseUrl, active);
+      break;
+    } catch (error) {
+      if (error.status !== 409 || wait === 700 || !browserHandoff) throw error;
+    }
+  }
   let leaseEnded = null;
   let current;
   const closed = (async () => {

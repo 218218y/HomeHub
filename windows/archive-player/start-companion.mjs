@@ -41,7 +41,7 @@ try {
       return devices.some(item => item.id === id && item.archiveLocalPilot === true);
     },
     launch(options) {
-      return playArchive({ host, ffmpeg, port: 38737, container: 'mkv', input: 'http', budget: 310000, windows: 16, includeRecovery: true, ...options });
+      return playArchive({ host, ffmpeg, port: 38737, container: 'mkv', input: 'http', budget: 310000, windows: 16, includeRecovery: true, browserHandoff: true, ...options });
     },
   });
   broker.server.listen(brokerPort, '127.0.0.1');

@@ -84,7 +84,7 @@ export function classifyGeneration(delivery, renderer, remuxExit, signalAborted)
 
 export async function playArchive(options) {
   const {
-    host, ffmpeg, port, at, channel, camera, container, budget, input, longToken, windows = 1, signal, includeRecovery = false,
+    host, ffmpeg, port, at, channel, camera, container, budget, input, longToken, windows = 1, signal, includeRecovery = false, browserHandoff = false,
   } = options;
   const abort = new AbortController();
   const active = AbortSignal.any([signal, abort.signal]);
@@ -106,7 +106,7 @@ export async function playArchive(options) {
     current.delivery = delivery;
     sink.on('error', () => {});
     try {
-      playback ??= await openRecordingSession({ port, at, channel, camera, signal: active, longToken });
+      playback ??= await openRecordingSession({ port, at, channel, camera, signal: active, longToken, browserHandoff });
       archive = await playback.open(current.at, { continuing: current.number > 1 });
       delivery.timing = archive.timing;
       delivery.timings.cameraHeadersMs = progress();

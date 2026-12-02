@@ -200,3 +200,30 @@ test('recovery offers only an absolute, bounded source time from the current str
   assert.equal(sourceRecoverySecond({ ...context, window: { ...sampleWindow, offset: 20000 } }), undefined);
   assert.equal(sourceRecoverySecond({ ...context, outcome: { ...outcome, streamError: 'truncated-frame' } }), undefined);
 });
+
+test('browser handoff waits briefly for a conflicting reader and keeps the same owner', async () => {
+  const id = 'a'.repeat(24), seen = [];
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === '/api/cameras') return res.end(JSON.stringify({ cameras: [{ id }] }));
+    seen.push(url.searchParams.get('view'));
+    if (seen.length === 1) return res.writeHead(409).end();
+    res.writeHead(200).flushHeaders();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const controller = new AbortController();
+  let session;
+  try {
+    session = await openRecordingSession({ port: server.address().port, channel: 1,
+      signal: controller.signal, browserHandoff: true });
+    assert.equal(seen.length, 2);
+    assert.match(seen[0], /^[a-f0-9-]{36}$/);
+    assert.equal(seen[0], seen[1]);
+  } finally {
+    controller.abort();
+    await session?.close();
+    server.close();
+    server.closeAllConnections();
+  }
+});
