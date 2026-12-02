@@ -10,6 +10,8 @@ import { archiveOutput } from '../apps/camera/archive-output.mjs';
 
 const start = 1796040000;
 const type = 'video/mp4; codecs="avc1.42c00a"';
+const timingVideo = { endTick: 180000, timescale: 90000, lastDuration: 3600, firstTick: 0, largestGap: 0 };
+const timingAudio = { endTick: 96000, timescale: 48000, lastDuration: 1024, firstTick: 0, largestGap: 0 };
 const avType = 'video/mp4; codecs="avc1.42c00a,mp4a.40.2"';
 const av = await Promise.all(['red', 'lime', 'blue'].map(async colour => {
   const atoms = boxes(await readFile(new URL('fixtures/archive-av-' + colour + '.mp4', import.meta.url)));
@@ -71,9 +73,10 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
   const requests = [];
   const lateRequested = Promise.withResolvers();
   const lateResponse = Promise.withResolvers();
+  const progressiveTerminal = Promise.withResolvers();
   const server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://127.0.0.1');
-    const match = /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated|provisional-audio-short|slow-scan)\/(\d+)$/.exec(pathname);
+    const match = /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated|provisional-audio-short|slow-scan|progressive|complete-gap|gap-resume)\/(\d+)$/.exec(pathname);
     if (match) {
       const [, mode, key] = match;
       const at = Number(key);
@@ -83,6 +86,21 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
         await lateResponse.promise;
       }
       if (res.destroyed) return;
+      if (mode === 'progressive') {
+        const output = archiveOutput(res, {}, true, false);
+        output.format(type + '\t0\tsource-clock-absolute', { planWindow: () => at === start
+          ? { reason: 'partial-candidate', next: { start: start + 2, duration: 2, provisional: true } }
+          : { reason: 'last-indexed-clip' } });
+        await output.media(init);
+        await output.media(media);
+        if (at !== start) await progressiveTerminal.promise;
+        if (res.destroyed) return;
+        output.report({ start: at, firstMs: 0, lastMs: 1960, maxGapMs: 40, speed: 1, reason: 'finished',
+          timing: { version: 1, indexedMs: 2000, ackMs: null, video: timingVideo,
+            source: { absolute: true, videoGaps: 0, lateVideo: 0, audioDrops: 0, tailEstimated: true } } });
+        output.end();
+        return;
+      }
       if (mode === 'join') {
         const { init, media } = av[(at - start) / 2];
         const output = archiveOutput(res, {}, true, false);
@@ -92,7 +110,21 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
         await output.media(media);
         output.report({ start: at, firstMs: 0, lastMs: 1960, maxGapMs: 40, speed: 1, reason: 'finished', audioSeen: true,
           timing: { version: 1, compressedMs: 0, segmentShiftMs: 0, indexedMs: 2000, ackMs: 2000,
-            video: { endTick: 180000, timescale: 90000 }, audio: { endTick: 96000, timescale: 48000 } } });
+            video: timingVideo, audio: timingAudio } });
+        output.end();
+        return;
+      }
+      if (mode === 'gap-resume') {
+        const output = archiveOutput(res, {}, true, false);
+        output.format(type + '\t0\tsource-clock-absolute');
+        await output.media(init);
+        await output.media(Buffer.concat(fragments.slice(0, 2)));
+        const nextMoof = Buffer.from(fragments[2]);
+        const tfdt = nextMoof.indexOf('tfdt');
+        assert.ok(tfdt > 0);
+        const timescale = 12800; // archive-blue.mp4 H.264 track.
+        nextMoof.writeBigUInt64BE(nextMoof.readBigUInt64BE(tfdt + 8) + BigInt(timescale), tfdt + 8);
+        await output.media(Buffer.concat([nextMoof, fragments[3]]));
         output.end();
         return;
       }
@@ -115,12 +147,13 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
         'X-Camera-Start-Offset': mode === 'offset' && at === start + 2 ? '1000' : '0',
         ...(offer ? { 'X-Camera-Next-Window': (provisional ? '2:' : '1:') + (at + 2) + ':2' } : {}) });
       const report = { start: at, firstMs: 0, lastMs: mode === 'tail' ? 1600 : 1960, maxGapMs: 40, speed: 1, reason: 'finished' };
-      if (provisional) report.timing = { version: 1, compressedMs: 0, segmentShiftMs: 0,
-        indexedMs: 2000, ackMs: 2000, video: { endTick: 180000, timescale: 90000 } };
+      report.timing = { version: 1, compressedMs: 0, segmentShiftMs: 0,
+        indexedMs: 2000, ackMs: 2000, video: timingVideo };
       if (mode === 'provisional-audio-short' && at === start + 2) {
         report.audioSeen = true;
-        report.timing.audio = { endTick: 48000, timescale: 48000 };
+        report.timing.audio = { ...timingAudio, endTick: 48000 };
       }
+      if (mode === 'complete-gap') report.timing.video = { ...timingVideo, largestGap: 540000 };
       if (mode === 'adjusted') report.timing = { version: 1, compressedMs: 160, segmentShiftMs: 0 };
       const initial = mode === 'init' && at === start + 2 ? Buffer.concat([init, Buffer.from([0, 0, 0, 8, 102, 114, 101, 101])]) : init;
       // Put a header across writes, then coalesce media with the terminal frames.
@@ -142,7 +175,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => { lateResponse.resolve(); server.closeAllConnections(); server.close(); });
+  t.after(() => { lateResponse.resolve(); progressiveTerminal.resolve(); server.closeAllConnections(); server.close(); });
   const origin = 'http://127.0.0.1:' + server.address().port;
 
   async function open(mode) {
@@ -157,7 +190,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
         speed.value = '4';
         speed.dispatchEvent(new Event('change'));
       }
-      window.player.play({ start, duration: slowScan ? 4 : 2 }, '/' + mode + '/' + start + '?continuous=1');
+      window.player.play({ start, duration: slowScan ? 4 : mode === 'gap-resume' ? 3 : 2 }, '/' + mode + '/' + start + '?continuous=1');
     }, { mode, start, type: mode === 'join' ? avType : type });
     return page;
   }
@@ -194,7 +227,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
     } finally { await page.close(); }
   });
 
-  for (const [mode, count] of [['legacy', 1], ['tail', 1], ['offset', 2], ['init', 2], ['adjusted', 1], ['provisional-truncated', 2], ['provisional-audio-short', 2]]) {
+  for (const [mode, count] of [['legacy', 1], ['tail', 1], ['offset', 2], ['init', 2], ['adjusted', 1], ['complete-gap', 1], ['provisional-truncated', 2], ['provisional-audio-short', 2]]) {
     await t.test('preserves the existing fallback for ' + mode, async () => {
       const page = await open(mode);
       try {
@@ -211,6 +244,26 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
       } finally { await page.close(); }
     });
   }
+
+  await t.test('an absolute-clock successor appends and displays verified frames before its final receipt', async () => {
+    const page = await open('progressive');
+    try {
+      await page.waitForFunction(() => document.querySelector('video').currentTime > 2.1);
+      assert.equal(await page.evaluate(() => window.decisions.filter(event => event.stage === 'terminal').length), 1);
+      assert.deepEqual(await page.evaluate(() => window.decisions.filter(event => event.stage === 'append').map(event => event.from)), [0, 2]);
+    } finally { progressiveTerminal.resolve(); await page.close(); }
+  });
+
+  await t.test('a verified gap stays visible until the viewer chooses to continue', async () => {
+    const page = await open('gap-resume');
+    try {
+      const button = page.getByRole('button', { name: 'המשך אחרי הפער' });
+      await button.waitFor({ timeout: 8000 });
+      assert.ok(await page.locator('video').evaluate(video => video.currentTime < 1.1));
+      await button.click();
+      await page.waitForFunction(() => document.querySelector('video').currentTime > 2.1);
+    } finally { await page.close(); }
+  });
 
   await t.test('a measured slow full-media read explains why a selected fast rate is buffering', async () => {
     const page = await open('slow-scan');

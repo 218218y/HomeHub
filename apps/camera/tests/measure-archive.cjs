@@ -21,7 +21,7 @@ async function measure() {
     port: { type: 'string', default: process.env.CAMERA_HUB_PORT || '38737' }, 'compare-port': { type: 'string' },
     channel: { type: 'string' }, at: { type: 'string' },
     seconds: { type: 'string', default: '120' }, speed: { type: 'string', default: '1' },
-    model: { type: 'string' }, latest: { type: 'boolean' },
+    model: { type: 'string' }, latest: { type: 'boolean' }, qualification: { type: 'boolean' },
   } });
   const port = Number(values.port), channel = Number(values.channel), seconds = Number(values.seconds);
   const rate = Number(values.speed), compare = values['compare-port'] === undefined ? null : Number(values['compare-port']);
@@ -34,7 +34,7 @@ async function measure() {
         !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:Z|[+-]\d\d:\d\d)$/.test(values.at ?? '') ||
         !Number.isInteger(instant) || instant <= 0 || instant > 0xffffffff) ||
       (values.model !== undefined && !/^[\w.-]{1,60}$/.test(values.model))) {
-    console.error('Use --channel 1 --at 2026-11-24T10:12:30+02:00 (or --latest for channel 1) --seconds 120 --speed 1 [--port 38737] [--compare-port 40898] [--model model.code]');
+    console.error('Use --channel 1 --at 2026-11-24T10:12:30+02:00 (or --latest for channel 1) --seconds 120 --speed 1 [--port 38737] [--compare-port 40898] [--model model.code] [--qualification]');
     return 1;
   }
 
@@ -137,7 +137,7 @@ async function measure() {
           select.dispatchEvent(new Event('change'));
           const values = window.archiveMeasurement = { entered, firstFrameMs: null, presented: 0, largestFrameGapMs: 0,
             sources: 0, mediaSeconds: 0, mappedFrames: 0, droppedFrames: 0, waits: 0, waitMs: 0, waitingSince: null,
-            boundaries: [], decisions: {}, mediaTimings: [], deliveredBytes: 0 };
+            boundaries: [], decisions: {}, mediaTimings: [], deliveredBytes: 0, unverifiedJumpSeconds: 0 };
           let source, previous, lastFrame, previousDrops = 0, callback, sourceSpeed, displayedWindow, windows = [];
           video.addEventListener('homehub-archive-measurement', ({ detail }) => {
             if (detail.stage === 'source') {
@@ -149,12 +149,18 @@ async function measure() {
             } else if (detail.stage === 'bytes') {
               values.deliveredBytes += detail.bytes;
             } else if (detail.stage === 'timing') {
-              const { video, audio, indexedMs, ackMs, compressedMs, segmentShiftMs } = detail.timing;
+              const { video, audio, indexedMs, ackMs, compressedMs, segmentShiftMs, source } = detail.timing;
               if (values.mediaTimings.length < 64) values.mediaTimings.push({
                 videoEndMs: video ? video.endTick * 1000 / video.timescale : null,
                 audioEndMs: audio ? audio.endTick * 1000 / audio.timescale : null,
                 videoSamples: video?.samples ?? 0, audioSamples: audio?.samples ?? 0,
                 indexedMs, ackMs, compressedMs, segmentShiftMs,
+                videoFirstMs: video ? video.firstTick * 1000 / video.timescale : null,
+                audioFirstMs: audio ? audio.firstTick * 1000 / audio.timescale : null,
+                videoGapMs: video ? video.largestGap * 1000 / video.timescale : null,
+                audioGapMs: audio ? audio.largestGap * 1000 / audio.timescale : null,
+                ...(source && { sourceClock: { videoGaps: source.videoGaps, lateVideo: source.lateVideo,
+                  audioDrops: source.audioDrops, absolute: source.absolute === true, tailEstimated: source.tailEstimated === true } }),
               });
             } else if (/^[a-z-]{1,20}$/.test(detail.stage) && /^[a-z-]{1,40}$/.test(detail.reason)) {
               const key = detail.stage + ':' + detail.reason;
@@ -192,7 +198,11 @@ async function measure() {
             }
             if (sourceSpeed !== undefined) {
               values.mappedFrames++;
-              if (previous !== undefined) values.mediaSeconds += Math.max(0, meta.mediaTime - previous) * sourceSpeed;
+              if (previous !== undefined) {
+              const advance = Math.max(0, meta.mediaTime - previous) * sourceSpeed;
+              if (sourceSpeed === 1 && video.playbackRate <= 1 && advance > 0.3) values.unverifiedJumpSeconds += advance;
+              else values.mediaSeconds += advance;
+            }
             }
             previous = meta.mediaTime;
             if (lastFrame !== undefined) values.largestFrameGapMs = Math.max(values.largestFrameGapMs, now - lastFrame);
@@ -232,7 +242,20 @@ async function measure() {
       await browser.close();
     }
     const cleanedUp = await idle(origin);
-    console.log(JSON.stringify({ ...report, cleanup: cleanedUp ? 'IDLE' : 'UNVERIFIED' }, null, 2));
+    const continuity = values.qualification && rate === 1 ? {
+      minimumDuration: report.sampleSeconds >= 600,
+      displayedJoins: report.displayedJoins >= 10,
+      frameGap: report.displayedJoins >= 10 && report.boundaryFreezeMs.p95 <= 250 && report.boundaryFreezeMs.max <= 750,
+      effectiveRate: report.effectiveRate >= 0.95,
+      sourceClock: report.mediaTimings.length > 0 && report.mediaTimings.every(timing =>
+        timing.sourceClock?.absolute && !timing.compressedMs && !timing.segmentShiftMs && !timing.sourceClock.lateVideo),
+      cleanup: cleanedUp,
+    } : null;
+    const qualification = values.qualification ? continuity
+      ? { result: Object.values(continuity).every(Boolean) ? 'PASS' : 'FAIL', continuity }
+      : { result: 'BLOCKED', reason: 'native-scan-evidence-required' } : undefined;
+    console.log(JSON.stringify({ ...report, qualification, cleanup: cleanedUp ? 'IDLE' : 'UNVERIFIED' }, null, 2));
+    if (qualification && qualification.result !== 'PASS') allPassed = false;
     if (compare !== null && !cleanedUp) return 1;
   }
   return allPassed ? 0 : 2;

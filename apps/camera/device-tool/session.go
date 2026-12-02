@@ -31,15 +31,18 @@ const (
 )
 
 type sessionCommand struct {
-	ID        uint32            `json:"id"`
-	Operation string            `json:"operation"`
-	Direction string            `json:"direction"`
-	Start     int64             `json:"start"`
-	Duration  int64             `json:"duration"`
-	Offset    int64             `json:"offset"`
-	Speed     int               `json:"speed"`
-	Following []recordings.Clip `json:"following"`
-	context   context.Context
+	HLC7OpenEnded     bool              `json:"hlc7OpenEnded,omitempty"`
+	HLC7StayInArchive bool              `json:"hlc7StayInArchive,omitempty"`
+	SourceClock       bool              `json:"sourceClock,omitempty"`
+	ID                uint32            `json:"id"`
+	Operation         string            `json:"operation"`
+	Direction         string            `json:"direction"`
+	Start             int64             `json:"start"`
+	Duration          int64             `json:"duration"`
+	Offset            int64             `json:"offset"`
+	Speed             int               `json:"speed"`
+	Following         []recordings.Clip `json:"following"`
+	context           context.Context
 }
 
 type sessionOutput struct{ io.Writer }
@@ -59,23 +62,26 @@ func (w sessionOutput) send(kind byte, id uint32, data []byte) {
 }
 
 type sessionMux struct {
-	mux          mp4.Muxer
-	videoCodec   *core.Codec
-	videoFormat  int32
-	audioCodec   *core.Codec
-	audioFormat  int32
-	audioEncoder core.HandlerFunc
-	previous     int64
-	firstVideo   int64
-	maxVideoGap  int64
-	videoTime    uint32
-	audioTime    uint32
-	needKey      bool
-	runEnd       int64
-	fast         fastVideo
-	videoTiming  archiveTrackTiming
-	audioTiming  archiveTrackTiming
-	compressedMs int64
+	mux                mp4.Muxer
+	videoCodec         *core.Codec
+	videoFormat        int32
+	audioCodec         *core.Codec
+	audioFormat        int32
+	audioEncoder       core.HandlerFunc
+	previous           int64
+	firstVideo         int64
+	maxVideoGap        int64
+	videoTime          uint32
+	audioTime          uint32
+	needKey            bool
+	runEnd             int64
+	fast               fastVideo
+	videoTiming        archiveTrackTiming
+	audioTiming        archiveTrackTiming
+	compressedMs       int64
+	source             *sourceArchiveMux
+	sourceAudioPts     int64
+	sourceAudioSamples uint32
 }
 
 // Xiaomi omits interframes during accelerated reads. Keep the recording's
@@ -111,7 +117,7 @@ func (f *fastVideo) flush(w mediaOutput, id uint32, end int64) {
 
 func (m *sessionMux) feed(w mediaOutput, id uint32, frame *stream.Frame, pts int64) {
 	if frame.Kind == stream.KindAudio {
-		m.audio(w, id, frame)
+		m.audio(w, id, frame, pts)
 		return
 	}
 	if m.needKey && !frame.Keyframe {
@@ -142,6 +148,13 @@ func (m *sessionMux) feed(w mediaOutput, id uint32, frame *stream.Frame, pts int
 		m.videoCodec = codec
 		m.videoFormat = frame.Codec
 		m.firstVideo = pts
+		if m.source != nil {
+			if frame.PTS >= epochMillis {
+				m.source.originMs, m.source.absolute = pts, true
+			} else {
+				m.source = nil
+			}
+		}
 		typeLine := mp4.ContentType(tracks)
 		if id != 0 {
 			typeLine += "\t" + strconv.FormatInt(pts, 10)
@@ -151,6 +164,9 @@ func (m *sessionMux) feed(w mediaOutput, id uint32, frame *stream.Frame, pts int
 			if m.fast.rate > 1 {
 				typeLine += "\t" + strconv.Itoa(m.fast.rate)
 				m.fast.origin = pts
+			}
+			if m.source != nil && m.source.absolute {
+				typeLine += "\tsource-clock-absolute"
 			}
 		}
 		w.send(packetFormat, id, []byte(typeLine))
@@ -165,6 +181,11 @@ func (m *sessionMux) feed(w mediaOutput, id uint32, frame *stream.Frame, pts int
 	delta := pts - m.previous
 	if !m.needKey {
 		m.maxVideoGap = max(m.maxVideoGap, delta)
+	}
+	if m.source != nil {
+		m.source.video(w, id, sourceVideoSample{data: sample, pts: pts, key: frame.Keyframe}, &m.videoTiming)
+		m.needKey, m.previous = false, pts
+		return
 	}
 	if m.needKey || delta <= 0 || delta > 300 {
 		if id != 0 && m.videoTiming.Samples > 0 {
@@ -184,6 +205,10 @@ func (m *sessionMux) feed(w mediaOutput, id uint32, frame *stream.Frame, pts int
 }
 
 func (m *sessionMux) sendAudio(w mediaOutput, id uint32, packet *rtp.Packet) {
+	if m.source != nil {
+		m.source.audio(w, id, m.sourceAudioPts, m.sourceAudioSamples, m.audioCodec.ClockRate, packet.Payload, &m.audioTiming)
+		return
+	}
 	payload := m.mux.GetPayload(1, packet)
 	if id != 0 {
 		m.audioTiming.observe(payload, 2, m.audioCodec.ClockRate)
@@ -191,7 +216,7 @@ func (m *sessionMux) sendAudio(w mediaOutput, id uint32, packet *rtp.Packet) {
 	w.send(packetMedia, id, payload)
 }
 
-func (m *sessionMux) audio(w mediaOutput, id uint32, frame *stream.Frame) {
+func (m *sessionMux) audio(w mediaOutput, id uint32, frame *stream.Frame, pts int64) {
 	if len(frame.Data) == 0 || (frame.SampleRate <= 0 && frame.Codec != stream.CodecOpus) {
 		return
 	}
@@ -217,6 +242,9 @@ func (m *sessionMux) audio(w mediaOutput, id uint32, frame *stream.Frame) {
 	}
 	samples := uint32(len(frame.Data))
 	if frame.Codec == stream.CodecPCM {
+		if samples%2 != 0 {
+			return
+		}
 		samples /= 2
 	}
 	if frame.Codec == stream.CodecOpus {
@@ -236,6 +264,13 @@ func (m *sessionMux) audio(w mediaOutput, id uint32, frame *stream.Frame) {
 			return
 		}
 		samples = uint32(duration * 48000 / time.Second)
+	}
+	if m.source != nil {
+		if frame.Codec != stream.CodecOpus && uint32(frame.SampleRate) != m.audioCodec.ClockRate {
+			m.source.audioDrops++
+			return
+		}
+		m.sourceAudioPts, m.sourceAudioSamples = pts, samples
 	}
 	m.audioTime += samples
 	packet := &rtp.Packet{Header: rtp.Header{Timestamp: m.audioTime}, Payload: frame.Data}
@@ -300,8 +335,17 @@ func (r *sessionRecording) report(out mediaOutput, reason string) {
 		Version: 1, Video: video, Audio: r.mux.audioTiming.receipt(), CompressedMs: r.mux.compressedMs,
 		SegmentShiftMs: r.shiftedMs, IndexedMs: r.indexedMs, AckMs: r.ackMs,
 	}
+	if source := r.mux.source; source != nil {
+		report.VideoMs = uint32(source.videoTicks / 90)
+		report.Timing.Source = &archiveSourceTiming{Absolute: source.absolute, VideoGaps: source.videoGaps, LateVideo: source.lateVideo,
+			AudioDrops: source.audioDrops, TailEstimated: true}
+	}
 	if r.mux.audioCodec != nil {
-		duration := uint64(r.mux.audioTime) * 1000 / uint64(r.mux.audioCodec.ClockRate)
+		samples := uint64(r.mux.audioTime)
+		if r.mux.source != nil {
+			samples = r.mux.source.audioTicks
+		}
+		duration := samples * 1000 / uint64(r.mux.audioCodec.ClockRate)
 		report.AudioMs = &duration
 	}
 	data, _ := json.Marshal(report)
@@ -368,6 +412,9 @@ func (r *sessionRecording) advance(frame *stream.Frame, previous int64) (int64, 
 	if absolute && frame.PTS < r.clock.begin+r.clock.length-1500 {
 		return 0, false
 	}
+	if r.mux.source != nil && (!absolute || next.Start*1000-r.origin+pts <= previous) {
+		return 0, false
+	}
 	r.following = r.following[1:]
 	r.clock.begin, r.clock.length = next.Start*1000, int64(next.Duration)*1000
 	if !absolute {
@@ -408,10 +455,14 @@ func (r *sessionRecording) accept(out mediaOutput, frame *stream.Frame) (boundar
 		}
 		if r.clock.started && pts >= 0 && pts < r.clock.length {
 			r.audioSeen = r.audioSeen || len(frame.Data) > 0
-			r.mux.audio(out, r.id, frame)
+			if r.mux.source != nil && frame.PTS < epochMillis {
+				r.mux.source.audioDrops++
+				return false
+			}
+			r.mux.audio(out, r.id, frame, pts+r.clock.begin-r.origin)
 			if r.mux.audioCodec != nil && len(r.queued) > 0 {
 				r.flushVideo(out)
-				r.mux.audio(out, r.id, frame)
+				r.mux.audio(out, r.id, frame, pts+r.clock.begin-r.origin)
 			}
 		}
 		return false
@@ -434,6 +485,18 @@ func (r *sessionRecording) accept(out mediaOutput, frame *stream.Frame) (boundar
 		}
 		r.clock.started = true
 	}
+	if r.mux.source != nil && r.mux.source.absolute && frame.PTS < epochMillis {
+		r.mux.source.lateVideo++
+		return false
+	}
+	if r.mux.source != nil && r.mux.videoCodec != nil && frame.Keyframe && frame.Codec == r.mux.videoFormat {
+		// Some keyframes repeat the parameter sets. An explicit change starts
+		// a different format epoch and cannot enter the current MP4 track.
+		if codec := videoCodec(frame.Codec, annexb.EncodeToAVCC(frame.Data)); codec != nil && codec.FmtpLine != r.mux.videoCodec.FmtpLine {
+			r.mux.source.lateVideo++
+			return true
+		}
+	}
 	pts, belongs := r.clock.offset(frame.PTS)
 	pts += r.clock.begin - r.origin + r.segmentShift
 	if r.mux.videoCodec != nil && r.mux.videoFormat != frame.Codec {
@@ -450,6 +513,9 @@ func (r *sessionRecording) accept(out mediaOutput, frame *stream.Frame) (boundar
 			}
 		}
 		if pts <= previous {
+			if r.mux.source != nil {
+				r.mux.source.lateVideo++
+			}
 			return false
 		}
 	}
@@ -659,6 +725,9 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 		} else if next > 0 {
 			reason = "continuation"
 		}
+		if finished.mux.source != nil {
+			finished.mux.source.finish(w, id, &finished.mux.videoTiming)
+		}
 		finished.report(w, reason)
 		if failure != "" {
 			w.send(packetError, id, []byte(failure))
@@ -699,7 +768,11 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 			// firmware produced when auto-advancing after a native seek.
 			end = cmd.Start + cmd.Duration
 		}
-		reply, err := session.PlayArchive(cmd.context, cmd.Start, end, seek.seconds, cmd.Speed, lenses)
+		policy := stream.ArchiveOpenPolicy{}
+		if review && model == "isa.camera.hlc7" && cmd.SourceClock && cmd.Speed == 1 && channel == 0 && cmd.Offset == 0 {
+			policy = stream.ArchiveOpenPolicy{OpenEnded: cmd.HLC7OpenEnded, StayInArchive: cmd.HLC7StayInArchive}
+		}
+		reply, err := session.PlayArchive(cmd.context, cmd.Start, end, seek.seconds, cmd.Speed, lenses, policy)
 		if err != nil {
 			switch {
 			case errors.Is(err, context.Canceled):
@@ -719,6 +792,9 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 			duration = int64(reply.Duration)
 		}
 		current := newRecording(cmd.ID, cmd.Start, duration, lastLive, priorClip)
+		if cmd.SourceClock && model == "isa.camera.hlc7" && cmd.Speed == 1 && channel == 0 {
+			current.mux.source = &sourceArchiveMux{}
+		}
 		current.indexedMs = cmd.Duration * 1000
 		if reply.Duration > 0 && reply.Duration <= 900 {
 			ackMs := int64(reply.Duration) * 1000
@@ -733,7 +809,7 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 				current.fastTail = 12500
 			}
 		}
-		if model == "isa.camera.hlc7" && len(cmd.Following) > 0 {
+		if model == "isa.camera.hlc7" && !policy.OpenEnded && len(cmd.Following) > 0 {
 			current.nextClip = cmd.Following[0].Start
 		} else {
 			current.setFollowing(cmd.Following)

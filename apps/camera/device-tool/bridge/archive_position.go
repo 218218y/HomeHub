@@ -2,39 +2,80 @@ package stream
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
-	"strconv"
-	"strings"
+	"math"
 	"time"
 
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/miss"
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/recordings"
 )
 
-// PlayArchive opens the indexed clip, optionally around a keyframe offset in
-// seconds. Match replies by ID so a cancelled seek cannot answer a later one.
-func (s *Session) PlayArchive(ctx context.Context, start, end, offset int64, speed int, lenses []int) (recordings.Status, error) {
-	id := s.nextPlaybackID()
-	body := recordings.PlaybackRequest(id, start, end, lenses)
-	if offset > 0 {
-		value := strconv.FormatInt(offset, 10)
-		if len(lenses) == 0 {
-			body = strings.Replace(body, `"offset":0`, `"offset":`+value, 1)
-		} else {
-			zeros := "[" + strings.Repeat("0,", len(lenses)-1) + "0]"
-			values := "[" + strings.Repeat(value+",", len(lenses)-1) + value + "]"
-			body = strings.Replace(body, `"offset":`+zeros, `"offset":`+values, 1)
+// ArchiveOpenPolicy is set only by an isolated, model-gated archive trial.
+// The two fields can be tested independently on the same recording.
+type ArchiveOpenPolicy struct {
+	OpenEnded     bool
+	StayInArchive bool
+}
+
+type archiveOpenRequest struct {
+	SessionID  int   `json:"sessionid"`
+	AutoSwitch int   `json:"autoswitchtolive"`
+	Merge      int   `json:"avchannelmerge"`
+	Start      any   `json:"starttime"`
+	End        any   `json:"endtime"`
+	Offset     any   `json:"offset"`
+	Speed      any   `json:"speed"`
+	Channels   []int `json:"channel,omitempty"`
+}
+
+func encodeArchiveOpen(id int, start, end, offset int64, speed int, lenses []int, policy ArchiveOpenPolicy) (string, error) {
+	if id <= 0 || start <= 0 || start > math.MaxUint32 || end <= start || end > math.MaxUint32 ||
+		offset < 0 || offset >= end-start || (speed != 1 && speed != 4 && speed != 16) || len(lenses) > 2 {
+		return "", fmt.Errorf("stream: invalid archive position")
+	}
+	if len(lenses) > 0 && (policy.OpenEnded || policy.StayInArchive) {
+		return "", fmt.Errorf("stream: experimental archive options require a single lens")
+	}
+	for _, lens := range lenses {
+		if lens != 0 && lens != 10 {
+			return "", fmt.Errorf("stream: invalid archive storage channel")
 		}
 	}
-	if speed > 1 {
-		value := strconv.Itoa(speed)
+	if policy.OpenEnded {
+		end = 0
+	}
+	auto := 1
+	if policy.StayInArchive {
+		auto = 0
+	}
+	value := func(position int64) any {
 		if len(lenses) == 0 {
-			body = strings.Replace(body, `"speed":1`, `"speed":`+value, 1)
-		} else {
-			ones := "[" + strings.Repeat("1,", len(lenses)-1) + "1]"
-			values := "[" + strings.Repeat(value+",", len(lenses)-1) + value + "]"
-			body = strings.Replace(body, `"speed":`+ones, `"speed":`+values, 1)
+			return position
 		}
+		positions := make([]int64, len(lenses))
+		for i := range positions {
+			positions[i] = position
+		}
+		return positions
+	}
+	body, err := json.Marshal(archiveOpenRequest{
+		SessionID: id, AutoSwitch: auto, Merge: 1, Start: value(start), End: value(end),
+		Offset: value(offset), Speed: value(int64(speed)), Channels: lenses,
+	})
+	return string(body), err
+}
+
+// PlayArchive opens the indexed clip, optionally around a keyframe offset in
+// seconds. Match replies by ID so a cancelled seek cannot answer a later one.
+func (s *Session) PlayArchive(ctx context.Context, start, end, offset int64, speed int, lenses []int, policy ArchiveOpenPolicy) (recordings.Status, error) {
+	if err := ctx.Err(); err != nil {
+		return recordings.Status{}, err
+	}
+	id := s.nextPlaybackID()
+	body, err := encodeArchiveOpen(id, start, end, offset, speed, lenses, policy)
+	if err != nil {
+		return recordings.Status{}, err
 	}
 	drain(s.replyFeed)
 	if err := ctx.Err(); err != nil {

@@ -39,7 +39,10 @@ export function archiveOutput(res, headers, framed, receipt) {
     get offset() { return offset; },
     get type() { return format; },
     format(line, { run, openMs, planWindow, trace } = {}) {
-      const [type, firstFrame = '0', declaredEnd, speed] = line.split('\t');
+      const fields = line.split('\t');
+      const absoluteClock = fields.length >= 3 && fields.at(-1) === 'source-clock-absolute';
+      if (absoluteClock) fields.pop();
+      const [type, firstFrame = '0', declaredEnd, speed] = fields;
       if (!videoType.test(type) || res.headersSent) throw new DeviceError('clipIncomplete');
       format = type;
       offset = /^\d{1,6}$/.test(firstFrame) ? firstFrame : '0';
@@ -59,6 +62,7 @@ export function archiveOutput(res, headers, framed, receipt) {
         ...(Number.isFinite(openMs) ? { 'Server-Timing': 'camera-open;dur=' + Math.round(openMs) } : {}),
         ...(/^(4|16)$/.test(speed) ? { 'X-Camera-Media-Speed': speed } : {}),
         ...(runEnd ? { 'X-Camera-Run-End': String(runEnd) } : {}),
+        ...(absoluteClock ? { 'X-Camera-Source-Clock': 'absolute' } : {}),
         ...(diagnostic ? { 'X-Camera-Archive-Decision': diagnostic } : {}),
         ...(window ? { 'X-Camera-Next-Window': (window.provisional ? '2:' : '1:') + window.start + ':' + window.duration } : {}) };
       res.writeHead(200, framed ? { ...timing, 'Content-Type': 'application/octet-stream', 'X-Camera-Video-Type': type }

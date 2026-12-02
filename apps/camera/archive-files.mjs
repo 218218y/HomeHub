@@ -21,8 +21,14 @@ function validTrackTiming(track) {
     track.endTick - track.firstTick >= track.lastDuration + track.largestGap;
 }
 
+function validSourceTiming(source) {
+  return source?.tailEstimated === true && typeof source.absolute === 'boolean' && ['videoGaps', 'lateVideo', 'audioDrops'].every(field =>
+    Number.isSafeInteger(source[field]) && source[field] >= 0);
+}
+
 function validMediaTiming(timing) {
   return timing?.version === 1 && validTrackTiming(timing.video) && validTrackTiming(timing.audio) &&
+    (timing.source === undefined || validSourceTiming(timing.source)) &&
     ['compressedMs', 'segmentShiftMs'].every(field => Number.isSafeInteger(timing[field]) && timing[field] >= 0) &&
     Number.isInteger(timing.indexedMs) && timing.indexedMs > 0 && timing.indexedMs <= 900000 &&
     (timing.ackMs === null || Number.isInteger(timing.ackMs) && timing.ackMs > 0 && timing.ackMs <= 900000);
@@ -47,6 +53,8 @@ export function archiveReport(bytes) {
 // with a tighter allowance for short clips, and reject large interior gaps.
 export function coversClip({ start, duration }, report) {
   if (!report || report.start !== start || report.speed !== 1 || report.reason !== 'finished') return false;
+  if (report.timing?.compressedMs || report.timing?.segmentShiftMs ||
+      report.timing?.source?.videoGaps || report.timing?.source?.lateVideo || report.timing?.source?.audioDrops) return false;
   const expected = duration * 1000;
   const margin = Math.min(1500, Math.max(250, expected * 0.1));
   return report.firstMs + Math.max(0, expected - report.lastMs) <= margin &&

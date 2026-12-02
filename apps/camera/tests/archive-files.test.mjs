@@ -141,3 +141,12 @@ test('archive receipt validates versioned fragment timing without treating scan 
   ]) assert.equal(archiveReport(JSON.stringify({ ...report, timing: { ...timing, ...change } })), null);
   assert.equal(archiveReport(JSON.stringify({ ...report, extra: 'x'.repeat(1024) })), null);
 });
+
+test('a time-compressed receipt cannot authorize a verified archive export', () => {
+  const clip = { start: 1700000000, duration: 60 };
+  const report = { start: clip.start, firstMs: 0, lastMs: 59960, videoMs: 60000,
+    maxGapMs: 300, audioMs: null, audioSeen: false, speed: 1, reason: 'finished' };
+  assert.equal(coversClip(clip, report), true);
+  assert.equal(coversClip(clip, { ...report, timing: { compressedMs: 550 } }), false);
+  assert.equal(coversClip(clip, { ...report, timing: { segmentShiftMs: 1 } }), false);
+});

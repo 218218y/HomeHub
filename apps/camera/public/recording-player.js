@@ -156,7 +156,7 @@ const archiveLookahead = 20; // Playback seconds before requesting the next wind
 const archiveBackBuffer = 45; // Source seconds retained for short backward seeks.
 const provisionalLimit = 16 * 1024 * 1024; // Match the Camera Device whole-file budget.
 
-function verifiedWindow(end, completion, batch, offset, requireTiming) {
+function verifiedWindow(end, completion, batch, offset) {
   const report = completion.report;
   if (!report) return 'missing-report';
   if (report.start !== batch.start || report.speed !== 1 || !Number.isSafeInteger(report.maxGapMs) ||
@@ -167,25 +167,30 @@ function verifiedWindow(end, completion, batch, offset, requireTiming) {
   if (report.firstMs !== Math.round(offset * 1000)) return 'first-pts-mismatch';
   if (report.maxGapMs > 300) return 'source-gap';
   const timing = report.timing;
-  if (requireTiming && timing?.version !== 1) return 'missing-fragment-timing';
-  if (timing?.version === 1) {
-    if (timing.compressedMs || timing.segmentShiftMs) return 'clock-adjusted';
-    if (requireTiming && (timing.indexedMs !== batch.duration * 1000 ||
-        timing.ackMs !== null && timing.ackMs !== timing.indexedMs)) return 'duration-mismatch';
-    const track = timing.video;
-    if (!track || !Number.isSafeInteger(track.endTick) || track.endTick <= 0 ||
-        !Number.isSafeInteger(track.timescale) || track.timescale <= 0) return 'missing-fragment-timing';
-    const mediaEnd = report.firstMs + track.endTick * 1000 / track.timescale;
-    if (Math.abs(mediaEnd - (end - batch.start) * 1000) > boundaryTolerance * 1000) return 'fragment-end-boundary';
-    if (requireTiming && (report.audioSeen || timing.audio)) {
-      const audio = timing.audio;
-      if (!audio || !Number.isSafeInteger(audio.endTick) || !Number.isSafeInteger(audio.timescale) ||
-          audio.timescale <= 0 || Math.abs(audio.endTick * 1000 / audio.timescale -
-          track.endTick * 1000 / track.timescale) > boundaryTolerance * 1000) return 'audio-coverage';
-    }
+  if (timing?.version !== 1) return 'missing-fragment-timing';
+  if (timing.compressedMs || timing.segmentShiftMs) return 'clock-adjusted';
+  if (timing.source && (timing.source.videoGaps || timing.source.lateVideo || timing.source.audioDrops)) return 'source-gap';
+  if (timing.indexedMs !== batch.duration * 1000 ||
+      timing.ackMs !== null && timing.ackMs !== timing.indexedMs) return 'duration-mismatch';
+
+  const readTrack = track => {
+    if (!track || !['firstTick', 'endTick', 'lastDuration', 'largestGap', 'timescale'].every(field =>
+      Number.isSafeInteger(track[field]) && track[field] >= 0) ||
+      track.timescale === 0 || track.lastDuration === 0 || track.endTick - track.firstTick < track.lastDuration) return;
+    const ms = tick => tick * 1000 / track.timescale;
+    return { first: ms(track.firstTick), last: ms(track.endTick - track.lastDuration),
+      end: ms(track.endTick), gap: ms(track.largestGap), duration: ms(track.lastDuration) };
+  };
+  const track = readTrack(timing.video);
+  if (!track || track.first !== 0 || track.duration > 300 || track.gap > boundaryTolerance * 1000) return 'missing-fragment-timing';
+  const mediaEnd = report.firstMs + track.end;
+  if (Math.abs(mediaEnd - (end - batch.start) * 1000) > boundaryTolerance * 1000) return 'fragment-end-boundary';
+  if (Math.abs(report.firstMs + track.last - report.lastMs) > boundaryTolerance * 1000) return 'last-pts-boundary';
+  if (report.audioSeen || timing.audio) {
+    const audio = readTrack(timing.audio);
+    if (!audio || audio.first > boundaryTolerance * 1000 || audio.gap > boundaryTolerance * 1000 ||
+        Math.abs(audio.end - track.end) > boundaryTolerance * 1000) return 'audio-coverage';
   }
-  // Last observed PTS and the duration assigned by the muxer are distinct.
-  if (Math.abs(report.lastMs - (end - batch.start) * 1000) > boundaryTolerance * 1000) return 'last-pts-boundary';
   return 'validated';
 }
 
@@ -194,9 +199,9 @@ function nextWindow(header, end, completion, batch, offset) {
   const match = /^([12]):(\d{1,10}):(\d{1,3})$/.exec(header);
   if (!match || Number(match[2]) !== end || end <= batch.start || end > 0xffffffff ||
       Number(match[3]) < 1 || Number(match[3]) > 900) return { reason: 'invalid-offer' };
-  const provisional = match[1] === '2';
-  const reason = verifiedWindow(end, completion, batch, offset, provisional);
-  return { reason, next: reason === 'validated' ? { start: end, duration: Number(match[3]), provisional } : undefined };
+  const reason = verifiedWindow(end, completion, batch, offset);
+  const progressive = completion.report?.timing?.source?.absolute === true;
+  return { reason, next: reason === 'validated' ? { start: end, duration: Number(match[3]), progressive } : undefined };
 }
 
 function identicalInit(previous, incoming) {
@@ -253,7 +258,8 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
   let soundOn = !video.muted;
   let wantsPlay = true;
   let readyToPlay = false;
-  let waitingTimer;
+  let waitingTimer, sourceGap, absoluteMediaClock;
+  const gapMessage = 'יש פער בהקלטה. אפשר להמשיך מהתמונה הזמינה הבאה.';
   const waitingMessage = 'ממתין להמשך ההקלטה…';
   const scanMessage = 'מכין רצף לצפייה מהירה…';
   const slowScanMessage = 'הקריאה איטית מהקצב שנבחר. הצפייה תימשך כשהמאגר יספיק.';
@@ -296,10 +302,10 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
   });
 
   function renderIntent() {
-    const label = wantsPlay ? 'השהה' : 'נגן';
+    const label = sourceGap !== undefined ? 'המשך אחרי הפער' : wantsPlay ? 'השהה' : 'נגן';
     if (playPause.getAttribute('aria-label') === label) return;
     playPause.setAttribute('aria-label', label);
-    playPause.querySelector('use').setAttribute('href', '/assets/icons.svg#' + (wantsPlay ? 'pause' : 'play'));
+    playPause.querySelector('use').setAttribute('href', '/assets/icons.svg#' + (wantsPlay && sourceGap === undefined ? 'pause' : 'play'));
   }
 
   function update() {
@@ -321,7 +327,7 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
   }
 
   function playVideo() {
-    if (!wantsPlay || !readyToPlay || !video.paused) return;
+    if (!wantsPlay || !readyToPlay || !video.paused || sourceGap !== undefined) return;
     if (Number(speed.value) > 1 && !streamFinished) {
       const at = video.currentTime;
       const end = Array.from({ length: video.buffered.length }, (_, i) => i)
@@ -385,7 +391,7 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
     clearTimeout(waitingTimer);
     request?.abort();
     request = clip = pendingSeek = previewOffset = completed = receivedStart = receivedAt = streamFinished = undefined;
-    retryAt = undefined;
+    retryAt = sourceGap = absoluteMediaClock = undefined;
     mediaSpeed = requestedSpeed = 1;
     readyToPlay = false;
     wantsPlay = true;
@@ -504,7 +510,7 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
         const playbackSignal = AbortSignal.any([controller.signal,
           AbortSignal.timeout((Math.max(batch.duration + 25, continuous ? 330 : 85) + 6) * 1000)]);
         let signal = playbackSignal;
-        if (batch.provisional) {
+        if (!initial && !batch.progressive) {
           const end = video.buffered.length ? video.buffered.end(video.buffered.length - 1) : 0;
           const lead = (end - video.currentTime) / video.playbackRate * 1000;
           if (lead <= previousFetchMs) {
@@ -545,6 +551,7 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
         const newOrigin = (batch.start - next.start + batchOffset - startOffset) / mediaSpeed;
         if (!initial) {
           const reason = !framed || type !== firstType ? 'type-mismatch'
+            : batch.progressive && response.headers.get('X-Camera-Source-Clock') !== 'absolute' ? 'source-clock-unproven'
             : batchSpeed !== mediaSpeed ? 'speed-mismatch'
               : !/^\d{1,6}$/.test(offsetMs) ? 'invalid-offset'
                 : !video.buffered.length ? 'empty-buffer'
@@ -564,6 +571,7 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
         }
 
         if (initial) {
+          absoluteMediaClock = response.headers.get('X-Camera-Source-Clock') === 'absolute';
           startOffset = batchOffset;
           mediaSpeed = batchSpeed;
           setPlaybackRate();
@@ -603,7 +611,7 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
         let firstChunk = true;
         let incompatibleInit = false;
         let chunks = mediaChunks(response.body, framed, completion, Boolean(nextHeader) || !initial);
-        if (batch.provisional) {
+        if (!initial && !batch.progressive) {
           const held = [];
           let size = 0;
           let reason;
@@ -622,7 +630,7 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
             if (controller.signal.aborted) throw error;
             reason = probation.aborted ? 'probation-deadline' : 'probation-interrupted';
           }
-          reason ??= verifiedWindow(windowEnd, completion, batch, batchOffset, true);
+          reason ??= verifiedWindow(windowEnd, completion, batch, batchOffset);
           if (reason !== 'validated') {
             diagnostic?.('join', { reason });
             break;
@@ -657,6 +665,7 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
             receivedAt = performance.now();
           }
           applySeek();
+          if (status.textContent === waitingMessage) showBufferedGap();
           playVideo();
           update();
         }
@@ -685,7 +694,7 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
         if (!decision.next || !init) break;
         diagnostic?.('bytes', { bytes: completion.bytes ?? 0 });
         completion = undefined;
-        while (!decision.next.provisional &&
+        while (decision.next.progressive &&
             (windowEnd - next.start - startOffset) / mediaSpeed - video.currentTime > archiveLookahead * video.playbackRate) {
           await until(video, 'timeupdate', controller.signal);
         }
@@ -823,6 +832,8 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
     const covered = Array.from({ length: buffered.length }, (_, i) => i).some(i =>
       target >= buffered.start(i) - 0.015 && target <= buffered.end(i) - 0.025);
     if (!covered && (streamFinished || !buffered.length || target < end || target > end + 2 / mediaSpeed)) return false;
+    sourceGap = undefined;
+    renderIntent();
     pendingSeek = offset;
     readyToPlay = false;
     if (!covered) video.pause();
@@ -833,6 +844,16 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
   }
 
   playPause.addEventListener('click', () => {
+    if (sourceGap !== undefined) {
+      const instant = clip.start + startOffset + sourceGap * mediaSpeed;
+      wantsPlay = true;
+      if (!seekBuffered(instant)) {
+        sourceGap = undefined;
+        renderIntent();
+        onSeek(instant);
+      }
+      return;
+    }
     if ((!readyToPlay || video.ended) && request?.signal.aborted && clip) {
       wantsPlay = true;
       renderIntent();
@@ -848,6 +869,18 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
     soundOn = !soundOn;
     syncSound();
   });
+  function showBufferedGap() {
+    if (!absoluteMediaClock || !wantsPlay || !readyToPlay || video.seeking ||
+        video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA || sourceGap !== undefined) return;
+    const range = Array.from({ length: video.buffered.length }, (_, index) => index)
+      .find(index => video.buffered.start(index) > video.currentTime + boundaryTolerance);
+    if (range === undefined || range === 0 || video.buffered.end(range - 1) - video.currentTime > boundaryTolerance) return;
+    sourceGap = video.buffered.start(range);
+    video.pause();
+    renderIntent();
+    status.textContent = gapMessage;
+  }
+
   for (const event of ['timeupdate', 'play', 'pause', 'ended']) video.addEventListener(event, update);
   video.addEventListener('waiting', () => {
     if (Number(speed.value) > 1 && wantsPlay && readyToPlay && !streamFinished && !video.seeking) {
@@ -857,6 +890,7 @@ export function recordingPlayer({ screen, controls, status, download, downloadSt
     }
     clearTimeout(waitingTimer);
     waitingTimer = setTimeout(() => {
+      showBufferedGap();
       if (wantsPlay && readyToPlay && !status.textContent && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) {
         status.textContent = waitingMessage;
       }

@@ -474,7 +474,14 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
             const rolling = process.env.CAMERA_ARCHIVE_ROLLING === '1';
             const planWindow = rolling || trace
               ? (declaredEnd, endType) => planArchiveWindow(index, run, { rolling, speed, declaredEnd, endType }) : undefined;
-            const continuation = await readClip(target, id, owner, session, clip, { offset, speed, following: run?.following },
+            const sourceClock = speed === 1 && continuous && target.model === 'isa.camera.hlc7' &&
+              process.env.CAMERA_ARCHIVE_SOURCE_CLOCK === '1';
+            const continuation = await readClip(target, id, owner, session, clip, {
+              offset, speed, following: run?.following, ...(sourceClock && { sourceClock,
+                hlc7OpenEnded: process.env.CAMERA_ARCHIVE_HLC7_OPEN_END === '1',
+                hlc7StayInArchive: process.env.CAMERA_ARCHIVE_HLC7_STAY === '1',
+              }),
+            },
               abort.signal, (kind, part, pipeSignal, openMs) => {
                 if (kind === 'F') { output.format(part.toString('ascii'), { run, openMs, planWindow, trace }); return; }
                 if (kind !== 'M') return;

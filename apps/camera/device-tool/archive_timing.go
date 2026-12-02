@@ -14,14 +14,23 @@ type archiveTrackTiming struct {
 	invalid      bool
 }
 
+type archiveSourceTiming struct {
+	Absolute      bool   `json:"absolute"`
+	VideoGaps     uint32 `json:"videoGaps"`
+	LateVideo     uint32 `json:"lateVideo"`
+	AudioDrops    uint32 `json:"audioDrops"`
+	TailEstimated bool   `json:"tailEstimated"`
+}
+
 type archiveMediaTiming struct {
-	Version        int                 `json:"version"`
-	Video          *archiveTrackTiming `json:"video"`
-	Audio          *archiveTrackTiming `json:"audio"`
-	CompressedMs   int64               `json:"compressedMs"`
-	SegmentShiftMs int64               `json:"segmentShiftMs"`
-	IndexedMs      int64               `json:"indexedMs"`
-	AckMs          *int64              `json:"ackMs"`
+	Source         *archiveSourceTiming `json:"source,omitempty"`
+	Version        int                  `json:"version"`
+	Video          *archiveTrackTiming  `json:"video"`
+	Audio          *archiveTrackTiming  `json:"audio"`
+	CompressedMs   int64                `json:"compressedMs"`
+	SegmentShiftMs int64                `json:"segmentShiftMs"`
+	IndexedMs      int64                `json:"indexedMs"`
+	AckMs          *int64               `json:"ackMs"`
 }
 
 func mp4Child(data []byte, name string) []byte {
