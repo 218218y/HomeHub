@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"os"
 	"strconv"
 	"time"
 
@@ -31,6 +32,7 @@ const (
 )
 
 type sessionCommand struct {
+	RateProbe         bool              `json:"rateProbe,omitempty"`
 	HLC7OpenEnded     bool              `json:"hlc7OpenEnded,omitempty"`
 	HLC7StayInArchive bool              `json:"hlc7StayInArchive,omitempty"`
 	SourceClock       bool              `json:"sourceClock,omitempty"`
@@ -882,6 +884,20 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 				if playing != nil || catalogPending || filePending != 0 {
 					w.send(packetError, cmd.ID, []byte("cameraBusy"))
 					continue
+				}
+				if cmd.RateProbe {
+					if !review || !single || model != "isa.camera.hlc7" || channel != 0 ||
+						cmd.Offset != 0 || cmd.Speed != 1 || len(cmd.Following) != 0 || cmd.Duration < 30 ||
+						os.Getenv("CAMERA_ARCHIVE_HLC7_RATE_PROBE") != "1" {
+						w.send(packetError, cmd.ID, []byte("unsupported"))
+						return
+					}
+					ctx, cancel := context.WithTimeout(cmd.context, 30*time.Second)
+					probe := probeArchiveRate(ctx, session, frames, cmd)
+					cancel()
+					data, _ := json.Marshal(probe)
+					w.send(packetJSON, cmd.ID, data)
+					return
 				}
 				// A new seek supersedes the live-return watchdog from the last
 				// clip. Only arm another when leaving this recording.

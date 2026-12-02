@@ -14,8 +14,9 @@ import (
 // ArchiveOpenPolicy is set only by an isolated, model-gated archive trial.
 // The two fields can be tested independently on the same recording.
 type ArchiveOpenPolicy struct {
-	OpenEnded     bool
-	StayInArchive bool
+	ProbeSessionZero bool
+	OpenEnded        bool
+	StayInArchive    bool
 }
 
 type archiveOpenRequest struct {
@@ -41,6 +42,12 @@ func encodeArchiveOpen(id int, start, end, offset int64, speed int, lenses []int
 		if lens != 0 && lens != 10 {
 			return "", fmt.Errorf("stream: invalid archive storage channel")
 		}
+	}
+	if policy.ProbeSessionZero {
+		if len(lenses) != 0 || speed != 1 || offset != 0 {
+			return "", fmt.Errorf("stream: invalid archive rate probe")
+		}
+		id = 0
 	}
 	if policy.OpenEnded {
 		end = 0
@@ -81,7 +88,8 @@ func (s *Session) PlayArchive(ctx context.Context, start, end, offset int64, spe
 	if err := ctx.Err(); err != nil {
 		return recordings.Status{}, err
 	}
-	if err := s.mediaClient().SendRaw(miss.CmdPlaybackReq, body); err != nil {
+	client := s.mediaClient()
+	if err := client.Until(ctx, func() error { return client.SendRaw(miss.CmdPlaybackReq, body) }); err != nil {
 		return recordings.Status{}, err
 	}
 	timer := time.NewTimer(playbackTimeout)
@@ -107,4 +115,28 @@ func (s *Session) PlayArchive(ctx context.Context, start, end, offset int64, spe
 			return recordings.Status{}, fmt.Errorf("stream: no reply to archive request: %w", context.DeadlineExceeded)
 		}
 	}
+}
+
+// ProbeArchiveRate sends the observed vendor request on a fresh diagnostic
+// playback opened with session zero. It does not read or drain replyFeed.
+func (s *Session) ProbeArchiveRate(ctx context.Context, rate int) error {
+	body, err := encodeRateProbe(rate)
+	if err != nil {
+		return err
+	}
+	client := s.mediaClient()
+	return client.Until(ctx, func() error {
+		return client.SendRaw(0x10F, body)
+	})
+}
+
+func encodeRateProbe(rate int) (string, error) {
+	if rate != 1 && rate != 4 && rate != 16 {
+		return "", fmt.Errorf("stream: invalid archive rate")
+	}
+	body, err := json.Marshal(struct {
+		Session int `json:"sessionid"`
+		Rate    int `json:"speed"`
+	}{Rate: rate})
+	return string(body), err
 }

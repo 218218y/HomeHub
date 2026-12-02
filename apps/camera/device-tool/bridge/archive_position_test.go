@@ -37,3 +37,17 @@ func TestArchiveOpenTrialsChangeOnlyTheSelectedField(t *testing.T) {
 		t.Fatal("unvalidated lens accepted for trial")
 	}
 }
+
+func TestArchiveSpeedProbeUsesObservedRequest(t *testing.T) {
+	body, err := encodeRateProbe(16)
+	if err != nil || body != `{"sessionid":0,"speed":16}` {
+		t.Fatalf("unexpected rate probe %q, %v", body, err)
+	}
+	if _, err := encodeRateProbe(2); err == nil {
+		t.Fatal("unsupported rate accepted")
+	}
+	body, err = encodeArchiveOpen(1, 1700000000, 1700000060, 0, 1, nil, ArchiveOpenPolicy{ProbeSessionZero: true})
+	if err != nil || body != `{"sessionid":0,"autoswitchtolive":1,"avchannelmerge":1,"starttime":1700000000,"endtime":1700000060,"offset":0,"speed":1}` {
+		t.Fatalf("unexpected probe session open %q, %v", body, err)
+	}
+}

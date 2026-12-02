@@ -456,6 +456,17 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
         }
         if (req.method !== 'GET') throw new DeviceError('invalidRequest', 405);
         const { continuous, framed, receipt, speed, offset } = playbackOptions(url.searchParams, clip.duration);
+        if (req.headers['x-camera-archive-rate-probe'] === '1') {
+          if (process.env.CAMERA_ARCHIVE_HLC7_RATE_PROBE !== '1' || target.model !== 'isa.camera.hlc7' ||
+              owner || speed !== 1 || offset !== 0 || !framed || clip.duration < 30) {
+            throw new DeviceError('unsupported', 400);
+          }
+          const result = await archives.run(target.group, abort.signal, () => readClip(target, id, null, undefined,
+            clip, { speed: 1, offset: 0, rateProbe: true }, abort.signal, () => {}, () => {}));
+          if (!result || !Array.isArray(result.samples) || result.samples.length > 4) throw new DeviceError('clipIncomplete');
+          json(result);
+          return true;
+        }
         if (!continuous && !offset && speed === 1 && cached) {
           await writeMedia(res, req, files, cached, start, name, headers, false, abort.signal);
           return true;

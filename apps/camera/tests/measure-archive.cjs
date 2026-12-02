@@ -21,20 +21,21 @@ async function measure() {
     port: { type: 'string', default: process.env.CAMERA_HUB_PORT || '38737' }, 'compare-port': { type: 'string' },
     channel: { type: 'string' }, at: { type: 'string' },
     seconds: { type: 'string', default: '120' }, speed: { type: 'string', default: '1' },
-    model: { type: 'string' }, latest: { type: 'boolean' }, qualification: { type: 'boolean' },
+    model: { type: 'string' }, latest: { type: 'boolean' }, qualification: { type: 'boolean' }, 'clip-start': { type: 'boolean' }, 'native-rate-probe': { type: 'boolean' },
   } });
   const port = Number(values.port), channel = Number(values.channel), seconds = Number(values.seconds);
   const rate = Number(values.speed), compare = values['compare-port'] === undefined ? null : Number(values['compare-port']);
   let instant = Date.parse(values.at) / 1000;
   const validPort = value => Number.isInteger(value) && value >= 1024 && value <= 65535;
-  if (!validPort(port) || compare !== null && (!validPort(compare) || compare === port) ||
+  if (values['clip-start'] && !values.latest || values['native-rate-probe'] && (compare !== null || rate !== 1 || values.qualification) ||
+      !validPort(port) || compare !== null && (!validPort(compare) || compare === port) ||
       !Number.isInteger(channel) || channel < 1 ||
       !Number.isInteger(seconds) || seconds < 5 || seconds > 14400 || ![0.5, 1, 4, 16].includes(rate) ||
       (values.latest ? values.at !== undefined || channel !== 1 :
         !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:Z|[+-]\d\d:\d\d)$/.test(values.at ?? '') ||
         !Number.isInteger(instant) || instant <= 0 || instant > 0xffffffff) ||
       (values.model !== undefined && !/^[\w.-]{1,60}$/.test(values.model))) {
-    console.error('Use --channel 1 --at 2026-11-24T10:12:30+02:00 (or --latest for channel 1) --seconds 120 --speed 1 [--port 38737] [--compare-port 40898] [--model model.code] [--qualification]');
+    console.error('Use --channel 1 --at 2026-11-24T10:12:30+02:00 (or --latest for channel 1) --seconds 120 --speed 1 [--port 38737] [--compare-port 40898] [--model model.code] [--qualification] [--clip-start] [--native-rate-probe]');
     return 1;
   }
 
@@ -84,10 +85,29 @@ async function measure() {
           end = clip.start + clip.duration;
           if (end - first > longest) {
             longest = end - first;
-            instant = first + 1;
+            instant = first + (values['clip-start'] ? 0 : 1);
           }
         }
         if (!Number.isSafeInteger(instant) || longest < 2) throw new Error('No usable sample in the loaded catalogue');
+      }
+
+      if (values['native-rate-probe']) {
+        await page.close();
+        if (!await idle(origin)) throw new Error('The server still owns the catalogue reader');
+        const path = origin + '/api/devices/' + camera + '/archive';
+        const catalogue = await fetch(path + '?at=' + instant, { signal: AbortSignal.timeout(50000), redirect: 'error' });
+        if (!catalogue.ok) throw new Error('Catalogue read failed');
+        const { match } = await catalogue.json();
+        if (!match || !Number.isSafeInteger(match.start) || match.duration < 30) throw new Error('No exact clip long enough for the rate probe');
+        const measured = await fetch(path + '/' + match.start + '?stream=1', {
+          headers: { 'X-Camera-Archive-Rate-Probe': '1' },
+          signal: AbortSignal.timeout(55000), redirect: 'error',
+        });
+        if (!measured.ok) throw new Error('Rate probe failed');
+        const { result, samples } = await measured.json();
+        const cleanedUp = await idle(origin);
+        console.log(JSON.stringify({ result, samples, cleanup: cleanedUp ? 'IDLE' : 'UNVERIFIED' }, null, 2));
+        return result === 'observed' && cleanedUp ? 0 : 2;
       }
 
       let windows = 0, sessionRequests = 0, rollingOffers = 0;
