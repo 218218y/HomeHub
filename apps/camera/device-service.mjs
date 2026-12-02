@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { bindDeviceSession } from './device-session.mjs';
@@ -16,6 +16,12 @@ import { DeviceError, mediaQueueLimit, videoType } from './device-protocol.mts';
 
 const directions = new Set(['up', 'down', 'left', 'right']);
 const groupKey = randomBytes(32);
+
+function nativeWindowAuthorized(header) {
+  const token = process.env.CAMERA_ARCHIVE_LONG_NATIVE_TOKEN;
+  return typeof header === 'string' && /^[a-f0-9]{64}$/.test(header) &&
+    /^[a-f0-9]{64}$/.test(token ?? '') && timingSafeEqual(Buffer.from(header), Buffer.from(token));
+}
 
 function targetFor(source) {
   if (!source) return null;
@@ -270,6 +276,10 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
       const [, id, action, startText] = handler;
       const download = action === 'archive' && startText !== undefined && url.searchParams.get('download') === '1';
       const prepare = download && req.method === 'POST';
+      const nativeToken = req.headers['x-camera-archive-long-native'];
+      const longNative = nativeToken !== undefined;
+      if (longNative && (action !== 'archive' || startText === undefined || download || req.method !== 'GET' ||
+          !nativeWindowAuthorized(nativeToken))) throw new DeviceError('unsupported', 403);
       if (action === 'step' || action === 'locate') {
         if (req.method !== 'POST' || req.headers.origin !== origin ||
             req.headers['x-camera-action'] !== action) throw new DeviceError('invalidRequest', 403);
@@ -456,6 +466,12 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
         }
         if (req.method !== 'GET') throw new DeviceError('invalidRequest', 405);
         const { continuous, framed, receipt, speed, offset } = playbackOptions(url.searchParams, clip.duration);
+        if (longNative && (!owner || !continuous || !framed ||
+            speed !== 1 || offset || clip.duration > 660 || target.model !== 'isa.camera.hlc7' || target.lens !== '0' ||
+            process.env.CAMERA_ARCHIVE_SOURCE_CLOCK !== '1' || process.env.CAMERA_ARCHIVE_HLC7_NATIVE_WINDOW !== '1' ||
+            process.env.CAMERA_ARCHIVE_HLC7_OPEN_END === '1' || process.env.CAMERA_ARCHIVE_HLC7_STAY === '1')) {
+          throw new DeviceError('unsupported', 403);
+        }
         if (req.headers['x-camera-archive-rate-probe'] === '1') {
           if (process.env.CAMERA_ARCHIVE_HLC7_RATE_PROBE !== '1' || target.model !== 'isa.camera.hlc7' ||
               owner || speed !== 1 || offset !== 0 || !framed || clip.duration < 30) {
@@ -478,7 +494,7 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
           if (trace) trace.queuedMs = Math.round(performance.now() - trace.started);
           if (owner) currentSession(target, session, id, owner);
           const capture = speed === 1 && !continuous && !offset && !files.get(key) ? await files.begin(key) : null;
-          const run = continuous ? archiveRun(index, clip) : null;
+          const run = continuous ? archiveRun(index, clip, longNative ? 660 : 300) : null;
           let report;
           let received = false;
           try {
@@ -495,7 +511,7 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
             const continuation = await readClip(target, id, owner, session, clip, {
               offset, speed, following: run?.following, ...(sourceClock && { sourceClock,
                 hlc7OpenEnded: openEnded, hlc7StayInArchive: stayInArchive, nativeWindow,
-                normalizeMedia,
+                normalizeMedia, ...(longNative && { longNative: true }),
               }),
             },
               abort.signal, (kind, part, pipeSignal, openMs) => {

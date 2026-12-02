@@ -98,17 +98,17 @@ export function archiveOutput(res, headers, framed, receipt) {
   };
 }
 
-export function archiveRun(index, clip) {
+export function archiveRun(index, clip, limit = 300) {
   const following = [];
   const clipEnd = clip.start + clip.duration;
   let end = clipEnd;
-  if (clip.duration > 300) return { clip, clipEnd, following, end };
+  if (clip.duration > limit) return { clip, clipEnd, following, end };
   const position = index.ordered.findIndex(entry => entry.start === clip.start);
   for (let i = position + 1; i < index.ordered.length; i++) {
     const next = index.ordered[i];
     const nextEnd = next.start + next.duration;
     // Start times and clip lengths are integer seconds in the card index.
-    if (Math.abs(next.start - end) > 1 || nextEnd <= end || nextEnd - clip.start > 300) break;
+    if (Math.abs(next.start - end) > 1 || nextEnd <= end || nextEnd - clip.start > limit) break;
     following.push(next);
     end = nextEnd;
   }

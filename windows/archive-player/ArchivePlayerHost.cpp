@@ -102,7 +102,7 @@ struct Config {
     std::filesystem::path file;
     const char* demux{};
     std::string loopback;
-    bool pipe{}, callbackFile{}, buffered{};
+    bool pipe{}, callbackFile{}, buffered{}, watchParent{};
     bool software{}, mute{}, stress{}, directsound{};
     int probeMs{}, cycles{1};
 };
@@ -401,6 +401,9 @@ void Run(const Config& config, HWND hwnd, WindowState& controls) {
         const auto cpuStart = ProcessCpuTicks();
         Clock::time_point closing;
         StreamInput stream;
+        const auto parent = GetStdHandle(STD_INPUT_HANDLE);
+        if (config.watchParent && GetFileType(parent) != FILE_TYPE_PIPE)
+            throw std::runtime_error("The native archive parent did not provide its lifecycle pipe");
         if (config.callbackFile) stream.file = &config.file;
         if (config.buffered) {
             stream.buffered = std::make_unique<BufferedPipe>();
@@ -435,6 +438,10 @@ void Run(const Config& config, HWND hwnd, WindowState& controls) {
             bool paused = false, muted = false;
             while (!controls.close) {
                 probe.Observe(vlc, player, media.get(), Milliseconds(Clock::now() - started));
+                if (config.watchParent && !PeekNamedPipe(parent, nullptr, 0, nullptr, nullptr, nullptr)) {
+                    probe.endedBy = "parent-disconnected";
+                    break;
+                }
                 if (probe.state == libvlc_Error || probe.state == libvlc_Ended || probe.state == libvlc_Stopped) {
                     probe.endedBy = probe.state == libvlc_Ended ? "player-ended" :
                         probe.state == libvlc_Error ? "player-error" : "player-stopped";
@@ -515,6 +522,7 @@ Config Parse(int argc, wchar_t** argv) {
         else if (arg == L"--directsound") config.directsound = true;
         else if (arg == L"--callback-file" && !config.file.empty()) config.callbackFile = true;
         else if (arg == L"--buffered-pipe" && config.pipe) config.buffered = true;
+        else if (arg == L"--watch-parent" && !config.pipe) config.watchParent = true;
         else if (arg == L"--avformat") config.demux = ":demux=avformat";
         else if (arg == L"--mkv-demux") config.demux = ":demux=mkv";
         else if (arg == L"--stress") config.stress = true;

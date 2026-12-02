@@ -36,6 +36,7 @@ type sessionCommand struct {
 	HLC7OpenEnded     bool              `json:"hlc7OpenEnded,omitempty"`
 	HLC7StayInArchive bool              `json:"hlc7StayInArchive,omitempty"`
 	NativeWindow      bool              `json:"nativeWindow,omitempty"`
+	LongNative        bool              `json:"longNative,omitempty"`
 	NormalizeMedia    bool              `json:"normalizeMedia,omitempty"`
 	SourceClock       bool              `json:"sourceClock,omitempty"`
 	ID                uint32            `json:"id"`
@@ -654,10 +655,18 @@ func (cmd sessionCommand) validPlayback() bool {
 		cmd.Offset < 0 || cmd.Offset >= cmd.Duration*1000 || (cmd.Speed != 1 && cmd.Speed != 4 && cmd.Speed != 16) {
 		return false
 	}
+	limit := int64(300)
+	if cmd.LongNative {
+		if !cmd.NativeWindow || !cmd.SourceClock || cmd.Speed != 1 || cmd.Offset != 0 || cmd.Duration > 660 ||
+			cmd.HLC7OpenEnded || cmd.HLC7StayInArchive {
+			return false
+		}
+		limit = 660
+	}
 	end := cmd.Start + cmd.Duration
 	for _, clip := range cmd.Following {
 		if clip.Start <= cmd.Start || clip.Start > math.MaxUint32 || clip.Duration <= 0 || clip.Duration > 900 ||
-			clip.Start < end-1 || clip.Start > end+1 || clip.End() <= end || clip.End()-cmd.Start > 300 {
+			clip.Start < end-1 || clip.Start > end+1 || clip.End() <= end || clip.End()-cmd.Start > limit {
 			return false
 		}
 		end = clip.End()
@@ -874,6 +883,7 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 			current.nextClip = cmd.Following[0].Start
 			if review && channel == 0 && !policy.StayInArchive && duration == cmd.Duration {
 				current.native.following = planNativeArchiveWindow(cmd, time.Now())
+				current.native.long = cmd.LongNative
 				if current.mux.source != nil && cmd.NormalizeMedia && len(current.native.following) > 0 {
 					current.mux.source.normalizeFLAC, current.mux.source.keepCoTimed = true, true
 				}
@@ -944,6 +954,11 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 			case "play":
 				if !cmd.validPlayback() {
 					w.send(packetError, cmd.ID, []byte("invalidRequest"))
+					continue
+				}
+				if cmd.LongNative && (!review || model != "isa.camera.hlc7" || channel != 0 ||
+					session.ArchiveDiagnosticTransport() != "cs2+tcp") {
+					w.send(packetError, cmd.ID, []byte("unsupported"))
 					continue
 				}
 				if playing != nil || catalogPending || filePending != 0 {

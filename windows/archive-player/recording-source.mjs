@@ -63,10 +63,10 @@ export async function* recordingMedia(body, result) {
   if (headerBytes || result.terminal !== 'complete') throw incomplete();
 }
 
-export async function openRecording({ port, channel, at, signal }) {
+export async function openRecording({ port, channel, at, signal, longToken }) {
   const origin = 'http://127.0.0.1:' + port;
-  const request = async (path, limits = signal) => {
-    const response = await fetch(origin + path, { redirect: 'error', signal: limits });
+  const request = async (path, limits = signal, headers) => {
+    const response = await fetch(origin + path, { redirect: 'error', signal: limits, headers });
     if (response.ok) return response;
     await response.body?.cancel();
     throw new Error('Camera Hub rejected an archive request (' + response.status + ').');
@@ -95,20 +95,23 @@ export async function openRecording({ port, channel, at, signal }) {
     }
     const offset = at - entry.start * 1000;
     const query = new URLSearchParams({ view: owner, stream: '1', continuous: '1', offset: String(offset) });
-    const response = await request(archive + '/' + entry.start + '?' + query, active);
+    const response = await request(archive + '/' + entry.start + '?' + query, active,
+      { 'x-camera-archive-trace': '1', ...(longToken && { 'x-camera-archive-long-native': longToken }) });
     if (!response.body || !/^video\/mp4(?:$|;)/i.test(response.headers.get('x-camera-video-type') ?? '')) {
       await response.body?.cancel();
       throw new Error('Unexpected camera media format.');
     }
     const outcome = { inputBytes: 0, terminal: null, next: null, receipt: null };
     const startHeader = response.headers.get('x-camera-start-offset');
-    const startOffset = startHeader === null ? NaN : Number(startHeader);
-    const absolute = response.headers.get('x-camera-source-clock') === 'absolute';
+    const endHeader = response.headers.get('x-camera-run-end');
+    const borders = (response.headers.get('x-camera-native-borders') ?? '').split(',').filter(value => /^\d{1,3}$/.test(value)).map(Number);
     return {
       outcome, media: recordingMedia(response.body, outcome), signal: active,
-      timing: { requestedOffsetMs: offset, sourceClockAbsolute: absolute,
-        firstSourceOffsetMs: Number.isSafeInteger(startOffset) ?
-          (absolute ? startOffset - entry.start * 1000 : startOffset) : null },
+      timing: { requestedOffsetMs: offset, sourceClockAbsolute: response.headers.get('x-camera-source-clock') === 'absolute',
+        firstSourceOffsetMs: /^\d{1,6}$/.test(startHeader ?? '') ? Number(startHeader) : null,
+        runDurationMs: /^\d{1,10}$/.test(endHeader ?? '') && Number(endHeader) > entry.start
+          ? (Number(endHeader) - entry.start) * 1000 : null,
+        indexedBorderOffsetsMs: borders.map(seconds => seconds * 1000) },
       async close() { consumer.abort(); await closed; },
     };
   } catch (error) {

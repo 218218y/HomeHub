@@ -28,6 +28,7 @@ type nativeArchiveWindow struct {
 	following  []recordings.Clip
 	audio      []*stream.Frame
 	audioBytes int
+	long       bool
 }
 
 func (n *nativeArchiveWindow) activate(r *sessionRecording, keyPTS int64) {
@@ -35,7 +36,11 @@ func (n *nativeArchiveWindow) activate(r *sessionRecording, keyPTS int64) {
 		return
 	}
 	if keyPTS >= epochMillis && keyPTS >= r.origin && keyPTS < r.runEnd {
-		r.setFollowing(n.following)
+		if n.long {
+			r.extendFollowing(n.following, 660000)
+		} else {
+			r.setFollowing(n.following)
+		}
 		if len(r.following) != 0 {
 			r.mux.nativeWindow = true
 			r.nextClip = 0

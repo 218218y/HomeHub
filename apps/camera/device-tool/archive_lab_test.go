@@ -30,7 +30,8 @@ func TestArchiveLabReplaySeparatesContinuationFromUnknownAndClockJumps(t *testin
 		stage.record(labAttribute(frame, 2000+int64(i)*100, epochMillis, 1, clips))
 	}
 	if stage.Video != 6 || stage.Audio != 1 || stage.Borders != 1 || stage.PtsRegressions != 1 || stage.Unattributed != 1 ||
-		stage.ForwardMS != 150 || stage.JumpMS != 139950 {
+		stage.ForwardMS != 150 || stage.JumpMS != 139950 || *stage.FirstSourceMS != 59950 ||
+		*stage.LastSourceMS != 200050 || *stage.NetSourceMS != 140100 || *stage.MaxVideoGapMS != 200 {
 		t.Fatalf("unexpected evidence: %+v", stage)
 	}
 	live := labAttribute(&stream.Frame{Kind: stream.KindVideo, PTS: epochMillis + 1000000000}, 10, epochMillis, 1, clips)

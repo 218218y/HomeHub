@@ -70,6 +70,14 @@ test('native window reports only interior catalogue borders on an opted-in diagn
   }
 });
 
+test('only the caller opting into the extended archive run sees eleven minutes', () => {
+  const ordered = Array.from({ length: 14 }, (_, i) => ({ start: 60 + i * 60, duration: 60 }));
+  assert.equal(archiveRun({ ordered }, ordered[0]).end, 360);
+  const extended = archiveRun({ ordered }, ordered[0], 660);
+  assert.equal(extended.end, 720);
+  assert.equal(extended.following.length, 10);
+});
+
 test('a slow HTTP reader applies backpressure and disconnect settles the pending write', async t => {
   const writing = Promise.withResolvers();
   const settled = Promise.withResolvers();

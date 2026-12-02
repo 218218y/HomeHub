@@ -68,8 +68,9 @@ export async function startTool(target, operation, extra, abort) {
     if (!build.verified || await buildStamp() !== build.stamp) throw new DeviceError('unverifiedBuild', 503);
     abort.throwIfAborted();
     signal = operation === 'session' ? abort : AbortSignal.any([abort, AbortSignal.timeout(timeoutMs + 300)]);
+    const { CAMERA_ARCHIVE_LONG_NATIVE_TOKEN: _nativeToken, ...workerEnvironment } = process.env;
     worker = spawn(executable, [], {
-      env: { ...process.env, CAMERA_GO2RTC_CONFIG: config },
+      env: { ...workerEnvironment, CAMERA_GO2RTC_CONFIG: config },
       windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
     });
   } finally {

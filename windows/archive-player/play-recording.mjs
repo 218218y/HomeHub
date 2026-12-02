@@ -21,12 +21,15 @@ async function digest(file) {
   return hash.digest('hex');
 }
 
-async function run({ host, ffmpeg, hostSha256, ffmpegSha256, port, at, channel, output, container, budget, input }) {
+async function run({ host, ffmpeg, hostSha256, ffmpegSha256, port, at, channel, output, container, budget, input, longToken }) {
   const abort = new AbortController();
   const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(budget + 10_000)]);
   let relay, player, nativeClosed, transfer, archive, remux;
   let playerStdout = '', transportBytes = 0, outputFinished = false, failure, nativeExit, remuxExit;
   const cancelled = () => abort.abort();
+  const childEnv = { ...process.env };
+  delete childEnv.CAMERA_ARCHIVE_LONG_NATIVE_TOKEN;
+  delete childEnv.HOMEHUB_ARCHIVE_LONG_NATIVE_TOKEN;
   process.once('SIGINT', cancelled);
   process.once('SIGTERM', cancelled);
   function stopWorker(process) {
@@ -39,9 +42,11 @@ async function run({ host, ffmpeg, hostSha256, ffmpegSha256, port, at, channel, 
     }) : null;
     const args = [input === 'http' ? '--loopback' : '--stdin-' + container, '--probe-ms', String(budget), '--directsound'];
     if (container === 'mkv') args.push('--avformat');
+    if (relay) args.push('--watch-parent');
     if (input === 'buffered-pipe') args.push('--buffered-pipe');
-    player = spawn(host, args, { windowsHide: true, stdio: [relay ? 'ignore' : 'pipe', 'pipe', 'ignore'],
-      env: relay ? { ...process.env, HOMEHUB_ARCHIVE_PROBE_URL: relay.url } : process.env });
+    player = spawn(host, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
+      env: relay ? { ...childEnv, HOMEHUB_ARCHIVE_PROBE_URL: relay.url } : childEnv });
+    player.stdin.on('error', () => {});
     nativeClosed = exited(player);
     player.stdout.setEncoding('utf8').on('data', part => {
       if (playerStdout.length + part.length <= 16000) playerStdout += part;
@@ -85,13 +90,13 @@ async function run({ host, ffmpeg, hostSha256, ffmpegSha256, port, at, channel, 
     let closing;
     sink.on('error', () => {});
     try {
-      archive = await openRecording({ port, at, channel, signal: downstream });
+      archive = await openRecording({ port, at, channel, signal: downstream, longToken });
       const args = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-copyts', '-protocol_whitelist', 'pipe', '-f', 'mp4',
         '-i', 'pipe:0', '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'copy'];
       if (container === 'ts') args.push('-c:a', 'aac', '-f', 'mpegts');
       else args.push('-c:a', 'copy', '-f', 'matroska', '-live', '1', '-cluster_time_limit', '500');
       args.push('-avoid_negative_ts', 'disabled', '-flush_packets', '1', 'pipe:1');
-      remux = spawn(ffmpeg, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+      remux = spawn(ffmpeg, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env: childEnv });
       closing = exited(remux);
       void closing.catch(() => {});
       const receipt = async function* (readable) {
@@ -127,24 +132,27 @@ try {
     at: { type: 'string' }, channel: { type: 'string' }, port: { type: 'string', default: '38737' },
     output: { type: 'string' }, container: { type: 'string', default: 'mkv' },
     input: { type: 'string', default: 'http' }, 'budget-ms': { type: 'string', default: '310000' },
+    'long-window': { type: 'boolean' },
   } });
   const { container, output, input } = values;
   const at = Date.parse(values.at);
   const channel = Number(values.channel), port = Number(values.port), budget = Number(values['budget-ms']);
+  const longToken = values['long-window'] ? process.env.HOMEHUB_ARCHIVE_LONG_NATIVE_TOKEN : undefined;
   if (process.platform !== 'win32' || !values.host || !values.ffmpeg ||
       !/^[a-f0-9]{64}$/i.test(values['ffmpeg-sha256'] ?? '') ||
       !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:Z|[+-]\d\d:\d\d)$/.test(values.at ?? '') ||
       !Number.isSafeInteger(at) || at < 0 || at > (Date.now() - 15 * 60000) ||
       !Number.isInteger(channel) || channel < 1 || channel > 256 ||
       !Number.isInteger(port) || port < 1024 || port > 65535 ||
-      !Number.isInteger(budget) || budget < 1000 || budget > 315_000 ||
+      (values['long-window'] && !/^[a-f0-9]{64}$/.test(longToken ?? '')) ||
+      !Number.isInteger(budget) || budget < 1000 || budget > (longToken ? 690_000 : 315_000) ||
       !['mkv', 'ts'].includes(container) || !['http', 'buffered-pipe'].includes(input)) {
     throw new Error('Usage: select a camera channel, an old ISO recording time, the local player and verified FFmpeg.');
   }
   const [host, ffmpeg] = await Promise.all([realpath(values.host), realpath(values.ffmpeg)]);
   const [hostSha256, ffmpegSha256] = await Promise.all([digest(host), digest(ffmpeg)]);
   if (ffmpegSha256 !== values['ffmpeg-sha256'].toLowerCase()) throw new Error('FFmpeg executable SHA-256 mismatch.');
-  await run({ host, ffmpeg, hostSha256, ffmpegSha256, port, at, channel, output, container, budget, input });
+  await run({ host, ffmpeg, hostSha256, ffmpegSha256, port, at, channel, output, container, budget, input, longToken });
 } catch {
   console.error('The local archive player could not start or complete the request. Check the camera, time, and local executables.');
   process.exitCode = 1;

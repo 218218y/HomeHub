@@ -86,15 +86,20 @@ type labStage struct {
 	JumpMS           int64  `json:"jumpMs"`
 	PtsRegressions   int    `json:"ptsRegressions"`
 	QuietTailMS      *int64 `json:"quietTailMs"`
+	FirstSourceMS    *int64 `json:"firstSourceMs"`
+	LastSourceMS     *int64 `json:"lastSourceMs"`
+	NetSourceMS      *int64 `json:"netSourceMs"`
+	MaxVideoGapMS    *int64 `json:"maxAttributedVideoWallGapMs"`
 	BridgeDrops      uint64 `json:"bridgeDrops"`
 	last             *labFrame
+	lastVideoWall    *int64
 }
 
 func (s *labStage) record(frame labFrame) {
 	if frame.AtMS < s.MeasureFromMS {
 		return
 	}
-	if frame.Clip == nil {
+	if frame.Clip == nil || frame.SourceMS == nil {
 		s.Unattributed++
 		return
 	}
@@ -108,7 +113,17 @@ func (s *labStage) record(frame labFrame) {
 	}
 	if s.FirstVideoWallMS == nil {
 		s.FirstVideoWallMS = &frame.AtMS
+		s.FirstSourceMS = frame.SourceMS
 	}
+	if s.lastVideoWall != nil {
+		gap := frame.AtMS - *s.lastVideoWall
+		if s.MaxVideoGapMS == nil || gap > *s.MaxVideoGapMS {
+			s.MaxVideoGapMS = &gap
+		}
+	}
+	s.lastVideoWall, s.LastSourceMS = &frame.AtMS, frame.SourceMS
+	net := *s.LastSourceMS - *s.FirstSourceMS
+	s.NetSourceMS = &net
 	if s.last != nil {
 		delta := *frame.SourceMS - *s.last.SourceMS
 		switch {
@@ -398,8 +413,8 @@ func runArchiveLab(parent context.Context, session *stream.Session, o archiveLab
 		}
 		cancelStage()
 		stage.EndMS = time.Since(started).Milliseconds()
-		if stage.last != nil {
-			tail := stage.EndMS - stage.last.AtMS
+		if stage.lastVideoWall != nil {
+			tail := stage.EndMS - *stage.lastVideoWall
 			stage.QuietTailMS = &tail
 		}
 		stage.BridgeDrops = session.Stats().Dropped - drops

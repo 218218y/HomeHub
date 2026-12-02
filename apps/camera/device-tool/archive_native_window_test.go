@@ -50,3 +50,34 @@ func TestNativeArchiveWindowStagesABoundedAudioPrefix(t *testing.T) {
 		t.Fatal("native audio staging crossed a bound")
 	}
 }
+
+func TestLongNativeWindowRequiresCapabilityAndStopsAfterElevenMinutes(t *testing.T) {
+	now := time.Unix(epochMillis/1000+86400, 0)
+	start := now.Add(-40 * time.Minute).Unix()
+	cmd := sessionCommand{Start: start, Duration: 60, Speed: 1, NativeWindow: true, SourceClock: true}
+	for i := int64(1); i <= 10; i++ {
+		cmd.Following = append(cmd.Following, recordings.Clip{Start: start + i*60, Duration: 60})
+	}
+	if cmd.validPlayback() {
+		t.Fatal("the browser window unexpectedly accepted an extended request")
+	}
+	cmd.LongNative = true
+	if !cmd.validPlayback() {
+		t.Fatal("the extended native window rejected eleven minutes")
+	}
+	r := newRecording(1, start, 60, 0, 0)
+	r.native.long, r.native.following = true, planNativeArchiveWindow(cmd, now)
+	r.native.activate(r, start*1000)
+	if !r.mux.nativeWindow || len(r.following) != 10 || r.runEnd != (start+660)*1000 {
+		t.Fatal("the finite native window did not reach its verified catalogue bound")
+	}
+	scan := cmd
+	scan.Speed = 4
+	withSeek := cmd
+	withSeek.Offset = 1000
+	withLongTail := cmd
+	withLongTail.Following = append(cmd.Following, recordings.Clip{Start: start + 660, Duration: 60})
+	if scan.validPlayback() || withSeek.validPlayback() || withLongTail.validPlayback() {
+		t.Fatal("the extended window accepted scan, seek or a request above the bound")
+	}
+}
