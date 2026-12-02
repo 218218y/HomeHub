@@ -2,13 +2,7 @@
 param([string]$NodeBinary, [string]$Go2RtcBinary, [string]$QualityReport, [switch]$Plan)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/Common.ps1"
-
-function Find-PinnedFile([string[]]$Candidates, [string]$Sha256) {
-    foreach ($candidate in $Candidates) {
-        if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf) -and
-            (FileDigest $candidate) -eq $Sha256) { return (Resolve-Path -LiteralPath $candidate).Path }
-    }
-}
+. "$PSScriptRoot/Build-Tools.ps1"
 
 function Get-SourceReport([string]$Commit, [string]$Destination) {
     $api = 'https://api.github.com/repos/218218y/HomeHub/actions'
@@ -42,21 +36,7 @@ try {
     $toolCache = Join-Path $artifacts 'build-tools'
     $null = New-Item -Path $toolCache -ItemType Directory -Force
     $tempTools = Join-Path $env:TEMP "HomeHub-Node-$($registry.node.version)"
-    $cachedNode = Join-Path $toolCache "node-$($registry.node.version).exe"
-    $installedNode = $Node
-    $pathNode = Get-Command node.exe -CommandType Application -TotalCount 1 -ErrorAction SilentlyContinue
-    $NodeBinary = Find-PinnedFile @($NodeBinary, $env:HOMEHUB_NODE_BINARY, $cachedNode,
-        (Join-Path $tempTools 'node.exe'), $installedNode, $pathNode.Source) $registry.node.sha256
-    if (!$NodeBinary) {
-        Write-Host "Downloading pinned Node.js $($registry.node.version)..."
-        $download = "$cachedNode.download"
-        try {
-            Invoke-WebRequest -UseBasicParsing -Uri "https://nodejs.org/dist/v$($registry.node.version)/win-x64/node.exe" -OutFile $download -TimeoutSec 120
-            if ((FileDigest $download) -ne $registry.node.sha256) { throw 'Downloaded Node.js does not match the pinned SHA-256.' }
-            Move-Item -LiteralPath $download -Destination $cachedNode -Force
-            $NodeBinary = $cachedNode
-        } finally { [IO.File]::Delete($download) }
-    }
+    $NodeBinary = Resolve-PinnedBuildNode $registry.node $NodeBinary $Node
     $source = & $NodeBinary $evidenceTool --source | ConvertFrom-Json
     if ($LASTEXITCODE -or !$source -or $source.dirty) { throw 'Build from a clean, committed HomeHub checkout. See git status.' }
     $short = $source.commit.Substring(0, 7)
@@ -106,17 +86,12 @@ try {
             } finally { [IO.File]::Delete($archive); [IO.File]::Delete("$cachedGo.download") }
         }
     }
-    $previousFFprobe = $env:HOMEHUB_FFPROBE_ARCHIVE
-    try {
-        $localFFprobe = Join-Path $tempTools 'ffmpeg-9.0.2-verified.7z'
-        if (!$previousFFprobe -and (Test-Path -LiteralPath $localFFprobe -PathType Leaf)) { $env:HOMEHUB_FFPROBE_ARCHIVE = $localFFprobe }
-        foreach ($id in $needed) {
-            Write-Host "[$id] Building and testing..."
-            & "$PSScriptRoot/Build.ps1" -Component $id -NodeBinary $NodeBinary -Go2RtcBinary $Go2RtcBinary
-        }
-        Write-Host '[distribution] Testing and packaging...'
-        & "$PSScriptRoot/Package.ps1" -QualityReport $QualityReport -OutputDirectory $output
-    } finally { $env:HOMEHUB_FFPROBE_ARCHIVE = $previousFFprobe }
+    foreach ($id in $needed) {
+        Write-Host "[$id] Building and testing..."
+        & "$PSScriptRoot/Build.ps1" -Component $id -NodeBinary $NodeBinary -Go2RtcBinary $Go2RtcBinary
+    }
+    Write-Host '[distribution] Testing and packaging...'
+    & "$PSScriptRoot/Package.ps1" -QualityReport $QualityReport -OutputDirectory $output
     Invoke-Item -LiteralPath $output
 } catch {
     if ($logging) { Write-Host "Build log: $logPath" }

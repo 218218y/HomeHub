@@ -51,16 +51,17 @@ foreach ($id in $targets) {
                 }
                 & $NodeBinary $compiler --project "$root/tsconfig.platform.json"
                 if ($LASTEXITCODE) { throw 'Platform strict type check failed.' }
-                & $NodeBinary --test @nodeReport "$root/tests/gateway.test.mjs" "$root/tests/maintenance.test.mjs" `
-                    "$root/tests/workspace-storage.test.mjs" "$root/tests/updater-source.test.mjs" "$root/tests/distribution-trust.test.mjs" `
-                    "$root/tests/coordinators.test.mjs" "$root/tests/release-store.test.mjs" "$root/tests/build-evidence.test.mjs" `
-                    "$root/tests/registry.test.mjs"
+                $testFiles = @("$root/tests/gateway.test.mjs", "$root/tests/maintenance.test.mjs",
+                    "$root/tests/workspace-storage.test.mjs", "$root/tests/updater-source.test.mjs", "$root/tests/distribution-trust.test.mjs",
+                    "$root/tests/coordinators.test.mjs", "$root/tests/release-store.test.mjs", "$root/tests/build-evidence.test.mjs",
+                    "$root/tests/registry.test.mjs")
+                Invoke-HomeHubNodeTests $NodeBinary ($nodeReport + $testFiles)
                 if ($LASTEXITCODE) { throw 'Platform behavior tests failed.' }
             }
         }
         'camera' {
             & "$PSScriptRoot/Build-DeviceWeb.ps1" -Component camera -OutputDirectory "$source/.web"
-            & $NodeBinary --test @nodeReport "$source/tests/*.test.mjs"
+            Invoke-HomeHubNodeTests $NodeBinary ($nodeReport + "$source/tests/*.test.mjs")
             if ($LASTEXITCODE) { throw 'Camera JavaScript tests failed.' }
             $scratch = Join-Path "$root/.test-state" ('go-' + [guid]::NewGuid().ToString('N'))
             try { & "$source/Build-DeviceTool.ps1" -RuntimeDirectory $scratch -TestOnly }

@@ -1,12 +1,105 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import test from 'node:test';
 import { testWorkspace } from './workspace.mjs';
 
 const run = promisify(execFile);
+
+test('platform builds reuse a verified installed Node and only cache verified downloads', {
+  skip: process.platform !== 'win32', timeout: 30000,
+}, async t => {
+  const root = await testWorkspace(t, 'build-node');
+  const scripts = join(root, 'scripts');
+  const install = join(root, 'install');
+  const toolPath = join(root, 'path');
+  const cache = join(root, 'artifacts', 'build-tools');
+  const version = '24.0.9000';
+  const official = 'official binary fixture';
+  const sha256 = createHash('sha256').update(official).digest('hex');
+  await Promise.all([scripts, install, toolPath].map(folder => fs.mkdir(folder)));
+  for (const name of ['Common.ps1', 'Build-Tools.ps1', 'Build.ps1', 'Test-Evidence.ps1', 'WorkspaceStorage.ps1']) {
+    await fs.copyFile(new URL(`../scripts/${name}`, import.meta.url), join(scripts, name));
+  }
+  const buildId = 'a'.repeat(32);
+  const runtime = join(install, 'runtime', buildId);
+  await fs.mkdir(runtime, { recursive: true });
+  await fs.writeFile(join(install, 'platform.active'), buildId);
+  await fs.writeFile(join(runtime, 'node.exe'), official);
+  await fs.writeFile(join(toolPath, 'node.exe'), 'another binary');
+  await fs.mkdir(join(root, 'config'));
+  const registry = JSON.parse(await fs.readFile(new URL('../config/apps.json', import.meta.url), 'utf8'));
+  registry.node = { version, sha256 };
+  await fs.writeFile(join(root, 'config', 'apps.json'), JSON.stringify(registry));
+  const env = { ...process.env, PATH: toolPath + ';' + process.env.PATH, TEMP: root,
+    HOMEHUB_INSTALL: install, HOMEHUB_DATA: join(root, 'data'), HOMEHUB_NODE_BINARY: join(toolPath, 'node.exe') };
+  const ps = (...args) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', ...args],
+    { cwd: root, env, windowsHide: true });
+  await assert.rejects(ps('-File', join(scripts, 'Build.ps1'), '-Component', 'platform', '-NodeBinary', env.HOMEHUB_NODE_BINARY),
+    /-NodeBinary must point to the official Windows x64 Node\.js/);
+  const selector = join(scripts, 'select-node.ps1');
+  await fs.writeFile(selector, `
+param([switch]$CorruptDownload)
+. "$PSScriptRoot/Common.ps1"
+. "$PSScriptRoot/Build-Tools.ps1"
+function curl.exe {
+    if ($args[-1] -ne 'https://nodejs.org/dist/v${version}/win-x64/node.exe') { throw 'Unexpected Node.js URL.' }
+    $destination = $args[([Array]::IndexOf($args, '--output') + 1)]
+    $bytes = if ($CorruptDownload) { 'corrupt download' } else { '${official}' }
+    [IO.File]::WriteAllText($destination, $bytes)
+    $global:LASTEXITCODE = 0
+}
+$resolved = Resolve-PinnedBuildNode (ReadHomeHubRegistry).node -InstalledNode $Node
+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($resolved))
+`);
+  const resolve = async (...args) => {
+    const { stdout } = await ps('-File', selector, ...args);
+    return Buffer.from(stdout.trim().split(/\r?\n/).at(-1), 'base64').toString('utf8');
+  };
+  assert.equal(await resolve(), join(runtime, 'node.exe'));
+  await fs.unlink(join(runtime, 'node.exe'));
+  await fs.mkdir(cache, { recursive: true });
+  const cached = join(cache, `node-${version}.exe`);
+  await fs.writeFile(cached, 'invalid old cache');
+  await assert.rejects(ps('-File', selector, '-CorruptDownload'), /does not match the pinned SHA-256/);
+  assert.deepEqual(await fs.readdir(cache), [`node-${version}.exe`]);
+  assert.equal(await fs.readFile(cached, 'utf8'), 'invalid old cache');
+  assert.equal(await resolve(), cached);
+  assert.equal(await fs.readFile(cached, 'utf8'), official);
+  assert.equal(await resolve('-CorruptDownload'), cached);
+});
+
+test('Node test output preserves Unicode on a legacy Windows console code page', {
+  skip: process.platform !== 'win32', timeout: 30000,
+}, async t => {
+  const root = await testWorkspace(t, 'test-output');
+  await fs.writeFile(join(root, 'fixture.test.mjs'), `import test from 'node:test'; test('בדיקה', () => {});`);
+  const script = join(root, 'report.ps1');
+  await fs.writeFile(script, `
+$ErrorActionPreference = 'Stop'
+. $env:HOMEHUB_TEST_REPORTER
+$env:NODE_TEST_CONTEXT = $null
+$original = [Console]::OutputEncoding
+try {
+    [Console]::OutputEncoding = [Text.Encoding]::GetEncoding(437)
+    $arguments = @(Get-HomeHubTestReporter "$PSScriptRoot/results.json") + "$PSScriptRoot/fixture.test.mjs"
+    $output = @(Invoke-HomeHubNodeTests $env:HOMEHUB_TEST_NODE $arguments)
+    if ($LASTEXITCODE -or !($output -like "*$([string][char]0x2714)*")) { throw 'Node test output lost the check mark.' }
+    if ([Console]::OutputEncoding.CodePage -ne 437) { throw 'The console code page changed.' }
+} finally { [Console]::OutputEncoding = $original }
+`);
+  await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script], {
+    cwd: root, windowsHide: true, env: { ...process.env, HOMEHUB_TEST_NODE: process.execPath,
+      HOMEHUB_TEST_REPORTER: fileURLToPath(new URL('../scripts/Test-Evidence.ps1', import.meta.url)) },
+  });
+  const report = JSON.parse(await fs.readFile(join(root, 'results.json'), 'utf8'));
+  assert.equal(report.success, true);
+  assert.equal(report.passed[0][1], 'בדיקה');
+});
 
 test('changed updates compare committed source with each installed build', {
   skip: process.platform !== 'win32', timeout: 60000,

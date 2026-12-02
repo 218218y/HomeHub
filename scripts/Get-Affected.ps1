@@ -24,7 +24,7 @@ function CompareSource([string]$Revision) {
         '^shared/ui/react/device-client\.ts$' {
             foreach ($id in 'climate','dreame') { $null = $selected.Add($id) }
         }
-        '^(platform/|windows/|config/apps\.json$|package(-lock)?\.json$|tsconfig\.platform\.json$|scripts/(Common|Watch|Provision-FFprobe)\.ps1$|shared/node/atomic-json\.mjs$|shared/licenses/node-)' {
+        '^(platform/|windows/|config/apps\.json$|package(-lock)?\.json$|tsconfig\.platform\.json$|scripts/(Build-Tools|Common|Watch|Provision-FFprobe)\.ps1$|shared/node/atomic-json\.mjs$|shared/licenses/node-)' {
             $null = $selected.Add('platform')
         }
         '^(hub/|platform/rpc\.m[tj]s$|shared/(ui|node)/)' { $null = $selected.Add('hub') }

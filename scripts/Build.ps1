@@ -8,17 +8,26 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/Common.ps1"
+. "$PSScriptRoot/Build-Tools.ps1"
 . "$PSScriptRoot/WorkspaceStorage.ps1"
 . "$PSScriptRoot/Test-Evidence.ps1"
 $root = Split-Path -Parent $PSScriptRoot
 $registry = ReadHomeHubRegistry
 $apps = @($registry.apps.PSObject.Properties.Name)
 $components = if ($Component -eq 'all') { @('platform') + $apps } else { @($Component) }
-if (!$NodeBinary) { $NodeBinary = (Get-Command node.exe).Source }
-$NodeBinary = (Resolve-Path -LiteralPath $NodeBinary).Path
+if ($components -contains 'platform') {
+    $NodeBinary = Resolve-PinnedBuildNode $registry.node $NodeBinary $Node
+} elseif (!$NodeBinary) {
+    $NodeBinary = (Get-Command node.exe -CommandType Application -TotalCount 1).Source
+}
+$NodeBinary = (Resolve-Path -LiteralPath $NodeBinary).ProviderPath
 $nodeVersion = (& $NodeBinary --version) -replace '^v', ''
+if ($LASTEXITCODE) { throw "Could not read the Node.js version from $NodeBinary." }
 $architecture = & $NodeBinary -p process.arch
 if ($LASTEXITCODE -or $nodeVersion -notmatch '^24\.' -or $architecture -ne 'x64') { throw 'Use Node.js 24 for Windows x64.' }
+if ($components -contains 'platform' -and $nodeVersion -ne $registry.node.version) {
+    throw "The verified platform runtime reported an unexpected Node.js version: $nodeVersion. Expected $($registry.node.version)."
+}
 $artifactFolder = New-Item -ItemType Directory -Path (Join-Path $root 'artifacts') -Force
 $artifacts = $artifactFolder.FullName
 if ($artifactFolder.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Build artifacts must be inside the checkout.' }
@@ -53,12 +62,10 @@ foreach ($id in $components) {
             'platform' {
                 $cameraBuild = Join-Path $root 'apps/camera/build'
                 . "$cameraBuild/Get-GoModuleDirectory.ps1"
-                & "$PSScriptRoot/Test.ps1" -Component platform -NodeBinary $NodeBinary -ReportPath "$bundle/test-results.json"
-                if (($nodeVersion -ne $registry.node.version) -or
-                    ((FileDigest $NodeBinary) -ne $registry.node.sha256)) {
-                    throw "The platform bundle requires the pinned official Node.js $($registry.node.version) binary."
-                }
-                Copy-Item -LiteralPath $NodeBinary -Destination (Join-Path $bundle 'node.exe')
+                $bundledNode = Join-Path $bundle 'node.exe'
+                Copy-Item -LiteralPath $NodeBinary -Destination $bundledNode
+                if ((FileDigest $bundledNode) -ne $registry.node.sha256) { throw 'The platform Node.js executable changed during the build.' }
+                & "$PSScriptRoot/Test.ps1" -Component platform -NodeBinary $bundledNode -ReportPath "$bundle/test-results.json"
                 Copy-Item -Path "$root/platform/*.mjs" -Exclude 'seal-build.mjs','build-evidence.mjs' -Destination $bundle
                 Copy-Item -Path "$root/platform/*.mts" -Destination $bundle
                 Copy-Item -LiteralPath "$root/shared/node/atomic-json.mjs" -Destination $bundle -Force
@@ -75,7 +82,8 @@ foreach ($id in $components) {
                         SignHomeHubExecutable "$bundle/$name" $certificate $TimestampServer
                     }
                 }
-                & "$PSScriptRoot/Provision-FFprobe.ps1" -Bundle $bundle -WorkDirectory $stage
+                $localTools = Join-Path ([IO.Path]::GetTempPath()) "HomeHub-Node-$nodeVersion"
+                & "$PSScriptRoot/Provision-FFprobe.ps1" -Bundle $bundle -WorkDirectory $stage -LocalToolDirectory $localTools
                 Set-Content -LiteralPath (Join-Path $bundle 'node-version.txt') -Value $nodeVersion -Encoding ASCII
             }
             'hub' {
@@ -93,7 +101,7 @@ foreach ($id in $components) {
             }
             'camera' {
                 $cameraReporter = @(Get-HomeHubTestReporter "$bundle/test-results.json")
-                & $NodeBinary --test @cameraReporter "$source/tests/*.test.mjs"
+                Invoke-HomeHubNodeTests $NodeBinary ($cameraReporter + "$source/tests/*.test.mjs")
                 CheckExit 'Camera JavaScript tests'
                 if (!$Go2RtcBinary) {
                     $cameraState = Join-Path $DataRoot 'state/camera.json'
