@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { liveEngine, savedStreamPolicy, suspendLive } from '../public/live-policy.js';
+import { liveEngine, recoverNative, savedStreamPolicy, suspendLive } from '../public/live-policy.js';
 
 const camera = { preference: 'go2rtc', control: false, supported: true, failed: false, shared: false };
 test('enlargement does not request a new engine; only the explicit control or grid preference does', () => {
@@ -16,6 +16,25 @@ test('unsupported, failed, and shared physical cameras have explicit fallback re
   assert.deepEqual(liveEngine({ ...selected, shared: true }), { engine: 'go2rtc', reason: 'shared' });
   assert.equal(liveEngine({ ...selected, shared: true, control: true }).engine, 'xiaomi');
   assert.deepEqual(liveEngine({ ...camera, failed: true }), { engine: 'go2rtc' });
+});
+test('an authorization failure enables direct playback only for a supported exclusive camera', () => {
+  const rejected = { ...camera, authorization: true };
+  assert.deepEqual(liveEngine(rejected), { engine: 'xiaomi', reason: 'authorization' });
+  for (const override of [{ shared: true }, { supported: false }, { failed: true }]) {
+    assert.equal(liveEngine({ ...rejected, ...override }).engine, 'go2rtc');
+  }
+});
+
+test('Xiaomi retries a transient failure once and avoids an engine loop or a competing busy stream', () => {
+  for (const failure of ['connectionClosed', 'mediaBuffer', 'playbackStalled', 'decodeError']) {
+    assert.equal(recoverNative(failure, 0, false), 'retry');
+    assert.equal(recoverNative(failure, 1, false), 'fallback');
+    assert.equal(recoverNative(failure, 1, true), 'blocked');
+  }
+  assert.equal(recoverNative('cameraBusy', 0, false), 'retry');
+  assert.equal(recoverNative('cameraBusy', 1, false), 'blocked');
+  assert.equal(recoverNative('format', 0, false), 'fallback');
+  assert.equal(recoverNative('profileSignIn', 0, true), 'blocked');
 });
 test('balanced and keep preserve existing peers during enlargement and control focus', () => {
   for (const policy of ['balanced', 'keep', 'economy']) {

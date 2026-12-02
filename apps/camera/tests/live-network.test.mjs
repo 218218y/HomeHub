@@ -60,4 +60,9 @@ test('MSE distinguishes a producer UDP timeout from unsupported formats and gene
   assert.equal(mseFailureReason('mse: streams: 403 Forbidden'), undefined);
   assert.equal(mseFailureReason('gateway unavailable'), undefined);
   assert.equal(mseFailureReason(null), undefined);
+  assert.equal(mseFailureReason('read tcp 127.0.0.1:4000: connection reset'), 'connectionClosed');
+  assert.equal(mseFailureReason('cameraBusy', true), 'cameraBusy');
+  assert.equal(mseFailureReason('cameraUnavailable', true), 'cameraUnavailable');
+  assert.equal(mseFailureReason('profileSignIn', true), 'profileSignIn');
+  assert.equal(mseFailureReason('mse: streams: 401 Unauthorized', true), undefined);
 });

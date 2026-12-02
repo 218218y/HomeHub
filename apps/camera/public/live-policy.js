@@ -8,12 +8,23 @@ export function savedStreamPolicy(layout) {
 
 // Engine intent is independent of enlargement and DOM visibility. A physical
 // multi-channel device has only one exclusive bridge lease.
-export function liveEngine({ preference, control, supported, failed, shared }) {
-  if (preference !== 'xiaomi' && !control) return { engine: 'go2rtc' };
+export function liveEngine({ preference, control, supported, failed, shared, authorization }) {
+  if (preference !== 'xiaomi' && !control) {
+    return authorization && supported && !shared && !failed
+      ? { engine: 'xiaomi', reason: 'authorization' } : { engine: 'go2rtc' };
+  }
   if (!supported) return { engine: 'go2rtc', reason: 'unsupported' };
   if (failed) return { engine: 'go2rtc', reason: 'failed' };
   if (shared && !control) return { engine: 'go2rtc', reason: 'shared' };
   return { engine: 'xiaomi' };
+}
+
+const nativeTransient = new Set(['connectionClosed', 'transport', 'timedOut', 'cameraUnavailable', 'mediaBuffer',
+  'initialFrameTimeout', 'playbackStalled', 'decodeError', 'clipIncomplete', 'sessionExpired', 'cameraBusy']);
+
+export function recoverNative(failure, retries, go2rtcRejected) {
+  if (nativeTransient.has(failure) && retries === 0) return 'retry';
+  return go2rtcRejected || failure === 'cameraBusy' ? 'blocked' : 'fallback';
 }
 
 export function suspendLive({ archiveOwner, archived, conflictingDevice, policy, background, reviewing, otherControl }) {

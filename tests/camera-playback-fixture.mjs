@@ -14,7 +14,7 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds) {
         canvas.width = 160; canvas.height = 90;
         const ctx = canvas.getContext('2d');
         let frame = 0;
-        const session = { path, direct, closed: false, freeze: false };
+        const session = { path, direct, closed: false, freeze: false, fail: failed };
         const draw = () => { if (!session.freeze) { ctx.fillStyle = frame++ % 2 ? '#456' : '#789'; ctx.fillRect(0, 0, 160, 90); } };
         draw();
         const stream = canvas.captureStream(20);
@@ -94,6 +94,31 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds) {
   await live(id, 'xiaomi');
   assert.equal(await tile.locator('.ptz-controls').isVisible(), true);
   assert.equal(await action(tile, 'focus').isVisible(), false);
+  const currentSession = key => page.evaluateHandle(key => window.fixtureSessions.find(session =>
+    !session.closed && new URL(session.path, location.href).searchParams.get('id') === key), key);
+  const temporary = await currentSession(id);
+  const lostVideo = await tile.locator('video').elementHandle();
+  const beforeRetry = await count();
+  await temporary.evaluate(session => session.fail('connectionClosed'));
+  await lostVideo.waitForElementState('hidden');
+  await live(id, 'xiaomi');
+  assert.equal(await count(), beforeRetry + 1);
+  assert.equal(await same(peer, peerVideo), true);
+  await temporary.evaluate(session => session.fail('connectionClosed'));
+  assert.equal(await count(), beforeRetry + 1);
+  const returning = await currentSession(id);
+  const returningVideo = await tile.locator('video').elementHandle();
+  await returning.evaluate(session => {
+    session.freeze = true;
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    Reflect.deleteProperty(document, 'hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  assert.equal(await tile.getAttribute('data-state'), 'loading');
+  assert.equal(await same(tile, returningVideo), true);
+  await returning.evaluate(session => { session.freeze = false; });
+  await live(id, 'xiaomi');
   for (const name of ['sound', 'size', 'fullscreen']) {
     const button = action(tile, name);
     assert.equal(await button.isVisible(), true);

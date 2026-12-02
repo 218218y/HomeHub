@@ -442,7 +442,7 @@ test('the Camera React shell preserves the live workspace, recording navigation 
     const path = rawPath.slice(mount.length);
     if (path === '/api/cameras' || path === '/api/device-capabilities') {
       const value = path === '/api/cameras' ? { cameras } : { devices: cameras.map(({ id }) => ({ id, recordings: true,
-        ...(id !== cameras[1].id && { direct: true, move: true, group: 'fixture-' + id }) })) };
+        ...(id !== cameras[1].id && { direct: true, move: true, locate: true, group: 'fixture-' + id }) })) };
       return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
     }
     if (path === '/assets/runtime.js') return res.writeHead(200, { 'Content-Type': types.js })
@@ -479,11 +479,11 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   assert.equal(await page.locator('#camera-grid').getAttribute('data-columns'), '2');
   await page.getByText('שער צפוני', { exact: true }).waitFor();
   const engineAttempts = [];
-  const directAttempt = Promise.withResolvers();
+  const directAttempts = [];
   await page.routeWebSocket(url => new URL(url).pathname === mount + '/stream', socket => {
     const url = new URL(socket.url());
     if (url.searchParams.get('engine') === 'xiaomi') {
-      directAttempt.resolve(url);
+      directAttempts.push(url);
       socket.send(JSON.stringify({ type: 'error', value: 'cameraUnavailable' }));
     } else {
       engineAttempts.push(url.searchParams.get('id'));
@@ -496,15 +496,12 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   });
   const motorTile = cards.filter({ hasText: 'שער צפוני' });
   await motorTile.locator('[data-action=play]').click();
-  await motorTile.getByText('go2rtc דורש אימות חשבון Xiaomi.', { exact: false }).waitFor();
+  await motorTile.getByText('וגם החיבור הישיר נכשל', { exact: false }).waitFor();
   assert.deepEqual(engineAttempts, [deviceId]);
+  assert.equal(directAttempts.length, 2);
+  assert.ok(directAttempts.every(url => url.searchParams.get('id') === deviceId && url.searchParams.get('view')));
   assert.equal(directRequests.length, 0);
-  await motorTile.locator('[data-action=focus]').click();
-  const directUrl = await directAttempt.promise;
-  assert.equal(directUrl.searchParams.get('id'), deviceId);
-  assert.ok(directUrl.searchParams.get('view'));
-  assert.equal(directRequests.length, 0);
-  await page.locator('#leave-focus').click();
+  assert.equal(await page.locator('#live-engine').inputValue(), 'go2rtc');
   await page.locator('#stop-all').click();
   await page.locator('#stop-all:disabled').waitFor();
   await page.locator('.view-settings summary').click();

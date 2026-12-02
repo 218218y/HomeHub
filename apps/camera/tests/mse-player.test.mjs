@@ -106,17 +106,22 @@ test('real frame callbacks establish playback and callbacks after disposal are i
     requestVideoFrameCallback(callback) { current = callback; return 41; },
     cancelVideoFrameCallback(id) { cancelled = id; },
   };
-  const stop = observeLiveFrames(video, () => true, () => presented++, () => assert.fail('unexpected stall'));
+  const observer = observeLiveFrames(video, () => true, () => presented++, () => assert.fail('unexpected stall'));
   try {
     assert.equal(presented, 0);
     current(100, { mediaTime: 3 });
     current(101, { mediaTime: 3 });
     current(102, { mediaTime: 4 });
     assert.equal(presented, 1);
-  } finally { stop(); }
+    observer.verify();
+    current(103, { mediaTime: 4 });
+    assert.equal(presented, 1);
+    current(104, { mediaTime: 5 });
+    assert.equal(presented, 2);
+  } finally { observer.stop(); }
   assert.equal(cancelled, 41);
-  current(103, { mediaTime: 5 });
-  assert.equal(presented, 1);
+  current(105, { mediaTime: 6 });
+  assert.equal(presented, 2);
 });
 
 

@@ -8,13 +8,17 @@ const bufferSeconds = 8;
 const liveMargin = 0.65;
 const maxLatency = 3;
 const seekInterval = 5000;
+const deviceFailures = new Set(['unsupported', 'cameraBusy', 'sessionExpired', 'cameraUnavailable', 'profileUnavailable',
+  'profileSignIn', 'timedOut', 'clipIncomplete', 'addressRecoveryPending', 'addressSettingsInvalid', 'addressSettingsUnreadable']);
 
-export function mseFailureReason(message) {
+export function mseFailureReason(message, direct = false) {
   if (typeof message !== 'string') return undefined;
+  if (direct) return deviceFailures.has(message) ? message : undefined;
   if (/^mse:\s*streams:.*\b401 Unauthorized\b/i.test(message)) return 'engineAuthorization';
   // go2rtc 1.10 also reports an incomplete Xiaomi login by the missing credential.
   if (/^mse:\s*streams:\s*xiaomi:\s*missing (?:userId or passToken|serviceToken|ssecurity)\s*$/i.test(message)) return 'engineAuthorization';
   if (/\b(?:read|write) udp\b.*(?:timeout|deadline|unreachable)/i.test(message)) return 'transport';
+  if (/\b(?:dial|read|write) tcp\b.*(?:timeout|deadline|unreachable|refused|reset)/i.test(message)) return 'connectionClosed';
   if (/codec|format/i.test(message)) return 'format';
 }
 
@@ -57,10 +61,13 @@ export function observeLiveFrames(video, visible, presented, stalled) {
       stalled(lastPresented);
     }
   }, 1000);
-  return () => {
-    stopped = true;
-    clearInterval(watchdog);
-    if (frameId !== undefined) video.cancelVideoFrameCallback?.(frameId);
+  return {
+    verify() { live = false; },
+    stop() {
+      stopped = true;
+      clearInterval(watchdog);
+      if (frameId !== undefined) video.cancelVideoFrameCallback?.(frameId);
+    },
   };
 }
 
@@ -247,7 +254,7 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
       if (typeof event.data === 'string') {
         try {
           const message = JSON.parse(event.data);
-        if (message.type === 'error') return fail(mseFailureReason(message.value) ?? 'engineError');
+        if (message.type === 'error') return fail(mseFailureReason(message.value, direct) ?? 'engineError');
           if (message.type !== 'mse' || sourceBuffer) return;
           addBuffer(message.value);
         } catch (error) {
