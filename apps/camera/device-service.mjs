@@ -57,6 +57,7 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
   const indexes = recordingCatalog();
   const archives = archiveQueue();
   const files = archiveFiles(fileURLToPath(new URL('archive-cache/', dataDirectory)));
+  let verifiedIdentities = new Map();
 
   const currentSession = (target, expected, id, owner) =>
     requireArchiveSession(sessions.get(target.group), expected, id, owner);
@@ -295,6 +296,7 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
         json({ devices, inventoryAvailable: !issue });
         return true;
       }
+      if (issue === 'unverifiedBuild') throw new DeviceError(issue, 503);
       const name = Object.keys(inventory).find(name => cameraId(name) === id);
       const target = targetFor(configured.get(name));
       if (!target || !(action === 'step' ? target.move : action === 'session' ? target.direct
@@ -313,8 +315,10 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
           await waitCamera(target.did, abort.signal);
           addressAttempts.set(target.group, Date.now());
           const { host } = JSON.parse(await runTool(target, 'locate', {}, abort.signal));
+          abort.signal.throwIfAborted();
           if (!privateAddress(host)) throw new DeviceError('addressLookupFailed');
           const currentSources = await streams();
+          abort.signal.throwIfAborted();
           const moved = host !== (target.connect || target.host);
           try {
             const updated = await applyCameraAddress(configured, currentSources, target, host, target.connect, updateSource, streams,
@@ -516,7 +520,8 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
   }
   async function streamLive(id, owner, signal, onLive) {
     try {
-      const [{ sources: configured }, inventory] = await Promise.all([cameraInventory(), streams()]);
+      const [{ sources: configured, issue }, inventory] = await Promise.all([cameraInventory(), streams()]);
+      if (issue === 'unverifiedBuild') throw new DeviceError(issue, 503);
       const name = Object.keys(inventory).find(name => cameraId(name) === id);
       const target = targetFor(configured.get(name));
       if (!target?.direct) throw new DeviceError('unsupported', 404);
@@ -530,9 +535,12 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
   }
 
   async function identities() {
-    const sources = await configuredCameras();
-    return new Map([...sources].map(([name, source]) => [name,
-      'device-' + createHash('sha256').update(JSON.stringify([source.did, source.lens])).digest('hex').slice(0, 24)]));
+    const { sources, issue } = await cameraInventory();
+    if (!issue) {
+      verifiedIdentities = new Map([...sources].map(([name, source]) => [name,
+        'device-' + createHash('sha256').update(JSON.stringify([source.did, source.lens])).digest('hex').slice(0, 24)]));
+    }
+    return verifiedIdentities;
   }
 
   async function health() {

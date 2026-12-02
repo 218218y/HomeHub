@@ -101,7 +101,7 @@ interface HealthIdentity {
 }
 
 const cameraProblems = new Set(['addressSettingsInvalid', 'addressSettingsUnreadable', 'addressRecoveryUnreadable',
-  'addressRecoveryOrphaned', 'addressRecoveryPending', 'archiveCacheCleanupPending']);
+  'addressRecoveryOrphaned', 'addressRecoveryPending', 'archiveCacheCleanupPending', 'unverifiedBuild', 'nativeDeviceUnavailable']);
 
 export function applicationHealth(component: string, identity: HealthIdentity,
   response: { ok: boolean; json: Record<string, unknown> }, engine: boolean | null): HealthObservation {

@@ -312,7 +312,7 @@ export function archiveFiles(directory, { unlinkFile = unlink } = {}) {
       failedDeletions++;
       failedDeletionBytes += removal.bytes;
     }
-    return { failedDeletions, failedDeletionBytes };
+    return { failedDeletions, failedDeletionBytes, bytes };
   }
 
   return { begin, get: key => files.get(key), read, close, health };

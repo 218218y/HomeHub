@@ -132,6 +132,12 @@ test('health distinguishes capability degradation, old observations and unknown 
     { ok: true, json: { ...payload, degradation: 'archiveCacheCleanupPending' } }, true);
   assert.equal(cleanup.reason, 'archiveCacheCleanupPending');
   assert.equal(cleanup.ready, true);
+  for (const degradation of ['unverifiedBuild', 'nativeDeviceUnavailable']) {
+    const observation = applicationHealth('camera', expected, { ok: true, json: { ...payload, degradation } }, true);
+    assert.equal(observation.reason, degradation);
+    assert.equal(observation.ready, true);
+    assert.equal(observation.degraded, true);
+  }
   assert.equal(health.describe('camera', facts, 16001).reason, 'healthStatusExpired');
   assert.equal(health.describe('camera', { ...facts, portOwnership: 'unknown' }, 2000).readiness, null);
   for (const [rows, expectedStatus] of [[[], 'degraded'], [[{ ...listener, pid: 201 }], 'conflict'],

@@ -97,10 +97,12 @@ async function serviceHealth() {
     deviceService.health(),
   ]);
   const versionMatches = engineVersion === null || go2rtc.version?.replace(/^v/, '') === engineVersion;
-  const ready = go2rtc.available && versionMatches && streamsReadable && device.available && device.manifestVerified;
+  const nativeReady = device.available && device.manifestVerified;
+  const ready = go2rtc.available && versionMatches && streamsReadable && (!preflight || nativeReady);
   const degradation = go2rtc.available && !versionMatches ? 'engineVersionMismatch' : device.addressRecoveryIssue ?? device.addressSettingsIssue ??
     (device.addressRecoveryOrphans ? 'addressRecoveryOrphaned' : device.addressRecoveryPending ? 'addressRecoveryPending' :
-      device.archiveCache.failedDeletions ? 'archiveCacheCleanupPending' : null);
+      !device.manifestVerified ? 'unverifiedBuild' : !device.available ? 'nativeDeviceUnavailable' :
+        device.archiveCache.failedDeletions ? 'archiveCacheCleanupPending' : null);
   return { service: 'camera-hub', version, processId: process.pid, ready, status: ready && !degradation ? 'ready' : 'degraded', degradation,
     go2rtc: { ...go2rtc, streamsReadable }, device, build };
 }
