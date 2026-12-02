@@ -52,3 +52,15 @@ node ./windows/archive-player/native-continuation-smoke.mjs $player $ffmpeg $fra
 ```
 
 [Transport decision and remaining gates](./transport-decision.md)
+
+## Open from Camera Hub on Windows
+
+Download the optional `homehub-archive-player-<commit>` artifact from the Windows quality run for your checkout. Extract the artifact to a directory you control. Install VideoLAN VLC 3.0.24 x64 from the official source and provide a verified FFmpeg executable and its SHA-256. The artifact includes the player host, scripts and hash manifest.
+
+```powershell
+node ./start-companion.mjs --ffmpeg $ffmpeg --ffmpeg-sha256 $ffmpegSha256
+```
+
+Keep the companion window open and copy its temporary pairing code. Open Camera Hub directly at `http://127.0.0.1:38737/cameras/`. Select an eligible HLC7 primary-lens recording at least 15 minutes old in either recordings screen, expand the experimental VLC option, paste the code and open it. The return button stops that native session and reopens the selected time in the browser. Closing the companion also cancels playback. The optional route currently supports only 1×.
+
+On an isolated Camera Hub service, `CAMERA_ARCHIVE_HLC7_EPOCHS=1` additionally enables the paired-reset trial when the existing source clock, native window and media validation flags are enabled. It applies only to companion playback. Its finite reader reports an explicit mapping between absolute source and presentation coordinates and stops on an unconfirmed backstep. The native smoke accepts `--qualify`, which returns exit code 2 unless physical frame identity is established.

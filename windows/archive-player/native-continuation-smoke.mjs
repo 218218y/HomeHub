@@ -6,7 +6,9 @@ import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { playArchive } from './archive-playback.mjs';
 
-const [host, ffmpeg, sample, output, reference] = process.argv.slice(2).map(value => resolve(value));
+const args = process.argv.slice(2);
+const qualify = args.includes('--qualify');
+const [host, ffmpeg, sample, output, reference] = args.filter(arg => arg !== '--qualify').map(value => resolve(value));
 const baseline = reference ? JSON.parse(await readFile(reference, 'utf8')).reports[0] : null;
 const media = await readFile(sample);
 assert.ok(media.length && media.length < 4 * 1024 * 1024, 'Use a small six-second synthetic fragmented MP4');
@@ -66,7 +68,9 @@ try {
   const report = { ...result, leases, requests, maxConcurrentMedia: maximum,
     inputSha256: createHash('sha256').update(media).digest('hex'), minimumPictures,
     referencePictures: baseline?.picturesDisplayed ?? null,
-    expectedFixturePictures: 150, coverageQualified: candidate.length === 3 && candidate.every(count => count >= 149) };
+    expectedFixturePictures: 150, physicalFrameIdentityObserved: false,
+    counterThresholdMet: candidate.length === 3 && candidate.every(count => count === 150),
+    coverageQualified: false };
   if (output) await writeFile(output, JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });
   assert.equal(result.failure, null);
   assert.equal(result.nativeExit, 0);
@@ -84,6 +88,7 @@ try {
     assert.equal(item.delivery.forcedRemux, false);
   }
   console.log(JSON.stringify(report));
+  if (qualify && !report.coverageQualified) process.exitCode = 2;
 } finally {
   cancelled.abort();
   server.close();

@@ -110,6 +110,7 @@ const schema = {
   runtime: { type: 'string' }, mode: { type: 'string', default: 'native' },
   transport: { type: 'string', default: 'tcp' }, before: { type: 'string' }, at: { type: 'string' },
   seconds: { type: 'string', default: '15' }, speed: { type: 'string', default: '1' },
+  'finite-window': { type: 'boolean', default: false },
   'open-end': { type: 'boolean', default: false }, stay: { type: 'boolean', default: false },
   'compare-mux': { type: 'boolean', default: false },
   'anchor-file': { type: 'string' },
@@ -128,7 +129,7 @@ async function main() {
     mode: values.mode, transport: values.transport, before: oldestBefore(values.before),
     at: values.at === undefined ? 0 : Date.parse(values.at) / 1000,
     seconds: values.mode === 'rdt' ? 0 : Number(values.seconds), speed: Number(values.speed),
-    openEnd: values['open-end'], stay: values.stay, compareMux: values['compare-mux'],
+    finiteWindow: values['finite-window'], openEnd: values['open-end'], stay: values.stay, compareMux: values['compare-mux'],
     localAnchor: values['anchor-file'] !== undefined,
   };
   if (values['private-capture-directory']) {

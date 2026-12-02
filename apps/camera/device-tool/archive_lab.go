@@ -16,22 +16,26 @@ import (
 )
 
 type archiveLabOptions struct {
-	Mode        string `json:"mode"`
-	Transport   string `json:"transport"`
-	Before      int64  `json:"before"`
-	At          int64  `json:"at"`
-	Seconds     int    `json:"seconds"`
-	Speed       int    `json:"speed"`
-	OpenEnd     bool   `json:"openEnd"`
-	Stay        bool   `json:"stay"`
-	CompareMux  bool   `json:"compareMux"`
-	LocalAnchor bool   `json:"localAnchor"`
-	Capture     string `json:"capture,omitempty"`
+	Mode         string `json:"mode"`
+	Transport    string `json:"transport"`
+	Before       int64  `json:"before"`
+	At           int64  `json:"at"`
+	Seconds      int    `json:"seconds"`
+	Speed        int    `json:"speed"`
+	FiniteWindow bool   `json:"finiteWindow,omitempty"`
+	OpenEnd      bool   `json:"openEnd"`
+	Stay         bool   `json:"stay"`
+	CompareMux   bool   `json:"compareMux"`
+	LocalAnchor  bool   `json:"localAnchor"`
+	Capture      string `json:"capture,omitempty"`
 }
 
 func (o *archiveLabOptions) valid() bool {
 	if o == nil || (o.Transport != "tcp" && o.Transport != "udp") || o.At < 0 || o.Before <= 0 ||
 		o.Before > time.Now().Add(-15*time.Minute).Unix() || o.At >= o.Before {
+		return false
+	}
+	if o.FiniteWindow && (o.Mode != "native" || o.Speed != 1 || o.OpenEnd || o.Stay) {
 		return false
 	}
 	switch o.Mode {
@@ -308,6 +312,14 @@ func runArchiveLab(parent context.Context, session *stream.Session, o archiveLab
 	end := clips[len(clips)-1].End()
 	if !o.OpenEnd {
 		end = clips[0].End()
+		if o.FiniteWindow {
+			for _, clip := range clips[1:] {
+				if end-clips[0].Start >= int64(o.Seconds+2) || clip.End()-clips[0].Start > 900 {
+					break
+				}
+				end = clip.End()
+			}
+		}
 	}
 	playing = true // Even a timed out request could have reached the camera.
 	reply, err := session.OpenArchiveDiagnostic(openCtx, clips[0].Start, end, o.Speed,

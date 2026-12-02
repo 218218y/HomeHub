@@ -46,7 +46,7 @@ export async function* recordingMedia(body, result) {
         if (headerBytes < 5) break;
         length = header.readUInt32BE(1);
         const kind = header[0];
-        if (length > maxFrame || (kind !== 77 && length > 1024)) throw streamError(result, 'oversized-frame');
+        if (length > maxFrame || (kind !== 77 && length > (kind === 65 ? 4096 : 1024))) throw streamError(result, 'oversized-frame');
         packet = Buffer.allocUnsafe(length);
         position = 0;
       }
@@ -94,6 +94,21 @@ export async function* recordingMedia(body, result) {
 
 // This validates the producer's source endpoint. It does not certify the
 // interior samples, playback clock or renderer coverage.
+export function archiveEpochs(report) {
+  if (report?.epochs === undefined) return [];
+  if (!Array.isArray(report.epochs) || !report.epochs.length || report.epochs.length > 4) return null;
+  let shift = 0, lastPresentation = -1;
+  for (const point of report.epochs) {
+    if (!Number.isSafeInteger(point?.sourceMs) || point.sourceMs < 0 || point.sourceMs > 900000 ||
+        !Number.isSafeInteger(point.presentationMs) || point.presentationMs <= lastPresentation) return null;
+    const next = point.presentationMs - point.sourceMs;
+    if (next <= shift || next > 20000 || next - shift > 5000) return null;
+    shift = next;
+    lastPresentation = point.presentationMs;
+  }
+  return report.epochs.map(({ sourceMs, presentationMs }) => ({ sourceMs, presentationMs }));
+}
+
 export function sourceCompletion(outcome, window) {
   if (outcome.terminal === 'producer-error') return 'producer-error';
   if (outcome.terminal !== 'complete' || outcome.streamError) return 'truncated';
@@ -101,15 +116,19 @@ export function sourceCompletion(outcome, window) {
   if (!report) return 'missing-receipt';
   const { start, end, offset } = window;
   const duration = (end - start) * 1000;
+  const epochs = archiveEpochs(report);
+  if (!epochs || epochs.some(point => point.sourceMs >= duration)) return 'invalid-epoch-map';
+  const finalEpoch = epochs.at(-1);
+  const shift = finalEpoch ? finalEpoch.presentationMs - finalEpoch.sourceMs : 0;
   if (report.start !== start || report.speed !== 1 ||
       report.reason !== (outcome.next === null ? 'finished' : 'continuation') ||
       !Number.isSafeInteger(report.firstMs) || report.firstMs < offset ||
       !Number.isSafeInteger(report.lastMs) || report.lastMs <= report.firstMs || report.lastMs >= duration ||
-      !Number.isSafeInteger(report.videoMs) || report.videoMs <= 0 || report.videoMs > duration + 1500) {
+      !Number.isSafeInteger(report.videoMs) || report.videoMs <= 0 || report.videoMs > duration + shift + 1500) {
     return 'invalid-coverage';
   }
   if (report.firstMs - offset > 3500 || duration - report.lastMs > 1500 ||
-      report.lastMs - report.firstMs - report.videoMs > 1500) return 'partial-coverage';
+      report.lastMs - report.firstMs - (report.videoMs - shift) > 1500) return 'partial-coverage';
   const stop = report.nativeStop;
   if (stop && (!['window-end', 'unattributed'].includes(stop.category) || !Number.isSafeInteger(stop.observedMs) ||
       stop.observedMs < duration || stop.previousMs !== report.lastMs)) return 'unexpected-source-boundary';

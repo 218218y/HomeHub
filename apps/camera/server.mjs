@@ -36,6 +36,7 @@ const assets = new Map([
   ['/assets/mse-player.js', ['mse-player.js', 'text/javascript']],
   ['/assets/live-policy.js', ['live-policy.js', 'text/javascript']],
   ['/assets/camera-tools.js', ['camera-tools.js', 'text/javascript']],
+  ['/assets/archive-native.js', ['archive-native.js', 'text/javascript']],
   ['/assets/recording-player.js', ['recording-player.js', 'text/javascript']],
   ['/assets/archive-presentation.js', ['archive-presentation.js', 'text/javascript']],
   ['/assets/archive-timeline.js', ['archive-timeline.js', 'text/javascript']],
@@ -48,7 +49,7 @@ const securityHeaders = {
   'Content-Security-Policy': [
     "default-src 'none'", "script-src 'self'", "style-src 'self'",
     "img-src 'self' data:", "font-src 'self'", "media-src 'self' blob:",
-    "connect-src 'self' ws://" + host + ':' + port, 'frame-src ' + home, "frame-ancestors 'none'",
+    "connect-src 'self' http://127.0.0.1:40945 ws://" + host + ':' + port, 'frame-src ' + home, "frame-ancestors 'none'",
     "base-uri 'none'", "form-action 'none'",
   ].join('; '),
   'Cross-Origin-Resource-Policy': 'same-origin',

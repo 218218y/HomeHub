@@ -115,7 +115,7 @@ test('producer terminal alone cannot qualify or authorize a continued window', a
 test('malformed, oversized, duplicate terminal and truncated frames retain distinct reasons', async () => {
   for (const [frames, expected] of [
     [[frame('A', '{')], 'invalid-receipt'],
-    [[frame('A', ' '.repeat(1025))], 'oversized-frame'],
+    [[frame('A', ' '.repeat(4097))], 'oversized-frame'],
     [[frame('M', 'abc'), frame('X', ''), frame('X', '')], 'data-after-terminal'],
     [[frame('M', 'abc').subarray(0, -1)], 'truncated-frame'],
   ]) {

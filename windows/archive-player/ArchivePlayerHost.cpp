@@ -615,6 +615,10 @@ Config Parse(int argc, wchar_t** argv) {
 
 int wmain(int argc, wchar_t** argv) {
     try {
+        if (argc == 2 && std::wstring_view(argv[1]) == L"--check-runtime") {
+            Vlc vlc;
+            return std::string_view(vlc.get_version()).starts_with("3.0.24 ") ? 0 : 1;
+        }
         const auto config = Parse(argc, argv);
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         const auto module = GetModuleHandleW(nullptr);

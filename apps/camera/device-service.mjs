@@ -71,7 +71,7 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
   async function readClip(target, id, owner, expected, clip, options, signal, receive, onReport) {
     const fields = { start: clip.start, duration: clip.duration, ...options };
     const consume = (kind, part, pipeSignal, openMs) => {
-      if (kind === 'A') onReport(archiveReport(part));
+      if (kind === 'A') onReport(archiveReport(part, options.epochs));
       else return receive(kind, part, pipeSignal, openMs);
     };
     if (owner) {
@@ -301,7 +301,8 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
           if (!target) return [];
           const { group, recordings, move, direct, singleSource } = target;
           const addressStatus = !pending ? 'unknown' : pending[addressKey(target)] ? 'recovering' : 'ready';
-          return [{ id: cameraId(name), group, recordings, move, direct, locate: singleSource === true, addressStatus }];
+          return [{ id: cameraId(name), group, recordings, move, direct, locate: singleSource === true, addressStatus,
+            archiveLocalPilot: direct && recordings && target.model === 'isa.camera.hlc7' && target.lens === '0' }];
         });
         json({ devices, inventoryAvailable: !issue });
         return true;
@@ -512,7 +513,7 @@ export function createDeviceService({ streams, updateSource, cameraId, send, hea
             const continuation = await readClip(target, id, owner, session, clip, {
               offset, speed, following: run?.following, ...(sourceClock && { sourceClock,
                 hlc7OpenEnded: openEnded, hlc7StayInArchive: stayInArchive, nativeWindow,
-                normalizeMedia, ...(longNative && { longNative: true }),
+                normalizeMedia, epochs: Boolean(companion && normalizeMedia && process.env.CAMERA_ARCHIVE_HLC7_EPOCHS === '1'), ...(longNative && { longNative: true }),
               }),
             },
               abort.signal, (kind, part, pipeSignal, openMs) => {

@@ -2,6 +2,7 @@ import { cameraErrors as errors, catalogNotice, checked, recordingConnection, re
 import { adjacentClip, archiveTimeline, coveringClip, localParts, localSeconds } from './archive-timeline.js';
 import { archivePresentation } from './archive-presentation.js';
 import { mount } from './runtime.js';
+import { bindNativeArchive } from './archive-native.js';
 
 export function bindMove(camera) {
   const pad = camera.pad;
@@ -114,6 +115,18 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
     },
   });
 
+  const native = bindNativeArchive(dialog, {
+    selection: () => ({ camera: camera?.layoutId, at: Math.floor(player.instant ?? selected) }),
+    beforeOpen() {
+      loading?.abort();
+      selection = undefined;
+      player.reset();
+      connection.close();
+      releaseArchiveLive(camera);
+    },
+    resume: at => seekDay(at),
+  });
+
   function resetPlayer() {
     selection = undefined;
     selected = undefined;
@@ -131,6 +144,7 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
   }
 
   function seekDay(instant) {
+    if (native.active()) return;
     if (player.seekBuffered(instant)) {
       selection = undefined;
       return;
@@ -153,6 +167,7 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
   }
 
   async function playClip(clip, offset = 0) {
+    if (native.active()) return;
     const active = camera;
     const operation = selection = {};
     selected = clip.start;
@@ -316,6 +331,7 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
   }
 
   async function loadDay(day, recheck = false, eventDirection = 0, destination) {
+    if (native.active()) return;
     loading?.abort();
     resetPlayer();
     rail.hide();
@@ -371,6 +387,7 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
   function close() {
     if (!camera) return;
     const previous = camera;
+    native.close();
     camera = undefined;
     loading?.abort();
     loading = undefined;
@@ -426,6 +443,7 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
       if (camera) return;
       if (document.fullscreenElement) await document.exitFullscreen();
       camera = next;
+      native.enable(next.features.archiveLocalPilot === true);
       cameraName.textContent = next.name;
       days = [];
       dayClips = [];

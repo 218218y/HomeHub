@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/hex"
 	"testing"
+	"time"
 
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/stream"
 )
@@ -102,5 +104,50 @@ func TestEpochReplayRequiresPairedContinuousClockStepsAndAnIDR(t *testing.T) {
 	r.pendingAudioBackstep = 0
 	if r.pairedReset(&idr) {
 		t.Fatal("video regression alone cannot establish a paired epoch")
+	}
+}
+
+func TestNativeEpochContinuesBothTracksWithAbsoluteSourceMap(t *testing.T) {
+	parameters, err := hex.DecodeString(
+		"0000000140010c01ffff01600000030090000003000003003fba0240" +
+			"0000000142010101600000030090000003000003003fa005020171f2e5ba4a4c2f016808000003000800000300a040" +
+			"000000014401c073c189")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const origin = epochMillis + 10000
+	video := func(pts int64, seq uint32) *stream.Frame {
+		return &stream.Frame{Kind: stream.KindVideo, Codec: stream.CodecH265, Sequence: seq, PTS: origin + pts,
+			Keyframe: true, Data: append(bytes.Clone(parameters), 0, 0, 1, 19<<1, 1, 0x80)}
+	}
+	audio := func(pts int64, seq uint32) *stream.Frame {
+		return &stream.Frame{Kind: stream.KindAudio, Codec: stream.CodecPCMA, Sequence: seq, PTS: origin + pts,
+			SampleRate: 8000, Data: make([]byte, 320)}
+	}
+	for name, tail := range map[string][]*stream.Frame{
+		"audio-first": {audio(21521, 3), video(21548, 3)},
+		"video-first": {video(21548, 3), audio(21521, 3)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRecording(1, origin/1000, 60, 0, 0)
+			r.epochs = &archiveNativeEpochs{}
+			defer r.epochs.clear()
+			r.mux.nativeWindow = true
+			r.mux.source = &sourceArchiveMux{normalizeFLAC: true, audioAccount: &archiveAudioAccounting{}}
+			out := &archiveFragments{}
+			frames := append([]*stream.Frame{video(23408, 1), audio(23409, 1), video(23458, 2), audio(23449, 2)}, tail...)
+			for i, frame := range frames {
+				if r.acceptWithEpoch(out, frame, time.UnixMilli(int64(i*5))) {
+					t.Fatalf("valid paired epoch rejected at %d: %+v", i, r.nativeStop)
+				}
+			}
+			r.mux.source.finish(out, 1, &r.mux.videoTiming)
+			if len(r.epochs.points) != 1 || r.epochs.points[0].SourceMs != 21548 ||
+				r.epochs.points[0].PresentationMs < 23508 || r.lastWire.pts != origin+21548 ||
+				r.mux.videoTiming.Samples != 3 || r.mux.audioTiming.Samples != 3 {
+				t.Fatalf("missing video or audio or invalid mapping: %+v, video=%+v audio=%+v",
+					r.epochs.points, r.mux.videoTiming, r.mux.audioTiming)
+			}
+		})
 	}
 }

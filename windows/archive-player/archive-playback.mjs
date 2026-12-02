@@ -3,7 +3,7 @@ import { performance } from 'node:perf_hooks';
 import { Readable } from 'node:stream';
 import { finished, pipeline } from 'node:stream/promises';
 import { loopbackMedia } from './loopback-media.mjs';
-import { nextRecording, openRecordingSession, sourceCompletion } from './recording-source.mjs';
+import { archiveEpochs, nextRecording, openRecordingSession, sourceCompletion } from './recording-source.mjs';
 
 function workerExit(child) {
   return new Promise(resolve => {
@@ -162,9 +162,18 @@ export async function playArchive(options) {
         delivery.streamError = outcome.streamError ?? null;
         delivery.sourceFirstMs = outcome.receipt?.firstMs ?? null;
         delivery.sourceLastMs = outcome.receipt?.lastMs ?? null;
+        delivery.epochs = archiveEpochs(outcome.receipt);
+        const audio = outcome.receipt?.audioAccounting;
+        if (audio) {
+          const fields = ['rate', 'inputSamples', 'writtenSamples', 'beforeOriginSamples', 'invalidClockSamples',
+            'overlapDroppedSamples', 'overlapTicks', 'quantizedShiftTicks', 'gapTicks', 'encodeFailureSamples'];
+          if (fields.every(key => Number.isSafeInteger(audio[key]) && audio[key] >= 0)) {
+            delivery.audioAccounting = Object.fromEntries(fields.map(key => [key, audio[key]]));
+          }
+        }
         const boundary = outcome.receipt?.nativeStop;
         delivery.sourceBoundary = boundary && ['parameter-change', 'codec-change', 'unattributed', 'clock-backstep',
-          'window-end', 'co-timed-budget', 'video-silence', 'window-deadline', 'bridge-disconnected'].includes(boundary.category) &&
+          'window-end', 'unconfirmed-epoch', 'co-timed-budget', 'video-silence', 'window-deadline', 'bridge-disconnected'].includes(boundary.category) &&
           Number.isSafeInteger(boundary.previousMs) && Number.isSafeInteger(boundary.observedMs)
           ? { category: boundary.category, previousMs: boundary.previousMs, observedMs: boundary.observedMs } : null;
         const drops = outcome.receipt?.audioStageDrops;

@@ -77,8 +77,18 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --check ./windows/archive-player/native-continuation-smoke.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node --test ./windows/archive-player/recording-source.test.mjs
+          node --test ./windows/archive-player/recording-source.test.mjs ./windows/archive-player/archive-broker.test.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Stage the optional local archive companion
+        run: |
+          $output = New-Item -ItemType Directory "$env:RUNNER_TEMP/archive-player-distribution"
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP/archive-player/ArchivePlayerHost.exe","$env:RUNNER_TEMP/archive-player/archive-player.json" -Destination $output.FullName
+          Copy-Item -LiteralPath 'windows/archive-player/start-companion.mjs','windows/archive-player/archive-broker.mjs','windows/archive-player/archive-playback.mjs','windows/archive-player/loopback-media.mjs','windows/archive-player/recording-source.mjs','windows/archive-player/README.md' -Destination $output.FullName
+      - uses: actions/upload-artifact@v4
+        with:
+          name: homehub-archive-player-${{ github.sha }}
+          if-no-files-found: error
+          path: ${{ runner.temp }}/archive-player-distribution
       - name: Lighting, Switcher and Camera browser contracts
         run: |
           npm.cmd --prefix apps/dreame ci --ignore-scripts --no-audit --no-fund

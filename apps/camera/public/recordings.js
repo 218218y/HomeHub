@@ -3,6 +3,7 @@ import { adjacentClip, archiveTimeline, localInstants, localParts, localSeconds 
 import { claimArchive } from './archive-presence.js';
 import { archivePresentation } from './archive-presentation.js';
 import { mount } from './runtime.js';
+import { bindNativeArchive } from './archive-native.js';
 
 const element = selector => document.querySelector(selector);
 const camera = element('#review-camera');
@@ -20,6 +21,7 @@ let editedTime = false;
 const connection = recordingConnection(claimArchive);
 let directCameras = new Map();
 let dayData;
+let nativeCameras = new Map();
 let gapDestination;
 
 const presentation = archivePresentation(element('.review-video'));
@@ -54,6 +56,12 @@ const player = recordingPlayer({
       message.textContent = 'הקטע הסתיים. יש פער עד ההקלטה הבאה.';
     } else if (dayData?.days?.some(day => day > dayData.date)) void showAt(end);
   },
+});
+
+const native = bindNativeArchive(document, {
+  selection: () => ({ camera: nativeCameras.get(camera.value), at: Math.floor(player.instant ?? instant) }),
+  beforeOpen() { request?.abort(); player.reset(); connection.close(); },
+  resume: at => void showAt(at),
 });
 
 function offerNext(at, from) {
@@ -115,6 +123,7 @@ function seek(at) {
 }
 
 async function showAt(value) {
+  if (native.active()) return;
   setInstant(Math.floor(value));
   const requested = instant;
   const id = camera.value;
@@ -199,16 +208,18 @@ for (const input of [date, time]) input.addEventListener('input', () => {
   if (!ambiguous) occurrence.value = '0';
 });
 occurrence.addEventListener('change', () => { editedTime = true; });
-camera.addEventListener('change', () => {
+camera.addEventListener('change', async () => {
+  await native.close();
   const requested = editedTime ? requestedInstant() : undefined;
   const at = requested > 0 && requested <= 0xffffffff ? requested : player.instant ?? instant;
   player.reset();
   rail.hide();
   dayData = undefined;
+  native.enable(nativeCameras.has(camera.value));
   available.hidden = true;
   void showAt(at);
 });
-window.addEventListener('pagehide', () => { presentation.close(); request?.abort(); player.reset(); connection.close(); });
+window.addEventListener('pagehide', () => { native.close(); presentation.close(); request?.abort(); player.reset(); connection.close(); });
 
 async function load() {
   try {
@@ -222,6 +233,8 @@ async function load() {
     const supported = new Set(capabilities.devices.filter(item => item.recordings).map(item => item.id));
     directCameras = new Map(capabilities.devices.filter(item => item.direct).map(item => [item.id, item.group]));
     const items = catalog.cameras.filter(item => supported.has(item.id));
+    const pilot = new Set(capabilities.devices.filter(item => item.archiveLocalPilot === true).map(item => item.id));
+    nativeCameras = new Map(items.filter(item => pilot.has(item.id)).map(item => [item.id, item.layoutId]));
     const groups = new Map();
     for (const item of items) {
       const option = new Option(item.alias || item.name.replaceAll('_', ' '), item.id);
@@ -239,6 +252,7 @@ async function load() {
     if (!camera.options.length) { message.textContent = 'אין מצלמות זמינות עם גישה לכרטיס זיכרון.'; return; }
     const query = new URLSearchParams(location.search);
     if (supported.has(query.get('camera'))) camera.value = query.get('camera');
+    native.enable(nativeCameras.has(camera.value));
     const stored = Number(query.get('at'));
     const requested = Number.isSafeInteger(stored) && stored > 0 && stored <= 0xffffffff ? stored : undefined;
     setInstant(requested ?? Math.floor(Date.now() / 1000));

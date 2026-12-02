@@ -37,6 +37,7 @@ type sessionCommand struct {
 	HLC7StayInArchive bool              `json:"hlc7StayInArchive,omitempty"`
 	NativeWindow      bool              `json:"nativeWindow,omitempty"`
 	LongNative        bool              `json:"longNative,omitempty"`
+	Epochs            bool              `json:"epochs,omitempty"`
 	NormalizeMedia    bool              `json:"normalizeMedia,omitempty"`
 	SourceClock       bool              `json:"sourceClock,omitempty"`
 	ID                uint32            `json:"id"`
@@ -343,6 +344,7 @@ type sessionRecording struct {
 	fastTail     int64
 	audioSeen    bool
 	nativeStop   *archiveNativeStop
+	epochs       *archiveNativeEpochs
 }
 
 type archiveNativeStop struct {
@@ -369,6 +371,8 @@ type archiveReport struct {
 	Reason          string                  `json:"reason"`
 	Timing          archiveMediaTiming      `json:"timing"`
 	NativeStop      *archiveNativeStop      `json:"nativeStop,omitempty"`
+	Epochs          []archiveEpochPoint     `json:"epochs,omitempty"`
+	AudioAccounting *archiveAudioAccounting `json:"audioAccounting,omitempty"`
 	AudioStageDrops *archiveAudioStageDrops `json:"audioStageDrops,omitempty"`
 }
 
@@ -377,7 +381,7 @@ func (r *sessionRecording) report(out mediaOutput, reason string) {
 		return
 	}
 	report := archiveReport{
-		Start: r.origin / 1000, FirstMs: r.mux.firstVideo, LastMs: r.mux.previous,
+		Start: r.origin / 1000, FirstMs: r.mux.firstVideo, LastMs: r.mux.previous - r.presentationShift(),
 		VideoMs: r.mux.videoTime / 90, MaxGapMs: r.mux.maxVideoGap, AudioSeen: r.audioSeen,
 		Speed: max(1, r.mux.fast.rate), Reason: reason,
 		NativeStop:      r.nativeStop,
@@ -392,6 +396,10 @@ func (r *sessionRecording) report(out mediaOutput, reason string) {
 		SegmentShiftMs: r.shiftedMs, IndexedMs: r.indexedMs, AckMs: r.ackMs,
 	}
 	if source := r.mux.source; source != nil {
+		if r.epochs != nil {
+			report.Epochs = r.epochs.points
+			report.AudioAccounting = source.audioAccount
+		}
 		report.VideoMs = uint32(source.videoTicks / 90)
 		report.Timing.Source = &archiveSourceTiming{Absolute: source.absolute, VideoGaps: source.videoGaps, LateVideo: source.lateVideo,
 			AudioDrops: source.audioDrops, TailEstimated: true}
@@ -524,10 +532,10 @@ func (r *sessionRecording) accept(out mediaOutput, frame *stream.Frame) (boundar
 				r.mux.source.audioDrops++
 				return false
 			}
-			r.mux.audio(out, r.id, frame, pts+r.clock.begin-r.origin)
+			r.mux.audio(out, r.id, frame, pts+r.clock.begin-r.origin+r.presentationShift())
 			if r.mux.audioCodec != nil && len(r.queued) > 0 {
 				r.flushVideo(out)
-				r.mux.audio(out, r.id, frame, pts+r.clock.begin-r.origin)
+				r.mux.audio(out, r.id, frame, pts+r.clock.begin-r.origin+r.presentationShift())
 			}
 		}
 		return false
@@ -569,7 +577,7 @@ func (r *sessionRecording) accept(out mediaOutput, frame *stream.Frame) (boundar
 		r.nativeBoundary("codec-change", r.latestVideoPTS(), pts)
 		return true
 	}
-	previous := r.latestVideoPTS()
+	previous := r.latestVideoPTS() - r.presentationShift()
 	if r.mux.videoCodec != nil || len(r.queued) > 0 {
 		if !belongs || pts+1000 < previous {
 			if next, ok := r.advance(frame, previous); ok {
@@ -613,7 +621,7 @@ func (r *sessionRecording) accept(out mediaOutput, frame *stream.Frame) (boundar
 	r.lastWire = positionOf(frame)
 	r.lastVideoAt = time.Now()
 	if r.mux.videoCodec != nil {
-		r.mux.feed(out, r.id, frame, pts)
+		r.mux.feed(out, r.id, frame, pts+r.presentationShift())
 		return false
 	}
 	if len(r.queued) == 0 {
@@ -806,6 +814,9 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 	finish := func(failure string, next int64) {
 		id := playing.id
 		finished := playing
+		if finished.epochs != nil {
+			finished.epochs.clear()
+		}
 		if playing.lastWire.valid {
 			outgoing = playing.lastWire
 		}
@@ -837,10 +848,10 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 		}
 	}
 	finishRecording := func() {
-		if playing.mux.previous < playing.segmentEnd()-max(1500, playing.fastTail) {
+		if playing.mux.previous-playing.presentationShift() < playing.segmentEnd()-max(1500, playing.fastTail) {
 			// The HLC7 can omit the tail of a segment when reading the
 			// card. Restart the next indexed file on the existing session.
-			if playing.nextClip > 0 && playing.mux.previous >= playing.segmentEnd()-8000 {
+			if playing.nextClip > 0 && playing.mux.previous-playing.presentationShift() >= playing.segmentEnd()-8000 {
 				finish("", playing.nextClip)
 				return
 			}
@@ -913,6 +924,10 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 				current.native.long = cmd.LongNative
 				if current.mux.source != nil && cmd.NormalizeMedia && len(current.native.following) > 0 {
 					current.mux.source.normalizeFLAC, current.mux.source.keepCoTimed = true, true
+					if cmd.Epochs {
+						current.epochs = &archiveNativeEpochs{}
+						current.mux.source.audioAccount = &archiveAudioAccounting{}
+					}
 				}
 			}
 		} else {
@@ -931,6 +946,9 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 			outgoing = playing.lastWire
 			priorClip = playing.lastWire.pts
 		}
+		if playing != nil && playing.epochs != nil {
+			playing.epochs.clear()
+		}
 		playing = nil
 		cancelPending = time.Now().Add(500 * time.Millisecond)
 		w.send(packetError, id, []byte("cameraCancelled"))
@@ -939,7 +957,14 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 	timer := time.NewTicker(125 * time.Millisecond)
 	defer timer.Stop()
 	for {
+		var epochTimeout <-chan time.Time
+		if playing != nil && playing.epochs != nil && playing.epochs.timer != nil {
+			epochTimeout = playing.epochs.timer.C
+		}
 		select {
+		case <-epochTimeout:
+			playing.rejectEpoch()
+			finish("clipIncomplete", 0)
 		case <-lifetime.Done():
 			session.ClosePlayback(playing != nil || !cancelPending.IsZero())
 			return
@@ -1054,7 +1079,7 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 				_ = resume()
 			}
 			if playing != nil && playing.mux.videoCodec != nil && playing.nextClip > 0 &&
-				playing.mux.previous >= playing.segmentEnd()-8000 &&
+				playing.mux.previous-playing.presentationShift() >= playing.segmentEnd()-8000 &&
 				!playing.lastVideoAt.IsZero() && time.Since(playing.lastVideoAt) >= 3500*time.Millisecond {
 				finishRecording()
 				continue
@@ -1141,8 +1166,12 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 				continue
 			}
 			started := playing.mux.videoCodec != nil
-			if playing.accept(w, frame) {
-				finishRecording()
+			if playing.acceptWithEpoch(w, frame, time.Now()) {
+				if playing.nativeStop != nil && playing.nativeStop.Category == "unconfirmed-epoch" {
+					finish("clipIncomplete", 0)
+				} else {
+					finishRecording()
+				}
 			} else if !started && playing.mux.videoCodec != nil {
 				playing.expires = time.Now().Add(time.Duration(playing.runEnd-playing.origin+10000) * time.Millisecond)
 			}

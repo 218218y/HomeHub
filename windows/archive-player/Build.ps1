@@ -62,6 +62,8 @@ try {
         'shell32.lib', 'ole32.lib', 'uuid.lib', 'psapi.lib', 'wintrust.lib', 'crypt32.lib')
     & cl.exe @arguments
     if ($LASTEXITCODE) { throw 'Could not build the LibVLC archive player.' }
+    $manifest = [ordered]@{ version=1; libVlc="3.0.24"; sha256=(Get-FileHash -LiteralPath $binary).Hash.ToLowerInvariant() }
+    [IO.File]::WriteAllText((Join-Path $output "archive-player.json"), ($manifest | ConvertTo-Json -Compress))
     Write-Output $binary
 } finally {
     foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }

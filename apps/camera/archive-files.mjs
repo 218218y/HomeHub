@@ -34,9 +34,9 @@ function validMediaTiming(timing) {
     (timing.ackMs === null || Number.isInteger(timing.ackMs) && timing.ackMs > 0 && timing.ackMs <= 900000);
 }
 
-export function archiveReport(bytes) {
+export function archiveReport(bytes, extended = false) {
   try {
-    if (bytes.length > 1024) return null;
+    if (bytes.length > (extended ? 4096 : 1024)) return null;
     const report = JSON.parse(bytes);
     if (!['start', 'firstMs', 'lastMs', 'videoMs', 'maxGapMs'].every(key =>
       Number.isSafeInteger(report[key]) && report[key] >= 0) ||
