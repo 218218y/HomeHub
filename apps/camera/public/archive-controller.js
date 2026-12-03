@@ -341,8 +341,23 @@ export function archiveController(workspace, {
     }
   }
 
+  function suspendForNative(at) {
+    const target = camera;
+    const resumeAt = player.presentedInstant ?? at;
+    const clip = boundedClip;
+    const intent = player.intent;
+    stop({ keepCatalog: true });
+    const revision = playbackRevision;
+    return (recoveryAt = resumeAt) => {
+      if (camera !== target || playbackRevision !== revision) return;
+      player.intent = intent;
+      void seek(recoveryAt, { clip: clip && recoveryAt >= clip.start && recoveryAt < clip.start + clip.duration ? clip : undefined,
+        force: true, restoring: true });
+    };
+  }
+
   return {
-    presentation, seek, load, stop, release,
+    presentation, seek, load, stop, release, suspendForNative,
     setCamera(target) { if (camera?.id !== target?.id) { stop(); camera = target; } },
     selectClip(clip, at = clip.start) {
       selectionRevision++;

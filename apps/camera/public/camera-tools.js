@@ -100,13 +100,13 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
   let browseGeneration = 0;
   const native = bindNativeArchive(dialog, {
     selection: () => ({ camera: camera?.layoutId, at: Math.floor(archive.instant ?? selected) }),
-    beforeOpen() {
+    beforeOpen(at) {
       browseGeneration++;
-      archive.stop();
+      const restore = archive.suspendForNative(at);
       setArchiveCamera(camera);
       releaseArchiveLive(camera);
+      return restore;
     },
-    resume: at => void archive.seek(at),
   });
 
   function closeCalendar() {

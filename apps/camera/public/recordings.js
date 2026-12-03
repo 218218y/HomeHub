@@ -52,8 +52,7 @@ const archive = archiveController(element('.review-video'), {
 
 const native = bindNativeArchive(document, {
   selection: () => ({ camera: cameras.get(camera.value)?.layoutId, at: Math.floor(archive.instant ?? instant) }),
-  beforeOpen: () => archive.stop(),
-  resume: at => void archive.seek(at),
+  beforeOpen: at => archive.suspendForNative(at),
 });
 
 function showHours(day, clips, selected) {

@@ -66,3 +66,53 @@ test('a recovery time is available only to the authenticated owner of the failed
     assert.equal((await request('/status?id=' + id, 'a'.repeat(48))).status, 403);
   } finally { await broker.stop(); }
 });
+
+test('a lost open reply can be cancelled by operation without launching or stopping another reader', async () => {
+  const secret = 'c'.repeat(48);
+  const camera = 'device-' + 'e'.repeat(24);
+  const at = 1750000000;
+  const first = '1'.repeat(32), second = '2'.repeat(32);
+  const cleanup = Promise.withResolvers();
+  const stopped = Promise.withResolvers();
+  let launches = 0;
+  const broker = archiveBroker({ secret, allowedCamera: async () => true,
+    async launch({ signal }) {
+      launches++;
+      await once(signal, 'abort');
+      stopped.resolve();
+      await cleanup.promise;
+      return { reports: [], nativeExit: 0 };
+    },
+  });
+  broker.server.listen(0, '127.0.0.1');
+  await once(broker.server, 'listening');
+  const url = 'http://127.0.0.1:' + broker.server.address().port;
+  const post = (path, body) => fetch(url + path, { method: 'POST',
+    headers: { Origin: cameraOrigin, 'X-HomeHub-Archive-Pair': secret, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  try {
+    assert.equal((await post('/stop', { operation: second })).status, 200);
+    assert.equal((await post('/open', { camera, at, operation: second })).status, 409);
+    assert.equal(launches, 0);
+
+    const request = { camera, at, operation: first };
+    const response = await post('/open', request);
+    assert.equal(response.status, 202);
+    await response.body.cancel(); // The browser loses the reply holding the player ID.
+    const retried = await post('/open', request);
+    assert.equal(retried.status, 202);
+    assert.equal(launches, 1);
+    assert.equal((await post('/open', { ...request, at: at + 1 })).status, 409);
+    assert.equal((await post('/stop', { operation: second })).status, 200);
+
+    let acknowledged = false;
+    const cancellation = post('/stop', { operation: first }).then(reply => { acknowledged = true; return reply; });
+    await stopped.promise;
+    assert.equal(acknowledged, false);
+    cleanup.resolve();
+    assert.equal((await cancellation).status, 200);
+    assert.equal((await post('/open', request)).status, 409);
+    assert.equal(launches, 1);
+  } finally { cleanup.resolve(); await broker.stop(); }
+});

@@ -5,6 +5,8 @@ export const brokerPort = 40945;
 export const cameraOrigin = 'http://127.0.0.1:38737';
 const cameraId = /^device-[a-f0-9]{24}$/;
 const ticket = /^[a-f0-9]{48}$/;
+const operationId = /^[a-f0-9]{32}$/;
+const operationLifetime = 120000;
 const finishStates = new Map([
   ['source-and-player-ended', 'ended'],
   ['window-closed', 'closed'],
@@ -14,6 +16,17 @@ const finishStates = new Map([
 export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCamera, now = Date.now }) {
   if (!ticket.test(secret)) throw new Error('Missing local pairing key');
   let current;
+  const operations = new Map();
+  const active = session => ['opening', 'opened'].includes(session?.state);
+  function remember(id, entry) {
+    const time = performance.now();
+    for (const [key, prior] of operations) {
+      if (!active(prior.session) && time - prior.touched > operationLifetime) operations.delete(key);
+    }
+    if (operations.size >= 64) return false;
+    operations.set(id, { ...entry, touched: time });
+    return true;
+  }
   const server = createServer({ maxHeaderSize: 4096, requestTimeout: 5000 }, async (req, res) => {
     const host = '127.0.0.1:' + server.address()?.port;
     if (req.headers.host !== host || req.headers.origin !== origin) return respond(res, 403);
@@ -32,6 +45,8 @@ export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCa
       if (heartbeat) {
         if (current?.id !== heartbeat[1]) return respond(res, 200, { state: 'ended', pilot: true });
         current.touched = performance.now();
+      } else if (req.url === '/status?handoff=1') {
+        return respond(res, 200, { state: current?.state ?? 'ready', handoff: 1 });
       } else if (req.url !== '/status') return respond(res, 404);
       return respond(res, 200, { state: current?.state ?? 'ready', pilot: true,
         ...(heartbeat && Number.isSafeInteger(current?.recoveryAt) && { recoveryAt: current.recoveryAt }) });
@@ -50,21 +65,44 @@ export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCa
       }
       const body = JSON.parse(Buffer.concat(chunks));
       if (req.url === '/stop') {
-        if (Object.keys(body ?? {}).length !== 1 || !current || body?.id !== current.id) return respond(res, 404);
-        current.stop.abort();
-        await current.done;
+        if (Object.keys(body ?? {}).length !== 1) return respond(res, 404);
+        let target;
+        if (typeof body?.operation === 'string' && operationId.test(body.operation)) {
+          const entry = operations.get(body.operation);
+          if (!entry) {
+            if (!remember(body.operation, { cancelled: true })) return respond(res, 503);
+          } else {
+            entry.cancelled = true;
+            entry.touched = performance.now();
+            target = entry.session;
+          }
+        } else {
+          if (!current || body?.id !== current.id) return respond(res, 404);
+          target = current;
+        }
+        target?.stop.abort();
+        await target?.done;
         return respond(res, 200, { state: 'ready' });
       }
-      const { camera, at } = body ?? {};
-      if (Object.keys(body ?? {}).length !== 2 || typeof camera !== 'string' || !cameraId.test(camera) ||
+      const { camera, at, operation } = body ?? {};
+      if (Object.keys(body ?? {}).length !== (operation === undefined ? 2 : 3) ||
+          (operation !== undefined && (typeof operation !== 'string' || !operationId.test(operation))) ||
+          typeof camera !== 'string' || !cameraId.test(camera) ||
           !Number.isSafeInteger(at) || at < 1577836800 || at * 1000 > now() - 15 * 60000) return respond(res, 400);
-      if (current && ['opening', 'opened'].includes(current.state)) return respond(res, 409);
+      const prior = operations.get(operation);
+      if (prior) {
+        if (prior.cancelled || prior.camera !== camera || prior.at !== at || prior.session !== current ||
+            prior.session.stop.signal.aborted) return respond(res, 409);
+        return respond(res, 202, { id: prior.session.id });
+      }
+      if (active(current)) return respond(res, 409);
       const session = { id: randomBytes(16).toString('hex'), state: 'opening', touched: performance.now(), stop: new AbortController() };
+      if (operation !== undefined && !remember(operation, { camera, at, session })) return respond(res, 503);
       current = session;
       session.done = (async () => {
         try {
           if (!await allowedCamera(camera, session.stop.signal)) {
-            session.state = 'error';
+            session.state = session.stop.signal.aborted ? 'closed' : 'open-failed';
             return;
           }
           session.stop.signal.throwIfAborted();
@@ -79,7 +117,10 @@ export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCa
             session.recoveryAt = result.recoveryAt;
           }
         } catch {
-          session.state = session.stop.signal.aborted ? 'closed' : 'error';
+          session.state = session.stop.signal.aborted ? 'closed' : 'open-failed';
+        } finally {
+          const entry = operations.get(operation);
+          if (entry) entry.touched = performance.now();
         }
       })();
       return respond(res, 202, { id: session.id });
