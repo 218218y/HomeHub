@@ -131,6 +131,9 @@ func TestProtectedInventorySurvivesWithoutYamlAndRejectsCrossTargetUse(t *testin
 	if len(inventory) != 3 || inventory["main"].XiaomiRecord != record || !inventory["main"].Unprojected {
 		t.Fatal("the account did not yield the same stable native inventory without YAML")
 	}
+	if !inventory["main"].SharedPeer || !inventory["peer"].SharedPeer {
+		t.Fatal("a protected pair should be eligible without a go2rtc configuration")
+	}
 	req := request{DID: primary.DID, Host: primary.Host, Model: primary.Model, Lens: "0", XiaomiRecord: record}
 	if profile, ok := reopened.lookup(req); !ok || profile != account.profile() {
 		t.Fatal("the protected record did not bind to the enrolled camera")

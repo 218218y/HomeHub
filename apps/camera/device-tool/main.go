@@ -48,6 +48,7 @@ type inventoryEntry struct {
 	XiaomiAccount string `json:"xiaomiAccount,omitempty"`
 	Unprojected   bool   `json:"unprojected,omitempty"`
 	Missing       bool   `json:"missing,omitempty"`
+	SharedPeer    bool   `json:"sharedPeer,omitempty"`
 }
 
 func supportsRecordings(model, lens string) bool {
@@ -94,7 +95,14 @@ func readInventory(config string) (map[string]inventoryEntry, error) {
 func inventoryEntries(setup configprofile.Config, vault xiaomiVault) map[string]inventoryEntry {
 	result := make(map[string]inventoryEntry)
 	for name, camera := range setup.Inventory() {
-		result[name] = cameraCapabilities(camera)
+		entry := cameraCapabilities(camera)
+		if camera.Model == dualLabModel {
+			req := request{DID: camera.DID, Model: camera.Model, Host: camera.Host, Lens: camera.Lens}
+			if profile, ok := profileInSources(setup, setup.Streams[name], req); ok {
+				entry.SharedPeer = configuredDualPair(setup, req, profile)
+			}
+		}
+		result[name] = entry
 	}
 	for _, account := range vault.Accounts {
 		for name, channel := range account.Channels {
@@ -108,6 +116,15 @@ func inventoryEntries(setup configprofile.Config, vault xiaomiVault) map[string]
 			entry.Unprojected = !exists
 			entry.XiaomiRecord = xiaomiRecord(account.User, account.Region, name, channel.Camera)
 			entry.XiaomiAccount = account.id()
+			if channel.Model == dualLabModel {
+				for _, peer := range account.Channels {
+					if peer.DID == channel.DID && peer.Model == channel.Model && peer.Host == channel.Host &&
+						peer.Lens == otherDualLens(channel.Lens) {
+						entry.SharedPeer = true
+						break
+					}
+				}
+			}
 			result[name] = entry
 		}
 	}
