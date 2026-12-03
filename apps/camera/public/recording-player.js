@@ -1,3 +1,4 @@
+import { archiveBoundary } from './archive-coverage.js';
 import { attachZoom } from './video-zoom.js';
 import { mount } from './runtime.js';
 
@@ -26,7 +27,7 @@ export const cameraErrors = {
 };
 
 export function catalogNotice(data) {
-  if (data.catalogStatus === 'stale') return 'הרענון נכשל. מוצגת רשימת ההקלטות השמורה. אפשר לנסות שוב.';
+  if (data.catalogStatus === 'stale') return 'מוצגת רשימת הקלטות שמורה. ניתן לרענן אותה מהכרטיס.';
   if (data.catalogStatus === 'partial') return 'המצלמה החזירה רשימת הקלטות חלקית. אפשר לנסות לרענן.';
   return '';
 }
@@ -213,7 +214,7 @@ function identicalInit(previous, incoming) {
   return previous?.length === incoming.length && previous.every((value, index) => value === incoming[index]);
 }
 
-export function recordingPlayer({ screen, controls, status, onSeek, onPosition = () => {}, onEnded = () => false, onFrame = () => {} }) {
+export function recordingPlayer({ screen, controls, status, onSeek, onPosition = () => {}, onEnded = () => false, onFrame = () => {}, onFailure = () => {} }) {
   const video = screen.querySelector('video');
   const placeholder = screen.querySelector('.archive-placeholder');
   const playPause = controls.querySelector('.recording-play');
@@ -347,6 +348,14 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       playVideo();
       return;
     }
+  }
+
+  function rejectUncoveredSeek() {
+    // MSE can finish an append before the video element has processed metadata.
+    if (!streamFinished || pendingSeek === undefined || video.readyState < HTMLMediaElement.HAVE_METADATA ||
+        !video.buffered.length || request?.signal.aborted) return;
+    status.textContent = 'נקודת הזמן שבחרת נמצאת מעבר לחלק שהתקבל.';
+    onFailure(status.textContent);
   }
 
   function reset(keepZoom = false) {
@@ -548,9 +557,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
             objectUrl = URL.createObjectURL(file);
             diagnostic?.('source', { speed: mediaSpeed });
             video.src = objectUrl;
-            if (continuous && framed && completion.terminal === 'complete') {
-              completed = { verifiedEnd: windowEnd };
-            }
+            if (continuous) completed = archiveBoundary(batch, windowEnd, offset, completion);
             break;
           }
           const Source = window.MediaSource || window.ManagedMediaSource;
@@ -651,20 +658,12 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
             report.firstMs > (initial ? offset : 0) * 1000 + 1500)) {
           status.textContent = 'המצלמה העבירה קטע חלקי או עם פערים.';
         }
-        if (continuous && completion.terminal === 'complete') {
-          const candidate = completion.next ?? windowEnd;
-          if (candidate <= batch.start || candidate > windowEnd) throw new Error(cameraErrors.clipIncomplete);
-          const coveredUntil = batch.start + report?.lastMs / 1000;
-          const missingTail = report?.speed === 1 && Number.isFinite(coveredUntil) && coveredUntil < candidate - 1.5;
-          if (missingTail) completed = { gapStart: coveredUntil, nextCandidate: candidate };
-          else if (candidate === windowEnd) completed = { verifiedEnd: windowEnd };
-          else throw new Error(cameraErrors.clipIncomplete);
-        }
+        if (continuous) completed = archiveBoundary(batch, windowEnd, initial ? offset : 0, completion);
         previousFetchMs = performance.now() - started;
         const decision = nextWindow(nextHeader, windowEnd, completion, batch, batchOffset);
         diagnostic?.('terminal', { reason: completion.terminal ?? 'unframed' });
         diagnostic?.('window', { reason: decision.next && !init ? 'init-missing-or-too-large' : decision.reason });
-        if (!decision.next || !init) break;
+        if (!completed?.verifiedEnd || !decision.next || !init) break;
         diagnostic?.('bytes', { bytes: completion.bytes ?? 0 });
         completion = undefined;
         while (decision.next.progressive &&
@@ -681,7 +680,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       if (source?.readyState === 'open') source.endOfStream();
       applySeek();
       playVideo();
-      if (pendingSeek !== undefined && source) status.textContent = 'נקודת הזמן שבחרת נמצאת מעבר לחלק שהתקבל.';
+      rejectUncoveredSeek();
     } catch (error) {
       if (request !== controller) return;
       diagnostic?.('terminal', { reason: completion?.terminal ?? (error.name === 'TimeoutError' ? 'timeout' : 'interrupted') });
@@ -701,6 +700,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
         : error.name === 'QuotaExceededError' ? 'מאגר הניגון מלא. נסו להפעיל מחדש מהנקודה הנוכחית.'
           : error instanceof TypeError ? cameraErrors.clipIncomplete : error.message;
       if (retryAt !== undefined) status.textContent += ' בסוף הקטע אפשר ללחוץ על נגן כדי לנסות שוב.';
+      onFailure(status.textContent);
     } finally {
       if (completion && request === controller) diagnostic?.('bytes', { bytes: completion.bytes ?? 0 });
     }
@@ -835,14 +835,32 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     if (status.textContent === waitingMessage) status.textContent = '';
   });
   video.addEventListener('ended', () => {
-    const result = completed;
+    let result = completed;
     completed = undefined;
+    if (result?.verifiedEnd !== undefined && (!readyToPlay || clip.start + currentOffset() < result.verifiedEnd - 0.25)) {
+      result = { unverified: true, nextCandidate: result.verifiedEnd };
+    }
+    if (result?.unverified) retryAt ??= clip.start + startOffset;
     if (!result || !onEnded(result)) {
       wantsPlay = false;
       renderIntent();
     }
   });
-  for (const event of ['loadeddata', 'progress', 'canplay', 'seeked']) video.addEventListener(event, () => { applySeek(); showFrame(); playVideo(); update(); });
+  video.addEventListener('error', () => {
+    if (!request || request.signal.aborted || !video.error) return;
+    request.abort();
+    wantsPlay = false;
+    renderIntent();
+    status.textContent = cameraErrors.clipIncomplete;
+    onFailure(status.textContent);
+  });
+  for (const event of ['loadedmetadata', 'loadeddata', 'progress', 'canplay', 'seeked']) video.addEventListener(event, () => {
+    applySeek();
+    rejectUncoveredSeek();
+    showFrame();
+    playVideo();
+    update();
+  });
   return {
     play, prepareSeek, reset, seekBuffered,
     get reading() { return Boolean(request && !request.signal.aborted && !streamFinished); },

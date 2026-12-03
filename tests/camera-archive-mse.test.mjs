@@ -62,7 +62,7 @@ window.player = recordingPlayer({
   status: document.querySelector('#status'),
   onPosition: value => window.positions.push(value),
   onSeek: value => { window.seekedTo = value; },
-  onEnded: result => window.ends.push(result.verifiedEnd ?? result.nextCandidate) && false,
+  onEnded: result => { window.boundary = result; window.ends.push(result.verifiedEnd ?? result.nextCandidate); return false; },
 });
 `;
 
@@ -76,7 +76,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
   const progressiveTerminal = Promise.withResolvers();
   const server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://127.0.0.1');
-    const match = /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated|provisional-audio-short|slow-scan|progressive|complete-gap|gap-resume|decoder-stall)\/(\d+)$/.exec(pathname);
+    const match = /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated|provisional-audio-short|slow-scan|progressive|complete-gap|no-report|gap-resume|decoder-stall)\/(\d+)$/.exec(pathname);
     if (match) {
       const [, mode, key] = match;
       const at = Number(key);
@@ -142,7 +142,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
         res.writeHead(503, { 'Content-Type': 'application/json' }).end('{"error":"cameraUnavailable"}');
         return;
       }
-      const offer = mode !== 'legacy' && at < start + 4;
+      const offer = !['legacy', 'no-report'].includes(mode) && at < start + 4;
       const provisional = mode === 'provisional-truncated' || mode === 'provisional-audio-short';
       res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'X-Camera-Video-Type': type,
         'X-Camera-Start-Offset': mode === 'offset' && at === start + 2 ? '1000' : '0',
@@ -160,7 +160,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
       // Put a header across writes, then coalesce media with the terminal frames.
       const packet = frame('M', initial);
       res.write(packet.subarray(0, 3));
-      res.end(Buffer.concat([packet.subarray(3), frame('M', media), frame('A', Buffer.from(JSON.stringify(report))),
+      res.end(Buffer.concat([packet.subarray(3), frame('M', media), ...(mode === 'no-report' ? [] : [frame('A', Buffer.from(JSON.stringify(report)))]),
         ...(mode === 'missing-terminal' || (mode === 'provisional-truncated' && at === start + 2) ? [] : [frame('X')])]));
       return;
     }
@@ -168,7 +168,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
       .end('<!doctype html>' + markup + '<script type="module" src="/fixture.js"></script>');
     if (pathname === '/fixture.js' || pathname === '/runtime.js') return res.writeHead(200, { 'Content-Type': 'text/javascript' })
       .end(pathname === '/fixture.js' ? bootstrap : "export const mount = '';");
-    if (['/recording-player.js', '/video-zoom.js'].includes(pathname)) {
+    if (['/recording-player.js', '/video-zoom.js', '/archive-coverage.js'].includes(pathname)) {
       return res.writeHead(200, { 'Content-Type': 'text/javascript' })
         .end(await readFile(new URL('../apps/camera/public' + pathname, import.meta.url)));
     }
@@ -260,6 +260,14 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
       } finally { await page.close(); }
     });
   }
+
+  await t.test('an X packet without A does not authorize automatic continuation', async () => {
+    const page = await open('no-report');
+    try {
+      await page.waitForFunction(() => window.boundary);
+      assert.deepEqual(await page.evaluate(() => window.boundary), { unverified: true, nextCandidate: start + 2 });
+    } finally { await page.close(); }
+  });
 
   await t.test('an absolute-clock successor appends and displays verified frames before its final receipt', async () => {
     const page = await open('progressive');

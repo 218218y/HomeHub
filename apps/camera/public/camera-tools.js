@@ -1,5 +1,5 @@
 import { cameraErrors as errors, catalogNotice, checked } from './recording-player.js';
-import { localSeconds } from './archive-timeline.js';
+import { archiveHours, localParts, localSeconds } from './archive-timeline.js';
 import { archiveController } from './archive-controller.js';
 import { mount } from './runtime.js';
 import { bindNativeArchive } from './archive-native.js';
@@ -71,7 +71,6 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
   const secondsLabel = new Intl.NumberFormat('he-IL', { style: 'unit', unit: 'second', unitDisplay: 'short' });
   let camera;
   let selected;
-  let clipsByHour;
   let dayClips = [];
   let days = [];
   let eventDays = new Set();
@@ -93,7 +92,7 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
       if (!dayClips.some(clip => clip.event)) eventsOnly.setAttribute('aria-pressed', 'false');
       if (at !== undefined) selected = data.match?.start;
       status.textContent = catalogNotice(data);
-      showTimeline(data.match ? hourOf(data.match) : activeHour);
+      showTimeline(at ?? activeHour);
       setDayControls(false);
     },
   });
@@ -107,10 +106,6 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
     },
     resume: at => void archive.seek(at),
   });
-
-  function labelHour(hour) {
-    return String(hour).padStart(2, '0') + ':00';
-  }
 
   function closeCalendar() {
     calendar.hidden = true;
@@ -172,11 +167,6 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
     eventNav.hidden = eventOlder.disabled && eventNewer.disabled && !dayClips.some(clip => clip.event);
   }
 
-  function hourOf(clip) {
-    const inDay = Math.max(clip.start, localSeconds(currentDay, '00:00:00'));
-    return Number(time.formatToParts(new Date(inDay * 1000)).find(p => p.type === 'hour').value);
-  }
-
   function selectEvent(direction) {
     const target = adjacentEvent(direction);
     if (!target) return;
@@ -184,18 +174,17 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
       void loadDay(target.day, false, direction);
       return;
     }
-    chooseHour(hourOf(target.clip));
-    void archive.seek(target.clip.start, { clip: target.clip });
+    void archive.seek(Math.max(target.clip.start, localSeconds(currentDay, '00:00:00')), { clip: target.clip });
   }
 
-  function chooseHour(hour) {
-    activeHour = hour;
+  function chooseHour(hour, entries) {
+    activeHour = hour.start;
     for (const marker of timeline.children) {
-      marker.setAttribute('aria-pressed', String(Number(marker.dataset.hour) === hour));
+      marker.setAttribute('aria-pressed', String(Number(marker.dataset.hour) === hour.start));
     }
-    hourLabel.textContent = labelHour(hour) + '–' + labelHour(hour + 1);
+    hourLabel.textContent = hour.label + '–' + localParts(hour.end).time.slice(0, 5);
     listHeading.hidden = false;
-    const entries = [...clipsByHour.get(hour)].reverse().map(clip => {
+    const buttons = [...entries].reverse().map(({ clip, at: coveredAt }) => {
       const item = document.createElement('li');
       const button = document.createElement('button');
       button.type = 'button';
@@ -211,46 +200,42 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
       button.append(at, detail);
       button.addEventListener('click', () => {
         selected = clip.start;
-        archive.selectClip(clip);
+        archive.selectClip(clip, coveredAt);
         syncEventNavigation();
         for (const entry of list.querySelectorAll('button')) entry.setAttribute('aria-pressed', String(entry === button));
       });
       item.append(button);
       return item;
     });
-    list.replaceChildren(...entries);
+    list.replaceChildren(...buttons);
     list.scrollTop = 0;
   }
 
-  function showTimeline(preferredHour) {
-    clipsByHour = new Map();
-    const detected = new Set();
+  function showTimeline(preferredAt) {
+    const hours = currentDay ? archiveHours(currentDay, dayClips) : [];
     const filtered = eventsOnly.getAttribute('aria-pressed') === 'true';
-    for (const clip of dayClips) {
-      const hour = hourOf(clip);
-      if (clip.event) detected.add(hour);
-      if (filtered && !clip.event) continue;
-      if (!clipsByHour.has(hour)) clipsByHour.set(hour, []);
-      clipsByHour.get(hour).push(clip);
-    }
+    const available = hours.map(hour => ({
+      hour, entries: filtered ? hour.clips.filter(entry => entry.clip.event) : hour.clips,
+    }));
     timePanel.hidden = !dayClips.length;
-    eventsOnly.hidden = !detected.size;
-    const markers = Array.from({ length: 24 }, (_, hour) => {
+    eventsOnly.hidden = !dayClips.some(clip => clip.event);
+    timeline.replaceChildren(...available.map(({ hour, entries }) => {
       const button = document.createElement('button');
       button.type = 'button';
-      button.dataset.hour = hour;
-      button.title = labelHour(hour);
-      button.textContent = labelHour(hour);
-      button.setAttribute('aria-label', 'הקלטות משעה ' + labelHour(hour));
-      button.disabled = !clipsByHour.has(hour);
-      if (detected.has(hour)) button.dataset.event = '';
-      button.addEventListener('click', () => chooseHour(hour));
+      button.dataset.hour = hour.start;
+      button.textContent = hour.label;
+      button.setAttribute('aria-label', 'הקלטות משעה ' + hour.label);
+      button.disabled = !entries.length;
+      if (hour.clips.some(entry => entry.clip.event)) button.dataset.event = '';
+      button.addEventListener('click', () => chooseHour(hour, entries));
       return button;
-    });
-    timeline.replaceChildren(...markers);
-    listHeading.hidden = !clipsByHour.size;
-    if (!clipsByHour.size) list.replaceChildren();
-    else chooseHour(clipsByHour.has(preferredHour) ? preferredHour : Math.max(...clipsByHour.keys()));
+    }));
+    const selected = available.find(({ hour, entries }) =>
+      entries.length && preferredAt >= hour.start && preferredAt < hour.end) ??
+      available.findLast(({ entries }) => entries.length);
+    listHeading.hidden = !selected;
+    if (selected) chooseHour(selected.hour, selected.entries);
+    else list.replaceChildren();
     syncEventNavigation();
   }
 

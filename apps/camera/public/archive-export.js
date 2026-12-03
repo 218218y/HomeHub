@@ -18,6 +18,7 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
   const progress = element('.recording-progress input');
   const time = element('.archive-export-stamp');
   let selected, request, pending, pinned, scrubbing;
+  let revision = 0;
 
   function label(value) {
     span.textContent = value;
@@ -34,9 +35,9 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
   }
 
   function select(clip, at, { explicit, path, owner }) {
-    if (request || pending || (pinned && !explicit)) return;
+    if (pinned && !explicit) return;
     pinned = explicit;
-    selected = clip && { clip, path, owner };
+    selected = clip && { clip, path, owner, at: explicit ? at : clip.start };
     strip.hidden = !selected;
     resume.hidden = true;
     scrubbing = false;
@@ -49,16 +50,17 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
   }
 
   async function prepare(snapshot, allowRead) {
-    const controller = request = new AbortController();
+    const controller = new AbortController();
+    const cachedOnly = !allowRead && reading();
+    const transfer = request = { controller, cachedOnly, revision };
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout((snapshot.clip.duration + 390) * 1000)]);
     const url = new URL(snapshot.path, location.href);
     url.searchParams.set('download', '1');
     url.searchParams.set('duration', String(snapshot.clip.duration));
-    const cachedOnly = !allowRead && reading();
     if (cachedOnly) url.searchParams.set('cached', '1');
     const restore = allowRead ? suspend() : undefined;
     label('ביטול הורדה');
-    status.textContent = 'מכין את הקטע שנבחר…';
+    status.textContent = 'מכין קטע מ־' + stamp.format(snapshot.clip.start * 1000) + '…';
     async function run(replace) {
       signal.throwIfAborted();
       if (!cachedOnly) {
@@ -99,15 +101,17 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
       link.click();
       status.textContent = 'הקובץ אומת ונשלח להורדה.';
     } catch (error) {
-      if (request !== controller) return;
+      if (request !== transfer) return;
       if (error.code === 'exportNeedsReader') {
-        pending = snapshot;
-        confirm.hidden = false;
-        status.textContent = '';
+        if (transfer.revision === revision) {
+          pending = snapshot;
+          confirm.hidden = false;
+          status.textContent = '';
+        } else status.textContent = 'הקטע הקודם אינו זמין במטמון.';
       } else status.textContent = controller.signal.aborted ? 'הכנת ההורדה בוטלה.'
         : error.name === 'TimeoutError' ? cameraErrors.timedOut : error.message;
     } finally {
-      if (request === controller) {
+      if (request === transfer) {
         request = undefined;
         label('הורדת קטע');
         restore?.();
@@ -120,7 +124,7 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
     confirm.hidden = true;
   }
   download.addEventListener('click', () => {
-    if (request) request.abort();
+    if (request) request.controller.abort();
     else if (selected && !pending) void prepare(selected, false);
   });
   element('.archive-export-prepare').addEventListener('click', () => {
@@ -130,7 +134,7 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
   });
   element('.archive-export-cancel').addEventListener('click', clearConfirmation);
   element('.archive-clip-play').addEventListener('click', () => {
-    if (selected) play(selected.clip, selected.clip.start);
+    if (selected) play(selected.clip, selected.at);
   });
   progress.addEventListener('input', () => { scrubbing = true; renderOffset(Number(progress.value)); });
   progress.addEventListener('change', () => {
@@ -142,13 +146,26 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
 
   return {
     select,
-    clearSelection() { pinned = false; clearConfirmation(); },
+    get clip() { return selected?.clip; },
+    navigate() {
+      revision++;
+      pinned = false;
+      clearConfirmation();
+      if (request && !request.cachedOnly) {
+        request.controller.abort();
+        request = undefined;
+        label('הורדת קטע');
+        status.textContent = 'הכנת ההורדה בוטלה בעקבות שינוי הבחירה.';
+      }
+    },
     position(at, clip) {
       resume.hidden = !clip;
-      if (selected && !scrubbing) renderOffset(at - selected.clip.start);
+      if (selected && !scrubbing && at >= selected.clip.start && at <= selected.clip.start + selected.clip.duration) {
+        renderOffset(at - selected.clip.start);
+      }
     },
     reset() {
-      request?.abort();
+      request?.controller.abort();
       selected = request = undefined;
       clearConfirmation();
       pinned = scrubbing = false;

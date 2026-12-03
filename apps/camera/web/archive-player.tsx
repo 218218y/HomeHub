@@ -7,7 +7,7 @@ export function ArchiveRail() {
         <button className="icon-button recording-play" type="button" aria-label="נגן"><svg aria-hidden="true"><use href="/assets/icons.svg#play" /></svg></button>
         <button className="icon-button recording-audio" type="button" aria-label="הפעל שמע" aria-pressed="false"><svg aria-hidden="true"><use href="/assets/icons.svg#mute" /></svg></button>
         <input type="range" className="recording-volume" min="0" max="100" defaultValue="100" aria-label="עוצמת השמע בהקלטה" hidden />
-        <select className="recording-speed" dir="ltr" defaultValue="1" aria-label="מהירות צפייה" title="מהירות צפייה">
+        <select className="recording-speed" dir="ltr" defaultValue="1" aria-label="מהירות צפייה" title="מהירות צפייה מבוקשת">
           {[0.5, 1, 4, 16].map(rate => <option key={rate} value={rate}>{rate}×</option>)}
         </select>
       </div>
@@ -61,9 +61,12 @@ export function ArchiveTimePreview() {
 export function ArchiveOverlay({ review = false, embedded = false }: { review?: boolean, embedded?: boolean }) {
   return <div className="archive-overlay">
     {embedded && <div className="camera-archive-actions">
-      <span className="camera-archive-mode">חי</span>
+      <span className="camera-archive-mode" role="status">חי</span>
       <button type="button" className="button camera-archive-return" hidden>חזרה לשידור חי</button>
       <button type="button" className="button camera-archive-load" hidden>טען הקלטות</button>
+      <input className="camera-archive-date" type="date" aria-label="תאריך הקלטה" hidden />
+      <time className="camera-archive-live-clock" aria-label="שעת השידור החי" dir="ltr" hidden></time>
+      <span className="camera-archive-catalog-info"></span>
     </div>}
     <ArchiveRail />
     {!embedded && <ExportStrip />}
