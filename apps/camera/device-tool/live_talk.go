@@ -8,13 +8,24 @@ import (
 )
 
 const (
-	talkModel      = "mxiang.camera.moc006"
 	talkFrameTime  = 20 * time.Millisecond
 	talkExpiry     = 800 * time.Millisecond
 	talkQueueLimit = 12
 	speakerWarmup  = time.Second
 	talkPrebuffer  = 7 * talkFrameTime
 )
+
+func supportsTalk(model, lens string) bool {
+	if cameraMediaChannel(lens) != "" {
+		return false
+	}
+	switch model {
+	case "mxiang.camera.moc006", "chuangmi.camera.046c04", "isa.camera.hlc9a":
+		return true
+	default:
+		return false
+	}
+}
 
 type talkTransport interface {
 	StartSpeaker(context.Context) error

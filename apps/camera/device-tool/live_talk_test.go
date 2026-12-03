@@ -5,7 +5,22 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/spec8472/xiaomi-viewer/bridge/internal/configprofile"
 )
+
+func TestSpeakerInventoryMatchesQualifiedModels(t *testing.T) {
+	for _, model := range []string{"mxiang.camera.moc006", "chuangmi.camera.046c04", "isa.camera.hlc9a"} {
+		if !cameraCapabilities(configprofile.Camera{Model: model, Lens: "0"}).Talk || supportsTalk(model, "1") {
+			t.Fatalf("%s did not expose exactly its supported speaker channel", model)
+		}
+	}
+	for _, model := range []string{"mxiang.camera.c500os", "isa.camera.hlc7", "chuangmi.camera.061a03"} {
+		if cameraCapabilities(configprofile.Camera{Model: model, Lens: "0"}).Talk {
+			t.Fatalf("%s was not qualified for talk", model)
+		}
+	}
+}
 
 type fakeSpeaker struct {
 	written chan []byte

@@ -2,16 +2,17 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { supportsTalk, talkCommand } from '../camera-talk.mjs';
 
-test('CW300 talk is bound to the native view, accepts bounded packets and checks expiry', async () => {
+test('qualified talk is bound to the native view, accepts bounded packets and checks expiry', async () => {
   const id = 'e'.repeat(24);
-  const target = { model: 'mxiang.camera.moc006', direct: true, lens: '0' };
+  const target = { talk: true, direct: true, lens: '0' };
   const view = crypto.randomUUID();
   const lease = crypto.randomUUID();
   const action = (fields = {}) => ({ action: 'frames', view, lease, generation: 1, packets: ['+AE='], ...fields });
   const calls = [];
   const session = { id, owner: view, talk: true, command(name, input) { calls.push([name, input]); return { accepted: true }; } };
   const signal = new AbortController().signal;
-  assert.equal(supportsTalk({ ...target, model: 'xiaomi.other' }), false);
+  assert.equal(supportsTalk({ ...target, talk: undefined }), false);
+  assert.equal(supportsTalk({ ...target, direct: false }), false);
   assert.equal(supportsTalk({ ...target, lens: '1' }), false);
   assert.equal(supportsTalk(target), true);
   await assert.rejects(talkCommand(session, id, action({ view: crypto.randomUUID() }), signal), { status: 410 });
