@@ -376,10 +376,10 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
   }
 
   function sharedPair(configured, target) {
-    if (target.model !== 'mxiang.camera.c500os') return false;
+    if (target.model !== 'mxiang.camera.c500os' || !target.sharedPeer) return false;
     const pair = [...configured].filter(([, item]) => item.did === target.did && item.model === target.model &&
       item.host === target.host && item.xiaomiAccount === target.xiaomiAccount);
-    return pair.length === 2 && pair.some(([, item]) => item.lens === '0') &&
+    return pair.length === 2 && pair.every(([, item]) => item.sharedPeer) && pair.some(([, item]) => item.lens === '0') &&
       pair.some(([, item]) => item.lens === '1');
   }
 
