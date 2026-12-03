@@ -51,7 +51,8 @@ export async function startComponent(c, selected, map = components, { sharedDire
   const csp = ["default-src 'none'", "script-src 'self' 'nonce-" + nonce + "'", "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:", "font-src 'self' data:", "connect-src 'self' ws://" + new URL(c.origin).host,
     "media-src 'self' blob:", "worker-src 'self' blob:", "manifest-src 'self'", "base-uri 'none'",
-    "frame-ancestors 'none'", "form-action 'self'"].join('; ');
+    "frame-ancestors 'none'", "form-action 'self'",
+    ...(c.id === 'camera' ? ['frame-src ' + hub.origin] : [])].join('; ');
   function useViteCss(html) {
     return html.replace(/href="(\/assets\/[^"]+\.css)"/g, (match, path) => {
       const file = staticFile(c, path, sharedDirectory);
@@ -117,8 +118,11 @@ export async function startComponent(c, selected, map = components, { sharedDire
             const name = path === '/' ? 'index' : path === '/camera-browser-state' ? 'camera-browser-state' : 'manage';
             let html = await readFile(join(c.source,name+'.html'),'utf8');
             html = html.replace('/assets/home.js','/home-client.tsx').replace('/assets/manage.js','/manage-client.tsx');
-            // Prevent migration of browser preferences from an installed application.
-            if (name === 'camera-browser-state') return send(res,200,'<!doctype html><title>DEV preferences are isolated</title>','text/html');
+            if (name === 'camera-browser-state') {
+              const ancestor = selected.includes('camera') ? map.camera.origin : "'none'";
+              res.setHeader('Content-Security-Policy', csp.replace("frame-ancestors 'none'", 'frame-ancestors ' + ancestor));
+              return send(res,200,html,'text/html');
+            }
             const { renderHubPage } = await server.ssrLoadModule('/home-render.tsx');
             html = renderHubPage(name, html);
             return send(res,200,await server.transformIndexHtml(path,useViteCss(html)),'text/html');

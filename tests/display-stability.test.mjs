@@ -50,7 +50,7 @@ test('Saved presentation and home links are available with application scripts h
   t.after(() => browser.close());
   const ids = [...new Set(screens.map(([id]) => id))];
   for (const id of ids) {
-    const server = await startComponent(components[id], ids, {});
+    const server = await startComponent(components[id], ids);
     t.after(() => server.close());
   }
   const report = process.env.HOMEHUB_DISPLAY_REPORT;
@@ -104,7 +104,7 @@ test('Saved presentation and home links are available with application scripts h
       }, { key, value });
       const gate = Promise.withResolvers();
       t.after(gate.resolve);
-      await page.route(url => /\/(home|manage|client|main|app)\.tsx$|\/assets\/(cameras|recordings)\.js$/.test(url.pathname), async route => {
+      await page.route(url => /\/(home-client|manage-client|client|main|app)\.tsx$|\/assets\/(cameras|recordings)\.js$/.test(url.pathname), async route => {
         await gate.promise;
         await route.continue().catch(() => {});
       });
