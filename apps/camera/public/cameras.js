@@ -212,7 +212,7 @@ function savePreferences() {
   try {
     if (preferences.resumeSelection && devices.size) {
       for (const camera of devices.values()) {
-        if (camera.wanted && !camera.focusAutoplay) preferences.selected.add(camera.layoutId);
+        if (camera.wanted && !camera.focusAutoplay && !alternateLens(camera)) preferences.selected.add(camera.layoutId);
         else preferences.selected.delete(camera.layoutId);
       }
     }

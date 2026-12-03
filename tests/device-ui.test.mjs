@@ -634,6 +634,7 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   assert.deepEqual(await openSockets(), [{ direct: true, dual: true }, { direct: true, dual: true }]);
   await page.locator('.view-settings summary').click();
   await page.locator('#live-dual-view').uncheck();
+  await page.locator('#resume-selection').check();
   await page.locator('.view-settings summary').click();
   await lensState(cards.first(), 'live');
   await cards.nth(1).getByText('בחרו בעדשה זו כדי לעבור אליה').waitFor();
@@ -643,6 +644,7 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   await cards.nth(1).locator('[data-action=play]').click();
   await page.waitForFunction(() => window.fixtureSessions.every(session => session.closed));
   assert.equal(await cards.first().locator('video').count(), 0);
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('camera-hub.layout.v1')).selected), []);
   await page.locator('#start-all').click();
   await lensState(cards.nth(1), 'live');
   await page.reload();
