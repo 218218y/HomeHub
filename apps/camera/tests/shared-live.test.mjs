@@ -26,17 +26,23 @@ test('shared playback attaches each lens, fences reattachments and drains the wo
   const group = createSharedLive(async () => ({ worker, done: ended.promise }), () => closes++);
   const a = new AbortController(), b = new AbortController(), c = new AbortController();
   const frames = [[], [], []];
-  const open = (lens, owner, signal, index) =>
-    group.watch({ lens }, owner, signal, (kind, bytes) => frames[index].push(bytes.toString()));
-  const first = open('0', 'a', a.signal, 0);
+  const open = (lens, owner, signal, index, tab) =>
+    group.watch({ lens }, owner, signal, (kind, bytes) => frames[index].push(bytes.toString()), tab);
+  const first = open('0', 'a', a.signal, 0, 'tab-a');
   packet(worker.stdout, 'J', 0, '1');
   await setImmediate();
-  const second = open('1', 'b', b.signal, 1);
+  assert.equal(group.ownedByTab('tab-a'), true);
+  const second = open('1', 'b', b.signal, 1, 'tab-b');
   await setImmediate();
   assert.deepEqual(commands.map(({ operation, lens }) => [operation, lens]), [['attach', '0'], ['attach', '1']]);
   const [left, right] = commands;
   packet(worker.stdout, 'F', left.id, 'left');
+  packet(worker.stdout, 'M', left.id, '0000ftyp');
   packet(worker.stdout, 'F', right.id, 'right');
+  await setImmediate();
+  assert.equal(group.ownedByTab('tab-a'), false);
+  assert.throws(() => group.step({ lens: '0' }, 'a', a.signal, 'up'), /cameraInUse/);
+  packet(worker.stdout, 'M', left.id, '0000moof');
   await setImmediate();
   assert.throws(() => group.step({ lens: '0' }, 'b', b.signal, 'up'), /cameraInUse/);
   const move = group.step({ lens: '0' }, 'a', a.signal, 'up');
@@ -55,7 +61,7 @@ test('shared playback attaches each lens, fences reattachments and drains the wo
   packet(worker.stdout, 'M', right.id, 'right continued');
   packet(worker.stdout, 'F', fresh.id, 'left returned');
   await setImmediate();
-  assert.deepEqual(frames, [['left'], ['right', 'right continued'], ['left returned']]);
+  assert.deepEqual(frames, [['left', '0000ftyp', '0000moof'], ['right', 'right continued'], ['left returned']]);
   b.abort();
   c.abort();
   await Promise.all([resumed, second, group.closed]);

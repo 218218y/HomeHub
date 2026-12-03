@@ -625,8 +625,8 @@ async function mountPlayback(camera) {
       queueMs: queuedAt === undefined ? null : Math.round(startedAt - queuedAt),
       attempts: (previous?.attempts ?? 0) + 1, firstFrameMs: null, freezeCount: 0, freezeMs: 0, stalledSince: null,
       watchMs: 0, playingSince: null, stalledMedia: null, reason: null };
-    const url = mount + '/stream?id=' + camera.id + (native
-      ? '&engine=xiaomi&view=' + camera.owner + (ticket ? '&control=' + ticket : '') + (dual ? '&dual=1' : '') : '&tab=' + liveTab);
+    const url = mount + '/stream?id=' + camera.id + '&tab=' + liveTab + (native
+      ? '&engine=xiaomi&view=' + camera.owner + (ticket ? '&control=' + ticket : '') + (dual ? '&dual=1' : '') : '');
     const recover = failure => recoverPlayback(camera, player, failure);
     const player = camera.player = Mse
       ? createMsePlayer(Mse, camera.layer, url, () => isDisplayed(camera), recover, native)
