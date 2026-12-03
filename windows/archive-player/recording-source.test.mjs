@@ -167,6 +167,21 @@ test('a single 40 ms audio packet cannot verify a minute of sound from matching 
   assert.equal(nextRecording(outcome, sampleWindow), null);
 });
 
+test('many small gaps cannot qualify a sparse but internally consistent audio track', () => {
+  const reference = withAudio();
+  const audio = { ...reference.timing.audio, samples: 600, largestGap: 480, lastDuration: 320, durationTicks: 192000 };
+  const receipt = withAudio({ audioMs: 24000, timing: { ...reference.timing, audio },
+    inputEvidence: { ...reference.inputEvidence, audioPackets: 600, audioMuxCandidates: 600 },
+    audioAccounting: { ...reference.audioAccounting, inputPackets: 600, writtenPackets: 600,
+      inputSamples: 192000, writtenSamples: 192000, gapTicks: 286400 } });
+  const outcome = { terminal: 'complete', next: null, receipt };
+  const result = sourceAssessment(outcome, sampleWindow);
+  assert.equal(result.status, 'source-complete');
+  assert.equal(result.audio.status, 'degraded');
+  assert.equal(result.audio.internalGapMs, 35800);
+  assert.equal(nextRecording(outcome, sampleWindow), null);
+});
+
 test('variable audio durations and defensible preroll and staging conserve packets and sample durations', () => {
   const reference = withAudio();
   const audio = { ...reference.timing.audio, largestGap: 320, durationTicks: 478080 };

@@ -67,7 +67,7 @@ On an isolated Camera Hub service, `CAMERA_ARCHIVE_HLC7_EPOCHS=1` additionally e
 
 The 1× companion receipt reports the union of source intervals, presentation duration, repeated source time and interior gaps separately. An unconfirmed boundary or invalid coverage prevents automatic continuation. This receipt describes intervals emitted by the muxer. Renderer qualification measures presentation separately.
 
-Source assessment version 3 cross-checks source packet routing, written mux packets and the sum of actual MP4 sample durations. Staged packets can later appear as mux input. The verified count includes each packet once. Diagnostic receipts without enough routing or sample duration evidence can still report a technically ended window. They leave audio verification unknown. Runtime continuation still requires independent evidence about the displayed tail.
+Source assessment version 3 cross-checks source packet routing, written mux packets and the sum of actual MP4 sample durations. Staged packets can later appear as mux input. The verified count includes each packet once. The native lab allows at most 80 ms of aggregate unexplained interior audio gaps when offering the next window. Diagnostic receipts without enough routing or sample duration evidence can still report a technically ended window. They leave audio verification unknown. Runtime continuation still requires independent evidence about the displayed tail.
 
 ### Bounded 4× scan trial
 

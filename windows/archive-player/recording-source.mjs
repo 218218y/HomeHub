@@ -113,6 +113,7 @@ export function archiveEpochs(report) {
 }
 
 const edgeToleranceMs = 1500;
+const audioGapBudgetMs = 80;
 const maxPublishedDurationMs = 900000 + 20000 + 300;
 const uint32Max = 0xffffffff;
 const coverageKeys = ['sourceStartMs', 'sourceEndMs', 'sourceUniqueMs', 'sourceLargestGapMs', 'presentationStartMs',
@@ -165,7 +166,7 @@ function assessAudio(report, video, audio, source, input) {
     return { status: 'degraded', reason: 'unusable-source-audio-packets', ...timing };
   }
   if (source?.audioDrops > 0 || stageDrops?.overflowPackets > 0 || stageDrops?.unconfirmedPackets > 0 ||
-      gapMs > 80 || Math.abs(onsetDeltaMs) > 120 || Math.abs(tailDeltaMs) > 250) {
+      gapMs > audioGapBudgetMs || Math.abs(onsetDeltaMs) > 120 || Math.abs(tailDeltaMs) > 250) {
     return { status: 'degraded', reason: 'audio-drops-or-timing-gap', ...timing };
   }
   if (!source || report.timing.version !== 1 || report.timing.source.absolute !== true || report.audioSeen !== true ||
@@ -190,8 +191,14 @@ function assessAudio(report, video, audio, source, input) {
       !audioAccounting(report, input, audio, gaps)) {
     return { status: 'unknown', reason: 'inconsistent-audio-accounting', ...timing };
   }
-  return { status: 'mux-timing-verified', ...timing, packetCount: audio.samples,
-    coveredMs: ms(audio.durationTicks, audio), internalGapMs: ms(gaps, audio) };
+  const internalGapMs = ms(gaps, audio);
+  const coverage = { ...timing, packetCount: audio.samples, coveredMs: ms(audio.durationTicks, audio), internalGapMs };
+  // Without independent audio proof the window has one cumulative budget for
+  // missing intervals, even if no single interval exceeds that budget.
+  if (internalGapMs > audioGapBudgetMs) {
+    return { status: 'degraded', reason: 'audio-interior-coverage-deficit', ...coverage };
+  }
+  return { status: 'mux-timing-verified', ...coverage };
 }
 
 function coverageReceipt(report) {
