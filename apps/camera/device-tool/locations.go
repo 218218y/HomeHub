@@ -12,21 +12,38 @@ import (
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/stream"
 )
 
+func uniquePrivateCameraHost(devices []*cloud.Device, did, model string) string {
+	var host string
+	for _, device := range devices {
+		if device == nil || device.Did != did || device.Model != model {
+			continue
+		}
+		address := net.ParseIP(device.IP).To4()
+		if address == nil || !address.IsPrivate() {
+			continue
+		}
+		if reported := address.String(); host == "" || host == reported {
+			host = reported
+		} else {
+			return ""
+		}
+	}
+	return host
+}
+
+func cameraMediaChannel(lens string) string {
+	if lens == "0" {
+		return ""
+	}
+	return lens
+}
+
 func locateCamera(ctx, cloudCall context.Context, account *cloud.Account, req request) {
 	devices, err := account.DevicesContext(cloudCall)
 	if err != nil {
 		stop(openingIssue(ctx, nil, "addressLookupFailed"))
 	}
-	var host string
-	for _, device := range devices {
-		if device.Did == req.DID && device.Model == req.Model {
-			address := net.ParseIP(device.IP)
-			if address != nil && address.IsPrivate() {
-				host = address.String()
-				break
-			}
-		}
-	}
+	host := uniquePrivateCameraHost(devices, req.DID, req.Model)
 	if host == "" {
 		stop("addressLookupFailed")
 	}
@@ -41,7 +58,7 @@ func locateCamera(ctx, cloudCall context.Context, account *cloud.Account, req re
 		}
 		// An account listing can be stale. Require a decodable video keyframe
 		// using this device's own credentials before switching any source.
-		config := stream.Config{Host: host, Model: req.Model, Quality: "hd",
+		config := stream.Config{Host: host, Model: req.Model, Quality: "hd", Channel: cameraMediaChannel(req.Lens),
 			DevicePublic: keys.DevicePublic, ClientPublic: keys.ClientPublic, ClientPrivate: keys.ClientPrivate, Sign: keys.Sign}
 		if req.Model == "isa.camera.hlc9a" {
 			config.Transport = "udp"
