@@ -339,6 +339,43 @@ test('Saved presentation and home links are available with application scripts h
     assert.equal(await page.locator('#services article').count(), 7);
   });
 
+  await t.test('Hub navigation at 390px preserves horizontal bounds during motion and history', async t => {
+    for (const reducedMotion of ['no-preference', 'reduce']) {
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion });
+      t.after(() => page.close());
+      await page.addInitScript(() => {
+        window.navigationFrames = [];
+        addEventListener('pagereveal', () => {
+          const started = performance.now();
+          const sample = time => {
+            const root = document.documentElement;
+            window.navigationFrames.push({
+              width: root.getBoundingClientRect().width,
+              scroll: root.scrollWidth,
+            });
+            if (time - started < 210) requestAnimationFrame(sample);
+            else window.navigationFramesComplete = true;
+          };
+          requestAnimationFrame(sample);
+        });
+      });
+      await page.goto(components.hub.origin);
+      await page.getByRole('link', { name: 'ניהול מערכת' }).click();
+      await page.waitForFunction(() => window.navigationFramesComplete);
+      const frames = await page.evaluate(() => window.navigationFrames);
+      assert.ok(frames.length > 1);
+      assert.ok(frames.every(({ scroll, width }) => scroll <= Math.ceil(width)),
+        'Horizontal overflow during navigation (' + reducedMotion + '): ' + JSON.stringify(frames));
+      const animation = await page.locator('.system-header h1').evaluate(title => getComputedStyle(title).animationName);
+      assert.equal(animation, reducedMotion === 'reduce' ? 'none' : 'homehub-page-entry');
+      await page.goBack();
+      await page.getByRole('link', { name: 'ניהול מערכת' }).waitFor();
+      await page.goForward();
+      await page.getByRole('heading', { name: 'ניהול מערכת' }).waitFor();
+      await page.close();
+    }
+  });
+
   await t.test('Ten idle camera visits do not open a stream or issue a command', async t => {
     const page = await browser.newPage({ reducedMotion: 'reduce' });
     t.after(() => page.close());
