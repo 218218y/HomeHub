@@ -282,10 +282,7 @@ func main() {
 			stop("invalidCamera")
 		}
 	}
-	lens := req.Lens
-	if lens == "0" {
-		lens = ""
-	}
+	lens := cameraMediaChannel(req.Lens)
 	motor := map[string]int{"left": miss.MotorPanPlus, "right": miss.MotorPanMinus, "up": miss.MotorTiltMinus, "down": miss.MotorTiltPlus}
 	switch req.Operation {
 	case "locate":
