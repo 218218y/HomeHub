@@ -835,6 +835,19 @@ mod tests {
     }
 }
 
+fn lock_data_store(data_dir: &std::path::Path) -> anyhow::Result<std::fs::File> {
+    std::fs::create_dir_all(data_dir)?;
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(data_dir.join("bridge.lock"))?;
+    lock.try_lock()
+        .map_err(|_| anyhow::anyhow!("the Dreame data directory is already in use"))?;
+    Ok(lock)
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let started = Instant::now();
@@ -875,16 +888,7 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
     let listener_bind_ms = binding.elapsed().as_millis();
     let storage = Instant::now();
-    std::fs::create_dir_all(&data_dir)?;
-    let instance_lock = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(data_dir.join("bridge.lock"))?;
-    instance_lock
-        .try_lock()
-        .map_err(|_| anyhow::anyhow!("the Dreame data directory is already in use"))?;
+    let _instance_lock = lock_data_store(&data_dir)?;
     let storage_lock_ms = storage.elapsed().as_millis();
     let app = Bridge::new(listener.local_addr()?.to_string(), web_dir, data_dir);
     let timings = || StartupTimings {

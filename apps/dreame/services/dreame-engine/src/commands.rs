@@ -110,6 +110,13 @@ pub enum Request {
     },
 }
 
+impl Request {
+    pub(super) fn can_initiate_motion(&self) -> bool {
+        matches!(self, Self::Start | Self::Resume | Self::Dock | Self::Wash | Self::Dry |
+            Self::Empty | Self::Rooms { .. } | Self::Zone { .. } | Self::Schedule { .. })
+    }
+}
+
 mod i64_string {
     use serde::{Deserialize, Deserializer, de};
     #[derive(Clone, Debug, PartialEq)]

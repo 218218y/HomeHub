@@ -4,6 +4,9 @@ use dreame::Robot;
 use dreame_model::commands::{REMOTE_REPEAT_MS, RemoteMove, remote_move};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::fs::{self, OpenOptions};
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{OwnedMutexGuard, watch};
 use tokio::time::{Duration, Instant};
@@ -95,6 +98,37 @@ pub(super) struct Drive {
     last: Mutex<Option<(Uuid, &'static str)>>,
 }
 
+pub(super) struct MotionRecord(PathBuf);
+
+impl MotionRecord {
+    fn path(data: &Path, device: Uuid) -> PathBuf {
+        // This directory is already carried forward with the component's durable data.
+        data.join("command-receipts")
+            .join("drive-interlocks")
+            .join(device.to_string())
+    }
+
+    pub(super) fn blocked(data: &Path, device: Uuid) -> bool {
+        // An unreadable or malformed path is also unsafe to use for new motion.
+        !matches!(fs::symlink_metadata(Self::path(data, device)), Err(error) if error.kind() == io::ErrorKind::NotFound)
+    }
+
+    pub(super) fn begin(data: &Path, device: Uuid) -> io::Result<Self> {
+        let path = Self::path(data, device);
+        fs::create_dir_all(path.parent().unwrap())?;
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)?
+            .sync_all()?;
+        Ok(Self(path))
+    }
+
+    pub(super) fn clear(self) -> io::Result<()> {
+        fs::remove_file(self.0)
+    }
+}
+
 impl Drive {
     pub(super) fn revoke(&self) {
         if let Some(current) = self.active.lock().unwrap().as_ref() {
@@ -123,7 +157,10 @@ fn verified_unit(app: &Bridge) -> Option<Uuid> {
 }
 
 pub(super) async fn status(State(app): State<App>) -> Api<Value> {
-    Ok(Json(json!({ "available": verified_unit(&app).is_some() })))
+    let selected = app.live.read().unwrap().selected_device();
+    let stop_uncertain = selected.is_some_and(|device| MotionRecord::blocked(&app.data_dir, device));
+    let active = app.drive.active.lock().unwrap().is_some();
+    Ok(Json(json!({ "available": verified_unit(&app).is_some(), "stopUncertain": stop_uncertain && !active })))
 }
 
 pub(super) async fn command(State(app): State<App>, Json(request): Json<Request>) -> Api<Value> {
@@ -172,6 +209,9 @@ async fn arm(app: App, device: Uuid) -> Api<Value> {
         .clone()
         .try_lock_owned()
         .map_err(|_| StatusCode::CONFLICT)?;
+    if MotionRecord::blocked(&app.data_dir, device) {
+        return Err(StatusCode::CONFLICT);
+    }
     let (robot, epoch) = crate::robot_context(&app)?;
     let mut explicit_stop = app.stop.subscribe();
     let ready = tokio::select! {
@@ -191,7 +231,7 @@ async fn arm(app: App, device: Uuid) -> Api<Value> {
     });
     *app.drive.active.lock().unwrap() = Some(lease.clone());
     let id = lease.id;
-    tokio::spawn(run(app, robot, epoch, lease, gate, explicit_stop));
+    tokio::spawn(run(app, robot, epoch, device, lease, gate, explicit_stop));
     Ok(Json(json!({ "lease": id })))
 }
 
@@ -209,6 +249,7 @@ async fn run(
     app: App,
     robot: Arc<Robot>,
     epoch: u64,
+    device: Uuid,
     lease: Arc<Lease>,
     gate: OwnedMutexGuard<()>,
     mut explicit_stop: watch::Receiver<u64>,
@@ -221,6 +262,8 @@ async fn run(
     let mut next = started;
     let mut nonce = u16::from_le_bytes(lease.id.as_bytes()[..2].try_into().unwrap());
     let mut sent = false;
+    let mut record = None;
+    let mut storage_uncertain = false;
     let mut motion_uncertain = false;
     loop {
         if *cancel.borrow() || *shutdown.borrow() {
@@ -241,6 +284,16 @@ async fn run(
                 };
                 if instant.duration_since(intent.updated) >= HEARTBEAT { break; }
                 if now < next { continue; }
+                if record.is_none() {
+                    match MotionRecord::begin(&app.data_dir, device) {
+                        Ok(entry) => record = Some(entry),
+                        Err(_) => { storage_uncertain = true; break; }
+                    }
+                }
+                // Creating a durable record can take time. Recheck before dispatching.
+                if *cancel.borrow() || *shutdown.borrow() || explicit_stop.has_changed().unwrap_or(true) ||
+                    Instant::now().duration_since(intent.updated) >= HEARTBEAT ||
+                    Instant::now().duration_since(started) >= MAX_HOLD || !healthy(&app, &robot, epoch) { break; }
                 next = instant + Duration::from_millis(REMOTE_REPEAT_MS);
                 sent = true;
                 let move_step = remote_move(intent.direction.motion(), false, nonce);
@@ -252,7 +305,7 @@ async fn run(
         }
     }
     lease.cancel.send_replace(true);
-    let outcome = if sent {
+    let mut outcome = if sent {
         let stop = remote_move(RemoteMove::STOP, false, nonce);
         if tokio::time::timeout(Duration::from_secs(3), commands::send_once(&robot, &stop))
             .await
@@ -266,9 +319,14 @@ async fn run(
         } else {
             "uncertain"
         }
+    } else if storage_uncertain {
+        "uncertain"
     } else {
         "noMovement"
     };
+    if outcome != "uncertain" && record.is_some_and(|entry| entry.clear().is_err()) {
+        outcome = "uncertain";
+    }
     *app.drive.last.lock().unwrap() = Some((lease.id, outcome));
     *app.drive.active.lock().unwrap() = None;
     drop(gate);
@@ -306,5 +364,44 @@ mod tests {
         assert!(!lease.hold(3, Direction::Left, now + HEARTBEAT));
         lease.cancel.send_replace(true);
         assert!(!lease.hold(3, Direction::Left, now));
+    }
+
+    #[test]
+    fn unfinished_motion_survives_process_state_and_blocks_only_its_device() {
+        let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        assert!(!MotionRecord::blocked(&root, first));
+        {
+            let _crashed_worker = MotionRecord::begin(&root, first).unwrap();
+        }
+        assert!(MotionRecord::blocked(&root, first));
+        assert_eq!(MotionRecord::begin(&root, first).err().unwrap().kind(), io::ErrorKind::AlreadyExists);
+        assert!(!MotionRecord::blocked(&root, second));
+        MotionRecord::begin(&root, second).unwrap().clear().unwrap();
+        assert!(!MotionRecord::blocked(&root, second));
+        assert!(MotionRecord::blocked(&root, first));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn restarted_bridge_refuses_motion_but_still_accepts_stop_for_dispatch() {
+        use crate::command_api::{CommandRequest, execute};
+        let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let selected = Uuid::new_v4();
+        let before = Bridge::new("127.0.0.1:0".into(), PathBuf::new(), root.clone());
+        let _unfinished = MotionRecord::begin(&before.data_dir, selected).unwrap();
+        drop(before);
+        let restarted = Bridge::new("127.0.0.1:0".into(), PathBuf::new(), root.clone());
+        restarted.live.write().unwrap().snapshot["device"] = json!({ "id": selected });
+        let input = |command| CommandRequest {
+            id: Uuid::new_v4(), device_id: selected, issued_at: timestamp(), interrupt: false, command,
+        };
+        assert_eq!(status(State(restarted.clone())).await.unwrap().0["stopUncertain"], true);
+        assert_eq!(execute(&restarted, input(commands::Request::Start)).await.err(), Some(StatusCode::CONFLICT));
+        // Without a fake robot the usual dispatcher gives 503, proving Stop reached it.
+        assert_eq!(execute(&restarted, input(commands::Request::Stop)).await.err(), Some(StatusCode::SERVICE_UNAVAILABLE));
+        assert!(MotionRecord::blocked(&root, selected));
+        fs::remove_dir_all(root).unwrap();
     }
 }

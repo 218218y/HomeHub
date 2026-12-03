@@ -263,6 +263,9 @@ pub(super) async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
     if tokio::time::Instant::now() >= deadline {
         return Err(StatusCode::REQUEST_TIMEOUT);
     }
+    if input.command.can_initiate_motion() && crate::drive::MotionRecord::blocked(&app.data_dir, input.device_id) {
+        return Err(StatusCode::CONFLICT);
+    }
     let (robot, epoch) = {
         let live = app.live.read().unwrap();
         if live.snapshot["connection"] != "online"
