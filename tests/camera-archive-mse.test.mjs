@@ -76,7 +76,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
   const progressiveTerminal = Promise.withResolvers();
   const server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://127.0.0.1');
-    const match = /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated|provisional-audio-short|slow-scan|progressive|complete-gap|no-report|frame-clock|gap-resume|decoder-stall)\/(\d+)$/.exec(pathname);
+    const match = /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated|provisional-audio-short|slow-scan|progressive|complete-gap|no-report|frame-clock|frame-after-seek|frame-after-boundary|gap-resume|decoder-stall)\/(\d+)$/.exec(pathname);
     if (match) {
       const [, mode, key] = match;
       const at = Number(key);
@@ -142,7 +142,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
         res.writeHead(503, { 'Content-Type': 'application/json' }).end('{"error":"cameraUnavailable"}');
         return;
       }
-      const offer = !['legacy', 'no-report', 'frame-clock'].includes(mode) && at < start + 4;
+      const offer = !['legacy', 'no-report', 'frame-clock', 'frame-after-seek', 'frame-after-boundary'].includes(mode) && at < start + 4;
       const provisional = mode === 'provisional-truncated' || mode === 'provisional-audio-short';
       res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'X-Camera-Video-Type': type,
         'X-Camera-Start-Offset': mode === 'offset' && at === start + 2 ? '1000' : '0',
@@ -197,6 +197,27 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
         video.requestVideoFrameCallback = fn => callback((now, frame) => {
           if (frame.mediaTime <= 0.5) fn(now, frame);
         });
+      }
+      if (mode === 'frame-after-seek' || mode === 'frame-after-boundary') {
+        const video = document.querySelector('video');
+        const register = video.requestVideoFrameCallback.bind(video);
+        let scheduled;
+        video.requestVideoFrameCallback = fn => {
+          scheduled = fn;
+          return register((now, frame) => {
+            if (mode === 'frame-after-boundary') fn(now, { ...frame, mediaTime: frame.mediaTime + 1 });
+            else if (!window.withholdFrames) {
+              fn(now, frame);
+              if (frame.mediaTime >= 1.8) {
+                window.withholdFrames = true;
+                const oldCallback = scheduled;
+                video.addEventListener('seeked', () => oldCallback(performance.now(), { mediaTime: 1.96 }), { once: true });
+                window.seekAccepted = Array.from({ length: 100 }, (_, index) =>
+                  window.player.seekBuffered(start + (index % 2 ? 0.25 : 1.05))).every(Boolean);
+              }
+            }
+          });
+        };
       }
       if (mode === 'decoder-stall') {
         const video = document.querySelector('video');
@@ -283,6 +304,17 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
       assert.deepEqual(await page.evaluate(() => window.boundary), { unverified: true, nextCandidate: start + 2 });
     } finally { await page.close(); }
   });
+
+  for (const mode of ['frame-after-seek', 'frame-after-boundary']) {
+    await t.test('only a frame from the current seek near the boundary can authorize continuation: ' + mode, async () => {
+      const page = await open(mode);
+      try {
+        await page.waitForFunction(() => document.querySelector('video').ended && window.boundary);
+        if (mode === 'frame-after-seek') assert.equal(await page.evaluate(() => window.seekAccepted), true);
+        assert.deepEqual(await page.evaluate(() => window.boundary), { unverified: true, nextCandidate: start + 2 });
+      } finally { await page.close(); }
+    });
+  }
 
   await t.test('an absolute-clock successor appends and displays verified frames before its final receipt', async () => {
     const page = await open('progressive');

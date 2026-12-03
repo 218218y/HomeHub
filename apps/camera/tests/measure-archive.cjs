@@ -143,7 +143,7 @@ async function measure() {
         } catch { /* Never report unvalidated headers. */ }
       });
       page.on('requestfinished', request => {
-        if (isWindow(request)) bodyStatistics.push(request.sizes().then(size => size.responseBodySize, () => 0));
+        if (isWindow(request)) bodyStatistics.push(request.sizes().then(size => size.responseBodySize, () => null));
       });
 
       await page.addInitScript(requestedRate => {
@@ -158,11 +158,13 @@ async function measure() {
           const values = window.archiveMeasurement = { entered, firstFrameMs: null, presented: 0, largestFrameGapMs: 0,
             sources: 0, mediaSeconds: 0, mappedFrames: 0, droppedFrames: 0, waits: 0, waitMs: 0, waitingSince: null,
             boundaries: [], nativeBoundaries: [], restarts: [], decisions: {}, mediaTimings: [], deliveredBytes: 0,
-            unverifiedJumpSeconds: 0 };
+            unverifiedJumpSeconds: 0, inputEvidence: [] };
+          const consumedByGeneration = new Map();
           let source, previous, lastFrame, lastPresentation, previousDrops = 0, callback, sourceSpeed, displayedWindow, windows = [];
-          let nativeBorders = [], sourceOrigin, sourceTransition, lastSourcePosition;
+          let nativeBorders = [], sourceOrigin, sourceTransition, lastSourcePosition, presentationEnd;
           video.addEventListener('homehub-archive-measurement', ({ detail }) => {
             if (detail.stage === 'source') {
+              presentationEnd = undefined;
               windows = [];
               nativeBorders = [];
               sourceSpeed = detail.speed;
@@ -177,6 +179,15 @@ async function measure() {
               nativeBorders.push(...detail.borders);
             } else if (detail.stage === 'bytes') {
               values.deliveredBytes += detail.bytes;
+            } else if (detail.stage === 'consumed' && Number.isSafeInteger(detail.bytes) && detail.bytes >= 0) {
+              consumedByGeneration.set(detail.generation, detail.bytes);
+            } else if (detail.stage === 'input' && values.inputEvidence.length < 64 && detail.evidence?.version === 1) {
+              const fields = ['videoPackets', 'audioPackets', 'firstVideoOffsetMs', 'lastVideoOffsetMs', 'audioBeforeAnchor',
+                'audioOutsideClip', 'audioRelativeClock', 'audioStaging', 'audioNoTrack', 'audioInvalid', 'audioMuxCandidates'];
+              values.inputEvidence.push(Object.fromEntries(fields.map(key => [key,
+                Number.isSafeInteger(detail.evidence[key]) && detail.evidence[key] >= 0 ? detail.evidence[key] : null])));
+            } else if (detail.stage === 'presentation-end' && ['unverified', 'source-gap', 'verified-boundary', 'unknown'].includes(detail.reason)) {
+              presentationEnd = { reason: detail.reason, at: performance.now() };
             } else if (detail.stage === 'timing') {
               const { video, audio, indexedMs, ackMs, compressedMs, segmentShiftMs, source } = detail.timing;
               if (values.mediaTimings.length < 64) values.mediaTimings.push({
@@ -196,7 +207,7 @@ async function measure() {
               values.decisions[key] = (values.decisions[key] ?? 0) + 1;
             }
           });
-          video.addEventListener('seeking', () => { previous = undefined; lastFrame = undefined; });
+          video.addEventListener('seeking', () => { previous = lastFrame = presentationEnd = undefined; });
           function endWait(now) {
             if (values.waitingSince === null) return;
             values.waitMs += now - values.waitingSince;
@@ -267,10 +278,14 @@ async function measure() {
             endWait(endedAt);
             const { entered, stop, waitingSince, ...statistics } = values;
             const terminalFrameGapMs = lastPresentation === undefined ? null : endedAt - lastPresentation;
+            const terminalState = presentationEnd?.reason ?? (video.ended ? 'unknown' : video.paused ? 'paused' : 'budget');
+            const activeTerminalFrameGapMs = lastPresentation === undefined ? null
+              : (terminalState === 'verified-boundary' ? presentationEnd.at : endedAt) - lastPresentation;
             const presentationAtStop = { mediaTime: video.currentTime, paused: video.paused, ended: video.ended,
               readyState: video.readyState, buffered: Array.from({ length: Math.min(video.buffered.length, 20) },
                 (_, index) => [video.buffered.start(index), video.buffered.end(index)]) };
-            return { ...statistics, elapsedMs: endedAt - entered, terminalFrameGapMs,
+            return { ...statistics, elapsedMs: endedAt - entered, terminalFrameGapMs, activeTerminalFrameGapMs, terminalState,
+              consumedMediaBytes: consumedByGeneration.size ? Array.from(consumedByGeneration.values()).reduce((a, b) => a + b, 0) : null,
               presentationAtStop,
               longestWithoutNewFrameMs: terminalFrameGapMs === null ? null
                 : Math.max(terminalFrameGapMs, statistics.largestFrameGapMs) };
@@ -283,7 +298,8 @@ async function measure() {
       await page.waitForFunction(() => typeof window.archiveMeasurement?.stop === 'function', null, { timeout: 10000 });
       await page.evaluate(seconds => new Promise(resolve => setTimeout(resolve, Math.max(0, seconds * 1000 - performance.now()))), seconds);
       const stats = await page.evaluate(() => window.archiveMeasurement.stop());
-      const completedResponseBytes = (await Promise.all(bodyStatistics)).reduce((sum, bytes) => sum + bytes, 0);
+      const completedSizes = (await Promise.all(bodyStatistics)).filter(Number.isFinite);
+      const completedResponseBytes = completedSizes.length ? completedSizes.reduce((sum, bytes) => sum + bytes, 0) : null;
       const result = stats.presented > 1;
       allPassed &&= result;
       const effectiveRate = stats.mappedFrames > 1 ? stats.mediaSeconds / (stats.elapsedMs / 1000) : null;
@@ -313,7 +329,8 @@ async function measure() {
       minimumDuration: report.sampleSeconds >= 600,
       displayedBoundaries: report.displayedBoundaries >= 10 && report.sources === 1,
       frameGap: report.displayedBoundaries >= 10 && report.displayFreezeMs.p95 <= 250 && report.displayFreezeMs.max <= 750,
-      noTerminalStall: report.terminalFrameGapMs !== null && report.terminalFrameGapMs <= 750,
+      noTerminalStall: report.activeTerminalFrameGapMs !== null && report.activeTerminalFrameGapMs <= 750 &&
+        (report.terminalState === 'budget' || report.terminalState === 'verified-boundary'),
       effectiveRate: report.effectiveRate >= 0.95,
       sourceClock: report.mediaTimings.length > 0 && report.mediaTimings.every(timing =>
         timing.sourceClock?.absolute && !timing.compressedMs && !timing.segmentShiftMs && !timing.sourceClock.lateVideo),
@@ -321,10 +338,10 @@ async function measure() {
     } : null;
     const qualification = values.qualification ? continuity
       ? { result: Object.values(continuity).every(Boolean) ? 'PASS' : 'FAIL', continuity }
-      : { result: 'BLOCKED', reason: 'native-scan-evidence-required' } : undefined;
+      : { result: 'BLOCKED', reason: 'native-scan-evidence-required' } : { result: 'NOT RUN' };
     console.log(JSON.stringify({ ...report, qualification, cleanup: cleanedUp ? 'IDLE' : 'UNVERIFIED' }, null, 2));
-    if (qualification && qualification.result !== 'PASS') allPassed = false;
-    if (compare !== null && !cleanedUp) return 1;
+    if (values.qualification && qualification.result !== 'PASS') allPassed = false;
+    if (!cleanedUp) return 1;
   }
   return allPassed ? 0 : 2;
 }

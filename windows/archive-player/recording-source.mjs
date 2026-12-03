@@ -117,6 +117,8 @@ const maxPublishedDurationMs = 900000 + 20000 + 300;
 const coverageKeys = ['sourceStartMs', 'sourceEndMs', 'sourceUniqueMs', 'sourceLargestGapMs', 'presentationStartMs',
   'presentationEndMs', 'presentationMs', 'repeatedSourceMs', 'intervals'];
 const trackKeys = ['timescale', 'firstTick', 'endTick', 'lastDuration', 'samples', 'largestGap'];
+const inputKeys = ['videoPackets', 'audioPackets', 'audioBeforeAnchor', 'audioOutsideClip', 'audioRelativeClock',
+  'audioStaging', 'audioNoTrack', 'audioInvalid', 'audioMuxCandidates'];
 
 function safeNumbers(input, keys) {
   if (!input || !keys.every(key => Number.isSafeInteger(input[key]) && input[key] >= 0)) return null;
@@ -168,9 +170,14 @@ export function sourceAssessment(outcome, window) {
   const epochs = archiveEpochs(report);
   const videoTrack = safeNumbers(report?.timing?.video, trackKeys);
   const audioTrack = safeNumbers(report?.timing?.audio, trackKeys);
+  const input = report?.inputEvidence;
+  const inputCounts = input?.version === 1 && safeNumbers(input, inputKeys);
+  const relativeOffset = value => Number.isSafeInteger(value) && value >= 0 && value < 900000 ? value : null;
   const evidence = { version: 1, durationMs, requestedOffsetMs: offset,
     ...sample,
     trackTimingUnit: 'ticks', videoTrack, audioTrack, videoCoverage, epochs,
+    ...(inputCounts && { inputEvidence: { version: 1, ...inputCounts,
+      firstVideoOffsetMs: relativeOffset(input.firstVideoOffsetMs), lastVideoOffsetMs: relativeOffset(input.lastVideoOffsetMs) } }),
     ...(window.scan === 4 && { scan: scanReceipt(report, durationMs) }) };
   const result = (status, reason) => ({ status, reason, ...evidence });
   if (outcome.terminal === 'producer-error') return result('producer-error', 'producer-terminal-error');

@@ -40,6 +40,7 @@ type sessionCommand struct {
 	ScanFour          bool              `json:"scanFour,omitempty"`
 	ScanBoundary      *recordings.Clip  `json:"scanBoundary,omitempty"`
 	Coverage          bool              `json:"coverage,omitempty"`
+	Diagnostics       bool              `json:"diagnostics,omitempty"`
 	Epochs            bool              `json:"epochs,omitempty"`
 	NormalizeMedia    bool              `json:"normalizeMedia,omitempty"`
 	SourceClock       bool              `json:"sourceClock,omitempty"`
@@ -356,6 +357,7 @@ type sessionRecording struct {
 	nativeStop   *archiveNativeStop
 	epochs       *archiveNativeEpochs
 	scanFour     *archiveScanFour
+	evidence     *archiveInputEvidence
 }
 
 type archiveNativeStop struct {
@@ -387,6 +389,7 @@ type archiveReport struct {
 	Scan            *archiveScanReceipt     `json:"scan,omitempty"`
 	VideoCoverage   *archiveCoverageReceipt `json:"videoCoverage,omitempty"`
 	AudioStageDrops *archiveAudioStageDrops `json:"audioStageDrops,omitempty"`
+	InputEvidence   *archiveInputEvidence   `json:"inputEvidence,omitempty"`
 }
 
 func (r *sessionRecording) report(out mediaOutput, reason string) {
@@ -399,6 +402,7 @@ func (r *sessionRecording) report(out mediaOutput, reason string) {
 		Speed: max(1, r.mux.fast.rate), Reason: reason,
 		NativeStop:      r.nativeStop,
 		AudioStageDrops: r.native.droppedAudio(),
+		InputEvidence:   r.evidence,
 	}
 	video := r.mux.videoTiming.receipt()
 	if r.mux.fast.rate > 1 {
@@ -541,11 +545,30 @@ func (r *sessionRecording) accept(out mediaOutput, frame *stream.Frame) (boundar
 			return false
 		}
 		if r.mux.nativeWindow && len(r.following) != 0 && r.native.stageAudio(frame, r.following[0].Start*1000) {
+			if r.evidence != nil {
+				r.evidence.AudioStaging++
+			}
 			return false
 		}
 		pts := frame.PTS
 		if pts >= epochMillis {
 			pts -= r.clock.begin
+		}
+		if e := r.evidence; e != nil {
+			switch {
+			case !r.clock.started:
+				e.AudioBeforeAnchor++
+			case pts < 0 || pts >= r.clock.length:
+				e.AudioOutsideClip++
+			case r.mux.source != nil && frame.PTS < epochMillis:
+				e.AudioRelativeClock++
+			case archiveAudioSamples(frame) == 0 || frame.SampleRate <= 0 && frame.Codec != stream.CodecOpus:
+				e.AudioInvalid++
+			case r.mux.videoCodec != nil && (r.mux.audioCodec == nil || frame.Codec != r.mux.audioFormat):
+				e.AudioNoTrack++
+			default:
+				e.AudioMuxCandidates++
+			}
 		}
 		if r.clock.started && pts >= 0 && pts < r.clock.length {
 			r.audioSeen = r.audioSeen || len(frame.Data) > 0
@@ -944,6 +967,9 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 			duration = int64(reply.Duration)
 		}
 		current := newRecording(cmd.ID, cmd.Start, duration, lastLive, priorClip)
+		if cmd.Diagnostics {
+			current.evidence = &archiveInputEvidence{Version: 1}
+		}
 		if cmd.SourceClock && model == "isa.camera.hlc7" && cmd.Speed == 1 && channel == 0 {
 			current.mux.source = &sourceArchiveMux{}
 			if cmd.Coverage {
@@ -1259,6 +1285,9 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 				continue
 			}
 			started := playing.mux.videoCodec != nil
+			if playing.evidence != nil {
+				playing.evidence.observe(playing, frame)
+			}
 			if playing.scanFour != nil {
 				if playing.acceptScanFour(w, frame, time.Now()) {
 					finishRecording()

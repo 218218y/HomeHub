@@ -117,7 +117,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
   async function readClip(target, configured, id, owner, expected, clip, options, signal, receive, onReport) {
     const fields = { start: clip.start, duration: clip.duration, ...options };
     const consume = (kind, part, pipeSignal, openMs) => {
-      if (kind === 'A') onReport(archiveReport(part, options.coverage || options.scanFour));
+      if (kind === 'A') onReport(archiveReport(part, options.coverage || options.scanFour || options.diagnostics));
       else return receive(kind, part, pipeSignal, openMs);
     };
     if (owner) {
@@ -750,7 +750,8 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
               process.env.CAMERA_ARCHIVE_HLC7_NATIVE_WINDOW === '1';
             const normalizeMedia = nativeWindow && process.env.CAMERA_ARCHIVE_HLC7_MEDIA_VALIDATION === '1';
             const continuation = await readClip(target, configured, id, owner, session, clip, {
-              offset, speed, following: run?.following, ...(scanFour && { scanFour: true, scanBoundary }), ...(sourceClock && { sourceClock,
+              offset, speed, following: run?.following, ...(trace && { diagnostics: true }),
+              ...(scanFour && { scanFour: true, scanBoundary }), ...(sourceClock && { sourceClock,
                 hlc7OpenEnded: openEnded, hlc7StayInArchive: stayInArchive, nativeWindow,
                 normalizeMedia, coverage: Boolean(companion), epochs: Boolean(companion && normalizeMedia && process.env.CAMERA_ARCHIVE_HLC7_EPOCHS === '1'), ...(longNative && { longNative: true }),
               }),

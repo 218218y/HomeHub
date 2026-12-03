@@ -156,6 +156,7 @@ function until(target, event, signal, action) {
 }
 
 const boundaryTolerance = 0.075; // Only absorb sample-level rounding.
+const boundaryFrameLookback = 0.25; // A final frame precedes the exclusive source end.
 const bufferedGapLookahead = 0.25; // The decoder can stall before the end of the current range.
 const archiveLookahead = 20; // Playback seconds before requesting the next window.
 const archiveBackBuffer = 45; // Source seconds retained for short backward seeks.
@@ -224,6 +225,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   volume.addEventListener('input', () => { video.volume = Number(volume.value) / 100; });
   const zoom = attachZoom(screen, video, () => !video.hidden && video.videoWidth > 0);
   let request, clip, objectUrl, pendingSeek, completed, retryAt, lastPresented;
+  let restartFrameWatch;
   let startOffset = 0, firstClipEnd = 0;
   let mediaSpeed = 1, requestedSpeed = 1, continuousRate = 1, clipRate = 1, continuous = true;
   let receivedStart, receivedAt, streamFinished;
@@ -389,6 +391,11 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     placeholder.querySelector('p').textContent = 'טוען את נקודת הזמן שנבחרה…';
   }
 
+  function invalidatePresentedFrame() {
+    lastPresented = undefined;
+    restartFrameWatch?.();
+  }
+
   async function play(next, path, offset = 0, reopen) {
     const intent = video.ended || wantsPlay;
     reset(true);
@@ -422,6 +429,8 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     let completion;
     let appendStarted;
     let previousFetchMs;
+    let consumedMediaBytes = 0;
+    let reportConsumptionAt = 0;
     const generation = window.homehubArchiveDiagnostics === true ? crypto.randomUUID() : undefined;
     let traceId;
     const diagnostic = window.homehubArchiveDiagnostics === true
@@ -605,6 +614,14 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
         }
         for await (const chunk of chunks) {
           signal.throwIfAborted();
+          if (diagnostic) {
+            consumedMediaBytes += chunk.length;
+            const now = performance.now();
+            if (now >= reportConsumptionAt) {
+              diagnostic('consumed', { bytes: consumedMediaBytes });
+              reportConsumptionAt = now + 1000;
+            }
+          }
           if (firstChunk) {
             firstChunk = false;
             if (initial) {
@@ -651,6 +668,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
 
         const report = completion.report;
         if (report?.timing && diagnostic) diagnostic('timing', { timing: report.timing });
+        if (report?.inputEvidence && diagnostic) diagnostic('input', { evidence: report.inputEvidence });
         if (report?.speed === 1 && (report.maxGapMs > 750 ||
             (windowEnd - batch.start) * 1000 - report.lastMs > 1500 ||
             report.firstMs > (initial ? offset : 0) * 1000 + 1500)) {
@@ -680,6 +698,9 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       playVideo();
       rejectUncoveredSeek();
     } catch (error) {
+      if (completion?.report?.inputEvidence && diagnostic && request === controller) {
+        diagnostic('input', { evidence: completion.report.inputEvidence });
+      }
       if (request !== controller || controller.signal.aborted) return;
       diagnostic?.('terminal', { reason: completion?.terminal ?? (error.name === 'TimeoutError' ? 'timeout' : 'interrupted') });
       streamFinished = true;
@@ -700,7 +721,10 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       if (retryAt !== undefined) status.textContent += ' בסוף הקטע אפשר ללחוץ על נגן כדי לנסות שוב.';
       onFailure(status.textContent);
     } finally {
-      if (completion && request === controller) diagnostic?.('bytes', { bytes: completion.bytes ?? 0 });
+      if (request === controller) {
+        if (completion) diagnostic?.('bytes', { bytes: completion.bytes ?? 0 });
+        diagnostic?.('consumed', { bytes: consumedMediaBytes });
+      }
     }
   }
 
@@ -717,6 +741,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     renderIntent();
     pendingSeek = offset;
     readyToPlay = false;
+    invalidatePresentedFrame();
     if (!covered) video.pause();
     status.textContent = 'טוען את נקודת הזמן…';
     applySeek();
@@ -778,13 +803,26 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   function watchFrames(signal, monitorStalls) {
     if (!video.requestVideoFrameCallback) return;
     let frameCallback, lastFrame;
-    function presented(now, frame) {
-      if (signal.aborted) return;
-      lastFrame = { wall: now, media: frame.mediaTime };
-      if (readyToPlay && !video.seeking) lastPresented = clip.start + startOffset + frame.mediaTime * mediaSpeed;
-      frameCallback = video.requestVideoFrameCallback(presented);
+    let revision = 0;
+    function schedule() {
+      const scheduledRevision = revision;
+      frameCallback = video.requestVideoFrameCallback((now, frame) => {
+        if (signal.aborted || scheduledRevision !== revision) return;
+        if (readyToPlay && !video.seeking && Number.isFinite(frame.mediaTime)) {
+          lastFrame = { wall: now, media: frame.mediaTime };
+          lastPresented = clip.start + startOffset + frame.mediaTime * mediaSpeed;
+        }
+        schedule();
+      });
     }
-    frameCallback = video.requestVideoFrameCallback(presented);
+    function restart() {
+      revision++;
+      lastFrame = undefined;
+      video.cancelVideoFrameCallback(frameCallback);
+      schedule();
+    }
+    restartFrameWatch = restart;
+    schedule();
     const monitor = monitorStalls ? setInterval(() => {
       const now = performance.now();
       if (document.hidden || !wantsPlay || !readyToPlay || video.ended || video.paused ||
@@ -812,9 +850,11 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     signal.addEventListener('abort', () => {
       clearInterval(monitor);
       video.cancelVideoFrameCallback(frameCallback);
+      if (restartFrameWatch === restart) restartFrameWatch = undefined;
     }, { once: true });
   }
 
+  video.addEventListener('seeking', invalidatePresentedFrame);
   for (const event of ['timeupdate', 'play', 'pause', 'ended']) video.addEventListener(event, update);
   video.addEventListener('waiting', () => {
     if (Number(speed.value) > 1 && wantsPlay && readyToPlay && !streamFinished && !video.seeking) {
@@ -838,10 +878,18 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     if (!video.ended || !clip) return;
     let result = completed;
     completed = undefined;
-    if (result?.verifiedEnd !== undefined && (!readyToPlay || lastPresented === undefined || lastPresented < result.verifiedEnd - 0.25)) {
+    if (result?.verifiedEnd !== undefined && (!readyToPlay || video.seeking || lastPresented === undefined ||
+        lastPresented < result.verifiedEnd - boundaryFrameLookback || lastPresented > result.verifiedEnd + boundaryTolerance)) {
       result = { unverified: true, nextCandidate: result.verifiedEnd };
     }
     if (result?.unverified) retryAt ??= clip.start + startOffset;
+    if (window.homehubArchiveDiagnostics === true) {
+      const reason = result?.unverified ? 'unverified' : result?.gapStart !== undefined ? 'source-gap'
+        : result?.verifiedEnd !== undefined ? 'verified-boundary' : 'unknown';
+      video.dispatchEvent(new CustomEvent('homehub-archive-measurement', {
+        detail: { stage: 'presentation-end', reason },
+      }));
+    }
     if (!result || !onEnded(result)) {
       wantsPlay = false;
       renderIntent();
