@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -1025,7 +1024,12 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 			if result.failure != "" {
 				w.send(packetError, result.id, []byte(result.failure))
 			} else {
-				w.send(packetJSON, result.id, fmt.Appendf(nil, `{"accepted":true,"dropped":%d}`, result.dropped))
+				reply, _ := json.Marshal(struct {
+					Accepted bool        `json:"accepted"`
+					Dropped  int         `json:"dropped"`
+					Metrics  talkMetrics `json:"metrics"`
+				}{true, result.dropped, result.metrics})
+				w.send(packetJSON, result.id, reply)
 			}
 		case <-epochTimeout:
 			playing.rejectEpoch()

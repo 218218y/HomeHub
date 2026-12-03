@@ -142,6 +142,8 @@
   background: #2b2520; font-size: 12px; font-weight: 600;
 }
 .tile-actions .action-talk[aria-pressed="true"] { color: #fff; background: #754628; border-color: #be8254; }
+.tile-actions .action-talk[data-recovery="true"] { color: #fff2d7; background: #4c341e; border-color: #c58c52; }
+.tile-actions .action-talk[aria-busy="true"] { opacity: .75; cursor: wait; }
 .talk-status {
   position: absolute; z-index: 4; inset-block-start: 9px; inset-inline-end: 9px;
   margin: 0; padding: 5px 8px; border-radius: 6px; color: #fff; background: #141d25;
