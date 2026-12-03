@@ -83,6 +83,34 @@ test('stop stays available with stale robot data and waits for verification', as
   await expect(page.getByText(/yet to confirm that it stopped/)).toBeVisible();
 });
 
+test('dock recovery is available without manual drive and requires a verified response', async ({ page }) => {
+  await mockBridge(page);
+  let attempts = 0;
+  await page.route('**/api/v1/drive', route => {
+    if (route.request().method() === 'GET') {
+      return route.fulfill({ json: { available: false, stopUncertain: true } });
+    }
+    expect(route.request().postDataJSON()).toEqual({ action: 'recover', device: device.id, dockedAndStopped: true });
+    attempts++;
+    return attempts === 1 ? route.fulfill({ status: 409 }) : route.fulfill({ json: { state: 'recovered' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const verify = page.getByRole('button', { name: 'Verify the docked robot' });
+  await expect(verify).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Manual drive trial' })).toHaveCount(0);
+  await verify.click();
+  expect(attempts).toBe(0);
+  page.once('dialog', dialog => dialog.accept());
+  await verify.click();
+  await expect(page.getByText('The robot could not be verified at rest on its dock. The interlock remains active.')).toBeVisible();
+  await expect(verify).toBeVisible();
+  page.once('dialog', dialog => dialog.accept());
+  await verify.click();
+  await expect(page.getByText('The robot was verified on its dock and the interlock was cleared.')).toBeVisible();
+  await expect(verify).toHaveCount(0);
+});
+
 test('an open but silent stream loses freshness without cloud polling', async ({ page }) => {
   await page.clock.install();
   await mockBridge(page);
