@@ -1,6 +1,63 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bindLiveTalk } from '../public/live-talk.js';
+import { bindLiveTalk, speechQueue } from '../public/live-talk.js';
+
+test('a 180 ms reply preserves captured speech and bounds the in-flight work', async () => {
+  let at = 0;
+  let reply;
+  const sent = [];
+  const queue = speechQueue(batch => {
+    assert.equal(reply, undefined);
+    assert.ok(batch.length <= 12);
+    sent.push(...batch);
+    return new Promise(resolve => { reply = { at: at + 180, resolve }; });
+  }, assert.fail, () => at);
+  async function advance(to) {
+    while (reply && reply.at <= to) {
+      const current = reply;
+      reply = undefined;
+      at = current.at;
+      current.resolve({ dropped: 0 });
+      await Promise.resolve();
+    }
+    at = to;
+  }
+  for (let index = 0; index < 100; index++) {
+    await advance(index * 20);
+    queue.push(index);
+  }
+  await advance(2600);
+  assert.ok(sent.length >= 97);
+  assert.deepEqual(sent, Array.from({ length: sent.length }, (_, i) => i));
+  assert.equal(queue.stats().browserDropped, 0);
+  assert.equal(queue.stats().acknowledged, sent.length);
+  assert.ok(queue.stats().peakQueueMs < 240);
+});
+
+test('slow transport drops bounded stale backlog, and closing never replays it', async () => {
+  let at = 0;
+  const replies = [];
+  const sent = [];
+  const queue = speechQueue(batch => {
+    sent.push(batch);
+    return new Promise(resolve => replies.push(resolve));
+  }, assert.fail, () => at);
+  for (let index = 0; index < 28; index++) {
+    at = index * 20;
+    queue.push(index);
+  }
+  assert.equal(sent.length, 1);
+  replies[0]({ dropped: 0 });
+  await Promise.resolve();
+  assert.deepEqual(sent[1], Array.from({ length: 12 }, (_, i) => i + 16));
+  assert.equal(queue.stats().browserDropped, 12);
+  queue.close();
+  replies[1]({ dropped: 2 });
+  await Promise.resolve();
+  queue.push(28);
+  assert.equal(sent.length, 2);
+  assert.equal(queue.stats().workerDropped, 2);
+});
 
 function fixture(t, capture) {
   const button = new EventTarget();

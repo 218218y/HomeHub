@@ -5,12 +5,60 @@ const format = { codec: 'opus', sampleRate: 48000, numberOfChannels: 1, bitrate:
   opus: { format: 'opus', frameDuration: 20000, application: 'lowdelay' } };
 const captureOptions = { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }, video: false };
 
+const batchMinimum = 4;
+const queueLimit = 12;
+const maximumQueuedMs = queueLimit * 20;
+
+export function speechQueue(send, fail, now = () => performance.now()) {
+  const pending = [];
+  const stats = { submitted: 0, acknowledged: 0, browserDropped: 0, workerDropped: 0, peakQueueMs: 0 };
+  let sending = false;
+  let closed = false;
+
+  function prune(at) {
+    while (pending.length && (pending.length > queueLimit || at - pending[0].at >= maximumQueuedMs)) {
+      pending.shift();
+      stats.browserDropped++;
+    }
+  }
+
+  function flush() {
+    if (closed || sending) return;
+    const at = now();
+    prune(at);
+    if (pending.length < batchMinimum) return;
+    stats.peakQueueMs = Math.max(stats.peakQueueMs, Math.round(at - pending[0].at));
+    const packets = pending.splice(0).map(frame => frame.encoded);
+    sending = true;
+    stats.submitted += packets.length;
+    void send(packets).then(result => {
+      stats.acknowledged += packets.length;
+      if (Number.isInteger(result?.dropped) && result.dropped >= 0) stats.workerDropped += result.dropped;
+      sending = false;
+      flush();
+    }, () => { if (!closed) fail(); });
+  }
+
+  return {
+    push(encoded) {
+      if (closed) return;
+      const at = now();
+      pending.push({ encoded, at });
+      prune(at);
+      flush();
+    },
+    close() { closed = true; pending.length = 0; },
+    stats: () => ({ ...stats }),
+  };
+}
+
 export function bindLiveTalk(camera, status, listen) {
   const button = camera.buttons.talk;
   const address = '/api/devices/' + camera.id + '/talk';
   let current;
   let closing = false;
   let generation = 0;
+  let lastMetrics;
   const message = text => {
     status.textContent = text;
     status.hidden = !text;
@@ -22,6 +70,7 @@ export function bindLiveTalk(camera, status, listen) {
     headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'talk' },
     body: JSON.stringify({ view: turn.view, lease: turn.lease, generation: turn.generation, action, packets }),
   }).then(async response => {
+    if (action === 'frames' && response.ok) return response.json();
     await response.body?.cancel();
     if (!response.ok) throw new Error('speaker unavailable');
   });
@@ -40,7 +89,8 @@ export function bindLiveTalk(camera, status, listen) {
     expected.tracks?.forEach(track => track.stop());
     if (expected.encoder?.state !== undefined && expected.encoder.state !== 'closed') expected.encoder.close();
     void expected.context?.close().catch(() => {});
-    expected.pending.length = 0;
+    expected.queue.close();
+    lastMetrics = expected;
     window.removeEventListener('blur', loseFocus);
     window.removeEventListener('pagehide', loseFocus);
     window.removeEventListener('offline', loseFocus);
@@ -68,7 +118,11 @@ export function bindLiveTalk(camera, status, listen) {
   async function start() {
     if (current || closing || button.disabled || document.hidden || !supportsLiveTalk()) return;
     const turn = { view: camera.owner, lease: crypto.randomUUID(), generation: ++generation,
-      cancel: new AbortController(), pending: [], timestamp: 0 };
+      cancel: new AbortController(), timestamp: 0, encoderDropped: 0 };
+    turn.queue = speechQueue(packets => {
+      clearTimeout(turn.firstBatch);
+      return command(turn, 'frames', packets);
+    }, () => failed(turn));
     current = turn;
     window.addEventListener('pagehide', loseFocus);
     window.addEventListener('offline', loseFocus);
@@ -109,15 +163,7 @@ export function bindLiveTalk(camera, status, listen) {
             return;
           }
           chunk.copyTo(data);
-          turn.pending.push(btoa(String.fromCharCode(...data)));
-          if (turn.pending.length === 4) {
-            const packets = turn.pending.splice(0);
-            if (!turn.sending) {
-              turn.sending = true;
-              clearTimeout(turn.firstBatch);
-              void command(turn, 'frames', packets).catch(() => failed(turn)).finally(() => { turn.sending = false; });
-            }
-          }
+          turn.queue.push(btoa(String.fromCharCode(...data)));
         },
         error: () => failed(turn),
       });
@@ -130,13 +176,15 @@ export function bindLiveTalk(camera, status, listen) {
         channelCount: 1, channelCountMode: 'explicit', numberOfInputs: 1, numberOfOutputs: 0,
       });
       turn.node.port.onmessage = ({ data }) => {
-        if (turn.cancel.signal.aborted || turn.encoder.encodeQueueSize >= 4) return;
+        if (turn.cancel.signal.aborted) return;
+        const timestamp = turn.timestamp;
+        turn.timestamp += 20000;
+        if (turn.encoder.encodeQueueSize >= 4) { turn.encoderDropped++; return; }
         const frame = new AudioData({ data, format: 'f32', sampleRate: 48000, numberOfChannels: 1,
-          numberOfFrames: 960, timestamp: turn.timestamp });
+          numberOfFrames: 960, timestamp });
         try { turn.encoder.encode(frame); }
         catch { failed(turn); }
         finally { frame.close(); }
-        turn.timestamp += 20000;
       };
       turn.source = turn.context.createMediaStreamSource(capture);
       turn.source.connect(turn.node);
@@ -156,5 +204,8 @@ export function bindLiveTalk(camera, status, listen) {
   button.addEventListener('keydown', event => {
     if (event.key === 'Enter' && event.repeat) event.preventDefault();
   });
-  return { stop };
+  return { stop, metrics() {
+    const turn = current ?? lastMetrics;
+    return turn && { ...turn.queue.stats(), encoderDropped: turn.encoderDropped };
+  } };
 }

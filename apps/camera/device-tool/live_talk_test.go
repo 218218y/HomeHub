@@ -101,3 +101,49 @@ func TestLiveTalkReportsUnconfirmedStop(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveTalkAbsorbsDelayedBatchesAndKeepsOrder(t *testing.T) {
+	speaker := fakeSpeaker{written: make(chan []byte, 64), stopped: make(chan struct{}, 1)}
+	talk := newLiveTalk(context.Background(), speaker, true)
+	defer talk.close()
+	const lease = "00000000-0000-0000-0000-000000000002"
+	request := func(operation string, frames [][]byte) {
+		t.Helper()
+		if code := talk.submit(sessionCommand{Operation: operation, TalkLease: lease, TalkFrames: frames}); code != "" {
+			t.Fatal(code)
+		}
+		select {
+		case got := <-talk.results:
+			if got.failure != "" || got.dropped != 0 {
+				t.Fatalf("%s returned %q and dropped %d", operation, got.failure, got.dropped)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s timed out", operation)
+		}
+	}
+	request("talkStart", nil)
+	sequence := byte(0)
+	for batch, count := range []int{4, 9, 9, 9} {
+		if batch != 0 {
+			time.Sleep(180 * time.Millisecond)
+		}
+		frames := make([][]byte, count)
+		for i := range frames {
+			frames[i] = []byte{0xf8, sequence}
+			sequence++
+		}
+		request("talkFrames", frames)
+	}
+	deadline := time.After(time.Second)
+	for i := byte(0); i < sequence; i++ {
+		select {
+		case packet := <-speaker.written:
+			if packet[1] != i {
+				t.Fatalf("received frame %d, expected %d", packet[1], i)
+			}
+		case <-deadline:
+			t.Fatalf("speaker queue stalled after %d frames", i)
+		}
+	}
+	request("talkStop", nil)
+}

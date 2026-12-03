@@ -1558,7 +1558,7 @@ byId('save-playback-report').addEventListener('click', async event => {
     if (!metrics) return [];
     const totals = { ...camera.playbackTotals, failures: { ...camera.playbackTotals.failures } };
     if (camera.player) addPlaybackTotals(totals, metrics);
-    return [{ slot: index + 1, active: Boolean(camera.player), ...metrics, totals,
+    return [{ slot: index + 1, active: Boolean(camera.player), ...metrics, totals, talk: camera.talk.metrics(),
       previousAttempt: camera.player ? camera.lastPlayback ?? null : null }];
   });
   const button = event.currentTarget;

@@ -8,10 +8,12 @@ import (
 )
 
 const (
-	talkTrialModel = "mxiang.camera.moc006"
+	talkModel      = "mxiang.camera.moc006"
 	talkFrameTime  = 20 * time.Millisecond
 	talkExpiry     = 800 * time.Millisecond
-	talkQueueLimit = 6
+	talkQueueLimit = 12
+	speakerWarmup  = time.Second
+	talkPrebuffer  = 7 * talkFrameTime
 )
 
 type talkTransport interface {
@@ -23,6 +25,7 @@ type talkTransport interface {
 type talkResult struct {
 	id      uint32
 	failure string
+	dropped int
 }
 
 type liveTalk struct {
@@ -70,7 +73,7 @@ func validTalkFrames(cmd sessionCommand) bool {
 	if cmd.Operation != "talkFrames" {
 		return len(cmd.TalkFrames) == 0
 	}
-	if len(cmd.TalkFrames) < 1 || len(cmd.TalkFrames) > 4 {
+	if len(cmd.TalkFrames) < 1 || len(cmd.TalkFrames) > talkQueueLimit {
 		return false
 	}
 	for _, packet := range cmd.TalkFrames {
@@ -131,8 +134,16 @@ func (t liveTalk) run(ctx context.Context, transport talkTransport) {
 					result.failure = "cameraUnavailable"
 				} else {
 					lease = cmd.TalkLease
-					at = time.Now()
-					idle, sendAt = at.Add(talkExpiry), at.Add(time.Second)
+					// Wait for the speaker to settle before acknowledging start. Capture
+					// can then begin without building a queue during speaker warm-up.
+					timer := time.NewTimer(speakerWarmup)
+					select {
+					case <-ctx.Done():
+						timer.Stop()
+						return
+					case <-timer.C:
+					}
+					idle, sendAt = time.Now().Add(talkExpiry), time.Time{}
 				}
 			case "talkStop":
 				if cmd.TalkLease == lease {
@@ -146,8 +157,13 @@ func (t liveTalk) run(ctx context.Context, transport talkTransport) {
 					result.failure = "sessionExpired"
 				} else {
 					idle = at.Add(talkExpiry)
+					if sendAt.IsZero() {
+						sendAt = at.Add(talkPrebuffer)
+					}
 					queued = append(queued, cmd.TalkFrames...)
 					if excess := len(queued) - talkQueueLimit; excess > 0 {
+						result.dropped = excess
+						clear(queued[:excess])
 						queued = queued[excess:]
 					}
 				}
