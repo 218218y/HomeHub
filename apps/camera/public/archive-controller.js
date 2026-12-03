@@ -185,9 +185,9 @@ export function archiveController(workspace, {
       await beforeRead?.(signal);
       signal.throwIfAborted();
       const { result, owner } = await lookup(target, new URLSearchParams({ at: String(Math.floor(at)) }), signal);
-      showCatalog(result, at);
-      // An overlapping entry must not silently replace a specifically selected clip.
+      // Do not substitute another overlapping entry for a specifically selected clip.
       const match = clip ? result.clips.find(item => sameClip(item, clip)) : result.match;
+      showCatalog({ ...result, match }, at);
       if (!match || at < match.start || at >= match.start + match.duration) {
         player.reset();
         selectClip(undefined);

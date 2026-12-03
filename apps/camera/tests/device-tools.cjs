@@ -45,14 +45,20 @@ const motorCamera = Number(process.env.CAMERA_MOTOR_TEST || 0);
       await route.fulfill({ json: { sent: true } });
     });
     if (!archiveCamera) {
-      await page.route(/\/archive\?/, async route => route.fulfill({ json: {
-        timeZone: 'Asia/Jerusalem', days: ['2026-11-24', '2026-11-23'], eventDays: ['2026-11-24', '2026-11-23'],
-        date: new URL(route.request().url()).searchParams.get('date') || '2026-11-24',
-        clips: ['05:12', '05:14', '05:16'].map((time, i) => ({
-          start: Date.parse((new URL(route.request().url()).searchParams.get('date') || '2026-11-24') + 'T' + time + ':00+02:00') / 1000,
-          duration: 60, event: i !== 1,
-        })),
-      } }));
+      await page.route(/\/archive\?/, route => {
+        const params = new URL(route.request().url()).searchParams;
+        const at = Number(params.get('at'));
+        const date = params.get('date') ?? (at
+          ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date(at * 1000))
+          : '2026-11-24');
+        const clips = ['05:12', '05:14', '05:16'].map((time, i) => ({
+          start: Date.parse(date + 'T' + time + ':00+02:00') / 1000, duration: 60, event: i !== 1,
+        }));
+        return route.fulfill({ json: {
+          timeZone: 'Asia/Jerusalem', date, days: ['2026-11-24', '2026-11-23'], eventDays: ['2026-11-24', '2026-11-23'],
+          clips, match: clips.find(clip => clip.start <= at && at < clip.start + clip.duration) ?? null,
+        } });
+      });
       await page.route(/\/archive\/\d+(?:\?|$)/, async route => route.fulfill({ status: 409, json: { error: 'cameraInUse' } }));
     }
 

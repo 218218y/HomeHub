@@ -316,6 +316,7 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
     async open(next) {
       if (camera) return;
       if (document.fullscreenElement) await document.exitFullscreen();
+      if (camera) return;
       camera = next;
       native.enable(next.features.archiveLocalPilot === true);
       cameraName.textContent = next.name;

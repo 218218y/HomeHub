@@ -398,6 +398,20 @@ async function exerciseContinuous(browser) {
     assert.equal(await dialog.locator('.archive-export').isVisible(), false);
     assert.equal(await dialog.locator('.archive-screen video').evaluate((node, prior) => node === prior, archiveVideo), true);
     await screenshot('camera-recordings-fullscreen');
+    await dialog.locator('.archive-fullscreen').click();
+    await dialog.locator('.archive-close').click();
+
+    const focusVideo = await tile.locator('.video-layer video').elementHandle();
+    await tile.evaluate(card => { card.requestFullscreen = () => Promise.reject(new Error('Fullscreen blocked')); });
+    await tile.locator('[data-action=fullscreen]').click();
+    await page.locator('.camera-grid.is-focused').waitFor();
+    assert.equal(await tile.locator('.video-layer video').evaluate((node, prior) => node === prior, focusVideo), true);
+    await track.waitFor();
+    await track.evaluate((input, at) => { input.value = at; input.dispatchEvent(new Event('change')); }, begin);
+    await tile.locator('.archive-screen video').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('.camera-grid:not(.is-focused)').waitFor();
+    await tile.locator('.video-layer video').waitFor();
     assert.deepEqual(errors, []);
   } finally {
     releaseCatalog();

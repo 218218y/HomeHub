@@ -16,6 +16,7 @@ const available = element('#review-available');
 const hours = available.querySelector('.archive-timeline');
 let instant;
 let editedTime = false;
+let restoreAt;
 let cameras = new Map();
 const catalogStatus = element('#review-catalog-notice');
 
@@ -108,11 +109,17 @@ camera.addEventListener('change', async () => {
   available.hidden = true;
   void archive.seek(at);
 });
-window.addEventListener('pagehide', () => { native.close(); archive.presentation.close(); archive.stop(); });
+window.addEventListener('pagehide', () => {
+  restoreAt = archive.instant;
+  native.close();
+  archive.presentation.close();
+  archive.stop();
+});
 window.addEventListener('pageshow', event => {
-  if (!event.persisted || !instant) return;
+  if (!event.persisted || !camera.value) return;
   archive.presentation.open();
-  void archive.seek(instant);
+  if (restoreAt !== undefined) void archive.seek(restoreAt);
+  else void archive.load();
 });
 
 async function load() {
