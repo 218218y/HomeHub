@@ -43,6 +43,7 @@ type inventoryEntry struct {
 	Direct        bool   `json:"direct"`
 	Recordings    bool   `json:"recordings"`
 	Move          bool   `json:"move"`
+	Talk          bool   `json:"talk,omitempty"`
 	Label         string `json:"label,omitempty"`
 	XiaomiRecord  string `json:"xiaomiRecord,omitempty"`
 	XiaomiAccount string `json:"xiaomiAccount,omitempty"`
@@ -133,7 +134,8 @@ func inventoryEntries(setup configprofile.Config, vault xiaomiVault) map[string]
 
 func cameraCapabilities(camera configprofile.Camera) inventoryEntry {
 	return inventoryEntry{Camera: camera, Direct: supportsNativeMedia(camera.Model, camera.Lens),
-		Recordings: supportsRecordings(camera.Model, camera.Lens), Move: supportsMove(camera.Model, camera.Lens)}
+		Recordings: supportsRecordings(camera.Model, camera.Lens), Move: supportsMove(camera.Model, camera.Lens),
+		Talk: supportsTalk(camera.Model, camera.Lens)}
 }
 
 func stop(code string) {
@@ -314,7 +316,7 @@ func main() {
 		}
 	case "session":
 		if !supportsNativeMedia(req.Model, req.Lens) || (req.Review && !supportsRecordings(req.Model, req.Lens)) ||
-			(req.Talk && (!req.Managed || req.Review || req.Single || lens != "" || req.Model != talkModel)) {
+			(req.Talk && (!req.Managed || req.Review || req.Single || !supportsTalk(req.Model, req.Lens))) {
 			stop("unsupported")
 		}
 	default:

@@ -6,7 +6,7 @@ const commands = { start: 'talkStart', frames: 'talkFrames', stop: 'talkStop' };
 export const talkRequestLimit = 11000;
 
 export function supportsTalk(target) {
-  return target.model === 'mxiang.camera.moc006' && target.direct && target.lens === '0';
+  return target.talk === true && target.direct && target.lens === '0';
 }
 
 export async function talkCommand(session, id, value, signal) {
