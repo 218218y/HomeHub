@@ -8,7 +8,7 @@ export function RecordingWorkspace() {
     <ThemeSlot />
   </div></header>
   <main className="review-main">
-    <h1>הקלטות מצלמות</h1>
+    <h1 data-page-entry>הקלטות מצלמות</h1>
     <div className="review-layout">
       <section className="review-video" aria-label="נגן ההקלטות">
         <ArchivePlayer review />

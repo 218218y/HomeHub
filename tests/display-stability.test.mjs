@@ -17,6 +17,17 @@ const screens = [
   ['climate', '/', 'climate.display-theme', 'dark', '#101c1b'],
   ['dreame', '/', 'dreame.lang', 'en', '#f5f7f4'],
 ];
+const readiness = {
+  'hub/': '#home-apps > a',
+  'hub/manage/': '#services [data-state="ready"]',
+  'camera/cameras/': '#camera-grid .camera-card:not([data-catalog-pending])',
+  'camera/cameras/recordings/': '#review-message',
+  'lighting/': '.connection[data-online="true"]',
+  'switcher/': '.work .device',
+  'aircare/': '.panel.air',
+  'climate/': '.device-grid > *',
+  'dreame/': '.map-canvas',
+};
 
 function maximumSessionShift(entries) {
   let first = -Infinity, last = -Infinity, total = 0, maximum = 0;
@@ -33,7 +44,7 @@ function maximumSessionShift(entries) {
   return maximum;
 }
 
-test('Saved presentation and home links are available with application scripts held back', { timeout: 90000 }, async t => {
+test('Saved presentation and home links are available with application scripts held back', { timeout: 150000 }, async t => {
   const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
   t.after(() => browser.close());
@@ -48,12 +59,38 @@ test('Saved presentation and home links are available with application scripts h
   for (const [id, path, key, value, color] of screens) {
     await t.test(id + path, async t => {
       const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, colorScheme: 'light' });
-      t.after(() => page.close());
+      const name = id + path.replaceAll('/', '-');
+      t.after(async () => {
+        try { if (report) await page.context().tracing.stop({ path: join(report, name + '.zip') }); }
+        finally { await page.close(); }
+      });
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
+      page.on('response', response => {
+        const type = response.request().resourceType();
+        if (['document', 'script', 'stylesheet', 'font', 'image'].includes(type) && response.status() >= 400) {
+          errors.push(response.status() + ' ' + new URL(response.url()).pathname);
+        }
+      });
+      if (report) {
+        await page.context().tracing.start({ screenshots: true, snapshots: true });
+      }
       await page.addInitScript(({ key, value }) => {
         localStorage.setItem(key, value);
         window.shifts = [];
+        window.frames = [];
+        function record(time) {
+          if (window.frames.length >= 480) return;
+          const root = document.documentElement;
+          if (document.body) {
+            const header = document.querySelector('header, .sidebar, .home-tools');
+            const rect = header?.getBoundingClientRect();
+            window.frames.push({ time, theme: root.dataset.theme, background: getComputedStyle(root).backgroundColor,
+              body: getComputedStyle(document.body).backgroundColor, header: rect?.toJSON() });
+          }
+          requestAnimationFrame(record);
+        }
+        requestAnimationFrame(record);
         if (PerformanceObserver.supportedEntryTypes.includes('layout-shift')) {
           new PerformanceObserver(list => {
             for (const entry of list.getEntries()) window.shifts.push({
@@ -67,7 +104,7 @@ test('Saved presentation and home links are available with application scripts h
       }, { key, value });
       const gate = Promise.withResolvers();
       t.after(gate.resolve);
-      await page.route(url => /\/(home|manage|client|main|app)\.tsx$/.test(url.pathname), async route => {
+      await page.route(url => /\/(home|manage|client|main|app)\.tsx$|\/assets\/(cameras|recordings)\.js$/.test(url.pathname), async route => {
         await gate.promise;
         await route.continue().catch(() => {});
       });
@@ -84,14 +121,17 @@ test('Saved presentation and home links are available with application scripts h
         };
       });
       const before = await sample();
-      const name = id + path.replaceAll('/', '-');
       if (report) await page.screenshot({ path: join(report, name + 'early.png'), timeout: 5000 });
       gate.resolve();
       await page.waitForLoadState('domcontentloaded');
       if (id === 'hub' && path === '/') await page.getByText('פעיל', { exact: true }).first().waitFor({ timeout: 8000 });
+      else if (id === 'camera' && path.includes('recordings')) await page.locator(readiness[id + path])
+        .filter({ hasText: 'אין מצלמות זמינות' }).waitFor({ timeout: 8000 });
+      else await page.locator(readiness[id + path]).first().waitFor({ timeout: 8000 });
       const after = await sample();
       const cls = maximumSessionShift(after.shifts);
-      if (report) await writeFile(join(report, name + '.json'), JSON.stringify({ before, after, cls, errors }, null, 2));
+      const frames = await page.evaluate(() => window.frames);
+      if (report) await writeFile(join(report, name + '.json'), JSON.stringify({ before, after, cls, errors, frames }, null, 2));
       if (baseline) return;
       assert.equal(before.meta, color);
       const rgb = [1, 3, 5].map(index => Number.parseInt(color.slice(index, index + 2), 16)).join(', ');
@@ -102,16 +142,23 @@ test('Saved presentation and home links are available with application scripts h
       if (id === 'hub' && path === '/') {
         assert.equal(before.cards.length, 6);
         assert.deepEqual(after.cards, before.cards);
-        assert.ok(cls <= 0.05, 'Home startup CLS ' + cls);
-        assert.deepEqual(errors, []);
       }
+      assert.ok(cls <= 0.05, 'Startup CLS ' + cls);
+      assert.deepEqual(errors, []);
     });
   }
 
   await t.test('Camera imports a missing preference without replacing a choice made during transfer', { timeout: 15000 }, async t => {
-    for (const chooseLight of [false, true]) {
+    for (const mode of ['missing', 'choice', 'invalid']) {
+      const chooseLight = mode === 'choice';
       const page = await browser.newPage();
       t.after(() => page.close());
+      if (mode === 'invalid') await page.addInitScript(() => {
+        if (location.pathname.startsWith('/cameras/')) {
+          localStorage.setItem('camera-hub.theme', 'invalid');
+          localStorage.setItem('camera-hub.layout.v1', '{unfinished');
+        }
+      });
       const gate = Promise.withResolvers();
       const requested = Promise.withResolvers();
       t.after(gate.resolve);
@@ -126,8 +173,10 @@ test('Saved presentation and home links are available with application scripts h
         </script>` });
       });
       await page.goto(components.camera.origin + '/cameras/recordings/', { waitUntil: 'domcontentloaded' });
-      await requested.promise;
-      assert.equal(await page.evaluate(() => localStorage.getItem('camera-hub.theme')), null);
+      const requestTimeout = AbortSignal.timeout(2200);
+      await Promise.race([requested.promise, new Promise((_, reject) =>
+        requestTimeout.addEventListener('abort', () => reject(new Error('Migration was not requested')), { once: true }))]);
+      assert.equal(await page.evaluate(() => localStorage.getItem('camera-hub.theme')), mode === 'invalid' ? 'invalid' : null);
       if (chooseLight) {
         await page.getByRole('button', { name: 'מעבר למצב בהיר' }).click();
         await page.waitForFunction(() => localStorage.getItem('camera-hub.theme') === 'light');
@@ -140,6 +189,84 @@ test('Saved presentation and home links are available with application scripts h
       ]), ['light', 'light', '#f5f3ee']);
       await page.close();
     }
+  });
+
+  await t.test('Cached camera tiles keep their geometry and cannot act until the source is verified', async t => {
+    const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
+    t.after(() => page.close());
+    await page.addInitScript(() => localStorage.setItem('camera-hub.layout.v1',
+      '{"columns":"3","large":["000000000000000000000001"]}'));
+    const gate = Promise.withResolvers();
+    t.after(gate.resolve);
+    let mode = 'fresh';
+    await page.route('**/api/cameras', async route => {
+      await gate.promise;
+      if (mode === 'fresh') return route.continue();
+      await route.fulfill({ json: { cameras: [], inventoryAvailable: true, go2rtcAvailable: mode === 'empty',
+        sources: { go2rtc: mode, xiaomi: 'empty' } } });
+    });
+    let streams = 0;
+    page.on('websocket', socket => { if (new URL(socket.url()).pathname === '/stream') streams++; });
+    await page.goto(components.camera.origin + '/cameras/');
+    const tiles = page.locator('#camera-grid .camera-card');
+    await tiles.first().waitFor();
+    assert.equal(await tiles.count(), 3);
+    const first = await tiles.first().elementHandle();
+    const before = await first.boundingBox();
+    assert.equal(await first.evaluate(node => node.querySelector('.tile-actions').inert), true);
+    assert.equal(await page.locator('#camera-grid').getAttribute('data-columns'), '3');
+    gate.resolve();
+    await page.locator('.camera-card:not([data-catalog-pending])').first().waitFor();
+    assert.deepEqual(await tiles.first().boundingBox(), before);
+    assert.equal(await first.evaluate(node => node === document.querySelector('.camera-card')), true);
+    assert.equal(streams, 0);
+    const refresh = page.locator('#refresh');
+    mode = 'unavailable';
+    await refresh.click();
+    await page.locator('.camera-card[data-catalog-pending]').first().waitFor();
+    assert.equal(await tiles.count(), 3);
+    assert.deepEqual(await tiles.first().boundingBox(), before);
+    mode = 'empty';
+    await refresh.click();
+    await page.locator('#empty').waitFor();
+    assert.equal(await tiles.count(), 0);
+  });
+
+  await t.test('Home hands off only the initial palette through ordinary navigation', async t => {
+    const page = await browser.newPage({ reducedMotion: 'reduce' });
+    t.after(() => page.close());
+    await page.addInitScript(origin => {
+      if (location.origin === origin) localStorage.setItem('camera-hub.theme', 'light');
+    }, components.hub.origin);
+    const gate = Promise.withResolvers();
+    t.after(gate.resolve);
+    await page.route('**/camera-browser-state', async route => { await gate.promise; await route.abort(); });
+    await page.goto(components.hub.origin);
+    const camera = page.locator('#home-apps a[data-app="camera"]');
+    await page.waitForFunction(() => document.querySelector('#home-apps [data-app="camera"]').hash === '#homehub-theme=light');
+    await camera.click();
+    await page.waitForURL(components.camera.origin + '/cameras/');
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+    assert.equal(await page.evaluate(() => localStorage.getItem('camera-hub.theme')), null);
+  });
+
+  await t.test('Management keeps service panels and core controls across initial loading', async t => {
+    const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
+    t.after(() => page.close());
+    const gate = Promise.withResolvers();
+    t.after(gate.resolve);
+    await page.route('**/api/v1/system/status', async route => { await gate.promise; await route.continue(); });
+    await page.goto(components.hub.origin + '/manage/');
+    const panel = page.locator('#services [data-app="camera"]');
+    assert.equal(await panel.count(), 1, 'Camera has a stable registry panel before the status response');
+    const handle = await panel.elementHandle();
+    const action = panel.getByRole('button', { name: 'הפעל', exact: true });
+    assert.equal(await action.isDisabled(), true);
+    const before = await panel.boundingBox();
+    gate.resolve();
+    await page.locator('#services [data-app="camera"][data-state="ready"]').waitFor();
+    assert.equal(await handle.evaluate(node => node === document.querySelector('#services [data-app="camera"]')), true);
+    assert.deepEqual(await panel.boundingBox(), before);
   });
 
   await t.test('The early shell remains usable when storage is blocked', async t => {
@@ -157,5 +284,56 @@ test('Saved presentation and home links are available with application scripts h
     await page.getByRole('heading', { name: 'רכיבים' }).waitFor();
     await page.goBack();
     assert.equal(await page.locator('#home-apps a').count(), 6);
+  });
+
+  await t.test('Home card geometry is stable across viewport and status updates', async t => {
+    const page = await browser.newPage({ reducedMotion: 'reduce' });
+    t.after(() => page.close());
+    for (const width of [390, 560, 768, 980, 1280, 1920]) {
+      const gate = Promise.withResolvers();
+      const endpoint = '**/api/v1/system/status';
+      const delay = async route => { await gate.promise; await route.continue(); };
+      await page.route(endpoint, delay);
+      try {
+        await page.setViewportSize({ width, height: 844 });
+        await page.goto(components.hub.origin);
+        const boxes = () => page.locator('#home-apps a').evaluateAll(cards => cards.map(card => card.getBoundingClientRect().toJSON()));
+        const before = await boxes();
+        assert.equal(before.length, 6);
+        gate.resolve();
+        await page.getByText('פעיל', { exact: true }).first().waitFor();
+        assert.deepEqual(await boxes(), before, width + ' CSS px');
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      } finally {
+        gate.resolve();
+        await page.unroute(endpoint, delay);
+      }
+    }
+  });
+
+  await t.test('Ordinary application links and browser history work with reduced motion', async t => {
+    const page = await browser.newPage({ reducedMotion: 'reduce' });
+    t.after(() => page.close());
+    await page.goto(components.hub.origin);
+    for (const [id, component] of Object.entries(components)) {
+      if (id === 'hub') continue;
+      await page.locator('#home-apps [data-app="' + id + '"]').click();
+      await page.waitForURL(component.origin + component.page);
+      if (id === 'camera') {
+        await page.getByRole('link', { name: 'הקלטות', exact: true }).click();
+        await page.waitForURL('**/cameras/recordings/');
+        await page.getByRole('link', { name: 'מצלמות', exact: true }).click();
+        await page.waitForURL('**/cameras/');
+      }
+      await page.locator('a.home-link, a.brand-mark').first().click();
+      await page.waitForURL(components.hub.origin + '/');
+    }
+    await page.getByRole('link', { name: 'ניהול מערכת' }).click();
+    await page.goBack();
+    await page.waitForURL(components.hub.origin + '/');
+    await page.goForward();
+    await page.waitForURL(components.hub.origin + '/manage/');
+    await page.reload();
+    assert.equal(await page.locator('#services article').count(), 7);
   });
 });

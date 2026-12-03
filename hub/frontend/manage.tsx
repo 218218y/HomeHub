@@ -57,38 +57,46 @@ function Detail({ label, children, ltr }: { label: string; children: ReactNode; 
   return <><dt>{label}</dt><dd><bdi dir={ltr ? 'ltr' : undefined}>{children || '—'}</bdi></dd></>;
 }
 
-function ComponentPanel({ app, disabled, stale, submit }: {
-  app: AppStatus; disabled: boolean; stale: boolean; submit: (action: Action) => void;
+function ComponentPanel({ id, label, app, disabled, freshness, submit }: {
+  id: string; label: string; app?: AppStatus; disabled: boolean; freshness: Reading<unknown>['freshness'];
+  submit: (action: Action) => void;
 }) {
-  const allowed = { start: app.desired === 'stopped', stop: app.desired === 'running',
-    restart: app.desired === 'running', rollback: Boolean(app.previous) };
-  return <article data-app={app.id} data-state={stale ? 'stale' : app.status} className="system-panel">
+  const allowed = { start: app?.desired === 'stopped', stop: app?.desired === 'running',
+    restart: app?.desired === 'running', rollback: Boolean(app?.previous) };
+  const state = freshness === 'current' ? app?.status ?? 'unavailable' : freshness;
+  return <article data-app={id} data-state={state} className="system-panel">
     <div className="panel-title">
-      <h3><a href={app.url}>{app.label}</a></h3>
-      <span className="status-text">{stale ? 'מצב אחרון · ' : ''}{labels[app.status]}</span>
+      <h3><a href={app?.url}>{app?.label ?? label}</a></h3>
+      <span className="status-text">{app ? labels[app.status] : state === 'loading' ? 'בודק מצב…' : 'מצב לא זמין'}
+        {state === 'stale' && <small>מצב אחרון</small>}</span>
     </div>
     <dl className="service-meta">
-      <Detail label="גרסה" ltr>{app.active && app.active.version + ' · ' + app.active.buildId.slice(0, 8)}</Detail>
-      {app.previous && <Detail label="גרסה קודמת" ltr>{app.previous.version + ' · ' + app.previous.buildId.slice(0, 8)}</Detail>}
-      <Detail label="פורט" ltr>{app.port}</Detail>
-      {app.processId && <Detail label="מזהה תהליך" ltr>{app.processId}</Detail>}
-      {app.startedAt && <Detail label="הופעל">{date(app.startedAt)}</Detail>}
-      {app.checkedAt && <Detail label="נבדק">{date(app.checkedAt)}</Detail>}
-      {app.inMaintenance && app.status !== 'maintenance' && <Detail label="תחזוקה">פעולה מתבצעת</Detail>}
-      {app.reason && <Detail label="סיבה">{Object.hasOwn(reasons, app.reason) ? reasons[app.reason] : app.reason}</Detail>}
-      {app.recovery?.nextAttemptAt && <>
-        <Detail label="ניסיון חוזר">{date(app.recovery.nextAttemptAt)}</Detail>
-        <Detail label="כשלי התאוששות" ltr>{app.recovery.failures}</Detail>
-      </>}
-      {app.dependency && <Detail label="go2rtc">{app.dependency.ready ? labels.ready : 'לא זמין'}</Detail>}
+      <Detail label="גרסה" ltr>{app?.active && app.active.version + ' · ' + app.active.buildId.slice(0, 8)}</Detail>
+      <Detail label="פורט" ltr>{app?.port}</Detail>
+      <Detail label="סיבה">{app?.reason && (Object.hasOwn(reasons, app.reason) ? reasons[app.reason] : app.reason)}</Detail>
     </dl>
-    {app.id !== 'hub' && <div className="service-actions">
+    {id !== 'hub' && <div className="service-actions">
       {serviceActions.map(action => <button key={action} className="button" type="button"
         disabled={disabled || !allowed[action]} onClick={() => {
           if (action === 'rollback' && !confirm('לחזור לגרסה הקודמת ולעותק הנתונים שנשמר איתה?')) return;
           submit(action);
         }}>{buttonLabels[action]}</button>)}
     </div>}
+    <details className="service-details">
+      <summary>פרטי רכיב</summary>
+      <dl className="service-meta">
+        <Detail label="גרסה קודמת" ltr>{app?.previous && app.previous.version + ' · ' + app.previous.buildId.slice(0, 8)}</Detail>
+        <Detail label="מזהה תהליך" ltr>{app?.processId}</Detail>
+        <Detail label="הופעל">{app?.startedAt && date(app.startedAt)}</Detail>
+        <Detail label="נבדק">{app?.checkedAt && date(app.checkedAt)}</Detail>
+        {app?.inMaintenance && app.status !== 'maintenance' && <Detail label="תחזוקה">פעולה מתבצעת</Detail>}
+        {app?.recovery?.nextAttemptAt && <>
+          <Detail label="ניסיון חוזר">{date(app.recovery.nextAttemptAt)}</Detail>
+          <Detail label="כשלי התאוששות" ltr>{app.recovery.failures}</Detail>
+        </>}
+        {app?.dependency && <Detail label="go2rtc">{app.dependency.ready ? labels.ready : 'לא זמין'}</Detail>}
+      </dl>
+    </details>
   </article>;
 }
 
@@ -114,6 +122,8 @@ export function Management() {
   const maintenance = useMaintenance(system.value?.operationClock === 1);
   const status = system.value;
   const apps = status?.apps ?? [];
+  const panels = new Map(Object.entries(registry.apps).map(([id, app]) => [id, { label: app.label, app: undefined as AppStatus | undefined }]));
+  for (const app of apps) panels.set(app.id, { label: app.label, app });
   const jobs = operations.value ?? [];
   const pending = new Set([...maintenance.busy, ...jobs.filter(pendingJob).map(job => job.args[0])]);
   const commandsUnavailable = system.freshness !== 'current' || operations.freshness !== 'current' ||
@@ -139,11 +149,9 @@ export function Management() {
       <h2 id="services-title">רכיבים</h2>
       <Freshness reading={system} />
       <div id="services" className="system-grid" aria-busy={system.freshness === 'loading'}>
-        {system.freshness === 'loading' && Object.entries(registry.apps).map(([id, app]) =>
-          <article key={id} className="system-panel"><h3>{app.label}</h3></article>)}
-        {apps.map(app =>
-        <ComponentPanel key={app.id} app={app} disabled={disabled(app)} stale={system.freshness !== 'current'}
-          submit={action => void maintenance.submit('apps/' + app.id + '/' + action, app.id)} />)}</div>
+        {[...panels].map(([id, { label, app }]) =>
+          <ComponentPanel key={id} id={id} label={label} app={app} disabled={!app || disabled(app)} freshness={system.freshness}
+            submit={action => void maintenance.submit('apps/' + id + '/' + action, id)} />)}</div>
     </section>
     <div className="system-grid system-details">
       <section className="system-panel" aria-labelledby="backups-title">

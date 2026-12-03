@@ -13,6 +13,9 @@
 .service-meta { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .3rem .65rem; margin-block: .75rem; font-size: .9rem; }
 .service-meta dd { margin: 0; overflow-wrap: anywhere; }
 .status-text { font-size: .85rem; font-weight: 700; }
+.status-text small, .home-status small { display: block; font-size: inherit; }
+.status-text { min-block-size: 2lh; }
+.service-details { margin-block-start: .65rem; color: var(--muted); }
 [data-state="ready"] .status-text { color: var(--live); }
 .system-freshness, [data-state="stale"] .status-text { color: var(--muted); }
 .system-freshness { min-block-size: 1lh; }
@@ -20,5 +23,5 @@
 .system-feed { list-style: none; padding: 0; }
 .system-feed li { padding: .4rem 0; border-block-end: 1px solid var(--edge); overflow-wrap: anywhere; }
 #feedback:empty { display: none; }
-.home-status { display: block; margin-top: .25rem; color: var(--muted); font-size: .83rem; line-height: 1.3; min-block-size: 1.3em; }
+.home-status { display: block; margin-top: .25rem; color: var(--muted); font-size: .83rem; line-height: 1.3; min-block-size: 2lh; }
 .home-tools { gap: .75rem; align-items: center; }

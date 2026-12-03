@@ -6,6 +6,7 @@ import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { cameraCatalog } from '../camera-catalog.mjs';
+import { catalogShell } from '../catalog-html.mjs';
 
 const id = name => createHash('sha256').update(name).digest('hex').slice(0, 24);
 
@@ -24,6 +25,13 @@ test('partial and restarted catalogs retain names and layout identities without 
   assert.doesNotMatch(disk, /internal-secret|ephemeral-group/);
 
   const restarted = cameraCatalog(directory, id);
+  const cached = await restarted.cached();
+  assert.deepEqual(cached.cameras.get(id('native-only')).membership, ['xiaomi']);
+  assert.equal(cached.cameras.get(id('native-only')).features, undefined);
+  const html = catalogShell('<section id="camera-grid"></section>', cached,
+    new Map([[identity, { alias: '"><img src="/secret">', room: 'A & B' }]]));
+  assert.match(html, /data-cached-catalog=.*&lt;img/);
+  assert.doesNotMatch(html, /<img|internal-secret|ephemeral-group|features|producers/);
   const stale = await restarted.update({ streams: null, identities: null });
   assert.deepEqual(stale.sources, { go2rtc: 'stale', xiaomi: 'stale' });
   assert.equal(stale.cameras.size, 2);

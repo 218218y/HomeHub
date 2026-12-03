@@ -613,7 +613,7 @@ export function App() {
               </section>}
           </div>
         : <>
-          <header className="page-title"><h1>{t(page)}</h1>{page !== 'station' && canStop && cancelButton}</header>
+          <header className="page-title"><h1 data-page-entry key={page}>{t(page)}</h1>{page !== 'station' && canStop && cancelButton}</header>
           {page === 'station' && <div className="secondary-content station-layout">
             <section className="panel detail"><h2>{t('station')}</h2>
               {snapshot.stationStatus && <p dir="auto">{t(snapshot.stationStatus as TextKey)}</p>}

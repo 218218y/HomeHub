@@ -24,7 +24,8 @@
 .layout-select select { min-height: 36px; padding-inline: 4px 8px; background: transparent; border: 0; font-size: 13px; }
 .layout-select option { background: #252a2f; }
 .workspace-note { margin-block: 0 12px; color: var(--muted); font-size: 13px; }
-#catalog-status { min-block-size: 1lh; }
+#catalog-status { min-block-size: 2lh; }
+.camera-card[data-catalog-pending] .tile-actions { opacity: .55; }
 .focus-bar { margin-block-end: 12px; }
 .focus-bar:not([hidden]) { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .view-settings { position: relative; }

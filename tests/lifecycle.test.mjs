@@ -20,6 +20,22 @@ const distribution = resolve(process.env.HOMEHUB_TEST_DISTRIBUTION || source);
 const exec = promisify(execFile);
 const artifact = async id => join(distribution, 'artifacts', (await fs.readFile(join(distribution, 'artifacts', id + '.latest'), 'utf8')).trim());
 const id = () => crypto.randomUUID().replaceAll('-', '');
+const visualReport = process.env.HOMEHUB_PACKAGED_DISPLAY_REPORT;
+
+async function recordDisplay(page, name, selector) {
+  const result = await page.locator(selector).first().evaluate(element => ({
+    rect: element.getBoundingClientRect().toJSON(), viewport: innerWidth,
+    scrollWidth: document.documentElement.scrollWidth, theme: document.documentElement.dataset.theme,
+    root: getComputedStyle(document.documentElement).backgroundColor,
+    body: getComputedStyle(document.body).backgroundColor,
+  }));
+  if (visualReport) {
+    await fs.mkdir(visualReport, { recursive: true });
+    await fs.writeFile(join(visualReport, name + '.json'), JSON.stringify(result, null, 2));
+    if (name !== 'portal-login') await page.screenshot({ path: join(visualReport, name + '.png'), timeout: 8000 });
+  }
+  return result;
+}
 
 async function reserve(keys) {
   const sockets = [];
@@ -387,10 +403,16 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH, headless: true });
       const page = await browser.newPage({ ignoreHTTPSErrors: true });
       await page.goto(settings.origin);
+      assert.equal(await page.locator('#apps > li').count(), 0);
+      const favicon = await page.request.get(settings.origin + '/favicon.svg');
+      assert.match(favicon.headers()['content-type'], /^image\/svg\+xml\b/);
+      const loginGeometry = await recordDisplay(page, 'portal-login', 'header');
       await page.locator('#account').fill(credentials.name);
       await page.locator('#key').fill(credentials.accessKey);
       await page.locator('#login button').click();
       await page.locator('#apps a').first().waitFor();
+      const authorizedGeometry = await recordDisplay(page, 'portal-view', 'header');
+      assert.deepEqual(authorizedGeometry.rect, loginGeometry.rect);
       assert.deepEqual(await page.locator('#apps a').evaluateAll(links => links.map(link => link.getAttribute('href'))),
         gatewayApps.map(name => lanPage(name)));
       for (const [name, spec] of entries.filter(([name, spec]) => name !== 'hub' && spec.gateway !== true)) {
@@ -409,6 +431,10 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
         await Promise.all([seen, page.goto(settings.origin + lanPage(name), { waitUntil: 'domcontentloaded' })])
           .catch(error => { throw new Error('LAN application did not load: ' + name + ' ' + endpoint, { cause: error }); });
         assert.equal(new URL(page.url()).origin, settings.origin);
+        const mountedCss = await page.request.get(settings.origin + '/apps/' + name + '/assets/presentation.css');
+        assert.match(mountedCss.headers()['content-type'], /^text\/css\b/, name);
+        const layout = await recordDisplay(page, 'portal-' + name, 'main, .sidebar');
+        assert.ok(layout.rect.width > 0, name);
         if (name === 'camera') {
           const toggle = page.getByRole('button', { name: 'מעבר למצב בהיר' });
           await toggle.click();
@@ -473,9 +499,22 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       await page.goto(url + '/manage/');
       await page.locator('article[data-app=camera][data-state=ready]').waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-      await page.goto(url + '/cameras/');
+      await page.goto(url + '/');
+      const cameraLink = page.locator('#home-apps [data-app="camera"]');
+      await page.waitForFunction(() => document.querySelector('#home-apps [data-app="camera"]').hash === '#homehub-theme=light');
+      const held = Promise.withResolvers();
+      const module = /\/assets\/(cameras|camera-shell)\.js$/;
+      await page.route(module, async route => { await held.promise; await route.continue().catch(() => {}); });
+      try {
+        await cameraLink.click({ noWaitAfter: true });
+        await page.waitForURL(cameraUrl + '/cameras/', { waitUntil: 'commit' });
+        await page.locator('#camera-grid').waitFor({ state: 'attached' });
+        const first = await recordDisplay(page, 'local-camera-early', '.sitebar');
+        assert.equal(first.theme, 'light');
+        assert.equal(first.root, 'rgb(245, 243, 238)');
+      } finally { held.resolve(); }
       await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
-      assert.equal(await page.evaluate(() => localStorage.getItem('camera-hub.layout.v1')), '{"columns":"3"}');
+      await page.waitForFunction(() => localStorage.getItem('camera-hub.layout.v1') === '{"columns":"3"}');
     } finally { await browser.close(); }
   });
 

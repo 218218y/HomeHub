@@ -7,6 +7,7 @@ import { archiveController } from './archive-controller.js';
 import { checked } from './recording-player.js';
 import { claimArchive, watchArchives } from './archive-presence.js';
 import { layoutState } from './browser-state.js';
+import { columns as columnOptions, layoutKey as storageKey, parseLayout } from './layout-preference.js';
 import { mount } from './runtime.js';
 import { bindLiveTalk, supportsLiveTalk } from './live-talk.js';
 
@@ -18,8 +19,6 @@ let editedCamera;
 const devices = new Map();
 const selectedLenses = new Map();
 const xiaomiGroups = new Map();
-const storageKey = 'camera-hub.layout.v1';
-const columnOptions = new Set(['auto', '1', '2', '3', '4']);
 const streamTimeout = 22000;
 const directStreamTimeout = 25000;
 const stalledTimeout = 8000;
@@ -147,6 +146,7 @@ function wantsNative(camera) {
 }
 
 function engineChoice(camera, control = focusControls && focusId === camera.id) {
+  if (camera.catalogPending) return { engine: preferences.engine, available: false };
   const peers = [...devices.values()].filter(other => other !== camera && samePhysical(camera, other));
   const preference = groupPreference(camera);
   return liveEngine({
@@ -192,7 +192,7 @@ function engineIssue({ engine, reason, available }) {
 
 function readPreferences() {
   try {
-    const layout = JSON.parse(localStorage.getItem(storageKey));
+    const layout = parseLayout(localStorage.getItem(storageKey));
     return {
       columns: columnOptions.has(layout?.columns) ? layout.columns : 'auto',
       order: Array.isArray(layout?.order) ? layout.order.filter(id => typeof id === 'string') : [],
@@ -280,7 +280,7 @@ function updateTile(camera) {
     camera.pad.hidden = !showPad;
     camera.pad.querySelector('.ptz-status').textContent = '';
   }
-  const disabled = !camera.native || !live;
+  const disabled = !inventoryAvailable || !camera.native || !live;
   for (const direction of camera.pad.querySelectorAll('button')) direction.disabled = disabled;
   const playing = wanted && !camera.autoplayBlocked && !pausedLens && !groupBlocked;
   buttons.play.disabled = groupBlocked;
@@ -292,7 +292,7 @@ function updateTile(camera) {
   const groupOverride = xiaomiGroups.get(camera.features?.group);
   buttons.groupEngine.hidden = groupOverride !== camera.id && !(groupBlocked && camera.features?.direct);
   buttons.groupEngine.textContent = groupOverride === camera.id ? 'חזור ל־go2rtc' : 'עבור ל־Xiaomi';
-  const showTalk = !mount && supportsLiveTalk() && camera.features?.talk === true;
+  const showTalk = !mount && inventoryAvailable && supportsLiveTalk() && camera.features?.talk === true;
   buttons.talk.hidden = !showTalk;
   buttons.talk.disabled = !(showTalk && camera.native && live);
   if (buttons.talk.disabled) camera.talk.stop();
@@ -314,14 +314,18 @@ function updateTile(camera) {
     player.video.muted = !hasSound;
     player.video.volume = camera.archiveVolume ?? preferences.volume / 100;
   }
+  if (camera.catalogPending && !camera.live) {
+    camera.status.textContent = 'ממתין לאימות המצלמה';
+    camera.engineLabel.textContent = '';
+  }
 }
 
 function updateToolbar() {
   const all = Array.from(devices.values());
   byId('start-all').disabled = !all.some(camera => !camera.wanted && engineChoice(camera).available);
-  byId('stop-all').disabled = !all.some(camera => camera.wanted);
+  byId('stop-all').disabled = !all.some(camera => camera.wanted && (!camera.catalogPending || camera.player));
   byId('refresh').disabled = refreshing;
-  byId('reorder').disabled = !all.length || !!focusId;
+  byId('reorder').disabled = !all.some(camera => !camera.catalogPending) || !!focusId;
   const index = order.indexOf(focusId);
   byId('focus-previous').disabled = index <= 0;
   byId('focus-next').disabled = index < 0 || index >= order.length - 1;
@@ -1355,6 +1359,61 @@ function renderOrder() {
   });
 }
 
+function applyCatalogRows(cameras, sources, preview = false) {
+  const previousOrder = order.length ? order.map(id => devices.get(id).layoutId) : preferences.order;
+  const available = new Set(cameras.map(camera => camera.id));
+  const uncertain = source => sources?.[source] === 'stale' || sources?.[source] === 'unavailable';
+  for (const [id, camera] of devices) {
+    if (available.has(id)) continue;
+    if (camera.membership?.some(uncertain)) {
+      setCatalogPending(camera, true);
+      continue;
+    }
+    observer.unobserve(camera.card);
+    camera.locating?.abort();
+    clearTimeout(camera.retryTimer);
+    clearPlayback(camera);
+    if (fullscreenReview?.camera === camera) endFullscreenReview();
+    camera.card.remove();
+    devices.delete(id);
+  }
+  for (const row of cameras) {
+    const { id, name, layoutId = id, alias, room, membership, go2rtcAvailable, go2rtcConfigured, features } = row;
+    if (id !== layoutId && preferences.large.delete(id)) preferences.large.add(layoutId);
+    let camera = devices.get(id);
+    if (!camera) {
+      camera = buildCard(id, name, layoutId, { alias, room });
+      camera.card.hidden = !!focusId;
+      devices.set(id, camera);
+    } else {
+      camera.layoutId = layoutId;
+      camera.sourceName = name.replaceAll('_', ' ');
+      setPresentation(camera, { alias, room });
+    }
+    camera.membership = membership;
+    camera.go2rtcAvailable = go2rtcAvailable;
+    camera.go2rtcConfigured = go2rtcConfigured;
+    if (inventoryAvailable) camera.features = features;
+    camera.buttons.archive.hidden = !inventoryAvailable || !camera.features?.recordings;
+    setCatalogPending(camera, preview || Boolean(membership?.length && membership.every(uncertain)));
+  }
+  const ids = [...available, ...[...devices.keys()].filter(id => !available.has(id))];
+  const byLayout = new Map(ids.map(id => [devices.get(id).layoutId, id]));
+  const ordered = previousOrder.map(key => byLayout.get(key) ?? key).filter(id => devices.has(id));
+  order = Array.from(new Set([...ordered, ...ids]));
+  renderOrder();
+  byId('empty').hidden = !!order.length;
+}
+
+function setCatalogPending(camera, pending) {
+  camera.catalogPending = pending;
+  camera.card.toggleAttribute('data-catalog-pending', pending);
+  for (const region of camera.card.querySelectorAll('.tile-actions, .order-actions, .tile-screen')) region.inert = pending;
+  camera.buttons.groupEngine.inert = pending;
+  if (pending) camera.cancelMove();
+  updateTile(camera);
+}
+
 function moveCamera(id, targetId) {
   if (!devices.has(id) || !devices.has(targetId) || id === targetId) return;
   const activeControl = document.activeElement;
@@ -1380,48 +1439,15 @@ async function refreshCatalog() {
   try {
     const response = await fetch(mount + '/api/cameras', { signal: AbortSignal.timeout(4500) });
     if (!response.ok) throw new Error('Catalog request failed');
-    const { cameras, presentationIssue, go2rtcAvailable, inventoryAvailable: inventoryReady } = await response.json();
+    const { cameras, presentationIssue, go2rtcAvailable, inventoryAvailable: inventoryReady, sources } = await response.json();
     catalogReadyMs ??= Math.round(performance.now());
     const previouslyAvailable = new Set([...devices.values()].filter(camera => engineChoice(camera).available).map(camera => camera.id));
     inventoryAvailable = inventoryReady;
     catalogNeedsRefresh = !go2rtcAvailable || !inventoryAvailable;
-    const previousOrder = order.length ? order.map(id => devices.get(id).layoutId) : preferences.order;
-    const available = new Set(cameras.map(camera => camera.id));
-    catalogOrder = [...available];
-    for (const [id, camera] of devices) {
-      if (available.has(id)) continue;
-      observer.unobserve(camera.card);
-      camera.locating?.abort();
-      clearTimeout(camera.retryTimer);
-      clearPlayback(camera);
-      if (fullscreenReview?.camera === camera) endFullscreenReview();
-      camera.card.remove();
-      devices.delete(id);
-    }
-    for (const { id, name, layoutId = id, alias, room, go2rtcAvailable: available, go2rtcConfigured, features } of cameras) {
-      if (id !== layoutId && preferences.large.delete(id)) preferences.large.add(layoutId);
-      if (!devices.has(id)) {
-        const camera = buildCard(id, name, layoutId, { alias, room });
-        camera.card.hidden = !!focusId;
-        devices.set(id, camera);
-      } else {
-        const camera = devices.get(id);
-        camera.layoutId = layoutId;
-        camera.sourceName = name.replaceAll('_', ' ');
-        setPresentation(camera, { alias, room });
-      }
-      const camera = devices.get(id);
-      camera.go2rtcAvailable = available;
-      camera.go2rtcConfigured = go2rtcConfigured;
-      if (inventoryAvailable) camera.features = features;
-      camera.buttons.archive.hidden = !inventoryAvailable || !camera.features?.recordings;
-    }
-    const byLayout = new Map(cameras.map(camera => [camera.layoutId ?? camera.id, camera.id]));
-    const ordered = previousOrder.map(key => byLayout.get(key) ?? key).filter(id => available.has(id));
-    order = Array.from(new Set([...ordered, ...available]));
+    catalogOrder = cameras.map(camera => camera.id);
+    applyCatalogRows(cameras, sources);
     for (const group of selectedLenses.keys()) if (![...devices.values()].some(camera => camera.features?.group === group)) selectedLenses.delete(group);
     for (const [group, id] of xiaomiGroups) if (devices.get(id)?.features?.group !== group) xiaomiGroups.delete(group);
-    renderOrder();
     if (order.length && !catalogNeedsRefresh) savePreferences();
     for (const camera of devices.values()) {
       if (!previouslyAvailable.has(camera.id) && engineChoice(camera).available && camera.retryTimer) {
@@ -1941,4 +1967,11 @@ window.addEventListener('pageshow', event => {
   pageActive = true;
   if (event.persisted) { syncFullscreenReview(); syncVisibility(); }
 });
+if (grid.dataset.cachedCatalog) {
+  try {
+    const { cameras } = JSON.parse(grid.dataset.cachedCatalog);
+    applyCatalogRows(cameras, undefined, true);
+  } catch { /* The current catalogue remains authoritative. */ }
+  delete grid.dataset.cachedCatalog;
+}
 void refreshCatalog();

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { CalendarClock, CirclePower, Download, Fan, LayoutGrid, List, Moon, Plus, Power, Radar, Search, Settings2, Snowflake, Sun, Upload, Wind, X, Zap } from 'lucide-react';
 import { api, clock, decodeOverview, decodeResult, mount, status, type Action, type Device, type Diagnostic, type Display, type Group, type Overview, type Result, type Schedule } from './api';
@@ -46,10 +46,13 @@ function App() {
   const [report, setReport] = useState<{ rows: Result[]; actions: Record<string, Action>; group?: string } | null>(null);
   const [confirm, setConfirm] = useState<{ text: string; run: () => void } | null>(null);
   const drag = useRef<string | null>(null);
+  const main = useRef<HTMLElement>(null);
+  const moveFocus = useRef(false);
   const pendingIds = useRef(new Set<string>());
   function accept(next: Overview) {
     revision.current++;
     latest.current = next;
+    window.homeHubPresentation?.cache(next.display.theme);
     setSnapshot(next);
   }
   async function refresh() {
@@ -91,19 +94,26 @@ function App() {
     };
     void refresh().then(() => { if (!closed) setConnected(true); }).catch(() => { if (!closed) setConnectionFailed(true); });
     connect();
+    const restore = (event: PageTransitionEvent) => {
+      if (!event.persisted || closed) return;
+      void refresh().then(() => { if (!closed) setConnected(true); })
+        .catch(() => { if (!closed) { setConnected(false); setConnectionFailed(true); } });
+    };
     const navigate = () => setPage(initialPage());
     window.addEventListener('hashchange', navigate);
+    window.addEventListener('pageshow', restore);
     return () => {
       closed = true;
       socket?.close();
       clearTimeout(timer);
       window.removeEventListener('hashchange', navigate);
+      window.removeEventListener('pageshow', restore);
     };
   }, []);
 
-  useEffect(() => {
-    if (snapshot) window.homeHubPresentation?.set(snapshot.display.theme);
-    if (pendingDisplay?.theme) window.homeHubPresentation?.set(pendingDisplay.theme, false);
+  useLayoutEffect(() => {
+    const next = pendingDisplay?.theme ?? snapshot?.display.theme;
+    if (next) window.homeHubPresentation?.set(next, false);
   }, [snapshot?.display.theme, pendingDisplay?.theme]);
   useEffect(() => {
     if (!message) return;
@@ -112,10 +122,15 @@ function App() {
   }, [message]);
 
   function navigate(next: Page) {
+    moveFocus.current = next !== page && Boolean(main.current?.contains(document.activeElement));
     setPage(next);
     location.hash = next;
     window.scrollTo(0, 0);
   }
+  useLayoutEffect(() => {
+    if (moveFocus.current) main.current?.focus({ preventScroll: true });
+    moveFocus.current = false;
+  }, [page]);
   function fail(error: unknown) { setFailure(error instanceof Error ? error.message : 'הפעולה לא הושלמה'); }
   async function mutate(path: string, method: string, body?: unknown) {
     try { const result = await api(path, method, body); await refresh(); return result; }
@@ -129,12 +144,13 @@ function App() {
     writes.current = writes.current.then(async () => {
       try {
         const display = { ...latest.current.display, ...patch };
+        const started = revision.current;
         await api('/display', 'PUT', display);
-        accept({ ...latest.current, display });
+        if (started === revision.current) accept({ ...latest.current, display });
         await refresh().catch(fail);
       } catch (error) {
         fail(error);
-        await refresh().catch(() => undefined);
+        void refresh().catch(() => undefined);
       } finally {
         if (id === writeId.current) setPendingDisplay(undefined);
       }
@@ -215,7 +231,7 @@ function App() {
         <a href={mount ? '/' : '/home'} className="home-link" aria-label="דף הבית" title="דף הבית">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M9 21v-8h6v8"/></svg>
         </a>
-        <h1>בקרת אקלים</h1>
+        <h1 data-page-entry>בקרת אקלים</h1>
       </div>
       <nav aria-label="ניווט ראשי">{(Object.keys(pages) as Page[]).map(key => { const Icon = nav[key]; return <a key={key}
         href={`#${key}`} aria-current={page === key ? 'page' : undefined} onClick={e => {
@@ -227,7 +243,7 @@ function App() {
         disabled={!snapshot || !connected} onClick={() => changeDisplay({ theme: theme === 'dark' ? 'light' : 'dark' })}>
         {theme === 'dark' ? <Sun size={20} /> : <Moon size={19} />}</button></div>
     </div></header>
-    <main className="shell main">
+    <main className="shell main" ref={main} tabIndex={-1} aria-label={pages[page]}>
       <div className="connection-status" role="status" aria-atomic="true">{!connected && (snapshot ? 'החיבור נותק · מוצגים הנתונים האחרונים' :
         connectionFailed ? 'שירות בקרת האקלים אינו זמין כרגע' : 'מתחבר לשירות בקרת האקלים…')}</div>
       {connected && data.health && !data.health.running && <div className="notice alert-notice" role="alert">
@@ -238,6 +254,13 @@ function App() {
       </button>}
       {page === 'devices' && <>
         <section className="device-section" aria-label="מזגנים">
+          <fieldset className="toolbar" disabled={!snapshot || data.devices.length === 0}>
+            <legend className="visually-hidden">סינון ותצוגת מזגנים</legend>
+            <div className="segmented">{Object.entries(title).map(([key, text]) => <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{text}</button>)}</div>
+            <label className="search"><Search size={17} /><input aria-label="חיפוש מזגן" placeholder="חיפוש לפי שם או אזור" value={query} onChange={e => setQuery(e.target.value)} /></label>
+            <div className="segmented layout-choices"><button disabled={!connected} aria-label="תצוגת כרטיסים" aria-pressed={data.display.layout === 'cards'} onClick={() => changeDisplay({ layout: 'cards' })}><LayoutGrid size={17} /></button>
+              <button disabled={!connected} aria-label="תצוגת רשימה" aria-pressed={data.display.layout === 'list'} onClick={() => changeDisplay({ layout: 'list' })}><List size={19} /></button></div>
+          </fieldset>
           {!visible.length ? <div className="empty"><Snowflake size={32} /><strong>{!snapshot
             ? connectionFailed ? 'לא ניתן לקרוא את רשימת המזגנים' : 'טוען את רשימת המזגנים…'
             : data.devices.length ? 'אין מזגנים שתואמים לסינון' : 'המזגנים יופיעו כאן לאחר הגילוי'}</strong>
@@ -249,12 +272,6 @@ function App() {
               scheduling={data.schedules.filter(s => s.devices.includes(d.id))}
               reorder={data.display.sort === 'manual' ? { start: () => { drag.current = d.id; }, drop: () => { if (drag.current) reorder(drag.current, d.id); drag.current = null; },
                 move: n => { const to = sorted[sorted.indexOf(d) + n]; if (to) reorder(d.id, to.id); } } : null} />)}</div>}
-          {data.devices.length > 0 && <div className="toolbar">
-            <div className="segmented">{Object.entries(title).map(([key, text]) => <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{text}</button>)}</div>
-            <label className="search"><Search size={17} /><input aria-label="חיפוש מזגן" placeholder="חיפוש לפי שם או אזור" value={query} onChange={e => setQuery(e.target.value)} /></label>
-            <div className="segmented layout-choices"><button aria-label="תצוגת כרטיסים" aria-pressed={data.display.layout === 'cards'} onClick={() => changeDisplay({ layout: 'cards' })}><LayoutGrid size={17} /></button>
-              <button aria-label="תצוגת רשימה" aria-pressed={data.display.layout === 'list'} onClick={() => changeDisplay({ layout: 'list' })}><List size={19} /></button></div>
-          </div>}
           <div className="bulk-actions">
             <div className="row-actions">
               <button className="secondary" onClick={() => void scan()} disabled={scanning || !connected}><Radar size={18} />{scanning ? 'מחפש…' : 'גילוי מזגנים'}</button>
@@ -267,7 +284,7 @@ function App() {
       </>}
       {page === 'schedules' && <Schedules rows={data.schedules} history={data.history ?? []} devices={data.devices} selected={scheduleDevice} select={setScheduleDevice}
         edit={setEditor} mutate={(...args) => { void mutate(...args).catch(() => undefined); }} />}
-      {page === 'groups' && <section className="interior"><div className="section-heading"><div><h1>תרחישים</h1><p>פקודות שמורות למספר מזגנים בלחיצה.</p></div>
+      {page === 'groups' && <section className="interior"><div className="section-heading"><div><h1 data-page-entry>תרחישים</h1><p>פקודות שמורות למספר מזגנים בלחיצה.</p></div>
         <button className="primary" disabled={!data.devices.length} onClick={() => setGroupEditor({})}><Plus size={18} />תרחיש חדש</button></div>
         {!data.groups.length && <div className="empty"><Zap size={30} /><strong>{snapshot ? 'אין עדיין תרחישים שמורים' :
           connectionFailed ? 'לא ניתן לקרוא את התרחישים' : 'טוען תרחישים…'}</strong></div>}

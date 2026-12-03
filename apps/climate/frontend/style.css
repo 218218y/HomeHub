@@ -72,7 +72,8 @@ nav a:hover, nav a[aria-current] { color: var(--accent); background: var(--accen
 .secondary:hover, .icon-button:hover, .power:not(.on):hover { background: var(--subtle); border-color: var(--accent); }
 .danger, .error { color: var(--warn); }
 .icon-button { padding: 0; min-width: 36px; min-height: 36px; background: transparent; }
-.toolbar { display: flex; gap: 10px; align-items: center; margin-top: 10px; }
+.toolbar { display: flex; gap: 10px; align-items: center; margin: 0 0 10px; padding: 0; border: 0; min-inline-size: 0; }
+.toolbar legend.visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
 .bulk-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 7px 12px; margin-top: 12px; padding-block-start: 11px; border-top: 1px solid var(--line); }
 .segmented { display: flex; gap: 3px; border: 1px solid var(--line); padding: 3px; border-radius: 11px; background: var(--panel); }
 .segmented button, .mode-picker button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 1px solid transparent; background: transparent; padding: 5px 11px; min-height: 33px; white-space: nowrap; border-radius: 8px; color: var(--muted); font-weight: 650; }
@@ -136,7 +137,7 @@ nav a:hover, nav a[aria-current] { color: var(--accent); background: var(--accen
 .empty svg { color: var(--accent); }
 .notice { display: flex; align-items: center; gap: 11px; color: var(--accent); background: var(--accent-soft); border-radius: 13px; padding: 13px 15px; margin-bottom: 17px; }
 .notice p { margin-top: 3px; color: var(--text); font-size: 14px; }
-.connection-status { min-block-size: 1lh; color: var(--muted); margin-block-end: .5rem; }
+.connection-status { min-block-size: 2lh; color: var(--muted); margin-block-end: .5rem; }
 .alert-notice { color: var(--warn); background: var(--subtle); border: 1px solid var(--line); justify-content: space-between; }
 .alert-notice span { text-decoration: underline; }
 .plain-card { padding: 21px; }

@@ -15,14 +15,13 @@ function readSnapshot(value, native) {
 
 export function cameraCatalog(directory, identify) {
   const file = new URL('camera-catalog-cache.json', directory);
-  const initial = readSettings(file).catch(() => ({}));
+  const initial = readSettings(file).catch(() => ({})).then(stored => ({
+    engine: readSnapshot(stored.engine, false), native: readSnapshot(stored.native, true),
+  }));
   let previous;
 
   async function update({ streams, identities, features }) {
-    if (!previous) {
-      const stored = await initial;
-      previous = { engine: readSnapshot(stored.engine, false), native: readSnapshot(stored.native, true) };
-    }
+    previous ??= await initial;
     const engine = streams ? Object.keys(streams).map(name => ({ name })) : previous.engine;
     let native = previous.native;
     if (identities) {
@@ -39,6 +38,11 @@ export function cameraCatalog(directory, identify) {
       await writeSettings(file, next).catch(() => {});
       previous = next;
     }
+    return present(next, streams, identities, features);
+  }
+
+  function present(next, streams, identities, features) {
+    const { engine, native } = next;
     const state = (live, snapshot) => live ? snapshot.length ? 'fresh' : 'empty' : snapshot ? 'stale' : 'unavailable';
     const sources = { go2rtc: state(streams, engine), xiaomi: state(identities, native) };
     const nativeByName = new Map((native ?? []).map(row => [row.name, row]));
@@ -48,11 +52,12 @@ export function cameraCatalog(directory, identify) {
       const id = identify(name);
       return [id, { name, label: nativeByName.get(name)?.label, engineConfigured: engine ? engineNames.has(name) : undefined,
         stream: streams && Object.hasOwn(streams, name) ? streams[name] : null,
+        membership: [...(engineNames.has(name) ? ['go2rtc'] : []), ...(nativeByName.has(name) ? ['xiaomi'] : [])],
         features: identities ? features.get(name) : undefined, layoutId: nativeByName.get(name)?.layoutId ?? id }];
     }));
     return { cameras, revision: revisionOf({ next, sources }), sources,
       go2rtcAvailable: Boolean(streams), inventoryAvailable: Boolean(identities) };
   }
 
-  return { update };
+  return { update, async cached() { return present(previous ?? await initial); } };
 }

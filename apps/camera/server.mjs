@@ -4,6 +4,7 @@ import { createServer, request } from 'node:http';
 import { createDeviceService } from './device-service.mjs';
 import { cameraInventory } from './device-inventory.mjs';
 import { cameraCatalog } from './camera-catalog.mjs';
+import { catalogShell } from './catalog-html.mjs';
 import { dataDirectory } from './runtime-paths.mjs';
 import { runTool, startTool, stopWorkers } from './device-tool.mjs';
 import { cameraEnrollment } from './camera-enrollment.mjs';
@@ -42,6 +43,7 @@ const assets = new Map([
   ['/assets/cameras.js', ['cameras.js', 'text/javascript']],
   ['/assets/camera-shell.js', ['camera-shell.js', 'text/javascript']],
   ['/assets/browser-state.js', ['browser-state.js', 'text/javascript']],
+  ['/assets/layout-preference.js', ['layout-preference.js', 'text/javascript']],
   ['/assets/mse-player.js', ['mse-player.js', 'text/javascript']],
   ['/assets/live-policy.js', ['live-policy.js', 'text/javascript']],
   ['/assets/camera-tools.js', ['camera-tools.js', 'text/javascript']],
@@ -285,9 +287,9 @@ const server = createServer(async (req, res) => {
       const [{ cameras, go2rtcAvailable, inventoryAvailable, revision, sources }, { labels, issue }] =
         await Promise.all([getCatalog(true), cameraPresentation()]);
       return send(res, 200, 'application/json', JSON.stringify({
-        cameras: Array.from(cameras, ([id, { name, label, layoutId, stream, features, engineConfigured }]) =>
+        cameras: Array.from(cameras, ([id, { name, label, layoutId, stream, features, engineConfigured, membership }]) =>
           ({ id, name: label || name, layoutId, go2rtcAvailable: Boolean(stream), go2rtcConfigured: engineConfigured,
-            features, ...labels.get(layoutId) })),
+            membership, features, ...labels.get(layoutId) })),
         go2rtcAvailable, inventoryAvailable, revision, sources,
         presentationIssue: issue,
       }));
@@ -314,6 +316,10 @@ const server = createServer(async (req, res) => {
       }
       throw error;
     });
+    if (file === 'cameras.html' && req.method === 'GET') {
+      const [cached, { labels }] = await Promise.all([catalogSources.cached(), cameraPresentation()]);
+      return send(res, 200, type, catalogShell(content.toString('utf8'), cached, labels));
+    }
     return send(res, 200, type, content);
   } catch {
     return send(res, 503, 'application/json', '{"error":"unavailable"}');

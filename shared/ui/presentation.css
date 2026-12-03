@@ -20,3 +20,12 @@ html[data-presentation="climate"]:not([data-theme]) {
   }
 }
 html[data-presentation] body { margin: 0; min-height: 100vh; }
+@media (min-width: 380px) {
+  html[data-presentation]:not(:has(:fullscreen)) { scrollbar-gutter: stable; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-page-entry] { animation: homehub-page-entry 140ms ease-out; }
+  @keyframes homehub-page-entry {
+    from { opacity: .7; }
+  }
+}

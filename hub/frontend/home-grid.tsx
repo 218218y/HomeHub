@@ -6,9 +6,12 @@ const components: Record<string, HomeApp> = registry.apps;
 const cards = Object.entries(components).flatMap(([id, app]) => app.home ?
   [{ id, label: app.label, path: id === 'camera' ? app.page : '/apps/' + id, ...app.home }] : []);
 
-export function HomeCardGrid({ status, fallback = 'בודק מצב…' }: { status?: ReadonlyMap<string, string | undefined>; fallback?: string }) {
+export function HomeCardGrid({ status, fallback = 'בודק מצב…', stale = false, cameraTheme }: {
+  status?: ReadonlyMap<string, string | undefined>; fallback?: string; stale?: boolean; cameraTheme?: 'light' | 'dark';
+}) {
   return cards.map(card => (
-    <a key={card.id} href={card.path} data-app={card.id} className={'app-card' + (card.art ? ' app-' + card.art : '')}>
+    <a key={card.id} href={card.id === 'camera' && cameraTheme ? card.path + '#homehub-theme=' + cameraTheme : card.path}
+      data-app={card.id} className={'app-card' + (card.art ? ' app-' + card.art : '')}>
       {card.art && <div className="app-art" aria-hidden="true">
         <div className={card.art + '-scene'}>
           <div className={card.art + '-body'}><i />{card.id !== 'lighting' && <b />}</div>
@@ -19,7 +22,8 @@ export function HomeCardGrid({ status, fallback = 'בודק מצב…' }: { stat
         <div className="app-copy">
           <h2 dir={card.ltr ? 'ltr' : undefined}>{card.label}</h2>
           <p>{card.summary}</p>
-          <span className="home-status">{status ? status.get(card.id) ?? 'מצב לא ידוע' : fallback}</span>
+          <span className="home-status">{status?.get(card.id) ?? (status ? 'מצב לא ידוע' : fallback)}
+            {stale && <small>מצב אחרון</small>}</span>
         </div>
         <span className="app-arrow"><Icon name={card.id === 'camera' ? 'arrow' : 'external'} /></span>
       </div>

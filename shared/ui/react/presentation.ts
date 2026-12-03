@@ -8,6 +8,7 @@ declare global {
       readonly resolvedTheme: ResolvedTheme;
       subscribe(listener: () => void): () => void;
       set(value: ThemePreference | 'en' | 'he', persist?: boolean): void;
+      cache(value: ThemePreference): void;
     };
   }
 }

@@ -17,7 +17,7 @@ export function AppHeader({ title, home, theme, toggleTheme, children, actions, 
       <a className="app-header-home home-link" href={home} aria-label="דף הבית" title="דף הבית">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M9 21v-8h6v8"/></svg>
       </a>
-      <div className="app-header-title"><h1 dir="auto">{title}</h1>{subtitle}</div>
+      <div className="app-header-title"><h1 dir="auto" data-page-entry>{title}</h1>{subtitle}</div>
     </div>
     {children && <div className="app-header-center">{children}</div>}
     <div className="app-header-actions">{actions}

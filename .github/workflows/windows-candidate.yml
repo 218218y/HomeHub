@@ -7,6 +7,7 @@ on:
       - '.github/workflows/windows-candidate.yml'
       - 'scripts/Build.ps1'
       - 'scripts/Package.ps1'
+      - 'tests/lifecycle.test.mjs'
 
 permissions:
   contents: read
@@ -47,6 +48,8 @@ jobs:
           rustup toolchain install 1.100.0 --profile minimal --target x86_64-pc-windows-msvc
           rustup default 1.100.0
       - name: Build and verify the Windows distribution
+        env:
+          HOMEHUB_PACKAGED_DISPLAY_REPORT: ${{ runner.temp }}/homehub-packaged-display
         run: |
           . ./scripts/Common.ps1
           $engine = (ReadHomeHubRegistry).go2rtc
@@ -69,3 +72,8 @@ jobs:
           path: |
             ${{ runner.temp }}/homehub-candidate/*/setup-verification.json
             ${{ runner.temp }}/homehub-candidate/*/setup-results.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: packaged-display-${{ github.sha }}
+          path: ${{ runner.temp }}/homehub-packaged-display

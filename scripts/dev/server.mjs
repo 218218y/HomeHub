@@ -5,11 +5,12 @@ import { components, root } from './config.mjs';
 import { createFixtures } from './fixtures.mjs';
 import { eventTransport } from './events.mjs';
 import { presentationAssets } from '../../shared/ui/vite-presentation.mjs';
+import { catalogShell } from '../../apps/camera/catalog-html.mjs';
 
 const ui = join(root, 'shared/ui');
 const cameraPublic = join(root, 'apps/camera/public');
 const sharedAssets = ['base.css','theme.js','icons.svg','favicon.svg','presentation.css','presentation.js'];
-const cameraAssets = ['style.css','cameras.js','recordings.js','browser-state.js','mse-player.js','live-policy.js','camera-tools.js','recording-player.js','archive-timeline.js','archive-presentation.js','archive-presence.js','archive-controller.js','archive-coverage.js','archive-export.js','archive-native.js','live-talk.js','talk-capture.js','video-zoom.js'];
+const cameraAssets = ['style.css','cameras.js','recordings.js','browser-state.js','layout-preference.js','mse-player.js','live-policy.js','camera-tools.js','recording-player.js','archive-timeline.js','archive-presentation.js','archive-presence.js','archive-controller.js','archive-coverage.js','archive-export.js','archive-native.js','live-talk.js','talk-capture.js','video-zoom.js'];
 const types = { css:'text/css', js:'text/javascript', svg:'image/svg+xml', html:'text/html' };
 function send(res, status, body, type = 'application/json') {
   res.writeHead(status, { 'Content-Type': `${type}; charset=utf-8`, 'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'no-referrer' });
@@ -94,7 +95,13 @@ export async function startComponent(c, selected, controls) {
           }
           if (c.id === 'camera' && ['/cameras','/cameras/','/cameras/recordings','/cameras/recordings/'].includes(path)) {
             const { renderPage } = await server.ssrLoadModule('/shell.tsx');
-            const html = renderPage(path.includes('recordings') ? 'recordings' : 'cameras').replace('/assets/camera-shell.js','/client.tsx');
+            const live = !path.includes('recordings');
+            let html = renderPage(live ? 'cameras' : 'recordings').replace('/assets/camera-shell.js','/client.tsx');
+            if (live) {
+              const { body } = fixture.handle('GET', new URL('/api/cameras', c.origin));
+              html = catalogShell(html, { cameras: new Map(body.cameras.map(row => [row.id, row])) },
+                new Map(body.cameras.map(({ layoutId, alias, room }) => [layoutId, { alias, room }])));
+            }
             return send(res,200,await server.transformIndexHtml(path,html),'text/html');
           }
           return next();

@@ -1,14 +1,18 @@
 import { home } from './runtime.js';
+import { layoutKey, themeKey, validLayout } from './layout-preference.js';
 
-const keys = ['camera-hub.layout.v1', 'camera-hub.theme'];
+const validators = new Map([[layoutKey, validLayout], [themeKey, value => value === 'light' || value === 'dark']]);
 const marker = 'camera-hub.homehub-migration';
 let hasLayout = false;
-try { hasLayout = localStorage.getItem(keys[0]) !== null; } catch { /* Use the session defaults. */ }
+try { hasLayout = validLayout(localStorage.getItem(layoutKey)); } catch { /* Use the session defaults. */ }
 
 async function migrate() {
   try {
-    if (home === location.origin || localStorage.getItem(marker) === home ||
-        (hasLayout && localStorage.getItem(keys[1]) !== null)) return;
+    const savedTheme = localStorage.getItem(themeKey);
+    const savedLayout = localStorage.getItem(layoutKey);
+    if (home === location.origin || (hasLayout && validators.get(themeKey)(savedTheme)) ||
+        (localStorage.getItem(marker) === home &&
+          (savedLayout === null || hasLayout) && (savedTheme === null || validators.get(themeKey)(savedTheme)))) return;
   } catch { return; }
   const frame = document.createElement('iframe');
   frame.hidden = true;
@@ -26,14 +30,21 @@ async function migrate() {
       if (event.source !== frame.contentWindow || event.origin !== home ||
           event.data?.type !== 'homehub-camera-preferences') return;
       try {
-        for (const key of keys) {
-          const value = event.data.values?.[key];
-          if (typeof value === 'string' && value.length <= 65536 && localStorage.getItem(key) === null) {
-            localStorage.setItem(key, value);
+        let complete = event.data.available !== false;
+        for (const [key, valid] of validators) {
+          const local = localStorage.getItem(key);
+          if (valid(local) || key === themeKey && window.homeHubPresentation?.explicitChoice) continue;
+          const incoming = event.data.values?.[key];
+          if (typeof incoming !== 'string' || !valid(incoming)) {
+            if (incoming !== undefined || local !== null) complete = false;
+            continue;
           }
+          const backup = key + '.before-homehub-migration';
+          if (local !== null && localStorage.getItem(backup) === null) localStorage.setItem(backup, local);
+          localStorage.setItem(key, incoming);
+          if (key === themeKey) window.homeHubPresentation?.restore();
         }
-        localStorage.setItem(marker, home);
-        window.homeHubPresentation?.restore();
+        if (complete) localStorage.setItem(marker, home);
       } catch { /* Browser storage may be blocked. */ }
       finish();
     }

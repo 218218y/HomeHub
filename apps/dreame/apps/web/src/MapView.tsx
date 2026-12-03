@@ -35,16 +35,21 @@ const clamp = (value: number, min: number, max: number) => Math.max(min, Math.mi
 const colorFor = (id: number) => palette[((id - 1) % palette.length + palette.length) % palette.length];
 
 const defaultView: View = { zoom: 1, offset: [0, 0], rotation: 0 };
+const unmeasuredSize: Point = [1, 1];
+function validView(value: View | null): value is View {
+  return Boolean(value && [0, 90, 180, 270].includes(value.rotation) && value.zoom >= minZoom && value.zoom <= maxZoom &&
+    Array.isArray(value.offset) && value.offset.length === 2 && value.offset.every(n => Number.isFinite(n) && Math.abs(n) <= 2));
+}
 function readView(key: string, legacy: string): View {
   try {
     const rotation = Number(localStorage.getItem(legacy) ?? 0);
-    const raw: Partial<View> | null = JSON.parse(localStorage.getItem(key) ?? 'null');
+    const raw: View | null = JSON.parse(localStorage.getItem(key) ?? 'null');
     const angle = raw?.rotation ?? rotation;
     const offset = raw?.offset;
     return {
       rotation: Number.isFinite(angle) ? normalize(angle) : 0,
       zoom: Number.isFinite(raw?.zoom) ? clamp(raw!.zoom!, minZoom, maxZoom) : 1,
-      changedAt: Number.isSafeInteger(raw?.changedAt) ? raw?.changedAt : undefined,
+      changedAt: validView(raw) && Number.isSafeInteger(raw.changedAt) && raw.changedAt! > 0 ? raw.changedAt : undefined,
       offset: Array.isArray(offset) && offset.length === 2 && offset.every(n => typeof n === 'number' && Number.isFinite(n))
         ? [clamp(offset[0], -2, 2), clamp(offset[1], -2, 2)] : [0, 0],
     };
@@ -112,14 +117,15 @@ export function MapView(props: Props) {
   const panel = useRef<HTMLElement>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const floorClip = useId();
-  const [size, setSize] = useState<Point>([640, 510]);
+  const [measuredSize, setSize] = useState<Point>();
+  const size = measuredSize ?? unmeasuredSize;
   const legacyKey = `dreame.rotation.${props.deviceId}.${props.mapId}`;
   const mapKey = `dreame.mapView.${props.deviceId}.${props.mapId}`;
   const viewPath = !props.demo && !props.readOnly && map?.id && props.csrf ? mapPreferencePath(props.deviceId, map.id) : undefined;
   const [loadedView, setLoadedView] = useState<string>();
-  const viewPending = viewPath !== undefined && viewPath !== loadedView;
   const [savedView, setSavedView] = useState(() => ({ key: mapKey, value: props.readOnly ? defaultView : readView(mapKey, legacyKey) }));
   const view = savedView.key === mapKey ? savedView.value : props.readOnly ? defaultView : readView(mapKey, legacyKey);
+  const viewPending = viewPath !== undefined && viewPath !== loadedView && view.changedAt === undefined;
   const { zoom, rotation, offset } = view;
   const [draft, setDraft] = useState<Bounds>();
   const [editTool, setEditTool] = useState<CanvasEdit['kind']>();
@@ -163,7 +169,9 @@ export function MapView(props: Props) {
         } catch { /* Browser storage is optional. */ }
         if (newer) {
           lastChange.current = Math.max(lastChange.current, newer.changedAt ?? 0);
-          setSavedView(current => current.key === write.key ? { key: write.key, value: newer } : current);
+          if (!drag.current && !touches.current.size) {
+            setSavedView(current => current.key === write.key ? { key: write.key, value: newer } : current);
+          }
           setViewConflict(write.key);
         }
         setSavingView(current => current === write.key ? undefined : current);
@@ -192,10 +200,8 @@ export function MapView(props: Props) {
         timer: setTimeout(() => flushView(viewPath), 0) };
       setLoadedView(viewPath);
     } else read<View | null>(viewPath, 'GET', undefined, undefined, AbortSignal.any([controller.signal, AbortSignal.timeout(1500)])).then(remote => {
-      if (!remote || controller.signal.aborted || version !== viewChanges.current) return;
-      const valid = [0, 90, 180, 270].includes(remote.rotation) && remote.zoom >= minZoom && remote.zoom <= maxZoom
-        && Array.isArray(remote.offset) && remote.offset.length === 2 && remote.offset.every(n => Number.isFinite(n) && Math.abs(n) <= 2);
-      if (!valid || (remote.changedAt ?? 0) < (view.changedAt ?? 0)) return;
+      if (!validView(remote) || controller.signal.aborted || version !== viewChanges.current ||
+          (remote.changedAt ?? 0) < (view.changedAt ?? 0)) return;
       setSavedView({ key: mapKey, value: remote });
       lastChange.current = Math.max(lastChange.current, remote.changedAt ?? 0);
       try {
@@ -223,11 +229,14 @@ export function MapView(props: Props) {
     const element = stage.current;
     if (!element) return;
     function measure(width: number, height: number) {
-      if (width > 0 && height > 0) {
-        setSize(previous => previous[0] === width && previous[1] === height ? previous : [width, height]);
-      }
+      setSize(previous => !(width > 0 && height > 0) ? undefined :
+        previous?.[0] === width && previous?.[1] === height ? previous : [width, height]);
     }
-    measure(element.clientWidth, element.clientHeight);
+    const css = getComputedStyle(element);
+    measure(parseFloat(css.width) - parseFloat(css.borderLeftWidth) - parseFloat(css.borderRightWidth) -
+      parseFloat(css.paddingLeft) - parseFloat(css.paddingRight),
+    parseFloat(css.height) - parseFloat(css.borderTopWidth) - parseFloat(css.borderBottomWidth) -
+      parseFloat(css.paddingTop) - parseFloat(css.paddingBottom));
     const observer = new ResizeObserver(([entry]) => measure(entry.contentRect.width, entry.contentRect.height));
     observer.observe(element);
     return () => observer.disconnect();
@@ -298,14 +307,14 @@ export function MapView(props: Props) {
     };
     svg.addEventListener('wheel', handleWheel, { passive: false });
     return () => svg.removeEventListener('wheel', handleWheel);
-  }, [map, view, size]);
+  }, [map, view, size, viewPending]);
 
   function rotate(amount: number) {
     updateView({ ...view, rotation: normalize(rotation + amount), offset: [0, 0] });
   }
   function reset() {
     updateView(defaultView);
-    if (!props.readOnly) localStorage.removeItem(legacyKey);
+    try { if (!props.readOnly) localStorage.removeItem(legacyKey); } catch { /* Storage is optional. */ }
   }
   function toggleFullscreen() {
     const operation = fullscreen ? document.exitFullscreen() : panel.current?.requestFullscreen();
@@ -331,6 +340,7 @@ export function MapView(props: Props) {
   }
   function pointerDown(event: ReactPointer<SVGSVGElement>) {
     if (event.button !== 0) return;
+    viewChanges.current++;
     const start = cursor(event);
     if (event.pointerType === 'touch') {
       if (touches.current.size >= 2) return;
@@ -501,8 +511,8 @@ export function MapView(props: Props) {
           {coverage?.mop && <span><i className="legend-mop"/>{t('mop')}</span>}
         </div>}
       </div>}
-      {!map || viewPending ? <div className="empty map-empty"><ScanLine size={36}/>
-        <p role="status">{t(props.mapState === 'failed' ? 'mapLoadFailed' : viewPending || props.mapState === 'loading' ? 'mapLoading' : 'mapEmpty')}</p>
+      {!map || !measuredSize || viewPending ? <div className="empty map-empty"><ScanLine size={36}/>
+        <p role="status">{t(props.mapState === 'failed' ? 'mapLoadFailed' : viewPending || (map && !measuredSize) || props.mapState === 'loading' ? 'mapLoading' : 'mapEmpty')}</p>
         {props.mapState === 'failed' && <button type="button" className="secondary-button" onClick={props.retryMap}>{t('retry')}</button>}
       </div> : <>
         <button type="button" className="orientation" dir="ltr" title={t('resetAngle')} aria-label={t('resetAngle')}

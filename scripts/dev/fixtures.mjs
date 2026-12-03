@@ -114,7 +114,10 @@ export function createFixtures(id, selected = Object.keys(components)) {
       return missing();
     }
     if (id === 'camera') {
-      if (method === 'GET' && p[0] === 'cameras' && p.length === 1) return reply({ cameras });
+      if (method === 'GET' && p[0] === 'cameras' && p.length === 1) return reply({
+        cameras: cameras.map(camera => ({ ...camera, membership: ['go2rtc'] })),
+        go2rtcAvailable: true, inventoryAvailable: true, sources: { go2rtc: 'fresh', xiaomi: 'empty' },
+      });
       if (method === 'GET' && p[0] === 'device-capabilities') return reply({ inventoryAvailable: true, devices: cameras.map(c => ({ id: c.id, recordings: false, direct: false })) });
       if (p[0] === 'cameras' && p[2] === 'presentation' && method === 'PATCH') { const c = cameras.find(c => c.id === p[1]); if (!c) return missing(); for (const key of ['alias','room']) if (typeof body[key] === 'string') c[key] = body[key]; return reply(c); }
       return missing();

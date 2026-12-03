@@ -14,10 +14,15 @@
   const meta = document.querySelector('meta[name="theme-color"]');
   const normalize = value => dreame ? (value === 'en' ? value : 'he') :
     value === 'light' || value === 'dark' ? value : fallback;
-  const read = () => normalize(localStorage.getItem(key));
+  const handoff = app === 'camera' && /^#homehub-theme=(light|dark)$/.exec(location.hash);
+  const read = () => {
+    const stored = localStorage.getItem(key);
+    return normalize(handoff && stored !== 'light' && stored !== 'dark' ? handoff[1] : stored);
+  };
   const listeners = new Set();
   let preference = fallback;
   let resolved;
+  let explicitChoice = false;
 
   function apply(value) {
     const next = normalize(value);
@@ -39,15 +44,21 @@
     try { apply(read()); } catch { /* Preserve the in-memory choice when storage is blocked. */ }
   }
   try { apply(read()); } catch { apply(fallback); }
+  if (handoff) history.replaceState(history.state, '', location.pathname + location.search);
   window.homeHubPresentation = {
     get preference() { return preference; },
     get resolvedTheme() { return resolved; },
+    get explicitChoice() { return explicitChoice; },
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     set(value, persist = true) {
-      apply(value);
       if (persist) {
-        try { localStorage.setItem(key, preference); } catch { /* The new setting still applies in this page. */ }
+        explicitChoice = true;
+        try { localStorage.setItem(key, normalize(value)); } catch { /* The new setting still applies in this page. */ }
       }
+      apply(value);
+    },
+    cache(value) {
+      try { localStorage.setItem(key, normalize(value)); } catch { /* The cache is optional. */ }
     },
     restore,
   };

@@ -211,11 +211,11 @@ function App() {
   return <>
     <AppHeader title="מטהר אוויר" home="/home" theme={theme} toggleTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')}
       actions={<button type="button" className="primary add-purifier" disabled={operation.busy} onClick={() => setShowXiaomi(true)}>＋ הוספת מטהר</button>}>
-      {device && devices.length > 1 && <div className="purifier-picker" role="group" aria-label="בחירת מטהר">
-        {devices.map(item => <button key={item.id} type="button" aria-pressed={item.id === id} onClick={() => select(item.id)}>
+      <div className="purifier-picker" role={devices.length > 1 ? 'group' : undefined} aria-label={devices.length > 1 ? 'בחירת מטהר' : undefined}>
+        {devices.length > 1 && devices.map(item => <button key={item.id} type="button" aria-pressed={item.id === id} onClick={() => select(item.id)}>
           <bdi>{item.name}</bdi>{item.room && <small><bdi>{item.room}</bdi></small>}
         </button>)}
-      </div>}
+      </div>
     </AppHeader>
     <main>
     <StatusLine className="feed-status muted">{device && stream.freshness !== 'current' ? freshnessLabel(stream) : undefined}</StatusLine>
