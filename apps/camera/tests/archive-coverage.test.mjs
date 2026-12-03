@@ -24,3 +24,12 @@ test('short tails preserve an explicit destination and other coverage gaps requi
     assert.deepEqual(boundary(unverified), { unverified: true, nextCandidate: planned });
   }
 });
+
+test('a late landing with a verified tail remains an explicit continuation', () => {
+  const timing = { version: 1, video: { timescale: 90000, firstTick: 0, endTick: 48600, largestGap: 0 } };
+  const result = boundary({ firstMs: 1460, timing });
+  assert.deepEqual(result, { unverified: true, nextCandidate: planned, verifiedTail: planned, lateLandingMs: 1460 });
+  assert.deepEqual(boundary({ firstMs: 1460, lastMs: 1710, timing: {
+    ...timing, video: { ...timing.video, endTick: 24300 },
+  } }), { unverified: true, nextCandidate: planned });
+});

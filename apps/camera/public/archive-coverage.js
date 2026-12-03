@@ -22,9 +22,10 @@ export function archiveBoundary(batch, windowEnd, requestedOffset, completion) {
   if (!report || report.start !== batch.start || report.speed !== 1 ||
       report.reason !== (completion.next === undefined ? 'finished' : 'continuation') ||
       !['firstMs', 'lastMs', 'maxGapMs'].every(key => Number.isSafeInteger(report[key]) && report[key] >= 0) ||
-      report.lastMs < report.firstMs || report.firstMs > requestedOffset * 1000 + sourceToleranceMs ||
+      report.lastMs < report.firstMs ||
       report.maxGapMs > maxSourceGapMs) return unknown;
 
+  const lateLandingMs = report.firstMs - requestedOffset * 1000;
   const endMs = (candidate - batch.start) * 1000;
   let coveredMs = report.lastMs;
   const timing = report.timing;
@@ -40,6 +41,10 @@ export function archiveBoundary(batch, windowEnd, requestedOffset, completion) {
     coveredMs = Math.min(report.lastMs + sourceToleranceMs, report.firstMs + track.endMs);
   }
   if (coveredMs > endMs + sourceToleranceMs) return unknown;
+  if (lateLandingMs > sourceToleranceMs) {
+    return timing?.video?.firstTick === 0 && coveredMs >= endMs - sourceToleranceMs && candidate === windowEnd
+      ? { ...unknown, verifiedTail: windowEnd, lateLandingMs } : unknown;
+  }
   if (coveredMs < endMs - sourceToleranceMs) return { gapStart: batch.start + coveredMs / 1000, nextCandidate: candidate };
   return candidate === windowEnd ? { verifiedEnd: windowEnd } : unknown;
 }

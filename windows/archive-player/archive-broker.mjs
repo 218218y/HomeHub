@@ -108,10 +108,14 @@ export function archiveBroker({ origin = cameraOrigin, secret, launch, allowedCa
           session.stop.signal.throwIfAborted();
           session.state = 'opened';
           const result = await launch({ camera, at: at * 1000, signal: session.stop.signal });
-          const terminal = result.reports.at(-1)?.status;
+          const last = result.reports.at(-1);
+          const terminal = last?.status;
           if (session.stop.signal.aborted) session.state = 'closed';
           else if (!result.failure && result.nativeExit === 0) session.state = finishStates.get(terminal) ?? 'error';
           else session.state = 'error';
+          if (session.state === 'ended' && last.nextWindowOffered && last.nextWindow !== 'not-offered') {
+            session.state = 'continuation-unverified';
+          }
           if (session.state === 'error' && Number.isSafeInteger(result.recoveryAt) && result.recoveryAt > at &&
               result.recoveryAt * 1000 < now() && ['producer-error', 'partial-coverage', 'unexpected-source-boundary'].includes(terminal)) {
             session.recoveryAt = result.recoveryAt;

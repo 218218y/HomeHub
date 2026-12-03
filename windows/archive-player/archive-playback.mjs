@@ -82,6 +82,27 @@ export function classifyGeneration(delivery, renderer, remuxExit, signalAborted)
   return delivery.source === 'source-scan-ended' ? 'scan-window-ended' : 'source-and-player-ended';
 }
 
+export function assessGeneration(delivery, renderer, status) {
+  const rendererEnded = renderer?.endedBy === 'player-ended';
+  const displayCount = Number.isSafeInteger(renderer?.picturesDisplayed) ? renderer.picturesDisplayed : null;
+  const lostCount = Number.isSafeInteger(renderer?.picturesLost) ? renderer.picturesLost : null;
+  const audio = delivery?.assessment?.audio?.status ?? 'unknown';
+  const reasons = [];
+  const technical = status === 'source-and-player-ended';
+  if (!technical) reasons.push(status);
+  if (audio === 'missing' || audio === 'degraded') reasons.push('source-audio-' + audio);
+  if (rendererEnded && displayCount > 0 && lostCount >= displayCount) reasons.push('renderer-reported-substantial-picture-loss');
+  if (audio === 'mux-timing-verified' && renderer?.audioBuffersPlayed === 0) reasons.push('renderer-reported-no-audio-played');
+  return {
+    version: 1,
+    mux: delivery?.outputFinished && delivery.remuxExit === 0 ? 'drained' : 'unverified',
+    renderer: { state: rendererEnded ? 'ended' : renderer?.endedBy ?? 'unknown',
+      tail: 'unknown', displayCount, lostCount },
+    qualification: reasons.length ? { result: 'FAIL', reasons }
+      : { result: 'BLOCKED', reasons: [audio === 'unknown' ? 'source-audio-unverified' : 'renderer-frame-identity-and-av-sync-unverified'] },
+  };
+}
+
 export async function playArchive(options) {
   const {
     host, ffmpeg, port, at, channel, camera, container, budget, input, longToken, scanToken, windows = 1, signal, includeRecovery = false, browserHandoff = false,
@@ -144,7 +165,8 @@ export async function playArchive(options) {
       await flushed;
       delivery.outputFinished = true;
       delivery.timings.relayFinishedMs = progress();
-      current.next = nextRecording(archive.outcome, archive.window);
+      current.next = nextRecording(archive.outcome, archive.window, delivery.assessment);
+      current.successorOffered = archive.window.next === archive.window.end;
     } catch {
       if (archive && delivery.source === 'open-failure') {
         delivery.source = archive.outcome.terminal === 'producer-error' ? 'producer-error'
@@ -256,9 +278,13 @@ export async function playArchive(options) {
       }
       const delivery = current.delivery;
       const status = classifyGeneration(delivery, renderer, delivery?.remuxExit, active.aborted);
+      const evidence = assessGeneration(delivery, renderer, status);
+      const nextWindow = !current.successorOffered ? 'not-offered'
+        : current.next === null ? 'source-av-unverified' : 'rendered-tail-unverified';
       reports.push({ generation: number, openedMs: current.openedMs, closedMs: progress(),
-        status, renderer: renderer ?? null, delivery: delivery ?? null, nextWindowOffered: current.next !== null });
-      if (status !== 'source-and-player-ended' || current.next === null) break;
+        status, evidence, renderer: renderer ?? null, delivery: delivery ?? null,
+        nextWindowOffered: Boolean(current.successorOffered), nextWindow });
+      if (status !== 'source-and-player-ended' || current.next === null || evidence.renderer.tail !== 'verified') break;
       nextAt = current.next;
     }
   } catch {

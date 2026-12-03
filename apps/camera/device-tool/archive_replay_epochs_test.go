@@ -132,6 +132,7 @@ func TestNativeEpochContinuesBothTracksWithAbsoluteSourceMap(t *testing.T) {
 		// HLC7 telemetry: adjacent audio and IDR timestamps regressed
 		// together by about 0.9 s, with the audio arriving first.
 		"subsecond-audio-first": {audio(22563, 3), video(22564, 3)},
+		"subsecond-video-first": {video(22564, 3), audio(22563, 3)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRecording(1, origin/1000, 60, 0, 0)
@@ -148,7 +149,7 @@ func TestNativeEpochContinuesBothTracksWithAbsoluteSourceMap(t *testing.T) {
 			}
 			r.mux.source.finish(out, 1, &r.mux.videoTiming)
 			resetVideo := int64(21548)
-			if name == "subsecond-audio-first" {
+			if name == "subsecond-audio-first" || name == "subsecond-video-first" {
 				resetVideo = 22564
 			}
 			if len(r.epochs.points) != 1 || r.epochs.points[0].SourceMs != resetVideo ||

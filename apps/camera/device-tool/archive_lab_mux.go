@@ -90,7 +90,7 @@ func (r *labMuxReplay) finish() labMuxResult {
 	r.recording.flushVideo(r)
 	if e := r.recording.epochs; e != nil {
 		if e.shortReset {
-			r.recording.flushEpochAudio(r)
+			r.recording.rejectEpoch(r)
 		}
 		e.clear()
 	}

@@ -18,7 +18,7 @@ try {
     output: { type: 'string' }, container: { type: 'string', default: 'mkv' },
     input: { type: 'string', default: 'http' }, 'budget-ms': { type: 'string', default: '310000' },
     'long-window': { type: 'boolean' }, 'scan-four': { type: 'boolean' }, 'max-windows': { type: 'string', default: '1' },
-    'require-complete': { type: 'boolean' },
+    'require-complete': { type: 'boolean' }, qualify: { type: 'boolean' },
   } });
   const { container, output, input, camera } = values;
   const at = Date.parse(values.at);
@@ -55,13 +55,15 @@ try {
     process.removeListener('SIGINT', cancel);
     process.removeListener('SIGTERM', cancel);
   }
-  const report = { format: 2, hostSha256, ffmpegSha256, ...result };
+  const report = { format: 3, hostSha256, ffmpegSha256, ...result };
   if (output) await writeFile(output, JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });
   console.log(JSON.stringify(report));
   const expected = scanToken ? 'scan-window-ended' : 'source-and-player-ended';
   const allowed = values['require-complete'] ? [expected] : [expected, 'window-closed', 'budget-exhausted', 'cancelled'];
   if (result.failure || result.forcedPlayer || result.nativeExit !== 0 || result.reports.length === 0 ||
       result.reports.some(item => !allowed.includes(item.status) || item.delivery?.forcedRemux)) process.exitCode = 1;
+  else if (values.qualify && (result.reports.length !== windows ||
+      result.reports.some(item => item.evidence.qualification.result !== 'PASS'))) process.exitCode = 2;
 } catch {
   console.error('The local archive player could not start or complete the request. Check the camera, time, and local executables.');
   process.exitCode = 1;

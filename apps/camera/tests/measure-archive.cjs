@@ -161,7 +161,7 @@ async function measure() {
             unverifiedJumpSeconds: 0, inputEvidence: [] };
           const consumedByGeneration = new Map();
           let source, previous, lastFrame, lastPresentation, previousDrops = 0, callback, sourceSpeed, displayedWindow, windows = [];
-          let nativeBorders = [], sourceOrigin, sourceTransition, lastSourcePosition, presentationEnd;
+          let nativeBorders = [], sourceOrigin, sourceTransition, lastSourcePosition, presentationEnd, activeFirst, activeLast, frameGaps = [];
           video.addEventListener('homehub-archive-measurement', ({ detail }) => {
             if (detail.stage === 'source') {
               presentationEnd = undefined;
@@ -265,8 +265,14 @@ async function measure() {
               }
             }
             previous = meta.mediaTime;
-            if (lastFrame !== undefined) values.largestFrameGapMs = Math.max(values.largestFrameGapMs, now - lastFrame);
+            if (lastFrame !== undefined) {
+              const gap = now - lastFrame;
+              values.largestFrameGapMs = Math.max(values.largestFrameGapMs, gap);
+              if (frameGaps.length < 250000) frameGaps.push(gap);
+            }
             lastFrame = lastPresentation = now;
+            activeFirst ??= now;
+            activeLast = now;
             values.firstFrameMs ??= now - entered;
             values.presented++;
             endWait(now);
@@ -284,7 +290,13 @@ async function measure() {
             const presentationAtStop = { mediaTime: video.currentTime, paused: video.paused, ended: video.ended,
               readyState: video.readyState, buffered: Array.from({ length: Math.min(video.buffered.length, 20) },
                 (_, index) => [video.buffered.start(index), video.buffered.end(index)]) };
+            const n = frameGaps.length;
+            frameGaps.sort((left, right) => left - right);
             return { ...statistics, elapsedMs: endedAt - entered, terminalFrameGapMs, activeTerminalFrameGapMs, terminalState,
+              presentationSpanMs: activeFirst === undefined ? null : activeLast - activeFirst,
+              measuredFrameGapCount: n,
+              frameGapPercentilesMs: { p50: n ? frameGaps[Math.ceil(n * 0.5) - 1] : null,
+                p95: n ? frameGaps[Math.ceil(n * 0.95) - 1] : null, max: n ? statistics.largestFrameGapMs : null },
               consumedMediaBytes: consumedByGeneration.size ? Array.from(consumedByGeneration.values()).reduce((a, b) => a + b, 0) : null,
               presentationAtStop,
               longestWithoutNewFrameMs: terminalFrameGapMs === null ? null
@@ -303,6 +315,8 @@ async function measure() {
       const result = stats.presented > 1;
       allPassed &&= result;
       const effectiveRate = stats.mappedFrames > 1 ? stats.mediaSeconds / (stats.elapsedMs / 1000) : null;
+      const rateBetweenPresentedFrames = stats.mappedFrames > 1 && stats.presentationSpanMs > 0
+        ? stats.mediaSeconds / (stats.presentationSpanMs / 1000) : null;
       const { boundaries, nativeBoundaries, restarts, ...presentation } = stats;
       const freeze = boundaries.sort((left, right) => left - right);
       const nativeFreeze = nativeBoundaries.sort((left, right) => left - right);
@@ -311,7 +325,7 @@ async function measure() {
       const percentile = (measurements, p) => measurements.length ? measurements[Math.ceil(measurements.length * p) - 1] : null;
       report = { run: index === 0 ? 'primary' : 'comparison',
         result: result ? 'SMOKE_PASS' : 'SMOKE_FAIL', model: values.model ?? null, sampleSeconds: seconds,
-        requestedRate: rate, ...presentation, effectiveRate, windowsRequested: windows, sessionRequests, rollingOffers,
+        requestedRate: rate, ...presentation, effectiveRate, rateBetweenPresentedFrames, windowsRequested: windows, sessionRequests, rollingOffers,
         displayedJoins: freeze.length, boundaryFreezeMs: { p50: percentile(freeze, 0.5), p95: percentile(freeze, 0.95), max: percentile(freeze, 1) },
         displayedRestarts: restarts.length,
         restartFreezeMs: { p50: percentile(restartFreeze, 0.5), p95: percentile(restartFreeze, 0.95),

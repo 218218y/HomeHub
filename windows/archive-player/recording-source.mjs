@@ -126,6 +126,30 @@ function safeNumbers(input, keys) {
   return Object.fromEntries(keys.map(key => [key, input[key]]));
 }
 
+function assessAudio(report, video, audio, source, input) {
+  const observed = report?.audioSeen === true || (input?.audioPackets ?? 0) > 0;
+  if (!audio || !audio.timescale || !audio.samples || !audio.lastDuration || audio.endTick <= audio.firstTick) {
+    return observed ? { status: 'missing', reason: 'audio-observed-without-usable-track' }
+      : { status: 'unknown', reason: 'audio-presence-unverified' };
+  }
+  const ms = (ticks, track) => ticks * 1000 / track.timescale;
+  const gapMs = ms(audio.largestGap, audio);
+  if (!video?.timescale || !video.samples || !video.lastDuration || video.endTick <= video.firstTick) {
+    return { status: 'unknown', reason: 'missing-video-timing', gapMs };
+  }
+  const onsetDeltaMs = ms(audio.firstTick, audio) - ms(video.firstTick, video);
+  const tailDeltaMs = ms(audio.endTick, audio) - ms(video.endTick, video);
+  const timing = { gapMs, onsetDeltaMs, tailDeltaMs, sourceDrops: source?.audioDrops ?? null };
+  const stageDrops = report.audioStageDrops;
+  if (source?.audioDrops > 0 || stageDrops?.overflowPackets > 0 || stageDrops?.unconfirmedPackets > 0 ||
+      gapMs > 80 || Math.abs(onsetDeltaMs) > 120 || Math.abs(tailDeltaMs) > 250) {
+    return { status: 'degraded', reason: 'audio-drops-or-timing-gap', ...timing };
+  }
+  return source && report.audioSeen === true
+    ? { status: 'mux-timing-verified', ...timing }
+    : { status: 'unknown', reason: 'source-audio-accounting-unavailable', ...timing };
+}
+
 function coverageReceipt(report) {
   const value = report?.videoCoverage;
   if (value?.version !== 1 || typeof value.overflow !== 'boolean') return null;
@@ -175,14 +199,21 @@ export function sourceAssessment(outcome, window) {
   const inputCounts = input?.version === 1 && safeNumbers(input, inputKeys);
   const sourceTiming = safeNumbers(report?.timing?.source, sourceTimingKeys);
   const relativeOffset = value => Number.isSafeInteger(value) && value >= 0 && value < 900000 ? value : null;
-  const evidence = { version: 1, durationMs, requestedOffsetMs: offset,
+  const scan = window.scan === 4 ? scanReceipt(report, durationMs) : null;
+  const evidence = { version: 2, durationMs, requestedOffsetMs: offset,
     ...sample,
     trackTimingUnit: 'ticks', videoTrack, audioTrack, videoCoverage, epochs,
+    producer: { terminal: outcome.terminal ?? null, framed: outcome.terminal === 'complete' && !outcome.streamError },
+    audio: scan ? { status: 'intentionally-muted', reason: 'sampled-scan' }
+      : assessAudio(report, videoTrack, audioTrack, sourceTiming, inputCounts),
     ...(sourceTiming && { sourceTiming }),
     ...(inputCounts && { inputEvidence: { version: 1, ...inputCounts,
       firstVideoOffsetMs: relativeOffset(input.firstVideoOffsetMs), lastVideoOffsetMs: relativeOffset(input.lastVideoOffsetMs) } }),
-    ...(window.scan === 4 && { scan: scanReceipt(report, durationMs) }) };
-  const result = (status, reason) => ({ status, reason, ...evidence });
+    ...(window.scan === 4 && { scan }) };
+  const result = (status, reason) => ({ status, reason, ...evidence,
+    video: { status: status === 'source-complete' ? 'source-video-complete'
+      : status === 'source-scan-ended' ? 'sampled' : 'unverified' },
+  });
   if (outcome.terminal === 'producer-error') return result('producer-error', 'producer-terminal-error');
   if (outcome.terminal !== 'complete' || outcome.streamError) return result('truncated', 'terminal-or-frame-invalid');
   if (!report) return result('missing-receipt', 'missing-source-receipt');
@@ -258,8 +289,8 @@ export function sourceRecoverySecond({ outcome, window, timing }) {
   return window.start + Math.floor(receipt.lastMs / 1000);
 }
 
-export function nextRecording(outcome, window) {
-  if (sourceCompletion(outcome, window) !== 'source-complete') return null;
+export function nextRecording(outcome, window, assessment = sourceAssessment(outcome, window)) {
+  if (assessment.status !== 'source-complete' || assessment.audio.status !== 'mux-timing-verified') return null;
   // The header is only an offer. The terminal may contradict it (e.g. a
   // worker opened only the first clip of a planned multi-clip window).
   if (window.next !== window.end || outcome.next !== null && outcome.next !== window.next) return null;

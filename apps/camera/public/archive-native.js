@@ -37,7 +37,7 @@ export function bindNativeArchive(root, { selection, beforeOpen }) {
         await restoreBrowser(current, undefined, 'פתיחת VLC נכשלה. הניגון חזר לדפדפן.');
         return;
       }
-      if (['ended', 'closed', 'time-limit', 'error', 'ready'].includes(state)) {
+      if (['ended', 'closed', 'time-limit', 'continuation-unverified', 'error', 'ready'].includes(state)) {
         current.finished = true;
         if (state === 'error' && Number.isSafeInteger(recoveryAt) && recoveryAt > current.at && recoveryAt * 1000 <= Date.now()) {
           current.recoveryAt = recoveryAt;
@@ -48,6 +48,7 @@ export function bindNativeArchive(root, { selection, beforeOpen }) {
             error: 'ניגון VLC הסתיים בעקבות שגיאה.',
             closed: 'חלון VLC נסגר.',
             'time-limit': 'ניגון VLC הגיע למגבלת הזמן של ההפעלה הניסיונית.',
+            'continuation-unverified': 'חלון VLC הסתיים וההמשך האוטומטי לא אומת.',
           };
           status.textContent = (reasons[state] ?? 'ניגון VLC הסתיים.') + ' אפשר לחזור לדפדפן מהזמן שנבחר.';
         }

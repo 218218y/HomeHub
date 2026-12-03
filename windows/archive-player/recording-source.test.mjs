@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { setTimeout as wait } from 'node:timers/promises';
 import { nextRecording, openRecordingSession, openReviewLease, recordingMedia, sourceAssessment, sourceCompletion, sourceRecoverySecond } from './recording-source.mjs';
-import { classifyGeneration } from './archive-playback.mjs';
+import { assessGeneration, classifyGeneration } from './archive-playback.mjs';
 import { loopbackMedia } from './loopback-media.mjs';
 
 function frame(kind, text) {
@@ -89,6 +89,12 @@ function completeReceipt(change = {}) {
   return { start: 1750000000, firstMs: 10, lastMs: 59970, videoMs: 59800, speed: 1, reason: 'finished', ...change };
 }
 
+function withAudio(change = {}) {
+  const track = { timescale: 1000, firstTick: 0, endTick: 59800, samples: 1495, lastDuration: 40, largestGap: 0 };
+  return completeReceipt({ audioSeen: true, audioMs: 59800,
+    timing: { video: track, audio: track, source: { videoGaps: 0, lateVideo: 0, audioDrops: 0 } }, ...change });
+}
+
 const sampleWindow = { start: 1750000000, end: 1750000060, offset: 0, next: 1750000060 };
 
 test('producer terminal alone cannot qualify or authorize a continued window', async () => {
@@ -100,10 +106,11 @@ test('producer terminal alone cannot qualify or authorize a continued window', a
   assert.equal(sourceCompletion(short, sampleWindow), 'partial-coverage');
   assert.equal(nextRecording(short, sampleWindow), null);
   assert.equal(sourceCompletion({ ...noReceipt, receipt: completeReceipt({ videoMs: 1000 }) }, sampleWindow), 'partial-coverage');
-  const complete = { ...noReceipt, receipt: completeReceipt() };
+  assert.equal(nextRecording({ ...noReceipt, receipt: completeReceipt() }, sampleWindow), null);
+  const complete = { ...noReceipt, receipt: withAudio() };
   assert.equal(sourceCompletion(complete, sampleWindow), 'source-complete');
   assert.equal(nextRecording(complete, sampleWindow), sampleWindow.end * 1000);
-  assert.equal(nextRecording({ ...complete, next: sampleWindow.end + 1, receipt: completeReceipt({ reason: 'continuation' }) }, sampleWindow), null);
+  assert.equal(nextRecording({ ...complete, next: sampleWindow.end + 1, receipt: withAudio({ reason: 'continuation' }) }, sampleWindow), null);
   assert.equal(nextRecording(complete, { ...sampleWindow, next: null }), null);
   assert.equal(nextRecording({ ...complete, streamError: 'data-after-terminal' }, sampleWindow), null);
   const boundary = { category: 'unattributed', previousMs: 59970, observedMs: 60003 };
@@ -123,6 +130,21 @@ test('malformed, oversized, duplicate terminal and truncated frames retain disti
     await assert.rejects(read(Buffer.concat(frames), result), /incomplete/);
     assert.equal(result.streamError, expected);
   }
+});
+
+test('a complete video receipt cannot authorize another native window when observed audio is missing', () => {
+  const outcome = { terminal: 'complete', next: null, receipt: completeReceipt({
+    audioSeen: true, audioMs: null, timing: { audio: null, source: { videoGaps: 0, lateVideo: 0, audioDrops: 216 } },
+  }) };
+  const result = sourceAssessment(outcome, sampleWindow);
+  assert.equal(result.status, 'source-complete');
+  assert.equal(nextRecording(outcome, sampleWindow), null);
+  assert.equal(result.audio.status, 'missing');
+  const verifiedAudio = withAudio().timing;
+  const drops = { ...outcome, receipt: withAudio({ timing: { ...verifiedAudio,
+    source: { ...verifiedAudio.source, audioDrops: 3 } } }) };
+  assert.equal(sourceAssessment(drops, sampleWindow).audio.status, 'degraded');
+  assert.equal(nextRecording(drops, sampleWindow), null);
 });
 
 test('epoch overlap counts once on the source timeline and cannot conceal interior holes', () => {
@@ -173,6 +195,22 @@ test('renderer budget, truncated reads, and verified draining have distinct outc
   assert.equal(classifyGeneration(delivery, renderer, 0, true), 'cancelled');
 });
 
+test('renderer EOF with one picture and no audio fails; clean counters leave rendered identity unknown', () => {
+  const assessment = sourceAssessment({ terminal: 'complete', next: null, receipt: withAudio() }, sampleWindow);
+  const delivery = { source: assessment.status, outputFinished: true, remuxExit: 0, assessment };
+  const renderer = { endedBy: 'player-ended', picturesDisplayed: 1, picturesLost: 1199, audioBuffersPlayed: 0 };
+  const status = classifyGeneration(delivery, renderer, 0, false);
+  assert.equal(status, 'source-and-player-ended');
+  const failed = assessGeneration(delivery, renderer, status);
+  assert.equal(failed.renderer.tail, 'unknown');
+  assert.equal(failed.qualification.result, 'FAIL');
+  assert.deepEqual(failed.qualification.reasons, ['renderer-reported-substantial-picture-loss', 'renderer-reported-no-audio-played']);
+  const observed = assessGeneration(delivery,
+    { ...renderer, picturesDisplayed: 1200, picturesLost: 0, audioBuffersPlayed: 1500 }, status);
+  assert.equal(observed.qualification.result, 'BLOCKED');
+  assert.equal(observed.renderer.tail, 'unknown');
+});
+
 test('continuation reuses one lease and refuses a stale successor before opening media', async () => {
   const stable = 'device-' + 'a'.repeat(24);
   const id = 'b'.repeat(24);
@@ -196,7 +234,7 @@ test('continuation reuses one lease and refuses a stale successor before opening
     }
     requests++;
     res.writeHead(200, { 'X-Camera-Video-Type': 'video/mp4', 'X-Camera-Next-Window': '1:' + next + ':60' });
-    res.end(Buffer.concat([frame('M', 'init'), frame('A', JSON.stringify(completeReceipt())), frame('X', '')]));
+    res.end(Buffer.concat([frame('M', 'init'), frame('A', JSON.stringify(withAudio())), frame('X', '')]));
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');

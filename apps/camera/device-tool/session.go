@@ -865,7 +865,9 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 		finished := playing
 		if finished.epochs != nil {
 			if finished.epochs.shortReset {
-				finished.flushEpochAudio(w)
+				if finished.rejectEpoch(w) && failure == "" {
+					failure = "clipIncomplete"
+				}
 			}
 			finished.epochs.clear()
 		}

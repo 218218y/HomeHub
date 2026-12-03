@@ -75,11 +75,13 @@ try {
   assert.equal(result.failure, null);
   assert.equal(result.nativeExit, 0);
   assert.equal(result.forcedPlayer, false);
-  assert.equal(requests, 3);
+  assert.equal(requests, 1);
   assert.equal(leases, 1);
   assert.equal(maximum, 1);
   assert.equal(result.cameraLeaseEnded, 'cancelled');
-  assert.deepEqual(result.reports.map(item => item.status), Array(3).fill('source-and-player-ended'));
+  assert.deepEqual(result.reports.map(item => item.status), ['source-and-player-ended']);
+  assert.equal(result.reports[0].nextWindow, 'source-av-unverified');
+  assert.equal(result.reports[0].evidence.qualification.result, 'BLOCKED');
   for (const item of result.reports) {
     assert.equal(item.renderer.finalStatsAvailable, true);
     assert.ok(item.renderer.picturesDisplayed >= minimumPictures);

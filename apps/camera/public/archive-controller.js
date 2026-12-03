@@ -62,11 +62,12 @@ export function archiveController(workspace, {
       }
       onPosition(at);
     },
-    onEnded({ verifiedEnd, gapStart, nextCandidate, unverified }) {
+    onEnded({ verifiedEnd, gapStart, nextCandidate, unverified, verifiedTail }) {
       if (mode !== 'continuous') return false;
       if (gapStart !== undefined || unverified) {
         offer(nextCandidate, Math.max(requestedAt, gapStart ?? 0));
-        setNotice(unverified ? 'כיסוי ההקלטה לא אומת. אפשר לנסות שוב או לבחור נקודת זמן אחרת.'
+        setNotice(verifiedTail ? 'המצלמה סיפקה וידאו עד סוף הקטע, עם התחלה מאוחרת. אפשר להמשיך להקלטה הבאה.'
+          : unverified ? 'כיסוי ההקלטה לא אומת. אפשר לנסות שוב או לבחור נקודת זמן אחרת.'
           : 'התקבל קטע חלקי. אפשר להמשיך להקלטה הבאה.', true);
         return false;
       }
