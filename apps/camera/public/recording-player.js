@@ -548,7 +548,9 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
             objectUrl = URL.createObjectURL(file);
             diagnostic?.('source', { speed: mediaSpeed });
             video.src = objectUrl;
-            if (continuous && framed && completion.terminal === 'complete') completed = { end: windowEnd };
+            if (continuous && framed && completion.terminal === 'complete') {
+              completed = { verifiedEnd: windowEnd };
+            }
             break;
           }
           const Source = window.MediaSource || window.ManagedMediaSource;
@@ -650,11 +652,13 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
           status.textContent = 'המצלמה העבירה קטע חלקי או עם פערים.';
         }
         if (continuous && completion.terminal === 'complete') {
-          const end = completion.next ?? windowEnd;
-          if (end !== windowEnd || end <= batch.start) throw new Error(cameraErrors.clipIncomplete);
+          const candidate = completion.next ?? windowEnd;
+          if (candidate <= batch.start || candidate > windowEnd) throw new Error(cameraErrors.clipIncomplete);
           const coveredUntil = batch.start + report?.lastMs / 1000;
-          const missingTail = report?.speed === 1 && Number.isFinite(coveredUntil) && coveredUntil < windowEnd - 1.5;
-          completed = { end, gapStart: missingTail ? coveredUntil : undefined };
+          const missingTail = report?.speed === 1 && Number.isFinite(coveredUntil) && coveredUntil < candidate - 1.5;
+          if (missingTail) completed = { gapStart: coveredUntil, nextCandidate: candidate };
+          else if (candidate === windowEnd) completed = { verifiedEnd: windowEnd };
+          else throw new Error(cameraErrors.clipIncomplete);
         }
         previousFetchMs = performance.now() - started;
         const decision = nextWindow(nextHeader, windowEnd, completion, batch, batchOffset);
@@ -833,7 +837,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   video.addEventListener('ended', () => {
     const result = completed;
     completed = undefined;
-    if (!result || !onEnded(result.end, result.gapStart)) {
+    if (!result || !onEnded(result)) {
       wantsPlay = false;
       renderIntent();
     }

@@ -62,7 +62,7 @@ window.player = recordingPlayer({
   status: document.querySelector('#status'),
   onPosition: value => window.positions.push(value),
   onSeek: value => { window.seekedTo = value; },
-  onEnded: end => window.ends.push(end) && false,
+  onEnded: result => window.ends.push(result.verifiedEnd ?? result.nextCandidate) && false,
 });
 `;
 

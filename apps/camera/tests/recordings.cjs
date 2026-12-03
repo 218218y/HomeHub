@@ -81,7 +81,7 @@ async function startFixture() {
       if (route.request().method() === 'POST') {
         preparations++;
         const { searchParams } = new URL(route.request().url());
-        assert.deepEqual([...searchParams], [['download', '1']]);
+        assert.deepEqual([...searchParams], [['download', '1'], ['duration', '60']]);
         assert.equal(route.request().headers()['x-camera-action'], 'download');
         if (preparations === 1) {
           await new Promise(resolve => setTimeout(resolve, 750));
@@ -235,7 +235,7 @@ async function exerciseContinuous(browser) {
     await mkdir(directory, { recursive: true });
     for (const theme of ['dark', 'light']) {
       await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
-      await page.screenshot({ path: join(directory, name + '-' + theme + '.png'), animations: 'disabled' });
+      await page.screenshot({ path: join(directory, name + '-' + theme + '.png'), animations: 'disabled', fullPage: name === 'recordings' });
     }
     await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
   }
@@ -300,6 +300,7 @@ async function exerciseContinuous(browser) {
       } });
       exports++;
       assert.equal(start, begin);
+      assert.equal(searchParams.get('duration'), '2');
       if (!allowed) {
         assert.equal(searchParams.get('cached'), '1');
         return route.fulfill({ status: 409, json: { error: 'exportNeedsReader' } });

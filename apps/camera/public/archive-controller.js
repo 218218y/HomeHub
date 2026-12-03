@@ -45,16 +45,17 @@ export function archiveController(workspace, {
       exportStrip?.position(at, boundedClip);
       onPosition(at);
     },
-    onEnded(end, missingTail) {
-      if (mode !== 'continuous' || end <= requestedAt || end <= (lastBoundary ?? 0)) return false;
-      lastBoundary = end;
-      if (missingTail !== undefined) {
-        offer(end, missingTail);
+    onEnded({ verifiedEnd, gapStart, nextCandidate }) {
+      if (mode !== 'continuous') return false;
+      if (gapStart !== undefined) {
+        offer(nextCandidate, Math.max(requestedAt, gapStart));
         status.dataset.important = '';
         status.textContent = 'חסר סוף הקטע שהתקבל. אפשר להמשיך להקלטה הבאה.';
         return false;
       }
-      void seek(end, { continuing: true, force: true });
+      if (!validTime(verifiedEnd) || verifiedEnd <= requestedAt || verifiedEnd <= (lastBoundary ?? 0)) return false;
+      lastBoundary = verifiedEnd;
+      void seek(verifiedEnd, { continuing: true, force: true });
       return true;
     },
   });

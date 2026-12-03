@@ -233,7 +233,7 @@
 }
 /* One timeline shared by inline and fullscreen playback. */
 .archive-day-rail { margin-block-start: 8px; padding: 9px 12px; min-width: 0; border-radius: 10px; border: 1px solid var(--edge); background: var(--raised); }
-.day-rail-dates { display: flex; direction: ltr; gap: 5px; overflow-x: auto; scrollbar-width: thin; min-width: 0; padding: 2px 2px 4px; }
+.day-rail-dates { display: flex; direction: ltr; justify-content: safe flex-end; gap: 5px; overflow-x: auto; scrollbar-width: thin; min-width: 0; padding: 2px 2px 4px; }
 .day-rail-dates button { flex: none; color: var(--muted); min-height: 44px; min-width: 48px; padding-inline: 8px; border: 1px solid var(--edge); border-radius: 7px; background: var(--surface); font: 13px ui-monospace, monospace; direction: ltr; }
 .day-rail-dates button:hover { border-color: var(--accent); }
 .day-rail-dates button[aria-pressed="true"] { color: var(--accent-text); background: var(--accent); border-color: var(--accent); }

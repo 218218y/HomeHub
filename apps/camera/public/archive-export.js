@@ -53,6 +53,7 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout((snapshot.clip.duration + 390) * 1000)]);
     const url = new URL(snapshot.path, location.href);
     url.searchParams.set('download', '1');
+    url.searchParams.set('duration', String(snapshot.clip.duration));
     const cachedOnly = !allowRead && reading();
     if (cachedOnly) url.searchParams.set('cached', '1');
     const restore = allowRead ? suspend() : undefined;
