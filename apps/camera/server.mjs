@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import { createDeviceService } from './device-service.mjs';
 import { cameraInventory } from './device-inventory.mjs';
@@ -7,6 +7,7 @@ import { cameraCatalog } from './camera-catalog.mjs';
 import { dataDirectory } from './runtime-paths.mjs';
 import { runTool, startTool, stopWorkers } from './device-tool.mjs';
 import { cameraEnrollment } from './camera-enrollment.mjs';
+import { nextXiaomiAccount } from './camera-account-freshness.mjs';
 import { serveLiveSocket } from './live-socket.mjs';
 import { DeviceError } from './device-protocol.mts';
 import { liveNetworkCheck } from './live-network.mjs';
@@ -69,7 +70,8 @@ let catalog;
 let catalogTime = 0;
 let catalogRequest;
 let accountTask;
-const accountRefreshInterval = 15 * 60 * 1000;
+const accountRefreshPoll = 40 * 1000;
+const savedAccountFile = new URL('camera-xiaomi.dpapi', dataDirectory);
 const nextAccountRequest = new Map();
 const accountOperations = new Map([['preview', 'xiaomiDiscovery'], ['import', 'xiaomiImport'], ['refresh', 'xiaomiRefresh']]);
 const enrollment = cameraEnrollment({ origin, send, start: startTool, busy: () => Boolean(accountTask), async changed() {
@@ -80,9 +82,11 @@ const enrollment = cameraEnrollment({ origin, send, start: startTool, busy: () =
 async function refreshImportedAccounts() {
   if (accountTask || enrollment.active()) return;
   accountTask = (async () => {
+    if (!await stat(savedAccountFile).then(file => file.isFile(), () => false)) return;
     const status = JSON.parse(await runTool({}, 'xiaomiStatus', {}, AbortSignal.timeout(6000)));
-    if (status.accounts > 0 && Date.now() - Date.parse(status.lastRefresh) >= accountRefreshInterval) {
-      await runTool({}, 'xiaomiRefresh', {}, AbortSignal.timeout(32000));
+    const xiaomiAccount = nextXiaomiAccount(status.saved);
+    if (xiaomiAccount) {
+      await runTool({}, 'xiaomiRefresh', { xiaomiAccount }, AbortSignal.timeout(32000));
       await catalogRequest?.catch(() => {});
       catalogTime = 0;
     }
@@ -94,27 +98,27 @@ async function refreshImportedAccounts() {
 
 async function accountRequest(req, res, url) {
   if (url.search) return send(res, 400);
-  const action = url.pathname.split('/')[3];
-  const account = url.pathname.split('/')[4];
+  const [, , , action, account, savedAction] = url.pathname.split('/');
   const json = (value, status = 200) => send(res, status, 'application/json', JSON.stringify(value));
   if (req.method === 'GET' && !action) {
     try { return json(JSON.parse(await runTool({}, 'xiaomiStatus', {}, AbortSignal.timeout(6000)))); }
     catch { return json({ error: 'profileUnavailable' }, 503); }
   }
-  const operation = account ? 'xiaomiLogout' : accountOperations.get(action);
-  if (req.method !== (account ? 'DELETE' : 'POST') || !operation) return send(res, 405);
+  const logout = account && !savedAction;
+  const operation = logout ? 'xiaomiLogout' : accountOperations.get(savedAction ?? action);
+  if (req.method !== (logout ? 'DELETE' : 'POST') || !operation) return send(res, 405);
   if (req.headers.origin !== origin || req.headers['x-camera-action'] !== 'xiaomi-account') return send(res, 403);
   if (req.headers['transfer-encoding'] || Number(req.headers['content-length'] || 0) !== 0) return send(res, 400);
-  if (accountTask || enrollment.active() || Date.now() < (nextAccountRequest.get(action) ?? 0)) return json({ error: 'cameraBusy' }, 429);
+  if (accountTask || enrollment.active() || Date.now() < (nextAccountRequest.get(operation) ?? 0)) return json({ error: 'cameraBusy' }, 429);
   const controller = new AbortController();
   const disconnect = () => controller.abort();
   res.once('close', disconnect);
   // Once accepted, finish removing the saved credential and releasing its
   // workers even if the confirmation dialog closes before the reply.
-  const signal = account ? AbortSignal.timeout(8000) : AbortSignal.any([controller.signal, AbortSignal.timeout(32000)]);
+  const signal = logout ? AbortSignal.timeout(8000) : AbortSignal.any([controller.signal, AbortSignal.timeout(32000)]);
   accountTask = runTool({}, operation, account ? { xiaomiAccount: account } : {}, signal);
   try {
-    const result = JSON.parse(await accountTask.finally(() => account ? stopWorkers(account) : undefined));
+    const result = JSON.parse(await accountTask.finally(() => logout ? stopWorkers(account) : undefined));
     if (operation !== 'xiaomiDiscovery') {
       await catalogRequest?.catch(() => {});
       catalogTime = 0;
@@ -124,7 +128,7 @@ async function accountRequest(req, res, url) {
     const code = ['profileSignIn', 'invalidRequest', 'timedOut'].includes(error.message) ? error.message : 'profileUnavailable';
     if (!res.destroyed) return json({ error: code }, code === 'invalidRequest' ? 409 : 503);
   } finally {
-    nextAccountRequest.set(action, Date.now() + 15000);
+    nextAccountRequest.set(operation, Date.now() + 15000);
     accountTask = undefined;
     res.removeListener('close', disconnect);
   }
@@ -232,7 +236,9 @@ const server = createServer(async (req, res) => {
     const path = url.pathname;
     if (preflight && (req.method !== 'GET' || !['/health/live', '/health'].includes(path))) return send(res, 403);
     if (path === '/api/xiaomi-account/signin') return await enrollment.handle(req, res, url);
-    if (/^\/api\/xiaomi-account(?:\/(?:preview|import|refresh|saved\/[a-f0-9]{64}))?$/.test(path)) return await accountRequest(req, res, url);
+    if (/^\/api\/xiaomi-account(?:\/(?:preview|import|refresh|saved\/[a-f0-9]{64}(?:\/refresh)?))?$/.test(path)) {
+      return await accountRequest(req, res, url);
+    }
     if (await deviceService.handle(req, res, url)) return;
     const presentation = /^\/api\/cameras\/([0-9a-f]{24})\/presentation$/.exec(path);
     if (presentation && req.method === 'PATCH') {
@@ -406,9 +412,11 @@ server.on('upgrade', async (req, socket, head) => {
   upstream.end();
 });
 
-const accountRefresh = preflight ? null : setInterval(refreshImportedAccounts, accountRefreshInterval).unref();
+const accountRefresh = preflight ? null : setInterval(refreshImportedAccounts, accountRefreshPoll).unref();
+const firstAccountRefresh = preflight ? null : setTimeout(refreshImportedAccounts, 1000).unref();
 managedShutdown(server, async () => {
   clearInterval(accountRefresh);
+  clearTimeout(firstAccountRefresh);
   enrollment.stop();
   await deviceService.drain();
 });

@@ -85,7 +85,7 @@ func runXiaomiEnrollment(reader *json.Decoder, credentials enrollmentInput) {
 	if err != nil || account.Token == "" {
 		stop("profileSignIn")
 	}
-	devices, err := account.DevicesContext(ctx)
+	discovered, err := account.DiscoverDevicesContext(ctx)
 	if err != nil {
 		stop("profileUnavailable")
 	}
@@ -104,7 +104,7 @@ func runXiaomiEnrollment(reader *json.Decoder, credentials enrollmentInput) {
 		stored = data.Accounts[index]
 	}
 	observed := make(map[[2]string]bool)
-	for _, item := range devices {
+	for _, item := range discovered.Devices {
 		if item != nil {
 			observed[[2]string{item.Did, item.Model}] = true
 		}
@@ -122,8 +122,12 @@ func runXiaomiEnrollment(reader *json.Decoder, credentials enrollmentInput) {
 		}
 	}
 	stored.Token = account.Token
-	stored.Refreshed = time.Now().UTC()
-	addDiscoveredChannels(&stored, devices)
+	addDiscoveredChannels(&stored, discovered.Devices)
+	state := "partial"
+	if discovered.Complete {
+		state = "complete"
+	}
+	stored.recordDiscovery(time.Now().UTC(), state, discovered.Devices)
 	if index >= 0 {
 		data.Accounts[index] = stored
 	} else {

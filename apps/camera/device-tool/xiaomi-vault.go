@@ -18,7 +18,8 @@ const vaultLimit = 1024 * 1024
 
 type vaultChannel struct {
 	configprofile.Camera
-	Label string `json:"label,omitempty"`
+	Label   string `json:"label,omitempty"`
+	Missing bool   `json:"missing,omitempty"`
 }
 
 type vaultAccount struct {
@@ -27,6 +28,7 @@ type vaultAccount struct {
 	Token     string                  `json:"token"`
 	Channels  map[string]vaultChannel `json:"channels"`
 	Refreshed time.Time               `json:"refreshed"`
+	Freshness accountFreshness        `json:"freshness,omitempty"`
 }
 
 func (a vaultAccount) profile() cameraProfile { return cameraProfile{a.User, a.Region, a.Token} }

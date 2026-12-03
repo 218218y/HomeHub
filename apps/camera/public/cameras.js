@@ -153,7 +153,8 @@ function usesNative(camera) {
 }
 
 function engineNotice(camera) {
-  return engineChoice(camera).reason === 'shared' ? ' · מצלמה מרובת ערוצים' : '';
+  const shared = engineChoice(camera).reason === 'shared' ? ' · מצלמה מרובת ערוצים' : '';
+  return shared + (camera.features?.missingFromAccount ? ' · חסרה ברשימת החשבון' : '');
 }
 
 function engineIssue({ engine, reason, available }) {
@@ -1188,6 +1189,7 @@ if (!mount && accountDialog) {
   const enroll = byId('xiaomi-account-import');
   const sync = byId('xiaomi-account-refresh');
   const savedForm = byId('xiaomi-saved-accounts');
+  const savedStatus = byId('xiaomi-saved-status');
   const forget = byId('xiaomi-account-remove');
   const savedSelect = savedForm.elements.account;
   const buttons = [preview, enroll, sync, forget, savedSelect];
@@ -1197,6 +1199,20 @@ if (!mount && accountDialog) {
   const captcha = byId('xiaomi-captcha');
   let login;
   let key;
+  let savedAccounts = [];
+  const showSavedState = () => {
+    const account = savedAccounts.find(item => item.id === savedSelect.value);
+    if (!account) { savedStatus.textContent = ''; return; }
+    const states = {
+      complete: 'הרשימה אומתה', partial: 'הרשימה חלקית', authRequired: 'נדרשת כניסה מחדש',
+      timedOut: 'פג הזמן לרענון', unavailable: 'הרענון לא הצליח',
+    };
+    const details = [states[account.state] ?? 'ממתין לרענון מלא'];
+    if (account.lastComplete) details.push('אימות מלא אחרון ' + new Date(account.lastComplete).toLocaleString('he-IL'));
+    if (account.missingChannels) details.push('ערוצים שנשמרו וחסרים ברשימה: ' + account.missingChannels);
+    savedStatus.textContent = details.join(' · ');
+  };
+  savedSelect.addEventListener('change', showSavedState);
   function cancelSignIn() {
     login?.abort();
     if (key) void fetch('/api/xiaomi-account/signin', { method: 'POST', keepalive: true,
@@ -1210,17 +1226,21 @@ if (!mount && accountDialog) {
   }
   const showAccount = async () => {
     const response = await fetch('/api/xiaomi-account', { signal: AbortSignal.timeout(6500) });
-    if (!response.ok) throw new Error('חשבון Xiaomi אינו זמין כרגע.');
-    const { accounts, lastRefresh, saved = [] } = await response.json();
+    if (!response.ok) throw new Error('לא ניתן לקרוא כרגע את חשבונות Xiaomi השמורים ב־Windows.');
+    const { accounts, saved = [] } = await response.json();
+    savedAccounts = saved;
+    const selected = savedSelect.value;
     const regions = new Map(Array.from(signIn.elements.region.options, item => [item.value, item.textContent]));
     savedSelect.replaceChildren(...saved.map((item, index) => new Option(
       (regions.get(item.region) ?? item.region) + (item.suffix ? ' · ' + item.suffix : ' · ' + (index + 1)), item.id)));
+    if (saved.some(item => item.id === selected)) savedSelect.value = selected;
+    showSavedState();
     savedForm.hidden = saved.length === 0;
     preview.hidden = accounts > 0;
     enroll.hidden = true;
     sync.hidden = !accounts;
     status.textContent = accounts
-      ? 'חשבונות מוגנים: ' + accounts + '. רענון אחרון: ' + new Date(lastRefresh).toLocaleString('he-IL')
+      ? 'חשבונות מוגנים: ' + accounts
       : 'אפשר לבדוק ולייבא את החשבון שכבר הוגדר בשירות Camera.';
   };
   open.hidden = false;
@@ -1314,11 +1334,14 @@ if (!mount && accountDialog) {
   for (const [button, action] of [[preview, 'preview'], [enroll, 'import'], [sync, 'refresh']]) {
     button.addEventListener('click', async () => {
       if (task) return;
+      const selected = savedSelect.value;
+      if (action === 'refresh' && !/^[a-f0-9]{64}$/.test(selected)) return;
       const controller = task = new AbortController();
       buttons.forEach(item => { item.disabled = true; });
       status.textContent = 'קורא את רשימת המצלמות מ־Xiaomi…';
       try {
-        const response = await fetch('/api/xiaomi-account/' + action, { method: 'POST',
+        const path = action === 'refresh' ? 'saved/' + selected + '/refresh' : action;
+        const response = await fetch('/api/xiaomi-account/' + path, { method: 'POST',
           headers: { 'X-Camera-Action': 'xiaomi-account' }, signal: controller.signal });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error === 'profileSignIn'

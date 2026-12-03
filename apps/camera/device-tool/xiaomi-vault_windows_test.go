@@ -4,11 +4,35 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/cloud"
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/configprofile"
 )
+
+func TestDamagedProtectedVaultDoesNotHideIndependentYaml(t *testing.T) {
+	directory := t.TempDir()
+	t.Setenv("CAMERA_DATA_DIR", directory)
+	path, err := vaultPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("invalid protected bytes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	yaml := filepath.Join(directory, "go2rtc.yaml")
+	if _, err := readInventory(yaml); err == nil {
+		t.Fatal("invalid vault without a separate source did not fail closed")
+	}
+	if err := os.WriteFile(yaml, []byte("xiaomi:\n  fixture-user: fake-token\nstreams:\n  local: 'xiaomi://fixture-user@192.168.1.10?did=fixture&model=mxiang.camera.c500os'\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := readInventory(yaml)
+	if err != nil || len(entries) != 1 || entries["local"].DID != "fixture" || entries["local"].XiaomiRecord != "" {
+		t.Fatalf("the healthy independent source was hidden: %v", err)
+	}
+}
 
 func TestDiscoveryCreatesBothKnownLensesWithoutRenamingEstablishedChannels(t *testing.T) {
 	remote := &cloud.Device{Did: "fixture-dual", Model: "mxiang.camera.c500os", IP: "192.168.1.90", Name: "Cloud label"}
