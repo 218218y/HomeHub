@@ -33,6 +33,7 @@ let focusControls = false;
 let focusRequest;
 const liveTab = crypto.randomUUID();
 let soundId;
+let talkSoundId;
 let dragId;
 let fullscreenId;
 let editing = false;
@@ -255,15 +256,15 @@ function updateTile(camera) {
   label(buttons.play, playing ? 'השהה' : 'נגן', name);
   buttons.retry.hidden = !wanted || (!error && !(wantsNative(camera) && camera.nativeFailed));
   label(buttons.retry, wantsNative(camera) && camera.nativeFailed ? 'נסה שוב את מנוע שיאומי' : 'נסה לנגן שוב', name);
-  const hasSound = soundId === camera.id;
-  icon(buttons.sound, hasSound ? 'volume' : 'mute');
-  label(buttons.sound, hasSound ? 'השתק' : 'הפעל שמע', name);
-  buttons.sound.disabled = !live;
-  buttons.sound.setAttribute('aria-pressed', String(hasSound));
   const showTalk = !mount && supportsLiveTalk() && camera.features?.talk === true;
   buttons.talk.hidden = !showTalk;
   buttons.talk.disabled = !(showTalk && camera.native && live);
   if (buttons.talk.disabled) camera.talk.stop();
+  const hasSound = (talkSoundId ?? soundId) === camera.id;
+  icon(buttons.sound, hasSound ? 'volume' : 'mute');
+  label(buttons.sound, hasSound ? 'השתק' : 'הפעל שמע', name);
+  buttons.sound.disabled = !live || talkSoundId !== undefined;
+  buttons.sound.setAttribute('aria-pressed', String(hasSound));
   label(buttons.size, preferences.large.has(camera.layoutId) ? 'הקטן חלון' : 'הגדל חלון', name);
   icon(buttons.size, preferences.large.has(camera.layoutId) ? 'narrow' : 'widen');
   buttons.size.setAttribute('aria-pressed', String(preferences.large.has(camera.layoutId)));
@@ -693,7 +694,11 @@ async function mountPlayback(camera) {
     camera.frameObserver = observeLiveFrames(video,
       () => camera.player === player && !camera.archivePaused && isDisplayed(camera), whenPlaying, whenStalled);
     video.addEventListener('homehub-auto-muted', () => {
-      if (camera.player !== player || soundId !== camera.id) return;
+      if (camera.player !== player || (talkSoundId ?? soundId) !== camera.id) return;
+      if (talkSoundId === camera.id) {
+        camera.talk.stop('הדפדפן חסם את שמע המצלמה');
+        return;
+      }
       soundId = undefined;
       updateTile(camera);
     });
@@ -949,7 +954,13 @@ function buildCard(id, name, layoutId, presentation) {
     buttons: Object.fromEntries(Array.from(card.querySelectorAll('[data-action]'), button => [button.dataset.action, button])),
   };
   card.dataset.id = id;
-  camera.talk = bindLiveTalk(camera, card.querySelector('.talk-status'));
+  camera.talk = bindLiveTalk(camera, card.querySelector('.talk-status'), listening => {
+    if (listening) {
+      if (talkSoundId !== id) devices.get(talkSoundId)?.talk.stop();
+      talkSoundId = id;
+    } else if (talkSoundId === id) talkSoundId = undefined;
+    for (const tile of devices.values()) updateTile(tile);
+  });
   setPresentation(camera, presentation);
   const { buttons } = camera;
   buttons.edit.addEventListener('click', () => editPresentation(camera));
@@ -1388,7 +1399,7 @@ byId('stream-policy').addEventListener('change', event => {
 });
 byId('live-volume').addEventListener('input', event => {
   preferences.volume = Number(event.target.value);
-  const camera = devices.get(soundId);
+  const camera = devices.get(talkSoundId ?? soundId);
   if (camera) updateTile(camera);
 });
 byId('live-volume').addEventListener('change', savePreferences);

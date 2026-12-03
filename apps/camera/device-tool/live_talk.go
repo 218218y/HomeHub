@@ -11,7 +11,6 @@ const (
 	talkTrialModel = "mxiang.camera.moc006"
 	talkFrameTime  = 20 * time.Millisecond
 	talkExpiry     = 800 * time.Millisecond
-	talkLimit      = 30 * time.Second
 	talkQueueLimit = 6
 )
 
@@ -91,7 +90,7 @@ func (t liveTalk) run(ctx context.Context, transport talkTransport) {
 	tick := time.NewTicker(talkFrameTime)
 	defer tick.Stop()
 	var lease string
-	var idle, limit, sendAt time.Time
+	var idle, sendAt time.Time
 	var queued [][]byte
 	unavailable := false
 	stop := func() {
@@ -113,7 +112,7 @@ func (t liveTalk) run(ctx context.Context, transport talkTransport) {
 			return
 		case cmd := <-t.inbound:
 			at := time.Now()
-			if lease != "" && (!at.Before(idle) || !at.Before(limit)) {
+			if lease != "" && !at.Before(idle) {
 				stop()
 			}
 			result := talkResult{id: cmd.ID}
@@ -133,7 +132,7 @@ func (t liveTalk) run(ctx context.Context, transport talkTransport) {
 				} else {
 					lease = cmd.TalkLease
 					at = time.Now()
-					idle, limit, sendAt = at.Add(talkExpiry), at.Add(talkLimit), at.Add(time.Second)
+					idle, sendAt = at.Add(talkExpiry), at.Add(time.Second)
 				}
 			case "talkStop":
 				if cmd.TalkLease == lease {
@@ -163,7 +162,7 @@ func (t liveTalk) run(ctx context.Context, transport talkTransport) {
 			if lease == "" {
 				continue
 			}
-			if !at.Before(idle) || !at.Before(limit) {
+			if !at.Before(idle) {
 				stop()
 			} else if len(queued) > 0 && !at.Before(sendAt) {
 				if transport.WriteSpeakerOpus(queued[0]) != nil {

@@ -141,7 +141,7 @@
   width: auto; padding-inline: 8px; gap: 4px; color: #e7c397; border-color: #554638;
   background: #2b2520; font-size: 12px; font-weight: 600;
 }
-.action-talk { touch-action: none; }
+.tile-actions .action-talk[aria-pressed="true"] { color: #fff; background: #754628; border-color: #be8254; }
 .talk-status {
   position: absolute; z-index: 4; inset-block-start: 9px; inset-inline-end: 9px;
   margin: 0; padding: 5px 8px; border-radius: 6px; color: #fff; background: #141d25;

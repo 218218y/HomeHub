@@ -194,7 +194,7 @@ export function LiveWorkspace() {
           <button type="button" className="icon-button" data-action="retry" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#refresh" /></svg></button>
           <button type="button" className="icon-button action-device" data-action="archive" aria-haspopup="dialog" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#sd-card" /></svg><span>הקלטות</span></button>
           <button type="button" className="icon-button action-sound" data-action="sound"><svg aria-hidden="true"><use href="/assets/icons.svg#mute" /></svg></button>
-          <button type="button" className="icon-button action-talk" data-action="talk" aria-label="אפשר מיקרופון לדיבור" aria-pressed="false" hidden>דבר</button>
+          <button type="button" className="icon-button action-talk" data-action="talk" aria-label="פתח דיבור דו־צדדי" aria-pressed="false" hidden>דיבור</button>
           <button type="button" className="icon-button action-size" data-action="size"><svg aria-hidden="true"><use href="/assets/icons.svg#widen" /></svg></button>
           <button type="button" className="icon-button action-fullscreen" data-action="fullscreen"><svg aria-hidden="true"><use href="/assets/icons.svg#fullscreen" /></svg></button>
         </div>
