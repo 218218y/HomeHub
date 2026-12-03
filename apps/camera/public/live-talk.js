@@ -14,6 +14,7 @@ export function speechQueue(send, fail, now = () => performance.now()) {
   const stats = { submitted: 0, acknowledged: 0, browserDropped: 0, workerDropped: 0, peakQueueMs: 0 };
   let sending = false;
   let closed = false;
+  let worker;
 
   function prune(at) {
     while (pending.length && (pending.length > queueLimit || at - pending[0].at >= maximumQueuedMs)) {
@@ -34,6 +35,7 @@ export function speechQueue(send, fail, now = () => performance.now()) {
     void send(packets).then(result => {
       stats.acknowledged += packets.length;
       if (Number.isInteger(result?.dropped) && result.dropped >= 0) stats.workerDropped += result.dropped;
+      worker = result?.metrics ?? worker;
       sending = false;
       flush();
     }, () => { if (!closed) fail(); });
@@ -48,15 +50,15 @@ export function speechQueue(send, fail, now = () => performance.now()) {
       flush();
     },
     close() { closed = true; pending.length = 0; },
-    stats: () => ({ ...stats }),
+    stats: () => ({ ...stats, worker }),
   };
 }
 
-export function bindLiveTalk(camera, status, listen) {
+export function bindLiveTalk(camera, status, listen, reconnect) {
   const button = camera.buttons.talk;
   const address = '/api/devices/' + camera.id + '/talk';
   let current;
-  let closing = false;
+  let stopping;
   let generation = 0;
   let lastMetrics;
   const message = text => {
@@ -70,17 +72,57 @@ export function bindLiveTalk(camera, status, listen) {
     headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'talk' },
     body: JSON.stringify({ view: turn.view, lease: turn.lease, generation: turn.generation, action, packets }),
   }).then(async response => {
-    if (action === 'frames' && response.ok) return response.json();
+    if (action !== 'start' && response.ok) return response.json().catch(() => undefined);
+    if (!response.ok && action === 'stop') {
+      const error = await response.json().catch(() => ({}));
+      throw Object.assign(new Error('speaker stop unconfirmed'), { reconnect: response.status === 410 || error.error === 'cameraUnavailable' });
+    }
     await response.body?.cancel();
     if (!response.ok) throw new Error('speaker unavailable');
   });
+
+  function showAction(text, label, recovery = false) {
+    button.textContent = text;
+    button.setAttribute('aria-label', label);
+    if (recovery) button.setAttribute('data-recovery', 'true');
+    else button.removeAttribute('data-recovery');
+  }
+
+  function clearStop(text) {
+    stopping = undefined;
+    button.removeAttribute('aria-busy');
+    showAction('דיבור', 'פתח דיבור דו־צדדי');
+    message(text);
+  }
+
+  async function confirmStop(turn) {
+    turn.phase = 'closing';
+    turn.attempts++;
+    button.setAttribute('aria-busy', 'true');
+    showAction('סוגר…', 'סוגר את הדיבור');
+    message('ממתין לאישור שהרמקול נסגר…');
+    try {
+      const reply = await command(turn, 'stop');
+      if (stopping === turn) {
+        if (reply?.metrics && lastMetrics) lastMetrics.worker = reply.metrics;
+        clearStop(turn.message);
+      }
+    } catch (error) {
+      if (stopping !== turn) return;
+      button.removeAttribute('aria-busy');
+      turn.phase = error.reconnect || turn.attempts >= 2 ? 'reconnect' : 'retry';
+      if (turn.phase === 'retry') showAction('סגור שוב', 'נסה שוב לסגור את הדיבור', true);
+      else showAction('חדש חיבור', 'חדש את חיבור המצלמה', true);
+      message('המיקרופון נסגר. לא התקבל אישור לעצירת רמקול המצלמה.');
+    }
+  }
 
   function stop(text = '', expected = current) {
     if (!expected || current !== expected) return;
     current = undefined;
     expected.cancel.abort();
     button.setAttribute('aria-pressed', 'false');
-    button.setAttribute('aria-label', 'פתח דיבור דו־צדדי');
+    showAction('דיבור', 'פתח דיבור דו־צדדי');
     if (expected.node) {
       expected.node.port.onmessage = null;
       expected.node.disconnect();
@@ -90,7 +132,7 @@ export function bindLiveTalk(camera, status, listen) {
     if (expected.encoder?.state !== undefined && expected.encoder.state !== 'closed') expected.encoder.close();
     void expected.context?.close().catch(() => {});
     expected.queue.close();
-    lastMetrics = expected;
+    lastMetrics = { ...expected.queue.stats(), encoderDropped: expected.encoderDropped };
     window.removeEventListener('blur', loseFocus);
     window.removeEventListener('pagehide', loseFocus);
     window.removeEventListener('offline', loseFocus);
@@ -101,23 +143,17 @@ export function bindLiveTalk(camera, status, listen) {
       message(text);
       return;
     }
-    closing = true;
-    button.setAttribute('aria-busy', 'true');
-    message(text || 'סוגר את הדיבור…');
-    void command(expected, 'stop').then(() => message(text), () => {
-      message('המיקרופון נסגר. לא התקבל אישור לעצירת רמקול המצלמה');
-    }).finally(() => {
-      closing = false;
-      button.removeAttribute('aria-busy');
-    });
+    const { lease, generation, view, player } = expected;
+    stopping = { lease, generation, view, player, attempts: 0, message: text };
+    void confirmStop(stopping);
   }
   const loseFocus = () => stop();
   const hidden = () => { if (document.hidden) stop(); };
   const failed = turn => stop('השיחה נותקה', turn);
 
   async function start() {
-    if (current || closing || button.disabled || document.hidden || !supportsLiveTalk()) return;
-    const turn = { view: camera.owner, lease: crypto.randomUUID(), generation: ++generation,
+    if (current || stopping || button.disabled || document.hidden || !supportsLiveTalk()) return;
+    const turn = { view: camera.owner, player: camera.player, lease: crypto.randomUUID(), generation: ++generation,
       cancel: new AbortController(), timestamp: 0, encoderDropped: 0 };
     turn.queue = speechQueue(packets => {
       clearTimeout(turn.firstBatch);
@@ -128,7 +164,7 @@ export function bindLiveTalk(camera, status, listen) {
     window.addEventListener('offline', loseFocus);
     document.addEventListener('visibilitychange', hidden);
     button.setAttribute('aria-pressed', 'true');
-    button.setAttribute('aria-label', 'סגור דיבור דו־צדדי');
+    showAction('סגור דיבור', 'סגור דיבור דו־צדדי');
     message('פותח מיקרופון…');
     try {
       // Resume during the button activation so it still works after a permission prompt.
@@ -199,13 +235,17 @@ export function bindLiveTalk(camera, status, listen) {
 
   button.addEventListener('click', () => {
     if (current) stop();
+    else if (stopping?.phase === 'retry') void confirmStop(stopping);
+    else if (stopping?.phase === 'reconnect') reconnect();
     else void start();
   });
   button.addEventListener('keydown', event => {
     if (event.key === 'Enter' && event.repeat) event.preventDefault();
   });
-  return { stop, metrics() {
-    const turn = current ?? lastMetrics;
-    return turn && { ...turn.queue.stats(), encoderDropped: turn.encoderDropped };
+  return { stop, playing(player) {
+    // The server cannot open a new native player until the old worker releases its lease.
+    if (stopping && player && player !== stopping.player) clearStop('חיבור המצלמה חודש. אפשר לפתוח דיבור מחדש.');
+  }, metrics() {
+    return current ? { ...current.queue.stats(), encoderDropped: current.encoderDropped } : lastMetrics;
   } };
 }

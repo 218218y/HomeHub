@@ -716,6 +716,7 @@ async function mountPlayback(camera) {
       }
       if (camera.live) return;
       camera.live = true;
+      if (camera.native) camera.talk.playing(player);
       camera.error = undefined;
       camera.networkWarning = undefined;
       updatePlaybackTimer(camera);
@@ -996,6 +997,11 @@ function buildCard(id, name, layoutId, presentation) {
       talkSoundId = id;
     } else if (talkSoundId === id) talkSoundId = undefined;
     for (const tile of devices.values()) updateTile(tile);
+  }, () => {
+    if (!camera.native || !camera.player || !camera.wanted) return;
+    clearPlayback(camera, true);
+    setWanted(camera, true, true);
+    reconcile();
   });
   setPresentation(camera, presentation);
   const { buttons } = camera;

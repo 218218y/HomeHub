@@ -59,7 +59,7 @@ test('slow transport drops bounded stale backlog, and closing never replays it',
   assert.equal(queue.stats().workerDropped, 2);
 });
 
-function fixture(t, capture) {
+function fixture(t, capture, respond = () => new Response(null, { status: 200 })) {
   const button = new EventTarget();
   const attributes = new Map();
   button.setAttribute = (key, value) => attributes.set(key, value);
@@ -91,8 +91,9 @@ function fixture(t, capture) {
       close() { this.state = 'closed'; }
     },
     fetch: async (_url, input) => {
-      requests.push(JSON.parse(input.body));
-      return new Response(null, { status: 200 });
+      const request = JSON.parse(input.body);
+      requests.push(request);
+      return respond(request);
     },
   };
   for (const [name, value] of Object.entries(globals)) {
@@ -100,12 +101,51 @@ function fixture(t, capture) {
     Object.defineProperty(globalThis, name, { configurable: true, value });
     t.after(() => original ? Object.defineProperty(globalThis, name, original) : delete globalThis[name]);
   }
-  const call = bindLiveTalk({ id: 'a'.repeat(24), owner: crypto.randomUUID(), buttons: { talk: button } }, status,
-    value => listening.push(value));
-  return { call, button, attributes, requests, listening, microphone };
+  const camera = { id: 'a'.repeat(24), owner: crypto.randomUUID(), buttons: { talk: button }, player: {} };
+  const reconnects = [];
+  const call = bindLiveTalk(camera, status, value => listening.push(value), () => reconnects.push(camera.player));
+  return { call, button, attributes, requests, listening, microphone, camera, reconnects };
 }
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test('lost stop reply retries the same lease before a second capture', async t => {
+  let lost = true;
+  const f = fixture(t, null, ({ action }) => {
+    if (action === 'stop' && lost) { lost = false; throw new Error('lost reply'); }
+    return new Response();
+  });
+  const click = async () => { f.button.dispatchEvent(new Event('click')); await settle(); };
+  await click();
+  await click();
+  assert.equal(f.attributes.get('aria-label'), 'נסה שוב לסגור את הדיבור');
+  await click();
+  assert.equal(f.microphone.requests, 1);
+  assert.deepEqual(f.requests[1], f.requests[2]);
+  await click();
+  assert.equal(f.microphone.requests, 2);
+  assert.notEqual(f.requests[3].lease, f.requests[0].lease);
+  await click();
+});
+
+test('an unavailable speaker requires a fresh live player before another capture', async t => {
+  const f = fixture(t, null, ({ action }) => action === 'stop'
+    ? Response.json({ error: 'cameraUnavailable' }, { status: 502 }) : new Response());
+  const click = async () => { f.button.dispatchEvent(new Event('click')); await settle(); };
+  await click();
+  await click();
+  await click();
+  assert.equal(f.reconnects.length, 1);
+  assert.equal(f.microphone.requests, 1);
+  f.call.playing(f.camera.player);
+  await click();
+  assert.equal(f.microphone.requests, 1);
+  f.camera.player = {};
+  f.call.playing(f.camera.player);
+  await click();
+  assert.equal(f.microphone.requests, 2);
+  await click();
+});
 
 test('one click opens both audio directions, release leaves them open, and the next click closes them', async t => {
   const { button, attributes, requests, listening, microphone } = fixture(t);
