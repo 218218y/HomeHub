@@ -37,6 +37,16 @@ async function recordDisplay(page, name, selector) {
   return result;
 }
 
+async function assertNoHorizontalOverflow(page) {
+  const { layoutWidth, scrollWidth } = await page.locator('html').evaluate(root => ({
+    layoutWidth: root.getBoundingClientRect().width,
+    scrollWidth: root.scrollWidth,
+  }));
+  // The root's layout box excludes the reserved vertical scrollbar gutter.
+  assert.ok(scrollWidth <= Math.ceil(layoutWidth),
+    `Horizontal overflow at ${new URL(page.url()).pathname}: ${scrollWidth}px in a ${layoutWidth}px layout`);
+}
+
 async function reserve(keys) {
   const sockets = [];
   const ports = {};
@@ -312,7 +322,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       }
       await page.locator('.app-camera .home-status').getByText('פעיל').waitFor();
       assert.equal(await page.locator('html').getAttribute('dir'), 'rtl');
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), true);
+      await assertNoHorizontalOverflow(page);
       await page.getByRole('button', { name: 'מעבר למצב בהיר' }).click();
       await page.getByRole('link', { name: 'ניהול מערכת' }).click();
       await page.locator('#services [data-app="camera"]').waitFor();
@@ -321,7 +331,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
         await page.locator(`#services [data-app="${name}"][data-state="missing"]`).waitFor();
       }
       assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), true);
+      await assertNoHorizontalOverflow(page);
       let invalid = true;
       await page.route('**/api/v1/system/status', route => invalid
         ? route.fulfill({ json: { apiVersion: 1, apps: [{ id: 'camera', status: 'ready' }] } })
@@ -498,7 +508,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       });
       await page.goto(url + '/manage/');
       await page.locator('article[data-app=camera][data-state=ready]').waitFor();
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      await assertNoHorizontalOverflow(page);
       await page.goto(url + '/');
       const cameraLink = page.locator('#home-apps [data-app="camera"]');
       await page.waitForFunction(() => document.querySelector('#home-apps [data-app="camera"]').hash === '#homehub-theme=light');
