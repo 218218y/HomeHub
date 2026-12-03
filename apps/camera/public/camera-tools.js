@@ -81,6 +81,7 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
   const archive = archiveController(element('.archive-playback'), {
     active: false,
     blocked: () => native.active(),
+    claim: group => setArchiveCamera(group ? camera : undefined),
     liveOwner: target => target.archivePaused ? target.owner : undefined,
     releaseLive: releaseArchiveLive,
     onCatalog(data, at) {
@@ -90,7 +91,7 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
       eventDays = new Set(data.eventDays ?? []);
       dayClips = data.clips;
       if (!dayClips.some(clip => clip.event)) eventsOnly.setAttribute('aria-pressed', 'false');
-      if (at !== undefined) selected = data.match?.start;
+      if (at !== undefined) selected = archive.selectedExportClip?.start ?? data.match?.start;
       status.textContent = catalogNotice(data);
       showTimeline(at ?? activeHour);
       setDayControls(false);
@@ -102,6 +103,7 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
     beforeOpen() {
       browseGeneration++;
       archive.stop();
+      setArchiveCamera(camera);
       releaseArchiveLive(camera);
     },
     resume: at => void archive.seek(at),
@@ -309,7 +311,6 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
       dayClips = [];
       currentDay = undefined;
       eventsOnly.setAttribute('aria-pressed', 'false');
-      setArchiveCamera(next);
       archive.setCamera(next);
       dialog.showModal();
       archive.presentation.open();

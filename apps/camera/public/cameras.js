@@ -61,7 +61,9 @@ let backgroundPaused = false;
 let catalogOrder = [];
 let otherArchives = new Set();
 const archive = createArchive(byId('camera-archive'), camera => {
-  archiveGroup = camera?.features.group;
+  const group = camera?.features.group;
+  if (archiveGroup === group) return;
+  archiveGroup = group;
   archiveLiveId = camera?.native && camera.live && !camera.sharedNative ? camera.id : undefined;
   claimArchive(archiveGroup);
   syncCameraSessions();
@@ -916,7 +918,8 @@ function bindFullscreenReview(camera) {
   const day = node.querySelector('.camera-archive-date');
   const liveClock = node.querySelector('.camera-archive-live-clock');
   const checkedAt = new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', dateStyle: 'short', timeStyle: 'short' });
-  let ownerGroup, opened = false, phase = 'live', catalog, requestedDay, clockTimer;
+  let ownerGroup, opened = false, phase = 'live', catalog, selectedDay, clockTimer, cacheTimer, cacheOperation, soundAtHandoff;
+  let today;
   const controller = archiveController(node, {
     active: false,
     externalFullscreen: { host: camera.card, active: () => opened },
@@ -939,6 +942,7 @@ function bindFullscreenReview(camera) {
       signal.throwIfAborted();
       if (camera.features?.group !== group) throw new Error('החיבור למצלמה השתנה. נסו שוב.');
       controller.sound = { enabled: soundId === camera.id, volume: camera.archiveVolume ?? preferences.volume / 100 };
+      soundAtHandoff = soundId;
       ownerGroup = group;
       archiveGroup = ownerGroup;
       claimArchive(ownerGroup);
@@ -947,9 +951,11 @@ function bindFullscreenReview(camera) {
     },
     onCatalog(data) {
       catalog = data;
-      if (data.date) day.value = data.date;
+      day.value = data.date ?? '';
       const stamp = data.checkedAt && new Date(data.checkedAt);
-      catalogInfo.textContent = stamp && Number.isFinite(stamp.getTime()) ? 'נבדק ' + checkedAt.format(stamp) : '';
+      const age = stamp && Number.isFinite(stamp.getTime()) ? 'נבדק ' + checkedAt.format(stamp) : '';
+      const label = { stale: 'רשימה שמורה', partial: 'רשימה חלקית', miss: 'הרשימה טרם נטענה' }[data.catalogStatus];
+      catalogInfo.textContent = [label, age].filter(Boolean).join(' · ');
       updateControls();
     },
     onFrame() {
@@ -965,8 +971,9 @@ function bindFullscreenReview(camera) {
   function updateControls() {
     live.hidden = phase === 'live';
     day.hidden = phase !== 'live';
-    load.hidden = phase !== 'catalog' && (phase !== 'live' || catalog?.catalogStatus === 'complete');
+    load.hidden = phase !== 'catalog' && phase !== 'live';
     load.disabled = phase === 'catalog';
+    load.textContent = !catalog || catalog.catalogStatus === 'miss' ? 'טען הקלטות' : 'רענן הקלטות';
   }
 
   function setPhase(value) {
@@ -975,8 +982,19 @@ function bindFullscreenReview(camera) {
     updateLive();
   }
 
-  function cache(date) {
-    void controller.load({ cacheOnly: true, date });
+  async function cache(date, quiet = false) {
+    clearTimeout(cacheTimer);
+    if (!opened || phase !== 'live' || (quiet && document.hidden)) return;
+    const request = cacheOperation = controller.load({ cacheOnly: true, date, quiet });
+    const result = await request;
+    if (cacheOperation !== request) return;
+    cacheOperation = undefined;
+    if (opened && phase === 'live' && result) scheduleCache(result.catalogStatus === 'complete' ? 60000 : 120000);
+  }
+
+  function scheduleCache(delay = 60000) {
+    clearTimeout(cacheTimer);
+    if (opened && phase === 'live') cacheTimer = setTimeout(() => void cache(catalog?.date, true), delay);
   }
 
   function restoreLive() {
@@ -987,24 +1005,31 @@ function bindFullscreenReview(camera) {
     if (releasedGroup !== undefined && archiveGroup === releasedGroup) {
       const sound = controller.sound;
       camera.archiveVolume = sound.volume;
-      if (sound.enabled) soundId = camera.id;
-      else if (soundId === camera.id) soundId = undefined;
+      if (soundId === soundAtHandoff) {
+        if (sound.enabled) soundId = camera.id;
+        else if (soundId === camera.id) soundId = undefined;
+      }
       archiveGroup = undefined;
       claimArchive(undefined);
       if (pageActive) syncCameraSessions();
     }
     setPhase('live');
+    scheduleCache();
   }
 
   function returnLive(prefetch) {
     controller.stop({ keepCatalog: prefetch });
     restoreLive();
-    if (prefetch && !catalog) cache();
+    if (prefetch && (!catalog || catalog.catalogStatus !== 'complete')) void cache(catalog?.date, true);
   }
 
   function updateClock() {
     liveClock.hidden = phase !== 'live' || !camera.live;
-    if (!liveClock.hidden) liveClock.textContent = localParts(Date.now() / 1000).time;
+    if (liveClock.hidden || !opened) return;
+    const now = localParts(Date.now() / 1000);
+    liveClock.textContent = now.time;
+    if (today && today !== now.date && !selectedDay && catalog?.date === today) void cache(now.date, true);
+    today = now.date;
   }
 
   function updateLive() {
@@ -1018,9 +1043,13 @@ function bindFullscreenReview(camera) {
 
   function loadRecordings() {
     if (!opened || phase !== 'live') return;
-    void controller.load({ refresh: true, date: requestedDay ?? (catalog?.catalogStatus !== 'miss' ? catalog?.date : undefined) });
+    clearTimeout(cacheTimer);
+    void controller.load({ refresh: true, date: catalog?.catalogStatus === 'miss' && !selectedDay ? undefined : catalog?.date ?? selectedDay });
   }
-  day.addEventListener('change', () => { requestedDay = day.value || undefined; cache(requestedDay); });
+  day.addEventListener('change', () => {
+    selectedDay = day.value || undefined;
+    void cache(selectedDay);
+  });
   node.querySelector('.archive-overlay').addEventListener('dblclick', event => event.stopPropagation());
   load.addEventListener('click', loadRecordings);
   live.addEventListener('click', () => returnLive(true));
@@ -1028,6 +1057,9 @@ function bindFullscreenReview(camera) {
   return {
     camera, get claimed() { return ownerGroup !== undefined; }, updateLive,
     load: loadRecordings,
+    checkCache() {
+      if (!cacheOperation && Date.now() - (Date.parse(catalog?.checkedAt) || 0) >= 60000) void cache(catalog?.date, true);
+    },
     open() {
       opened = true;
       node.hidden = false;
@@ -1035,11 +1067,12 @@ function bindFullscreenReview(camera) {
       controller.setCamera(camera);
       controller.presentation.open();
       clockTimer = setInterval(updateClock, 1000);
-      cache();
+      void cache();
     },
     close() {
       opened = false;
-      requestedDay = catalog = undefined;
+      cacheOperation = selectedDay = catalog = today = undefined;
+      clearTimeout(cacheTimer);
       clearInterval(clockTimer);
       returnLive(false);
       controller.presentation.close();
@@ -1861,6 +1894,7 @@ function syncVisibility() {
 }
 document.addEventListener('visibilitychange', syncVisibility);
 window.addEventListener('focus', () => {
+  fullscreenReview?.checkCache();
   for (const camera of devices.values()) {
     if (isDisplayed(camera) && !camera.archivePaused) camera.player?.resume?.();
   }

@@ -266,7 +266,7 @@ export function archiveTimeline(container, { onSeek, onDate, onPreview = () => {
 
   return {
     hide() { cancelGesture(); resize.disconnect(); container.hidden = true; day = undefined; },
-    setDay({ date, days, clips, catalogStatus }, at) {
+    setDay({ date, days, clips, catalogStatus }, at, { preservePosition = false } = {}) {
       if (!date) return this.hide();
       const sameDay = day === date && !container.hidden;
       // A catalog refresh during a gesture must not replace its viewport or preview.
@@ -275,7 +275,7 @@ export function archiveTimeline(container, { onSeek, onDate, onPreview = () => {
       container.dataset.catalogStatus = catalogStatus ?? 'complete';
       [start, end] = dayBounds(day);
       if (!Number.isFinite(start) || !Number.isFinite(end)) return this.hide();
-      position = valid(at ?? clips[0]?.start ?? start);
+      position = valid(sameDay && preservePosition ? position : at ?? clips[0]?.start ?? start);
       coverage = merged(clips);
       events = merged(clips.filter(clip => clip.event));
       const dayList = [...new Set([...(days ?? []), day])].sort();
@@ -290,7 +290,7 @@ export function archiveTimeline(container, { onSeek, onDate, onPreview = () => {
           button.setAttribute('aria-label', button.title);
           button.setAttribute('aria-pressed', String(value === day));
           button.addEventListener('click', () => {
-            if (value !== day) { cancelGesture(); void onDate(value, localParts(position).time); }
+            if (value !== day) { cancelGesture(); void onDate(value, position); }
           });
           return button;
         }));

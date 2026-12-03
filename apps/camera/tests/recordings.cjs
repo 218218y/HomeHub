@@ -228,7 +228,8 @@ async function startFixture() {
 
 async function exerciseContinuous(browser) {
   const { installMockLiveTransport } = await import('../../../tests/camera-playback-fixture.mjs');
-  const page = await browser.newPage({ viewport: { width: 1080, height: 740 } });
+  const context = await browser.newContext({ viewport: { width: 1080, height: 740 } });
+  const page = await context.newPage();
   async function screenshot(name) {
     const directory = process.env.HOMEHUB_ARCHIVE_SCREENSHOTS;
     if (!directory) return;
@@ -260,8 +261,8 @@ async function exerciseContinuous(browser) {
   let cacheLookups = 0;
   let physicalLookups = 0;
   const lookupInstants = [];
-  let cacheMissing = true, failRefresh = true;
-  let failMedia = false;
+  let cacheMissing = true, failRefresh = true, cacheStatus = 'complete';
+  let failMedia = false, shortTail = false;
   const dialogs = [];
   page.on('dialog', async dialog => {
     dialogs.push(dialog.type());
@@ -275,10 +276,26 @@ async function exerciseContinuous(browser) {
   let exports = 0;
   const turned = new Promise(resolve => { releaseCatalog = resolve; });
   const items = [cameraId, peerId].map((id, index) => ({
-    id, layoutId: id, name: 'מצלמת בדיקה ' + index, features: { recordings: index === 0, group: index ? '2'.repeat(24) : group },
+    id, layoutId: id, name: 'מצלמת בדיקה ' + index, features: { recordings: index === 0, direct: index === 0, group: index ? '2'.repeat(24) : group },
     go2rtcAvailable: true, go2rtcConfigured: true,
   }));
   await page.addInitScript(() => {
+    if (window !== top) return;
+    const request = window.fetch;
+    window.reviewSessions = 0;
+    window.fetch = (href, options) => {
+      if (!String(href).includes('/session?') || !String(href).includes('mode=archive')) return request(href, options);
+      window.reviewSessions++;
+      const body = new ReadableStream({
+        start(stream) {
+          options.signal.addEventListener('abort', () => {
+            window.reviewSessions--;
+            stream.error(options.signal.reason);
+          }, { once: true });
+        },
+      });
+      return Promise.resolve(new Response(body));
+    };
     if (window === top) localStorage.setItem('camera-hub.layout.v1', JSON.stringify({ engine: 'go2rtc', enginePreferenceVersion: 1, policy: 'keep' }));
   });
   await page.route('**/api/cameras', route => route.fulfill({ json: {
@@ -309,7 +326,8 @@ async function exerciseContinuous(browser) {
     const day = searchParams.get('date') || (at >= begin + 2 ? dates[0] : dates[1]);
     const dayClips = day === dates[0] ? clips.slice(1) : clips.slice(0, 1);
     return route.fulfill({ json: {
-      date: day, days: dates, clips: dayClips, catalogStatus: 'complete', timeZone: 'Asia/Jerusalem',
+      date: day, days: dates, clips: dayClips, checkedAt: new Date().toISOString(),
+      catalogStatus: searchParams.has('cacheOnly') ? cacheStatus : 'complete', timeZone: 'Asia/Jerusalem',
       match: dayClips.find(clip => clip.start <= at && at < clip.start + clip.duration) ?? null,
       next: clips.find(clip => clip.start > at) ?? null,
     } });
@@ -322,7 +340,7 @@ async function exerciseContinuous(browser) {
         'Content-Type': 'video/mp4', 'Content-Disposition': 'attachment; filename="fixture.mp4"',
       } });
       exports++;
-      assert.equal(start, begin);
+      assert.ok(clips.some(clip => clip.start === start));
       assert.equal(searchParams.get('duration'), '2');
       if (!allowed) {
         assert.equal(searchParams.get('cached'), '1');
@@ -342,12 +360,37 @@ async function exerciseContinuous(browser) {
       return route.fulfill({ status: 503, json: { error: 'cameraUnavailable' } });
     }
     if (!continuous && holdBoundedRead) await holdBoundedRead;
-    const report = { start, speed: 1, firstMs: 0, lastMs: 1960, maxGapMs: 40, reason: 'finished' };
+    const report = { start, speed: 1, firstMs: 0, lastMs: shortTail ? 1600 : 1960, maxGapMs: 40, reason: 'finished' };
     return route.fulfill({ body: Buffer.concat([packet('M', file), packet('A', Buffer.from(JSON.stringify(report))), packet('X')]),
       headers: { 'X-Camera-Video-Type': 'video/mp4; codecs="avc1.42c00a,mp4a.40.2"' } }).catch(() => {});
   });
 
   try {
+    await page.goto(origin + '/cameras/');
+    const scrub = await page.evaluate(async at => {
+      const { archiveExport } = await import('/assets/archive-export.js');
+      const root = document.querySelector('#camera-archive .archive-playback').cloneNode(true);
+      const selections = [];
+      const strip = archiveExport(root, { play: (clip, timestamp) => selections.push({ clip, timestamp }) });
+      const slider = root.querySelector('.recording-progress input');
+      const a = { start: at, duration: 2 }, b = { start: at + 2, duration: 4 };
+      strip.select(a, at, {});
+      slider.value = '1';
+      slider.dispatchEvent(new Event('input'));
+      strip.select(b, b.start, {});
+      slider.dispatchEvent(new Event('change'));
+      return selections;
+    }, begin);
+    assert.deepEqual(scrub, [{ clip: clips[0], timestamp: begin + 1 }], 'scrubbing commits against the same clip after automatic rollover');
+    const observer = await context.newPage();
+    await observer.route('**/fixture-claim-observer', route => route.fulfill({ body: '<!doctype html>' }));
+    await observer.goto(origin + '/fixture-claim-observer');
+    await observer.evaluate(() => {
+      const channel = new BroadcastChannel('camera-hub-archive');
+      window.archiveClaims = [];
+      channel.onmessage = event => { if (event.data?.owner) window.archiveClaims.push(event.data.group ?? null); };
+    });
+    await page.bringToFront();
     await page.goto(origin + '/cameras/recordings/?camera=' + cameraId + '&at=' + begin);
     const video = page.locator('.archive-screen video');
     await video.waitFor({ state: 'visible' });
@@ -368,9 +411,22 @@ async function exerciseContinuous(browser) {
       return (channels[0] + 0.05) / (channels[1] + 0.05);
     });
     await page.locator('.archive-gap-next').waitFor();
+    assert.equal(await page.locator('#review-date').inputValue(), dates[0], 'automatic midnight continuation updates the unedited form');
+    assert.equal(await page.evaluate(() => window.reviewSessions), 0, 'a terminal gap releases the review session');
+    await observer.waitForFunction(group => window.archiveClaims.includes(group) && window.archiveClaims.at(-1) === null, group);
     assert.deepEqual(media, clips.slice(0, 3).map(({ start }) => ({ start, continuous: true })));
     assert.equal(await page.locator('.day-rail-dates [aria-pressed=true]').textContent(), '26/11');
     await page.getByRole('button', { name: 'צא ממסך מלא' }).click();
+
+    // A source-reported short tail stops in the media player without a second catalogue lookup.
+    shortTail = true;
+    await page.goto(origin + '/cameras/recordings/?camera=' + cameraId + '&at=' + begin);
+    await page.locator('.archive-navigation-status').getByText(/קטע חלקי/).waitFor();
+    await video.waitFor();
+    assert.equal(await page.evaluate(() => window.reviewSessions), 0, 'a short-tail boundary releases the review session');
+    await observer.waitForFunction(group => window.archiveClaims.includes(group) && window.archiveClaims.at(-1) === null, group);
+    await observer.close();
+    shortTail = false;
 
     await page.goto(origin + '/cameras/recordings/?camera=' + cameraId + '&at=' + begin);
     let finishRead;
@@ -461,6 +517,37 @@ async function exerciseContinuous(browser) {
     await track.waitFor();
     await tile.locator('.camera-archive-mode').getByText('חי', { exact: true }).waitFor();
     assert.equal(await page.evaluate(original => document.fullscreenElement === original, originalFullscreen), true);
+    const refreshControl = tile.locator('.camera-archive-load');
+    assert.equal(await refreshControl.isVisible(), true, 'refresh remains available even with a complete catalogue');
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+    await refreshControl.hover();
+    await refreshControl.evaluate(button => Promise.all(button.getAnimations().map(animation => animation.finished)));
+    const refreshColors = await refreshControl.evaluate(button => {
+      const { color, backgroundColor } = getComputedStyle(button);
+      return [color, backgroundColor];
+    });
+    assert.deepEqual(refreshColors, ['rgb(255, 255, 255)', 'rgb(55, 65, 75)']);
+    const recentLive = await tile.locator('.video-layer video').elementHandle();
+    const readsBeforeFocus = physicalLookups;
+    const refreshCache = async () => {
+      const response = page.waitForResponse(reply => new URL(reply.url()).searchParams.has('cacheOnly'));
+      await page.evaluate(() => {
+        const now = Date.now();
+        Date.now = () => now + 61000;
+        window.dispatchEvent(new Event('focus'));
+      });
+      await response;
+      await tile.locator('.camera-archive-catalog-info').getByText(/רשימה שמורה/).waitFor();
+    };
+    cacheStatus = 'stale';
+    await refreshCache();
+    cacheMissing = true;
+    await refreshCache();
+    cacheStatus = 'complete';
+    cacheMissing = false;
+    assert.equal(await tile.locator('.archive-day-rail .day-rail-dates button').count(), 2);
+    assert.equal(await tile.locator('.video-layer video').evaluate((node, prior) => node === prior, recentLive), true);
+    assert.equal(physicalLookups, readsBeforeFocus);
     failMedia = true;
     await track.evaluate((input, at) => { input.value = at; input.dispatchEvent(new Event('change')); }, begin);
     await tile.locator('.archive-navigation-status').getByText(/החיבור למצלמה הסתיים/).waitFor();
@@ -499,6 +586,8 @@ async function exerciseContinuous(browser) {
     await tile.locator('[data-action=fullscreen]').click();
     await tile.locator('[data-action=archive]').click();
     const dialog = page.locator('#camera-archive');
+    await dialog.locator('.archive-newer:enabled').click();
+    await dialog.locator('.archive-list button').nth(2).waitFor();
     await dialog.locator('.archive-list button').first().click();
     const count = media.length;
     await dialog.locator('.archive-export').waitFor();
@@ -513,6 +602,38 @@ async function exerciseContinuous(browser) {
     assert.equal(await dialog.locator('.archive-screen video').evaluate((node, prior) => node === prior, archiveVideo), true);
     await screenshot('camera-recordings-fullscreen');
     await dialog.locator('.archive-fullscreen').click();
+
+    // Start another media read and hold it until a physical export suspends it.
+    await dialog.locator('.archive-list button').nth(1).click();
+    const pendingMedia = Promise.withResolvers();
+    holdBoundedRead = pendingMedia.promise;
+    const readStarted = page.waitForRequest(req => /\/archive\/\d+$/.test(new URL(req.url()).pathname));
+    await dialog.locator('.archive-clip-play').click();
+    await readStarted;
+    allowed = false;
+    await dialog.locator('.archive-download').click();
+    await dialog.locator('.archive-export-confirm').waitFor();
+    allowed = true;
+    exportStarted = Promise.withResolvers();
+    exportGate = Promise.withResolvers();
+    await dialog.locator('.archive-export-prepare').click();
+    await Promise.race([exportStarted.promise, delay(8000, undefined, { ref: false }).then(() => {
+      throw new Error('Physical modal export did not start.');
+    })]);
+    const originalClip = await dialog.locator('.archive-export-stamp').getAttribute('datetime');
+    const other = dialog.locator('.archive-list button').first();
+    await other.click();
+    const selectedClip = await dialog.locator('.archive-export-stamp').getAttribute('datetime');
+    assert.notEqual(selectedClip, originalClip);
+    exportGate.resolve();
+    pendingMedia.resolve();
+    holdBoundedRead = exportGate = undefined;
+    await dialog.locator('.archive-screen video').waitFor({ timeout: 3500 });
+    assert.equal(await dialog.locator('.archive-export-stamp').getAttribute('datetime'), selectedClip);
+    assert.equal(await dialog.locator('.archive-list button[aria-pressed="true"]').getAttribute('data-start'), String(Date.parse(selectedClip) / 1000));
+    assert.equal(media.at(-1).start, Date.parse(originalClip) / 1000);
+    assert.equal(media.at(-1).continuous, false);
+    assert.equal(downloads, 1);
     await dialog.locator('.archive-close').click();
 
     const focusVideo = await tile.locator('.video-layer video').elementHandle();
@@ -529,6 +650,6 @@ async function exerciseContinuous(browser) {
     assert.deepEqual(errors, []);
   } finally {
     releaseCatalog();
-    await page.close();
+    await context.close();
   }
 }
