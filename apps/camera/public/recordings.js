@@ -1,6 +1,6 @@
 import { catalogNotice, checked } from './recording-player.js';
 import { archiveController } from './archive-controller.js';
-import { localInstants, localParts, localSeconds } from './archive-timeline.js';
+import { archiveHours, localInstants, localParts, localSeconds } from './archive-timeline.js';
 import { claimArchive } from './archive-presence.js';
 import { mount } from './runtime.js';
 import { bindNativeArchive } from './archive-native.js';
@@ -26,11 +26,11 @@ const archive = archiveController(element('.review-video'), {
   emptyMessage: 'אין הקלטה במצלמה הזו ברגע שנבחר.',
   onCatalog(data, at) {
     catalogStatus.textContent = catalogNotice(data);
-    const selected = at ?? data.clips[0]?.start ?? (data.date && localSeconds(data.date, '00:00:00'));
-    if (selected) {
-      if (!editedTime && at === undefined) setInstant(selected);
-      showHours(data.clips, selected);
-    } else available.hidden = true;
+    if (!data.date) { available.hidden = true; return; }
+    const midnight = localSeconds(data.date, '00:00:00');
+    const selected = at ?? Math.max(midnight, data.clips[0]?.start ?? midnight);
+    if (!editedTime && at === undefined) setInstant(selected);
+    showHours(data.date, data.clips, selected);
   },
   onRequest(at) {
     setInstant(at);
@@ -45,26 +45,20 @@ const native = bindNativeArchive(document, {
   resume: at => void archive.seek(at),
 });
 
-function showHours(clips, selected) {
-  const entries = new Map();
-  const midnight = localSeconds(localParts(selected).date, '00:00:00');
-  for (const clip of clips) {
-    const start = Math.max(clip.start, midnight);
-    const hour = Number(localParts(start).time.slice(0, 2));
-    if (!entries.has(hour)) entries.set(hour, { start, event: false });
-    if (clip.event) entries.get(hour).event = true;
-  }
-  available.hidden = !entries.size;
-  const current = Number(localParts(selected).time.slice(0, 2));
-  hours.replaceChildren(...Array.from({ length: 24 }, (_, hour) => {
+function showHours(day, clips, selected) {
+  const entries = archiveHours(day, clips);
+  available.hidden = !entries.some(hour => hour.clips.length);
+  hours.replaceChildren(...entries.map(hour => {
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = String(hour).padStart(2, '0') + ':00';
-    const entry = entries.get(hour);
-    button.disabled = !entry;
-    if (entry?.event) button.dataset.event = '';
-    if (entry && current === hour) button.setAttribute('aria-pressed', 'true');
-    if (entry) button.addEventListener('click', () => void archive.seek(entry.start));
+    button.textContent = hour.label;
+    button.disabled = !hour.clips.length;
+    if (hour.clips.some(entry => entry.clip.event)) button.dataset.event = '';
+    button.setAttribute('aria-pressed', String(selected >= hour.start && selected < hour.end));
+    if (!button.disabled) {
+      const first = Math.min(...hour.clips.map(entry => entry.at));
+      button.addEventListener('click', () => void archive.seek(first));
+    }
     return button;
   }));
 }

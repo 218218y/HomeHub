@@ -2,6 +2,7 @@ import { createMsePlayer, observeLiveFrames } from './mse-player.js';
 import { exclusiveLens, liveEngine, nativeBusy, recoverNative, savedDualView, savedLiveEngine, savedStreamPolicy, suspendLive } from './live-policy.js';
 import { attachZoom } from './video-zoom.js';
 import { bindMove, createArchive } from './camera-tools.js';
+import { localParts } from './archive-timeline.js';
 import { archiveController } from './archive-controller.js';
 import { checked } from './recording-player.js';
 import { claimArchive, watchArchives } from './archive-presence.js';
@@ -309,7 +310,7 @@ function updateTile(camera) {
   camera.review?.updateLive();
   if (player?.video) {
     player.video.muted = !hasSound;
-    player.video.volume = preferences.volume / 100;
+    player.video.volume = camera.archiveVolume ?? preferences.volume / 100;
   }
 }
 
@@ -581,10 +582,15 @@ async function controlTicket(camera, signal, release) {
   return (await response.json()).ticket;
 }
 
-function releaseControl(camera, ticket = camera?.controlTicket) {
+async function releaseControl(camera, ticket = camera?.controlTicket, confirm = false) {
   if (!ticket) return;
-  camera.controlTicket = undefined;
-  return controlTicket(camera, AbortSignal.timeout(2500), ticket).catch(() => {});
+  try {
+    await controlTicket(camera, AbortSignal.timeout(2500), ticket);
+    if (camera.controlTicket === ticket) camera.controlTicket = undefined;
+  } catch (error) {
+    if (confirm) throw error;
+    if (camera.controlTicket === ticket) camera.controlTicket = undefined;
+  }
 }
 
 async function requestFocus(id, controls = true) {
@@ -906,95 +912,135 @@ function bindFullscreenReview(camera) {
   const current = node.querySelector('.camera-archive-mode');
   const load = node.querySelector('.camera-archive-load');
   const live = node.querySelector('.camera-archive-return');
-  let claimed = false, opened = false;
+  const catalogInfo = node.querySelector('.camera-archive-catalog-info');
+  const day = node.querySelector('.camera-archive-date');
+  const liveClock = node.querySelector('.camera-archive-live-clock');
+  const checkedAt = new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', dateStyle: 'short', timeStyle: 'short' });
+  let ownerGroup, opened = false, phase = 'live', catalog, requestedDay, clockTimer;
   const controller = archiveController(node, {
     active: false,
     externalFullscreen: { host: camera.card, active: () => opened },
-    async beforeRead(signal) {
-      if (claimed) return;
-      live.hidden = false;
-      // Disable new PTZ and talk as soon as a handoff is requested.
+    async beforeRead(signal, purpose) {
+      setPhase(purpose === 'catalog' ? 'catalog' : 'opening');
+      if (ownerGroup !== undefined) return;
+      const group = camera.features?.group;
+      if (!group) throw new Error('פרטי החיבור למצלמה אינם זמינים.');
       camera.card.classList.add('archive-handoff');
       const siblings = [...devices.values()].filter(item => samePhysical(camera, item));
       const stopped = await Promise.all(siblings.map(item => item.talk.stopAndConfirm()));
       signal.throwIfAborted();
-      if (!stopped.every(Boolean)) {
-        camera.card.classList.remove('archive-handoff');
-        throw new Error('לא התקבל אישור לסיום הדיבור. חזרו לשידור חי ונסו שוב.');
-      }
+      if (!stopped.every(Boolean)) throw new Error('לא התקבל אישור לסיום הדיבור. נסו שוב.');
       focusRequest?.abort();
       await Promise.all(siblings.map(item => {
         item.cancelMove();
         item.controlOpening?.abort();
-        return releaseControl(item);
+        return releaseControl(item, item.controlTicket, true);
       }));
       signal.throwIfAborted();
-      claimed = true;
-      controller.sound = { enabled: soundId === camera.id, volume: preferences.volume / 100 };
-      archiveGroup = camera.features.group;
-      claimArchive(archiveGroup);
-      current.textContent = 'הקלטות';
+      if (camera.features?.group !== group) throw new Error('החיבור למצלמה השתנה. נסו שוב.');
+      controller.sound = { enabled: soundId === camera.id, volume: camera.archiveVolume ?? preferences.volume / 100 };
+      ownerGroup = group;
+      archiveGroup = ownerGroup;
+      claimArchive(ownerGroup);
       camera.card.classList.add('archive-selected');
       syncCameraSessions();
     },
     onCatalog(data) {
-      load.hidden = data.catalogStatus !== 'miss' && data.catalogStatus !== 'stale' && data.catalogStatus !== 'partial';
+      catalog = data;
+      if (data.date) day.value = data.date;
+      const stamp = data.checkedAt && new Date(data.checkedAt);
+      catalogInfo.textContent = stamp && Number.isFinite(stamp.getTime()) ? 'נבדק ' + checkedAt.format(stamp) : '';
+      updateControls();
     },
-    onFrame() { surface.hidden = false; },
+    onFrame() {
+      surface.hidden = false;
+      setPhase('archive');
+    },
+    onReadOutcome() {
+      controller.release();
+      restoreLive();
+    },
   });
 
-  function cache() {
-    load.hidden = false;
-    void controller.load({ cacheOnly: true });
+  function updateControls() {
+    live.hidden = phase === 'live';
+    day.hidden = phase !== 'live';
+    load.hidden = phase !== 'catalog' && (phase !== 'live' || catalog?.catalogStatus === 'complete');
+    load.disabled = phase === 'catalog';
   }
-  function returnLive(prefetch) {
-    controller.stop({ keepCatalog: prefetch });
+
+  function setPhase(value) {
+    phase = value;
+    updateControls();
+    updateLive();
+  }
+
+  function cache(date) {
+    void controller.load({ cacheOnly: true, date });
+  }
+
+  function restoreLive() {
     surface.hidden = true;
     camera.card.classList.remove('archive-selected', 'archive-handoff');
-    if (claimed) {
-      claimed = false;
+    const releasedGroup = ownerGroup;
+    ownerGroup = undefined;
+    if (releasedGroup !== undefined && archiveGroup === releasedGroup) {
       const sound = controller.sound;
+      camera.archiveVolume = sound.volume;
       if (sound.enabled) soundId = camera.id;
       else if (soundId === camera.id) soundId = undefined;
       archiveGroup = undefined;
       claimArchive(undefined);
       if (pageActive) syncCameraSessions();
     }
-    updateLive();
-    live.hidden = true;
-    if (prefetch) cache();
+    setPhase('live');
+  }
+
+  function returnLive(prefetch) {
+    controller.stop({ keepCatalog: prefetch });
+    restoreLive();
+    if (prefetch && !catalog) cache();
+  }
+
+  function updateClock() {
+    liveClock.hidden = phase !== 'live' || !camera.live;
+    if (!liveClock.hidden) liveClock.textContent = localParts(Date.now() / 1000).time;
   }
 
   function updateLive() {
-    if (!claimed) {
-      const text = camera.live || !camera.wanted ? 'חי' : 'מתחבר לשידור חי…';
-      if (current.textContent !== text) current.textContent = text;
-    }
+    updateClock();
+    const text = phase === 'archive' ? 'הקלטות'
+      : phase === 'catalog' ? 'טוען הקלטות מהכרטיס…'
+        : phase === 'opening' ? 'פותח הקלטה…'
+          : camera.live ? 'חי' : camera.wanted ? 'מתחבר לשידור חי…' : 'השידור מושהה';
+    if (current.textContent !== text) current.textContent = text;
   }
-  let loading = false;
+
   function loadRecordings() {
-    if (!opened || loading) return;
-    if (!claimed && !window.confirm('קריאת רשימת ההקלטות מהכרטיס תשהה את השידור החי של המצלמה. לטעון את הרשימה?')) return;
-    loading = true;
-    void controller.load({ refresh: true }).finally(() => { loading = false; });
+    if (!opened || phase !== 'live') return;
+    void controller.load({ refresh: true, date: requestedDay ?? (catalog?.catalogStatus !== 'miss' ? catalog?.date : undefined) });
   }
+  day.addEventListener('change', () => { requestedDay = day.value || undefined; cache(requestedDay); });
   node.querySelector('.archive-overlay').addEventListener('dblclick', event => event.stopPropagation());
   load.addEventListener('click', loadRecordings);
   live.addEventListener('click', () => returnLive(true));
 
   return {
-    camera, get claimed() { return claimed; }, updateLive,
+    camera, get claimed() { return ownerGroup !== undefined; }, updateLive,
     load: loadRecordings,
     open() {
       opened = true;
       node.hidden = false;
-      updateLive();
+      setPhase('live');
       controller.setCamera(camera);
       controller.presentation.open();
+      clockTimer = setInterval(updateClock, 1000);
       cache();
     },
     close() {
       opened = false;
+      requestedDay = catalog = undefined;
+      clearInterval(clockTimer);
       returnLive(false);
       controller.presentation.close();
       node.hidden = true;
@@ -1617,6 +1663,7 @@ byId('stream-policy').addEventListener('change', event => {
 byId('live-volume').addEventListener('input', event => {
   preferences.volume = Number(event.target.value);
   const camera = devices.get(talkSoundId ?? soundId);
+  for (const item of devices.values()) item.archiveVolume = undefined;
   if (camera) updateTile(camera);
 });
 byId('live-volume').addEventListener('change', savePreferences);

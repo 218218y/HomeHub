@@ -10,7 +10,7 @@ const sameClip = (left, right) => left?.start === right?.start && left?.duration
 export function archiveController(workspace, {
   active = true, externalFullscreen, claim, liveOwner, releaseLive, beforeRead,
   blocked = () => false, onCatalog = () => {}, onRequest = () => {}, onPosition = () => {},
-  onFrame = () => {}, emptyMessage = 'אין הקלטה בשעה שנבחרה.',
+  onFrame = () => {}, onReadOutcome, emptyMessage = 'אין הקלטה בשעה שנבחרה.',
 } = {}) {
   const element = selector => workspace.querySelector(selector);
   const status = element('.archive-navigation-status');
@@ -18,7 +18,7 @@ export function archiveController(workspace, {
   const screen = element('.archive-screen');
   const presentation = archivePresentation(workspace, { initiallyActive: active, externalFullscreen });
   const connection = recordingConnection();
-  let camera, operation, rollover, data, requestedAt, presentedAt, mode = 'continuous', boundedClip;
+  let camera, operation, catalogRequest, mediaLease, rollover, data, requestedAt, presentedAt, mode = 'continuous', boundedClip;
   let nextAt, lastBoundary;
   let revision = 0;
 
@@ -39,18 +39,27 @@ export function archiveController(workspace, {
     screen, controls: element('.recording-controls'), status: element('.archive-player-status'),
     onSeek: at => void seek(at, { clip: boundedClip, force: true }),
     onFrame,
+    onFailure(message) {
+      if (!onReadOutcome) return;
+      setNotice(message, true);
+      onReadOutcome('error');
+    },
     onPosition(at) {
       presentedAt = at;
       updateRail(at);
-      exportStrip?.position(at, boundedClip);
+      if (exportStrip) {
+        const current = boundedClip ?? coveringClip(data?.clips ?? [], at);
+        if (current && !sameClip(current, exportStrip.clip)) selectClip(current, at);
+        exportStrip.position(at, boundedClip);
+      }
       onPosition(at);
     },
-    onEnded({ verifiedEnd, gapStart, nextCandidate }) {
+    onEnded({ verifiedEnd, gapStart, nextCandidate, unverified }) {
       if (mode !== 'continuous') return false;
-      if (gapStart !== undefined) {
-        offer(nextCandidate, Math.max(requestedAt, gapStart));
-        status.dataset.important = '';
-        status.textContent = 'חסר סוף הקטע שהתקבל. אפשר להמשיך להקלטה הבאה.';
+      if (gapStart !== undefined || unverified) {
+        offer(nextCandidate, Math.max(requestedAt, gapStart ?? 0));
+        setNotice(unverified ? 'כיסוי ההקלטה לא אומת. אפשר לנסות שוב או לבחור נקודת זמן אחרת.'
+          : 'התקבל קטע חלקי. אפשר להמשיך להקלטה הבאה.', true);
         return false;
       }
       if (!validTime(verifiedEnd) || verifiedEnd <= requestedAt || verifiedEnd <= (lastBoundary ?? 0)) return false;
@@ -71,7 +80,7 @@ export function archiveController(workspace, {
       return () => {
         if (revision !== snapshot.revision || !validTime(snapshot.at)) return;
         player.intent = snapshot.intent;
-        void seek(snapshot.at, { clip: snapshot.clip, force: true, preserveExport: true });
+        void seek(snapshot.at, { clip: snapshot.clip, force: true, restoring: true });
       };
     },
   });
@@ -113,14 +122,18 @@ export function archiveController(workspace, {
   function updateRail(at) {
     rail.position(at);
     const date = localParts(at).date;
-    if (!data || data.date === date || rollover?.date === date) return;
+    if (!data || data.date === date || (rollover?.date === date && Date.now() < (rollover.retryAt ?? Infinity))) return;
     rollover?.abort();
     const request = rollover = Object.assign(new AbortController(), { date });
+    // While the refreshed day is pending, draw only coverage already known across midnight.
+    rail.setDay({ ...data, date, catalogStatus: 'partial' }, at);
     const target = camera;
     void lookup(target, new URLSearchParams({ cacheOnly: '1', date }), request.signal, true).then(({ result }) => {
       if (rollover !== request || result.catalogStatus === 'miss' || localParts(presentedAt ?? at).date !== date) return;
       showCatalog(result, presentedAt ?? at);
-    }).catch(() => {});
+    }).catch(() => {}).finally(() => {
+      if (rollover === request) request.retryAt = Date.now() + 15000;
+    });
   }
 
   function offer(at, after) {
@@ -129,15 +142,38 @@ export function archiveController(workspace, {
   }
   gap.addEventListener('click', () => { if (nextAt !== undefined) void seek(nextAt); });
 
+  function setNotice(text, important = false) {
+    status.toggleAttribute('data-important', important);
+    status.textContent = text;
+  }
+
   function begin() {
     operation?.abort();
+    catalogRequest?.abort();
     rollover?.abort();
     rollover = undefined;
     gap.hidden = true;
     nextAt = undefined;
-    delete status.dataset.important;
-    status.textContent = '';
+    setNotice('');
     return operation = new AbortController();
+  }
+
+  function navigate() {
+    revision++;
+    lastBoundary = undefined;
+    exportStrip?.navigate();
+    return begin();
+  }
+
+  function release() {
+    operation?.abort();
+    mediaLease?.abort();
+    mediaLease = undefined;
+    rollover?.abort();
+    rollover = undefined;
+    player.reset();
+    connection.close();
+    claim?.(undefined);
   }
 
   function selectClip(clip, offset, explicit = false) {
@@ -153,13 +189,11 @@ export function archiveController(workspace, {
     });
   }
 
-  async function seek(value, { clip, continuing = false, force = false, preserveExport = false } = {}) {
+  async function seek(value, { clip, continuing = false, force = false, restoring = false } = {}) {
     const at = clip ? Math.min(Math.round(value * 1000) / 1000, clip.start + clip.duration - 0.15) : Math.floor(value);
     if (!camera || blocked() || !validTime(at)) return;
-    if (!continuing) {
-      revision++;
-      lastBoundary = undefined;
-    }
+    const { signal } = continuing || restoring ? begin() : navigate();
+    const exportRevision = revision;
     const target = camera;
     const previousMode = mode;
     const previousClip = boundedClip;
@@ -168,16 +202,13 @@ export function archiveController(workspace, {
     requestedAt = at;
     if (!continuing) onRequest(at);
     rail.position(at);
-    if (!preserveExport && !continuing) exportStrip?.clearSelection();
     if (!force && previousMode === mode && (!clip || sameClip(clip, previousClip)) && player.seekBuffered(at)) {
-      gap.hidden = true;
-      delete status.dataset.important;
-      status.textContent = '';
       selectClip(clip ?? coveringClip(data?.clips ?? [], at), at, Boolean(clip));
       return;
     }
-    const request = begin();
-    const { signal } = request;
+    if (!restoring && !continuing) selectClip(undefined);
+    mediaLease?.abort();
+    const lease = mediaLease = new AbortController();
     presentedAt = undefined;
     player.prepareSeek();
     status.textContent = 'בודק הקלטות בשעה שנבחרה…';
@@ -185,6 +216,7 @@ export function archiveController(workspace, {
       await beforeRead?.(signal);
       signal.throwIfAborted();
       const { result, owner } = await lookup(target, new URLSearchParams({ at: String(Math.floor(at)) }), signal);
+      signal.throwIfAborted();
       // Do not substitute another overlapping entry for a specifically selected clip.
       const match = clip ? result.clips.find(item => sameClip(item, clip)) : result.match;
       showCatalog({ ...result, match }, at);
@@ -198,17 +230,19 @@ export function archiveController(workspace, {
         } else if (continuing) {
           status.textContent = nextAt === undefined ? 'הגעתם לסוף ההקלטות הזמינות.' : 'יש פער עד ההקלטה הבאה.';
         } else status.textContent = emptyMessage;
+        if (onReadOutcome) onReadOutcome('gap');
+        else release();
         return;
       }
-      selectClip(match, at, Boolean(clip));
+      selectClip(match, at, Boolean(clip) && revision === exportRevision);
       status.textContent = '';
       const params = new URLSearchParams();
       if (!clip) params.set('continuous', '1');
       if (owner) params.set('view', owner);
       const reopen = target.features?.direct && (async () => {
-        signal.throwIfAborted();
+        lease.signal.throwIfAborted();
         const value = await ownerFor(target, true);
-        signal.throwIfAborted();
+        lease.signal.throwIfAborted();
         return value;
       });
       void player.play(match, pathFor(target) + '/' + match.start + '?' + params, at - match.start, reopen);
@@ -216,16 +250,25 @@ export function archiveController(workspace, {
       if (!signal.aborted) {
         status.dataset.important = '';
         status.textContent = error.name === 'TimeoutError' ? 'תם הזמן שהוקצב לחיבור להקלטות. נסו שוב.' : error.message;
+        if (onReadOutcome) onReadOutcome('error');
+        else { connection.close(); claim?.(undefined); }
       }
     }
   }
 
   async function load({ date, refresh = false, cacheOnly = false } = {}) {
     if (!camera || blocked()) return;
-    player.reset();
-    exportStrip?.clearSelection();
-    selectClip(undefined);
-    const request = begin();
+    const target = camera;
+    let request;
+    if (cacheOnly) {
+      catalogRequest?.abort();
+      request = catalogRequest = new AbortController();
+    } else {
+      request = navigate();
+      mediaLease?.abort();
+      player.reset();
+      selectClip(undefined);
+    }
     const { signal } = request;
     const params = new URLSearchParams();
     if (date) params.set('date', date);
@@ -233,27 +276,34 @@ export function archiveController(workspace, {
     if (cacheOnly) params.set('cacheOnly', '1');
     status.textContent = cacheOnly ? 'בודק זמינות הקלטות…' : 'טוען הקלטות מכרטיס הזיכרון…';
     try {
-      if (!cacheOnly) await beforeRead?.(signal);
+      if (!cacheOnly) await beforeRead?.(signal, 'catalog');
       signal.throwIfAborted();
-      const { result } = await lookup(camera, params, signal, cacheOnly);
-      showCatalog(result, localParts(requestedAt ?? 1).date === result.date ? requestedAt : undefined);
-      status.textContent = result.catalogStatus === 'miss' ? 'יש לטעון את רשימת ההקלטות מהכרטיס.'
-        : catalogNotice(result) || (!result.clips.length ? 'אין הקלטות זמינות ביום שנבחר.' : '');
+      const { result } = await lookup(target, params, signal, cacheOnly);
+      signal.throwIfAborted();
+      const selectedDay = result.date ?? date ?? (cacheOnly ? localParts(Date.now() / 1000).date : null);
+      showCatalog({ ...result, date: selectedDay }, localParts(requestedAt ?? 1).date === selectedDay ? requestedAt : undefined);
+      setNotice(result.catalogStatus === 'miss' ? 'יש לטעון את רשימת ההקלטות מהכרטיס.'
+        : catalogNotice(result) || (!result.clips.length ? 'אין הקלטות זמינות ביום שנבחר.' : ''));
+      if (!cacheOnly) {
+        if (onReadOutcome) onReadOutcome('catalog');
+        else release();
+      }
       return result;
     } catch (error) {
       if (!signal.aborted) {
         status.dataset.important = '';
         status.textContent = error.message;
+        if (!cacheOnly) {
+          if (onReadOutcome) onReadOutcome('error');
+          else { connection.close(); claim?.(undefined); }
+        }
       }
     }
   }
 
   function stop({ keepCatalog = false } = {}) {
-    revision++;
-    begin().abort();
-    player.reset();
-    connection.close();
-    claim?.(undefined);
+    navigate().abort();
+    release();
     exportStrip?.reset();
     requestedAt = presentedAt = lastBoundary = boundedClip = undefined;
     mode = 'continuous';
@@ -264,9 +314,13 @@ export function archiveController(workspace, {
   }
 
   return {
-    presentation, seek, load, stop,
+    presentation, seek, load, stop, release,
     setCamera(target) { if (camera?.id !== target?.id) { stop(); camera = target; } },
-    selectClip(clip) { selectClip(clip, clip.start, true); },
+    selectClip(clip, at = clip.start) {
+      revision++;
+      exportStrip?.navigate();
+      selectClip(clip, at, true);
+    },
     get instant() { return player.instant ?? requestedAt; },
     get data() { return data; },
     set sound(value) { player.sound = value; },

@@ -32,12 +32,35 @@ function dayBounds(day) {
   return [localSeconds(day, '00:00:00'), localSeconds(next, '00:00:00')];
 }
 
+export function archiveHours(day, clips) {
+  const [start, end] = dayBounds(day);
+  const hours = [];
+  for (let at = start; at < end; at += 3600) {
+    hours.push({ start: at, end: Math.min(end, at + 3600), label: localParts(at).time.slice(0, 5), clips: [] });
+  }
+  for (const clip of clips) {
+    const first = Math.max(0, Math.floor((clip.start - start) / 3600));
+    const last = Math.min(hours.length, Math.ceil((clip.start + clip.duration - start) / 3600));
+    for (let i = first; i < last; i++) hours[i].clips.push({ clip, at: Math.max(clip.start, hours[i].start) });
+  }
+  const duplicates = new Map();
+  for (const hour of hours) {
+    const group = duplicates.get(hour.label) ?? [];
+    group.push(hour);
+    duplicates.set(hour.label, group);
+  }
+  for (const group of duplicates.values()) {
+    if (group.length > 1) group.forEach((hour, index) => { hour.label += ' (' + (index + 1) + ')'; });
+  }
+  return hours;
+}
+
 function merged(clips) {
   const spans = [];
   for (const clip of clips) {
     const end = clip.start + clip.duration;
     const last = spans.at(-1);
-    if (last && clip.start - last.end <= 1) last.end = Math.max(last.end, end);
+    if (last && clip.start <= last.end) last.end = Math.max(last.end, end);
     else spans.push({ start: clip.start, end });
   }
   return spans;
@@ -243,12 +266,13 @@ export function archiveTimeline(container, { onSeek, onDate, onPreview = () => {
 
   return {
     hide() { cancelGesture(); resize.disconnect(); container.hidden = true; day = undefined; },
-    setDay({ date, days, clips }, at) {
+    setDay({ date, days, clips, catalogStatus }, at) {
       if (!date) return this.hide();
       const sameDay = day === date && !container.hidden;
       // A catalog refresh during a gesture must not replace its viewport or preview.
       if (!sameDay) cancelGesture();
       day = date;
+      container.dataset.catalogStatus = catalogStatus ?? 'complete';
       [start, end] = dayBounds(day);
       if (!Number.isFinite(start) || !Number.isFinite(end)) return this.hide();
       position = valid(at ?? clips[0]?.start ?? start);

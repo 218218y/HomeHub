@@ -259,9 +259,19 @@ async function exerciseContinuous(browser) {
   let holdBoundedRead;
   let cacheLookups = 0;
   let physicalLookups = 0;
+  const lookupInstants = [];
+  let cacheMissing = true, failRefresh = true;
+  let failMedia = false;
+  const dialogs = [];
+  page.on('dialog', async dialog => {
+    dialogs.push(dialog.type());
+    await dialog.accept();
+  });
   const cacheStarted = Promise.withResolvers();
   let releaseCatalog;
-  let allowed = false;
+  let allowed = false, exportGate, exportStarted;
+  let downloads = 0;
+  page.on('download', () => { downloads++; });
   let exports = 0;
   const turned = new Promise(resolve => { releaseCatalog = resolve; });
   const items = [cameraId, peerId].map((id, index) => ({
@@ -283,8 +293,19 @@ async function exerciseContinuous(browser) {
         cacheStarted.resolve();
         await turned;
       }
-    } else physicalLookups++;
+      if (cacheMissing) return route.fulfill({ json: { date: null, days: [], clips: [], catalogStatus: 'miss' } });
+    } else {
+      physicalLookups++;
+      if (searchParams.has('refresh')) {
+        if (failRefresh) {
+          failRefresh = false;
+          return route.fulfill({ status: 503, json: { error: 'cameraUnavailable' } });
+        }
+        cacheMissing = false;
+      }
+    }
     const at = Number(searchParams.get('at'));
+    if (at) lookupInstants.push(at);
     const day = searchParams.get('date') || (at >= begin + 2 ? dates[0] : dates[1]);
     const dayClips = day === dates[0] ? clips.slice(1) : clips.slice(0, 1);
     return route.fulfill({ json: {
@@ -308,10 +329,18 @@ async function exerciseContinuous(browser) {
         return route.fulfill({ status: 409, json: { error: 'exportNeedsReader' } });
       }
       assert.equal(searchParams.has('cached'), false);
-      return route.fulfill({ contentType: 'application/x-ndjson', body: '{"ready":true}\n' });
+      if (exportGate) {
+        exportStarted.resolve();
+        await exportGate.promise;
+      }
+      return route.fulfill({ contentType: 'application/x-ndjson', body: '{"ready":true}\n' }).catch(() => {});
     }
     const continuous = searchParams.get('continuous') === '1';
     media.push({ start, continuous });
+    if (failMedia) {
+      failMedia = false;
+      return route.fulfill({ status: 503, json: { error: 'cameraUnavailable' } });
+    }
     if (!continuous && holdBoundedRead) await holdBoundedRead;
     const report = { start, speed: 1, firstMs: 0, lastMs: 1960, maxGapMs: 40, reason: 'finished' };
     return route.fulfill({ body: Buffer.concat([packet('M', file), packet('A', Buffer.from(JSON.stringify(report))), packet('X')]),
@@ -328,6 +357,16 @@ async function exerciseContinuous(browser) {
     assert.equal(await page.locator('.archive-export').isVisible(), false);
     assert.equal(await video.evaluate((node, prior) => node === prior, original), true);
     await screenshot('recordings-fullscreen');
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+    const colors = await page.locator('.recording-speed').evaluate(select => {
+      const { color, backgroundColor } = getComputedStyle(select);
+      const lightness = rgb => rgb.match(/\d+/g).slice(0, 3).map(Number).reduce((sum, value, i) => {
+        const s = value / 255;
+        return sum + [0.2126, 0.7152, 0.0722][i] * (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4);
+      }, 0);
+      const channels = [lightness(color), lightness(backgroundColor)].sort((a, b) => b - a);
+      return (channels[0] + 0.05) / (channels[1] + 0.05);
+    });
     await page.locator('.archive-gap-next').waitFor();
     assert.deepEqual(media, clips.slice(0, 3).map(({ start }) => ({ start, continuous: true })));
     assert.equal(await page.locator('.day-rail-dates [aria-pressed=true]').textContent(), '26/11');
@@ -353,6 +392,42 @@ async function exerciseContinuous(browser) {
     await page.waitForFunction(() => document.querySelector('.archive-screen video').ended);
     assert.equal(media.length, boundedRequests);
 
+    // A held physical export can't restore its snapshot after the user browses another day.
+    await page.goto(origin + '/cameras/recordings/?camera=' + cameraId + '&at=' + begin);
+    const oldRead = Promise.withResolvers();
+    holdBoundedRead = oldRead.promise;
+    allowed = false;
+    await page.locator('.archive-clip-play').click();
+    await page.getByRole('button', { name: 'הורדת קטע' }).click();
+    await page.locator('.archive-export-confirm').waitFor();
+    allowed = true;
+    exportGate = Promise.withResolvers();
+    exportStarted = Promise.withResolvers();
+    await page.locator('.archive-export-prepare').click();
+    await Promise.race([exportStarted.promise, delay(8000, undefined, { ref: false }).then(() => {
+      throw new Error('Physical export did not start.');
+    })]);
+    const newAt = begin + 2;
+    const nextMedia = page.waitForRequest(req => new URL(req.url()).pathname.endsWith('/archive/' + newAt));
+    const beforeBurst = lookupInstants.length;
+    await page.locator('#review-show').evaluate(button => {
+      const date = document.querySelector('#review-date');
+      const time = document.querySelector('#review-time');
+      for (let i = 0; i < 100; i++) {
+        date.value = i % 2 ? '2026-11-26' : '2026-11-25';
+        time.value = i % 2 ? '00:00:00' : '23:59:58';
+        button.click();
+      }
+    });
+    await nextMedia;
+    assert.deepEqual(lookupInstants.slice(beforeBurst), [newAt]);
+    exportGate.resolve();
+    oldRead.resolve();
+    holdBoundedRead = exportGate = undefined;
+    assert.equal(downloads, 1);
+    assert.equal(new URL(page.url()).searchParams.get('at'), String(newAt));
+    assert.equal(await page.locator('.archive-clip-continue').isVisible(), false);
+
     await page.goto(origin + '/cameras/');
     const tile = page.locator('.camera-card[data-id="' + cameraId + '"]');
     const peer = page.locator('.camera-card[data-id="' + peerId + '"]');
@@ -373,18 +448,51 @@ async function exerciseContinuous(browser) {
     assert.equal(cacheLookups, 1);
     assert.equal(physicalLookups, before);
     releaseCatalog();
+    const originalFullscreen = await page.evaluateHandle(() => document.fullscreenElement);
+    await tile.locator('.camera-archive-load').click();
+    assert.deepEqual(dialogs, [], 'catalogue access must stay inside the fullscreen workspace');
+    assert.ok(colors >= 4.5, 'the fullscreen speed control needs readable text in the light theme');
+    await tile.locator('.archive-navigation-status').getByText(/החיבור למצלמה הסתיים/).waitFor();
+    await tile.locator('.camera-archive-mode').getByText('חי', { exact: true }).waitFor();
+    const refreshed = page.waitForResponse(response => new URL(response.url()).searchParams.has('refresh') && response.ok());
+    await tile.locator('.camera-archive-load').click();
+    await refreshed;
     const track = tile.locator('.day-rail-track input');
     await track.waitFor();
+    await tile.locator('.camera-archive-mode').getByText('חי', { exact: true }).waitFor();
+    assert.equal(await page.evaluate(original => document.fullscreenElement === original, originalFullscreen), true);
+    failMedia = true;
+    await track.evaluate((input, at) => { input.value = at; input.dispatchEvent(new Event('change')); }, begin);
+    await tile.locator('.archive-navigation-status').getByText(/החיבור למצלמה הסתיים/).waitFor();
+    await tile.locator('.camera-archive-mode').getByText('חי', { exact: true }).waitFor();
     await screenshot('camera-live-fullscreen');
     await track.evaluate((input, at) => { input.value = at; input.dispatchEvent(new Event('change')); }, begin);
-    await tile.locator('.archive-screen video').waitFor();
+    await tile.locator('.archive-screen video').waitFor().catch(async error => {
+      console.error(await tile.evaluate(card => {
+        const video = card.querySelector('.archive-screen video');
+        return {
+          phase: card.querySelector('.camera-archive-mode').textContent,
+          navigation: card.querySelector('.archive-navigation-status').textContent,
+          player: card.querySelector('.archive-player-status').textContent,
+          ready: video.readyState, error: video.error?.message, at: video.currentTime,
+          range: video.buffered.length && video.buffered.end(0),
+        };
+      }), media.slice(-5), errors);
+      throw error;
+    });
     assert.equal(await tile.locator('.camera-archive-mode').textContent(), 'הקלטות');
     await screenshot('camera-archive-fullscreen');
     assert.equal(await tile.locator('.archive-export, .archive-download').count(), 0);
     assert.equal(await tile.evaluate(card => document.fullscreenElement === card || card.closest('.is-focused') !== null), true);
     assert.equal(await peer.locator('.video-layer video').evaluate((node, prior) => node === prior, peerVideo), true);
+    await tile.locator('.recording-audio').click();
+    await tile.locator('.recording-volume').evaluate(input => {
+      input.value = '43';
+      input.dispatchEvent(new Event('input'));
+    });
     await tile.locator('.camera-archive-return').click();
     await tile.locator('.camera-archive-mode').getByText('חי', { exact: true }).waitFor();
+    assert.deepEqual(await tile.locator('.video-layer video').evaluate(video => [video.muted, video.volume]), [false, 0.43]);
     assert.equal(await peer.locator('.video-layer video').evaluate((node, prior) => node === prior, peerVideo), true);
     assert.equal(await page.locator('#camera-archive').evaluate(dialog => dialog.open), false);
 
