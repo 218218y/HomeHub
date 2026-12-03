@@ -157,14 +157,19 @@ async function measure() {
           select.dispatchEvent(new Event('change'));
           const values = window.archiveMeasurement = { entered, firstFrameMs: null, presented: 0, largestFrameGapMs: 0,
             sources: 0, mediaSeconds: 0, mappedFrames: 0, droppedFrames: 0, waits: 0, waitMs: 0, waitingSince: null,
-            boundaries: [], nativeBoundaries: [], decisions: {}, mediaTimings: [], deliveredBytes: 0, unverifiedJumpSeconds: 0 };
+            boundaries: [], nativeBoundaries: [], restarts: [], decisions: {}, mediaTimings: [], deliveredBytes: 0,
+            unverifiedJumpSeconds: 0 };
           let source, previous, lastFrame, lastPresentation, previousDrops = 0, callback, sourceSpeed, displayedWindow, windows = [];
-          let nativeBorders = [];
+          let nativeBorders = [], sourceOrigin, sourceTransition, lastSourcePosition;
           video.addEventListener('homehub-archive-measurement', ({ detail }) => {
             if (detail.stage === 'source') {
               windows = [];
               nativeBorders = [];
               sourceSpeed = detail.speed;
+              sourceOrigin = Number.isFinite(detail.sourceAt) ? detail.sourceAt : undefined;
+              if (lastPresentation !== undefined && lastSourcePosition !== undefined && sourceOrigin !== undefined) {
+                sourceTransition = { wall: lastPresentation, position: lastSourcePosition };
+              }
               displayedWindow = undefined;
             } else if (detail.stage === 'append') {
               windows.push({ from: detail.from });
@@ -222,6 +227,16 @@ async function measure() {
               displayedWindow = active;
             }
             if (sourceSpeed !== undefined) {
+              if (sourceOrigin !== undefined) {
+                lastSourcePosition = sourceOrigin + meta.mediaTime * sourceSpeed;
+                if (sourceTransition) {
+                  values.restarts.push({
+                    frameGapMs: now - sourceTransition.wall,
+                    sourceStepMs: Math.round((lastSourcePosition - sourceTransition.position) * 1000),
+                  });
+                  sourceTransition = undefined;
+                }
+              }
               values.mappedFrames++;
               if (previous !== undefined) {
                 const advance = Math.max(0, meta.mediaTime - previous) * sourceSpeed;
@@ -272,15 +287,20 @@ async function measure() {
       const result = stats.presented > 1;
       allPassed &&= result;
       const effectiveRate = stats.mappedFrames > 1 ? stats.mediaSeconds / (stats.elapsedMs / 1000) : null;
-      const { boundaries, nativeBoundaries, ...presentation } = stats;
+      const { boundaries, nativeBoundaries, restarts, ...presentation } = stats;
       const freeze = boundaries.sort((left, right) => left - right);
       const nativeFreeze = nativeBoundaries.sort((left, right) => left - right);
+      const restartFreeze = restarts.map(item => item.frameGapMs).sort((left, right) => left - right);
       const allFreeze = [...freeze, ...nativeFreeze].sort((left, right) => left - right);
       const percentile = (measurements, p) => measurements.length ? measurements[Math.ceil(measurements.length * p) - 1] : null;
       report = { run: index === 0 ? 'primary' : 'comparison',
         result: result ? 'SMOKE_PASS' : 'SMOKE_FAIL', model: values.model ?? null, sampleSeconds: seconds,
         requestedRate: rate, ...presentation, effectiveRate, windowsRequested: windows, sessionRequests, rollingOffers,
         displayedJoins: freeze.length, boundaryFreezeMs: { p50: percentile(freeze, 0.5), p95: percentile(freeze, 0.95), max: percentile(freeze, 1) },
+        displayedRestarts: restarts.length,
+        restartFreezeMs: { p50: percentile(restartFreeze, 0.5), p95: percentile(restartFreeze, 0.95),
+          p99: percentile(restartFreeze, 0.99), max: percentile(restartFreeze, 1) },
+        restarts,
         displayedNativeBorders: nativeFreeze.length,
         nativeBoundaryFreezeMs: { p95: percentile(nativeFreeze, 0.95), max: percentile(nativeFreeze, 1) },
         displayedBoundaries: allFreeze.length, displayFreezeMs: { p95: percentile(allFreeze, 0.95), max: percentile(allFreeze, 1) },

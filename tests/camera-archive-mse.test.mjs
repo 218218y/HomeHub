@@ -76,7 +76,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
   const progressiveTerminal = Promise.withResolvers();
   const server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://127.0.0.1');
-    const match = /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated|provisional-audio-short|slow-scan|progressive|complete-gap|no-report|gap-resume|decoder-stall)\/(\d+)$/.exec(pathname);
+    const match = /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated|provisional-audio-short|slow-scan|progressive|complete-gap|no-report|frame-clock|gap-resume|decoder-stall)\/(\d+)$/.exec(pathname);
     if (match) {
       const [, mode, key] = match;
       const at = Number(key);
@@ -142,7 +142,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
         res.writeHead(503, { 'Content-Type': 'application/json' }).end('{"error":"cameraUnavailable"}');
         return;
       }
-      const offer = !['legacy', 'no-report'].includes(mode) && at < start + 4;
+      const offer = !['legacy', 'no-report', 'frame-clock'].includes(mode) && at < start + 4;
       const provisional = mode === 'provisional-truncated' || mode === 'provisional-audio-short';
       res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'X-Camera-Video-Type': type,
         'X-Camera-Start-Offset': mode === 'offset' && at === start + 2 ? '1000' : '0',
@@ -190,6 +190,13 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
         const speed = document.querySelector('.recording-speed');
         speed.value = '4';
         speed.dispatchEvent(new Event('change'));
+      }
+      if (mode === 'frame-clock') {
+        const video = document.querySelector('video');
+        const callback = video.requestVideoFrameCallback.bind(video);
+        video.requestVideoFrameCallback = fn => callback((now, frame) => {
+          if (frame.mediaTime <= 0.5) fn(now, frame);
+        });
       }
       if (mode === 'decoder-stall') {
         const video = document.querySelector('video');
@@ -265,6 +272,14 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
     const page = await open('no-report');
     try {
       await page.waitForFunction(() => window.boundary);
+      assert.deepEqual(await page.evaluate(() => window.boundary), { unverified: true, nextCandidate: start + 2 });
+    } finally { await page.close(); }
+  });
+
+  await t.test('advancing the media clock without presenting tail frames cannot verify a boundary', async () => {
+    const page = await open('frame-clock');
+    try {
+      await page.waitForFunction(() => document.querySelector('video').ended && window.boundary);
       assert.deepEqual(await page.evaluate(() => window.boundary), { unverified: true, nextCandidate: start + 2 });
     } finally { await page.close(); }
   });

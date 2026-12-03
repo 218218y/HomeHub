@@ -214,7 +214,7 @@ function identicalInit(previous, incoming) {
   return previous?.length === incoming.length && previous.every((value, index) => value === incoming[index]);
 }
 
-export function recordingPlayer({ screen, controls, status, onSeek, onPosition = () => {}, onEnded = () => false, onFrame = () => {}, onFailure = () => {} }) {
+export function recordingPlayer({ screen, controls, status, onSeek, onPosition = () => {}, onEnded = () => false, onStopped = () => {}, onFrame = () => {}, onFailure = () => {} }) {
   const video = screen.querySelector('video');
   const placeholder = screen.querySelector('.archive-placeholder');
   const playPause = controls.querySelector('.recording-play');
@@ -223,7 +223,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   const volume = controls.querySelector('.recording-volume');
   volume.addEventListener('input', () => { video.volume = Number(volume.value) / 100; });
   const zoom = attachZoom(screen, video, () => !video.hidden && video.videoWidth > 0);
-  let request, clip, objectUrl, pendingSeek, completed, retryAt;
+  let request, clip, objectUrl, pendingSeek, completed, retryAt, lastPresented;
   let startOffset = 0, firstClipEnd = 0;
   let mediaSpeed = 1, requestedSpeed = 1, continuousRate = 1, clipRate = 1, continuous = true;
   let receivedStart, receivedAt, streamFinished;
@@ -362,7 +362,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     clearTimeout(waitingTimer);
     request?.abort();
     request = clip = pendingSeek = completed = receivedStart = receivedAt = streamFinished = undefined;
-    retryAt = sourceGap = absoluteMediaClock = decoderRecovery = undefined;
+    retryAt = sourceGap = absoluteMediaClock = decoderRecovery = lastPresented = undefined;
     mediaSpeed = requestedSpeed = 1;
     readyToPlay = false;
     wantsPlay = true;
@@ -536,9 +536,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
 
         if (initial) {
           absoluteMediaClock = response.headers.get('X-Camera-Source-Clock') === 'absolute';
-          if (absoluteMediaClock && response.headers.get('X-Camera-Archive-Media-Trial') === '1') {
-            watchStalledArchive(controller.signal);
-          }
+          watchFrames(controller.signal, absoluteMediaClock && response.headers.get('X-Camera-Archive-Media-Trial') === '1');
           startOffset = batchOffset;
           mediaSpeed = batchSpeed;
           setPlaybackRate();
@@ -555,7 +553,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
             const file = new Blob(chunks, { type });
             if (!file.size) throw new Error(cameraErrors.clipIncomplete);
             objectUrl = URL.createObjectURL(file);
-            diagnostic?.('source', { speed: mediaSpeed });
+            diagnostic?.('source', { speed: mediaSpeed, sourceAt: next.start + startOffset });
             video.src = objectUrl;
             if (continuous) completed = archiveBoundary(batch, windowEnd, offset, completion);
             break;
@@ -565,7 +563,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
           source = new Source();
           const opened = until(source, 'sourceopen', signal);
           video.disableRemotePlayback = true;
-          diagnostic?.('source', { speed: mediaSpeed });
+          diagnostic?.('source', { speed: mediaSpeed, sourceAt: next.start + startOffset });
           if (Source === window.ManagedMediaSource) video.srcObject = source;
           else { objectUrl = URL.createObjectURL(source); video.src = objectUrl; }
           await opened;
@@ -682,7 +680,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       playVideo();
       rejectUncoveredSeek();
     } catch (error) {
-      if (request !== controller) return;
+      if (request !== controller || controller.signal.aborted) return;
       diagnostic?.('terminal', { reason: completion?.terminal ?? (error.name === 'TimeoutError' ? 'timeout' : 'interrupted') });
       streamFinished = true;
       completed = undefined;
@@ -777,15 +775,17 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     status.textContent = gapMessage;
   }
 
-  function watchStalledArchive(signal) {
+  function watchFrames(signal, monitorStalls) {
     if (!video.requestVideoFrameCallback) return;
     let frameCallback, lastFrame;
     function presented(now, frame) {
+      if (signal.aborted) return;
       lastFrame = { wall: now, media: frame.mediaTime };
+      if (readyToPlay && !video.seeking) lastPresented = clip.start + startOffset + frame.mediaTime * mediaSpeed;
       frameCallback = video.requestVideoFrameCallback(presented);
     }
     frameCallback = video.requestVideoFrameCallback(presented);
-    const monitor = setInterval(() => {
+    const monitor = monitorStalls ? setInterval(() => {
       const now = performance.now();
       if (document.hidden || !wantsPlay || !readyToPlay || video.ended || video.paused ||
           video.seeking || sourceGap !== undefined || decoderRecovery !== undefined) {
@@ -808,7 +808,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
         status.textContent = `הניגון נתקע. אפשר לדלג כ־${seconds} שניות לטווח הבא שבמאגר.`;
         break;
       }
-    }, 250);
+    }, 250) : undefined;
     signal.addEventListener('abort', () => {
       clearInterval(monitor);
       video.cancelVideoFrameCallback(frameCallback);
@@ -835,15 +835,17 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     if (status.textContent === waitingMessage) status.textContent = '';
   });
   video.addEventListener('ended', () => {
+    if (!video.ended || !clip) return;
     let result = completed;
     completed = undefined;
-    if (result?.verifiedEnd !== undefined && (!readyToPlay || clip.start + currentOffset() < result.verifiedEnd - 0.25)) {
+    if (result?.verifiedEnd !== undefined && (!readyToPlay || lastPresented === undefined || lastPresented < result.verifiedEnd - 0.25)) {
       result = { unverified: true, nextCandidate: result.verifiedEnd };
     }
     if (result?.unverified) retryAt ??= clip.start + startOffset;
     if (!result || !onEnded(result)) {
       wantsPlay = false;
       renderIntent();
+      onStopped();
     }
   });
   video.addEventListener('error', () => {
@@ -863,6 +865,8 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   });
   return {
     play, prepareSeek, reset, seekBuffered,
+    releaseRead() { request?.abort(); },
+    get presentedInstant() { return lastPresented; },
     get reading() { return Boolean(request && !request.signal.aborted && !streamFinished); },
     get intent() { return wantsPlay; },
     set intent(value) { wantsPlay = value; renderIntent(); },

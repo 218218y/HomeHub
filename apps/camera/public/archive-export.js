@@ -7,7 +7,7 @@ function elapsed(seconds) {
   return Math.floor(at / 60) + ':' + String(at % 60).padStart(2, '0');
 }
 
-export function archiveExport(workspace, { play, continuePlayback, reading, suspend }) {
+export function archiveExport(workspace, { play, continuePlayback, reading, suspend, onSettled }) {
   const element = selector => workspace.querySelector(selector);
   const strip = element('.archive-export');
   const download = element('.archive-download');
@@ -17,7 +17,7 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
   const resume = element('.archive-clip-continue');
   const progress = element('.recording-progress input');
   const time = element('.archive-export-stamp');
-  let selected, request, pending, pinned, scrubbing;
+  let selected, request, pending, pinned, gesture, discardChange;
   let revision = 0;
 
   function label(value) {
@@ -35,12 +35,12 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
   }
 
   function select(clip, at, { explicit, path, owner }) {
-    if (pinned && !explicit) return;
+    if (!explicit && (pinned || gesture)) return;
+    if (explicit) cancelGesture();
     pinned = explicit;
     selected = clip && { clip, path, owner, at: explicit ? at : clip.start };
     strip.hidden = !selected;
     resume.hidden = true;
-    scrubbing = false;
     if (!selected) return;
     progress.max = String(clip.duration);
     time.dateTime = new Date(clip.start * 1000).toISOString();
@@ -114,6 +114,7 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
       if (request === transfer) {
         request = undefined;
         label('הורדת קטע');
+        if (!cachedOnly) onSettled?.();
         restore?.();
       }
     }
@@ -136,12 +137,40 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
   element('.archive-clip-play').addEventListener('click', () => {
     if (selected) play(selected.clip, selected.at);
   });
-  progress.addEventListener('input', () => { scrubbing = true; renderOffset(Number(progress.value)); });
-  progress.addEventListener('change', () => {
-    scrubbing = false;
-    if (selected) play(selected.clip, selected.clip.start + Math.min(Number(progress.value), selected.clip.duration - 0.15));
+  function beginGesture() {
+    discardChange = false;
+    if (selected) gesture ??= { selection: selected };
+  }
+
+  function cancelGesture() {
+    if (!gesture) return;
+    gesture = undefined;
+    discardChange = true;
+  }
+
+  progress.addEventListener('pointerdown', beginGesture);
+  progress.addEventListener('keydown', event => {
+    if (event.key === 'Escape') cancelGesture();
+    else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) beginGesture();
   });
-  progress.addEventListener('blur', () => { scrubbing = false; });
+  progress.addEventListener('input', () => {
+    if (discardChange) return;
+    if (selected) gesture ??= { selection: selected };
+    renderOffset(Number(progress.value));
+  });
+  progress.addEventListener('change', () => {
+    const snapshot = gesture?.selection ?? selected;
+    gesture = undefined;
+    if (snapshot && !discardChange) {
+      play(snapshot.clip, snapshot.clip.start + Math.min(Number(progress.value), snapshot.clip.duration - 0.15));
+    }
+  });
+  for (const event of ['pointercancel', 'blur']) progress.addEventListener(event, cancelGesture);
+  progress.addEventListener('pointerup', () => {
+    // A native range commits change before the next rendering opportunity.
+    const pointerSelection = gesture;
+    requestAnimationFrame(() => { if (gesture === pointerSelection) gesture = undefined; });
+  });
   resume.addEventListener('click', continuePlayback);
 
   return {
@@ -150,17 +179,25 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
     navigate() {
       revision++;
       pinned = false;
+      cancelGesture();
       clearConfirmation();
       if (request && !request.cachedOnly) {
         request.controller.abort();
         request = undefined;
         label('הורדת קטע');
-        status.textContent = 'הכנת ההורדה בוטלה בעקבות שינוי הבחירה.';
+        status.textContent = 'הכנת ההורדה בוטלה בעקבות שינוי הזמן.';
       }
+    },
+    choose(clip, at, source) {
+      revision++;
+      clearConfirmation();
+      // Keep the finishing transfer registered so it can restore suspended playback.
+      if (request && !request.cachedOnly) request.controller.abort();
+      select(clip, at, source);
     },
     position(at, clip) {
       resume.hidden = !clip;
-      if (selected && !scrubbing && at >= selected.clip.start && at <= selected.clip.start + selected.clip.duration) {
+      if (selected && !gesture && at >= selected.clip.start && at <= selected.clip.start + selected.clip.duration) {
         renderOffset(at - selected.clip.start);
       }
     },
@@ -168,7 +205,8 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
       request?.controller.abort();
       selected = request = undefined;
       clearConfirmation();
-      pinned = scrubbing = false;
+      cancelGesture();
+      discardChange = pinned = false;
       label('הורדת קטע');
       status.textContent = '';
       strip.hidden = true;

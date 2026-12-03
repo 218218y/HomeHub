@@ -16,7 +16,7 @@ const available = element('#review-available');
 const hours = available.querySelector('.archive-timeline');
 let instant;
 let editedTime = false;
-let restoreAt;
+let restoreAt, lastPresentDay;
 let cameras = new Map();
 const catalogStatus = element('#review-catalog-notice');
 
@@ -33,10 +33,21 @@ const archive = archiveController(element('.review-video'), {
     showHours(data.date, data.clips, selected);
   },
   onRequest(at) {
+    lastPresentDay = undefined;
     setInstant(at);
-    history.replaceState(null, '', '?' + new URLSearchParams({ camera: camera.value, at: String(at) }));
+    history.replaceState(null, '', '?' + new URLSearchParams({ camera: camera.value, at: String(Math.floor(at)) }));
   },
-  onPosition(at) { position.textContent = localParts(Math.floor(at)).time; },
+  onPosition(at) {
+    const second = Math.floor(at);
+    const local = localParts(second);
+    if (!editedTime && lastPresentDay && lastPresentDay !== local.date) {
+      setInstant(second);
+      history.replaceState(null, '', '?' + new URLSearchParams({ camera: camera.value, at: String(second) }));
+    }
+    lastPresentDay = local.date;
+    position.dateTime = new Date(second * 1000).toISOString();
+    position.textContent = local.date + ' ' + local.time;
+  },
 });
 
 const native = bindNativeArchive(document, {
