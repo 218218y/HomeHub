@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { liveEngine, recoverNative, savedLiveEngine, savedStreamPolicy, suspendLive } from '../public/live-policy.js';
+import { exclusiveLens, liveEngine, recoverNative, savedLiveEngine, savedStreamPolicy, suspendLive } from '../public/live-policy.js';
 
 const camera = { preference: 'go2rtc', control: false, supported: true, shared: false, go2rtcAvailable: true };
 test('enlargement does not request a new engine; only the explicit control or grid preference does', () => {
@@ -16,8 +16,24 @@ test('Xiaomi keeps its engine intent and reports unavailable or unknown support'
   assert.deepEqual(liveEngine({ ...selected, go2rtcAvailable: false }), { engine: 'xiaomi', available: true });
   assert.deepEqual(liveEngine({ ...selected, shared: true }), { engine: 'go2rtc', available: true, reason: 'shared' });
   assert.deepEqual(liveEngine({ ...selected, shared: true, go2rtcAvailable: false }),
-    { engine: 'go2rtc', available: false, reason: 'shared' });
+    { engine: 'xiaomi', available: true });
   assert.equal(liveEngine({ ...selected, shared: true, control: true }).engine, 'xiaomi');
+});
+test('a cloud-only channel can display directly with either engine preference', () => {
+  const source = { ...camera, shared: true, go2rtcConfigured: false, go2rtcAvailable: false };
+  for (const preference of ['xiaomi', 'go2rtc']) {
+    assert.deepEqual(liveEngine({ ...source, preference }), { engine: 'xiaomi', available: true });
+  }
+  assert.deepEqual(liveEngine({ ...source, go2rtcConfigured: true }), { engine: 'go2rtc', available: false });
+});
+
+test('exclusive viewing keeps one wanted lens and honors an explicit switch and focus', () => {
+  const motor = { id: 'motor', wanted: true, player: {} };
+  const fixed = { id: 'fixed', wanted: true };
+  assert.equal(exclusiveLens([motor, fixed]), motor);
+  assert.equal(exclusiveLens([motor, fixed], 'fixed'), fixed);
+  assert.equal(exclusiveLens([motor, fixed], 'fixed', 'motor'), motor);
+  assert.equal(exclusiveLens([motor, { ...fixed, wanted: false }], 'fixed'), motor);
 });
 test('legacy engine preferences migrate once and a new explicit choice survives', () => {
   for (const layout of [null, {}, { engine: 'go2rtc' }, { engine: 'go2rtc', enginePreferenceVersion: 0 },

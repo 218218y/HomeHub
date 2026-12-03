@@ -42,10 +42,12 @@ export function cameraCatalog(directory, identify) {
     const state = (live, snapshot) => live ? snapshot.length ? 'fresh' : 'empty' : snapshot ? 'stale' : 'unavailable';
     const sources = { go2rtc: state(streams, engine), xiaomi: state(identities, native) };
     const nativeByName = new Map((native ?? []).map(row => [row.name, row]));
-    const names = new Set([...(engine ?? []).map(row => row.name), ...nativeByName.keys()]);
+    const engineNames = new Set((engine ?? []).map(row => row.name));
+    const names = new Set([...engineNames, ...nativeByName.keys()]);
     const cameras = new Map([...names].map(name => {
       const id = identify(name);
-      return [id, { name, label: nativeByName.get(name)?.label, stream: streams && Object.hasOwn(streams, name) ? streams[name] : null,
+      return [id, { name, label: nativeByName.get(name)?.label, engineConfigured: engine ? engineNames.has(name) : undefined,
+        stream: streams && Object.hasOwn(streams, name) ? streams[name] : null,
         features: identities ? features.get(name) : undefined, layoutId: nativeByName.get(name)?.layoutId ?? id }];
     }));
     return { cameras, revision: revisionOf({ next, sources }), sources,

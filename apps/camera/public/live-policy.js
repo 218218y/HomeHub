@@ -12,13 +12,19 @@ export function savedLiveEngine(layout) {
   return layout?.enginePreferenceVersion === 1 && layout.engine === 'go2rtc' ? 'go2rtc' : 'xiaomi';
 }
 
-export function liveEngine({ preference, control, supported, shared, go2rtcAvailable }) {
-  if (!control && (preference === 'go2rtc' || shared)) {
+export function liveEngine({ preference, control, supported, shared, go2rtcAvailable, go2rtcConfigured }) {
+  if (!control && ((preference === 'go2rtc' && go2rtcConfigured !== false) || (shared && go2rtcAvailable))) {
     return { engine: 'go2rtc', available: go2rtcAvailable,
       ...(preference === 'xiaomi' && { reason: 'shared' }) };
   }
   if (supported !== true) return { engine: 'xiaomi', available: false, reason: supported === false ? 'unsupported' : 'inventory' };
   return { engine: 'xiaomi', available: true };
+}
+
+export function exclusiveLens(cameras, preferred, focused) {
+  const wanted = cameras.filter(camera => camera.wanted);
+  return wanted.find(camera => camera.id === focused) ?? wanted.find(camera => camera.id === preferred) ??
+    wanted.find(camera => camera.player) ?? wanted[0];
 }
 
 const nativeTransient = new Set(['connectionClosed', 'transport', 'timedOut', 'cameraUnavailable', 'mediaBuffer',
