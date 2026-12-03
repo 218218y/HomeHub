@@ -699,6 +699,10 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   await streaming.locator('[data-action=fullscreen]').click();
   await streaming.locator('[data-action=play]').click();
   await page.waitForFunction(() => window.fixtureSessions.every(session => session.closed));
+  const queued = cards.nth(1);
+  assert.equal(await queued.locator('video').count(), 0);
+  assert.equal(await page.locator('#stop-all').isEnabled(), true);
+  await queued.locator('[data-action=play]').click();
   assert.equal(await page.locator('#stop-all').isDisabled(), true);
   source = 'partial';
   await page.locator('#refresh').click();
