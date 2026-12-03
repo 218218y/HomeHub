@@ -1,0 +1,71 @@
+name: Windows candidate
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/windows-candidate.yml'
+      - 'scripts/Build.ps1'
+      - 'scripts/Package.ps1'
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 1.26.0
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14.6'
+      - name: Prepare Python environments from the tested interpreter
+        run: |
+          $python = Join-Path $env:pythonLocation 'python.exe'
+          if ((& $python --version) -cne 'Python 3.14.6') { throw 'Unexpected Python build interpreter.' }
+          $registry = Get-Content -LiteralPath ./config/apps.json -Raw | ConvertFrom-Json
+          foreach ($component in $registry.apps.PSObject.Properties) {
+            if ($component.Value.adapter -ne 'python') { continue }
+            & $python -m venv "apps/$($component.Name)/.venv"
+            if ($LASTEXITCODE) { throw "Could not prepare the $($component.Name) build environment." }
+          }
+      - name: Install the tested Rust toolchain
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --target x86_64-pc-windows-msvc
+          rustup default 1.100.0
+      - name: Build and verify the Windows distribution
+        run: |
+          . ./scripts/Common.ps1
+          $engine = (ReadHomeHubRegistry).go2rtc
+          $archive = Join-Path $env:RUNNER_TEMP 'go2rtc_win64.zip'
+          $binary = Join-Path $env:RUNNER_TEMP 'go2rtc.exe'
+          Invoke-WebRequest "https://github.com/AlexxIT/go2rtc/releases/download/v$($engine.version)/go2rtc_win64.zip" -OutFile $archive -TimeoutSec 120
+          ExpandPinnedGo2RtcArchive $archive $binary $engine
+          ./scripts/Build.ps1 -Component all -Go2RtcBinary $binary
+          ./scripts/Package.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'homehub-candidate')
+          $report = Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'homehub-candidate') -Recurse -File -Filter 'setup-verification.json'
+          if (@($report).Count -ne 1) { throw 'Expected one verified Setup report.' }
+          $verified = Get-Content -LiteralPath $report.FullName -Raw | ConvertFrom-Json
+          if ($verified.source.commit -cne $env:GITHUB_SHA -or $verified.source.dirty -ne $false) {
+            throw 'Setup evidence does not match the committed candidate source.'
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-candidate-verification-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/homehub-candidate/*/setup-verification.json
+            ${{ runner.temp }}/homehub-candidate/*/setup-results.json
