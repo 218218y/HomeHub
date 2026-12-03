@@ -500,6 +500,9 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
         });
         const paused = mode.endsWith('-paused');
         const hidden = mode.endsWith('-hidden');
+        if (!paused && !hidden) await video.evaluate(video => {
+          Object.defineProperty(video, 'readyState', { configurable: true, get: () => HTMLMediaElement.HAVE_CURRENT_DATA });
+        });
         if (paused) await page.evaluate(() => { window.player.intent = false; });
         if (hidden) await page.evaluate(() => {
           Object.defineProperty(document, 'hidden', { configurable: true, value: true });
@@ -515,6 +518,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
           });
         }
         await page.waitForFunction(() => window.decisions.some(event => event.reason === 'buffered-gap-filled'), null, { timeout: 7000 });
+        await video.evaluate(video => { delete video.readyState; });
         if (paused || hidden) assert.equal(await video.evaluate(el => el.paused), true);
         else await page.waitForFunction(() => document.querySelector('video').currentTime > 1.1);
         assert.equal(await page.evaluate(() => window.seekEvents), 0);

@@ -835,11 +835,12 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
 
   function resumeFilledGap() {
     if (!sourceGap || !request || request.signal.aborted || document.hidden || !readyToPlay ||
-        video.seeking || video.ended || video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) return;
+        video.seeking || video.ended || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
     const { cursor, from, to, interrupted } = sourceGap;
     const at = video.currentTime;
     // Cover the paused position and both edges in the same buffered range.
-    // Starting playback at that position needs no seek or timeline adjustment.
+    // Edge can stay in HAVE_CURRENT_DATA while paused even after the ranges
+    // join. Try playing from that position without a seek or clock change.
     if (Math.abs(at - cursor) > 0.015 ||
         !Array.from({ length: video.buffered.length }, (_, i) => i).some(i =>
           video.buffered.start(i) <= Math.min(at, from) && video.buffered.end(i) > Math.max(at, to))) return;
