@@ -1,6 +1,6 @@
 # דוח מסירה · סביבת DEV
 
-קומיט בסיס `99111313884443de156ce5f5dc421da854bcc42e`. הבדיקות המקומיות בוצעו ב־Windows עם Node 24.22.3, Python 3.14.10 ו־Edge 158. מסלול ההפצה ו־CI משתמשים בגרסאות המוצמדות לפרויקט. דוחות האיכות משויכים לגיבוב המדויק של הקומיט ב־[Windows quality](https://github.com/218218y/HomeHub/actions/workflows/windows-quality.yml).
+קומיט בסיס `99111313884443de156ce5f5dc421da854bcc42e`. הבדיקות המקומיות בוצעו ב־Windows עם Node 24.22.3, Python 3.14.10 ו־Edge 158. הפקודות check ו־verify עברו גם ב־Node 22.12.0. מסלול ההפצה ו־CI משתמשים בגרסאות המוצמדות לפרויקט. דוחות האיכות משויכים לגיבוב המדויק של הקומיט ב־[Windows quality](https://github.com/218218y/HomeHub/actions/workflows/windows-quality.yml).
 
 ## רכיבים
 

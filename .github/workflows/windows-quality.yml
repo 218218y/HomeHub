@@ -27,6 +27,11 @@ jobs:
         run: |
           node --version | tee "$RUNNER_TEMP/homehub-streams.log"
           node --experimental-strip-types --test apps/camera/tests/archive-{files,output,resources,session}.test.mjs | tee -a "$RUNNER_TEMP/homehub-streams.log"
+      - name: DEV registry and fixture contracts on the supported Node versions
+        shell: bash
+        run: |
+          set -o pipefail
+          node --experimental-strip-types --test scripts/dev/fixtures.test.mjs | tee -a "$RUNNER_TEMP/homehub-streams.log"
       - name: Reconstruct the pinned Xiaomi bridge source
         if: matrix.node == '24.22.2'
         shell: pwsh

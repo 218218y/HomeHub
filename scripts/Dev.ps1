@@ -7,31 +7,32 @@ $version = & $node -p 'process.versions.node'
 if ($LASTEXITCODE -or ([version]$version -lt [version]'22.12.0') -or (([version]$version).Major -eq 23)) {
     throw 'HomeHub DEV requires Node.js 22.12+ or Node.js 24+ (use the project-pinned Node version when possible).'
 }
+$nodeFlags = @(if ([version]$version -lt [version]'22.18.0') { '--experimental-strip-types' })
 $main = Join-Path $PSScriptRoot 'dev/main.mjs'
 if ($devArgs.Count -eq 1 -and $devArgs[0] -eq 'check') {
-    & $node --test (Join-Path $PSScriptRoot 'dev/fixtures.test.mjs')
+    & $node @nodeFlags --test (Join-Path $PSScriptRoot 'dev/fixtures.test.mjs')
     exit $LASTEXITCODE
 }
 if ($devArgs.Count -gt 0 -and $devArgs[0] -in @('status','stop','doctor','recover','snapshot')) {
-    & $node $main @devArgs
+    & $node @nodeFlags $main @devArgs
     exit $LASTEXITCODE
 }
 $verify = $devArgs.Count -eq 1 -and $devArgs[0] -eq 'verify'
 $browser = $devArgs.Count -eq 1 -and $devArgs[0] -eq 'verify-browser'
 $sandbox = $devArgs.Count -eq 1 -and $devArgs[0] -eq 'verify-sandbox'
 $planArgs = @(if ($verify -or $browser -or $sandbox) { 'all' } else { $devArgs })
-$plan = & $node $main plan @planArgs
+$plan = & $node @nodeFlags $main plan @planArgs
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $plan = $plan | ConvertFrom-Json
 
 function Restore-DevDependencies([string]$Directory) {
-    $hash = & $node "$PSScriptRoot/dev/dependencies.mjs" $Directory
+    $hash = & $node @nodeFlags "$PSScriptRoot/dev/dependencies.mjs" $Directory
     if ($LASTEXITCODE) { throw "Cannot check DEV dependencies: $Directory" }
     if ($hash) { return }
     Write-Host "Restoring locked DEV dependencies: $Directory"
     & npm.cmd --prefix $Directory ci --ignore-scripts --no-audit --no-fund
     if ($LASTEXITCODE) { throw "npm ci failed: $Directory" }
-    & $node "$PSScriptRoot/dev/dependencies.mjs" $Directory --stamp
+    & $node @nodeFlags "$PSScriptRoot/dev/dependencies.mjs" $Directory --stamp
     if ($LASTEXITCODE) { throw "Cannot verify installed DEV dependencies: $Directory" }
 }
 
@@ -39,7 +40,7 @@ function Restore-LightingSandbox {
     $python = (Get-Command python.exe -CommandType Application -TotalCount 1 -ErrorAction Stop).Source
     $pythonVersion = & $python -I -c 'import platform; print(platform.python_version())'
     if ($LASTEXITCODE) { throw 'Cannot read the Python version.' }
-    $folder = & $node $main python-home $pythonVersion $python
+    $folder = & $node @nodeFlags $main python-home $pythonVersion $python
     if ($LASTEXITCODE) { throw 'Cannot locate the Lighting Sandbox environment.' }
     $environment = Join-Path $folder 'venv'
     $interpreter = Join-Path $environment 'Scripts/python.exe'
@@ -64,13 +65,13 @@ try {
     foreach ($directory in $plan.packages) { Restore-DevDependencies $directory }
     if ($sandbox -or $plan.mode -eq 'sandbox') { Restore-LightingSandbox }
     if ($verify) {
-        & $node --test --test-concurrency=1 (Join-Path $PSScriptRoot 'dev/server.test.mjs') (Join-Path $PSScriptRoot 'dev/manager.test.mjs')
+        & $node @nodeFlags --test --test-concurrency=1 (Join-Path $PSScriptRoot 'dev/server.test.mjs') (Join-Path $PSScriptRoot 'dev/manager.test.mjs')
     } elseif ($browser) {
-        & $node --test (Join-Path $PSScriptRoot 'dev/browser.test.mjs')
+        & $node @nodeFlags --test (Join-Path $PSScriptRoot 'dev/browser.test.mjs')
     } elseif ($sandbox) {
-        & $node --test (Join-Path $PSScriptRoot 'dev/sandbox.test.mjs')
+        & $node @nodeFlags --test (Join-Path $PSScriptRoot 'dev/sandbox.test.mjs')
     } else {
-        & $node $main @devArgs
+        & $node @nodeFlags $main @devArgs
     }
     exit $LASTEXITCODE
 } finally {

@@ -7,7 +7,7 @@ import test from 'node:test';
 import { components, root } from './config.mjs';
 
 const run = promisify(execFile);
-const args = ['scripts/dev/main.mjs'];
+const args = [...(process.versions.node.startsWith('22.') ? ['--experimental-strip-types'] : []), 'scripts/dev/main.mjs'];
 const options = { cwd: root, windowsHide: true, timeout: 15000 };
 const cli = (...extra) => run(process.execPath, [...args, ...extra], options);
 const status = async () => JSON.parse((await cli('status', '--json')).stdout);
