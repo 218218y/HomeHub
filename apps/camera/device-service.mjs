@@ -308,7 +308,8 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     if (target.model !== 'mxiang.camera.c500os') return false;
     const preferred = process.env.CAMERA_C500_SHARED_CAMERA;
     if (!preferred) return false;
-    const pair = [...configured].filter(([, item]) => item.did === target.did && item.model === target.model && item.host === target.host);
+    const pair = [...configured].filter(([, item]) => item.did === target.did && item.model === target.model &&
+      item.host === target.host && item.xiaomiAccount === target.xiaomiAccount);
     return pair.length === 2 && pair.some(([name, item]) => cameraId(name) === preferred && item.lens === '0') &&
       pair.some(([, item]) => item.lens === '1');
   }
