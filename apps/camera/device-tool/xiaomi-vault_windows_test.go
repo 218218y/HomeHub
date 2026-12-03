@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"testing"
 
@@ -53,5 +54,30 @@ func TestProtectedInventorySurvivesWithoutYamlAndRejectsCrossTargetUse(t *testin
 	req.Lens = "1"
 	if _, ok := reopened.lookup(req); ok {
 		t.Fatal("a record for one lens incorrectly authorized another")
+	}
+}
+
+func TestDisconnectOnlyRemovesTheSelectedProtectedAccount(t *testing.T) {
+	t.Setenv("CAMERA_DATA_DIR", t.TempDir())
+	first := vaultAccount{User: "test-34321", Region: "de", Token: "fake-first"}
+	second := vaultAccount{User: "test-34321", Region: "sg", Token: "fake-second"}
+	if err := saveXiaomiVault(xiaomiVault{Version: 1, Accounts: []vaultAccount{first, second}}); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := removeXiaomiAccount(first.id()); !removed || err != nil {
+		t.Fatalf("disconnect returned %v, %v", removed, err)
+	}
+	remaining, err := loadXiaomiVault()
+	if err != nil || len(remaining.Accounts) != 1 || remaining.Accounts[0].profile() != second.profile() {
+		t.Fatal("another account's credentials changed")
+	}
+	if removed, err := removeXiaomiAccount(first.id()); removed || err != nil {
+		t.Fatal("a repeated disconnect removed another account")
+	}
+	if removed, err := removeXiaomiAccount(second.id()); !removed || err != nil {
+		t.Fatal("the last saved account could not be removed")
+	}
+	if _, err := loadXiaomiVault(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the disconnected last account is still on disk")
 	}
 }

@@ -102,6 +102,10 @@ export function LiveWorkspace() {
       <button type="button" className="button" id="xiaomi-account-refresh" hidden>רענון מצלמות מהחשבון</button>
       <button type="button" className="button" id="xiaomi-signin-open">כניסה לחשבון או אימות מחדש</button>
     </div>
+    <form id="xiaomi-saved-accounts" hidden>
+      <label>חשבון שמור ב־HomeHub<select name="account" required /></label>
+      <button type="submit" className="button" id="xiaomi-account-remove">נתק חשבון שמור</button>
+    </form>
     <form id="xiaomi-signin" hidden>
       <label>אזור בחשבון
         <select name="region" defaultValue="de">

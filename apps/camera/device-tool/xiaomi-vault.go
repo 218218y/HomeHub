@@ -31,6 +31,12 @@ type vaultAccount struct {
 
 func (a vaultAccount) profile() cameraProfile { return cameraProfile{a.User, a.Region, a.Token} }
 
+func (a vaultAccount) id() string {
+	scope, _ := json.Marshal([3]string{"homehub-xiaomi-account", a.User, a.Region})
+	sum := sha256.Sum256(scope)
+	return hex.EncodeToString(sum[:])
+}
+
 type xiaomiVault struct {
 	Version  int            `json:"version"`
 	Accounts []vaultAccount `json:"accounts"`
@@ -127,6 +133,33 @@ func saveXiaomiVault(vault xiaomiVault) error {
 		return err
 	}
 	return replaceXiaomiVault(f.Name(), path)
+}
+
+func removeXiaomiAccount(id string) (bool, error) {
+	vault, err := loadXiaomiVault()
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for index, account := range vault.Accounts {
+		if account.id() != id {
+			continue
+		}
+		if len(vault.Accounts) == 1 {
+			path, err := vaultPath()
+			if err != nil {
+				return false, err
+			}
+			err = os.Remove(path)
+			return err == nil, err
+		}
+		vault.Accounts = append(vault.Accounts[:index], vault.Accounts[index+1:]...)
+		err := saveXiaomiVault(vault)
+		return err == nil, err
+	}
+	return false, nil
 }
 
 func xiaomiRecord(user, region, name string, camera configprofile.Camera) string {

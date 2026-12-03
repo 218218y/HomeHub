@@ -5,7 +5,7 @@ import { createDeviceService } from './device-service.mjs';
 import { cameraInventory } from './device-inventory.mjs';
 import { cameraCatalog } from './camera-catalog.mjs';
 import { dataDirectory } from './runtime-paths.mjs';
-import { runTool, startTool } from './device-tool.mjs';
+import { runTool, startTool, stopWorkers } from './device-tool.mjs';
 import { cameraEnrollment } from './camera-enrollment.mjs';
 import { serveLiveSocket } from './live-socket.mjs';
 import { DeviceError } from './device-protocol.mts';
@@ -95,22 +95,26 @@ async function refreshImportedAccounts() {
 async function accountRequest(req, res, url) {
   if (url.search) return send(res, 400);
   const action = url.pathname.split('/')[3];
+  const account = url.pathname.split('/')[4];
   const json = (value, status = 200) => send(res, status, 'application/json', JSON.stringify(value));
   if (req.method === 'GET' && !action) {
     try { return json(JSON.parse(await runTool({}, 'xiaomiStatus', {}, AbortSignal.timeout(6000)))); }
     catch { return json({ error: 'profileUnavailable' }, 503); }
   }
-  const operation = accountOperations.get(action);
-  if (req.method !== 'POST' || !operation) return send(res, 405);
+  const operation = account ? 'xiaomiLogout' : accountOperations.get(action);
+  if (req.method !== (account ? 'DELETE' : 'POST') || !operation) return send(res, 405);
   if (req.headers.origin !== origin || req.headers['x-camera-action'] !== 'xiaomi-account') return send(res, 403);
   if (req.headers['transfer-encoding'] || Number(req.headers['content-length'] || 0) !== 0) return send(res, 400);
   if (accountTask || enrollment.active() || Date.now() < (nextAccountRequest.get(action) ?? 0)) return json({ error: 'cameraBusy' }, 429);
   const controller = new AbortController();
   const disconnect = () => controller.abort();
   res.once('close', disconnect);
-  accountTask = runTool({}, operation, {}, AbortSignal.any([controller.signal, AbortSignal.timeout(32000)]));
+  // Once accepted, finish removing the saved credential and releasing its
+  // workers even if the confirmation dialog closes before the reply.
+  const signal = account ? AbortSignal.timeout(8000) : AbortSignal.any([controller.signal, AbortSignal.timeout(32000)]);
+  accountTask = runTool({}, operation, account ? { xiaomiAccount: account } : {}, signal);
   try {
-    const result = JSON.parse(await accountTask);
+    const result = JSON.parse(await accountTask.finally(() => account ? stopWorkers(account) : undefined));
     if (operation !== 'xiaomiDiscovery') {
       await catalogRequest?.catch(() => {});
       catalogTime = 0;
@@ -228,7 +232,7 @@ const server = createServer(async (req, res) => {
     const path = url.pathname;
     if (preflight && (req.method !== 'GET' || !['/health/live', '/health'].includes(path))) return send(res, 403);
     if (path === '/api/xiaomi-account/signin') return await enrollment.handle(req, res, url);
-    if (/^\/api\/xiaomi-account(?:\/(?:preview|import|refresh))?$/.test(path)) return await accountRequest(req, res, url);
+    if (/^\/api\/xiaomi-account(?:\/(?:preview|import|refresh|saved\/[a-f0-9]{64}))?$/.test(path)) return await accountRequest(req, res, url);
     if (await deviceService.handle(req, res, url)) return;
     const presentation = /^\/api\/cameras\/([0-9a-f]{24})\/presentation$/.exec(path);
     if (presentation && req.method === 'PATCH') {

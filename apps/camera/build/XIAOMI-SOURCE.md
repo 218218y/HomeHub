@@ -29,6 +29,10 @@ python apps/camera/build/repack-xiaomi-bridge.py --write
 
 `xiaomi-shared-attach-context.patch` מעביר את תקציב הפעולה להמתנה לפריים הראשון ולפקודת הצירוף ב־CS2. המדידה כוללת כשלי קריאה ומבדילה פריימים מתקדמים מפריים מפתח חסר. ״המדיה התקדמה״ היא תוצאת מעבדה ואינה קבלת צפייה רב־ערוצית במוצר.
 
+`xiaomi-discovery-pagination.patch` ממשיך ברשימת ההתקנים עם `next_start_did` ובבתים משותפים עם `max_did`. הוא עוצר בסמן חוזר ומחזיר תוצאות שכבר התקבלו כשהגילוי חלקי. [הפניה למימוש Xiaomi](https://github.com/XiaoMi/ha_xiaomi_home/blob/main/custom_components/xiaomi_home/miot/miot_cloud.py#L520-L590)
+
+`xiaomi-opus-speaker.patch` מוסיף פתיחה וסגירה של הרמקול ושליחת Opus ל־CS2 על החיבור שכבר משדר וידאו. כתיבת השמע מקבלת מועד מוגבל בלי לשנות את מועד הקריאה של הווידאו. [מסלול הרמקול ב־go2rtc](https://github.com/AlexxIT/go2rtc/blob/v1.10.0/pkg/xiaomi/miss/backchannel.go)
+
 ## חזרה לגרסה קודמת
 
 `Build-DeviceTool.ps1 -Rollback` מתאים להחלפת שני קובצי פיתוח שנבנו מול אותו מקור מקובע. בהתקנה מנוהלת, חזרה בין מקורות שונים נעשית באמצעות חבילת Camera הקודמת בשלמותה. כך מניפסט קובץ ההפעלה, ה־EXE וקובץ ה־pin עוברים יחד. ההוראות לחזרה של חבילה מנוהלת נמצאות במדריך התפעול. [תפעול](../../../docs/operations.md)

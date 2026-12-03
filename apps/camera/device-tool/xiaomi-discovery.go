@@ -108,10 +108,27 @@ func writeXiaomiStatus() {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		stop("profileUnavailable")
 	}
+	type accountSummary struct {
+		ID     string `json:"id"`
+		Region string `json:"region"`
+		Suffix string `json:"suffix,omitempty"`
+	}
+	saved := make([]accountSummary, 0, len(vault.Accounts))
+	for _, account := range vault.Accounts {
+		item := accountSummary{ID: account.id(), Region: account.Region}
+		if len(account.User) > 4 {
+			tail := account.User[len(account.User)-4:]
+			if strings.Trim(tail, "0123456789") == "" {
+				item.Suffix = tail
+			}
+		}
+		saved = append(saved, item)
+	}
 	_ = json.NewEncoder(os.Stdout).Encode(struct {
-		Accounts    int       `json:"accounts"`
-		LastRefresh time.Time `json:"lastRefresh"`
-	}{len(vault.Accounts), lastAccountRefresh(vault)})
+		Accounts    int              `json:"accounts"`
+		LastRefresh time.Time        `json:"lastRefresh"`
+		Saved       []accountSummary `json:"saved"`
+	}{len(vault.Accounts), lastAccountRefresh(vault), saved})
 }
 
 func lastAccountRefresh(vault xiaomiVault) time.Time {
