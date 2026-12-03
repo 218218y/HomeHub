@@ -12,12 +12,18 @@ const labels = {
     instructions: 'הפעילו בשטח פנוי ובהשגחה. החזיקו כפתור או חץ במקלדת לכיוון השואב ושחררו לעצירה.',
     ready: 'מוכן', arming: 'בודק זמינות…', holding: 'שולח כיוון…', stopping: 'ממתין לאישור עצירה…',
     acknowledged: 'התקבל אישור לפקודת העצירה.', uncertain: 'העצירה לא אומתה. בדקו את השואב. נהיגה ופקודות תנועה חסומות כל עוד העצירה אינה ודאית.',
-    blocked: 'לא ניתן להתחיל. השואב צריך להיות פנוי ומחוץ לעמדה.' },
+    blocked: 'לא ניתן להתחיל. השואב צריך להיות פנוי ומחוץ לעמדה.',
+    recover: 'בדוק את השואב בעמדה', checking: 'בודק את מצב השואב…', recovered: 'השואב אומת בעמדה והחסימה שוחררה.',
+    recoveryFailed: 'לא התקבל אימות שהשואב במנוחה ובעמדה. החסימה נשמרה.',
+    confirmDock: 'אשרו רק אחרי שבדקתם ליד השואב שהוא עצר, כיביתם והפעלתם אותו מחדש והנחתם אותו ידנית בעמדת הטעינה.' },
   en: { title: 'Manual drive trial', close: 'Close', forward: 'Forward', left: 'Turn left', right: 'Turn right', stop: 'Stop',
     instructions: 'Use in a clear area under supervision. Hold a button or arrow relative to the robot. Release to stop.',
     ready: 'Ready', arming: 'Checking availability…', holding: 'Sending direction…', stopping: 'Waiting for stop acknowledgement…',
     acknowledged: 'The stop command was acknowledged.', uncertain: 'Stop could not be verified. Check the robot. Driving and other motion commands are blocked while the stop is uncertain.',
-    blocked: 'The robot must be idle and off its dock.' },
+    blocked: 'The robot must be idle and off its dock.',
+    recover: 'Verify the docked robot', checking: 'Checking the robot…', recovered: 'The robot was verified on its dock and the interlock was cleared.',
+    recoveryFailed: 'The robot could not be verified at rest on its dock. The interlock remains active.',
+    confirmDock: 'Confirm only after checking the robot in person, powering it off and back on, and placing it on its charging dock by hand.' },
 };
 
 type Hold = { direction: Direction; input: string; lease?: string; sequence: number; timer?: number };
@@ -28,6 +34,7 @@ export function ManualDrive({ device, csrf, online, lang }: {
   const [available, setAvailable] = useState(false);
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<DriveState>('ready');
+  const [recovery, setRecovery] = useState<'' | 'checking' | 'recovered' | 'recoveryFailed'>('');
   const current = useRef<Hold | undefined>(undefined);
   const messages = labels[lang];
 
@@ -114,12 +121,26 @@ export function ManualDrive({ device, csrf, online, lang }: {
     }
   }
 
-  if (!available) return state === 'uncertain' ? <p role="alert">{messages.uncertain}</p> : null;
+  async function verifyDock() {
+    if (!online || recovery === 'checking' || !window.confirm(messages.confirmDock)) return;
+    setRecovery('checking');
+    try {
+      const result = await read<{ state: string }>('/drive', 'POST', { action: 'recover', device, dockedAndStopped: true },
+        csrf, AbortSignal.timeout(6000));
+      if (result.state !== 'recovered') throw new Error('drive recovery unconfirmed');
+      setState('ready');
+      setRecovery('recovered');
+    } catch { setRecovery('recoveryFailed'); }
+  }
+  const recoveryButton = state === 'uncertain' && <button type="button" className="secondary-button" disabled={!online || recovery === 'checking'}
+    onClick={() => void verifyDock()}>{messages.recover}</button>;
+  const recoveryStatus = recovery && <p role="status">{messages[recovery]}</p>;
   const close = () => { stop(); setOpen(false); };
   const items = [['forward', ArrowUp], ['left', ArrowLeft], ['right', ArrowRight]] as const;
   return <>
-    <button type="button" className="secondary-button" disabled={!online} onClick={() => setOpen(true)}>{messages.title}</button>
-    {state === 'uncertain' && !open && <p role="alert">{messages.uncertain}</p>}
+    {available && <button type="button" className="secondary-button" disabled={!online} onClick={() => setOpen(true)}>{messages.title}</button>}
+    {state === 'uncertain' && !open && <><p role="alert">{messages.uncertain}</p>{recoveryButton}</>}
+    {!open && recoveryStatus}
     {open && <Modal title={messages.title} closeLabel={messages.close} close={close}>
       <p>{messages.instructions}</p>
       <div className="manual-drive-pad" dir="ltr" tabIndex={0} aria-label={messages.title}
@@ -143,6 +164,8 @@ export function ManualDrive({ device, csrf, online, lang }: {
         <button type="button" className="secondary-button manual-drive-stop" onClick={stop}><Square size={16} /> {messages.stop}</button>
       </div>
       <p role={state === 'uncertain' ? 'alert' : 'status'}>{messages[state]}</p>
+      {recoveryButton}
+      {recoveryStatus}
     </Modal>}
   </>;
 }

@@ -54,6 +54,10 @@ pub(super) enum Request {
     Stop {
         lease: Uuid,
     },
+    Recover {
+        device: Uuid,
+        docked_and_stopped: bool,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -127,6 +131,14 @@ impl MotionRecord {
     pub(super) fn clear(self) -> io::Result<()> {
         fs::remove_file(self.0)
     }
+
+    fn for_recovery(data: &Path, device: Uuid) -> io::Result<Self> {
+        let path = Self::path(data, device);
+        if !fs::symlink_metadata(&path)?.file_type().is_file() {
+            return Err(io::Error::other("invalid drive interlock"));
+        }
+        Ok(Self(path))
+    }
 }
 
 impl Drive {
@@ -166,6 +178,7 @@ pub(super) async fn status(State(app): State<App>) -> Api<Value> {
 pub(super) async fn command(State(app): State<App>, Json(request): Json<Request>) -> Api<Value> {
     match request {
         Request::Arm { device } => arm(app, device).await,
+        Request::Recover { device, docked_and_stopped } => recover(&app, device, docked_and_stopped).await,
         Request::Hold {
             lease,
             sequence,
@@ -198,6 +211,35 @@ pub(super) async fn command(State(app): State<App>, Json(request): Json<Request>
             Ok(Json(json!({ "state": outcome })))
         }
     }
+}
+
+async fn recover(app: &Bridge, device: Uuid, docked_and_stopped: bool) -> Api<Value> {
+    if !docked_and_stopped {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let _gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+    let mut stop = app.stop.subscribe();
+    let (robot, epoch) = crate::robot_context(app)?;
+    if app.live.read().unwrap().selected_device() != Some(device) {
+        return Err(StatusCode::CONFLICT);
+    }
+    let record = MotionRecord::for_recovery(&app.data_dir, device).map_err(|_| StatusCode::CONFLICT)?;
+    let ready = tokio::select! {
+        biased;
+        _ = stop.changed() => return Err(StatusCode::CONFLICT),
+        reply = tokio::time::timeout(Duration::from_secs(4), commands::drive_recovery_ready(&robot)) => {
+            reply.map_err(|_| StatusCode::GATEWAY_TIMEOUT)?.map_err(|_| StatusCode::BAD_GATEWAY)?
+        }
+    };
+    let live = app.live.read().unwrap();
+    if !ready || live.epoch != epoch || live.selected_device() != Some(device) || live.snapshot["connection"] != "online"
+        || !live.robot.as_ref().is_some_and(|attached| Arc::ptr_eq(attached, &robot))
+        || stop.has_changed().unwrap_or(true)
+    {
+        return Err(StatusCode::CONFLICT);
+    }
+    record.clear().map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    Ok(Json(json!({ "state": "recovered" })))
 }
 
 async fn arm(app: App, device: Uuid) -> Api<Value> {

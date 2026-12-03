@@ -1596,6 +1596,18 @@ pub(crate) async fn drive_qualification_ready(robot: &Robot) -> anyhow::Result<b
     Ok(phase(&status) == "idle" && drive_status_safe(robot, &status))
 }
 
+pub(super) async fn drive_recovery_ready(robot: &Robot) -> anyhow::Result<bool> {
+    Ok(is_docked_for_drive_recovery(&fresh(robot, ACTIVITY).await?))
+}
+
+fn is_docked_for_drive_recovery(status: &Status) -> bool {
+    phase(status) == "docked"
+        && matches!(status.charging.and_then(|value| value.known()),
+            Some(ChargingStatus::Charging | ChargingStatus::ChargingCompleted))
+        && status.task_status.and_then(|value| value.known()) == Some(TaskStatus::Completed)
+        && !active_work(status)
+}
+
 pub(crate) fn drive_status_safe(robot: &Robot, status: &Status) -> bool {
     (phase(status) == "idle" || status.state.and_then(|state| state.known()) == Some(State::RemoteControl))
         && !active_work(status)
@@ -2131,6 +2143,22 @@ mod tests {
         );
         status.update(WETNESS, &RawValue::Int(0));
         assert_eq!(supported_wetness(model, "4.3.6_1639", false, &status), None);
+    }
+
+    #[test]
+    fn drive_recovery_requires_fresh_dock_and_completed_task_fields() {
+        let mut status = Status::default();
+        assert!(!is_docked_for_drive_recovery(&status));
+        status.update(STATE, &RawValue::Int(State::Charging.code()));
+        status.update(CHARGING, &RawValue::Int(ChargingStatus::Charging.code()));
+        assert!(!is_docked_for_drive_recovery(&status));
+        status.update(TASK, &RawValue::Int(TaskStatus::Completed.code()));
+        assert!(is_docked_for_drive_recovery(&status));
+        status.update(CLEANING_PAUSED, &RawValue::Bool(true));
+        assert!(!is_docked_for_drive_recovery(&status));
+        status.update(CLEANING_PAUSED, &RawValue::Bool(false));
+        status.update(STATE, &RawValue::Int(State::RemoteControl.code()));
+        assert!(!is_docked_for_drive_recovery(&status));
     }
 
     #[test]
