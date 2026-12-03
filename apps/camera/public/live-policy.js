@@ -12,18 +12,24 @@ export function savedLiveEngine(layout) {
   return layout?.enginePreferenceVersion === 1 && layout.engine === 'go2rtc' ? 'go2rtc' : 'xiaomi';
 }
 
-export function liveEngine({ preference, control, supported, shared, go2rtcAvailable, go2rtcConfigured }) {
-  if (!control && ((preference === 'go2rtc' && go2rtcConfigured !== false) || (shared && go2rtcAvailable))) {
-    return { engine: 'go2rtc', available: go2rtcAvailable,
-      ...(preference === 'xiaomi' && { reason: 'shared' }) };
+export function savedDualView(layout) {
+  return layout?.dualView !== false;
+}
+
+export function liveEngine({ preference, control, supported, useGroupGo2rtc, go2rtcAvailable, go2rtcConfigured,
+  groupGo2rtcConfigured = false }) {
+  if (!control && preference === 'go2rtc') {
+    if (go2rtcConfigured !== false) return { engine: 'go2rtc', available: go2rtcAvailable };
+    if (groupGo2rtcConfigured !== false) return { engine: 'go2rtc', available: false, reason: 'groupGo2rtc' };
   }
+  if (!control && useGroupGo2rtc) return { engine: 'go2rtc', available: true, reason: 'shared' };
   if (supported !== true) return { engine: 'xiaomi', available: false, reason: supported === false ? 'unsupported' : 'inventory' };
   return { engine: 'xiaomi', available: true };
 }
 
 export function exclusiveLens(cameras, preferred, focused) {
   const wanted = cameras.filter(camera => camera.wanted);
-  return wanted.find(camera => camera.id === focused) ?? wanted.find(camera => camera.id === preferred) ??
+  return wanted.find(camera => camera.id === focused) ?? cameras.find(camera => camera.id === preferred) ??
     wanted.find(camera => camera.player) ?? wanted[0];
 }
 

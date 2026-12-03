@@ -1,5 +1,5 @@
 import { createMsePlayer, observeLiveFrames } from './mse-player.js';
-import { exclusiveLens, liveEngine, nativeBusy, recoverNative, savedLiveEngine, savedStreamPolicy, suspendLive } from './live-policy.js';
+import { exclusiveLens, liveEngine, nativeBusy, recoverNative, savedDualView, savedLiveEngine, savedStreamPolicy, suspendLive } from './live-policy.js';
 import { attachZoom } from './video-zoom.js';
 import { bindMove, createArchive } from './camera-tools.js';
 import { checked } from './recording-player.js';
@@ -15,6 +15,7 @@ const cameraEdit = byId('camera-edit');
 let editedCamera;
 const devices = new Map();
 const selectedLenses = new Map();
+const xiaomiGroups = new Map();
 const storageKey = 'camera-hub.layout.v1';
 const columnOptions = new Set(['auto', '1', '2', '3', '4']);
 const streamTimeout = 22000;
@@ -24,7 +25,7 @@ const streamStartInterval = 160;
 const policies = new Set(['balanced', 'keep', 'economy']);
 const engines = new Set(['go2rtc', 'xiaomi']);
 const defaultPreferences = () => ({ columns: 'auto', order: [], large: new Set(), policy: 'keep', engine: 'xiaomi', volume: 100,
-  dualView: false, resumeSelection: false, selected: new Set(), layouts: [] });
+  dualView: savedDualView(), resumeSelection: false, selected: new Set(), layouts: [] });
 const layoutLimit = 6;
 await browserState;
 const preferences = readPreferences();
@@ -132,23 +133,31 @@ function samePhysical(camera, other) {
   return camera.features?.group && camera.features.group === other.features?.group;
 }
 
+function groupPreference(camera) {
+  return xiaomiGroups.has(camera.features?.group) ? 'xiaomi' : preferences.engine;
+}
+
 function wantsNative(camera) {
-  return preferences.engine === 'xiaomi' || (focusControls && focusId === camera.id);
+  return groupPreference(camera) === 'xiaomi' || (focusControls && focusId === camera.id);
 }
 
 function engineChoice(camera, control = focusControls && focusId === camera.id) {
   const peers = [...devices.values()].filter(other => other !== camera && samePhysical(camera, other));
+  const preference = groupPreference(camera);
   return liveEngine({
-    preference: preferences.engine, control,
+    preference, control,
     supported: inventoryAvailable ? Boolean(camera.features?.direct && (window.ManagedMediaSource || window.MediaSource)) : undefined,
-    shared: !usesShared(camera) && peers.length > 0,
-    go2rtcAvailable: camera.go2rtcAvailable && peers.every(other => other.go2rtcAvailable),
-    go2rtcConfigured: camera.go2rtcConfigured === false || peers.some(other => other.go2rtcConfigured === false) ? false : camera.go2rtcConfigured,
+    useGroupGo2rtc: preference === 'xiaomi' && !xiaomiGroups.has(camera.features?.group) && !usesShared(camera) &&
+      peers.length > 0 && camera.go2rtcAvailable && peers.every(other => other.go2rtcAvailable),
+    go2rtcAvailable: camera.go2rtcAvailable,
+    go2rtcConfigured: camera.go2rtcConfigured,
+    groupGo2rtcConfigured: peers.some(other => other.go2rtcConfigured === true) ||
+      (peers.every(other => other.go2rtcConfigured === false) ? false : null),
   });
 }
 
 function usesShared(camera) {
-  return preferences.engine === 'xiaomi' && preferences.dualView && camera.features?.sharedLive === true;
+  return groupPreference(camera) === 'xiaomi' && preferences.dualView && camera.features?.sharedLive === true;
 }
 
 function usesNative(camera) {
@@ -170,6 +179,7 @@ function engineNotice(camera) {
 
 function engineIssue({ engine, reason, available }) {
   if (available) return '';
+  if (reason === 'groupGo2rtc') return 'העדשה אינה מוגדרת ב־go2rtc. אפשר להעביר את המצלמה ל־Xiaomi.';
   if (engine === 'go2rtc') return 'השידור דרך go2rtc אינו זמין כרגע.';
   return reason === 'unsupported' ? 'חיבור Xiaomi אינו זמין לערוץ זה. אפשר לבחור go2rtc בהגדרות.'
     : 'פרטי השידור הישיר אינם זמינים כרגע.';
@@ -184,7 +194,7 @@ function readPreferences() {
       large: new Set(Array.isArray(layout?.large) ? layout.large : []),
       policy: savedStreamPolicy(layout),
       engine: savedLiveEngine(layout),
-      dualView: layout?.dualView === true,
+      dualView: savedDualView(layout),
       volume: Number.isInteger(layout?.volume) && layout.volume >= 0 && layout.volume <= 100 ? layout.volume : 100,
       resumeSelection: layout?.resumeSelection === true,
       selected: new Set(Array.isArray(layout?.selected) ? layout.selected.filter(id => typeof id === 'string') : []),
@@ -202,7 +212,7 @@ function savePreferences() {
   try {
     if (preferences.resumeSelection && devices.size) {
       for (const camera of devices.values()) {
-        if (camera.wanted && !camera.focusAutoplay) preferences.selected.add(camera.layoutId);
+        if (camera.wanted && !camera.focusAutoplay && !alternateLens(camera)) preferences.selected.add(camera.layoutId);
         else preferences.selected.delete(camera.layoutId);
       }
     }
@@ -237,14 +247,17 @@ function label(button, text, name = '') {
 function updateTile(camera) {
   const { card, buttons, name, wanted, player, live } = camera;
   const choice = engineChoice(camera);
-  const error = camera.error || (wanted && !player ? engineIssue(choice) : '');
+  const pausedLens = alternateLens(camera);
+  const groupBlocked = choice.reason === 'groupGo2rtc';
+  const error = camera.error || (wanted && !player && !pausedLens && !groupBlocked ? engineIssue(choice) : '');
   if (camera.zoom) {
     const expanded = camera.id === (fullscreenId || focusId);
     if (!expanded && camera.zoomEnabled) camera.zoom.reset();
     camera.zoomEnabled = expanded;
     camera.layer.parentElement.classList.toggle('zoom-enabled', expanded);
   }
-  const state = error ? 'error' : live ? 'live' : player || camera.retryTimer || camera.locating ? 'loading' : wanted ? 'waiting' : 'idle';
+  const state = error ? 'error' : live ? 'live' : groupBlocked || pausedLens ? 'idle'
+    : player || camera.retryTimer || camera.locating ? 'loading' : wanted ? 'waiting' : 'idle';
   const stateLabels = {
     error: 'החיבור נקטע', live: 'בשידור חי', loading: 'מתחבר…', waiting: 'ממתין לתצוגה', idle: 'מושהה',
   };
@@ -252,7 +265,7 @@ function updateTile(camera) {
   card.dataset.size = preferences.large.has(camera.layoutId) ? 'large' : 'regular';
   camera.status.textContent = camera.locating?.checkingNetwork ? 'בודק חיבור רשת…' : camera.locating ? 'בודק כתובת מצלמה…'
     : isArchived(camera) && wanted ? 'מושהה לצפייה בהקלטות'
-    : alternateLens(camera) ? 'בחרו בעדשה זו כדי לעבור אליה' : isSuspended(camera) && wanted ? 'מושהה זמנית'
+    : groupBlocked ? engineIssue(choice) : pausedLens ? 'בחרו בעדשה זו כדי לעבור אליה' : isSuspended(camera) && wanted ? 'מושהה זמנית'
     : camera.autoplayBlocked ? 'לחצו לנגן כדי להתחיל צפייה' : camera.stalled ? 'ממתין לחידוש הווידאו…' : error || stateLabels[state];
   const actualEngine = player ? (camera.native ? 'xiaomi' : 'go2rtc') : choice.engine;
   card.dataset.engine = actualEngine;
@@ -264,12 +277,16 @@ function updateTile(camera) {
   }
   const disabled = !camera.native || !live;
   for (const direction of camera.pad.querySelectorAll('button')) direction.disabled = disabled;
-  const playing = wanted && !camera.autoplayBlocked && !alternateLens(camera);
+  const playing = wanted && !camera.autoplayBlocked && !pausedLens && !groupBlocked;
+  buttons.play.disabled = groupBlocked;
   camera.caption.textContent = playing ? 'השהה' : 'נגן';
   icon(buttons.play, playing ? 'pause' : 'play');
   label(buttons.play, playing ? 'השהה' : 'נגן', name);
-  buttons.retry.hidden = !wanted || (!error && !(wantsNative(camera) && camera.nativeFailed));
+  buttons.retry.hidden = !wanted || groupBlocked || pausedLens || (!error && !(wantsNative(camera) && camera.nativeFailed));
   label(buttons.retry, wantsNative(camera) && camera.nativeFailed ? 'נסה שוב את מנוע שיאומי' : 'נסה לנגן שוב', name);
+  const groupOverride = xiaomiGroups.get(camera.features?.group);
+  buttons.groupEngine.hidden = groupOverride !== camera.id && !(groupBlocked && camera.features?.direct);
+  buttons.groupEngine.textContent = groupOverride === camera.id ? 'חזור ל־go2rtc' : 'עבור ל־Xiaomi';
   const showTalk = !mount && supportsLiveTalk() && camera.features?.talk === true;
   buttons.talk.hidden = !showTalk;
   buttons.talk.disabled = !(showTalk && camera.native && live);
@@ -840,7 +857,8 @@ function setFocus(id, controls = true) {
 
 function syncPresentation() {
   for (const camera of devices.values()) {
-    const desired = usesNative(camera);
+    const choice = engineChoice(camera);
+    const desired = choice.engine === 'xiaomi';
     if (camera.desiredNative !== desired) {
       camera.desiredNative = desired;
       camera.locating?.abort();
@@ -852,7 +870,8 @@ function syncPresentation() {
       camera.nativeRetries = 0;
       camera.error = undefined;
     }
-    if (!camera.player || (camera.native === desired && camera.sharedNative === (desired && usesShared(camera)))) continue;
+    if (!camera.player || (choice.reason !== 'groupGo2rtc' && camera.native === desired &&
+        camera.sharedNative === (desired && usesShared(camera)))) continue;
     if (camera.wanted) holdLastFrame(camera);
     clearPlayback(camera, true);
   }
@@ -991,6 +1010,16 @@ function buildCard(id, name, layoutId, presentation) {
     setWanted(camera, true, true);
     syncPresentation();
   });
+  buttons.groupEngine.addEventListener('click', () => {
+    const group = camera.features.group;
+    if (xiaomiGroups.has(group)) xiaomiGroups.delete(group);
+    else {
+      xiaomiGroups.set(group, camera.id);
+      selectedLenses.set(group, camera.id);
+      setWanted(camera, true, true);
+    }
+    syncPresentation();
+  });
   buttons.play.addEventListener('click', event => {
     if (event.detail > 1) return;
     if (camera.autoplayBlocked && camera.player) {
@@ -1001,11 +1030,10 @@ function buildCard(id, name, layoutId, presentation) {
       return;
     }
     camera.focusAutoplay = false;
-    if (alternateLens(camera) || !camera.wanted) {
-      if (camera.features?.group) selectedLenses.set(camera.features.group, camera.id);
-      setWanted(camera, true);
-      for (const other of devices.values()) if (samePhysical(camera, other)) updateTile(other);
-    } else setWanted(camera, false);
+    const play = alternateLens(camera) || !camera.wanted;
+    if (camera.features?.group && usesNative(camera) && !usesShared(camera)) selectedLenses.set(camera.features.group, camera.id);
+    setWanted(camera, play, play);
+    for (const other of devices.values()) if (samePhysical(camera, other)) updateTile(other);
     if (preferences.resumeSelection) savePreferences();
     reconcile();
   });
@@ -1175,6 +1203,7 @@ async function refreshCatalog() {
     const ordered = previousOrder.map(key => byLayout.get(key) ?? key).filter(id => available.has(id));
     order = Array.from(new Set([...ordered, ...available]));
     for (const group of selectedLenses.keys()) if (![...devices.values()].some(camera => camera.features?.group === group)) selectedLenses.delete(group);
+    for (const [group, id] of xiaomiGroups) if (devices.get(id)?.features?.group !== group) xiaomiGroups.delete(group);
     renderOrder();
     if (order.length && !catalogNeedsRefresh) savePreferences();
     for (const camera of devices.values()) {
@@ -1431,6 +1460,7 @@ byId('live-engine').value = preferences.engine;
 byId('live-engine').addEventListener('change', event => {
   if (!engines.has(event.target.value)) return;
   preferences.engine = event.target.value;
+  xiaomiGroups.clear();
   for (const camera of devices.values()) if (camera.wanted) setWanted(camera, true, true);
   savePreferences();
   syncPresentation();
@@ -1575,7 +1605,8 @@ byId('save-playback-report').addEventListener('click', async event => {
       .then(health => /^v?\d+(?:\.\d+){1,3}$/.test(health?.go2rtc?.version ?? '') ? health.go2rtc.version : null)
       .catch(() => null);
     const batch = allStreams ? { firstMs: allStreams.firstMs, allMs: allStreams.allMs, requested: allStreams.requested,
-      eligible: allStreams.eligible, unavailable: allStreams.requested - allStreams.eligible,
+      eligible: allStreams.eligible, unavailable: allStreams.requested - allStreams.eligible - allStreams.alternates,
+      alternateLenses: allStreams.alternates,
       blocked: [...allStreams.remaining].filter(id => devices.get(id)?.recoveryBlocked).length,
       presented: allStreams.eligible - allStreams.remaining.size, cancelled: allStreams.cancelled } : null;
     const report = { schemaVersion: 2, go2rtcVersion, catalogReadyMs, firstLiveFrameMs, batch,
@@ -1603,11 +1634,15 @@ byId('reorder').addEventListener('click', event => {
 byId('start-all').addEventListener('click', () => {
   focusRequest?.abort();
   if (focusId) setFocus(undefined);
-  const eligible = order.filter(id => engineChoice(devices.get(id)).available);
+  allStreams = undefined;
+  for (const camera of devices.values()) setWanted(camera, true);
+  const available = order.filter(id => engineChoice(devices.get(id)).available);
+  const eligible = available.filter(id => !alternateLens(devices.get(id)));
   const remaining = new Set(eligible.filter(id => !devices.get(id).live));
   allStreams = { startedAt: performance.now(), requested: order.length, eligible: eligible.length, remaining, cancelled: false,
-    firstMs: remaining.size === eligible.length ? null : 0, allMs: remaining.size ? null : 0 };
-  for (const camera of devices.values()) setWanted(camera, true);
+    alternates: available.length - eligible.length, firstMs: remaining.size === eligible.length ? null : 0,
+    allMs: remaining.size ? null : 0 };
+  for (const camera of devices.values()) updateTile(camera);
   if (preferences.resumeSelection) savePreferences();
   reconcile();
 });

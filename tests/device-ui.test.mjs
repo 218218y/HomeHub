@@ -496,7 +496,7 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   const workspace = await testWorkspace(t, 'camera-ui');
   await run(process.execPath, ['scripts/build-device-web.mjs', 'camera', workspace]);
   const mount = '/apps/camera';
-  let accountOnly = false;
+  let source = 'configured';
   const cameras = [{ id: deviceId, name: 'כניסה', alias: 'שער צפוני', room: 'חוץ' },
     ...Array.from({ length: 10 }, (_, i) => ({ id: (i + 1).toString(16).padStart(24, '0'), name: 'מצלמה ' + (i + 2) }))]
     .map((camera, index) => ({ ...camera, go2rtcAvailable: true, features: { id: camera.id,
@@ -508,9 +508,13 @@ test('the Camera React shell preserves the live workspace, recording navigation 
     if (rawPath === '/') return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<h1>HomeHub</h1>');
     const path = rawPath.slice(mount.length);
     if (path === '/api/cameras' || path === '/api/device-capabilities') {
-      const channels = accountOnly ? cameras.slice(1, 3).map(camera => ({ ...camera,
-        go2rtcAvailable: false, go2rtcConfigured: false, features: { ...camera.features, sharedLive: true } })) : cameras;
-      const value = path === '/api/cameras' ? { cameras: channels, inventoryAvailable: true, go2rtcAvailable: !accountOnly }
+      const channels = source === 'configured' ? cameras : cameras.slice(1, 3).map((camera, index) => {
+        const configured = source !== 'account' && index === 0;
+        return { ...camera, go2rtcAvailable: configured && source !== 'service-down', go2rtcConfigured: configured,
+          features: { ...camera.features, sharedLive: true } };
+      });
+      const value = path === '/api/cameras' ? { cameras: channels, inventoryAvailable: true,
+        go2rtcAvailable: source === 'configured' || source === 'partial' }
         : { devices: cameras.map(({ features }) => features) };
       return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
     }
@@ -616,25 +620,65 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   await page.waitForFunction(() => window.fixtureSessions?.filter(s => s.direct && !s.closed).length > 5);
   await page.getByRole('link', { name: 'דף הבית' }).click();
   await page.getByRole('heading', { name: 'HomeHub' }).waitFor();
-  accountOnly = true;
+  source = 'account';
   await page.goto('http://127.0.0.1:' + port + mount + '/cameras/');
   await cards.nth(1).waitFor();
   await page.locator('#start-all').click();
-  const lensState = async (card, state) => page.waitForFunction(({ id, state }) => {
+  const lensState = async (card, state, engine = 'xiaomi') => page.waitForFunction(({ id, state, engine }) => {
     const tile = document.querySelector(`.camera-card[data-id="${id}"]`);
-    return tile?.dataset.engine === 'xiaomi' && tile.dataset.state === state;
-  }, { id: await card.getAttribute('data-id'), state });
+    return tile?.dataset.engine === engine && tile.dataset.state === state;
+  }, { id: await card.getAttribute('data-id'), state, engine });
+  const openSockets = () => page.evaluate(() => window.fixtureSessions.filter(session => !session.closed)
+    .map(({ direct, path }) => ({ direct, dual: new URL(path, location.href).searchParams.get('dual') === '1' })));
+  await Promise.all([lensState(cards.first(), 'live'), lensState(cards.nth(1), 'live')]);
+  assert.deepEqual(await openSockets(), [{ direct: true, dual: true }, { direct: true, dual: true }]);
+  await page.locator('.view-settings summary').click();
+  await page.locator('#live-dual-view').uncheck();
+  await page.locator('#resume-selection').check();
+  await page.locator('.view-settings summary').click();
   await lensState(cards.first(), 'live');
   await cards.nth(1).getByText('בחרו בעדשה זו כדי לעבור אליה').waitFor();
   await cards.nth(1).locator('[data-action=play]').click();
   await lensState(cards.nth(1), 'live');
   assert.equal(await cards.first().locator('video').count(), 0);
+  await cards.nth(1).locator('[data-action=play]').click();
+  await page.waitForFunction(() => window.fixtureSessions.every(session => session.closed));
+  assert.equal(await cards.first().locator('video').count(), 0);
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('camera-hub.layout.v1')).selected), []);
+  await page.locator('#start-all').click();
+  await lensState(cards.nth(1), 'live');
+  await page.reload();
+  await cards.nth(1).waitFor();
   await page.locator('.view-settings summary').click();
+  assert.equal(await page.locator('#live-dual-view').isChecked(), false);
   await page.locator('#live-dual-view').check();
   await page.locator('.view-settings summary').click();
+  await page.locator('#start-all').click();
   await Promise.all([lensState(cards.first(), 'live'), lensState(cards.nth(1), 'live')]);
-  assert.equal(await page.evaluate(() => window.fixtureSessions.filter(session => !session.closed &&
-    new URL(session.path, location.href).searchParams.get('dual') === '1').length), 2);
+  assert.deepEqual(await openSockets(), [{ direct: true, dual: true }, { direct: true, dual: true }]);
+  await page.locator('#stop-all').click();
+  await page.waitForFunction(() => window.fixtureSessions.every(session => session.closed));
+
+  source = 'partial';
+  await page.locator('#refresh').click();
+  await page.locator('.view-settings summary').click();
+  await page.locator('#live-engine').selectOption('go2rtc');
+  await page.locator('.view-settings summary').click();
+  await page.locator('#start-all').click();
+  await lensState(cards.first(), 'live', 'go2rtc');
+  await lensState(cards.nth(1), 'idle', 'go2rtc');
+  assert.deepEqual(await openSockets(), [{ direct: false, dual: false }]);
+  assert.equal(await cards.nth(1).locator('[data-action=play]').isDisabled(), true);
+  await cards.nth(1).getByRole('button', { name: 'עבור ל־Xiaomi' }).click();
+  await Promise.all([lensState(cards.first(), 'live'), lensState(cards.nth(1), 'live')]);
+  assert.deepEqual(await openSockets(), [{ direct: true, dual: true }, { direct: true, dual: true }]);
+  await cards.nth(1).getByRole('button', { name: 'חזור ל־go2rtc' }).click();
+  await lensState(cards.first(), 'live', 'go2rtc');
+  assert.deepEqual(await openSockets(), [{ direct: false, dual: false }]);
+  source = 'service-down';
+  await page.locator('#refresh').click();
+  await cards.nth(1).getByRole('button', { name: 'עבור ל־Xiaomi' }).waitFor();
+  assert.equal(await cards.first().getAttribute('data-engine'), 'go2rtc');
   await page.locator('#stop-all').click();
   await page.waitForFunction(() => window.fixtureSessions.every(session => session.closed));
   assert.deepEqual(errors, []);

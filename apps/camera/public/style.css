@@ -144,6 +144,12 @@
 .tile-actions .action-talk[aria-pressed="true"] { color: #fff; background: #754628; border-color: #be8254; }
 .tile-actions .action-talk[data-recovery="true"] { color: #fff2d7; background: #4c341e; border-color: #c58c52; }
 .tile-actions .action-talk[aria-busy="true"] { opacity: .75; cursor: wait; }
+.group-engine-action {
+  align-self: flex-start; margin: 0 10px 8px; padding: 5px 10px; min-height: 34px;
+  border: 1px solid var(--edge); border-radius: 8px; background: var(--surface); color: inherit;
+  font: inherit; font-size: .8rem; cursor: pointer;
+}
+.group-engine-action:hover { border-color: var(--accent); color: var(--accent); }
 .talk-status {
   position: absolute; z-index: 4; inset-block-start: 9px; inset-inline-end: 9px;
   margin: 0; padding: 5px 8px; border-radius: 6px; color: #fff; background: #141d25;
