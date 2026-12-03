@@ -259,6 +259,7 @@ async function exerciseContinuous(browser) {
   let holdBoundedRead;
   let cacheLookups = 0;
   let physicalLookups = 0;
+  const cacheStarted = Promise.withResolvers();
   let releaseCatalog;
   let allowed = false;
   let exports = 0;
@@ -279,6 +280,7 @@ async function exerciseContinuous(browser) {
     if (searchParams.has('cacheOnly')) {
       if (!searchParams.has('date')) {
         cacheLookups++;
+        cacheStarted.resolve();
         await turned;
       }
     } else physicalLookups++;
@@ -361,9 +363,13 @@ async function exerciseContinuous(browser) {
     const liveVideo = await tile.locator('.video-layer video').elementHandle();
     const peerVideo = await peer.locator('.video-layer video').elementHandle();
     const before = physicalLookups;
+    const beforeFullscreen = await liveVideo.evaluate(video => video.currentTime);
     await tile.locator('[data-action=fullscreen]').click();
+    await Promise.race([cacheStarted.promise, delay(8000, undefined, { ref: false }).then(() => {
+      throw new Error('Fullscreen did not request the cached catalogue.');
+    })]);
     assert.equal(await tile.locator('.video-layer video').evaluate((node, prior) => node === prior, liveVideo), true);
-    await page.waitForFunction(video => video.currentTime > 0, liveVideo);
+    await page.waitForFunction(({ video, at }) => video.currentTime > at + 0.05, { video: liveVideo, at: beforeFullscreen });
     assert.equal(cacheLookups, 1);
     assert.equal(physicalLookups, before);
     releaseCatalog();
