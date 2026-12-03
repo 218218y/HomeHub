@@ -206,7 +206,7 @@ fn config(vault: Arc<Vault>) -> CloudConfig {
     .with_token_store(vault)
 }
 
-pub(super) async fn qualification_robot(data: &std::path::Path, expected_model: &str) -> anyhow::Result<dreame::Robot> {
+pub(super) async fn qualification_robot(data: &std::path::Path, expected_model: &str) -> anyhow::Result<(Uuid, dreame::Robot)> {
     use dreame_cloud::TokenStore;
     let selected = std::fs::read_to_string(data.join("device"))?.parse::<Uuid>()?;
     let location = data.join("session.dpapi");
@@ -220,7 +220,7 @@ pub(super) async fn qualification_robot(data: &std::path::Path, expected_model: 
     let device = client.list_devices().await?.into_iter().find(|device| device.model == expected_model
         && Uuid::new_v5(&namespace, device.did.as_bytes()) == selected)
         .ok_or_else(|| anyhow::anyhow!("the selected model does not match the qualification"))?;
-    Ok(dreame::Robot::cloud(client, device))
+    Ok((selected, dreame::Robot::cloud(client, device)))
 }
 
 #[derive(Deserialize)]

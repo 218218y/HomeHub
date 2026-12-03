@@ -11,12 +11,12 @@ const labels = {
   he: { title: 'נהיגה ידנית במעבדה', close: 'סגור', forward: 'קדימה', left: 'סובב שמאלה', right: 'סובב ימינה', stop: 'עצור',
     instructions: 'הפעילו בשטח פנוי ובהשגחה. החזיקו כפתור או חץ במקלדת לכיוון השואב ושחררו לעצירה.',
     ready: 'מוכן', arming: 'בודק זמינות…', holding: 'שולח כיוון…', stopping: 'ממתין לאישור עצירה…',
-    acknowledged: 'התקבל אישור לפקודת העצירה.', uncertain: 'העצירה לא אומתה. בדקו את השואב.',
+    acknowledged: 'התקבל אישור לפקודת העצירה.', uncertain: 'העצירה לא אומתה. בדקו את השואב. נהיגה ופקודות תנועה חסומות כל עוד העצירה אינה ודאית.',
     blocked: 'לא ניתן להתחיל. השואב צריך להיות פנוי ומחוץ לעמדה.' },
   en: { title: 'Manual drive trial', close: 'Close', forward: 'Forward', left: 'Turn left', right: 'Turn right', stop: 'Stop',
     instructions: 'Use in a clear area under supervision. Hold a button or arrow relative to the robot. Release to stop.',
     ready: 'Ready', arming: 'Checking availability…', holding: 'Sending direction…', stopping: 'Waiting for stop acknowledgement…',
-    acknowledged: 'The stop command was acknowledged.', uncertain: 'Stop could not be verified. Check the robot.',
+    acknowledged: 'The stop command was acknowledged.', uncertain: 'Stop could not be verified. Check the robot. Driving and other motion commands are blocked while the stop is uncertain.',
     blocked: 'The robot must be idle and off its dock.' },
 };
 
@@ -33,8 +33,12 @@ export function ManualDrive({ device, csrf, online, lang }: {
 
   useEffect(() => {
     const controller = new AbortController();
-    void read<{ available: boolean }>('/drive', 'GET', undefined, undefined, controller.signal)
-      .then(value => setAvailable(value.available === true), () => {});
+    void read<{ available: boolean; stopUncertain: boolean }>('/drive', 'GET', undefined, undefined, controller.signal)
+      .then(value => {
+        if (controller.signal.aborted) return;
+        setAvailable(value.available === true);
+        if (value.stopUncertain) setState('uncertain');
+      }, () => {});
     return () => controller.abort();
   }, [device]);
 
@@ -104,11 +108,13 @@ export function ManualDrive({ device, csrf, online, lang }: {
       if (current.current === hold) {
         current.current = undefined;
         setState('blocked');
+        void read<{ stopUncertain: boolean }>('/drive', 'GET', undefined, undefined, AbortSignal.timeout(1500))
+          .then(value => { if (value.stopUncertain) setState('uncertain'); }, () => {});
       }
     }
   }
 
-  if (!available) return null;
+  if (!available) return state === 'uncertain' ? <p role="alert">{messages.uncertain}</p> : null;
   const close = () => { stop(); setOpen(false); };
   const items = [['forward', ArrowUp], ['left', ArrowLeft], ['right', ArrowRight]] as const;
   return <>
@@ -117,6 +123,7 @@ export function ManualDrive({ device, csrf, online, lang }: {
     {open && <Modal title={messages.title} closeLabel={messages.close} close={close}>
       <p>{messages.instructions}</p>
       <div className="manual-drive-pad" dir="ltr" tabIndex={0} aria-label={messages.title}
+        onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) stop(); }}
         onKeyDown={event => {
           const direction = ({ ArrowUp: 'forward', ArrowLeft: 'left', ArrowRight: 'right' } as const)[event.key as 'ArrowUp'];
           if (event.key === ' ' || event.key === 'Escape') { event.preventDefault(); stop(); return; }

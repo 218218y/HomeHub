@@ -1,4 +1,4 @@
-use crate::{account, commands};
+use crate::{account, commands, drive::MotionRecord, lock_data_store};
 use dreame_model::commands::{RemoteMove, remote_move};
 use serde_json::json;
 use std::path::PathBuf;
@@ -21,13 +21,16 @@ pub(super) async fn run_from_command_line() -> anyhow::Result<()> {
             .ok_or_else(|| anyhow::anyhow!("a selected Dreame account is required"))?,
     );
     anyhow::ensure!(data.is_absolute(), "a selected Dreame account is required");
+    let _lock = lock_data_store(&data)?;
     let outcome = async {
-        let robot = tokio::time::timeout(Duration::from_secs(16), account::qualification_robot(&data, MODEL))
+        let (selected, robot) = tokio::time::timeout(Duration::from_secs(16), account::qualification_robot(&data, MODEL))
             .await.ok().and_then(Result::ok).ok_or_else(|| anyhow::anyhow!("the selected robot is unavailable for qualification"))?;
         let device = &robot.cloud_link().device;
         let ready = tokio::time::timeout(Duration::from_secs(4), commands::drive_qualification_ready(&robot))
             .await.ok().and_then(Result::ok).unwrap_or(false);
         anyhow::ensure!(ready, "the robot must be idle, off the dock and free of active faults");
+        let motion = MotionRecord::begin(&data, selected)
+            .map_err(|_| anyhow::anyhow!("motion is blocked by the persistent stop interlock"))?;
 
         let nonce = u16::from_le_bytes(Uuid::new_v4().as_bytes()[..2].try_into().unwrap());
         let started = Instant::now();
@@ -42,7 +45,8 @@ pub(super) async fn run_from_command_line() -> anyhow::Result<()> {
             "model": MODEL, "firmware": device.firmware, "motionAck": moved == Some(0),
             "stopAck": stopped == Some(0), "motionReplyMs": motion_ms, "totalMs": started.elapsed().as_millis()
         }));
-        anyhow::ensure!(stopped == Some(0), "the stop acknowledgement is unconfirmed");
+        anyhow::ensure!(moved == Some(0) && stopped == Some(0), "motion or stop acknowledgement is unconfirmed");
+        motion.clear()?;
         Ok(())
     }.await;
     outcome
