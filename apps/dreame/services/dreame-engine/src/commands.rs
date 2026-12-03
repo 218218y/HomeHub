@@ -1605,7 +1605,8 @@ fn is_docked_for_drive_recovery(status: &Status) -> bool {
         && matches!(status.charging.and_then(|value| value.known()),
             Some(ChargingStatus::Charging | ChargingStatus::ChargingCompleted))
         && status.task_status.and_then(|value| value.known()) == Some(TaskStatus::Completed)
-        && !active_work(status)
+        && matches!(status.raw.get(&CLEANING_PAUSED), Some(RawValue::Bool(false) | RawValue::Int(0)))
+        && status.station.self_wash_base.and_then(|value| value.known()) == Some(SelfWashBaseStatus::Idle)
 }
 
 pub(crate) fn drive_status_safe(robot: &Robot, status: &Status) -> bool {
@@ -2146,17 +2147,34 @@ mod tests {
     }
 
     #[test]
-    fn drive_recovery_requires_fresh_dock_and_completed_task_fields() {
+    fn drive_recovery_requires_explicit_rest_evidence() {
         let mut status = Status::default();
         assert!(!is_docked_for_drive_recovery(&status));
         status.update(STATE, &RawValue::Int(State::Charging.code()));
-        status.update(CHARGING, &RawValue::Int(ChargingStatus::Charging.code()));
-        assert!(!is_docked_for_drive_recovery(&status));
         status.update(TASK, &RawValue::Int(TaskStatus::Completed.code()));
-        assert!(is_docked_for_drive_recovery(&status));
-        status.update(CLEANING_PAUSED, &RawValue::Bool(true));
+        status.update(CLEANING_PAUSED, &RawValue::Int(0));
+        status.update(STATION, &RawValue::Int(SelfWashBaseStatus::Idle.code()));
         assert!(!is_docked_for_drive_recovery(&status));
+        status.update(CHARGING, &RawValue::Int(ChargingStatus::Charging.code()));
+        assert!(is_docked_for_drive_recovery(&status));
+        for property in [STATE, CHARGING, TASK, CLEANING_PAUSED, STATION] {
+            let mut partial = Status::default();
+            for (key, value) in status.raw.iter().filter(|(key, _)| **key != property) {
+                partial.update(*key, value);
+            }
+            assert!(!is_docked_for_drive_recovery(&partial), "missing {property:?}");
+        }
+        for value in [RawValue::Bool(true), RawValue::Int(42)] {
+            status.update(CLEANING_PAUSED, &value);
+            assert!(!is_docked_for_drive_recovery(&status));
+        }
         status.update(CLEANING_PAUSED, &RawValue::Bool(false));
+        assert!(is_docked_for_drive_recovery(&status));
+        for value in [SelfWashBaseStatus::Washing.code(), 30001] {
+            status.update(STATION, &RawValue::Int(value));
+            assert!(!is_docked_for_drive_recovery(&status));
+        }
+        status.update(STATION, &RawValue::Int(SelfWashBaseStatus::Idle.code()));
         status.update(STATE, &RawValue::Int(State::RemoteControl.code()));
         assert!(!is_docked_for_drive_recovery(&status));
     }
