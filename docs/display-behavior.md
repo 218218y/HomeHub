@@ -1,0 +1,25 @@
+# HomeHub display behavior
+
+## Theme authority
+
+| Page | Startup | While the page is open |
+| --- | --- | --- |
+| Home, management, Lighting, Switcher, AirCare | Valid preference in that application's browser storage, then dark. | An explicit user choice updates the controls, document and theme color. Changes from another tab apply within the same origin. |
+| Camera and recordings | Camera's own valid preference, then the light/dark fragment from Home, then dark. The fragment is removed after reading. | The old Home-origin preference is validated and saved for the next visit. An existing valid preference or an explicit choice on the current page wins. A late import keeps the color already shown. |
+| Climate | Last accepted service theme from the browser cache, then system preference. | The service is authoritative. A pending selection applies immediately to the current page. The cache changes only on accepted data, and a rejected write restores the confirmed theme. |
+| Dreame | Local language and direction, with the light palette. | Language changes apply to the document and are saved when storage is available. |
+| LAN portal | System palette. | The portal follows the OS. Its application list is populated after authentication. |
+
+In a fresh Camera profile opened directly, an old Home-origin preference can become available after first paint. The current document keeps its starting theme. A normal navigation or reload uses the imported preference. Navigation from a hydrated Home page carries only the two supported palette values.
+
+## Camera catalogue and map views
+
+- A cached Camera tile is presentation data. An unverified tile can show its existing layout and let the user stop a queued request, mute or leave an open view. New playback, retries and actions requiring current capabilities depend on catalogue verification. An existing player follows the playback policy and can close independently of the catalogue.
+- A measured Dreame map opens with a valid cached view when available. A different view received later is saved for the next visit and offered as an explicit choice. A save conflict keeps the current geometry visible and lets the user apply the newer server view or save their own view again.
+
+## Checks on the installed system
+
+1. In Windows Edge, open Home on a cold start. Visit cameras, recordings, Dreame and each device app. Check navigation back to Home, browser Back/Forward, keyboard focus, reduced motion and light/dark where supported.
+2. With a live camera open, refresh the catalogue while the source is unavailable. Check mute, exit from fullscreen and stop. Restore the source and verify the stopped camera stays stopped. Use a test device or a maintenance window.
+3. For HLC7, check live video and audio, basic recording playback at 1×, and release after leaving the page. Verify the installer and shortcut icon in Explorer and the favicon in Edge.
+4. Record the Windows DPI and Edge zoom used, and the package commit. For measured performance, repeat the same navigation against the previous and new installations with the same configuration. Record CPU, GPU, memory and open streams/readers separately from first paint and first video frame.

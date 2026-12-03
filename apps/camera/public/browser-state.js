@@ -41,8 +41,8 @@ async function migrate() {
           }
           const backup = key + '.before-homehub-migration';
           if (local !== null && localStorage.getItem(backup) === null) localStorage.setItem(backup, local);
+          // The head already chose this document's palette. Keep the imported theme for the next visit.
           localStorage.setItem(key, incoming);
-          if (key === themeKey) window.homeHubPresentation?.restore();
         }
         if (complete) localStorage.setItem(marker, home);
       } catch { /* Browser storage may be blocked. */ }

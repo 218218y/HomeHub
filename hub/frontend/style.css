@@ -154,13 +154,6 @@
 @media (prefers-reduced-motion: reduce) {
   .app-card { transition: none; }
 }
-@media (prefers-reduced-motion: no-preference) {
-  @view-transition { navigation: auto; }
-  ::view-transition-old(root), ::view-transition-new(root) {
-    animation-duration: 160ms;
-    animation-timing-function: ease-out;
-  }
-}
 
 .app-aircare:hover { border-color: #84c9b4; }
 .app-aircare .app-art { background: repeating-radial-gradient(ellipse at 50% 58%, transparent 0 30px, #c5f4e51a 31px 32px, transparent 33px 48px), radial-gradient(ellipse at 50% 60%, #4c8d83, #284e50 65%, #20363c); }

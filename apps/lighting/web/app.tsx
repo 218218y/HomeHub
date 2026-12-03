@@ -252,7 +252,7 @@ function App() {
           ? 'התזמון הבא · ' + clock.format(data.schedules.find(item => item.enabled && item.next)!.next! * 1000) : ''}</p>
       </>}
       {tab === 'profiles' && <section className="screen">
-        <article className="panel"><div className="section-head"><h2>פרופילים</h2>
+        <article className="panel"><div className="section-head"><h2 data-page-entry>פרופילים</h2>
           <button className="primary" disabled={editDisabled} onClick={() => setProfile(null)}>פרופיל חדש</button></div>
           <form className="inline" onSubmit={async event => {
             event.preventDefault();
@@ -278,7 +278,7 @@ function App() {
           preview={startPreview} />}
       </section>}
       {tab === 'schedules' && <section className="screen">
-        <article className="panel"><div className="section-head"><div><h2>תזמונים</h2><p>שעון ישראל · דורש שרת HomeHub פעיל.</p></div>
+        <article className="panel"><div className="section-head"><div><h2 data-page-entry>תזמונים</h2><p>שעון ישראל · דורש שרת HomeHub פעיל.</p></div>
           <button className="primary" disabled={editDisabled} onClick={() => setSchedule(null)}>תזמון חדש</button></div>
           <div className="schedule-week">{[6, 0, 1, 2, 3, 4, 5].map(index => <button key={index} aria-pressed={day === index}
             onClick={() => setDay(day === index ? undefined : index)}>{weekdays[index]} · {data?.schedules.filter(item =>

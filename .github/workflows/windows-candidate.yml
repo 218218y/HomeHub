@@ -8,6 +8,16 @@ on:
       - 'scripts/Build.ps1'
       - 'scripts/Package.ps1'
       - 'tests/lifecycle.test.mjs'
+      - 'hub/**'
+      - 'shared/ui/**'
+      - 'platform/gateway*.mjs'
+      - 'platform/gateway*.mts'
+      - 'apps/*/web/**'
+      - 'apps/climate/frontend/**'
+      - 'apps/dreame/apps/web/**'
+      - 'apps/camera/catalog-html.mjs'
+      - 'apps/camera/camera-catalog.mjs'
+      - 'apps/camera/server.mjs'
 
 permissions:
   contents: read
