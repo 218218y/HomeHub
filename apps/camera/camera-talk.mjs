@@ -3,9 +3,10 @@ import { DeviceError } from './device-protocol.mts';
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const base64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 const commands = { start: 'talkStart', frames: 'talkFrames', stop: 'talkStop' };
+export const talkRequestLimit = 11000;
 
-export function talkTrial(id, target, selection = process.env.CAMERA_TALK_TRIAL) {
-  return id === selection && target.model === 'mxiang.camera.moc006' && target.direct && target.lens === '0';
+export function supportsTalk(target) {
+  return target.model === 'mxiang.camera.moc006' && target.direct && target.lens === '0';
 }
 
 export async function talkCommand(session, id, value, signal) {
@@ -16,7 +17,7 @@ export async function talkCommand(session, id, value, signal) {
       Object.keys(value).some(key => !['action', 'view', 'lease', 'generation', 'packets'].includes(key))) {
     throw new DeviceError('invalidRequest', 400);
   }
-  if (action === 'frames' ? !Array.isArray(packets) || packets.length < 1 || packets.length > 4 ||
+  if (action === 'frames' ? !Array.isArray(packets) || packets.length < 1 || packets.length > 12 ||
     packets.some(packet => typeof packet !== 'string' || packet.length === 0 || packet.length > 856 ||
       !base64.test(packet) || Buffer.from(packet, 'base64').byteLength > 640) : packets !== undefined) {
     throw new DeviceError('invalidRequest', 400);

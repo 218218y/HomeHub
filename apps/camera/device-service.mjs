@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { bindDeviceSession } from './device-session.mjs';
-import { talkCommand, talkTrial } from './camera-talk.mjs';
+import { supportsTalk, talkCommand, talkRequestLimit } from './camera-talk.mjs';
 import { createSharedLive } from './shared-live.mjs';
 import { archiveFiles, archiveReport, coversClip, probeArchiveFile } from './archive-files.mjs';
 import { addressKey, applyCameraAddress, cameraAddresses, privateAddress } from './camera-addresses.mjs';
@@ -172,7 +172,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     await exclusive(target, signal, async trace => {
       await waitCamera(target.did, configured, signal, trace);
       signal.throwIfAborted();
-      const talk = !review && talkTrial(id, target);
+      const talk = !review && supportsTalk(target);
       let seenMedia = false;
       const observe = trace && onLive ? (kind, bytes) => {
         if (kind === 'F') trace('nativeFormat');
@@ -440,7 +440,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       const addressStatus = !pending ? 'unknown' : pending[addressKey(target)] ? 'recovering' : 'ready';
       return [name, { id: cameraId(name), group, recordings, move, direct, locate: singleSource === true, addressStatus,
         ...(sharedPair(configured, target) && { sharedLive: true }),
-        ...(talkTrial(cameraId(name), target) && { talk: true }),
+        ...(supportsTalk(target) && { talk: true }),
         ...(target.label && { displayName: target.label }),
         ...(target.missing && { missingFromAccount: true }),
         archiveLocalPilot: direct && recordings && target.model === 'isa.camera.hlc7' && target.lens === '0' }];
@@ -492,10 +492,10 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       const target = targetFor(configured.get(name));
       const review = url.searchParams.get('mode') === 'archive';
       if (action === 'talk') {
-        if (!target || !talkTrial(id, target)) throw new DeviceError('unsupported', 404);
+        if (!target || !supportsTalk(target)) throw new DeviceError('unsupported', 404);
         if (startText !== undefined || url.search) throw new DeviceError('invalidRequest', 400);
         const session = sessions.get(target.group);
-        const value = await input(req, 4096);
+        const value = await input(req, talkRequestLimit);
         json(await talkCommand(session, id, value, abort.signal));
         return true;
       }

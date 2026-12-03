@@ -297,7 +297,7 @@ func main() {
 		}
 	case "session":
 		if !supportsNativeMedia(req.Model, req.Lens) || (req.Review && !supportsRecordings(req.Model, req.Lens)) ||
-			(req.Talk && (!req.Managed || req.Review || req.Single || lens != "" || req.Model != talkTrialModel)) {
+			(req.Talk && (!req.Managed || req.Review || req.Single || lens != "" || req.Model != talkModel)) {
 			stop("unsupported")
 		}
 	default:

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { talkCommand, talkTrial } from '../camera-talk.mjs';
+import { supportsTalk, talkCommand } from '../camera-talk.mjs';
 
-test('talk trial binds one camera and its native view, accepts bounded packets and checks expiry', async () => {
+test('CW300 talk is bound to the native view, accepts bounded packets and checks expiry', async () => {
   const id = 'e'.repeat(24);
   const target = { model: 'mxiang.camera.moc006', direct: true, lens: '0' };
   const view = crypto.randomUUID();
@@ -11,12 +11,12 @@ test('talk trial binds one camera and its native view, accepts bounded packets a
   const calls = [];
   const session = { id, owner: view, talk: true, command(name, input) { calls.push([name, input]); return { accepted: true }; } };
   const signal = new AbortController().signal;
-  assert.equal(talkTrial(id, target, ''), false);
-  assert.equal(talkTrial(id, { ...target, lens: '1' }, id), false);
-  assert.equal(talkTrial(id, target, id), true);
+  assert.equal(supportsTalk({ ...target, model: 'xiaomi.other' }), false);
+  assert.equal(supportsTalk({ ...target, lens: '1' }), false);
+  assert.equal(supportsTalk(target), true);
   await assert.rejects(talkCommand(session, id, action({ view: crypto.randomUUID() }), signal), { status: 410 });
   await assert.rejects(talkCommand(session, id, action({ packets: ['A==='] }), signal), { status: 400 });
-  await assert.rejects(talkCommand(session, id, action({ packets: Array(5).fill('AA==') }), signal), { status: 400 });
+  await assert.rejects(talkCommand(session, id, action({ packets: Array(13).fill('AA==') }), signal), { status: 400 });
   await assert.rejects(talkCommand(session, id, action(), signal), { status: 410 });
   await talkCommand(session, id, action({ action: 'start', packets: undefined }), signal);
   assert.deepEqual(await talkCommand(session, id, action(), signal), { accepted: true });
