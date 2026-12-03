@@ -280,8 +280,9 @@ const server = createServer(async (req, res) => {
       const [{ cameras, go2rtcAvailable, inventoryAvailable, revision, sources }, { labels, issue }] =
         await Promise.all([getCatalog(true), cameraPresentation()]);
       return send(res, 200, 'application/json', JSON.stringify({
-        cameras: Array.from(cameras, ([id, { name, label, layoutId, stream, features }]) =>
-          ({ id, name: label || name, layoutId, go2rtcAvailable: Boolean(stream), features, ...labels.get(layoutId) })),
+        cameras: Array.from(cameras, ([id, { name, label, layoutId, stream, features, engineConfigured }]) =>
+          ({ id, name: label || name, layoutId, go2rtcAvailable: Boolean(stream), go2rtcConfigured: engineConfigured,
+            features, ...labels.get(layoutId) })),
         go2rtcAvailable, inventoryAvailable, revision, sources,
         presentationIssue: issue,
       }));

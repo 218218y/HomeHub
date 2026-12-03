@@ -43,6 +43,7 @@ export function LiveWorkspace() {
               <option value="go2rtc">go2rtc – צפייה מהירה</option>
               <option value="xiaomi">Xiaomi – צפייה ושליטה</option>
             </select>
+            <label className="view-checkbox"><input type="checkbox" id="live-dual-view" /> צפייה בשתי עדשות C500os דרך Xiaomi</label>
             <label htmlFor="stream-policy">שידורים ברקע</label>
             <select id="stream-policy">
               <option value="keep">שמירה על שידורים פתוחים</option>

@@ -287,7 +287,7 @@ func main() {
 	switch req.Operation {
 	case "locate":
 	case "sharedLive":
-		if !req.Managed || os.Getenv("CAMERA_C500_SHARED_CAMERA") == "" ||
+		if !req.Managed ||
 			req.Model != dualLabModel || (req.Lens != "0" && req.Lens != "1") || req.Review || req.Single {
 			stop("unsupported")
 		}
