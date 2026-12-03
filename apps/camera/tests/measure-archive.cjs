@@ -350,8 +350,19 @@ async function measure() {
         timing.sourceClock?.absolute && !timing.compressedMs && !timing.segmentShiftMs && !timing.sourceClock.lateVideo),
       cleanup: cleanedUp,
     } : null;
+    const missingMuxedAudio = report.inputEvidence.some(evidence => evidence.audioPackets > 0) &&
+      report.mediaTimings.length > 0 && report.mediaTimings.every(timing => timing.audioSamples === 0);
     const qualification = values.qualification ? continuity
-      ? { result: Object.values(continuity).every(Boolean) ? 'PASS' : 'FAIL', continuity }
+      ? {
+          result: Object.values(continuity).every(Boolean) && !missingMuxedAudio ? 'BLOCKED' : 'FAIL',
+          continuity,
+          reasons: [
+            ...Object.entries(continuity).filter(([, passed]) => !passed).map(([check]) => check),
+            ...(missingMuxedAudio ? ['source-audio-observed-without-muxed-samples'] : []),
+            'presented-frame-identity-unverified',
+            'audible-av-sync-unverified',
+          ],
+        }
       : { result: 'BLOCKED', reason: 'native-scan-evidence-required' } : { result: 'NOT RUN' };
     console.log(JSON.stringify({ ...report, qualification, cleanup: cleanedUp ? 'IDLE' : 'UNVERIFIED' }, null, 2));
     if (values.qualification && qualification.result !== 'PASS') allPassed = false;
