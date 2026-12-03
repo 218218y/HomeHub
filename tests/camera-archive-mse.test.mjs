@@ -164,7 +164,7 @@ test('Edge independently identifies 50 sought fixture pictures and three decoded
   assert.deepEqual(evidence.pulseSpacingMs, [700, 700]);
 });
 
-test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary checks', { timeout: 60000 }, async t => {
+test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary checks', { timeout: 105000 }, async t => {
   const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
   t.after(() => browser.close());
@@ -172,9 +172,10 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
   const lateRequested = Promise.withResolvers();
   const lateResponse = Promise.withResolvers();
   const progressiveTerminal = Promise.withResolvers();
+  const fillHoles = new Map(['transient-gap', 'transient-gap-paused', 'transient-gap-hidden'].map(mode => [mode, Promise.withResolvers()]));
   const server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://127.0.0.1');
-    const match = /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated|provisional-audio-short|slow-scan|progressive|complete-gap|no-report|frame-clock|frame-after-seek|frame-after-boundary|gap-resume|decoder-stall|trace-receipt|unnegotiated-receipt|oversize-receipt)\/(\d+)$/.exec(pathname);
+    const match = /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated|provisional-audio-short|slow-scan|progressive|complete-gap|no-report|frame-clock|frame-after-seek|frame-after-boundary|gap-resume|decoder-stall|transient-gap(?:-paused|-hidden)?|trace-receipt|unnegotiated-receipt|oversize-receipt)\/(\d+)$/.exec(pathname);
     if (match) {
       const [, mode, key] = match;
       const at = Number(key);
@@ -224,7 +225,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
         output.end();
         return;
       }
-      if (mode === 'gap-resume' || mode === 'decoder-stall') {
+      if (mode === 'gap-resume' || mode === 'decoder-stall' || fillHoles.has(mode)) {
         const output = archiveOutput(res, {}, true, false);
         output.format(type + (mode === 'decoder-stall'
           ? '\t0\tvalidated-media-trial\tnative-window\tsource-clock-absolute' : '\t0\tsource-clock-absolute'));
@@ -236,6 +237,10 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
         const timescale = 12800; // archive-blue.mp4 H.264 track.
         nextMoof.writeBigUInt64BE(nextMoof.readBigUInt64BE(tfdt + 8) + BigInt(timescale), tfdt + 8);
         await output.media(Buffer.concat([nextMoof, fragments[3]]));
+        if (fillHoles.has(mode)) {
+          await fillHoles.get(mode).promise;
+          if (!res.destroyed) await output.media(Buffer.concat(fragments.slice(2, 4)));
+        }
         output.end();
         return;
       }
@@ -286,7 +291,10 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => { lateResponse.resolve(); progressiveTerminal.resolve(); server.closeAllConnections(); server.close(); });
+  t.after(() => { lateResponse.resolve(); progressiveTerminal.resolve();
+    for (const gate of fillHoles.values()) gate.resolve();
+    server.closeAllConnections(); server.close();
+  });
   const origin = 'http://127.0.0.1:' + server.address().port;
 
   async function open(mode) {
@@ -343,7 +351,8 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
           Object.defineProperty(video, 'readyState', { configurable: true, get: () => HTMLMediaElement.HAVE_CURRENT_DATA });
         });
       }
-      window.player.play({ start, duration: slowScan ? 4 : ['gap-resume', 'decoder-stall'].includes(mode) ? 3 : 2 },
+      window.player.play({ start, duration: slowScan ? 4 :
+        (['gap-resume', 'decoder-stall'].includes(mode) || mode.startsWith('transient-gap')) ? 3 : 2 },
         '/' + mode + '/' + start + '?continuous=1');
     }, { mode, start, type: mode === 'join' ? avType : type });
     return page;
@@ -478,6 +487,40 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
       await page.waitForFunction(() => document.querySelector('video').currentTime > 2.1);
     } finally { await page.close(); }
   });
+
+  for (const mode of fillHoles.keys()) {
+    await t.test(mode + ' resolves only when append fills the same range, without seeking', async () => {
+      const page = await open(mode);
+      try {
+        const video = page.locator('video');
+        await page.getByRole('button', { name: 'המשך אחרי הפער' }).waitFor({ timeout: 7000 });
+        await video.evaluate(video => {
+          window.seekEvents = 0;
+          video.addEventListener('seeking', () => window.seekEvents++);
+        });
+        const paused = mode.endsWith('-paused');
+        const hidden = mode.endsWith('-hidden');
+        if (paused) await page.evaluate(() => { window.player.intent = false; });
+        if (hidden) await page.evaluate(() => {
+          Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+        fillHoles.get(mode).resolve();
+        if (hidden) {
+          await page.waitForFunction(() => document.querySelector('video').buffered.length === 1);
+          assert.equal(await page.evaluate(() => window.decisions.some(event => event.reason === 'buffered-gap-filled')), false);
+          await page.evaluate(() => {
+            delete document.hidden;
+            document.dispatchEvent(new Event('visibilitychange'));
+          });
+        }
+        await page.waitForFunction(() => window.decisions.some(event => event.reason === 'buffered-gap-filled'), null, { timeout: 7000 });
+        if (paused || hidden) assert.equal(await video.evaluate(el => el.paused), true);
+        else await page.waitForFunction(() => document.querySelector('video').currentTime > 1.1);
+        assert.equal(await page.evaluate(() => window.seekEvents), 0);
+      } finally { fillHoles.get(mode).resolve(); await page.close(); }
+    });
+  }
 
   await t.test('a stall inside a buffered range offers an explicit skip without seeking automatically', async () => {
     const page = await open('decoder-stall');

@@ -409,6 +409,11 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     const intent = video.ended || wantsPlay;
     reset(true);
     const controller = request = new AbortController();
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        if (sourceGap) sourceGap.interrupted = true;
+      } else resumeFilledGap();
+    }, { signal: controller.signal });
     clip = next;
     firstClipEnd = next.duration;
     pendingSeek = Math.min(Math.max(0, offset), next.duration - 0.15);
@@ -449,9 +454,13 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       }))
       : undefined;
 
-    function diagnoseReceipt(report) {
+    function diagnoseReceipt(report, windowEnd, batchOffset) {
       if (!diagnostic || !report || diagnosedReport === report) return;
       diagnosedReport = report;
+      if (Number.isSafeInteger(windowEnd)) diagnostic('source-receipt', {
+        receipt: report, start: batch.start, end: windowEnd, offset: Math.round(batchOffset * 1000),
+        outcome: { terminal: completion.terminal, next: completion.next ?? null },
+      });
       if (report.timing) diagnostic('timing', { timing: report.timing });
       if (report.inputEvidence) diagnostic('input', { evidence: report.inputEvidence });
       if (report.nativeStop) diagnostic('producer-stop', { stop: report.nativeStop });
@@ -675,6 +684,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
             receivedAt = performance.now();
           }
           applySeek();
+          resumeFilledGap();
           if (status.textContent === waitingMessage) showBufferedGap();
           playVideo();
           update();
@@ -687,7 +697,8 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
         }
 
         const report = completion.report;
-        diagnoseReceipt(report);
+        diagnoseReceipt(report, windowEnd, batchOffset);
+        resumeFilledGap();
         if (report?.speed === 1 && (report.maxGapMs > 750 ||
             (windowEnd - batch.start) * 1000 - report.lastMs > 1500 ||
             report.firstMs > (initial ? offset : 0) * 1000 + 1500)) {
@@ -754,6 +765,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     const covered = Array.from({ length: buffered.length }, (_, i) => i).some(i =>
       target >= buffered.start(i) - 0.015 && target <= buffered.end(i) - 0.025);
     if (!covered && (streamFinished || !buffered.length || target < end || target > end + 2 / mediaSpeed)) return false;
+    clearTimeout(waitingTimer);
     sourceGap = decoderRecovery = undefined;
     renderIntent();
     pendingSeek = offset;
@@ -778,7 +790,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       return;
     }
     if (sourceGap !== undefined) {
-      const instant = clip.start + startOffset + sourceGap * mediaSpeed;
+      const instant = clip.start + startOffset + sourceGap.to * mediaSpeed;
       wantsPlay = true;
       if (!seekBuffered(instant)) {
         sourceGap = undefined;
@@ -814,11 +826,29 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     const previousEnd = video.buffered.end(range - 1);
     if (video.currentTime < video.buffered.start(range - 1) || previousEnd - video.currentTime > bufferedGapLookahead ||
         video.buffered.start(range) - previousEnd <= boundaryTolerance) return;
-    sourceGap = video.buffered.start(range);
-    playbackDiagnostic('buffered-gap', { from: previousEnd, to: sourceGap });
     video.pause();
+    sourceGap = { from: previousEnd, to: video.buffered.start(range), cursor: video.currentTime, interrupted: document.hidden };
+    playbackDiagnostic('buffered-gap', { from: sourceGap.from, to: sourceGap.to });
     renderIntent();
     status.textContent = gapMessage;
+  }
+
+  function resumeFilledGap() {
+    if (!sourceGap || !request || request.signal.aborted || document.hidden || !readyToPlay ||
+        video.seeking || video.ended || video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) return;
+    const { cursor, from, to, interrupted } = sourceGap;
+    const at = video.currentTime;
+    // Cover the paused position and both edges in the same buffered range.
+    // Starting playback at that position needs no seek or timeline adjustment.
+    if (Math.abs(at - cursor) > 0.015 ||
+        !Array.from({ length: video.buffered.length }, (_, i) => i).some(i =>
+          video.buffered.start(i) <= Math.min(at, from) && video.buffered.end(i) > Math.max(at, to))) return;
+    sourceGap = undefined;
+    if (interrupted) wantsPlay = false;
+    if (status.textContent === gapMessage) status.textContent = '';
+    playbackDiagnostic('buffered-gap-filled', { from, to });
+    renderIntent();
+    playVideo();
   }
 
   function watchFrames(signal, monitorStalls) {
@@ -876,7 +906,10 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     }, { once: true });
   }
 
-  video.addEventListener('seeking', invalidatePresentedFrame);
+  video.addEventListener('seeking', () => {
+    if (sourceGap) sourceGap.interrupted = true;
+    invalidatePresentedFrame();
+  });
   for (const event of ['timeupdate', 'play', 'pause', 'ended']) video.addEventListener(event, update);
   video.addEventListener('waiting', () => {
     if (Number(speed.value) > 1 && wantsPlay && readyToPlay && !streamFinished && !video.seeking) {
@@ -886,13 +919,16 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       return;
     }
     clearTimeout(waitingTimer);
+    const waitingRequest = request;
     waitingTimer = setTimeout(() => {
+      if (waitingRequest !== request || waitingRequest?.signal.aborted) return;
       showBufferedGap();
       if (wantsPlay && readyToPlay && !status.textContent && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) {
         status.textContent = waitingMessage;
       }
     }, 450);
   });
+  video.addEventListener('canplay', resumeFilledGap);
   for (const event of ['playing', 'pause']) video.addEventListener(event, () => {
     clearTimeout(waitingTimer);
     if (status.textContent === waitingMessage) status.textContent = '';

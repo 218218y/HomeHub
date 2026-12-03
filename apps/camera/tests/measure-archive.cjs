@@ -17,7 +17,7 @@ async function idle(origin, timeoutMs = 12000) {
 }
 
 async function measure() {
-  const { browserContinuity } = await import('./archive-qualification.mjs');
+  const { browserContinuity, measureSourceReceipt, maxMeasurementWindows } = await import('./archive-qualification.mjs');
   const { values } = parseArgs({ options: {
     port: { type: 'string', default: process.env.CAMERA_HUB_PORT || '38737' }, 'compare-port': { type: 'string' },
     channel: { type: 'string' }, at: { type: 'string' },
@@ -147,7 +147,7 @@ async function measure() {
         if (isWindow(request)) bodyStatistics.push(request.sizes().then(size => size.responseBodySize, () => null));
       });
 
-      await page.addInitScript(requestedRate => {
+      await page.addInitScript(({ requestedRate, maxMeasurementWindows }) => {
         window.homehubArchiveDiagnostics = true;
         const entered = performance.now();
         document.addEventListener('DOMContentLoaded', () => {
@@ -162,6 +162,7 @@ async function measure() {
             unverifiedJumpSeconds: 0, inputEvidence: [], playbackEvents: [], playbackEventCount: 0 };
           const consumedByGeneration = new Map();
           const observedWindows = new Map();
+          const displayedBorders = new Map();
           let windowEvidenceTruncated = false;
           let source, previous, lastFrame, lastPresentation, previousDrops = 0, callback, sourceSpeed, displayedWindow, windows = [];
           let nativeBorders = [], sourceOrigin, sourceTransition, lastSourcePosition, presentationEnd, activeFirst, activeLast, frameGaps = [];
@@ -180,7 +181,7 @@ async function measure() {
             if (detail.generation && Number.isSafeInteger(detail.measurementWindow) && detail.measurementWindow > 0) {
               const key = detail.generation + '/' + detail.measurementWindow;
               observedWindow = observedWindows.get(key);
-              if (!observedWindow && observedWindows.size < 64) {
+              if (!observedWindow && observedWindows.size < maxMeasurementWindows) {
                 observedWindow = { window: observedWindows.size + 1 };
                 observedWindows.set(key, observedWindow);
               } else if (!observedWindow) windowEvidenceTruncated = true;
@@ -203,12 +204,15 @@ async function measure() {
               values.deliveredBytes += detail.bytes;
             } else if (detail.stage === 'consumed' && Number.isSafeInteger(detail.bytes) && detail.bytes >= 0) {
               consumedByGeneration.set(detail.generation, detail.bytes);
-            } else if (detail.stage === 'input' && values.inputEvidence.length < 64 && detail.evidence?.version === 1) {
+            } else if (detail.stage === 'source-receipt' && observedWindow) {
+              const { receipt, start, end, offset, outcome } = detail;
+              observedWindow.sourceReceipt = { receipt, start, end, offset, outcome };
+            } else if (detail.stage === 'input' && detail.evidence?.version === 1) {
               const fields = ['videoPackets', 'audioPackets', 'firstVideoOffsetMs', 'lastVideoOffsetMs', 'audioBeforeAnchor',
                 'audioOutsideClip', 'audioRelativeClock', 'audioStaging', 'audioNoTrack', 'audioInvalid', 'audioMuxCandidates'];
               const input = Object.fromEntries(fields.map(key => [key,
                 Number.isSafeInteger(detail.evidence[key]) && detail.evidence[key] >= 0 ? detail.evidence[key] : null]));
-              values.inputEvidence.push(input);
+              if (values.inputEvidence.length < 64) values.inputEvidence.push(input);
               if (observedWindow) observedWindow.input = input;
             } else if (detail.stage === 'terminal') {
               if (!/^[a-z-]{1,40}$/.test(detail.reason)) return;
@@ -227,7 +231,7 @@ async function measure() {
               presentationEnd = { reason: detail.reason, at: performance.now() };
             } else if (detail.stage === 'playback-state') {
               const { reason, wantsPlay, readyToPlay, streamFinished, from, to, denied } = detail;
-              if (['user-pause', 'buffered-gap', 'decoder-stall', 'scan-buffering', 'play-rejected'].includes(reason)) {
+              if (['user-pause', 'buffered-gap', 'buffered-gap-filled', 'decoder-stall', 'scan-buffering', 'play-rejected'].includes(reason)) {
                 recordPlaybackEvent(reason, { wantsPlay, readyToPlay, streamFinished,
                   ...(Number.isFinite(from) && { fromMediaMs: Math.round(from * 1000) }),
                   ...(Number.isFinite(to) && { toMediaMs: Math.round(to * 1000) }),
@@ -254,7 +258,16 @@ async function measure() {
               values.decisions[key] = (values.decisions[key] ?? 0) + 1;
             }
           });
-          video.addEventListener('seeking', () => { previous = lastFrame = presentationEnd = undefined; });
+          video.addEventListener('seeking', () => {
+            if (values.presented) values.presentationSeek = true;
+            previous = lastFrame = presentationEnd = undefined;
+          });
+          function displayedBorder(at, gap) {
+            const key = values.sources + '/' + Math.round(at * 1000);
+            const previous = displayedBorders.get(key);
+            if (previous !== undefined || displayedBorders.size < 2048) displayedBorders.set(key, Math.max(previous ?? 0, gap));
+            else windowEvidenceTruncated = true;
+          }
           function endWait(now) {
             if (values.waitingSince === null) return;
             values.waitMs += now - values.waitingSince;
@@ -281,7 +294,10 @@ async function measure() {
             previousDrops = dropped;
             const active = windows.findLast(window => window.from <= meta.mediaTime + 0.001);
             if (active && active !== displayedWindow) {
-              if (displayedWindow && lastFrame !== undefined) values.boundaries.push(now - lastFrame);
+              if (displayedWindow && lastFrame !== undefined && previous < active.from && active.from <= meta.mediaTime) {
+                values.boundaries.push(now - lastFrame);
+                displayedBorder(active.from, now - lastFrame);
+              }
               displayedWindow = active;
             }
             if (sourceSpeed !== undefined) {
@@ -299,13 +315,16 @@ async function measure() {
               if (previous !== undefined) {
                 const advance = Math.max(0, meta.mediaTime - previous) * sourceSpeed;
                 if (lastFrame !== undefined && advance > 0 && advance <= 0.3) {
-                  let crossings = 0;
+                  const crossings = [];
                   nativeBorders = nativeBorders.filter(border => {
                     if (border > meta.mediaTime) return true;
-                    if (border > previous) crossings++;
+                    if (border > previous) crossings.push(border);
                     return false;
                   });
-                  if (crossings === 1) values.nativeBoundaries.push(now - lastFrame);
+                  if (crossings.length === 1) {
+                    values.nativeBoundaries.push(now - lastFrame);
+                    displayedBorder(crossings[0], now - lastFrame);
+                  }
                 }
                 if (sourceSpeed === 1 && video.playbackRate <= 1 && advance > 0.3) values.unverifiedJumpSeconds += advance;
                 else values.mediaSeconds += advance;
@@ -343,6 +362,7 @@ async function measure() {
               presentationSpanMs: activeFirst === undefined ? null : activeLast - activeFirst,
               measuredFrameGapCount: n,
               windowEvidence: [...observedWindows.values()], windowEvidenceTruncated,
+              displayedBorderGaps: [...displayedBorders.values()],
               frameGapPercentilesMs: { p50: n ? frameGaps[Math.ceil(n * 0.5) - 1] : null,
                 p95: n ? frameGaps[Math.ceil(n * 0.95) - 1] : null, max: n ? statistics.largestFrameGapMs : null },
               consumedMediaBytes: consumedByGeneration.size ? Array.from(consumedByGeneration.values()).reduce((a, b) => a + b, 0) : null,
@@ -352,12 +372,17 @@ async function measure() {
           };
           callback = video.requestVideoFrameCallback(presented);
         }, { once: true });
-      }, rate);
+      }, { requestedRate: rate, maxMeasurementWindows });
 
       await page.goto(origin + '/cameras/recordings/?camera=' + camera + '&at=' + instant);
       await page.waitForFunction(() => typeof window.archiveMeasurement?.stop === 'function', null, { timeout: 10000 });
       await page.evaluate(seconds => new Promise(resolve => setTimeout(resolve, Math.max(0, seconds * 1000 - performance.now()))), seconds);
       const stats = await page.evaluate(() => window.archiveMeasurement.stop());
+      for (const window of stats.windowEvidence) {
+        if (!window.sourceReceipt) continue;
+        window.assessment = measureSourceReceipt(window.sourceReceipt);
+        delete window.sourceReceipt;
+      }
       const completedSizes = (await Promise.all(bodyStatistics)).filter(Number.isFinite);
       const completedResponseBytes = completedSizes.length ? completedSizes.reduce((sum, bytes) => sum + bytes, 0) : null;
       const result = stats.presented > 1;
@@ -365,11 +390,11 @@ async function measure() {
       const effectiveRate = stats.mappedFrames > 1 ? stats.mediaSeconds / (stats.elapsedMs / 1000) : null;
       const rateBetweenPresentedFrames = stats.mappedFrames > 1 && stats.presentationSpanMs > 0
         ? stats.mediaSeconds / (stats.presentationSpanMs / 1000) : null;
-      const { boundaries, nativeBoundaries, restarts, ...presentation } = stats;
+      const { boundaries, nativeBoundaries, restarts, displayedBorderGaps, ...presentation } = stats;
       const freeze = boundaries.sort((left, right) => left - right);
       const nativeFreeze = nativeBoundaries.sort((left, right) => left - right);
       const restartFreeze = restarts.map(item => item.frameGapMs).sort((left, right) => left - right);
-      const allFreeze = [...freeze, ...nativeFreeze].sort((left, right) => left - right);
+      const allFreeze = displayedBorderGaps.sort((left, right) => left - right);
       const percentile = (measurements, p) => measurements.length ? measurements[Math.ceil(measurements.length * p) - 1] : null;
       report = { run: index === 0 ? 'primary' : 'comparison',
         result: result ? 'SMOKE_PASS' : 'SMOKE_FAIL', model: values.model ?? null, sampleSeconds: seconds,
