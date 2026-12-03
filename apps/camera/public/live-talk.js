@@ -40,7 +40,9 @@ export function bindLiveTalk(camera, status) {
     if (expected.encoder?.state !== undefined && expected.encoder.state !== 'closed') expected.encoder.close();
     void expected.context?.close().catch(() => {});
     expected.pending.length = 0;
-    if (expected.requested) void command(expected, 'stop').catch(() => {});
+    if (expected.requested) void command(expected, 'stop').catch(() => {
+      if (!current && !button.disabled) message('לא התקבל אישור לסיום הדיבור');
+    });
     window.removeEventListener('blur', loseFocus);
     window.removeEventListener('pagehide', loseFocus);
     document.removeEventListener('visibilitychange', hidden);

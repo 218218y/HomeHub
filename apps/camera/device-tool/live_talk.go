@@ -139,6 +139,9 @@ func (t liveTalk) run(ctx context.Context, transport talkTransport) {
 				if cmd.TalkLease == lease {
 					stop()
 				}
+				if unavailable {
+					result.failure = "cameraUnavailable"
+				}
 			case "talkFrames":
 				if cmd.TalkLease != lease {
 					result.failure = "sessionExpired"
