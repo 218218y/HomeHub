@@ -254,8 +254,9 @@ uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
   await toast.getByRole('button', { name: 'סגירת הודעה' }).click();
   await toast.waitFor({ state: 'hidden' });
   await page.unroute(commandUrl);
-  await page.route(base + '/home', route => route.fulfill({ contentType: 'text/html', body: '<a href="/">מטהר אוויר</a>' }));
+  await page.route(base + '/home', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<a href="/">מטהר אוויר</a>' }));
   await homeLink.click();
+  await page.waitForURL(base + '/home');
   const [restored] = await Promise.all([
     page.waitForRequest(request => new URL(request.url()).pathname === '/api/devices'),
     page.getByRole('link', { name: 'מטהר אוויר' }).click(),
