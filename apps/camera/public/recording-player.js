@@ -74,7 +74,7 @@ export function recordingConnection(claim = () => {}) {
   };
 }
 
-async function* mediaChunks(body, framed, completion, separateInit = false) {
+async function* mediaChunks(body, framed, completion, receiptLimit, separateInit = false) {
   let pending = new Uint8Array();
   let finished = false;
   for await (const chunk of body) {
@@ -94,7 +94,7 @@ async function* mediaChunks(body, framed, completion, separateInit = false) {
     while (cursor + 5 <= bytes.length) {
       const kind = bytes[cursor];
       const size = view.getUint32(cursor + 1);
-      if (size > 4 * 1024 * 1024 || finished) throw new Error(cameraErrors.clipIncomplete);
+      if (size > (kind === 65 ? receiptLimit : 4 * 1024 * 1024) || finished) throw new Error(cameraErrors.clipIncomplete);
       if (cursor + 5 + size > bytes.length) break;
       cursor += 5;
       const payload = bytes.subarray(cursor, cursor + size);
@@ -105,7 +105,7 @@ async function* mediaChunks(body, framed, completion, separateInit = false) {
       }
       else if (kind === 77) { parts.push(payload); length += size; }
       else if (kind === 68 && size === 0) completion.downloadable = true;
-      else if (kind === 65 && size <= 1024 && completion.report === undefined) {
+      else if (kind === 65 && completion.report === undefined) {
         const report = JSON.parse(new TextDecoder().decode(payload));
         if (!report || typeof report !== 'object' || Array.isArray(report)) throw new Error(cameraErrors.clipIncomplete);
         completion.report = report;
@@ -516,6 +516,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
         const compression = Number(response.headers.get('X-Camera-Media-Speed'));
         const batchSpeed = compression === 4 || compression === 16 ? compression : 1;
         const framed = Boolean(response.headers.get('X-Camera-Video-Type'));
+        const receiptLimit = diagnostic && response.headers.get('X-Camera-Archive-Receipt-Version') === '2' ? 4096 : 1024;
         const type = response.headers.get('X-Camera-Video-Type') || response.headers.get('Content-Type');
         const declaredEnd = Number(response.headers.get('X-Camera-Run-End'));
         const nativeBorders = diagnostic && response.headers.get('X-Camera-Native-Borders');
@@ -553,7 +554,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
           if (type === 'video/mp4') {
             const chunks = [];
             let size = 0;
-            for await (const chunk of mediaChunks(response.body, framed, completion)) {
+            for await (const chunk of mediaChunks(response.body, framed, completion, receiptLimit)) {
               size += chunk.length;
               if (size > 256 * 1024 * 1024) throw new Error(cameraErrors.clipTooLarge);
               chunks.push(chunk);
@@ -584,7 +585,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
         const nextHeader = continuous ? response.headers.get('X-Camera-Next-Window') : null;
         let firstChunk = true;
         let incompatibleInit = false;
-        let chunks = mediaChunks(response.body, framed, completion, Boolean(nextHeader) || !initial);
+        let chunks = mediaChunks(response.body, framed, completion, receiptLimit, Boolean(nextHeader) || !initial);
         if (!initial && !batch.progressive) {
           const held = [];
           let size = 0;

@@ -75,6 +75,7 @@ export function archiveOutput(res, headers, framed, receipt) {
         ...(mediaTrial && framed ? { 'X-Camera-Archive-Media-Trial': '1' } : {}),
         ...(nativeBorders.length ? { 'X-Camera-Native-Borders': nativeBorders.join(',') } : {}),
         ...(diagnostic ? { 'X-Camera-Archive-Decision': diagnostic } : {}),
+        ...(diagnostic && framed ? { 'X-Camera-Archive-Receipt-Version': '2' } : {}),
         ...(window ? { 'X-Camera-Next-Window': (window.provisional ? '2:' : '1:') + window.start + ':' + window.duration } : {}) };
       res.writeHead(200, framed ? { ...timing, 'Content-Type': 'application/octet-stream', 'X-Camera-Video-Type': type }
         : { ...timing, 'Content-Type': type });

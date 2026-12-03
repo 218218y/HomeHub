@@ -76,7 +76,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
   const progressiveTerminal = Promise.withResolvers();
   const server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://127.0.0.1');
-    const match = /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated|provisional-audio-short|slow-scan|progressive|complete-gap|no-report|frame-clock|frame-after-seek|frame-after-boundary|gap-resume|decoder-stall)\/(\d+)$/.exec(pathname);
+    const match = /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated|provisional-audio-short|slow-scan|progressive|complete-gap|no-report|frame-clock|frame-after-seek|frame-after-boundary|gap-resume|decoder-stall|trace-receipt|unnegotiated-receipt|oversize-receipt)\/(\d+)$/.exec(pathname);
     if (match) {
       const [, mode, key] = match;
       const at = Number(key);
@@ -111,6 +111,18 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
         output.report({ start: at, firstMs: 0, lastMs: 1960, maxGapMs: 40, speed: 1, reason: 'finished', audioSeen: true,
           timing: { version: 1, compressedMs: 0, segmentShiftMs: 0, indexedMs: 2000, ackMs: 2000,
             video: timingVideo, audio: timingAudio } });
+        output.end();
+        return;
+      }
+      if (mode.endsWith('-receipt')) {
+        const output = archiveOutput(res, {}, true, false);
+        output.format(type, { trace: mode === 'unnegotiated-receipt' ? undefined : { started: performance.now() } });
+        await output.media(init);
+        await output.media(media);
+        output.report({ start: at, firstMs: 0, lastMs: 1960, maxGapMs: 40, speed: 1, reason: 'finished',
+          timing: { version: 1, indexedMs: 2000, ackMs: null, video: timingVideo },
+          inputEvidence: { version: 1, videoPackets: 50, audioPackets: 0 },
+          reserved: '0'.repeat(mode === 'oversize-receipt' ? 4096 : 1100) });
         output.end();
         return;
       }
@@ -303,6 +315,23 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
       await page.waitForFunction(() => document.querySelector('video').ended && window.boundary);
       assert.deepEqual(await page.evaluate(() => window.boundary), { unverified: true, nextCandidate: start + 2 });
     } finally { await page.close(); }
+  });
+
+  await t.test('a framed diagnostic receipt uses its negotiated byte limit', async () => {
+    const modes = ['trace-receipt', 'unnegotiated-receipt', 'oversize-receipt'];
+    const pages = await Promise.all(modes.map(open));
+    try {
+      await Promise.all(pages.map(page => page.waitForFunction(() => window.decisions.some(item => item.stage === 'terminal'))));
+      const outcomes = await Promise.all(pages.map(page => page.evaluate(() => ({
+        terminal: window.decisions.find(item => item.stage === 'terminal').reason,
+        packets: window.decisions.find(item => item.stage === 'input')?.evidence.videoPackets,
+      }))));
+      assert.deepEqual(outcomes, [
+        { terminal: 'complete', packets: 50 },
+        { terminal: 'interrupted', packets: undefined },
+        { terminal: 'interrupted', packets: undefined },
+      ]);
+    } finally { await Promise.all(pages.map(page => page.close())); }
   });
 
   for (const mode of ['frame-after-seek', 'frame-after-boundary']) {

@@ -67,6 +67,7 @@ test('native window reports only interior catalogue borders on an opted-in diagn
     assert.equal(response.headers['X-Camera-Run-End'], '180');
     assert.equal(response.headers['X-Camera-Source-Clock'], 'absolute');
     assert.equal(response.headers['X-Camera-Native-Borders'], traced ? '60' : undefined);
+    assert.equal(response.headers['X-Camera-Archive-Receipt-Version'], traced ? '2' : undefined);
   }
 });
 
