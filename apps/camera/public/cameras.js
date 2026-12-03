@@ -2,6 +2,7 @@ import { createMsePlayer, observeLiveFrames } from './mse-player.js';
 import { exclusiveLens, liveEngine, nativeBusy, recoverNative, savedDualView, savedLiveEngine, savedStreamPolicy, suspendLive } from './live-policy.js';
 import { attachZoom } from './video-zoom.js';
 import { bindMove, createArchive } from './camera-tools.js';
+import { archiveController } from './archive-controller.js';
 import { checked } from './recording-player.js';
 import { claimArchive, watchArchives } from './archive-presence.js';
 import { browserState } from './browser-state.js';
@@ -53,6 +54,7 @@ let modulePromise;
 let moduleAttempt = 0;
 let archiveGroup;
 let archiveLiveId;
+let fullscreenReview;
 let hiddenTimer;
 let backgroundPaused = false;
 let catalogOrder = [];
@@ -124,7 +126,7 @@ function isSuspended(camera) {
     archiveOwner: camera.id === archiveLiveId,
     archived: isArchived(camera),
     conflictingDevice: Boolean(solo && camera !== solo && usesNative(solo) && !usesShared(solo) && samePhysical(camera, solo)),
-    policy: preferences.policy, background: backgroundPaused, reviewing: archiveGroup !== undefined,
+    policy: preferences.policy, background: backgroundPaused, reviewing: archiveGroup !== undefined && !fullscreenReview?.claimed,
     otherControl: Boolean(focusControls && solo && camera !== solo),
   });
 }
@@ -291,7 +293,7 @@ function updateTile(camera) {
   buttons.talk.hidden = !showTalk;
   buttons.talk.disabled = !(showTalk && camera.native && live);
   if (buttons.talk.disabled) camera.talk.stop();
-  const hasSound = (talkSoundId ?? soundId) === camera.id;
+  const hasSound = !fullscreenReview?.claimed && (talkSoundId ?? soundId) === camera.id;
   icon(buttons.sound, hasSound ? 'volume' : 'mute');
   label(buttons.sound, hasSound ? 'השתק' : 'הפעל שמע', name);
   buttons.sound.disabled = !live || talkSoundId !== undefined;
@@ -304,6 +306,7 @@ function updateTile(camera) {
   const enlarged = fullscreenId === camera.id || (focusId === camera.id && !focusControls);
   label(buttons.fullscreen, enlarged ? 'צא ממסך מלא' : 'מסך מלא', name);
   icon(buttons.fullscreen, enlarged ? 'fullscreen-exit' : 'fullscreen');
+  camera.review?.updateLive();
   if (player?.video) {
     player.video.muted = !hasSound;
     player.video.volume = preferences.volume / 100;
@@ -581,7 +584,7 @@ async function controlTicket(camera, signal, release) {
 function releaseControl(camera, ticket = camera?.controlTicket) {
   if (!ticket) return;
   camera.controlTicket = undefined;
-  void controlTicket(camera, undefined, ticket).catch(() => {});
+  return controlTicket(camera, AbortSignal.timeout(2500), ticket).catch(() => {});
 }
 
 async function requestFocus(id, controls = true) {
@@ -845,6 +848,7 @@ function setFocus(id, controls = true) {
   grid.classList.toggle('is-focused', !!id);
   grid.classList.toggle('has-control-focus', focusControls);
   for (const camera of devices.values()) camera.card.hidden = Boolean(id && camera.id !== id);
+  syncFullscreenReview();
   syncPresentation();
   if (id) {
     byId('leave-focus').focus({ preventScroll: true });
@@ -878,9 +882,133 @@ function syncPresentation() {
   syncCameraSessions();
 }
 
+function endFullscreenReview() {
+  const review = fullscreenReview;
+  if (!review) return;
+  fullscreenReview = undefined;
+  review.close();
+}
+
+function syncFullscreenReview() {
+  const camera = devices.get(fullscreenId || (!focusControls && focusId));
+  if (fullscreenReview?.camera === camera) return;
+  endFullscreenReview();
+  if (!pageActive || !camera?.features?.recordings || archive.active) return;
+  // The existing tile stays in the top layer. Append one reusable overlay per opened tile.
+  fullscreenReview = camera.review ??= bindFullscreenReview(camera);
+  fullscreenReview.open();
+}
+
+function bindFullscreenReview(camera) {
+  const node = byId('camera-archive-template').content.firstElementChild.cloneNode(true);
+  camera.layer.parentElement.append(node);
+  const surface = node.querySelector('.archive-screen');
+  const current = node.querySelector('.camera-archive-mode');
+  const load = node.querySelector('.camera-archive-load');
+  const live = node.querySelector('.camera-archive-return');
+  let claimed = false, opened = false;
+  const controller = archiveController(node, {
+    active: false,
+    externalFullscreen: { host: camera.card, active: () => opened },
+    async beforeRead(signal) {
+      if (claimed) return;
+      live.hidden = false;
+      // Disable new PTZ and talk as soon as a handoff is requested.
+      camera.card.classList.add('archive-handoff');
+      const siblings = [...devices.values()].filter(item => samePhysical(camera, item));
+      const stopped = await Promise.all(siblings.map(item => item.talk.stopAndConfirm()));
+      signal.throwIfAborted();
+      if (!stopped.every(Boolean)) {
+        camera.card.classList.remove('archive-handoff');
+        throw new Error('לא התקבל אישור לסיום הדיבור. חזרו לשידור חי ונסו שוב.');
+      }
+      focusRequest?.abort();
+      await Promise.all(siblings.map(item => {
+        item.cancelMove();
+        item.controlOpening?.abort();
+        return releaseControl(item);
+      }));
+      signal.throwIfAborted();
+      claimed = true;
+      controller.sound = { enabled: soundId === camera.id, volume: preferences.volume / 100 };
+      archiveGroup = camera.features.group;
+      claimArchive(archiveGroup);
+      current.textContent = 'הקלטות';
+      camera.card.classList.add('archive-selected');
+      syncCameraSessions();
+    },
+    onCatalog(data) {
+      load.hidden = data.catalogStatus !== 'miss' && data.catalogStatus !== 'stale' && data.catalogStatus !== 'partial';
+    },
+    onFrame() { surface.hidden = false; },
+  });
+
+  function cache() {
+    load.hidden = false;
+    void controller.load({ cacheOnly: true });
+  }
+  function returnLive(prefetch) {
+    controller.stop({ keepCatalog: prefetch });
+    surface.hidden = true;
+    camera.card.classList.remove('archive-selected', 'archive-handoff');
+    if (claimed) {
+      claimed = false;
+      const sound = controller.sound;
+      if (sound.enabled) soundId = camera.id;
+      else if (soundId === camera.id) soundId = undefined;
+      archiveGroup = undefined;
+      claimArchive(undefined);
+      if (pageActive) syncCameraSessions();
+    }
+    updateLive();
+    live.hidden = true;
+    if (prefetch) cache();
+  }
+
+  function updateLive() {
+    if (!claimed) {
+      const text = camera.live || !camera.wanted ? 'חי' : 'מתחבר לשידור חי…';
+      if (current.textContent !== text) current.textContent = text;
+    }
+  }
+  let loading = false;
+  function loadRecordings() {
+    if (!opened || loading) return;
+    if (!claimed && !window.confirm('קריאת רשימת ההקלטות מהכרטיס תשהה את השידור החי של המצלמה. לטעון את הרשימה?')) return;
+    loading = true;
+    void controller.load({ refresh: true }).finally(() => { loading = false; });
+  }
+  node.querySelector('.archive-overlay').addEventListener('dblclick', event => event.stopPropagation());
+  load.addEventListener('click', loadRecordings);
+  live.addEventListener('click', () => returnLive(true));
+
+  return {
+    camera, get claimed() { return claimed; }, updateLive,
+    load: loadRecordings,
+    open() {
+      opened = true;
+      node.hidden = false;
+      updateLive();
+      controller.setCamera(camera);
+      controller.presentation.open();
+      cache();
+    },
+    close() {
+      opened = false;
+      returnLive(false);
+      controller.presentation.close();
+      node.hidden = true;
+    },
+  };
+}
+
 async function toggleFullscreen(camera) {
   if (document.fullscreenElement) {
     await document.exitFullscreen().catch(() => {});
+    return;
+  }
+  if (focusId === camera.id && !focusControls) {
+    setFocus(undefined, false);
     return;
   }
   if (!document.fullscreenEnabled) {
@@ -1042,7 +1170,7 @@ function buildCard(id, name, layoutId, presentation) {
   bindPlaybackActivity(screen);
   screen.classList.add('fullscreen-gesture');
   screen.addEventListener('dblclick', event => {
-    if (event.target.closest('button, .ptz-controls')) return;
+    if (event.target.closest('button, .ptz-controls, .archive-overlay')) return;
     event.preventDefault();
     void toggleFullscreen(camera);
   });
@@ -1065,9 +1193,10 @@ function buildCard(id, name, layoutId, presentation) {
     }
   });
   buttons.fullscreen.addEventListener('click', () => void toggleFullscreen(camera));
-  bindMove(camera);
+  camera.cancelMove = bindMove(camera);
   buttons.archive.addEventListener('click', () => {
-    void archive.open(camera);
+    if (fullscreenReview?.camera === camera) fullscreenReview.load();
+    else void archive.open(camera);
   });
   buttons.previous.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) - 1]));
   buttons.next.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) + 1]));
@@ -1178,6 +1307,7 @@ async function refreshCatalog() {
       camera.locating?.abort();
       clearTimeout(camera.retryTimer);
       clearPlayback(camera);
+      if (fullscreenReview?.camera === camera) endFullscreenReview();
       camera.card.remove();
       devices.delete(id);
     }
@@ -1690,18 +1820,20 @@ window.addEventListener('focus', () => {
 });
 document.addEventListener('fullscreenchange', () => {
   fullscreenId = document.fullscreenElement?.dataset.id;
+  syncFullscreenReview();
   syncPresentation();
 });
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !event.defaultPrevented && focusId && !fullscreenId && !archive.active) setFocus(undefined);
 });
 window.addEventListener('pagehide', () => {
+  pageActive = false;
+  endFullscreenReview();
   focusRequest?.abort();
   for (const camera of devices.values()) {
     camera.controlOpening?.abort();
     releaseControl(camera);
   }
-  pageActive = false;
   if (allStreams?.remaining.size) allStreams.cancelled = true;
   clearTimeout(hiddenTimer);
   clearTimeout(catalogRetry);
@@ -1719,6 +1851,6 @@ window.addEventListener('pagehide', () => {
 });
 window.addEventListener('pageshow', event => {
   pageActive = true;
-  if (event.persisted) syncVisibility();
+  if (event.persisted) { syncFullscreenReview(); syncVisibility(); }
 });
 void refreshCatalog();

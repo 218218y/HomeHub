@@ -1,30 +1,35 @@
 // Presentation only: never recreates the video or changes the playback session.
-export function archivePresentation(workspace, { initiallyActive = true } = {}) {
+export function archivePresentation(workspace, { initiallyActive = true, externalFullscreen } = {}) {
   const screen = workspace.querySelector('.archive-screen');
   const overlay = workspace.querySelector('.archive-overlay');
   const video = screen.querySelector('video');
   const fullscreenButton = screen.querySelector('.archive-fullscreen');
-  const timePreview = screen.querySelector('.archive-time-preview');
+  const timePreview = workspace.querySelector('.archive-time-preview');
   const pressed = new Set();
-  let idleTimer, fallbackFullscreen = false, active = initiallyActive, generation = 0;
-  const inFullscreen = () => document.fullscreenElement === workspace || fallbackFullscreen;
+  let idleTimer, fallbackFullscreen = false, active = false, generation = 0, listeners;
+  const host = externalFullscreen?.host ?? workspace;
+  const inFullscreen = () => externalFullscreen?.active() ?? (document.fullscreenElement === workspace || fallbackFullscreen);
 
   function revealControls() {
     if (!active) return;
-    workspace.classList.remove('archive-idle');
+    host.classList.remove('archive-idle');
     clearTimeout(idleTimer);
     idleTimer = setTimeout(hideControls, 3200);
   }
   function hideControls() {
-    if (!active || video.hidden || pressed.size || !timePreview.hidden || workspace.querySelector(':focus-visible') ||
+    if (!active || !inFullscreen() || (!externalFullscreen && video.hidden) || pressed.size ||
+        !timePreview.hidden || host.querySelector(':focus-visible') ||
+        overlay.querySelector('.archive-gap-next:not([hidden]), .archive-player-status:not(:empty), .archive-navigation-status[data-important]') ||
         (document.activeElement instanceof HTMLSelectElement && overlay.contains(document.activeElement))) return;
-    workspace.classList.add('archive-idle');
+    host.classList.add('archive-idle');
   }
   function fullscreenState() {
     const full = inFullscreen();
-    fullscreenButton.setAttribute('aria-label', full ? 'צא ממסך מלא' : 'מסך מלא');
-    fullscreenButton.title = fullscreenButton.getAttribute('aria-label');
-    fullscreenButton.querySelector('use').setAttribute('href', '/assets/icons.svg#' + (full ? 'fullscreen-exit' : 'fullscreen'));
+    if (fullscreenButton) {
+      fullscreenButton.setAttribute('aria-label', full ? 'צא ממסך מלא' : 'מסך מלא');
+      fullscreenButton.title = fullscreenButton.getAttribute('aria-label');
+      fullscreenButton.querySelector('use').setAttribute('href', '/assets/icons.svg#' + (full ? 'fullscreen-exit' : 'fullscreen'));
+    }
     revealControls();
   }
   function clearFallback() {
@@ -53,40 +58,57 @@ export function archivePresentation(workspace, { initiallyActive = true } = {}) 
       fullscreenState();
     }
   }
-  fullscreenButton.addEventListener('click', () => void toggleFullscreen());
-  screen.addEventListener('dblclick', event => {
+  fullscreenButton?.addEventListener('click', () => void toggleFullscreen());
+  if (!externalFullscreen) screen.addEventListener('dblclick', event => {
     if (!event.target.closest('button')) { event.preventDefault(); void toggleFullscreen(); }
   });
-  document.addEventListener('fullscreenchange', fullscreenState);
-  document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && fallbackFullscreen) { event.preventDefault(); void toggleFullscreen(); }
-  });
-  workspace.addEventListener('pointermove', event => {
-    const bounds = workspace.getBoundingClientRect();
-    if (!inFullscreen() || event.clientY >= bounds.bottom - Math.max(100, overlay.offsetHeight + 20) ||
-        event.clientY < bounds.top + 80 || pressed.size) revealControls();
-  });
-  workspace.addEventListener('pointerdown', event => { if (active) { pressed.add(event.pointerId); revealControls(); } });
-  for (const name of ['pointerup', 'pointercancel']) window.addEventListener(name, event => {
-    if (pressed.delete(event.pointerId)) revealControls();
-  });
-  window.addEventListener('blur', () => { pressed.clear(); revealControls(); });
-  workspace.addEventListener('focusin', revealControls);
-  workspace.addEventListener('focusout', revealControls);
-  workspace.addEventListener('wheel', revealControls, { passive: true });
-  new MutationObserver(revealControls).observe(video, { attributes: true, attributeFilter: ['hidden'] });
+  const observer = new MutationObserver(revealControls);
+  function open() {
+    if (active) return;
+    active = true;
+    listeners = new AbortController();
+    const { signal } = listeners;
+    document.addEventListener('fullscreenchange', fullscreenState, { signal });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && fallbackFullscreen) { event.preventDefault(); void toggleFullscreen(); }
+    }, { signal });
+    host.addEventListener('pointermove', revealControls, { signal });
+    host.addEventListener('pointerdown', event => {
+      if (event.pointerType === 'touch' && host.classList.contains('archive-idle')) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      pressed.add(event.pointerId);
+      revealControls();
+    }, { signal, capture: true });
+    for (const name of ['pointerup', 'pointercancel']) window.addEventListener(name, event => {
+      if (pressed.delete(event.pointerId)) revealControls();
+    }, { signal });
+    window.addEventListener('blur', () => { pressed.clear(); revealControls(); }, { signal });
+    host.addEventListener('focusin', revealControls, { signal });
+    host.addEventListener('focusout', revealControls, { signal });
+    host.addEventListener('wheel', revealControls, { passive: true, signal });
+    observer.observe(video, { attributes: true, attributeFilter: ['hidden'] });
+    for (const status of overlay.querySelectorAll('.archive-player-status, .archive-navigation-status, .archive-download-status')) {
+      observer.observe(status, { childList: true, characterData: true, subtree: true });
+    }
+    fullscreenState();
+  }
+  if (initiallyActive) open();
 
   return {
     get fullscreen() { return inFullscreen(); },
-    open() { active = true; fullscreenState(); },
+    open,
     close() {
       active = false;
       generation++;
+      listeners?.abort();
+      observer.disconnect();
       clearTimeout(idleTimer);
       pressed.clear();
-      workspace.classList.remove('archive-idle');
+      host.classList.remove('archive-idle');
       if (fallbackFullscreen) clearFallback();
-      if (document.fullscreenElement === workspace) void document.exitFullscreen().catch(() => {});
+      if (!externalFullscreen && document.fullscreenElement === workspace) void document.exitFullscreen().catch(() => {});
       fullscreenState();
     },
     preview(at, format) {

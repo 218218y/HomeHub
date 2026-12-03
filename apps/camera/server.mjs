@@ -45,6 +45,8 @@ const assets = new Map([
   ['/assets/camera-tools.js', ['camera-tools.js', 'text/javascript']],
   ['/assets/live-talk.js', ['live-talk.js', 'text/javascript']],
   ['/assets/talk-capture.js', ['talk-capture.js', 'text/javascript']],
+  ['/assets/archive-controller.js', ['archive-controller.js', 'text/javascript']],
+  ['/assets/archive-export.js', ['archive-export.js', 'text/javascript']],
   ['/assets/archive-native.js', ['archive-native.js', 'text/javascript']],
   ['/assets/recording-player.js', ['recording-player.js', 'text/javascript']],
   ['/assets/archive-presentation.js', ['archive-presentation.js', 'text/javascript']],

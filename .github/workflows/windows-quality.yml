@@ -103,6 +103,14 @@ jobs:
           ./scripts/Test.ps1 -Component camera -ReportPath "${{ runner.temp }}/homehub-camera.json" *>&1 |
             Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-go.log" -Append
           node ./platform/build-evidence.mjs --test-report "${{ runner.temp }}/homehub-camera.json" camera
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Camera recording workspace in Edge
+        env:
+          HOMEHUB_RECORDINGS_FIXTURE: '1'
+        run: |
+          $env:PLAYWRIGHT_PATH = (Resolve-Path 'apps/dreame/node_modules/playwright/index.js').Path
+          $env:BROWSER_PATH = Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.exe'
+          node apps/camera/tests/recordings.cjs
       - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2
         id: mingw
         with:

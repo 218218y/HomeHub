@@ -66,7 +66,7 @@ export function archiveTimeline(container, { onSeek, onDate, onPreview = () => {
   const spans = find('.day-rail-spans');
   const ticks = find('.day-rail-ticks');
   const marker = find('.day-rail-marker');
-  const range = find('input');
+  const range = track.querySelector('input');
   const label = find('.day-rail-clock');
   const pointers = new Map();
   let start, end, from, to, position, day, preview, gesture, wheelTimer, frame;
@@ -239,10 +239,10 @@ export function archiveTimeline(container, { onSeek, onDate, onPreview = () => {
   range.addEventListener('blur', () => { if (!pointers.size && wheelTimer === undefined) clearPreview(); });
   // Support assistive technology that changes the native slider directly.
   range.addEventListener('change', () => { if (!pointers.size) { showPreview(Number(range.value)); clearPreview(true); } });
-  new ResizeObserver(schedulePaint).observe(track);
+  const resize = new ResizeObserver(schedulePaint);
 
   return {
-    hide() { cancelGesture(); container.hidden = true; day = undefined; },
+    hide() { cancelGesture(); resize.disconnect(); container.hidden = true; day = undefined; },
     setDay({ date, days, clips }, at) {
       if (!date) return this.hide();
       const sameDay = day === date && !container.hidden;
@@ -271,6 +271,7 @@ export function archiveTimeline(container, { onSeek, onDate, onPreview = () => {
           return button;
         }));
       }
+      if (container.hidden) resize.observe(track);
       container.hidden = false;
       if (!sameDay) viewport(position, end - start);
       else if (preview === undefined && !pointers.size && (position < from || position >= to)) viewport(position);

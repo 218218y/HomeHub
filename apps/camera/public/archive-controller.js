@@ -1,0 +1,274 @@
+import { catalogNotice, checked, recordingConnection, recordingPlayer } from './recording-player.js';
+import { archiveTimeline, coveringClip, localParts, localSeconds } from './archive-timeline.js';
+import { archivePresentation } from './archive-presentation.js';
+import { archiveExport } from './archive-export.js';
+import { mount } from './runtime.js';
+
+const validTime = at => Number.isFinite(at) && at >= 1 && at <= 0xffffffff;
+const sameClip = (left, right) => left?.start === right?.start && left?.duration === right?.duration;
+
+export function archiveController(workspace, {
+  active = true, externalFullscreen, claim, liveOwner, releaseLive, beforeRead,
+  blocked = () => false, onCatalog = () => {}, onRequest = () => {}, onPosition = () => {},
+  onFrame = () => {}, emptyMessage = 'אין הקלטה בשעה שנבחרה.',
+} = {}) {
+  const element = selector => workspace.querySelector(selector);
+  const status = element('.archive-navigation-status');
+  const gap = element('.archive-gap-next');
+  const screen = element('.archive-screen');
+  const presentation = archivePresentation(workspace, { initiallyActive: active, externalFullscreen });
+  const connection = recordingConnection();
+  let camera, operation, rollover, data, requestedAt, presentedAt, mode = 'continuous', boundedClip;
+  let nextAt, lastBoundary;
+  let revision = 0;
+
+  const rail = archiveTimeline(element('.archive-day-rail'), {
+    onSeek: seek,
+    onPreview: at => presentation.preview(at, value => localParts(value).time),
+    onDate(day, hour) {
+      const at = localSeconds(day, hour);
+      if (at === undefined) {
+        void load({ date: day, cacheOnly: Boolean(beforeRead && screen.hidden) });
+        return;
+      }
+      void seek(at);
+    },
+  });
+
+  const player = recordingPlayer({
+    screen, controls: element('.recording-controls'), status: element('.archive-player-status'),
+    onSeek: at => void seek(at, { clip: boundedClip, force: true }),
+    onFrame,
+    onPosition(at) {
+      presentedAt = at;
+      updateRail(at);
+      exportStrip?.position(at, boundedClip);
+      onPosition(at);
+    },
+    onEnded(end, missingTail) {
+      if (mode !== 'continuous' || end <= requestedAt || end <= (lastBoundary ?? 0)) return false;
+      lastBoundary = end;
+      if (missingTail !== undefined) {
+        offer(end, missingTail);
+        status.dataset.important = '';
+        status.textContent = 'חסר סוף הקטע שהתקבל. אפשר להמשיך להקלטה הבאה.';
+        return false;
+      }
+      void seek(end, { continuing: true, force: true });
+      return true;
+    },
+  });
+
+  const exportStrip = element('.archive-export') && archiveExport(workspace, {
+    play: (clip, at) => void seek(at, { clip }),
+    continuePlayback: () => void seek(player.instant ?? requestedAt),
+    reading: () => player.reading,
+    suspend() {
+      const at = presentedAt ?? requestedAt;
+      const snapshot = { revision, at, clip: boundedClip, intent: player.intent };
+      player.prepareSeek();
+      return () => {
+        if (revision !== snapshot.revision || !validTime(snapshot.at)) return;
+        player.intent = snapshot.intent;
+        void seek(snapshot.at, { clip: snapshot.clip, force: true, preserveExport: true });
+      };
+    },
+  });
+
+  function pathFor(target) { return mount + '/api/devices/' + target.id + '/archive'; }
+
+  function ownerFor(target, replace = false) {
+    if (replace) releaseLive?.(target);
+    return (!replace && liveOwner?.(target)) || (target.features?.direct
+      ? connection.open(target.id, target.features.group, replace) : undefined);
+  }
+
+  async function lookup(target, params, signal, cacheOnly = false) {
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
+    const run = async replace => {
+      deadline.throwIfAborted();
+      if (!cacheOnly) claim?.(target.features?.group);
+      const owner = cacheOnly ? undefined : await ownerFor(target, replace);
+      deadline.throwIfAborted();
+      if (owner) params.set('view', owner);
+      const response = await checked(fetch(pathFor(target) + '?' + params, { signal: deadline }));
+      const result = await response.json();
+      deadline.throwIfAborted();
+      return { result, owner };
+    };
+    try { return await run(false); }
+    catch (error) {
+      if (error.code !== 'sessionExpired' || !target.features?.direct || cacheOnly) throw error;
+      return run(true);
+    }
+  }
+
+  function showCatalog(result, at) {
+    data = result;
+    rail.setDay(result, at);
+    onCatalog(result, at);
+  }
+
+  function updateRail(at) {
+    rail.position(at);
+    const date = localParts(at).date;
+    if (!data || data.date === date || rollover?.date === date) return;
+    rollover?.abort();
+    const request = rollover = Object.assign(new AbortController(), { date });
+    const target = camera;
+    void lookup(target, new URLSearchParams({ cacheOnly: '1', date }), request.signal, true).then(({ result }) => {
+      if (rollover !== request || result.catalogStatus === 'miss' || localParts(presentedAt ?? at).date !== date) return;
+      showCatalog(result, presentedAt ?? at);
+    }).catch(() => {});
+  }
+
+  function offer(at, after) {
+    nextAt = validTime(at) && at > after ? at : undefined;
+    gap.hidden = nextAt === undefined;
+  }
+  gap.addEventListener('click', () => { if (nextAt !== undefined) void seek(nextAt); });
+
+  function begin() {
+    operation?.abort();
+    rollover?.abort();
+    rollover = undefined;
+    gap.hidden = true;
+    nextAt = undefined;
+    delete status.dataset.important;
+    status.textContent = '';
+    return operation = new AbortController();
+  }
+
+  function selectClip(clip, offset, explicit = false) {
+    if (!exportStrip) return;
+    const target = camera;
+    const path = clip && pathFor(target) + '/' + clip.start;
+    exportStrip.select(clip, offset, {
+      explicit, path,
+      owner: replace => {
+        if (camera !== target) throw new DOMException('Camera changed', 'AbortError');
+        return ownerFor(target, replace);
+      },
+    });
+  }
+
+  async function seek(value, { clip, continuing = false, force = false, preserveExport = false } = {}) {
+    const at = clip ? Math.min(Math.round(value * 1000) / 1000, clip.start + clip.duration - 0.15) : Math.floor(value);
+    if (!camera || blocked() || !validTime(at)) return;
+    if (!continuing) {
+      revision++;
+      lastBoundary = undefined;
+    }
+    const target = camera;
+    const previousMode = mode;
+    const previousClip = boundedClip;
+    mode = clip ? 'clip' : 'continuous';
+    boundedClip = clip;
+    requestedAt = at;
+    if (!continuing) onRequest(at);
+    rail.position(at);
+    if (!preserveExport && !continuing) exportStrip?.clearSelection();
+    if (!force && previousMode === mode && (!clip || sameClip(clip, previousClip)) && player.seekBuffered(at)) {
+      gap.hidden = true;
+      delete status.dataset.important;
+      status.textContent = '';
+      selectClip(clip ?? coveringClip(data?.clips ?? [], at), at, Boolean(clip));
+      return;
+    }
+    const request = begin();
+    const { signal } = request;
+    presentedAt = undefined;
+    player.prepareSeek();
+    status.textContent = 'בודק הקלטות בשעה שנבחרה…';
+    try {
+      await beforeRead?.(signal);
+      signal.throwIfAborted();
+      const { result, owner } = await lookup(target, new URLSearchParams({ at: String(Math.floor(at)) }), signal);
+      showCatalog(result, at);
+      // An overlapping entry must not silently replace a specifically selected clip.
+      const match = clip ? result.clips.find(item => sameClip(item, clip)) : result.match;
+      if (!match || at < match.start || at >= match.start + match.duration) {
+        player.reset();
+        selectClip(undefined);
+        offer(result.next?.start, at);
+        status.dataset.important = '';
+        if (result.catalogStatus === 'partial' || result.catalogStatus === 'stale') {
+          status.textContent = 'אין כיסוי מאומת בשעה שנבחרה.';
+        } else if (continuing) {
+          status.textContent = nextAt === undefined ? 'הגעתם לסוף ההקלטות הזמינות.' : 'יש פער עד ההקלטה הבאה.';
+        } else status.textContent = emptyMessage;
+        return;
+      }
+      selectClip(match, at, Boolean(clip));
+      status.textContent = '';
+      const params = new URLSearchParams();
+      if (!clip) params.set('continuous', '1');
+      if (owner) params.set('view', owner);
+      const reopen = target.features?.direct && (async () => {
+        signal.throwIfAborted();
+        const value = await ownerFor(target, true);
+        signal.throwIfAborted();
+        return value;
+      });
+      void player.play(match, pathFor(target) + '/' + match.start + '?' + params, at - match.start, reopen);
+    } catch (error) {
+      if (!signal.aborted) {
+        status.dataset.important = '';
+        status.textContent = error.name === 'TimeoutError' ? 'תם הזמן שהוקצב לחיבור להקלטות. נסו שוב.' : error.message;
+      }
+    }
+  }
+
+  async function load({ date, refresh = false, cacheOnly = false } = {}) {
+    if (!camera || blocked()) return;
+    player.reset();
+    exportStrip?.clearSelection();
+    selectClip(undefined);
+    const request = begin();
+    const { signal } = request;
+    const params = new URLSearchParams();
+    if (date) params.set('date', date);
+    if (refresh) params.set('refresh', '1');
+    if (cacheOnly) params.set('cacheOnly', '1');
+    status.textContent = cacheOnly ? 'בודק זמינות הקלטות…' : 'טוען הקלטות מכרטיס הזיכרון…';
+    try {
+      if (!cacheOnly) await beforeRead?.(signal);
+      signal.throwIfAborted();
+      const { result } = await lookup(camera, params, signal, cacheOnly);
+      showCatalog(result, localParts(requestedAt ?? 1).date === result.date ? requestedAt : undefined);
+      status.textContent = result.catalogStatus === 'miss' ? 'יש לטעון את רשימת ההקלטות מהכרטיס.'
+        : catalogNotice(result) || (!result.clips.length ? 'אין הקלטות זמינות ביום שנבחר.' : '');
+      return result;
+    } catch (error) {
+      if (!signal.aborted) {
+        status.dataset.important = '';
+        status.textContent = error.message;
+      }
+    }
+  }
+
+  function stop({ keepCatalog = false } = {}) {
+    revision++;
+    begin().abort();
+    player.reset();
+    connection.close();
+    claim?.(undefined);
+    exportStrip?.reset();
+    requestedAt = presentedAt = lastBoundary = boundedClip = undefined;
+    mode = 'continuous';
+    if (!keepCatalog) {
+      rail.hide();
+      data = undefined;
+    }
+  }
+
+  return {
+    presentation, seek, load, stop,
+    setCamera(target) { if (camera?.id !== target?.id) { stop(); camera = target; } },
+    selectClip(clip) { selectClip(clip, clip.start, true); },
+    get instant() { return player.instant ?? requestedAt; },
+    get data() { return data; },
+    set sound(value) { player.sound = value; },
+    get sound() { return player.sound; },
+  };
+}

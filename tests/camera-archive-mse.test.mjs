@@ -46,9 +46,10 @@ function frame(kind, body = Buffer.alloc(0)) {
 }
 
 const markup = '<div id="screen"><video muted playsinline hidden></video><div class="archive-placeholder"><p>בחרו הקלטה</p></div></div>' +
-  '<div id="controls"><input type="range"><span class="recording-elapsed"></span><span class="recording-total"></span>' +
+  '<div id="controls"><input class="recording-volume" type="range"><select class="recording-speed">' +
+  '<option value="0.5">0.5</option><option value="1" selected>1</option><option value="4">4</option><option value="16">16</option></select>' +
   '<button class="recording-play"><svg><use></use></svg></button><button class="recording-audio"><svg><use></use></svg></button></div>' +
-  '<p id="status"></p><button id="download"><span></span></button><p id="downloadStatus"></p>';
+  '<p id="status"></p>';
 const bootstrap = String.raw`
 import { recordingPlayer } from '/recording-player.js';
 window.homehubArchiveDiagnostics = true;
@@ -58,8 +59,7 @@ window.ends = [];
 window.positions = [];
 window.player = recordingPlayer({
   screen: document.querySelector('#screen'), controls: document.querySelector('#controls'),
-  status: document.querySelector('#status'), download: document.querySelector('#download'),
-  downloadStatus: document.querySelector('#downloadStatus'),
+  status: document.querySelector('#status'),
   onPosition: value => window.positions.push(value),
   onSeek: value => { window.seekedTo = value; },
   onEnded: end => window.ends.push(end) && false,

@@ -145,7 +145,7 @@ export function bindLiveTalk(camera, status, listen, reconnect) {
     }
     const { lease, generation, view, player } = expected;
     stopping = { lease, generation, view, player, attempts: 0, message: text };
-    void confirmStop(stopping);
+    stopping.confirmed = confirmStop(stopping);
   }
   const loseFocus = () => stop();
   const hidden = () => { if (document.hidden) stop(); };
@@ -235,14 +235,18 @@ export function bindLiveTalk(camera, status, listen, reconnect) {
 
   button.addEventListener('click', () => {
     if (current) stop();
-    else if (stopping?.phase === 'retry') void confirmStop(stopping);
+    else if (stopping?.phase === 'retry') stopping.confirmed = confirmStop(stopping);
     else if (stopping?.phase === 'reconnect') reconnect();
     else void start();
   });
   button.addEventListener('keydown', event => {
     if (event.key === 'Enter' && event.repeat) event.preventDefault();
   });
-  return { stop, playing(player) {
+  return { stop, async stopAndConfirm() {
+    stop();
+    await stopping?.confirmed;
+    return !stopping;
+  }, playing(player) {
     // The server cannot open a new native player until the old worker releases its lease.
     if (stopping && player && player !== stopping.player) clearStop('חיבור המצלמה חודש. אפשר לפתוח דיבור מחדש.');
   }, metrics() {
