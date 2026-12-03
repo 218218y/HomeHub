@@ -39,7 +39,7 @@ export function createSharedLive(open, empty) {
         }
         try {
           watcher.live(kind, bytes);
-          if (kind === 'F') {
+          if (!watcher.ready && kind === 'M' && bytes.toString('ascii', 4, 8) === 'moof') {
             watcher.ready = true;
             clearTimeout(watcher.timer);
           }
@@ -66,12 +66,12 @@ export function createSharedLive(open, empty) {
     pipe.command('attach', { lens: watcher.lens }, watcher.id);
   }
 
-  function watch(target, owner, signal, live) {
+  function watch(target, owner, signal, live, tab) {
     if (stopped || controller.signal.aborted) throw stopped ?? new DeviceError('cameraBusy', 409);
     if (watchers.has(target.lens)) throw new DeviceError('cameraInUse', 409);
     signal.throwIfAborted();
     const { promise, resolve, reject } = Promise.withResolvers();
-    const watcher = { id: ++sequence, lens: target.lens, owner, signal, live, finish(error) {
+    const watcher = { id: ++sequence, lens: target.lens, owner, tab, signal, live, finish(error) {
       if (!watchers.delete(target.lens)) return;
       clearTimeout(watcher.timer);
       signal.removeEventListener('abort', abort);
@@ -112,5 +112,6 @@ export function createSharedLive(open, empty) {
     return promise;
   }
 
-  return { watch, step, closed, get stopping() { return controller.signal.aborted; } };
+  return { watch, step, closed, get stopping() { return controller.signal.aborted; },
+    ownedByTab: tab => watchers.size > 0 && [...watchers.values()].every(watcher => watcher.tab === tab) };
 }

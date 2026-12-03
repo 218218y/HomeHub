@@ -322,8 +322,10 @@ server.on('upgrade', async (req, socket, head) => {
   if (preflight) return socket.destroy();
   let upstream;
   let peer;
+  const disconnect = new AbortController();
   socket.on('error', () => socket.destroy());
   socket.on('close', () => {
+    disconnect.abort();
     upstream?.destroy();
     peer?.destroy();
   });
@@ -331,10 +333,12 @@ server.on('upgrade', async (req, socket, head) => {
   if (!req.url?.startsWith('/stream?')) return rejectUpgrade(socket, '400 Bad Request');
   const url = new URL(req.url, origin);
   const id = url.searchParams.get('id');
+  const tab = url.searchParams.get('tab');
   if (req.method !== 'GET' || url.pathname !== '/stream' || !/^[0-9a-f]{24}$/.test(id ?? '') ||
       req.headers.upgrade?.toLowerCase() !== 'websocket' ||
       req.headers['sec-websocket-version'] !== '13' ||
-      !/^[A-Za-z0-9+/]{22}==$/.test(req.headers['sec-websocket-key'] ?? '')) {
+      !/^[A-Za-z0-9+/]{22}==$/.test(req.headers['sec-websocket-key'] ?? '') ||
+      (tab !== null && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(tab))) {
     return rejectUpgrade(socket, '400 Bad Request');
   }
 
@@ -345,17 +349,15 @@ server.on('upgrade', async (req, socket, head) => {
     if (url.searchParams.get('engine') !== 'xiaomi' || !/^[a-f0-9-]{36}$/.test(owner ?? '') ||
         (ticket !== null && !/^[a-f0-9]{48}$/.test(ticket)) ||
         (dual !== null && dual !== '1') ||
-        [...url.searchParams.keys()].some(name => !['id', 'engine', 'view', 'control', 'dual'].includes(name) || url.searchParams.getAll(name).length !== 1)) {
+        [...url.searchParams.keys()].some(name => !['id', 'engine', 'view', 'control', 'dual', 'tab'].includes(name) || url.searchParams.getAll(name).length !== 1)) {
       return rejectUpgrade(socket, '400 Bad Request');
     }
     await serveLiveSocket(socket, head, req.headers['sec-websocket-key'],
-      (signal, onLive) => deviceService.streamLive(id, owner, signal, onLive, ticket, dual === '1'));
+      (signal, onLive) => deviceService.streamLive(id, owner, signal, onLive, ticket, dual === '1', tab));
     return;
   }
 
-  const tab = url.searchParams.get('tab');
-  if ((tab !== null && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(tab)) ||
-      [...url.searchParams.keys()].some(name => !['id', 'tab'].includes(name) || url.searchParams.getAll(name).length !== 1)) {
+  if ([...url.searchParams.keys()].some(name => !['id', 'tab'].includes(name) || url.searchParams.getAll(name).length !== 1)) {
     return rejectUpgrade(socket, '400 Bad Request');
   }
   let channel;
@@ -368,7 +370,7 @@ server.on('upgrade', async (req, socket, head) => {
   if (!channel.stream) return rejectUpgrade(socket, '503 Service Unavailable');
   if (socket.destroyed) return;
   let release;
-  try { release = await deviceService.holdLive(channel.name, tab, () => socket.destroy()); }
+  try { release = await deviceService.holdLive(channel.name, tab, () => socket.destroy(), disconnect.signal); }
   catch { return rejectUpgrade(socket, '503 Service Unavailable'); }
   if (!release) return rejectUpgrade(socket, '409 Conflict');
   if (socket.destroyed) { release(); return; }

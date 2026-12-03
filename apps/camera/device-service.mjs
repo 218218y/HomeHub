@@ -19,6 +19,7 @@ import { DeviceError, mediaQueueLimit, videoType } from './device-protocol.mts';
 const directions = new Set(['up', 'down', 'left', 'right']);
 const viewId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const groupKey = randomBytes(32);
+const nativeReleaseMs = 2800;
 
 function nativeWindowAuthorized(header) {
   const token = process.env.CAMERA_ARCHIVE_LONG_NATIVE_TOKEN;
@@ -34,6 +35,19 @@ function targetFor(source) {
     group: createHmac('sha256', groupKey).update(did).digest('hex').slice(0, 24),
     direct: supportsDirect(source),
   };
+}
+
+export async function waitForNativeRelease(active, sameLiveTab, signal) {
+  signal.throwIfAborted();
+  if (!active) return true;
+  if (!sameLiveTab) return false;
+  const budget = AbortSignal.any([signal, AbortSignal.timeout(nativeReleaseMs)]);
+  const { promise, resolve } = Promise.withResolvers();
+  const expire = () => resolve(false);
+  budget.addEventListener('abort', expire, { once: true });
+  try {
+    return await Promise.race([active.released.then(() => !budget.aborted), promise]);
+  } finally { budget.removeEventListener('abort', expire); }
 }
 
 // Older verified device binaries used a single live/SD model allowlist.
@@ -69,6 +83,8 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
   }
   const motorTimes = new Map();
   const recentErrors = [];
+  const traceHandoffs = process.env.CAMERA_HANDOFF_DIAGNOSTICS === '1';
+  const handoffs = [];
   const addressAttempts = new Map();
   const addressProjection = new Map();
   const recovery = addressRecovery(dataDirectory);
@@ -77,6 +93,17 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
   const indexes = recordingCatalog();
   const archives = archiveQueue();
   const files = archiveFiles(fileURLToPath(new URL('archive-cache/', dataDirectory)));
+
+  function beginHandoff(target, direction) {
+    if (!traceHandoffs || target.model !== 'mxiang.camera.c500os') return undefined;
+    const now = performance.now();
+    const flow = { correlation: randomBytes(8).toString('hex'), direction, events: [] };
+    handoffs.push(flow);
+    if (handoffs.length > 20) handoffs.shift();
+    return (stage, counts) => {
+      if (flow.events.length < 16) flow.events.push({ stage, elapsedMs: Math.round(performance.now() - now), ...counts });
+    };
+  }
 
   async function streams() {
     const state = await readEngineStreams();
@@ -141,13 +168,23 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     }
   }
 
-  async function startSession(target, configured, id, owner, signal, review, onLive, onReady, ticket) {
-    await exclusive(target, signal, async () => {
-      await waitCamera(target.did, configured, signal);
+  async function startSession(target, configured, id, owner, signal, review, onLive, onReady, { ticket, tab } = {}) {
+    await exclusive(target, signal, async trace => {
+      await waitCamera(target.did, configured, signal, trace);
       signal.throwIfAborted();
       const talk = !review && talkTrial(id, target);
+      let seenMedia = false;
+      const observe = trace && onLive ? (kind, bytes) => {
+        if (kind === 'F') trace('nativeFormat');
+        if (!seenMedia && kind === 'M' && bytes.toString('ascii', 4, 8) === 'moof') {
+          seenMedia = true;
+          trace('nativeFragment');
+        }
+        return onLive(kind, bytes);
+      } : onLive;
       const session = bindDeviceSession(await startTool(target, 'session', { review, ...(talk && { talk }) }, signal),
-        { signal, review, onLive });
+        { signal, review, onLive: observe });
+      trace?.('nativeWorkerStarted');
       Object.assign(session, { id, owner, talk });
       sessions.set(target.group, session);
       try {
@@ -159,13 +196,14 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       } finally {
         await session.stop();
         sessions.delete(target.group);
+        trace?.('nativeWorkerReleased');
       }
-    }, { owner, review, ticket, id });
+    }, { owner, review, ticket, id, tab });
   }
 
   async function exclusive(target, signal, task, session) {
     const started = Date.now();
-    const deadline = started + 2800;
+    const deadline = started + nativeReleaseMs;
     let other;
     while ((other = busy.get(target.group))) {
       let until = deadline;
@@ -187,13 +225,20 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     const reservation = controls.get(target.group);
     if (reservation || session?.ticket) {
       if (!reservation || reservation.ticket !== session?.ticket || reservation.owner !== session.owner ||
-          reservation.id !== session.id || session.review) throw new DeviceError('cameraInUse', 409);
+          reservation.id !== session.id || (session.tab && reservation.tab !== session.tab) ||
+          session.review) throw new DeviceError('cameraInUse', 409);
       clearTimeout(reservation.timer);
       controls.delete(target.group);
+      reservation.trace?.('ticketConsumed');
     }
     const { resolve, promise: released } = Promise.withResolvers();
     busy.set(target.group, { session, signal, released });
-    try { return await task(); }
+    try { return await task(reservation?.trace); }
+    catch (error) {
+      const code = error instanceof DeviceError && /^[A-Za-z]{1,32}$/.test(error.message) ? error.message : 'cameraUnavailable';
+      reservation?.trace?.(signal.aborted ? 'cancelled' : 'nativeOpenOrStreamFailed', { code });
+      throw error;
+    }
     finally {
       busy.delete(target.group);
       resolve();
@@ -232,13 +277,31 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       ? new DeviceError('addressRecoveryPending', 503) : new DeviceError('addressLookupFailed');
   }
 
-  async function holdLive(name, tab, close) {
+  async function holdLive(name, tab, close, signal) {
     const { sources: configured, issue } = await cameraInventory();
     const source = configured.get(name);
     const target = targetFor(source);
-    if (target && (busy.has(target.group) || controls.has(target.group))) return null;
+    let trace;
+    if (target) {
+      if (controls.has(target.group)) return null;
+      const native = busy.get(target.group);
+      const group = shared.get(target.group);
+      const sameLiveTab = Boolean(tab && !native?.session?.review &&
+        (native?.session?.tab === tab || group?.ownedByTab(tab)));
+      if (native) {
+        trace = beginHandoff(target, 'xiaomiToGo2rtc');
+        trace?.('nativeReleaseRequested');
+        if (!await waitForNativeRelease(native, sameLiveTab || group?.stopping, signal)) {
+          trace?.(signal.aborted ? 'cancelled' : 'nativeReleaseUnconfirmed');
+          return null;
+        }
+        trace?.('nativeReleased');
+      }
+    }
+    signal.throwIfAborted();
     const host = source?.singleSource && await addresses.get(source);
     if (target && !addressProjection.has(target.group) && !await settleAddress(target, configured)) throw new DeviceError('addressRecoveryPending', 503);
+    signal.throwIfAborted();
     if (target ? busy.has(target.group) || controls.has(target.group) : issue && (busy.size > 0 || controls.size > 0)) return null;
     const lease = Symbol();
     live.set(lease, { name, did: target?.did, tab, close });
@@ -255,6 +318,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         }
         await update;
       }
+      trace?.('go2rtcProxyLeaseGranted');
       return release;
     } catch (error) {
       release();
@@ -274,15 +338,19 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     const viewers = [...live.values()].filter(item => (item.did ?? configured.get(item.name)?.did) === target.did);
     if (viewers.some(item => item.tab !== tab)) throw new DeviceError('cameraInUse', 409);
     const ticket = randomBytes(24).toString('hex');
-    const entry = { ticket, owner, tab, id, timer: setTimeout(() => {
-      if (controls.get(target.group) === entry) controls.delete(target.group);
+    const trace = beginHandoff(target, 'go2rtcToXiaomi');
+    trace?.('ticketIssued', { viewers: viewers.length });
+    const entry = { ticket, owner, tab, id, trace, timer: setTimeout(() => {
+      if (controls.get(target.group) !== entry) return;
+      controls.delete(target.group);
+      trace?.('ticketExpired');
     }, 8000).unref() };
     controls.set(target.group, entry);
     for (const item of viewers) item.close();
     return ticket;
   }
 
-  async function waitCamera(did, configured, signal) {
+  async function waitCamera(did, configured, signal, trace) {
     const wait = AbortSignal.any([signal, AbortSignal.timeout(2300)]);
     const deadline = performance.now() + 2300;
     try {
@@ -292,7 +360,10 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         const active = liveFor(did, configured) || Object.entries(state ?? {}).some(([name, stream]) =>
           configured.get(name)?.did === did && (stream.consumers?.length ||
             stream.producers?.some(producer => Object.keys(producer).some(key => key !== 'url'))));
-        if (!active) return;
+        if (!active) {
+          trace?.('engineOwnershipReleased', { producers: 0, consumers: 0 });
+          return;
+        }
         const remaining = deadline - performance.now();
         if (remaining <= 0) throw new DeviceError('cameraInUse', 409);
         await delay(Math.min(230, remaining), undefined, { signal: wait });
@@ -314,7 +385,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       pair.some(([, item]) => item.lens === '1');
   }
 
-  async function sharedStream(target, configured, owner, signal, onLive) {
+  async function sharedStream(target, configured, owner, tab, signal, onLive) {
     let group = shared.get(target.group);
     if (group?.stopping) {
       await group.closed;
@@ -337,7 +408,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       group.physicalHost = target.connect || target.host;
       shared.set(target.group, group);
     }
-    return group.watch(target, owner, signal, onLive);
+    return group.watch(target, owner, signal, onLive, tab);
   }
 
   async function prepareTarget(target, configured) {
@@ -444,6 +515,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
           if (entry && entry.id === id && entry.tab === tab && entry.owner === owner && entry.ticket === release) {
             clearTimeout(entry.timer);
             controls.delete(target.group);
+            entry.trace?.('ticketCancelled');
           }
           json({});
           return true;
@@ -706,7 +778,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     }
     return true;
   }
-  async function streamLive(id, owner, signal, onLive, ticket, dual) {
+  async function streamLive(id, owner, signal, onLive, ticket, dual, tab) {
     try {
       const { sources: configured, issue } = await cameraInventory();
       if (issue === 'unverifiedBuild') throw new DeviceError(issue, 503);
@@ -717,8 +789,8 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       signal.throwIfAborted();
       if (dual) {
         if (ticket || !sharedPair(configured, target)) throw new DeviceError('unsupported', 404);
-        await sharedStream(target, configured, owner, signal, onLive);
-      } else await startSession(target, configured, id, owner, signal, false, onLive, undefined, ticket);
+        await sharedStream(target, configured, owner, tab, signal, onLive);
+      } else await startSession(target, configured, id, owner, signal, false, onLive, undefined, { ticket, tab });
     } catch (error) {
       rememberError(error, signal);
       throw error;
@@ -750,6 +822,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       liveClients: live.size,
       recentSignInFailure: recentErrors.findLast(error => error.code === 'profileSignIn')?.at ?? null,
       recentErrors: [...recentErrors],
+      ...(traceHandoffs && { handoffs }),
     };
   }
 
