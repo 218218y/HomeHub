@@ -271,6 +271,25 @@ test('a bounded scan is sampled playback and cannot authorize continuation', () 
     window), 'invalid-coverage');
 });
 
+test('a scan map preserves each already skipped interval across later GOPs', () => {
+  const spans = [
+    { sourceMs: 10, presentationMs: 10 },
+    { sourceMs: 35000, presentationMs: 15000 },
+    { sourceMs: 45000, presentationMs: 25000 },
+    { sourceMs: 55000, presentationMs: 30000 },
+  ];
+  const window = { ...sampleWindow, scan: 4 };
+  const outcome = points => ({ terminal: 'complete', next: null, receipt: completeReceipt({ speed: 4,
+    scan: { version: 1, requestedSpeed: 4, pacing: 'source-gop', audio: 'muted',
+      firstSourceMs: 10, lastSourceMs: 59970, skippedSourceMs: 25000, spans: points,
+      stop: 'verified-window-boundary', observedMs: 62000 } }) });
+  assert.equal(sourceCompletion(outcome(spans), window), 'source-scan-ended');
+  // The middle span restores 5s of skipped time while retaining the same final skip count.
+  const backwards = [spans[0], spans[1], { sourceMs: 45000, presentationMs: 30000 },
+    { sourceMs: 56000, presentationMs: 31000 }];
+  assert.equal(sourceCompletion(outcome(backwards), window), 'invalid-coverage');
+});
+
 test('renderer budget, truncated reads, and verified draining have distinct outcomes', () => {
   const renderer = { endedBy: 'player-ended', picturesDisplayed: 32 };
   const delivery = { source: 'source-complete', outputFinished: true };

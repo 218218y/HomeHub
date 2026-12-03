@@ -222,7 +222,8 @@ function scanReceipt(report, duration) {
     const entry = safeNumbers(point, ['sourceMs', 'presentationMs']);
     const previous = spans.at(-1);
     if (!entry || entry.sourceMs > nums.lastSourceMs || entry.presentationMs > entry.sourceMs || (previous
-      ? entry.sourceMs <= previous.sourceMs || entry.presentationMs <= previous.presentationMs
+      ? entry.sourceMs <= previous.sourceMs || entry.presentationMs <= previous.presentationMs ||
+        entry.presentationMs - previous.presentationMs > entry.sourceMs - previous.sourceMs
       : entry.sourceMs !== nums.firstSourceMs || entry.presentationMs !== nums.firstSourceMs)) return null;
     spans.push(entry);
   }
