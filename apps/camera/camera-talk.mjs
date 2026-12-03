@@ -9,10 +9,11 @@ export function talkTrial(id, target, selection = process.env.CAMERA_TALK_TRIAL)
 }
 
 export async function talkCommand(session, id, value, signal) {
-  const { action, view, lease, packets } = value ?? {};
+  const { action, view, lease, generation, packets } = value ?? {};
   if (!Object.hasOwn(commands, action) || typeof view !== 'string' || !uuid.test(view) ||
       typeof lease !== 'string' || !uuid.test(lease) ||
-      Object.keys(value).some(key => !['action', 'view', 'lease', 'packets'].includes(key))) {
+      !Number.isSafeInteger(generation) || generation < 1 ||
+      Object.keys(value).some(key => !['action', 'view', 'lease', 'generation', 'packets'].includes(key))) {
     throw new DeviceError('invalidRequest', 400);
   }
   if (action === 'frames' ? !Array.isArray(packets) || packets.length < 1 || packets.length > 4 ||
@@ -23,11 +24,48 @@ export async function talkCommand(session, id, value, signal) {
   if (session?.id !== id || session.owner !== view || !session.talk || session.closing) {
     throw new DeviceError('sessionExpired', 410);
   }
-  if (action === 'frames' && session.talkFramePending) throw new DeviceError('cameraBusy', 409);
-  if (action === 'frames') session.talkFramePending = true;
+  let turn = session.talkTurn;
+  const newTurn = !turn || turn.generation < generation;
+  if (newTurn) {
+    if (action === 'frames') throw new DeviceError('sessionExpired', 410);
+    if (turn && turn.state !== 'stopped') throw new DeviceError('cameraBusy', 409);
+    turn = session.talkTurn = { lease, generation, state: 'opening' };
+  } else if (turn.generation !== generation || turn.lease !== lease) {
+    throw new DeviceError('sessionExpired', 410);
+  }
+  if (action === 'start') {
+    // A stop can arrive first if the browser cancels an in-flight start.
+    if (!newTurn) throw new DeviceError('sessionExpired', 410);
+    try {
+      const result = await session.command(commands.start, { talkLease: lease }, signal);
+      if (turn.state !== 'opening') throw new DeviceError('sessionExpired', 410);
+      turn.state = 'open';
+      return result;
+    } finally {
+      if (turn.state === 'opening') turn.state = 'unconfirmed';
+    }
+  }
+  if (action === 'stop') {
+    if (turn.state === 'stopped') return { accepted: true };
+    if (turn.state === 'stopping') return turn.stop;
+    turn.state = 'stopping';
+    turn.stop = (async () => {
+      try {
+        const result = await session.command(commands.stop, { talkLease: lease }, signal);
+        turn.state = 'stopped';
+        return result;
+      } finally {
+        if (turn.state === 'stopping') turn.state = 'unconfirmed';
+      }
+    })();
+    return turn.stop;
+  }
+  if (turn.state !== 'open') throw new DeviceError('sessionExpired', 410);
+  if (turn.sending) throw new DeviceError('cameraBusy', 409);
+  turn.sending = true;
   try {
-    return await session.command(commands[action], { talkLease: lease, ...(packets && { talkFrames: packets }) }, signal);
+    return await session.command(commands.frames, { talkLease: lease, talkFrames: packets }, signal);
   } finally {
-    if (action === 'frames') session.talkFramePending = false;
+    turn.sending = false;
   }
 }
