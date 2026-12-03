@@ -544,7 +544,7 @@ func (r *sessionRecording) accept(out mediaOutput, frame *stream.Frame) (boundar
 		if r.mux.fast.rate > 1 {
 			return false
 		}
-		if r.mux.nativeWindow && len(r.following) != 0 && r.native.stageAudio(frame, r.following[0].Start*1000) {
+		if r.stageNativeAudio(frame) {
 			if r.evidence != nil {
 				r.evidence.AudioStaging++
 			}
@@ -572,6 +572,9 @@ func (r *sessionRecording) accept(out mediaOutput, frame *stream.Frame) (boundar
 		}
 		if r.clock.started && pts >= 0 && pts < r.clock.length {
 			r.audioSeen = r.audioSeen || len(frame.Data) > 0
+			if r.nativePCMATrack(frame) {
+				r.native.audioWire = positionOf(frame)
+			}
 			if r.mux.source != nil && frame.PTS < epochMillis {
 				r.mux.source.audioDrops++
 				return false
@@ -634,10 +637,7 @@ func (r *sessionRecording) accept(out mediaOutput, frame *stream.Frame) (boundar
 			if category == "" {
 				pts, belongs = next, true
 				if r.mux.nativeWindow {
-					pending := r.native.takeAudio()
-					for _, audio := range pending {
-						r.accept(out, audio)
-					}
+					r.flushNativeAudio(out, frame.PTS)
 				}
 			} else {
 				if category == "unattributed" {

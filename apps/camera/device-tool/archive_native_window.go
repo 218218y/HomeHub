@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"time"
 
+	"github.com/AlexxIT/go2rtc/pkg/core"
 	"github.com/AlexxIT/go2rtc/pkg/h265"
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/recordings"
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/stream"
@@ -27,12 +28,21 @@ func planNativeArchiveWindow(cmd sessionCommand, now time.Time) []recordings.Cli
 }
 
 type nativeArchiveWindow struct {
-	following  []recordings.Clip
-	audio      []*stream.Frame
-	audioBytes int
-	drops      archiveAudioStageDrops
-	long       bool
+	following       []recordings.Clip
+	audio           []*stream.Frame
+	audioBytes      int
+	audioWire       videoCursor
+	stagedAudioWire videoCursor
+	drops           archiveAudioStageDrops
+	long            bool
 }
+
+const (
+	nativeAudioPrefixMs = 500
+	nativePCMARate      = 8000
+	nativePCMASamples   = 320
+	nativePCMAPacketMs  = nativePCMASamples * 1000 / nativePCMARate
+)
 
 func (n *nativeArchiveWindow) activate(r *sessionRecording, keyPTS int64) {
 	if len(n.following) == 0 {
@@ -74,22 +84,96 @@ func (n *nativeArchiveWindow) droppedAudio() *archiveAudioStageDrops {
 // At a proven border audio may lead the picture. Keep only the next clip's
 // short prefix until a video frame confirms that the reader actually advanced.
 func (n *nativeArchiveWindow) stageAudio(frame *stream.Frame, nextMs int64) bool {
-	if frame.PTS < nextMs || frame.PTS >= nextMs+500 {
+	if frame.PTS < nextMs || frame.PTS >= nextMs+nativeAudioPrefixMs {
 		return false
 	}
+	n.holdAudio(frame)
+	return true
+}
+
+func (n *nativeArchiveWindow) holdAudio(frame *stream.Frame) {
 	if len(n.audio) < 16 && len(frame.Data) <= 64*1024-n.audioBytes {
-		n.audio = append(n.audio, frame)
+		n.audio = append(n.audio, archiveRetainFrame(frame))
 		n.audioBytes += len(frame.Data)
 	} else {
 		n.drops.OverflowPackets++
 		n.drops.OverflowSamples += uint64(archiveAudioSamples(frame))
 	}
+}
+
+func nativePCMAFrame(frame *stream.Frame) bool {
+	return frame.PTS >= epochMillis && frame.Codec == stream.CodecPCMA && frame.SampleRate == nativePCMARate &&
+		len(frame.Data) == nativePCMASamples
+}
+
+func (r *sessionRecording) nativePCMATrack(frame *stream.Frame) bool {
+	return r.mux.nativeWindow && r.mux.videoFormat == stream.CodecH265 && r.mux.source != nil &&
+		r.mux.source.absolute && r.mux.source.normalizeFLAC && r.mux.audioCodec != nil &&
+		r.mux.audioCodec.Name == core.CodecFLAC && r.mux.audioFormat == stream.CodecPCMA &&
+		r.mux.audioCodec.ClockRate == nativePCMARate && nativePCMAFrame(frame)
+}
+
+// A successor can begin well beyond its indexed start. In the proven HLC7
+// path, retain adjoining audio by catalogue identity and wire sequence while
+// waiting for video to authenticate the handoff. The queue limits still apply.
+func (r *sessionRecording) stageNativeAudio(frame *stream.Frame) bool {
+	if !r.mux.nativeWindow || len(r.following) == 0 {
+		return false
+	}
+	next := r.following[0]
+	start := next.Start * 1000
+	// After an extended prefix has an attributed wire cursor, an older clip
+	// prefix arriving out of order cannot enter that staging queue.
+	if !r.native.stagedAudioWire.valid && r.native.stageAudio(frame, start) {
+		return true
+	}
+	if !r.nativePCMATrack(frame) || start != r.clock.begin+r.clock.length ||
+		frame.PTS < start+nativeAudioPrefixMs || frame.PTS > next.End()*1000-nativePCMAPacketMs {
+		return false
+	}
+	previous := r.native.stagedAudioWire
+	if !previous.valid {
+		previous = r.native.audioWire
+		if len(r.native.audio) != 0 {
+			last := r.native.audio[len(r.native.audio)-1]
+			if !nativePCMAFrame(last) {
+				return false
+			}
+			previous = positionOf(last)
+		}
+	}
+	if !previous.valid || previous.pts < r.clock.begin || frame.Sequence-previous.sequence != 1 || frame.PTS <= previous.pts {
+		return false
+	}
+	// Count overflow even when the last retained packet precedes this one.
+	r.native.stagedAudioWire = positionOf(frame)
+	r.native.holdAudio(frame)
 	return true
+}
+
+func (r *sessionRecording) flushNativeAudio(out mediaOutput, firstVideoPTS int64) {
+	for _, audio := range r.native.takeAudio() {
+		// Keep the verified successor's original audio timestamps. Extended
+		// staging cannot let a future-dated packet move the mux's audio clock
+		// beyond the first verified picture and consume subsequent audio.
+		if audio.PTS >= r.clock.begin+nativeAudioPrefixMs && audio.PTS-firstVideoPTS > nativePCMAPacketMs {
+			r.native.drops.UnconfirmedPackets++
+			r.native.drops.UnconfirmedSamples += uint64(archiveAudioSamples(audio))
+			continue
+		}
+		// These packets were outside the current clip when acceptWithEpoch first
+		// saw them. Once attributed, use their wire position for the next reset.
+		if r.epochs != nil && r.nativePCMATrack(audio) && r.epochFrameInClip(audio) {
+			r.epochs.audio = positionOf(audio)
+		}
+		r.accept(out, audio)
+	}
 }
 
 func (n *nativeArchiveWindow) takeAudio() []*stream.Frame {
 	audio := n.audio
 	n.audio, n.audioBytes = nil, 0
+	n.stagedAudioWire = videoCursor{}
 	return audio
 }
 

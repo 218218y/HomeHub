@@ -27,7 +27,11 @@ func TestNativeArchiveBoundaryKeepsGapAfterProvenIndependentPicture(t *testing.T
 		return &stream.Frame{Kind: stream.KindVideo, Codec: stream.CodecH265, PTS: origin + pts,
 			Sequence: seq, Keyframe: key, Data: append(bytes.Clone(prefix), 0, 0, 1, nal<<1, 1, 0x80)}
 	}
-	open := func(t *testing.T, oldLast int64) (*sessionRecording, *archiveFragments) {
+	audio := func(pts int64, seq uint32) *stream.Frame {
+		return &stream.Frame{Kind: stream.KindAudio, Codec: stream.CodecPCMA, SampleRate: 8000,
+			PTS: origin + pts, Sequence: seq, Data: bytes.Repeat([]byte{byte(seq*13 + 7)}, 320)}
+	}
+	openWithAudio := func(t *testing.T, oldLast int64, withAudio bool) (*sessionRecording, *archiveFragments) {
 		t.Helper()
 		r := newRecording(1, origin/1000+180, 60, 0, 0)
 		r.origin = origin
@@ -38,12 +42,145 @@ func TestNativeArchiveBoundaryKeepsGapAfterProvenIndependentPicture(t *testing.T
 		if r.accept(out, video(oldLast-67, 1, true, 19, parameters)) {
 			t.Fatal("could not start old clip")
 		}
+		if withAudio {
+			r.mux.source.normalizeFLAC = true
+			r.mux.source.audioAccount = &archiveAudioAccounting{}
+			r.evidence = &archiveInputEvidence{Version: 1}
+			r.accept(out, audio(oldLast-66, 8))
+		}
 		r.flushVideo(out)
 		if r.accept(out, video(oldLast, 2, false, 1, nil)) || r.mux.videoCodec == nil {
 			t.Fatal("could not establish the old clip tail")
 		}
 		return r, out
 	}
+	open := func(t *testing.T, oldLast int64) (*sessionRecording, *archiveFragments) {
+		return openWithAudio(t, oldLast, false)
+	}
+	checkAudioHandoff := func(t *testing.T, secondArrivedBeforeVideo bool) {
+		r, out := openWithAudio(t, 239713, true)
+		r.accept(out, audio(239720, 9))
+		previous := r.mux.audioTiming.Samples
+		first, second := audio(241783, 10), audio(241823, 11)
+		early := []*stream.Frame{first}
+		if secondArrivedBeforeVideo {
+			early = append(early, second)
+		}
+		for _, packet := range early {
+			if r.accept(out, packet) || r.mux.audioTiming.Samples != previous {
+				t.Fatal("audio was published before the successor was proven")
+			}
+		}
+		if pending := r.native.droppedAudio(); pending == nil || pending.UnconfirmedSamples != uint64(len(early)*nativePCMASamples) {
+			t.Fatalf("the measured next-clip audio was discarded instead of staged: %+v", pending)
+		}
+		if r.accept(out, video(241814, 3, true, 19, parameters)) {
+			t.Fatal("proven video boundary was rejected")
+		}
+		if !secondArrivedBeforeVideo {
+			r.accept(out, second)
+		}
+		if r.mux.audioTiming.Samples != previous+2 ||
+			r.mux.audioTiming.EndTick != uint64(241823+40-r.mux.source.originMs)*8 ||
+			r.mux.source.audioDrops != 0 || r.native.droppedAudio() != nil || r.evidence.AudioStaging != uint32(len(early)) {
+			t.Fatalf("confirmed audio was lost, synthesized or shifted: timing %+v, drops %+v", r.mux.audioTiming, r.native.droppedAudio())
+		}
+		for offset, packet := range []*stream.Frame{first, second} {
+			encoded := encodeArchiveFLAC(packet, nativePCMASamples, uint64(int(previous)+offset)*nativePCMASamples)
+			found := false
+			for _, data := range out.packets {
+				found = found || bytes.Equal(mp4Child(data, "mdat"), encoded)
+			}
+			if !found {
+				t.Fatalf("the confirmed packet %d was not written with its original content", packet.Sequence)
+			}
+		}
+	}
+	t.Run("observed wire order preserves the audio already received", func(t *testing.T) {
+		checkAudioHandoff(t, false)
+	})
+	t.Run("when arrival order differs both aligned audio packets survive", func(t *testing.T) {
+		checkAudioHandoff(t, true)
+	})
+	t.Run("unproven picture cannot publish buffered audio", func(t *testing.T) {
+		r, out := openWithAudio(t, 239713, true)
+		r.accept(out, audio(239720, 9))
+		previous := r.mux.audioTiming.Samples
+		r.accept(out, audio(241783, 10))
+		if !r.accept(out, video(241814, 3, false, 1, nil)) || r.mux.audioTiming.Samples != previous ||
+			r.native.droppedAudio() == nil || r.native.droppedAudio().UnconfirmedSamples != 320 {
+			t.Fatal("an unproven picture released or misreported staged audio")
+		}
+	})
+	t.Run("a future audio packet cannot advance the confirmed track", func(t *testing.T) {
+		r, out := openWithAudio(t, 239713, true)
+		r.accept(out, audio(239720, 9))
+		previous := r.mux.audioTiming.Samples
+		r.accept(out, audio(242200, 10))
+		if r.accept(out, video(241814, 3, true, 19, parameters)) || r.mux.audioTiming.Samples != previous ||
+			r.native.droppedAudio() == nil || r.native.droppedAudio().UnconfirmedSamples != 320 {
+			t.Fatal("a future audio packet changed the track or was silently dropped")
+		}
+		r.accept(out, audio(241823, 11))
+		if r.mux.audioTiming.Samples != previous+1 || r.mux.source.audioDrops != 0 {
+			t.Fatal("the first compatible current audio packet became inadmissible")
+		}
+	})
+	t.Run("non-contiguous audio remains outside clip", func(t *testing.T) {
+		r, out := openWithAudio(t, 239713, true)
+		r.accept(out, audio(239720, 9))
+		r.accept(out, audio(241783, 11))
+		if r.evidence.AudioStaging != 0 || r.evidence.AudioOutsideClip != 1 || r.native.droppedAudio() != nil {
+			t.Fatal("a wire sequence gap admitted late staging")
+		}
+	})
+	t.Run("a frame crossing the exclusive successor end is not staged", func(t *testing.T) {
+		r, out := openWithAudio(t, 239713, true)
+		r.accept(out, audio(239720, 9))
+		r.accept(out, audio(299961, 10))
+		if r.evidence.AudioStaging != 0 || r.evidence.AudioOutsideClip != 1 || r.native.droppedAudio() != nil {
+			t.Fatal("staged audio extending outside the indexed successor")
+		}
+	})
+	t.Run("late staging retains the queue limit and attributes all overflow", func(t *testing.T) {
+		r, out := openWithAudio(t, 239713, true)
+		r.accept(out, audio(239720, 9))
+		for i := range 20 {
+			r.accept(out, audio(241783+int64(i)*40, uint32(i)+10))
+		}
+		drops := r.native.droppedAudio()
+		if drops == nil || drops.UnconfirmedPackets != 16 || drops.OverflowPackets != 4 || drops.OverflowSamples != 1280 ||
+			r.native.audioBytes != 16*320 || r.evidence.AudioOutsideClip != 0 {
+			t.Fatalf("late staging failed to account for a full queue: %+v", drops)
+		}
+	})
+	t.Run("old prefix arriving after a late staged frame cannot disrupt the queue", func(t *testing.T) {
+		r, out := openWithAudio(t, 239713, true)
+		r.accept(out, audio(239720, 9))
+		r.accept(out, audio(241783, 10))
+		r.accept(out, audio(240200, 8))
+		r.accept(out, audio(241823, 11))
+		if len(r.native.audio) != 2 || r.native.audio[0].Sequence != 10 || r.native.audio[1].Sequence != 11 ||
+			r.evidence.AudioOutsideClip != 1 {
+			t.Fatal("an older prefix disrupted the attributed late audio sequence")
+		}
+	})
+	t.Run("the first reset after a border sees the audio released by its IDR", func(t *testing.T) {
+		r, out := openWithAudio(t, 239713, true)
+		r.epochs = &archiveNativeEpochs{}
+		defer r.epochs.clear()
+		frames := []*stream.Frame{audio(239720, 9), audio(241783, 10), video(241814, 3, true, 19, parameters),
+			audio(241210, 11), video(241215, 4, true, 19, parameters)}
+		for i, frame := range frames {
+			if r.acceptWithEpoch(out, frame, time.UnixMilli(int64(i*10))) {
+				t.Fatalf("unexpected boundary at packet %d: %+v", i, r.nativeStop)
+			}
+		}
+		if len(r.epochs.points) != 1 || r.epochs.points[0].SourceMs != 241215 ||
+			r.epochs.audio.sequence != 11 || r.mux.source.audioDrops != 0 {
+			t.Fatalf("confirmed staged audio was unavailable to the next reset: %+v", r.epochs.points)
+		}
+	})
 	for _, start := range []int64{241799, 241800, 241814, 242000} {
 		r, out := open(t, 239713)
 		if r.accept(out, video(start, 3, true, 19, parameters)) || r.accept(out, video(start+67, 4, false, 1, nil)) {
