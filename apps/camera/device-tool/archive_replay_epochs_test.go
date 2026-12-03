@@ -182,6 +182,81 @@ func TestNativeEpochContinuesBothTracksWithAbsoluteSourceMap(t *testing.T) {
 			t.Fatal("the next normal picture was not accepted")
 		}
 	})
+
+	for _, tc := range []struct {
+		name    string
+		delayMS int64
+		setup   func(*sessionRecording, *stream.Frame)
+	}{
+		{"5.907-second backstep exceeds the per-epoch shift budget", 5, func(_ *sessionRecording, idr *stream.Frame) {
+			idr.PTS = origin + 17551
+		}},
+		{"configuration change cannot reuse the initialized track", 5, func(_ *sessionRecording, idr *stream.Frame) {
+			idr.Data[len(parameters)-1] ^= 1
+		}},
+		{"fifth epoch exceeds the epoch count budget", 5, func(r *sessionRecording, _ *stream.Frame) {
+			r.epochs.points = make([]archiveEpochPoint, 4)
+		}},
+		{"more than 20 seconds cumulative shift exceeds the budget", 5, func(r *sessionRecording, _ *stream.Frame) {
+			r.epochs.shift = 19000
+		}},
+		{"pair after the lookahead deadline cannot be used", archiveClockWaitMS + 1, func(_ *sessionRecording, _ *stream.Frame) {}},
+	} {
+		for _, audioFirst := range []bool{false, true} {
+			suffix := "/video-first"
+			if audioFirst {
+				suffix = "/audio-first"
+			}
+			t.Run(tc.name+suffix, func(t *testing.T) {
+				r := newRecording(1, origin/1000, 60, 0, 0)
+				r.epochs = &archiveNativeEpochs{}
+				defer r.epochs.clear()
+				r.mux.nativeWindow = true
+				r.mux.source = &sourceArchiveMux{normalizeFLAC: true}
+				idr := video(21548, 3)
+				tc.setup(r, idr)
+				out := &archiveFragments{}
+				for i, frame := range []*stream.Frame{video(23408, 1), audio(23409, 1), video(23458, 2), audio(23449, 2)} {
+					if r.acceptWithEpoch(out, frame, time.UnixMilli(int64(i*5))) {
+						t.Fatalf("unexpected initial boundary at %d", i)
+					}
+				}
+				shift, count := r.epochs.shift, len(r.epochs.points)
+				first, pair := idr, audio(idr.PTS-origin-20, 3)
+				if audioFirst {
+					first, pair = pair, first
+				}
+				if r.acceptWithEpoch(out, first, time.UnixMilli(20)) ||
+					!r.acceptWithEpoch(out, pair, time.UnixMilli(20+tc.delayMS)) {
+					t.Fatal("expected a deferred first packet and rejected new epoch")
+				}
+				if r.nativeStop == nil || r.nativeStop.Category != "unconfirmed-epoch" ||
+					r.epochs.shift != shift || len(r.epochs.points) != count || r.epochs.timer != nil ||
+					r.lastWire.pts != origin+23458 {
+					t.Fatalf("an unsafe transition mutated the active epoch: %+v", r.nativeStop)
+				}
+			})
+		}
+	}
+
+	t.Run("video-only stream with a backstep cannot establish an epoch", func(t *testing.T) {
+		r := newRecording(1, origin/1000, 60, 0, 0)
+		r.epochs = &archiveNativeEpochs{}
+		defer r.epochs.clear()
+		r.mux.nativeWindow = true
+		r.mux.source = &sourceArchiveMux{}
+		out := &archiveFragments{}
+		if r.acceptWithEpoch(out, video(23408, 1), time.UnixMilli(0)) {
+			t.Fatal("could not initialize video")
+		}
+		r.flushVideo(out)
+		if r.acceptWithEpoch(out, video(23458, 2), time.UnixMilli(5)) ||
+			!r.acceptWithEpoch(out, video(21548, 3), time.UnixMilli(10)) ||
+			r.nativeStop == nil || r.nativeStop.Category != "clock-backstep" || len(r.epochs.points) != 0 ||
+			r.lastWire.pts != origin+23458 {
+			t.Fatalf("unpaired video rewrote the source epoch: %+v", r.nativeStop)
+		}
+	})
 }
 
 func TestScanFourSamplesNextIndexedClipWithoutAcceleratingItsGOP(t *testing.T) {

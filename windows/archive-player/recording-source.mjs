@@ -114,16 +114,35 @@ export function archiveEpochs(report) {
 
 const edgeToleranceMs = 1500;
 const maxPublishedDurationMs = 900000 + 20000 + 300;
+const uint32Max = 0xffffffff;
 const coverageKeys = ['sourceStartMs', 'sourceEndMs', 'sourceUniqueMs', 'sourceLargestGapMs', 'presentationStartMs',
   'presentationEndMs', 'presentationMs', 'repeatedSourceMs', 'intervals'];
 const trackKeys = ['timescale', 'firstTick', 'endTick', 'lastDuration', 'samples', 'largestGap'];
 const sourceTimingKeys = ['videoGaps', 'lateVideo', 'audioDrops'];
 const inputKeys = ['videoPackets', 'audioPackets', 'audioBeforeAnchor', 'audioOutsideClip', 'audioRelativeClock',
   'audioStaging', 'audioNoTrack', 'audioInvalid', 'audioMuxCandidates'];
+const stageKeys = ['overflowPackets', 'overflowSamples', 'unconfirmedPackets', 'unconfirmedSamples'];
+const audioAccountKeys = ['rate', 'inputPackets', 'inputSamples', 'writtenPackets', 'writtenSamples', 'beforeOriginSamples',
+  'invalidClockSamples', 'overlapDroppedPackets', 'overlapDroppedSamples', 'overlapTicks', 'quantizedShiftTicks', 'gapTicks', 'encodeFailureSamples'];
 
-function safeNumbers(input, keys) {
-  if (!input || !keys.every(key => Number.isSafeInteger(input[key]) && input[key] >= 0)) return null;
+function safeNumbers(input, keys, maximum = Number.MAX_SAFE_INTEGER) {
+  if (!input || !keys.every(key => Number.isSafeInteger(input[key]) && input[key] >= 0 && input[key] <= maximum)) return null;
   return Object.fromEntries(keys.map(key => [key, input[key]]));
+}
+
+function audioAccounting(report, input, audio, gaps) {
+  const count = input.audioBeforeAnchor + input.audioOutsideClip + input.audioMuxCandidates;
+  // Staging is a route event. A staged packet subsequently passed to the mux
+  // already appears in audioMuxCandidates and must not be counted again.
+  if (count !== input.audioPackets || input.audioStaging > input.audioMuxCandidates) return false;
+  const account = safeNumbers(report.audioAccounting, audioAccountKeys);
+  if (!account) return false;
+  return account.rate === audio.timescale && account.inputPackets === input.audioMuxCandidates &&
+    account.inputPackets === account.writtenPackets && account.writtenPackets === audio.samples &&
+    account.writtenSamples === audio.durationTicks && account.inputSamples === account.writtenSamples &&
+    account.gapTicks === gaps && !account.beforeOriginSamples && !account.invalidClockSamples &&
+    account.quantizedShiftTicks / account.inputPackets <= Math.ceil(account.rate / 1000) &&
+    !account.overlapDroppedPackets && !account.overlapDroppedSamples && !account.overlapTicks && !account.encodeFailureSamples;
 }
 
 function assessAudio(report, video, audio, source, input) {
@@ -140,14 +159,39 @@ function assessAudio(report, video, audio, source, input) {
   const onsetDeltaMs = ms(audio.firstTick, audio) - ms(video.firstTick, video);
   const tailDeltaMs = ms(audio.endTick, audio) - ms(video.endTick, video);
   const timing = { gapMs, onsetDeltaMs, tailDeltaMs, sourceDrops: source?.audioDrops ?? null };
-  const stageDrops = report.audioStageDrops;
+  const stage = report.audioStageDrops;
+  const stageDrops = safeNumbers(stage, stageKeys);
+  if (input?.audioNoTrack > 0 || input?.audioInvalid > 0 || input?.audioRelativeClock > 0) {
+    return { status: 'degraded', reason: 'unusable-source-audio-packets', ...timing };
+  }
   if (source?.audioDrops > 0 || stageDrops?.overflowPackets > 0 || stageDrops?.unconfirmedPackets > 0 ||
       gapMs > 80 || Math.abs(onsetDeltaMs) > 120 || Math.abs(tailDeltaMs) > 250) {
     return { status: 'degraded', reason: 'audio-drops-or-timing-gap', ...timing };
   }
-  return source && report.audioSeen === true
-    ? { status: 'mux-timing-verified', ...timing }
-    : { status: 'unknown', reason: 'source-audio-accounting-unavailable', ...timing };
+  if (!source || report.timing.version !== 1 || report.timing.source.absolute !== true || report.audioSeen !== true ||
+      !input || audio.durationTicks === undefined || !report.audioAccounting) {
+    return { status: 'unknown', reason: 'source-audio-accounting-unavailable', ...timing };
+  }
+  if (input.audioBeforeAnchorClocked > input.audioBeforeAnchor || input.audioOutsideWindow > input.audioOutsideClip ||
+      input.audioBeforeAnchor > 0 && (input.audioBeforeAnchorClocked !== input.audioBeforeAnchor ||
+      !Number.isSafeInteger(report.firstMs) || input.audioBeforeAnchorLastEndMs === null ||
+      input.audioBeforeAnchorLastEndMs > report.firstMs) ||
+      input.audioOutsideClip > 0 && input.audioOutsideWindow !== input.audioOutsideClip) {
+    return { status: 'unknown', reason: 'unverified-audio-window-routing', ...timing };
+  }
+  const span = audio.endTick - audio.firstTick;
+  const gaps = span - audio.durationTicks;
+  if (stage !== undefined && (!stageDrops || stageDrops.overflowSamples || stageDrops.unconfirmedSamples) ||
+      audio.timescale > uint32Max || audio.samples > uint32Max || audio.lastDuration > uint32Max ||
+      audio.durationTicks - audio.lastDuration < audio.samples - 1 ||
+      audio.samples === 1 && audio.durationTicks !== audio.lastDuration ||
+      gaps < audio.largestGap || gaps > 0 && (!audio.largestGap || gaps / audio.largestGap > audio.samples - 1) ||
+      ms(audio.endTick, audio) > maxPublishedDurationMs || report.audioMs !== Math.floor(ms(audio.durationTicks, audio)) ||
+      !audioAccounting(report, input, audio, gaps)) {
+    return { status: 'unknown', reason: 'inconsistent-audio-accounting', ...timing };
+  }
+  return { status: 'mux-timing-verified', ...timing, packetCount: audio.samples,
+    coveredMs: ms(audio.durationTicks, audio), internalGapMs: ms(gaps, audio) };
 }
 
 function coverageReceipt(report) {
@@ -195,20 +239,28 @@ export function sourceAssessment(outcome, window) {
   const epochs = archiveEpochs(report);
   const videoTrack = safeNumbers(report?.timing?.video, trackKeys);
   const audioTrack = safeNumbers(report?.timing?.audio, trackKeys);
+  const durationTicks = report?.timing?.audio?.durationTicks;
+  if (audioTrack && Number.isSafeInteger(durationTicks) && durationTicks > 0) audioTrack.durationTicks = durationTicks;
   const input = report?.inputEvidence;
-  const inputCounts = input?.version === 1 && safeNumbers(input, inputKeys);
-  const sourceTiming = safeNumbers(report?.timing?.source, sourceTimingKeys);
+  const inputCounts = input?.version === 1 && safeNumbers(input, inputKeys, uint32Max);
+  const sourceTiming = safeNumbers(report?.timing?.source, sourceTimingKeys, uint32Max);
   const relativeOffset = value => Number.isSafeInteger(value) && value >= 0 && value < 900000 ? value : null;
+  const inputEvidence = inputCounts ? {
+    version: 1, ...inputCounts,
+    firstVideoOffsetMs: relativeOffset(input.firstVideoOffsetMs), lastVideoOffsetMs: relativeOffset(input.lastVideoOffsetMs),
+    ...safeNumbers(input, ['audioBeforeAnchorClocked', 'audioOutsideWindow'], uint32Max),
+    audioBeforeAnchorLastEndMs: Number.isSafeInteger(input.audioBeforeAnchorLastEndMs) &&
+      Math.abs(input.audioBeforeAnchorLastEndMs) < 2000000 ? input.audioBeforeAnchorLastEndMs : null,
+  } : null;
   const scan = window.scan === 4 ? scanReceipt(report, durationMs) : null;
-  const evidence = { version: 2, durationMs, requestedOffsetMs: offset,
+  const evidence = { version: 3, durationMs, requestedOffsetMs: offset,
     ...sample,
     trackTimingUnit: 'ticks', videoTrack, audioTrack, videoCoverage, epochs,
     producer: { terminal: outcome.terminal ?? null, framed: outcome.terminal === 'complete' && !outcome.streamError },
     audio: scan ? { status: 'intentionally-muted', reason: 'sampled-scan' }
-      : assessAudio(report, videoTrack, audioTrack, sourceTiming, inputCounts),
+      : assessAudio(report, videoTrack, audioTrack, sourceTiming, inputEvidence),
     ...(sourceTiming && { sourceTiming }),
-    ...(inputCounts && { inputEvidence: { version: 1, ...inputCounts,
-      firstVideoOffsetMs: relativeOffset(input.firstVideoOffsetMs), lastVideoOffsetMs: relativeOffset(input.lastVideoOffsetMs) } }),
+    ...(inputEvidence && { inputEvidence }),
     ...(window.scan === 4 && { scan }) };
   const result = (status, reason) => ({ status, reason, ...evidence,
     video: { status: status === 'source-complete' ? 'source-video-complete'

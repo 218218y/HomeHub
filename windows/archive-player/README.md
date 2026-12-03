@@ -67,6 +67,8 @@ On an isolated Camera Hub service, `CAMERA_ARCHIVE_HLC7_EPOCHS=1` additionally e
 
 The 1× companion receipt reports the union of source intervals, presentation duration, repeated source time and interior gaps separately. An unconfirmed boundary or invalid coverage prevents automatic continuation. This receipt describes intervals emitted by the muxer. Renderer qualification measures presentation separately.
 
+Source assessment version 3 cross-checks source packet routing, written mux packets and the sum of actual MP4 sample durations. Staged packets can later appear as mux input. The verified count includes each packet once. Diagnostic receipts without enough routing or sample duration evidence can still report a technically ended window. They leave audio verification unknown. Runtime continuation still requires independent evidence about the displayed tail.
+
 ### Bounded 4× scan trial
 
 Use an isolated Camera Hub with `CAMERA_ARCHIVE_HLC7_SCAN_FOUR=1` and a fresh, private 64-character lowercase hex value in `CAMERA_ARCHIVE_LONG_NATIVE_TOKEN`. Give the interactive test process the same value through `HOMEHUB_ARCHIVE_LONG_NATIVE_TOKEN`. The scan requires the primary lens of an HLC7 on CS2/TCP and an exact older catalogue start with at least three adjacent clips. Close any other archive reader first.

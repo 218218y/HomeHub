@@ -18,8 +18,26 @@ func TestArchiveTimingUsesExclusiveDecodeEnd(t *testing.T) {
 	}
 	got := track.receipt()
 	if got == nil || got.FirstTick != base || got.EndTick != base+18000 || got.LargestGap != 7200 ||
-		got.LastDuration != 3600 || got.Samples != 3 || got.Timescale != 90000 {
+		got.LastDuration != 3600 || got.Samples != 3 || got.Timescale != 90000 || got.DurationTicks != 10800 {
 		t.Fatalf("unexpected timing %+v", got)
+	}
+}
+
+func TestArchiveAudioTimingSumsVariableDurationsWithoutCountingGaps(t *testing.T) {
+	var track archiveTrackTiming
+	for i, item := range []struct {
+		start    uint64
+		duration uint32
+	}{{16, 320}, {336, 160}, {512, 480}} {
+		fragment := iso.NewMovie(1024)
+		fragment.WriteMovieFragment(uint32(i+1), 2, item.duration, 1, iso.SampleAudio, item.start, 0)
+		fragment.WriteData([]byte{1})
+		track.observe(fragment.Bytes(), 2, 8000)
+	}
+	got := track.receipt()
+	if got == nil || got.DurationTicks != 960 || got.FirstTick != 16 || got.EndTick != 992 ||
+		got.LastDuration != 480 || got.LargestGap != 16 || got.Samples != 3 {
+		t.Fatalf("unexpected audio timing %+v", got)
 	}
 }
 

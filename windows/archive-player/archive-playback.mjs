@@ -198,6 +198,7 @@ export async function playArchive(options) {
         }
         const boundary = outcome.receipt?.nativeStop;
         delivery.sourceBoundary = boundary && ['parameter-change', 'codec-change', 'unattributed', 'clock-backstep',
+          'late-next-clip', 'next-clip-unproven',
           'window-end', 'unconfirmed-epoch', 'co-timed-budget', 'video-silence', 'window-deadline', 'bridge-disconnected'].includes(boundary.category) &&
           Number.isSafeInteger(boundary.previousMs) && Number.isSafeInteger(boundary.observedMs)
           ? { category: boundary.category, previousMs: boundary.previousMs, observedMs: boundary.observedMs } : null;

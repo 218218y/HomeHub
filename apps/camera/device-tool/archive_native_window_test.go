@@ -1,12 +1,97 @@
 package main
 
 import (
+	"bytes"
+	"encoding/hex"
 	"testing"
 	"time"
 
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/recordings"
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/stream"
 )
+
+func TestNativeArchiveBoundaryKeepsGapAfterProvenIndependentPicture(t *testing.T) {
+	const origin = int64(epochMillis + 10000)
+	// Stage 12 saw the old last packet at 239713 and the next one, whose
+	// sequence incremented by one, at 241814 across the 240000 boundary.
+	// The parameter sets are from x265 testsrc2. The synthetic slices check
+	// the mux contract and the envelope test, independently of decoding.
+	parameters, err := hex.DecodeString(
+		"0000000140010c01ffff01600000030090000003000003003fba0240" +
+			"0000000142010101600000030090000003000003003fa005020171f2e5ba4a4c2f016808000003000800000300a040" +
+			"000000014401c073c189")
+	if err != nil {
+		t.Fatal(err)
+	}
+	video := func(pts int64, seq uint32, key bool, nal byte, prefix []byte) *stream.Frame {
+		return &stream.Frame{Kind: stream.KindVideo, Codec: stream.CodecH265, PTS: origin + pts,
+			Sequence: seq, Keyframe: key, Data: append(bytes.Clone(prefix), 0, 0, 1, nal<<1, 1, 0x80)}
+	}
+	open := func(t *testing.T, oldLast int64) (*sessionRecording, *archiveFragments) {
+		t.Helper()
+		r := newRecording(1, origin/1000+180, 60, 0, 0)
+		r.origin = origin
+		r.setFollowing([]recordings.Clip{{Start: origin/1000 + 240, Duration: 60}})
+		r.mux.nativeWindow = true
+		r.mux.source = &sourceArchiveMux{coverage: &archiveSourceCoverage{origin: origin}}
+		out := &archiveFragments{}
+		if r.accept(out, video(oldLast-67, 1, true, 19, parameters)) {
+			t.Fatal("could not start old clip")
+		}
+		r.flushVideo(out)
+		if r.accept(out, video(oldLast, 2, false, 1, nil)) || r.mux.videoCodec == nil {
+			t.Fatal("could not establish the old clip tail")
+		}
+		return r, out
+	}
+	for _, start := range []int64{241799, 241800, 241814, 242000} {
+		r, out := open(t, 239713)
+		if r.accept(out, video(start, 3, true, 19, parameters)) || r.accept(out, video(start+67, 4, false, 1, nil)) {
+			t.Fatalf("transition stopped at %d: %+v", start, r.nativeStop)
+		}
+		r.mux.source.finish(out, 1, &r.mux.videoTiming)
+		coverage := r.mux.source.coverage.receipt()
+		if coverage.Intervals != 2 || coverage.SourceLargestGapMs != start-239780 || r.mux.source.videoGaps != 1 ||
+			r.mux.videoTiming.Samples != 4 || r.shiftedMs != 0 || r.mux.previous != start+67 {
+			t.Fatalf("transition changed coverage or reordered packets: %+v, timing %+v", coverage, r.mux.videoTiming)
+		}
+	}
+
+	t.Run("continuous dependent picture", func(t *testing.T) {
+		r, out := open(t, 239960)
+		if r.accept(out, video(240027, 3, false, 1, nil)) || r.mux.source.videoGaps != 0 ||
+			r.clock.begin != origin+240000 || r.lastWire.pts != origin+240027 {
+			t.Fatalf("an uninterrupted decode chain should cross the index border: %+v", r.nativeStop)
+		}
+	})
+
+	wrongPPS := bytes.Clone(parameters)
+	wrongPPS[len(wrongPPS)-1] ^= 1
+	cases := []struct {
+		name, category string
+		oldLast        int64
+		packet         *stream.Frame
+	}{
+		{"dependent after gap", "late-next-clip", 239713, video(241814, 3, false, 1, nil)},
+		{"reported key is not an IRAP", "next-clip-unproven", 239713, video(241814, 3, true, 1, parameters)},
+		{"CRA has leading picture dependencies", "late-next-clip", 239713, video(241814, 3, true, 21, parameters)},
+		{"IDR without parameter sets", "late-next-clip", 239713, video(241814, 3, true, 19, nil)},
+		{"IDR with changed configuration", "parameter-change", 239713, video(241814, 3, true, 19, wrongPPS)},
+		{"sequence gap", "next-clip-unproven", 239713, video(241814, 4, true, 19, parameters)},
+		{"duplicate sequence", "next-clip-unproven", 239713, video(241814, 2, true, 19, parameters)},
+		{"old tail not verified", "next-clip-unproven", 238199, video(241814, 3, true, 19, parameters)},
+		{"outside the requested window", "unattributed", 239713, video(300050, 3, true, 19, parameters)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r, out := open(t, tc.oldLast)
+			if !r.accept(out, tc.packet) || r.nativeStop == nil || r.nativeStop.Category != tc.category ||
+				r.clock.begin != origin+180000 || len(r.following) != 1 {
+				t.Fatalf("accepted a packet without a verified transition: %+v", r.nativeStop)
+			}
+		})
+	}
+}
 
 func TestNativeArchiveWindowChecksCatalogueAndFirstAbsoluteKey(t *testing.T) {
 	now := time.Unix(epochMillis/1000+86400, 0)

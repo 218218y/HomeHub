@@ -40,3 +40,26 @@ func TestArchiveInputDistinguishesMissingAudioFromRejectedAudio(t *testing.T) {
 		t.Fatalf("incorrect window-relative video evidence: %+v", e)
 	}
 }
+
+func TestArchiveInputProvesWhichRejectedAudioIsOutsideThePlaybackWindow(t *testing.T) {
+	const start = epochMillis/1000 + 10
+	r := newRecording(1, start, 60, 0, 0)
+	r.runEnd += 60000
+	e := archiveInputEvidence{Version: 1}
+	audio := &stream.Frame{Kind: stream.KindAudio, Codec: stream.CodecPCMA, SampleRate: 8000, Data: make([]byte, 320)}
+	for _, stamp := range []int64{r.origin - 80, r.origin - 39, 900} {
+		audio.PTS = stamp
+		e.beforeAnchor(r, audio)
+	}
+	if e.AudioBeforeAnchor != 3 || e.AudioBeforeAnchorClocked != 2 || e.AudioBeforeAnchorLastEndMs == nil ||
+		*e.AudioBeforeAnchorLastEndMs != 1 {
+		t.Fatalf("pre-anchor proof mismatch: %+v", e)
+	}
+	for _, stamp := range []int64{r.origin - 39, r.origin - 40, r.origin + 60025, r.runEnd} {
+		audio.PTS = stamp
+		e.outsideClip(r, audio)
+	}
+	if e.AudioOutsideClip != 4 || e.AudioOutsideWindow != 2 {
+		t.Fatalf("clip boundaries cannot prove that audio was outside the physical playback window: %+v", e)
+	}
+}

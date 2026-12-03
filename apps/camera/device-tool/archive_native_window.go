@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"time"
 
+	"github.com/AlexxIT/go2rtc/pkg/h265"
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/recordings"
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/stream"
 )
@@ -89,6 +91,49 @@ func (n *nativeArchiveWindow) takeAudio() []*stream.Frame {
 	audio := n.audio
 	n.audio, n.audioBytes = nil, 0
 	return audio
+}
+
+// A source-clock border is either part of the same HEVC chain or an
+// independently decodable picture following a gap. Keep the source PTS in
+// either case so the mux accounts for missing time instead of stretching it.
+func (r *sessionRecording) advanceNative(frame *stream.Frame, previous int64) (int64, string) {
+	if len(r.following) == 0 || frame.PTS < epochMillis {
+		return 0, "unattributed"
+	}
+	oldEnd := r.clock.begin + r.clock.length
+	next := r.following[0]
+	if next.Start*1000 != oldEnd || frame.PTS < oldEnd || frame.PTS >= next.End()*1000 {
+		return 0, "unattributed"
+	}
+	if previous < oldEnd-r.origin-1800 || previous >= oldEnd-r.origin ||
+		!r.lastWire.valid || r.lastWire.pts-r.origin != previous ||
+		frame.Sequence-r.lastWire.sequence != 1 || frame.PTS <= r.lastWire.pts {
+		return 0, "next-clip-unproven"
+	}
+	if r.mux.source == nil || !r.mux.source.absolute || r.mux.videoCodec == nil || r.mux.videoFormat != stream.CodecH265 {
+		return 0, "next-clip-unproven"
+	}
+	vps, sps, pps := h265.GetParameterSet(r.mux.videoCodec.FmtpLine)
+	parameters := [3][]byte{vps, sps, pps}
+	sets, changed := uint8(0), false
+	valid, pictures, irap, idr := inspectReplayHEVC(frame.Data, func(kind byte, nal []byte) {
+		index := kind - 32
+		sets |= 1 << index
+		changed = changed || !bytes.Equal(parameters[index], nal)
+	})
+	if changed {
+		return 0, "parameter-change"
+	}
+	if !valid || pictures != 1 || frame.Keyframe && !irap {
+		return 0, "next-clip-unproven"
+	}
+	if frame.PTS-r.lastWire.pts > sourceVideoGapMs && (!frame.Keyframe || !idr || sets != 0b111) {
+		return 0, "late-next-clip"
+	}
+
+	r.following = r.following[1:]
+	r.clock.begin, r.clock.length = oldEnd, int64(next.Duration)*1000
+	return frame.PTS - r.origin, ""
 }
 
 // The finite window may be followed by a near-boundary absolute packet.

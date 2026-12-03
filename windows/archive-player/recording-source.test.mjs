@@ -90,9 +90,16 @@ function completeReceipt(change = {}) {
 }
 
 function withAudio(change = {}) {
-  const track = { timescale: 1000, firstTick: 0, endTick: 59800, samples: 1495, lastDuration: 40, largestGap: 0 };
+  const video = { timescale: 90000, firstTick: 0, endTick: 5382000, samples: 1495, lastDuration: 3600, largestGap: 0 };
+  const audio = { timescale: 8000, firstTick: 0, endTick: 478400, samples: 1495, lastDuration: 480, largestGap: 0,
+    durationTicks: 478400 };
   return completeReceipt({ audioSeen: true, audioMs: 59800,
-    timing: { video: track, audio: track, source: { videoGaps: 0, lateVideo: 0, audioDrops: 0 } }, ...change });
+    timing: { version: 1, video, audio, source: { absolute: true, videoGaps: 0, lateVideo: 0, audioDrops: 0 } },
+    inputEvidence: { version: 1, videoPackets: 1495, audioPackets: 1495, audioBeforeAnchor: 0, audioOutsideClip: 0,
+      audioRelativeClock: 0, audioStaging: 0, audioNoTrack: 0, audioInvalid: 0, audioMuxCandidates: 1495 },
+    audioAccounting: { rate: 8000, inputPackets: 1495, inputSamples: 478400, writtenPackets: 1495, writtenSamples: 478400,
+      beforeOriginSamples: 0, invalidClockSamples: 0, overlapDroppedPackets: 0, overlapDroppedSamples: 0, overlapTicks: 0,
+      quantizedShiftTicks: 0, gapTicks: 0, encodeFailureSamples: 0 }, ...change });
 }
 
 const sampleWindow = { start: 1750000000, end: 1750000060, offset: 0, next: 1750000060 };
@@ -145,6 +152,71 @@ test('a complete video receipt cannot authorize another native window when obser
     source: { ...verifiedAudio.source, audioDrops: 3 } } }) };
   assert.equal(sourceAssessment(drops, sampleWindow).audio.status, 'degraded');
   assert.equal(nextRecording(drops, sampleWindow), null);
+});
+
+test('a single 40 ms audio packet cannot verify a minute of sound from matching endpoints', () => {
+  const video = { timescale: 90000, firstTick: 0, endTick: 5382000, samples: 1495, lastDuration: 3600, largestGap: 0 };
+  const audio = { timescale: 8000, firstTick: 0, endTick: 478400, samples: 1, lastDuration: 320, largestGap: 0 };
+  const outcome = { terminal: 'complete', next: null, receipt: completeReceipt({
+    audioSeen: true, audioMs: 40, timing: { video, audio, source: { videoGaps: 0, lateVideo: 0, audioDrops: 0 } },
+    inputEvidence: { version: 1, videoPackets: 1495, audioPackets: 1495, audioBeforeAnchor: 0, audioOutsideClip: 0,
+      audioRelativeClock: 0, audioStaging: 0, audioNoTrack: 1494, audioInvalid: 0, audioMuxCandidates: 1 },
+  }) };
+  assert.equal(sourceAssessment(outcome, sampleWindow).status, 'source-complete');
+  assert.equal(sourceAssessment(outcome, sampleWindow).audio.reason, 'unusable-source-audio-packets');
+  assert.equal(nextRecording(outcome, sampleWindow), null);
+});
+
+test('variable audio durations and defensible preroll and staging conserve packets and sample durations', () => {
+  const reference = withAudio();
+  const audio = { ...reference.timing.audio, largestGap: 320, durationTicks: 478080 };
+  const account = { ...reference.audioAccounting, inputSamples: 478080, writtenSamples: 478080, gapTicks: 320 };
+  const input = { ...reference.inputEvidence, audioPackets: 1498, audioStaging: 6, audioBeforeAnchor: 2,
+    audioBeforeAnchorClocked: 2, audioBeforeAnchorLastEndMs: 10, audioOutsideClip: 1, audioOutsideWindow: 1 };
+  const receipt = withAudio({ audioMs: 59760, timing: { ...reference.timing, audio }, audioAccounting: account, inputEvidence: input });
+  const outcome = (changes = {}) => ({ terminal: 'complete', next: null, receipt: { ...receipt, ...changes } });
+  assert.deepEqual(sourceAssessment(outcome(), sampleWindow).audio, { status: 'mux-timing-verified', gapMs: 40,
+    onsetDeltaMs: 0, tailDeltaMs: 0, sourceDrops: 0, packetCount: 1495, coveredMs: 59760, internalGapMs: 40 });
+  assert.equal(nextRecording(outcome(), sampleWindow), sampleWindow.end * 1000);
+
+  for (const change of [
+    { audioMs: 40 },
+    { audioAccounting: { ...account, writtenSamples: 320 } },
+    { audioAccounting: { ...account, gapTicks: 0 } },
+    { audioAccounting: { ...account, writtenPackets: 1 } },
+    { audioAccounting: { ...account, inputSamples: account.inputSamples + 160 } },
+    { audioAccounting: { ...account, quantizedShiftTicks: account.inputPackets * 8 + 1 } },
+    { timing: { ...reference.timing, audio: { ...audio, samples: 1 } } },
+    { timing: { ...reference.timing, audio: { ...audio, largestGap: 0 } } },
+    { inputEvidence: { ...input, audioPackets: input.audioPackets + 1 } },
+    { audioStageDrops: null },
+  ]) {
+    assert.equal(sourceAssessment(outcome(change), sampleWindow).audio.reason, 'inconsistent-audio-accounting');
+    assert.equal(nextRecording(outcome(change), sampleWindow), null);
+  }
+  for (const change of [{ audioBeforeAnchorLastEndMs: 11 }, { audioBeforeAnchorClocked: 1 },
+    { audioOutsideWindow: 0 }, { audioOutsideWindow: 2 }]) {
+    const unverified = outcome({ inputEvidence: { ...input, ...change } });
+    assert.equal(sourceAssessment(unverified, sampleWindow).audio.reason, 'unverified-audio-window-routing');
+    assert.equal(nextRecording(unverified, sampleWindow), null);
+  }
+  for (const change of [{ inputEvidence: undefined }, { audioAccounting: undefined },
+    { inputEvidence: { ...input, audioPackets: 0x100000000 } },
+    { timing: { ...reference.timing, audio: { ...audio, durationTicks: undefined } } },
+    { timing: { ...receipt.timing, source: { ...reference.timing.source, absolute: false } } },
+    { timing: { ...receipt.timing, version: 2 } }]) {
+    assert.equal(sourceAssessment(outcome(change), sampleWindow).audio.reason, 'source-audio-accounting-unavailable');
+    assert.equal(nextRecording(outcome(change), sampleWindow), null);
+  }
+  const stageLoss = outcome({ audioStageDrops: { overflowPackets: 1, overflowSamples: 320, unconfirmedPackets: 0, unconfirmedSamples: 0 } });
+  assert.equal(sourceAssessment(stageLoss, sampleWindow).audio.status, 'degraded');
+  assert.equal(nextRecording(stageLoss, sampleWindow), null);
+});
+
+test('absence of observed audio is distinct from an intentional scan mute', () => {
+  const outcome = { terminal: 'complete', next: null, receipt: completeReceipt({ audioSeen: false }) };
+  assert.equal(sourceAssessment(outcome, sampleWindow).audio.reason, 'audio-presence-unverified');
+  assert.equal(nextRecording(outcome, sampleWindow), null);
 });
 
 test('epoch overlap counts once on the source timeline and cannot conceal interior holes', () => {

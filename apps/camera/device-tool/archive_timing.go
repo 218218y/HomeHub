@@ -5,13 +5,14 @@ import "encoding/binary"
 // The muxers used by Camera Device write one sample per fragment. Measure the
 // emitted decode clock instead of treating camera PTS or RTP ticks as coverage.
 type archiveTrackTiming struct {
-	Timescale    uint32 `json:"timescale"`
-	FirstTick    uint64 `json:"firstTick"`
-	EndTick      uint64 `json:"endTick"`
-	LastDuration uint32 `json:"lastDuration"`
-	Samples      uint32 `json:"samples"`
-	LargestGap   uint64 `json:"largestGap"`
-	failure      string
+	Timescale     uint32 `json:"timescale"`
+	FirstTick     uint64 `json:"firstTick"`
+	EndTick       uint64 `json:"endTick"`
+	LastDuration  uint32 `json:"lastDuration"`
+	Samples       uint32 `json:"samples"`
+	LargestGap    uint64 `json:"largestGap"`
+	DurationTicks uint64 `json:"durationTicks"`
+	failure       string
 }
 
 type archiveSourceTiming struct {
@@ -93,6 +94,7 @@ func (t *archiveTrackTiming) observe(payload []byte, trackID, rate uint32) {
 		t.LargestGap = max(t.LargestGap, start-t.EndTick)
 	}
 	t.EndTick, t.LastDuration = end, duration
+	t.DurationTicks += uint64(duration)
 	t.Samples++
 }
 

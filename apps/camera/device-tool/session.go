@@ -557,9 +557,9 @@ func (r *sessionRecording) accept(out mediaOutput, frame *stream.Frame) (boundar
 		if e := r.evidence; e != nil {
 			switch {
 			case !r.clock.started:
-				e.AudioBeforeAnchor++
+				e.beforeAnchor(r, frame)
 			case pts < 0 || pts >= r.clock.length:
-				e.AudioOutsideClip++
+				e.outsideClip(r, frame)
 			case r.mux.source != nil && frame.PTS < epochMillis:
 				e.AudioRelativeClock++
 			case archiveAudioSamples(frame) == 0 || frame.SampleRate <= 0 && frame.Codec != stream.CodecOpus:
@@ -611,20 +611,27 @@ func (r *sessionRecording) accept(out mediaOutput, frame *stream.Frame) (boundar
 		// a different format epoch and cannot enter the current MP4 track.
 		if codec := videoCodec(frame.Codec, annexb.EncodeToAVCC(frame.Data)); codec != nil && codec.FmtpLine != r.mux.videoCodec.FmtpLine {
 			r.mux.source.lateVideo++
-			r.nativeBoundary("parameter-change", r.latestVideoPTS(), frame.PTS-r.origin)
+			r.nativeBoundary("parameter-change", r.latestVideoPTS()-r.presentationShift(), frame.PTS-r.origin)
 			return true
 		}
 	}
 	pts, belongs := r.clock.offset(frame.PTS)
 	pts += r.clock.begin - r.origin + r.segmentShift
 	if r.mux.videoCodec != nil && r.mux.videoFormat != frame.Codec {
-		r.nativeBoundary("codec-change", r.latestVideoPTS(), pts)
+		r.nativeBoundary("codec-change", r.latestVideoPTS()-r.presentationShift(), pts)
 		return true
 	}
 	previous := r.latestVideoPTS() - r.presentationShift()
 	if r.mux.videoCodec != nil || len(r.queued) > 0 {
 		if !belongs || pts+1000 < previous {
-			if next, ok := r.advance(frame, previous); ok {
+			var next int64
+			category := "unattributed"
+			if r.mux.nativeWindow && r.mux.videoFormat == stream.CodecH265 {
+				next, category = r.advanceNative(frame, previous)
+			} else if value, ok := r.advance(frame, previous); ok {
+				next, category = value, ""
+			}
+			if category == "" {
 				pts, belongs = next, true
 				if r.mux.nativeWindow {
 					pending := r.native.takeAudio()
@@ -633,11 +640,12 @@ func (r *sessionRecording) accept(out mediaOutput, frame *stream.Frame) (boundar
 					}
 				}
 			} else {
-				category := "unattributed"
-				if belongs {
-					category = "clock-backstep"
-				} else if r.onNativeEnd(frame.PTS, previous) {
-					category = "window-end"
+				if category == "unattributed" {
+					if belongs {
+						category = "clock-backstep"
+					} else if r.onNativeEnd(frame.PTS, previous) {
+						category = "window-end"
+					}
 				}
 				r.nativeBoundary(category, previous, pts)
 				r.flushVideo(out)
