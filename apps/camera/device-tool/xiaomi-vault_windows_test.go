@@ -10,6 +10,66 @@ import (
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/configprofile"
 )
 
+func TestDiscoveryCreatesBothKnownLensesWithoutRenamingEstablishedChannels(t *testing.T) {
+	remote := &cloud.Device{Did: "fixture-dual", Model: "mxiang.camera.c500os", IP: "192.168.1.90", Name: "Cloud label"}
+	for _, existingLens := range []string{"", "0", "1", "both"} {
+		t.Run(existingLens, func(t *testing.T) {
+			account := vaultAccount{User: "fixture-user", Region: "de", Channels: make(map[string]vaultChannel)}
+			for _, lens := range []string{"0", "1"} {
+				if existingLens == lens || existingLens == "both" {
+					account.Channels["existing-"+lens] = vaultChannel{Label: "Manual label", Camera: configprofile.Camera{
+						DID: remote.Did, Model: remote.Model, Host: "192.168.1.12", Lens: lens, SingleSource: true}}
+				}
+			}
+			for range 2 {
+				addDiscoveredChannels(&account, []*cloud.Device{remote, remote})
+			}
+			lenses := map[string]bool{}
+			for name, channel := range account.Channels {
+				lenses[channel.Lens] = true
+				if existingLens != "" && channel.Host != "192.168.1.12" {
+					t.Fatal("discovery bypassed committed address recovery")
+				}
+				if name == "existing-"+channel.Lens && channel.Label != "Manual label" {
+					t.Fatal("discovery replaced an existing presentation label")
+				}
+			}
+			if len(account.Channels) != 2 || !lenses["0"] || !lenses["1"] {
+				t.Fatal("discovery did not produce two distinct lanes")
+			}
+			if existingLens == "0" || existingLens == "1" {
+				if _, exists := account.Channels["existing-"+existingLens]; !exists {
+					t.Fatal("discovery removed the already named lens")
+				}
+			}
+		})
+	}
+}
+
+func TestDiscoveryKeepsAccountsIndependentAndRejectsConflictingCandidates(t *testing.T) {
+	first := vaultAccount{User: "same-user", Region: "de", Token: "first"}
+	second := vaultAccount{User: "same-user", Region: "sg", Token: "second"}
+	dual := &cloud.Device{Did: "same-unit", Model: "mxiang.camera.c500os", IP: "192.168.5.13"}
+	conflict := &cloud.Device{Did: dual.Did, Model: dual.Model, IP: "192.168.5.22"}
+	addDiscoveredChannels(&first, []*cloud.Device{dual, conflict})
+	if len(first.Channels) != 0 {
+		t.Fatal("a conflicting address was used for an unconfigured device")
+	}
+	addDiscoveredChannels(&first, []*cloud.Device{dual})
+	addDiscoveredChannels(&second, []*cloud.Device{dual})
+	vault := xiaomiVault{Version: 1, Accounts: []vaultAccount{first, second}}
+	if !vault.valid() || len(first.Channels) != 2 || len(second.Channels) != 2 {
+		t.Fatal("the same hardware in two accounts did not get independently scoped records")
+	}
+	for name, channel := range first.Channels {
+		record := xiaomiRecord(first.User, first.Region, name, channel.Camera)
+		query := request{DID: channel.DID, Host: channel.Host, Model: channel.Model, Lens: channel.Lens, XiaomiRecord: record}
+		if actual, found := vault.lookup(query); !found || actual != first.profile() {
+			t.Fatal("a generated channel resolved to a different account")
+		}
+	}
+}
+
 func TestProtectedInventorySurvivesWithoutYamlAndRejectsCrossTargetUse(t *testing.T) {
 	t.Setenv("CAMERA_DATA_DIR", t.TempDir())
 	primary := configprofile.Camera{DID: "fixture-primary", Model: "mxiang.camera.c500os", Host: "192.168.1.12", Lens: "0"}

@@ -79,27 +79,77 @@ func summarizeDiscovery(summary *discoverySummary, found []*cloud.Device, existi
 }
 
 func addDiscoveredChannels(account *vaultAccount, devices []*cloud.Device) {
-	known := make(map[[2]string]bool)
-	for _, camera := range account.Channels {
-		known[[2]string{camera.DID, camera.Model}] = true
+	if account.Channels == nil {
+		account.Channels = make(map[string]vaultChannel)
 	}
+	type installedDevice struct {
+		model, host string
+		ambiguous   bool
+	}
+	installed := make(map[string]installedDevice)
+	known := make(map[[3]string]bool)
+	for _, camera := range account.Channels {
+		known[[3]string{camera.DID, camera.Model, camera.Lens}] = true
+		prior, exists := installed[camera.DID]
+		if !exists {
+			installed[camera.DID] = installedDevice{model: camera.Model, host: camera.Host}
+		} else if prior.model != camera.Model || prior.host != camera.Host {
+			prior.ambiguous = true
+			installed[camera.DID] = prior
+		}
+	}
+	observed := make(map[string]*cloud.Device)
+	conflicted := make(map[string]bool)
 	for _, device := range devices {
-		if device == nil || device.Did == "" || !supportsNativeMedia(device.Model, "0") ||
-			known[[2]string{device.Did, device.Model}] {
+		if device == nil || strings.TrimSpace(device.Did) == "" || !supportsNativeMedia(device.Model, "0") {
 			continue
 		}
-		ip := net.ParseIP(device.IP)
+		if prior, exists := observed[device.Did]; exists {
+			if prior.Model != device.Model || (prior.IP != device.IP && installed[device.Did].host == "") {
+				conflicted[device.Did] = true
+			}
+			continue
+		}
+		observed[device.Did] = device
+	}
+	for did, device := range observed {
+		current := installed[did]
+		if conflicted[did] || current.ambiguous || (current.model != "" && current.model != device.Model) {
+			continue
+		}
+		host := device.IP
+		if current.host != "" {
+			// An established unit keeps its address until the LAN recovery path verifies a change.
+			host = current.host
+		}
+		ip := net.ParseIP(host)
 		if ip == nil || ip.To4() == nil || !ip.IsPrivate() {
 			continue
 		}
-		camera := configprofile.Camera{DID: device.Did, Model: device.Model, Host: ip.String(), Lens: "0", SingleSource: true}
-		key := xiaomiRecord(account.User, account.Region, "", camera)
 		label := strings.Join(strings.Fields(device.Name), " ")
-		if label == "" || len(label) > 256 {
+		if label == "" || len(label) > 200 {
 			label = device.Model
 		}
-		account.Channels["xiaomi-"+key] = vaultChannel{Camera: camera, Label: label}
-		known[[2]string{device.Did, device.Model}] = true
+		dual := supportsNativeMedia(device.Model, "1")
+		for _, lens := range []string{"0", "1"} {
+			if (lens == "1" && !dual) || known[[3]string{did, device.Model, lens}] {
+				continue
+			}
+			camera := configprofile.Camera{DID: did, Model: device.Model, Host: ip.String(), Lens: lens, SingleSource: true}
+			name := "xiaomi-" + xiaomiRecord(account.User, account.Region, "", camera)
+			if _, exists := account.Channels[name]; exists {
+				continue
+			}
+			channelLabel := label
+			if dual {
+				if lens == "0" {
+					channelLabel += " (עדשה ממונעת)"
+				} else {
+					channelLabel += " (עדשה קבועה)"
+				}
+			}
+			account.Channels[name] = vaultChannel{Camera: camera, Label: channelLabel}
+		}
 	}
 }
 
