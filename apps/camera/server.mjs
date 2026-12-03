@@ -360,6 +360,9 @@ server.on('upgrade', async (req, socket, head) => {
   if ([...url.searchParams.keys()].some(name => !['id', 'tab'].includes(name) || url.searchParams.getAll(name).length !== 1)) {
     return rejectUpgrade(socket, '400 Bad Request');
   }
+  // A WebSocket cannot keep streaming after either TCP peer has ended its input.
+  // End the other leg as well so a half-open upstream cannot retain our lease.
+  socket.once('end', () => socket.destroy());
   let channel;
   try {
     channel = (await getCatalog()).cameras.get(id);
@@ -397,6 +400,7 @@ server.on('upgrade', async (req, socket, head) => {
   upstream.on('upgrade', (response, stream, upstreamHead) => {
     peer = stream;
     peer.on('error', () => socket.destroy());
+    peer.once('end', () => peer.destroy());
     peer.once('close', () => { release(); socket.destroy(); });
     if (socket.destroyed) return peer.destroy();
     peer.setTimeout(0);

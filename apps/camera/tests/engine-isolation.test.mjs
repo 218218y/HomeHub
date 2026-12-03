@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
@@ -7,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
 async function listen(server, port = 0) {
   server.listen(port, '127.0.0.1');
@@ -34,6 +36,19 @@ function directResponse(origin, id, ticket) {
     req.on('response', response => { response.resume(); reject(new Error('Upgrade failed: ' + response.statusCode)); });
     req.on('error', reject);
     req.setTimeout(6000, () => req.destroy(new Error('Upgrade timed out')));
+    req.end();
+  });
+}
+
+function openEngineProxy(origin, id) {
+  return new Promise((resolve, reject) => {
+    const req = request(origin + '/stream?id=' + id, { headers: {
+      Connection: 'Upgrade', Upgrade: 'websocket', Origin: origin, 'Sec-WebSocket-Version': '13',
+      'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==',
+    } });
+    req.on('upgrade', (_, socket) => resolve(socket));
+    req.on('response', response => { response.resume(); reject(new Error('Proxy upgrade failed: ' + response.statusCode)); });
+    req.on('error', reject);
     req.end();
   });
 }
@@ -75,6 +90,16 @@ test('native catalog and device operations survive a stopped engine and refuse a
     const producers = activeProducer ? [{ id: 42, format_name: 'xiaomi/miss' }] : [{ url: 'xiaomi://private-source' }];
     res.end(JSON.stringify({ entry: { consumers: null, producers }, other: { consumers: null, producers: null } }));
   });
+  const enginePeers = new Set();
+  engine.on('upgrade', (req, peer) => {
+    peer.allowHalfOpen = true;
+    enginePeers.add(peer);
+    peer.on('close', () => enginePeers.delete(peer));
+    const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    peer.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+    peer.resume();
+  });
+  t.after(() => { for (const peer of enginePeers) peer.destroy(); });
   t.after(() => engine.close());
   const enginePort = await listen(engine);
   const reservation = createServer();
@@ -144,6 +169,20 @@ test('native catalog and device operations survive a stopped engine and refuse a
     }
   }
   assert.equal((await json('/health')).device.controlReservations, 0);
+
+  const proxy = await openEngineProxy(origin, native.id);
+  t.after(() => proxy.destroy());
+  assert.equal((await json('/health')).device.liveClients, 1);
+  proxy.end();
+  for (let attempt = 0; attempt < 30 && (await json('/health')).device.liveClients; attempt++) await delay(15);
+  assert.equal((await json('/health')).device.liveClients, 0, 'a TCP FIN must release go2rtc even if its upstream socket stays open');
+  const reverse = await openEngineProxy(origin, native.id);
+  t.after(() => reverse.destroy());
+  assert.equal((await json('/health')).device.liveClients, 1);
+  [...enginePeers].at(-1).end();
+  for (let attempt = 0; attempt < 30 && (await json('/health')).device.liveClients; attempt++) await delay(15);
+  assert.equal((await json('/health')).device.liveClients, 0, 'an upstream TCP FIN must release go2rtc even if its client stays open');
+  for (const peer of enginePeers) peer.destroy();
 
   activeProducer = true;
   assert.match(await directResponse(origin, native.id), /cameraInUse/);
