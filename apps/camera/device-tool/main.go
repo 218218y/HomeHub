@@ -18,33 +18,35 @@ import (
 )
 
 type request struct {
-	Operation    string             `json:"operation"`
-	DID          string             `json:"did"`
-	Model        string             `json:"model"`
-	Lens         string             `json:"lens"`
-	Host         string             `json:"host"`
-	Connect      string             `json:"connect"`
-	Direction    string             `json:"direction"`
-	Review       bool               `json:"review"`
-	Single       bool               `json:"single"`
-	Managed      bool               `json:"managed"`
-	Talk         bool               `json:"talk,omitempty"`
-	TimeoutMS    int                `json:"timeoutMs"`
-	ArchiveLab   *archiveLabOptions `json:"archiveLab,omitempty"`
-	DualEarly    bool               `json:"dualEarly,omitempty"`
-	DualWindowMS int                `json:"dualWindowMs,omitempty"`
-	XiaomiRecord string             `json:"xiaomiRecord,omitempty"`
-	Enrollment   *enrollmentInput   `json:"enrollment,omitempty"`
+	Operation     string             `json:"operation"`
+	DID           string             `json:"did"`
+	Model         string             `json:"model"`
+	Lens          string             `json:"lens"`
+	Host          string             `json:"host"`
+	Connect       string             `json:"connect"`
+	Direction     string             `json:"direction"`
+	Review        bool               `json:"review"`
+	Single        bool               `json:"single"`
+	Managed       bool               `json:"managed"`
+	Talk          bool               `json:"talk,omitempty"`
+	TimeoutMS     int                `json:"timeoutMs"`
+	ArchiveLab    *archiveLabOptions `json:"archiveLab,omitempty"`
+	DualEarly     bool               `json:"dualEarly,omitempty"`
+	DualWindowMS  int                `json:"dualWindowMs,omitempty"`
+	XiaomiRecord  string             `json:"xiaomiRecord,omitempty"`
+	XiaomiAccount string             `json:"xiaomiAccount,omitempty"`
+	Enrollment    *enrollmentInput   `json:"enrollment,omitempty"`
 }
 
 type inventoryEntry struct {
 	configprofile.Camera
-	Direct       bool   `json:"direct"`
-	Recordings   bool   `json:"recordings"`
-	Move         bool   `json:"move"`
-	Label        string `json:"label,omitempty"`
-	XiaomiRecord string `json:"xiaomiRecord,omitempty"`
-	Unprojected  bool   `json:"unprojected,omitempty"`
+	Direct        bool   `json:"direct"`
+	Recordings    bool   `json:"recordings"`
+	Move          bool   `json:"move"`
+	Label         string `json:"label,omitempty"`
+	XiaomiRecord  string `json:"xiaomiRecord,omitempty"`
+	XiaomiAccount string `json:"xiaomiAccount,omitempty"`
+	Unprojected   bool   `json:"unprojected,omitempty"`
 }
 
 func supportsRecordings(model, lens string) bool {
@@ -91,6 +93,7 @@ func inventoryEntries(setup configprofile.Config, vault xiaomiVault) map[string]
 			entry.Label = channel.Label
 			entry.Unprojected = !exists
 			entry.XiaomiRecord = xiaomiRecord(account.User, account.Region, name, channel.Camera)
+			entry.XiaomiAccount = account.id()
 			result[name] = entry
 		}
 	}
@@ -200,8 +203,19 @@ func main() {
 		return
 	}
 	if req.Enrollment != nil || !slices.Contains([]string{"catalog", "step", "session", "inventory", "locate", "archiveLab",
-		"dualLab", "sharedLive", "xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh", "xiaomiStatus"}, req.Operation) {
+		"dualLab", "sharedLive", "xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh", "xiaomiStatus", "xiaomiLogout"}, req.Operation) {
 		stop("invalidRequest")
+	}
+	if req.Operation == "xiaomiLogout" {
+		if !req.Managed || len(req.XiaomiAccount) != 64 {
+			stop("invalidRequest")
+		}
+		removed, err := removeXiaomiAccount(req.XiaomiAccount)
+		if err != nil {
+			stop("profileUnavailable")
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]bool{"removed": removed})
+		return
 	}
 	if req.Operation == "archiveLab" {
 		if os.Getenv("CAMERA_ARCHIVE_LAB") != "1" || req.Managed || req.Connect != "" || req.Model != "isa.camera.hlc7" ||

@@ -1176,7 +1176,10 @@ if (!mount && accountDialog) {
   const preview = byId('xiaomi-account-preview');
   const enroll = byId('xiaomi-account-import');
   const sync = byId('xiaomi-account-refresh');
-  const buttons = [preview, enroll, sync];
+  const savedForm = byId('xiaomi-saved-accounts');
+  const forget = byId('xiaomi-account-remove');
+  const savedSelect = savedForm.elements.account;
+  const buttons = [preview, enroll, sync, forget, savedSelect];
   let task;
   const signIn = byId('xiaomi-signin');
   const confirmation = byId('xiaomi-confirm');
@@ -1197,7 +1200,11 @@ if (!mount && accountDialog) {
   const showAccount = async () => {
     const response = await fetch('/api/xiaomi-account', { signal: AbortSignal.timeout(6500) });
     if (!response.ok) throw new Error('חשבון Xiaomi אינו זמין כרגע.');
-    const { accounts, lastRefresh } = await response.json();
+    const { accounts, lastRefresh, saved = [] } = await response.json();
+    const regions = new Map(Array.from(signIn.elements.region.options, item => [item.value, item.textContent]));
+    savedSelect.replaceChildren(...saved.map((item, index) => new Option(
+      (regions.get(item.region) ?? item.region) + (item.suffix ? ' · ' + item.suffix : ' · ' + (index + 1)), item.id)));
+    savedForm.hidden = saved.length === 0;
     preview.hidden = accounts > 0;
     enroll.hidden = true;
     sync.hidden = !accounts;
@@ -1217,6 +1224,30 @@ if (!mount && accountDialog) {
   });
   accountDialog.addEventListener('close', () => { task?.abort(); cancelSignIn(); });
   window.addEventListener('pagehide', cancelSignIn);
+  savedForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (task || login || key || !/^[a-f0-9]{64}$/.test(savedSelect.value)) return;
+    const selected = savedSelect.value;
+    const label = savedSelect.selectedOptions[0].textContent;
+    if (!confirm('לנתק את חשבון Xiaomi השמור ב־HomeHub (' + label + ')? השידורים הישירים של החשבון ייסגרו.')) return;
+    const controller = task = new AbortController();
+    buttons.forEach(item => { item.disabled = true; });
+    status.textContent = 'מנתק את החשבון…';
+    try {
+      const response = await fetch('/api/xiaomi-account/saved/' + selected, { method: 'DELETE',
+        headers: { 'X-Camera-Action': 'xiaomi-account' }, signal: controller.signal });
+      if (!response.ok) throw new Error('ניתוק החשבון לא הושלם. אפשר לנסות שוב.');
+      const result = await response.json();
+      await showAccount();
+      void refreshCatalog();
+      if (!controller.signal.aborted) status.textContent = result.removed ? 'החשבון השמור נותק.' : 'החשבון כבר אינו שמור.';
+    } catch (error) {
+      if (!controller.signal.aborted) status.textContent = error.message;
+    } finally {
+      task = undefined;
+      buttons.forEach(item => { item.disabled = false; });
+    }
+  });
   byId('xiaomi-signin-open').addEventListener('click', () => {
     if (!login && !key) {
       signIn.hidden = false;

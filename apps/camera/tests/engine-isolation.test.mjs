@@ -61,6 +61,7 @@ test('native catalog and device operations survive a stopped engine and refuse a
         'export const runTool = async (target, operation) => {' +
         'if (operation === "xiaomiStatus") return Buffer.from(JSON.stringify({ accounts: 0 }));' +
         'if (operation === "xiaomiDiscovery") return Buffer.from(JSON.stringify({ refreshedAccounts: 1, matchedChannels: 1 }));' +
+        'if (operation === "xiaomiLogout") return Buffer.from(JSON.stringify({ removed: true }));' +
         'return startTool(); };' };
       return next(url, context);
     } });
@@ -108,6 +109,10 @@ test('native catalog and device operations survive a stopped engine and refuse a
   assert.equal((await fetch(preview, { method: 'POST', headers, body: 'unexpected' })).status, 400);
   assert.deepEqual(await (await fetch(preview, { method: 'POST', headers })).json(), { refreshedAccounts: 1, matchedChannels: 1 });
   assert.equal((await fetch(preview, { method: 'POST', headers })).status, 429);
+  const forget = origin + '/api/xiaomi-account/saved/' + 'a'.repeat(64);
+  assert.equal((await fetch(forget, { method: 'DELETE' })).status, 403);
+  assert.equal((await fetch(forget, { method: 'POST', headers })).status, 405);
+  assert.deepEqual(await (await fetch(forget, { method: 'DELETE', headers })).json(), { removed: true });
 
   const control = origin + '/api/devices/' + native.id + '/control';
   const tab = '2519d390-18f4-4000-a100-beef0e08daac';

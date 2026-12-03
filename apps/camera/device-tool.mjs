@@ -49,7 +49,8 @@ export async function verifyBuild() {
 const workers = new Set();
 
 const operationTimeouts = { inventory: 4000, locate: 15000, step: 10000, catalog: 53000, session: 15000, sharedLive: 15000,
-  xiaomiStatus: 4000, xiaomiDiscovery: 30000, xiaomiImport: 30000, xiaomiRefresh: 30000, xiaomiEnrollment: 120000 };
+  xiaomiStatus: 4000, xiaomiDiscovery: 30000, xiaomiImport: 30000, xiaomiRefresh: 30000, xiaomiEnrollment: 120000,
+  xiaomiLogout: 5000 };
 const cleanupTimeout = 1700;
 
 export async function startTool(target, operation, extra, abort) {
@@ -81,6 +82,7 @@ export async function startTool(target, operation, extra, abort) {
     if (lock) void lock.close().catch(() => {});
   }
   workers.add(worker);
+  worker.xiaomiAccount = target.xiaomiAccount;
   let stopping = false;
   let stopTimer;
   const stop = () => {
@@ -146,8 +148,8 @@ export async function runTool(target, operation, extra, abort) {
 
 export const activeWorkers = () => workers.size;
 
-export function stopWorkers() {
-  return Promise.all([...workers].map(worker => {
+export function stopWorkers(account) {
+  return Promise.all([...workers].filter(worker => !account || worker.xiaomiAccount === account).map(worker => {
     const closed = once(worker, 'close');
     worker.stopCameraTool();
     return closed;
