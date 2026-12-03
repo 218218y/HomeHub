@@ -40,7 +40,7 @@ try {
     $source = & $NodeBinary $evidenceTool --source | ConvertFrom-Json
     if ($LASTEXITCODE -or !$source -or $source.dirty) { throw 'Build from a clean, committed HomeHub checkout. See git status.' }
     $short = $source.commit.Substring(0, 7)
-    $logPath = Join-Path $artifacts "HomeHub-build-$short-$(Get-Date -Format 'yyyyMMdd-HHmmss').log"
+    $logPath = Join-Path $artifacts "HomeHub-build-$short-$(Get-HomeHubBuildTimestamp).log"
     Start-Transcript -LiteralPath $logPath | Out-Null
     $logging = $true
     Write-Host "HomeHub build $($source.commit)"

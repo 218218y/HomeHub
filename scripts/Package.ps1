@@ -9,7 +9,7 @@ if (!$OutputDirectory) { $OutputDirectory = Join-Path $RootDirectory 'artifacts'
 $destination = [IO.Path]::GetFullPath($OutputDirectory)
 $defaultOutput = $destination.TrimEnd('\') -eq [IO.Path]::GetFullPath((Join-Path $RootDirectory 'artifacts'))
 New-Item -ItemType Directory -Path $destination -Force | Out-Null
-$stamp = [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')
+$stamp = Get-HomeHubBuildTimestamp
 $unique = [guid]::NewGuid().ToString('N').Substring(0,8)
 $stage = Join-Path $destination ".distribution-$unique"
 $bundle = Join-Path $stage 'HomeHub'

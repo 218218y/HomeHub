@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -89,6 +90,60 @@ test('distribution source evidence requires every passing CI lane and report fro
   await assert.rejects(qualityEvidence(file, 'a'.repeat(40)), /release commit/);
   await writeFile(file, JSON.stringify({ ...report, reports: report.reports.slice(1) }));
   await assert.rejects(qualityEvidence(file, commit), /required reports/);
+});
+
+test('Windows build transcripts and distribution timestamps use an invariant UTC filename', {
+  skip: process.platform !== 'win32', timeout: 40000,
+}, async t => {
+  const folder = await testWorkspace(t, 'build-locale');
+  for (const directory of ['scripts', 'config', 'platform']) await mkdir(join(folder, directory));
+  for (const script of ['Build-LocalDistribution', 'Build-Tools', 'Common']) {
+    await writeFile(join(folder, 'scripts', script + '.ps1'), await readFile(new URL(`../scripts/${script}.ps1`, import.meta.url)));
+  }
+  const commit = 'e'.repeat(40);
+  // Keep the Plan on the real build entry point and avoid any network or installation.
+  const sha256 = createHash('sha256').update(await readFile(process.execPath)).digest('hex');
+  await writeFile(join(folder, 'config', 'apps.json'), JSON.stringify({ apps: { hub: {} }, node: { version: '24.0.0', sha256 } }));
+  await writeFile(join(folder, 'platform', 'build-evidence.mjs'), `if (process.argv[2] === '--source') console.log(JSON.stringify({ commit: '${commit}', dirty: false }));`);
+  await writeFile(join(folder, 'quality.json'), '{}');
+  await writeFile(join(folder, 'probe.ps1'), [
+    '$ErrorActionPreference = \'Stop\'',
+    'if ($env:HOMEHUB_TEST_CULTURE -eq \'he-IL\') {',
+    '  $culture = [Globalization.CultureInfo]::new(\'he-IL\')',
+    '  $culture.DateTimeFormat.Calendar = [Globalization.HebrewCalendar]::new()',
+    '} else { $culture = [Globalization.CultureInfo]::new(\'en-US\') }',
+    '[Globalization.CultureInfo]::DefaultThreadCurrentCulture = $culture',
+    '[Threading.Thread]::CurrentThread.CurrentCulture = $culture',
+    '& "$PSScriptRoot/scripts/Build-LocalDistribution.ps1" -Plan -NodeBinary $env:HOMEHUB_TEST_NODE -QualityReport "$PSScriptRoot/quality.json"',
+    '. "$PSScriptRoot/scripts/Common.ps1"',
+    'Get-HomeHubBuildTimestamp ([DateTimeOffset]::new(2027,1,1,0,1,2,[TimeSpan]::FromHours(2)))',
+  ].join('\n'));
+
+  const artifacts = join(folder, 'artifacts');
+  const run = promisify(execFile);
+  const shells = ['powershell.exe'];
+  try {
+    await run('where.exe', ['pwsh.exe'], { cwd: folder, windowsHide: true });
+    shells.unshift('pwsh.exe');
+  } catch (error) {
+    if (error.code !== 1) throw error;
+    t.diagnostic('PowerShell 7 not present. Windows PowerShell is still tested.');
+  }
+  for (const shell of shells) {
+    for (const culture of ['he-IL', 'en-US']) {
+      const { stdout } = await run(shell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', join(folder, 'probe.ps1')], {
+        windowsHide: true, cwd: folder,
+        env: { ...process.env, HOMEHUB_TEST_CULTURE: culture, HOMEHUB_TEST_NODE: process.execPath,
+          HOMEHUB_DATA: join(folder, 'user-data'), HOMEHUB_INSTALL: join(folder, 'installed') },
+      });
+      assert.match(stdout, new RegExp(`"commit":"${commit}"`));
+      const logs = (await readdir(artifacts)).filter(name => name.startsWith('HomeHub-build-'));
+      assert.equal(logs.length, 1, `expected a build transcript in ${shell} with ${culture}`);
+      assert.match(logs[0], /^HomeHub-build-eeeeeee-[0-9]{8}-[0-9]{6}\.log$/);
+      assert.match(stdout, /(?:^|\r?\n)20261231-220102(?:\r?\n|$)/, 'archive timestamp crosses the UTC day');
+      await unlink(join(artifacts, logs[0]));
+    }
+  }
 });
 
 test('Go license paths retain Unicode in Windows PowerShell with a legacy console code page', {

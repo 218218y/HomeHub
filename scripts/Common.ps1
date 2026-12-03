@@ -17,6 +17,10 @@ $Node = Join-Path $Platform 'node.exe'
 $PowerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $env:NODE_OPTIONS = $null
 
+function Get-HomeHubBuildTimestamp([DateTimeOffset]$Time = [DateTimeOffset]::UtcNow) {
+    $Time.UtcDateTime.ToString('yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture)
+}
+
 function ReadHomeHubRegistry {
     $path = Join-Path $RootDirectory 'config/apps.json'
     if (!(Test-Path -LiteralPath $path -PathType Leaf)) { $path = Join-Path $Platform 'apps.json' }
