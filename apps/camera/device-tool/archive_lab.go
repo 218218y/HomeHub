@@ -162,25 +162,26 @@ type labFile struct {
 }
 
 type labReport struct {
-	Run              string         `json:"run"`
-	Result           string         `json:"result"`
-	Mode             string         `json:"mode"`
-	Transport        string         `json:"transport"`
-	OpenEnd          bool           `json:"openEnd"`
-	Stay             bool           `json:"stay"`
-	SessionZero      bool           `json:"sessionZero"`
-	CataloguePartial bool           `json:"cataloguePartial"`
-	CatalogueMS      int64          `json:"catalogueMs"`
-	OpenReportedMS   int64          `json:"openReportedMs,omitempty"`
-	Clips            []labClip      `json:"clips"`
-	Commands         []labCommand   `json:"commands,omitempty"`
-	Frames           []labFrame     `json:"frames,omitempty"`
-	Stages           []labStage     `json:"stages,omitempty"`
-	Files            []labFile      `json:"files,omitempty"`
-	Mux              []labMuxResult `json:"mux,omitempty"`
-	ElapsedMS        int64          `json:"elapsedMs"`
-	Closed           bool           `json:"closed"`
-	LocalAnchor      int64          `json:"localAnchor,omitempty"`
+	Run              string              `json:"run"`
+	Result           string              `json:"result"`
+	Mode             string              `json:"mode"`
+	Transport        string              `json:"transport"`
+	OpenEnd          bool                `json:"openEnd"`
+	Stay             bool                `json:"stay"`
+	SessionZero      bool                `json:"sessionZero"`
+	CataloguePartial bool                `json:"cataloguePartial"`
+	CatalogueMS      int64               `json:"catalogueMs"`
+	OpenReportedMS   int64               `json:"openReportedMs,omitempty"`
+	Clips            []labClip           `json:"clips"`
+	Commands         []labCommand        `json:"commands,omitempty"`
+	Frames           []labFrame          `json:"frames,omitempty"`
+	Stages           []labStage          `json:"stages,omitempty"`
+	Files            []labFile           `json:"files,omitempty"`
+	Mux              []labMuxResult      `json:"mux,omitempty"`
+	AudioClock       *labAudioClockStats `json:"audioClock,omitempty"`
+	ElapsedMS        int64               `json:"elapsedMs"`
+	Closed           bool                `json:"closed"`
+	LocalAnchor      int64               `json:"localAnchor,omitempty"`
 }
 
 func labCatalogue(index []recordings.Clip, o archiveLabOptions) []recordings.Clip {
@@ -335,13 +336,18 @@ func runArchiveLab(parent context.Context, session *stream.Session, o archiveLab
 	}
 	report.OpenReportedMS = int64(reply.Duration) * 1000
 	var replays []*labMuxReplay
+	var audioClock labAudioClockProbe
 	if o.CompareMux {
 		for _, followingLimitMs := range []int64{0, recordingFollowingLimitMs} {
 			for _, sourceClock := range []bool{false, true} {
 				replays = append(replays, newLabMuxReplay(clips, sourceClock, followingLimitMs))
 			}
 		}
-		trial := newLabMuxReplay(clips, true, recordingFollowingLimitMs)
+		trialLimit := int64(recordingFollowingLimitMs)
+		if o.Seconds == 660 && o.FiniteWindow && o.Speed == 1 {
+			trialLimit = 660000
+		}
+		trial := newLabMuxReplay(clips, true, trialLimit)
 		trial.recording.mux.nativeWindow = true
 		trial.recording.mux.source.keepCoTimed = true
 		trial.recording.mux.source.normalizeFLAC = true
@@ -408,6 +414,9 @@ func runArchiveLab(parent context.Context, session *stream.Session, o archiveLab
 				}
 			}
 			if archiveSeen && entry.Clip != nil {
+				if o.CompareMux && o.Mode == "native" && o.Speed == 1 {
+					audioClock.observe(frame, *entry.Clip)
+				}
 				for _, replay := range replays {
 					replay.feed(frame, entry.AtMS)
 				}
@@ -448,6 +457,9 @@ func runArchiveLab(parent context.Context, session *stream.Session, o archiveLab
 	}
 	for _, replay := range replays {
 		report.Mux = append(report.Mux, replay.finish())
+	}
+	if audioClock.stats.Packets > 0 {
+		report.AudioClock = &audioClock.stats
 	}
 	return report
 }

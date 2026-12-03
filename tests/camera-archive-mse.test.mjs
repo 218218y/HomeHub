@@ -1,5 +1,6 @@
 
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -65,6 +66,103 @@ window.player = recordingPlayer({
   onEnded: result => { window.boundary = result; window.ends.push(result.verifiedEnd ?? result.nextCandidate); return false; },
 });
 `;
+
+test('Edge independently identifies 50 sought fixture pictures and three decoded audio signals', { timeout: 25000 }, async t => {
+  const asset = await readFile(new URL('fixtures/archive-frame-id-chirps.mp4', import.meta.url));
+  const sha256 = createHash('sha256').update(asset).digest('hex');
+  assert.equal(sha256, '172409ca2aa9723372bf34ba308fdc5287e1570caa08a73122bdd0b4c51ad2c3');
+  const worklet = `
+    class MeasureAudio extends AudioWorkletProcessor {
+      last = -Infinity;
+      process(inputs) {
+        const pcm = inputs[0]?.[0];
+        if (pcm) for (let i = 0; i < pcm.length; i++) {
+          const seconds = (currentFrame + i) / sampleRate;
+          if (Math.abs(pcm[i]) > 0.04 && seconds - this.last > 0.18) {
+            this.last = seconds;
+            this.port.postMessage(seconds);
+          }
+        }
+        return true;
+      }
+    }
+    registerProcessor('measure-audio', MeasureAudio);
+  `;
+  const server = createServer((req, res) => {
+    if (req.url === '/measurement.mp4') res.writeHead(200, { 'Content-Type': 'video/mp4' }).end(asset);
+    else if (req.url === '/pulse-worklet.js') res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(worklet);
+    else res.writeHead(200, { 'Content-Type': 'text/html' }).end('<video playsinline></video>');
+  });
+  server.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH, args: ['--autoplay-policy=no-user-gesture-required'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  const avc = asset.indexOf('avcC');
+  assert.ok(avc > 0);
+  const codec = 'avc1.' + asset.subarray(avc + 5, avc + 8).toString('hex');
+  const evidence = await page.evaluate(async codec => {
+    const bounded = AbortSignal.timeout(17000);
+    const wait = (target, name) => new Promise((resolve, reject) => {
+      target.addEventListener(name, resolve, { once: true, signal: bounded });
+      bounded.addEventListener('abort', () => reject(bounded.reason), { once: true });
+    });
+    const video = document.querySelector('video');
+    const source = new MediaSource();
+    const opened = wait(source, 'sourceopen');
+    video.src = URL.createObjectURL(source);
+    await opened;
+    const buffer = source.addSourceBuffer('video/mp4; codecs="' + codec + ',mp4a.40.2"');
+    const bytes = await (await fetch('/measurement.mp4', { signal: bounded })).arrayBuffer();
+    const appended = wait(buffer, 'updateend');
+    buffer.appendBuffer(bytes);
+    await appended;
+    source.endOfStream();
+    const canvas = document.createElement('canvas');
+    canvas.width = 96;
+    canvas.height = 64;
+    const pixels = canvas.getContext('2d', { willReadFrequently: true });
+    const pulseContextTimes = [];
+    const sound = new AudioContext();
+    await sound.audioWorklet.addModule('/pulse-worklet.js');
+    const graph = new AudioWorkletNode(sound, 'measure-audio');
+    // The worklet recognizes the decoded signal and produces silence at the endpoint.
+    sound.createMediaElementSource(video).connect(graph).connect(sound.destination);
+    graph.port.onmessage = event => pulseContextTimes.push(event.data);
+    await sound.resume();
+    const ended = wait(video, 'ended');
+    function pictureId() {
+      pixels.drawImage(video, 0, 0, 96, 64);
+      const line = pixels.getImageData(0, 25, 96, 1).data;
+      let id = 0;
+      for (let bit = 0; bit < 8; bit++) if (line[(bit * 12 + 6) * 4] > 128) id |= 1 << bit;
+      return id;
+    }
+    await video.play();
+    await ended;
+    await new Promise(resolve => setTimeout(resolve, 25));
+    await sound.close();
+    const frames = [];
+    for (let index = 0; index < 50; index++) {
+      // Midpoint of the frame after the AAC primer that shifts this fMP4
+      // video track by 1024 / 48000 seconds.
+      const target = (index + 0.5) / 25 + 1024 / 48000;
+      const seeked = wait(video, 'seeked');
+      video.currentTime = target;
+      await seeked;
+      // A seeked event can precede the compositor update by one paint.
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      frames.push(pictureId());
+    }
+    return { frames, pulseSpacingMs: pulseContextTimes.slice(1)
+      .map((time, index) => Math.round((time - pulseContextTimes[index]) * 1000)) };
+  }, codec);
+  assert.deepEqual(evidence.frames, Array.from({ length: 50 }, (_, i) => i + 1));
+  assert.deepEqual(evidence.pulseSpacingMs, [700, 700]);
+});
 
 test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary checks', { timeout: 60000 }, async t => {
   const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
@@ -368,6 +466,10 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
       });
       await button.waitFor({ timeout: 8000 });
       assert.ok(await page.locator('video').evaluate(video => video.currentTime < 1.1));
+      const decision = await page.evaluate(() => window.decisions.find(event => event.stage === 'playback-state'));
+      assert.equal(decision.reason, 'buffered-gap');
+      assert.equal(decision.wantsPlay, true);
+      assert.ok(decision.to > decision.from);
       await page.locator('video').evaluate(video => {
         Reflect.deleteProperty(video, 'currentTime');
         Reflect.deleteProperty(video, 'readyState');
@@ -385,6 +487,9 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
       await recovery.waitFor({ timeout: 8000 });
       assert.equal(await video.evaluate(el => el.currentTime), 2.35);
       assert.match(await page.locator('#status').textContent(), /הניגון נתקע/);
+      const decision = await page.evaluate(() => window.decisions.find(event => event.stage === 'playback-state'));
+      assert.equal(decision.reason, 'decoder-stall');
+      assert.equal(decision.wantsPlay, true);
       await video.evaluate(el => {
         Reflect.deleteProperty(el, 'requestVideoFrameCallback');
         Reflect.deleteProperty(el, 'currentTime');

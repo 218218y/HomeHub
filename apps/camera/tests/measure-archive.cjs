@@ -17,6 +17,7 @@ async function idle(origin, timeoutMs = 12000) {
 }
 
 async function measure() {
+  const { browserContinuity } = await import('./archive-qualification.mjs');
   const { values } = parseArgs({ options: {
     port: { type: 'string', default: process.env.CAMERA_HUB_PORT || '38737' }, 'compare-port': { type: 'string' },
     channel: { type: 'string' }, at: { type: 'string' },
@@ -158,11 +159,32 @@ async function measure() {
           const values = window.archiveMeasurement = { entered, firstFrameMs: null, presented: 0, largestFrameGapMs: 0,
             sources: 0, mediaSeconds: 0, mappedFrames: 0, droppedFrames: 0, waits: 0, waitMs: 0, waitingSince: null,
             boundaries: [], nativeBoundaries: [], restarts: [], decisions: {}, mediaTimings: [], deliveredBytes: 0,
-            unverifiedJumpSeconds: 0, inputEvidence: [] };
+            unverifiedJumpSeconds: 0, inputEvidence: [], playbackEvents: [], playbackEventCount: 0 };
           const consumedByGeneration = new Map();
+          const observedWindows = new Map();
+          let windowEvidenceTruncated = false;
           let source, previous, lastFrame, lastPresentation, previousDrops = 0, callback, sourceSpeed, displayedWindow, windows = [];
           let nativeBorders = [], sourceOrigin, sourceTransition, lastSourcePosition, presentationEnd, activeFirst, activeLast, frameGaps = [];
+          function recordPlaybackEvent(reason, state) {
+            values.playbackEventCount++;
+            if (values.playbackEvents.length === 128) values.playbackEvents.shift();
+            values.playbackEvents.push({ reason, wallMs: Math.round(performance.now() - entered),
+              mediaMs: Math.round(video.currentTime * 1000), paused: video.paused, seeking: video.seeking,
+              readyState: video.readyState, ...state });
+          }
+          for (const name of ['play', 'playing', 'pause', 'waiting', 'stalled', 'ended', 'seeking', 'seeked', 'abort', 'error']) {
+            video.addEventListener(name, () => recordPlaybackEvent(name));
+          }
           video.addEventListener('homehub-archive-measurement', ({ detail }) => {
+            let observedWindow;
+            if (detail.generation && Number.isSafeInteger(detail.measurementWindow) && detail.measurementWindow > 0) {
+              const key = detail.generation + '/' + detail.measurementWindow;
+              observedWindow = observedWindows.get(key);
+              if (!observedWindow && observedWindows.size < 64) {
+                observedWindow = { window: observedWindows.size + 1 };
+                observedWindows.set(key, observedWindow);
+              } else if (!observedWindow) windowEvidenceTruncated = true;
+            }
             if (detail.stage === 'source') {
               presentationEnd = undefined;
               windows = [];
@@ -184,13 +206,36 @@ async function measure() {
             } else if (detail.stage === 'input' && values.inputEvidence.length < 64 && detail.evidence?.version === 1) {
               const fields = ['videoPackets', 'audioPackets', 'firstVideoOffsetMs', 'lastVideoOffsetMs', 'audioBeforeAnchor',
                 'audioOutsideClip', 'audioRelativeClock', 'audioStaging', 'audioNoTrack', 'audioInvalid', 'audioMuxCandidates'];
-              values.inputEvidence.push(Object.fromEntries(fields.map(key => [key,
-                Number.isSafeInteger(detail.evidence[key]) && detail.evidence[key] >= 0 ? detail.evidence[key] : null])));
+              const input = Object.fromEntries(fields.map(key => [key,
+                Number.isSafeInteger(detail.evidence[key]) && detail.evidence[key] >= 0 ? detail.evidence[key] : null]));
+              values.inputEvidence.push(input);
+              if (observedWindow) observedWindow.input = input;
+            } else if (detail.stage === 'terminal') {
+              if (!/^[a-z-]{1,40}$/.test(detail.reason)) return;
+              if (observedWindow) observedWindow.terminal = detail.reason;
+              const key = 'terminal:' + detail.reason;
+              values.decisions[key] = (values.decisions[key] ?? 0) + 1;
+            } else if (detail.stage === 'producer-stop' && observedWindow) {
+              const { category, previousMs, observedMs } = detail.stop ?? {};
+              if (['late-next-clip', 'next-clip-unproven', 'unattributed', 'parameter-change', 'codec-change',
+                'clock-backstep', 'unconfirmed-epoch', 'window-end', 'co-timed-budget', 'video-silence',
+                'window-deadline', 'bridge-disconnected'].includes(category) &&
+                [previousMs, observedMs].every(value => Number.isSafeInteger(value) && Math.abs(value) <= 1800000)) {
+                observedWindow.producerStop = { category, previousMs, observedMs };
+              }
             } else if (detail.stage === 'presentation-end' && ['unverified', 'source-gap', 'verified-boundary', 'unknown'].includes(detail.reason)) {
               presentationEnd = { reason: detail.reason, at: performance.now() };
+            } else if (detail.stage === 'playback-state') {
+              const { reason, wantsPlay, readyToPlay, streamFinished, from, to, denied } = detail;
+              if (['user-pause', 'buffered-gap', 'decoder-stall', 'scan-buffering', 'play-rejected'].includes(reason)) {
+                recordPlaybackEvent(reason, { wantsPlay, readyToPlay, streamFinished,
+                  ...(Number.isFinite(from) && { fromMediaMs: Math.round(from * 1000) }),
+                  ...(Number.isFinite(to) && { toMediaMs: Math.round(to * 1000) }),
+                  ...(typeof denied === 'boolean' && { denied }) });
+              }
             } else if (detail.stage === 'timing') {
               const { video, audio, indexedMs, ackMs, compressedMs, segmentShiftMs, source } = detail.timing;
-              if (values.mediaTimings.length < 64) values.mediaTimings.push({
+              const timing = {
                 videoEndMs: video ? video.endTick * 1000 / video.timescale : null,
                 audioEndMs: audio ? audio.endTick * 1000 / audio.timescale : null,
                 videoSamples: video?.samples ?? 0, audioSamples: audio?.samples ?? 0,
@@ -201,7 +246,9 @@ async function measure() {
                 audioGapMs: audio ? audio.largestGap * 1000 / audio.timescale : null,
                 ...(source && { sourceClock: { videoGaps: source.videoGaps, lateVideo: source.lateVideo,
                   audioDrops: source.audioDrops, absolute: source.absolute === true, tailEstimated: source.tailEstimated === true } }),
-              });
+              };
+              if (values.mediaTimings.length < 64) values.mediaTimings.push(timing);
+              if (observedWindow) observedWindow.timing = timing;
             } else if (/^[a-z-]{1,20}$/.test(detail.stage) && /^[a-z-]{1,40}$/.test(detail.reason)) {
               const key = detail.stage + ':' + detail.reason;
               values.decisions[key] = (values.decisions[key] ?? 0) + 1;
@@ -295,6 +342,7 @@ async function measure() {
             return { ...statistics, elapsedMs: endedAt - entered, terminalFrameGapMs, activeTerminalFrameGapMs, terminalState,
               presentationSpanMs: activeFirst === undefined ? null : activeLast - activeFirst,
               measuredFrameGapCount: n,
+              windowEvidence: [...observedWindows.values()], windowEvidenceTruncated,
               frameGapPercentilesMs: { p50: n ? frameGaps[Math.ceil(n * 0.5) - 1] : null,
                 p95: n ? frameGaps[Math.ceil(n * 0.95) - 1] : null, max: n ? statistics.largestFrameGapMs : null },
               consumedMediaBytes: consumedByGeneration.size ? Array.from(consumedByGeneration.values()).reduce((a, b) => a + b, 0) : null,
@@ -339,30 +387,8 @@ async function measure() {
       await browser.close();
     }
     const cleanedUp = await idle(origin);
-    const continuity = values.qualification && rate === 1 ? {
-      minimumDuration: report.sampleSeconds >= 600,
-      displayedBoundaries: report.displayedBoundaries >= 10 && report.sources === 1,
-      frameGap: report.displayedBoundaries >= 10 && report.displayFreezeMs.p95 <= 250 && report.displayFreezeMs.max <= 750,
-      noTerminalStall: report.activeTerminalFrameGapMs !== null && report.activeTerminalFrameGapMs <= 750 &&
-        (report.terminalState === 'budget' || report.terminalState === 'verified-boundary'),
-      effectiveRate: report.effectiveRate >= 0.95,
-      sourceClock: report.mediaTimings.length > 0 && report.mediaTimings.every(timing =>
-        timing.sourceClock?.absolute && !timing.compressedMs && !timing.segmentShiftMs && !timing.sourceClock.lateVideo),
-      cleanup: cleanedUp,
-    } : null;
-    const missingMuxedAudio = report.inputEvidence.some(evidence => evidence.audioPackets > 0) &&
-      report.mediaTimings.length > 0 && report.mediaTimings.every(timing => timing.audioSamples === 0);
-    const qualification = values.qualification ? continuity
-      ? {
-          result: Object.values(continuity).every(Boolean) && !missingMuxedAudio ? 'BLOCKED' : 'FAIL',
-          continuity,
-          reasons: [
-            ...Object.entries(continuity).filter(([, passed]) => !passed).map(([check]) => check),
-            ...(missingMuxedAudio ? ['source-audio-observed-without-muxed-samples'] : []),
-            'presented-frame-identity-unverified',
-            'audible-av-sync-unverified',
-          ],
-        }
+    const qualification = values.qualification ? rate === 1
+      ? browserContinuity(report, cleanedUp)
       : { result: 'BLOCKED', reason: 'native-scan-evidence-required' } : { result: 'NOT RUN' };
     console.log(JSON.stringify({ ...report, qualification, cleanup: cleanedUp ? 'IDLE' : 'UNVERIFIED' }, null, 2));
     if (values.qualification && qualification.result !== 'PASS') allPassed = false;

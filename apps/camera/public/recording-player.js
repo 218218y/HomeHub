@@ -233,7 +233,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   let wantsPlay = true;
   let readyToPlay = false;
   let waitingTimer, sourceGap, absoluteMediaClock, decoderRecovery;
-  const gapMessage = 'יש פער בהקלטה. אפשר להמשיך מהתמונה הזמינה הבאה.';
+  const gapMessage = 'הניגון נעצר בין טווחים שנטענו. אפשר להמשיך מהתמונה הזמינה הבאה.';
   const waitingMessage = 'ממתין להמשך ההקלטה…';
   const scanMessage = 'מכין רצף לצפייה מהירה…';
   const slowScanMessage = 'הקריאה איטית מהקצב שנבחר. הצפייה תימשך כשהמאגר יספיק.';
@@ -299,6 +299,13 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     }
   }
 
+  function playbackDiagnostic(reason, detail = {}) {
+    if (window.homehubArchiveDiagnostics !== true) return;
+    video.dispatchEvent(new CustomEvent('homehub-archive-measurement', {
+      detail: { stage: 'playback-state', reason, wantsPlay, readyToPlay, streamFinished: !!streamFinished, ...detail },
+    }));
+  }
+
   function playVideo() {
     if (!wantsPlay || !readyToPlay || !video.paused || sourceGap !== undefined || decoderRecovery !== undefined) return;
     if (Number(speed.value) > 1 && !streamFinished) {
@@ -326,7 +333,9 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     if (status.textContent === scanMessage || status.textContent === slowScanMessage) status.textContent = '';
     const current = request;
     void video.play().catch(error => {
-      if (request === current && error.name === 'NotAllowedError' && wantsPlay && readyToPlay) {
+      if (request !== current) return;
+      playbackDiagnostic('play-rejected', { denied: error.name === 'NotAllowedError' });
+      if (error.name === 'NotAllowedError' && wantsPlay && readyToPlay) {
         wantsPlay = false;
         renderIntent();
       }
@@ -432,12 +441,21 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     let consumedMediaBytes = 0;
     let reportConsumptionAt = 0;
     const generation = window.homehubArchiveDiagnostics === true ? crypto.randomUUID() : undefined;
-    let traceId;
+    let traceId, diagnosedReport;
+    let measurementWindow = 0;
     const diagnostic = window.homehubArchiveDiagnostics === true
       ? (stage, detail) => video.dispatchEvent(new CustomEvent('homehub-archive-measurement', {
-        detail: { stage, generation, traceId, ...detail },
+        detail: { stage, generation, traceId, measurementWindow, ...detail },
       }))
       : undefined;
+
+    function diagnoseReceipt(report) {
+      if (!diagnostic || !report || diagnosedReport === report) return;
+      diagnosedReport = report;
+      if (report.timing) diagnostic('timing', { timing: report.timing });
+      if (report.inputEvidence) diagnostic('input', { evidence: report.inputEvidence });
+      if (report.nativeStop) diagnostic('producer-stop', { stop: report.nativeStop });
+    }
 
     async function fetchWindow(signal) {
       try {
@@ -477,6 +495,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       let firstType;
       for (;;) {
         const initial = batch === next;
+        measurementWindow++;
         appendStarted = false;
         traceId = undefined;
         const started = performance.now();
@@ -668,8 +687,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
         }
 
         const report = completion.report;
-        if (report?.timing && diagnostic) diagnostic('timing', { timing: report.timing });
-        if (report?.inputEvidence && diagnostic) diagnostic('input', { evidence: report.inputEvidence });
+        diagnoseReceipt(report);
         if (report?.speed === 1 && (report.maxGapMs > 750 ||
             (windowEnd - batch.start) * 1000 - report.lastMs > 1500 ||
             report.firstMs > (initial ? offset : 0) * 1000 + 1500)) {
@@ -699,10 +717,8 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       playVideo();
       rejectUncoveredSeek();
     } catch (error) {
-      if (completion?.report?.inputEvidence && diagnostic && request === controller) {
-        diagnostic('input', { evidence: completion.report.inputEvidence });
-      }
       if (request !== controller || controller.signal.aborted) return;
+      diagnoseReceipt(completion?.report);
       diagnostic?.('terminal', { reason: completion?.terminal ?? (error.name === 'TimeoutError' ? 'timeout' : 'interrupted') });
       streamFinished = true;
       completed = undefined;
@@ -779,7 +795,10 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     }
     wantsPlay = !wantsPlay;
     renderIntent();
-    if (!wantsPlay) video.pause();
+    if (!wantsPlay) {
+      playbackDiagnostic('user-pause');
+      video.pause();
+    }
     else if (readyToPlay) playVideo();
   });
   sound.addEventListener('click', () => {
@@ -796,6 +815,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     if (video.currentTime < video.buffered.start(range - 1) || previousEnd - video.currentTime > bufferedGapLookahead ||
         video.buffered.start(range) - previousEnd <= boundaryTolerance) return;
     sourceGap = video.buffered.start(range);
+    playbackDiagnostic('buffered-gap', { from: previousEnd, to: sourceGap });
     video.pause();
     renderIntent();
     status.textContent = gapMessage;
@@ -841,6 +861,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
         if (at < video.buffered.start(i - 1) || at > video.buffered.end(i - 1) || start <= at ||
             start - video.buffered.end(i - 1) <= boundaryTolerance || video.buffered.end(i) - start < 0.15) continue;
         decoderRecovery = start + 0.04;
+        playbackDiagnostic('decoder-stall', { from: at, to: decoderRecovery });
         video.pause();
         renderIntent();
         const seconds = new Intl.NumberFormat('he-IL', { maximumFractionDigits: 1 }).format(decoderRecovery - at);
@@ -859,6 +880,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   for (const event of ['timeupdate', 'play', 'pause', 'ended']) video.addEventListener(event, update);
   video.addEventListener('waiting', () => {
     if (Number(speed.value) > 1 && wantsPlay && readyToPlay && !streamFinished && !video.seeking) {
+      playbackDiagnostic('scan-buffering');
       video.pause();
       status.textContent = scanMessage;
       return;
