@@ -1,15 +1,26 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { watchFile, unwatchFile } from 'node:fs';
 import { userInfo } from 'node:os';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { describeComponents, descriptorPath, parseStartArgs, productionPorts, registryPath, root, workspaceKey } from './config.mjs';
 
 const args = process.argv.slice(2);
 const command = args[0]?.toLowerCase();
-if (command === 'plan') {
-  const { selected, offset } = parseStartArgs(args.slice(1));
+if (command === 'python-home') {
+  const [version, executable] = args.slice(1);
+  if (!/^3\.14\.\d+$/.test(version ?? '') || !executable) throw new Error('Lighting Sandbox requires Python 3.14.');
+  const { sandboxDirectory } = await import('./control.mjs');
+  const hash = createHash('sha256').update(JSON.stringify([version, executable, process.platform, process.arch]))
+    .update(await readFile(join(root, 'apps/lighting/requirements.txt')))
+    .update(await readFile(join(root, 'shared/python/local_home/pyproject.toml'))).digest('hex');
+  console.log(await sandboxDirectory('python-' + hash.slice(0, 24)));
+} else if (command === 'plan') {
+  const { selected, offset, mode } = parseStartArgs(args.slice(1));
   const map = describeComponents(undefined, { offset, installedPorts: productionPorts() });
-  console.log(JSON.stringify({ packages: [...new Set(selected.map(id => map[id].packageRoot))], workspaceKey }));
+  console.log(JSON.stringify({ packages: [...new Set(selected.map(id => map[id].packageRoot))], mode }));
 } else if (command === 'status' || command === 'stop') {
   if (args.length > 1 && !(command === 'status' && args.length === 2 && args[1] === '--json')) throw new Error('Use status [--json] or stop.');
   const { runControl } = await import('./control.mjs');
@@ -19,7 +30,7 @@ if (command === 'plan') {
     else if (!result) console.log('No active DEV session for this workspace.');
     else {
       console.log(`HomeHub DEV ${result.mode.toUpperCase()} ${result.phase} (PID ${result.pid})`);
-      for (const c of result.components) console.log(`${c.id.padEnd(9)} ${c.phase.padEnd(9)} ${c.url}`);
+      for (const c of result.components) console.log(`${c.id.padEnd(9)} ${c.mode.padEnd(8)} ${(c.backend?.phase ?? c.phase).padEnd(10)} ${c.url}`);
     }
   } else {
     if (!result) throw new Error('No active DEV session for this workspace.');
@@ -38,6 +49,7 @@ if (command === 'plan') {
   const map = describeComponents(undefined, { offset, installedPorts: productionPorts() });
   const { openControl } = await import('./control.mjs');
   const ready = new Map();
+  let sandbox;
   let phase = 'starting', startup, shutdown;
   const started = new Date(Date.now() - process.uptime() * 1000).toISOString();
   const git = (...args) => {
@@ -47,13 +59,15 @@ if (command === 'plan') {
   const revision = git('rev-parse', 'HEAD'), changes = git('status', '--porcelain');
   const status = () => ({ schema: 1, sessionId: control.id, workspace: root, workspaceKey, mode, phase,
     pid: process.pid, started, executable: process.execPath, owner: userInfo().username, revision, dirty: changes === null ? null : Boolean(changes),
-    components: selected.map(id => ({ id, port: map[id].port, url: map[id].origin + map[id].page, phase: ready.has(id) ? 'ready' : phase })) });
+    components: selected.map(id => ({ id, port: map[id].port, url: map[id].origin + map[id].page, mode: id === 'lighting' && mode === 'sandbox' ? 'sandbox' : 'mock',
+      phase: ready.has(id) ? 'ready' : phase, ...(id === 'lighting' && sandbox ? { backend: sandbox.snapshot() } : {}) })) });
   async function stop() {
     if (!shutdown) {
       phase = 'stopping';
       shutdown = (async () => {
         await startup.catch(() => {});
-        const results = await Promise.allSettled([...ready.values()].map(server => server.close()));
+        const resources = [...ready.values(), ...(sandbox ? [sandbox] : [])];
+        const results = await Promise.allSettled(resources.map(resource => resource.close()));
         ready.clear();
         const failures = results.filter(result => result.status === 'rejected');
         if (failures.length) throw new AggregateError(failures.map(result => result.reason), 'DEV listeners failed to close.');
@@ -84,12 +98,17 @@ if (command === 'plan') {
     const { startComponent } = await import('./server.mjs');
     for (const id of selected) {
       if (phase === 'stopping') return;
-      ready.set(id, await startComponent(map[id], selected, map));
+      if (id === 'lighting' && mode === 'sandbox') {
+        const { startLightingSandbox } = await import('./lighting.mjs');
+        sandbox = await startLightingSandbox(map[id], process.env.HOMEHUB_DEV_PYTHON);
+      }
+      if (phase === 'stopping') return;
+      ready.set(id, await startComponent(map[id], selected, map, { sandbox: id === 'lighting' ? sandbox : undefined }));
       console.log(`${id.padEnd(9)} ${map[id].origin + map[id].page}`);
     }
     if (phase === 'stopping') return;
     phase = 'ready';
-    console.log('\nDEV MOCK · Save source files to reload. Ctrl+C to stop.');
+    console.log('\nDEV ' + mode.toUpperCase() + ' · Save source files to reload. Ctrl+C to stop.');
     if (!noBrowser && process.platform === 'win32') {
       const first = selected.length === 2 ? map[selected[1]] : map.hub;
       const child = spawn('explorer.exe', [first.origin + first.page], { stdio: 'ignore', windowsHide: true });

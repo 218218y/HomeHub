@@ -15,8 +15,10 @@ test('DEV rejects installed overrides, reserved broker and unimplemented modes',
   assert.throws(() => describeComponents(undefined, { installedPorts: { aircare: components.hub.port } }), /overlaps/);
   assert.throws(() => describeComponents(undefined, { offset: 40945 - components.hub.port }), /40945/);
   assert.equal(describeComponents(undefined, { offset: 500 }).hub.port, components.hub.port + 500);
-  assert.throws(() => parseStartArgs(['--mode', 'live']), /Available DEV mode/);
+  assert.throws(() => parseStartArgs(['--mode', 'live']), /Available DEV modes/);
   assert.throws(() => parseStartArgs(['--port-offset']), /integer/);
+  assert.throws(() => parseStartArgs(['camera', '--mode', 'sandbox']), /supports Lighting/);
+  assert.deepEqual(parseStartArgs(['lighting', '--mode', 'sandbox']).selected, ['hub', 'lighting']);
 });
 test('AirCare controls update the demo, without sharing data between sessions',()=>{
   const a=createFixtures('aircare'), b=createFixtures('aircare');

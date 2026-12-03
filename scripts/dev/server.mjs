@@ -1,7 +1,9 @@
+import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createServer, normalizePath } from 'vite';
 import react from '@vitejs/plugin-react';
+import { sandboxApi } from './lighting.mjs';
 import { viteCache } from './control.mjs';
 import { components, root } from './config.mjs';
 import { createFixtures } from './fixtures.mjs';
@@ -42,9 +44,14 @@ function staticFile(c, path, sharedDirectory) {
   if (c.id === 'hub' && ['style.css','manage.css','camera-browser-state.js'].includes(name)) return join(c.source, name);
   return null;
 }
-export async function startComponent(c, selected, map = components, { sharedDirectory = ui } = {}) {
+export async function startComponent(c, selected, map = components, { sharedDirectory = ui, sandbox } = {}) {
   const fixture = createFixtures(c.id, selected, map);
   const hub = map.hub;
+  const nonce = randomBytes(18).toString('base64');
+  const csp = ["default-src 'none'", "script-src 'self' 'nonce-" + nonce + "'", "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:", "font-src 'self' data:", "connect-src 'self' ws://" + new URL(c.origin).host,
+    "media-src 'self' blob:", "worker-src 'self' blob:", "manifest-src 'self'", "base-uri 'none'",
+    "frame-ancestors 'none'", "form-action 'self'"].join('; ');
   function useViteCss(html) {
     return html.replace(/href="(\/assets\/[^"]+\.css)"/g, (match, path) => {
       const file = staticFile(c, path, sharedDirectory);
@@ -54,9 +61,9 @@ export async function startComponent(c, selected, map = components, { sharedDire
   let events;
   const plugin = {
     name: 'homehub-source-preview',
-    transformIndexHtml: { order:'post', handler() { return [{ tag:'div', attrs:{ role:'note', dir:'rtl', style:'position:fixed;bottom:6px;left:6px;z-index:2147483647;padding:5px 10px;background:#8c3909;color:white;border:1px solid #ffce91;border-radius:6px;font:600 12px system-ui;pointer-events:none' }, children:'DEV · הדמיה בלבד', injectTo:'body' }]; } },
+    transformIndexHtml: { order:'post', handler() { return [{ tag:'div', attrs:{ role:'note', dir:'rtl', style:'position:fixed;bottom:6px;left:6px;z-index:2147483647;padding:5px 10px;background:#8c3909;color:white;border:1px solid #ffce91;border-radius:6px;font:600 12px system-ui;pointer-events:none' }, children:sandbox ? 'DEV SANDBOX · חומרה מדומה' : 'DEV MOCK · הדמיה בלבד', injectTo:'body' }]; } },
     configureServer(server) {
-      events = eventTransport(server.httpServer, c, fixture.eventSnapshot);
+      if (!sandbox) events = eventTransport(server.httpServer, c, fixture.eventSnapshot);
       server.watcher.add([sharedDirectory, ...(c.id === 'camera' ? [cameraPublic] : [])]);
       const standalone = new Set(sharedAssets.filter(file => !file.endsWith('.css')).map(file => join(sharedDirectory, file)));
       if (c.id === 'camera') {
@@ -72,6 +79,7 @@ export async function startComponent(c, selected, map = components, { sharedDire
       for (const event of ['add', 'change', 'unlink']) server.watcher.on(event, reloadStatic);
       server.middlewares.use(async (req, res, next) => {
         try {
+          res.setHeader('Content-Security-Policy', csp);
           if (!validRequest(req,c)) return send(res,403,{detail:'devForbidden'});
           const url = new URL(req.url,c.origin), path = url.pathname;
           if (path === '/home' || (c.id === 'camera' && path === '/')) return redirect(res,hub.origin + '/');
@@ -82,7 +90,18 @@ export async function startComponent(c, selected, map = components, { sharedDire
               return redirect(res,map[app].origin + (app === 'camera' && path.includes('/recordings') ? '/cameras/recordings/' : map[app].page) + url.search);
             }
           }
+          if (sandbox && path === '/' && req.method === 'GET') {
+            const cookie = await sandbox.bootstrap();
+            if (!cookie) return send(res,503,{detail:'sandboxUnavailable'});
+            res.setHeader('Set-Cookie', cookie);
+            return next();
+          }
+          if (sandbox && sandboxApi(path)) {
+            if ((path === '/health' || path === '/api/events') && url.search) return send(res,404,{detail:'notFound'});
+            return next();
+          }
           if (path === '/api/events' && c.id === 'switcher' && req.method === 'GET') return events.sse(req,res);
+          if (sandbox && path.startsWith('/api/')) return send(res,404,{detail:'notFound'});
           if (path.startsWith('/api/') || path === '/health' || path === '/health/homehub' || path === '/stream') {
             let body;
             try { body = await jsonBody(req); } catch { return send(res,400,{detail:'invalidInput'}); }
@@ -130,11 +149,11 @@ export async function startComponent(c, selected, map = components, { sharedDire
   const packageRoot = c.packageRoot;
   const server = await createServer({
     root:c.source, configFile:false, base:'/', publicDir:['hub','camera'].includes(c.id) ? false : undefined,
-    cacheDir:await viteCache(c.id), clearScreen:false,
+    cacheDir:await viteCache(c.id), clearScreen:false, html:{ cspNonce:nonce },
     resolve:{ dedupe:['react','react-dom'] },
     optimizeDeps:{ entries:c.id === 'hub' ? ['home-client.tsx','manage-client.tsx'] : c.id === 'camera' ? ['client.tsx','shell.tsx'] : ['index.html'] },
     plugins:[plugin, react(), presentationAssets({ brandIcon: c.id === 'switcher' })],
-    server:{ host:'127.0.0.1', port:c.port, strictPort:true, cors:false, open:false,
+    server:{ host:'127.0.0.1', port:c.port, strictPort:true, cors:false, open:false, proxy:sandbox?.proxy,
       fs:{ strict:true, allow:[c.source,sharedDirectory,...(c.id === 'camera' ? [cameraPublic] : []),join(root,'node_modules'),join(packageRoot,'node_modules'),join(root,'config/apps.json'), ...(c.id === 'dreame' ? [join(packageRoot,'packages')] : [])] } },
   });
   try { await server.listen(); }

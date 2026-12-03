@@ -1,18 +1,37 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
 from devices import Devices, Vault
 from miot import ConnectionFailure, FIELDS, IdentityMismatch, Wire, local_address
-from run import create_app
+from run import create_app, main
 
 
 SECRET = bytes.fromhex("00112233445566778899aabbccddeeff")
 HOST = "http://127.0.0.1:38738"
 HEADERS = {"origin": HOST, "x-aircare-client": "web"}
+
+
+class LaunchPathsTest(unittest.TestCase):
+    def test_explicit_credentials_do_not_follow_production_data(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("run.create_app") as create, \
+                patch("run.uvicorn"), patch("run.serve_managed", new=lambda _server: None), patch("run.asyncio.run"):
+            root = Path(tmp)
+            with patch.dict("os.environ", {"LOCALAPPDATA": str(root), "HOMEHUB_DATA": str(root / "installed")}):
+                data, vault = root / "sandbox" / "data", root / "sandbox" / "vault"
+                main(["--data", str(data), "--credentials", str(vault)])
+                self.assertEqual(create.call_args.args[1:], (data / "aircare.sqlite3", vault))
+                main(["--data", str(data)])
+                self.assertEqual(create.call_args.args[1:],
+                                 (data / "aircare.sqlite3", root / "installed" / "aircare-credentials"))
+                main(["--pilot"])
+                self.assertEqual(create.call_args.args[1:],
+                                 (root / "HomeHub-AirCare" / "data" / "aircare.sqlite3",
+                                  root / "HomeHub-AirCare" / "aircare-credentials"))
 
 
 class Transport:

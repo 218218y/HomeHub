@@ -22,7 +22,7 @@ test('platform builds reuse a verified installed Node and only cache verified do
   const official = 'official binary fixture';
   const sha256 = createHash('sha256').update(official).digest('hex');
   await Promise.all([scripts, install, toolPath].map(folder => fs.mkdir(folder)));
-  for (const name of ['Common.ps1', 'Build-Tools.ps1', 'Build.ps1', 'Test-Evidence.ps1', 'WorkspaceStorage.ps1']) {
+  for (const name of ['Common.ps1', 'Build-Tools.ps1', 'Build.ps1', 'Test-Evidence.ps1', 'WorkspaceStorage.ps1', 'WorkspaceWebAccess.ps1']) {
     await fs.copyFile(new URL(`../scripts/${name}`, import.meta.url), join(scripts, name));
   }
   const buildId = 'a'.repeat(32);

@@ -23,3 +23,17 @@ HomeHub מתקין את Platform ואת חבילות הרכיבים בנפרד. 
 2. בנו את מתאם החומרה בנפרד מה־API. הגדירו זהות מכשיר, יצרן, דגם, חדר, יכולות, מצב מדווח וחותמת הקריאה האחרונה. השתמשו ב־`local_home` עבור `SQLiteStore`, ‏`CommandAttempt`, ‏`verify_readback` ו־`serve_managed`. במבחן הפעלה מבודד פתיחת הנתונים והבריאות מתבצעות בלי חיבור לחומרה, ופקודה שתוצאתה אינה ודאית עוברת לקריאת מצב בלי שליחה נוספת. רק תזמונים הנתמכים בחומרה מסומנים ככאלה.
 3. בדפדפן השתמשו ב־React וב־`shared/ui/react` לקריאת תשובות מאומתת, טעינה, טריות ומשוב לפקודות. רשמו `gateway: false` עד שהיישום נבדק דרך HTTPS. כשנדרשת גישת LAN, הוסיפו ב־`platform/gateway-policy.mts` הרשאות מצומצמות לכל שיטה ונתיב, ואז הגדירו `gateway: true`. בדיקת המרשם מאמתת התאמה בין ההרשאות, הדף הקיים וההכרזה.
 4. הגדירו את קובצי הגיבוי, ובמידת הצורך מיגרציית סכמה ומאמת עסקי במנהלים הקיימים. הוסיפו את מזהה יישום Python למטריצת CI הקיימת והוסיפו כיסוי לשינויי גיבוי, שחזור, Rollback ועדכון עצמאי. בדיקת המרשם מאמתת את המטריצה ואת סקריפט הבנייה. בדיקת מחזור החיים מפעילה רכיב דמה דרך ההתקנה, העדכון, התיקון, הגיבוי, Rollback והשחזור, עם פורט ייחודי ונתונים שמורים. בדקו פקודות ותזמונים מול חומרה לפני שילוב אפליקציה חדשה ב־`main`. [שער הבדיקות ודוחות אימות](verification.md)
+
+## סביבת פיתוח מקוד המקור
+
+```mermaid
+flowchart LR
+    Dev[Dev.cmd] --> Vite[Vite on loopback]
+    Vite --> Mock[Mock fixtures]
+    Vite -->|Authenticated Lighting proxy| Python[Lighting source server]
+    Python --> SQLite[Sandbox SQLite]
+    Python --> Lamp[In-memory Yeelight adapter]
+    Production[Installed supervisor] --> Hardware[Installed services and hardware]
+```
+
+מנהל DEV מפקח על המאזינים המקומיים ועל שרת Lighting Sandbox. תצוגת Mock ו־Sandbox אינן תלויות ב־IPC של Platform המותקן. [הפעלה ואימות](development.md)

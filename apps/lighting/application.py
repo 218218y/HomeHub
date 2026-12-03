@@ -31,7 +31,7 @@ class NativeTimer(Model):
     minutes: int | None = Field(default=None, strict=True, ge=1, le=60)
 
 
-def service_lifespan(data, *, preflight=False):
+def service_lifespan(data, *, preflight=False, controller_factory=Controller):
     @asynccontextmanager
     async def lifespan(app):
         data.parent.mkdir(parents=True, exist_ok=True)
@@ -39,7 +39,7 @@ def service_lifespan(data, *, preflight=False):
             lock.seek(0)
             msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
             store = Store(data)
-            controller = Controller(store)
+            controller = controller_factory(store)
             app.state.store = store
             app.state.controller = controller
             engine = Scheduler(store, controller, actions_conflict,
@@ -287,7 +287,7 @@ def add_controls(app, api, origin, cookie, session):
                 if writer:
                     await ctl.send(writer, [0, *parameters])
                 await ctl.rate()
-                values = await lan.command(ctl.bulb, "cron_get", [0])
+                values = await ctl.transport.command(ctl.bulb, "cron_get", [0])
                 if not isinstance(values, list) or len(values) > 1 or any(
                     not isinstance(item, dict) or item.get("type") != 0
                     or type(item.get("delay")) is not int or item["delay"] < 0 for item in values

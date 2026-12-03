@@ -19,7 +19,8 @@
   },
   "lighting": {
     "web": "apps/lighting/web",
-    "port": 39734
+    "port": 39734,
+    "backendPort": 40734
   },
   "switcher": {
     "web": "apps/switcher/web",

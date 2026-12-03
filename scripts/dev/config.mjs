@@ -34,15 +34,20 @@ export function describeComponents(manifest = defaults, { offset = 0, installedP
   const reserved = new Set([...Object.values(source.ports), ...Object.values(installedPorts), 40945]);
   if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('DEV port offset must be a nonnegative integer.');
   return Object.freeze(Object.fromEntries(Object.entries(source.apps).map(([id, app]) => {
-    const { web: frontend, packageRoot, port: defaultPort } = Object.hasOwn(web, id) ? web[id] : {};
+    const { web: frontend, packageRoot, port: defaultPort, backendPort: internal } = Object.hasOwn(web, id) ? web[id] : {};
     const port = defaultPort + offset;
+    const backendPort = internal === undefined ? undefined : internal + offset;
     if (!relativePath(frontend) || packageRoot !== undefined && !relativePath(packageRoot) || !Number.isInteger(defaultPort)) {
       throw new Error(`Invalid DEV descriptor for ${id}.`);
     }
-    if (port < 1024 || port > 65535 || reserved.has(port)) throw new Error(`DEV port ${port} for ${id} overlaps a reserved port or is out of range. Specify --port-offset.`);
-    reserved.add(port);
+    for (const assigned of [port, backendPort].filter(value => value !== undefined)) {
+      if (!Number.isInteger(assigned) || assigned < 1024 || assigned > 65535 || reserved.has(assigned)) {
+        throw new Error(`DEV port ${assigned} for ${id} overlaps a reserved port or is out of range. Specify --port-offset.`);
+      }
+      reserved.add(assigned);
+    }
     return [id, Object.freeze({ id, source: join(root, frontend), packageRoot: packageRoot ? join(root, packageRoot) : root,
-      port, page: app.page, label: app.label, origin: `http://127.0.0.1:${port}` })];
+      port, backendPort, page: app.page, label: app.label, origin: `http://127.0.0.1:${port}` })];
   })));
 }
 
@@ -65,6 +70,10 @@ export function parseStartArgs(args) {
       offset = Number(value);
     } else ids.push(args[i]);
   }
-  if (mode !== 'mock') throw new Error('Available DEV mode: mock. Source backends and Live require separate qualification.');
-  return { selected: selectComponents(ids), offset, mode, noBrowser };
+  const selected = selectComponents(ids);
+  if (!['mock', 'sandbox'].includes(mode)) throw new Error('Available DEV modes: mock and Lighting sandbox.');
+  if (mode === 'sandbox' && (selected.length !== 2 || selected[1] !== 'lighting')) {
+    throw new Error('Sandbox currently supports Lighting. Use Dev.cmd lighting --mode sandbox.');
+  }
+  return { selected, offset, mode, noBrowser };
 }

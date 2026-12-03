@@ -25,6 +25,7 @@ async function privateDirectory(child) {
   }
   return child ? join(directory, child) : directory;
 }
+export const sandboxDirectory = directory => privateDirectory('sandbox-' + directory);
 export const viteCache = id => privateDirectory('vite-' + id);
 
 const mac = (key, message) => createHmac('sha256', key).update(message).digest('hex');
@@ -51,7 +52,7 @@ export async function openControl(status, stop) {
       'X-HomeHub-Proof': mac(key, id + action + nonce + body) });
     res.end(body);
   });
-  server.setTimeout(5000);
+  server.setTimeout(30000);
   await new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(socketPath, resolve);
@@ -93,7 +94,7 @@ export async function runControl(action) {
   const payload = id + action + nonce;
   return new Promise((resolve, reject) => {
     const req = request({ socketPath, path: '/' + action, method: action === 'stop' ? 'POST' : 'GET',
-      signal: AbortSignal.timeout(action === 'stop' ? 12000 : 3000),
+      signal: AbortSignal.timeout(action === 'stop' ? 28000 : 3000),
       headers: { 'X-HomeHub-Nonce': nonce, 'X-HomeHub-Auth': mac(key, payload) } }, async res => {
       try {
         let body = '';

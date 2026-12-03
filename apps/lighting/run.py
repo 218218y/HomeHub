@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import lan
 from application import add_controls, service_lifespan
+from control import Controller
 
 PORT = 38734
 VERSION = "0.2.1"
@@ -34,10 +35,10 @@ class Scan(BaseModel):
     address: str | None = Field(default=None, max_length=15)
 
 
-def create_app(port=PORT, data=None, *, preflight=False, web_directory=STATIC):
+def create_app(port=PORT, data=None, *, preflight=False, web_directory=STATIC, cookie=COOKIE, controller_factory=Controller):
     data = data or Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "YeelightDiagnostics" / "lighting.sqlite3"
     app = FastAPI(title="Local Lighting", docs_url=None, redoc_url=None, openapi_url=None,
-                  lifespan=service_lifespan(data, preflight=preflight))
+                  lifespan=service_lifespan(data, preflight=preflight, controller_factory=controller_factory))
     host = f"127.0.0.1:{port}"
     origin = "http://" + host
     session = secrets.token_urlsafe(32)
@@ -52,7 +53,7 @@ def create_app(port=PORT, data=None, *, preflight=False, web_directory=STATIC):
         if preflight and (request.method != "GET" or request.url.path != "/health"):
             return Response(status_code=403)
         if request.url.path.startswith(API + "/") or request.url.path == "/openapi.json":
-            token = request.cookies.get(COOKIE, "")
+            token = request.cookies.get(cookie, "")
             if not hmac.compare_digest(token.encode(), session.encode()):
                 return JSONResponse({"detail": "יש לרענן את דף התאורה"}, 401)
             if ((request.method not in {"GET", "HEAD"} and headers.get("origin") != origin) or
@@ -78,7 +79,7 @@ def create_app(port=PORT, data=None, *, preflight=False, web_directory=STATIC):
     @app.get("/")
     async def page():
         result = FileResponse(web_directory / "index.html")
-        result.set_cookie(COOKIE, session, path="/", httponly=True, samesite="strict")
+        result.set_cookie(cookie, session, path="/", httponly=True, samesite="strict")
         return result
 
     app.add_api_route("/home", home_redirect, methods=["GET", "HEAD"], include_in_schema=False)
@@ -128,7 +129,7 @@ def create_app(port=PORT, data=None, *, preflight=False, web_directory=STATIC):
             return result
 
     if not preflight:
-        add_controls(app, API, origin, COOKIE, session)
+        add_controls(app, API, origin, cookie, session)
     return app
 
 

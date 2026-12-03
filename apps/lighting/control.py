@@ -187,8 +187,9 @@ class Store(SQLiteStore):
 
 
 class Controller:
-    def __init__(self, store):
+    def __init__(self, store, *, transport=lan):
         self.store = store
+        self.transport = transport
         self.device = store.get("settings", "device")
         self.state = (store.get("settings", "last_state") or {}).get("state", {})
         self.seen = (store.get("settings", "last_state") or {}).get("seen")
@@ -232,7 +233,7 @@ class Controller:
                     await bulb.async_stop_listening()
 
     async def identify(self, address=None):
-        found, count, searched = await lan.discover(address)
+        found, count, searched = await self.transport.discover(address)
         async with self.gate:
             current_id = self.device and self.device["id"]
             candidate = found.get(current_id) if current_id else (next(iter(found.values())) if len(found) == 1 else None)
@@ -265,7 +266,7 @@ class Controller:
             return
         if not self.device or not self.identified or monotonic() < self.next_connect:
             raise OSError("המנורה אינה זמינה")
-        self.bulb = lan.AsyncBulb(self.device["ip"], port=lan.PORT, auto_on=False)
+        self.bulb = self.transport.AsyncBulb(self.device["ip"], port=lan.PORT, auto_on=False)
         async with asyncio.timeout(lan.OP_TIMEOUT):
             await self.bulb.async_listen(self.push)
 
@@ -274,7 +275,7 @@ class Controller:
         await self.connect()
         previous = self.state
         was_online = self.online
-        self.state = normalized(await lan.read(self.bulb))
+        self.state = normalized(await self.transport.read(self.bulb))
         self.online = True
         if external and any(self.state[key] != previous[key] for key in self.state.keys() & previous.keys()):
             self.override(self.device["id"])
@@ -317,7 +318,7 @@ class Controller:
 
     async def send(self, method, parameters):
         await self.rate(write=True)
-        if await lan.command(self.bulb, method, parameters) != ["ok"]:
+        if await self.transport.command(self.bulb, method, parameters) != ["ok"]:
             raise ValueError("המנורה לא אישרה את הפקודה")
 
     async def command(self, device, action, guard=None, *, report=None, external=True):
