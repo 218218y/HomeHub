@@ -119,6 +119,8 @@ function App() {
       setFeedback(previous => ({ ...previous, [id]: status[result.status] || result.status }));
       if (result.status === 'verified') setMessage(status.verified);
       else setFailure(status[result.status] || 'הפקודה לא הושלמה');
+      // Another temperature step needs the setpoint from readback, even if the socket update is delayed.
+      if (action.temperature !== undefined) await refresh().catch(fail);
     } catch (error) { setFeedback(previous => ({ ...previous, [id]: 'הפקודה לא הושלמה' })); fail(error); }
     finally { pendingIds.current.delete(id); setPending([...pendingIds.current]); }
   }
@@ -195,7 +197,7 @@ function App() {
           {!visible.length ? <div className="empty"><Snowflake size={32} /><strong>{data.devices.length ? 'אין מזגנים שתואמים לסינון' : 'המזגנים יופיעו כאן לאחר הגילוי'}</strong>
             {!data.devices.length && <button className="secondary" onClick={() => navigate('settings')}>הוספה לפי כתובת IP</button>}</div> :
             <div className={`device-grid ${data.display.layout}`} data-size={data.display.size}>{visible.map(d => <DeviceCard key={d.id} device={d} list={data.display.layout === 'list'}
-              pending={pending.includes(d.id) || !connected} power={() => void command(d.id, { power: d.state.power ? 0 : 1 })}
+              connected={connected} pending={pending.includes(d.id)} control={action => void command(d.id, action)}
               favorite={() => { void mutate(`/devices/${d.id}`, 'PATCH', { name: d.name, area: d.area, favorite: !d.favorite }).catch(() => undefined); }}
               show={() => setActiveDevice(d.id)} showSchedules={() => { setScheduleDevice(d.id); navigate('schedules'); }}
               scheduling={data.schedules.filter(s => s.devices.includes(d.id))}

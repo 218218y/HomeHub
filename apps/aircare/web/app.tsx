@@ -18,6 +18,7 @@ const messages: Record<string, string> = { invalidInput: 'בדקו את הכתו
   unsupportedModel: 'הדגם המדווח אינו מופיע ברשימת הדגמים שנבדקים כעת.',
   vaultUnavailable: 'לא ניתן לשמור את ההרשאה המוצפנת ב־Windows.', busy: 'פעולה אחרת עדיין מתבצעת.', deviceLimit: 'רשימת המטהרים מלאה.' };
 const modeNames = ['אוטומטי', 'שינה', 'מועדף', 'דרגות'];
+const selectionKey = 'aircare.lastDevice';
 const api = deviceClient('/api', { 'X-AirCare-Client': 'web' }, { error: code => messages[code] ?? 'הפעולה לא הושלמה.',
   timeout: 35000, renew: async () => { await fetch('/', { cache: 'no-store', signal: AbortSignal.timeout(4000) }); } });
 type Device = { id: string; name: string; room: string; model: string; ip: string; availability: keyof typeof availability;
@@ -34,6 +35,10 @@ const reading = (value: unknown): value is Sample => object(value) && num(value.
 const history = (value: unknown) => decode<{ samples: Sample[] }>(value, object(value) && array(value.samples, reading));
 const none = () => undefined;
 const time = new Intl.DateTimeFormat('he-IL', { hour: '2-digit', minute: '2-digit' });
+
+function savedSelection() {
+  try { return localStorage.getItem(selectionKey); } catch { return null; }
+}
 
 type NoticeTone = 'success' | 'info' | 'warning';
 type Feedback = { message: string; tone: NoticeTone };
@@ -126,7 +131,14 @@ function App() {
   const { theme, setTheme } = useTheme('aircare-theme');
   const [epoch, setEpoch] = useState(0);
   const reload = () => setEpoch(value => value + 1);
-  const [selection, select] = useState('');
+  const [selection, setSelection] = useState(savedSelection);
+  const select = useCallback((id: string | null) => {
+    setSelection(id);
+    try {
+      if (id === null) localStorage.removeItem(selectionKey);
+      else localStorage.setItem(selectionKey, id);
+    } catch { /* Selection still applies in this page. */ }
+  }, []);
   const [showXiaomi, setShowXiaomi] = useState(false);
   const [enroll, setEnroll] = useState<Device | 'new'>();
   const [settings, setSettings] = useState(false);
@@ -150,11 +162,21 @@ function App() {
     document.addEventListener('visibilitychange', changed);
     return () => document.removeEventListener('visibilitychange', changed);
   }, []);
-  const load = useCallback((signal: AbortSignal) => api('/devices' + (visible ? '?viewing=' + encodeURIComponent(selection || 'first') : ''), overview, 'GET', undefined, signal), [epoch, selection, visible]);
+  const load = useCallback(async (signal: AbortSignal) => {
+    const path = '/devices' + (visible ? '?viewing=' + encodeURIComponent(selection ?? 'first') : '');
+    const { devices } = await api(path, overview, 'GET', undefined, signal);
+    return { devices, selection };
+  }, [epoch, selection, visible]);
   const stream = usePolling(load, 2500);
   const devices = stream.value?.devices ?? [];
   const device = devices.find(item => item.id === selection) ?? devices[0];
   const id = device?.id;
+  useEffect(() => {
+    // Only a successful response for the current selection can replace it.
+    if (stream.freshness === 'current' && stream.value.selection === selection && (id ?? null) !== selection) {
+      select(id ?? null);
+    }
+  }, [id, select, selection, stream]);
   useEffect(() => { setSettings(false); setConfirm(false); }, [id]);
   const controllable = (field: string) => stream.freshness === 'current' && device?.availability === 'online' && device.controls.includes(field);
   const values = device?.values ?? {};
@@ -255,7 +277,7 @@ function App() {
       {(operation.busy || operation.notice) && <p role="status">{feedback.source && <><bdi>{feedback.source}</bdi> · </>}{operation.busy ? pendingMessage : operation.notice}</p>}
       <div className="actions"><button onClick={() => { setSettings(false); setShowXiaomi(true); }}>עדכון חיבור מחשבון Xiaomi</button>
         <button onClick={() => { setSettings(false); setEnroll(device); }}>עדכון כתובת או אסימון ידנית</button>
-        {confirm ? <button disabled={operation.busy} onClick={() => void perform(device.name, async () => { await api('/devices/' + id, none, 'DELETE'); setSettings(false); select(''); reload(); }, () => ({ message: 'המטהר הוסר מ־HomeHub.', tone: 'success' }))}>אישור הסרה מ־HomeHub</button> :
+        {confirm ? <button disabled={operation.busy} onClick={() => void perform(device.name, async () => { await api('/devices/' + id, none, 'DELETE'); setSettings(false); reload(); }, () => ({ message: 'המטהר הוסר מ־HomeHub.', tone: 'success' }))}>אישור הסרה מ־HomeHub</button> :
           <button onClick={() => setConfirm(true)}>הסרת מטהר</button>}</div>
     </DeviceDialog>}
     {showXiaomi && <XiaomiWizard close={() => setShowXiaomi(false)} manual={() => { setShowXiaomi(false); setEnroll('new'); }}

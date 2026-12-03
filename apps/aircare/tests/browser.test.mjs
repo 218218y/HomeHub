@@ -254,6 +254,15 @@ uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
   await toast.getByRole('button', { name: 'סגירת הודעה' }).click();
   await toast.waitFor({ state: 'hidden' });
   await page.unroute(commandUrl);
+  await page.route(base + '/home', route => route.fulfill({ contentType: 'text/html', body: '<a href="/">מטהר אוויר</a>' }));
+  await homeLink.click();
+  const [restored] = await Promise.all([
+    page.waitForRequest(request => new URL(request.url()).pathname === '/api/devices'),
+    page.getByRole('link', { name: 'מטהר אוויר' }).click(),
+  ]);
+  assert.equal(new URL(restored.url()).searchParams.get('viewing'), '786af400');
+  await page.getByRole('heading', { name: 'מטהר שני', exact: true }).waitFor();
+  assert.equal(await secondPurifier.getAttribute('aria-pressed'), 'true');
   await firstPurifier.click();
   await page.getByRole('heading', { name: 'מטהר ראשון', exact: true }).waitFor();
   await page.getByRole('button', { name: 'מצב בהיר' }).click();
@@ -353,5 +362,17 @@ uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
   assert.equal(await password.inputValue(), '');
   await page.locator('.badge.online').waitFor();
   assert.equal(await page.locator('.gauge strong').innerText(), '8');
+  await wizard.getByRole('button', { name: 'סגירה', exact: true }).click();
+  await secondPurifier.click();
+  await page.getByRole('button', { name: 'ניהול חיבור המטהר' }).click();
+  await page.getByRole('button', { name: 'הסרת מטהר', exact: true }).click();
+  const fallback = page.waitForRequest(request => new URL(request.url()).searchParams.get('viewing') === '386af412');
+  await page.getByRole('button', { name: 'אישור הסרה מ־HomeHub' }).click();
+  await page.getByRole('heading', { name: 'מטהר ראשון', exact: true }).waitFor();
+  await fallback;
+  const [reloaded] = await Promise.all([
+    page.waitForRequest(request => new URL(request.url()).pathname === '/api/devices'), page.reload(),
+  ]);
+  assert.equal(new URL(reloaded.url()).searchParams.get('viewing'), '386af412');
   assert.deepEqual(pageErrors, []);
 });
