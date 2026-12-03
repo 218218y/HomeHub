@@ -4,7 +4,6 @@ import { CalendarClock, CirclePower, Download, Fan, LayoutGrid, List, Moon, Plus
 import { api, clock, decodeOverview, decodeResult, mount, status, type Action, type Device, type Diagnostic, type Display, type Group, type Overview, type Result, type Schedule } from './api';
 import { applicationSocket } from '../../../shared/ui/react/device-client';
 import { resolvedTheme, subscribePresentation } from '../../../shared/ui/react/presentation';
-import { StatusLine } from '../../../shared/ui/react/StatusLine';
 import { DeviceCard, DeviceControl, Modal } from './Controls';
 import { ActionFields, ScheduleEditor, Schedules } from './Schedules';
 import './style.css';
@@ -229,8 +228,8 @@ function App() {
         {theme === 'dark' ? <Sun size={20} /> : <Moon size={19} />}</button></div>
     </div></header>
     <main className="shell main">
-      <StatusLine className="connection-status">{!connected && (snapshot ? 'החיבור נותק · מוצגים הנתונים האחרונים' :
-        connectionFailed ? 'שירות בקרת האקלים אינו זמין כרגע' : 'מתחבר לשירות בקרת האקלים…')}</StatusLine>
+      <div className="connection-status" role="status" aria-atomic="true">{!connected && (snapshot ? 'החיבור נותק · מוצגים הנתונים האחרונים' :
+        connectionFailed ? 'שירות בקרת האקלים אינו זמין כרגע' : 'מתחבר לשירות בקרת האקלים…')}</div>
       {connected && data.health && !data.health.running && <div className="notice alert-notice" role="alert">
         {data.health.components.scheduler?.state === 'running' ? 'השירות מנסה להתאושש מתקלה ברקע.' : 'מנוע התזמונים אינו פעיל כרגע. השירות מנסה להפעיל אותו מחדש.'}
       </div>}
