@@ -37,6 +37,16 @@ type talkResult struct {
 	id      uint32
 	failure string
 	dropped int
+	metrics talkMetrics
+}
+
+type talkMetrics struct {
+	Received     int   `json:"received"`
+	Written      int   `json:"written"`
+	Underruns    int   `json:"underruns"`
+	WriteErrors  int   `json:"writeErrors"`
+	StopDiscard  int   `json:"stopDiscard"`
+	FirstWriteMS int64 `json:"firstWriteMs,omitempty"`
 }
 
 type liveTalk struct {
@@ -105,9 +115,14 @@ func (t liveTalk) run(ctx context.Context, transport talkTransport) {
 	defer tick.Stop()
 	var lease string
 	var idle, sendAt time.Time
+	var started time.Time
+	var metrics talkMetrics
+	var stoppedLease string
 	var queued [][]byte
 	unavailable := false
 	stop := func() {
+		stoppedLease = lease
+		metrics.StopDiscard += len(queued)
 		lease, queued = "", nil
 		stopCtx, cancel := context.WithTimeout(context.Background(), 350*time.Millisecond)
 		defer cancel()
@@ -145,6 +160,7 @@ func (t liveTalk) run(ctx context.Context, transport talkTransport) {
 					result.failure = "cameraUnavailable"
 				} else {
 					lease = cmd.TalkLease
+					started, metrics, stoppedLease = time.Now(), talkMetrics{}, ""
 					// Wait for the speaker to settle before acknowledging start. Capture
 					// can then begin without building a queue during speaker warm-up.
 					timer := time.NewTimer(speakerWarmup)
@@ -163,11 +179,15 @@ func (t liveTalk) run(ctx context.Context, transport talkTransport) {
 				if unavailable {
 					result.failure = "cameraUnavailable"
 				}
+				if cmd.TalkLease == stoppedLease {
+					result.metrics = metrics
+				}
 			case "talkFrames":
 				if cmd.TalkLease != lease {
 					result.failure = "sessionExpired"
 				} else {
 					idle = at.Add(talkExpiry)
+					metrics.Received += len(cmd.TalkFrames)
 					if sendAt.IsZero() {
 						sendAt = at.Add(talkPrebuffer)
 					}
@@ -177,6 +197,7 @@ func (t liveTalk) run(ctx context.Context, transport talkTransport) {
 						clear(queued[:excess])
 						queued = queued[excess:]
 					}
+					result.metrics = metrics
 				}
 			}
 			select {
@@ -191,10 +212,17 @@ func (t liveTalk) run(ctx context.Context, transport talkTransport) {
 			}
 			if !at.Before(idle) {
 				stop()
-			} else if len(queued) > 0 && !at.Before(sendAt) {
-				if transport.WriteSpeakerOpus(queued[0]) != nil {
+			} else if !sendAt.IsZero() && !at.Before(sendAt) {
+				if len(queued) == 0 {
+					metrics.Underruns++
+				} else if transport.WriteSpeakerOpus(queued[0]) != nil {
+					metrics.WriteErrors++
 					stop()
 				} else {
+					if metrics.Written == 0 {
+						metrics.FirstWriteMS = time.Since(started).Milliseconds()
+					}
+					metrics.Written++
 					queued[0], queued = nil, queued[1:]
 				}
 			}

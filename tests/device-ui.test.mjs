@@ -14,6 +14,69 @@ import { testWorkspace } from './workspace.mjs';
 import { exerciseCameraPlayback } from './camera-playback-fixture.mjs';
 
 const run = promisify(execFile);
+
+test('Camera talk retries a lost stop reply without taking the microphone again', { timeout: 25000 }, async t => {
+  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
+  const [talk, capture] = await Promise.all(['live-talk.js', 'talk-capture.js'].map(name => readFile(join('apps/camera/public', name))));
+  const commands = [];
+  const server = createServer(async (req, res) => {
+    if (req.url === '/live-talk.js' || req.url === '/assets/talk-capture.js') {
+      return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(req.url === '/live-talk.js' ? talk : capture);
+    }
+    if (req.method === 'POST') {
+      const parts = [];
+      for await (const part of req) parts.push(part);
+      const value = JSON.parse(Buffer.concat(parts));
+      commands.push(value);
+      if (value.action === 'stop' && commands.filter(item => item.action === 'stop').length === 1) return res.writeHead(504).end();
+      return res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}');
+    }
+    return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(`
+      <button>דיבור</button><p role="status" hidden></p><script type="module">
+      import { bindLiveTalk } from '/live-talk.js';
+      const button = document.querySelector('button');
+      window.microphoneRequests = 0;
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async () => {
+        window.microphoneRequests++;
+        const context = new AudioContext({ sampleRate: 48000 });
+        const destination = context.createMediaStreamDestination();
+        const source = context.createConstantSource();
+        source.offset.value = 0;
+        source.connect(destination);
+        source.start();
+        const track = destination.stream.getAudioTracks()[0];
+        const stop = track.stop.bind(track);
+        track.stop = () => { stop(); source.stop(); void context.close(); };
+        return destination.stream;
+      } });
+      bindLiveTalk({ id: 'fixture', owner: crypto.randomUUID(), player: {}, buttons: { talk: button } },
+        document.querySelector('p'), () => {}, () => { throw new Error('unexpected reconnect'); });
+      </script>`);
+  });
+  const port = await listen(server);
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(7000);
+  await page.goto('http://127.0.0.1:' + port);
+  await page.getByRole('button', { name: 'דיבור', exact: true }).click();
+  await page.getByText('דיבור דו־צדדי פתוח', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'סגור דיבור דו־צדדי' }).click();
+  await page.getByRole('button', { name: 'נסה שוב לסגור את הדיבור' }).click();
+  const open = page.getByRole('button', { name: 'פתח דיבור דו־צדדי' });
+  await open.waitFor();
+  const stops = commands.filter(item => item.action === 'stop');
+  assert.equal(stops.length, 2);
+  assert.deepEqual(stops[0], stops[1]);
+  assert.equal(await page.evaluate(() => window.microphoneRequests), 1);
+  await open.click();
+  await page.getByText('דיבור דו־צדדי פתוח', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.microphoneRequests), 2);
+  await page.getByRole('button', { name: 'סגור דיבור דו־צדדי' }).click();
+  await open.waitFor();
+});
+
 const deviceId = 'a'.repeat(24);
 const profile = { id: '52a37cb9-138e-4694-8a8c-665871f7e4ff', name: 'ערב בסלון', icon: 'moon', favorite: true,
   action: { main_power: true, main_brightness: 45, ambient_power: true, ambient_kelvin: 4100, transition_ms: 1000 } };

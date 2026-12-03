@@ -47,7 +47,7 @@ export async function talkCommand(session, id, value, signal) {
     }
   }
   if (action === 'stop') {
-    if (turn.state === 'stopped') return { accepted: true };
+    if (turn.state === 'stopped') return turn.stop;
     if (turn.state === 'stopping') return turn.stop;
     turn.state = 'stopping';
     turn.stop = (async () => {
