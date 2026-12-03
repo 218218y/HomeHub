@@ -207,14 +207,16 @@ jobs:
           npm ci --no-fund
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run build
-      - name: AirCare browser enrollment and command readback
-        if: matrix.component == 'aircare'
+      - name: AirCare and Climate browser regression
+        if: matrix.component == 'aircare' || matrix.component == 'climate'
+        env:
+          HOMEHUB_TEST_COMPONENT: ${{ matrix.component }}
         run: |
           npm.cmd --prefix apps/dreame ci --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:PLAYWRIGHT_PATH = (Resolve-Path 'apps/dreame/node_modules/playwright/index.mjs').Path
           $env:BROWSER_PATH = Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.exe'
-          node --test apps/aircare/tests/browser.test.mjs | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-aircare-browser.log"
+          node --test "apps/$env:HOMEHUB_TEST_COMPONENT/tests/browser.test.mjs" | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-device-browser.log"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()
@@ -223,4 +225,4 @@ jobs:
           path: |
             ${{ runner.temp }}/homehub-python.log
             ${{ runner.temp }}/homehub-shared-python.log
-            ${{ runner.temp }}/homehub-aircare-browser.log
+            ${{ runner.temp }}/homehub-device-browser.log
