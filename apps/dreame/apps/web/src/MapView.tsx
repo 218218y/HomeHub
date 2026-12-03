@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointer, ReactNode } from 'react';
 import type { Receipt } from '../../../packages/api-contracts';
 import { Armchair, Bath, BedDouble, ChevronDown, DoorOpen, Laptop, Layers, LocateFixed, Maximize2, Minimize2,
@@ -108,6 +108,7 @@ const BaseMap = memo(function BaseMap({ map, selected, focused, demo, roomNames,
 export function MapView(props: Props) {
   const { map, live, scope, t, demo } = props;
   const surface = useRef<SVGSVGElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const floorClip = useId();
@@ -115,6 +116,8 @@ export function MapView(props: Props) {
   const legacyKey = `dreame.rotation.${props.deviceId}.${props.mapId}`;
   const mapKey = `dreame.mapView.${props.deviceId}.${props.mapId}`;
   const viewPath = !props.demo && !props.readOnly && map?.id && props.csrf ? mapPreferencePath(props.deviceId, map.id) : undefined;
+  const [loadedView, setLoadedView] = useState<string>();
+  const viewPending = viewPath !== undefined && viewPath !== loadedView;
   const [savedView, setSavedView] = useState(() => ({ key: mapKey, value: props.readOnly ? defaultView : readView(mapKey, legacyKey) }));
   const view = savedView.key === mapKey ? savedView.value : props.readOnly ? defaultView : readView(mapKey, legacyKey);
   const { zoom, rotation, offset } = view;
@@ -175,7 +178,10 @@ export function MapView(props: Props) {
   }
 
   useEffect(() => {
-    if (!viewPath) return;
+    if (!viewPath) {
+      setLoadedView(undefined);
+      return;
+    }
     const controller = new AbortController();
     const version = viewChanges.current;
     let token = pendingViews.current.get(mapKey);
@@ -184,17 +190,20 @@ export function MapView(props: Props) {
       pendingViews.current.set(mapKey, token);
       viewWrite.current = { path: viewPath, key: mapKey, token, view: view, csrf: props.csrf,
         timer: setTimeout(() => flushView(viewPath), 0) };
-    } else read<View | null>(viewPath, 'GET', undefined, undefined, controller.signal).then(remote => {
+      setLoadedView(viewPath);
+    } else read<View | null>(viewPath, 'GET', undefined, undefined, AbortSignal.any([controller.signal, AbortSignal.timeout(1500)])).then(remote => {
       if (!remote || controller.signal.aborted || version !== viewChanges.current) return;
       const valid = [0, 90, 180, 270].includes(remote.rotation) && remote.zoom >= minZoom && remote.zoom <= maxZoom
         && Array.isArray(remote.offset) && remote.offset.length === 2 && remote.offset.every(n => Number.isFinite(n) && Math.abs(n) <= 2);
-      if (!valid) return;
+      if (!valid || (remote.changedAt ?? 0) < (view.changedAt ?? 0)) return;
       setSavedView({ key: mapKey, value: remote });
       lastChange.current = Math.max(lastChange.current, remote.changedAt ?? 0);
       try {
         if (!localStorage.getItem(mapKey + '.pending')) localStorage.setItem(mapKey, JSON.stringify(remote));
       } catch { /* Browser storage is optional. */ }
-    }).catch(() => undefined);
+    }).catch(() => undefined).finally(() => {
+      if (!controller.signal.aborted) setLoadedView(viewPath);
+    });
     const flush = () => flushView(viewPath);
     window.addEventListener('pagehide', flush);
     return () => { controller.abort(); window.removeEventListener('pagehide', flush); flush(); };
@@ -210,12 +219,19 @@ export function MapView(props: Props) {
     document.addEventListener('fullscreenchange', onFullscreen);
     return () => document.removeEventListener('fullscreenchange', onFullscreen);
   }, []);
-  useEffect(() => {
-    if (!surface.current) return;
-    const observer = new ResizeObserver(([entry]) => setSize([entry.contentRect.width, entry.contentRect.height]));
-    observer.observe(surface.current);
+  useLayoutEffect(() => {
+    const element = stage.current;
+    if (!element) return;
+    function measure(width: number, height: number) {
+      if (width > 0 && height > 0) {
+        setSize(previous => previous[0] === width && previous[1] === height ? previous : [width, height]);
+      }
+    }
+    measure(element.clientWidth, element.clientHeight);
+    const observer = new ResizeObserver(([entry]) => measure(entry.contentRect.width, entry.contentRect.height));
+    observer.observe(element);
     return () => observer.disconnect();
-  }, [Boolean(map)]);
+  }, []);
   useEffect(() => {
     setEditTool(undefined); setConfirm(undefined); setEditMark(undefined);
     setEditRoom(0); setOtherRoom(0); setEditName('');
@@ -477,7 +493,7 @@ export function MapView(props: Props) {
       </div>
       {!props.canSave && <p className="info-copy">{t('editWhenIdle')}</p>}
     </div>}
-    <div className={`map-stage ${drawing ? 'drawing' : ''}`}>
+    <div ref={stage} className={`map-stage ${drawing ? 'drawing' : ''}`}>
       {(props.metrics || (map && typedPath)) && <div className="map-overlay">
         {props.metrics}
         {map && typedPath && <div className="map-legend">
@@ -485,8 +501,8 @@ export function MapView(props: Props) {
           {coverage?.mop && <span><i className="legend-mop"/>{t('mop')}</span>}
         </div>}
       </div>}
-      {!map ? <div className="empty map-empty"><ScanLine size={36}/>
-        <p role="status">{t(props.mapState === 'failed' ? 'mapLoadFailed' : props.mapState === 'loading' ? 'mapLoading' : 'mapEmpty')}</p>
+      {!map || viewPending ? <div className="empty map-empty"><ScanLine size={36}/>
+        <p role="status">{t(props.mapState === 'failed' ? 'mapLoadFailed' : viewPending || props.mapState === 'loading' ? 'mapLoading' : 'mapEmpty')}</p>
         {props.mapState === 'failed' && <button type="button" className="secondary-button" onClick={props.retryMap}>{t('retry')}</button>}
       </div> : <>
         <button type="button" className="orientation" dir="ltr" title={t('resetAngle')} aria-label={t('resetAngle')}

@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { CalendarClock, CirclePower, Download, Fan, LayoutGrid, List, Moon, Plus, Power, Radar, RefreshCw, Search, Settings2, Snowflake, Sun, Upload, Wind, X, Zap } from 'lucide-react';
+import { CalendarClock, CirclePower, Download, Fan, LayoutGrid, List, Moon, Plus, Power, Radar, Search, Settings2, Snowflake, Sun, Upload, Wind, X, Zap } from 'lucide-react';
 import { api, clock, decodeOverview, decodeResult, mount, status, type Action, type Device, type Diagnostic, type Display, type Group, type Overview, type Result, type Schedule } from './api';
 import { applicationSocket } from '../../../shared/ui/react/device-client';
+import { resolvedTheme, subscribePresentation } from '../../../shared/ui/react/presentation';
+import { StatusLine } from '../../../shared/ui/react/StatusLine';
 import { DeviceCard, DeviceControl, Modal } from './Controls';
 import { ActionFields, ScheduleEditor, Schedules } from './Schedules';
 import './style.css';
@@ -18,8 +20,18 @@ function initialPage(): Page {
 }
 
 function App() {
-  const [data, setData] = useState(empty);
+  const [snapshot, setSnapshot] = useState<Overview>();
+  const [pendingDisplay, setPendingDisplay] = useState<Partial<Display>>();
+  const latest = useRef<Overview>(empty);
+  const writes = useRef<Promise<void>>(Promise.resolve());
+  const writeId = useRef(0);
+  const revision = useRef(0);
+  const theme = useSyncExternalStore(subscribePresentation, resolvedTheme);
+  const cachedTheme = window.homeHubPresentation?.preference;
+  const display = snapshot?.display ?? { ...defaultDisplay, theme: cachedTheme === 'dark' || cachedTheme === 'light' ? cachedTheme : 'system' };
+  const data: Overview = { ...(snapshot ?? empty), display: { ...display, ...pendingDisplay } };
   const [connected, setConnected] = useState(false);
+  const [connectionFailed, setConnectionFailed] = useState(false);
   const [page, setPage] = useState<Page>(initialPage);
   const [filter, setFilter] = useState('all');
   const [query, setQuery] = useState('');
@@ -36,7 +48,16 @@ function App() {
   const [confirm, setConfirm] = useState<{ text: string; run: () => void } | null>(null);
   const drag = useRef<string | null>(null);
   const pendingIds = useRef(new Set<string>());
-  const refresh = () => api('/overview', 'GET', undefined, decodeOverview).then(setData);
+  function accept(next: Overview) {
+    revision.current++;
+    latest.current = next;
+    setSnapshot(next);
+  }
+  async function refresh() {
+    const started = revision.current;
+    const next = await api('/overview', 'GET', undefined, decodeOverview);
+    if (started === revision.current) accept(next);
+  }
 
   useEffect(() => {
     let closed = false;
@@ -49,17 +70,19 @@ function App() {
       socket.onmessage = e => {
         if (closed) return;
         try {
-          setData(decodeOverview(JSON.parse(e.data)));
+          accept(decodeOverview(JSON.parse(e.data)));
           setConnected(true);
           delay = 800;
         } catch {
           setConnected(false);
+          setConnectionFailed(true);
           socket.close();
         }
       };
       socket.onclose = () => {
         if (closed) return;
         setConnected(false);
+        setConnectionFailed(true);
         timer = window.setTimeout(async () => {
           await fetch(mount + '/', { cache: 'no-store', signal: AbortSignal.timeout(4000) }).catch(() => undefined);
           connect();
@@ -67,7 +90,7 @@ function App() {
         delay = Math.min(10_000, delay * 2);
       };
     };
-    void refresh().then(() => { if (!closed) setConnected(true); }).catch(() => undefined);
+    void refresh().then(() => { if (!closed) setConnected(true); }).catch(() => { if (!closed) setConnectionFailed(true); });
     connect();
     const navigate = () => setPage(initialPage());
     window.addEventListener('hashchange', navigate);
@@ -79,7 +102,10 @@ function App() {
     };
   }, []);
 
-  useEffect(() => { document.documentElement.dataset.theme = data.display.theme; }, [data.display.theme]);
+  useEffect(() => {
+    if (snapshot) window.homeHubPresentation?.set(snapshot.display.theme);
+    if (pendingDisplay?.theme) window.homeHubPresentation?.set(pendingDisplay.theme, false);
+  }, [snapshot?.display.theme, pendingDisplay?.theme]);
   useEffect(() => {
     if (!message) return;
     const timer = window.setTimeout(() => setMessage(''), 4200);
@@ -97,9 +123,23 @@ function App() {
     catch (error) { fail(error); throw error; }
   }
   function changeDisplay(patch: Partial<Display>) {
-    const display = { ...data.display, ...patch };
-    setData(previous => ({ ...previous, display }));
-    void mutate('/display', 'PUT', display).catch(() => void refresh().catch(fail));
+    if (!snapshot || !connected) return;
+    const id = ++writeId.current;
+    setPendingDisplay(previous => ({ ...previous, ...patch }));
+    if (patch.theme) window.homeHubPresentation?.set(patch.theme, false);
+    writes.current = writes.current.then(async () => {
+      try {
+        const display = { ...latest.current.display, ...patch };
+        await api('/display', 'PUT', display);
+        accept({ ...latest.current, display });
+        await refresh().catch(fail);
+      } catch (error) {
+        fail(error);
+        await refresh().catch(() => undefined);
+      } finally {
+        if (id === writeId.current) setPendingDisplay(undefined);
+      }
+    });
   }
   async function scan(ip?: string) {
     setScanning(true);
@@ -179,13 +219,18 @@ function App() {
         <h1>בקרת אקלים</h1>
       </div>
       <nav aria-label="ניווט ראשי">{(Object.keys(pages) as Page[]).map(key => { const Icon = nav[key]; return <a key={key}
-        href={`#${key}`} aria-current={page === key ? 'page' : undefined} onClick={e => { e.preventDefault(); navigate(key); }}><Icon size={17} />{pages[key]}</a>; })}</nav>
+        href={`#${key}`} aria-current={page === key ? 'page' : undefined} onClick={e => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+          e.preventDefault();
+          navigate(key);
+        }}><Icon size={17} />{pages[key]}</a>; })}</nav>
       <div className="utility"><button className="icon-button" aria-label="החלפת ערכת נושא" title="החלפת ערכת נושא"
-        onClick={() => { const dark = data.display.theme === 'dark' || (data.display.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches); changeDisplay({ theme: dark ? 'light' : 'dark' }); }}>
-        {data.display.theme === 'dark' ? <Sun size={20} /> : <Moon size={19} />}</button></div>
+        disabled={!snapshot || !connected} onClick={() => changeDisplay({ theme: theme === 'dark' ? 'light' : 'dark' })}>
+        {theme === 'dark' ? <Sun size={20} /> : <Moon size={19} />}</button></div>
     </div></header>
     <main className="shell main">
-      {!connected && <div className="notice" role="status"><RefreshCw size={18} />מתחבר לשירות בקרת האקלים…</div>}
+      <StatusLine className="connection-status">{!connected && (snapshot ? 'החיבור נותק · מוצגים הנתונים האחרונים' :
+        connectionFailed ? 'שירות בקרת האקלים אינו זמין כרגע' : 'מתחבר לשירות בקרת האקלים…')}</StatusLine>
       {connected && data.health && !data.health.running && <div className="notice alert-notice" role="alert">
         {data.health.components.scheduler?.state === 'running' ? 'השירות מנסה להתאושש מתקלה ברקע.' : 'מנוע התזמונים אינו פעיל כרגע. השירות מנסה להפעיל אותו מחדש.'}
       </div>}
@@ -194,8 +239,10 @@ function App() {
       </button>}
       {page === 'devices' && <>
         <section className="device-section" aria-label="מזגנים">
-          {!visible.length ? <div className="empty"><Snowflake size={32} /><strong>{data.devices.length ? 'אין מזגנים שתואמים לסינון' : 'המזגנים יופיעו כאן לאחר הגילוי'}</strong>
-            {!data.devices.length && <button className="secondary" onClick={() => navigate('settings')}>הוספה לפי כתובת IP</button>}</div> :
+          {!visible.length ? <div className="empty"><Snowflake size={32} /><strong>{!snapshot
+            ? connectionFailed ? 'לא ניתן לקרוא את רשימת המזגנים' : 'טוען את רשימת המזגנים…'
+            : data.devices.length ? 'אין מזגנים שתואמים לסינון' : 'המזגנים יופיעו כאן לאחר הגילוי'}</strong>
+            {snapshot && !data.devices.length && <button className="secondary" onClick={() => navigate('settings')}>הוספה לפי כתובת IP</button>}</div> :
             <div className={`device-grid ${data.display.layout}`} data-size={data.display.size}>{visible.map(d => <DeviceCard key={d.id} device={d} list={data.display.layout === 'list'}
               connected={connected} pending={pending.includes(d.id)} control={action => void command(d.id, action)}
               favorite={() => { void mutate(`/devices/${d.id}`, 'PATCH', { name: d.name, area: d.area, favorite: !d.favorite }).catch(() => undefined); }}
@@ -223,7 +270,8 @@ function App() {
         edit={setEditor} mutate={(...args) => { void mutate(...args).catch(() => undefined); }} />}
       {page === 'groups' && <section className="interior"><div className="section-heading"><div><h1>תרחישים</h1><p>פקודות שמורות למספר מזגנים בלחיצה.</p></div>
         <button className="primary" disabled={!data.devices.length} onClick={() => setGroupEditor({})}><Plus size={18} />תרחיש חדש</button></div>
-        {!data.groups.length && <div className="empty"><Zap size={30} /><strong>אין עדיין תרחישים שמורים</strong></div>}
+        {!data.groups.length && <div className="empty"><Zap size={30} /><strong>{snapshot ? 'אין עדיין תרחישים שמורים' :
+          connectionFailed ? 'לא ניתן לקרוא את התרחישים' : 'טוען תרחישים…'}</strong></div>}
         <div className="device-grid">{data.groups.map(group => <article className="plain-card" key={group.id}><h2>{group.name}</h2><p>{Object.keys(group.actions).length} מזגנים</p>
           <div className="row-actions"><button className="primary" disabled={Object.keys(group.actions).some(id => pending.includes(id))} onClick={() => void execute(group.actions, group.id)}>הפעלת תרחיש</button>
             <button className="secondary" onClick={() => setGroupEditor(group)}>עריכה</button>

@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import type { Decoder } from './device-client.ts';
 import type { Reading } from './usePolling.ts';
+import { resolvedTheme, subscribePresentation, type ResolvedTheme } from './presentation.ts';
 
 type Stream = (message: (data: string) => void, failure: () => void) => () => void;
 
@@ -85,16 +86,9 @@ export function useOperation() {
   return { busy, notice, setNotice, perform };
 }
 
-export function useTheme(key: string) {
-  const [theme, setTheme] = useState(() => {
-    try { return localStorage.getItem(key) === 'light' ? 'light' : 'dark'; }
-    catch { return 'dark'; }
-  });
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    try { localStorage.setItem(key, theme); } catch { /* Preference applies for this page. */ }
-  }, [key, theme]);
-  return { theme, setTheme };
+export function useTheme() {
+  const theme = useSyncExternalStore(subscribePresentation, resolvedTheme);
+  return { theme, setTheme: (next: ResolvedTheme) => window.homeHubPresentation?.set(next) };
 }
 
 export function DeviceDialog({ title, close, children }: {title: string; close: () => void; children: ReactNode}) {

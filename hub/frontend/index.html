@@ -1,9 +1,11 @@
 <!doctype html>
-<html lang="he" dir="rtl">
+<html lang="he" dir="rtl" data-presentation="hub">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#111417">
+  <link rel="stylesheet" href="/assets/presentation.css">
+  <script src="/assets/presentation.js" blocking="render"></script>
   <title>מרכז הבית</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/base.css">
@@ -14,7 +16,7 @@
 </head>
 <body class="home-page">
   <main class="home-main" aria-label="אפליקציות">
-    <div class="apps" id="home-apps"></div>
+    <div class="apps" id="home-apps"><!-- home-app-cards --></div>
     <div class="home-tools">
       <a class="button" href="/manage/">ניהול מערכת</a>
       <button type="button" class="icon-button theme-toggle" aria-label="מעבר למצב בהיר"><svg aria-hidden="true"><use href="/assets/icons.svg#sun"></use></svg></button>

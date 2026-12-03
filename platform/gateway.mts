@@ -1,4 +1,5 @@
 import { createServer } from 'node:https';
+import { readFile } from 'node:fs/promises';
 import type { ServerOptions } from 'node:https';
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http';
 import type { Account, LanApp } from './gateway-policy.mts';
@@ -26,7 +27,7 @@ interface Resources {
   status(ids: readonly LanApp[]): unknown;
 }
 
-const portalPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const portalPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const errors = { 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 413: 'Payload Too Large',
   429: 'Too Many Requests', 502: 'Bad Gateway', 503: 'Service Unavailable' };
 const assets = new Map<string, [string, string]>([['/', ['text/html', page]], ['/portal.css', ['text/css', style]], ['/portal.js', ['text/javascript', script]]]);
@@ -73,6 +74,10 @@ async function loginBody(req: IncomingMessage) {
 
 export async function listenGateway(settings: Settings, directory: string, access: Access, resources: Resources, tls?: ServerOptions) {
   tls ??= (await gatewayTls(directory, settings.hostname)).options;
+  const favicon = await readFile(new URL('./favicon.svg', import.meta.url), 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return readFile(new URL('../shared/ui/favicon.svg', import.meta.url), 'utf8');
+  });
   const attempts = new Map<string | undefined, { count: number; until: number }>();
   const server = createServer({ ...tls, requestTimeout: 15000, headersTimeout: 10000, handshakeTimeout: 10000,
     maxHeaderSize: 8192, keepAliveTimeout: 5000 }, async (req, res) => {
@@ -88,6 +93,7 @@ export async function listenGateway(settings: Settings, directory: string, acces
       if (!url) return fail(403);
       const asset = assets.get(url.pathname);
       if (safe(req.method) && asset) return send(res, 200, asset[0], req.method === 'HEAD' ? '' : asset[1]);
+      if (safe(req.method) && url.pathname === '/favicon.svg') return send(res, 200, 'image/svg+xml', req.method === 'HEAD' ? '' : favicon);
       const session = access.current(req);
       if (req.method === 'POST' && url.pathname === '/session' && req.headers['x-homehub-lan'] === 'portal') {
         const peer = req.socket.remoteAddress;

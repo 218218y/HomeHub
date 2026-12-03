@@ -66,3 +66,14 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
 .toolbar-icon { width: 38px; min-height: 38px; }
 .icon-button[aria-pressed="true"] { color: var(--accent); border-color: #765f48; background: #342c26; }
 .toolbar-divider { width: 1px; height: 23px; background: #373d43; margin-inline: 3px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+  ::view-transition-old(root), ::view-transition-new(root) {
+    animation-duration: 160ms;
+    animation-timing-function: ease-out;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .button, .icon-button, .layout-select { transition: none; }
+}

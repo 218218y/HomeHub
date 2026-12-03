@@ -75,7 +75,7 @@ export function LiveWorkspace() {
     </div>
   </header>
   <main className="cameras-main">
-    <p id="catalog-status" className="sr-only" role="status">טוען רשימת מצלמות…</p>
+    <p id="catalog-status" className="workspace-note" role="status">טוען רשימת מצלמות…</p>
     <div id="reorder-hint" className="workspace-note" hidden>גררו את ידית הסידור או השתמשו בחצים כדי להזיז מצלמה.</div>
     <div id="focus-bar" className="focus-bar" hidden>
       <button type="button" className="button" id="leave-focus">
@@ -86,11 +86,11 @@ export function LiveWorkspace() {
       <button type="button" className="button" id="retry-direct" hidden>חבר שליטה בכיוון</button>
     </div>
     <section className="camera-grid" id="camera-grid" aria-label="תצוגת מצלמות" data-columns="auto"></section>
-    <div className="empty-state" id="empty" hidden>
+    <div className="empty-state" id="empty">
       <span className="empty-icon"><svg aria-hidden="true"><use href="/assets/icons.svg#camera" /></svg></span>
-      <h2 id="empty-title"></h2>
+      <h2 id="empty-title">מכין את תצוגת המצלמות</h2>
       <p id="empty-detail"></p>
-      <button type="button" className="button" id="try-again">נסה שוב</button>
+      <button type="button" className="button" id="try-again" hidden>נסה שוב</button>
     </div>
     <p className="sr-only" id="layout-announcement" aria-live="polite"></p>
   </main>

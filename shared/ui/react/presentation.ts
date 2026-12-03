@@ -1,0 +1,21 @@
+export type ThemePreference = 'dark' | 'light' | 'system';
+export type ResolvedTheme = Exclude<ThemePreference, 'system'>;
+
+declare global {
+  interface Window {
+    homeHubPresentation?: {
+      readonly preference: ThemePreference | 'en' | 'he';
+      readonly resolvedTheme: ResolvedTheme;
+      subscribe(listener: () => void): () => void;
+      set(value: ThemePreference | 'en' | 'he', persist?: boolean): void;
+    };
+  }
+}
+
+export function subscribePresentation(listener: () => void) {
+  return window.homeHubPresentation?.subscribe(listener) ?? (() => {});
+}
+
+export function resolvedTheme(): ResolvedTheme {
+  return window.homeHubPresentation?.resolvedTheme ?? 'dark';
+}

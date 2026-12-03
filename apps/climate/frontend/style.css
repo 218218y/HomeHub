@@ -136,6 +136,7 @@ nav a:hover, nav a[aria-current] { color: var(--accent); background: var(--accen
 .empty svg { color: var(--accent); }
 .notice { display: flex; align-items: center; gap: 11px; color: var(--accent); background: var(--accent-soft); border-radius: 13px; padding: 13px 15px; margin-bottom: 17px; }
 .notice p { margin-top: 3px; color: var(--text); font-size: 14px; }
+.connection-status { min-block-size: 1lh; color: var(--muted); margin-block-end: .5rem; }
 .alert-notice { color: var(--warn); background: var(--subtle); border: 1px solid var(--line); justify-content: space-between; }
 .alert-notice span { text-decoration: underline; }
 .plain-card { padding: 21px; }

@@ -1,4 +1,3 @@
-import { useEffect } from 'react';
 import { useTheme } from '../../../shared/ui/react/device-ui.tsx';
 
 const icon = '/assets/icons.svg';
@@ -16,11 +15,7 @@ export function ThemeSlot() {
 }
 
 export function CameraTheme({ icons }: { icons: string }) {
-  const { theme, setTheme } = useTheme('camera-hub.theme');
+  const { theme, setTheme } = useTheme();
   const light = theme === 'light';
-  useEffect(() => {
-    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-    if (meta) meta.content = light ? '#f5f3ee' : '#111417';
-  }, [light]);
   return <Toggle light={light} icons={icons} toggle={() => setTheme(light ? 'dark' : 'light')} />;
 }

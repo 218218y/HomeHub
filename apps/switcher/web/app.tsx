@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
 import { downloadJson, jsonObject, num, object } from '../../../shared/ui/react/device-client.ts';
 import { DeviceDialog, freshnessLabel, useDeviceFeed, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
+import { StatusLine } from '../../../shared/ui/react/StatusLine.tsx';
 import { api, connect, dateTime, history, labels, mount, result, results, setting, snapshot } from './contracts.ts';
 import type { ActionEvent, Device } from './contracts.ts';
 import { Calendar, Schedules } from './Schedules.tsx';
@@ -123,7 +124,7 @@ function App() {
   });
   const [query, setQuery] = useState('');
   const [panel, setPanel] = useState<Panel>();
-  const { theme, setTheme } = useTheme('switcher-theme');
+  const { theme, setTheme } = useTheme();
   const readonly = Boolean(mount);
   const summaryAt = useRef(0);
   function openPanel(next?: Panel) {
@@ -181,7 +182,7 @@ function App() {
       </div>
       <section className="work" aria-label="מכשירים">
         {feed.value?.storage_error && <p className="notice" role="alert">נרשמה תקלה באחסון המקומי.</p>}
-        {!panel && operation.notice && <p className="notice" role="status">{operation.notice}</p>}
+        <StatusLine className="operation-status">{!panel && operation.notice && <div className="notice">{operation.notice}</div>}</StatusLine>
         <div className="grid">{shown.map(device => {
           const online = connected && device.online;
           const disabled = !online || device.busy || operation.busy;
@@ -215,7 +216,7 @@ function App() {
             </div>
           </article>;
         })}</div>
-        {!shown.length && <div className="empty"><h3>{!connected ? 'ממתין לשירות המקומי' : devices.length ? 'אין מכשירים בתצוגה זו' : 'ממתין לגילוי מכשירים'}</h3></div>}
+        {!shown.length && <div className="empty"><h3>{!connected ? freshnessLabel(feed) : devices.length ? 'אין מכשירים בתצוגה זו' : 'ממתין לגילוי מכשירים'}</h3></div>}
       </section>
       <footer className="footer"><button onClick={() => openPanel({ kind: 'history' })}>יומן פעולות</button>
         <button disabled={readonly} onClick={() => openPanel({ kind: 'diagnostics' })}>אבחון חיבור</button>

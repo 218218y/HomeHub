@@ -101,6 +101,8 @@ dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 650; white-spac
 .footer { margin-block: 16px 36px; }
 .footer button { background: transparent; color: var(--muted); }
 .notice { border-inline-start: 2px solid var(--accent); padding: 8px 12px; color: var(--text); background: var(--raised); border-radius: 6px; }
+.operation-status { min-block-size: calc(1lh + 16px); margin-block-end: 6px; }
+.metrics dd, .reading-value { font-variant-numeric: tabular-nums; }
 .notice[data-error="true"] { border-color: var(--warn); }
 dialog {
   width: min(620px, 100% - 26px); max-height: 86dvh; overflow: auto; padding: 20px;

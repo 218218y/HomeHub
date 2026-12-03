@@ -1,7 +1,9 @@
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { mkdir, mkdtemp, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { build } from 'vite';
+import { presentationAssets } from '../shared/ui/vite-presentation.mjs';
+import { renderWeb } from './render-web.mjs';
 
 const [app, output] = process.argv.slice(2);
 if (!['camera', 'lighting', 'switcher', 'aircare'].includes(app) || !output) throw new Error('Select a device application and output directory.');
@@ -14,24 +16,12 @@ const config = {
   build: { target: 'es2023', outDir, emptyOutDir: app !== 'camera', modulePreload: false, assetsInlineLimit: 0 },
 };
 if (app !== 'camera') {
-  await build(config);
+  await build({ ...config, plugins: [presentationAssets({ brandIcon: app === 'switcher' })] });
 } else {
   await build({ ...config, build: { ...config.build, rollupOptions: {
     input: join(root, 'client.tsx'), output: { entryFileNames: 'camera-shell.js', codeSplitting: false },
   } } });
-  const stage = new URL('../.test-state/', import.meta.url);
-  await mkdir(stage, { recursive: true });
-  const directory = await mkdtemp(fileURLToPath(new URL('camera-shell-', stage)));
-  const module = join(directory, 'pages.mjs');
-  try {
-    const result = await build({ ...config, publicDir: false, build: { ...config.build, write: false, ssr: join(root, 'shell.tsx') } });
-    const chunk = result.output.find(item => item.type === 'chunk' && item.isEntry);
-    if (!chunk) throw new Error('Camera HTML renderer is missing.');
-    await writeFile(module, chunk.code);
-    const { renderPage } = await import(pathToFileURL(module));
+  await renderWeb(config, join(root, 'shell.tsx'), async ({ renderPage }) => {
     await Promise.all(['cameras', 'recordings'].map(page => writeFile(join(outDir, page + '.html'), renderPage(page))));
-  } finally {
-    await unlink(module).catch(error => { if (error.code !== 'ENOENT') throw error; });
-    await rmdir(directory);
-  }
+  });
 }

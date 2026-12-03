@@ -76,6 +76,7 @@ foreach ($id in $components) {
                 $yamlModule = Get-GoModuleDirectory -WorkingDirectory $cameraBuild -Module 'gopkg.in/yaml.v3'
                 Copy-Item -LiteralPath (Join-Path $yamlModule 'LICENSE') -Destination "$bundle/yaml-LICENSE.txt"
                 Copy-Item -LiteralPath "$root/config/apps.json","$root/scripts/Watch.ps1","$root/shared/licenses/node-LICENSE.txt" -Destination $bundle
+                Copy-Item -LiteralPath "$root/shared/ui/favicon.svg" -Destination $bundle
                 & "$root/windows/Build.ps1" -OutputDirectory $bundle
                 if ($certificate) {
                     foreach ($name in 'HomeHub.exe','HomeHub-Updater.exe','HomeHub-Entry.exe','HomeHub-Job.exe','camera-config.exe') {
@@ -97,7 +98,7 @@ foreach ($id in $components) {
                 CheckExit 'Hub frontend bundle'
                 Copy-Item -LiteralPath "$root/shared/node/managed-http.mjs" -Destination $bundle
                 Copy-Item -LiteralPath "$root/config/apps.json" -Destination $bundle
-                Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/theme.js","$root/shared/ui/icons.svg","$root/shared/ui/favicon.svg" -Destination "$bundle/frontend"
+                Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/theme.js","$root/shared/ui/icons.svg","$root/shared/ui/favicon.svg","$root/shared/ui/presentation.css","$root/shared/ui/presentation.js" -Destination "$bundle/frontend"
             }
             'camera' {
                 $cameraReporter = @(Get-HomeHubTestReporter "$bundle/test-results.json")
@@ -125,7 +126,7 @@ foreach ($id in $components) {
                 Copy-Item -LiteralPath "$root/shared/node/managed-http.mjs" -Destination $bundle -Force
                 Copy-Item -LiteralPath "$source/public" -Destination $bundle -Recurse
                 & "$PSScriptRoot/Build-DeviceWeb.ps1" -Component camera -OutputDirectory "$bundle/public"
-                Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/theme.js","$root/shared/ui/icons.svg","$root/shared/ui/favicon.svg" -Destination "$bundle/public"
+                Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/theme.js","$root/shared/ui/icons.svg","$root/shared/ui/favicon.svg","$root/shared/ui/presentation.css","$root/shared/ui/presentation.js" -Destination "$bundle/public"
                 Copy-Item -LiteralPath "$source/build/bridge-source.json" -Destination "$bundle/build"
                 Copy-Item -LiteralPath "$binaryDir/camera-device.exe","$binaryDir/camera-device.json" -Destination "$bundle/local"
                 Copy-Item -LiteralPath $Go2RtcBinary -Destination "$bundle/$($registry.go2rtc.entry)"

@@ -30,6 +30,7 @@ async function migrate() {
           }
         }
         localStorage.setItem(marker, home);
+        window.homeHubPresentation?.restore();
       } catch { /* Browser storage may be blocked. */ }
       finish();
     }

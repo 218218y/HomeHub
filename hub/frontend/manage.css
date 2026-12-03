@@ -15,8 +15,10 @@
 .status-text { font-size: .85rem; font-weight: 700; }
 [data-state="ready"] .status-text { color: var(--live); }
 .system-freshness, [data-state="stale"] .status-text { color: var(--muted); }
+.system-freshness { min-block-size: 1lh; }
+#services .system-panel { min-block-size: 8.5rem; }
 .system-feed { list-style: none; padding: 0; }
 .system-feed li { padding: .4rem 0; border-block-end: 1px solid var(--edge); overflow-wrap: anywhere; }
 #feedback:empty { display: none; }
-.home-status { display: block; margin-top: .25rem; color: var(--muted); font-size: .83rem; }
+.home-status { display: block; margin-top: .25rem; color: var(--muted); font-size: .83rem; line-height: 1.3; min-block-size: 1.3em; }
 .home-tools { gap: .75rem; align-items: center; }

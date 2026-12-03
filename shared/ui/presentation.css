@@ -1,0 +1,22 @@
+html[data-presentation] {
+  --prepaint-dark: #111417;
+  --prepaint-light: #f5f3ee;
+  color-scheme: dark;
+  background-color: var(--prepaint-dark);
+}
+html[data-presentation="aircare"] { --prepaint-dark: #101a23; --prepaint-light: #edf4f3; }
+html[data-presentation="lighting"], html[data-presentation="climate"] { --prepaint-dark: #101c1b; --prepaint-light: #f4f7f5; }
+html[data-presentation="switcher"] { --prepaint-dark: #141a18; --prepaint-light: #f3f5ed; }
+html[data-presentation="dreame"] { --prepaint-light: #f5f7f4; }
+html[data-presentation][data-theme="light"], html[data-presentation="dreame"],
+html[data-presentation="climate"]:not([data-theme]) {
+  color-scheme: light;
+  background-color: var(--prepaint-light);
+}
+@media (prefers-color-scheme: dark) {
+  html[data-presentation="climate"]:not([data-theme]) {
+    color-scheme: dark;
+    background-color: var(--prepaint-dark);
+  }
+}
+html[data-presentation] body { margin: 0; min-height: 100vh; }

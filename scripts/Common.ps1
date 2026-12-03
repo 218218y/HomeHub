@@ -613,7 +613,13 @@ function InstallHomeHubShortcut {
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut((Join-Path $desktop 'HomeHub.lnk'))
     $native = Join-Path $InstallRoot 'HomeHub.exe'
-    $shortcut.TargetPath = if (Test-Path -LiteralPath $native) { $native } else { Join-Path $InstallRoot 'Start.cmd' }
+    if (Test-Path -LiteralPath $native) {
+        $shortcut.TargetPath = $native
+        $shortcut.IconLocation = "$native,0"
+    } else {
+        $shortcut.TargetPath = Join-Path $InstallRoot 'Start.cmd'
+        $shortcut.IconLocation = ''
+    }
     $shortcut.WorkingDirectory = $InstallRoot
     $shortcut.WindowStyle = 1
     $shortcut.Save()

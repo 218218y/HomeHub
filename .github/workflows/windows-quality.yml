@@ -95,7 +95,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:PLAYWRIGHT_PATH = (Resolve-Path 'apps/dreame/node_modules/playwright/index.mjs').Path
           $env:BROWSER_PATH = Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.exe'
-          node --test tests/device-ui.test.mjs tests/camera-archive-mse.test.mjs | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-browser.log"
+          $env:HOMEHUB_DISPLAY_REPORT = "$env:RUNNER_TEMP/homehub-display"
+          node --test tests/device-ui.test.mjs tests/camera-archive-mse.test.mjs tests/display-stability.test.mjs | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-browser.log"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Camera and Go regression
         run: |
@@ -136,6 +137,7 @@ jobs:
             ${{ runner.temp }}/homehub-platform.json
             ${{ runner.temp }}/homehub-camera.json
             ${{ runner.temp }}/homehub-browser.log
+            ${{ runner.temp }}/homehub-display
             ${{ runner.temp }}/homehub-go.log
 
   dreame:

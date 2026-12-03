@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
 import { downloadJson, jsonObject } from '../../../shared/ui/react/device-client.ts';
 import { freshnessLabel, useDeviceFeed, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
+import { StatusLine } from '../../../shared/ui/react/StatusLine.tsx';
 import { api, actions, clock, colorNumber, connect, hex, mount, overview, result, status, timer, weekdays } from './contracts.ts';
 import type { Action, LampState, Profile, Result, Rule, Schedule } from './contracts.ts';
 import { ProfileEditor, ScheduleEditor, rulePayload } from './Editors.tsx';
@@ -149,7 +150,7 @@ function App() {
   const [schedule, setSchedule] = useState<Schedule | null>();
   const [day, setDay] = useState<number>();
   const operation = useOperation();
-  const { theme, setTheme } = useTheme('homehub.theme');
+  const { theme, setTheme } = useTheme();
   const preview = useRef<LivePreview | undefined>(undefined);
   const current = feed.freshness === 'current';
   const readonly = Boolean(mount);
@@ -240,7 +241,7 @@ function App() {
           <button key={item.id} className="profile-button" disabled={liveDisabled} aria-pressed={data?.active_profile === item.id} onClick={() => applyProfile(item.id)}>
             <span aria-hidden="true">{icon[item.icon]}</span><bdi>{item.name}</bdi></button>)}</div>}
       </div>}
-      {operation.notice && <output role="status" id="notice">{operation.notice}</output>}
+      <StatusLine className="operation-status">{operation.notice && <span id="notice">{operation.notice}</span>}</StatusLine>
       {data?.health.components.scheduler?.state && data.health.components.scheduler.state !== 'running' &&
         <p className="service-alert" role="alert">מנוע התזמונים אינו פעיל כרגע.</p>}
       {pending > 0 && <button className="service-alert" onClick={() => changeTab('schedules')}>{pending} ביצועי תזמון דורשים בדיקה</button>}
@@ -259,7 +260,7 @@ function App() {
             if (await mutate('/profiles/capture', 'POST', { name: new FormData(form).get('name') }, 'מצב התאורה נשמר')) form.reset();
           }}><label>שמירת המצב הנוכחי<input name="name" placeholder="שם הפרופיל" required maxLength={80} /></label>
             <button disabled={liveDisabled || readonly}>שמור מצב</button></form>
-          {!data?.profiles.length && <p>אין פרופילים שמורים.</p>}
+          <StatusLine>{data ? (!data.profiles.length && (current ? 'אין פרופילים שמורים.' : 'לא ניתן לאמת את רשימת הפרופילים.')) : freshnessLabel(feed)}</StatusLine>
           <div className="rows">{data?.profiles.map(item => <div className="row" key={item.id}>
             <button className="profile-button" disabled={liveDisabled} onClick={() => applyProfile(item.id)}>{icon[item.icon]} <bdi>{item.name}</bdi></button>
             <div className="row-actions">
