@@ -508,7 +508,16 @@ async function exerciseContinuous(browser) {
     await track.waitFor();
     await tile.locator('.camera-archive-mode').getByText('חי', { exact: true }).waitFor();
     assert.equal(await page.evaluate(original => document.fullscreenElement === original, originalFullscreen), true);
-    assert.equal(await tile.locator('.camera-archive-load').isVisible(), true, 'refresh remains available even with a complete catalogue');
+    const refreshControl = tile.locator('.camera-archive-load');
+    assert.equal(await refreshControl.isVisible(), true, 'refresh remains available even with a complete catalogue');
+    await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+    await refreshControl.hover();
+    await refreshControl.evaluate(button => Promise.all(button.getAnimations().map(animation => animation.finished)));
+    const refreshColors = await refreshControl.evaluate(button => {
+      const { color, backgroundColor } = getComputedStyle(button);
+      return [color, backgroundColor];
+    });
+    assert.deepEqual(refreshColors, ['rgb(255, 255, 255)', 'rgb(55, 65, 75)']);
     const recentLive = await tile.locator('.video-layer video').elementHandle();
     const readsBeforeFocus = physicalLookups;
     const refreshCache = async () => {
