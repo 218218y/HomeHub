@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { exclusiveLens, liveEngine, recoverNative, savedLiveEngine, savedStreamPolicy, suspendLive } from '../public/live-policy.js';
+import { exclusiveLens, liveEngine, recoverNative, savedDualView, savedLiveEngine, savedStreamPolicy, suspendLive } from '../public/live-policy.js';
 
-const camera = { preference: 'go2rtc', control: false, supported: true, shared: false, go2rtcAvailable: true };
+const camera = { preference: 'go2rtc', control: false, supported: true, go2rtcAvailable: true };
 test('enlargement does not request a new engine; only the explicit control or grid preference does', () => {
   assert.equal(liveEngine(camera).engine, 'go2rtc');
   assert.equal(liveEngine({ ...camera, control: true }).engine, 'xiaomi');
@@ -14,17 +14,26 @@ test('Xiaomi keeps its engine intent and reports unavailable or unknown support'
   assert.deepEqual(liveEngine({ ...selected, supported: false }), { engine: 'xiaomi', available: false, reason: 'unsupported' });
   assert.deepEqual(liveEngine({ ...selected, supported: undefined }), { engine: 'xiaomi', available: false, reason: 'inventory' });
   assert.deepEqual(liveEngine({ ...selected, go2rtcAvailable: false }), { engine: 'xiaomi', available: true });
-  assert.deepEqual(liveEngine({ ...selected, shared: true }), { engine: 'go2rtc', available: true, reason: 'shared' });
-  assert.deepEqual(liveEngine({ ...selected, shared: true, go2rtcAvailable: false }),
-    { engine: 'xiaomi', available: true });
-  assert.equal(liveEngine({ ...selected, shared: true, control: true }).engine, 'xiaomi');
+  assert.deepEqual(liveEngine({ ...selected, useGroupGo2rtc: true }), { engine: 'go2rtc', available: true, reason: 'shared' });
+  assert.equal(liveEngine({ ...selected, useGroupGo2rtc: true, control: true }).engine, 'xiaomi');
 });
 test('a cloud-only channel can display directly with either engine preference', () => {
-  const source = { ...camera, shared: true, go2rtcConfigured: false, go2rtcAvailable: false };
+  const source = { ...camera, go2rtcConfigured: false, go2rtcAvailable: false };
   for (const preference of ['xiaomi', 'go2rtc']) {
     assert.deepEqual(liveEngine({ ...source, preference }), { engine: 'xiaomi', available: true });
   }
   assert.deepEqual(liveEngine({ ...source, go2rtcConfigured: true }), { engine: 'go2rtc', available: false });
+});
+
+test('a partial go2rtc group keeps the configured channel and blocks the other until an explicit switch', () => {
+  const configured = { ...camera, go2rtcConfigured: true, groupGo2rtcConfigured: true };
+  const cloud = { ...configured, go2rtcConfigured: false, go2rtcAvailable: false };
+  assert.deepEqual(liveEngine(configured), { engine: 'go2rtc', available: true });
+  assert.deepEqual(liveEngine({ ...configured, go2rtcAvailable: false }), { engine: 'go2rtc', available: false });
+  assert.deepEqual(liveEngine(cloud), { engine: 'go2rtc', available: false, reason: 'groupGo2rtc' });
+  assert.deepEqual(liveEngine({ ...cloud, control: true }), { engine: 'xiaomi', available: true });
+  assert.deepEqual(liveEngine({ ...cloud, groupGo2rtcConfigured: false }), { engine: 'xiaomi', available: true });
+  assert.deepEqual(liveEngine({ ...cloud, groupGo2rtcConfigured: null }), { engine: 'go2rtc', available: false, reason: 'groupGo2rtc' });
 });
 
 test('exclusive viewing keeps one wanted lens and honors an explicit switch and focus', () => {
@@ -33,7 +42,15 @@ test('exclusive viewing keeps one wanted lens and honors an explicit switch and 
   assert.equal(exclusiveLens([motor, fixed]), motor);
   assert.equal(exclusiveLens([motor, fixed], 'fixed'), fixed);
   assert.equal(exclusiveLens([motor, fixed], 'fixed', 'motor'), motor);
-  assert.equal(exclusiveLens([motor, { ...fixed, wanted: false }], 'fixed'), motor);
+  const paused = { ...fixed, wanted: false };
+  assert.equal(exclusiveLens([motor, paused], 'fixed'), paused);
+});
+
+test('shared Xiaomi is the default and saved single-lens viewing remains selected', () => {
+  assert.equal(savedDualView(null), true);
+  assert.equal(savedDualView({ columns: '2' }), true);
+  assert.equal(savedDualView({ dualView: true }), true);
+  assert.equal(savedDualView({ dualView: false }), false);
 });
 test('legacy engine preferences migrate once and a new explicit choice survives', () => {
   for (const layout of [null, {}, { engine: 'go2rtc' }, { engine: 'go2rtc', enginePreferenceVersion: 0 },

@@ -206,6 +206,7 @@ export function LiveWorkspace() {
           <span className="reorder-grip" draggable="true" title="גררו לשינוי סדר"><svg aria-hidden="true"><use href="/assets/icons.svg#grip" /></svg></span>
         </div>
       </div>
+      <button type="button" className="group-engine-action" data-action="groupEngine" hidden />
       <div className="tile-screen">
         <div className="video-layer"></div>
         <div className="tile-screen-status"><span className="status-dot"></span><span className="status-text"></span><span className="engine-label" dir="auto"></span></div>
