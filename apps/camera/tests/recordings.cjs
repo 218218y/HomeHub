@@ -262,7 +262,7 @@ async function exerciseContinuous(browser) {
   let physicalLookups = 0;
   const lookupInstants = [];
   let cacheMissing = true, failRefresh = true, cacheStatus = 'complete';
-  let failMedia = false;
+  let failMedia = false, shortTail = false;
   const dialogs = [];
   page.on('dialog', async dialog => {
     dialogs.push(dialog.type());
@@ -360,7 +360,7 @@ async function exerciseContinuous(browser) {
       return route.fulfill({ status: 503, json: { error: 'cameraUnavailable' } });
     }
     if (!continuous && holdBoundedRead) await holdBoundedRead;
-    const report = { start, speed: 1, firstMs: 0, lastMs: 1960, maxGapMs: 40, reason: 'finished' };
+    const report = { start, speed: 1, firstMs: 0, lastMs: shortTail ? 1600 : 1960, maxGapMs: 40, reason: 'finished' };
     return route.fulfill({ body: Buffer.concat([packet('M', file), packet('A', Buffer.from(JSON.stringify(report))), packet('X')]),
       headers: { 'X-Camera-Video-Type': 'video/mp4; codecs="avc1.42c00a,mp4a.40.2"' } }).catch(() => {});
   });
@@ -414,10 +414,19 @@ async function exerciseContinuous(browser) {
     assert.equal(await page.locator('#review-date').inputValue(), dates[0], 'automatic midnight continuation updates the unedited form');
     assert.equal(await page.evaluate(() => window.reviewSessions), 0, 'a terminal gap releases the review session');
     await observer.waitForFunction(group => window.archiveClaims.includes(group) && window.archiveClaims.at(-1) === null, group);
-    await observer.close();
     assert.deepEqual(media, clips.slice(0, 3).map(({ start }) => ({ start, continuous: true })));
     assert.equal(await page.locator('.day-rail-dates [aria-pressed=true]').textContent(), '26/11');
     await page.getByRole('button', { name: 'צא ממסך מלא' }).click();
+
+    // A source-reported short tail stops in the media player without a second catalogue lookup.
+    shortTail = true;
+    await page.goto(origin + '/cameras/recordings/?camera=' + cameraId + '&at=' + begin);
+    await page.locator('.archive-navigation-status').getByText(/קטע חלקי/).waitFor();
+    await video.waitFor();
+    assert.equal(await page.evaluate(() => window.reviewSessions), 0, 'a short-tail boundary releases the review session');
+    await observer.waitForFunction(group => window.archiveClaims.includes(group) && window.archiveClaims.at(-1) === null, group);
+    await observer.close();
+    shortTail = false;
 
     await page.goto(origin + '/cameras/recordings/?camera=' + cameraId + '&at=' + begin);
     let finishRead;
