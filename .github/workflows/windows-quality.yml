@@ -93,6 +93,8 @@ jobs:
         run: |
           npm.cmd --prefix apps/dreame ci --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm.cmd --prefix apps/climate ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:PLAYWRIGHT_PATH = (Resolve-Path 'apps/dreame/node_modules/playwright/index.mjs').Path
           $env:BROWSER_PATH = Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.exe'
           $env:HOMEHUB_DISPLAY_REPORT = "$env:RUNNER_TEMP/homehub-display"

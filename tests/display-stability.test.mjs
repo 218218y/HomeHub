@@ -18,6 +18,21 @@ const screens = [
   ['dreame', '/', 'dreame.lang', 'en', '#f5f7f4'],
 ];
 
+function maximumSessionShift(entries) {
+  let first = -Infinity, last = -Infinity, total = 0, maximum = 0;
+  for (const { value, hadRecentInput, startTime } of entries) {
+    if (hadRecentInput) continue;
+    if (startTime - last >= 1000 || startTime - first >= 5000) {
+      first = startTime;
+      total = 0;
+    }
+    last = startTime;
+    total += value;
+    maximum = Math.max(maximum, total);
+  }
+  return maximum;
+}
+
 test('Saved presentation and home links are available with application scripts held back', { timeout: 90000 }, async t => {
   const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
@@ -34,6 +49,8 @@ test('Saved presentation and home links are available with application scripts h
     await t.test(id + path, async t => {
       const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, colorScheme: 'light' });
       t.after(() => page.close());
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
       await page.addInitScript(({ key, value }) => {
         localStorage.setItem(key, value);
         window.shifts = [];
@@ -73,16 +90,72 @@ test('Saved presentation and home links are available with application scripts h
       await page.waitForLoadState('domcontentloaded');
       if (id === 'hub' && path === '/') await page.getByText('פעיל', { exact: true }).first().waitFor({ timeout: 8000 });
       const after = await sample();
-      if (report) await writeFile(join(report, name + '.json'), JSON.stringify({ before, after }, null, 2));
+      const cls = maximumSessionShift(after.shifts);
+      if (report) await writeFile(join(report, name + '.json'), JSON.stringify({ before, after, cls, errors }, null, 2));
       if (baseline) return;
       assert.equal(before.meta, color);
+      const rgb = [1, 3, 5].map(index => Number.parseInt(color.slice(index, index + 2), 16)).join(', ');
+      assert.equal(before.color, `rgb(${rgb})`);
       if (id === 'dreame') assert.equal(before.dir, 'ltr');
       else assert.equal(before.theme, value);
       assert.equal(before.scheme, id === 'dreame' ? 'light' : value);
       if (id === 'hub' && path === '/') {
         assert.equal(before.cards.length, 6);
         assert.deepEqual(after.cards, before.cards);
+        assert.ok(cls <= 0.05, 'Home startup CLS ' + cls);
+        assert.deepEqual(errors, []);
       }
     });
   }
+
+  await t.test('Camera imports a missing preference without replacing a choice made during transfer', { timeout: 15000 }, async t => {
+    for (const chooseLight of [false, true]) {
+      const page = await browser.newPage();
+      t.after(() => page.close());
+      const gate = Promise.withResolvers();
+      const requested = Promise.withResolvers();
+      t.after(gate.resolve);
+      await page.route('**/camera-browser-state', async route => {
+        requested.resolve();
+        await gate.promise;
+        await route.fulfill({ contentType: 'text/html', body: `<!doctype html><script>
+          addEventListener('message', event => parent.postMessage({ type: 'homehub-camera-preferences', values: {
+            'camera-hub.theme': ${JSON.stringify(chooseLight ? 'dark' : 'light')},
+            'camera-hub.layout.v1': '{"columns":"3"}',
+          } }, event.origin));
+        </script>` });
+      });
+      await page.goto(components.camera.origin + '/cameras/recordings/', { waitUntil: 'domcontentloaded' });
+      await requested.promise;
+      assert.equal(await page.evaluate(() => localStorage.getItem('camera-hub.theme')), null);
+      if (chooseLight) {
+        await page.getByRole('button', { name: 'מעבר למצב בהיר' }).click();
+        await page.waitForFunction(() => localStorage.getItem('camera-hub.theme') === 'light');
+      }
+      gate.resolve();
+      await page.waitForFunction(() => localStorage.getItem('camera-hub.layout.v1') === '{"columns":"3"}');
+      assert.deepEqual(await page.evaluate(() => [
+        localStorage.getItem('camera-hub.theme'), document.documentElement.dataset.theme,
+        document.querySelector('meta[name=theme-color]').content,
+      ]), ['light', 'light', '#f5f3ee']);
+      await page.close();
+    }
+  });
+
+  await t.test('The early shell remains usable when storage is blocked', async t => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+    t.after(() => page.close());
+    await page.addInitScript(() => {
+      Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('Blocked', 'SecurityError'); } });
+    });
+    await page.goto(components.hub.origin);
+    assert.equal(await page.locator('#home-apps a').count(), 6);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.getByRole('button', { name: 'מעבר למצב בהיר' }).click();
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+    await page.getByRole('link', { name: 'ניהול מערכת' }).click();
+    await page.getByRole('heading', { name: 'רכיבים' }).waitFor();
+    await page.goBack();
+    assert.equal(await page.locator('#home-apps a').count(), 6);
+  });
 });

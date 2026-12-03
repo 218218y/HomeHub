@@ -6,7 +6,7 @@ import { localParts } from './archive-timeline.js';
 import { archiveController } from './archive-controller.js';
 import { checked } from './recording-player.js';
 import { claimArchive, watchArchives } from './archive-presence.js';
-import { browserState } from './browser-state.js';
+import { layoutState } from './browser-state.js';
 import { mount } from './runtime.js';
 import { bindLiveTalk, supportsLiveTalk } from './live-talk.js';
 
@@ -29,7 +29,7 @@ const engines = new Set(['go2rtc', 'xiaomi']);
 const defaultPreferences = () => ({ columns: 'auto', order: [], large: new Set(), policy: 'keep', engine: 'xiaomi', volume: 100,
   dualView: savedDualView(), resumeSelection: false, selected: new Set(), layouts: [] });
 const layoutLimit = 6;
-await browserState;
+await layoutState;
 const preferences = readPreferences();
 let order = [];
 let focusId;

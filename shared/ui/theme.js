@@ -6,7 +6,6 @@ function render() {
   const label = light ? 'מעבר למצב כהה' : 'מעבר למצב בהיר';
   button.setAttribute('aria-label', label);
   button.title = label;
-  button.querySelector('use').setAttribute('href', '/assets/icons.svg#' + (light ? 'moon' : 'sun'));
 }
 
 if (button && presentation) {

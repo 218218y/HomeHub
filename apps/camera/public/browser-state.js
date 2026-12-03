@@ -2,10 +2,13 @@ import { home } from './runtime.js';
 
 const keys = ['camera-hub.layout.v1', 'camera-hub.theme'];
 const marker = 'camera-hub.homehub-migration';
+let hasLayout = false;
+try { hasLayout = localStorage.getItem(keys[0]) !== null; } catch { /* Use the session defaults. */ }
 
 async function migrate() {
   try {
-    if (home === location.origin || localStorage.getItem(marker) === home) return;
+    if (home === location.origin || localStorage.getItem(marker) === home ||
+        (hasLayout && localStorage.getItem(keys[1]) !== null)) return;
   } catch { return; }
   const frame = document.createElement('iframe');
   frame.hidden = true;
@@ -42,3 +45,4 @@ async function migrate() {
 }
 
 export const browserState = migrate();
+export const layoutState = hasLayout ? undefined : browserState;

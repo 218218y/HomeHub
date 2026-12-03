@@ -38,8 +38,7 @@
   function restore() {
     try { apply(read()); } catch { /* Preserve the in-memory choice when storage is blocked. */ }
   }
-  apply(fallback);
-  restore();
+  try { apply(read()); } catch { apply(fallback); }
   window.homeHubPresentation = {
     get preference() { return preference; },
     get resolvedTheme() { return resolved; },
