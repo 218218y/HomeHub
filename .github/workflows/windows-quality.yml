@@ -41,6 +41,38 @@ jobs:
           name: streams-${{ matrix.node }}-${{ github.sha }}
           path: ${{ runner.temp }}/homehub-streams.log
 
+  source-dev:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.2
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/climate/package-lock.json
+            apps/dreame/package-lock.json
+      - name: DEV checks through the Windows launcher
+        run: |
+          ./Dev.cmd check | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-dev.log"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./Dev.cmd verify | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-dev.log" -Append
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./Dev.cmd verify-browser | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-dev.log" -Append
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: source-dev-${{ github.sha }}
+          path: ${{ runner.temp }}/homehub-dev.log
+
   platform-and-camera:
     runs-on: windows-2025
     timeout-minutes: 20

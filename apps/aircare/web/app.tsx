@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react';
-import { createRoot } from 'react-dom/client';
 import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
 import { array, bool, decode, deviceClient, num, object, optionalOutcome, str } from '../../../shared/ui/react/device-client.ts';
 import type { CommandOutcome } from '../../../shared/ui/react/device-client.ts';
@@ -128,7 +127,7 @@ function Enrollment({ existing, close, saved }: { existing?: Device; close: () =
   </DeviceDialog>;
 }
 
-function App() {
+export function App() {
   const { theme, setTheme } = useTheme();
   const [epoch, setEpoch] = useState(0);
   const reload = () => setEpoch(value => value + 1);
@@ -291,6 +290,3 @@ function App() {
     {!settings && !showXiaomi && !enroll && <OperationToast busy={operation.busy} notice={operation.notice} tone={feedback.tone} source={feedback.source} dismiss={dismissNotice}/>}
   </>;
 }
-
-const root = document.getElementById('app');
-if (root) createRoot(root).render(<App />);

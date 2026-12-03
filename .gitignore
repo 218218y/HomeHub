@@ -11,3 +11,4 @@ node_modules/
 
 # Source preview state and dependency caches
 /.dev-state/
+/.homehub-web.lock

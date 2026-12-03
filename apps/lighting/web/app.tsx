@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { createRoot } from 'react-dom/client';
 import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
 import { downloadJson, jsonObject } from '../../../shared/ui/react/device-client.ts';
 import { freshnessLabel, useDeviceFeed, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
@@ -142,7 +141,7 @@ function NativeTimer({ id, enabled, show }: { id: string; enabled: boolean; show
   </>;
 }
 
-function App() {
+export function App() {
   const feed = useDeviceFeed(connect, overview, 30000);
   const data = feed.value;
   const [tab, setTab] = useState<Tab>('light');
@@ -339,5 +338,3 @@ function App() {
     </main>
   </>;
 }
-
-createRoot(document.getElementById('app')!).render(<App />);

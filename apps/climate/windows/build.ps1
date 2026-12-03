@@ -1,6 +1,9 @@
 [CmdletBinding()]
 param([ValidatePattern('^\.update-[0-9a-f]{32}$')][string]$StageName, [string]$BundleDirectory, [switch]$TestOnly, [switch]$RunTests)
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/../../../scripts/WorkspaceWebAccess.ps1"
+$homeHubWebAccess = Open-HomeHubWebAccess ([IO.Path]::GetFullPath("$PSScriptRoot/../../.."))
+try {
 $project = Split-Path -Parent $PSScriptRoot
 . "$project/../../shared/powershell/InstallLocalHome.ps1"
 $python = Join-Path $project '.venv/Scripts/python.exe'
@@ -71,4 +74,7 @@ finally {
     if ($held) { $buildLock.ReleaseMutex() }
     $buildLock.Dispose()
     Pop-Location
+}
+} finally {
+    if ($homeHubWebAccess) { $homeHubWebAccess.Dispose() }
 }

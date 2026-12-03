@@ -1,15 +1,16 @@
 // Run after npm dependencies are restored, with all DEV ports free.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { components } from './config.mjs';
+import { join } from 'node:path';
+import { normalizePath } from 'vite';
+import { components, root } from './config.mjs';
 import { startComponent } from './server.mjs';
 const selected=Object.keys(components);
-const controls={status:id=>({service:'homehub-dev',component:id}),authorize:()=>false,stop:()=>{}};
-const expected={hub:'/home.tsx',camera:'/client.tsx',aircare:'/app.tsx',lighting:'/app.tsx',switcher:'/app.tsx',climate:'/main.tsx',dreame:'/src/main.tsx'};
+const expected={hub:'/home-client.tsx',camera:'/client.tsx',aircare:'/main.tsx',lighting:'/main.tsx',switcher:'/main.tsx',climate:'/main.tsx',dreame:'/src/main.tsx'};
 test('All real source pages and entry modules are served by Vite', {timeout:180000}, async t=>{
   for(const id of selected) {
     await t.test(id, async()=>{
-      const c=components[id]; const server=await startComponent(c,selected,controls);
+      const c=components[id]; const server=await startComponent(c,selected);
       try {
         const page=await fetch(c.origin+c.page);
         assert.equal(page.status,200); const html=await page.text();
@@ -18,7 +19,11 @@ test('All real source pages and entry modules are served by Vite', {timeout:1800
         const hmr=await fetch(c.origin+'/@vite/client'); assert.equal(hmr.status,200);
         const foreign=await fetch(c.origin+'/health',{headers:{Origin:'https://foreign.invalid'}}); assert.equal(foreign.status,403);
         if(id==='hub') {
-          const manage=await fetch(c.origin+'/manage/'); assert.equal(manage.status,200); assert.match(await manage.text(),/\/manage\.tsx/);
+          const unavailable = await fetch(c.origin + '/@fs/' + normalizePath(join(root, '.git/config')));
+          assert.equal(unavailable.status, 403);
+          const sameSite = await fetch(c.origin + '/health', { headers: { 'Sec-Fetch-Site': 'same-site' } });
+          assert.equal(sameSite.status, 403);
+          const manage=await fetch(c.origin+'/manage/'); assert.equal(manage.status,200); assert.match(await manage.text(),/\/manage-client\.tsx/);
           const link=await fetch(c.origin+'/apps/aircare',{redirect:'manual'}); assert.equal(link.headers.get('location'),components.aircare.origin+'/');
         }
         if(id==='camera') {

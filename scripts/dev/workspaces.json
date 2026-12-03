@@ -1,0 +1,32 @@
+{
+  "hub": {
+    "web": "hub/frontend",
+    "port": 39732
+  },
+  "camera": {
+    "web": "apps/camera/web",
+    "port": 39737
+  },
+  "dreame": {
+    "web": "apps/dreame/apps/web",
+    "port": 39731,
+    "packageRoot": "apps/dreame"
+  },
+  "climate": {
+    "web": "apps/climate/frontend",
+    "port": 39733,
+    "packageRoot": "apps/climate"
+  },
+  "lighting": {
+    "web": "apps/lighting/web",
+    "port": 39734
+  },
+  "switcher": {
+    "web": "apps/switcher/web",
+    "port": 39735
+  },
+  "aircare": {
+    "web": "apps/aircare/web",
+    "port": 39738
+  }
+}

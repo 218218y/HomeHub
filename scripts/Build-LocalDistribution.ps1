@@ -1,6 +1,11 @@
 [CmdletBinding()]
 param([string]$NodeBinary, [string]$Go2RtcBinary, [string]$QualityReport, [switch]$Plan)
 $ErrorActionPreference = 'Stop'
+$homeHubWebAccess = if (!$Plan) {
+    . "$PSScriptRoot/WorkspaceWebAccess.ps1"
+    Open-HomeHubWebAccess (Split-Path -Parent $PSScriptRoot)
+}
+try {
 . "$PSScriptRoot/Common.ps1"
 . "$PSScriptRoot/Build-Tools.ps1"
 
@@ -99,4 +104,7 @@ try {
 } finally {
     if ($logging) { Stop-Transcript | Out-Null }
     $buildLock.Dispose()
+}
+} finally {
+    if ($homeHubWebAccess) { $homeHubWebAccess.Dispose() }
 }

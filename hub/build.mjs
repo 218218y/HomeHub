@@ -17,7 +17,7 @@ await build({
     emptyOutDir: false,
     modulePreload: false,
     rolldownOptions: {
-      input: { home: source('home.tsx'), manage: source('manage.tsx') },
+      input: { home: source('home-client.tsx'), manage: source('manage-client.tsx') },
       output: { entryFileNames: '[name].js', chunkFileNames: 'hub-[hash].js', format: 'es' },
     },
   },

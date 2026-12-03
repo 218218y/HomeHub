@@ -6,6 +6,9 @@ param(
     [string]$NodeBinary = (Get-Command node.exe).Source
 )
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/WorkspaceWebAccess.ps1"
+$homeHubWebAccess = Open-HomeHubWebAccess (Split-Path -Parent $PSScriptRoot)
+try {
 . "$PSScriptRoot/Common.ps1"
 . "$PSScriptRoot/WorkspaceStorage.ps1"
 . "$PSScriptRoot/Test-Evidence.ps1"
@@ -112,4 +115,7 @@ foreach ($id in $targets) {
             }
         }
     }
+}
+} finally {
+    if ($homeHubWebAccess) { $homeHubWebAccess.Dispose() }
 }

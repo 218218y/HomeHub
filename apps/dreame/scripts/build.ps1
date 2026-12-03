@@ -1,5 +1,8 @@
 param([switch] $Package, [switch] $TestOnly, [switch] $RunTests, [string]$BuildWorkDirectory)
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/../../../scripts/WorkspaceWebAccess.ps1"
+$homeHubWebAccess = Open-HomeHubWebAccess ([IO.Path]::GetFullPath("$PSScriptRoot/../../.."))
+try {
 $profileDir = [Environment]::GetFolderPath('UserProfile')
 $cargo = Get-Command cargo.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
 if (!$cargo) { $cargo = Join-Path $profileDir '.cargo/bin/cargo.exe' }
@@ -61,4 +64,7 @@ try {
         [Environment]::SetEnvironmentVariable($name, $originalEnvironment[$name], 'Process')
     }
     Pop-Location
+}
+} finally {
+    if ($homeHubWebAccess) { $homeHubWebAccess.Dispose() }
 }

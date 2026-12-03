@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react';
-import { createRoot, hydrateRoot } from 'react-dom/client';
 import registry from '../../config/apps.json';
 import { usePolling } from '../../shared/ui/react/usePolling.ts';
 import type { Reading } from '../../shared/ui/react/usePolling.ts';
@@ -193,7 +192,3 @@ export function Management() {
     <a href="/api/v1/system/support" download="homehub-support.json">הורדת דוח תמיכה מצונזר</a>
   </>;
 }
-
-const mount = typeof document === 'undefined' ? null : document.getElementById('management');
-if (mount?.querySelector('#services')) hydrateRoot(mount, <Management />);
-else if (mount) createRoot(mount).render(<Management />);

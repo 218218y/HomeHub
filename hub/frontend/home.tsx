@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react';
-import { createRoot, hydrateRoot } from 'react-dom/client';
 import { HomeCardGrid } from './home-grid.tsx';
 import { usePolling } from '../../shared/ui/react/usePolling.ts';
 import { subscribePresentation } from '../../shared/ui/react/presentation.ts';
 import { labels, readStatus, refreshTime } from './system-client.ts';
 
-function Home() {
+export function Home() {
   const [cameraTheme, setCameraTheme] = useState<'light' | 'dark'>();
   useEffect(() => {
     const handoff = () => {
@@ -22,7 +21,3 @@ function Home() {
   const fallback = state.freshness === 'loading' ? undefined : 'מצב לא זמין';
   return <HomeCardGrid status={status} fallback={fallback} stale={state.freshness === 'stale'} cameraTheme={cameraTheme} />;
 }
-
-const mount = document.getElementById('home-apps');
-if (mount?.firstElementChild) hydrateRoot(mount, <Home />);
-else if (mount) createRoot(mount).render(<Home />);

@@ -1,69 +1,101 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { spawn } from 'node:child_process';
-import { mkdir, readFile, writeFile, unlink } from 'node:fs/promises';
-import { join } from 'node:path';
-import { components, root, selectComponents } from './config.mjs';
-const state = join(root,'.dev-state','session.json');
+import { execFileSync, spawn } from 'node:child_process';
+import { watchFile, unwatchFile } from 'node:fs';
+import { userInfo } from 'node:os';
+import { setTimeout as delay } from 'node:timers/promises';
+import { describeComponents, descriptorPath, parseStartArgs, productionPorts, registryPath, root, workspaceKey } from './config.mjs';
+
 const args = process.argv.slice(2);
-const hub = components.hub.origin;
-const mode = args[0]?.toLowerCase();
-async function getStatus(c) {
-  try {
-    const res = await fetch(c.origin+'/__homehub_dev/status',{signal:AbortSignal.timeout(1500),redirect:'error'});
-    const data = await res.json();
-    return res.ok && data.service === 'homehub-dev' && data.component === c.id ? data : null;
-  } catch { return null; }
-}
-if (mode === 'status') {
-  for (const c of Object.values(components)) { const status = await getStatus(c); console.log(`${c.id.padEnd(9)} ${status ? status.workspace === root ? 'DEV running' : 'DEV (other workspace)' : 'not detected'}  ${c.origin+c.page}`); }
-} else if (mode === 'stop') {
-  const session = JSON.parse(await readFile(state,'utf8').catch(()=>'{"key":null}'));
-  const status = await getStatus(components.hub);
-  if (!status || status.workspace !== root || !session.key) throw new Error('No active DEV session for this workspace.');
-  const res = await fetch(hub+'/__homehub_dev/stop',{method:'POST',headers:{Origin:hub,'X-HomeHub-Dev-Key':session.key},signal:AbortSignal.timeout(3000)});
-  if (!res.ok) throw new Error('DEV stop rejected; use Ctrl+C in the original window.');
-  console.log('DEV stop requested.');
-} else {
-  const noBrowser = args.includes('--no-browser');
-  const selected = selectComponents(args.filter(a=>a !== '--no-browser'));
-  const { startComponent } = await import('./server.mjs');
-  const key = randomBytes(32).toString('hex');
-  const servers = [];
-  let stopping = false, published = false;
-  async function stop() {
-    if (stopping) return;
-    stopping = true;
-    await Promise.allSettled(servers.map(s=>s.close()));
-    if (published) {
-      try { const current = JSON.parse(await readFile(state,'utf8')); if (current.key === key) await unlink(state); } catch { /* already removed */ }
+const command = args[0]?.toLowerCase();
+if (command === 'plan') {
+  const { selected, offset } = parseStartArgs(args.slice(1));
+  const map = describeComponents(undefined, { offset, installedPorts: productionPorts() });
+  console.log(JSON.stringify({ packages: [...new Set(selected.map(id => map[id].packageRoot))], workspaceKey }));
+} else if (command === 'status' || command === 'stop') {
+  if (args.length > 1 && !(command === 'status' && args.length === 2 && args[1] === '--json')) throw new Error('Use status [--json] or stop.');
+  const { runControl } = await import('./control.mjs');
+  const result = await runControl(command);
+  if (command === 'status') {
+    if (args.includes('--json')) console.log(JSON.stringify(result ?? { phase: 'stopped' }));
+    else if (!result) console.log('No active DEV session for this workspace.');
+    else {
+      console.log(`HomeHub DEV ${result.mode.toUpperCase()} ${result.phase} (PID ${result.pid})`);
+      for (const c of result.components) console.log(`${c.id.padEnd(9)} ${c.phase.padEnd(9)} ${c.url}`);
     }
+  } else {
+    if (!result) throw new Error('No active DEV session for this workspace.');
+    const deadline = Date.now() + 5000;
+    let current;
+    do {
+      current = await runControl('status');
+      if (current?.sessionId !== result.sessionId) break;
+      await delay(50);
+    } while (Date.now() < deadline);
+    if (current?.sessionId === result.sessionId) throw new Error('DEV manager did not release its control endpoint.');
     console.log('HomeHub DEV stopped.');
   }
-  const controls = {
-    status: component => ({ service:'homehub-dev', component, workspace:root, selected, mode:'mock', pid:process.pid }),
-    authorize: supplied => typeof supplied === 'string' && supplied.length === key.length && Buffer.byteLength(supplied) === key.length && timingSafeEqual(Buffer.from(supplied),Buffer.from(key)),
-    stop,
+} else {
+  const { selected, offset, mode, noBrowser } = parseStartArgs(args);
+  const map = describeComponents(undefined, { offset, installedPorts: productionPorts() });
+  const { openControl } = await import('./control.mjs');
+  const ready = new Map();
+  let phase = 'starting', startup, shutdown;
+  const started = new Date(Date.now() - process.uptime() * 1000).toISOString();
+  const git = (...args) => {
+    try { return execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); }
+    catch { return null; }
   };
-  process.once('SIGINT',stop); process.once('SIGTERM',stop);
-  try {
+  const revision = git('rev-parse', 'HEAD'), changes = git('status', '--porcelain');
+  const status = () => ({ schema: 1, sessionId: control.id, workspace: root, workspaceKey, mode, phase,
+    pid: process.pid, started, executable: process.execPath, owner: userInfo().username, revision, dirty: changes === null ? null : Boolean(changes),
+    components: selected.map(id => ({ id, port: map[id].port, url: map[id].origin + map[id].page, phase: ready.has(id) ? 'ready' : phase })) });
+  async function stop() {
+    if (!shutdown) {
+      phase = 'stopping';
+      shutdown = (async () => {
+        await startup.catch(() => {});
+        const results = await Promise.allSettled([...ready.values()].map(server => server.close()));
+        ready.clear();
+        const failures = results.filter(result => result.status === 'rejected');
+        if (failures.length) throw new AggregateError(failures.map(result => result.reason), 'DEV listeners failed to close.');
+        phase = 'stopped';
+        return { sessionId: control.id, phase };
+      })();
+    }
+    return shutdown;
+  }
+  const control = await openControl(status, async () => {
+    try { return await stop(); } finally { setImmediate(onStop); }
+  });
+  let finished;
+  const finish = () => finished ??= (async () => {
+    try { await stop(); } finally { for (const path of inputs) unwatchFile(path, registryChanged); await control.close(); }
+  })().catch(error => { console.error(error); process.exitCode = 1; });
+  // Start shutdown after the authenticated stop has scheduled its response.
+  const onStop = () => { void finish(); };
+  process.once('SIGINT', onStop);
+  process.once('SIGTERM', onStop);
+  const inputs = [registryPath, descriptorPath];
+  function registryChanged() {
+    console.error('The DEV registry changed. Restart Dev.cmd to load the updated configuration.');
+    onStop();
+  }
+  for (const path of inputs) watchFile(path, { interval: 250 }, registryChanged);
+  startup = (async () => {
+    const { startComponent } = await import('./server.mjs');
     for (const id of selected) {
-      if (stopping) break;
-      const server = await startComponent(components[id],selected,controls);
-      if (stopping) { await server.close(); break; }
-      servers.push(server);
-      console.log(`${id.padEnd(9)} ${components[id].origin+components[id].page}`);
+      if (phase === 'stopping') return;
+      ready.set(id, await startComponent(map[id], selected, map));
+      console.log(`${id.padEnd(9)} ${map[id].origin + map[id].page}`);
     }
-    if (!stopping) {
-      await mkdir(join(root,'.dev-state'),{recursive:true});
-      if (stopping) throw new Error('DEV startup interrupted.');
-      await writeFile(state,JSON.stringify({key,pid:process.pid}),{mode:0o600}); published = true;
-      if (stopping) { await unlink(state).catch(()=>{}); throw new Error('DEV startup interrupted.'); }
-      console.log('\nDEV MOCK: no hardware, no installed services, no production data. Save source files to reload. Ctrl+C to stop.');
-      if (!noBrowser && process.platform === 'win32') {
-        const first = selected.length === 2 ? components[selected[1]] : components.hub;
-        const child = spawn('explorer.exe',[first.origin+first.page],{stdio:'ignore',windowsHide:true});
-        child.on('error',()=>console.log('Open the address above in your browser.')); child.unref();
-      }
+    if (phase === 'stopping') return;
+    phase = 'ready';
+    console.log('\nDEV MOCK · Save source files to reload. Ctrl+C to stop.');
+    if (!noBrowser && process.platform === 'win32') {
+      const first = selected.length === 2 ? map[selected[1]] : map.hub;
+      const child = spawn('explorer.exe', [first.origin + first.page], { stdio: 'ignore', windowsHide: true });
+      child.on('error', () => console.log('Open the address above in your browser.'));
+      child.unref();
     }
-  } catch (error) { console.error(error); process.exitCode=1; await stop(); }
+  })();
+  startup.catch(error => { console.error(error); process.exitCode = 1; onStop(); });
 }

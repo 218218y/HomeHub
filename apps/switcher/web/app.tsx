@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { createRoot } from 'react-dom/client';
 import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
 import { downloadJson, jsonObject, num, object } from '../../../shared/ui/react/device-client.ts';
 import { DeviceDialog, freshnessLabel, useDeviceFeed, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
@@ -112,7 +111,7 @@ function Diagnostics() {
   </> : <p role="status">{error || 'טוען אבחון…'}</p>;
 }
 
-function App() {
+export function App() {
   const feed = useDeviceFeed(connect, snapshot, 16000);
   const connected = feed.freshness === 'current';
   const devices = feed.value?.devices ?? [];
@@ -270,4 +269,3 @@ function App() {
     </DeviceDialog>}
   </>;
 }
-createRoot(document.getElementById('app')!).render(<App />);

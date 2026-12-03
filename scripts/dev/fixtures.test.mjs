@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { components, registry, selectComponents } from './config.mjs';
+import { components, describeComponents, parseStartArgs, registry, selectComponents } from './config.mjs';
 import { createFixtures } from './fixtures.mjs';
 import { frame } from './events.mjs';
 const request = (api, method, path, body) => api.handle(method,new URL(path,'http://127.0.0.1'),body);
@@ -10,6 +10,13 @@ test('DEV ports do not overlap production and selections include the hub',()=>{
   assert.deepEqual(selectComponents(['aircare,camera','camera']),['hub','aircare','camera']);
   assert.equal(selectComponents([]).length,7);
   assert.throws(()=>selectComponents(['platform']));
+});
+test('DEV rejects installed overrides, reserved broker and unimplemented modes', () => {
+  assert.throws(() => describeComponents(undefined, { installedPorts: { aircare: components.hub.port } }), /overlaps/);
+  assert.throws(() => describeComponents(undefined, { offset: 40945 - components.hub.port }), /40945/);
+  assert.equal(describeComponents(undefined, { offset: 500 }).hub.port, components.hub.port + 500);
+  assert.throws(() => parseStartArgs(['--mode', 'live']), /Available DEV mode/);
+  assert.throws(() => parseStartArgs(['--port-offset']), /integer/);
 });
 test('AirCare controls update the demo, without sharing data between sessions',()=>{
   const a=createFixtures('aircare'), b=createFixtures('aircare');

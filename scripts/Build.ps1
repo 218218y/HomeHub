@@ -7,6 +7,9 @@ param(
     [string]$TimestampServer
 )
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/WorkspaceWebAccess.ps1"
+$homeHubWebAccess = Open-HomeHubWebAccess (Split-Path -Parent $PSScriptRoot)
+try {
 . "$PSScriptRoot/Common.ps1"
 . "$PSScriptRoot/Build-Tools.ps1"
 . "$PSScriptRoot/WorkspaceStorage.ps1"
@@ -205,4 +208,7 @@ foreach ($id in $components) {
         if ($locked) { $mutex.ReleaseMutex() }
         $mutex.Dispose()
     }
+}
+} finally {
+    if ($homeHubWebAccess) { $homeHubWebAccess.Dispose() }
 }
