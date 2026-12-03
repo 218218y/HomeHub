@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { watchFile, unwatchFile } from 'node:fs';
+import { createServer } from 'node:net';
 import { userInfo } from 'node:os';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -21,6 +22,38 @@ if (command === 'python-home') {
   const { selected, offset, mode } = parseStartArgs(args.slice(1));
   const map = describeComponents(undefined, { offset, installedPorts: productionPorts() });
   console.log(JSON.stringify({ packages: [...new Set(selected.map(id => map[id].packageRoot))], mode }));
+} else if (command === 'doctor') {
+  const { selected, offset, mode } = parseStartArgs(args.slice(1));
+  const map = describeComponents(undefined, { offset, installedPorts: productionPorts() });
+  const { runControl } = await import('./control.mjs');
+  const active = await runControl('status');
+  const owned = new Set(active?.components.flatMap(component => [component.phase === 'ready' ? component.port : null,
+    component.backend?.phase === 'ready' ? component.backend.port : null]) ?? []);
+  console.log('Node ' + process.version + ' · ' + root);
+  for (const id of selected) {
+    const ports = [map[id].port, ...(mode === 'sandbox' && map[id].backendPort ? [map[id].backendPort] : [])];
+    for (const port of ports) {
+      const state = owned.has(port) ? 'active DEV' : await new Promise(resolve => {
+        const probe = createServer();
+        probe.once('error', error => resolve(error.code));
+        probe.listen(port, '127.0.0.1', () => probe.close(() => resolve('available')));
+      });
+      console.log(id.padEnd(9) + ' ' + port + ' ' + state);
+      if (!['active DEV', 'available'].includes(state)) process.exitCode = 1;
+    }
+  }
+} else if (command === 'recover') {
+  if (args.length !== 1) throw new Error('Use recover.');
+  const { openControl } = await import('./control.mjs');
+  const control = await openControl({ status: () => ({ phase: 'recovering' }) });
+  await control.close();
+  console.log('HomeHub DEV cleared stale local session metadata.');
+} else if (command === 'snapshot') {
+  if (args.length !== 2 || args[1] !== 'lighting') throw new Error('Use snapshot lighting.');
+  const { runControl } = await import('./control.mjs');
+  const result = await runControl('snapshot/lighting');
+  if (!result) throw new Error('Start Lighting Sandbox before making a snapshot.');
+  console.log(result.path);
 } else if (command === 'status' || command === 'stop') {
   if (args.length > 1 && !(command === 'status' && args.length === 2 && args[1] === '--json')) throw new Error('Use status [--json] or stop.');
   const { runControl } = await import('./control.mjs');
@@ -77,8 +110,15 @@ if (command === 'python-home') {
     }
     return shutdown;
   }
-  const control = await openControl(status, async () => {
-    try { return await stop(); } finally { setImmediate(onStop); }
+  const control = await openControl({
+    status,
+    async stop() {
+      try { return await stop(); } finally { setImmediate(onStop); }
+    },
+    snapshot() {
+      if (!sandbox || phase !== 'ready') throw new Error('Start Lighting Sandbox before making a snapshot.');
+      return sandbox.saveSnapshot();
+    },
   });
   let finished;
   const finish = () => finished ??= (async () => {

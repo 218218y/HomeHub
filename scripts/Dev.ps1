@@ -12,7 +12,7 @@ if ($devArgs.Count -eq 1 -and $devArgs[0] -eq 'check') {
     & $node --test (Join-Path $PSScriptRoot 'dev/fixtures.test.mjs')
     exit $LASTEXITCODE
 }
-if ($devArgs.Count -gt 0 -and $devArgs[0] -in @('status','stop')) {
+if ($devArgs.Count -gt 0 -and $devArgs[0] -in @('status','stop','doctor','recover','snapshot')) {
     & $node $main @devArgs
     exit $LASTEXITCODE
 }

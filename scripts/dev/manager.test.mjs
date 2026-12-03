@@ -71,3 +71,24 @@ test('A port collision leaves the existing listener untouched and releases the m
   assert.match(manager.log(), /already in use/);
   assert.equal((await status()).phase, 'stopped');
 });
+
+test('Recover clears a disconnected session without signalling arbitrary processes', { timeout: 45000 }, async t => {
+  const probe = await getPort();
+  const offset = String(probe.port - components.hub.port);
+  await probe.close();
+  const manager = start('hub', '--port-offset', offset, '--no-browser');
+  t.after(async () => {
+    if (manager.child.exitCode === null && manager.child.signalCode === null) {
+      manager.child.kill();
+      await manager.exit;
+    }
+  });
+  const session = await ready(manager);
+  await assert.rejects(cli('recover'), /already owns this workspace/);
+  manager.child.kill();
+  await manager.exit;
+  await assert.rejects(fetch(session.components[0].url));
+  assert.equal((await status()).phase, 'stopped');
+  assert.match((await cli('recover')).stdout, /cleared stale/);
+  assert.equal((await status()).phase, 'stopped');
+});

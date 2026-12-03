@@ -17,7 +17,11 @@ function matches() {
     const actual = read(installed).packages;
     for (const [path, entry] of Object.entries(expected)) {
       if (!path) continue;
-      if (entry.optional && !actual[path]) continue;
+      if (entry.optional && !actual[path]) {
+        const platformSpecific = entry.os && entry.cpu;
+        if (!platformSpecific || !entry.os.includes(process.platform) || !entry.cpu.includes(process.arch) || entry.libc) continue;
+        return false;
+      }
       const file = join(directory, path, 'package.json');
       if (actual[path]?.integrity !== entry.integrity || read(file).version !== entry.version) return false;
     }

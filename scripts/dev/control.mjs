@@ -32,20 +32,25 @@ const mac = (key, message) => createHmac('sha256', key).update(message).digest('
 const equal = (left, right) => typeof left === 'string' && /^[0-9a-f]{64}$/.test(left) &&
   timingSafeEqual(Buffer.from(left, 'hex'), Buffer.from(right, 'hex'));
 
-export async function openControl(status, stop) {
+export async function openControl({ status, stop, snapshot }) {
   await privateDirectory();
   const key = randomBytes(32).toString('hex');
   const id = randomBytes(16).toString('hex');
   const server = createServer({ requestTimeout: 5000, keepAliveTimeout: 100 }, async (req, res) => {
     const action = req.method === 'POST' && req.url === '/stop' ? 'stop' :
-      req.method === 'GET' && req.url === '/status' ? 'status' : null;
+      req.method === 'POST' && req.url === '/snapshot/lighting' ? 'snapshot/lighting' :
+        req.method === 'GET' && req.url === '/status' ? 'status' : null;
     const nonce = req.headers['x-homehub-nonce'];
     if (!action || !/^[0-9a-f]{32}$/.test(nonce ?? '') || !equal(req.headers['x-homehub-auth'], mac(key, id + action + nonce))) {
       res.writeHead(403, { Connection: 'close' }).end();
       return;
     }
     let result;
-    try { result = action === 'stop' ? await stop() : status(); }
+    try {
+      if (action === 'stop') result = await stop();
+      else if (action === 'snapshot/lighting') result = await snapshot();
+      else result = status();
+    }
     catch (error) { result = { error: error.message }; }
     const body = JSON.stringify(result);
     res.writeHead(result.error ? 500 : 200, { 'Content-Type': 'application/json', Connection: 'close',
@@ -93,8 +98,8 @@ export async function runControl(action) {
   const nonce = randomBytes(16).toString('hex');
   const payload = id + action + nonce;
   return new Promise((resolve, reject) => {
-    const req = request({ socketPath, path: '/' + action, method: action === 'stop' ? 'POST' : 'GET',
-      signal: AbortSignal.timeout(action === 'stop' ? 28000 : 3000),
+    const req = request({ socketPath, path: '/' + action, method: action === 'status' ? 'GET' : 'POST',
+      signal: AbortSignal.timeout(action === 'status' ? 3000 : 28000),
       headers: { 'X-HomeHub-Nonce': nonce, 'X-HomeHub-Auth': mac(key, payload) } }, async res => {
       try {
         let body = '';

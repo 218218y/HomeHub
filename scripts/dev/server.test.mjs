@@ -14,7 +14,7 @@ test('All real source pages and entry modules are served by Vite', {timeout:1800
       try {
         const page=await fetch(c.origin+c.page);
         assert.equal(page.status,200); const html=await page.text();
-        assert.match(html,/DEV ·/); assert.ok(html.includes(expected[id]),html.slice(0,500));
+        assert.ok(html.includes('DEV MOCK ·')); assert.match(page.headers.get('content-security-policy'), /script-src 'self' 'nonce-/); assert.ok(html.includes(expected[id]),html.slice(0,500));
         const module=await fetch(c.origin+expected[id]); assert.equal(module.status,200); assert.match(module.headers.get('content-type'),/javascript/);
         const hmr=await fetch(c.origin+'/@vite/client'); assert.equal(hmr.status,200);
         const foreign=await fetch(c.origin+'/health',{headers:{Origin:'https://foreign.invalid'}}); assert.equal(foreign.status,403);

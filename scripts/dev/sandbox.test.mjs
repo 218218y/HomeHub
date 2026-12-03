@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { cp, copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -34,11 +34,11 @@ test('Lighting source Sandbox authenticates, verifies commands, streams state an
   const workspace = await mkdtemp(join(state, 'lighting-sandbox-'));
   const profile = 'test-lighting-' + randomUUID();
   const data = await sandboxDirectory(profile);
-  let browser, frontend, backend;
+  let browser, frontend, backend, snapshots;
   t.after(async () => {
     await browser?.close();
     await Promise.all([frontend?.close(), backend?.close()]);
-    await Promise.all([workspace, data].map(path => rm(path, { recursive: true, force: true })));
+    await Promise.all([workspace, data, snapshots].filter(Boolean).map(path => rm(path, { recursive: true, force: true })));
   });
   const sourceRoot = join(workspace, 'apps/lighting');
   const shared = join(workspace, 'shared/ui');
@@ -97,6 +97,13 @@ test('Lighting source Sandbox authenticates, verifies commands, streams state an
     method: 'POST', headers, body: JSON.stringify({ name: 'Sandbox regression', action: { main_brightness: 57 } }),
   });
   assert.equal(profileSaved.status, 201);
+  snapshots = await sandboxDirectory(profile + '-snapshots');
+  const { path: backup } = await backend.saveSnapshot();
+  const manifest = JSON.parse(await readFile(join(backup, 'snapshot.json'), 'utf8'));
+  const bytes = await readFile(join(backup, manifest.database));
+  assert.equal(manifest.sha256, createHash('sha256').update(bytes).digest('hex'));
+  assert.equal(manifest.mode, 'sandbox');
+  assert.ok(bytes.includes(Buffer.from('Sandbox regression')));
 
   const css = join(app.source, 'app.css');
   await writeFile(css, (await readFile(css, 'utf8')) + '\n:root { --sandbox-hmr: active; }');

@@ -1,8 +1,8 @@
 import { execFile, spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
-import { watch } from 'node:fs';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createReadStream, watch } from 'node:fs';
 import { get } from 'node:http';
-import { lstat, readdir, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -37,6 +37,7 @@ export async function startLightingSandbox(component, python, { workspace = root
   const watchers = [];
   let running, phase = 'starting', closed = false, timer, rebuild, pending = false;
   let reason = null;
+  let saving;
 
   function snapshot() { return { phase, reason, pid: running && !running.ended ? running.child.pid : null, port: component.backendPort }; }
   function request(path) {
@@ -137,6 +138,7 @@ export async function startLightingSandbox(component, python, { workspace = root
     clearTimeout(timer);
     for (const watcher of watchers) watcher.close();
     await rebuild;
+    await saving?.catch(() => {});
     await stopChild();
   }
   try {
@@ -180,5 +182,37 @@ export async function startLightingSandbox(component, python, { workspace = root
       return response.ok && cookies.length === 1 && cookies[0].startsWith(cookieName + '=') ? cookies[0] : null;
     } catch { return null; }
   }
-  return { bootstrap, close, proxy, snapshot };
+  async function saveSnapshot() {
+    if (closed || phase !== 'ready' || saving) throw new Error('Lighting Sandbox must be ready and idle to make a snapshot.');
+    saving = (async () => {
+      const createdAt = new Date().toISOString();
+      const name = createdAt.replace(/[:.]/g, '-') + '-' + randomUUID();
+      const folder = await sandboxDirectory(profile + '-snapshots');
+      const staging = join(folder, '.' + name);
+      const destination = join(folder, name);
+      await mkdir(staging);
+      const candidate = join(staging, 'lighting.sqlite3');
+      const metadata = join(staging, 'snapshot.json');
+      try {
+        const stat = await lstat(data);
+        if (!stat.isFile() || stat.nlink !== 1) throw new Error('Lighting Sandbox DB must be a private regular file.');
+        await exec(python, ['-I', '-S', '-B', '-c',
+          'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); from local_home.backup import backup_database; backup_database(Path(sys.argv[2]), Path(sys.argv[3]))',
+          join(workspace, 'shared/python/local_home'), data, candidate], { ...settings, env, timeout: 12000 });
+        const hash = createHash('sha256');
+        for await (const chunk of createReadStream(candidate)) hash.update(chunk);
+        await writeFile(metadata, JSON.stringify({ schema: 1, component: 'lighting', mode: 'sandbox', createdAt,
+          database: 'lighting.sqlite3', sha256: hash.digest('hex') }, null, 2) + '\n', { flag: 'wx' });
+        await rename(staging, destination);
+        return { path: destination };
+      } catch (error) {
+        for (const file of [metadata, candidate]) await unlink(file).catch(() => {});
+        await rmdir(staging).catch(() => {});
+        throw error;
+      }
+    })();
+    try { return await saving; } finally { saving = null; }
+  }
+
+  return { bootstrap, close, proxy, snapshot, saveSnapshot };
 }
