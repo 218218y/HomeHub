@@ -47,6 +47,7 @@ type inventoryEntry struct {
 	XiaomiRecord  string `json:"xiaomiRecord,omitempty"`
 	XiaomiAccount string `json:"xiaomiAccount,omitempty"`
 	Unprojected   bool   `json:"unprojected,omitempty"`
+	Missing       bool   `json:"missing,omitempty"`
 }
 
 func supportsRecordings(model, lens string) bool {
@@ -67,15 +68,27 @@ func supportsMove(model, lens string) bool {
 }
 
 func inventory() {
-	setup, err := configprofile.Load(os.Getenv("CAMERA_GO2RTC_CONFIG"), false)
+	entries, err := readInventory(os.Getenv("CAMERA_GO2RTC_CONFIG"))
+	if err != nil {
+		stop("profileUnavailable")
+	}
+	_ = json.NewEncoder(os.Stdout).Encode(entries)
+}
+
+func readInventory(config string) (map[string]inventoryEntry, error) {
+	setup, configErr := configprofile.Load(config, false)
 	vault, vaultErr := loadXiaomiVault()
-	if err != nil && vaultErr != nil {
-		stop("profileUnavailable")
+	if configErr != nil && vaultErr != nil {
+		return nil, errors.Join(configErr, vaultErr)
 	}
-	if vaultErr != nil && !errors.Is(vaultErr, os.ErrNotExist) {
-		stop("profileUnavailable")
+	if configErr != nil {
+		setup = configprofile.Config{}
 	}
-	_ = json.NewEncoder(os.Stdout).Encode(inventoryEntries(setup, vault))
+	if vaultErr != nil {
+		vault = xiaomiVault{}
+	}
+	// A failed protected store never supplies credentials. Keep any independent YAML source available.
+	return inventoryEntries(setup, vault), nil
 }
 
 func inventoryEntries(setup configprofile.Config, vault xiaomiVault) map[string]inventoryEntry {
@@ -91,6 +104,7 @@ func inventoryEntries(setup configprofile.Config, vault xiaomiVault) map[string]
 			}
 			entry := cameraCapabilities(channel.Camera)
 			entry.Label = channel.Label
+			entry.Missing = channel.Missing
 			entry.Unprojected = !exists
 			entry.XiaomiRecord = xiaomiRecord(account.User, account.Region, name, channel.Camera)
 			entry.XiaomiAccount = account.id()
@@ -252,7 +266,10 @@ func main() {
 		if !req.Managed && (req.Operation != "xiaomiDiscovery" || os.Getenv("CAMERA_XIAOMI_DISCOVERY") != "1") {
 			stop("invalidRequest")
 		}
-		runXiaomiDiscovery(opening, req.Operation)
+		if req.XiaomiAccount != "" && (req.Operation != "xiaomiRefresh" || len(req.XiaomiAccount) != 64) {
+			stop("invalidRequest")
+		}
+		runXiaomiDiscovery(opening, lifetime, req.Operation, req.XiaomiAccount)
 		return
 	}
 	ip := net.ParseIP(req.Host)

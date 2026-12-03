@@ -44,6 +44,7 @@ func discoverableProfiles(setup configprofile.Config) []discoveryProfile {
 type discoverySummary struct {
 	ConfiguredAccounts int    `json:"configuredAccounts"`
 	RefreshedAccounts  int    `json:"refreshedAccounts"`
+	AttemptedAccounts  int    `json:"attemptedAccounts"`
 	DiscoveredDevices  int    `json:"discoveredDevices"`
 	MatchedChannels    int    `json:"matchedChannels"`
 	KnownModelsNew     int    `json:"knownModelsNew"`
@@ -159,13 +160,20 @@ func writeXiaomiStatus() {
 		stop("profileUnavailable")
 	}
 	type accountSummary struct {
+		accountFreshness
 		ID     string `json:"id"`
 		Region string `json:"region"`
 		Suffix string `json:"suffix,omitempty"`
+		MissingChannels int `json:"missingChannels"`
 	}
 	saved := make([]accountSummary, 0, len(vault.Accounts))
 	for _, account := range vault.Accounts {
-		item := accountSummary{ID: account.id(), Region: account.Region}
+		item := accountSummary{accountFreshness: account.freshness(), ID: account.id(), Region: account.Region}
+		for _, channel := range account.Channels {
+			if channel.Missing {
+				item.MissingChannels++
+			}
+		}
 		if len(account.User) > 4 {
 			tail := account.User[len(account.User)-4:]
 			if strings.Trim(tail, "0123456789") == "" {
@@ -191,7 +199,7 @@ func lastAccountRefresh(vault xiaomiVault) time.Time {
 	return latest
 }
 
-func runXiaomiDiscovery(ctx context.Context, operation string) {
+func runXiaomiDiscovery(ctx, lifetime context.Context, operation, selected string) {
 	var vault xiaomiVault
 	switch operation {
 	case "xiaomiRefresh":
@@ -227,36 +235,55 @@ func runXiaomiDiscovery(ctx context.Context, operation string) {
 			break
 		}
 		stored := &vault.Accounts[i]
-		profile := stored.profile()
-		account, err := cloud.NewRegistry().RestoreContext(ctx, profile.user, profile.region, profile.token)
-		if err != nil || account.UserID != profile.user {
+		if selected != "" && selected != stored.id() {
 			continue
 		}
-		discovery, err := account.DiscoverDevicesContext(ctx)
-		if err == nil {
-			report.RefreshedAccounts++
-			if discovery.Complete {
-				completeAccounts++
-			}
-			existing := make(map[string]configprofile.Camera)
-			for name, channel := range stored.Channels {
-				existing[name] = channel.Camera
-			}
-			summarizeDiscovery(&report, discovery.Devices, existing)
-			stored.Refreshed = time.Now().UTC()
-			stored.Token = account.Token
-			addDiscoveredChannels(stored, discovery.Devices)
+		report.AttemptedAccounts++
+		profile := stored.profile()
+		account, err := cloud.NewRegistry().RestoreContext(ctx, profile.user, profile.region, profile.token)
+		if err != nil {
+			stored.recordDiscovery(time.Now().UTC(), discoveryFailure(err), nil)
+			continue
 		}
+		if account.UserID != profile.user {
+			stored.recordDiscovery(time.Now().UTC(), "authRequired", nil)
+			continue
+		}
+		if account.Token != "" {
+			stored.Token = account.Token
+		}
+		discovery, err := account.DiscoverDevicesContext(ctx)
+		if err != nil {
+			stored.recordDiscovery(time.Now().UTC(), discoveryFailure(err), nil)
+			continue
+		}
+		report.RefreshedAccounts++
+		state := "partial"
+		if discovery.Complete {
+			completeAccounts++
+			state = "complete"
+		}
+		existing := make(map[string]configprofile.Camera)
+		for name, channel := range stored.Channels {
+			existing[name] = channel.Camera
+		}
+		summarizeDiscovery(&report, discovery.Devices, existing)
+		addDiscoveredChannels(stored, discovery.Devices)
+		stored.recordDiscovery(time.Now().UTC(), state, discovery.Devices)
 	}
-	if completeAccounts > 0 && completeAccounts == report.ConfiguredAccounts {
+	if completeAccounts > 0 && completeAccounts == report.AttemptedAccounts &&
+		(selected != "" || completeAccounts == report.ConfiguredAccounts) {
 		report.Completeness = "complete"
 	}
 	if operation != "xiaomiDiscovery" {
-		if ctx.Err() != nil {
+		if lifetime.Err() != nil {
+			return
+		}
+		if operation == "xiaomiImport" && (report.RefreshedAccounts == 0 || report.RefreshedAccounts != report.ConfiguredAccounts) {
 			stop(openingIssue(ctx, nil, "profileSignIn"))
 		}
-		if report.RefreshedAccounts == 0 || (operation == "xiaomiImport" && report.RefreshedAccounts != report.ConfiguredAccounts) {
-			stop("profileSignIn")
+		if report.AttemptedAccounts == 0 {
+			stop("invalidRequest")
 		}
 		if err := saveXiaomiVault(vault); err != nil {
 			stop("profileUnavailable")

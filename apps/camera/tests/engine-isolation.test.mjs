@@ -58,10 +58,11 @@ test('native catalog and device operations survive a stopped engine and refuse a
         'export const verifyBuild = async () => ({ verified: true, build: null });' +
         'export const activeWorkers = () => 0, stopWorkers = async () => {};' +
         'export const startTool = async () => { throw new DeviceError("profileSignIn"); };' +
-        'export const runTool = async (target, operation) => {' +
+        'export const runTool = async (target, operation, extra) => {' +
         'if (operation === "xiaomiStatus") return Buffer.from(JSON.stringify({ accounts: 0 }));' +
         'if (operation === "xiaomiDiscovery") return Buffer.from(JSON.stringify({ refreshedAccounts: 1, matchedChannels: 1 }));' +
         'if (operation === "xiaomiLogout") return Buffer.from(JSON.stringify({ removed: true }));' +
+        'if (operation === "xiaomiRefresh" && extra.xiaomiAccount === "a".repeat(64)) return Buffer.from(JSON.stringify({ attemptedAccounts: 1 }));' +
         'return startTool(); };' };
       return next(url, context);
     } });
@@ -110,6 +111,10 @@ test('native catalog and device operations survive a stopped engine and refuse a
   assert.deepEqual(await (await fetch(preview, { method: 'POST', headers })).json(), { refreshedAccounts: 1, matchedChannels: 1 });
   assert.equal((await fetch(preview, { method: 'POST', headers })).status, 429);
   const forget = origin + '/api/xiaomi-account/saved/' + 'a'.repeat(64);
+  assert.equal((await fetch(forget + '/refresh', { method: 'POST' })).status, 403);
+  assert.equal((await fetch(forget + '/refresh', { method: 'DELETE', headers })).status, 405);
+  assert.deepEqual(await (await fetch(forget + '/refresh', { method: 'POST', headers })).json(), { attemptedAccounts: 1 });
+  assert.equal((await fetch(forget + '/refresh', { method: 'POST', headers })).status, 429);
   assert.equal((await fetch(forget, { method: 'DELETE' })).status, 403);
   assert.equal((await fetch(forget, { method: 'POST', headers })).status, 405);
   assert.deepEqual(await (await fetch(forget, { method: 'DELETE', headers })).json(), { removed: true });

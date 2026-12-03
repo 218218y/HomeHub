@@ -99,11 +99,12 @@ export function LiveWorkspace() {
     <div className="camera-account-actions">
       <button type="button" className="button" id="xiaomi-account-preview">בדיקת החשבון שהוגדר ל־Camera</button>
       <button type="button" className="button" id="xiaomi-account-import" hidden>ייבוא מוגן של החשבון</button>
-      <button type="button" className="button" id="xiaomi-account-refresh" hidden>רענון מצלמות מהחשבון</button>
+      <button type="button" className="button" id="xiaomi-account-refresh" hidden>רענון החשבון שנבחר</button>
       <button type="button" className="button" id="xiaomi-signin-open">כניסה לחשבון או אימות מחדש</button>
     </div>
     <form id="xiaomi-saved-accounts" hidden>
       <label>חשבון שמור ב־HomeHub<select name="account" required /></label>
+      <p id="xiaomi-saved-status" role="status"></p>
       <button type="submit" className="button" id="xiaomi-account-remove">נתק חשבון שמור</button>
     </form>
     <form id="xiaomi-signin" hidden>
