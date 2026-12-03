@@ -1,0 +1,106 @@
+--- a/bridge/internal/miss/client.go
++++ b/bridge/internal/miss/client.go
+@@ -543,3 +543,40 @@
+ 
+ 	return binary.BigEndian.Uint32(plain), plain[4:], nil
+ }
++
++const speakerOpusFrameMax = 640
++const speakerChannel = 3
++
++func (c *Client) StartSpeaker(ctx context.Context) error {
++	return c.writeCommandContext(ctx, command(cmdSpeakerStartReq, ""))
++}
++
++func (c *Client) StopSpeaker(ctx context.Context) error {
++	return c.writeCommandContext(ctx, command(cmdSpeakerStop, ""))
++}
++
++func SpeakerStartReply(id uint32, body []byte) (bool, bool) {
++	if id != cmdSpeakerStartRes {
++		return false, false
++	}
++	body = bytes.TrimRight(body, "\x00")
++	// The qualified CW300 returns an empty response on acceptance.
++	return true, len(body) == 0 || bytes.Equal(body, []byte("success"))
++}
++
++// WriteSpeakerOpus forwards a raw 20 ms Opus packet using the MISS media
++// envelope. CS2 carries the header and encrypted payload on channel 3.
++func (c *Client) WriteSpeakerOpus(payload []byte) error {
++	if len(payload) < 1 || len(payload) > speakerOpusFrameMax {
++		return fmt.Errorf("miss: invalid speaker payload size")
++	}
++	data, err := crypto.Encode(payload, c.key)
++	if err != nil {
++		return err
++	}
++	header := make([]byte, 32, 32+len(data))
++	binary.LittleEndian.PutUint32(header, uint32(len(data)))
++	binary.LittleEndian.PutUint32(header[4:], CodecOPUS)
++	binary.LittleEndian.PutUint64(header[16:], uint64(time.Now().UnixMilli()))
++	return c.conn.WriteChannelDeadline(speakerChannel, append(header, data...), time.Now().Add(150*time.Millisecond))
++}
+--- a/bridge/internal/stream/stream.go
++++ b/bridge/internal/stream/stream.go
+@@ -1079,3 +1079,38 @@
+ 	}
+ 	return false
+ }
++
++// StartSpeaker is used only by an exclusive live session. The session's
++// command reader remains the sole reader of the physical command channel.
++func (s *Session) StartSpeaker(ctx context.Context) error {
++	if s.shared != nil {
++		return fmt.Errorf("stream: speaker needs an exclusive session")
++	}
++	drain(s.replyFeed)
++	if err := s.client.StartSpeaker(ctx); err != nil {
++		return err
++	}
++	for {
++		select {
++		case reply := <-s.replyFeed:
++			if match, accepted := miss.SpeakerStartReply(reply.cmd, reply.body); match {
++				if accepted {
++					return nil
++				}
++				return fmt.Errorf("stream: speaker rejected")
++			}
++		case <-ctx.Done():
++			return ctx.Err()
++		case <-s.done:
++			return ErrClosed
++		}
++	}
++}
++
++func (s *Session) StopSpeaker(ctx context.Context) error {
++	return s.client.StopSpeaker(ctx)
++}
++
++func (s *Session) WriteSpeakerOpus(packet []byte) error {
++	return s.client.WriteSpeakerOpus(packet)
++}
+--- a/bridge/internal/miss/cs2/conn.go
++++ b/bridge/internal/miss/cs2/conn.go
+@@ -992,3 +992,19 @@
+ 		}
+ 	}
+ }
++
++// WriteChannelDeadline bounds a media write without changing the read deadline
++// or letting another writer inherit the temporary deadline.
++func (c *Conn) WriteChannelDeadline(channel byte, payload []byte, deadline time.Time) error {
++	if int(channel) >= len(c.channels) {
++		return fmt.Errorf("cs2: no channel %d", channel)
++	}
++	c.cmdMu.Lock()
++	defer c.cmdMu.Unlock()
++	if err := c.Conn.SetWriteDeadline(deadline); err != nil {
++		return err
++	}
++	defer c.Conn.SetWriteDeadline(time.Time{})
++	_, err := c.writeFrame(marshalData(channel, c.nextSeq(channel), nil, payload))
++	return err
++}

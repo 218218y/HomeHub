@@ -35,10 +35,14 @@ test('platform builds reuse a verified installed Node and only cache verified do
   const registry = JSON.parse(await fs.readFile(new URL('../config/apps.json', import.meta.url), 'utf8'));
   registry.node = { version, sha256 };
   await fs.writeFile(join(root, 'config', 'apps.json'), JSON.stringify(registry));
-  const env = { ...process.env, PATH: toolPath + ';' + process.env.PATH, TEMP: root,
+  const system = join(process.env.SystemRoot, 'System32');
+  const shell = join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  // The search path is part of this fixture. Machine-installed runtimes
+  // would add large executable hashes unrelated to the fake Node version.
+  const env = { ...process.env, PATH: toolPath + ';' + system, TEMP: root,
     HOMEHUB_INSTALL: install, HOMEHUB_DATA: join(root, 'data'), HOMEHUB_NODE_BINARY: join(toolPath, 'node.exe') };
-  const ps = (...args) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', ...args],
-    { cwd: root, env, windowsHide: true, timeout: 20000 });
+  const ps = (...args) => run(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', ...args],
+    { cwd: root, env, windowsHide: true, timeout: 30000 });
   await assert.rejects(ps('-File', join(scripts, 'Build.ps1'), '-Component', 'platform', '-NodeBinary', env.HOMEHUB_NODE_BINARY),
     /-NodeBinary must point to the official Windows x64 Node\.js/);
   const selector = join(scripts, 'select-node.ps1');

@@ -137,9 +137,15 @@
 .empty-state p { margin: 0 0 18px; color: var(--muted); font-size: 14px; }
 .empty-icon { display: inline-grid; place-items: center; width: 43px; height: 43px; color: var(--accent); border-radius: 12px; background: #342b24; }
 
-.tile-actions .action-device {
+.tile-actions :is(.action-device, .action-talk) {
   width: auto; padding-inline: 8px; gap: 4px; color: #e7c397; border-color: #554638;
   background: #2b2520; font-size: 12px; font-weight: 600;
+}
+.action-talk { touch-action: none; }
+.talk-status {
+  position: absolute; z-index: 4; inset-block-start: 9px; inset-inline-end: 9px;
+  margin: 0; padding: 5px 8px; border-radius: 6px; color: #fff; background: #141d25;
+  font-size: 12px; pointer-events: none;
 }
 .ptz-controls {
   position: absolute; inset-block-end: clamp(9px, 2.5%, 23px); right: clamp(9px, 2.5%, 23px); z-index: 3;

@@ -28,6 +28,7 @@ type request struct {
 	Review       bool               `json:"review"`
 	Single       bool               `json:"single"`
 	Managed      bool               `json:"managed"`
+	Talk         bool               `json:"talk,omitempty"`
 	TimeoutMS    int                `json:"timeoutMs"`
 	ArchiveLab   *archiveLabOptions `json:"archiveLab,omitempty"`
 	DualEarly    bool               `json:"dualEarly,omitempty"`
@@ -267,7 +268,8 @@ func main() {
 			stop("unsupported")
 		}
 	case "session":
-		if !supportsNativeMedia(req.Model, req.Lens) || (req.Review && !supportsRecordings(req.Model, req.Lens)) {
+		if !supportsNativeMedia(req.Model, req.Lens) || (req.Review && !supportsRecordings(req.Model, req.Lens)) ||
+			(req.Talk && (!req.Managed || req.Review || req.Single || lens != "" || req.Model != talkTrialModel)) {
 			stop("unsupported")
 		}
 	default:
@@ -405,7 +407,7 @@ func main() {
 		if req.Managed && !req.Review {
 			sessionOutput{os.Stdout}.send('R', 0, nil)
 		}
-		serveSession(lifetime, session, req.Model, channel, req.Review, req.Single, commands, os.Stdout)
+		serveSession(lifetime, session, req.Model, channel, req.Review, req.Single, req.Talk, commands, os.Stdout)
 		return
 	}
 	catalog, err := session.ArchiveIndexContext(opening, channel)

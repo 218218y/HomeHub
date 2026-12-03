@@ -52,6 +52,8 @@ type sessionCommand struct {
 	Offset            int64             `json:"offset"`
 	Speed             int               `json:"speed"`
 	Following         []recordings.Clip `json:"following"`
+	TalkLease         string            `json:"talkLease,omitempty"`
+	TalkFrames        [][]byte          `json:"talkFrames,omitempty"`
 	context           context.Context
 }
 
@@ -782,8 +784,10 @@ func readCommands(lifetime context.Context, stop context.CancelFunc, input *json
 	return commands
 }
 
-func serveSession(lifetime context.Context, session *stream.Session, model string, channel uint32, review, single bool, commands <-chan sessionCommand, stdout io.Writer) {
+func serveSession(lifetime context.Context, session *stream.Session, model string, channel uint32, review, single, allowTalk bool, commands <-chan sessionCommand, stdout io.Writer) {
 	w := sessionOutput{stdout}
+	talk := newLiveTalk(lifetime, session, allowTalk)
+	defer talk.close()
 	frames := make(chan *stream.Frame)
 	done := make(chan struct{})
 	defer close(done)
@@ -1016,18 +1020,30 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 			epochTimeout = playing.epochs.timer.C
 		}
 		select {
+		case result := <-talk.results:
+			if result.failure != "" {
+				w.send(packetError, result.id, []byte(result.failure))
+			} else {
+				w.send(packetJSON, result.id, []byte(`{"accepted":true}`))
+			}
 		case <-epochTimeout:
 			playing.rejectEpoch()
 			finish("clipIncomplete", 0)
 		case <-lifetime.Done():
+			talk.close()
 			session.ClosePlayback(playing != nil || !cancelPending.IsZero())
 			return
 		case cmd, ok := <-commands:
 			if !ok {
+				talk.close()
 				session.ClosePlayback(playing != nil || !cancelPending.IsZero())
 				return
 			}
 			switch cmd.Operation {
+			case "talkStart", "talkFrames", "talkStop":
+				if failure := talk.submit(cmd); failure != "" {
+					w.send(packetError, cmd.ID, []byte(failure))
+				}
 			case "step":
 				step, cancel := context.WithTimeout(lifetime, 4*time.Second)
 				failed := playing != nil || channel != 0 || session.StepContext(step, cmd.Direction) != nil

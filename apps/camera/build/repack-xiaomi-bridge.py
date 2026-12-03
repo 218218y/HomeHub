@@ -21,6 +21,7 @@ PATCHES = (
     ("xiaomi-enrollment.patch", ("cloud/api.go", "cloud/cloud.go")),
     ("xiaomi-shared-attach-context.patch", ("stream/shared.go",)),
     ("xiaomi-discovery-pagination.patch", ("cloud/api.go",)),
+    ("xiaomi-opus-speaker.patch", ("miss/client.go", "miss/cs2/conn.go", "stream/stream.go")),
 )
 
 
@@ -44,8 +45,9 @@ def snapshot() -> tuple[bytes, bytes]:
                 file = root / "bridge" / "internal" / path
                 file.write_bytes(file.read_bytes().replace(b"\r\n", b"\n"))
             subprocess.run(
-                ["git", "-c", "core.autocrlf=false", "apply", "--no-index", "--whitespace=error-all", str(BUILD / patch)],
+                ["git", "-c", "core.autocrlf=false", "apply", "--no-index", "--whitespace=error-all", "-"],
                 cwd=root,
+                input=(BUILD / patch).read_bytes().replace(b"\r\n", b"\n"),
                 check=True,
             )
         internal = sorted(
