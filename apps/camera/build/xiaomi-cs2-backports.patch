@@ -547,7 +547,7 @@ diff --git a/bridge/internal/miss/cs2/lifecycle_test.go b/bridge/internal/miss/c
 new file mode 100644
 --- /dev/null
 +++ b/bridge/internal/miss/cs2/lifecycle_test.go
-@@ -0,0 +1,244 @@
+@@ -0,0 +1,254 @@
 +package cs2
 +
 +import (
@@ -574,6 +574,22 @@ new file mode 100644
 +	return peer
 +}
 +
++func tcpNominee(t *testing.T) *net.UDPConn {
++	t.Helper()
++	var err error
++	for range 12 {
++		peer := udpPeer(t, "127.0.0.1", 0)
++		listener, bindErr := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: peer.LocalAddr().(*net.UDPAddr).Port})
++		if bindErr == nil {
++			t.Cleanup(func() { _ = listener.Close() })
++			return peer
++		}
++		err = bindErr
++	}
++	t.Fatalf("no loopback port can bind both transports: %v", err)
++	return nil
++}
++
 +func readUDP(t *testing.T, peer *net.UDPConn, kind byte) *net.UDPAddr {
 +	t.Helper()
 +	var data [1200]byte
@@ -596,18 +612,12 @@ new file mode 100644
 +	for _, transport := range []string{"udp", "tcp"} {
 +		t.Run(transport, func(t *testing.T) {
 +			search := udpPeer(t, "127.0.0.1", 0)
-+			var listener *net.TCPListener
-+			port := 0
++			var nominee *net.UDPConn
 +			if transport == "tcp" {
-+				var err error
-+				listener, err = net.ListenTCP("tcp4", &net.TCPAddr{IP: net.ParseIP("127.0.0.1")})
-+				if err != nil {
-+					t.Fatal(err)
-+				}
-+				defer listener.Close()
-+				port = listener.Addr().(*net.TCPAddr).Port
++				nominee = tcpNominee(t)
++			} else {
++				nominee = udpPeer(t, "127.0.0.1", 0)
 +			}
-+			nominee := udpPeer(t, "127.0.0.1", port)
 +			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 +			defer cancel()
 +			type result struct {
