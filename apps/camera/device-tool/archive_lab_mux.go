@@ -2,20 +2,22 @@ package main
 
 import (
 	"encoding/json"
+	"time"
 
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/recordings"
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/stream"
 )
 
 type labMuxResult struct {
-	SourceClock  bool             `json:"sourceClock"`
-	IndexedRun   bool             `json:"indexedRun"`
-	BoundaryAtMS *int64           `json:"boundaryAtMs"`
-	Fragments    int              `json:"fragments"`
-	MP4Bytes     int              `json:"mp4Bytes"`
-	Timing       *archiveReport   `json:"timing,omitempty"`
-	VideoDecode  labDecodeReceipt `json:"videoDecode"`
-	AudioDecode  labDecodeReceipt `json:"audioDecode"`
+	SourceClock   bool             `json:"sourceClock"`
+	IndexedRun    bool             `json:"indexedRun"`
+	EpochRecovery bool             `json:"epochRecovery,omitempty"`
+	BoundaryAtMS  *int64           `json:"boundaryAtMs"`
+	Fragments     int              `json:"fragments"`
+	MP4Bytes      int              `json:"mp4Bytes"`
+	Timing        *archiveReport   `json:"timing,omitempty"`
+	VideoDecode   labDecodeReceipt `json:"videoDecode"`
+	AudioDecode   labDecodeReceipt `json:"audioDecode"`
 }
 
 type labDecodeReceipt struct {
@@ -68,7 +70,16 @@ func (r *labMuxReplay) send(kind byte, id uint32, data []byte) {
 }
 
 func (r *labMuxReplay) feed(frame *stream.Frame, arrivalMS int64) {
-	if r.result.BoundaryAtMS == nil && r.recording.accept(r, frame) {
+	if r.result.BoundaryAtMS != nil {
+		return
+	}
+	var boundary bool
+	if r.result.EpochRecovery {
+		boundary = r.recording.acceptWithEpoch(r, frame, time.UnixMilli(arrivalMS))
+	} else {
+		boundary = r.recording.accept(r, frame)
+	}
+	if boundary {
 		r.result.BoundaryAtMS = &arrivalMS
 	}
 }
@@ -77,6 +88,12 @@ func (r *labMuxReplay) finish() labMuxResult {
 	// Do not invent a terminal outcome. This was a replay with the reader's
 	// budget, and both muxers saw the same attributable input in arrival order.
 	r.recording.flushVideo(r)
+	if e := r.recording.epochs; e != nil {
+		if e.shortReset {
+			r.recording.flushEpochAudio(r)
+		}
+		e.clear()
+	}
 	if mux := r.recording.mux.source; mux != nil {
 		mux.finish(r, r.recording.id, &r.recording.mux.videoTiming)
 	}

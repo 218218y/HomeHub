@@ -129,6 +129,9 @@ func TestNativeEpochContinuesBothTracksWithAbsoluteSourceMap(t *testing.T) {
 		"audio-first":     {audio(21521, 3), video(21548, 3)},
 		"video-first":     {video(21548, 3), audio(21521, 3)},
 		"two-audio-first": {audio(21481, 3), audio(21521, 4), video(21548, 3)},
+		// HLC7 telemetry: adjacent audio and IDR timestamps regressed
+		// together by about 0.9 s, with the audio arriving first.
+		"subsecond-audio-first": {audio(22563, 3), video(22564, 3)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRecording(1, origin/1000, 60, 0, 0)
@@ -144,14 +147,40 @@ func TestNativeEpochContinuesBothTracksWithAbsoluteSourceMap(t *testing.T) {
 				}
 			}
 			r.mux.source.finish(out, 1, &r.mux.videoTiming)
-			if len(r.epochs.points) != 1 || r.epochs.points[0].SourceMs != 21548 ||
-				r.epochs.points[0].PresentationMs < 23508 || r.lastWire.pts != origin+21548 ||
+			resetVideo := int64(21548)
+			if name == "subsecond-audio-first" {
+				resetVideo = 22564
+			}
+			if len(r.epochs.points) != 1 || r.epochs.points[0].SourceMs != resetVideo ||
+				r.epochs.points[0].PresentationMs < 23508 || r.lastWire.pts != origin+resetVideo ||
 				r.mux.videoTiming.Samples != 3 || int(r.mux.audioTiming.Samples) != len(frames)-3 {
 				t.Fatalf("missing video or audio or invalid mapping: %+v, video=%+v audio=%+v",
 					r.epochs.points, r.mux.videoTiming, r.mux.audioTiming)
 			}
 		})
 	}
+	t.Run("unpaired subsecond audio leaves the current video intact", func(t *testing.T) {
+		r := newRecording(1, origin/1000, 60, 0, 0)
+		r.epochs = &archiveNativeEpochs{}
+		defer r.epochs.clear()
+		out := &archiveFragments{}
+		r.mux.nativeWindow = true
+		r.mux.source = &sourceArchiveMux{normalizeFLAC: true}
+		for i, frame := range []*stream.Frame{
+			video(23408, 1), audio(23409, 1), video(23458, 2), audio(23449, 2), audio(22563, 3),
+		} {
+			if r.acceptWithEpoch(out, frame, time.UnixMilli(int64(i*5))) {
+				t.Fatalf("unexpected playback boundary at %d", i)
+			}
+		}
+		if !r.epochs.shortReset || r.rejectEpoch(out) || len(r.epochs.points) != 0 ||
+			r.acceptWithEpoch(out, video(23508, 3), time.UnixMilli(195)) {
+			t.Fatal("an unpaired audio step cannot establish a boundary or a source epoch")
+		}
+		if r.lastWire.pts != origin+23508 {
+			t.Fatal("the next normal picture was not accepted")
+		}
+	})
 }
 
 func TestScanFourSamplesNextIndexedClipWithoutAcceleratingItsGOP(t *testing.T) {

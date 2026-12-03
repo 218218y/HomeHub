@@ -864,6 +864,9 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 		id := playing.id
 		finished := playing
 		if finished.epochs != nil {
+			if finished.epochs.shortReset {
+				finished.flushEpochAudio(w)
+			}
 			finished.epochs.clear()
 		}
 		if playing.lastWire.valid {
@@ -1058,8 +1061,9 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 				w.send(packetJSON, result.id, reply)
 			}
 		case <-epochTimeout:
-			playing.rejectEpoch()
-			finish("clipIncomplete", 0)
+			if playing.rejectEpoch(w) {
+				finish("clipIncomplete", 0)
+			}
 		case <-lifetime.Done():
 			talk.close()
 			session.ClosePlayback(playing != nil || !cancelPending.IsZero())

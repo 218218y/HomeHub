@@ -341,6 +341,14 @@ func runArchiveLab(parent context.Context, session *stream.Session, o archiveLab
 				replays = append(replays, newLabMuxReplay(clips, sourceClock, followingLimitMs))
 			}
 		}
+		trial := newLabMuxReplay(clips, true, recordingFollowingLimitMs)
+		trial.recording.mux.nativeWindow = true
+		trial.recording.mux.source.keepCoTimed = true
+		trial.recording.mux.source.normalizeFLAC = true
+		trial.recording.mux.source.audioAccount = &archiveAudioAccounting{}
+		trial.recording.epochs = &archiveNativeEpochs{}
+		trial.result.EpochRecovery = true
+		replays = append(replays, trial)
 	}
 
 	rates := []int{o.Speed}
