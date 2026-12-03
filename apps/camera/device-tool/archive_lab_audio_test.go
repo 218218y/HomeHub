@@ -44,4 +44,20 @@ func TestLabAudioClockMeasuresCumulativeSampleError(t *testing.T) {
 	if got := probe.stats; got.OneSecondAnchors != 2 || got.OneSecondWithin8Ticks != 1 || got.MaxOneSecondErrorTicks != 128 {
 		t.Fatalf("unexpected one-second residual: %+v", got)
 	}
+	if got := probe.stats.ClockComparison; got.Segments != 1 || got.ComparedPackets != 50 ||
+		got.WithinOneMs != 25 || got.MaxDifferenceTicks != 128 {
+		t.Fatalf("unexpected fixed sample-clock result: %+v", got)
+	}
+}
+
+func TestLabAudioClockDoesNotInterpretAllOverlapsAsJitter(t *testing.T) {
+	var probe labAudioClockProbe
+	for sequence, pts := range []int64{0, 39, 78, 118, 400, 440} {
+		probe.observe(&stream.Frame{Kind: stream.KindAudio, Codec: stream.CodecPCMA, SampleRate: 8000,
+			Sequence: uint32(sequence), PTS: pts, Data: make([]byte, 320)}, 0)
+	}
+	if got := probe.stats.ClockComparison; got.Segments != 2 || got.ComparedPackets != 4 ||
+		got.AbsoluteRejected != 1 || got.WithinOneMs != 2 || got.MaxDifferenceTicks != 16 {
+		t.Fatalf("shift budget should not accumulate or bridge holes: %+v", got)
+	}
 }

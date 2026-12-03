@@ -179,6 +179,8 @@ type labReport struct {
 	Files            []labFile           `json:"files,omitempty"`
 	Mux              []labMuxResult      `json:"mux,omitempty"`
 	AudioClock       *labAudioClockStats `json:"audioClock,omitempty"`
+	VideoGapCount    int                 `json:"videoGapCount,omitempty"`
+	VideoGaps        []labVideoGap       `json:"videoGaps,omitempty"`
 	ElapsedMS        int64               `json:"elapsedMs"`
 	Closed           bool                `json:"closed"`
 	LocalAnchor      int64               `json:"localAnchor,omitempty"`
@@ -337,6 +339,7 @@ func runArchiveLab(parent context.Context, session *stream.Session, o archiveLab
 	report.OpenReportedMS = int64(reply.Duration) * 1000
 	var replays []*labMuxReplay
 	var audioClock labAudioClockProbe
+	var videoGaps labGapProbe
 	if o.CompareMux {
 		for _, followingLimitMs := range []int64{0, recordingFollowingLimitMs} {
 			for _, sourceClock := range []bool{false, true} {
@@ -421,6 +424,9 @@ func runArchiveLab(parent context.Context, session *stream.Session, o archiveLab
 					replay.feed(frame, entry.AtMS)
 				}
 			}
+			if o.CompareMux && o.Mode == "native" && o.Speed == 1 {
+				videoGaps.observe(entry, frame)
+			}
 			if frame.Kind == stream.KindVideo {
 				switch {
 				case frame.PTS < liveFloor:
@@ -461,6 +467,7 @@ func runArchiveLab(parent context.Context, session *stream.Session, o archiveLab
 	if audioClock.stats.Packets > 0 {
 		report.AudioClock = &audioClock.stats
 	}
+	report.VideoGapCount, report.VideoGaps = videoGaps.count, videoGaps.gaps
 	return report
 }
 

@@ -3,31 +3,68 @@ package main
 import "github.com/spec8472/xiaomi-viewer/bridge/internal/stream"
 
 type labAudioClockStats struct {
-	Packets                int `json:"packets"`
-	ComparablePairs        int `json:"comparablePairs"`
-	OverlapPairs           int `json:"overlapPairs"`
-	AmbiguousContentPairs  int `json:"ambiguousContentPairs"`
-	ConstantContentPairs   int `json:"constantContentPairs"`
-	MatchedContentPairs    int `json:"matchedContentPairs"`
-	Backsteps              int `json:"backsteps"`
-	GapsOver80MS           int `json:"gapsOver80ms"`
-	OneSecondAnchors       int `json:"oneSecondAnchors"`
-	OneSecondWithin8Ticks  int `json:"oneSecondWithin8Ticks"`
-	MaxOneSecondErrorTicks int `json:"maxOneSecondErrorTicks"`
+	Packets                int                     `json:"packets"`
+	ComparablePairs        int                     `json:"comparablePairs"`
+	OverlapPairs           int                     `json:"overlapPairs"`
+	AmbiguousContentPairs  int                     `json:"ambiguousContentPairs"`
+	ConstantContentPairs   int                     `json:"constantContentPairs"`
+	MatchedContentPairs    int                     `json:"matchedContentPairs"`
+	Backsteps              int                     `json:"backsteps"`
+	GapsOver80MS           int                     `json:"gapsOver80ms"`
+	OneSecondAnchors       int                     `json:"oneSecondAnchors"`
+	OneSecondWithin8Ticks  int                     `json:"oneSecondWithin8Ticks"`
+	MaxOneSecondErrorTicks int                     `json:"maxOneSecondErrorTicks"`
+	ClockComparison        labAudioClockComparison `json:"clockComparison"`
+}
+
+// Compare two timestamp assignments on the same packets. This shadow clock
+// never changes timestamps passed to replay or writes audio.
+type labAudioClockComparison struct {
+	Segments           int   `json:"segments"`
+	ComparedPackets    int   `json:"comparedPackets"`
+	AbsoluteRejected   int   `json:"absoluteRejected"`
+	WithinOneMs        int   `json:"withinOneMs"`
+	Over80Ms           int   `json:"over80Ms"`
+	MaxDifferenceTicks int64 `json:"maxDifferenceTicks"`
 }
 
 // The probe retains only the previous 40 ms of decoded PCMA audio in memory.
 // It compares the reported overlap and the two closest 1 ms quantisation
 // alternatives. Equal constant audio does not identify a retransmission.
 type labAudioClockProbe struct {
-	stats    labAudioClockStats
-	previous [320]int16
-	pts      int64
-	sequence uint32
-	clip     int
-	valid    bool
-	anchor   int64
-	samples  int
+	stats           labAudioClockStats
+	previous        [320]int16
+	pts             int64
+	sequence        uint32
+	clip            int
+	valid           bool
+	anchor          int64
+	samples         int
+	shadowTick      int64
+	absoluteEndTick int64
+}
+
+func (p *labAudioClockProbe) compareClocks(sourceTick int64, contiguous bool) {
+	stats := &p.stats.ClockComparison
+	if !contiguous {
+		stats.Segments++
+		p.shadowTick, p.absoluteEndTick = sourceTick, sourceTick+320
+		return
+	}
+	stats.ComparedPackets++
+	p.shadowTick += 320
+	difference := max(sourceTick-p.shadowTick, p.shadowTick-sourceTick)
+	stats.MaxDifferenceTicks = max(stats.MaxDifferenceTicks, difference)
+	if difference <= 8 {
+		stats.WithinOneMs++
+	} else if difference > 640 {
+		stats.Over80Ms++
+	}
+	if sourceTick < p.absoluteEndTick-8 {
+		stats.AbsoluteRejected++
+	} else {
+		p.absoluteEndTick = max(sourceTick, p.absoluteEndTick) + 320
+	}
 }
 
 func labDecodeALaw(code byte) int16 {
@@ -71,7 +108,9 @@ func (p *labAudioClockProbe) observe(frame *stream.Frame, clip int) {
 	}
 	p.stats.Packets++
 	delta := frame.PTS - p.pts
-	if !p.valid || p.clip != clip || frame.Sequence-p.sequence != 1 || delta < 0 || delta > 120 {
+	contiguous := p.valid && p.clip == clip && frame.Sequence-p.sequence == 1 && delta >= 0 && delta <= 120
+	p.compareClocks(frame.PTS*8, contiguous)
+	if !contiguous {
 		if p.valid && p.clip == clip && frame.Sequence-p.sequence == 1 {
 			if delta < 0 {
 				p.stats.Backsteps++
