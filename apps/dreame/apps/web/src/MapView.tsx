@@ -40,6 +40,9 @@ function validView(value: View | null): value is View {
   return Boolean(value && [0, 90, 180, 270].includes(value.rotation) && value.zoom >= minZoom && value.zoom <= maxZoom &&
     Array.isArray(value.offset) && value.offset.length === 2 && value.offset.every(n => Number.isFinite(n) && Math.abs(n) <= 2));
 }
+function sameGeometry(a: View, b: View) {
+  return a.rotation === b.rotation && a.zoom === b.zoom && a.offset[0] === b.offset[0] && a.offset[1] === b.offset[1];
+}
 function readView(key: string, legacy: string): View {
   try {
     const rotation = Number(localStorage.getItem(legacy) ?? 0);
@@ -123,8 +126,10 @@ export function MapView(props: Props) {
   const mapKey = `dreame.mapView.${props.deviceId}.${props.mapId}`;
   const viewPath = !props.demo && !props.readOnly && map?.id && props.csrf ? mapPreferencePath(props.deviceId, map.id) : undefined;
   const [loadedView, setLoadedView] = useState<string>();
-  const [savedView, setSavedView] = useState(() => ({ key: mapKey, value: props.readOnly ? defaultView : readView(mapKey, legacyKey) }));
-  const view = savedView.key === mapKey ? savedView.value : props.readOnly ? defaultView : readView(mapKey, legacyKey);
+  const cachedView = useMemo(() => props.readOnly ? defaultView : readView(mapKey, legacyKey), [mapKey, legacyKey, props.readOnly]);
+  const [savedView, setSavedView] = useState(() => ({ key: mapKey, value: cachedView }));
+  const view = savedView.key === mapKey ? savedView.value : cachedView;
+  useLayoutEffect(() => { setSavedView(current => current.key === mapKey ? current : { key: mapKey, value: cachedView }); }, [mapKey, cachedView]);
   const viewPending = viewPath !== undefined && viewPath !== loadedView && view.changedAt === undefined;
   const { zoom, rotation, offset } = view;
   const [draft, setDraft] = useState<Bounds>();
@@ -144,12 +149,26 @@ export function MapView(props: Props) {
   const pinch = useRef<{ center: Point; span: number; initial: View; latest: View }>(null);
   const viewChanges = useRef(0);
   const [saveFailure, setSaveFailure] = useState<string>();
-  const [viewConflict, setViewConflict] = useState<string>();
+  const [newerViews, setNewerViews] = useState(() => new Map<string, { value: View; conflict: boolean }>());
+  const newerView = newerViews.get(mapKey);
   const [savingView, setSavingView] = useState<string>();
   const lastChange = useRef(0);
   const pendingViews = useRef(new Map<string, string>());
   const viewWrite = useRef<{ path: string; view: View; csrf: string; key: string; token: string; timer: ReturnType<typeof setTimeout> }>(null);
   const saveQueue = useRef(Promise.resolve());
+
+  function offerView(key: string, value: View, conflict: boolean) {
+    setNewerViews(current => new Map(current).set(key, { value, conflict }));
+  }
+
+  function dismissView() {
+    setNewerViews(current => {
+      if (!current.has(mapKey)) return current;
+      const next = new Map(current);
+      next.delete(mapKey);
+      return next;
+    });
+  }
 
   function flushView(path?: string) {
     const write = viewWrite.current;
@@ -169,10 +188,7 @@ export function MapView(props: Props) {
         } catch { /* Browser storage is optional. */ }
         if (newer) {
           lastChange.current = Math.max(lastChange.current, newer.changedAt ?? 0);
-          if (!drag.current && !touches.current.size) {
-            setSavedView(current => current.key === write.key ? { key: write.key, value: newer } : current);
-          }
-          setViewConflict(write.key);
+          offerView(write.key, newer, true);
         }
         setSavingView(current => current === write.key ? undefined : current);
         setSaveFailure(current => current === write.key ? undefined : current);
@@ -202,7 +218,8 @@ export function MapView(props: Props) {
     } else read<View | null>(viewPath, 'GET', undefined, undefined, AbortSignal.any([controller.signal, AbortSignal.timeout(1500)])).then(remote => {
       if (!validView(remote) || controller.signal.aborted || version !== viewChanges.current ||
           (remote.changedAt ?? 0) < (view.changedAt ?? 0)) return;
-      setSavedView({ key: mapKey, value: remote });
+      if (view.changedAt === undefined) setSavedView({ key: mapKey, value: remote });
+      else if (!sameGeometry(remote, view)) offerView(mapKey, remote, false);
       lastChange.current = Math.max(lastChange.current, remote.changedAt ?? 0);
       try {
         if (!localStorage.getItem(mapKey + '.pending')) localStorage.setItem(mapKey, JSON.stringify(remote));
@@ -270,7 +287,7 @@ export function MapView(props: Props) {
       next = { ...next, changedAt: lastChange.current };
     }
     if (persist && viewPath) {
-      setViewConflict(undefined);
+      dismissView();
       setSavingView(mapKey);
     }
     setSavedView({ key: mapKey, value: next });
@@ -575,7 +592,15 @@ export function MapView(props: Props) {
     {!props.readOnly && <div className="map-footer">
       <div className="map-footer-info">
         {savingView === mapKey && <span role="status">{t('viewSaving')}</span>}
-        {viewConflict === mapKey && <span role="status">{t('viewNewer')}</span>}
+        {newerView && <>
+          <span role="status">{t(newerView.conflict ? 'viewConflict' : 'viewNewer')}</span>
+          <button type="button" className="text-button" onClick={() => {
+            updateView(newerView.value, false);
+            dismissView();
+          }}>{t('applyNewerView')}</button>
+          {newerView.conflict && <button type="button" className="text-button"
+            onClick={() => updateView(view)}>{t('saveCurrentView')}</button>}
+        </>}
         {saveFailure === mapKey && <button type="button" className="text-button"
           onClick={() => updateView(view, true, true)}>{t('retryMapPreference')}</button>}
         {map && props.mapState && <span className="map-stale" role="status">{t('mapStale')}</span>}

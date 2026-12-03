@@ -4,14 +4,14 @@ import { archiveController } from './archive-controller.js';
 import { mount } from './runtime.js';
 import { bindNativeArchive } from './archive-native.js';
 
-export function bindMove(camera) {
+export function bindMove(camera, allowed) {
   const pad = camera.pad;
   const status = pad.querySelector('.ptz-status');
   const controls = [...pad.querySelectorAll('button')];
   let moving;
 
   async function move(direction) {
-    if (moving || pad.hidden || !camera.native || !camera.live) return;
+    if (moving || !allowed() || pad.hidden || !camera.native || !camera.live) return;
     const request = moving = new AbortController();
     pad.setAttribute('aria-busy', 'true');
     status.textContent = 'שולח פקודת תנועה…';
@@ -300,10 +300,11 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
 
   return {
     get active() { return dialog.open; },
-    async open(next) {
-      if (camera) return;
+    closeCamera(target) { if (camera === target) close(); },
+    async open(next, allowed) {
+      if (camera || !allowed()) return;
       if (document.fullscreenElement) await document.exitFullscreen();
-      if (camera) return;
+      if (camera || !allowed()) return;
       camera = next;
       native.enable(next.features.archiveLocalPilot === true);
       cameraName.textContent = next.name;

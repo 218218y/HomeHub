@@ -110,7 +110,7 @@ export function Schedules({ rows, history, devices, selected, select, edit, muta
     return clean;
   };
   return <section className="interior">
-    <div className="section-heading"><div><h1>מרכז התזמונים</h1><p>{byDevice.filter(s => s.enabled && s.next).length} פעילים · {byDevice.filter(s => !s.enabled).length} מושהים</p></div>
+    <div className="section-heading"><div><h1 data-page-entry>מרכז התזמונים</h1><p>{byDevice.filter(s => s.enabled && s.next).length} פעילים · {byDevice.filter(s => !s.enabled).length} מושהים</p></div>
       <button className="primary" onClick={() => edit({})} disabled={!devices.length}><Plus size={18} />תזמון חדש</button></div>
     <div className="notice"><CalendarClock size={21} /><div><strong>תזמוני EWPE Smart אינם נגישים</strong><p>כאן מוצגים תזמונים מקומיים. בדקו באפליקציית EWPE לפני הוספת תזמון חופף. התזמונים המקומיים פועלים כל עוד המחשב והשירות פעילים.</p></div></div>
     {failed.length > 0 && <a className="notice alert-notice" href="#schedule-history" onClick={e => {

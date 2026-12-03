@@ -146,7 +146,7 @@ function wantsNative(camera) {
 }
 
 function engineChoice(camera, control = focusControls && focusId === camera.id) {
-  if (camera.catalogPending) return { engine: preferences.engine, available: false };
+  if (camera.catalogPending) return { engine: camera.player ? camera.native ? 'xiaomi' : 'go2rtc' : preferences.engine, available: false };
   const peers = [...devices.values()].filter(other => other !== camera && samePhysical(camera, other));
   const preference = groupPreference(camera);
   return liveEngine({
@@ -280,31 +280,34 @@ function updateTile(camera) {
     camera.pad.hidden = !showPad;
     camera.pad.querySelector('.ptz-status').textContent = '';
   }
-  const disabled = !inventoryAvailable || !camera.native || !live;
+  const disabled = !canUseNativeActions(camera) || !camera.native || !live;
   for (const direction of camera.pad.querySelectorAll('button')) direction.disabled = disabled;
-  const playing = wanted && !camera.autoplayBlocked && !pausedLens && !groupBlocked;
-  buttons.play.disabled = groupBlocked;
+  const playing = camera.catalogPending ? wanted : wanted && !camera.autoplayBlocked && !pausedLens && !groupBlocked;
+  buttons.play.disabled = camera.catalogPending ? !wanted : groupBlocked;
+  buttons.edit.disabled = camera.catalogPending;
+  buttons.fullscreen.disabled = camera.catalogPending && !player && fullscreenId !== camera.id && focusId !== camera.id;
   camera.caption.textContent = playing ? 'השהה' : 'נגן';
   icon(buttons.play, playing ? 'pause' : 'play');
   label(buttons.play, playing ? 'השהה' : 'נגן', name);
-  buttons.retry.hidden = !wanted || groupBlocked || pausedLens || (!error && !(wantsNative(camera) && camera.nativeFailed));
+  buttons.retry.hidden = camera.catalogPending || !wanted || groupBlocked || pausedLens || (!error && !(wantsNative(camera) && camera.nativeFailed));
   label(buttons.retry, wantsNative(camera) && camera.nativeFailed ? 'נסה שוב את מנוע שיאומי' : 'נסה לנגן שוב', name);
   const groupOverride = xiaomiGroups.get(camera.features?.group);
-  buttons.groupEngine.hidden = groupOverride !== camera.id && !(groupBlocked && camera.features?.direct);
+  buttons.groupEngine.hidden = !canUseNativeActions(camera) || groupOverride !== camera.id && !(groupBlocked && camera.features?.direct);
   buttons.groupEngine.textContent = groupOverride === camera.id ? 'חזור ל־go2rtc' : 'עבור ל־Xiaomi';
-  const showTalk = !mount && inventoryAvailable && supportsLiveTalk() && camera.features?.talk === true;
+  const showTalk = !mount && canUseNativeActions(camera) && supportsLiveTalk() && camera.features?.talk === true;
   buttons.talk.hidden = !showTalk;
   buttons.talk.disabled = !(showTalk && camera.native && live);
   if (buttons.talk.disabled) camera.talk.stop();
   const hasSound = !fullscreenReview?.claimed && (talkSoundId ?? soundId) === camera.id;
   icon(buttons.sound, hasSound ? 'volume' : 'mute');
   label(buttons.sound, hasSound ? 'השתק' : 'הפעל שמע', name);
-  buttons.sound.disabled = !live || talkSoundId !== undefined;
+  buttons.sound.disabled = camera.catalogPending ? soundId !== camera.id : !live || talkSoundId !== undefined;
   buttons.sound.setAttribute('aria-pressed', String(hasSound));
   label(buttons.size, preferences.large.has(camera.layoutId) ? 'הקטן חלון' : 'הגדל חלון', name);
   icon(buttons.size, preferences.large.has(camera.layoutId) ? 'narrow' : 'widen');
   buttons.size.setAttribute('aria-pressed', String(preferences.large.has(camera.layoutId)));
   buttons.focus.hidden = actualEngine === 'xiaomi' || (focusControls && focusId === camera.id);
+  buttons.focus.disabled = camera.catalogPending;
   label(buttons.focus, 'פתח מצלמה עם שליטה', name);
   const enlarged = fullscreenId === camera.id || (focusId === camera.id && !focusControls);
   label(buttons.fullscreen, enlarged ? 'צא ממסך מלא' : 'מסך מלא', name);
@@ -314,23 +317,30 @@ function updateTile(camera) {
     player.video.muted = !hasSound;
     player.video.volume = camera.archiveVolume ?? preferences.volume / 100;
   }
+  if (camera.catalogPending) {
+    card.dataset.state = camera.live ? 'live' : wanted ? 'waiting' : 'idle';
+    camera.status.textContent = camera.live ? 'שידור פעיל · הקטלוג לא אומת' : 'ממתין לאימות המצלמה';
+  }
   if (camera.catalogPending && !camera.live) {
-    camera.status.textContent = 'ממתין לאימות המצלמה';
     camera.engineLabel.textContent = '';
   }
+}
+
+function canUseNativeActions(camera) {
+  return !camera.catalogPending && inventoryAvailable;
 }
 
 function updateToolbar() {
   const all = Array.from(devices.values());
   byId('start-all').disabled = !all.some(camera => !camera.wanted && engineChoice(camera).available);
-  byId('stop-all').disabled = !all.some(camera => camera.wanted && (!camera.catalogPending || camera.player));
+  byId('stop-all').disabled = !all.some(camera => camera.wanted);
   byId('refresh').disabled = refreshing;
   byId('reorder').disabled = !all.some(camera => !camera.catalogPending) || !!focusId;
   const index = order.indexOf(focusId);
   byId('focus-previous').disabled = index <= 0;
   byId('focus-next').disabled = index < 0 || index >= order.length - 1;
   const focused = devices.get(focusId);
-  byId('retry-direct').hidden = !(focused && wantsNative(focused) && focused.nativeFailed);
+  byId('retry-direct').hidden = !(focused && !focused.catalogPending && wantsNative(focused) && focused.nativeFailed);
 }
 
 function isDisplayed(camera) {
@@ -455,7 +465,7 @@ function recoverPlayback(camera, player, failure) {
   failure ??= 'playbackError';
   if (!camera.wanted || camera.player !== player) return;
   if (camera.attempt) camera.attempt.reason = failure;
-  if (isArchived(camera)) {
+  if (camera.catalogPending || isArchived(camera)) {
     clearPlayback(camera, true);
     return;
   }
@@ -576,7 +586,7 @@ function loadPlayer() {
 }
 
 function handoffRequired(camera) {
-  return camera.features?.move && engineChoice(camera, false).engine === 'go2rtc';
+  return canUseNativeActions(camera) && camera.features?.move && engineChoice(camera, false).engine === 'go2rtc';
 }
 
 async function controlTicket(camera, signal, release) {
@@ -602,6 +612,7 @@ async function releaseControl(camera, ticket = camera?.controlTicket, confirm = 
 async function requestFocus(id, controls = true) {
   focusRequest?.abort();
   const camera = devices.get(id);
+  if (camera?.catalogPending && (controls || !camera.player)) return;
   if (!camera || !controls || !handoffRequired(camera) || (camera.native && camera.live)) {
     setFocus(id, controls);
     return;
@@ -609,7 +620,7 @@ async function requestFocus(id, controls = true) {
   const controller = focusRequest = new AbortController();
   try {
     const ticket = await controlTicket(camera, AbortSignal.any([controller.signal, AbortSignal.timeout(7500)]));
-    if (controller.signal.aborted || !pageActive || devices.get(id) !== camera) {
+    if (controller.signal.aborted || !pageActive || devices.get(id) !== camera || !canUseNativeActions(camera)) {
       releaseControl(camera, ticket);
       return;
     }
@@ -769,7 +780,7 @@ async function mountPlayback(camera) {
 function reconcile() {
   let queued;
   for (const camera of devices.values()) {
-    if (camera.player && (!camera.wanted || !pageActive || alternateLens(camera))) {
+    if (camera.player && (!camera.wanted || !pageActive || (!camera.catalogPending && alternateLens(camera)))) {
       clearPlayback(camera);
       updateTile(camera);
     }
@@ -812,6 +823,7 @@ function reconcile() {
 }
 
 function setWanted(camera, wanted, retry = false) {
+  if (wanted && camera.catalogPending) return;
   if (!wanted && allStreams?.remaining.has(camera.id)) allStreams.cancelled = true;
   if (!wanted) { camera.controlOpening?.abort(); releaseControl(camera); }
   if (wanted !== camera.wanted || retry) {
@@ -838,6 +850,8 @@ function setWanted(camera, wanted, retry = false) {
 }
 
 function setFocus(id, controls = true) {
+  const target = devices.get(id);
+  if (target?.catalogPending && (controls || !target.player)) return;
   const previous = focusId;
   const leaving = devices.get(previous);
   if (previous !== id || !controls) {
@@ -873,6 +887,7 @@ function setFocus(id, controls = true) {
 
 function syncPresentation() {
   for (const camera of devices.values()) {
+    if (camera.catalogPending) continue;
     const choice = engineChoice(camera);
     const desired = choice.engine === 'xiaomi';
     if (camera.desiredNative !== desired) {
@@ -905,7 +920,7 @@ function syncFullscreenReview() {
   const camera = devices.get(fullscreenId || (!focusControls && focusId));
   if (fullscreenReview?.camera === camera) return;
   endFullscreenReview();
-  if (!pageActive || !camera?.features?.recordings || archive.active) return;
+  if (!pageActive || !camera?.features?.recordings || !canUseNativeActions(camera) || archive.active) return;
   // The existing tile stays in the top layer. Append one reusable overlay per opened tile.
   fullscreenReview = camera.review ??= bindFullscreenReview(camera);
   fullscreenReview.open();
@@ -1094,6 +1109,7 @@ async function toggleFullscreen(camera) {
     setFocus(undefined, false);
     return;
   }
+  if (camera.catalogPending && !camera.player) return;
   if (!document.fullscreenEnabled) {
     if (focusId === camera.id && focusControls) return;
     setFocus(focusId === camera.id ? undefined : camera.id, false);
@@ -1130,6 +1146,7 @@ function setPresentation(camera, { alias = '', room = '' }) {
 }
 
 function editPresentation(camera) {
+  if (camera.catalogPending) return;
   editedCamera = camera;
   const rooms = [...new Set([...devices.values()].map(item => item.room).filter(Boolean))];
   byId('camera-rooms').replaceChildren(...rooms.map(room => new Option(room)));
@@ -1147,6 +1164,10 @@ byId('camera-edit-form').addEventListener('submit', async event => {
   const camera = editedCamera;
   const save = event.currentTarget.querySelector('[type="submit"]');
   const status = byId('camera-edit-status');
+  if (!camera || camera.catalogPending || devices.get(camera.id) !== camera) {
+    status.textContent = 'לא ניתן לשמור עד לאימות המצלמה.';
+    return;
+  }
   save.disabled = true;
   status.textContent = '';
   try {
@@ -1209,19 +1230,21 @@ function buildCard(id, name, layoutId, presentation) {
     } else if (talkSoundId === id) talkSoundId = undefined;
     for (const tile of devices.values()) updateTile(tile);
   }, () => {
-    if (!camera.native || !camera.player || !camera.wanted) return;
+    if (!canUseNativeActions(camera) || !camera.native || !camera.player || !camera.wanted) return;
     clearPlayback(camera, true);
     setWanted(camera, true, true);
     reconcile();
-  });
+  }, () => canUseNativeActions(camera));
   setPresentation(camera, presentation);
   const { buttons } = camera;
   buttons.edit.addEventListener('click', () => editPresentation(camera));
   buttons.retry.addEventListener('click', () => {
+    if (camera.catalogPending) return;
     setWanted(camera, true, true);
     syncPresentation();
   });
   buttons.groupEngine.addEventListener('click', () => {
+    if (!canUseNativeActions(camera)) return;
     const group = camera.features.group;
     if (xiaomiGroups.has(group)) xiaomiGroups.delete(group);
     else {
@@ -1233,6 +1256,14 @@ function buildCard(id, name, layoutId, presentation) {
   });
   buttons.play.addEventListener('click', event => {
     if (event.detail > 1) return;
+    if (camera.catalogPending) {
+      if (!camera.wanted) return;
+      camera.focusAutoplay = false;
+      setWanted(camera, false);
+      if (preferences.resumeSelection) savePreferences();
+      reconcile();
+      return;
+    }
     if (camera.autoplayBlocked && camera.player) {
       camera.autoplayBlocked = false;
       camera.player.resume();
@@ -1258,6 +1289,7 @@ function buildCard(id, name, layoutId, presentation) {
     void toggleFullscreen(camera);
   });
   buttons.sound.addEventListener('click', () => {
+    if (camera.catalogPending && soundId !== id) return;
     const previous = devices.get(soundId);
     soundId = soundId === id ? undefined : id;
     if (previous) updateTile(previous);
@@ -1276,10 +1308,11 @@ function buildCard(id, name, layoutId, presentation) {
     }
   });
   buttons.fullscreen.addEventListener('click', () => void toggleFullscreen(camera));
-  camera.cancelMove = bindMove(camera);
+  camera.cancelMove = bindMove(camera, () => canUseNativeActions(camera));
   buttons.archive.addEventListener('click', () => {
+    if (!canUseNativeActions(camera)) return;
     if (fullscreenReview?.camera === camera) fullscreenReview.load();
-    else void archive.open(camera);
+    else void archive.open(camera, () => canUseNativeActions(camera) && devices.get(id) === camera);
   });
   buttons.previous.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) - 1]));
   buttons.next.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) + 1]));
@@ -1371,6 +1404,11 @@ function applyCatalogRows(cameras, sources, preview = false) {
     }
     observer.unobserve(camera.card);
     camera.locating?.abort();
+    camera.controlOpening?.abort();
+    camera.cancelMove();
+    void releaseControl(camera);
+    archive.closeCamera(camera);
+    if (editedCamera === camera && cameraEdit.open) cameraEdit.close();
     clearTimeout(camera.retryTimer);
     clearPlayback(camera);
     if (fullscreenReview?.camera === camera) endFullscreenReview();
@@ -1406,11 +1444,24 @@ function applyCatalogRows(cameras, sources, preview = false) {
 }
 
 function setCatalogPending(camera, pending) {
+  const changed = camera.catalogPending !== pending;
   camera.catalogPending = pending;
   camera.card.toggleAttribute('data-catalog-pending', pending);
-  for (const region of camera.card.querySelectorAll('.tile-actions, .order-actions, .tile-screen')) region.inert = pending;
-  camera.buttons.groupEngine.inert = pending;
-  if (pending) camera.cancelMove();
+  if (!canUseNativeActions(camera)) {
+    camera.cancelMove();
+    camera.talk.stop();
+    archive.closeCamera(camera);
+    if (fullscreenReview?.camera === camera) endFullscreenReview();
+    camera.controlOpening?.abort();
+    void releaseControl(camera);
+  }
+  if (pending && changed) {
+    camera.locating?.abort();
+    camera.locating = undefined;
+    clearTimeout(camera.retryTimer);
+    camera.retryTimer = undefined;
+    camera.buttons.archive.hidden = true;
+  }
   updateTile(camera);
 }
 
@@ -1465,6 +1516,9 @@ async function refreshCatalog() {
     byId('empty-detail').textContent = catalogNeedsRefresh ? 'נסו לרענן את הרשימה לאחר שהשירותים יהיו זמינים.' : 'לאחר הגדרת מצלמות, רעננו את הרשימה.';
   } catch {
     catalogNeedsRefresh = true;
+    inventoryAvailable = false;
+    focusRequest?.abort();
+    for (const camera of devices.values()) setCatalogPending(camera, true);
     status.textContent = order.length ? 'רשימת המצלמות לא התעדכנה.' : '';
     byId('empty').hidden = !!order.length;
     byId('empty-title').textContent = 'רשימת המצלמות אינה זמינה';

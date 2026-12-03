@@ -173,7 +173,36 @@ test('failed map preference saves survive a reload and retry the newer rotation'
   await expect.poll(() => remote.rotation).toBe(90);
 });
 
-test('an older map view arriving after a newer edit adopts the newer view', async ({ page, context }) => {
+test('a delayed remote view keeps a measured warm map fixed until explicitly applied', async ({ page }) => {
+  await mockBridge(page, { activeMap: '1', maps: [{ id: '1', name: 'Main', revision: 'a' }] });
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mapView.test-robot.1', JSON.stringify({ rotation: 90, zoom: 1, offset: [0, 0], changedAt: 10 }));
+  });
+  await page.route('**/api/v1/maps/1', route => route.fulfill({ json: { ...demoMaps.main, id: '1', revision: 'a', rotation: 0 } }));
+  const remote = { zoom: 1.4, rotation: 180, offset: [.1, .1], changedAt: 20 };
+  const delayed = Promise.withResolvers<void>();
+  await page.route('**/api/v1/devices/test-robot/maps/1/view', async route => {
+    await delayed.promise;
+    await route.fulfill({ json: remote });
+  });
+  try {
+    await page.goto('/');
+    await expect(page.locator('.orientation')).toContainText('90°');
+    const projection = page.locator('.map-canvas > g[transform]').first();
+    const original = await projection.getAttribute('transform');
+    delayed.resolve();
+    await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('dreame.mapView.test-robot.1')!).changedAt)).toBe(20);
+    await expect(page.locator('.orientation')).toContainText('90°');
+    await expect(projection).toHaveAttribute('transform', original!);
+    await page.getByRole('button', { name: 'Apply newer map view' }).click();
+    await expect(page.locator('.orientation')).toContainText('180°');
+    await expect(projection).not.toHaveAttribute('transform', original!);
+  } finally {
+    delayed.resolve();
+  }
+});
+
+test('a concurrent save keeps the local view visible and offers the server view', async ({ page, context }) => {
   const second = await context.newPage();
   const snapshot = { activeMap: '1', maps: [{ id: '1', name: 'Main', revision: 'a' }] };
   await mockBridge(page, snapshot);
@@ -195,7 +224,9 @@ test('an older map view arriving after a newer edit adopts the newer view', asyn
   await second.getByRole('button', { name: 'Rotate counterclockwise' }).click();
   await expect.poll(() => remote.rotation).toBe(270);
   release();
-  await expect(page.getByText('Loaded a newer view from another window.')).toBeVisible();
+  await expect(page.getByText('The view was not saved because another window updated it.')).toBeVisible();
+  await expect(page.locator('.orientation')).toContainText('90°');
+  await page.getByRole('button', { name: 'Apply newer map view' }).click();
   await expect(page.locator('.orientation')).toContainText('270°');
 });
 

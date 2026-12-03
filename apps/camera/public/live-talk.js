@@ -54,7 +54,7 @@ export function speechQueue(send, fail, now = () => performance.now()) {
   };
 }
 
-export function bindLiveTalk(camera, status, listen, reconnect) {
+export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => true) {
   const button = camera.buttons.talk;
   const address = '/api/devices/' + camera.id + '/talk';
   let current;
@@ -152,7 +152,7 @@ export function bindLiveTalk(camera, status, listen, reconnect) {
   const failed = turn => stop('השיחה נותקה', turn);
 
   async function start() {
-    if (current || stopping || button.disabled || document.hidden || !supportsLiveTalk()) return;
+    if (current || stopping || !allowed() || button.disabled || document.hidden || !supportsLiveTalk()) return;
     const turn = { view: camera.owner, player: camera.player, lease: crypto.randomUUID(), generation: ++generation,
       cancel: new AbortController(), timestamp: 0, encoderDropped: 0 };
     turn.queue = speechQueue(packets => {
