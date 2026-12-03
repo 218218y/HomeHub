@@ -507,14 +507,17 @@ test('the Camera React shell preserves the live workspace, recording navigation 
     const rawPath = new URL(req.url, 'http://127.0.0.1').pathname;
     if (rawPath === '/') return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<h1>HomeHub</h1>');
     const path = rawPath.slice(mount.length);
+    if (path === '/api/cameras' && source === 'catalog-down') return res.writeHead(503).end();
     if (path === '/api/cameras' || path === '/api/device-capabilities') {
       const channels = source === 'configured' ? cameras : cameras.slice(1, 3).map((camera, index) => {
         const configured = source !== 'account' && index === 0;
         return { ...camera, go2rtcAvailable: configured && source !== 'service-down', go2rtcConfigured: configured,
           features: { ...camera.features, sharedLive: true } };
       });
-      const value = path === '/api/cameras' ? { cameras: channels, inventoryAvailable: true,
-        go2rtcAvailable: source === 'configured' || source === 'partial' }
+      const value = path === '/api/cameras' ? source === 'catalog-partial'
+        ? { cameras: [], inventoryAvailable: false, go2rtcAvailable: true, sources: { go2rtc: 'empty', xiaomi: 'unavailable' } }
+        : { cameras: channels.map(camera => ({ ...camera, membership: ['xiaomi'] })), inventoryAvailable: true,
+          go2rtcAvailable: source === 'configured' || source === 'partial' }
         : { devices: cameras.map(({ features }) => features) };
       return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value));
     }
@@ -535,6 +538,7 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 840 } });
+  page.setDefaultTimeout(8000);
   await page.addInitScript(({ id, first }) => {
     const key = 'camera-hub.layout.v1';
     if (localStorage.getItem(key)) return;
@@ -679,6 +683,36 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   await page.locator('#refresh').click();
   await cards.nth(1).getByRole('button', { name: 'עבור ל־Xiaomi' }).waitFor();
   assert.equal(await cards.first().getAttribute('data-engine'), 'go2rtc');
+  const streaming = cards.first();
+  const video = await streaming.locator('video').elementHandle();
+  const opened = await page.evaluate(() => window.fixtureSessions.length);
+  await streaming.locator('[data-action=sound]').click();
+  source = 'catalog-down';
+  await page.locator('#refresh').click();
+  await page.locator('#catalog-status').getByText('רשימת המצלמות לא התעדכנה.').waitFor();
+  assert.equal(await streaming.getAttribute('data-catalog-pending'), '');
+  assert.equal(await video.evaluate(node => node.isConnected), true);
+  await streaming.locator('[data-action=sound]').click();
+  assert.equal(await video.evaluate(node => node.muted), true);
+  await streaming.locator('[data-action=fullscreen]').click();
+  await page.waitForFunction(() => document.fullscreenElement || document.querySelector('#camera-grid').classList.contains('is-focused'));
+  await streaming.locator('[data-action=fullscreen]').click();
+  await streaming.locator('[data-action=play]').click();
+  await page.waitForFunction(() => window.fixtureSessions.every(session => session.closed));
+  assert.equal(await page.locator('#stop-all').isDisabled(), true);
+  source = 'partial';
+  await page.locator('#refresh').click();
+  await page.locator('#refresh:enabled').waitFor();
+  assert.equal(await page.evaluate(() => window.fixtureSessions.length), opened);
+  assert.equal(await streaming.locator('video').count(), 0);
+  assert.equal(await page.locator('#stop-all').isDisabled(), true);
+  await page.locator('#start-all').click();
+  await lensState(streaming, 'live', 'go2rtc');
+  source = 'catalog-partial';
+  await page.locator('#refresh').click();
+  await streaming.locator('video').waitFor();
+  await page.locator('#camera-grid [data-catalog-pending]').first().waitFor();
+  assert.equal(await cards.count(), 2);
   await page.locator('#stop-all').click();
   await page.waitForFunction(() => window.fixtureSessions.every(session => session.closed));
   assert.deepEqual(errors, []);

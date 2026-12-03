@@ -25,7 +25,6 @@
 .layout-select option { background: #252a2f; }
 .workspace-note { margin-block: 0 12px; color: var(--muted); font-size: 13px; }
 #catalog-status { min-block-size: 2lh; }
-.camera-card[data-catalog-pending] .tile-actions { opacity: .55; }
 .focus-bar { margin-block-end: 12px; }
 .focus-bar:not([hidden]) { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .view-settings { position: relative; }
@@ -118,7 +117,9 @@
 [data-state="live"] .playback { opacity: 0; pointer-events: none; place-self: end end; margin: 8px; transition: opacity .16s ease; }
 [data-state="live"] .play-control { width: clamp(30px, 9cqw, 48px); }
 [data-state="live"] .playback-caption { padding: 3px 9px; background: #14191dd9; border-radius: 6px; }
-[data-state="live"] .tile-screen.playback-active .playback, [data-state="live"] .playback:has(:focus-visible) { opacity: 1; pointer-events: auto; }
+[data-state="live"] .tile-screen.playback-active .playback,
+[data-state="live"] .playback:has(:focus-visible),
+[data-state="live"][data-catalog-pending] .playback { opacity: 1; pointer-events: auto; }
 @media (hover: none) {
   [data-state="live"] .playback { opacity: 1; pointer-events: auto; place-self: end end; margin: 7px 6px; }
   [data-state="live"] .play-control { width: 34px; }

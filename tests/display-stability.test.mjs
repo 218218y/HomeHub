@@ -154,7 +154,7 @@ test('Saved presentation and home links are available with application scripts h
       const page = await browser.newPage();
       t.after(() => page.close());
       if (mode === 'invalid') await page.addInitScript(() => {
-        if (location.pathname.startsWith('/cameras/')) {
+        if (location.pathname.startsWith('/cameras/') && localStorage.getItem('camera-hub.theme') === null) {
           localStorage.setItem('camera-hub.theme', 'invalid');
           localStorage.setItem('camera-hub.layout.v1', '{unfinished');
         }
@@ -186,7 +186,9 @@ test('Saved presentation and home links are available with application scripts h
       assert.deepEqual(await page.evaluate(() => [
         localStorage.getItem('camera-hub.theme'), document.documentElement.dataset.theme,
         document.querySelector('meta[name=theme-color]').content,
-      ]), ['light', 'light', '#f5f3ee']);
+      ]), ['light', chooseLight ? 'light' : 'dark', chooseLight ? '#f5f3ee' : '#111417']);
+      await page.reload();
+      assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
       await page.close();
     }
   });
@@ -213,7 +215,7 @@ test('Saved presentation and home links are available with application scripts h
     assert.equal(await tiles.count(), 3);
     const first = await tiles.first().elementHandle();
     const before = await first.boundingBox();
-    assert.equal(await first.evaluate(node => node.querySelector('.tile-actions').inert), true);
+    assert.equal(await first.evaluate(node => node.querySelector('[data-action=play]').disabled), true);
     assert.equal(await page.locator('#camera-grid').getAttribute('data-columns'), '3');
     gate.resolve();
     await page.locator('.camera-card:not([data-catalog-pending])').first().waitFor();
@@ -335,5 +337,27 @@ test('Saved presentation and home links are available with application scripts h
     await page.waitForURL(components.hub.origin + '/manage/');
     await page.reload();
     assert.equal(await page.locator('#services article').count(), 7);
+  });
+
+  await t.test('Ten idle camera visits do not open a stream or issue a command', async t => {
+    const page = await browser.newPage({ reducedMotion: 'reduce' });
+    t.after(() => page.close());
+    const attempts = [];
+    page.on('websocket', socket => {
+      if (new URL(socket.url()).pathname === '/stream') attempts.push('/stream');
+    });
+    page.on('request', request => {
+      const url = new URL(request.url());
+      if (url.origin === components.camera.origin && url.pathname.startsWith('/api/') &&
+          request.method() !== 'GET') attempts.push(request.method() + ' ' + url.pathname);
+    });
+    await page.goto(components.hub.origin);
+    for (let visit = 0; visit < 10; visit++) {
+      await page.locator('#home-apps [data-app="camera"]').click();
+      await page.locator('#camera-grid .camera-card:not([data-catalog-pending])').first().waitFor();
+      await page.getByRole('link', { name: 'דף הבית' }).click();
+      await page.waitForURL(components.hub.origin + '/');
+    }
+    assert.deepEqual(attempts, []);
   });
 });
