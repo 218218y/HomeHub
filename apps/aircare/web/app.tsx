@@ -4,6 +4,7 @@ import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
 import { array, bool, decode, deviceClient, num, object, optionalOutcome, str } from '../../../shared/ui/react/device-client.ts';
 import type { CommandOutcome } from '../../../shared/ui/react/device-client.ts';
 import { DeviceDialog, freshnessLabel, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
+import { StatusLine } from '../../../shared/ui/react/StatusLine.tsx';
 import { usePolling } from '../../../shared/ui/react/usePolling.ts';
 import { RangeControl, Toggle, Segments, ModeIcon, coverage } from './controls.tsx';
 import { XiaomiWizard } from './xiaomi-wizard.tsx';
@@ -128,7 +129,7 @@ function Enrollment({ existing, close, saved }: { existing?: Device; close: () =
 }
 
 function App() {
-  const { theme, setTheme } = useTheme('aircare-theme');
+  const { theme, setTheme } = useTheme();
   const [epoch, setEpoch] = useState(0);
   const reload = () => setEpoch(value => value + 1);
   const [selection, setSelection] = useState(savedSelection);
@@ -217,9 +218,9 @@ function App() {
       </div>}
     </AppHeader>
     <main>
-    {stream.freshness !== 'current' && <p className="feed-status muted" role="status">{freshnessLabel(stream)}</p>}
+    <StatusLine className="feed-status muted">{device && stream.freshness !== 'current' ? freshnessLabel(stream) : undefined}</StatusLine>
     {!device && <section className="panel empty"><h2>{stream.freshness === 'loading' ? 'טוען את רשימת המטהרים…' : stream.freshness === 'current' ? 'אין מטהרים ברשימה' : 'לא ניתן לקרוא את רשימת המטהרים'}</h2>
-      <p>יש לחבר מטהר שכבר מופיע באפליקציית Xiaomi Home.</p><button onClick={() => setShowXiaomi(true)}>חיבור מטהר</button></section>}
+      {stream.freshness === 'current' && <><p>יש לחבר מטהר שכבר מופיע באפליקציית Xiaomi Home.</p><button onClick={() => setShowXiaomi(true)}>חיבור מטהר</button></>}</section>}
     {device && <>
       <div className="dashboard">
         <div className="readings-column">

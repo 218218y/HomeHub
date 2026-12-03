@@ -1,20 +1,15 @@
-const key = 'camera-hub.theme';
 const button = document.querySelector('.theme-toggle');
-let light = false;
-try { light = localStorage.getItem(key) === 'light'; } catch { /* Storage can be blocked. */ }
+const presentation = window.homeHubPresentation;
 
 function render() {
-  document.documentElement.dataset.theme = light ? 'light' : 'dark';
-  document.querySelector('meta[name="theme-color"]').content = light ? '#f5f3ee' : '#111417';
+  const light = presentation.resolvedTheme === 'light';
   const label = light ? 'מעבר למצב כהה' : 'מעבר למצב בהיר';
   button.setAttribute('aria-label', label);
   button.title = label;
-  button.querySelector('use').setAttribute('href', '/assets/icons.svg#' + (light ? 'moon' : 'sun'));
 }
 
-button.addEventListener('click', () => {
-  light = !light;
-  try { localStorage.setItem(key, light ? 'light' : 'dark'); } catch { /* Keep the current page theme. */ }
+if (button && presentation) {
+  button.addEventListener('click', () => presentation.set(presentation.resolvedTheme === 'light' ? 'dark' : 'light'));
+  presentation.subscribe(render);
   render();
-});
-render();
+}

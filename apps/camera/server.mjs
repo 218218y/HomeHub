@@ -34,6 +34,8 @@ const assets = new Map([
   ['/cameras/recordings/', ['recordings.html', 'text/html']],
   ['/assets/style.css', ['style.css', 'text/css']],
   ['/assets/base.css', ['base.css', 'text/css']],
+  ['/assets/presentation.css', ['presentation.css', 'text/css']],
+  ['/assets/presentation.js', ['presentation.js', 'text/javascript']],
   ['/assets/theme.js', ['theme.js', 'text/javascript']],
   ['/assets/icons.svg', ['icons.svg', 'image/svg+xml']],
   ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
@@ -304,7 +306,7 @@ const server = createServer(async (req, res) => {
     if (!asset) return send(res, 404);
     const [file, type] = asset;
     const content = await readFile(new URL('./public/' + file, import.meta.url)).catch(error => {
-      if (error.code === 'ENOENT' && ['base.css', 'theme.js', 'icons.svg', 'favicon.svg'].includes(file)) {
+      if (error.code === 'ENOENT' && ['base.css', 'theme.js', 'icons.svg', 'favicon.svg', 'presentation.css', 'presentation.js'].includes(file)) {
         return readFile(new URL('../../shared/ui/' + file, import.meta.url));
       }
       if (error.code === 'ENOENT' && ['cameras.html', 'recordings.html', 'camera-shell.js'].includes(file)) {

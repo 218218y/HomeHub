@@ -523,7 +523,7 @@ test('the Camera React shell preserves the live workspace, recording navigation 
     const name = path === '/cameras/' ? 'cameras.html' : path === '/cameras/recordings/' ? 'recordings.html' : path.split('/').at(-1);
     if (!name || !/^[-\w]+\.(?:html|js|css|svg)$/.test(name)) return res.writeHead(404).end();
     const dir = ['cameras.html', 'recordings.html', 'camera-shell.js'].includes(name) ? workspace :
-      ['base.css', 'icons.svg', 'favicon.svg'].includes(name) ? 'shared/ui' : 'apps/camera/public';
+      ['base.css', 'icons.svg', 'favicon.svg', 'presentation.css', 'presentation.js'].includes(name) ? 'shared/ui' : 'apps/camera/public';
     void readFile(join(dir, name), 'utf8').then(content => {
       const extension = name.split('.').at(-1);
       res.writeHead(200, { 'Content-Type': types[extension] })

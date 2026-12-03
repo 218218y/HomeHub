@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot, hydrateRoot } from 'react-dom/client';
+import registry from '../../config/apps.json';
 import { usePolling } from '../../shared/ui/react/usePolling.ts';
 import type { Reading } from '../../shared/ui/react/usePolling.ts';
 import {
@@ -45,9 +46,8 @@ const reasons: Readonly<Record<string, string>> = {
 };
 
 function Freshness({ reading }: { reading: Reading<unknown> }) {
-  if (reading.freshness === 'current') return null;
   return <p className="system-freshness" role="status">
-    {reading.freshness === 'loading' ? 'טוען נתונים…' :
+    {reading.freshness === 'current' ? undefined : reading.freshness === 'loading' ? 'טוען נתונים…' :
       reading.freshness === 'unavailable' ? 'הנתונים אינם זמינים כרגע.' :
       <>הנתונים המוצגים ישנים. בדיקה אחרונה <bdi>{date(reading.checkedAt)}</bdi>.</>}
   </p>;
@@ -106,7 +106,7 @@ function BackupDetails({ entry, apps, disabled, restore }: {
   </details>;
 }
 
-function Management() {
+export function Management() {
   const system = usePolling(readStatus, refreshTime);
   const events = usePolling(readEvents, refreshTime);
   const backups = usePolling(readBackups, refreshTime);
@@ -138,7 +138,10 @@ function Management() {
     <section aria-labelledby="services-title">
       <h2 id="services-title">רכיבים</h2>
       <Freshness reading={system} />
-      <div id="services" className="system-grid">{apps.map(app =>
+      <div id="services" className="system-grid" aria-busy={system.freshness === 'loading'}>
+        {system.freshness === 'loading' && Object.entries(registry.apps).map(([id, app]) =>
+          <article key={id} className="system-panel"><h3>{app.label}</h3></article>)}
+        {apps.map(app =>
         <ComponentPanel key={app.id} app={app} disabled={disabled(app)} stale={system.freshness !== 'current'}
           submit={action => void maintenance.submit('apps/' + app.id + '/' + action, app.id)} />)}</div>
     </section>
@@ -183,5 +186,6 @@ function Management() {
   </>;
 }
 
-const mount = document.getElementById('management');
-if (mount) createRoot(mount).render(<Management />);
+const mount = typeof document === 'undefined' ? null : document.getElementById('management');
+if (mount?.querySelector('#services')) hydrateRoot(mount, <Management />);
+else if (mount) createRoot(mount).render(<Management />);

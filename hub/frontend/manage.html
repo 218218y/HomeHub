@@ -1,24 +1,26 @@
 <!doctype html>
-<html lang="he" dir="rtl">
+<html lang="he" dir="rtl" data-presentation="hub">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#111417">
+  <link rel="stylesheet" href="/assets/presentation.css">
+  <script src="/assets/presentation.js" blocking="render"></script>
   <title>ניהול מערכת | מרכז הבית</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/base.css">
   <link rel="stylesheet" href="/assets/style.css">
   <link rel="stylesheet" href="/assets/manage.css">
-  <script type="module" src="/assets/theme.js"></script>
+  <script defer src="/assets/theme.js"></script>
   <script type="module" src="/assets/manage.js"></script>
 </head>
 <body class="home-page">
   <main class="system-main">
     <header class="system-header">
       <div><a href="/">מרכז הבית</a><h1>ניהול מערכת</h1></div>
-      <button type="button" class="icon-button theme-toggle" aria-label="מעבר למצב בהיר"><svg aria-hidden="true"><use href="/assets/icons.svg#sun"></use></svg></button>
+      <button type="button" class="icon-button theme-toggle" aria-label="החלפת ערכת נושא"><svg aria-hidden="true"><use data-next-theme="light" href="/assets/icons.svg#sun"></use><use data-next-theme="dark" href="/assets/icons.svg#moon"></use></svg></button>
     </header>
-    <div id="management"><p role="status">טוען נתונים…</p></div>
+    <div id="management"><!-- management-content --></div>
   </main>
 </body>
 </html>

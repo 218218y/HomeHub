@@ -1,10 +1,11 @@
 export const page = '<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8">' +
   '<meta name="viewport" content="width=device-width,initial-scale=1"><title>HomeHub</title>' +
+  '<meta name="color-scheme" content="light dark"><link rel="icon" href="/favicon.svg" type="image/svg+xml">' +
   '<link rel="stylesheet" href="/portal.css"><script src="/portal.js" type="module"></script></head>' +
   '<body><main><header><h1>HomeHub</h1><button id="logout" hidden>יציאה</button></header>' +
-  '<form id="login"><label for="account">חשבון</label><input id="account" name="account" required maxlength="32" autocomplete="username">' +
+  '<p id="notice" role="status">בודק את החיבור…</p><form id="login" hidden><label for="account">חשבון</label><input id="account" name="account" required maxlength="32" autocomplete="username">' +
   '<label for="key">מפתח גישה</label><input id="key" name="key" required type="password" maxlength="43" autocomplete="current-password">' +
-  '<button>כניסה</button></form><p id="notice" role="status"></p><ul id="apps" aria-label="אפליקציות"></ul></main></body></html>';
+  '<button>כניסה</button></form><ul id="apps" aria-label="אפליקציות"></ul></main></body></html>';
 
 export const style = 'html{color-scheme:light dark;font:17px system-ui;background:Canvas;color:CanvasText}' +
   'body{margin:0}main{max-width:42rem;margin:3rem auto;padding:0 1.2rem}' +
@@ -26,6 +27,7 @@ const labels = {
 async function status() {
   const response = await fetch('/api/v1/status');
   if (response.status === 401) {
+    notice.textContent = '';
     login.hidden = false;
     logout.hidden = true;
     apps.replaceChildren();
@@ -81,5 +83,8 @@ logout.addEventListener('click', async () => {
     notice.textContent = 'היציאה נכשלה.';
   }
 });
-status().catch(() => { notice.textContent = 'החיבור לשרת אינו זמין.'; });
+status().catch(() => {
+  login.hidden = false;
+  notice.textContent = 'החיבור לשרת אינו זמין.';
+});
 `;

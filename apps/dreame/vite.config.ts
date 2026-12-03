@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig, searchForWorkspaceRoot } from 'vite';
 import manifest from './package.json' with { type: 'json' };
+import { presentationAssets } from '../../shared/ui/vite-presentation.mjs';
 
 export default defineConfig({
   root: 'apps/web',
@@ -9,7 +10,7 @@ export default defineConfig({
     host: '127.0.0.1', strictPort: true,
     fs: { allow: [searchForWorkspaceRoot(process.cwd()), fileURLToPath(new URL('../../shared/ui/', import.meta.url))] },
   },
-  plugins: [{
+  plugins: [presentationAssets(), {
     name: 'dreame-release-manifest',
     generateBundle(_, bundle) {
       this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({

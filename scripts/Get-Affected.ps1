@@ -24,10 +24,15 @@ function CompareSource([string]$Revision) {
         '^shared/ui/react/device-client\.ts$' {
             foreach ($id in 'climate','dreame') { $null = $selected.Add($id) }
         }
+        '^shared/ui/((vite-)?presentation\.(css|js|mjs|d\.mts)|react/presentation\.ts)$' {
+            foreach ($id in 'climate','dreame','lighting','switcher','aircare') { $null = $selected.Add($id) }
+        }
+        '^shared/ui/favicon\.svg$' { $null = $selected.Add('platform'); $null = $selected.Add('switcher') }
         '^(platform/|windows/|config/apps\.json$|package(-lock)?\.json$|tsconfig\.platform\.json$|scripts/(Build-Tools|Common|Watch|Provision-FFprobe)\.ps1$|shared/node/atomic-json\.mjs$|shared/licenses/node-)' {
             $null = $selected.Add('platform')
         }
         '^(hub/|platform/rpc\.m[tj]s$|shared/(ui|node)/)' { $null = $selected.Add('hub') }
+        '^scripts/render-web\.mjs$' { $null = $selected.Add('hub'); $null = $selected.Add('camera') }
         '^(shared/(ui|node)/|config/apps\.json$|shared/licenses/(go2rtc|XiaomiViewer)-)' { $null = $selected.Add('camera') }
         '^shared/python/local_home/' {
             foreach ($id in $pythonApps) { $null = $selected.Add($id) }

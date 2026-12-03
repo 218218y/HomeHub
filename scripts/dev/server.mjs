@@ -4,10 +4,11 @@ import { createServer } from 'vite';
 import { components, root } from './config.mjs';
 import { createFixtures } from './fixtures.mjs';
 import { eventTransport } from './events.mjs';
+import { presentationAssets } from '../../shared/ui/vite-presentation.mjs';
 
 const ui = join(root, 'shared/ui');
 const cameraPublic = join(root, 'apps/camera/public');
-const sharedAssets = ['base.css','theme.js','icons.svg','favicon.svg'];
+const sharedAssets = ['base.css','theme.js','icons.svg','favicon.svg','presentation.css','presentation.js'];
 const cameraAssets = ['style.css','cameras.js','recordings.js','browser-state.js','mse-player.js','live-policy.js','camera-tools.js','recording-player.js','archive-timeline.js','archive-presentation.js','archive-presence.js','archive-controller.js','archive-coverage.js','archive-export.js','archive-native.js','live-talk.js','talk-capture.js','video-zoom.js'];
 const types = { css:'text/css', js:'text/javascript', svg:'image/svg+xml', html:'text/html' };
 function send(res, status, body, type = 'application/json') {
@@ -87,6 +88,8 @@ export async function startComponent(c, selected, controls) {
             html = html.replace('/assets/home.js','/home.tsx').replace('/assets/manage.js','/manage.tsx');
             // Prevent migration of browser preferences from an installed application.
             if (name === 'camera-browser-state') return send(res,200,'<!doctype html><title>DEV preferences are isolated</title>','text/html');
+            const { renderHubPage } = await server.ssrLoadModule('/home-render.tsx');
+            html = renderHubPage(name, html);
             return send(res,200,await server.transformIndexHtml(path,html),'text/html');
           }
           if (c.id === 'camera' && ['/cameras','/cameras/','/cameras/recordings','/cameras/recordings/'].includes(path)) {
@@ -108,7 +111,7 @@ export async function startComponent(c, selected, controls) {
     cacheDir:join(root,'.dev-state','vite',c.id), clearScreen:false,
     resolve:{ dedupe:['react','react-dom'] },
     optimizeDeps:{ entries:c.id === 'hub' ? ['home.tsx','manage.tsx'] : c.id === 'camera' ? ['client.tsx','shell.tsx'] : ['index.html'] },
-    plugins:[plugin],
+    plugins:[plugin, presentationAssets({ brandIcon: c.id === 'switcher' })],
     server:{ host:'127.0.0.1', port:c.port, strictPort:true, cors:false, open:false,
       fs:{ strict:true, allow:[c.source,ui,join(root,'node_modules'),join(packageRoot,'node_modules'),join(root,'config/apps.json'), ...(c.id === 'dreame' ? [join(packageRoot,'packages')] : [])] } },
   });

@@ -6,7 +6,7 @@ import { localParts } from './archive-timeline.js';
 import { archiveController } from './archive-controller.js';
 import { checked } from './recording-player.js';
 import { claimArchive, watchArchives } from './archive-presence.js';
-import { browserState } from './browser-state.js';
+import { layoutState } from './browser-state.js';
 import { mount } from './runtime.js';
 import { bindLiveTalk, supportsLiveTalk } from './live-talk.js';
 
@@ -29,7 +29,7 @@ const engines = new Set(['go2rtc', 'xiaomi']);
 const defaultPreferences = () => ({ columns: 'auto', order: [], large: new Set(), policy: 'keep', engine: 'xiaomi', volume: 100,
   dualView: savedDualView(), resumeSelection: false, selected: new Set(), layouts: [] });
 const layoutLimit = 6;
-await browserState;
+await layoutState;
 const preferences = readPreferences();
 let order = [];
 let focusId;
@@ -1311,11 +1311,11 @@ function buildCard(id, name, layoutId, presentation) {
   return camera;
 }
 
+const roomHeadings = new Map();
 function renderOrder() {
   const rooms = new Map();
   const groupRooms = !editing && order.some(id => devices.get(id).room);
   const rows = [];
-  grid.querySelectorAll('.camera-room-heading').forEach(heading => heading.remove());
   order.forEach((id, index) => {
     const camera = devices.get(id);
     camera.card.hidden = Boolean(focusId && id !== focusId);
@@ -1326,11 +1326,21 @@ function renderOrder() {
     camera.buttons.previous.disabled = index === 0;
     camera.buttons.next.disabled = index === order.length - 1;
   });
+  for (const [room, heading] of roomHeadings) {
+    if (!rooms.has(room)) {
+      heading.remove();
+      roomHeadings.delete(room);
+    }
+  }
   for (const [room, cards] of rooms) {
-    const heading = document.createElement('h2');
-    heading.className = 'camera-room-heading';
-    heading.dir = 'auto';
-    heading.textContent = room || 'ללא חדר';
+    let heading = roomHeadings.get(room);
+    if (!heading) {
+      heading = document.createElement('h2');
+      heading.className = 'camera-room-heading';
+      heading.dir = 'auto';
+      heading.textContent = room || 'ללא חדר';
+      roomHeadings.set(room, heading);
+    }
     rows.push(heading, ...cards);
   }
   rows.forEach((card, index) => {
@@ -1366,8 +1376,6 @@ async function refreshCatalog() {
   catalogRetry = undefined;
   refreshing = true;
   const status = byId('catalog-status');
-  status.className = 'sr-only';
-  status.textContent = 'טוען רשימת מצלמות…';
   byId('refresh').disabled = true;
   try {
     const response = await fetch(mount + '/api/cameras', { signal: AbortSignal.timeout(4500) });
@@ -1425,19 +1433,18 @@ async function refreshCatalog() {
     status.textContent = presentationIssue === 'presentationInvalid' ? 'חלק מהגדרות שמות המצלמות והחדרים פגומות. הקובץ המקורי נשמר.'
       : presentationIssue === 'presentationUnreadable' ? 'קובץ שמות המצלמות והחדרים אינו נגיש.'
         : !go2rtcAvailable ? 'go2rtc אינו זמין כרגע.' : !inventoryAvailable ? 'פרטי חיבור Xiaomi אינם זמינים כרגע.' : '';
-    status.className = status.textContent ? 'workspace-note' : 'sr-only';
     if (focusId && !devices.has(focusId)) setFocus(undefined);
     byId('empty').hidden = !!order.length;
-    byId('empty-title').textContent = 'אין ערוצים מוגדרים';
-    byId('empty-detail').textContent = 'לאחר הגדרת מצלמות, רעננו את הרשימה.';
+    byId('empty-title').textContent = catalogNeedsRefresh ? 'רשימת המצלמות אינה זמינה במלואה' : 'אין ערוצים מוגדרים';
+    byId('empty-detail').textContent = catalogNeedsRefresh ? 'נסו לרענן את הרשימה לאחר שהשירותים יהיו זמינים.' : 'לאחר הגדרת מצלמות, רעננו את הרשימה.';
   } catch {
     catalogNeedsRefresh = true;
-    status.className = order.length ? 'workspace-note' : 'sr-only';
     status.textContent = order.length ? 'רשימת המצלמות לא התעדכנה.' : '';
     byId('empty').hidden = !!order.length;
     byId('empty-title').textContent = 'רשימת המצלמות אינה זמינה';
     byId('empty-detail').textContent = 'הפעילו את Start.cmd במחשב ונסו שוב.';
   } finally {
+    byId('try-again').hidden = false;
     refreshing = false;
     if (pageActive && !document.hidden) catalogRetry = setTimeout(refreshCatalog, catalogNeedsRefresh ? 15000 : 45000);
     reconcile();

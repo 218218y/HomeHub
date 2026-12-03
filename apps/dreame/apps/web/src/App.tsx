@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { CSSProperties, FormEvent, ReactNode } from 'react';
 import {
   Activity, BatteryCharging, Bolt, CalendarDays, CalendarClock, Camera, Check, ChevronDown, Clock3, Droplet,
@@ -30,6 +30,7 @@ import { HardwareValidation } from './HardwareValidation';
 import { RoomProfiles } from './RoomProfiles';
 import { DashboardResize, readDashboardWidth } from './DashboardResize';
 import { RoomShortcuts } from './RoomShortcuts';
+import { subscribePresentation } from '../../../../../shared/ui/react/presentation';
 
 type Page = 'control' | 'station' | 'history' | 'schedules' | 'photos' | 'settings';
 type Bootstrap = { csrf: string; snapshot: Snapshot; devices: Device[]; engineVersion?: string; apiVersion?: number };
@@ -49,7 +50,15 @@ const routePaths: Record<Route, string> = {
   intensive: 'M4 5h17q3 0 3 2.5T21 10H7q-3 0-3 2.5T7 15h14q3 0 3 2.5T21 20H4',
   slow: 'M4 4h18a2 2 0 0 1 0 4H6a2 2 0 0 0 0 4h16a2 2 0 0 1 0 4H6a2 2 0 0 0 0 4h18',
 };
-const initialDemo = localStorage.getItem('dreame.mode') !== 'live';
+function readPreference(key: string) {
+  try { return localStorage.getItem(key); } catch { return undefined; }
+}
+function savePreference(key: string, value: string) {
+  try { localStorage.setItem(key, value); } catch { /* Keep the current choice for this page. */ }
+}
+const language = (): Language => document.documentElement.lang === 'en' ? 'en' : 'he';
+const savedMode = readPreference('dreame.mode');
+const initialDemo = savedMode !== undefined && savedMode !== 'live';
 const transientNotices: ReadonlySet<TextKey> = new Set(['accepted', 'verified', 'submitted', 'editSaved', 'editAccepted']);
 
 const loadHistoryMap = (id: string, signal: AbortSignal) =>
@@ -66,7 +75,8 @@ function RobotMark() {
 }
 
 export function App() {
-  const [lang, setLang] = useState<Language>(localStorage.getItem('dreame.lang') === 'en' ? 'en' : 'he');
+  const lang = useSyncExternalStore(subscribePresentation, language);
+  const setLang = (value: Language) => window.homeHubPresentation?.set(value);
   const t: Translator = useCallback((key: TextKey) => translations[lang][key] ?? key, [lang]);
   const [demo, setDemo] = useState(initialDemo);
   const [demoState, setDemoState] = useState(demoSnapshot);
@@ -110,7 +120,7 @@ export function App() {
   const [stopping, setStopping] = useState(false);
   const [notice, setNotice] = useState<TextKey>();
   const [confirmation, setConfirmation] = useState<{ data: Command; deviceId?: string; interrupt: boolean }>();
-  const [collapsed, setCollapsed] = useState(() => localStorage.getItem('dreame.controls.collapsed') === 'yes');
+  const [collapsed, setCollapsed] = useState(() => readPreference('dreame.controls.collapsed') === 'yes');
   const [controlsWidth, setControlsWidth] = useState(readDashboardWidth);
   const [streamLost, setStreamLost] = useState(false);
   const commandInProgress = useRef(false);
@@ -147,12 +157,7 @@ export function App() {
   const inactive = !active && (phase === 'docked' || phase === 'idle');
   const faults = snapshot.faults ?? (snapshot.warning ? [{ code: snapshot.warning, meaning: snapshot.warning }] : []);
 
-  useEffect(() => {
-    document.documentElement.dir = lang === 'he' ? 'rtl' : 'ltr';
-    document.documentElement.lang = lang;
-    localStorage.setItem('dreame.lang', lang);
-  }, [lang]);
-  useEffect(() => { localStorage.setItem('dreame.controls.collapsed', collapsed ? 'yes' : 'no'); }, [collapsed]);
+  useEffect(() => { savePreference('dreame.controls.collapsed', collapsed ? 'yes' : 'no'); }, [collapsed]);
   useEffect(() => {
     if (!notice || !transientNotices.has(notice)) return;
     const timeout = window.setTimeout(() => setNotice(current => current === notice ? undefined : current), 5000);
@@ -241,7 +246,7 @@ export function App() {
   }, [demo, demoState.phase]);
 
   function changeMode(enabled: boolean, nextPage: Page = 'control') {
-    localStorage.setItem('dreame.mode', enabled ? 'demo' : 'live');
+    savePreference('dreame.mode', enabled ? 'demo' : 'live');
     setDemo(enabled); setFloor(''); setNotice(undefined); setScope('all'); setRooms([]); setZone(undefined);
     setPage(nextPage);
   }
