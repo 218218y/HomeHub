@@ -435,3 +435,8 @@ th, td { text-align: start; padding: 9px; border-bottom: 1px solid var(--line); 
 .manual-drive-pad { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
 .manual-drive-pad .secondary-button { min-height: 3rem; justify-content: center; touch-action: none; }
 .manual-drive-stop { grid-column: 1 / -1; }
+.drive-recovery-steps { margin-block: 0 1rem; padding-inline-start: 1.5rem; }
+.drive-recovery-steps li + li { margin-block-start: .5rem; }
+.drive-recovery-confirm { display: flex; align-items: flex-start; gap: .6rem; padding: .75rem; border-radius: 9px; background: var(--green-tint); }
+.drive-recovery-confirm input { flex: none; margin-block-start: .25em; }
+.drive-recovery-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; margin-block-start: 1rem; }

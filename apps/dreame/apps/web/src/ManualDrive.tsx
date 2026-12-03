@@ -15,7 +15,10 @@ const labels = {
     blocked: 'לא ניתן להתחיל. השואב צריך להיות פנוי ומחוץ לעמדה.',
     recover: 'בדוק את השואב בעמדה', checking: 'בודק את מצב השואב…', recovered: 'השואב אומת בעמדה והחסימה שוחררה.',
     recoveryFailed: 'לא התקבל אימות שהשואב במנוחה ובעמדה. החסימה נשמרה.',
-    confirmDock: 'אשרו רק אחרי שבדקתם ליד השואב שהוא עצר, כיביתם והפעלתם אותו מחדש והנחתם אותו ידנית בעמדת הטעינה.' },
+    recoveryTitle: 'אימות בטיחות בעמדת הטעינה',
+    recoverySteps: ['ודאו ליד השואב שהוא עצר לחלוטין.', 'כבו והפעילו את השואב מחדש.', 'הניחו את השואב ידנית בעמדת הטעינה והמתינו לסיום פעולות העמדה.'],
+    confirmDock: 'אני ליד השואב והשלמתי את כל השלבים', confirmCheck: 'אמת מצב', cancel: 'ביטול',
+    readOnly: 'המערכת תקרא את מצב השואב והעמדה.' },
   en: { title: 'Manual drive trial', close: 'Close', forward: 'Forward', left: 'Turn left', right: 'Turn right', stop: 'Stop',
     instructions: 'Use in a clear area under supervision. Hold a button or arrow relative to the robot. Release to stop.',
     ready: 'Ready', arming: 'Checking availability…', holding: 'Sending direction…', stopping: 'Waiting for stop acknowledgement…',
@@ -23,7 +26,10 @@ const labels = {
     blocked: 'The robot must be idle and off its dock.',
     recover: 'Verify the docked robot', checking: 'Checking the robot…', recovered: 'The robot was verified on its dock and the interlock was cleared.',
     recoveryFailed: 'The robot could not be verified at rest on its dock. The interlock remains active.',
-    confirmDock: 'Confirm only after checking the robot in person, powering it off and back on, and placing it on its charging dock by hand.' },
+    recoveryTitle: 'Verify safety at the dock',
+    recoverySteps: ['Check in person that the robot has come to a complete stop.', 'Power the robot off and back on.', 'Place the robot on its charging dock by hand and wait for the dock to finish any activity.'],
+    confirmDock: 'I am with the robot and completed all steps', confirmCheck: 'Check status', cancel: 'Cancel',
+    readOnly: 'HomeHub will read the robot and dock status.' },
 };
 
 type Hold = { direction: Direction; input: string; lease?: string; sequence: number; timer?: number };
@@ -35,6 +41,7 @@ export function ManualDrive({ device, csrf, online, lang }: {
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<DriveState>('ready');
   const [recovery, setRecovery] = useState<'' | 'checking' | 'recovered' | 'recoveryFailed'>('');
+  const [confirmation, setConfirmation] = useState<null | boolean>(null);
   const current = useRef<Hold | undefined>(undefined);
   const messages = labels[lang];
 
@@ -122,7 +129,8 @@ export function ManualDrive({ device, csrf, online, lang }: {
   }
 
   async function verifyDock() {
-    if (!online || recovery === 'checking' || !window.confirm(messages.confirmDock)) return;
+    if (!online || state !== 'uncertain' || recovery === 'checking' || confirmation !== true) return;
+    setConfirmation(null);
     setRecovery('checking');
     try {
       const result = await read<{ state: string }>('/drive', 'POST', { action: 'recover', device, dockedAndStopped: true },
@@ -133,7 +141,7 @@ export function ManualDrive({ device, csrf, online, lang }: {
     } catch { setRecovery('recoveryFailed'); }
   }
   const recoveryButton = state === 'uncertain' && <button type="button" className="secondary-button" disabled={!online || recovery === 'checking'}
-    onClick={() => void verifyDock()}>{messages.recover}</button>;
+    onClick={() => setConfirmation(false)}>{messages.recover}</button>;
   const recoveryStatus = recovery && <p role="status">{messages[recovery]}</p>;
   const close = () => { stop(); setOpen(false); };
   const items = [['forward', ArrowUp], ['left', ArrowLeft], ['right', ArrowRight]] as const;
@@ -141,7 +149,20 @@ export function ManualDrive({ device, csrf, online, lang }: {
     {available && <button type="button" className="secondary-button" disabled={!online} onClick={() => setOpen(true)}>{messages.title}</button>}
     {state === 'uncertain' && !open && <><p role="alert">{messages.uncertain}</p>{recoveryButton}</>}
     {!open && recoveryStatus}
-    {open && <Modal title={messages.title} closeLabel={messages.close} close={close}>
+    {confirmation !== null && <Modal title={messages.recoveryTitle} closeLabel={messages.close} close={() => setConfirmation(null)}>
+      <ol className="drive-recovery-steps">{messages.recoverySteps.map(step => <li key={step}>{step}</li>)}</ol>
+      <p>{messages.readOnly}</p>
+      <label className="drive-recovery-confirm">
+        <input type="checkbox" checked={confirmation} onChange={event => setConfirmation(event.target.checked)} />
+        {messages.confirmDock}
+      </label>
+      <div className="drive-recovery-actions">
+        <button type="button" className="secondary-button" onClick={() => setConfirmation(null)}>{messages.cancel}</button>
+        <button type="button" className="primary-button" onClick={() => void verifyDock()}
+          disabled={!confirmation || !online}>{messages.confirmCheck}</button>
+      </div>
+    </Modal>}
+    {open && confirmation === null && <Modal title={messages.title} closeLabel={messages.close} close={close}>
       <p>{messages.instructions}</p>
       <div className="manual-drive-pad" dir="ltr" tabIndex={0} aria-label={messages.title}
         onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) stop(); }}
