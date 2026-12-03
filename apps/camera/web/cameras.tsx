@@ -1,4 +1,4 @@
-import { ArchivePlayer } from './archive-player.tsx';
+import { ArchiveOverlay, ArchivePlayer, ArchiveSurface, ArchiveTimePreview } from './archive-player.tsx';
 import { ThemeSlot } from './theme.tsx';
 
 export function LiveWorkspace() {
@@ -184,6 +184,13 @@ export function LiveWorkspace() {
       </section>
     </div>
   </dialog>
+  <template id="camera-archive-template">
+    <div className="camera-archive-workspace" hidden>
+      <ArchiveSurface embedded />
+      <ArchiveTimePreview />
+      <ArchiveOverlay embedded />
+    </div>
+  </template>
   <template id="camera-template">
     <article className="camera-card">
       <div className="tile-header">

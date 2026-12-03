@@ -133,3 +133,15 @@ export function catalogDay(index: RecordingIndex, requestedDate: string | null, 
     previous: index.ordered.findLast(clip => clip.start + clip.duration <= at) ?? null,
   };
 }
+
+export function cachedCatalog(index: RecordingIndex | undefined, query: URLSearchParams) {
+  for (const key of query.keys()) {
+    if (query.getAll(key).length !== 1 || (key !== 'cacheOnly' && key !== 'date')) throw new DeviceError('invalidRequest', 400);
+  }
+  const date = query.get('date');
+  const parsed = date && new Date(date + 'T00:00:00Z');
+  if (query.get('cacheOnly') !== '1' || (parsed && (!Number.isFinite(parsed.valueOf()) ||
+      parsed.toISOString().slice(0, 10) !== date)) || date === '') throw new DeviceError('invalidRequest', 400);
+  if (!index) return { timeZone, date: null, days: [], eventDays: [], clips: [], catalogStatus: 'miss', checkedAt: null };
+  return { ...catalogDay(index, date), partial: index.partial };
+}

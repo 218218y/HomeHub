@@ -4,10 +4,11 @@ import { dataDirectory } from './runtime-paths.mjs';
 
 let sourceCatalog;
 let sourceRevision;
+let resolvedCatalog;
 let retryInventoryAt = 0;
 const emptySources = new Map();
 
-export async function cameraInventory() {
+export async function cameraInventory({ cachedOnly = false } = {}) {
   const [binary, settings, vault] = await Promise.all([executable, config, new URL('camera-xiaomi.dpapi', dataDirectory)]
     .map(path => stat(path, { bigint: true }).catch(() => null)));
   if (!binary?.isFile()) return { sources: emptySources, executable: false, issue: 'missingExecutable' };
@@ -16,6 +17,8 @@ export async function cameraInventory() {
   if (!verified) return { sources: emptySources, executable: true, issue: 'unverifiedBuild' };
   const revision = [stamp, ...[settings, vault].flatMap(file => file
     ? [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs] : ['missing'])].join(':');
+  if (cachedOnly) return resolvedCatalog?.revision === revision ? resolvedCatalog.catalog
+    : { sources: emptySources, executable: true, issue: 'inventoryUnavailable' };
   if (sourceRevision !== revision || retryInventoryAt && retryInventoryAt <= Date.now()) {
     sourceRevision = revision;
     retryInventoryAt = 0;
@@ -23,7 +26,9 @@ export async function cameraInventory() {
       .then(bytes => {
         const inventory = JSON.parse(bytes);
         if (!inventory || typeof inventory !== 'object' || Array.isArray(inventory)) throw new Error('Invalid inventory');
-        return { sources: new Map(Object.entries(inventory)), executable: true };
+        const catalog = { sources: new Map(Object.entries(inventory)), executable: true };
+        if (sourceRevision === revision) resolvedCatalog = { revision, catalog };
+        return catalog;
       })
       .catch(error => {
         if (sourceRevision === revision) retryInventoryAt = Date.now() + 5000;

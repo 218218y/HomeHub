@@ -10,7 +10,7 @@ import { addressRecovery, classifyAddressRecovery, reconcileAddress } from './ad
 import { dataDirectory } from './runtime-paths.mjs';
 import { archiveOutput, archiveRun, planArchiveWindow, writeMedia } from './archive-output.mjs';
 import { archiveQueue } from './archive-queue.mjs';
-import { catalogDay, recordingCatalog, needsPlaybackCatalog } from './recording-catalog.mts';
+import { cachedCatalog, catalogDay, recordingCatalog, needsPlaybackCatalog } from './recording-catalog.mts';
 import { playbackOptions, requireArchiveSession } from './archive-request.mts';
 import { cameraInventory } from './device-inventory.mjs';
 import { activeWorkers, runTool, startTool, stopWorkers, verifyBuild } from './device-tool.mjs';
@@ -291,7 +291,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       if (native) {
         trace = beginHandoff(target, 'xiaomiToGo2rtc');
         trace?.('nativeReleaseRequested');
-        if (!await waitForNativeRelease(native, sameLiveTab || group?.stopping, signal)) {
+        if (!await waitForNativeRelease(native, sameLiveTab || group?.stopping || native.signal.aborted, signal)) {
           trace?.(signal.aborted ? 'cancelled' : 'nativeReleaseUnconfirmed');
           return null;
         }
@@ -458,6 +458,11 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       const [, id, action, startText] = handler;
       const download = action === 'archive' && startText !== undefined && url.searchParams.get('download') === '1';
       const prepare = download && req.method === 'POST';
+      const exportDuration = download ? url.searchParams.get('duration') : null;
+      if (exportDuration !== null && (!/^[1-9]\d{0,2}$/.test(exportDuration) ||
+          Number(exportDuration) > 900 || url.searchParams.getAll('duration').length !== 1)) {
+        throw new DeviceError('invalidRequest', 400);
+      }
       const nativeToken = req.headers['x-camera-archive-long-native'];
       const longNative = nativeToken !== undefined;
       const scanToken = req.headers['x-camera-archive-scan-four'];
@@ -481,7 +486,11 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       } else if (!(req.method === 'GET' || req.method === 'HEAD')) {
         throw new DeviceError('invalidRequest', 405);
       }
-      const { sources: configured, issue } = await cameraInventory();
+      const cacheOnly = url.searchParams.has('cacheOnly');
+      if (cacheOnly && (action !== 'archive' || startText !== undefined || req.method !== 'GET')) {
+        throw new DeviceError('invalidRequest', 400);
+      }
+      const { sources: configured, issue } = await cameraInventory({ cachedOnly: cacheOnly || url.searchParams.has('cached') || (download && !prepare) });
       if (!id) {
         const devices = [...(await capabilities(configured)).values()];
         json({ devices, inventoryAvailable: !issue });
@@ -503,7 +512,18 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         : action === 'locate' ? target.singleSource : target.recordings)) {
         throw new DeviceError('unsupported', 404);
       }
-      await prepareTarget(target, configured);
+      const indexKey = target.group + ':' + target.lens;
+      // Cache lookups must not run address recovery or acquire a camera lease.
+      if (cacheOnly) {
+        json(cachedCatalog(indexes.get(indexKey), url.searchParams));
+        return true;
+      }
+      const cachedExport = url.searchParams.has('cached');
+      if (cachedExport && (!prepare || url.searchParams.size !== (exportDuration === null ? 2 : 3) ||
+          url.searchParams.get('cached') !== '1')) {
+        throw new DeviceError('invalidRequest', 400);
+      }
+      if (!cachedExport && !(download && !prepare)) await prepareTarget(target, configured);
       if (action === 'control') {
         if (startText !== undefined || url.search || !target.direct) throw new DeviceError('invalidRequest', 400);
         const { tab, owner, release } = await input(req) ?? {};
@@ -585,7 +605,6 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         return true;
       }
 
-      const indexKey = target.group + ':' + target.lens;
       let index = indexes.get(indexKey);
       function refreshIndex(start, refresh = false) {
         return archives.run(target.group, abort.signal, async () => {
@@ -623,10 +642,13 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
           }
         }
         const clip = index?.starts.get(start);
-        if (!clip) throw new DeviceError('clipMissing', 404);
+        if (!clip || (exportDuration !== null && clip.duration !== Number(exportDuration))) {
+          throw new DeviceError('clipMissing', 404);
+        }
         indexes.touch(indexKey, index);
         const key = indexKey + ':' + start + ':' + clip.duration;
         const cached = files.get(key);
+        if (cachedExport && !cached) throw new DeviceError('exportNeedsReader', 409);
         if (prepare) {
           const notify = value => {
             if (!res.destroyed) res.write(JSON.stringify(value) + '\n');

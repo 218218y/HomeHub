@@ -1,44 +1,89 @@
-export function ArchivePlayer({ review = false }: { review?: boolean }) {
-  return <>
-    <div className="archive-screen">
-      <div className="archive-placeholder"><svg aria-hidden="true"><use href={review ? "/assets/icons.svg#sd-card" : "/assets/icons.svg#play"} /></svg><p>{review ? "בחרו תאריך ושעה לצפייה" : "בחרו הקלטה כדי לצפות בה"}</p></div>
-      <video playsInline muted preload="none" hidden></video>
-      <output className="archive-time-preview" dir="ltr" aria-hidden="true" hidden></output>
-      <button className="icon-button archive-fullscreen" type="button" aria-label="מסך מלא" title="מסך מלא"><svg aria-hidden="true"><use href="/assets/icons.svg#fullscreen" /></svg></button>
-    </div>
-    <div className="archive-overlay">
-      <div className="recording-controls" hidden>
+export function ArchiveRail() {
+  return <section className="archive-day-rail" aria-label="ציר זמן יומי" hidden>
+    <div className="day-rail-header">
+      <div className="day-rail-dates" role="group" aria-label="ימי הקלטה"></div>
+      <time className="day-rail-clock" dir="ltr" aria-label="שעת צפייה"></time>
+      <div className="recording-controls" role="group" aria-label="פקדי ניגון" hidden>
         <button className="icon-button recording-play" type="button" aria-label="נגן"><svg aria-hidden="true"><use href="/assets/icons.svg#play" /></svg></button>
-        <div className="recording-progress" dir="ltr"><time className="recording-elapsed">0:00</time><input type="range" min="0" max="60" step="0.1" aria-label="מיקום בהקלטה" /><time className="recording-total">1:00</time></div>
-        <button className="icon-button recording-audio" type="button" aria-label="הפעל שמע"><svg aria-hidden="true"><use href="/assets/icons.svg#mute" /></svg></button>
+        <button className="icon-button recording-audio" type="button" aria-label="הפעל שמע" aria-pressed="false"><svg aria-hidden="true"><use href="/assets/icons.svg#mute" /></svg></button>
+        <input type="range" className="recording-volume" min="0" max="100" defaultValue="100" aria-label="עוצמת השמע בהקלטה" hidden />
+        <select className="recording-speed" dir="ltr" defaultValue="1" aria-label="מהירות צפייה" title="מהירות צפייה">
+          {[0.5, 1, 4, 16].map(rate => <option key={rate} value={rate}>{rate}×</option>)}
+        </select>
       </div>
-      <section className="archive-day-rail" aria-label="ציר זמן יומי" hidden>
-        <div className="day-rail-header">
-          <div className="day-rail-dates" role="group" aria-label="ימי הקלטה"></div>
-          <time className="day-rail-clock" dir="ltr" aria-label="שעת צפייה"></time>
-          <button type="button" className="button archive-download" aria-label="הורדת קטע" title="הורדת קטע" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#download" /></svg><span>הורדת קטע</span></button>
-        </div>
-        <div className="day-rail-track" dir="ltr">
-          <div className="day-rail-spans" aria-hidden="true"></div>
-          <div className="day-rail-ticks" aria-hidden="true"></div>
-          <div className="day-rail-marker" aria-hidden="true"></div>
-          <input type="range" min="0" max="1" step="1" aria-label="שעה בציר ההקלטות" title="גלגלת או צביטה לזום · גרירה לניווט · מקלדת: חצים, + ו־−" />
-        </div>
-      </section>
-      <div className="archive-media-bar">
-        <p className="archive-player-status" role="status"></p>
-        <p className="archive-download-status" role="status"></p>
-      </div>
-      <details className="archive-native-option" hidden>
-        <summary>נגן מקומי של VLC · ניסיוני</summary>
-        <label>קוד צימוד <input className="archive-native-pair" type="password" autoComplete="off" spellCheck={false} dir="ltr" /></label>
-        <button type="button" className="button archive-native-open">פתח ב־VLC מקומי</button>
-        <button type="button" className="button archive-native-return" hidden>חזור לנגן הדפדפן</button>
-        <button type="button" className="button archive-native-recover" hidden>נסה בדפדפן ליד נקודת העצירה</button>
-        <p className="archive-native-status" role="status">יש להפעיל במחשב את רכיב VLC של HomeHub ולהדביק ממנו את קוד הצימוד.</p>
-      </details>
-      {review && <p id="review-message" role="status"></p>}
-      <button type="button" className="button archive-gap-next" hidden>המשך להקלטה הבאה</button>
     </div>
-  </>;
+    <div className="day-rail-track" dir="ltr">
+      <div className="day-rail-spans" aria-hidden="true"></div>
+      <div className="day-rail-ticks" aria-hidden="true"></div>
+      <div className="day-rail-marker" aria-hidden="true"></div>
+      <input type="range" min="0" max="1" step="1" aria-label="שעה בציר ההקלטות" title="גלגלת או צביטה לזום · גרירה לניווט · מקלדת: חצים, + ו־−" />
+    </div>
+  </section>;
+}
+
+export function ArchiveSurface({ review = false, embedded = false }: { review?: boolean, embedded?: boolean }) {
+  return <div className="archive-screen" hidden={embedded}>
+    <div className="archive-placeholder"><svg aria-hidden="true"><use href={review ? "/assets/icons.svg#sd-card" : "/assets/icons.svg#play"} /></svg><p>{review ? "בחרו תאריך ושעה לצפייה" : "בחרו הקלטה כדי לצפות בה"}</p></div>
+    <video playsInline muted preload="none" hidden></video>
+    {!embedded && <ArchiveTimePreview />}
+    {!embedded && <button className="icon-button archive-fullscreen" type="button" aria-label="מסך מלא" title="מסך מלא"><svg aria-hidden="true"><use href="/assets/icons.svg#fullscreen" /></svg></button>}
+  </div>;
+}
+
+function ExportStrip() {
+  return <section className="archive-export" aria-label="קטע להורדה" hidden>
+    <div className="archive-export-header">
+      <strong>קטע להורדה</strong>
+      <time className="archive-export-stamp"></time>
+    </div>
+    <div className="archive-export-actions">
+      <button type="button" className="button archive-clip-play">נגן קטע</button>
+      <div className="recording-progress" dir="ltr">
+        <time className="recording-elapsed">0:00</time>
+        <input type="range" min="0" max="0" step="0.1" aria-label="מיקום בקטע להורדה" />
+        <time className="recording-total">0:00</time>
+      </div>
+      <button type="button" className="button archive-download" aria-label="הורדת קטע" title="הורדת קטע"><svg aria-hidden="true"><use href="/assets/icons.svg#download" /></svg><span>הורדת קטע</span></button>
+    </div>
+    <button type="button" className="button archive-clip-continue" hidden>המשך ברצף</button>
+    <div className="archive-export-confirm" hidden>
+      <p>הכנת ההורדה דורשת השהיית הצפייה בכרטיס.</p>
+      <button type="button" className="button archive-export-prepare">השהה והכן הורדה</button>
+      <button type="button" className="button archive-export-cancel">המשך לצפות</button>
+    </div>
+  </section>;
+}
+
+export function ArchiveTimePreview() {
+  return <output className="archive-time-preview" dir="ltr" aria-hidden="true" hidden></output>;
+}
+
+export function ArchiveOverlay({ review = false, embedded = false }: { review?: boolean, embedded?: boolean }) {
+  return <div className="archive-overlay">
+    {embedded && <div className="camera-archive-actions">
+      <span className="camera-archive-mode">חי</span>
+      <button type="button" className="button camera-archive-return" hidden>חזרה לשידור חי</button>
+      <button type="button" className="button camera-archive-load" hidden>טען הקלטות</button>
+    </div>}
+    <ArchiveRail />
+    {!embedded && <ExportStrip />}
+    <div className="archive-media-bar">
+      <p className="archive-player-status" role="status"></p>
+      {!embedded && <p className="archive-download-status" role="status"></p>}
+    </div>
+    {!embedded && <details className="archive-native-option" hidden>
+      <summary>נגן מקומי של VLC · ניסיוני</summary>
+      <label>קוד צימוד <input className="archive-native-pair" type="password" autoComplete="off" spellCheck={false} dir="ltr" /></label>
+      <button type="button" className="button archive-native-open">פתח ב־VLC מקומי</button>
+      <button type="button" className="button archive-native-return" hidden>חזור לנגן הדפדפן</button>
+      <button type="button" className="button archive-native-recover" hidden>נסה בדפדפן ליד נקודת העצירה</button>
+      <p className="archive-native-status" role="status">יש להפעיל במחשב את רכיב VLC של HomeHub ולהדביק ממנו את קוד הצימוד.</p>
+    </details>}
+    <p className="archive-navigation-status" id={review ? "review-message" : undefined} role="status"></p>
+    <button type="button" className="button archive-gap-next" hidden>המשך להקלטה הבאה</button>
+  </div>;
+}
+
+export function ArchivePlayer({ review = false }: { review?: boolean }) {
+  return <><ArchiveSurface review={review} /><ArchiveOverlay review={review} /></>;
 }

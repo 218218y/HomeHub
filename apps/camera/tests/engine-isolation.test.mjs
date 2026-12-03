@@ -173,6 +173,16 @@ test('native catalog and device operations survive a stopped engine and refuse a
   const proxy = await openEngineProxy(origin, native.id);
   t.after(() => proxy.destroy());
   assert.equal((await json('/health')).device.liveClients, 1);
+  const cached = origin + '/api/devices/' + native.id + '/archive?cacheOnly=1';
+  const cachedResponse = await fetch(cached);
+  assert.equal(cachedResponse.status, 200);
+  assert.equal(cachedResponse.headers.get('cache-control'), 'no-store');
+  assert.equal((await cachedResponse.json()).catalogStatus, 'miss');
+  assert.equal((await fetch(cached + '&refresh=1')).status, 400);
+  assert.equal((await fetch(cached, { headers: { Origin: 'https://foreign.invalid' } })).status, 403);
+  assert.equal((await json('/health')).device.liveClients, 1);
+  assert.equal((await json('/health')).device.archiveRequests, 0);
+  assert.equal((await json('/health')).device.cameraLeases, 0);
   proxy.end();
   for (let attempt = 0; attempt < 30 && (await json('/health')).device.liveClients; attempt++) await delay(15);
   assert.equal((await json('/health')).device.liveClients, 0, 'a TCP FIN must release go2rtc even if its upstream socket stays open');

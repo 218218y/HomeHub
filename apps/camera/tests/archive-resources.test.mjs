@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { archiveQueue } from '../archive-queue.mjs';
-import { catalogDay, recordingCatalog, needsPlaybackCatalog } from '../recording-catalog.mts';
+import { cachedCatalog, catalogDay, recordingCatalog, needsPlaybackCatalog } from '../recording-catalog.mts';
 
 test('archive work is serialized per camera, and cancelling a queued request releases capacity', async () => {
   const queue = archiveQueue({ perCamera: 2, capacity: 3 });
@@ -144,4 +144,26 @@ test('continuous playback revalidates an exact miss after absolute retention wit
   assert.equal(missing(), true);
   store.stale('lens');
   assert.equal(missing(), false);
+});
+
+test('cache-only distinguishes absent, empty, partial and stale indexes without extending retention', () => {
+  let now = 0;
+  const cache = recordingCatalog({ now: () => now, maxAge: 10, lifetime: 30 });
+  const query = new URLSearchParams('cacheOnly=1');
+  const clip = { start: 1795543200, duration: 60 };
+  assert.equal(cachedCatalog(cache.get('group:0'), query).catalogStatus, 'miss');
+  cache.replace('group:1', { clips: [], partial: false });
+  cache.replace('group:0', { clips: [clip], partial: true });
+  assert.deepEqual(cachedCatalog(cache.get('group:1'), query).clips, []);
+  assert.equal(cachedCatalog(cache.get('group:1'), query).catalogStatus, 'complete');
+  assert.equal(cachedCatalog(cache.get('group:0'), query).catalogStatus, 'partial');
+  now = 20;
+  assert.equal(cachedCatalog(cache.get('group:0'), query).catalogStatus, 'stale');
+  assert.equal(cachedCatalog(cache.get('group:0'), query).partial, true);
+  assert.equal(cachedCatalog(cache.get('group:0'), query).checkedAt, new Date(0).toISOString());
+  now = 30;
+  assert.equal(cachedCatalog(cache.get('group:0'), query).catalogStatus, 'miss');
+  for (const flags of ['refresh=1', 'view=random', 'download=1', 'stream=1', 'cacheOnly=1', 'date=foo']) {
+    assert.throws(() => cachedCatalog(undefined, new URLSearchParams('cacheOnly=1&' + flags)), { status: 400 });
+  }
 });

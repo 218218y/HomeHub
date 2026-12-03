@@ -126,17 +126,17 @@ async function consumerCounts(names) {
     if (motor >= 0) {
       await action(motor, 'play').click();
       await waitVideo(motor);
-      const player = await tile(motor).locator('video').elementHandle();
+      const player = await tile(motor).locator('.video-layer video').elementHandle();
       const before = streamConnections;
       const cycles = Math.max(1, Number(process.env.CAMERA_FOCUS_CYCLES || 0));
       for (let i = 0; i < cycles; i++) {
         await action(motor, 'fullscreen').click();
         await page.waitForFunction(() => document.fullscreenElement !== null);
         assert.equal(await tile(motor).locator('.ptz-controls').isVisible(), false);
-        assert.equal(await tile(motor).locator('video').evaluate((video, original) => video === original, player), true);
+        assert.equal(await tile(motor).locator('.video-layer video').evaluate((video, original) => video === original, player), true);
         await action(motor, 'fullscreen').click();
         await page.waitForFunction(() => document.fullscreenElement === null);
-        assert.equal(await tile(motor).locator('video').evaluate((video, original) => video === original, player), true);
+        assert.equal(await tile(motor).locator('.video-layer video').evaluate((video, original) => video === original, player), true);
       }
       assert.equal(streamConnections, before);
       await page.locator('#stop-all').click();
@@ -172,7 +172,7 @@ async function consumerCounts(names) {
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.locator('#columns').selectOption('auto');
     await Promise.all([0, 1].map(async index => {
-      const previousTime = await tile(index).locator('video').evaluate(video => video.currentTime);
+      const previousTime = await tile(index).locator('.video-layer video').evaluate(video => video.currentTime);
       await page.waitForFunction(({ id, previousTime }) => {
         const video = document.querySelector('.camera-card[data-id="' + id + '"] video');
         return video?.currentTime > previousTime + 0.1;
@@ -194,15 +194,15 @@ async function consumerCounts(names) {
     await waitFor(async () => (await consumerCounts(names))[1] === baseline[1] + (sibling ? 0 : 1));
     await page.locator('#leave-focus').click();
     await waitVideo(1);
-    assert.equal(await tile(0).locator('video').count(), 0);
+    assert.equal(await tile(0).locator('.video-layer video').count(), 0);
     await action(0, 'play').click();
     await waitVideo(0);
     await waitFor(bothAreConnected);
     await action(0, 'sound').click();
-    assert.equal(await tile(0).locator('video').evaluate(video => video.muted), false);
+    assert.equal(await tile(0).locator('.video-layer video').evaluate(video => video.muted), false);
     await action(1, 'sound').click();
-    assert.equal(await tile(0).locator('video').evaluate(video => video.muted), true);
-    assert.equal(await tile(1).locator('video').evaluate(video => video.muted), false);
+    assert.equal(await tile(0).locator('.video-layer video').evaluate(video => video.muted), true);
+    assert.equal(await tile(1).locator('.video-layer video').evaluate(video => video.muted), false);
     const connectionsBeforeFullscreen = streamConnections;
     const screen = tile(0).locator('.tile-screen');
     const enterCursor = await screen.evaluate(node => getComputedStyle(node).cursor);

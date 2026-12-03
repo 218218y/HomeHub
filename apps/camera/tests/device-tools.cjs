@@ -45,14 +45,20 @@ const motorCamera = Number(process.env.CAMERA_MOTOR_TEST || 0);
       await route.fulfill({ json: { sent: true } });
     });
     if (!archiveCamera) {
-      await page.route(/\/archive\?/, async route => route.fulfill({ json: {
-        timeZone: 'Asia/Jerusalem', days: ['2026-11-24', '2026-11-23'], eventDays: ['2026-11-24', '2026-11-23'],
-        date: new URL(route.request().url()).searchParams.get('date') || '2026-11-24',
-        clips: ['05:12', '05:14', '05:16'].map((time, i) => ({
-          start: Date.parse((new URL(route.request().url()).searchParams.get('date') || '2026-11-24') + 'T' + time + ':00+02:00') / 1000,
-          duration: 60, event: i !== 1,
-        })),
-      } }));
+      await page.route(/\/archive\?/, route => {
+        const params = new URL(route.request().url()).searchParams;
+        const at = Number(params.get('at'));
+        const date = params.get('date') ?? (at
+          ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date(at * 1000))
+          : '2026-11-24');
+        const clips = ['05:12', '05:14', '05:16'].map((time, i) => ({
+          start: Date.parse(date + 'T' + time + ':00+02:00') / 1000, duration: 60, event: i !== 1,
+        }));
+        return route.fulfill({ json: {
+          timeZone: 'Asia/Jerusalem', date, days: ['2026-11-24', '2026-11-23'], eventDays: ['2026-11-24', '2026-11-23'],
+          clips, match: clips.find(clip => clip.start <= at && at < clip.start + clip.duration) ?? null,
+        } });
+      });
       await page.route(/\/archive\/\d+(?:\?|$)/, async route => route.fulfill({ status: 409, json: { error: 'cameraInUse' } }));
     }
 
@@ -66,7 +72,7 @@ const motorCamera = Number(process.env.CAMERA_MOTOR_TEST || 0);
     await tile(motor.id).locator('.ptz-controls').waitFor();
     await tile(motor.id).locator('[data-direction="up"]:enabled').waitFor({ timeout: 22000 });
     if (motorCamera) {
-      const video = tile(motor.id).locator('video');
+      const video = tile(motor.id).locator('.video-layer video');
       await page.waitForFunction(() => document.querySelector('.is-focused video')?.currentTime > 0.25, null, { timeout: 22000 });
       const element = await video.elementHandle();
       const count = await element.evaluate(el => el.getVideoPlaybackQuality().totalVideoFrames);
@@ -102,7 +108,7 @@ const motorCamera = Number(process.env.CAMERA_MOTOR_TEST || 0);
       document.querySelector('.camera-card[data-id="' + id + '"]')?.dataset.state === 'live',
     archive.id, { timeout: 25000 });
     const liveMs = Date.now() - liveStarted;
-    const liveVideo = archiveCamera && await tile(archive.id).locator('video').elementHandle();
+    const liveVideo = archiveCamera && await tile(archive.id).locator('.video-layer video').elementHandle();
     const catalogStarted = Date.now();
     await tile(archive.id).locator('[data-action="archive"]').click();
     const dialog = page.getByRole('dialog');
@@ -118,7 +124,7 @@ const motorCamera = Number(process.env.CAMERA_MOTOR_TEST || 0);
       return Math.abs(bounds.width - innerWidth) < 1 && Math.abs(bounds.height - innerHeight) < 1;
     }), true);
     await assertViewport();
-    assert.equal(await dialog.locator('.day-rail-header .archive-download').count(), 1);
+    assert.equal(await dialog.locator('.archive-day-rail + .archive-export .archive-download').count(), 1);
     assert.equal(await dialog.locator('.day-rail-header .day-rail-clock').count(), 1);
     assert.equal(await dialog.locator('.day-rail-footer, .day-rail-help').count(), 0);
     await archiveScreen.dblclick({ position: { x: 80, y: 70 } });
@@ -153,6 +159,7 @@ const motorCamera = Number(process.env.CAMERA_MOTOR_TEST || 0);
       await dialog.locator('.archive-older').click();
       const clipStarted = Date.now();
       await dialog.locator('.archive-list button').nth(3).click();
+      await dialog.locator('.archive-clip-play').click();
       await page.waitForFunction(() => {
         const video = document.querySelector('.archive-screen video');
         return video.videoWidth > 0 && video.currentTime > 1;
@@ -174,6 +181,7 @@ const motorCamera = Number(process.env.CAMERA_MOTOR_TEST || 0);
       const start = await last.getAttribute('data-start');
       const requested = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/archive/' + start));
       await last.click();
+      await dialog.locator('.archive-clip-play').click();
       assert.equal((await requested).status(), 200);
       await page.waitForFunction(() => document.querySelector('.archive-screen video').currentTime > 1,
         null, { timeout: 25000 });
@@ -185,6 +193,7 @@ const motorCamera = Number(process.env.CAMERA_MOTOR_TEST || 0);
       await dialog.locator('.archive-events').click();
       assert.equal(await dialog.locator('.archive-list li').count(), 2);
       await dialog.locator('.archive-list button').first().click();
+      await dialog.locator('.archive-clip-play').click();
       await dialog.getByText('המצלמה פתוחה במקום נוסף. השהו אותה שם ונסו שוב.').waitFor();
       await dialog.locator('.archive-event-older').click();
       await dialog.getByText('המצלמה פתוחה במקום נוסף. השהו אותה שם ונסו שוב.').waitFor();
