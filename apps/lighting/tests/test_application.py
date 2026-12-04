@@ -3,6 +3,7 @@ import os
 import re
 import tempfile
 import unittest
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic, time
@@ -46,7 +47,8 @@ class Application(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.app = create_app(data=Path(directory) / "lighting.sqlite3",
-                              web_directory=Path(os.environ.get("HOMEHUB_TEST_WEB", STATIC)))
+                              web_directory=Path(os.environ.get("HOMEHUB_TEST_WEB", STATIC)),
+                              hardware_guard=nullcontext)
 
         async def idle(controller, beat):
             beat()

@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 import lan
 from application import add_controls, service_lifespan
 from control import Controller
+from hardware_ownership import hold_hardware
 
 PORT = 38734
 VERSION = "0.2.1"
@@ -35,10 +36,12 @@ class Scan(BaseModel):
     address: str | None = Field(default=None, max_length=15)
 
 
-def create_app(port=PORT, data=None, *, preflight=False, web_directory=STATIC, cookie=COOKIE, controller_factory=Controller):
+def create_app(port=PORT, data=None, *, preflight=False, web_directory=STATIC, cookie=COOKIE,
+               controller_factory=Controller, hardware_guard=hold_hardware):
     data = data or Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "YeelightDiagnostics" / "lighting.sqlite3"
     app = FastAPI(title="Local Lighting", docs_url=None, redoc_url=None, openapi_url=None,
-                  lifespan=service_lifespan(data, preflight=preflight, controller_factory=controller_factory))
+                  lifespan=service_lifespan(data, preflight=preflight, controller_factory=controller_factory,
+                                            hardware_guard=hardware_guard))
     host = f"127.0.0.1:{port}"
     origin = "http://" + host
     session = secrets.token_urlsafe(32)
@@ -134,14 +137,15 @@ def create_app(port=PORT, data=None, *, preflight=False, web_directory=STATIC, c
 
 
 async def diagnostic(args):
-    if not args.verify_brightness:
-        return await lan.diagnose(args.ip)
-    devices, _, _ = await lan.discover(args.ip)
-    device = devices.get(args.verify_brightness.lower())
-    if not device:
-        raise ValueError("המזהה לא זוהה בתשובת UDP עדכנית. לא נשלחה פקודת שינוי.")
-    return {"id": device.id, "ip": device.ip, "model": device.model,
-            "brightness_test": await lan.test_brightness(device)}
+    with hold_hardware():
+        if not args.verify_brightness:
+            return await lan.diagnose(args.ip)
+        devices, _, _ = await lan.discover(args.ip)
+        device = devices.get(args.verify_brightness.lower())
+        if not device:
+            raise ValueError("המזהה לא זוהה בתשובת UDP עדכנית. לא נשלחה פקודת שינוי.")
+        return {"id": device.id, "ip": device.ip, "model": device.model,
+                "brightness_test": await lan.test_brightness(device)}
 
 
 def main():

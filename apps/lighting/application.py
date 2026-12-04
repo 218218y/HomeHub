@@ -1,7 +1,7 @@
 import asyncio
 import hmac
 import msvcrt
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, nullcontext, suppress
 from time import time
 from uuid import uuid4
 
@@ -31,37 +31,42 @@ class NativeTimer(Model):
     minutes: int | None = Field(default=None, strict=True, ge=1, le=60)
 
 
-def service_lifespan(data, *, preflight=False, controller_factory=Controller):
+def service_lifespan(data, *, preflight=False, controller_factory=Controller, hardware_guard):
     @asynccontextmanager
     async def lifespan(app):
         data.parent.mkdir(parents=True, exist_ok=True)
-        with data.with_suffix(data.suffix + ".lock").open("a+b") as lock:
+        ownership = nullcontext() if preflight else hardware_guard()
+        with ownership, data.with_suffix(data.suffix + ".lock").open("a+b") as lock:
             lock.seek(0)
             msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
             store = Store(data)
-            controller = controller_factory(store)
-            app.state.store = store
-            app.state.controller = controller
-            engine = Scheduler(store, controller, actions_conflict,
-                               is_shutdown=lambda action: action.keys() <= OFF.keys() | {"transition_ms"} and
-                               all(action.get(key) is value for key, value in OFF.items()),
-                               resolve_action=controller.resolve_action)
-            app.state.workers = [] if preflight else [
-                Worker("scheduler", engine.run, 5, controller.changed),
-                Worker("device_monitor", controller.loop, 45, controller.changed),
-            ]
+            app.state.workers = []
             try:
+                controller = controller_factory(store)
+                app.state.store = store
+                app.state.controller = controller
+                if not preflight:
+                    engine = Scheduler(store, controller, actions_conflict,
+                                       is_shutdown=lambda action: action.keys() <= OFF.keys() | {"transition_ms"} and
+                                       all(action.get(key) is value for key, value in OFF.items()),
+                                       resolve_action=controller.resolve_action)
+                    app.state.workers.append(Worker("scheduler", engine.run, 5, controller.changed))
+                    app.state.workers.append(Worker("device_monitor", controller.loop, 45, controller.changed))
                 yield
             finally:
-                cleanup = getattr(app.state, "restore_preview", None)
-                if cleanup:
-                    with suppress(TimeoutError):
-                        async with asyncio.timeout(3):
-                            await cleanup()
-                for worker in app.state.workers:
-                    worker.task.cancel()
-                await asyncio.gather(*(worker.task for worker in app.state.workers), return_exceptions=True)
-                store.db.close()
+                try:
+                    cleanup = getattr(app.state, "restore_preview", None)
+                    if cleanup:
+                        with suppress(TimeoutError):
+                            async with asyncio.timeout(3):
+                                await cleanup()
+                finally:
+                    for worker in app.state.workers:
+                        worker.task.cancel()
+                    try:
+                        await asyncio.gather(*(worker.task for worker in app.state.workers), return_exceptions=True)
+                    finally:
+                        store.db.close()
     return lifespan
 
 

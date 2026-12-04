@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import socket
 import sys
+from contextlib import nullcontext
 from threading import Thread
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -59,7 +60,7 @@ async def main():
     secret = os.environ.pop("HOMEHUB_DEV_PROXY_KEY").encode()
     cookie = f"homehub_dev_lighting_{public_port}"
     app = create_app(public_port, data, web_directory=web, cookie=cookie,
-                     controller_factory=lambda store: Controller(store, transport=Transport()))
+                     controller_factory=lambda store: Controller(store, transport=Transport()), hardware_guard=nullcontext)
 
     async def protected(scope, receive, send):
         if scope["type"] != "lifespan":
