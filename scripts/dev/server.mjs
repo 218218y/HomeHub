@@ -44,7 +44,7 @@ function staticFile(c, path, sharedDirectory) {
   if (c.id === 'hub' && ['style.css','manage.css','camera-browser-state.js'].includes(name)) return join(c.source, name);
   return null;
 }
-export async function startComponent(c, selected, map = components, { sharedDirectory = ui, sandbox } = {}) {
+export async function startComponent(c, selected, map = components, { sharedDirectory = ui, sandbox, register } = {}) {
   const fixture = createFixtures(c.id, selected, map);
   const hub = map.hub;
   const nonce = randomBytes(18).toString('base64');
@@ -111,7 +111,9 @@ export async function startComponent(c, selected, map = components, { sharedDire
             if (req.method !== 'GET' && result.status < 300 && fixture.eventSnapshot()) events.send();
             return;
           }
-          if (c.id === 'camera' && ['/assets/runtime.js','/runtime.js'].includes(path)) return send(res,200,`export const mount = ''; export const home = ${JSON.stringify(hub.origin)};`,'text/javascript');
+          if (c.id === 'camera' && ['/assets/runtime.js','/runtime.js'].includes(path)) {
+            return send(res,200,`export const mount = ''; export const home = ${JSON.stringify(hub.origin)}; export const nativeArchive = null;`,'text/javascript');
+          }
           const file = staticFile(c, path, sharedDirectory);
           if (file && ['GET','HEAD'].includes(req.method)) return send(res,200,req.method === 'HEAD' ? '' : await readFile(file),types[file.split('.').at(-1)]);
           if (c.id === 'hub' && ['/','/manage','/manage/','/manage.html','/camera-browser-state'].includes(path)) {
@@ -161,7 +163,12 @@ export async function startComponent(c, selected, map = components, { sharedDire
       watch:{ awaitWriteFinish:{ stabilityThreshold:120, pollInterval:30 } },
       fs:{ strict:true, allow:[c.source,sharedDirectory,...(c.id === 'camera' ? [cameraPublic] : []),join(root,'node_modules'),join(packageRoot,'node_modules'),join(root,'config/apps.json'), ...(c.id === 'dreame' ? [join(packageRoot,'packages')] : [])] } },
   });
+  const resource = { async close() { events?.close(); await server.close(); } };
+  register?.(resource);
   try { await server.listen(); }
-  catch (error) { events?.close(); await server.close(); throw error; }
-  return { async close() { events?.close(); await server.close(); } };
+  catch (error) {
+    if (!register) await resource.close();
+    throw error;
+  }
+  return resource;
 }

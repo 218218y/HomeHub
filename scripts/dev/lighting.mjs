@@ -16,7 +16,7 @@ export function sandboxApi(path) {
   return path === '/health' || path === '/api/events' || path.startsWith('/api/lighting/');
 }
 
-export async function startLightingSandbox(component, python, { workspace = root, profile = 'lighting-' + component.port } = {}) {
+export async function startLightingSandbox(component, python, { workspace = root, profile = 'lighting-' + component.port, register } = {}) {
   const source = join(workspace, 'apps/lighting');
   const shared = join(workspace, 'shared/python/local_home/local_home');
   const entry = join(workspace, 'scripts/dev/lighting_sandbox.py');
@@ -133,14 +133,16 @@ export async function startLightingSandbox(component, python, { workspace = root
   }
 
   async function close() {
-    if (closed) return;
-    closed = true;
-    clearTimeout(timer);
-    for (const watcher of watchers) watcher.close();
+    if (!closed) {
+      closed = true;
+      clearTimeout(timer);
+      for (const watcher of watchers) watcher.close();
+    }
     await rebuild;
     await saving?.catch(() => {});
     await stopChild();
   }
+  register?.({ close });
   try {
     await launch();
     phase = 'ready';
@@ -148,11 +150,19 @@ export async function startLightingSandbox(component, python, { workspace = root
       const watcher = watch(directory, { recursive }, (_event, file) => {
         if (file?.endsWith('.py') && (directory !== join(workspace, 'scripts/dev') || file === 'lighting_sandbox.py')) schedule();
       });
-      watcher.on('error', error => { console.error(error.message); phase = 'error'; reason = 'Lighting Sandbox source watcher failed.'; });
+      watcher.on('error', error => {
+        console.error(error.message);
+        phase = 'error';
+        reason = 'Lighting Sandbox source watcher failed.';
+        void close().catch(error => {
+          phase = 'recovery-required';
+          console.error(error);
+        });
+      });
       watchers.push(watcher);
     }
   } catch (error) {
-    await close();
+    if (!register) await close();
     throw error;
   }
 
