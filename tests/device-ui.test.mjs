@@ -572,6 +572,10 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   assert.equal(await touchOverlay.isVisible(), false);
   await touchFullscreen.locator('.archive-timeline-trigger').tap();
   await touchOverlay.waitFor();
+  assert.equal(await touchOverlay.evaluate(panel => {
+    const { left, right, bottom } = panel.getBoundingClientRect();
+    return left === 0 && right === innerWidth && bottom === innerHeight;
+  }), true);
   await touchScreen.tap({ position: { x: 90, y: 80 } });
   await touchOverlay.waitFor({ state: 'hidden' });
   await touchFullscreen.locator('[data-action=fullscreen]').tap();

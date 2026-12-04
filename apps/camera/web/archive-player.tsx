@@ -88,9 +88,7 @@ export function ArchiveOverlay({ review = false, embedded = false }: { review?: 
     <p className="archive-navigation-status" id={review ? "review-message" : undefined} role="status"></p>
     <button type="button" className="button archive-gap-next" hidden>המשך להקלטה הבאה</button>
   </div>
-  <button type="button" className="archive-timeline-trigger" aria-expanded="false" hidden>
-    <span><svg aria-hidden="true"><use href="/assets/icons.svg#calendar" /></svg>ציר הקלטות</span>
-  </button></>;
+  <button type="button" className="archive-timeline-trigger" aria-label="ציר הקלטות" aria-expanded="false" hidden /></>;
 }
 
 export function ArchivePlayer({ review = false }: { review?: boolean }) {

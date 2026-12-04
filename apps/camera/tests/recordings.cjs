@@ -137,8 +137,15 @@ async function startFixture() {
     await page.getByRole('button', { name: 'מסך מלא', exact: true }).click();
     const fullscreenRail = page.locator('.viewer-fullscreen .archive-day-rail');
     assert.equal(await fullscreenRail.isVisible(), false);
-    await page.locator('.viewer-fullscreen .archive-timeline-trigger').click();
+    const timelineHandle = page.locator('.viewer-fullscreen .archive-timeline-trigger');
+    assert.equal((await timelineHandle.textContent()).trim(), '');
+    assert.equal(await timelineHandle.getAttribute('aria-label'), 'ציר הקלטות');
+    await timelineHandle.click();
     await fullscreenRail.waitFor();
+    assert.equal(await page.locator('.viewer-fullscreen .archive-overlay').evaluate(panel => {
+      const { left, right, bottom } = panel.getBoundingClientRect();
+      return left === 0 && right === innerWidth && bottom === innerHeight;
+    }), true);
     assert.equal(await page.locator('.archive-export').isVisible(), false);
     assert.equal(await page.locator('.archive-screen video').evaluate((video, original) => video === original, originalVideo), true);
     await page.getByRole('button', { name: 'צא ממסך מלא' }).click();
@@ -537,9 +544,16 @@ async function exerciseContinuous(browser) {
     assert.equal(await dock.isVisible(), false);
     await trigger.hover();
     await dock.waitFor();
+    await dock.locator('.day-rail-track').waitFor();
     const soundBounds = await sound.boundingBox();
     const dockBounds = await dock.boundingBox();
     assert.ok(soundBounds.y + soundBounds.height <= dockBounds.y, 'sound stays above the overlay');
+    assert.equal(await dock.evaluate(panel => {
+      const bounds = panel.getBoundingClientRect();
+      const track = panel.querySelector('.day-rail-track').getBoundingClientRect();
+      return bounds.left === 0 && bounds.right === innerWidth && bounds.bottom === innerHeight &&
+        track.left === bounds.left && track.right === bounds.right;
+    }), true, 'the dock and the timeline track span the bottom edge');
     await page.mouse.move(soundBounds.x + soundBounds.width / 2, soundBounds.y + soundBounds.height / 2);
     await dock.waitFor({ state: 'hidden' });
     await trigger.click();
