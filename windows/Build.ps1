@@ -16,7 +16,7 @@ foreach ($app in $entries.GetEnumerator()) {
     $registry = Join-Path (Split-Path -Parent $PSScriptRoot) 'config/apps.json'
     $options += "/resource:$registry,HomeHub.Registry,private"
     if ($app.Name -ne 'JobHost') { $options += "/win32icon:$icon" }
-    $sources = @($source)
+    $sources = @($source, (Join-Path $PSScriptRoot "WindowsProcess.cs"))
     if ($SetupPayload) {
         $payloadPath = (Resolve-Path -LiteralPath $SetupPayload).Path
         $options += '/reference:System.IO.Compression.dll','/reference:System.IO.Compression.FileSystem.dll',"/resource:$payloadPath,HomeHub.Payload,private"

@@ -3,7 +3,6 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createServer, normalizePath } from 'vite';
 import react from '@vitejs/plugin-react';
-import { sandboxApi } from './lighting.mjs';
 import { viteCache } from './control.mjs';
 import { components, root } from './config.mjs';
 import { createFixtures } from './fixtures.mjs';
@@ -44,8 +43,8 @@ function staticFile(c, path, sharedDirectory) {
   if (c.id === 'hub' && ['style.css','manage.css','camera-browser-state.js'].includes(name)) return join(c.source, name);
   return null;
 }
-export async function startComponent(c, selected, map = components, { sharedDirectory = ui, sandbox } = {}) {
-  const fixture = createFixtures(c.id, selected, map);
+export async function startComponent(c, selected, map = components, { sharedDirectory = ui, sandbox, register, reportStatus } = {}) {
+  const fixture = sandbox ? null : createFixtures(c.id, selected, map, reportStatus);
   const hub = map.hub;
   const nonce = randomBytes(18).toString('base64');
   const csp = ["default-src 'none'", "script-src 'self' 'nonce-" + nonce + "'", "style-src 'self' 'unsafe-inline'",
@@ -97,13 +96,10 @@ export async function startComponent(c, selected, map = components, { sharedDire
             res.setHeader('Set-Cookie', cookie);
             return next();
           }
-          if (sandbox && sandboxApi(path)) {
-            if ((path === '/health' || path === '/api/events') && url.search) return send(res,404,{detail:'notFound'});
-            return next();
-          }
-          if (path === '/api/events' && c.id === 'switcher' && req.method === 'GET') return events.sse(req,res);
-          if (sandbox && path.startsWith('/api/')) return send(res,404,{detail:'notFound'});
-          if (path.startsWith('/api/') || path === '/health' || path === '/health/homehub' || path === '/stream') {
+          if (sandbox?.accepts(req.url)) return next();
+          if (path === '/api' || path.startsWith('/api/') || path === '/health' || path.startsWith('/health/') || path === '/stream') {
+            if (!fixture) return send(res,404,{detail:'notFound'});
+            if (path === '/api/events' && c.id === 'switcher' && req.method === 'GET') return events.sse(req,res);
             let body;
             try { body = await jsonBody(req); } catch { return send(res,400,{detail:'invalidInput'}); }
             const result = fixture.handle(req.method,url,body);
@@ -111,7 +107,9 @@ export async function startComponent(c, selected, map = components, { sharedDire
             if (req.method !== 'GET' && result.status < 300 && fixture.eventSnapshot()) events.send();
             return;
           }
-          if (c.id === 'camera' && ['/assets/runtime.js','/runtime.js'].includes(path)) return send(res,200,`export const mount = ''; export const home = ${JSON.stringify(hub.origin)};`,'text/javascript');
+          if (c.id === 'camera' && ['/assets/runtime.js','/runtime.js'].includes(path)) {
+            return send(res,200,`export const mount = ''; export const home = ${JSON.stringify(hub.origin)}; export const nativeArchive = null;`,'text/javascript');
+          }
           const file = staticFile(c, path, sharedDirectory);
           if (file && ['GET','HEAD'].includes(req.method)) return send(res,200,req.method === 'HEAD' ? '' : await readFile(file),types[file.split('.').at(-1)]);
           if (c.id === 'hub' && ['/','/manage','/manage/','/manage.html','/camera-browser-state'].includes(path)) {
@@ -131,7 +129,7 @@ export async function startComponent(c, selected, map = components, { sharedDire
             const { renderPage } = await server.ssrLoadModule('/shell.tsx');
             const live = !path.includes('recordings');
             let html = renderPage(live ? 'cameras' : 'recordings').replace('/assets/camera-shell.js','/client.tsx');
-            if (live) {
+            if (live && fixture) {
               const { body } = fixture.handle('GET', new URL('/api/cameras', c.origin));
               html = catalogShell(html, { cameras: new Map(body.cameras.map(row => [row.id, row])) },
                 new Map(body.cameras.map(({ layoutId, alias, room }) => [layoutId, { alias, room }])));
@@ -161,7 +159,12 @@ export async function startComponent(c, selected, map = components, { sharedDire
       watch:{ awaitWriteFinish:{ stabilityThreshold:120, pollInterval:30 } },
       fs:{ strict:true, allow:[c.source,sharedDirectory,...(c.id === 'camera' ? [cameraPublic] : []),join(root,'node_modules'),join(packageRoot,'node_modules'),join(root,'config/apps.json'), ...(c.id === 'dreame' ? [join(packageRoot,'packages')] : [])] } },
   });
+  const resource = { async close() { events?.close(); await server.close(); } };
+  register?.(resource);
   try { await server.listen(); }
-  catch (error) { events?.close(); await server.close(); throw error; }
-  return { async close() { events?.close(); await server.close(); } };
+  catch (error) {
+    if (!register) await resource.close();
+    throw error;
+  }
+  return resource;
 }

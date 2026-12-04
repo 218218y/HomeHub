@@ -1,8 +1,9 @@
-const broker = 'http://127.0.0.1:40945';
-
-export function bindNativeArchive(root, { selection, beforeOpen }) {
+export function bindNativeArchive(root, { selection, beforeOpen, endpoint }) {
   const panel = root.querySelector('.archive-native-option');
-  if (!panel || location.origin !== 'http://127.0.0.1:38737') {
+  const broker = endpoint?.broker;
+  const port = Number(/^http:\/\/127\.0\.0\.1:([1-9]\d{3,4})$/.exec(broker ?? '')?.[1]);
+  if (!panel || endpoint?.origin !== location.origin || !Number.isInteger(port) ||
+      port < 1024 || port > 65535 || broker === location.origin) {
     return { active: () => false, enable() {}, close() {} };
   }
   const pair = panel.querySelector('.archive-native-pair');

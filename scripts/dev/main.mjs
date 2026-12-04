@@ -7,9 +7,17 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { describeComponents, descriptorPath, parseStartArgs, productionPorts, registryPath, root, workspaceKey } from './config.mjs';
+import { ownedResources } from './resources.mjs';
 
 const args = process.argv.slice(2);
 const command = args[0]?.toLowerCase();
+// Windows PowerShell 5.1 decodes native stdout using the active console code page.
+// Keep this machine-readable channel ASCII while preserving Unicode in JSON.
+function launcherJson(value) {
+  console.log(JSON.stringify(value).replace(/[^\x00-\x7f]/g, char =>
+    '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0')));
+}
+
 if (command === 'python-home') {
   const [version, executable] = args.slice(1);
   if (!/^3\.14\.\d+$/.test(version ?? '') || !executable) throw new Error('Lighting Sandbox requires Python 3.14.');
@@ -17,17 +25,17 @@ if (command === 'python-home') {
   const hash = createHash('sha256').update(JSON.stringify([version, executable, process.platform, process.arch]))
     .update(await readFile(join(root, 'apps/lighting/requirements.txt')))
     .update(await readFile(join(root, 'shared/python/local_home/pyproject.toml'))).digest('hex');
-  console.log(await sandboxDirectory('python-' + hash.slice(0, 24)));
+  launcherJson({ directory: await sandboxDirectory('python-' + hash.slice(0, 24)) });
 } else if (command === 'plan') {
   const { selected, offset, mode } = parseStartArgs(args.slice(1));
   const map = describeComponents(undefined, { offset, installedPorts: productionPorts() });
-  console.log(JSON.stringify({ packages: [...new Set(selected.map(id => map[id].packageRoot))], mode }));
+  launcherJson({ packages: [...new Set(selected.map(id => map[id].packageRoot))], mode });
 } else if (command === 'doctor') {
   const { selected, offset, mode } = parseStartArgs(args.slice(1));
   const map = describeComponents(undefined, { offset, installedPorts: productionPorts() });
   const { runControl } = await import('./control.mjs');
   const active = await runControl('status');
-  const owned = new Set(active?.components.flatMap(component => [component.phase === 'ready' ? component.port : null,
+  const owned = new Set(active?.components?.flatMap(component => [component.phase === 'ready' ? component.port : null,
     component.backend?.phase === 'ready' ? component.backend.port : null]) ?? []);
   console.log('Node ' + process.version + ' · ' + root);
   for (const id of selected) {
@@ -61,6 +69,7 @@ if (command === 'python-home') {
   if (command === 'status') {
     if (args.includes('--json')) console.log(JSON.stringify(result ?? { phase: 'stopped' }));
     else if (!result) console.log('No active DEV session for this workspace.');
+    else if (result.reason === 'controlUnavailable') console.log('DEV recovery required. Use Dev.cmd recover to check the recorded ports.');
     else {
       console.log(`HomeHub DEV ${result.mode.toUpperCase()} ${result.phase} (PID ${result.pid})`);
       for (const c of result.components) console.log(`${c.id.padEnd(9)} ${c.mode.padEnd(8)} ${(c.backend?.phase ?? c.phase).padEnd(10)} ${c.url}`);
@@ -81,7 +90,7 @@ if (command === 'python-home') {
   const { selected, offset, mode, noBrowser } = parseStartArgs(args);
   const map = describeComponents(undefined, { offset, installedPorts: productionPorts() });
   const { openControl } = await import('./control.mjs');
-  const ready = new Map();
+  const resources = ownedResources();
   let sandbox;
   let phase = 'starting', startup, shutdown;
   const started = new Date(Date.now() - process.uptime() * 1000).toISOString();
@@ -90,30 +99,44 @@ if (command === 'python-home') {
     catch { return null; }
   };
   const revision = git('rev-parse', 'HEAD'), changes = git('status', '--porcelain');
-  const status = () => ({ schema: 1, sessionId: control.id, workspace: root, workspaceKey, mode, phase,
-    pid: process.pid, started, executable: process.execPath, owner: userInfo().username, revision, dirty: changes === null ? null : Boolean(changes),
-    components: selected.map(id => ({ id, port: map[id].port, url: map[id].origin + map[id].page, mode: id === 'lighting' && mode === 'sandbox' ? 'sandbox' : 'mock',
-      phase: ready.has(id) ? 'ready' : phase, ...(id === 'lighting' && sandbox ? { backend: sandbox.snapshot() } : {}) })) });
+  const listening = new Set();
+  const status = () => {
+    const backend = sandbox?.snapshot();
+    const unavailable = phase === 'ready' && backend && backend.phase !== 'ready';
+    return { schema: 1, sessionId: control.id, workspace: root, workspaceKey, mode, phase: unavailable ? 'degraded' : phase,
+      pid: process.pid, started, executable: process.execPath, owner: userInfo().username, revision, dirty: changes === null ? null : Boolean(changes),
+      ...(phase === 'recovery-required' && { pending: resources.pending() }),
+      components: selected.map(id => ({
+        id, port: map[id].port, url: map[id].origin + map[id].page, mode: id === 'lighting' && mode === 'sandbox' ? 'sandbox' : 'mock',
+        phase: phase === 'stopping' || phase === 'recovery-required' ? phase :
+          id === 'lighting' && unavailable ? backend.phase : listening.has(id) ? 'ready' : phase,
+        ...(id === 'lighting' && backend ? { backend } : {}),
+      })),
+    };
+  };
   async function stop() {
+    if (phase === 'stopped') return { sessionId: control.id, phase };
     if (!shutdown) {
       phase = 'stopping';
       shutdown = (async () => {
-        await startup.catch(() => {});
-        const resources = [...ready.values(), ...(sandbox ? [sandbox] : [])];
-        const results = await Promise.allSettled(resources.map(resource => resource.close()));
-        ready.clear();
-        const failures = results.filter(result => result.status === 'rejected');
-        if (failures.length) throw new AggregateError(failures.map(result => result.reason), 'DEV listeners failed to close.');
+        await startup?.catch(() => {});
+        await resources.close();
         phase = 'stopped';
         return { sessionId: control.id, phase };
-      })();
+      })().catch(error => {
+        phase = 'recovery-required';
+        throw error;
+      }).finally(() => { shutdown = undefined; });
     }
     return shutdown;
   }
   const control = await openControl({
     status,
+    ports: selected.flatMap(id => [map[id].port, ...(mode === 'sandbox' && map[id].backendPort ? [map[id].backendPort] : [])]),
     async stop() {
-      try { return await stop(); } finally { setImmediate(onStop); }
+      const result = await stop();
+      setImmediate(onStop);
+      return result;
     },
     snapshot() {
       if (!sandbox || phase !== 'ready') throw new Error('Start Lighting Sandbox before making a snapshot.');
@@ -122,12 +145,17 @@ if (command === 'python-home') {
   });
   let finished;
   const finish = () => finished ??= (async () => {
-    try { await stop(); } finally { for (const path of inputs) unwatchFile(path, registryChanged); await control.close(); }
-  })().catch(error => { console.error(error); process.exitCode = 1; });
+    for (const path of inputs) unwatchFile(path, registryChanged);
+    await stop();
+    await control.close();
+  })().catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+  }).finally(() => { finished = undefined; });
   // Start shutdown after the authenticated stop has scheduled its response.
   const onStop = () => { void finish(); };
-  process.once('SIGINT', onStop);
-  process.once('SIGTERM', onStop);
+  process.on('SIGINT', onStop);
+  process.on('SIGTERM', onStop);
   const inputs = [registryPath, descriptorPath];
   function registryChanged() {
     console.error('The DEV registry changed. Restart Dev.cmd to load the updated configuration.');
@@ -140,10 +168,21 @@ if (command === 'python-home') {
       if (phase === 'stopping') return;
       if (id === 'lighting' && mode === 'sandbox') {
         const { startLightingSandbox } = await import('./lighting.mjs');
-        sandbox = await startLightingSandbox(map[id], process.env.HOMEHUB_DEV_PYTHON);
+        sandbox = await startLightingSandbox(map[id], process.env.HOMEHUB_DEV_PYTHON, {
+          register: resource => resources.add(id + ' backend', resource),
+        });
       }
       if (phase === 'stopping') return;
-      ready.set(id, await startComponent(map[id], selected, map, { sandbox: id === 'lighting' ? sandbox : undefined }));
+      await startComponent(map[id], selected, map, {
+        sandbox: id === 'lighting' ? sandbox : undefined,
+        register: resource => resources.add(id + ' frontend', resource),
+        reportStatus(component) {
+          if (phase === 'stopping' || phase === 'recovery-required') return 'degraded';
+          if (!listening.has(component)) return 'starting';
+          return component === 'lighting' && sandbox && sandbox.snapshot().phase !== 'ready' ? 'degraded' : 'ready';
+        },
+      });
+      listening.add(id);
       console.log(`${id.padEnd(9)} ${map[id].origin + map[id].page}`);
     }
     if (phase === 'stopping') return;

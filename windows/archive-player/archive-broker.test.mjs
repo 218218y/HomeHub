@@ -1,7 +1,50 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
-import { archiveBroker, cameraOrigin } from './archive-broker.mjs';
+import { archiveBroker, cameraOrigin, companionEndpoints } from './archive-broker.mjs';
+
+test('an isolated native player needs both ports and never inherits either production endpoint', () => {
+  assert.deepEqual(companionEndpoints(), { origin: cameraOrigin, cameraPort: 38737, brokerPort: 40945 });
+  assert.deepEqual(companionEndpoints('43537', '43545'), { origin: 'http://127.0.0.1:43537', cameraPort: 43537, brokerPort: 43545 });
+  for (const args of [['43537'], ['38737', '43545'], ['43537', '40945'], ['43537', '43537'], ['43537', '65536'], ['https://example.test', '43545']]) {
+    assert.throws(() => companionEndpoints(...args), /isolated companion/);
+  }
+});
+
+test('an isolated broker closes its listener and waits for the playback reader to release', async t => {
+  const origin = 'http://127.0.0.1:43537';
+  const secret = 'c'.repeat(48);
+  const launched = Promise.withResolvers();
+  const cancelled = Promise.withResolvers();
+  const released = Promise.withResolvers();
+  const broker = archiveBroker({ origin, secret, allowedCamera: async () => true,
+    async launch({ signal }) {
+      signal.addEventListener('abort', cancelled.resolve, { once: true });
+      launched.resolve();
+      await released.promise;
+      return { reports: [], nativeExit: 0 };
+    },
+  });
+  t.after(async () => { released.resolve(); await broker.stop(); });
+  broker.server.listen(0, '127.0.0.1');
+  await once(broker.server, 'listening');
+  const endpoint = 'http://127.0.0.1:' + broker.server.address().port;
+  const send = from => fetch(endpoint + '/open', {
+    method: 'POST', headers: { Origin: from, 'X-HomeHub-Archive-Pair': secret, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ camera: 'device-' + 'a'.repeat(24), at: 1750000000 }),
+  });
+  assert.equal((await send(cameraOrigin)).status, 403);
+  assert.equal((await send(origin)).status, 202);
+  await launched.promise;
+  let finished = false;
+  const stopping = broker.stop().then(() => { finished = true; });
+  await cancelled.promise;
+  assert.equal(finished, false);
+  await assert.rejects(fetch(endpoint + '/status'));
+  released.resolve();
+  await stopping;
+  assert.equal(finished, true);
+});
 
 test('the broker requires an authenticated local owner and cancels only its selected generation', async () => {
   const secret = 'd'.repeat(48);

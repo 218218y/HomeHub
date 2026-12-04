@@ -2,9 +2,10 @@ import { catalogNotice, checked } from './recording-player.js';
 import { archiveController } from './archive-controller.js';
 import { archiveHours, localInstants, localParts, localSeconds } from './archive-timeline.js';
 import { claimArchive } from './archive-presence.js';
-import { mount } from './runtime.js';
+import * as runtime from './runtime.js';
 import { bindNativeArchive } from './archive-native.js';
 
+const { mount, nativeArchive } = runtime;
 const element = selector => document.querySelector(selector);
 const camera = element('#review-camera');
 const date = element('#review-date');
@@ -51,6 +52,7 @@ const archive = archiveController(element('.review-video'), {
 });
 
 const native = bindNativeArchive(document, {
+  endpoint: nativeArchive,
   selection: () => ({ camera: cameras.get(camera.value)?.layoutId, at: Math.floor(archive.instant ?? instant) }),
   beforeOpen: at => archive.suspendForNative(at),
 });

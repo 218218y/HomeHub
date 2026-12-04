@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
+import { createServer as createProbe } from 'node:net';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { workspaceKey } from './config.mjs';
@@ -32,7 +33,36 @@ const mac = (key, message) => createHmac('sha256', key).update(message).digest('
 const equal = (left, right) => typeof left === 'string' && /^[0-9a-f]{64}$/.test(left) &&
   timingSafeEqual(Buffer.from(left, 'hex'), Buffer.from(right, 'hex'));
 
-export async function openControl({ status, stop, snapshot }) {
+async function readSession() {
+  try {
+    const stat = await lstat(sessionPath);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 8192) throw new Error('Invalid DEV session file.');
+    await privateDirectory();
+    const record = JSON.parse(await readFile(sessionPath, 'utf8'));
+    if (record?.schema !== 1 || !/^[0-9a-f]{32}$/.test(record.id ?? '') || !/^[0-9a-f]{64}$/.test(record.key ?? '') ||
+        (record.ports !== undefined && (!Array.isArray(record.ports) || record.ports.length > 32 ||
+          record.ports.some(port => !Number.isInteger(port) || port < 1024 || port > 65535)))) {
+      throw new Error('Invalid DEV session file.');
+    }
+    return record;
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+// An unresponsive manager does not imply an unused port. Probe only the
+// recorded local listeners and leave unrelated processes alone.
+function assertUnclaimed(port) {
+  return new Promise((resolve, reject) => {
+    const probe = createProbe();
+    probe.once('error', error => reject(new Error('DEV recovery cannot verify release of port ' + port + ' (' + error.code + ').')));
+    probe.listen({ port, host: '127.0.0.1', exclusive: true }, () =>
+      probe.close(error => error ? reject(error) : resolve()));
+  });
+}
+
+export async function openControl({ status, stop, snapshot, ports = [] }) {
   await privateDirectory();
   const key = randomBytes(32).toString('hex');
   const id = randomBytes(16).toString('hex');
@@ -67,7 +97,9 @@ export async function openControl({ status, stop, snapshot }) {
   });
   const temporary = join(directory, 'session-' + id + '.tmp');
   try {
-    await writeFile(temporary, JSON.stringify({ schema: 1, id, key }), { flag: 'wx', mode: 0o600 });
+    const stale = await readSession();
+    for (const port of new Set(stale?.ports)) await assertUnclaimed(port);
+    await writeFile(temporary, JSON.stringify({ schema: 1, id, key, ports }), { flag: 'wx', mode: 0o600 });
     await rename(temporary, sessionPath);
   } catch (error) {
     server.close();
@@ -82,18 +114,8 @@ export async function openControl({ status, stop, snapshot }) {
 }
 
 export async function runControl(action) {
-  let record;
-  try {
-    if (!(await lstat(sessionPath)).isFile()) throw new Error('Invalid DEV session file.');
-    await privateDirectory();
-    record = JSON.parse(await readFile(sessionPath, 'utf8'));
-  } catch (error) {
-    if (error.code === 'ENOENT') return null;
-    throw error;
-  }
-  if (record.schema !== 1 || !/^[0-9a-f]{32}$/.test(record.id ?? '') || !/^[0-9a-f]{64}$/.test(record.key ?? '')) {
-    throw new Error('Invalid DEV session file. Start DEV to replace it under the workspace lock.');
-  }
+  const record = await readSession();
+  if (!record) return null;
   const { key, id } = record;
   const nonce = randomBytes(16).toString('hex');
   const payload = id + action + nonce;
@@ -113,7 +135,11 @@ export async function runControl(action) {
         resolve(result);
       } catch (error) { reject(error); }
     });
-    req.on('error', error => ['ENOENT', 'ECONNREFUSED'].includes(error.code) ? resolve(null) : reject(error));
+    req.on('error', error => {
+      if (!['ENOENT', 'ECONNREFUSED'].includes(error.code)) return reject(error);
+      if (action !== 'status') return reject(new Error('DEV did not respond. Check Dev.cmd status and Dev.cmd recover.'));
+      resolve({ sessionId: id, phase: 'recovery-required', ports: record.ports ?? [], reason: 'controlUnavailable' });
+    });
     req.end();
   });
 }
