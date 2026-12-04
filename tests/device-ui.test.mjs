@@ -558,6 +558,24 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   await touchPage.locator('.camera-drag-preview').waitFor({ state: 'detached' });
   await touchPage.reload();
   assert.equal(await touchCards.nth(1).getAttribute('data-id'), touchId);
+  await firstTouchTile.evaluate(card => { card.requestFullscreen = () => Promise.reject(new Error('Fullscreen blocked')); });
+  await firstTouchTile.locator('.tile-screen').tap({ position: { x: 90, y: 80 } });
+  await firstTouchTile.locator('[data-action=fullscreen]').tap();
+  const touchFullscreen = touchPage.locator('.camera-card.viewer-fullscreen-fallback');
+  await touchFullscreen.waitFor();
+  const touchScreen = touchFullscreen.locator('.tile-screen');
+  assert.equal(await touchScreen.evaluate(screen => {
+    const rect = screen.getBoundingClientRect();
+    return rect.x === 0 && rect.y === 0 && rect.width === innerWidth && rect.height === innerHeight;
+  }), true);
+  const touchOverlay = touchFullscreen.locator('.archive-overlay');
+  assert.equal(await touchOverlay.isVisible(), false);
+  await touchFullscreen.locator('.archive-timeline-trigger').tap();
+  await touchOverlay.waitFor();
+  await touchScreen.tap({ position: { x: 90, y: 80 } });
+  await touchOverlay.waitFor({ state: 'hidden' });
+  await touchFullscreen.locator('[data-action=fullscreen]').tap();
+  await touchFullscreen.waitFor({ state: 'detached' });
   await touchContext.close();
   const page = await browser.newPage({ viewport: { width: 390, height: 840 } });
   page.setDefaultTimeout(8000);
@@ -721,7 +739,7 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   await clickCameraControl(streaming, 'sound');
   assert.equal(await video.evaluate(node => node.muted), true);
   await clickCameraControl(streaming, 'fullscreen');
-  await page.waitForFunction(() => document.fullscreenElement || document.querySelector('#camera-grid').classList.contains('is-focused'));
+  await page.locator('.camera-card.viewer-fullscreen').waitFor();
   await clickCameraControl(streaming, 'fullscreen');
   await clickCameraControl(streaming, 'play');
   await page.waitForFunction(() => window.fixtureSessions.every(session => session.closed));

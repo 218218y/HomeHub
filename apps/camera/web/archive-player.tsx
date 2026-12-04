@@ -26,7 +26,7 @@ export function ArchiveSurface({ review = false, embedded = false }: { review?: 
     <div className="archive-placeholder"><svg aria-hidden="true"><use href={review ? "/assets/icons.svg#sd-card" : "/assets/icons.svg#play"} /></svg><p>{review ? "בחרו תאריך ושעה לצפייה" : "בחרו הקלטה כדי לצפות בה"}</p></div>
     <video playsInline muted preload="none" hidden></video>
     {!embedded && <ArchiveTimePreview />}
-    {!embedded && <button className="icon-button archive-fullscreen" type="button" aria-label="מסך מלא" title="מסך מלא"><svg aria-hidden="true"><use href="/assets/icons.svg#fullscreen" /></svg></button>}
+    {!embedded && <button className="tile-button archive-fullscreen" type="button" aria-label="מסך מלא" title="מסך מלא"><svg aria-hidden="true"><use href="/assets/icons.svg#expand-diagonal" /></svg></button>}
   </div>;
 }
 
@@ -59,7 +59,7 @@ export function ArchiveTimePreview() {
 }
 
 export function ArchiveOverlay({ review = false, embedded = false }: { review?: boolean, embedded?: boolean }) {
-  return <div className="archive-overlay">
+  return <><div className="archive-overlay">
     {embedded && <div className="camera-archive-actions">
       <span className="camera-archive-mode" role="status">חי</span>
       <button type="button" className="button camera-archive-return" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#camera" /></svg>חזרה לשידור חי</button>
@@ -87,7 +87,10 @@ export function ArchiveOverlay({ review = false, embedded = false }: { review?: 
     </details>}
     <p className="archive-navigation-status" id={review ? "review-message" : undefined} role="status"></p>
     <button type="button" className="button archive-gap-next" hidden>המשך להקלטה הבאה</button>
-  </div>;
+  </div>
+  <button type="button" className="archive-timeline-trigger" aria-expanded="false" hidden>
+    <span><svg aria-hidden="true"><use href="/assets/icons.svg#calendar" /></svg>ציר הקלטות</span>
+  </button></>;
 }
 
 export function ArchivePlayer({ review = false }: { review?: boolean }) {

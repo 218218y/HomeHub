@@ -15,6 +15,13 @@ const executablePath = process.env.BROWSER_PATH || [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
 ].find(file => existsSync(file));
 
+async function assertViewport(locator) {
+  assert.equal(await locator.evaluate(node => {
+    const { left, top, right, bottom } = node.getBoundingClientRect();
+    return [left, top, right - innerWidth, bottom - innerHeight].every(value => Math.abs(value) < 1);
+  }), true, 'the picture should fill the viewport');
+}
+
 async function startFixture() {
   if (!process.env.HOMEHUB_RECORDINGS_FIXTURE) return async () => {};
   const listen = async () => {
@@ -128,8 +135,11 @@ async function startFixture() {
     await page.locator('.archive-download-status').getByText(/לא ניתן לאמת/).waitFor();
     const originalVideo = await page.locator('.archive-screen video').elementHandle();
     await page.getByRole('button', { name: 'מסך מלא', exact: true }).click();
+    const fullscreenRail = page.locator('.viewer-fullscreen .archive-day-rail');
+    assert.equal(await fullscreenRail.isVisible(), false);
+    await page.locator('.viewer-fullscreen .archive-timeline-trigger').click();
+    await fullscreenRail.waitFor();
     assert.equal(await page.locator('.archive-export').isVisible(), false);
-    assert.equal(await page.locator('.archive-day-rail').isVisible(), true);
     assert.equal(await page.locator('.archive-screen video').evaluate((video, original) => video === original, originalVideo), true);
     await page.getByRole('button', { name: 'צא ממסך מלא' }).click();
     await page.locator('.archive-export').waitFor();
@@ -167,12 +177,13 @@ async function startFixture() {
     const screen = page.locator('.archive-screen');
     const archiveVideo = await screen.locator('video').elementHandle();
     await screen.dblclick({ position: { x: 80, y: 70 } });
-    await page.waitForFunction(() => document.fullscreenElement?.matches('.review-video') || document.querySelector('.review-video').classList.contains('archive-fallback-fullscreen'));
+    await page.locator('.review-video.viewer-fullscreen').waitFor();
+    await assertViewport(screen);
     assert.equal(await rail.locator('.day-rail-track input').getAttribute('aria-valuetext'), '10:12:30');
     assert.equal(await screen.locator('video').evaluate((video, original) => video === original, archiveVideo), true);
     assert.equal(await page.locator('.review-video').getByText(/רשימת הקלטות חלקית/).count(), 0);
     await page.getByRole('button', { name: 'צא ממסך מלא' }).click();
-    await page.waitForFunction(() => !document.fullscreenElement && !document.querySelector('.review-video').classList.contains('archive-fallback-fullscreen'));
+    await page.locator('.review-video:not(.viewer-fullscreen)').waitFor();
     assert.deepEqual(queryTimes, [lookup, lookup]);
     await track.press('ArrowLeft');
     await page.locator('.archive-gap-next').waitFor();
@@ -397,6 +408,12 @@ async function exerciseContinuous(browser) {
     const original = await video.elementHandle();
     await screenshot('recordings');
     await page.getByRole('button', { name: 'מסך מלא', exact: true }).click();
+    const review = page.locator('.review-video.viewer-fullscreen');
+    await review.waitFor();
+    await assertViewport(review.locator('.archive-screen'));
+    assert.equal(await review.locator('.archive-overlay').isVisible(), false);
+    assert.equal(await review.locator(':scope > .recording-controls .recording-play').isVisible(), true);
+    assert.equal(await review.locator('.archive-fullscreen use').getAttribute('href'), '/assets/icons.svg#contract-diagonal');
     assert.equal(await page.locator('.archive-export').isVisible(), false);
     assert.equal(await video.evaluate((node, prior) => node === prior, original), true);
     await screenshot('recordings-fullscreen');
@@ -410,6 +427,7 @@ async function exerciseContinuous(browser) {
       const channels = [lightness(color), lightness(backgroundColor)].sort((a, b) => b - a);
       return (channels[0] + 0.05) / (channels[1] + 0.05);
     });
+    await review.locator('.archive-timeline-trigger').click();
     await page.locator('.archive-gap-next').waitFor();
     assert.equal(await page.locator('#review-date').inputValue(), dates[0], 'automatic midnight continuation updates the unedited form');
     assert.equal(await page.evaluate(() => window.reviewSessions), 0, 'a terminal gap releases the review session');
@@ -508,13 +526,28 @@ async function exerciseContinuous(browser) {
     assert.equal(cacheLookups, 1);
     assert.equal(physicalLookups, before);
     releaseCatalog();
+    const liveScreen = tile.locator('.tile-screen');
+    const dock = tile.locator('.archive-overlay');
+    const trigger = tile.locator('.archive-timeline-trigger');
+    await assertViewport(liveScreen);
+    assert.equal(await dock.isVisible(), false);
+    await liveScreen.hover();
+    const sound = tile.locator('[data-action=sound]');
+    await sound.hover();
+    assert.equal(await dock.isVisible(), false);
+    await trigger.hover();
+    await dock.waitFor();
+    const soundBounds = await sound.boundingBox();
+    const dockBounds = await dock.boundingBox();
+    assert.ok(soundBounds.y + soundBounds.height <= dockBounds.y, 'sound stays above the overlay');
+    await page.mouse.move(soundBounds.x + soundBounds.width / 2, soundBounds.y + soundBounds.height / 2);
+    await dock.waitFor({ state: 'hidden' });
+    await trigger.click();
     await tile.locator('.camera-archive-calendar summary').click();
     await tile.getByLabel('יום הקלטה', { exact: true }).waitFor();
     await tile.locator('.camera-archive-calendar summary').click();
     assert.equal(await tile.locator('[data-action=archive]').isVisible(), false);
-    const videoBounds = await tile.locator('.tile-screen').boundingBox();
-    const dockBounds = await tile.locator('.archive-overlay').boundingBox();
-    assert.ok(videoBounds.y + videoBounds.height <= dockBounds.y + 1, 'recording controls stay below the live viewport');
+    await assertViewport(liveScreen);
     const originalFullscreen = await page.evaluateHandle(() => document.fullscreenElement);
     await tile.locator('.camera-archive-load').click();
     assert.deepEqual(dialogs, [], 'catalogue access must stay inside the fullscreen workspace');
@@ -581,13 +614,15 @@ async function exerciseContinuous(browser) {
     assert.equal(await tile.locator('.camera-archive-mode').textContent(), 'הקלטות');
     await screenshot('camera-archive-fullscreen');
     assert.equal(await tile.locator('.archive-export, .archive-download').count(), 0);
-    assert.equal(await tile.evaluate(card => document.fullscreenElement === card || card.closest('.is-focused') !== null), true);
+    assert.equal(await tile.evaluate(card => card.classList.contains('viewer-fullscreen')), true);
     assert.equal(await peer.locator('.video-layer video').evaluate((node, prior) => node === prior, peerVideo), true);
     await tile.locator('.recording-audio').click();
     await tile.locator('.recording-volume').evaluate(input => {
       input.value = '43';
       input.dispatchEvent(new Event('input'));
     });
+    assert.equal(await dock.isVisible(), false);
+    await trigger.click();
     await tile.locator('.camera-archive-return').click();
     await tile.locator('.camera-archive-mode').getByText('חי', { exact: true }).waitFor();
     assert.deepEqual(await tile.locator('.video-layer video').evaluate(video => [video.muted, video.volume]), [false, 0.43]);
@@ -650,13 +685,18 @@ async function exerciseContinuous(browser) {
     const focusVideo = await tile.locator('.video-layer video').elementHandle();
     await tile.evaluate(card => { card.requestFullscreen = () => Promise.reject(new Error('Fullscreen blocked')); });
     await clickControl('fullscreen');
-    await page.locator('.camera-grid.is-focused').waitFor();
+    await page.locator('.camera-card.viewer-fullscreen-fallback').waitFor();
+    await assertViewport(liveScreen);
     assert.equal(await tile.locator('.video-layer video').evaluate((node, prior) => node === prior, focusVideo), true);
+    await trigger.click();
     await track.waitFor();
     await track.evaluate((input, at) => { input.value = at; input.dispatchEvent(new Event('change')); }, begin);
     await tile.locator('.archive-screen video').waitFor();
+    await trigger.focus();
     await page.keyboard.press('Escape');
-    await page.locator('.camera-grid:not(.is-focused)').waitFor();
+    await dock.waitFor({ state: 'hidden' });
+    await page.keyboard.press('Escape');
+    await page.locator('.camera-card.viewer-fullscreen').waitFor({ state: 'detached' });
     await tile.locator('.video-layer video').waitFor();
     assert.deepEqual(errors, []);
   } finally {
