@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
-import { archiveBroker, cameraOrigin } from './archive-broker.mjs';
+import { archiveBroker, cameraOrigin, companionEndpoints } from './archive-broker.mjs';
+
+test('an isolated native player needs both ports and never inherits either production endpoint', () => {
+  assert.deepEqual(companionEndpoints(), { origin: cameraOrigin, cameraPort: 38737, brokerPort: 40945 });
+  assert.deepEqual(companionEndpoints('43537', '43545'), { origin: 'http://127.0.0.1:43537', cameraPort: 43537, brokerPort: 43545 });
+  for (const args of [['43537'], ['38737', '43545'], ['43537', '40945'], ['43537', '43537'], ['43537', '65536'], ['https://example.test', '43545']]) {
+    assert.throws(() => companionEndpoints(...args), /isolated companion/);
+  }
+});
 
 test('the broker requires an authenticated local owner and cancels only its selected generation', async () => {
   const secret = 'd'.repeat(48);

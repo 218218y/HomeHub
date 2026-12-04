@@ -104,10 +104,14 @@ test('native catalog and device operations survive a stopped engine and refuse a
   const enginePort = await listen(engine);
   const reservation = createServer();
   const cameraPort = await listen(reservation);
+  const broker = createServer();
+  const brokerPort = await listen(broker);
+  t.after(() => close(broker));
   await close(reservation);
   const origin = 'http://127.0.0.1:' + cameraPort;
   const child = spawn(process.execPath, ['--import', pathToFileURL(hook).href, fileURLToPath(new URL('../server.mjs', import.meta.url))], {
-    env: { ...process.env, CAMERA_DATA_DIR: data, CAMERA_HUB_PORT: String(cameraPort), CAMERA_GO2RTC_PORT: String(enginePort) },
+    env: { ...process.env, CAMERA_DATA_DIR: data, CAMERA_HUB_PORT: String(cameraPort), CAMERA_GO2RTC_PORT: String(enginePort),
+      CAMERA_ARCHIVE_BROKER_PORT: String(brokerPort) },
     stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
   });
   const exited = once(child, 'exit');
@@ -122,6 +126,12 @@ test('native catalog and device operations survive a stopped engine and refuse a
     return response.json();
   };
   const online = await json('/api/cameras');
+  const runtime = await fetch(origin + '/assets/runtime.js');
+  assert.equal(runtime.status, 200);
+  const brokerOrigin = 'http://127.0.0.1:' + brokerPort;
+  assert.ok((await runtime.text()).includes('mount ? null : ' + JSON.stringify({ origin, broker: brokerOrigin })));
+  const connectSrc = runtime.headers.get('content-security-policy').split('; ').find(directive => directive.startsWith('connect-src '));
+  assert.equal(connectSrc, "connect-src 'self' ws://127.0.0.1:" + cameraPort + ' ' + brokerOrigin);
   assert.equal(online.go2rtcAvailable, true);
   assert.equal(online.cameras.length, 2);
   const [native] = online.cameras;

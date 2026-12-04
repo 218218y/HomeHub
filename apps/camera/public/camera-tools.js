@@ -1,9 +1,10 @@
 import { cameraErrors as errors, catalogNotice, checked } from './recording-player.js';
 import { archiveHours, localParts, localSeconds } from './archive-timeline.js';
 import { archiveController } from './archive-controller.js';
-import { mount } from './runtime.js';
+import * as runtime from './runtime.js';
 import { bindNativeArchive } from './archive-native.js';
 
+const { mount, nativeArchive } = runtime;
 export function bindMove(camera, allowed) {
   const pad = camera.pad;
   const status = pad.querySelector('.ptz-status');
@@ -99,6 +100,7 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
   });
   let browseGeneration = 0;
   const native = bindNativeArchive(dialog, {
+    endpoint: nativeArchive,
     selection: () => ({ camera: camera?.layoutId, at: Math.floor(archive.instant ?? selected) }),
     beforeOpen(at) {
       browseGeneration++;

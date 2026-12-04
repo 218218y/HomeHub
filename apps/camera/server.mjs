@@ -16,8 +16,23 @@ import { cameraPresentation, presentationInput, saveCameraPresentation } from '.
 import { managedShutdown, preflight } from './managed-http.mjs';
 
 const host = '127.0.0.1';
-const port = Number(process.env.CAMERA_HUB_PORT || 38737);
+const defaultCameraPort = 38737;
+const defaultArchiveBrokerPort = 40945;
+const port = Number(process.env.CAMERA_HUB_PORT || defaultCameraPort);
 const origin = 'http://' + host + ':' + port;
+const configuredBroker = process.env.CAMERA_ARCHIVE_BROKER_PORT;
+if (configuredBroker !== undefined && !/^[1-9]\d{3,4}$/.test(configuredBroker)) {
+  throw new Error('Invalid Camera archive broker port');
+}
+const archiveBrokerPort = configuredBroker === undefined
+  ? (port === defaultCameraPort ? defaultArchiveBrokerPort : null)
+  : Number(configuredBroker);
+if (archiveBrokerPort !== null && (archiveBrokerPort > 65535 || archiveBrokerPort < 1024 || archiveBrokerPort === port ||
+    archiveBrokerPort === defaultCameraPort || port === defaultArchiveBrokerPort ||
+    (port === defaultCameraPort) !== (archiveBrokerPort === defaultArchiveBrokerPort))) {
+  throw new Error('Camera and archive broker ports must belong to the same local profile');
+}
+const nativeArchive = archiveBrokerPort === null ? null : { origin, broker: 'http://127.0.0.1:' + archiveBrokerPort };
 const engine = 'http://127.0.0.1:' + Number(process.env.CAMERA_GO2RTC_PORT || 38736);
 const home = 'http://127.0.0.1:' + Number(process.env.HOMEHUB_PORT || 38732);
 const version = process.env.HOMEHUB_RELEASE_VERSION || '1.0.0';
@@ -65,7 +80,8 @@ const securityHeaders = {
   'Content-Security-Policy': [
     "default-src 'none'", "script-src 'self'", "style-src 'self'",
     "img-src 'self' data:", "font-src 'self'", "media-src 'self' blob:",
-    "connect-src 'self' http://127.0.0.1:40945 ws://" + host + ':' + port, 'frame-src ' + home, "frame-ancestors 'none'",
+    ["connect-src 'self'", 'ws://' + host + ':' + port, nativeArchive?.broker].filter(Boolean).join(' '),
+    'frame-src ' + home, "frame-ancestors 'none'",
     "base-uri 'none'", "form-action 'none'",
   ].join('; '),
   'Cross-Origin-Resource-Policy': 'same-origin',
@@ -269,7 +285,8 @@ const server = createServer(async (req, res) => {
     if (path === '/assets/runtime.js') {
       return send(res, 200, 'text/javascript',
         "export const mount = new URL('../', import.meta.url).pathname.slice(0, -1);\n" +
-        'export const home = mount ? location.origin : ' + JSON.stringify(home) + ';\n');
+        'export const home = mount ? location.origin : ' + JSON.stringify(home) + ';\n' +
+        'export const nativeArchive = mount ? null : ' + JSON.stringify(nativeArchive) + ';\n');
     }
     if (path === '/') {
       res.writeHead(302, { ...securityHeaders, Location: home + '/' }).end();

@@ -1,8 +1,20 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 
+const defaultCameraPort = 38737;
 export const brokerPort = 40945;
-export const cameraOrigin = 'http://127.0.0.1:38737';
+export const cameraOrigin = 'http://127.0.0.1:' + defaultCameraPort;
+
+export function companionEndpoints(camera, broker) {
+  if (camera === undefined && broker === undefined) return { origin: cameraOrigin, cameraPort: defaultCameraPort, brokerPort };
+  const valid = value => typeof value === 'string' && /^[1-9]\d{3,4}$/.test(value) &&
+    Number(value) >= 1024 && Number(value) <= 65535;
+  const reserved = [defaultCameraPort, brokerPort];
+  if (!valid(camera) || !valid(broker) || camera === broker || [camera, broker].some(value => reserved.includes(Number(value)))) {
+    throw new Error('An isolated companion needs distinct --camera-port and --broker-port values outside the defaults');
+  }
+  return { origin: 'http://127.0.0.1:' + camera, cameraPort: Number(camera), brokerPort: Number(broker) };
+}
 const cameraId = /^device-[a-f0-9]{24}$/;
 const ticket = /^[a-f0-9]{48}$/;
 const operationId = /^[a-f0-9]{32}$/;

@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bindNativeArchive } from '../public/archive-native.js';
 
-function bind(t, request) {
+const testOrigin = 'http://127.0.0.1:43537';
+const testBroker = 'http://127.0.0.1:43545';
+
+function bind(t, request, endpoint = { origin: testOrigin, broker: testBroker }) {
   const controls = new Map();
   const field = selector => {
     if (!controls.has(selector)) controls.set(selector, {
@@ -11,13 +14,17 @@ function bind(t, request) {
     });
     return controls.get(selector);
   };
-  t.mock.method(globalThis, 'fetch', async (url, options) =>
-    request(new URL(url).pathname, options.body ? JSON.parse(options.body) : undefined));
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const parsed = new URL(url);
+    assert.equal(parsed.origin, testBroker);
+    return request(parsed.pathname, options.body ? JSON.parse(options.body) : undefined);
+  });
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'location');
-  Object.defineProperty(globalThis, 'location', { configurable: true, value: { origin: 'http://127.0.0.1:38737' } });
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: { origin: testOrigin } });
   t.after(() => previous ? Object.defineProperty(globalThis, 'location', previous) : Reflect.deleteProperty(globalThis, 'location'));
   const transitions = [];
   const binding = bindNativeArchive({ querySelector: () => ({ querySelector: field }) }, {
+    endpoint,
     selection: () => ({ camera: 'device-' + 'a'.repeat(24), at: 1750000000 }),
     beforeOpen: at => {
       transitions.push(['suspended', at]);
@@ -26,6 +33,16 @@ function bind(t, request) {
   });
   return { binding, transitions, field };
 }
+
+test('Native playback stays unavailable without a trusted matching loopback endpoint', t => {
+  for (const endpoint of [null, { origin: 'http://127.0.0.1:38737', broker: testBroker },
+    { origin: testOrigin, broker: 'http://127.0.0.1:99999' }, { origin: testOrigin, broker: testBroker + '/extra' }]) {
+    const { binding, field } = bind(t, () => assert.fail('Unexpected broker request'), endpoint);
+    binding.enable(true);
+    assert.equal(binding.active(), false);
+    assert.equal(field('.archive-native-open').click, undefined);
+  }
+});
 
 test('lost VLC open reply restores playback only after the broker releases the same operation', async t => {
   const released = Promise.withResolvers();
