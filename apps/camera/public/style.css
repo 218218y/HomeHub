@@ -101,6 +101,15 @@
 .tile-button:focus-visible, .tile-name button:focus-visible { outline-color: #fff; }
 .tile-button:disabled { opacity: .52; }
 .tile-button[aria-pressed="true"], .tile-button[data-recovery="true"] { color: #fff5e4; border-color: #ffce96a6; background: #693b22f2; }
+.action-record span { width: 11px; height: 11px; border-radius: 50%; background: #ff777d; box-shadow: 0 0 0 2px #141d26; }
+.action-record[aria-pressed="true"] span { border-radius: 2px; }
+.live-recording { position: absolute; z-index: 4; inset-inline-start: calc(var(--tile-inset) * 2 + var(--tile-key));
+  top: calc(var(--tile-inset) * 2 + var(--tile-key)); max-width: 66%; padding: .32rem .48rem;
+  display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; border-radius: .45rem;
+  background: #151c25ed; color: #fff; font-size: .78rem; }
+.live-recording[hidden] { display: none; }
+.live-recording-time { font-variant-numeric: tabular-nums; }
+.live-recording button { min-height: 1.65rem; padding-block: .1rem; }
 .tile-corners, .tile-stack, .order-actions {
   position: absolute; z-index: 4; display: flex; gap: clamp(3px, 1.4cqw, 8px);
 }
@@ -123,8 +132,10 @@
 .tile-screen:is(.playback-active, :has(:focus-visible)) .tile-controls,
 .tile-screen:is(.playback-active, :has(:focus-visible)) .tile-controls button,
 .tile-screen:is(.playback-active, :has(:focus-visible)) .playback,
-.action-talk:is([aria-pressed="true"], [aria-busy="true"], [data-recovery="true"]) { opacity: 1; pointer-events: auto; }
-.tile-stack:has(.action-talk:is([aria-pressed="true"], [aria-busy="true"], [data-recovery="true"])) { opacity: 1; }
+.action-talk:is([aria-pressed="true"], [aria-busy="true"], [data-recovery="true"]),
+.action-record[aria-pressed="true"] { opacity: 1; pointer-events: auto; }
+.tile-stack:has(.action-talk:is([aria-pressed="true"], [aria-busy="true"], [data-recovery="true"]),
+  .action-record[aria-pressed="true"]) { opacity: 1; }
 @media (hover: hover) {
   .camera-card:not(.is-expanded) .tile-screen:hover .tile-controls,
   .camera-card:not(.is-expanded) .tile-screen:hover .tile-controls button,

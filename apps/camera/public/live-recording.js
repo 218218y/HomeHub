@@ -1,0 +1,128 @@
+const working = new Set(['arming', 'recording', 'finalizing']);
+const warnings = {
+  recordingBusy: 'כבר פועלת הקלטה או שמספר ההקלטות המרבי הגיע.',
+  recordingSourceChanged: 'השידור השתנה לפני תחילת ההקלטה.',
+  noKeyframe: 'ההקלטה הסתיימה לפני שהתקבל פריים מפתח.',
+  recordingDiskFull: 'אין די מקום פנוי לשמירת ההקלטה.',
+  recordingSizeLimit: 'ההקלטה הגיעה למגבלת גודל הקובץ.',
+  recordingWriteFailed: 'כתיבת ההקלטה לדיסק נכשלה.',
+  recordingPublishFailed: 'ההקלטה נשמרה בשם קובץ חלקי.',
+  recordingAudioMissing: 'לא התקבל שמע בטווח שהוקלט.',
+  recordingAudioClock: 'רציפות השמע במקור נפגעה.',
+  recordingClockChanged: 'רציפות זמני המדיה במקור נפגעה.',
+  sourceClosed: 'חיבור המצלמה נסגר במהלך ההקלטה.',
+};
+
+function elapsed(milliseconds) {
+  const seconds = Math.floor(milliseconds / 1000);
+  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map(part => String(part).padStart(2, '0')).join(':');
+}
+
+export function bindLiveRecording(camera, tab, { source, includeAudio }) {
+  const button = camera.buttons.record;
+  const panel = camera.card.querySelector('.live-recording');
+  const status = panel.querySelector('.live-recording-status');
+  const clock = panel.querySelector('.live-recording-time');
+  const download = panel.querySelector('button');
+  let operation, snapshot, timer, pending = false, error, closed = false;
+
+  async function call(action, request, keepalive = false) {
+    const response = await fetch('/api/live-recordings/' + camera.id + '/' + action, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'live-recording' },
+      body: JSON.stringify(request), keepalive, signal: AbortSignal.timeout(4500),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    return data;
+  }
+
+  function render() {
+    const available = source();
+    const active = working.has(snapshot?.state);
+    button.hidden = !available && !active && !pending;
+    button.disabled = pending || snapshot?.state === 'finalizing';
+    button.setAttribute('aria-pressed', String(active));
+    const label = active ? 'עצור הקלטה' : available && !available.audio ? 'הקלט וידאו ללא שמע זמין' : 'הקלט וידאו';
+    button.setAttribute('aria-label', label);
+    button.title = label;
+    panel.hidden = !snapshot && !error && !pending;
+    const messages = {
+      arming: 'ממתין לפריים מפתח…', recording: snapshot?.audio ? 'מקליט' : 'מקליט וידאו בלבד',
+      finalizing: 'שומר הקלטה…', ready: 'ההקלטה נשמרה', partial: 'נשמרה הקלטה חלקית', failed: 'ההקלטה נכשלה',
+    };
+    const message = messages[snapshot?.state] ?? (pending ? 'מתחיל הקלטה…' : '');
+    const issue = error || snapshot?.reason;
+    const note = issue ? warnings[issue] ?? 'אירעה תקלה בהקלטה.' : '';
+    const text = [message, note].filter(Boolean).join(' · ');
+    if (status.textContent !== text) status.textContent = text;
+    clock.hidden = !snapshot?.durationMs;
+    clock.value = snapshot?.durationMs ? elapsed(snapshot.durationMs) : '';
+    download.hidden = !snapshot?.filename;
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    if (closed || !working.has(snapshot?.state)) return;
+    timer = setTimeout(async () => {
+      const request = operation;
+      try {
+        const next = await call('status', request);
+        if (operation !== request || closed || pending) return;
+        snapshot = next;
+        error = undefined;
+      } catch (issue) { if (operation === request && !closed) error = issue.message; }
+      if (operation === request && !closed) { render(); schedule(); }
+    }, error ? 2000 : 650);
+  }
+
+  async function stop() {
+    if (!operation || (!pending && !working.has(snapshot?.state))) return;
+    const request = operation;
+    try {
+      const next = await call('stop', request, true);
+      if (operation === request) snapshot = next;
+    } catch (issue) { if (operation === request) error = issue.message; }
+    finally { if (operation === request && !closed) { render(); schedule(); } }
+  }
+
+  button.addEventListener('click', async () => {
+    if (pending) return;
+    if (working.has(snapshot?.state)) { await stop(); return; }
+    const available = source();
+    if (!available) return;
+    const request = operation = { id: crypto.randomUUID(), tab, view: camera.owner,
+      generation: available.generation, audio: includeAudio() };
+    error = snapshot = undefined;
+    pending = true;
+    render();
+    try {
+      snapshot = await call('start', request).catch(() => {
+        if (closed || source()?.generation !== request.generation) throw new Error('recordingSourceChanged');
+        return call('start', request);
+      });
+      if (closed || source()?.generation !== request.generation) await stop();
+    } catch (issue) {
+      error = issue.message;
+      void call('stop', request, true).catch(() => {});
+    } finally {
+      pending = false;
+      if (!closed) { render(); schedule(); }
+    }
+  });
+
+  download.addEventListener('click', async () => {
+    if (!snapshot?.filename || download.disabled) return;
+    download.disabled = true;
+    try {
+      const { ticket } = await call('ticket', operation);
+      const link = document.createElement('a');
+      link.href = '/api/live-recordings/download/' + ticket;
+      link.download = snapshot.filename;
+      link.click();
+    } catch (issue) { error = issue.message; render(); }
+    finally { download.disabled = false; }
+  });
+
+  return { render, stop, suspend() { closed = true; clearTimeout(timer); void stop(); }, resume() { closed = false; render(); schedule(); } };
+}

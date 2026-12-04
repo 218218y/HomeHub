@@ -5,7 +5,7 @@ import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
-import { exists, ffprobePath, install, local, pipe, runtime } from './paths.mjs';
+import { data, exists, ffprobePath, install, local, pipe, runtime } from './paths.mjs';
 import { sha256 } from './integrity.mjs';
 import { ensureCameraConfig } from './data.mjs';
 import { switcherRuntime } from './switcher-runtime.mjs';
@@ -172,6 +172,7 @@ export async function startGroup(id: ComponentId, registry: Registry, release: R
       CAMERA_DATA_DIR: dataDir, CAMERA_HUB_PORT: port, CAMERA_GO2RTC_CONFIG: config,
       CAMERA_GO2RTC_PORT: String(ports.go2rtc), HOMEHUB_PORT: String(ports.hub),
       CAMERA_FFPROBE: await ffprobePath(),
+      CAMERA_LIVE_RECORDING_DIRECTORY: env.CAMERA_LIVE_RECORDING_DIRECTORY || join(data, 'media', 'camera'),
     });
     // Use only the loopback listener config in preflight. The copied YAML is read
     // by the offline inventory validator, separate from the running go2rtc engine.

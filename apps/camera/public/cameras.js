@@ -11,6 +11,7 @@ import { layoutState } from './browser-state.js';
 import { columns as columnOptions, layoutKey as storageKey, parseLayout } from './layout-preference.js';
 import { mount } from './runtime.js';
 import { bindLiveTalk, supportsLiveTalk } from './live-talk.js';
+import { bindLiveRecording } from './live-recording.js';
 import { bindCameraReorder } from './camera-reorder.js';
 
 const byId = id => document.getElementById(id);
@@ -253,6 +254,7 @@ function label(button, text, name = '') {
 }
 
 function updateTile(camera) {
+  camera.recording?.render();
   const { card, buttons, name, wanted, player, live } = camera;
   const choice = engineChoice(camera);
   const pausedLens = alternateLens(camera);
@@ -417,6 +419,7 @@ function addPlaybackTotals(totals, attempt) {
 }
 
 function clearPlayback(camera, preserveSound = false) {
+  void camera.recording?.stop();
   if (camera.live) camera.liveObservedAt = performance.now();
   camera.talk.stop();
   const player = camera.player;
@@ -1245,6 +1248,10 @@ function buildCard(id, name, layoutId, presentation) {
   }, () => canUseNativeActions(camera));
   setPresentation(camera, presentation);
   const { buttons } = camera;
+  camera.recording = bindLiveRecording(camera, liveTab, {
+    source: () => !mount && pageActive && camera.live && !camera.archivePaused && camera.player?.recordingSource || undefined,
+    includeAudio: () => byId('record-source-audio').checked,
+  });
   camera.fullscreen = bindFullscreen(card, buttons.fullscreen, active => {
     fullscreenId = active ? id : undefined;
     if (!pageActive) return;
@@ -1504,6 +1511,7 @@ async function refreshCatalog() {
     catalogReadyMs ??= Math.round(performance.now());
     const previouslyAvailable = new Set([...devices.values()].filter(camera => engineChoice(camera).available).map(camera => camera.id));
     inventoryAvailable = inventoryReady;
+    byId('record-source-audio-setting').hidden = Boolean(mount) || !inventoryReady || !cameras.some(camera => camera.features?.liveRecording);
     catalogNeedsRefresh = !go2rtcAvailable || !inventoryAvailable;
     catalogOrder = cameras.map(camera => camera.id);
     applyCatalogRows(cameras, sources);
@@ -2037,6 +2045,7 @@ window.addEventListener('pagehide', () => {
   focusRequest?.abort();
   for (const camera of devices.values()) {
     void camera.fullscreen.close(false);
+    camera.recording.suspend();
     camera.controlOpening?.abort();
     releaseControl(camera);
   }
@@ -2057,7 +2066,11 @@ window.addEventListener('pagehide', () => {
 });
 window.addEventListener('pageshow', event => {
   pageActive = true;
-  if (event.persisted) { syncFullscreenReview(); syncVisibility(); }
+  if (event.persisted) {
+    for (const camera of devices.values()) camera.recording.resume();
+    syncFullscreenReview();
+    syncVisibility();
+  }
 });
 if (grid.dataset.cachedCatalog) {
   try {

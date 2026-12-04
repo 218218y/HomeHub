@@ -73,6 +73,7 @@ export function observeLiveFrames(video, visible, presented, stalled) {
 }
 
 export function createMsePlayer(Source, layer, path, visible, failed, direct = false) {
+  let recordingSource;
   const video = document.createElement('video');
   video.playsInline = true;
   video.muted = true;
@@ -258,6 +259,11 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
         try {
           const message = JSON.parse(event.data);
         if (message.type === 'error') return fail(mseFailureReason(message.value, direct) ?? 'engineError');
+          if (direct && message.type === 'recording-source') {
+            const { generation, audio } = message.value ?? {};
+            if (/^[a-f0-9-]{36}$/.test(generation ?? '') && typeof audio === 'boolean') recordingSource = { generation, audio };
+            return;
+          }
           if (message.type !== 'mse' || sourceBuffer) return;
           addBuffer(message.value);
         } catch (error) {
@@ -293,6 +299,7 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
   return {
     video,
     metrics,
+    get recordingSource() { return recordingSource; },
     mediaAfter(time) { return latestMediaAt > time; },
     ondisconnect,
     resume() {
