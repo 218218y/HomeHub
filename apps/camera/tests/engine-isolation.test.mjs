@@ -109,9 +109,14 @@ test('native catalog and device operations survive a stopped engine and refuse a
   t.after(() => close(broker));
   await close(reservation);
   const origin = 'http://127.0.0.1:' + cameraPort;
+  const env = { ...process.env };
+  delete env.CAMERA_LIVE_RECORDING_IDS;
+  delete env.CAMERA_ARCHIVE_RECORDING_IDS;
+  delete env.CAMERA_GO2RTC_RECORDING_IDS;
   const child = spawn(process.execPath, ['--import', pathToFileURL(hook).href, fileURLToPath(new URL('../server.mjs', import.meta.url))], {
-    env: { ...process.env, CAMERA_DATA_DIR: data, CAMERA_HUB_PORT: String(cameraPort), CAMERA_GO2RTC_PORT: String(enginePort),
-      CAMERA_ARCHIVE_BROKER_PORT: String(brokerPort) },
+    env: { ...env, CAMERA_DATA_DIR: data, CAMERA_HUB_PORT: String(cameraPort), CAMERA_GO2RTC_PORT: String(enginePort),
+      CAMERA_ARCHIVE_BROKER_PORT: String(brokerPort), CAMERA_LIVE_RECORDING_DIRECTORY: join(data, 'recordings'),
+      CAMERA_LIVE_RECORDING_MAX_MIB: '16' },
     stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
   });
   const exited = once(child, 'exit');
@@ -136,6 +141,11 @@ test('native catalog and device operations survive a stopped engine and refuse a
   assert.equal(online.cameras.length, 2);
   const [native] = online.cameras;
   assert.equal(native.features.direct, true);
+  assert.equal(native.features.liveRecording, true);
+  assert.equal(native.features.archiveRecording, true);
+  assert.equal(native.features.go2rtcRecording, undefined);
+  assert.equal(online.cameras[1].features?.liveRecording, undefined);
+  assert.equal(online.cameras[1].features?.archiveRecording, undefined);
   assert.doesNotMatch(JSON.stringify(online), /192\.168|private-identity|private-source/);
   assert.match(await directResponse(origin, native.id), /profileSignIn/);
   assert.deepEqual(await json('/api/xiaomi-account'), { accounts: 0 });

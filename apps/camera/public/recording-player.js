@@ -241,12 +241,15 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   let wantsPlay = true;
   let readyToPlay = false;
   let waitingTimer, sourceGap, absoluteMediaClock, decoderRecovery, lastAutomaticRecovery;
-  let captureSource, captureEnd;
+  let captureSource, captureEnd, captureHint;
   const captureButton = controls.querySelector('.recording-capture');
   const capturePanel = screen.querySelector('.archive-capture-status');
-  const recording = captureButton && capturePanel && bindMediaRecording(captureButton, capturePanel, archiveRecordingTab,
-    () => captureSource?.mediaMs === undefined ? undefined : captureSource,
-    () => document.getElementById('record-source-audio')?.checked ?? true);
+  const recording = captureButton && capturePanel && bindMediaRecording(captureButton, capturePanel, archiveRecordingTab, {
+    source: () => captureSource?.mediaMs === undefined ? undefined : captureSource,
+    includeAudio: () => document.getElementById('record-source-audio')?.checked ?? true,
+    unavailable: () => captureHint && (Number(speed.value) === 1 ? captureHint : 'הקלטה זמינה במהירות 1×'),
+    label: 'הקלט צפייה מהארכיון',
+  });
   const gapMessage = 'הניגון נעצר בין טווחים שנטענו. אפשר להמשיך מהתמונה הזמינה הבאה.';
   const waitingMessage = 'ממתין להמשך ההקלטה…';
   const scanMessage = 'מכין רצף לצפייה מהירה…';
@@ -264,6 +267,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       signal: AbortSignal.timeout(4500),
     }).catch(() => {}));
     captureSource = captureEnd = undefined;
+    captureHint = 'בחרו מחדש את הקטע כדי להקליט ממנו';
     recording.render();
   }
   if (recording) window.addEventListener('pagehide', retireCapture);
@@ -296,6 +300,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
 
   speed.addEventListener('change', () => {
     retireCapture();
+    recording?.render();
     interruptDecoderRecovery();
     const rate = Number(speed.value);
     if (continuous) continuousRate = rate;
@@ -413,6 +418,8 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
 
   function reset(keepZoom = false) {
     retireCapture();
+    captureHint = undefined;
+    recording?.render();
     clearTimeout(waitingTimer);
     clearTimeout(decoderRecovery?.timer);
     request?.abort();
@@ -475,6 +482,8 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     continuous = url.searchParams.get('continuous') === '1';
     speed.querySelectorAll('option').forEach(option => { option.disabled = !continuous && Number(option.value) > 1; });
     speed.value = String(continuous ? continuousRate : clipRate);
+    captureHint = captureCamera && (video.requestVideoFrameCallback ? 'ממתין לתמונה מההקלטה' : 'הדפדפן אינו מספק אישור הצגת תמונה');
+    recording?.render();
     syncSound();
     requestedSpeed = Math.max(1, Number(speed.value));
     if (requestedSpeed > 1) url.searchParams.set('speed', requestedSpeed);
@@ -632,6 +641,9 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
           if (recording && captureCamera && view && type !== 'video/mp4' && batchSpeed === 1 &&
               /^[a-f0-9-]{36}$/.test(sourceId ?? '')) {
             captureSource = { camera: captureCamera, view, generation: sourceId, audio: /(?:flac|opus|mp4a)/i.test(type) };
+          } else if (captureCamera && video.requestVideoFrameCallback) {
+            captureHint = 'הקטע הזה אינו זמין להקלטה מתוך הצפייה';
+            recording?.render();
           }
           absoluteMediaClock = response.headers.get('X-Camera-Source-Clock') === 'absolute';
           watchFrames(controller.signal, absoluteMediaClock && response.headers.get('X-Camera-Archive-Media-Trial') === '1');

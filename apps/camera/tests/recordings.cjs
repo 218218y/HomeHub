@@ -237,12 +237,55 @@ async function startFixture() {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
     assert.deepEqual(errors, []);
     await exerciseContinuous(browser);
+    await exerciseRecordingControl(browser);
     console.log('Shared recording time, gesture zoom, fullscreen and missing recordings passed');
   } finally {
     await browser?.close();
     await stop();
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
+async function exerciseRecordingControl(browser) {
+  const { installMockLiveTransport } = await import('../../../tests/camera-playback-fixture.mjs');
+  const context = await browser.newContext({ viewport: { width: 1000, height: 700 } });
+  try {
+    const page = await context.newPage();
+    const id = 'c'.repeat(24);
+    const generation = '50f46d38-633f-4a3b-9bf0-360395cccdd6';
+    await installMockLiveTransport(page, '', { generation, audio: true });
+    await page.route('**/api/cameras', route => route.fulfill({ json: {
+      inventoryAvailable: true, go2rtcAvailable: true, cameras: [{ id, name: 'מצלמת בדיקה',
+        features: { direct: true, liveRecording: true, talk: true, group: id }, go2rtcAvailable: true }],
+    } }));
+    let request, saved = false;
+    await page.route('**/api/live-recordings/**', route => {
+      const action = new URL(route.request().url()).pathname.split('/').at(-1);
+      const data = route.request().postDataJSON();
+      assert.equal(data.generation, generation);
+      assert.equal(route.request().headers()['x-camera-action'], 'live-recording');
+      if (action === 'start') request = data;
+      if (action === 'stop') saved = true;
+      assert.deepEqual(data, request);
+      return route.fulfill({ json: { id: data.id, audio: true, durationMs: 1000,
+        state: saved ? 'ready' : 'recording', ...(saved && { filename: 'fixture.mp4' }) } });
+    });
+    await page.goto(origin + '/cameras/');
+    const tile = page.locator('.camera-card[data-id="' + id + '"]');
+    const record = tile.getByRole('button', { name: 'הקלט שידור חי' });
+    await record.waitFor();
+    assert.equal(await record.isDisabled(), true);
+    assert.equal(await record.evaluate(button => button.nextElementSibling.dataset.action), 'talk');
+    await tile.locator('[data-action=play]').click();
+    await page.waitForFunction(() => document.querySelector('[data-action=record]')?.getAttribute('aria-disabled') === 'false');
+    await page.mouse.move(0, 0);
+    assert.equal(await record.evaluate(button => getComputedStyle(button).opacity), '1');
+    await record.click();
+    const stop = tile.getByRole('button', { name: 'עצור הקלטה' });
+    await stop.click();
+    await tile.getByRole('button', { name: 'הורד קובץ' }).waitFor();
+    assert.equal(saved, true);
+  } finally { await context.close(); }
+}
 
 async function exerciseContinuous(browser) {
   const { installMockLiveTransport } = await import('../../../tests/camera-playback-fixture.mjs');

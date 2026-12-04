@@ -1,6 +1,7 @@
 const working = new Set(['arming', 'recording', 'finalizing']);
 const warnings = {
   recordingBusy: 'כבר פועלת הקלטה או שמספר ההקלטות המרבי הגיע.',
+  recordingSourceBusy: 'המצלמה קוראת כרגע את רשימת ההקלטות. אפשר להתחיל להקליט כשהקריאה תסתיים.',
   recordingSourceChanged: 'השידור השתנה לפני תחילת ההקלטה.',
   noKeyframe: 'ההקלטה הסתיימה לפני שהתקבל פריים מפתח.',
   recordingDiskFull: 'אין די מקום פנוי לשמירת ההקלטה.',
@@ -22,14 +23,17 @@ function elapsed(milliseconds) {
     .map(part => String(part).padStart(2, '0')).join(':');
 }
 
-export function bindLiveRecording(camera, tab, { source, includeAudio }) {
-  return bindMediaRecording(camera.buttons.record, camera.card.querySelector('.live-recording'), tab, () => {
-    const live = source();
-    return live && { ...live, camera: camera.id, view: camera.owner };
-  }, includeAudio);
+export function bindLiveRecording(camera, tab, { source, includeAudio, unavailable }) {
+  return bindMediaRecording(camera.buttons.record, camera.card.querySelector('.live-recording'), tab, {
+    source() {
+      const live = source();
+      return live && { ...live, camera: camera.id, view: camera.owner };
+    },
+    includeAudio, unavailable, label: 'הקלט שידור חי',
+  });
 }
 
-export function bindMediaRecording(button, panel, tab, source, includeAudio = () => true) {
+export function bindMediaRecording(button, panel, tab, { source, includeAudio = () => true, unavailable, label }) {
   const status = panel.querySelector('.live-recording-status');
   const clock = panel.querySelector('.live-recording-time');
   const download = panel.querySelector('button');
@@ -55,12 +59,17 @@ export function bindMediaRecording(button, panel, tab, source, includeAudio = ()
   function render() {
     const available = source();
     const active = working.has(snapshot?.state);
-    button.hidden = !available && !active && !pending;
+    const hint = !available && !active && !pending ? unavailable() : undefined;
+    button.hidden = !available && !active && !pending && !hint;
     button.disabled = pending || snapshot?.state === 'finalizing';
     button.setAttribute('aria-pressed', String(active));
-    const label = active ? 'עצור הקלטה' : available && !available.audio ? 'הקלט וידאו ללא שמע זמין' : 'הקלט וידאו';
-    button.setAttribute('aria-label', label);
-    button.title = label;
+    button.setAttribute('aria-disabled', String(button.disabled || Boolean(hint)));
+    const action = active ? 'עצור הקלטה' : label;
+    button.setAttribute('aria-label', action);
+    const description = hint ?? (available && !available.audio && !active ? 'שמע מקור אינו זמין' : undefined);
+    if (description) button.setAttribute('aria-description', description);
+    else button.removeAttribute('aria-description');
+    button.title = description ? `${action} · ${description}` : action;
     panel.hidden = !snapshot && !error && !pending;
     const messages = {
       arming: 'ממתין לפריים מפתח…', recording: snapshot?.audio ? 'מקליט' : 'מקליט וידאו בלבד',
