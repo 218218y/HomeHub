@@ -78,14 +78,8 @@ try {
                 if ($LASTEXITCODE) { throw "Package validation failed for $id." }
             }
             if ($id -in 'platform','camera') {
-                $reportPath = "$bundle/artifacts/$name/test-results.json"
-                if (!(Test-Path -LiteralPath $reportPath -PathType Leaf) -or $evidence.report.format -ne 2) {
-                    throw "Rebuild $id with its verified test report."
-                }
-                $report = & $verifyNode "$RootDirectory/platform/build-evidence.mjs" --test-report $reportPath $id | ConvertFrom-Json
-                if ($LASTEXITCODE -or $report.sha256 -cne $evidence.report.sha256 -or $evidence.report.suite -cne $id) {
-                    throw "The verified test report for $id does not match the manifest."
-                }
+                & $verifyNode "$RootDirectory/platform/build-evidence.mjs" --component-test-report "$bundle/artifacts/$name" $id
+                if ($LASTEXITCODE) { throw "Rebuild $id with a test report verified by the distribution's Node.js runtime." }
             }
             if ($certificate) { $componentSignatures["$manifestPath.p7s"] = [IO.File]::ReadAllBytes("$manifestPath.p7s") }
         }

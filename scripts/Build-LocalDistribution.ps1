@@ -60,13 +60,23 @@ try {
     $targets = @('platform') + @($registry.apps.PSObject.Properties.Name)
     $needed = @(
         foreach ($id in $targets) {
-            $manifest = try { Get-Content -LiteralPath (Join-Path (PackagePath $id) 'release.json') -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $null }
+            $manifest = try {
+                $package = PackagePath $id
+                Get-Content -LiteralPath (Join-Path $package 'release.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+            } catch { $null }
             $reusable = $manifest.id -ceq $id -and $manifest.commit -ceq $source.commit -and $manifest.dirty -eq $false -and
                 $manifest.testsPassed -eq $true -and $manifest.verification.sourceSha256 -ceq $source.sourceSha256 -and
-                !(Test-Path -LiteralPath (Join-Path (PackagePath $id) 'release.json.p7s'))
+                !(Test-Path -LiteralPath (Join-Path $package 'release.json.p7s'))
             if ($reusable) {
-                & $NodeBinary "$RootDirectory/platform/verify-package.mjs" (PackagePath $id) $id --build-integrity
+                & $NodeBinary "$RootDirectory/platform/verify-package.mjs" $package $id --build-integrity
                 $reusable = $LASTEXITCODE -eq 0
+            }
+            if ($reusable -and $id -in 'platform','camera') {
+                try {
+                    & $NodeBinary $evidenceTool --component-test-report $package $id 2>$null
+                    $reusable = $LASTEXITCODE -eq 0
+                } catch { $reusable = $false }
+                if (!$reusable) { Write-Host "[$id] Rebuilding because the cached test report does not meet the release requirements." }
             }
             if ($reusable) { Write-Host "[$id] Reusing the verified package for $short." } else { $id }
         }

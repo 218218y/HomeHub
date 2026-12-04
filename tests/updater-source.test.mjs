@@ -43,8 +43,10 @@ test('platform builds reuse a verified installed Node and only cache verified do
     HOMEHUB_INSTALL: install, HOMEHUB_DATA: join(root, 'data'), HOMEHUB_NODE_BINARY: join(toolPath, 'node.exe') };
   const ps = (...args) => run(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', ...args],
     { cwd: root, env, windowsHide: true, timeout: 30000 });
-  await assert.rejects(ps('-File', join(scripts, 'Build.ps1'), '-Component', 'platform', '-NodeBinary', env.HOMEHUB_NODE_BINARY),
-    /-NodeBinary must point to the official Windows x64 Node\.js/);
+  for (const component of ['platform', 'camera']) {
+    await assert.rejects(ps('-File', join(scripts, 'Build.ps1'), '-Component', component, '-NodeBinary', env.HOMEHUB_NODE_BINARY),
+      /-NodeBinary must point to the official Windows x64 Node\.js/);
+  }
   const selector = join(scripts, 'select-node.ps1');
   await fs.writeFile(selector, `
 param([switch]$CorruptDownload)

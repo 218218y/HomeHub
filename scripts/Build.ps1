@@ -18,7 +18,8 @@ $root = Split-Path -Parent $PSScriptRoot
 $registry = ReadHomeHubRegistry
 $apps = @($registry.apps.PSObject.Properties.Name)
 $components = if ($Component -eq 'all') { @('platform') + $apps } else { @($Component) }
-if ($components -contains 'platform') {
+$requiresPinnedNode = $components -contains 'platform' -or $components -contains 'camera'
+if ($requiresPinnedNode) {
     $NodeBinary = Resolve-PinnedBuildNode $registry.node $NodeBinary $Node
 } elseif (!$NodeBinary) {
     $NodeBinary = (Get-Command node.exe -CommandType Application -TotalCount 1).Source
@@ -28,8 +29,8 @@ $nodeVersion = (& $NodeBinary --version) -replace '^v', ''
 if ($LASTEXITCODE) { throw "Could not read the Node.js version from $NodeBinary." }
 $architecture = & $NodeBinary -p process.arch
 if ($LASTEXITCODE -or $nodeVersion -notmatch '^24\.' -or $architecture -ne 'x64') { throw 'Use Node.js 24 for Windows x64.' }
-if ($components -contains 'platform' -and $nodeVersion -ne $registry.node.version) {
-    throw "The verified platform runtime reported an unexpected Node.js version: $nodeVersion. Expected $($registry.node.version)."
+if ($requiresPinnedNode -and $nodeVersion -ne $registry.node.version) {
+    throw "The verified runtime reported an unexpected Node.js version: $nodeVersion. Expected $($registry.node.version)."
 }
 $artifactFolder = New-Item -ItemType Directory -Path (Join-Path $root 'artifacts') -Force
 $artifacts = $artifactFolder.FullName

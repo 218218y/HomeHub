@@ -80,7 +80,10 @@ export async function qualityEvidence(path, commit) {
 export function validateTestReport(report, suite, version = process.version) {
   const counts = report?.counts;
   if (!Object.hasOwn(cases, suite)) throw new Error('Unknown release test suite.');
-  if (report?.format !== 2 || report.tool !== 'node:test' || report.version !== version || report.success !== true || !counts ||
+  if (typeof report?.version === 'string' && report.version !== version) {
+    throw new Error(`Node test results for ${suite} use ${report.version}. Expected ${version}.`);
+  }
+  if (report?.format !== 2 || report.tool !== 'node:test' || typeof report.version !== 'string' || report.success !== true || !counts ||
       !Number.isSafeInteger(counts.passed) || counts.passed < 1 || counts.tests !== counts.passed ||
       ['failed', 'cancelled', 'skipped', 'todo'].some(key => counts[key] !== 0) ||
       !Number.isFinite(report.durationMs) || report.durationMs < 0 ||
@@ -113,8 +116,21 @@ export async function testEvidence(path, suite) {
   return { format, suite, tool, version, counts, durationMs, success, sha256: createHash('sha256').update(bytes).digest('hex') };
 }
 
+export async function verifyComponentTestReport(directory, id) {
+  if (id !== 'platform' && id !== 'camera') throw new Error('Unknown component test report suite.');
+  const manifest = JSON.parse(await fs.readFile(join(directory, 'release.json'), 'utf8'));
+  const expected = manifest?.verification?.report;
+  if (manifest?.id !== id || expected?.format !== 2 || expected.suite !== id) {
+    throw new Error(`Rebuild ${id} with its verified test report.`);
+  }
+  const report = await testEvidence(join(directory, 'test-results.json'), id);
+  if (report.sha256 !== expected.sha256) throw new Error(`The verified test report for ${id} does not match the manifest.`);
+  return report;
+}
+
 if (import.meta.main) {
   if (process.argv[2] === '--test-report') console.log(JSON.stringify(await testEvidence(process.argv[3], process.argv[4])));
+  else if (process.argv[2] === '--component-test-report') await verifyComponentTestReport(process.argv[3], process.argv[4]);
   else if (process.argv[2] === '--quality-report') console.log(JSON.stringify(await qualityEvidence(process.argv[3], process.argv[4])));
   else if (process.argv[2] === '--source') console.log(JSON.stringify(await sourceEvidence()));
   else await fs.writeFile(process.argv[2], JSON.stringify(await sourceEvidence()), { flag: 'wx' });

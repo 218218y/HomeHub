@@ -6,13 +6,21 @@ import { delimiter, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { qualityEvidence, sourceEvidence, validateTestReport } from '../platform/build-evidence.mjs';
+import { qualityEvidence, sourceEvidence, validateTestReport, verifyComponentTestReport } from '../platform/build-evidence.mjs';
+import { seal } from '../platform/integrity.mjs';
 import { testWorkspace } from './workspace.mjs';
 
 function setupReport() {
   return { format: 2, tool: 'node:test', version: process.version, success: true, durationMs: 1.5,
     counts: { tests: 1, passed: 1, failed: 0, cancelled: 0, skipped: 0, todo: 0 },
     passed: [['tests/setup.test.mjs', 'self-contained installer, local ZIP update, matching-build repair and offline uninstall']] };
+}
+
+async function cameraReport(version = process.version) {
+  const cases = JSON.parse(await readFile(new URL('../scripts/test-suites.json', import.meta.url), 'utf8')).camera;
+  const passed = Object.entries(cases).flatMap(([file, names]) => names.map(name => [file, name]));
+  const report = { ...setupReport(), version, passed };
+  return { ...report, counts: { ...report.counts, tests: passed.length, passed: passed.length } };
 }
 
 test('release test evidence rejects skipped required tests, incorrect counts and a different Node version', () => {
@@ -22,6 +30,22 @@ test('release test evidence rejects skipped required tests, incorrect counts and
   assert.throws(() => validateTestReport({ ...report, counts: { ...report.counts, tests: 29 } }, 'setup'), /results/);
   assert.throws(() => validateTestReport({ ...report, version: 'v22.0.0' }, 'setup'), /results/);
   assert.throws(() => validateTestReport({ ...report, counts: { ...report.counts, todo: 1 } }, 'setup'), /results/);
+});
+
+test('component evidence requires a matching runtime and the report sealed in the manifest', async t => {
+  const directory = await testWorkspace(t, 'component-evidence');
+  const path = join(directory, 'test-results.json');
+  const report = await cameraReport();
+  const bytes = JSON.stringify(report);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  await writeFile(join(directory, 'release.json'),
+    JSON.stringify({ id: 'camera', verification: { report: { format: 2, suite: 'camera', sha256 } } }));
+  await writeFile(path, bytes);
+  assert.equal((await verifyComponentTestReport(directory, 'camera')).sha256, sha256);
+  await writeFile(path, JSON.stringify({ ...report, version: 'v24.0.0' }));
+  await assert.rejects(verifyComponentTestReport(directory, 'camera'), /use v24\.0\.0\. Expected v/);
+  await writeFile(path, JSON.stringify({ ...report, durationMs: 2 }));
+  await assert.rejects(verifyComponentTestReport(directory, 'camera'), /does not match the manifest/);
 });
 
 test('release test evidence requires the suite identity, not just a matching total', () => {
@@ -92,7 +116,7 @@ test('distribution source evidence requires every passing CI lane and report fro
   await assert.rejects(qualityEvidence(file, commit), /required reports/);
 });
 
-test('Windows build transcripts and distribution timestamps use an invariant UTC filename', {
+test('Windows build plans reject incompatible camera reports and use invariant UTC timestamps', {
   skip: process.platform !== 'win32', timeout: 40000,
 }, async t => {
   const folder = await testWorkspace(t, 'build-locale');
@@ -101,10 +125,17 @@ test('Windows build transcripts and distribution timestamps use an invariant UTC
     await writeFile(join(folder, 'scripts', script + '.ps1'), await readFile(new URL(`../scripts/${script}.ps1`, import.meta.url)));
   }
   const commit = 'e'.repeat(40);
+  const sourceSha256 = 'd'.repeat(64);
   // Keep the Plan on the real build entry point and avoid any network or installation.
   const sha256 = createHash('sha256').update(await readFile(process.execPath)).digest('hex');
-  await writeFile(join(folder, 'config', 'apps.json'), JSON.stringify({ apps: { hub: {} }, node: { version: '24.0.0', sha256 } }));
-  await writeFile(join(folder, 'platform', 'build-evidence.mjs'), `if (process.argv[2] === '--source') console.log(JSON.stringify({ commit: '${commit}', dirty: false }));`);
+  await writeFile(join(folder, 'config', 'apps.json'), JSON.stringify({ apps: { hub: {}, camera: {} }, node: { version: '24.0.0', sha256 } }));
+  await writeFile(join(folder, 'platform', 'build-evidence.mjs'), [
+    `import { verifyComponentTestReport } from ${JSON.stringify(new URL('../platform/build-evidence.mjs', import.meta.url).href)};`,
+    `if (process.argv[2] === '--source') console.log(JSON.stringify({ commit: '${commit}', dirty: false, sourceSha256: '${sourceSha256}' }));`,
+    "if (process.argv[2] === '--component-test-report') await verifyComponentTestReport(process.argv[3], process.argv[4]);",
+  ].join('\n'));
+  await writeFile(join(folder, 'platform', 'verify-package.mjs'),
+    `import ${JSON.stringify(new URL('../platform/verify-package.mjs', import.meta.url).href)};`);
   await writeFile(join(folder, 'quality.json'), '{}');
   await writeFile(join(folder, 'probe.ps1'), [
     '$ErrorActionPreference = \'Stop\'',
@@ -120,6 +151,10 @@ test('Windows build transcripts and distribution timestamps use an invariant UTC
   ].join('\n'));
 
   const artifacts = join(folder, 'artifacts');
+  const cameraBuildId = 'a'.repeat(32);
+  const cameraBundle = join(artifacts, 'camera-' + cameraBuildId);
+  await mkdir(cameraBundle, { recursive: true });
+  await writeFile(join(artifacts, 'camera.latest'), 'camera-' + cameraBuildId);
   const run = promisify(execFile);
   const shells = ['powershell.exe'];
   try {
@@ -131,12 +166,20 @@ test('Windows build transcripts and distribution timestamps use an invariant UTC
   }
   for (const shell of shells) {
     for (const culture of ['he-IL', 'en-US']) {
+      const compatible = culture === 'en-US';
+      const report = JSON.stringify(await cameraReport(compatible ? process.version : 'v24.0.0'));
+      await writeFile(join(cameraBundle, 'test-results.json'), report);
+      await seal(cameraBundle, { id: 'camera', version: '1.0.0', buildId: cameraBuildId, apiVersion: 1,
+        commit, dirty: false, testsPassed: true, verification: { sourceSha256,
+          report: { format: 2, suite: 'camera', sha256: createHash('sha256').update(report).digest('hex') } } });
       const { stdout } = await run(shell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', join(folder, 'probe.ps1')], {
         windowsHide: true, cwd: folder,
         env: { ...process.env, HOMEHUB_TEST_CULTURE: culture, HOMEHUB_TEST_NODE: process.execPath,
           HOMEHUB_DATA: join(folder, 'user-data'), HOMEHUB_INSTALL: join(folder, 'installed') },
       });
-      assert.match(stdout, new RegExp(`"commit":"${commit}"`));
+      const plan = JSON.parse(stdout.split(/\r?\n/).find(line => line.startsWith('{"commit":')));
+      assert.equal(plan.commit, commit);
+      assert.deepEqual(plan.build, compatible ? ['platform', 'hub'] : ['platform', 'hub', 'camera']);
       const logs = (await readdir(artifacts)).filter(name => name.startsWith('HomeHub-build-'));
       assert.equal(logs.length, 1, `expected a build transcript in ${shell} with ${culture}`);
       assert.match(logs[0], /^HomeHub-build-eeeeeee-[0-9]{8}-[0-9]{6}\.log$/);
