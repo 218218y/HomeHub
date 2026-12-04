@@ -230,11 +230,13 @@ async function measure() {
             } else if (detail.stage === 'presentation-end' && ['unverified', 'source-gap', 'verified-boundary', 'unknown'].includes(detail.reason)) {
               presentationEnd = { reason: detail.reason, at: performance.now() };
             } else if (detail.stage === 'playback-state') {
-              const { reason, wantsPlay, readyToPlay, streamFinished, from, to, denied } = detail;
-              if (['user-pause', 'buffered-gap', 'buffered-gap-filled', 'decoder-stall', 'scan-buffering', 'play-rejected'].includes(reason)) {
+              const { reason, wantsPlay, readyToPlay, streamFinished, from, to, denied, elapsedMs } = detail;
+              if (['user-pause', 'buffered-gap', 'buffered-gap-filled', 'decoder-stall', 'decoder-recovery-start',
+                'decoder-recovered', 'decoder-recovery-stopped', 'scan-buffering', 'play-rejected'].includes(reason)) {
                 recordPlaybackEvent(reason, { wantsPlay, readyToPlay, streamFinished,
                   ...(Number.isFinite(from) && { fromMediaMs: Math.round(from * 1000) }),
                   ...(Number.isFinite(to) && { toMediaMs: Math.round(to * 1000) }),
+                  ...(Number.isSafeInteger(elapsedMs) && elapsedMs >= 0 && elapsedMs <= 10000 && { elapsedMs }),
                   ...(typeof denied === 'boolean' && { denied }) });
               }
             } else if (detail.stage === 'timing') {

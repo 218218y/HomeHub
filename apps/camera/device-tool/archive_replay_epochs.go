@@ -42,6 +42,8 @@ type archiveEpochReplay struct {
 	pendingAudio         *stream.Frame
 	pendingAudioBackstep int64
 	lookahead            archiveClockLookahead
+	audioFirst           archiveAudioLookahead
+	audioFirstAt         int64
 }
 
 func (r *archiveEpochReplay) begin(video *stream.Frame, videoBackstep int64) error {
@@ -126,7 +128,7 @@ func (r *archiveEpochReplay) feed(frame *stream.Frame) error {
 	if frame.Kind == stream.KindAudio {
 		r.flushAudio()
 		r.pendingAudio = frame
-		if r.audio.valid && frame.Sequence-r.audio.sequence == 1 && frame.PTS < r.audio.pts {
+		if archiveAudioBackstep(r.audio, frame) {
 			r.pendingAudioBackstep = frame.PTS - r.audio.pts
 		}
 		r.audio = positionOf(frame)
@@ -194,6 +196,26 @@ func (r *archiveEpochReplay) feedAt(frame *stream.Frame, arrivalMS int64) error 
 			}
 		}
 	}
+	if r.audioFirst.first() != nil {
+		if elapsed := arrivalMS - r.audioFirstAt; elapsed >= 0 && elapsed <= archiveClockWaitMS {
+			if frame.Kind == stream.KindAudio && r.audioFirst.hold(frame) {
+				return nil
+			}
+			if frame.Kind == stream.KindVideo && frame.PTS >= r.video.pts {
+				return r.feed(frame)
+			}
+			if frame.Kind == stream.KindVideo && archiveVideoBackstep(r.video, frame) && r.audioFirst.pairs(frame) {
+				return r.commitAudioFirst(frame)
+			}
+		}
+		r.flushAudioFirst()
+		return r.feed(frame)
+	}
+	if r.file != nil && archiveAudioBackstep(r.audio, frame) && r.audioFirst.hold(frame) {
+		r.flushAudio()
+		r.audioFirstAt = arrivalMS
+		return nil
+	}
 	if r.file != nil && frame.Kind == stream.KindVideo && archiveVideoBackstep(r.video, frame) &&
 		!r.pairedReset(frame) && r.audio.valid {
 		if r.lookahead.begin(frame, r.audio, arrivalMS) {
@@ -201,6 +223,36 @@ func (r *archiveEpochReplay) feedAt(frame *stream.Frame, arrivalMS int64) error 
 		}
 	}
 	return r.feed(frame)
+}
+
+func (r *archiveEpochReplay) commitAudioFirst(video *stream.Frame) error {
+	held := r.audioFirst.take()
+	if err := r.finish(); err != nil {
+		return err
+	}
+	r.pendingAudio = held[0]
+	r.pendingAudioBackstep = held[0].PTS - r.audio.pts
+	if err := r.begin(video, video.PTS-r.video.pts); err != nil {
+		return err
+	}
+	r.flushAudio()
+	for _, packet := range held[1:] {
+		r.mux.audio(r.file, 0, packet, packet.PTS-r.origin)
+	}
+	r.audio, r.video = positionOf(held[len(held)-1]), positionOf(video)
+	r.current.SourceLastMs = video.PTS - r.origin
+	return r.file.err
+}
+
+func (r *archiveEpochReplay) flushAudioFirst() {
+	if r.audioFirst.first() == nil {
+		return
+	}
+	r.current.UnconfirmedBacksteps++
+	for _, packet := range r.audioFirst.take() {
+		r.mux.audio(r.file, 0, packet, packet.PTS-r.origin)
+		r.audio = positionOf(packet)
+	}
 }
 
 func (r *archiveEpochReplay) flushLookahead() error {
@@ -237,6 +289,9 @@ func replayArchiveEpochs(input, directory string) error {
 	})
 	if err == nil {
 		err = replay.flushLookahead()
+	}
+	if err == nil {
+		replay.flushAudioFirst()
 	}
 	if err == nil && digest != verified {
 		err = errors.New("capture changed between validation and epoch replay")

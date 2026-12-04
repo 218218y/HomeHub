@@ -28,6 +28,58 @@ func archivePairedOnset(video, audio *stream.Frame) bool {
 	return duration > 0 && video.PTS-audio.PTS >= -duration && video.PTS-audio.PTS <= duration
 }
 
+func archiveAudioBackstep(previous videoCursor, audio *stream.Frame) bool {
+	return audio.Kind == stream.KindAudio && previous.valid &&
+		audio.Sequence-previous.sequence == 1 && audio.PTS < previous.pts && archiveAudioSamples(audio) > 0
+}
+
+// Hold audio that entered a new clock period before its independent picture.
+// Reusing this queue in replay and live routing keeps their proof and bounds aligned.
+type archiveAudioLookahead struct {
+	frames []*stream.Frame
+	bytes  int
+}
+
+func (l *archiveAudioLookahead) first() *stream.Frame {
+	if len(l.frames) == 0 {
+		return nil
+	}
+	return l.frames[0]
+}
+
+func (l *archiveAudioLookahead) hold(frame *stream.Frame) bool {
+	if frame.Kind != stream.KindAudio || archiveAudioSamples(frame) == 0 ||
+		len(l.frames) >= archiveClockFrames || len(frame.Data) > archiveClockBytes-l.bytes {
+		return false
+	}
+	if first := l.first(); first != nil {
+		last := l.frames[len(l.frames)-1]
+		delta := frame.PTS - last.PTS
+		if frame.Codec != first.Codec || frame.SampleRate != first.SampleRate ||
+			frame.Sequence-last.Sequence != 1 || delta < 0 || delta > archiveClockWaitMS {
+			return false
+		}
+	}
+	l.frames = append(l.frames, archiveRetainFrame(frame))
+	l.bytes += len(frame.Data)
+	return true
+}
+
+func (l *archiveAudioLookahead) pairs(video *stream.Frame) bool {
+	for _, packet := range l.frames {
+		if archivePairedOnset(video, packet) {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *archiveAudioLookahead) take() []*stream.Frame {
+	frames := l.frames
+	*l = archiveAudioLookahead{}
+	return frames
+}
+
 // Wait briefly for independent audio evidence when an IDR backstep arrived
 // first. A sequence gap, a second unexplained step or a bound leaves it
 // ambiguous. The calling sink decides what to do with the unconfirmed frames.

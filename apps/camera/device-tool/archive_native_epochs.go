@@ -18,8 +18,7 @@ type archiveEpochPoint struct {
 type archiveNativeEpochs struct {
 	audio      videoCursor
 	lookahead  archiveClockLookahead
-	audioFirst []*stream.Frame
-	audioBytes int
+	audioFirst archiveAudioLookahead
 	shortReset bool
 	pendingAt  time.Time
 	timer      *time.Timer
@@ -29,8 +28,7 @@ type archiveNativeEpochs struct {
 
 func (e *archiveNativeEpochs) clear() {
 	e.lookahead.take()
-	e.audioFirst = nil
-	e.audioBytes = 0
+	e.audioFirst.take()
 	e.shortReset = false
 	if e.timer != nil {
 		e.timer.Stop()
@@ -55,7 +53,7 @@ func (r *sessionRecording) epochFrameInClip(frame *stream.Frame) bool {
 
 func (r *sessionRecording) flushEpochAudio(out mediaOutput) {
 	e := r.epochs
-	held := e.audioFirst
+	held := e.audioFirst.take()
 	e.clear()
 	for _, packet := range held {
 		e.audio = positionOf(packet)
@@ -86,8 +84,8 @@ func (r *sessionRecording) rejectEpoch(out mediaOutput) bool {
 	previous, observed := r.lastWire.pts-r.origin, r.lastWire.pts-r.origin
 	if e.lookahead.active() {
 		observed = e.lookahead.frames[0].PTS - r.origin
-	} else if e.audioFirst != nil {
-		observed = e.audioFirst[0].PTS - r.origin
+	} else if first := e.audioFirst.first(); first != nil {
+		observed = first.PTS - r.origin
 	}
 	e.clear()
 	r.nativeBoundary("unconfirmed-epoch", previous, observed)
@@ -191,21 +189,14 @@ func (r *sessionRecording) acceptWithEpoch(out mediaOutput, frame *stream.Frame,
 			return r.rejectEpochFrame(out, frame)
 		}
 	}
-	if e.audioFirst != nil {
-		audio := e.audioFirst[0]
+	if audio := e.audioFirst.first(); audio != nil {
 		if now.Sub(e.pendingAt) > archiveClockWaitMS*time.Millisecond || !r.epochFrameInClip(frame) {
 			return r.rejectEpochFrame(out, frame)
 		}
 		if frame.Kind == stream.KindAudio {
-			last := e.audioFirst[len(e.audioFirst)-1]
-			delta := frame.PTS - last.PTS
-			if len(e.audioFirst) == archiveClockFrames || len(frame.Data) > archiveClockBytes-e.audioBytes ||
-				frame.Codec != audio.Codec || frame.SampleRate != audio.SampleRate || archiveAudioSamples(frame) == 0 ||
-				frame.Sequence-last.Sequence != 1 || delta < 0 || delta > archiveClockWaitMS {
+			if !e.audioFirst.hold(frame) {
 				return r.rejectEpochFrame(out, frame)
 			}
-			e.audioFirst = append(e.audioFirst, archiveRetainFrame(frame))
-			e.audioBytes += len(frame.Data)
 			return false
 		}
 		if frame.Kind != stream.KindVideo {
@@ -214,10 +205,7 @@ func (r *sessionRecording) acceptWithEpoch(out mediaOutput, frame *stream.Frame,
 		if frame.PTS >= r.lastWire.pts {
 			return r.accept(out, frame)
 		}
-		paired := false
-		for _, packet := range e.audioFirst {
-			paired = paired || archivePairedOnset(frame, packet)
-		}
+		paired := e.audioFirst.pairs(frame)
 		if e.shortReset {
 			paired = paired && archiveAlignedShortReset(r.lastWire.pts-frame.PTS, e.audio.pts-audio.PTS)
 		}
@@ -236,10 +224,7 @@ func (r *sessionRecording) acceptWithEpoch(out mediaOutput, frame *stream.Frame,
 		step := e.audio.pts - frame.PTS
 		shortReset := archiveShortReset(step) && r.mux.audioCodec != nil &&
 			frame.Codec == r.mux.audioFormat && frame.SampleRate > 0 && uint32(frame.SampleRate) == r.mux.audioCodec.ClockRate
-		if e.audio.valid && frame.Sequence-e.audio.sequence == 1 && (step > 1000 || shortReset) &&
-			archiveAudioSamples(frame) > 0 && len(frame.Data) <= archiveClockBytes {
-			e.audioFirst = []*stream.Frame{archiveRetainFrame(frame)}
-			e.audioBytes = len(frame.Data)
+		if (step > 1000 || shortReset) && archiveAudioBackstep(e.audio, frame) && e.audioFirst.hold(frame) {
 			e.shortReset = shortReset
 			e.arm(now)
 			return false

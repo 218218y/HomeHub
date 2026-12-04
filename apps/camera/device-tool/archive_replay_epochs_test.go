@@ -31,14 +31,22 @@ func TestEpochReplayRetainsAudioOnsetAndAudioTrackFromLateDiscovery(t *testing.T
 	secondAudio.PTS, secondAudio.Sequence = start+60, 2
 	earlierAudio := *audio
 	earlierAudio.PTS, earlierAudio.Sequence = start+1, 3
+	nextEpochAudio := earlierAudio
+	nextEpochAudio.PTS, nextEpochAudio.Sequence = start+41, 4
 
 	idr := video(start+10, 3)
 	for name, tail := range map[string][]*stream.Frame{
-		"audio-first": {&earlierAudio, idr},
-		"video-first": {idr, &earlierAudio},
+		"audio-first":     {&earlierAudio, idr},
+		"video-first":     {idr, &earlierAudio},
+		"two-audio-first": {&earlierAudio, &nextEpochAudio, idr},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := archiveEpochReplay{directory: t.TempDir(), origin: start, firstAudio: audio}
+			t.Cleanup(func() {
+				if r.file != nil {
+					_ = r.file.close()
+				}
+			})
 			frames := append([]*stream.Frame{video(start, 1), audio, video(start+50, 2), &secondAudio}, tail...)
 			for i, frame := range frames {
 				if err := r.feedAt(frame, int64(i*5)); err != nil {
@@ -52,7 +60,7 @@ func TestEpochReplayRetainsAudioOnsetAndAudioTrackFromLateDiscovery(t *testing.T
 				t.Fatal(err)
 			}
 			if len(r.reports) != 2 || r.reports[0].Audio.AcceptedSamples != 2 || r.reports[0].Video.AcceptedSamples != 2 ||
-				r.reports[1].Audio.AcceptedSamples != 1 || r.reports[1].Video.AcceptedSamples != 1 ||
+				r.reports[1].Audio.AcceptedSamples != uint32(len(tail)-1) || r.reports[1].Video.AcceptedSamples != 1 ||
 				r.reports[1].SourceStartMs != 10 || r.reports[1].SourceLastMs != 10 {
 				t.Fatalf("unexpected replay receipts: %+v", r.reports)
 			}
