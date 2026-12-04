@@ -421,6 +421,7 @@ function addPlaybackTotals(totals, attempt) {
 function clearPlayback(camera, preserveSound = false) {
   void camera.recording?.stop();
   if (camera.live) camera.liveObservedAt = performance.now();
+  camera.liveSince = undefined;
   camera.talk.stop();
   const player = camera.player;
   if (player && camera.attempt) {
@@ -698,7 +699,8 @@ async function mountPlayback(camera) {
       attempts: (previous?.attempts ?? 0) + 1, firstFrameMs: null, freezeCount: 0, freezeMs: 0, stalledSince: null,
       watchMs: 0, playingSince: null, stalledMedia: null, reason: null };
     const url = mount + '/stream?id=' + camera.id + '&tab=' + liveTab + (native
-      ? '&engine=xiaomi&view=' + camera.owner + (ticket ? '&control=' + ticket : '') + (dual ? '&dual=1' : '') : '');
+      ? '&engine=xiaomi&view=' + camera.owner + (ticket ? '&control=' + ticket : '') + (dual ? '&dual=1' : '')
+      : !mount && Mse && camera.features?.go2rtcRecording ? '&view=' + camera.owner : '');
     const recover = failure => recoverPlayback(camera, player, failure);
     const player = camera.player = Mse
       ? createMsePlayer(Mse, camera.layer, url, () => isDisplayed(camera), recover, native)
@@ -759,6 +761,7 @@ async function mountPlayback(camera) {
       }
       if (camera.live) return;
       camera.live = true;
+      camera.liveSince = now;
       if (camera.native) camera.talk.playing(player);
       camera.error = undefined;
       camera.networkWarning = undefined;
@@ -960,7 +963,7 @@ function bindFullscreenReview(camera) {
   dock.hidden = true;
   const checkedAt = new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', dateStyle: 'short', timeStyle: 'short' });
   let ownerGroup, opened = false, phase = 'live', catalog, selectedDay, clockTimer, cacheTimer, cacheOperation, soundAtHandoff;
-  let today;
+  let today, liveRefresh, nextLiveRefresh = 0;
   const controller = archiveController(camera.card, {
     active: false,
     externalFullscreen: true,
@@ -1073,6 +1076,27 @@ function bindFullscreenReview(camera) {
     liveClock.textContent = now.time;
     if (today && today !== now.date && !selectedDay && catalog?.date === today) void cache(now.date, true);
     today = now.date;
+    refreshLiveCatalogue(now.date);
+  }
+
+  function refreshLiveCatalogue(date) {
+    const now = Date.now();
+    if (mount || document.hidden || !camera.features?.catalogLiveTrial || !camera.native || camera.sharedNative ||
+        !camera.liveSince || performance.now() - camera.liveSince < 1500 || !catalog || liveRefresh ||
+        selectedDay && selectedDay !== date || now < nextLiveRefresh || now < Date.parse(catalog.retryAt) ||
+        catalog.catalogStatus === 'complete' && now - Date.parse(catalog.checkedAt) < 120000) return;
+    nextLiveRefresh = now + 30000;
+    const request = liveRefresh = new AbortController();
+    void fetch('/api/devices/' + camera.id + '/catalog-live', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'catalog-live' },
+      body: JSON.stringify({ view: camera.owner, tab: liveTab }),
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(52000)]),
+    }).catch(() => {}).finally(() => {
+      if (liveRefresh !== request) return;
+      liveRefresh = undefined;
+      if (opened && phase === 'live') void cache(selectedDay, true);
+    });
+    scheduleCache(1200);
   }
 
   function updateLive() {
@@ -1115,6 +1139,8 @@ function bindFullscreenReview(camera) {
     },
     close() {
       opened = false;
+      liveRefresh?.abort();
+      liveRefresh = undefined;
       cacheOperation = selectedDay = catalog = today = undefined;
       clearTimeout(cacheTimer);
       clearInterval(clockTimer);
@@ -1511,7 +1537,8 @@ async function refreshCatalog() {
     catalogReadyMs ??= Math.round(performance.now());
     const previouslyAvailable = new Set([...devices.values()].filter(camera => engineChoice(camera).available).map(camera => camera.id));
     inventoryAvailable = inventoryReady;
-    byId('record-source-audio-setting').hidden = Boolean(mount) || !inventoryReady || !cameras.some(camera => camera.features?.liveRecording);
+    byId('record-source-audio-setting').hidden = Boolean(mount) || !inventoryReady ||
+      !cameras.some(camera => camera.features?.liveRecording || camera.features?.go2rtcRecording);
     catalogNeedsRefresh = !go2rtcAvailable || !inventoryAvailable;
     catalogOrder = cameras.map(camera => camera.id);
     applyCatalogRows(cameras, sources);

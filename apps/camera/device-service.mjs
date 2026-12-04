@@ -108,7 +108,11 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
   const idleReads = idleCatalog();
   const serviceCatalogSubscriber = new AbortController().signal;
   const idleCatalogIds = new Set((process.env.CAMERA_CATALOG_IDLE_IDS ?? '').split(',').filter(id => /^[a-f0-9]{24}$/.test(id)));
+  const liveCatalogIds = new Set((process.env.CAMERA_CATALOG_LIVE_IDS ?? '').split(',').filter(id => /^[a-f0-9]{24}$/.test(id)));
+  let liveCatalogue;
   const recordingIds = new Set((process.env.CAMERA_LIVE_RECORDING_IDS ?? '').split(',').filter(id => /^[a-f0-9]{24}$/.test(id)));
+  const engineRecordingIds = new Set((process.env.CAMERA_GO2RTC_RECORDING_IDS ?? '').split(',').filter(id => /^[a-f0-9]{24}$/.test(id)));
+  const recordable = new Map();
   const recordingPath = process.env.CAMERA_LIVE_RECORDING_DIRECTORY;
   const recordingBudget = Number(process.env.CAMERA_LIVE_RECORDING_MAX_MIB ?? 10240);
   const recordings = (!recordingPath || isAbsolute(recordingPath)) && Number.isSafeInteger(recordingBudget) &&
@@ -192,32 +196,26 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     }
   }
 
-  async function startSession(target, configured, id, owner, signal, review, onLive, onReady, { ticket, tab, revision } = {}) {
+  async function startSession(target, configured, id, owner, signal, review, onLive, onReady, { ticket, tab, revision, recordingSource } = {}) {
     await exclusive(target, signal, async trace => {
       await waitCamera(target.did, configured, signal, trace);
       signal.throwIfAborted();
       const talk = !review && supportsTalk(target);
-      const recordingSource = !review && tab && recordings && recordingIds.has(id) ? liveRecordingSource() : undefined;
+      const catalogueSource = !review && tab && liveCatalogIds.has(id) ? { firstMediaAt: undefined } : undefined;
       let seenMedia = false;
-      const observe = onLive && (trace || recordingSource) ? (kind, bytes) => {
+      const observe = onLive && (trace || catalogueSource) ? (kind, bytes) => {
         if (kind === 'F') trace?.('nativeFormat');
-        if (trace && !seenMedia && kind === 'M' && bytes.toString('ascii', 4, 8) === 'moof') {
+        if (!seenMedia && kind === 'M' && bytes.toString('ascii', 4, 8) === 'moof') {
           seenMedia = true;
-          trace('nativeFragment');
-        }
-        if (recordingSource) {
-          const { generation } = recordingSource;
-          const received = recordingSource.receive(kind, bytes);
-          if (received === 'init') onLive('G', Buffer.from(JSON.stringify({ generation, audio: Boolean(recordingSource.init.audio) })));
-          else if (received === 'fragment') recordings.receive(generation, bytes);
-          else if (received === 'invalid') recordings.end(generation, 'recordingMediaInvalid');
+          trace?.('nativeFragment');
+          if (catalogueSource) catalogueSource.firstMediaAt = performance.now();
         }
         return onLive(kind, bytes);
       } : onLive;
       const session = bindDeviceSession(await startTool(target, 'session', { review, ...(talk && { talk }) }, signal),
         { signal, review, onLive: observe });
       trace?.('nativeWorkerStarted');
-      Object.assign(session, { id, owner, talk, tab, revision, recordingSource });
+      Object.assign(session, { id, owner, talk, tab, revision, recordingSource, catalogueSource });
       sessions.set(target.group, session);
       try {
         await session.ready;
@@ -226,7 +224,6 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         if (error) throw error;
         if (!signal.aborted) throw new DeviceError('cameraUnavailable');
       } finally {
-        if (recordingSource) recordings.end(recordingSource.generation, 'sourceClosed');
         await session.stop();
         sessions.delete(target.group);
         trace?.('nativeWorkerReleased');
@@ -519,6 +516,43 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     });
   }
 
+  function liveCatalogAllowed(target, id) {
+    return liveCatalogIds.has(id) && target.direct && target.recordings && !target.missing;
+  }
+
+  async function refreshLiveCatalogue(target, id, revision, owner, tab, signal) {
+    if (!liveCatalogAllowed(target, id) || !revision) throw new DeviceError('unsupported', 404);
+    const session = sessions.get(target.group);
+    function available() {
+      return session && sessions.get(target.group) === session && !session.closing && session.id === id &&
+        session.owner === owner && session.tab === tab && session.revision === revision &&
+        performance.now() - session.catalogueSource?.firstMediaAt >= 1500 && !liveCatalogue &&
+        (!session.talkTurn || session.talkTurn.state === 'stopped') &&
+        (!session.recordingSource || !recordings.busy(session.recordingSource.generation));
+    }
+    const key = recordingIndexKey(target, revision);
+    const current = indexes.get(key) ?? await catalogDisk.get(key);
+    if (current && !current.partial && !current.stale && Date.now() - current.verifiedAt < 120000) return;
+    if (!available() || archives.has(target.group)) throw new DeviceError('cameraInUse', 409);
+    await catalogRefresh.refresh(key, signal, {
+      cancelWhenUnobserved: false,
+      read: (workerSignal, onPromote) => archives.run(target.group, workerSignal, async () => {
+        if (!available()) throw new DeviceError('cameraInUse', 409);
+        liveCatalogue = session;
+        try {
+          const result = await session.command('catalog', {}, workerSignal);
+          if ((await cameraInventory({ cachedOnly: true })).revision !== revision ||
+              sessions.get(target.group) !== session || session.closing) throw new DeviceError('sessionExpired', 410);
+          workerSignal.throwIfAborted();
+          const value = indexes.replace(key, result);
+          if (!result.partial) void catalogDisk.remember(key, value);
+          return { value, partial: result.partial };
+        } finally { liveCatalogue = undefined; }
+      }, { catalogue: true, onPromote }),
+      fallback(error) { throw error ?? new DeviceError('archiveUnavailable'); },
+    });
+  }
+
   async function capabilities(configured) {
     const pending = await recovery.load().catch(() => null);
     return new Map([...configured].map(([name, source]) => {
@@ -527,7 +561,9 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       const addressStatus = !pending ? 'unknown' : pending[addressKey(target)] ? 'recovering' : 'ready';
       return [name, { id: cameraId(name), group, recordings, move, direct, locate: singleSource === true, addressStatus,
         ...(catalogWarmupAllowed(target, cameraId(name)) && { catalogWarmup: true }),
+        ...(liveCatalogAllowed(target, cameraId(name)) && { catalogLiveTrial: true }),
         ...(direct && recordingIds.has(cameraId(name)) && { liveRecording: true }),
+        ...(engineRecordingIds.has(cameraId(name)) && { go2rtcRecording: true }),
         ...(sharedPair(configured, target) && { sharedLive: true }),
         ...(supportsTalk(target) && { talk: true }),
         ...(target.label && { displayName: target.label }),
@@ -541,7 +577,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     if (!route) return false;
     const [, ticket, camera, action] = route;
     try {
-      if (!recordings || !recordingIds.size) throw new DeviceError('unsupported', 404);
+      if (!recordings || !(recordingIds.size || engineRecordingIds.size)) throw new DeviceError('unsupported', 404);
       if (url.search || (req.headers.origin && req.headers.origin !== origin)) throw new DeviceError('invalidRequest', 400);
       if (ticket) {
         if (req.method !== 'GET') throw new DeviceError('invalidRequest', 405);
@@ -554,7 +590,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         } finally { await file.close(); }
         return true;
       }
-      if (!recordingIds.has(camera) || req.method !== 'POST' || req.headers.origin !== origin ||
+      if (!(recordingIds.has(camera) || engineRecordingIds.has(camera)) || req.method !== 'POST' || req.headers.origin !== origin ||
           req.headers['x-camera-action'] !== 'live-recording') throw new DeviceError('invalidRequest', 403);
       const { id, tab, view, generation, audio } = await input(req) ?? {};
       if (![id, tab, view, generation].every(value => typeof value === 'string' && viewId.test(value)) ||
@@ -565,13 +601,12 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         const { sources, revision } = await cameraInventory({ cachedOnly: true });
         const name = [...sources.keys()].find(name => cameraId(name) === camera);
         const target = targetFor(sources.get(name));
-        const session = target && sessions.get(target.group);
-        const source = session?.recordingSource;
-        if (!source?.init || session.closing || session.id !== camera || session.owner !== view || session.tab !== tab ||
-            source.generation !== generation || session.revision !== revision || archives.has(target.group) || res.destroyed) {
+        const live = recordable.get(generation);
+        if (!target || !live?.source.init || live.signal.aborted || live.id !== camera || live.view !== view || live.tab !== tab ||
+            live.revision !== revision || archives.has(target.group) || res.destroyed) {
           throw new DeviceError('recordingSourceChanged', 409);
         }
-        value = recordings.start(id, owner, source.init, audio);
+        value = recordings.start(id, owner, live.source.init, audio, target.group + ':' + target.lens);
       } else if (action === 'ticket') value = { ticket: recordings.ticket(id, owner) };
       else value = recordings[action](id, owner);
       send(res, 200, 'application/json', JSON.stringify(value));
@@ -584,7 +619,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
 
   async function handle(req, res, url) {
     if (await handleRecording(req, res, url)) return true;
-    const handler = url.pathname.match(/^\/api\/(?:device-capabilities|devices\/([a-f0-9]{24})\/(step|archive|session|locate|control|talk|catalog-warmup)(?:\/(\d{1,10}))?)$/);
+    const handler = url.pathname.match(/^\/api\/(?:device-capabilities|devices\/([a-f0-9]{24})\/(step|archive|session|locate|control|talk|catalog-warmup|catalog-live)(?:\/(\d{1,10}))?)$/);
     if (!handler) return false;
     const abort = new AbortController();
     res.once('close', () => abort.abort());
@@ -609,7 +644,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       }
       if (longNative && (action !== 'archive' || startText === undefined || download || req.method !== 'GET' ||
           !nativeWindowAuthorized(nativeToken))) throw new DeviceError('unsupported', 403);
-      if (action === 'step' || action === 'locate' || action === 'control' || action === 'talk' || action === 'catalog-warmup') {
+      if (['step', 'locate', 'control', 'talk', 'catalog-warmup', 'catalog-live'].includes(action)) {
         if (req.method !== 'POST' || req.headers.origin !== origin ||
             req.headers['x-camera-action'] !== action) throw new DeviceError('invalidRequest', 403);
       } else if (prepare) {
@@ -626,7 +661,8 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       if (cacheOnly && (action !== 'archive' || startText !== undefined || req.method !== 'GET')) {
         throw new DeviceError('invalidRequest', 400);
       }
-      const { sources: configured, issue, revision } = await cameraInventory({ cachedOnly: cacheOnly || action === 'catalog-warmup' || url.searchParams.has('cached') || (download && !prepare) });
+      const { sources: configured, issue, revision } = await cameraInventory({ cachedOnly: cacheOnly || action === 'catalog-warmup' ||
+        action === 'catalog-live' || url.searchParams.has('cached') || (download && !prepare) });
       if (!id) {
         const devices = [...(await capabilities(configured)).values()];
         json({ devices, inventoryAvailable: !issue });
@@ -635,6 +671,14 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       if (issue === 'unverifiedBuild') throw new DeviceError(issue, 503);
       const name = [...configured.keys()].find(name => cameraId(name) === id);
       const target = targetFor(configured.get(name));
+      if (action === 'catalog-live') {
+        if (!target || startText !== undefined || url.search) throw new DeviceError('invalidRequest', 400);
+        const { view, tab } = await input(req) ?? {};
+        if (![view, tab].every(value => typeof value === 'string' && viewId.test(value))) throw new DeviceError('invalidRequest', 400);
+        await refreshLiveCatalogue(target, id, revision, view, tab, abort.signal);
+        if (!abort.signal.aborted) json({});
+        return true;
+      }
       if (action === 'catalog-warmup') {
         if (startText !== undefined || url.search || req.headers['transfer-encoding'] || Number(req.headers['content-length'] || 0) !== 0) {
           throw new DeviceError('invalidRequest', 400);
@@ -650,6 +694,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         if (startText !== undefined || url.search) throw new DeviceError('invalidRequest', 400);
         const session = sessions.get(target.group);
         const value = await input(req, talkRequestLimit);
+        if (session && session === liveCatalogue && value?.action === 'start') throw new DeviceError('cameraBusy', 409);
         json(await talkCommand(session, id, value, abort.signal));
         return true;
       }
@@ -749,6 +794,9 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         active = sessions.get(target.group);
       }
       const session = active?.id === id && active.owner === owner ? active : undefined;
+      if (session && session === liveCatalogue && startText !== undefined) {
+        throw new DeviceError('cameraBusy', 409);
+      }
       if (action === 'step') {
         const body = await input(req);
         if (!body || !directions.has(body.direction)) throw new DeviceError('invalidRequest', 400);
@@ -981,7 +1029,31 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     }
     return true;
   }
+  function attachRecordingSource(id, view, tab, signal, revision) {
+    const source = liveRecordingSource();
+    const { generation } = source;
+    recordable.set(generation, { source, id, view, tab, signal, revision });
+    function close() {
+      recordable.delete(generation);
+      recordings.end(generation, 'sourceClosed');
+    }
+    return { source, close, receive(kind, bytes) {
+      const received = source.receive(kind, bytes);
+      if (received === 'init') return { generation, audio: Boolean(source.init.audio) };
+      if (received === 'fragment') recordings.receive(generation, bytes);
+      else if (received === 'invalid') recordings.end(generation, 'recordingMediaInvalid');
+    } };
+  }
+
+  async function recordEngineStream(id, view, tab, signal) {
+    if (!recordings || !engineRecordingIds.has(id)) return;
+    const { sources, revision } = await cameraInventory({ cachedOnly: true });
+    if (signal.aborted || !revision || ![...sources.keys()].some(name => cameraId(name) === id)) return;
+    return attachRecordingSource(id, view, tab, signal, revision);
+  }
+
   async function streamLive(id, owner, signal, onLive, ticket, dual, tab) {
+    let recording;
     try {
       const { sources: configured, issue, revision } = await cameraInventory();
       if (issue === 'unverifiedBuild') throw new DeviceError(issue, 503);
@@ -990,13 +1062,24 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       if (!target?.direct) throw new DeviceError('unsupported', 404);
       await prepareTarget(target, configured);
       signal.throwIfAborted();
+      let display = onLive;
+      if (tab && recordings && recordingIds.has(id)) {
+        recording = attachRecordingSource(id, owner, tab, signal, revision);
+        display = (kind, bytes) => {
+          const info = recording.receive(kind, bytes);
+          if (info) onLive('G', Buffer.from(JSON.stringify(info)));
+          return onLive(kind, bytes);
+        };
+      }
       if (dual) {
         if (ticket || !sharedPair(configured, target)) throw new DeviceError('unsupported', 404);
-        await sharedStream(target, configured, owner, tab, signal, onLive);
-      } else await startSession(target, configured, id, owner, signal, false, onLive, undefined, { ticket, tab, revision });
+        await sharedStream(target, configured, owner, tab, signal, display);
+      } else await startSession(target, configured, id, owner, signal, false, display, undefined, { ticket, tab, revision, recordingSource: recording?.source });
     } catch (error) {
       rememberError(error, signal);
       throw error;
+    } finally {
+      recording?.close();
     }
   }
 
@@ -1046,5 +1129,5 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     indexes.clear();
   }
 
-  return { handle, holdLive, streamLive, identities, capabilities, health, drain };
+  return { handle, holdLive, streamLive, recordEngineStream, identities, capabilities, health, drain };
 }

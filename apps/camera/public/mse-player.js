@@ -259,7 +259,7 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
         try {
           const message = JSON.parse(event.data);
         if (message.type === 'error') return fail(mseFailureReason(message.value, direct) ?? 'engineError');
-          if (direct && message.type === 'recording-source') {
+          if (message.type === 'recording-source') {
             const { generation, audio } = message.value ?? {};
             if (/^[a-f0-9-]{36}$/.test(generation ?? '') && typeof audio === 'boolean') recordingSource = { generation, audio };
             return;

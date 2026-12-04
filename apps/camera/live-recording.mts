@@ -16,9 +16,9 @@ export function liveRecordingSource() {
   let invalid = false;
   return {
     generation: randomUUID(),
-    get init() { return init; },
+    get init() { return invalid ? undefined : init; },
     receive(kind: string, bytes: Buffer) {
-      if (invalid) return 'invalid';
+      if (invalid) return;
       if (kind === 'F') {
         if (formatted || !videoType.test(bytes.toString('ascii'))) { invalid = true; return 'invalid'; }
         formatted = true;
@@ -221,6 +221,7 @@ function recordingFile(directory: string, id: string, owner: Owner, init: Init, 
 
 export function liveRecordings(directory: string, { maxBytes = 10 * 1024 * mib, queueBytes = 16 * mib, stallMs = 12000 } = {}) {
   const active = new Map<string, ReturnType<typeof recordingFile>>();
+  const captured = new Set<string>();
   const byId = new Map<string, ReturnType<typeof recordingFile>>();
   const tickets = new Map<string, { filename: string; expires: number }>();
   let closed = false;
@@ -235,17 +236,19 @@ export function liveRecordings(directory: string, { maxBytes = 10 * 1024 * mib, 
   }
 
   return {
-    start(id: string, owner: Owner, init: Init, audio: boolean) {
+    start(id: string, owner: Owner, init: Init, audio: boolean, source = owner.camera) {
       if (byId.has(id)) return get(id, owner).status();
-      if (closed || active.size >= 2 || active.has(owner.generation)) throw new DeviceError('recordingBusy', 409);
+      if (closed || active.size >= 2 || active.has(owner.generation) || captured.has(source)) throw new DeviceError('recordingBusy', 409);
       const recording = recordingFile(directory, id, owner, init, audio, { maxBytes, queueBytes, stallMs }, () => {
         active.delete(owner.generation);
+        captured.delete(source);
         for (const [key, entry] of byId) {
           if (byId.size <= 128) break;
           if (terminal(entry.status().state)) byId.delete(key);
         }
       });
       active.set(owner.generation, recording);
+      captured.add(source);
       byId.set(id, recording);
       return recording.status();
     },
