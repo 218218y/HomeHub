@@ -161,3 +161,26 @@ test('archive recording writes only the observed prefix of a read-ahead window',
   try { assert.deepEqual(parts(await file.readFile()).map(({ dts }) => Number(dts)), [0, 9000]); }
   finally { await file.close(); }
 }));
+
+test('stop seals video immediately and accepts late audio only inside the sealed timeline', async () => inDirectory(async directory => {
+  const manager = liveRecordings(directory);
+  manager.start('tail', owner, recordingInit(init()), true);
+  for (const [index, nal] of [[0, 0x65], [1, 0x41], [2, 0x41]]) {
+    manager.receive('live', fragment(1, index * 9000, 9000, avc(nal)));
+  }
+  manager.receive('live', fragment(2, 0, 4800, Buffer.from([1])));
+  assert.equal(manager.stop('tail', owner).state, 'finalizing');
+  manager.receive('live', fragment(1, 27000, 9000, avc(0x41)));
+  manager.receive('live', fragment(2, 4800, 4800, Buffer.from([2])));
+  manager.receive('live', fragment(2, 9600, 4800, Buffer.from([3])));
+  manager.receive('live', fragment(2, 14400, 4800, Buffer.from([4])));
+  const result = await statusWhenSaved(manager, 'tail');
+  assert.equal(result.state, 'ready');
+  assert.equal(result.durationMs, 300);
+  const { file } = await manager.download(manager.ticket('tail', owner));
+  try {
+    assert.deepEqual(parts(await file.readFile()).map(({ id, dts }) => [id, Number(dts)]),
+      [[1, 0], [1, 9000], [1, 18000], [2, 0], [2, 4800], [2, 9600]]);
+  } finally { await file.close(); }
+  await manager.drain();
+}));

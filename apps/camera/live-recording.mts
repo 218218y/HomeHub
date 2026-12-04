@@ -36,6 +36,9 @@ export function liveRecordingSource() {
 
 const mib = 1024 * 1024;
 const reserve = 512n * BigInt(mib);
+const audioDrainMs = 750;
+const audioTailTargetMs = 80n;
+const audioTailLimitMs = 200n;
 const terminal = (state: State) => state === 'ready' || state === 'partial' || state === 'failed';
 
 async function write(handle: FileHandle, parts: Buffer[]) {
@@ -65,10 +68,12 @@ function recordingFile(directory: string, id: string, owner: Owner, init: Init, 
   let filename: string | undefined;
   let queued = 0, accepted = 0, written = 0, sequence = 0;
   let videoOrigin: bigint | undefined;
-  let videoEnd = 0n, audioEnd = 0n;
+  let videoEnd = 0n, audioEnd = 0n, acceptedAudioEnd = 0n;
   let audioSeen = false, videoWritten = false;
+  let sealingAudio = false;
   const initial = init.bytes(includeAudio);
   const videoScale = BigInt(init.video.timescale);
+  const audioScale = BigInt(audio?.timescale ?? 1);
   let finish!: () => void;
   const done = new Promise<void>(resolve => { finish = resolve; });
   let wake: (() => void) | undefined;
@@ -79,14 +84,38 @@ function recordingFile(directory: string, id: string, owner: Owner, init: Init, 
     timer = setTimeout(() => stop(state === 'arming' ? 'noKeyframe' : 'sourceStalled'), limits.stallMs).unref();
   }
 
-  function stop(issue?: string) {
-    if (state !== 'arming' && state !== 'recording') return;
-    reason = issue;
-    state = 'finalizing';
+  function audioTailMs() {
+    const audioOrigin = (videoOrigin ?? 0n) * audioScale / videoScale;
+    const end = acceptedAudioEnd > audioOrigin ? acceptedAudioEnd : audioOrigin;
+    return (videoEnd * audioScale - end * videoScale) * 1000n / (videoScale * audioScale);
+  }
+
+  function closeAudio() {
+    if (audio && audioSeen && audioTailMs() > audioTailLimitMs) reason ??= 'recordingAudioClock';
+    sealingAudio = false;
     clearTimeout(timer);
     waiting.length = 0;
     waitingBytes = 0;
     wake?.();
+  }
+
+  function stop(issue?: string) {
+    if (state === 'finalizing' && sealingAudio && issue) {
+      if (issue !== 'sourceClosed' && issue !== 'serviceStopping') reason ??= issue;
+      return closeAudio();
+    }
+    if (state !== 'arming' && state !== 'recording') return;
+    reason = issue;
+    state = 'finalizing';
+    clearTimeout(timer);
+    if (audio && !issue && audioTailMs() > audioTailTargetMs) {
+      // Fix the video boundary immediately. A camera may still be delivering
+      // audio with a source timestamp inside that boundary.
+      sealingAudio = true;
+      timer = setTimeout(closeAudio, audioDrainMs).unref();
+      return;
+    }
+    closeAudio();
   }
 
   function enqueue(parts: Buffer[], video: boolean) {
@@ -102,10 +131,9 @@ function recordingFile(directory: string, id: string, owner: Owner, init: Init, 
 
   function flushAudio() {
     if (!audio || videoOrigin === undefined) return;
-    const clock = BigInt(audio.timescale);
-    const origin = (videoOrigin * clock + videoScale - 1n) / videoScale;
-    const end = videoEnd * clock / videoScale;
-    while (waiting.length && state === 'recording') {
+    const origin = (videoOrigin * audioScale + videoScale - 1n) / videoScale;
+    const end = videoEnd * audioScale / videoScale;
+    while (waiting.length && (state === 'recording' || sealingAudio)) {
       const next = waiting[0]!;
       const { packet } = next;
       if (packet.dts >= origin && packet.dts + packet.duration > end) break;
@@ -113,15 +141,17 @@ function recordingFile(directory: string, id: string, owner: Owner, init: Init, 
       waitingBytes -= next.bytes;
       if (packet.dts < origin) continue;
       if (!enqueue(packet.rebase(origin, ++sequence), false)) return;
+      acceptedAudioEnd = packet.dts + packet.duration;
       audioSeen = true;
     }
   }
 
   function receive(bytes: Buffer) {
-    if (state !== 'arming' && state !== 'recording') return;
+    if (state !== 'arming' && state !== 'recording' && !sealingAudio) return;
     try {
       const packet = recordingFragment(bytes);
       if (packet.id === init.video.id) {
+        if (sealingAudio) return;
         if (packet.duration > videoScale) return stop('recordingMediaInvalid');
         if (videoOrigin === undefined) {
           if (!packet.keyframe(init.video)) return;
@@ -134,9 +164,9 @@ function recordingFile(directory: string, id: string, owner: Owner, init: Init, 
         videoEnd = packet.dts + packet.duration;
         armTimeout();
       } else if (audio && packet.id === audio.id && videoOrigin !== undefined) {
-        const audioScale = BigInt(audio.timescale);
         if (packet.duration > audioScale || (audioEnd && packet.dts !== audioEnd)) return stop('recordingClockChanged');
         audioEnd = packet.dts + packet.duration;
+        if (sealingAudio && audioEnd * videoScale > videoEnd * audioScale) return closeAudio();
         waitingBytes += bytes.length;
         if (waitingBytes > mib || waiting.length >= 256 || audioEnd * videoScale > (videoEnd + videoScale) * audioScale) {
           return stop('recordingAudioClock');
@@ -144,8 +174,8 @@ function recordingFile(directory: string, id: string, owner: Owner, init: Init, 
         waiting.push({ packet, bytes: bytes.length });
       } else if (packet.id !== init.audio?.id) return stop('recordingMediaInvalid');
       flushAudio();
+      if (sealingAudio && audioTailMs() <= audioTailTargetMs) return closeAudio();
       if (audio && videoOrigin !== undefined) {
-        const audioScale = BigInt(audio.timescale);
         const audioCursor = audioEnd * videoScale;
         const armingCursor = videoOrigin * audioScale;
         const lag = videoEnd * audioScale - (audioCursor > armingCursor ? audioCursor : armingCursor);
@@ -162,7 +192,7 @@ function recordingFile(directory: string, id: string, owner: Owner, init: Init, 
   async function save() {
     let output: FileHandle | undefined;
     try {
-      while (queue.length || (state === 'arming' || state === 'recording')) {
+      while (queue.length || sealingAudio || state === 'arming' || state === 'recording') {
         const item = queue[0];
         if (!item) {
           await new Promise<void>(resolve => { wake = resolve; });
