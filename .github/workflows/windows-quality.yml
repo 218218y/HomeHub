@@ -25,6 +25,7 @@ jobs:
       - name: Camera stream, cancellation and catalogue contracts
         shell: bash
         run: |
+          set -o pipefail
           node --version | tee "$RUNNER_TEMP/homehub-streams.log"
           node --experimental-strip-types --test apps/camera/tests/archive-{files,output,resources,session}.test.mjs | tee -a "$RUNNER_TEMP/homehub-streams.log"
       - name: DEV registry and fixture contracts on the supported Node versions

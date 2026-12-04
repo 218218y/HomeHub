@@ -5,13 +5,14 @@ export function archiveQueue({ perCamera = 3, capacity = 12 } = {}) {
   let size = 0;
   let closed = false;
 
-  async function run(group, signal, task) {
+  async function run(group, signal, task, { catalogue = false, onPromote } = {}) {
     signal.throwIfAborted();
     const queue = groups.get(group) ?? [];
     if (closed) throw new DeviceError('cameraUnavailable', 503);
     if (queue.length >= perCamera || size >= capacity) throw new DeviceError('cameraBusy', 429);
     const { promise, resolve, reject } = Promise.withResolvers();
     const job = {
+      catalogue,
       cancel(reason) {
         signal.removeEventListener('abort', aborted);
         const entry = queue.indexOf(job);
@@ -38,9 +39,20 @@ export function archiveQueue({ perCamera = 3, capacity = 12 } = {}) {
     const aborted = () => job.cancel(signal.reason);
     groups.set(group, queue);
     size++;
-    queue.push(job);
+    function enqueue() {
+      const background = job.catalogue ? -1 : queue.findIndex((next, i) => i > 0 && next.catalogue);
+      queue.splice(background < 0 ? queue.length : background, 0, job);
+    }
+    enqueue();
     if (queue.length === 1) void job.start();
     else signal.addEventListener('abort', aborted, { once: true });
+    onPromote?.(() => {
+      const position = queue.indexOf(job);
+      if (position <= 0 || !job.catalogue) return;
+      queue.splice(position, 1);
+      job.catalogue = false;
+      enqueue();
+    });
     return promise;
   }
 

@@ -990,7 +990,8 @@ function bindFullscreenReview(camera) {
       const stamp = data.checkedAt && new Date(data.checkedAt);
       const age = stamp && Number.isFinite(stamp.getTime()) ? 'נבדק ' + checkedAt.format(stamp) : '';
       const label = { stale: 'רשימה שמורה', partial: 'רשימה חלקית', miss: 'הרשימה טרם נטענה' }[data.catalogStatus];
-      catalogInfo.textContent = [label, age].filter(Boolean).join(' · ');
+      const activity = data.refreshing ? 'מתעדכנת' : data.catalogStatus === 'stale' && data.lastRefresh === 'partial' ? 'העדכון האחרון היה חלקי' : '';
+      catalogInfo.textContent = [label, activity, age].filter(Boolean).join(' · ');
       updateControls();
     },
     onFrame() {
@@ -1021,16 +1022,16 @@ function bindFullscreenReview(camera) {
   async function cache(date, quiet = false) {
     clearTimeout(cacheTimer);
     if (!opened || phase !== 'live' || (quiet && document.hidden)) return;
-    const request = cacheOperation = controller.load({ cacheOnly: true, date, quiet });
+    const request = cacheOperation = controller.readCached({ date, quiet });
     const result = await request;
     if (cacheOperation !== request) return;
     cacheOperation = undefined;
-    if (opened && phase === 'live' && result) scheduleCache(result.catalogStatus === 'complete' ? 60000 : 120000);
+    if (opened && phase === 'live') scheduleCache(result?.refreshing ? 3000 : result?.catalogStatus === 'complete' ? 60000 : 120000);
   }
 
   function scheduleCache(delay = 60000) {
     clearTimeout(cacheTimer);
-    if (opened && phase === 'live') cacheTimer = setTimeout(() => void cache(catalog?.date, true), delay);
+    if (opened && phase === 'live') cacheTimer = setTimeout(() => void cache(selectedDay, true), delay);
   }
 
   function restoreLive() {
@@ -1056,7 +1057,7 @@ function bindFullscreenReview(camera) {
   function returnLive(prefetch) {
     controller.stop({ keepCatalog: prefetch });
     restoreLive();
-    if (prefetch && (!catalog || catalog.catalogStatus !== 'complete')) void cache(catalog?.date, true);
+    if (prefetch && (!catalog || catalog.catalogStatus !== 'complete')) void cache(selectedDay, true);
   }
 
   function updateClock() {
@@ -1095,7 +1096,7 @@ function bindFullscreenReview(camera) {
   return {
     camera, get claimed() { return ownerGroup !== undefined; }, updateLive,
     checkCache() {
-      if (!cacheOperation && Date.now() - (Date.parse(catalog?.checkedAt) || 0) >= 60000) void cache(catalog?.date, true);
+      if (!cacheOperation && Date.now() - (Date.parse(catalog?.checkedAt) || 0) >= 60000) void cache(selectedDay, true);
     },
     open() {
       opened = true;

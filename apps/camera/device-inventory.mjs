@@ -26,7 +26,7 @@ export async function cameraInventory({ cachedOnly = false } = {}) {
       .then(bytes => {
         const inventory = JSON.parse(bytes);
         if (!inventory || typeof inventory !== 'object' || Array.isArray(inventory)) throw new Error('Invalid inventory');
-        const catalog = { sources: new Map(Object.entries(inventory)), executable: true };
+        const catalog = { sources: new Map(Object.entries(inventory)), executable: true, revision };
         if (sourceRevision === revision) resolvedCatalog = { revision, catalog };
         return catalog;
       })

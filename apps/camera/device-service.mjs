@@ -11,6 +11,8 @@ import { dataDirectory } from './runtime-paths.mjs';
 import { archiveOutput, archiveRun, planArchiveWindow, writeMedia } from './archive-output.mjs';
 import { archiveQueue } from './archive-queue.mjs';
 import { cachedCatalog, catalogDay, recordingCatalog, needsPlaybackCatalog } from './recording-catalog.mts';
+import { recordingCatalogRefresh } from './recording-catalog-refresh.mts';
+import { recordingCatalogDisk } from './recording-catalog-disk.mts';
 import { playbackOptions, requireArchiveSession } from './archive-request.mts';
 import { cameraInventory } from './device-inventory.mjs';
 import { activeWorkers, runTool, startTool, stopWorkers, verifyBuild } from './device-tool.mjs';
@@ -35,6 +37,12 @@ function targetFor(source) {
     group: createHmac('sha256', groupKey).update(did).digest('hex').slice(0, 24),
     direct: supportsDirect(source),
   };
+}
+
+function recordingIndexKey(target, revision) {
+  return createHash('sha256').update(JSON.stringify([
+    revision, target.did, target.model, target.lens, target.xiaomiAccount, target.xiaomiRecord,
+  ])).digest('hex');
 }
 
 export async function waitForNativeRelease(active, sameLiveTab, signal) {
@@ -91,6 +99,8 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
   const recoveryAttempts = new Map();
   const addresses = cameraAddresses(dataDirectory);
   const indexes = recordingCatalog();
+  const catalogRefresh = recordingCatalogRefresh();
+  const catalogDisk = recordingCatalogDisk(new URL('recording-catalog-cache.json', dataDirectory));
   const archives = archiveQueue();
   const files = archiveFiles(fileURLToPath(new URL('archive-cache/', dataDirectory)));
 
@@ -490,7 +500,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       if (cacheOnly && (action !== 'archive' || startText !== undefined || req.method !== 'GET')) {
         throw new DeviceError('invalidRequest', 400);
       }
-      const { sources: configured, issue } = await cameraInventory({ cachedOnly: cacheOnly || url.searchParams.has('cached') || (download && !prepare) });
+      const { sources: configured, issue, revision } = await cameraInventory({ cachedOnly: cacheOnly || url.searchParams.has('cached') || (download && !prepare) });
       if (!id) {
         const devices = [...(await capabilities(configured)).values()];
         json({ devices, inventoryAvailable: !issue });
@@ -512,10 +522,24 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         : action === 'locate' ? target.singleSource : target.recordings)) {
         throw new DeviceError('unsupported', 404);
       }
-      const indexKey = target.group + ':' + target.lens;
+      const indexKey = recordingIndexKey(target, revision);
+      function catalogState() {
+        return { ...catalogRefresh.state(indexKey),
+          catalogScope: createHmac('sha256', groupKey).update(indexKey).digest('hex') };
+      }
       // Cache lookups must not run address recovery or acquire a camera lease.
       if (cacheOnly) {
-        json(cachedCatalog(indexes.get(indexKey), url.searchParams));
+        // Validate this endpoint before reading the disk fallback.
+        const cached = cachedCatalog(indexes.get(indexKey), url.searchParams);
+        if (cached.catalogStatus !== 'miss' && !cached.partial) json({ ...cached, ...catalogState() });
+        else {
+          const saved = await catalogDisk.get(indexKey);
+          if ((await cameraInventory({ cachedOnly: true })).revision !== revision) {
+            throw new DeviceError('sessionExpired', 410);
+          }
+          const latest = indexes.get(indexKey);
+          json({ ...cachedCatalog(latest && !latest.partial ? latest : saved ?? latest, url.searchParams), ...catalogState() });
+        }
         return true;
       }
       const cachedExport = url.searchParams.has('cached');
@@ -606,30 +630,45 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       }
 
       let index = indexes.get(indexKey);
-      function refreshIndex(start, refresh = false) {
-        return archives.run(target.group, abort.signal, async () => {
-          if (owner) currentSession(target, session, id, owner);
-          const latest = indexes.get(indexKey);
-          if (start !== undefined ? !needsPlaybackCatalog(latest, start, indexes.needsRefresh)
-            : latest && (!refresh && !indexes.needsRefresh(latest) ||
-              refresh && latest !== index && !indexes.needsRefresh(latest))) return latest;
-          try {
-            const entries = owner ? await session.command('catalog', {}, abort.signal)
-              : JSON.parse(await exclusive(target, abort.signal, async () => {
-                await waitCamera(target.did, configured, abort.signal);
-                return runTool(target, 'catalog', {}, abort.signal);
-              }));
-            abort.signal.throwIfAborted();
+      async function refreshIndex(start, refresh = false) {
+        const foreground = start !== undefined || url.searchParams.has('at');
+        const result = await catalogRefresh.refresh(indexKey, abort.signal, {
+          foreground, cancelWhenUnobserved: !owner,
+          read: (signal, onPromote) => archives.run(target.group, signal, async () => {
             if (owner) currentSession(target, session, id, owner);
-            return indexes.replace(indexKey, entries);
-          } catch (error) {
-            if (abort.signal.aborted || error.status < 500) throw error;
-            const previous = indexes.stale(indexKey);
+            const latest = indexes.get(indexKey);
+            if (start !== undefined ? !needsPlaybackCatalog(latest, start, indexes.needsRefresh)
+              : latest && (!refresh || latest !== index) && !indexes.needsRefresh(latest)) {
+              return { value: latest, partial: latest.partial };
+            }
+            const entries = owner ? await session.command('catalog', {}, signal)
+              : JSON.parse(await exclusive(target, signal, async () => {
+                await waitCamera(target.did, configured, signal);
+                return runTool(target, 'catalog', {}, signal);
+              }));
+            signal.throwIfAborted();
+            if ((await cameraInventory({ cachedOnly: true })).revision !== revision) {
+              throw new DeviceError('sessionExpired', 410);
+            }
+            signal.throwIfAborted();
+            if (owner) currentSession(target, session, id, owner);
+            const value = indexes.replace(indexKey, entries);
+            if (!entries.partial) void catalogDisk.remember(indexKey, value);
+            return { value, partial: entries.partial };
+          }, { catalogue: !foreground, onPromote }),
+          fallback(error) {
+            if (error?.status < 500) throw error;
+            const previous = error ? indexes.stale(indexKey) : indexes.get(indexKey);
             if (previous) return previous;
             if (error instanceof SyntaxError) throw new DeviceError('archiveCatalogInvalid');
-            throw error;
-          }
+            throw error ?? new DeviceError('archiveUnavailable');
+          },
         });
+        if ((await cameraInventory({ cachedOnly: true })).revision !== revision) {
+          throw new DeviceError('sessionExpired', 410);
+        }
+        if (owner) currentSession(target, session, id, owner);
+        return result;
       }
       if (startText !== undefined) {
         if (owner) currentSession(target, session, id, owner);
@@ -788,7 +827,8 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       if (indexes.needsRefresh(index) || refresh) index = await refreshIndex(undefined, refresh);
       if (abort.signal.aborted) return true;
       indexes.touch(indexKey, index);
-      json(catalogDay(index, url.searchParams.get('date'), instant === null ? undefined : Number(instant)));
+      json({ ...catalogDay(index, url.searchParams.get('date'), instant === null ? undefined : Number(instant)),
+        ...catalogState() });
     } catch (error) {
       const code = error instanceof DeviceError ? error.message : 'cameraUnavailable';
       rememberError(error, abort.signal);
@@ -849,12 +889,14 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
 
   async function drain() {
     archives.close();
+    catalogRefresh.close();
     for (const reservation of controls.values()) clearTimeout(reservation.timer);
     controls.clear();
     const deadline = Date.now() + 8000;
     while ((activeWorkers() || archives.size) && Date.now() < deadline) await delay(100);
     await stopWorkers();
     await files.close();
+    await catalogDisk.drain();
     indexes.clear();
   }
 

@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { archiveQueue } from '../archive-queue.mjs';
 import { cachedCatalog, catalogDay, recordingCatalog, needsPlaybackCatalog } from '../recording-catalog.mts';
+import { recordingCatalogRefresh } from '../recording-catalog-refresh.mts';
+import { recordingCatalogDisk } from '../recording-catalog-disk.mts';
 
 test('archive work is serialized per camera, and cancelling a queued request releases capacity', async () => {
   const queue = archiveQueue({ perCamera: 2, capacity: 3 });
@@ -40,6 +46,121 @@ test('archive shutdown rejects waiting work and lets active cleanup finish', asy
   gate.resolve();
   await active;
   assert.equal(queue.size, 0);
+});
+
+test('queued playback takes precedence over catalogues and an urgent lookup can promote its shared job', async () => {
+  const queue = archiveQueue({ perCamera: 5 });
+  const gate = Promise.withResolvers();
+  const signal = new AbortController().signal;
+  const order = [];
+  const run = (name, options) => queue.run('camera', signal, () => order.push(name), options);
+  const active = queue.run('camera', signal, () => gate.promise);
+  const first = run('first catalogue', { catalogue: true });
+  let promote;
+  const second = run('promoted catalogue', { catalogue: true, onPromote: value => { promote = value; } });
+  const playback = run('playback');
+  promote();
+  gate.resolve();
+  await Promise.all([active, first, second, playback]);
+  assert.deepEqual(order, ['playback', 'promoted catalogue', 'first catalogue']);
+});
+
+test('twenty catalogue subscribers share one attempt and the first subscriber can leave safely', async () => {
+  const refreshes = recordingCatalogRefresh();
+  const result = Promise.withResolvers();
+  const original = new AbortController();
+  const subscriber = new AbortController().signal;
+  let calls = 0, worker;
+  const options = { cancelWhenUnobserved: true, read(signal) { calls++; worker = signal; return result.promise; },
+    fallback(error) { throw error; } };
+  const first = assert.rejects(refreshes.refresh('lens', original.signal, options), { name: 'AbortError' });
+  const others = Array.from({ length: 19 }, () => refreshes.refresh('lens', subscriber, options));
+  original.abort();
+  await first;
+  assert.equal(calls, 1);
+  assert.equal(worker.aborted, false);
+  assert.equal(refreshes.state('lens').refreshing, true);
+  result.resolve({ value: 'index', partial: false });
+  assert.deepEqual(await Promise.all(others), Array(19).fill('index'));
+  assert.equal(refreshes.state('lens').lastRefresh, 'complete');
+});
+
+test('abandoned standalone reads release before a new attempt, while session work survives its subscriber', async () => {
+  const refreshes = recordingCatalogRefresh();
+  for (const cancelWhenUnobserved of [true, false]) {
+    const request = new AbortController();
+    const cleanup = Promise.withResolvers();
+    let calls = 0, signal;
+    const options = { cancelWhenUnobserved, read(worker) {
+      calls++;
+      signal = worker;
+      return cleanup.promise;
+    }, fallback(error) { throw error; } };
+    const aborted = assert.rejects(refreshes.refresh('lens', request.signal, options), { name: 'AbortError' });
+    await Promise.resolve();
+    request.abort();
+    await aborted;
+    assert.equal(signal.aborted, cancelWhenUnobserved);
+    const next = refreshes.refresh('lens', new AbortController().signal, options);
+    assert.equal(calls, 1);
+    cleanup.resolve({ value: 'index', partial: false });
+    assert.equal(await next, 'index');
+    assert.equal(calls, cancelWhenUnobserved ? 2 : 1);
+  }
+});
+
+test('a cold failure is backed off by identity and shutdown cancels pending work', async () => {
+  let time = 100;
+  const refreshes = recordingCatalogRefresh({ now: () => time, retryAfter: 10 });
+  const subscriber = new AbortController().signal;
+  const unavailable = new Error('read failed');
+  let calls = 0;
+  const failure = { cancelWhenUnobserved: false, read() { calls++; throw unavailable; }, fallback(error) { throw error; } };
+  const refresh = key => assert.rejects(refreshes.refresh(key, subscriber, failure), unavailable);
+  await refresh('first');
+  await refresh('first');
+  await refresh('second');
+  assert.equal(calls, 2);
+  assert.equal(refreshes.state('first').retryAt, new Date(110).toISOString());
+  time = 111;
+  await refresh('first');
+  assert.equal(calls, 3);
+  assert.equal(refreshes.state('first').retryAt, new Date(131).toISOString());
+  const gate = Promise.withResolvers();
+  const active = assert.rejects(refreshes.refresh('third', subscriber, { ...failure, read: () => gate.promise }), { status: 503 });
+  await Promise.resolve();
+  refreshes.close();
+  gate.resolve({ value: 'old', partial: false });
+  await active;
+  assert.equal(refreshes.state('third').lastRefresh, null);
+});
+
+test('persisted catalogues are stale, scoped and bounded by the original verification time', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'homehub-catalog-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = pathToFileURL(join(dir, 'catalog.json'));
+  const lens = 'a'.repeat(64), other = 'b'.repeat(64);
+  let time = Date.parse('2026-12-04T12:00:00Z');
+  const checked = new Date(time).toISOString();
+  const now = () => time;
+  const memory = recordingCatalog({ now });
+  const store = recordingCatalogDisk(file, now);
+  const clip = { start: 1796385550, duration: 60, event: true };
+  await store.remember(lens, memory.replace(lens, { clips: [clip], partial: false }));
+  await store.drain();
+  const bytes = await readFile(file);
+  time += 1000;
+  const reopened = recordingCatalogDisk(file, now);
+  assert.deepEqual(catalogDay(await reopened.get(lens), null).clips, [clip]);
+  assert.equal(catalogDay(await reopened.get(lens), null).catalogStatus, 'stale');
+  assert.equal(catalogDay(await reopened.get(lens), null).checkedAt, checked);
+  assert.equal(await reopened.get(other), undefined);
+  time += 3600000;
+  assert.equal(await reopened.get(lens), undefined);
+  time -= 3700000;
+  assert.equal(await recordingCatalogDisk(file, now).get(lens), undefined);
+  await writeFile(file, bytes.subarray(0, 20));
+  assert.equal(await recordingCatalogDisk(file, now).get(lens), undefined);
 });
 
 test('the recording index links across midnight and expires or evicts unused channel indexes', () => {

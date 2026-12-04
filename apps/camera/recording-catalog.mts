@@ -1,6 +1,7 @@
 import { DeviceError } from './device-protocol.mts';
 
 export const timeZone = 'Asia/Jerusalem';
+export const catalogRetention = 60 * 60 * 1000;
 const calendar = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
 const localDate = (seconds: number) => calendar.format(new Date(seconds * 1000));
 
@@ -23,9 +24,10 @@ interface RecordingIndex {
   stale: boolean;
 }
 
-function catalogEntries(input: unknown) {
+export function catalogEntries(input: unknown) {
   if (!input || typeof input !== 'object' || !('clips' in input) || !Array.isArray(input.clips) ||
-      !('partial' in input) || typeof input.partial !== 'boolean' || (input.partial && !input.clips.length)) {
+      input.clips.length > 100000 || !('partial' in input) || typeof input.partial !== 'boolean' ||
+      (input.partial && !input.clips.length)) {
     throw new DeviceError('archiveCatalogInvalid');
   }
   const clips: Clip[] = [];
@@ -44,7 +46,7 @@ function catalogEntries(input: unknown) {
 }
 
 export function recordingCatalog({ lifetime = 15 * 60 * 1000, maxAge = 60000,
-  retryAfter = 15000, maxRetention = 60 * 60 * 1000, capacity = 128, now = Date.now } = {}) {
+  retryAfter = 15000, maxRetention = catalogRetention, capacity = 128, now = Date.now } = {}) {
   const indexes = new Map<string, RecordingIndex>();
   function get(key: string) {
     const index = indexes.get(key);
@@ -77,7 +79,7 @@ export function recordingCatalog({ lifetime = 15 * 60 * 1000, maxAge = 60000,
     needsRefresh(index: RecordingIndex | undefined) {
       return !index || (index.stale || index.partial) && now() - index.attemptedAt >= retryAfter;
     },
-    replace(key: string, input: unknown) {
+    replace(key: string, input: unknown, checkedAt?: number) {
       const { clips, partial } = catalogEntries(input);
       const previous = get(key);
       if (partial && previous && !previous.partial) {
@@ -101,7 +103,8 @@ export function recordingCatalog({ lifetime = 15 * 60 * 1000, maxAge = 60000,
       const eventDays = days.filter(day => byDay.get(day)?.some(clip => clip.event));
       const time = now();
       const index: RecordingIndex = { byDay, starts, days, eventDays, ordered,
-        accessedAt: time, verifiedAt: time, attemptedAt: time, partial, stale: false };
+        accessedAt: time, verifiedAt: checkedAt ?? time, attemptedAt: checkedAt ?? time, partial,
+        stale: checkedAt !== undefined };
       indexes.set(key, index);
       touch(key, index);
       if (indexes.size > capacity) {
