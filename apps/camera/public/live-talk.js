@@ -81,8 +81,8 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
     if (!response.ok) throw new Error('speaker unavailable');
   });
 
-  function showAction(text, label, recovery = false) {
-    button.textContent = text;
+  function showAction(label, recovery = false) {
+    button.title = label;
     button.setAttribute('aria-label', label);
     if (recovery) button.setAttribute('data-recovery', 'true');
     else button.removeAttribute('data-recovery');
@@ -91,7 +91,7 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
   function clearStop(text) {
     stopping = undefined;
     button.removeAttribute('aria-busy');
-    showAction('דיבור', 'פתח דיבור דו־צדדי');
+    showAction('פתח דיבור דו־צדדי');
     message(text);
   }
 
@@ -99,7 +99,7 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
     turn.phase = 'closing';
     turn.attempts++;
     button.setAttribute('aria-busy', 'true');
-    showAction('סוגר…', 'סוגר את הדיבור');
+    showAction('סוגר את הדיבור');
     message('ממתין לאישור שהרמקול נסגר…');
     try {
       const reply = await command(turn, 'stop');
@@ -111,8 +111,8 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
       if (stopping !== turn) return;
       button.removeAttribute('aria-busy');
       turn.phase = error.reconnect || turn.attempts >= 2 ? 'reconnect' : 'retry';
-      if (turn.phase === 'retry') showAction('סגור שוב', 'נסה שוב לסגור את הדיבור', true);
-      else showAction('חדש חיבור', 'חדש את חיבור המצלמה', true);
+      if (turn.phase === 'retry') showAction('נסה שוב לסגור את הדיבור', true);
+      else showAction('חדש את חיבור המצלמה', true);
       message('המיקרופון נסגר. לא התקבל אישור לעצירת רמקול המצלמה.');
     }
   }
@@ -122,7 +122,7 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
     current = undefined;
     expected.cancel.abort();
     button.setAttribute('aria-pressed', 'false');
-    showAction('דיבור', 'פתח דיבור דו־צדדי');
+    showAction('פתח דיבור דו־צדדי');
     if (expected.node) {
       expected.node.port.onmessage = null;
       expected.node.disconnect();
@@ -164,7 +164,7 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
     window.addEventListener('offline', loseFocus);
     document.addEventListener('visibilitychange', hidden);
     button.setAttribute('aria-pressed', 'true');
-    showAction('סגור דיבור', 'סגור דיבור דו־צדדי');
+    showAction('סגור דיבור דו־צדדי');
     message('פותח מיקרופון…');
     try {
       // Resume during the button activation so it still works after a permission prompt.

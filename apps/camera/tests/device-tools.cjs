@@ -67,6 +67,7 @@ const motorCamera = Number(process.env.CAMERA_MOTOR_TEST || 0);
     await page.locator('#live-engine').selectOption('go2rtc');
     await page.locator('.view-settings summary').click();
     const tile = id => page.locator('.camera-card[data-id="' + id + '"]');
+    await tile(motor.id).locator('.tile-screen').hover();
     assert.equal(await tile(motor.id).locator('.ptz-controls').isVisible(), false);
     await tile(motor.id).locator('[data-action="focus"]').click();
     await tile(motor.id).locator('.ptz-controls').waitFor();
@@ -101,6 +102,7 @@ const motorCamera = Number(process.env.CAMERA_MOTOR_TEST || 0);
     if (archive.id !== motor.id) {
       await page.locator('#leave-focus').click();
       assert.equal(await tile(motor.id).locator('.ptz-controls').isVisible(), false);
+      await tile(archive.id).locator('.tile-screen').hover();
       await tile(archive.id).locator('[data-action="focus"]').click();
     }
     const liveStarted = Date.now();
@@ -110,6 +112,7 @@ const motorCamera = Number(process.env.CAMERA_MOTOR_TEST || 0);
     const liveMs = Date.now() - liveStarted;
     const liveVideo = archiveCamera && await tile(archive.id).locator('.video-layer video').elementHandle();
     const catalogStarted = Date.now();
+    await tile(archive.id).locator('.tile-screen').hover();
     await tile(archive.id).locator('[data-action="archive"]').click();
     const dialog = page.getByRole('dialog');
     await dialog.locator('.archive-list button').first().waitFor({ timeout: 25000 });

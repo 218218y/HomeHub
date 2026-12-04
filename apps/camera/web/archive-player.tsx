@@ -62,9 +62,12 @@ export function ArchiveOverlay({ review = false, embedded = false }: { review?: 
   return <div className="archive-overlay">
     {embedded && <div className="camera-archive-actions">
       <span className="camera-archive-mode" role="status">חי</span>
-      <button type="button" className="button camera-archive-return" hidden>חזרה לשידור חי</button>
-      <button type="button" className="button camera-archive-load" hidden>טען הקלטות</button>
-      <input className="camera-archive-date" type="date" aria-label="תאריך הקלטה" hidden />
+      <button type="button" className="button camera-archive-return" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#camera" /></svg>חזרה לשידור חי</button>
+      <button type="button" className="button camera-archive-load" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#refresh" /></svg><span>טען הקלטות</span></button>
+      <details className="camera-archive-calendar" hidden>
+        <summary className="icon-button" aria-label="בחירת יום אחר" title="בחירת יום אחר"><svg aria-hidden="true"><use href="/assets/icons.svg#calendar" /></svg></summary>
+        <label>יום הקלטה <input className="camera-archive-date" type="date" /></label>
+      </details>
       <time className="camera-archive-live-clock" aria-label="שעת השידור החי" dir="ltr" hidden></time>
       <span className="camera-archive-catalog-info"></span>
     </div>}

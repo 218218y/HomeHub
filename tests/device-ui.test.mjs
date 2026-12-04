@@ -11,7 +11,7 @@ import test from 'node:test';
 import { mountedHtml } from '../platform/gateway-proxy.mjs';
 import { testCertificate } from './tls-fixture.mjs';
 import { testWorkspace } from './workspace.mjs';
-import { exerciseCameraPlayback } from './camera-playback-fixture.mjs';
+import { clickCameraControl, exerciseCameraPlayback } from './camera-playback-fixture.mjs';
 
 const run = promisify(execFile);
 
@@ -537,6 +537,28 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   t.after(() => { server.closeAllConnections(); server.close(); });
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
   t.after(() => browser.close());
+  const touchContext = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 840 } });
+  const touchPage = await touchContext.newPage();
+  const touch = await touchContext.newCDPSession(touchPage);
+  await touchPage.goto('http://127.0.0.1:' + port + mount + '/cameras/');
+  const touchCards = touchPage.locator('.camera-card');
+  const firstTouchTile = touchCards.first();
+  await firstTouchTile.waitFor();
+  const touchId = await firstTouchTile.getAttribute('data-id');
+  const firstBounds = await firstTouchTile.boundingBox();
+  const secondBounds = await touchCards.nth(1).boundingBox();
+  const touchAt = async (type, box) => touch.send('Input.dispatchTouchEvent', {
+    type, touchPoints: box ? [{ x: box.x + box.width * .35, y: box.y + box.height * .35 }] : [],
+  });
+  await touchAt('touchStart', firstBounds);
+  await touchPage.locator('.camera-drag-preview').waitFor({ timeout: 3000 });
+  await touchAt('touchMove', secondBounds);
+  await touchPage.waitForFunction(id => document.querySelectorAll('.camera-card')[1].dataset.id === id, touchId);
+  await touchAt('touchEnd');
+  await touchPage.locator('.camera-drag-preview').waitFor({ state: 'detached' });
+  await touchPage.reload();
+  assert.equal(await touchCards.nth(1).getAttribute('data-id'), touchId);
+  await touchContext.close();
   const page = await browser.newPage({ viewport: { width: 390, height: 840 } });
   page.setDefaultTimeout(8000);
   await page.addInitScript(({ id, first }) => {
@@ -555,6 +577,10 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   assert.equal(await cards.first().getAttribute('data-id'), cameras[1].id);
   assert.equal(await page.locator('#camera-grid').getAttribute('data-columns'), '2');
   await page.getByText('שער צפוני', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'עריכת שם וחדר – שער צפוני' }).click();
+  await page.locator('#camera-edit[open]').waitFor();
+  await page.locator('#cancel-camera-edit').click();
+  assert.equal(await page.locator('.tile-header, .reorder-grip').count(), 0);
   const engineAttempts = [];
   const directAttempts = [];
   await page.routeWebSocket(url => new URL(url).pathname === mount + '/stream', socket => {
@@ -601,10 +627,10 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   await page.locator('.view-settings summary').click();
   await cards.first().locator('[data-action=size]').waitFor({ state: 'hidden' });
   await page.setViewportSize({ width: 1280, height: 850 });
-  await cards.first().locator('[data-action=size]').click();
+  await clickCameraControl(cards.first(), 'size');
   assert.equal(await cards.first().getAttribute('data-size'), 'regular');
   await page.setViewportSize({ width: 390, height: 840 });
-  await cards.first().locator('[data-action=focus]').click();
+  await clickCameraControl(cards.first(), 'focus');
   await page.locator('#focus-bar').waitFor();
   assert.equal(await cards.nth(1).isVisible(), false);
   await page.locator('#leave-focus').click();
@@ -686,18 +712,18 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   const streaming = cards.first();
   const video = await streaming.locator('video').elementHandle();
   const opened = await page.evaluate(() => window.fixtureSessions.length);
-  await streaming.locator('[data-action=sound]').click();
+  await clickCameraControl(streaming, 'sound');
   source = 'catalog-down';
   await page.locator('#refresh').click();
   await page.locator('#catalog-status').getByText('רשימת המצלמות לא התעדכנה.').waitFor();
   assert.equal(await streaming.getAttribute('data-catalog-pending'), '');
   assert.equal(await video.evaluate(node => node.isConnected), true);
-  await streaming.locator('[data-action=sound]').click();
+  await clickCameraControl(streaming, 'sound');
   assert.equal(await video.evaluate(node => node.muted), true);
-  await streaming.locator('[data-action=fullscreen]').click();
+  await clickCameraControl(streaming, 'fullscreen');
   await page.waitForFunction(() => document.fullscreenElement || document.querySelector('#camera-grid').classList.contains('is-focused'));
-  await streaming.locator('[data-action=fullscreen]').click();
-  await streaming.locator('[data-action=play]').click();
+  await clickCameraControl(streaming, 'fullscreen');
+  await clickCameraControl(streaming, 'play');
   await page.waitForFunction(() => window.fixtureSessions.every(session => session.closed));
   const queued = cards.nth(1);
   assert.equal(await queued.locator('video').count(), 0);

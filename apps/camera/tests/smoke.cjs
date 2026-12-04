@@ -88,6 +88,10 @@ async function consumerCounts(names) {
 
     const tile = index => page.locator('.camera-card[data-id="' + cameras[index].id + '"]');
     const action = (index, name) => tile(index).locator('[data-action="' + name + '"]');
+    const clickControl = async (index, name) => {
+      await tile(index).locator('.tile-screen').hover();
+      await action(index, name).click();
+    };
     const waitVideo = index => page.waitForFunction(id => {
       const video = document.querySelector('.camera-card[data-id="' + id + '"] video');
       return video?.videoWidth > 0 && video.currentTime > 0.12;
@@ -130,11 +134,11 @@ async function consumerCounts(names) {
       const before = streamConnections;
       const cycles = Math.max(1, Number(process.env.CAMERA_FOCUS_CYCLES || 0));
       for (let i = 0; i < cycles; i++) {
-        await action(motor, 'fullscreen').click();
+        await clickControl(motor, 'fullscreen');
         await page.waitForFunction(() => document.fullscreenElement !== null);
         assert.equal(await tile(motor).locator('.ptz-controls').isVisible(), false);
         assert.equal(await tile(motor).locator('.video-layer video').evaluate((video, original) => video === original, player), true);
-        await action(motor, 'fullscreen').click();
+        await clickControl(motor, 'fullscreen');
         await page.waitForFunction(() => document.fullscreenElement === null);
         assert.equal(await tile(motor).locator('.video-layer video').evaluate((video, original) => video === original, player), true);
       }
@@ -186,7 +190,7 @@ async function consumerCounts(names) {
       const counts = await consumerCounts(names);
       return counts[0] === baseline[0] && counts[1] === baseline[1] + 1;
     });
-    await action(0, 'focus').click();
+    await clickControl(0, 'focus');
     await waitVideo(0);
     const first = baselineCapabilities.find(device => device.id === cameras[0].id);
     const second = baselineCapabilities.find(device => device.id === cameras[1].id);
@@ -198,19 +202,16 @@ async function consumerCounts(names) {
     await action(0, 'play').click();
     await waitVideo(0);
     await waitFor(bothAreConnected);
-    await action(0, 'sound').click();
+    await clickControl(0, 'sound');
     assert.equal(await tile(0).locator('.video-layer video').evaluate(video => video.muted), false);
-    await action(1, 'sound').click();
+    await clickControl(1, 'sound');
     assert.equal(await tile(0).locator('.video-layer video').evaluate(video => video.muted), true);
     assert.equal(await tile(1).locator('.video-layer video').evaluate(video => video.muted), false);
     const connectionsBeforeFullscreen = streamConnections;
     const screen = tile(0).locator('.tile-screen');
-    const enterCursor = await screen.evaluate(node => getComputedStyle(node).cursor);
-    assert.ok(enterCursor.includes('data:image/svg+xml'));
     await screen.dblclick({ position: { x: 35, y: 65 } });
     await page.waitForFunction(id => document.fullscreenElement?.dataset.id === id, cameras[0].id);
-    const exitCursor = await screen.evaluate(node => getComputedStyle(node).cursor);
-    assert.ok(exitCursor.includes('data:image/svg+xml') && exitCursor !== enterCursor);
+    assert.match(await action(0, 'fullscreen').getAttribute('aria-label'), /צא ממסך מלא/);
     await screen.dblclick({ position: { x: 35, y: 65 } });
     await page.waitForFunction(() => document.fullscreenElement === null);
     await waitVideo(1);
@@ -219,12 +220,21 @@ async function consumerCounts(names) {
     await page.locator('#stop-all').click();
     await waitFor(backToBaseline);
 
-    await action(0, 'size').click();
+    await clickControl(0, 'size');
     await page.locator('#columns').selectOption('2');
+    await page.locator('.view-settings summary').click();
     await page.locator('#reorder').click();
     await action(0, 'next').click();
     assert.equal(await page.locator('.camera-card').first().getAttribute('data-id'), cameras[1].id);
-    await tile(0).locator('.reorder-grip').dragTo(tile(1));
+    await screen.scrollIntoViewIfNeeded();
+    const from = await screen.boundingBox();
+    const to = await tile(1).locator('.tile-screen').boundingBox();
+    await page.mouse.move(from.x + from.width * .35, from.y + from.height * .35);
+    await page.mouse.down();
+    await page.locator('.camera-drag-preview').waitFor();
+    await page.mouse.move(to.x + to.width * .35, to.y + to.height * .35);
+    await page.waitForFunction(id => document.querySelector('.camera-card').dataset.id === id, cameras[0].id);
+    await page.mouse.up();
     assert.equal(await page.locator('.camera-card').first().getAttribute('data-id'), cameras[0].id);
     await action(0, 'next').click();
     await page.reload();

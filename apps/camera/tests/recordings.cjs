@@ -487,6 +487,10 @@ async function exerciseContinuous(browser) {
     await page.goto(origin + '/cameras/');
     const tile = page.locator('.camera-card[data-id="' + cameraId + '"]');
     const peer = page.locator('.camera-card[data-id="' + peerId + '"]');
+    const clickControl = async name => {
+      await tile.locator('.tile-screen').hover();
+      await tile.locator(`[data-action="${name}"]`).click();
+    };
     for (const card of [tile, peer]) {
       await card.locator('[data-action=play]').click();
       await card.locator('.video-layer video').waitFor();
@@ -495,7 +499,7 @@ async function exerciseContinuous(browser) {
     const peerVideo = await peer.locator('.video-layer video').elementHandle();
     const before = physicalLookups;
     const beforeFullscreen = await liveVideo.evaluate(video => video.currentTime);
-    await tile.locator('[data-action=fullscreen]').click();
+    await clickControl('fullscreen');
     await Promise.race([cacheStarted.promise, delay(8000, undefined, { ref: false }).then(() => {
       throw new Error('Fullscreen did not request the cached catalogue.');
     })]);
@@ -504,6 +508,13 @@ async function exerciseContinuous(browser) {
     assert.equal(cacheLookups, 1);
     assert.equal(physicalLookups, before);
     releaseCatalog();
+    await tile.locator('.camera-archive-calendar summary').click();
+    await tile.getByLabel('יום הקלטה', { exact: true }).waitFor();
+    await tile.locator('.camera-archive-calendar summary').click();
+    assert.equal(await tile.locator('[data-action=archive]').isVisible(), false);
+    const videoBounds = await tile.locator('.tile-screen').boundingBox();
+    const dockBounds = await tile.locator('.archive-overlay').boundingBox();
+    assert.ok(videoBounds.y + videoBounds.height <= dockBounds.y + 1, 'recording controls stay below the live viewport');
     const originalFullscreen = await page.evaluateHandle(() => document.fullscreenElement);
     await tile.locator('.camera-archive-load').click();
     assert.deepEqual(dialogs, [], 'catalogue access must stay inside the fullscreen workspace');
@@ -583,8 +594,8 @@ async function exerciseContinuous(browser) {
     assert.equal(await peer.locator('.video-layer video').evaluate((node, prior) => node === prior, peerVideo), true);
     assert.equal(await page.locator('#camera-archive').evaluate(dialog => dialog.open), false);
 
-    await tile.locator('[data-action=fullscreen]').click();
-    await tile.locator('[data-action=archive]').click();
+    await clickControl('fullscreen');
+    await clickControl('archive');
     const dialog = page.locator('#camera-archive');
     await dialog.locator('.archive-newer:enabled').click();
     await dialog.locator('.archive-list button').nth(2).waitFor();
@@ -638,7 +649,7 @@ async function exerciseContinuous(browser) {
 
     const focusVideo = await tile.locator('.video-layer video').elementHandle();
     await tile.evaluate(card => { card.requestFullscreen = () => Promise.reject(new Error('Fullscreen blocked')); });
-    await tile.locator('[data-action=fullscreen]').click();
+    await clickControl('fullscreen');
     await page.locator('.camera-grid.is-focused').waitFor();
     assert.equal(await tile.locator('.video-layer video').evaluate((node, prior) => node === prior, focusVideo), true);
     await track.waitFor();

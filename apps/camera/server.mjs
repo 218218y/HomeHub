@@ -56,6 +56,7 @@ const assets = new Map([
   ['/assets/icons.svg', ['icons.svg', 'image/svg+xml']],
   ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
   ['/assets/cameras.js', ['cameras.js', 'text/javascript']],
+  ['/assets/camera-reorder.js', ['camera-reorder.js', 'text/javascript']],
   ['/assets/camera-shell.js', ['camera-shell.js', 'text/javascript']],
   ['/assets/browser-state.js', ['browser-state.js', 'text/javascript']],
   ['/assets/layout-preference.js', ['layout-preference.js', 'text/javascript']],

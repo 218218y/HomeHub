@@ -10,6 +10,7 @@ import { layoutState } from './browser-state.js';
 import { columns as columnOptions, layoutKey as storageKey, parseLayout } from './layout-preference.js';
 import { mount } from './runtime.js';
 import { bindLiveTalk, supportsLiveTalk } from './live-talk.js';
+import { bindCameraReorder } from './camera-reorder.js';
 
 const byId = id => document.getElementById(id);
 const grid = byId('camera-grid');
@@ -26,7 +27,7 @@ const streamStartInterval = 160;
 const policies = new Set(['balanced', 'keep', 'economy']);
 const engines = new Set(['go2rtc', 'xiaomi']);
 const defaultPreferences = () => ({ columns: 'auto', order: [], large: new Set(), policy: 'keep', engine: 'xiaomi', volume: 100,
-  dualView: savedDualView(), resumeSelection: false, selected: new Set(), layouts: [] });
+  dualView: savedDualView(), groupRooms: true, resumeSelection: false, selected: new Set(), layouts: [] });
 const layoutLimit = 6;
 await layoutState;
 const preferences = readPreferences();
@@ -37,7 +38,6 @@ let focusRequest;
 const liveTab = crypto.randomUUID();
 let soundId;
 let talkSoundId;
-let dragId;
 let fullscreenId;
 let editing = false;
 let refreshing = false;
@@ -200,6 +200,7 @@ function readPreferences() {
       policy: savedStreamPolicy(layout),
       engine: savedLiveEngine(layout),
       dualView: savedDualView(layout),
+      groupRooms: layout?.groupRooms !== false,
       volume: Number.isInteger(layout?.volume) && layout.volume >= 0 && layout.volume <= 100 ? layout.volume : 100,
       resumeSelection: layout?.resumeSelection === true,
       selected: new Set(Array.isArray(layout?.selected) ? layout.selected.filter(id => typeof id === 'string') : []),
@@ -230,6 +231,7 @@ function savePreferences() {
       engine: preferences.engine,
       enginePreferenceVersion: 1,
       dualView: preferences.dualView,
+      groupRooms: preferences.groupRooms,
       volume: preferences.volume,
       resumeSelection: preferences.resumeSelection,
       selected: Array.from(preferences.selected),
@@ -268,10 +270,13 @@ function updateTile(camera) {
   };
   card.dataset.state = state;
   card.dataset.size = preferences.large.has(camera.layoutId) ? 'large' : 'regular';
-  camera.status.textContent = camera.locating?.checkingNetwork ? 'בודק חיבור רשת…' : camera.locating ? 'בודק כתובת מצלמה…'
+  const status = camera.locating?.checkingNetwork ? 'בודק חיבור רשת…' : camera.locating ? 'בודק כתובת מצלמה…'
     : isArchived(camera) && wanted ? 'מושהה לצפייה בהקלטות'
     : groupBlocked ? engineIssue(choice) : pausedLens ? 'בחרו בעדשה זו כדי לעבור אליה' : isSuspended(camera) && wanted ? 'מושהה זמנית'
     : camera.autoplayBlocked ? 'לחצו לנגן כדי להתחיל צפייה' : camera.stalled ? 'ממתין לחידוש הווידאו…' : error || stateLabels[state];
+  if (camera.status.textContent !== status) camera.status.textContent = status;
+  card.toggleAttribute('data-interrupted', Boolean(camera.autoplayBlocked || camera.stalled || camera.archivePaused));
+  card.toggleAttribute('data-wanted', wanted);
   const actualEngine = player ? (camera.native ? 'xiaomi' : 'go2rtc') : choice.engine;
   card.dataset.engine = actualEngine;
   camera.engineLabel.textContent = (actualEngine === 'xiaomi' ? 'Xiaomi' : 'go2rtc') + engineNotice(camera);
@@ -286,7 +291,6 @@ function updateTile(camera) {
   buttons.play.disabled = camera.catalogPending ? !wanted : groupBlocked;
   buttons.edit.disabled = camera.catalogPending;
   buttons.fullscreen.disabled = camera.catalogPending && !player && fullscreenId !== camera.id && focusId !== camera.id;
-  camera.caption.textContent = playing ? 'השהה' : 'נגן';
   icon(buttons.play, playing ? 'pause' : 'play');
   label(buttons.play, playing ? 'השהה' : 'נגן', name);
   buttons.retry.hidden = camera.catalogPending || !wanted || groupBlocked || pausedLens || (!error && !(wantsNative(camera) && camera.nativeFailed));
@@ -302,6 +306,7 @@ function updateTile(camera) {
   icon(buttons.sound, hasSound ? 'volume' : 'mute');
   label(buttons.sound, hasSound ? 'השתק' : 'הפעל שמע', name);
   buttons.sound.disabled = camera.catalogPending ? soundId !== camera.id : !live || talkSoundId !== undefined;
+  buttons.sound.hidden = !live && soundId !== camera.id;
   buttons.sound.setAttribute('aria-pressed', String(hasSound));
   label(buttons.size, preferences.large.has(camera.layoutId) ? 'הקטן חלון' : 'הגדל חלון', name);
   icon(buttons.size, preferences.large.has(camera.layoutId) ? 'narrow' : 'widen');
@@ -310,8 +315,9 @@ function updateTile(camera) {
   buttons.focus.disabled = camera.catalogPending;
   label(buttons.focus, 'פתח מצלמה עם שליטה', name);
   const enlarged = fullscreenId === camera.id || (focusId === camera.id && !focusControls);
+  card.classList.toggle('is-expanded', enlarged);
   label(buttons.fullscreen, enlarged ? 'צא ממסך מלא' : 'מסך מלא', name);
-  icon(buttons.fullscreen, enlarged ? 'fullscreen-exit' : 'fullscreen');
+  icon(buttons.fullscreen, enlarged ? 'contract-diagonal' : 'expand-diagonal');
   camera.review?.updateLive();
   if (player?.video) {
     player.video.muted = !hasSound;
@@ -852,6 +858,7 @@ function setWanted(camera, wanted, retry = false) {
 function setFocus(id, controls = true) {
   const target = devices.get(id);
   if (target?.catalogPending && (controls || !target.player)) return;
+  reorder.cancel();
   const previous = focusId;
   const leaving = devices.get(previous);
   if (previous !== id || !controls) {
@@ -927,19 +934,23 @@ function syncFullscreenReview() {
 }
 
 function bindFullscreenReview(camera) {
-  const node = byId('camera-archive-template').content.firstElementChild.cloneNode(true);
-  camera.layer.parentElement.append(node);
-  const surface = node.querySelector('.archive-screen');
-  const current = node.querySelector('.camera-archive-mode');
-  const load = node.querySelector('.camera-archive-load');
-  const live = node.querySelector('.camera-archive-return');
-  const catalogInfo = node.querySelector('.camera-archive-catalog-info');
-  const day = node.querySelector('.camera-archive-date');
-  const liveClock = node.querySelector('.camera-archive-live-clock');
+  const fragment = byId('camera-archive-template').content.cloneNode(true);
+  const surface = fragment.querySelector('.archive-screen');
+  const dock = fragment.querySelector('.archive-overlay');
+  const current = dock.querySelector('.camera-archive-mode');
+  const load = dock.querySelector('.camera-archive-load');
+  const live = dock.querySelector('.camera-archive-return');
+  const catalogInfo = dock.querySelector('.camera-archive-catalog-info');
+  const calendar = dock.querySelector('.camera-archive-calendar');
+  const day = calendar.querySelector('input');
+  const liveClock = dock.querySelector('.camera-archive-live-clock');
+  camera.layer.parentElement.append(surface, fragment.querySelector('.archive-time-preview'));
+  camera.card.append(dock);
+  dock.hidden = true;
   const checkedAt = new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', dateStyle: 'short', timeStyle: 'short' });
   let ownerGroup, opened = false, phase = 'live', catalog, selectedDay, clockTimer, cacheTimer, cacheOperation, soundAtHandoff;
   let today;
-  const controller = archiveController(node, {
+  const controller = archiveController(camera.card, {
     active: false,
     externalFullscreen: { host: camera.card, active: () => opened },
     async beforeRead(signal, purpose) {
@@ -989,10 +1000,11 @@ function bindFullscreenReview(camera) {
 
   function updateControls() {
     live.hidden = phase === 'live';
-    day.hidden = phase !== 'live';
+    calendar.hidden = phase !== 'live';
+    if (calendar.hidden) calendar.open = false;
     load.hidden = phase !== 'catalog' && phase !== 'live';
     load.disabled = phase === 'catalog';
-    load.textContent = !catalog || catalog.catalogStatus === 'miss' ? 'טען הקלטות' : 'רענן הקלטות';
+    load.querySelector('span').textContent = !catalog || catalog.catalogStatus === 'miss' ? 'טען הקלטות' : 'רענן הקלטות';
   }
 
   function setPhase(value) {
@@ -1067,21 +1079,22 @@ function bindFullscreenReview(camera) {
   }
   day.addEventListener('change', () => {
     selectedDay = day.value || undefined;
+    const summary = calendar.querySelector('summary');
+    summary.focus({ preventScroll: true });
+    calendar.open = false;
     void cache(selectedDay);
   });
-  node.querySelector('.archive-overlay').addEventListener('dblclick', event => event.stopPropagation());
   load.addEventListener('click', loadRecordings);
   live.addEventListener('click', () => returnLive(true));
 
   return {
     camera, get claimed() { return ownerGroup !== undefined; }, updateLive,
-    load: loadRecordings,
     checkCache() {
       if (!cacheOperation && Date.now() - (Date.parse(catalog?.checkedAt) || 0) >= 60000) void cache(catalog?.date, true);
     },
     open() {
       opened = true;
-      node.hidden = false;
+      dock.hidden = false;
       setPhase('live');
       controller.setCamera(camera);
       controller.presentation.open();
@@ -1095,12 +1108,14 @@ function bindFullscreenReview(camera) {
       clearInterval(clockTimer);
       returnLive(false);
       controller.presentation.close();
-      node.hidden = true;
+      calendar.open = false;
+      dock.hidden = true;
     },
   };
 }
 
 async function toggleFullscreen(camera) {
+  reorder.cancel();
   if (document.fullscreenElement) {
     await document.exitFullscreen().catch(() => {});
     return;
@@ -1136,8 +1151,9 @@ function setPresentation(camera, { alias = '', room = '' }) {
   camera.alias = alias;
   camera.room = room;
   camera.name = alias || camera.sourceName;
-  const title = camera.card.querySelector('h2');
-  title.textContent = title.title = camera.name;
+  camera.card.setAttribute('aria-label', camera.name);
+  camera.card.dataset.room = room;
+  camera.buttons.edit.textContent = camera.name;
   label(camera.buttons.edit, 'עריכת שם וחדר', camera.name);
   label(camera.buttons.archive, 'הקלטות מכרטיס הזיכרון', camera.name);
   label(camera.buttons.previous, 'הזז לפני המצלמה הקודמת', camera.name);
@@ -1207,6 +1223,7 @@ function bindPlaybackActivity(screen) {
   });
   screen.addEventListener('pointerleave', hide);
   screen.addEventListener('pointerdown', reveal);
+  screen.addEventListener('focusin', reveal);
 }
 
 function buildCard(id, name, layoutId, presentation) {
@@ -1219,7 +1236,6 @@ function buildCard(id, name, layoutId, presentation) {
     layer: card.querySelector('.video-layer'),
     status: card.querySelector('.status-text'),
     engineLabel: card.querySelector('.engine-label'),
-    caption: card.querySelector('.playback-caption'),
     buttons: Object.fromEntries(Array.from(card.querySelectorAll('[data-action]'), button => [button.dataset.action, button])),
   };
   card.dataset.id = id;
@@ -1282,7 +1298,6 @@ function buildCard(id, name, layoutId, presentation) {
   const screen = camera.layer.parentElement;
   camera.zoom = attachZoom(screen, camera.layer, () => camera.zoomEnabled && camera.live);
   bindPlaybackActivity(screen);
-  screen.classList.add('fullscreen-gesture');
   screen.addEventListener('dblclick', event => {
     if (event.target.closest('button, .ptz-controls, .archive-overlay')) return;
     event.preventDefault();
@@ -1311,57 +1326,47 @@ function buildCard(id, name, layoutId, presentation) {
   camera.cancelMove = bindMove(camera, () => canUseNativeActions(camera));
   buttons.archive.addEventListener('click', () => {
     if (!canUseNativeActions(camera)) return;
-    if (fullscreenReview?.camera === camera) fullscreenReview.load();
-    else void archive.open(camera, () => canUseNativeActions(camera) && devices.get(id) === camera);
+    if (camera.card.classList.contains('is-expanded')) return;
+    void archive.open(camera, () => canUseNativeActions(camera) && devices.get(id) === camera);
   });
   buttons.previous.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) - 1]));
   buttons.next.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) + 1]));
-  card.querySelector('.reorder-grip').addEventListener('dragstart', event => {
-    dragId = id;
-    event.dataTransfer.setData('text/plain', id);
-    event.dataTransfer.effectAllowed = 'move';
-    event.dataTransfer.setDragImage(card, 25, 25);
-    card.classList.add('dragging');
-  });
-  card.addEventListener('dragend', () => {
-    dragId = undefined;
-    card.classList.remove('dragging');
-    grid.querySelectorAll('.drop-target').forEach(tile => tile.classList.remove('drop-target'));
-  });
-  card.addEventListener('dragover', event => {
-    if (dragId && dragId !== id) {
-      event.preventDefault();
-      event.dataTransfer.dropEffect = 'move';
-      card.classList.add('drop-target');
-    }
-  });
-  card.addEventListener('dragleave', event => {
-    if (!card.contains(event.relatedTarget)) card.classList.remove('drop-target');
-  });
-  card.addEventListener('drop', event => {
-    event.preventDefault();
-    card.classList.remove('drop-target');
-    moveCamera(dragId, id);
-  });
   updateTile(camera);
   observer.observe(card);
   return camera;
 }
 
 const roomHeadings = new Map();
+const groupRooms = byId('group-rooms');
+groupRooms.checked = preferences.groupRooms;
+const reorder = bindCameraReorder(grid, {
+  enabled: () => pageActive && !focusId && !fullscreenId && order.length > 1,
+  previewOrder: (ids, grouped) => paintOrder(ids, grouped && preferences.groupRooms && !editing),
+  restore: () => paintOrder(order),
+  commit(ids, id, grouped) {
+    if (!grouped || editing) preferences.groupRooms = groupRooms.checked = false;
+    commitOrder(ids, id);
+  },
+});
+
 function renderOrder() {
+  reorder.cancel();
+  paintOrder(order);
+}
+
+function paintOrder(ids, groupRooms = preferences.groupRooms && !editing) {
   const rooms = new Map();
-  const groupRooms = !editing && order.some(id => devices.get(id).room);
+  groupRooms &&= ids.some(id => devices.get(id).room);
   const rows = [];
-  order.forEach((id, index) => {
+  ids.forEach((id, index) => {
     const camera = devices.get(id);
     camera.card.hidden = Boolean(focusId && id !== focusId);
     if (groupRooms) {
       if (!rooms.has(camera.room)) rooms.set(camera.room, []);
       rooms.get(camera.room).push(camera.card);
     } else rows.push(camera.card);
-    camera.buttons.previous.disabled = index === 0;
-    camera.buttons.next.disabled = index === order.length - 1;
+    camera.buttons.previous.disabled = index === 0 || camera.catalogPending;
+    camera.buttons.next.disabled = index === ids.length - 1 || camera.catalogPending;
   });
   for (const [room, heading] of roomHeadings) {
     if (!rooms.has(room)) {
@@ -1393,6 +1398,7 @@ function renderOrder() {
 }
 
 function applyCatalogRows(cameras, sources, preview = false) {
+  reorder.cancel();
   const previousOrder = order.length ? order.map(id => devices.get(id).layoutId) : preferences.order;
   const available = new Set(cameras.map(camera => camera.id));
   const uncertain = source => sources?.[source] === 'stale' || sources?.[source] === 'unavailable';
@@ -1467,17 +1473,23 @@ function setCatalogPending(camera, pending) {
 
 function moveCamera(id, targetId) {
   if (!devices.has(id) || !devices.has(targetId) || id === targetId) return;
-  const activeControl = document.activeElement;
+  const next = order.filter(other => other !== id);
   const destination = order.indexOf(targetId);
-  order.splice(order.indexOf(id), 1);
-  order.splice(destination, 0, id);
+  next.splice(destination, 0, id);
+  preferences.groupRooms = groupRooms.checked = false;
+  commitOrder(next, id);
+}
+
+function commitOrder(ids, id) {
+  const activeControl = document.activeElement;
+  order = ids;
   savePreferences();
   renderOrder();
   if (activeControl instanceof HTMLButtonElement && activeControl.disabled) {
     const { previous, next } = devices.get(id).buttons;
     (activeControl === previous ? next : previous).focus();
   }
-  byId('layout-announcement').textContent = devices.get(id).name + ' · מיקום ' + (destination + 1);
+  byId('layout-announcement').textContent = devices.get(id).name + ' · מיקום ' + (order.indexOf(id) + 1);
 }
 
 async function refreshCatalog() {
@@ -1518,6 +1530,7 @@ async function refreshCatalog() {
     catalogNeedsRefresh = true;
     inventoryAvailable = false;
     focusRequest?.abort();
+    reorder.cancel();
     for (const camera of devices.values()) setCatalogPending(camera, true);
     status.textContent = order.length ? 'רשימת המצלמות לא התעדכנה.' : '';
     byId('empty').hidden = !!order.length;
@@ -1790,6 +1803,7 @@ byId('live-volume').addEventListener('change', savePreferences);
 byId('reset-layout').addEventListener('click', () => {
   preferences.columns = byId('columns').value = grid.dataset.columns = 'auto';
   preferences.large.clear();
+  preferences.groupRooms = groupRooms.checked = true;
   order = catalogOrder.filter(id => devices.has(id));
   renderOrder();
   for (const camera of devices.values()) updateTile(camera);
@@ -1815,6 +1829,7 @@ layoutSelect.addEventListener('change', () => {
   order = [...new Set([...sorted, ...catalogOrder])];
   preferences.columns = grid.dataset.columns = byId('columns').value = layout.columns;
   preferences.large = new Set(layout.large);
+  preferences.groupRooms = groupRooms.checked = layout.groupRooms !== false;
   renderOrder();
   for (const camera of devices.values()) updateTile(camera);
   savePreferences();
@@ -1831,7 +1846,7 @@ byId('save-layout').addEventListener('submit', event => {
   }
   if (!layoutName.reportValidity()) return;
   preferences.layouts.push({ name, columns: preferences.columns, order: order.map(id => devices.get(id).layoutId),
-    large: [...preferences.large] });
+    large: [...preferences.large], groupRooms: preferences.groupRooms });
   layoutName.value = '';
   listLayouts();
   savePreferences();
@@ -1916,17 +1931,25 @@ byId('save-playback-report').addEventListener('click', async event => {
   } finally { button.disabled = false; }
 });
 byId('columns').addEventListener('change', event => {
+  reorder.cancel();
   preferences.columns = event.target.value;
   grid.dataset.columns = preferences.columns;
+  savePreferences();
+});
+groupRooms.addEventListener('change', () => {
+  preferences.groupRooms = groupRooms.checked;
+  renderOrder();
   savePreferences();
 });
 byId('reorder').addEventListener('click', event => {
   editing = !editing;
   event.currentTarget.setAttribute('aria-pressed', String(editing));
-  event.currentTarget.title = editing ? 'סיום סידור מצלמות' : 'סידור מצלמות';
+  event.currentTarget.textContent = editing ? 'סיום עריכת מצלמות' : 'עריכת שמות וסדר מצלמות';
   byId('reorder-hint').hidden = !editing;
   grid.classList.toggle('is-editing', editing);
   renderOrder();
+  viewSettings.open = false;
+  viewSummary.focus({ preventScroll: true });
 });
 byId('start-all').addEventListener('click', () => {
   focusRequest?.abort();
@@ -1964,6 +1987,7 @@ byId('retry-direct').addEventListener('click', () => {
 byId('refresh').addEventListener('click', refreshCatalog);
 byId('try-again').addEventListener('click', refreshCatalog);
 function syncVisibility() {
+  if (document.hidden) reorder.cancel();
   clearTimeout(hiddenTimer);
   backgroundPaused = false;
   if (preferences.policy === 'economy' && document.hidden) {
@@ -1987,6 +2011,7 @@ window.addEventListener('focus', () => {
   }
 });
 document.addEventListener('fullscreenchange', () => {
+  reorder.cancel();
   fullscreenId = document.fullscreenElement?.dataset.id;
   syncFullscreenReview();
   syncPresentation();

@@ -27,9 +27,6 @@ export function LiveWorkspace() {
             <option value="4">4 עמודות</option>
           </select>
         </label>
-        <button type="button" className="icon-button toolbar-icon" id="reorder" aria-label="סידור מצלמות" title="סידור מצלמות" aria-pressed="false">
-          <svg aria-hidden="true"><use href="/assets/icons.svg#grip" /></svg>
-        </button>
         <button type="button" className="icon-button toolbar-icon" id="refresh" aria-label="רענון רשימת מצלמות" title="רענון רשימת מצלמות">
           <svg aria-hidden="true"><use href="/assets/icons.svg#refresh" /></svg>
         </button>
@@ -53,6 +50,8 @@ export function LiveWorkspace() {
             <label htmlFor="live-volume">עוצמת שמע חי</label>
             <input id="live-volume" type="range" min="0" max="100" defaultValue="100" />
             <label className="resume-selection"><input id="resume-selection" type="checkbox" /> הפעל את המצלמות שבחרתי בפתיחה הבאה</label>
+            <label className="view-checkbox"><input id="group-rooms" type="checkbox" /> קבץ מצלמות לפי חדר</label>
+            <button type="button" className="button" id="reorder" aria-pressed="false">עריכת שמות וסדר מצלמות</button>
             <button type="button" className="button" id="reset-layout">איפוס פריסה</button>
             <label htmlFor="saved-layouts">פריסות שמורות</label>
             <select id="saved-layouts">
@@ -76,7 +75,7 @@ export function LiveWorkspace() {
   </header>
   <main className="cameras-main">
     <p id="catalog-status" className="workspace-note" role="status">טוען רשימת מצלמות…</p>
-    <div id="reorder-hint" className="workspace-note" hidden>גררו את ידית הסידור או השתמשו בחצים כדי להזיז מצלמה.</div>
+    <div id="reorder-hint" className="workspace-note" hidden>לחצו על שם כדי לערוך אותו. לחצו לחיצה ארוכה על תמונת המצלמה וגררו אותה, או שנו את הסדר בעזרת החצים.</div>
     <div id="focus-bar" className="focus-bar" hidden>
       <button type="button" className="button" id="leave-focus">
         <svg aria-hidden="true"><use href="/assets/icons.svg#grid" /></svg>חזרה לכל המצלמות
@@ -185,45 +184,39 @@ export function LiveWorkspace() {
     </div>
   </dialog>
   <template id="camera-archive-template">
-    <div className="camera-archive-workspace" hidden>
-      <ArchiveSurface embedded />
-      <ArchiveTimePreview />
-      <ArchiveOverlay embedded />
-    </div>
+    <ArchiveSurface embedded />
+    <ArchiveTimePreview />
+    <ArchiveOverlay embedded />
   </template>
   <template id="camera-template">
     <article className="camera-card">
-      <div className="tile-header">
-        <div className="tile-name">
-          <svg className="tile-icon" aria-hidden="true"><use href="/assets/icons.svg#camera" /></svg>
-          <h2 dir="auto"></h2>
-        </div>
-        <div className="tile-actions">
-          <button type="button" className="icon-button" data-action="edit" aria-haspopup="dialog"><svg aria-hidden="true"><use href="/assets/icons.svg#edit" /></svg></button>
-          <button type="button" className="icon-button" data-action="retry" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#refresh" /></svg></button>
-          <button type="button" className="icon-button action-device" data-action="archive" aria-haspopup="dialog" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#sd-card" /></svg><span>הקלטות</span></button>
-          <button type="button" className="icon-button action-sound" data-action="sound"><svg aria-hidden="true"><use href="/assets/icons.svg#mute" /></svg></button>
-          <button type="button" className="icon-button action-talk" data-action="talk" aria-label="פתח דיבור דו־צדדי" aria-pressed="false" hidden>דיבור</button>
-          <button type="button" className="icon-button action-size" data-action="size"><svg aria-hidden="true"><use href="/assets/icons.svg#widen" /></svg></button>
-          <button type="button" className="icon-button action-fullscreen" data-action="fullscreen"><svg aria-hidden="true"><use href="/assets/icons.svg#fullscreen" /></svg></button>
-        </div>
-        <div className="order-actions">
-          <button type="button" className="icon-button" data-action="previous"><svg aria-hidden="true"><use href="/assets/icons.svg#up" /></svg></button>
-          <button type="button" className="icon-button" data-action="next"><svg aria-hidden="true"><use href="/assets/icons.svg#down" /></svg></button>
-          <span className="reorder-grip" draggable="true" title="גררו לשינוי סדר"><svg aria-hidden="true"><use href="/assets/icons.svg#grip" /></svg></span>
-        </div>
-      </div>
-      <button type="button" className="group-engine-action" data-action="groupEngine" hidden />
       <div className="tile-screen">
         <div className="video-layer"></div>
-        <div className="tile-screen-status"><span className="status-dot"></span><span className="status-text"></span><span className="engine-label" dir="auto"></span></div>
-        <p className="talk-status" role="status" hidden></p>
-        <button type="button" className="open-camera" data-action="focus"><svg aria-hidden="true"><use href="/assets/icons.svg#focus" /></svg>פתח</button>
-        <div className="playback">
-          <button type="button" className="play-control" data-action="play"><svg aria-hidden="true"><use href="/assets/icons.svg#play" /></svg></button>
-          <span className="playback-caption"></span>
+        <h2 className="tile-name"><button type="button" data-action="edit" aria-haspopup="dialog" dir="auto" /></h2>
+        <div className="tile-corners tile-controls" role="group" aria-label="גודל תצוגה">
+          <button type="button" className="tile-button action-fullscreen" data-action="fullscreen"><svg aria-hidden="true"><use href="/assets/icons.svg#expand-diagonal" /></svg></button>
+          <button type="button" className="tile-button action-size" data-action="size"><svg aria-hidden="true"><use href="/assets/icons.svg#widen" /></svg></button>
         </div>
-        <div role="group" aria-label="כיוון המצלמה" className="ptz-controls" hidden>
+        <div className="order-actions" role="group" aria-label="סידור מצלמה">
+          <button type="button" className="tile-button" data-action="previous"><svg aria-hidden="true"><use href="/assets/icons.svg#up" /></svg></button>
+          <button type="button" className="tile-button" data-action="next"><svg aria-hidden="true"><use href="/assets/icons.svg#down" /></svg></button>
+        </div>
+        <div className="tile-stack tile-controls" role="group" aria-label="הקלטות ושמע">
+          <button type="button" className="tile-button action-device" data-action="archive" aria-haspopup="dialog" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#sd-card" /></svg></button>
+          <button type="button" className="tile-button action-talk" data-action="talk" aria-label="פתח דיבור דו־צדדי" aria-pressed="false" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#microphone" /></svg></button>
+          <button type="button" className="tile-button action-sound" data-action="sound"><svg aria-hidden="true"><use href="/assets/icons.svg#mute" /></svg></button>
+        </div>
+        <div className="tile-screen-status"><span className="status-text" role="status"></span><span className="engine-label" dir="auto"></span></div>
+        <p className="talk-status" role="status" hidden></p>
+        <button type="button" className="tile-button tile-controls open-camera" data-action="focus"><svg aria-hidden="true"><use href="/assets/icons.svg#focus" /></svg></button>
+        <div className="playback">
+          <button type="button" className="tile-button play-control" data-action="play"><svg aria-hidden="true"><use href="/assets/icons.svg#play" /></svg></button>
+        </div>
+        <div className="tile-recovery">
+          <button type="button" className="tile-button" data-action="retry" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#refresh" /></svg></button>
+          <button type="button" className="button group-engine-action" data-action="groupEngine" hidden />
+        </div>
+        <div role="group" aria-label="כיוון המצלמה" className="ptz-controls tile-controls" hidden>
           <div className="ptz-arrows" dir="ltr">
             <button className="icon-button" type="button" data-direction="up" aria-label="הזזה למעלה" title="הזזה למעלה"><svg aria-hidden="true"><use href="/assets/icons.svg#up" /></svg></button>
             <button className="icon-button" type="button" data-direction="left" aria-label="הזזה שמאלה" title="הזזה שמאלה"><svg aria-hidden="true"><use href="/assets/icons.svg#arrow" /></svg></button>
