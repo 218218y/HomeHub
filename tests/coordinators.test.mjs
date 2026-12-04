@@ -6,6 +6,8 @@ import test from 'node:test';
 import { EventJournal } from '../platform/event-journal.mts';
 import { applicationHealth, HealthMonitor, portOwnership, recoveryDecision } from '../platform/health-monitor.mts';
 import { OperationCoordinator } from '../platform/operation-coordinator.mts';
+import { LightingPreparation } from '../platform/lighting-preparation.mts';
+import { allowedWebCommand } from '../platform/supervisor-policy.mts';
 import { RestoreCoordinator } from '../platform/restore-coordinator.mts';
 import { TransactionManager } from '../platform/transaction-manager.mts';
 import { isComponentState, sameVersion } from '../platform/component-state.mts';
@@ -38,6 +40,86 @@ test('maintenance reserves all of its components and remains independent of othe
   await write;
   assert.equal(operations.hasMaintenance, false);
   assert.equal(operations.canReconcile('hub'), true);
+});
+
+test('Lighting preparation persists before draining, blocks reconcile and restores only existing intent', async () => {
+  const id = 'a'.repeat(32);
+  let installed = { active: { buildId: 'b'.repeat(32), generation: 'c'.repeat(32) }, desired: 'running', previous: null };
+  let record = null;
+  let listener = true;
+  let foreign = false;
+  let failDrain = true;
+  let failRemove = false;
+  const actions = {
+    read: async () => record,
+    async write(value) { record = structuredClone(value); },
+    async remove() {
+      if (failRemove) throw new Error('record locked');
+      record = null;
+    },
+    async active() { return structuredClone(installed); },
+    async drain() {
+      assert.ok(['preparing', 'quiesced'].includes(record?.phase), 'durable intent must precede stopping');
+      if (failDrain) throw new Error('graceful shutdown unconfirmed');
+      listener = false;
+    },
+    async assertFree() {
+      if (listener || foreign) throw new Error('port not released');
+    },
+  };
+  let hold = new LightingPreparation(actions);
+  const coordinator = new OperationCoordinator(() => false, component => component === 'lighting' && hold.held);
+  const prepare = candidate => coordinator.run(['lighting'], 'dev-lighting-prepare', () => hold.prepare(candidate));
+  const release = candidate => coordinator.run(['lighting'], 'dev-lighting-release', () => hold.release(candidate));
+  await hold.load();
+  await assert.rejects(prepare(id), /shutdown unconfirmed/);
+  assert.equal(record.phase, 'preparing');
+  assert.equal(coordinator.canReconcile('lighting'), false);
+  assert.equal(coordinator.blocksRouting('lighting'), true);
+  assert.equal(coordinator.canReconcile('camera'), true);
+  await assert.rejects(coordinator.run(['lighting'], 'update', async () => assert.fail()), /active DEV preparation/);
+  await assert.rejects(coordinator.run(['hub', 'lighting'], 'backup', async () => assert.fail()), /active DEV preparation/);
+  await assert.rejects(release(id), /port not released/);
+  await assert.rejects(prepare('d'.repeat(32)), /Another Lighting preparation/);
+  failDrain = false;
+  assert.equal((await prepare(id)).status, 'quiesced');
+  const productionBefore = structuredClone(installed);
+  hold = new LightingPreparation(actions);
+  await hold.load();
+  assert.equal(hold.report.status, 'recovery-required');
+  assert.equal(coordinator.canReconcile('lighting'), false);
+  await assert.rejects(release('d'.repeat(32)), /does not match/);
+  foreign = true;
+  await assert.rejects(release(id), /port not released/);
+  foreign = false;
+  failRemove = true;
+  await assert.rejects(release(id), /record locked/);
+  assert.equal(coordinator.blocksRouting('lighting'), true);
+  failRemove = false;
+  assert.equal((await release(id)).status, 'clear');
+  assert.deepEqual(installed, productionBefore);
+  assert.equal(coordinator.canReconcile('lighting'), true);
+
+  installed = { ...installed, desired: 'stopped' };
+  assert.equal((await prepare(id)).desired, 'stopped');
+  installed = { ...installed, active: { ...installed.active, generation: 'f'.repeat(32) } };
+  await assert.rejects(release(id), /version or desired state changed/);
+  assert.equal(coordinator.canReconcile('lighting'), false);
+  assert.equal(installed.desired, 'stopped');
+  for (const command of ['dev-lighting-status', 'dev-lighting-prepare', 'dev-lighting-release']) {
+    assert.equal(allowedWebCommand(command, 'lighting'), false);
+  }
+});
+
+test('an unreadable Lighting preparation journal prevents reconciliation', async () => {
+  const unexpected = async () => assert.fail('Unexpected Lighting preparation side effect');
+  const hold = new LightingPreparation({ async read() { return { schema: 99 }; },
+    write: unexpected, remove: unexpected, active: unexpected, drain: unexpected, assertFree: unexpected });
+  await hold.load();
+  assert.equal(hold.held, true);
+  assert.equal(hold.report.status, 'recovery-required');
+  await assert.rejects(hold.prepare('a'.repeat(32)), /must be recovered/);
+  await assert.rejects(hold.release('a'.repeat(32)), /does not match/);
 });
 
 test('a manual action waits for reconciliation and shutdown drains any active reconciliation', async () => {

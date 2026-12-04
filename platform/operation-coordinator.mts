@@ -10,10 +10,19 @@ export class OperationCoordinator {
   readonly #owners = new Map<string, string>();
   readonly #waiting = new Set<string>();
   readonly #held: (component: string) => boolean;
+  readonly #devHeld: (component: string) => boolean;
   #closing = false;
 
-  constructor(held: (component: string) => boolean) {
+  constructor(held: (component: string) => boolean, devHeld: (component: string) => boolean = () => false) {
     this.#held = held;
+    this.#devHeld = devHeld;
+  }
+
+  #requireAvailable(components: readonly string[], action: string) {
+    if (components.some(this.#held)) throw rejected('Restore recovery is required for this component.');
+    if (!['dev-lighting-prepare', 'dev-lighting-release'].includes(action) && components.some(this.#devHeld)) {
+      throw rejected('Lighting has an active DEV preparation. Release it before maintenance.');
+    }
   }
 
   get closing(): boolean { return this.#closing; }
@@ -24,12 +33,12 @@ export class OperationCoordinator {
 
   inMaintenance(component: string): boolean {
     const owner = this.#owners.get(component);
-    return owner !== undefined && owner !== 'reconcile';
+    return this.#devHeld(component) || (owner !== undefined && owner !== 'reconcile');
   }
 
   blocksRouting(component: string): boolean {
     const owner = this.#owners.get(component);
-    return owner !== undefined && owner !== 'reconcile' && !onlineActions.has(owner);
+    return this.#devHeld(component) || (owner !== undefined && owner !== 'reconcile' && !onlineActions.has(owner));
   }
 
   onlineMaintenance(component: string): boolean {
@@ -38,11 +47,11 @@ export class OperationCoordinator {
   }
 
   canReconcile(component: string): boolean {
-    return !this.#closing && !this.#held(component) && !this.#waiting.has(component) && !this.#owners.has(component);
+    return !this.#closing && !this.#held(component) && !this.#devHeld(component) && !this.#waiting.has(component) && !this.#owners.has(component);
   }
 
   async run<T>(components: readonly string[], action: string, task: () => Promise<T>): Promise<T> {
-    if (components.some(this.#held)) throw rejected('Restore recovery is required for this component.');
+    this.#requireAvailable(components, action);
     if (this.#closing || components.some(component => this.#waiting.has(component) ||
         (this.#owners.has(component) && (action === 'reconcile' || this.#owners.get(component) !== 'reconcile')))) {
       throw rejected('Component is busy');
@@ -56,7 +65,7 @@ export class OperationCoordinator {
       } finally {
         for (const component of components) this.#waiting.delete(component);
       }
-      if (components.some(this.#held)) throw rejected('Restore recovery is required for this component.');
+      this.#requireAvailable(components, action);
       if (this.#closing || components.some(component => this.#owners.has(component))) throw rejected('Component is busy');
     }
     for (const component of components) this.#owners.set(component, action);

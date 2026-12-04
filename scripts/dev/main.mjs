@@ -26,6 +26,11 @@ if (command === 'python-home') {
     .update(await readFile(join(root, 'apps/lighting/requirements.txt')))
     .update(await readFile(join(root, 'shared/python/local_home/pyproject.toml'))).digest('hex');
   launcherJson({ directory: await sandboxDirectory('python-' + hash.slice(0, 24)) });
+} else if (command === 'profile') {
+  const [mode, component, id] = args.slice(1);
+  if (component !== 'lighting' || args.length !== 4) throw new Error('Use Dev.cmd profile preview|import lighting BACKUP_ID.');
+  const { stageLightingProfile } = await import('./lighting-profile.mjs');
+  console.log(JSON.stringify(await stageLightingProfile(id, mode, process.env.HOMEHUB_DEV_PYTHON), null, 2));
 } else if (command === 'plan') {
   const { selected, offset, mode } = parseStartArgs(args.slice(1));
   const map = describeComponents(undefined, { offset, installedPorts: productionPorts() });

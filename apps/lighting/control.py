@@ -6,6 +6,7 @@ from dataclasses import asdict
 from datetime import datetime, time as WallClock
 from time import monotonic, time
 from typing import Annotated, Literal
+from uuid import uuid4
 
 from local_home.scheduler import event_time, wall_time
 from local_home.command_state import CommandAttempt, recovered_receipts
@@ -98,6 +99,13 @@ class Schedule(Model):
         if self.paused_until is not None and wall_time(self.paused_until) is None:
             raise ValueError("מועד סיום ההשהיה אינו קיים בשעון ישראל")
         return self
+
+
+def schedule_record(form, device_id):
+    spec = form.model_dump(mode="json")
+    action = {"profile": form.profile} if form.profile else form.action.model_dump(exclude_none=True)
+    return {**spec, "action": action, "devices": [device_id], "form": spec,
+            "end_action": OFF, "cursor": time(), "revision": str(uuid4()), "skip": None}
 
 
 def actions_conflict(first, second):

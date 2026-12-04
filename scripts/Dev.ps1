@@ -20,10 +20,13 @@ if ($devArgs.Count -gt 0 -and $devArgs[0] -in @('status','stop','doctor','recove
 $verify = $devArgs.Count -eq 1 -and $devArgs[0] -eq 'verify'
 $browser = $devArgs.Count -eq 1 -and $devArgs[0] -eq 'verify-browser'
 $sandbox = $devArgs.Count -eq 1 -and $devArgs[0] -eq 'verify-sandbox'
-$planArgs = @(if ($verify -or $browser -or $sandbox) { 'all' } else { $devArgs })
-$plan = & $node @nodeFlags $main plan @planArgs
-if ($LASTEXITCODE) { exit $LASTEXITCODE }
-$plan = $plan | ConvertFrom-Json
+$profileCommand = $devArgs.Count -gt 0 -and $devArgs[0] -eq 'profile'
+$plan = if (!$profileCommand) {
+    $planArgs = @(if ($verify -or $browser -or $sandbox) { 'all' } else { $devArgs })
+    $output = & $node @nodeFlags $main plan @planArgs
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    $output | ConvertFrom-Json
+}
 
 function Restore-DevDependencies([string]$Directory) {
     $hash = & $node @nodeFlags "$PSScriptRoot/dev/dependencies.mjs" $Directory
@@ -64,13 +67,13 @@ function Restore-LightingSandbox {
 $homeHubWebAccess = Open-HomeHubWebAccess $root
 try {
     foreach ($directory in $plan.packages) { Restore-DevDependencies $directory }
-    if ($sandbox -or $plan.mode -eq 'sandbox') { Restore-LightingSandbox }
+    if ($sandbox -or $profileCommand -or $plan.mode -eq 'sandbox') { Restore-LightingSandbox }
     if ($verify) {
         & $node @nodeFlags --test --test-concurrency=1 (Join-Path $PSScriptRoot 'dev/server.test.mjs') (Join-Path $PSScriptRoot 'dev/manager.test.mjs')
     } elseif ($browser) {
         & $node @nodeFlags --test (Join-Path $PSScriptRoot 'dev/browser.test.mjs')
     } elseif ($sandbox) {
-        & $node @nodeFlags --test (Join-Path $PSScriptRoot 'dev/sandbox.test.mjs')
+        & $node @nodeFlags --test --test-concurrency=1 (Join-Path $PSScriptRoot 'dev/sandbox.test.mjs') (Join-Path $PSScriptRoot 'dev/profile.test.mjs')
     } else {
         & $node @nodeFlags $main @devArgs
     }

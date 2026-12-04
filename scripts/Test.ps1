@@ -56,7 +56,7 @@ foreach ($id in $targets) {
                 if ($LASTEXITCODE) { throw 'Platform strict type check failed.' }
                 $testFiles = @("$root/tests/gateway.test.mjs", "$root/tests/maintenance.test.mjs",
                     "$root/tests/workspace-storage.test.mjs", "$root/tests/updater-source.test.mjs", "$root/tests/distribution-trust.test.mjs",
-                    "$root/tests/coordinators.test.mjs", "$root/tests/release-store.test.mjs", "$root/tests/build-evidence.test.mjs",
+                    "$root/tests/coordinators.test.mjs", "$root/tests/lighting-preparation.test.mjs", "$root/tests/release-store.test.mjs", "$root/tests/build-evidence.test.mjs",
                     "$root/tests/registry.test.mjs")
                 Invoke-HomeHubNodeTests $NodeBinary ($nodeReport + $testFiles)
                 if ($LASTEXITCODE) { throw 'Platform behavior tests failed.' }

@@ -1,9 +1,9 @@
 import { promises as fs } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { codeDir, data, exists, generation, install, local, optional, pipe, registry as loadRegistry, runtime, safeId, stateDir } from './paths.mjs';
+import { codeDir, data, exists, generation, install, local, optional, pipe, read, registry as loadRegistry, runtime, safeId, stateDir, write } from './paths.mjs';
 import { trustedRelease as verifyRelease } from './release-trust.mjs';
-import { alive, health, listeners, recoverCameraEngine, startGroup, stopGroup, verifyStable, waitHealthy } from './processes.mts';
+import { alive, assertFree, health, listeners, recoverCameraEngine, startGroup, stopGroup, verifyStable, waitHealthy } from './processes.mts';
 import { rpcServer } from './rpc.mts';
 import { allowedWebCommand, maintenanceRequest } from './supervisor-policy.mts';
 import { gatewayAccess, gatewaySettings, gatewayTls } from './gateway-access.mjs';
@@ -24,6 +24,7 @@ import { fault, faults, publicFault, recordFault } from './faults.mjs';
 import { HealthMonitor, portOwnership, recoveryDecision } from './health-monitor.mts';
 import { sameVersion } from './component-state.mts';
 import { OperationCoordinator, rejected } from './operation-coordinator.mts';
+import { LightingPreparation } from './lighting-preparation.mts';
 import { RestoreCoordinator } from './restore-coordinator.mts';
 import { TransactionManager } from './transaction-manager.mts';
 import { event, eventJournal, events } from './events.mjs';
@@ -37,6 +38,31 @@ const trialChecks = new Map();
 const webToken = crypto.randomUUID().replaceAll('-', '') + crypto.randomUUID().replaceAll('-', '');
 const groups = new Map();
 const healthState = new HealthMonitor();
+const lightingPreparationJournal = join(stateDir, 'lighting.dev-preparation.json');
+const lightingPreparation = new LightingPreparation({
+  async read() {
+    const stat = await fs.lstat(lightingPreparationJournal).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+      return null;
+    });
+    if (!stat) return null;
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 4096) throw new Error('Invalid Lighting preparation journal.');
+    const record = await read(lightingPreparationJournal);
+    if (record === null) throw new Error('Invalid Lighting preparation journal.');
+    return record;
+  },
+  write: record => write(lightingPreparationJournal, record),
+  remove: () => fs.unlink(lightingPreparationJournal),
+  active: () => state('lighting'),
+  async drain() {
+    if ((await stop('lighting'))?.forced) throw rejected('Lighting did not confirm graceful shutdown.');
+  },
+  async assertFree() {
+    if (groups.has('lighting')) throw rejected('The Lighting process has not drained.');
+    try { await assertFree('lighting', registry.ports); }
+    catch { throw rejected('The installed Lighting listener is busy or ownership is unavailable.'); }
+  },
+});
 const transactions = new TransactionManager({ read: readTransaction, write: beginTransaction, remove: endTransaction,
   active: async id => (await state(id))?.active ?? null, report: (id, outcome) => event(id, 'recovery', outcome) });
 const restoreState = new RestoreCoordinator(ids, {
@@ -51,7 +77,7 @@ const restoreState = new RestoreCoordinator(ids, {
     }
   },
 });
-const coordinator = new OperationCoordinator(id => restoreState.holds(id));
+const coordinator = new OperationCoordinator(id => restoreState.holds(id), id => id === 'lighting' && lightingPreparation.held);
 function runMaintenance(targets, action, task) {
   return coordinator.run(targets, action, async () => {
     for (const id of targets) {
@@ -171,8 +197,10 @@ async function stop(id) {
   groups.delete(id);
   healthState.forget(id);
   if (result?.forced && group.release.gracefulStop === 1) void event(id, 'shutdown', 'forced');
+  return result;
 }
 async function start(id, active, verified, config = registry, options = {}) {
+  if (id === 'lighting' && lightingPreparation.held) throw rejected('Lighting has an active DEV preparation.');
   if (!options.probe) {
     const selected = await state(id);
     const systemRestore = await restoreRecord(ids);
@@ -313,7 +341,7 @@ async function scheduleBackup() {
       return;
     }
     // Let installations and other maintenance finish before starting the snapshot.
-    if (coordinator.hasMaintenance || !(await Promise.all(ids.map(state))).some(Boolean)) {
+    if (coordinator.hasMaintenance || lightingPreparation.held || !(await Promise.all(ids.map(state))).some(Boolean)) {
       nextBackupCheck = Date.now() + 5000;
       return;
     }
@@ -360,12 +388,39 @@ async function dispatch(command, args, mode) {
       if (!maintenance) throw rejected('Maintenance operations journal is unavailable');
       if (id && !safeId(id)) throw rejected('Invalid operation ID');
       return maintenance.get(id);
+    case 'dev-lighting-status':
+      if (args.length) throw rejected('Use dev-lighting-status without arguments.');
+      return lightingPreparation.report;
+    case 'dev-lighting-prepare':
+    case 'dev-lighting-release': {
+      if (id !== 'lighting' || !safeId(value) || args.length !== 2) {
+        throw rejected('Use a Lighting component and a valid preparation ID.');
+      }
+      validate(id);
+      return runMaintenance([id], command, async () => {
+        if (command === 'dev-lighting-prepare') {
+          if (maintenance?.pending() || restoreState.active || await exists(join(install, 'platform.transaction'))) {
+            throw rejected('Platform or component maintenance is in progress.');
+          }
+          const result = await lightingPreparation.prepare(value);
+          await event(id, 'dev-lighting-prepare', 'quiesced').catch(() => {});
+          return result;
+        }
+        const result = await lightingPreparation.release(value);
+        healthState.clearFailure(id);
+        await event(id, 'dev-lighting-release', 'released').catch(() => {});
+        return result;
+      });
+    }
     case 'queue-operation':
     case 'queue-operation-keyed':
     case 'queue-operation-clock': {
       if (!maintenance || coordinator.closing) throw rejected('Maintenance operations are unavailable');
       const request = maintenanceRequest(args, command !== 'queue-operation');
       if (request.args[0] !== 'all') validate(request.args[0]);
+      if (lightingPreparation.held && ['all', 'lighting'].includes(request.args[0])) {
+        throw rejected('Release the Lighting DEV preparation before maintenance.');
+      }
       return maintenance.enqueue(request.action, request.args, request.requestId);
     }
     case 'backups': return listBackups();
@@ -375,6 +430,7 @@ async function dispatch(command, args, mode) {
       return restoreState.report;
     case 'dreame-shortcuts': return dreameShortcuts(id, runMaintenance, lifecycle.transition);
     case 'shutdown':
+      if (lightingPreparation.held) throw rejected('Release the Lighting DEV preparation before shutting down Platform.');
       if (maintenance?.pending() || restoreState.active) throw rejected('Component is busy');
       coordinator.beginShutdown();
       try { await coordinator.waitForIdle(); }
@@ -429,6 +485,7 @@ async function checkMaintenanceJournal() {
 }
 
 await init();
+await lightingPreparation.load();
 await events();
 let restoreInitialized = false;
 try {

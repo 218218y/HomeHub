@@ -13,7 +13,7 @@ from local_home.supervision import Worker, service_health
 from pydantic import Field
 
 import lan
-from control import Action, Controller, Model, OFF, Profile, RateLimit, Schedule, Store, TITLES, actions_conflict, capture, equal
+from control import Action, Controller, Model, OFF, Profile, RateLimit, Schedule, Store, TITLES, actions_conflict, capture, equal, schedule_record
 
 
 class ProfileName(Model):
@@ -221,10 +221,7 @@ def add_controls(app, api, origin, cookie, session):
         if form.profile and form.profile not in profiles:
             raise HTTPException(422, "פרופיל התאורה אינו קיים")
         device = require_device()
-        spec = form.model_dump(mode="json")
-        action = {"profile": form.profile} if form.profile else form.action.model_dump(exclude_none=True)
-        item = {**spec, "action": action, "devices": [device["id"]], "form": spec,
-                "end_action": OFF, "cursor": time(), "revision": str(uuid4()), "skip": None}
+        item = schedule_record(form, device["id"])
         for key, existing in others.items():
             if key != identity and overlapping(item, existing, actions_conflict):
                 raise HTTPException(409, f"המועד מתנגש עם התזמון {existing['name']}")
