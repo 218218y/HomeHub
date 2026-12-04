@@ -5,6 +5,31 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { archiveQueue } from '../archive-queue.mjs';
+import { idleCatalog } from '../idle-catalog.mts';
+
+test('preempting a warm-up leaves the global slot occupied until physical cleanup', async () => {
+  const scheduler = idleCatalog();
+  const viewer = new AbortController();
+  const entered = Promise.withResolvers();
+  const cleaned = Promise.withResolvers();
+  const running = scheduler.run('camera-a', viewer.signal, async signal => {
+    const stop = new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+    entered.resolve();
+    await stop;
+    await cleaned.promise;
+  });
+  await entered.promise;
+  assert.equal(scheduler.preempt('camera-b'), undefined);
+  const release = scheduler.preempt('camera-a');
+  assert.equal(scheduler.run('camera-b', viewer.signal, () => assert.fail()), undefined);
+  cleaned.resolve();
+  await Promise.all([release, running]);
+  let read = false;
+  await scheduler.run('camera-b', viewer.signal, async () => { read = true; });
+  assert.equal(read, true);
+  await scheduler.close();
+  assert.equal(scheduler.run('camera-a', viewer.signal, () => assert.fail()), undefined);
+});
 import { cachedCatalog, catalogDay, recordingCatalog, needsPlaybackCatalog } from '../recording-catalog.mts';
 import { recordingCatalogRefresh } from '../recording-catalog-refresh.mts';
 import { recordingCatalogDisk } from '../recording-catalog-disk.mts';

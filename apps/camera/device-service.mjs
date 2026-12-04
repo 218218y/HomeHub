@@ -13,6 +13,7 @@ import { archiveQueue } from './archive-queue.mjs';
 import { cachedCatalog, catalogDay, recordingCatalog, needsPlaybackCatalog } from './recording-catalog.mts';
 import { recordingCatalogRefresh } from './recording-catalog-refresh.mts';
 import { recordingCatalogDisk } from './recording-catalog-disk.mts';
+import { idleCatalog } from './idle-catalog.mts';
 import { playbackOptions, requireArchiveSession } from './archive-request.mts';
 import { cameraInventory } from './device-inventory.mjs';
 import { activeWorkers, runTool, startTool, stopWorkers, verifyBuild } from './device-tool.mjs';
@@ -101,6 +102,9 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
   const indexes = recordingCatalog();
   const catalogRefresh = recordingCatalogRefresh();
   const catalogDisk = recordingCatalogDisk(new URL('recording-catalog-cache.json', dataDirectory));
+  const idleReads = idleCatalog();
+  const serviceCatalogSubscriber = new AbortController().signal;
+  const idleCatalogIds = new Set((process.env.CAMERA_CATALOG_IDLE_IDS ?? '').split(',').filter(id => /^[a-f0-9]{24}$/.test(id)));
   const archives = archiveQueue();
   const files = archiveFiles(fileURLToPath(new URL('archive-cache/', dataDirectory)));
 
@@ -211,7 +215,8 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     }, { owner, review, ticket, id, tab });
   }
 
-  async function exclusive(target, signal, task, session) {
+  async function exclusive(target, signal, task, session, warming = false) {
+    if (!warming) void idleReads.preempt(target.group);
     const started = Date.now();
     const deadline = started + nativeReleaseMs;
     let other;
@@ -293,6 +298,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     const target = targetFor(source);
     let trace;
     if (target) {
+      void idleReads.preempt(target.group);
       if (controls.has(target.group)) return null;
       const native = busy.get(target.group);
       const group = shared.get(target.group);
@@ -360,6 +366,11 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     return ticket;
   }
 
+  function engineUsesCamera(did, configured, state) {
+    return Object.entries(state ?? {}).some(([name, stream]) => configured.get(name)?.did === did &&
+      (stream.consumers?.length || stream.producers?.some(producer => Object.keys(producer).some(key => key !== 'url'))));
+  }
+
   async function waitCamera(did, configured, signal, trace) {
     const wait = AbortSignal.any([signal, AbortSignal.timeout(2300)]);
     const deadline = performance.now() + 2300;
@@ -367,9 +378,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       for (;;) {
         wait.throwIfAborted();
         const state = liveFor(did, configured) ? null : await readEngineStreams({ signal: wait });
-        const active = liveFor(did, configured) || Object.entries(state ?? {}).some(([name, stream]) =>
-          configured.get(name)?.did === did && (stream.consumers?.length ||
-            stream.producers?.some(producer => Object.keys(producer).some(key => key !== 'url'))));
+        const active = liveFor(did, configured) || engineUsesCamera(did, configured, state);
         if (!active) {
           trace?.('engineOwnershipReleased', { producers: 0, consumers: 0 });
           return;
@@ -394,6 +403,8 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
   }
 
   async function sharedStream(target, configured, owner, tab, signal, onLive) {
+    await idleReads.preempt(target.group);
+    signal.throwIfAborted();
     let group = shared.get(target.group);
     if (group?.stopping) {
       await group.closed;
@@ -442,6 +453,53 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     if (recentErrors.length > 12) recentErrors.shift();
   }
 
+  function catalogWarmupAllowed(target, id) {
+    return idleCatalogIds.has(id) && target.recordings && !target.missing;
+  }
+
+  async function warmCatalog(target, id, configured, revision, signal) {
+    if (!catalogWarmupAllowed(target, id) || !revision) throw new DeviceError('unsupported', 404);
+    const key = recordingIndexKey(target, revision);
+    const occupied = () => busy.has(target.group) || controls.has(target.group) || archives.has(target.group) ||
+      addressProjection.has(target.group) || liveFor(target.did, configured);
+    const current = indexes.get(key) ?? await catalogDisk.get(key);
+    if (occupied() || (current && !current.partial && Date.now() - current.verifiedAt < 300000)) return;
+    await idleReads.run(target.group, signal, async idleSignal => {
+      const records = await recovery.load().catch(() => null);
+      if (!records || records[addressKey(target)] || occupied()) return;
+      await prepareTarget(target, configured);
+      if (occupied() || (await cameraInventory({ cachedOnly: true })).revision !== revision) return;
+      idleSignal.throwIfAborted();
+      if (occupied()) return;
+      await exclusive(target, idleSignal, async () => {
+        const engine = await readEngineStreams({ signal: AbortSignal.any([idleSignal, AbortSignal.timeout(2300)]) });
+        idleSignal.throwIfAborted();
+        if (!engine || engineUsesCamera(target.did, configured, engine) || liveFor(target.did, configured) ||
+            catalogRefresh.state(key).refreshing) return;
+        await catalogRefresh.refresh(key, serviceCatalogSubscriber, {
+          // Hold the warming lease until the native process has actually exited.
+          cancelWhenUnobserved: false,
+          async read(jobSignal) {
+            const readSignal = AbortSignal.any([idleSignal, jobSignal]);
+            try {
+              const result = JSON.parse(await runTool(target, 'catalog', {}, readSignal));
+              readSignal.throwIfAborted();
+              if ((await cameraInventory({ cachedOnly: true })).revision !== revision) throw new DeviceError('sessionExpired', 410);
+              readSignal.throwIfAborted();
+              const value = indexes.replace(key, result);
+              if (!result.partial) void catalogDisk.remember(key, value);
+              return { value, partial: result.partial };
+            } catch (error) {
+              if (readSignal.aborted) throw new DeviceError('cameraCancelled', 499);
+              throw error;
+            }
+          },
+          fallback(error) { throw error ?? new DeviceError('archiveUnavailable'); },
+        });
+      }, undefined, true);
+    });
+  }
+
   async function capabilities(configured) {
     const pending = await recovery.load().catch(() => null);
     return new Map([...configured].map(([name, source]) => {
@@ -449,6 +507,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       const { group, recordings, move, direct, singleSource } = target;
       const addressStatus = !pending ? 'unknown' : pending[addressKey(target)] ? 'recovering' : 'ready';
       return [name, { id: cameraId(name), group, recordings, move, direct, locate: singleSource === true, addressStatus,
+        ...(catalogWarmupAllowed(target, cameraId(name)) && { catalogWarmup: true }),
         ...(sharedPair(configured, target) && { sharedLive: true }),
         ...(supportsTalk(target) && { talk: true }),
         ...(target.label && { displayName: target.label }),
@@ -458,7 +517,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
   }
 
   async function handle(req, res, url) {
-    const handler = url.pathname.match(/^\/api\/(?:device-capabilities|devices\/([a-f0-9]{24})\/(step|archive|session|locate|control|talk)(?:\/(\d{1,10}))?)$/);
+    const handler = url.pathname.match(/^\/api\/(?:device-capabilities|devices\/([a-f0-9]{24})\/(step|archive|session|locate|control|talk|catalog-warmup)(?:\/(\d{1,10}))?)$/);
     if (!handler) return false;
     const abort = new AbortController();
     res.once('close', () => abort.abort());
@@ -483,7 +542,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       }
       if (longNative && (action !== 'archive' || startText === undefined || download || req.method !== 'GET' ||
           !nativeWindowAuthorized(nativeToken))) throw new DeviceError('unsupported', 403);
-      if (action === 'step' || action === 'locate' || action === 'control' || action === 'talk') {
+      if (action === 'step' || action === 'locate' || action === 'control' || action === 'talk' || action === 'catalog-warmup') {
         if (req.method !== 'POST' || req.headers.origin !== origin ||
             req.headers['x-camera-action'] !== action) throw new DeviceError('invalidRequest', 403);
       } else if (prepare) {
@@ -500,7 +559,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       if (cacheOnly && (action !== 'archive' || startText !== undefined || req.method !== 'GET')) {
         throw new DeviceError('invalidRequest', 400);
       }
-      const { sources: configured, issue, revision } = await cameraInventory({ cachedOnly: cacheOnly || url.searchParams.has('cached') || (download && !prepare) });
+      const { sources: configured, issue, revision } = await cameraInventory({ cachedOnly: cacheOnly || action === 'catalog-warmup' || url.searchParams.has('cached') || (download && !prepare) });
       if (!id) {
         const devices = [...(await capabilities(configured)).values()];
         json({ devices, inventoryAvailable: !issue });
@@ -509,6 +568,15 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       if (issue === 'unverifiedBuild') throw new DeviceError(issue, 503);
       const name = [...configured.keys()].find(name => cameraId(name) === id);
       const target = targetFor(configured.get(name));
+      if (action === 'catalog-warmup') {
+        if (startText !== undefined || url.search || req.headers['transfer-encoding'] || Number(req.headers['content-length'] || 0) !== 0) {
+          throw new DeviceError('invalidRequest', 400);
+        }
+        if (!target) throw new DeviceError('unsupported', 404);
+        await warmCatalog(target, id, configured, revision, abort.signal);
+        if (!abort.signal.aborted) json({});
+        return true;
+      }
       const review = url.searchParams.get('mode') === 'archive';
       if (action === 'talk') {
         if (!target || !supportsTalk(target)) throw new DeviceError('unsupported', 404);
@@ -562,6 +630,8 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
           json({});
           return true;
         }
+        await idleReads.preempt(target.group);
+        abort.signal.throwIfAborted();
         json({ ticket: prepareControl(target, configured, id, { tab, owner }) });
         return true;
       }
@@ -631,6 +701,8 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
 
       let index = indexes.get(indexKey);
       async function refreshIndex(start, refresh = false) {
+        await idleReads.preempt(target.group);
+        abort.signal.throwIfAborted();
         const foreground = start !== undefined || url.searchParams.has('at');
         const result = await catalogRefresh.refresh(indexKey, abort.signal, {
           foreground, cancelWhenUnobserved: !owner,
@@ -889,12 +961,14 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
 
   async function drain() {
     archives.close();
+    const warming = idleReads.close();
     catalogRefresh.close();
     for (const reservation of controls.values()) clearTimeout(reservation.timer);
     controls.clear();
     const deadline = Date.now() + 8000;
     while ((activeWorkers() || archives.size) && Date.now() < deadline) await delay(100);
     await stopWorkers();
+    await warming;
     await files.close();
     await catalogDisk.drain();
     indexes.clear();

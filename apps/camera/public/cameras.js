@@ -49,6 +49,7 @@ let queueTimer;
 let lastStreamStart = -Infinity;
 let catalogReadyMs;
 let firstLiveFrameMs;
+let catalogueWarmup;
 let allStreams;
 let modulePromise;
 let moduleAttempt = 0;
@@ -416,6 +417,7 @@ function addPlaybackTotals(totals, attempt) {
 }
 
 function clearPlayback(camera, preserveSound = false) {
+  if (camera.live) camera.liveObservedAt = performance.now();
   camera.talk.stop();
   const player = camera.player;
   if (player && camera.attempt) {
@@ -734,6 +736,7 @@ async function mountPlayback(camera) {
       attempt.firstFrameMs ??= Math.round(now - startedAt);
       attempt.playingSince ??= now;
       firstLiveFrameMs ??= Math.round(now);
+      camera.liveObservedAt = now;
       if (!allStreams?.cancelled && allStreams?.remaining.delete(camera.id)) {
         const elapsed = Math.round(now - allStreams.startedAt);
         allStreams.firstMs ??= elapsed;
@@ -1537,7 +1540,24 @@ async function refreshCatalog() {
     refreshing = false;
     if (pageActive && !document.hidden) catalogRetry = setTimeout(refreshCatalog, catalogNeedsRefresh ? 15000 : 45000);
     reconcile();
+    warmIdleCatalogue();
   }
+}
+
+function warmIdleCatalogue() {
+  if (mount || !pageActive || document.hidden || !inventoryAvailable || catalogueWarmup || archive.active) return;
+  const now = performance.now();
+  const candidate = order.map(id => devices.get(id)).filter(camera => camera.features?.catalogWarmup &&
+    camera.features.addressStatus === 'ready' && camera.inView && !camera.wanted && !camera.player &&
+    now - camera.liveObservedAt < 300000 && now >= (camera.catalogWarmupAfter ?? 0) &&
+    ![...devices.values()].some(peer => samePhysical(camera, peer) && (peer.wanted || peer.player)))
+    .sort((a, b) => b.liveObservedAt - a.liveObservedAt)[0];
+  if (!candidate) return;
+  const request = catalogueWarmup = new AbortController();
+  candidate.catalogWarmupAfter = now + 120000;
+  void fetch('/api/devices/' + candidate.id + '/catalog-warmup', { method: 'POST',
+    headers: { 'X-Camera-Action': 'catalog-warmup' }, signal: AbortSignal.any([request.signal, AbortSignal.timeout(58000)]),
+  }).catch(() => {}).finally(() => { if (catalogueWarmup === request) catalogueWarmup = undefined; });
 }
 
 const viewSettings = document.querySelector('.view-settings');
@@ -1995,6 +2015,7 @@ function syncVisibility() {
   }
   syncCameraSessions();
   if (document.hidden) {
+    catalogueWarmup?.abort();
     clearTimeout(catalogRetry);
     catalogRetry = undefined;
   } else void refreshCatalog();
@@ -2011,6 +2032,7 @@ document.addEventListener('keydown', event => {
 });
 window.addEventListener('pagehide', () => {
   pageActive = false;
+  catalogueWarmup?.abort();
   endFullscreenReview();
   focusRequest?.abort();
   for (const camera of devices.values()) {

@@ -57,6 +57,34 @@ function fakeWorker() {
   return { worker, done, commands, packet };
 }
 
+test('a missing catalogue acknowledgement fences SD without closing the live pipe', async () => {
+  const fixture = fakeWorker();
+  const lifetime = new AbortController();
+  const received = [];
+  const session = bindDeviceSession(fixture, { signal: lifetime.signal, catalogTimeout: 20,
+    onLive: (kind, bytes) => received.push([kind, bytes.toString()]) });
+  const keepAlive = setTimeout(() => {}, 1000);
+  try {
+    fixture.packet('F', 0, 'video/mp4');
+    await session.ready;
+    const sent = once(fixture.commands, 'command');
+    const timeout = assert.rejects(session.command('catalog', {}, lifetime.signal), { message: 'timedOut' });
+    const [{ id }] = await sent;
+    await timeout;
+    fixture.packet('J', id, '{"clips":[],"partial":false}');
+    fixture.packet('M', 0, 'live video');
+    await assert.rejects(session.command('catalog', {}, lifetime.signal), { message: 'sessionExpired' });
+    await assert.rejects(session.command('play', {}, lifetime.signal), { message: 'sessionExpired' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(received, [['F', 'video/mp4'], ['M', 'live video']]);
+    assert.equal(session.closing, false);
+  } finally {
+    clearTimeout(keepAlive);
+    lifetime.abort();
+    await session.closed;
+  }
+});
+
 test('a connected direct session awaiting first media is distinguished from an opening timeout', async () => {
   for (const [connected, message] of [[false, 'timedOut'], [true, 'initialFrameTimeout']]) {
     const fixture = fakeWorker();

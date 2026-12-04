@@ -63,5 +63,5 @@ export function archiveQueue({ perCamera = 3, capacity = 12 } = {}) {
     }
   }
 
-  return { get size() { return size; }, run, close };
+  return { get size() { return size; }, has: group => groups.has(group), run, close };
 }

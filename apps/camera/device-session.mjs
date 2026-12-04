@@ -35,7 +35,7 @@ export function connectDeviceSession(worker, receive) {
 
 // Own the pipe, command deadlines and cancellation acknowledgement for both
 // browser-owned sessions and one-shot archive playback.
-export function bindDeviceSession({ worker, done }, { signal, review, keepIdle = true, onLive, openTimeout = 18000 }) {
+export function bindDeviceSession({ worker, done }, { signal, review, keepIdle = true, onLive, openTimeout = 18000, catalogTimeout = 48000 }) {
   const opened = Promise.withResolvers();
   void opened.promise.catch(() => {});
   const receiving = new AbortController();
@@ -43,6 +43,7 @@ export function bindDeviceSession({ worker, done }, { signal, review, keepIdle =
   let stopping = false;
   let openFailure;
   let connected = false;
+  let archiveFault = false;
   let idleTimer;
   const readyTimer = setTimeout(() => {
     openFailure = new DeviceError(connected ? 'initialFrameTimeout' : 'timedOut', 504);
@@ -106,7 +107,9 @@ export function bindDeviceSession({ worker, done }, { signal, review, keepIdle =
     async command(operation, fields, commandSignal, onData) {
       await opened.promise;
       commandSignal.throwIfAborted();
-      if (stopping) throw new DeviceError('sessionExpired', 410);
+      if (stopping || (archiveFault && (operation === 'catalog' || operation === 'play'))) {
+        throw new DeviceError('sessionExpired', 410);
+      }
       clearTimeout(idleTimer);
       const id = transport.command(operation, fields);
       const { promise, resolve, reject } = Promise.withResolvers();
@@ -125,8 +128,12 @@ export function bindDeviceSession({ worker, done }, { signal, review, keepIdle =
         if (cancelling || !requests.has(id)) return;
         sink.abort();
         if (operation !== 'play') {
-          // The device has no catalogue cancellation command.
-          if (operation === 'catalog') stop();
+          if (operation === 'catalog') {
+            // Late RDT data cannot be assigned to a different SD operation.
+            // Only a review worker may be stopped by a catalogue deadline.
+            archiveFault = true;
+            if (review) stop();
+          }
           return finish(error);
         }
         cancelling = error;
@@ -140,7 +147,7 @@ export function bindDeviceSession({ worker, done }, { signal, review, keepIdle =
       const tail = fields.following?.at(-1);
       const window = tail ? tail.start + tail.duration - fields.start : fields.duration;
       let timeout = setTimeout(abort, operation === 'play' ? (window + 25) * 1000
-        : operation === 'catalog' ? 48000 : 4500).unref();
+        : operation === 'catalog' ? catalogTimeout : 4500).unref();
       commandSignal.addEventListener('abort', abort, { once: true });
       requests.set(id, { finish, packet(kind, bytes) {
         try {
