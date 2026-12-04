@@ -25,6 +25,7 @@ PROPERTIES = (
 )
 ERRORS = (OSError, BulbException, ValueError)
 OP_TIMEOUT = 2.5
+DEVICE_ID = re.compile(r"0x[0-9a-f]{1,32}")
 
 
 @dataclass(frozen=True)
@@ -72,7 +73,7 @@ def parse_discovery(payload, source):
         if separator:
             headers[key.strip().lower()] = value.strip()
     identity = headers.get("id", "").lower()
-    if headers.get("location") != f"yeelight://{source}:{PORT}" or not re.fullmatch(r"0x[0-9a-f]{1,32}", identity):
+    if headers.get("location") != f"yeelight://{source}:{PORT}" or not DEVICE_ID.fullmatch(identity):
         return None
     return Device(identity, local_ipv4(source), headers.get("model", "")[:100], headers.get("fw_ver", "")[:30],
                   headers.get("name", "")[:120], tuple(sorted(set(headers.get("support", "").split()))))
@@ -176,12 +177,25 @@ async def probe(address, device=None):
     return info
 
 
-async def diagnose(address=None):
+async def diagnose(address=None, *, expected_id=None):
+    if expected_id is not None:
+        expected_id = expected_id.lower()
+        if not address or not DEVICE_ID.fullmatch(expected_id):
+            raise ValueError("Expected one private IPv4 address and one Yeelight device ID.")
+        address = local_ipv4(address)
     devices, interface_count, working_interfaces = await discover(address)
     found = list(devices.values())
-    checked = await asyncio.gather(*(probe(device.ip, device) for device in found[:8]))
-    if address and not found:
+    if expected_id is not None:
+        device = devices.get(expected_id)
+        if len(devices) != 1 or device is None or device.ip != address:
+            raise ValueError("The requested Yeelight identity was not uniquely confirmed at the supplied address.")
+        checked = [await probe(device.ip, device)]
+        if checked[0]["lan"] != "verified":
+            raise OSError("The expected Yeelight responded to discovery but did not return a verified state.")
+    elif address and not found:
         checked = [await probe(address)]
+    else:
+        checked = await asyncio.gather(*(probe(device.ip, device) for device in found[:8]))
     return {"interfaces": interface_count, "searched": working_interfaces, "discovered": len(found),
             "address": address, "devices": checked}
 

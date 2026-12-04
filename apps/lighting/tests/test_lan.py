@@ -1,7 +1,7 @@
 import asyncio
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import lan
 
@@ -23,6 +23,8 @@ class TestLocalProtocol(unittest.IsolatedAsyncioTestCase):
         self.state = {"power": "on", "bright": "63", "flowing": "0", "active_mode": "0",
                       "bg_power": "on", "bg_bright": "32", "bg_flowing": "0"}
         self.writes = []
+        self.methods = []
+        self.connections = 0
         self.external_change = False
         self.device = lan.Device("0x1", "127.0.0.1", "fixture", "1", "",
                                  ("get_prop", "set_bright", "bg_set_bright", "cron_get"))
@@ -32,10 +34,12 @@ class TestLocalProtocol(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(lan, "PORT", server.sockets[0].getsockname()[1]))
 
     async def serve(self, reader, writer):
+        self.connections += 1
         try:
             while line := await reader.readline():
                 request = json.loads(line)
                 method, params = request["method"], request["params"]
+                self.methods.append(method)
                 if method == "get_prop":
                     values = [self.state.get(prop, "") for prop in params]
                 elif method == "cron_get":
@@ -67,6 +71,40 @@ class TestLocalProtocol(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(direct["identity_confirmed"])
         self.assertIsNone(direct["commands"])
         self.assertEqual(self.writes, [])
+
+    async def test_identified_diagnostic_only_reads_the_confirmed_device(self):
+        discovery = AsyncMock(return_value=({self.device.id: self.device}, 1, 1))
+        with patch.object(lan, "local_ipv4", return_value=self.device.ip), patch.object(lan, "discover", discovery):
+            result = await lan.diagnose(self.device.ip, expected_id="0X1")
+        discovery.assert_awaited_once_with(self.device.ip)
+        self.assertEqual(result["discovered"], 1)
+        self.assertTrue(result["devices"][0]["identity_confirmed"])
+        self.assertEqual(result["devices"][0]["state"]["bright"], "63")
+        self.assertEqual(self.connections, 1)
+        self.assertEqual(self.methods, ["get_prop", "cron_get"])
+
+    async def test_identified_diagnostic_never_probes_absent_or_ambiguous_identities(self):
+        other = lan.Device("0x2", self.device.ip, "fixture", "1", "", ())
+        with patch.object(lan, "local_ipv4", return_value=self.device.ip):
+            for found in ({}, {other.id: other}, {other.id: other, self.device.id: self.device}):
+                with self.subTest(found=found.keys()), patch.object(lan, "discover", AsyncMock(return_value=(found, 1, 1))):
+                    with self.assertRaisesRegex(ValueError, "not uniquely confirmed"):
+                        await lan.diagnose(self.device.ip, expected_id=self.device.id)
+        self.assertEqual(self.connections, 0)
+
+    async def test_identified_diagnostic_rejects_invalid_target_or_unverified_state(self):
+        with patch.object(lan, "discover", new_callable=AsyncMock) as discover:
+            for address, identity in ((None, "0x1"), ("192.168.10.20", "lamp"), (self.device.ip, "0x1")):
+                with self.subTest(address=address, identity=identity), self.assertRaises(ValueError):
+                    await lan.diagnose(address, expected_id=identity)
+            discover.assert_not_awaited()
+            self.assertEqual(self.connections, 0)
+            self.state.clear()
+            discover.return_value = ({self.device.id: self.device}, 1, 1)
+            with patch.object(lan, "local_ipv4", return_value=self.device.ip):
+                with self.assertRaisesRegex(OSError, "did not return a verified state"):
+                    await lan.diagnose(self.device.ip, expected_id=self.device.id)
+            self.assertEqual(self.methods, ["get_prop"])
 
     async def test_brightness_isolation_and_restoration(self):
         before = self.state.copy()

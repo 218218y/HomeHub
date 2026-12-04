@@ -69,9 +69,10 @@ class HardwareOwnershipTests(unittest.TestCase):
             self.assertFalse(database.exists())
             with (patch("run.lan.diagnose", new_callable=AsyncMock) as read,
                   patch("run.lan.discover", new_callable=AsyncMock) as discover):
-                for identity in (None, "0x1"):
+                for write_id, read_id in ((None, None), ("0x1", None), (None, "0x1")):
                     with self.assertRaisesRegex(OSError, "already held"):
-                        asyncio.run(diagnostic(SimpleNamespace(ip="192.168.1.10", verify_brightness=identity)))
+                        asyncio.run(diagnostic(SimpleNamespace(ip="192.168.1.10", verify_brightness=write_id,
+                                                               expect_id=read_id)))
                 read.assert_not_awaited()
                 discover.assert_not_awaited()
             with TestClient(create_app(data=self.directory / "preflight.sqlite3", preflight=True), base_url=url) as client:

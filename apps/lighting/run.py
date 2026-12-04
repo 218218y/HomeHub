@@ -139,7 +139,7 @@ def create_app(port=PORT, data=None, *, preflight=False, web_directory=STATIC, c
 async def diagnostic(args):
     with hold_hardware():
         if not args.verify_brightness:
-            return await lan.diagnose(args.ip)
+            return await lan.diagnose(args.ip, expected_id=args.expect_id)
         devices, _, _ = await lan.discover(args.ip)
         device = devices.get(args.verify_brightness.lower())
         if not device:
@@ -159,10 +159,15 @@ def main():
     parser.add_argument("--background", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--diagnose", action="store_true", help="Print a hardware report as JSON")
     parser.add_argument("--ip", help="Probe one private IPv4 address")
+    parser.add_argument("--expect-id", metavar="DEVICE_ID",
+                        help="Require a confirmed Yeelight identity for a read-only diagnostic")
     parser.add_argument("--verify-brightness", metavar="DEVICE_ID",
                         help="Temporarily adjust brightness on the identified lamp and verify restoration")
     parser.add_argument("--backup-to", type=Path, help="Write an integrity-checked snapshot of the database and exit")
     args = parser.parse_args()
+    if args.expect_id is not None and (not args.diagnose or not args.ip or
+                                       args.verify_brightness is not None or args.backup_to is not None):
+        parser.error("--expect-id requires --diagnose and --ip and is only valid for the read-only diagnostic")
     if args.backup_to:
         source = args.data or Path(os.environ["LOCALAPPDATA"]) / "YeelightDiagnostics" / "lighting.sqlite3"
         backup_database(source, args.backup_to)
