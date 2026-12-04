@@ -351,14 +351,23 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
         const automatic = mode === 'decoder-stall-filled' || contiguous;
         let dispatched = false;
         let landed = false;
+        let unusableFirstFrame = mode === 'decoder-stall-paused';
         window.recoverySeeks = [];
         video.requestVideoFrameCallback = fn => callback((now, frame) => {
           if (dispatched) {
             if (landed) fn(now, frame);
             return;
           }
+          const previous = window.player.presentedInstant;
+          fn(contiguous ? now - 2200 : now, unusableFirstFrame ? { ...frame, mediaTime: NaN } : frame);
+          unusableFirstFrame = false;
+          // A compositor callback can arrive during setup or a seek, when
+          // the player deliberately ignores it. Freeze only a frame the
+          // player accepted, with the intended real MSE ranges already present.
+          if (window.player.presentedInstant === previous || video.paused || video.seeking ||
+              video.buffered.length !== (contiguous ? 1 : 2)) return;
           dispatched = true;
-          fn(contiguous ? now - 2200 : now, frame);
+          window.decoderStallArmed = true;
           // Simulate a playback clock that reached the next range without
           // presenting another video frame.
           Object.defineProperty(video, 'currentTime', { configurable: true, get: () => contiguous ? 0.8 : 2.35,
@@ -379,6 +388,9 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
         (mode === 'gap-resume' || mode.startsWith('decoder-stall') || mode.startsWith('transient-gap')) ? 3 : 2 },
         '/' + mode + '/' + start + '?continuous=1');
     }, { mode, start, type: mode === 'join' ? avType : type });
+    if (mode.startsWith('decoder-stall')) {
+      await page.waitForFunction(() => window.decoderStallArmed, null, { timeout: 4500 });
+    }
     return page;
   }
 
