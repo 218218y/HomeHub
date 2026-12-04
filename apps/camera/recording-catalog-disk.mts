@@ -1,0 +1,93 @@
+import { open } from 'node:fs/promises';
+import { writeAtomicJson } from './atomic-json.mjs';
+import { catalogEntries, catalogRetention, recordingCatalog } from './recording-catalog.mts';
+
+type Index = NonNullable<ReturnType<ReturnType<typeof recordingCatalog>['get']>>;
+interface Snapshot {
+  key: string;
+  checkedAt: number;
+  clips: Index['ordered'];
+}
+
+const fileLimit = 8 * 1024 * 1024;
+const capacity = 16;
+const keyPattern = /^[0-9a-f]{64}$/;
+
+async function readSnapshotFile(location: URL) {
+  const file = await open(location, 'r');
+  try {
+    const { size } = await file.stat();
+    if (!size || size > fileLimit) return;
+    const bytes = Buffer.alloc(size + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const { bytesRead } = await file.read(bytes, length, bytes.length - length, length);
+      if (!bytesRead) break;
+      length += bytesRead;
+    }
+    if (length === size) return JSON.parse(bytes.toString('utf8', 0, length));
+  } finally { await file.close(); }
+}
+
+export function recordingCatalogDisk(location: URL, now = Date.now) {
+  const snapshots = new Map<string, Snapshot>();
+  const views = recordingCatalog({ capacity, lifetime: catalogRetention, now });
+  let loaded: Promise<void> | undefined;
+  let writes = Promise.resolve();
+  let pending = false;
+  const usable = (time: number) => Number.isSafeInteger(time) && time > 0 && time <= now() && now() - time < catalogRetention;
+
+  function load() {
+    return loaded ??= readSnapshotFile(location).then(document => {
+      if (document?.version !== 1 || !Array.isArray(document.snapshots) || document.snapshots.length > capacity) return;
+      for (const entry of document.snapshots) {
+        if (typeof entry?.key !== 'string' || !keyPattern.test(entry.key) || !usable(entry.checkedAt)) continue;
+        try {
+          const { clips } = catalogEntries({ clips: entry.clips, partial: false });
+          snapshots.set(entry.key, { key: entry.key, checkedAt: entry.checkedAt, clips });
+        } catch { /* A malformed entry cannot be reused. */ }
+      }
+    }).catch(() => {});
+  }
+
+  return {
+    async get(key: string) {
+      await load();
+      const saved = snapshots.get(key);
+      if (!saved || !usable(saved.checkedAt)) return;
+      const view = views.get(key);
+      if (view?.verifiedAt === saved.checkedAt) return view;
+      return views.replace(key, { clips: saved.clips, partial: false }, saved.checkedAt);
+    },
+    remember(key: string, index: Index) {
+      if (index.stale || index.partial || !keyPattern.test(key) || !usable(index.verifiedAt)) return;
+      const entry = { key, checkedAt: index.verifiedAt, clips: index.ordered };
+      const changed = load().then(() => {
+        snapshots.delete(key);
+        snapshots.set(key, entry);
+        if (snapshots.size > capacity) snapshots.delete(snapshots.keys().next().value!);
+        if (pending) return;
+        pending = true;
+        writes = writes.then(async () => {
+          pending = false;
+          const ordered = [...snapshots.values()].filter(item => usable(item.checkedAt)).reverse().slice(0, capacity);
+          let bytes = 128;
+          const bounded = [];
+          for (const item of ordered) {
+            bytes += Buffer.byteLength(JSON.stringify(item)) + 1;
+            if (bytes > fileLimit) break;
+            bounded.push(item);
+          }
+          snapshots.clear();
+          for (const item of bounded.reverse()) snapshots.set(item.key, item);
+          await writeAtomicJson(location, { version: 1, snapshots: bounded });
+        }).catch(() => {});
+      });
+      return changed.then(() => writes);
+    },
+    async drain() {
+      await loaded;
+      await writes;
+    },
+  };
+}

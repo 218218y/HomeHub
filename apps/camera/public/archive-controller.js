@@ -33,7 +33,7 @@ export function archiveController(workspace, {
         void seek(choices[occurrence] ?? choices[0]);
         return;
       }
-      const loaded = await load({ date: day, cacheOnly: Boolean(beforeRead && screen.hidden) });
+      const loaded = await (beforeRead && screen.hidden ? readCached({ date: day }) : load({ date: day }));
       if (loaded?.date === day) setNotice('השעה שנבחרה אינה קיימת בתאריך הזה. בחרו שעה בציר.', true);
     },
   });
@@ -103,12 +103,22 @@ export function archiveController(workspace, {
       ? connection.open(target.id, target.features.group, replace) : undefined);
   }
 
-  async function lookup(target, params, signal, cacheOnly = false) {
+  async function lookupCache(target, params, signal) {
+    params.set('cacheOnly', '1');
+    const response = await checked(fetch(pathFor(target) + '?' + params, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+    }));
+    const result = await response.json();
+    signal.throwIfAborted();
+    return result;
+  }
+
+  async function lookup(target, params, signal) {
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
     const run = async replace => {
       deadline.throwIfAborted();
-      if (!cacheOnly) claim?.(target.features?.group);
-      const owner = cacheOnly ? undefined : await ownerFor(target, replace);
+      claim?.(target.features?.group);
+      const owner = await ownerFor(target, replace);
       deadline.throwIfAborted();
       if (owner) params.set('view', owner);
       const response = await checked(fetch(pathFor(target) + '?' + params, { signal: deadline }));
@@ -118,7 +128,7 @@ export function archiveController(workspace, {
     };
     try { return await run(false); }
     catch (error) {
-      if (error.code !== 'sessionExpired' || !target.features?.direct || cacheOnly) throw error;
+      if (error.code !== 'sessionExpired' || !target.features?.direct) throw error;
       return run(true);
     }
   }
@@ -138,7 +148,7 @@ export function archiveController(workspace, {
     // While the refreshed day is pending, draw only coverage already known across midnight.
     rail.setDay({ ...data, date, catalogStatus: 'partial' }, at);
     const target = camera;
-    void lookup(target, new URLSearchParams({ cacheOnly: '1', date }), request.signal, true).then(({ result }) => {
+    void lookupCache(target, new URLSearchParams({ date }), request.signal).then(result => {
       if (rollover !== request || result.catalogStatus === 'miss' || localParts(presentedAt ?? at).date !== date) return;
       showCatalog(result, presentedAt ?? at);
     }).catch(() => {}).finally(() => {
@@ -267,7 +277,8 @@ export function archiveController(workspace, {
         lease.signal.throwIfAborted();
         return value;
       });
-      void player.play(match, pathFor(target) + '/' + match.start + '?' + params, at - match.start, reopen);
+      void player.play(match, pathFor(target) + '/' + match.start + '?' + params, at - match.start, reopen,
+        !mount && target.features?.archiveRecording ? target.id : undefined);
     } catch (error) {
       if (!signal.aborted) {
         status.dataset.important = '';
@@ -278,55 +289,76 @@ export function archiveController(workspace, {
     }
   }
 
-  async function load({ date, refresh = false, cacheOnly = false, quiet = false } = {}) {
+  function showLoadedCatalog(result, date, preservePosition) {
+    const age = Date.now() - Date.parse(data?.checkedAt);
+    const retained = result.catalogStatus === 'miss' && result.catalogScope && data?.catalogScope === result.catalogScope &&
+      (!date || data.date === date) && data.catalogStatus !== 'miss' && age >= 0 && age < 60 * 60 * 1000;
+    const selected = result.date ?? date ?? (retained ? data.date : localParts(Date.now() / 1000).date);
+    const displayed = retained ? { ...result, ...data, date: selected, catalogStatus: 'stale',
+      refreshing: result.refreshing, lastRefresh: result.lastRefresh } : { ...result, date: selected };
+    showCatalog(displayed, localParts(requestedAt ?? 1).date === selected ? requestedAt : undefined, preservePosition);
+    return displayed;
+  }
+
+  function catalogMessage(displayed) {
+    if (displayed.refreshing) return 'רשימת ההקלטות מתעדכנת…';
+    if (displayed.catalogStatus === 'miss') return 'יש לטעון את רשימת ההקלטות מהכרטיס.';
+    return catalogNotice(displayed) || (!displayed.clips.length ? 'אין הקלטות זמינות ביום שנבחר.' : '');
+  }
+
+  async function readCached({ date, quiet = false } = {}) {
     if (!camera || blocked()) return;
     const target = camera;
-    let request;
-    if (cacheOnly) {
-      catalogRequest?.abort();
-      request = catalogRequest = new AbortController();
-    } else {
-      request = navigate();
-      mediaLease?.abort();
-      player.reset();
-      selectClip(undefined);
+    catalogRequest?.abort();
+    const { signal } = catalogRequest = new AbortController();
+    const params = new URLSearchParams();
+    if (date) params.set('date', date);
+    const updateNotice = !quiet || status.textContent === lastCacheNotice;
+    if (!quiet) setNotice('בודק זמינות הקלטות…');
+    try {
+      const displayed = showLoadedCatalog(await lookupCache(target, params, signal), date, true);
+      if (updateNotice) setNotice(catalogMessage(displayed));
+      lastCacheNotice = catalogMessage(displayed);
+      return displayed;
+    } catch (error) {
+      if (signal.aborted) return;
+      if (error.code === 'unsupported' || error.code === 'sessionExpired' || error.code === 'unverifiedBuild') {
+        showLoadedCatalog({ clips: [], days: [], eventDays: [], catalogStatus: 'miss' }, date, false);
+      } else if (data && (!date || data.date === date) && data.catalogStatus !== 'miss') {
+        showCatalog({ ...data, catalogStatus: 'stale' }, undefined, true);
+      }
+      if (!quiet) setNotice(error.message, true);
+      return data ?? { catalogStatus: 'miss' };
     }
-    const { signal } = request;
+  }
+
+  async function load({ date, refresh = false } = {}) {
+    if (!camera || blocked()) return;
+    const target = camera;
+    const { signal } = navigate();
+    mediaLease?.abort();
+    player.reset();
+    selectClip(undefined);
     const params = new URLSearchParams();
     if (date) params.set('date', date);
     if (refresh) params.set('refresh', '1');
-    if (cacheOnly) params.set('cacheOnly', '1');
-    if (!quiet) setNotice(cacheOnly ? 'בודק זמינות הקלטות…' : 'טוען הקלטות מכרטיס הזיכרון…');
+    setNotice('טוען הקלטות מכרטיס הזיכרון…');
     try {
-      if (!cacheOnly) await beforeRead?.(signal, 'catalog');
-      signal.throwIfAborted();
-      const { result } = await lookup(target, params, signal, cacheOnly);
-      signal.throwIfAborted();
-      const selectedDay = result.date ?? date ?? (cacheOnly ? localParts(Date.now() / 1000).date : null);
-      const displayed = result.catalogStatus === 'miss' && data?.date === selectedDay && data.catalogStatus !== 'miss'
-        ? { ...data, catalogStatus: 'stale' } : { ...result, date: selectedDay };
-      showCatalog(displayed, localParts(requestedAt ?? 1).date === selectedDay ? requestedAt : undefined, quiet);
-      const notice = displayed.catalogStatus === 'miss' ? 'יש לטעון את רשימת ההקלטות מהכרטיס.'
-        : catalogNotice(displayed) || (!displayed.clips.length ? 'אין הקלטות זמינות ביום שנבחר.' : '');
-      if (!quiet || (cacheOnly && status.textContent === lastCacheNotice)) setNotice(notice);
-      if (cacheOnly) lastCacheNotice = notice;
-      if (!cacheOnly) {
-        if (onReadOutcome) onReadOutcome('catalog');
-        else release();
-      }
+      await beforeRead?.(signal, 'catalog');
+      const { result } = await lookup(target, params, signal);
+      const displayed = showLoadedCatalog(result, date, false);
+      setNotice(catalogMessage(displayed));
+      if (onReadOutcome) onReadOutcome('catalog');
+      else release();
       return displayed;
     } catch (error) {
-      if (!signal.aborted) {
-        if (data && (!date || data.date === date) && data.catalogStatus !== 'miss') {
-          showCatalog({ ...data, catalogStatus: 'stale' }, undefined, true);
-        }
-        if (!quiet) setNotice(error.message, true);
-        if (!cacheOnly) {
-          if (onReadOutcome) onReadOutcome('error');
-          else releaseReader();
-        }
-        if (quiet) return { catalogStatus: 'stale' };
+      if (signal.aborted) return;
+      if (data && (!date || data.date === date) && data.catalogStatus !== 'miss') {
+        showCatalog({ ...data, catalogStatus: 'stale' }, undefined, true);
       }
+      setNotice(error.message, true);
+      if (onReadOutcome) onReadOutcome('error');
+      else releaseReader();
     }
   }
 
@@ -358,7 +390,7 @@ export function archiveController(workspace, {
   }
 
   return {
-    presentation, seek, load, stop, release, suspendForNative,
+    presentation, seek, load, readCached, stop, release, suspendForNative,
     setCamera(target) { if (camera?.id !== target?.id) { stop(); camera = target; } },
     selectClip(clip, at = clip.start) {
       selectionRevision++;

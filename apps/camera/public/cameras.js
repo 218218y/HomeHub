@@ -11,6 +11,7 @@ import { layoutState } from './browser-state.js';
 import { columns as columnOptions, layoutKey as storageKey, parseLayout } from './layout-preference.js';
 import { mount } from './runtime.js';
 import { bindLiveTalk, supportsLiveTalk } from './live-talk.js';
+import { bindLiveRecording } from './live-recording.js';
 import { bindCameraReorder } from './camera-reorder.js';
 
 const byId = id => document.getElementById(id);
@@ -49,6 +50,7 @@ let queueTimer;
 let lastStreamStart = -Infinity;
 let catalogReadyMs;
 let firstLiveFrameMs;
+let catalogueWarmup;
 let allStreams;
 let modulePromise;
 let moduleAttempt = 0;
@@ -252,6 +254,7 @@ function label(button, text, name = '') {
 }
 
 function updateTile(camera) {
+  camera.recording?.render();
   const { card, buttons, name, wanted, player, live } = camera;
   const choice = engineChoice(camera);
   const pausedLens = alternateLens(camera);
@@ -416,6 +419,9 @@ function addPlaybackTotals(totals, attempt) {
 }
 
 function clearPlayback(camera, preserveSound = false) {
+  void camera.recording?.stop();
+  if (camera.live) camera.liveObservedAt = performance.now();
+  camera.liveSince = undefined;
   camera.talk.stop();
   const player = camera.player;
   if (player && camera.attempt) {
@@ -693,7 +699,8 @@ async function mountPlayback(camera) {
       attempts: (previous?.attempts ?? 0) + 1, firstFrameMs: null, freezeCount: 0, freezeMs: 0, stalledSince: null,
       watchMs: 0, playingSince: null, stalledMedia: null, reason: null };
     const url = mount + '/stream?id=' + camera.id + '&tab=' + liveTab + (native
-      ? '&engine=xiaomi&view=' + camera.owner + (ticket ? '&control=' + ticket : '') + (dual ? '&dual=1' : '') : '');
+      ? '&engine=xiaomi&view=' + camera.owner + (ticket ? '&control=' + ticket : '') + (dual ? '&dual=1' : '')
+      : !mount && Mse && camera.features?.go2rtcRecording ? '&view=' + camera.owner : '');
     const recover = failure => recoverPlayback(camera, player, failure);
     const player = camera.player = Mse
       ? createMsePlayer(Mse, camera.layer, url, () => isDisplayed(camera), recover, native)
@@ -734,6 +741,7 @@ async function mountPlayback(camera) {
       attempt.firstFrameMs ??= Math.round(now - startedAt);
       attempt.playingSince ??= now;
       firstLiveFrameMs ??= Math.round(now);
+      camera.liveObservedAt = now;
       if (!allStreams?.cancelled && allStreams?.remaining.delete(camera.id)) {
         const elapsed = Math.round(now - allStreams.startedAt);
         allStreams.firstMs ??= elapsed;
@@ -753,6 +761,7 @@ async function mountPlayback(camera) {
       }
       if (camera.live) return;
       camera.live = true;
+      camera.liveSince = now;
       if (camera.native) camera.talk.playing(player);
       camera.error = undefined;
       camera.networkWarning = undefined;
@@ -954,7 +963,7 @@ function bindFullscreenReview(camera) {
   dock.hidden = true;
   const checkedAt = new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', dateStyle: 'short', timeStyle: 'short' });
   let ownerGroup, opened = false, phase = 'live', catalog, selectedDay, clockTimer, cacheTimer, cacheOperation, soundAtHandoff;
-  let today;
+  let today, liveRefresh, nextLiveRefresh = 0;
   const controller = archiveController(camera.card, {
     active: false,
     externalFullscreen: true,
@@ -990,7 +999,8 @@ function bindFullscreenReview(camera) {
       const stamp = data.checkedAt && new Date(data.checkedAt);
       const age = stamp && Number.isFinite(stamp.getTime()) ? 'נבדק ' + checkedAt.format(stamp) : '';
       const label = { stale: 'רשימה שמורה', partial: 'רשימה חלקית', miss: 'הרשימה טרם נטענה' }[data.catalogStatus];
-      catalogInfo.textContent = [label, age].filter(Boolean).join(' · ');
+      const activity = data.refreshing ? 'מתעדכנת' : data.catalogStatus === 'stale' && data.lastRefresh === 'partial' ? 'העדכון האחרון היה חלקי' : '';
+      catalogInfo.textContent = [label, activity, age].filter(Boolean).join(' · ');
       updateControls();
     },
     onFrame() {
@@ -1021,16 +1031,16 @@ function bindFullscreenReview(camera) {
   async function cache(date, quiet = false) {
     clearTimeout(cacheTimer);
     if (!opened || phase !== 'live' || (quiet && document.hidden)) return;
-    const request = cacheOperation = controller.load({ cacheOnly: true, date, quiet });
+    const request = cacheOperation = controller.readCached({ date, quiet });
     const result = await request;
     if (cacheOperation !== request) return;
     cacheOperation = undefined;
-    if (opened && phase === 'live' && result) scheduleCache(result.catalogStatus === 'complete' ? 60000 : 120000);
+    if (opened && phase === 'live') scheduleCache(result?.refreshing ? 3000 : result?.catalogStatus === 'complete' ? 60000 : 120000);
   }
 
   function scheduleCache(delay = 60000) {
     clearTimeout(cacheTimer);
-    if (opened && phase === 'live') cacheTimer = setTimeout(() => void cache(catalog?.date, true), delay);
+    if (opened && phase === 'live') cacheTimer = setTimeout(() => void cache(selectedDay, true), delay);
   }
 
   function restoreLive() {
@@ -1056,7 +1066,7 @@ function bindFullscreenReview(camera) {
   function returnLive(prefetch) {
     controller.stop({ keepCatalog: prefetch });
     restoreLive();
-    if (prefetch && (!catalog || catalog.catalogStatus !== 'complete')) void cache(catalog?.date, true);
+    if (prefetch && (!catalog || catalog.catalogStatus !== 'complete')) void cache(selectedDay, true);
   }
 
   function updateClock() {
@@ -1066,6 +1076,28 @@ function bindFullscreenReview(camera) {
     liveClock.textContent = now.time;
     if (today && today !== now.date && !selectedDay && catalog?.date === today) void cache(now.date, true);
     today = now.date;
+    refreshLiveCatalogue(now.date);
+  }
+
+  function refreshLiveCatalogue(date) {
+    const now = Date.now();
+    if (mount || document.hidden || !camera.features?.catalogLiveTrial || !camera.native || camera.sharedNative ||
+        !camera.liveSince || performance.now() - camera.liveSince < 1500 || !catalog || liveRefresh ||
+        selectedDay && selectedDay !== date || now < nextLiveRefresh || now < Date.parse(catalog.retryAt) ||
+        ['complete', 'stale'].includes(catalog.catalogStatus) && catalog.lastRefresh !== 'failed' &&
+        now - Date.parse(catalog.checkedAt) < 120000) return;
+    nextLiveRefresh = now + 30000;
+    const request = liveRefresh = new AbortController();
+    void fetch('/api/devices/' + camera.id + '/catalog-live', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'catalog-live' },
+      body: JSON.stringify({ view: camera.owner, tab: liveTab }),
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(52000)]),
+    }).catch(() => {}).finally(() => {
+      if (liveRefresh !== request) return;
+      liveRefresh = undefined;
+      if (opened && phase === 'live') void cache(selectedDay, true);
+    });
+    scheduleCache(1200);
   }
 
   function updateLive() {
@@ -1095,7 +1127,7 @@ function bindFullscreenReview(camera) {
   return {
     camera, get claimed() { return ownerGroup !== undefined; }, updateLive,
     checkCache() {
-      if (!cacheOperation && Date.now() - (Date.parse(catalog?.checkedAt) || 0) >= 60000) void cache(catalog?.date, true);
+      if (!cacheOperation && Date.now() - (Date.parse(catalog?.checkedAt) || 0) >= 60000) void cache(selectedDay, true);
     },
     open() {
       opened = true;
@@ -1108,6 +1140,8 @@ function bindFullscreenReview(camera) {
     },
     close() {
       opened = false;
+      liveRefresh?.abort();
+      liveRefresh = undefined;
       cacheOperation = selectedDay = catalog = today = undefined;
       clearTimeout(cacheTimer);
       clearInterval(clockTimer);
@@ -1241,6 +1275,10 @@ function buildCard(id, name, layoutId, presentation) {
   }, () => canUseNativeActions(camera));
   setPresentation(camera, presentation);
   const { buttons } = camera;
+  camera.recording = bindLiveRecording(camera, liveTab, {
+    source: () => !mount && pageActive && camera.live && !camera.archivePaused && camera.player?.recordingSource || undefined,
+    includeAudio: () => byId('record-source-audio').checked,
+  });
   camera.fullscreen = bindFullscreen(card, buttons.fullscreen, active => {
     fullscreenId = active ? id : undefined;
     if (!pageActive) return;
@@ -1500,6 +1538,8 @@ async function refreshCatalog() {
     catalogReadyMs ??= Math.round(performance.now());
     const previouslyAvailable = new Set([...devices.values()].filter(camera => engineChoice(camera).available).map(camera => camera.id));
     inventoryAvailable = inventoryReady;
+    byId('record-source-audio-setting').hidden = Boolean(mount) || !inventoryReady ||
+      !cameras.some(camera => camera.features?.liveRecording || camera.features?.go2rtcRecording || camera.features?.archiveRecording);
     catalogNeedsRefresh = !go2rtcAvailable || !inventoryAvailable;
     catalogOrder = cameras.map(camera => camera.id);
     applyCatalogRows(cameras, sources);
@@ -1536,7 +1576,24 @@ async function refreshCatalog() {
     refreshing = false;
     if (pageActive && !document.hidden) catalogRetry = setTimeout(refreshCatalog, catalogNeedsRefresh ? 15000 : 45000);
     reconcile();
+    warmIdleCatalogue();
   }
+}
+
+function warmIdleCatalogue() {
+  if (mount || !pageActive || document.hidden || !inventoryAvailable || catalogueWarmup || archive.active) return;
+  const now = performance.now();
+  const candidate = order.map(id => devices.get(id)).filter(camera => camera.features?.catalogWarmup &&
+    camera.features.addressStatus === 'ready' && camera.inView && !camera.wanted && !camera.player &&
+    now - camera.liveObservedAt < 300000 && now >= (camera.catalogWarmupAfter ?? 0) &&
+    ![...devices.values()].some(peer => samePhysical(camera, peer) && (peer.wanted || peer.player)))
+    .sort((a, b) => b.liveObservedAt - a.liveObservedAt)[0];
+  if (!candidate) return;
+  const request = catalogueWarmup = new AbortController();
+  candidate.catalogWarmupAfter = now + 120000;
+  void fetch('/api/devices/' + candidate.id + '/catalog-warmup', { method: 'POST',
+    headers: { 'X-Camera-Action': 'catalog-warmup' }, signal: AbortSignal.any([request.signal, AbortSignal.timeout(58000)]),
+  }).catch(() => {}).finally(() => { if (catalogueWarmup === request) catalogueWarmup = undefined; });
 }
 
 const viewSettings = document.querySelector('.view-settings');
@@ -1994,6 +2051,7 @@ function syncVisibility() {
   }
   syncCameraSessions();
   if (document.hidden) {
+    catalogueWarmup?.abort();
     clearTimeout(catalogRetry);
     catalogRetry = undefined;
   } else void refreshCatalog();
@@ -2010,10 +2068,12 @@ document.addEventListener('keydown', event => {
 });
 window.addEventListener('pagehide', () => {
   pageActive = false;
+  catalogueWarmup?.abort();
   endFullscreenReview();
   focusRequest?.abort();
   for (const camera of devices.values()) {
     void camera.fullscreen.close(false);
+    camera.recording.suspend();
     camera.controlOpening?.abort();
     releaseControl(camera);
   }
@@ -2034,7 +2094,11 @@ window.addEventListener('pagehide', () => {
 });
 window.addEventListener('pageshow', event => {
   pageActive = true;
-  if (event.persisted) { syncFullscreenReview(); syncVisibility(); }
+  if (event.persisted) {
+    for (const camera of devices.values()) camera.recording.resume();
+    syncFullscreenReview();
+    syncVisibility();
+  }
 });
 if (grid.dataset.cachedCatalog) {
   try {

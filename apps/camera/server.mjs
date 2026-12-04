@@ -10,6 +10,7 @@ import { runTool, startTool, stopWorkers } from './device-tool.mjs';
 import { cameraEnrollment } from './camera-enrollment.mjs';
 import { nextXiaomiAccount } from './camera-account-freshness.mjs';
 import { serveLiveSocket } from './live-socket.mjs';
+import { observeGo2rtcMse } from './go2rtc-recording.mjs';
 import { DeviceError } from './device-protocol.mts';
 import { liveNetworkCheck } from './live-network.mjs';
 import { cameraPresentation, presentationInput, saveCameraPresentation } from './camera-presentation.mjs';
@@ -36,6 +37,7 @@ const nativeArchive = archiveBrokerPort === null ? null : { origin, broker: 'htt
 const engine = 'http://127.0.0.1:' + Number(process.env.CAMERA_GO2RTC_PORT || 38736);
 const home = 'http://127.0.0.1:' + Number(process.env.HOMEHUB_PORT || 38732);
 const version = process.env.HOMEHUB_RELEASE_VERSION || '1.0.0';
+const recordingEngineVersion = '1.10.0';
 const engineVersion = await readFile(new URL('./release.json', import.meta.url), 'utf8').then(text => {
   const expected = JSON.parse(text).go2rtcVersion;
   if (expected === undefined) return null;
@@ -64,6 +66,7 @@ const assets = new Map([
   ['/assets/live-policy.js', ['live-policy.js', 'text/javascript']],
   ['/assets/camera-tools.js', ['camera-tools.js', 'text/javascript']],
   ['/assets/live-talk.js', ['live-talk.js', 'text/javascript']],
+  ['/assets/live-recording.js', ['live-recording.js', 'text/javascript']],
   ['/assets/talk-capture.js', ['talk-capture.js', 'text/javascript']],
   ['/assets/archive-coverage.js', ['archive-coverage.js', 'text/javascript']],
   ['/assets/archive-controller.js', ['archive-controller.js', 'text/javascript']],
@@ -387,7 +390,9 @@ server.on('upgrade', async (req, socket, head) => {
     return;
   }
 
-  if ([...url.searchParams.keys()].some(name => !['id', 'tab'].includes(name) || url.searchParams.getAll(name).length !== 1)) {
+  const view = url.searchParams.get('view');
+  if ((view !== null && (!tab || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(view))) ||
+      [...url.searchParams.keys()].some(name => !['id', 'tab', 'view'].includes(name) || url.searchParams.getAll(name).length !== 1)) {
     return rejectUpgrade(socket, '400 Bad Request');
   }
   // A WebSocket cannot keep streaming after either TCP peer has ended its input.
@@ -407,6 +412,16 @@ server.on('upgrade', async (req, socket, head) => {
   catch { return rejectUpgrade(socket, '503 Service Unavailable'); }
   if (!release) return rejectUpgrade(socket, '409 Conflict');
   if (socket.destroyed) { release(); return; }
+  const recording = view && channel.features?.go2rtcRecording ? await (async () => {
+    if (engineVersion && engineVersion !== recordingEngineVersion) return;
+    const budget = AbortSignal.any([disconnect.signal, AbortSignal.timeout(700)]);
+    const info = await fetchEngine('/api', budget).then(response => response.json());
+    if (info.version === recordingEngineVersion || info.version === 'v' + recordingEngineVersion) {
+      return deviceService.recordEngineStream(id, view, tab, disconnect.signal);
+    }
+  })().catch(() => undefined) : undefined;
+  if (socket.destroyed) { recording?.close(); release(); return; }
+  socket.once('close', () => recording?.close());
 
   const target = new URL('/api/ws', engine);
   target.searchParams.set('src', channel.name);
@@ -441,9 +456,17 @@ server.on('upgrade', async (req, socket, head) => {
     }
     socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\n' +
       'Upgrade: websocket\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
-    if (upstreamHead.length) socket.write(upstreamHead);
     if (head.length) peer.write(head);
-    socket.pipe(peer).pipe(socket);
+    socket.pipe(peer);
+    if (recording) {
+      const observation = observeGo2rtcMse(recording);
+      observation.pipe(socket);
+      if (upstreamHead.length) observation.write(upstreamHead);
+      peer.pipe(observation);
+    } else {
+      if (upstreamHead.length) socket.write(upstreamHead);
+      peer.pipe(socket);
+    }
   });
   upstream.end();
 });

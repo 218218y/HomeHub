@@ -67,6 +67,7 @@ export function LiveWorkspace() {
             <output id="service-status" role="status" hidden></output>
             <a className="button" id="save-service-report" href="/health" download="camera-hub-health.json" hidden>הורדת דוח אבחון</a>
             <button type="button" className="button" id="save-playback-report">הורדת מדדי צפייה חיה</button>
+            <label id="record-source-audio-setting" hidden><input id="record-source-audio" type="checkbox" defaultChecked /> כלול את שמע המצלמה בהקלטת וידאו</label>
           </div>
         </details>
         <ThemeSlot />
@@ -205,6 +206,12 @@ export function LiveWorkspace() {
           <button type="button" className="tile-button action-device" data-action="archive" aria-haspopup="dialog" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#sd-card" /></svg></button>
           <button type="button" className="tile-button action-talk" data-action="talk" aria-label="פתח דיבור דו־צדדי" aria-pressed="false" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#microphone" /></svg></button>
           <button type="button" className="tile-button action-sound" data-action="sound"><svg aria-hidden="true"><use href="/assets/icons.svg#mute" /></svg></button>
+          <button type="button" className="tile-button action-record" data-action="record" aria-label="הקלט וידאו" aria-pressed="false" hidden><span aria-hidden="true" /></button>
+        </div>
+        <div className="live-recording" hidden>
+          <span className="live-recording-status" role="status" />
+          <output className="live-recording-time" aria-live="off" dir="ltr" />
+          <button className="button" type="button" hidden>הורד קובץ</button>
         </div>
         <div className="tile-screen-status"><span className="status-text" role="status"></span><span className="engine-label" dir="auto"></span></div>
         <p className="talk-status" role="status" hidden></p>

@@ -6,6 +6,7 @@ export function ArchiveRail() {
       <div className="recording-controls" role="group" aria-label="פקדי ניגון" hidden>
         <button className="icon-button recording-play" type="button" aria-label="נגן"><svg aria-hidden="true"><use href="/assets/icons.svg#play" /></svg></button>
         <button className="icon-button recording-audio" type="button" aria-label="הפעל שמע" aria-pressed="false"><svg aria-hidden="true"><use href="/assets/icons.svg#mute" /></svg></button>
+        <button className="icon-button action-record recording-capture" type="button" aria-label="הקלט וידאו" aria-pressed="false" hidden><span aria-hidden="true" /></button>
         <input type="range" className="recording-volume" min="0" max="100" defaultValue="100" aria-label="עוצמת השמע בהקלטה" hidden />
         <select className="recording-speed" dir="ltr" defaultValue="1" aria-label="מהירות צפייה" title="מהירות צפייה מבוקשת">
           {[0.5, 1, 4, 16].map(rate => <option key={rate} value={rate}>{rate}×</option>)}
@@ -25,6 +26,11 @@ export function ArchiveSurface({ review = false, embedded = false }: { review?: 
   return <div className="archive-screen" hidden={embedded}>
     <div className="archive-placeholder"><svg aria-hidden="true"><use href={review ? "/assets/icons.svg#sd-card" : "/assets/icons.svg#play"} /></svg><p>{review ? "בחרו תאריך ושעה לצפייה" : "בחרו הקלטה כדי לצפות בה"}</p></div>
     <video playsInline muted preload="none" hidden></video>
+    <div className="live-recording archive-capture-status" hidden>
+      <span className="live-recording-status" role="status" />
+      <output className="live-recording-time" aria-live="off" dir="ltr" />
+      <button className="button" type="button" hidden>הורד קובץ</button>
+    </div>
     {!embedded && <ArchiveTimePreview />}
     {!embedded && <button className="tile-button archive-fullscreen" type="button" aria-label="מסך מלא" title="מסך מלא"><svg aria-hidden="true"><use href="/assets/icons.svg#expand-diagonal" /></svg></button>}
   </div>;

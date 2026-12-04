@@ -1105,7 +1105,7 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 				}
 				catalogPending = true
 				go func(id uint32) {
-					index, err := session.ArchiveIndex(channel)
+					index, err := session.ArchiveIndexContext(lifetime, channel)
 					catalogs <- catalogReply{id, index, err}
 				}(cmd.ID)
 			case "cancel":

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
+import { randomInt } from 'node:crypto';
 import { once } from 'node:events';
 import { cp, mkdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -7,7 +8,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
-import { components, root } from './config.mjs';
+import { components, describeComponents, productionPorts, root } from './config.mjs';
 import { ownedResources } from './resources.mjs';
 import { testWorkspace } from '../../tests/workspace.mjs';
 import { windowsChildHost } from './child-host.mjs';
@@ -28,9 +29,25 @@ function start(...extra) {
   return { child, exit: waitForExit(child), log: () => log };
 }
 async function getPort() {
-  const listener = createServer();
-  await new Promise((resolve, reject) => listener.once('error', reject).listen(0, '127.0.0.1', resolve));
-  return { port: listener.address().port, close: () => new Promise(resolve => listener.close(resolve)) };
+  const newest = Math.max(...Object.values(components).map(component => component.backendPort ?? component.port));
+  const installedPorts = productionPorts();
+  for (let attempt = 0; attempt < 32; attempt++) {
+    const offset = randomInt(1, 65536 - newest);
+    let port;
+    try { port = describeComponents(undefined, { offset, installedPorts }).hub.port; }
+    catch (error) {
+      if (!error.message.includes('overlaps a reserved port')) throw error;
+      continue;
+    }
+    const listener = createServer();
+    try {
+      await new Promise((resolve, reject) => listener.once('error', reject).listen(port, '127.0.0.1', resolve));
+      return { port, close: () => new Promise(resolve => listener.close(resolve)) };
+    } catch (error) {
+      if (error.code !== 'EADDRINUSE' && error.code !== 'EACCES') throw error;
+    }
+  }
+  assert.fail('Could not reserve a free port with a valid offset for all DEV components');
 }
 async function ready(manager) {
   for (let i = 0; i < 45; i++) {

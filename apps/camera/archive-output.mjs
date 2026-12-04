@@ -38,7 +38,7 @@ export function archiveOutput(res, headers, framed, receipt) {
     response: res,
     get offset() { return offset; },
     get type() { return format; },
-    format(line, { run, openMs, planWindow, trace } = {}) {
+    format(line, { run, openMs, planWindow, trace, recordingGeneration } = {}) {
       const fields = line.split('\t');
       const scanFour = fields.at(-1) === 'scan-four';
       if (scanFour) fields.pop();
@@ -67,6 +67,7 @@ export function archiveOutput(res, headers, framed, receipt) {
         declaredEnd: endType, queuedMs: trace.queuedMs, formatMs: Math.round(performance.now() - trace.started),
       });
       const timing = { ...headers, 'X-Camera-Start-Offset': offset,
+        ...(recordingGeneration ? { 'X-Camera-Recording-Source': recordingGeneration } : {}),
         ...(Number.isFinite(openMs) ? { 'Server-Timing': 'camera-open;dur=' + Math.round(openMs) } : {}),
         ...(/^(4|16)$/.test(speed) ? { 'X-Camera-Media-Speed': speed } : {}),
         ...(runEnd ? { 'X-Camera-Run-End': String(runEnd) } : {}),

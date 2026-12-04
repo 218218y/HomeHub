@@ -320,6 +320,7 @@ async function exerciseContinuous(browser) {
     cameras: items, engineAvailable: true, inventoryAvailable: true, go2rtcAvailable: true,
   } }));
   await installMockLiveTransport(page);
+  let catalogScope = 'original';
   await page.route(url => url.pathname.endsWith('/archive'), async route => {
     const { searchParams } = new URL(route.request().url());
     if (searchParams.has('cacheOnly')) {
@@ -328,7 +329,7 @@ async function exerciseContinuous(browser) {
         cacheStarted.resolve();
         await turned;
       }
-      if (cacheMissing) return route.fulfill({ json: { date: null, days: [], clips: [], catalogStatus: 'miss' } });
+      if (cacheMissing) return route.fulfill({ json: { date: null, days: [], clips: [], catalogStatus: 'miss', catalogScope } });
     } else {
       physicalLookups++;
       if (searchParams.has('refresh')) {
@@ -344,7 +345,7 @@ async function exerciseContinuous(browser) {
     const day = searchParams.get('date') || (at >= begin + 2 ? dates[0] : dates[1]);
     const dayClips = day === dates[0] ? clips.slice(1) : clips.slice(0, 1);
     return route.fulfill({ json: {
-      date: day, days: dates, clips: dayClips, checkedAt: new Date().toISOString(),
+      date: day, days: dates, clips: dayClips, checkedAt: new Date().toISOString(), catalogScope,
       catalogStatus: searchParams.has('cacheOnly') ? cacheStatus : 'complete', timeZone: 'Asia/Jerusalem',
       match: dayClips.find(clip => clip.start <= at && at < clip.start + clip.duration) ?? null,
       next: clips.find(clip => clip.start > at) ?? null,
