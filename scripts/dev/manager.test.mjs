@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { cp, mkdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -9,6 +10,7 @@ import test from 'node:test';
 import { components, root } from './config.mjs';
 import { ownedResources } from './resources.mjs';
 import { testWorkspace } from '../../tests/workspace.mjs';
+import { windowsChildHost } from './child-host.mjs';
 
 const run = promisify(execFile);
 const args = [...(process.versions.node.startsWith('22.') ? ['--experimental-strip-types'] : []), 'scripts/dev/main.mjs'];
@@ -146,4 +148,23 @@ test('Windows PowerShell 5.1 decodes launcher paths on the Hebrew console code p
     ...options, env: { ...process.env, LOCALAPPDATA: profile, HOMEHUB_DATA: '', HOMEHUB_INSTALL: '', HOMEHUB_REGISTRY: '',
       DEV_NODE: process.execPath, DEV_NODE_VERSION: process.versions.node },
   });
+});
+
+test('The Windows DEV job closes a stubborn child and grandchild after manager EOF', { skip: process.platform !== 'win32', timeout: 45000 }, async t => {
+  const scratch = await testWorkspace(t, 'dev-job');
+  const parent = join(scratch, 'parent script.cjs');
+  const worker = join(scratch, 'worker script.cjs');
+  await writeFile(worker, "require('node:http').createServer((_, res) => res.end('owned')).listen(0,'127.0.0.1',function(){console.log(this.address().port)})");
+  await writeFile(parent, "require('node:child_process').spawn(process.execPath, [process.argv[2]], {stdio:['ignore','inherit','inherit']}); setInterval(()=>{},2000);");
+  const child = spawn(await windowsChildHost(), [process.execPath, parent, worker], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  const done = once(child, 'close');
+  t.after(async () => { if (child.exitCode === null && child.signalCode === null) child.kill(); await done; });
+  const [bytes] = await Promise.race([once(child.stdout, 'data'), done.then(([code]) => { throw new Error('DEV child host exited: ' + code); })]);
+  const port = Number(bytes.toString().trim());
+  assert.ok(Number.isInteger(port) && port >= 1024);
+  const origin = 'http://127.0.0.1:' + port;
+  assert.equal(await fetch(origin).then(res => res.text()), 'owned');
+  child.stdin.end();
+  assert.deepEqual(await done, [124, null]);
+  await assert.rejects(fetch(origin));
 });

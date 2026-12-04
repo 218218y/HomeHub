@@ -22,7 +22,7 @@ function collection(items, path, method, body, defaults = {}) {
   if (method === 'DELETE' && path.length === 2) { items.splice(index, 1); return reply({}, 200); }
   return missing();
 }
-export function createFixtures(id, selected = Object.keys(components), map = components) {
+export function createFixtures(id, selected = Object.keys(components), map = components, reportStatus) {
   let air = [fixtureAir('386af412', 'מטהר לדוגמה', 'סלון', 8), fixtureAir('786af400', 'מטהר נוסף', 'חדר עבודה', 22)];
   const lighting = { name: 'תאורה לדוגמה', online: true, pending: false, seen: now(), state: { ...lamp }, device: { id: 'demo-lamp', model: 'ceiling', firmware: 'demo', ip: '192.0.2.10', commands: ['cron_get','cron_add','cron_del'] }, profiles: [], schedules: [], history: [], active_profile: null, health: { components: {} } };
   const switcher = { discovery: 'listening', storage_error: false, devices: [structuredClone(switchDevice)], alerts: [] };
@@ -38,7 +38,12 @@ export function createFixtures(id, selected = Object.keys(components), map = com
     const p = path.slice(1);
     if (id === 'hub') {
       if (method !== 'GET') return reply({ error: 'devReadOnly' }, 403);
-      if (p.join('/') === 'v1/system/status') return reply({ apiVersion: 1, apps: Object.values(map).map(c => ({ id: c.id, label: c.label, port: c.port, url: c.origin + c.page, status: selected.includes(c.id) ? 'ready' : 'stopped', active: null, previous: null, desired: null, processId: null, startedAt: null, checkedAt: null, reason: null, inMaintenance: false, recovery: null })) });
+      if (p.join('/') === 'v1/system/status') return reply({ apiVersion: 1, apps: Object.values(map).map(c => ({
+        id: c.id, label: c.label, port: c.port, url: c.origin + c.page,
+        status: selected.includes(c.id) ? reportStatus?.(c.id) ?? 'ready' : 'stopped',
+        active: null, previous: null, desired: null, processId: null, startedAt: null, checkedAt: null,
+        reason: null, inMaintenance: false, recovery: null,
+      })) });
       if (['v1/system/events','v1/system/backups','v1/system/operations'].includes(p.join('/'))) return reply([]);
       return missing();
     }

@@ -114,12 +114,7 @@ internal static class Runtime
         catch (AbandonedMutexException) { return true; }
     }
 
-    internal static string Quote(string argument)
-    {
-        // Match Windows argv escaping, including an argument ending in a backslash.
-        return "\"" + Regex.Replace(argument, @"(\\*)(""|$)", match =>
-            new string('\\', match.Groups[1].Length * 2 + match.Groups[2].Length) + match.Groups[2].Value) + "\"";
-    }
+    internal static string Quote(string argument) { return WindowsProcess.Quote(argument); }
 
     internal static ProcessStartInfo Hidden(string executable, string workingDirectory, params string[] args)
     {

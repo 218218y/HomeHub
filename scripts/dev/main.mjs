@@ -176,6 +176,11 @@ if (command === 'python-home') {
       await startComponent(map[id], selected, map, {
         sandbox: id === 'lighting' ? sandbox : undefined,
         register: resource => resources.add(id + ' frontend', resource),
+        reportStatus(component) {
+          if (phase === 'stopping' || phase === 'recovery-required') return 'degraded';
+          if (!listening.has(component)) return 'starting';
+          return component === 'lighting' && sandbox && sandbox.snapshot().phase !== 'ready' ? 'degraded' : 'ready';
+        },
       });
       listening.add(id);
       console.log(`${id.padEnd(9)} ${map[id].origin + map[id].page}`);

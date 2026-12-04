@@ -61,6 +61,9 @@ test('Lighting source Sandbox authenticates, verifies commands, streams state an
   const initial = backend.snapshot().pid;
   assert.equal((await fetch('http://127.0.0.1:' + backendPort + '/health')).status, 403);
   assert.equal((await fetch(api + '/overview')).status, 401);
+  for (const path of ['/api/mock-only', '/health/homehub', '/stream']) {
+    assert.equal((await fetch(origin + path)).status, 404);
+  }
   const oldCookie = 'yeelight_diagnostics=packaged-session';
   assert.equal((await fetch(api + '/overview', { headers: { Cookie: oldCookie, 'X-Lighting-Client': 'web' } })).status, 401);
 
@@ -80,6 +83,8 @@ test('Lighting source Sandbox authenticates, verifies commands, streams state an
   const overview = () => fetch(api + '/overview', { headers }).then(res => res.json());
   const first = await overview();
   assert.ok(first.online);
+  await page.locator('.connection[data-online="true"]').waitFor();
+  await page.evaluate(() => { globalThis.homeHubSandboxSession = true; });
   const socketSnapshot = await page.evaluate(() => new Promise((resolve, reject) => {
     const ws = new WebSocket('ws://' + location.host + '/api/events');
     const timer = setTimeout(() => { ws.close(); reject(new Error('No Lighting update')); }, 7000);
@@ -118,11 +123,14 @@ test('Lighting source Sandbox authenticates, verifies commands, streams state an
   await edit(original + '\ninvalid =\n');
   await until(() => backend.snapshot().phase === 'error');
   assert.equal((await fetch(api + '/overview', { headers })).status, 503);
-  assert.equal(backend.snapshot().pid, initial);
+  assert.equal(backend.snapshot().pid, null);
+  await assert.rejects(fetch('http://127.0.0.1:' + backendPort + '/health'));
+  await page.locator('.connection[data-online="false"]').waitFor();
   await edit(original + '\n# Verified source reload\n');
   await until(() => backend.snapshot().phase === 'ready' && backend.snapshot().pid !== initial);
   assert.equal((await fetch(api + '/overview', { headers })).status, 401);
-  await page.goto(origin);
+  await page.locator('.connection[data-online="true"]').waitFor();
+  assert.equal(await page.evaluate(() => globalThis.homeHubSandboxSession), true);
   const persisted = await page.request.get(api + '/profiles', { headers: { 'X-Lighting-Client': 'web' } });
   assert.equal(persisted.status(), 200);
   assert.equal((await persisted.json())[0].name, 'Sandbox regression');
