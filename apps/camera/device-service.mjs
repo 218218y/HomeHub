@@ -535,7 +535,8 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     }
     const key = recordingIndexKey(target, revision);
     const current = indexes.get(key) ?? await catalogDisk.get(key);
-    if (current && !current.partial && !current.stale && Date.now() - current.verifiedAt < 120000) return;
+    if (current && !current.partial && catalogRefresh.state(key).lastRefresh !== 'failed' &&
+        Date.now() - current.verifiedAt < 120000) return;
     if (!available() || archives.has(target.group)) throw new DeviceError('cameraInUse', 409);
     await catalogRefresh.refresh(key, signal, {
       cancelWhenUnobserved: false,

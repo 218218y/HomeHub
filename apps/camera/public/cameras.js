@@ -1084,7 +1084,8 @@ function bindFullscreenReview(camera) {
     if (mount || document.hidden || !camera.features?.catalogLiveTrial || !camera.native || camera.sharedNative ||
         !camera.liveSince || performance.now() - camera.liveSince < 1500 || !catalog || liveRefresh ||
         selectedDay && selectedDay !== date || now < nextLiveRefresh || now < Date.parse(catalog.retryAt) ||
-        catalog.catalogStatus === 'complete' && now - Date.parse(catalog.checkedAt) < 120000) return;
+        ['complete', 'stale'].includes(catalog.catalogStatus) && catalog.lastRefresh !== 'failed' &&
+        now - Date.parse(catalog.checkedAt) < 120000) return;
     nextLiveRefresh = now + 30000;
     const request = liveRefresh = new AbortController();
     void fetch('/api/devices/' + camera.id + '/catalog-live', {
