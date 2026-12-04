@@ -26,6 +26,8 @@ export async function startLightingSandbox(component, python, { workspace = root
     if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error('Lighting Sandbox requires private regular data files.');
   }
   await writeFile(join(directory, 'index.html'), '<!doctype html><title>HomeHub Lighting session bootstrap</title>');
+  const env = Object.fromEntries(['SystemRoot', 'WINDIR', 'TEMP', 'TMP'].filter(name => process.env[name])
+    .map(name => [name, process.env[name]]));
   const watchers = [];
   let running, phase = 'starting', closed = false, timer, rebuild, pending = false;
   let reason = null;
