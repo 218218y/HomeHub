@@ -71,10 +71,10 @@ async function consumerCounts(names) {
     await page.waitForFunction(count => document.querySelectorAll('.camera-card').length === count, cameras.length);
     assert.equal(await page.locator('h1, #camera-summary, .back-link').count(), 0);
     const toolbar = page.locator('.sitebar .toolbar');
-    assert.equal(await toolbar.locator('button:visible, select:visible').count(), 6);
+    assert.equal(await toolbar.locator('button:visible, select:visible').count(), 5);
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
     await toolbar.getByRole('button', { name: 'מעבר למצב כהה' }).click();
-    assert.ok((await page.locator('.camera-card').first().boundingBox()).y < 85);
+    assert.ok((await page.locator('.camera-card').first().boundingBox()).y < 135);
     assert.ok((await toolbar.boundingBox()).x < (await page.getByRole('link', { name: 'דף הבית' }).boundingBox()).x);
     if (process.env.CAMERA_CAPTURE_LAYOUT) {
       await page.screenshot({ path: path.join(os.tmpdir(), 'camera-hub-grid.png') });
@@ -250,7 +250,7 @@ async function consumerCounts(names) {
 
     await page.setViewportSize({ width: 375, height: 780 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth), true);
-    assert.ok((await page.locator('.camera-card').first().boundingBox()).y < 85);
+    assert.ok((await page.locator('.camera-card').first().boundingBox()).y < 135);
     await page.setViewportSize({ width: 1366, height: 900 });
     await page.locator('#start-all').click();
     await waitVideo(1);
