@@ -277,7 +277,8 @@ export function archiveController(workspace, {
         lease.signal.throwIfAborted();
         return value;
       });
-      void player.play(match, pathFor(target) + '/' + match.start + '?' + params, at - match.start, reopen);
+      void player.play(match, pathFor(target) + '/' + match.start + '?' + params, at - match.start, reopen,
+        !mount && target.features?.archiveRecording ? target.id : undefined);
     } catch (error) {
       if (!signal.aborted) {
         status.dataset.important = '';

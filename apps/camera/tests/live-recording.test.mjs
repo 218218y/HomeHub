@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
+import { archiveRecordingSource } from '../archive-recording.mts';
 import { liveRecordings, liveRecordingSource } from '../live-recording.mts';
 import { recordingFragment, recordingInit } from '../live-recording-mp4.mts';
 
@@ -132,4 +133,31 @@ test('overflow and source changes preserve the closed prefix and leave the live 
   await manager.drain();
   assert.equal(manager.status('before-key', owner).state, 'failed');
   assert.equal((await readdir(directory)).length, 2);
+}));
+
+test('archive recording writes only the observed prefix of a read-ahead window', async () => inDirectory(async directory => {
+  const manager = liveRecordings(directory);
+  const source = archiveRecordingSource(bytes => manager.receive(source.generation, bytes),
+    reason => manager.end(source.generation, reason));
+  source.receive('F', Buffer.from('video/mp4; codecs="avc1.42E01E"'));
+  source.receive('M', init('avc1', null));
+  // All five frames are on disk or in memory before the user taps record.
+  for (const [frame, nal] of [[0, 0x65], [100, 0x41], [200, 0x65], [300, 0x41], [400, 0x41]]) {
+    source.receive('M', fragment(1, frame * 90, 9000, avc(nal)));
+  }
+  const archiveOwner = { ...owner, generation: source.generation };
+  source.canStart(60);
+  manager.start('presented', archiveOwner, source.init, false);
+  source.start(60);
+  source.progress(150);
+  assert.equal(manager.status('presented', archiveOwner).state, 'arming');
+  source.progress(335);
+  source.progress(150);
+  manager.stop('presented', archiveOwner);
+  source.stopped();
+  await manager.drain();
+  const key = manager.ticket('presented', archiveOwner);
+  const { file } = await manager.download(key).catch(error => { assert.fail(error.message); });
+  try { assert.deepEqual(parts(await file.readFile()).map(({ dts }) => Number(dts)), [0, 9000]); }
+  finally { await file.close(); }
 }));

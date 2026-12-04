@@ -1538,7 +1538,7 @@ async function refreshCatalog() {
     const previouslyAvailable = new Set([...devices.values()].filter(camera => engineChoice(camera).available).map(camera => camera.id));
     inventoryAvailable = inventoryReady;
     byId('record-source-audio-setting').hidden = Boolean(mount) || !inventoryReady ||
-      !cameras.some(camera => camera.features?.liveRecording || camera.features?.go2rtcRecording);
+      !cameras.some(camera => camera.features?.liveRecording || camera.features?.go2rtcRecording || camera.features?.archiveRecording);
     catalogNeedsRefresh = !go2rtcAvailable || !inventoryAvailable;
     catalogOrder = cameras.map(camera => camera.id);
     applyCatalogRows(cameras, sources);

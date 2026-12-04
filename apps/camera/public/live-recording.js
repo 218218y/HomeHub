@@ -10,6 +10,9 @@ const warnings = {
   recordingAudioMissing: 'לא התקבל שמע בטווח שהוקלט.',
   recordingAudioClock: 'רציפות השמע במקור נפגעה.',
   recordingClockChanged: 'רציפות זמני המדיה במקור נפגעה.',
+  recordingArchiveBuffer: 'הטווח המוצג אינו זמין במאגר ההקלטה.',
+  recordingPresentationChanged: 'מיקום הצפייה השתנה במהלך ההקלטה.',
+  recordingArchiveInterrupted: 'חלון הצפייה בהקלטה נסגר.',
   sourceClosed: 'חיבור המצלמה נסגר במהלך ההקלטה.',
 };
 
@@ -20,21 +23,33 @@ function elapsed(milliseconds) {
 }
 
 export function bindLiveRecording(camera, tab, { source, includeAudio }) {
-  const button = camera.buttons.record;
-  const panel = camera.card.querySelector('.live-recording');
+  return bindMediaRecording(camera.buttons.record, camera.card.querySelector('.live-recording'), tab, () => {
+    const live = source();
+    return live && { ...live, camera: camera.id, view: camera.owner };
+  }, includeAudio);
+}
+
+export function bindMediaRecording(button, panel, tab, source, includeAudio = () => true) {
   const status = panel.querySelector('.live-recording-status');
   const clock = panel.querySelector('.live-recording-time');
   const download = panel.querySelector('button');
   let operation, snapshot, timer, pending = false, error, closed = false;
 
   async function call(action, request, keepalive = false) {
-    const response = await fetch('/api/live-recordings/' + camera.id + '/' + action, {
+    const { camera, ...body } = request;
+    const response = await fetch('/api/live-recordings/' + camera + '/' + action, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'live-recording' },
-      body: JSON.stringify(request), keepalive, signal: AbortSignal.timeout(4500),
+      body: JSON.stringify(body), keepalive, signal: AbortSignal.timeout(4500),
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error);
     return data;
+  }
+
+  function presented(request) {
+    const available = source();
+    if (available?.generation === request.generation && available.mediaMs !== undefined) request.mediaMs = available.mediaMs;
+    return request;
   }
 
   function render() {
@@ -67,7 +82,7 @@ export function bindLiveRecording(camera, tab, { source, includeAudio }) {
     timer = setTimeout(async () => {
       const request = operation;
       try {
-        const next = await call('status', request);
+        const next = await call('status', presented(request));
         if (operation !== request || closed || pending) return;
         snapshot = next;
         error = undefined;
@@ -80,7 +95,7 @@ export function bindLiveRecording(camera, tab, { source, includeAudio }) {
     if (!operation || (!pending && !working.has(snapshot?.state))) return;
     const request = operation;
     try {
-      const next = await call('stop', request, true);
+      const next = await call('stop', presented(request), true);
       if (operation === request) snapshot = next;
     } catch (issue) { if (operation === request) error = issue.message; }
     finally { if (operation === request && !closed) { render(); schedule(); } }
@@ -91,8 +106,8 @@ export function bindLiveRecording(camera, tab, { source, includeAudio }) {
     if (working.has(snapshot?.state)) { await stop(); return; }
     const available = source();
     if (!available) return;
-    const request = operation = { id: crypto.randomUUID(), tab, view: camera.owner,
-      generation: available.generation, audio: includeAudio() };
+    const request = operation = { id: crypto.randomUUID(), tab, camera: available.camera, view: available.view,
+      generation: available.generation, audio: includeAudio(), mediaMs: available.mediaMs };
     error = snapshot = undefined;
     pending = true;
     render();
