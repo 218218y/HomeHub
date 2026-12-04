@@ -278,7 +278,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   });
 
   function renderIntent() {
-    const action = decoderRecovery !== undefined ? 'דלג לטווח הבא' : sourceGap !== undefined ? 'המשך אחרי הפער' : undefined;
+    const action = decoderRecovery?.action ?? (sourceGap !== undefined ? 'המשך אחרי הפער' : undefined);
     const label = action ?? (wantsPlay ? 'השהה' : 'נגן');
     if (playPause.getAttribute('aria-label') === label) return;
     playPause.setAttribute('aria-label', label);
@@ -779,9 +779,13 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   }
 
   playPause.addEventListener('click', () => {
-    if (decoderRecovery !== undefined) {
-      const target = decoderRecovery;
+    if (decoderRecovery) {
+      // An eviction or append may change the available action between
+      // rendering the button and the click. Never reinterpret a click as a skip.
+      if (refreshDecoderRecovery()) return;
+      const target = decoderRecovery.replay ? decoderRecovery.from : decoderRecovery.to;
       decoderRecovery = undefined;
+      wantsPlay = true;
       if (!seekBuffered(clip.start + startOffset + target * mediaSpeed)) {
         wantsPlay = false;
         renderIntent();
@@ -834,7 +838,9 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   }
 
   function resumeFilledGap() {
-    if (!sourceGap || !request || request.signal.aborted || document.hidden || !readyToPlay ||
+    if (!request || request.signal.aborted) return;
+    refreshDecoderRecovery();
+    if (!sourceGap || document.hidden || !readyToPlay ||
         video.seeking || video.ended || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
     const { cursor, from, to, interrupted } = sourceGap;
     const at = video.currentTime;
@@ -842,14 +848,35 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     // Edge can stay in HAVE_CURRENT_DATA while paused even after the ranges
     // join. Try playing from that position without a seek or clock change.
     if (Math.abs(at - cursor) > 0.015 ||
-        !Array.from({ length: video.buffered.length }, (_, i) => i).some(i =>
-          video.buffered.start(i) <= Math.min(at, from) && video.buffered.end(i) > Math.max(at, to))) return;
+        !bufferedThrough(Math.min(at, from), Math.max(at, to))) return;
     sourceGap = undefined;
     if (interrupted) wantsPlay = false;
     if (status.textContent === gapMessage) status.textContent = '';
     playbackDiagnostic('buffered-gap-filled', { from, to });
     renderIntent();
     playVideo();
+  }
+
+  function bufferedThrough(from, to) {
+    const ranges = video.buffered;
+    for (let i = 0; i < ranges.length; i++) {
+      if (ranges.start(i) <= from && ranges.end(i) > to) return true;
+    }
+    return false;
+  }
+
+  function refreshDecoderRecovery() {
+    if (!decoderRecovery) return false;
+    const { from, to } = decoderRecovery;
+    const replay = bufferedThrough(from, to);
+    if (decoderRecovery.replay === replay) return false;
+    decoderRecovery.replay = replay;
+    decoderRecovery.action = replay ? 'נגן מהתמונה האחרונה' : 'דלג לטווח הבא';
+    const seconds = new Intl.NumberFormat('he-IL', { maximumFractionDigits: 1 }).format(to - from);
+    status.textContent = replay ? 'הטווח במאגר הושלם. אפשר לחדש מהתמונה האחרונה שהוצגה.'
+      : `הניגון נתקע. אפשר לדלג כ־${seconds} שניות לטווח הבא שבמאגר.`;
+    renderIntent();
+    return true;
   }
 
   function watchFrames(signal, monitorStalls) {
@@ -891,12 +918,11 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
         const start = video.buffered.start(i);
         if (at < video.buffered.start(i - 1) || at > video.buffered.end(i - 1) || start <= at ||
             start - video.buffered.end(i - 1) <= boundaryTolerance || video.buffered.end(i) - start < 0.15) continue;
-        decoderRecovery = start + 0.04;
-        playbackDiagnostic('decoder-stall', { from: at, to: decoderRecovery });
+        const to = start + 0.04;
+        decoderRecovery = { from: at, to };
+        playbackDiagnostic('decoder-stall', { from: at, to });
         video.pause();
-        renderIntent();
-        const seconds = new Intl.NumberFormat('he-IL', { maximumFractionDigits: 1 }).format(decoderRecovery - at);
-        status.textContent = `הניגון נתקע. אפשר לדלג כ־${seconds} שניות לטווח הבא שבמאגר.`;
+        refreshDecoderRecovery();
         break;
       }
     }, 250) : undefined;
