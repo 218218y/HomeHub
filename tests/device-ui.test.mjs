@@ -596,6 +596,9 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
   const cards = page.locator('#camera-grid > [data-id]');
   await cards.nth(10).waitFor();
+  const gridGap = await page.locator('#camera-grid').evaluate(grid =>
+    grid.getBoundingClientRect().top - document.querySelector('.sitebar').getBoundingClientRect().bottom);
+  assert.ok(gridGap >= 24 && gridGap <= 34, 'the grid leaves room for a compact catalog status');
   assert.equal(await cards.first().getAttribute('data-id'), cameras[1].id);
   assert.equal(await page.locator('#camera-grid').getAttribute('data-columns'), '2');
   await page.getByText('שער צפוני', { exact: true }).waitFor();
