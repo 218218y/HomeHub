@@ -266,7 +266,7 @@ function updateTile(camera) {
   const state = error ? 'error' : live ? 'live' : groupBlocked || pausedLens ? 'idle'
     : player || camera.retryTimer || camera.locating ? 'loading' : wanted ? 'waiting' : 'idle';
   const stateLabels = {
-    error: 'החיבור נקטע', live: 'בשידור חי', loading: 'מתחבר…', waiting: 'ממתין לתצוגה', idle: 'מושהה',
+    error: 'החיבור נקטע', live: 'בשידור חי', loading: 'מתחבר…', waiting: 'ממתין להתחברות', idle: 'מושהה',
   };
   card.dataset.state = state;
   card.dataset.size = preferences.large.has(camera.layoutId) ? 'large' : 'regular';
@@ -349,14 +349,19 @@ function updateToolbar() {
   byId('retry-direct').hidden = !(focused && !focused.catalogPending && wantsNative(focused) && focused.nativeFailed);
 }
 
-function isDisplayed(camera) {
+function isPlaybackContextActive(camera) {
   const soloId = fullscreenId || focusId;
-  return !document.hidden && (soloId ? soloId === camera.id : camera.inView);
+  return !document.hidden && (!soloId || soloId === camera.id);
+}
+
+function isDisplayed(camera) {
+  return isPlaybackContextActive(camera) && (fullscreenId === camera.id || focusId === camera.id || camera.inView);
 }
 
 function canStartPlayback(camera) {
   return camera.wanted && !camera.recoveryBlocked && !camera.retryTimer && !camera.locating &&
-    !isArchived(camera) && !isSuspended(camera) && !alternateLens(camera) && pageActive && isDisplayed(camera) && engineChoice(camera).available;
+    !isArchived(camera) && !isSuspended(camera) && !alternateLens(camera) && pageActive &&
+    isPlaybackContextActive(camera) && engineChoice(camera).available;
 }
 
 function updatePlaybackTimer(camera) {
@@ -818,8 +823,9 @@ function reconcile() {
 
   queueTimer = setTimeout(() => {
     queueTimer = undefined;
-    const camera = order.map(id => devices.get(id)).find(item =>
+    const eligible = order.map(id => devices.get(id)).filter(item =>
       canStartPlayback(item) && !item.player && !item.mounting);
+    const camera = eligible.find(isDisplayed) ?? eligible[0];
     if (camera) {
       lastStreamStart = performance.now();
       void mountPlayback(camera);

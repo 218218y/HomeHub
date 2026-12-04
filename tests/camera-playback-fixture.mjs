@@ -189,9 +189,28 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   await page.locator('#stream-policy').selectOption('keep');
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('.view-settings').getAttribute('open'), null);
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await page.locator('#columns').selectOption('2');
+  const lowest = page.locator('.camera-card').last();
+  const lowestId = await lowest.getAttribute('data-id');
+  assert.equal(await lowest.evaluate(card => card.getBoundingClientRect().top >= innerHeight), true);
+  await page.locator('#start-all').click();
+  await page.waitForFunction(ids => {
+    const opened = new Set(window.fixtureSessions?.filter(session => !session.closed)
+      .map(session => new URL(session.path, location.href).searchParams.get('id')));
+    return ids.every(id => opened.has(id));
+  }, allIds);
+  await page.waitForFunction(id => {
+    const card = document.querySelector(`.camera-card[data-id="${id}"]`);
+    const video = card.querySelector('.video-layer video');
+    return card.getBoundingClientRect().top >= innerHeight && video?.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+  }, lowestId);
+  const offscreenVideo = await lowest.locator('.video-layer video').elementHandle();
+  await lowest.scrollIntoViewIfNeeded();
+  await live(lowestId, sharedIds.has(lowestId) ? 'go2rtc' : 'xiaomi');
+  assert.equal(await same(lowest, offscreenVideo), true);
   await page.setViewportSize({ width: 1560, height: 1650 });
   await page.locator('#columns').selectOption('4');
-  await page.locator('#start-all').click();
   await Promise.all(allIds.map(key => live(key, sharedIds.has(key) ? 'go2rtc' : 'xiaomi')));
   assert.ok(await page.evaluate(() => window.fixtureSessions.filter(s => s.direct && !s.closed).length) > 5);
   await page.route(url => url.pathname === mount + '/health', route => route.fulfill({ json: { go2rtc: { version: '1.10.0' } } }));

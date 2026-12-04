@@ -10,7 +10,7 @@ export function LiveWorkspace() {
       </a>
       <div className="toolbar" role="group" aria-label="בקרי מצלמות">
         <a className="button" id="open-recordings" href="/cameras/recordings/" aria-label="הקלטות" title="הקלטות"><svg aria-hidden="true"><use href="/assets/icons.svg#sd-card" /></svg><span>הקלטות</span></a>
-        <button type="button" className="button primary" id="start-all" aria-label="נגן הכול" title="הפעל את כל הערוצים. כל שידור מתחבר בפעם הראשונה שהאריח מוצג." disabled>
+        <button type="button" className="button primary" id="start-all" aria-label="נגן הכול" title="הפעל את כל הערוצים הזמינים" disabled>
           <svg aria-hidden="true"><use href="/assets/icons.svg#play" /></svg><span>נגן הכול</span>
         </button>
         <button type="button" className="button" id="stop-all" aria-label="עצור הכול" title="עצור הכול" disabled>
