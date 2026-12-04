@@ -173,10 +173,10 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
   const lateResponse = Promise.withResolvers();
   const progressiveTerminal = Promise.withResolvers();
   const fillHoles = new Map(['transient-gap', 'transient-gap-paused', 'transient-gap-hidden'].map(mode => [mode, Promise.withResolvers()]));
-  const fillStalledGap = Promise.withResolvers();
+  const stalledFills = new Map(['decoder-stall-filled', 'decoder-stall-paused'].map(mode => [mode, Promise.withResolvers()]));
   const server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://127.0.0.1');
-    const match = /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated|provisional-audio-short|slow-scan|progressive|complete-gap|no-report|frame-clock|frame-after-seek|frame-after-boundary|gap-resume|decoder-stall(?:-filled)?|transient-gap(?:-paused|-hidden)?|trace-receipt|unnegotiated-receipt|oversize-receipt)\/(\d+)$/.exec(pathname);
+    const match = /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated|provisional-audio-short|slow-scan|progressive|complete-gap|no-report|frame-clock|frame-after-seek|frame-after-boundary|gap-resume|decoder-stall(?:-filled|-paused|-continuous|-exhausted)?|transient-gap(?:-paused|-hidden)?|trace-receipt|unnegotiated-receipt|oversize-receipt)\/(\d+)$/.exec(pathname);
     if (match) {
       const [, mode, key] = match;
       const at = Number(key);
@@ -227,8 +227,9 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
         return;
       }
       if (mode === 'gap-resume' || mode.startsWith('decoder-stall') || fillHoles.has(mode)) {
+        const continuous = mode === 'decoder-stall-continuous' || mode === 'decoder-stall-exhausted';
         const output = archiveOutput(res, {}, true, false);
-        output.format(type + (mode.startsWith('decoder-stall')
+        output.format(continuous ? type : type + (mode.startsWith('decoder-stall')
           ? '\t0\tvalidated-media-trial\tnative-window\tsource-clock-absolute' : '\t0\tsource-clock-absolute'));
         await output.media(init);
         await output.media(Buffer.concat(fragments.slice(0, 2)));
@@ -236,9 +237,11 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
         const tfdt = nextMoof.indexOf('tfdt');
         assert.ok(tfdt > 0);
         const timescale = 12800; // archive-blue.mp4 H.264 track.
-        nextMoof.writeBigUInt64BE(nextMoof.readBigUInt64BE(tfdt + 8) + BigInt(timescale), tfdt + 8);
+        if (!continuous) {
+          nextMoof.writeBigUInt64BE(nextMoof.readBigUInt64BE(tfdt + 8) + BigInt(timescale), tfdt + 8);
+        }
         await output.media(Buffer.concat([nextMoof, fragments[3]]));
-        const fill = mode === 'decoder-stall-filled' ? fillStalledGap : fillHoles.get(mode);
+        const fill = stalledFills.get(mode) ?? fillHoles.get(mode);
         if (fill) {
           await fill.promise;
           if (!res.destroyed) await output.media(Buffer.concat(fragments.slice(2, 4)));
@@ -293,8 +296,8 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => { lateResponse.resolve(); progressiveTerminal.resolve(); fillStalledGap.resolve();
-    for (const gate of fillHoles.values()) gate.resolve();
+  t.after(() => { lateResponse.resolve(); progressiveTerminal.resolve();
+    for (const gate of [...fillHoles.values(), ...stalledFills.values()]) gate.resolve();
     server.closeAllConnections(); server.close();
   });
   const origin = 'http://127.0.0.1:' + server.address().port;
@@ -342,15 +345,34 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
       if (mode.startsWith('decoder-stall')) {
         const video = document.querySelector('video');
         const callback = video.requestVideoFrameCallback.bind(video);
+        const clock = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime');
+        const exhausted = mode === 'decoder-stall-exhausted';
+        const contiguous = exhausted || mode === 'decoder-stall-continuous';
+        const automatic = mode === 'decoder-stall-filled' || contiguous;
         let dispatched = false;
+        let landed = false;
+        window.recoverySeeks = [];
         video.requestVideoFrameCallback = fn => callback((now, frame) => {
-          if (dispatched) return;
+          if (dispatched) {
+            if (landed) fn(now, frame);
+            return;
+          }
           dispatched = true;
-          fn(now, frame);
+          fn(contiguous ? now - 2200 : now, frame);
           // Simulate a playback clock that reached the next range without
           // presenting another video frame.
-          Object.defineProperty(video, 'currentTime', { configurable: true, get: () => 2.35 });
-          Object.defineProperty(video, 'readyState', { configurable: true, get: () => HTMLMediaElement.HAVE_CURRENT_DATA });
+          Object.defineProperty(video, 'currentTime', { configurable: true, get: () => contiguous ? 0.8 : 2.35,
+            set(value) {
+              if (!automatic) return;
+              window.recoverySeeks.push(value);
+              delete video.currentTime;
+              delete video.readyState;
+              landed = !exhausted;
+              if (exhausted) video.play = () => Promise.resolve();
+              clock.set.call(video, value);
+            } });
+          Object.defineProperty(video, 'readyState', { configurable: true, get: () => contiguous
+            ? HTMLMediaElement.HAVE_FUTURE_DATA : HTMLMediaElement.HAVE_CURRENT_DATA });
         });
       }
       window.player.play({ start, duration: slowScan ? 4 :
@@ -359,6 +381,22 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
     }, { mode, start, type: mode === 'join' ? avType : type });
     return page;
   }
+
+  await t.test('decoder recovery stops after one attempt if no next picture is observed', async () => {
+    const page = await open('decoder-stall-exhausted');
+    try {
+      await page.waitForFunction(() => window.decisions.some(event => event.reason === 'decoder-recovery-stopped'), null, { timeout: 6500 });
+      await page.locator('video').evaluate(video => {
+        video.dispatchEvent(new Event('canplay'));
+        video.dispatchEvent(new Event('canplay'));
+      });
+      const state = await page.evaluate(() => ({ seeks: window.recoverySeeks.length,
+        recovered: window.decisions.some(event => event.reason === 'decoder-recovered'),
+        paused: document.querySelector('video').paused }));
+      assert.deepEqual(state, { seeks: 1, recovered: false, paused: true });
+      await page.getByRole('button', { name: 'נגן מהתמונה האחרונה' }).waitFor();
+    } finally { await page.close(); }
+  });
 
   await t.test('three distinct A/V windows decode on one source and support backward seek', async () => {
     const page = await open('join');
@@ -550,17 +588,38 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
     } finally { await page.close(); }
   });
 
-  await t.test('a filled decoder stall offers replay from the last displayed frame if the clock had advanced', async () => {
-    const page = await open('decoder-stall-filled');
+  for (const mode of ['decoder-stall-filled', 'decoder-stall-continuous']) {
+    await t.test(mode + ' recovers once without a click and confirms a new displayed frame', async () => {
+      const page = await open(mode);
+      try {
+        if (stalledFills.has(mode)) {
+          await page.getByRole('button', { name: 'דלג לטווח הבא' }).waitFor({ timeout: 8000 });
+          assert.ok((await page.evaluate(() => window.player.instant)) < start + 1);
+          stalledFills.get(mode).resolve();
+        }
+        await page.waitForFunction(() => window.decisions.some(event => event.reason === 'decoder-recovered'), null, { timeout: 4500 });
+        const result = await page.evaluate(() => ({ seeks: window.recoverySeeks, external: window.seekedTo,
+          recovered: window.decisions.find(event => event.reason === 'decoder-recovered') }));
+        assert.equal(result.seeks.length, 1);
+        assert.ok(result.seeks[0] < 0.5);
+        assert.ok(result.recovered.to > result.recovered.from);
+        assert.equal(result.external, undefined);
+      } finally { stalledFills.get(mode)?.resolve(); await page.close(); }
+    });
+  }
+
+  await t.test('a paused decoder stall confirms a manual replay only while its range remains available', async () => {
+    const page = await open('decoder-stall-paused');
     try {
       const video = page.locator('video');
       await page.getByRole('button', { name: 'דלג לטווח הבא' }).waitFor({ timeout: 8000 });
+      await page.locator('.recording-play').click();
       await video.evaluate(el => {
         window.splitRanges = el.buffered;
         window.seekEvents = 0;
         el.addEventListener('seeking', () => window.seekEvents++);
       });
-      fillStalledGap.resolve();
+      stalledFills.get('decoder-stall-paused').resolve();
       await page.waitForFunction(() => document.querySelector('video').buffered.length === 1);
       const recovery = page.getByRole('button', { name: 'נגן מהתמונה האחרונה' });
       await recovery.waitFor({ timeout: 2000 });
@@ -585,7 +644,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
       await recovery.click();
       await page.waitForFunction(() => window.seekEvents === 1 && window.recoveredFrame < 1);
       assert.equal(await page.evaluate(() => window.seekedTo), undefined);
-    } finally { fillStalledGap.resolve(); await page.close(); }
+    } finally { stalledFills.get('decoder-stall-paused').resolve(); await page.close(); }
   });
 
   await t.test('a measured slow full-media read explains why a selected fast rate is buffering', async () => {

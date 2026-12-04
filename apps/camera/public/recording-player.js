@@ -219,6 +219,11 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   const video = screen.querySelector('video');
   const placeholder = screen.querySelector('.archive-placeholder');
   const playPause = controls.querySelector('.recording-play');
+  const recoveryButton = document.createElement('button');
+  recoveryButton.type = 'button';
+  recoveryButton.className = 'button archive-recovery';
+  recoveryButton.hidden = true;
+  status.after(recoveryButton);
   const sound = controls.querySelector('.recording-audio');
   const speed = controls.querySelector('.recording-speed');
   const volume = controls.querySelector('.recording-volume');
@@ -232,14 +237,20 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   let soundOn = !video.muted;
   let wantsPlay = true;
   let readyToPlay = false;
-  let waitingTimer, sourceGap, absoluteMediaClock, decoderRecovery;
+  let waitingTimer, sourceGap, absoluteMediaClock, decoderRecovery, lastAutomaticRecovery;
   const gapMessage = 'הניגון נעצר בין טווחים שנטענו. אפשר להמשיך מהתמונה הזמינה הבאה.';
   const waitingMessage = 'ממתין להמשך ההקלטה…';
   const scanMessage = 'מכין רצף לצפייה מהירה…';
   const slowScanMessage = 'הקריאה איטית מהקצב שנבחר. הצפייה תימשך כשהמאגר יספיק.';
+  const recoveringMessage = 'מחדש ניגון מהתמונה האחרונה…';
   const initialPrompt = placeholder.querySelector('p').textContent;
 
-  function currentOffset() { return pendingSeek ?? (video.currentTime * mediaSpeed + startOffset); }
+  function currentOffset() {
+    if (pendingSeek !== undefined) return pendingSeek;
+    if (decoderRecovery) return decoderRecovery.from * mediaSpeed + startOffset;
+    if (absoluteMediaClock && lastPresented !== undefined) return lastPresented - clip.start;
+    return video.currentTime * mediaSpeed + startOffset;
+  }
 
   function syncSound() {
     sound.disabled = Number(speed.value) > 1;
@@ -261,6 +272,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   }
 
   speed.addEventListener('change', () => {
+    interruptDecoderRecovery();
     const rate = Number(speed.value);
     if (continuous) continuousRate = rate;
     else clipRate = rate;
@@ -278,11 +290,14 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   });
 
   function renderIntent() {
-    const action = decoderRecovery?.action ?? (sourceGap !== undefined ? 'המשך אחרי הפער' : undefined);
-    const label = action ?? (wantsPlay ? 'השהה' : 'נגן');
+    const action = decoderRecovery?.phase ? undefined : decoderRecovery?.action ??
+      (sourceGap !== undefined ? 'המשך אחרי הפער' : undefined);
+    recoveryButton.hidden = action === undefined;
+    recoveryButton.textContent = action ?? '';
+    const label = wantsPlay ? 'השהה' : 'נגן';
     if (playPause.getAttribute('aria-label') === label) return;
     playPause.setAttribute('aria-label', label);
-    playPause.querySelector('use').setAttribute('href', '/assets/icons.svg#' + (wantsPlay && !action ? 'pause' : 'play'));
+    playPause.querySelector('use').setAttribute('href', '/assets/icons.svg#' + (wantsPlay ? 'pause' : 'play'));
   }
 
   function update() {
@@ -307,7 +322,8 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   }
 
   function playVideo() {
-    if (!wantsPlay || !readyToPlay || !video.paused || sourceGap !== undefined || decoderRecovery !== undefined) return;
+    if (!wantsPlay || !readyToPlay || !video.paused || sourceGap !== undefined ||
+        decoderRecovery && decoderRecovery.phase !== 'playing') return;
     if (Number(speed.value) > 1 && !streamFinished) {
       const at = video.currentTime;
       const end = Array.from({ length: video.buffered.length }, (_, i) => i)
@@ -332,11 +348,13 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     }
     if (status.textContent === scanMessage || status.textContent === slowScanMessage) status.textContent = '';
     const current = request;
+    const attempt = decoderRecovery?.phase === 'playing' ? decoderRecovery : undefined;
     void video.play().catch(error => {
       if (request !== current) return;
       playbackDiagnostic('play-rejected', { denied: error.name === 'NotAllowedError' });
       if (error.name === 'NotAllowedError' && wantsPlay && readyToPlay) {
         wantsPlay = false;
+        if (attempt === decoderRecovery) interruptDecoderRecovery();
         renderIntent();
       }
     });
@@ -371,9 +389,10 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
 
   function reset(keepZoom = false) {
     clearTimeout(waitingTimer);
+    clearTimeout(decoderRecovery?.timer);
     request?.abort();
     request = clip = pendingSeek = completed = receivedStart = receivedAt = streamFinished = undefined;
-    retryAt = sourceGap = absoluteMediaClock = decoderRecovery = lastPresented = undefined;
+    retryAt = sourceGap = absoluteMediaClock = decoderRecovery = lastPresented = lastAutomaticRecovery = undefined;
     mediaSpeed = requestedSpeed = 1;
     readyToPlay = false;
     wantsPlay = true;
@@ -390,6 +409,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     placeholder.hidden = false;
     placeholder.querySelector('p').textContent = initialPrompt;
     controls.hidden = true;
+    renderIntent();
     status.textContent = '';
   }
 
@@ -412,6 +432,11 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
         if (sourceGap) sourceGap.interrupted = true;
+        if (decoderRecovery) {
+          wantsPlay = false;
+          interruptDecoderRecovery();
+          renderIntent();
+        }
       } else resumeFilledGap();
     }, { signal: controller.signal });
     clip = next;
@@ -481,7 +506,8 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     }
 
     async function trim(signal, onQuota = false) {
-      const played = video.currentTime;
+      const played = decoderRecovery?.from ?? (absoluteMediaClock && lastPresented !== undefined
+        ? (lastPresented - clip.start - startOffset) / mediaSpeed : video.currentTime);
       const before = Math.max(0, played - (onQuota ? 5 : archiveBackBuffer / mediaSpeed));
       if (before <= trimmedTo + (onQuota ? 0.5 : 15) ||
           !buffer.buffered.length || buffer.buffered.start(0) >= before) return false;
@@ -766,7 +792,9 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       target >= buffered.start(i) - 0.015 && target <= buffered.end(i) - 0.025);
     if (!covered && (streamFinished || !buffered.length || target < end || target > end + 2 / mediaSpeed)) return false;
     clearTimeout(waitingTimer);
+    clearTimeout(decoderRecovery?.timer);
     sourceGap = decoderRecovery = undefined;
+    lastAutomaticRecovery = undefined;
     renderIntent();
     pendingSeek = offset;
     readyToPlay = false;
@@ -778,7 +806,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     return true;
   }
 
-  playPause.addEventListener('click', () => {
+  recoveryButton.addEventListener('click', () => {
     if (decoderRecovery) {
       // An eviction or append may change the available action between
       // rendering the button and the click. Never reinterpret a click as a skip.
@@ -803,6 +831,9 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       }
       return;
     }
+  });
+
+  playPause.addEventListener('click', () => {
     if ((video.ended || (!readyToPlay && request?.signal.aborted)) && clip) {
       wantsPlay = true;
       renderIntent();
@@ -812,6 +843,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     wantsPlay = !wantsPlay;
     renderIntent();
     if (!wantsPlay) {
+      interruptDecoderRecovery();
       playbackDiagnostic('user-pause');
       video.pause();
     }
@@ -840,6 +872,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   function resumeFilledGap() {
     if (!request || request.signal.aborted) return;
     refreshDecoderRecovery();
+    tryDecoderRecovery();
     if (!sourceGap || document.hidden || !readyToPlay ||
         video.seeking || video.ended || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
     const { cursor, from, to, interrupted } = sourceGap;
@@ -866,20 +899,58 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   }
 
   function refreshDecoderRecovery() {
-    if (!decoderRecovery) return false;
+    if (!decoderRecovery || decoderRecovery.phase) return false;
     const { from, to } = decoderRecovery;
     const replay = bufferedThrough(from, to);
     if (decoderRecovery.replay === replay) return false;
     decoderRecovery.replay = replay;
-    decoderRecovery.action = replay ? 'נגן מהתמונה האחרונה' : 'דלג לטווח הבא';
+    decoderRecovery.action = replay ? 'נגן מהתמונה האחרונה' :
+      decoderRecovery.contiguous ? undefined : 'דלג לטווח הבא';
     const seconds = new Intl.NumberFormat('he-IL', { maximumFractionDigits: 1 }).format(to - from);
-    status.textContent = replay ? 'הטווח במאגר הושלם. אפשר לחדש מהתמונה האחרונה שהוצגה.'
-      : `הניגון נתקע. אפשר לדלג כ־${seconds} שניות לטווח הבא שבמאגר.`;
+    status.textContent = replay ? 'אפשר לחדש מהתמונה האחרונה שהוצגה.'
+      : decoderRecovery.contiguous ? 'הטווח כבר אינו זמין במאגר. בחרו שוב נקודת זמן.'
+        : `הניגון נתקע. אפשר לדלג כ־${seconds} שניות לטווח הבא שבמאגר.`;
     renderIntent();
     return true;
   }
 
-  function watchFrames(signal, monitorStalls) {
+  function tryDecoderRecovery() {
+    const recovery = decoderRecovery;
+    if (!recovery?.replay || recovery.phase || recovery.interrupted || !request || request.signal.aborted ||
+        !wantsPlay || document.hidden || video.seeking || video.ended || !readyToPlay || Number(speed.value) > 1 ||
+        video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA ||
+        (lastAutomaticRecovery !== undefined && recovery.from <= lastAutomaticRecovery + 0.25) ||
+        !bufferedThrough(recovery.from, recovery.to)) return;
+    lastAutomaticRecovery = recovery.from;
+    video.pause();
+    recovery.phase = Math.abs(video.currentTime - recovery.from) > 0.015 ? 'seeking' : 'playing';
+    status.textContent = recoveringMessage;
+    renderIntent();
+    playbackDiagnostic('decoder-recovery-start', { from: recovery.from, to: recovery.to });
+    recovery.started = performance.now();
+    recovery.timer = setTimeout(() => {
+      if (decoderRecovery === recovery) interruptDecoderRecovery();
+    }, 2200);
+    if (recovery.phase === 'playing') {
+      playVideo();
+      return;
+    }
+    try { video.currentTime = recovery.from; }
+    catch { interruptDecoderRecovery(); }
+  }
+
+  function interruptDecoderRecovery() {
+    if (!decoderRecovery) return;
+    decoderRecovery.interrupted = true;
+    if (!decoderRecovery.phase) return;
+    clearTimeout(decoderRecovery.timer);
+    decoderRecovery.phase = decoderRecovery.replay = undefined;
+    video.pause();
+    refreshDecoderRecovery();
+    playbackDiagnostic('decoder-recovery-stopped', { from: decoderRecovery.from, to: decoderRecovery.to });
+  }
+
+  function watchFrames(signal, monitorGaps) {
     if (!video.requestVideoFrameCallback) return;
     let frameCallback, lastFrame;
     let revision = 0;
@@ -890,6 +961,16 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
         if (readyToPlay && !video.seeking && Number.isFinite(frame.mediaTime)) {
           lastFrame = { wall: now, media: frame.mediaTime };
           lastPresented = clip.start + startOffset + frame.mediaTime * mediaSpeed;
+          if (decoderRecovery?.phase === 'playing' && frame.mediaTime > decoderRecovery.from + 0.015) {
+            if (frame.mediaTime <= decoderRecovery.from + 0.25 && !video.paused && wantsPlay && !document.hidden) {
+              clearTimeout(decoderRecovery.timer);
+              playbackDiagnostic('decoder-recovered', { from: decoderRecovery.from, to: frame.mediaTime,
+                elapsedMs: Math.round(now - decoderRecovery.started) });
+              decoderRecovery = undefined;
+              if (status.textContent === recoveringMessage) status.textContent = '';
+              renderIntent();
+            } else interruptDecoderRecovery();
+          }
         }
         schedule();
       });
@@ -902,18 +983,26 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     }
     restartFrameWatch = restart;
     schedule();
-    const monitor = monitorStalls ? setInterval(() => {
+    const monitor = setInterval(() => {
       const now = performance.now();
       if (document.hidden || !wantsPlay || !readyToPlay || video.ended || video.paused ||
-          video.seeking || sourceGap !== undefined || decoderRecovery !== undefined) {
+          video.seeking || sourceGap !== undefined || decoderRecovery !== undefined || Number(speed.value) > 1) {
         lastFrame = undefined;
         return;
       }
-      if (lastFrame === undefined || now - lastFrame.wall < 2000 ||
-          video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
+      if (lastFrame === undefined || now - lastFrame.wall < 2000 / Math.min(1, video.playbackRate)) return;
       // The playback clock can advance past a frozen picture. Base explicit
       // recovery on the last presented frame, not that clock.
       const at = lastFrame.media;
+      const continuation = Math.max(at + 0.4, video.currentTime);
+      if (bufferedThrough(at, continuation)) {
+        decoderRecovery = { from: at, to: continuation, contiguous: true };
+        video.pause();
+        refreshDecoderRecovery();
+        tryDecoderRecovery();
+        return;
+      }
+      if (!monitorGaps || video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
       for (let i = 1; i < video.buffered.length; i++) {
         const start = video.buffered.start(i);
         if (at < video.buffered.start(i - 1) || at > video.buffered.end(i - 1) || start <= at ||
@@ -925,9 +1014,10 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
         refreshDecoderRecovery();
         break;
       }
-    }, 250) : undefined;
+    }, 250);
     signal.addEventListener('abort', () => {
       clearInterval(monitor);
+      clearTimeout(decoderRecovery?.timer);
       video.cancelVideoFrameCallback(frameCallback);
       if (restartFrameWatch === restart) restartFrameWatch = undefined;
     }, { once: true });
@@ -936,6 +1026,16 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   video.addEventListener('seeking', () => {
     if (sourceGap) sourceGap.interrupted = true;
     invalidatePresentedFrame();
+  });
+  video.addEventListener('seeked', () => {
+    if (decoderRecovery?.phase !== 'seeking' || request?.signal.aborted) return;
+    const { from, to } = decoderRecovery;
+    if (!wantsPlay || document.hidden || !bufferedThrough(from, to) || Math.abs(video.currentTime - from) > 0.08) {
+      interruptDecoderRecovery();
+      return;
+    }
+    decoderRecovery.phase = 'playing';
+    playVideo();
   });
   for (const event of ['timeupdate', 'play', 'pause', 'ended']) video.addEventListener(event, update);
   video.addEventListener('waiting', () => {
@@ -964,7 +1064,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     if (!video.ended || !clip) return;
     let result = completed;
     completed = undefined;
-    if (result?.verifiedEnd !== undefined && (!readyToPlay || video.seeking || lastPresented === undefined ||
+    if (result?.verifiedEnd !== undefined && (!readyToPlay || video.seeking || decoderRecovery || lastPresented === undefined ||
         lastPresented < result.verifiedEnd - boundaryFrameLookback || lastPresented > result.verifiedEnd + boundaryTolerance)) {
       result = { unverified: true, nextCandidate: result.verifiedEnd };
     }
@@ -1003,7 +1103,11 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     get presentedInstant() { return lastPresented; },
     get reading() { return Boolean(request && !request.signal.aborted && !streamFinished); },
     get intent() { return wantsPlay; },
-    set intent(value) { wantsPlay = value; renderIntent(); },
+    set intent(value) {
+      wantsPlay = value;
+      if (!wantsPlay) { interruptDecoderRecovery(); video.pause(); }
+      renderIntent();
+    },
     get sound() { return { enabled: soundOn, volume: video.volume }; },
     set sound({ enabled, volume: level }) {
       soundOn = enabled;
