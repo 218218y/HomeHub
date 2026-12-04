@@ -1278,6 +1278,13 @@ function buildCard(id, name, layoutId, presentation) {
   camera.recording = bindLiveRecording(camera, liveTab, {
     source: () => !mount && pageActive && camera.live && !camera.archivePaused && camera.player?.recordingSource || undefined,
     includeAudio: () => byId('record-source-audio').checked,
+    unavailable() {
+      if (mount || (!camera.features?.liveRecording && !camera.features?.go2rtcRecording)) return;
+      if (!camera.wanted) return 'הפעילו את השידור כדי להקליט';
+      if (!camera.live) return 'ממתין לשידור';
+      if (!camera.native && !camera.features?.go2rtcRecording) return 'הקלטה זמינה בחיבור Xiaomi ישיר';
+      return 'המדיה בשידור הזה אינה זמינה להקלטה';
+    },
   });
   camera.fullscreen = bindFullscreen(card, buttons.fullscreen, active => {
     fullscreenId = active ? id : undefined;

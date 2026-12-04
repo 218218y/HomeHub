@@ -6,7 +6,7 @@ export async function clickCameraControl(card, name) {
   await card.locator(`[data-action="${name}"]`).click();
 }
 
-export async function installMockLiveTransport(page, mount = '') {
+export async function installMockLiveTransport(page, mount = '', recordingSource) {
   await page.route(url => url.pathname === `${mount}/assets/mse-player.js` && !url.search, route => route.fulfill({
     contentType: 'text/javascript', body: `
       export { observeLiveFrames } from './mse-player.js?real=1';
@@ -25,7 +25,8 @@ export async function installMockLiveTransport(page, mount = '') {
         const sessions = window.fixtureSessions ??= [];
         sessions.push(session);
         video.srcObject = stream; layer.append(video); void video.play().catch(() => {});
-        return { video, resume() { void video.play().catch(() => {}); }, ondisconnect() {
+        return { video, recordingSource: direct ? ${JSON.stringify(recordingSource)} : undefined,
+          resume() { void video.play().catch(() => {}); }, ondisconnect() {
           if (session.closed) return;
           session.closed = true; clearInterval(timer); stream.getTracks().forEach(track => track.stop());
           video.pause(); video.srcObject = null; video.remove();

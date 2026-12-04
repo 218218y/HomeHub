@@ -6,7 +6,7 @@ export function ArchiveRail() {
       <div className="recording-controls" role="group" aria-label="פקדי ניגון" hidden>
         <button className="icon-button recording-play" type="button" aria-label="נגן"><svg aria-hidden="true"><use href="/assets/icons.svg#play" /></svg></button>
         <button className="icon-button recording-audio" type="button" aria-label="הפעל שמע" aria-pressed="false"><svg aria-hidden="true"><use href="/assets/icons.svg#mute" /></svg></button>
-        <button className="icon-button action-record recording-capture" type="button" aria-label="הקלט וידאו" aria-pressed="false" hidden><span aria-hidden="true" /></button>
+        <button className="icon-button action-record recording-capture" type="button" aria-label="הקלט צפייה מהארכיון" aria-pressed="false" hidden><span className="record-glyph" aria-hidden="true" /></button>
         <input type="range" className="recording-volume" min="0" max="100" defaultValue="100" aria-label="עוצמת השמע בהקלטה" hidden />
         <select className="recording-speed" dir="ltr" defaultValue="1" aria-label="מהירות צפייה" title="מהירות צפייה מבוקשת">
           {[0.5, 1, 4, 16].map(rate => <option key={rate} value={rate}>{rate}×</option>)}
