@@ -191,6 +191,7 @@ export function LiveWorkspace() {
   </template>
   <template id="camera-template">
     <article className="camera-card">
+      <button type="button" className="archive-timeline-trigger" aria-label="ציר הקלטות" aria-expanded="false" hidden />
       <div className="tile-screen">
         <div className="video-layer"></div>
         <h2 className="tile-name"><button type="button" data-action="edit" aria-haspopup="dialog" dir="auto" /></h2>

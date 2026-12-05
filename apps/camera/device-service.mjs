@@ -27,7 +27,7 @@ const directions = new Set(['up', 'down', 'left', 'right']);
 const viewId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const groupKey = randomBytes(32);
 
-function recordingAllowlist(value) {
+function channelAllowlist(value) {
   return value === undefined ? undefined : new Set(value.split(',').map(id => id.trim()).filter(id => /^[a-f0-9]{24}$/.test(id)));
 }
 const nativeReleaseMs = 2800;
@@ -112,12 +112,12 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
   const catalogDisk = recordingCatalogDisk(new URL('recording-catalog-cache.json', dataDirectory));
   const idleReads = idleCatalog();
   const serviceCatalogSubscriber = new AbortController().signal;
-  const idleCatalogIds = new Set((process.env.CAMERA_CATALOG_IDLE_IDS ?? '').split(',').filter(id => /^[a-f0-9]{24}$/.test(id)));
-  const liveCatalogIds = new Set((process.env.CAMERA_CATALOG_LIVE_IDS ?? '').split(',').filter(id => /^[a-f0-9]{24}$/.test(id)));
+  const idleCatalogIds = channelAllowlist(process.env.CAMERA_CATALOG_IDLE_IDS);
+  const liveCatalogIds = channelAllowlist(process.env.CAMERA_CATALOG_LIVE_IDS);
   let liveCatalogue;
-  const recordingIds = recordingAllowlist(process.env.CAMERA_LIVE_RECORDING_IDS);
-  const engineRecordingIds = recordingAllowlist(process.env.CAMERA_GO2RTC_RECORDING_IDS ?? '');
-  const archiveRecordingIds = recordingAllowlist(process.env.CAMERA_ARCHIVE_RECORDING_IDS);
+  const recordingIds = channelAllowlist(process.env.CAMERA_LIVE_RECORDING_IDS);
+  const engineRecordingIds = channelAllowlist(process.env.CAMERA_GO2RTC_RECORDING_IDS ?? '');
+  const archiveRecordingIds = channelAllowlist(process.env.CAMERA_ARCHIVE_RECORDING_IDS);
   const recordable = new Map();
   const archiveCaptures = new Map();
   const recordingPath = process.env.CAMERA_LIVE_RECORDING_DIRECTORY;
@@ -220,7 +220,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       await waitCamera(target.did, configured, signal, trace);
       signal.throwIfAborted();
       const talk = !review && supportsTalk(target);
-      const catalogueSource = !review && tab && liveCatalogIds.has(id) ? { firstMediaAt: undefined } : undefined;
+      const catalogueSource = !review && tab && liveCatalogAllowed(target, id) ? { firstMediaAt: undefined } : undefined;
       let seenMedia = false;
       const observe = onLive && (trace || catalogueSource) ? (kind, bytes) => {
         if (kind === 'F') trace?.('nativeFormat');
@@ -489,7 +489,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
   }
 
   function catalogWarmupAllowed(target, id) {
-    return idleCatalogIds.has(id) && target.recordings && !target.missing;
+    return (idleCatalogIds?.has(id) ?? true) && target.recordings && !target.missing;
   }
 
   async function warmCatalog(target, id, configured, revision, signal) {
@@ -536,12 +536,14 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
   }
 
   function liveCatalogAllowed(target, id) {
-    return liveCatalogIds.has(id) && target.direct && target.recordings && !target.missing;
+    return target.direct && target.recordings && !target.missing &&
+      (liveCatalogIds?.has(id) ?? (target.model === 'isa.camera.hlc7' && target.lens === '0'));
   }
 
   async function refreshLiveCatalogue(target, id, revision, owner, tab, signal) {
     if (!liveCatalogAllowed(target, id) || !revision) throw new DeviceError('unsupported', 404);
     const session = sessions.get(target.group);
+    if (session && !liveCatalogIds && session.liveTransport !== 'cs2+tcp') throw new DeviceError('unsupported', 409);
     function available() {
       return session && sessions.get(target.group) === session && !session.closing && session.id === id &&
         session.owner === owner && session.tab === tab && session.revision === revision &&

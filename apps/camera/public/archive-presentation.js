@@ -84,6 +84,7 @@ export function archivePresentation(workspace, { initiallyActive = true, externa
   const overlay = workspace.querySelector('.archive-overlay');
   const trigger = workspace.querySelector('.archive-timeline-trigger');
   const timePreview = workspace.querySelector('.archive-time-preview');
+  const alternateTrigger = externalFullscreen && workspace.querySelector('[data-action="archive"]');
   const button = screen.querySelector('.archive-fullscreen');
   const transport = overlay.querySelector('.recording-controls');
   const transportHome = transport.parentElement;
@@ -91,6 +92,7 @@ export function archivePresentation(workspace, { initiallyActive = true, externa
   let active = false, externalFull = false, pinned = false, hideTimer;
   const viewer = externalFullscreen ? undefined : bindFullscreen(workspace, button, fullscreenState);
   const inFullscreen = () => externalFullscreen ? externalFull : viewer.active;
+  const floats = () => externalFullscreen || inFullscreen();
   overlay.id ||= 'archive-overlay-' + crypto.randomUUID();
   trigger.setAttribute('aria-controls', overlay.id);
 
@@ -98,7 +100,8 @@ export function archivePresentation(workspace, { initiallyActive = true, externa
     clearTimeout(hideTimer);
     workspace.classList.toggle('timeline-open', open);
     trigger.setAttribute('aria-expanded', String(open));
-    overlay.inert = active && inFullscreen() && !open;
+    if (alternateTrigger) alternateTrigger.setAttribute('aria-expanded', String(open));
+    overlay.inert = floats() && !open;
   }
 
   function measure() {
@@ -113,56 +116,57 @@ export function archivePresentation(workspace, { initiallyActive = true, externa
       button.setAttribute('aria-label', button.title);
       button.querySelector('use').setAttribute('href', '/assets/icons.svg#' + (full ? 'contract-diagonal' : 'expand-diagonal'));
     }
-    trigger.hidden = !full;
+    if (!externalFullscreen) trigger.hidden = !full;
     pinned = false;
     pressed.clear();
     setTimeline(false);
-    if (full) {
-      workspace.append(transport);
+    if (full || externalFullscreen && active) {
+      if (transport.parentElement !== workspace) workspace.append(transport);
       measure();
       resize.observe(overlay);
     } else {
-      transportHome.append(transport);
+      if (transport.parentElement !== transportHome) transportHome.append(transport);
       resize.disconnect();
       workspace.style.removeProperty('--viewer-timeline-height');
-      overlay.inert = false;
     }
     focused?.focus({ preventScroll: true });
   }
 
-  const withinTimeline = target => target instanceof Node && (overlay.contains(target) || trigger.contains(target));
+  const withinTimeline = target => target instanceof Node &&
+    (overlay.contains(target) || trigger.contains(target) || transport.contains(target));
   function scheduleHide() {
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
-      if (!pinned && !pressed.size && !overlay.matches(':hover') && !trigger.matches(':hover') &&
+      if (!pinned && !pressed.size && !overlay.matches(':hover') && !trigger.matches(':hover') && !transport.matches(':hover') &&
           !overlay.querySelector(':focus-visible')) setTimeline(false);
-    }, 170);
+    }, 250);
   }
-  for (const area of [trigger, overlay]) {
+  for (const area of [trigger, overlay, transport]) {
     area.addEventListener('pointerenter', event => {
-      if (active && inFullscreen() && event.pointerType === 'mouse') setTimeline(true);
+      if (area !== transport && active && floats() && event.pointerType === 'mouse') setTimeline(true);
     });
     area.addEventListener('pointerleave', event => {
-      if (active && inFullscreen() && !withinTimeline(event.relatedTarget)) scheduleHide();
+      if (active && floats() && !withinTimeline(event.relatedTarget)) scheduleHide();
     });
   }
-  trigger.addEventListener('click', () => {
+  function toggleTimeline() {
     pinned = !pinned;
     setTimeline(pinned);
-  });
+  }
+  if (!externalFullscreen) trigger.addEventListener('click', toggleTimeline);
   workspace.addEventListener('pointerdown', event => {
-    if (!active || !inFullscreen()) return;
-    if (overlay.contains(event.target)) pressed.add(event.pointerId);
-    else if (!withinTimeline(event.target)) {
+    if (!active || !floats()) return;
+    if (overlay.contains(event.target) || transport.contains(event.target)) pressed.add(event.pointerId);
+    else if (!withinTimeline(event.target) && !alternateTrigger?.contains(event.target)) {
       pinned = false;
       setTimeline(false);
     }
   }, true);
   overlay.addEventListener('focusout', event => {
-    if (active && inFullscreen() && !withinTimeline(event.relatedTarget)) scheduleHide();
+    if (active && floats() && !withinTimeline(event.relatedTarget)) scheduleHide();
   });
   workspace.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || !inFullscreen() || !withinTimeline(event.target) ||
+    if (event.key !== 'Escape' || !active || !floats() || !withinTimeline(event.target) ||
         trigger.getAttribute('aria-expanded') !== 'true') return;
     event.preventDefault();
     pinned = false;
@@ -189,7 +193,10 @@ export function archivePresentation(workspace, { initiallyActive = true, externa
 
   return {
     get fullscreen() { return inFullscreen(); },
+    get timelineVisible() { return trigger.getAttribute('aria-expanded') === 'true'; },
     open,
+    revealTimeline() { if (active && floats()) setTimeline(true); },
+    toggleTimeline,
     setFullscreen(full) {
       if (!externalFullscreen || externalFull === full) return;
       externalFull = full;

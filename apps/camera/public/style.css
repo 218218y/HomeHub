@@ -52,7 +52,7 @@
 .camera-grid[data-columns="2"] { --columns: 2; }
 .camera-grid[data-columns="4"] { --columns: 4; }
 .camera-card {
-  min-width: 0; overflow: hidden; isolation: isolate;
+  position: relative; min-width: 0; overflow: hidden; isolation: isolate;
   border: 1px solid #303a42; border-radius: 20px; background: #0c1116;
   box-shadow: 0 2px 9px #05090e24;
 }
@@ -458,19 +458,7 @@
 @media (min-width: 711px) and (max-height: 480px) { .archive-body { flex: none; min-height: 350px; } }
 
 .tile-screen > .archive-screen { position: absolute; z-index: 2; inset: 0; width: 100%; height: 100%; border: 0; border-radius: 0; }
-.camera-card > .archive-overlay {
-  flex: none; padding: 8px clamp(8px, 2vw, 24px) max(6px, env(safe-area-inset-bottom));
-  max-height: 46dvh; overflow-y: auto; border-top: 1px solid #ffffff21;
-  background: #111820; color: var(--text); color-scheme: dark;
-}
-.camera-card > .archive-overlay .archive-day-rail { background: #19232d; border-radius: 14px; }
-.camera-card > .archive-overlay .day-rail-dates button { border-radius: 999px; }
-.camera-card > .archive-overlay .day-rail-track { height: 47px; }
-.camera-card > .archive-overlay .day-rail-spans { height: 24px; border-radius: 7px; }
-.camera-card > .archive-overlay .day-rail-ticks { top: 24px; }
-.camera-card > .archive-overlay .day-rail-marker { bottom: 19px; }
 .camera-archive-actions { display: flex; flex-wrap: wrap; gap: 6px 9px; align-items: center; }
-.camera-archive-close { margin-inline-start: auto; }
 .action-device[aria-expanded="true"] { border-color: #f1c18c; color: #ffe0b6; }
 .camera-archive-mode {
   display: inline-flex; align-items: center; gap: 6px; color: #e5fff2; font-size: 13px; font-weight: 650;
@@ -503,6 +491,14 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
 .viewer-fullscreen > :is(.tile-screen, .archive-screen) {
   width: 100%; height: 100%; min-height: 0; max-height: none; aspect-ratio: auto; border: 0; border-radius: 0;
 }
+.camera-card {
+  --viewer-handle: 18px;
+  --viewer-gutter: 8px;
+  --viewer-controls-offset: var(--viewer-handle);
+}
+.camera-card:not(.viewer-fullscreen).timeline-open {
+  --viewer-controls-offset: var(--viewer-timeline-height, var(--viewer-handle));
+}
 .viewer-fullscreen {
   --viewer-handle: calc(24px + env(safe-area-inset-bottom));
   --viewer-gutter: max(12px, env(safe-area-inset-left), env(safe-area-inset-right));
@@ -524,7 +520,7 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
 .viewer-fullscreen[data-state="idle"] .playback, .viewer-fullscreen[data-state="error"] .playback { bottom: 50%; }
 .viewer-fullscreen .tile-screen > .tile-screen-status { top: 50%; bottom: auto; margin-top: 32px; }
 
-.viewer-fullscreen > .archive-overlay {
+:is(.camera-card, .viewer-fullscreen) > .archive-overlay {
   position: absolute; z-index: 6; inset: auto 0 0;
   display: flex; flex-direction: column; max-height: min(44dvh, 240px);
   overflow: auto; overscroll-behavior: contain; padding: 8px 0 var(--viewer-handle);
@@ -533,9 +529,9 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
   color: var(--text); color-scheme: dark;
   opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .16s ease;
 }
-.viewer-fullscreen.timeline-open > .archive-overlay { opacity: 1; visibility: visible; pointer-events: auto; }
-.viewer-fullscreen > .archive-overlay > :not(.archive-day-rail) { margin-inline: var(--viewer-gutter); }
-.viewer-fullscreen > .archive-overlay .archive-day-rail {
+:is(.camera-card, .viewer-fullscreen).timeline-open > .archive-overlay { opacity: 1; visibility: visible; pointer-events: auto; }
+:is(.camera-card, .viewer-fullscreen) > .archive-overlay > :not(.archive-day-rail) { margin-inline: var(--viewer-gutter); }
+:is(.camera-card, .viewer-fullscreen) > .archive-overlay .archive-day-rail {
   order: 1; flex: none; margin-block-start: 4px; padding: 0;
   background: transparent; border: 0; border-radius: 0;
 }
@@ -547,6 +543,20 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
 .viewer-fullscreen .day-rail-dates button { border-radius: 999px; min-height: 38px; }
 .viewer-fullscreen :is(.archive-export, .archive-native-option) { display: none; }
 .viewer-fullscreen .archive-gap-next { align-self: flex-start; margin-block-start: 4px; }
+.camera-card:not(.viewer-fullscreen) > .archive-overlay { max-height: 78%; padding-block-start: 4px; }
+.camera-card:not(.viewer-fullscreen) .camera-archive-actions { flex-wrap: nowrap; gap: 4px 6px; flex-shrink: 0; overflow-x: auto; }
+.camera-card:not(.viewer-fullscreen) .camera-archive-actions > * { flex: none; white-space: nowrap; }
+.camera-card:not(.viewer-fullscreen) .camera-archive-actions :is(.button, summary, input) { min-height: 28px; font-size: 11px; }
+.camera-card:not(.viewer-fullscreen) .camera-archive-actions .button { padding: 2px 6px; }
+.camera-card:not(.viewer-fullscreen) .camera-archive-calendar summary { width: 28px; }
+.camera-card:not(.viewer-fullscreen) > .archive-overlay .archive-day-rail { position: sticky; bottom: 0; background: #151f29; }
+.camera-card:not(.viewer-fullscreen) .day-rail-header { padding-inline: var(--viewer-gutter); }
+.camera-card:not(.viewer-fullscreen) .day-rail-dates button { min-height: 22px; padding: 0 7px; font-size: 11px; }
+.camera-card:not(.viewer-fullscreen) .day-rail-track { height: 32px; }
+.camera-card:not(.viewer-fullscreen) .day-rail-spans { height: 16px; border-radius: 0; }
+.camera-card:not(.viewer-fullscreen) .day-rail-ticks { top: 16px; }
+.camera-card:not(.viewer-fullscreen) .day-rail-marker { bottom: 15px; }
+.camera-card:not(.viewer-fullscreen) > .archive-overlay :is(.archive-navigation-status, .archive-player-status) { font-size: 11px; }
 @media (max-height: 450px) {
   .viewer-fullscreen > .archive-overlay { max-height: 56dvh; }
 }
@@ -564,21 +574,23 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
 .archive-timeline-trigger:focus-visible { outline: 0; }
 .archive-timeline-trigger:focus-visible::before { outline: 2px solid white; outline-offset: 3px; }
 
-.viewer-fullscreen > .recording-controls {
+:is(.camera-card, .viewer-fullscreen) > .recording-controls {
   position: absolute; z-index: 5; left: var(--viewer-gutter); right: var(--viewer-gutter);
   bottom: calc(var(--viewer-controls-offset) + var(--viewer-gutter));
   display: flex; direction: ltr; align-items: center; gap: 6px; border: 0; padding: 0;
   background: transparent; pointer-events: none;
 }
-.viewer-fullscreen > .recording-controls > * { pointer-events: auto; }
-.viewer-fullscreen > .recording-controls :is(.icon-button, .recording-speed) {
+:is(.camera-card, .viewer-fullscreen) > .recording-controls > * { pointer-events: auto; }
+:is(.camera-card, .viewer-fullscreen) > .recording-controls :is(.icon-button, .recording-speed) {
   border: 1px solid #ffffff45; border-radius: 999px; color: #fff; background: #202932e8;
 }
-.viewer-fullscreen > .recording-controls .recording-play { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); }
-.viewer-fullscreen > .recording-controls .recording-volume {
+:is(.camera-card, .viewer-fullscreen) > .recording-controls .recording-play { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); }
+:is(.camera-card, .viewer-fullscreen) > .recording-controls .recording-volume {
   position: absolute; bottom: calc(100% + 8px); left: 0; width: 92px; padding: 5px;
   border-radius: 999px; background: #202932e8;
 }
+.camera-card:not(.viewer-fullscreen) > .recording-controls .icon-button { width: 32px; height: 32px; }
+.camera-card:not(.viewer-fullscreen) > .recording-controls .recording-speed { min-height: 32px; font-size: 12px; }
 
 :is(.tile-stack, .recording-controls) .action-record[aria-pressed]:not([hidden]) {
   color: #ffacb6;
