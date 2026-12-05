@@ -183,6 +183,12 @@ export function App() {
   const pm25 = values.pm25;
   const filter = values.filterRemaining;
   const online = stream.freshness === 'current' && device?.availability === 'online';
+  // Xiaomi Smart Air Purifier 4 separates yellow and orange within the
+  // middle range. Use one amber phase for both on HomeHub's three-step display.
+  const hasReading = num(pm25) && pm25 >= 0;
+  const airQuality = !hasReading ? 'unknown' : !online ? 'stale' : pm25 <= 20 ? 'good' : pm25 <= 55 ? 'moderate' : 'poor';
+  const qualityLabel = { unknown: 'ממתין למדידה', stale: 'מדידה אחרונה', good: 'איכות אוויר טובה',
+    moderate: 'איכות אוויר בינונית', poor: 'איכות אוויר ירודה' }[airQuality];
   const result = (reply: { outcome: CommandOutcome }): Feedback => ({ tone: reply.outcome.state === 'verified' ? 'success' :
     ['uncertain', 'rejected', 'partial'].includes(reply.outcome.state) ? 'warning' : 'info', message: ({ verified: 'מצב המטהר אומת.', uncertain: 'התוצאה לא אומתה. קראו שוב את מצב המטהר.',
     rejected: reply.outcome.code === 'busy' ? 'המטהר עסוק בקריאה. נסו שוב בעוד רגע.' : 'הפקודה לא נשלחה. בדקו את הזמינות ואת היכולת.',
@@ -223,13 +229,17 @@ export function App() {
     {device && <>
       <div className="dashboard">
         <div className="readings-column">
-        <section className="panel air"><div className="section-head"><div><h2>{device.name}</h2>
+        <section className="panel air" data-air-quality={airQuality}><div className="section-head"><div><h2>{device.name}</h2>
           <span className="muted">{device.room || 'Xiaomi Smart Air Purifier 4'}</span></div>
           <span className={'badge' + (online ? ' online' : '')}>{stream.freshness === 'current' ? availability[device.availability] : 'מידע ישן'}</span></div>
-          <div className={"gauge" + (!online ? " reading-stale" : "")}>
-            <svg viewBox="0 0 260 160" aria-hidden="true"><path className="track" d="M32 140a104 104 0 1 1 196 0" pathLength="100" />
-              {num(pm25) && <path className="fill" d="M32 140a104 104 0 1 1 196 0" pathLength="100" strokeDasharray={`${Math.max(2, Math.min(100, pm25))} 100`} />}</svg>
-            <div className="gauge-value"><strong>{num(pm25) ? pm25 : '—'}</strong><span dir="ltr">PM2.5 · µg/m³</span></div>
+          <div className="gauge">
+            <svg viewBox="0 0 260 168" aria-hidden="true">
+              <path className="gauge-segment" d="M32 146a104 104 0 1 1 196 0" pathLength="100" strokeDasharray="29 71" data-band="good" />
+              <path className="gauge-segment" d="M32 146a104 104 0 1 1 196 0" pathLength="100" strokeDasharray="29 71" strokeDashoffset="-35.5" data-band="moderate" />
+              <path className="gauge-segment" d="M32 146a104 104 0 1 1 196 0" pathLength="100" strokeDasharray="29 71" strokeDashoffset="-71" data-band="poor" />
+            </svg>
+            <div className="gauge-value"><strong dir="ltr">{hasReading ? pm25 : '—'}</strong><span dir="ltr">PM2.5 · µg/m³</span></div>
+            <div className="air-quality-label"><span aria-hidden="true" />{qualityLabel}</div>
           </div>
           <p className="freshness">{device.checkedAt !== null ? `${online ? 'נמדד' : 'מדידה אחרונה'} ב־${new Date(device.checkedAt * 1000).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : 'אין עדיין מדידה'} · {online ? 'עדכון אוטומטי' : 'הנתונים אינם חיים'}</p>
           <div className="metrics"><div><b dir="ltr">{measure('temperature', '°C', 1)}</b><span>טמפרטורה</span></div>

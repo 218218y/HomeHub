@@ -88,9 +88,9 @@ export function archivePresentation(workspace, { initiallyActive = true, externa
   const transport = overlay.querySelector('.recording-controls');
   const transportHome = transport.parentElement;
   const pressed = new Set();
-  let active = false, pinned = false, hideTimer;
+  let active = false, externalFull = false, pinned = false, hideTimer;
   const viewer = externalFullscreen ? undefined : bindFullscreen(workspace, button, fullscreenState);
-  const inFullscreen = () => externalFullscreen ? active : viewer.active;
+  const inFullscreen = () => externalFullscreen ? externalFull : viewer.active;
   overlay.id ||= 'archive-overlay-' + crypto.randomUUID();
   trigger.setAttribute('aria-controls', overlay.id);
 
@@ -107,6 +107,7 @@ export function archivePresentation(workspace, { initiallyActive = true, externa
   const resize = new ResizeObserver(measure);
 
   function fullscreenState(full) {
+    const focused = transport.contains(document.activeElement) ? document.activeElement : undefined;
     if (button) {
       button.title = full ? 'צא ממסך מלא' : 'מסך מלא';
       button.setAttribute('aria-label', button.title);
@@ -126,6 +127,7 @@ export function archivePresentation(workspace, { initiallyActive = true, externa
       workspace.style.removeProperty('--viewer-timeline-height');
       overlay.inert = false;
     }
+    focused?.focus({ preventScroll: true });
   }
 
   const withinTimeline = target => target instanceof Node && (overlay.contains(target) || trigger.contains(target));
@@ -188,8 +190,14 @@ export function archivePresentation(workspace, { initiallyActive = true, externa
   return {
     get fullscreen() { return inFullscreen(); },
     open,
+    setFullscreen(full) {
+      if (!externalFullscreen || externalFull === full) return;
+      externalFull = full;
+      if (active) fullscreenState(full);
+    },
     close() {
       active = false;
+      externalFull = false;
       listeners?.abort();
       fullscreenState(false);
       void viewer?.close(false);
