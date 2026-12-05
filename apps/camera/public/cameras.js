@@ -51,6 +51,7 @@ let lastStreamStart = -Infinity;
 let catalogReadyMs;
 let firstLiveFrameMs;
 let catalogueWarmup;
+let catalogueWarmupTimer;
 let allStreams;
 let modulePromise;
 let moduleAttempt = 0;
@@ -420,7 +421,10 @@ function addPlaybackTotals(totals, attempt) {
 
 function clearPlayback(camera, preserveSound = false) {
   void camera.recording?.stop();
-  if (camera.live) camera.liveObservedAt = performance.now();
+  if (camera.live) {
+    camera.liveObservedAt = performance.now();
+    if (!camera.wanted && camera.features?.catalogWarmup) scheduleCatalogueRefresh(3500);
+  }
   camera.liveSince = undefined;
   camera.talk.stop();
   const player = camera.player;
@@ -762,6 +766,7 @@ async function mountPlayback(camera) {
       if (camera.live) return;
       camera.live = true;
       camera.liveSince = now;
+      if (camera.features?.catalogLiveTrial && camera.native && !camera.sharedNative) scheduleCatalogueRefresh(1800);
       if (camera.native) camera.talk.playing(player);
       camera.error = undefined;
       camera.networkWarning = undefined;
@@ -937,13 +942,15 @@ function closeCardReview() {
   review.close();
 }
 
-function openCardReview(camera, fullscreen) {
+function openCardReview(camera, fullscreen, { passive = false } = {}) {
   if (!pageActive || !camera?.features?.recordings || !canUseNativeActions(camera) || archive.active) return;
   if (cardReview?.camera !== camera) {
+    if (passive && cardReview?.engaged) return;
     closeCardReview();
     cardReview = camera.review ??= bindCardReview(camera);
     cardReview.open(fullscreen);
   } else cardReview.setFullscreen(fullscreen);
+  return cardReview;
 }
 
 function syncCardReviewFullscreen() {
@@ -956,9 +963,7 @@ function bindCardReview(camera) {
   const fragment = byId('camera-archive-template').content.cloneNode(true);
   const surface = fragment.querySelector('.archive-screen');
   const dock = fragment.querySelector('.archive-overlay');
-  const trigger = fragment.querySelector('.archive-timeline-trigger');
   const current = dock.querySelector('.camera-archive-mode');
-  const close = dock.querySelector('.camera-archive-close');
   const browse = dock.querySelector('.camera-archive-browse');
   const load = dock.querySelector('.camera-archive-load');
   const live = dock.querySelector('.camera-archive-return');
@@ -967,11 +972,11 @@ function bindCardReview(camera) {
   const day = calendar.querySelector('input');
   const liveClock = dock.querySelector('.camera-archive-live-clock');
   camera.layer.parentElement.append(surface, fragment.querySelector('.archive-time-preview'));
-  camera.card.append(dock, trigger);
+  camera.card.append(dock);
   dock.hidden = true;
   const checkedAt = new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', dateStyle: 'short', timeStyle: 'short' });
   let ownerGroup, opened = false, phase = 'live', catalog, selectedDay, clockTimer, cacheTimer, cacheOperation, soundAtHandoff;
-  let today, liveRefresh, nextLiveRefresh = 0;
+  let today;
   const controller = archiveController(camera.card, {
     active: false,
     externalFullscreen: true,
@@ -1004,11 +1009,6 @@ function bindCardReview(camera) {
     onCatalog(data) {
       catalog = data;
       day.value = data.date ?? '';
-      const stamp = data.checkedAt && new Date(data.checkedAt);
-      const age = stamp && Number.isFinite(stamp.getTime()) ? 'נבדק ' + checkedAt.format(stamp) : '';
-      const label = { stale: 'רשימה שמורה', partial: 'רשימה חלקית', miss: 'הרשימה טרם נטענה' }[data.catalogStatus];
-      const activity = data.refreshing ? 'מתעדכנת' : data.catalogStatus === 'stale' && data.lastRefresh === 'partial' ? 'העדכון האחרון היה חלקי' : '';
-      catalogInfo.textContent = [label, activity, age].filter(Boolean).join(' · ');
       updateControls();
     },
     onFrame() {
@@ -1023,14 +1023,20 @@ function bindCardReview(camera) {
   camera.buttons.archive.setAttribute('aria-controls', dock.id);
 
   function updateControls() {
+    const working = catalogueWarmup?.camera === camera || catalog?.refreshing;
     live.hidden = phase === 'live';
     calendar.hidden = phase !== 'live';
     if (calendar.hidden) calendar.open = false;
-    load.hidden = phase !== 'catalog' && phase !== 'live';
+    load.hidden = phase !== 'catalog' && (phase !== 'live' || working);
     load.disabled = phase === 'catalog';
     load.querySelector('span').textContent = !catalog || catalog.catalogStatus === 'miss' ? 'טען הקלטות' : 'רענן הקלטות';
     browse.hidden = phase !== 'live' || controller.presentation.fullscreen;
-    close.hidden = controller.presentation.fullscreen;
+    const stamp = catalog?.checkedAt && new Date(catalog.checkedAt);
+    const age = stamp && Number.isFinite(stamp.getTime()) ? 'נבדק ' + checkedAt.format(stamp) : '';
+    const label = { stale: 'רשימה שמורה', partial: 'רשימה חלקית' }[catalog?.catalogStatus];
+    const activity = working ? 'טוען רשימת הקלטות ברקע…' : catalog?.lastRefresh === 'partial' && label !== 'רשימה חלקית'
+      ? 'העדכון האחרון היה חלקי' : '';
+    catalogInfo.textContent = [activity, label, age].filter(Boolean).join(' · ');
   }
 
   function setPhase(value) {
@@ -1047,7 +1053,10 @@ function bindCardReview(camera) {
     const result = await request;
     if (cacheOperation !== request) return;
     cacheOperation = undefined;
-    if (opened && phase === 'live') scheduleCache(result?.refreshing ? 3000 : result?.catalogStatus === 'complete' ? 60000 : 120000);
+    if (opened && phase === 'live') {
+      scheduleCache(result?.refreshing ? 3000 : result?.catalogStatus === 'complete' ? 60000 : 120000);
+      if (controller.presentation.timelineVisible && result?.catalogStatus === 'miss') scheduleCatalogueRefresh(350);
+    }
   }
 
   function scheduleCache(delay = 60000) {
@@ -1088,28 +1097,6 @@ function bindCardReview(camera) {
     liveClock.textContent = now.time;
     if (today && today !== now.date && !selectedDay && catalog?.date === today) void cache(now.date, true);
     today = now.date;
-    refreshLiveCatalogue(now.date);
-  }
-
-  function refreshLiveCatalogue(date) {
-    const now = Date.now();
-    if (mount || document.hidden || !camera.features?.catalogLiveTrial || !camera.native || camera.sharedNative ||
-        !camera.liveSince || performance.now() - camera.liveSince < 1500 || !catalog || liveRefresh ||
-        selectedDay && selectedDay !== date || now < nextLiveRefresh || now < Date.parse(catalog.retryAt) ||
-        ['complete', 'stale'].includes(catalog.catalogStatus) && catalog.lastRefresh !== 'failed' &&
-        now - Date.parse(catalog.checkedAt) < 120000) return;
-    nextLiveRefresh = now + 30000;
-    const request = liveRefresh = new AbortController();
-    void fetch('/api/devices/' + camera.id + '/catalog-live', {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'catalog-live' },
-      body: JSON.stringify({ view: camera.owner, tab: liveTab }),
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(52000)]),
-    }).catch(() => {}).finally(() => {
-      if (liveRefresh !== request) return;
-      liveRefresh = undefined;
-      if (opened && phase === 'live') void cache(selectedDay, true);
-    });
-    scheduleCache(1200);
   }
 
   function updateLive() {
@@ -1135,10 +1122,6 @@ function bindCardReview(camera) {
   });
   load.addEventListener('click', loadRecordings);
   live.addEventListener('click', () => returnLive(true));
-  close.addEventListener('click', () => {
-    closeCardReview();
-    camera.buttons.archive.focus({ preventScroll: true });
-  });
   browse.addEventListener('click', () => {
     closeCardReview();
     void archive.open(camera, () => canUseNativeActions(camera) && devices.get(camera.id) === camera);
@@ -1151,13 +1134,20 @@ function bindCardReview(camera) {
 
   return {
     camera, get claimed() { return ownerGroup !== undefined; }, get engaged() { return phase !== 'live'; }, updateLive, setFullscreen,
+    get timelineVisible() { return controller.presentation.timelineVisible; },
+    revealTimeline: controller.presentation.revealTimeline,
+    toggleTimeline: controller.presentation.toggleTimeline,
+    backgroundChanged() {
+      if (!opened || phase !== 'live') return;
+      updateControls();
+      if (!catalogueWarmup || catalogueWarmup.camera !== camera) void cache(selectedDay, true);
+    },
     checkCache() {
       if (!cacheOperation && Date.now() - (Date.parse(catalog?.checkedAt) || 0) >= 60000) void cache(selectedDay, true);
     },
     open(full) {
       opened = true;
       dock.hidden = false;
-      camera.buttons.archive.setAttribute('aria-expanded', 'true');
       controller.setCamera(camera);
       setFullscreen(full);
       controller.presentation.open();
@@ -1167,9 +1157,6 @@ function bindCardReview(camera) {
     },
     close() {
       opened = false;
-      camera.buttons.archive.setAttribute('aria-expanded', 'false');
-      liveRefresh?.abort();
-      liveRefresh = undefined;
       cacheOperation = selectedDay = catalog = today = undefined;
       clearTimeout(cacheTimer);
       clearInterval(clockTimer);
@@ -1303,6 +1290,16 @@ function buildCard(id, name, layoutId, presentation) {
   }, () => canUseNativeActions(camera));
   setPresentation(camera, presentation);
   const { buttons } = camera;
+  const timeline = card.querySelector('.archive-timeline-trigger');
+  timeline.addEventListener('pointerenter', event => {
+    if (event.pointerType !== 'mouse') return;
+    if (cardReview?.camera !== camera) openCardReview(camera, camera.fullscreen.active, { passive: true })?.revealTimeline();
+    if (cardReview?.camera === camera) scheduleCatalogueRefresh(400);
+  });
+  timeline.addEventListener('click', () => {
+    openCardReview(camera, camera.fullscreen.active)?.toggleTimeline();
+    scheduleCatalogueRefresh(400);
+  });
   camera.recording = bindLiveRecording(camera, liveTab, {
     source: () => !mount && pageActive && camera.live && !camera.archivePaused && camera.player?.recordingSource || undefined,
     includeAudio: () => byId('record-source-audio').checked,
@@ -1392,8 +1389,8 @@ function buildCard(id, name, layoutId, presentation) {
   camera.cancelMove = bindMove(camera, () => canUseNativeActions(camera));
   buttons.archive.addEventListener('click', () => {
     if (!canUseNativeActions(camera)) return;
-    if (cardReview?.camera === camera) closeCardReview();
-    else openCardReview(camera, false);
+    openCardReview(camera, false)?.toggleTimeline();
+    scheduleCatalogueRefresh(400);
   });
   buttons.previous.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) - 1]));
   buttons.next.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) + 1]));
@@ -1509,6 +1506,7 @@ function applyCatalogRows(cameras, sources, preview = false) {
       camera.features = features;
     }
     camera.buttons.archive.hidden = !inventoryAvailable || !camera.features?.recordings;
+    camera.card.querySelector('.archive-timeline-trigger').hidden = camera.buttons.archive.hidden;
     setCatalogPending(camera, preview || Boolean(membership?.length && membership.every(uncertain)));
   }
   const ids = [...available, ...[...devices.keys()].filter(id => !available.has(id))];
@@ -1537,6 +1535,7 @@ function setCatalogPending(camera, pending) {
     clearTimeout(camera.retryTimer);
     camera.retryTimer = undefined;
     camera.buttons.archive.hidden = true;
+    camera.card.querySelector('.archive-timeline-trigger').hidden = true;
   }
   updateTile(camera);
 }
@@ -1614,24 +1613,55 @@ async function refreshCatalog() {
     refreshing = false;
     if (pageActive && !document.hidden) catalogRetry = setTimeout(refreshCatalog, catalogNeedsRefresh ? 15000 : 45000);
     reconcile();
-    warmIdleCatalogue();
+    scheduleCatalogueRefresh(1800);
   }
 }
 
-function warmIdleCatalogue() {
+function scheduleCatalogueRefresh(delay) {
+  if (mount || !pageActive || document.hidden || catalogueWarmupTimer !== undefined) return;
+  catalogueWarmupTimer = setTimeout(() => {
+    catalogueWarmupTimer = undefined;
+    void warmCatalogue();
+  }, delay);
+}
+
+async function warmCatalogue() {
   if (mount || !pageActive || document.hidden || !inventoryAvailable || catalogueWarmup || archive.active) return;
   const now = performance.now();
-  const candidate = order.map(id => devices.get(id)).filter(camera => camera.features?.catalogWarmup &&
-    camera.features.addressStatus === 'ready' && camera.inView && !camera.wanted && !camera.player &&
-    now - camera.liveObservedAt < 300000 && now >= (camera.catalogWarmupAfter ?? 0) &&
-    ![...devices.values()].some(peer => samePhysical(camera, peer) && (peer.wanted || peer.player)))
-    .sort((a, b) => b.liveObservedAt - a.liveObservedAt)[0];
-  if (!candidate) return;
-  const request = catalogueWarmup = new AbortController();
-  candidate.catalogWarmupAfter = now + 120000;
-  void fetch('/api/devices/' + candidate.id + '/catalog-warmup', { method: 'POST',
-    headers: { 'X-Camera-Action': 'catalog-warmup' }, signal: AbortSignal.any([request.signal, AbortSignal.timeout(58000)]),
-  }).catch(() => {}).finally(() => { if (catalogueWarmup === request) catalogueWarmup = undefined; });
+  const showing = cardReview?.timelineVisible && cardReview.camera;
+  const cameras = [...devices.values()];
+  const eligible = camera => isDisplayed(camera) && canUseNativeActions(camera) && camera.features?.addressStatus === 'ready' &&
+    !isArchived(camera) && now >= (camera.catalogWarmupAfter ?? 0);
+  const canRefreshLive = camera => eligible(camera) && camera.features.catalogLiveTrial && camera.native && !camera.sharedNative && camera.live;
+  const live = camera => canRefreshLive(camera) && now - camera.liveSince >= 1500;
+  const idle = camera => eligible(camera) && camera.features.catalogWarmup && !camera.wanted && !camera.player &&
+    (camera === showing || now - camera.liveObservedAt < 300000) &&
+    !cameras.some(peer => samePhysical(camera, peer) && (peer.wanted || peer.player));
+  const camera = showing && (live(showing) || idle(showing)) ? showing : cameras.find(live) ?? cameras.find(idle);
+  if (!camera) {
+    const stabilizing = cameras.find(canRefreshLive);
+    if (stabilizing) scheduleCatalogueRefresh(Math.max(100, 1600 - (now - stabilizing.liveSince)));
+    return;
+  }
+  const viaLive = live(camera);
+  const action = viaLive ? 'catalog-live' : 'catalog-warmup';
+  const controller = new AbortController();
+  catalogueWarmup = { controller, camera };
+  camera.catalogWarmupAfter = now + 30000;
+  camera.review?.backgroundChanged();
+  try {
+    const headers = { 'X-Camera-Action': action };
+    const body = viaLive ? JSON.stringify({ view: camera.owner, tab: liveTab }) : undefined;
+    if (body) headers['Content-Type'] = 'application/json';
+    const response = await fetch('/api/devices/' + camera.id + '/' + action, { method: 'POST', headers, body,
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(58000)]) });
+    if (response.ok) camera.catalogWarmupAfter = performance.now() + (viaLive ? 120000 : 300000);
+  } catch { /* The catalogue panel keeps its saved data and manual refresh. */ }
+  finally {
+    catalogueWarmup = undefined;
+    camera.review?.backgroundChanged();
+    scheduleCatalogueRefresh(350);
+  }
 }
 
 const viewSettings = document.querySelector('.view-settings');
@@ -2098,7 +2128,9 @@ function syncVisibility() {
   }
   syncCameraSessions();
   if (document.hidden) {
-    catalogueWarmup?.abort();
+    catalogueWarmup?.controller.abort();
+    clearTimeout(catalogueWarmupTimer);
+    catalogueWarmupTimer = undefined;
     clearTimeout(catalogRetry);
     catalogRetry = undefined;
   } else void refreshCatalog();
@@ -2115,7 +2147,9 @@ document.addEventListener('keydown', event => {
 });
 window.addEventListener('pagehide', () => {
   pageActive = false;
-  catalogueWarmup?.abort();
+  catalogueWarmup?.controller.abort();
+  clearTimeout(catalogueWarmupTimer);
+  catalogueWarmupTimer = undefined;
   closeCardReview();
   focusRequest?.abort();
   for (const camera of devices.values()) {

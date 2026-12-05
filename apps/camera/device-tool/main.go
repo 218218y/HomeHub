@@ -452,7 +452,7 @@ func main() {
 		cancelOpening()
 		defer session.Close()
 		if req.Managed && !req.Review {
-			sessionOutput{os.Stdout}.send('R', 0, nil)
+			sessionOutput{os.Stdout}.send('R', 0, []byte(session.ArchiveDiagnosticTransport()))
 		}
 		serveSession(lifetime, session, req.Model, channel, req.Review, req.Single, req.Talk, commands, os.Stdout)
 		return

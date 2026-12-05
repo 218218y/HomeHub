@@ -43,6 +43,7 @@ export function bindDeviceSession({ worker, done }, { signal, review, keepIdle =
   let stopping = false;
   let openFailure;
   let connected = false;
+  let liveTransport;
   let archiveFault = false;
   let idleTimer;
   const readyTimer = setTimeout(() => {
@@ -70,6 +71,7 @@ export function bindDeviceSession({ worker, done }, { signal, review, keepIdle =
     if (stopping) return;
     if (kind === 'R') {
       connected = true;
+      if (bytes.length <= 32) liveTransport = bytes.toString('ascii');
       return;
     }
     if (!review) onLive?.(kind, bytes);
@@ -104,6 +106,7 @@ export function bindDeviceSession({ worker, done }, { signal, review, keepIdle =
     closed,
     stop,
     get closing() { return stopping || signal.aborted; },
+    get liveTransport() { return liveTransport; },
     async command(operation, fields, commandSignal, onData) {
       await opened.promise;
       commandSignal.throwIfAborted();

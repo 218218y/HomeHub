@@ -238,12 +238,60 @@ async function startFixture() {
     assert.deepEqual(errors, []);
     await exerciseContinuous(browser);
     await exerciseRecordingControl(browser);
+    await exerciseAutomaticCatalogue(browser);
     console.log('Shared recording time, gesture zoom, fullscreen and missing recordings passed');
   } finally {
     await browser?.close();
     await stop();
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
+async function exerciseAutomaticCatalogue(browser) {
+  const { installMockLiveTransport } = await import('../../../tests/camera-playback-fixture.mjs');
+  const context = await browser.newContext({ viewport: { width: 1080, height: 740 } });
+  try {
+    const page = await context.newPage();
+    const [live, idle] = ['c'.repeat(24), 'd'.repeat(24)];
+    const date = '2026-11-26';
+    const start = Date.parse(date + 'T09:00:00+02:00') / 1000;
+    const checks = [];
+    await installMockLiveTransport(page);
+    await page.route('**/api/cameras', route => route.fulfill({ json: { inventoryAvailable: true, go2rtcAvailable: true,
+      cameras: [live, idle].map(id => ({ id, name: id === live ? 'שידור חי' : 'מצלמה פנויה',
+        features: { direct: true, recordings: true, group: id, addressStatus: 'ready', catalogLiveTrial: id === live, catalogWarmup: true } })),
+    } }));
+    await page.route(/\/api\/devices\/([a-f0-9]{24})\/(archive|catalog-live|catalog-warmup)(?:\?|$)/, route => {
+      const url = new URL(route.request().url());
+      const [id, action] = url.pathname.split('/').slice(-2);
+      if (action === 'archive') {
+        assert.equal(url.searchParams.get('cacheOnly'), '1');
+        const hit = checks.some(read => read.id === id);
+        return route.fulfill({ json: { date: hit ? date : null, days: hit ? [date] : [], eventDays: [],
+          clips: hit ? [{ start, duration: 60 }] : [], catalogStatus: hit ? 'complete' : 'miss' } });
+      }
+      checks.push({ id, action });
+      return route.fulfill({ json: {} });
+    });
+    await page.goto(origin + '/cameras/');
+    const card = id => page.locator('.camera-card[data-id="' + id + '"]');
+    const liveCard = card(live), idleCard = card(idle);
+    await idleCard.locator('.archive-timeline-trigger').waitFor();
+    assert.deepEqual(checks, [], 'idle inventory and page load should not connect to the card');
+    await liveCard.locator('[data-action=play]').click();
+    await liveCard.locator('.video-layer video').waitFor();
+    const recordingIndex = await page.waitForResponse(response => response.url().endsWith('/catalog-live'));
+    assert.equal(recordingIndex.ok(), true);
+    assert.deepEqual(checks, [{ id: live, action: 'catalog-live' }]);
+    assert.equal(await liveCard.locator('.archive-timeline-trigger').getAttribute('aria-expanded'), 'false');
+    await liveCard.locator('.archive-timeline-trigger').hover();
+    await liveCard.locator('.day-rail-dates button').getByText('26/11').waitFor();
+    const warm = page.waitForResponse(response => response.url().endsWith('/catalog-warmup'));
+    await idleCard.locator('.archive-timeline-trigger').hover();
+    assert.equal((await warm).ok(), true);
+    await idleCard.locator('.day-rail-dates button').getByText('26/11').waitFor();
+    assert.deepEqual(checks, [{ id: live, action: 'catalog-live' }, { id: idle, action: 'catalog-warmup' }]);
+  } finally { await context.close(); }
+}
 
 async function exerciseRecordingControl(browser) {
   const { installMockLiveTransport } = await import('../../../tests/camera-playback-fixture.mjs');
@@ -569,7 +617,8 @@ async function exerciseContinuous(browser) {
     const tile = page.locator('.camera-card[data-id="' + cameraId + '"]');
     const peer = page.locator('.camera-card[data-id="' + peerId + '"]');
     const clickControl = async name => {
-      await tile.locator('.tile-screen').hover();
+      // Reveal the controls at the top of the picture, above the timeline.
+      await tile.locator('.tile-screen').hover({ position: { x: 12, y: 8 } });
       await tile.locator(`[data-action="${name}"]`).click();
     };
     for (const card of [tile, peer]) {
@@ -579,19 +628,31 @@ async function exerciseContinuous(browser) {
     const liveVideo = await tile.locator('.video-layer video').elementHandle();
     const peerVideo = await peer.locator('.video-layer video').elementHandle();
     const before = physicalLookups;
+    const liveScreen = tile.locator('.tile-screen');
+    const dock = tile.locator('.archive-overlay');
+    const trigger = tile.locator('.archive-timeline-trigger');
+    const compactHeight = (await tile.boundingBox()).height;
+    await trigger.hover();
+    await Promise.race([cacheStarted.promise, delay(8000, undefined, { ref: false }).then(() => {
+      throw new Error('Hovering the compact timeline did not request the cached catalogue.');
+    })]);
+    await dock.waitFor();
+    assert.equal((await tile.boundingBox()).height, compactHeight);
+    assert.equal(await dock.evaluate(panel => {
+      const bounds = panel.getBoundingClientRect();
+      const picture = panel.closest('.camera-card').querySelector('.tile-screen').getBoundingClientRect();
+      return bounds.left === picture.left && bounds.right === picture.right && bounds.bottom === picture.bottom;
+    }), true, 'the timeline overlays the compact picture without extending the tile');
+    releaseCatalog();
+    await dock.locator('.day-rail-track').waitFor();
+    await page.mouse.move(0, 0);
+    await dock.waitFor({ state: 'hidden' });
     const beforeFullscreen = await liveVideo.evaluate(video => video.currentTime);
     await clickControl('fullscreen');
-    await Promise.race([cacheStarted.promise, delay(8000, undefined, { ref: false }).then(() => {
-      throw new Error('Fullscreen did not request the cached catalogue.');
-    })]);
     assert.equal(await tile.locator('.video-layer video').evaluate((node, prior) => node === prior, liveVideo), true);
     await page.waitForFunction(({ video, at }) => video.currentTime > at + 0.05, { video: liveVideo, at: beforeFullscreen });
     assert.equal(cacheLookups, 1);
     assert.equal(physicalLookups, before);
-    releaseCatalog();
-    const liveScreen = tile.locator('.tile-screen');
-    const dock = tile.locator('.archive-overlay');
-    const trigger = tile.locator('.archive-timeline-trigger');
     await assertViewport(liveScreen);
     assert.equal(await dock.isVisible(), false);
     await liveScreen.hover();
@@ -691,7 +752,9 @@ async function exerciseContinuous(browser) {
       input.value = '43';
       input.dispatchEvent(new Event('input'));
     });
-    assert.equal(await dock.isVisible(), false);
+    await trigger.focus();
+    await page.keyboard.press('Escape');
+    await dock.waitFor({ state: 'hidden' });
     const archivePicture = tile.locator('.archive-screen video');
     await tile.locator('.recording-play').click();
     await page.waitForFunction(video => video.paused, await archivePicture.elementHandle());
@@ -699,6 +762,7 @@ async function exerciseContinuous(browser) {
     const fullTime = await fullPlayback.evaluate(video => video.currentTime);
     const fullRequests = media.length;
     await clickControl('fullscreen');
+    await trigger.hover();
     await dock.waitFor();
     assert.equal(await archivePicture.evaluate((video, prior) => video === prior && video.paused, fullPlayback), true);
     assert.equal(await archivePicture.evaluate(video => video.currentTime), fullTime);
@@ -709,12 +773,15 @@ async function exerciseContinuous(browser) {
     // Start in the compact card and enter fullscreen with the current player.
     await track.evaluate((input, at) => { input.value = at; input.dispatchEvent(new Event('change')); }, begin);
     await archivePicture.waitFor();
-    await tile.locator('.recording-play').click();
+    await page.waitForFunction(video => !video.paused && video.currentTime > 0, await archivePicture.elementHandle());
+    await tile.getByRole('button', { name: 'השהה', exact: true }).click();
+    await tile.getByRole('button', { name: 'נגן', exact: true }).waitFor();
     await page.waitForFunction(video => video.paused, await archivePicture.elementHandle());
     const compactPlayback = await archivePicture.elementHandle();
     const compactTime = await compactPlayback.evaluate(video => video.currentTime);
     const compactRequests = media.length;
     await clickControl('fullscreen');
+    await page.locator('.camera-card.viewer-fullscreen').waitFor();
     assert.equal(await archivePicture.evaluate((video, prior) => video === prior && video.paused, compactPlayback), true);
     assert.equal(await archivePicture.evaluate(video => video.currentTime), compactTime);
     assert.equal(media.length, compactRequests);
@@ -728,6 +795,7 @@ async function exerciseContinuous(browser) {
     assert.equal(await page.locator('#camera-archive').evaluate(dialog => dialog.open), false);
 
     await clickControl('fullscreen');
+    await trigger.hover();
     await tile.locator('.camera-archive-browse').click();
     const dialog = page.locator('#camera-archive');
     await dialog.locator('.archive-newer:enabled').click();
@@ -796,6 +864,7 @@ async function exerciseContinuous(browser) {
     await page.keyboard.press('Escape');
     await page.locator('.camera-card.viewer-fullscreen').waitFor({ state: 'detached' });
     await tile.locator('.archive-screen video').waitFor();
+    await trigger.hover();
     await tile.locator('.camera-archive-return').click();
     await tile.locator('.video-layer video').waitFor();
     assert.deepEqual(errors, []);

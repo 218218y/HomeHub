@@ -113,6 +113,8 @@ test('native catalog and device operations survive a stopped engine and refuse a
   delete env.CAMERA_LIVE_RECORDING_IDS;
   delete env.CAMERA_ARCHIVE_RECORDING_IDS;
   delete env.CAMERA_GO2RTC_RECORDING_IDS;
+  delete env.CAMERA_CATALOG_IDLE_IDS;
+  delete env.CAMERA_CATALOG_LIVE_IDS;
   const child = spawn(process.execPath, ['--import', pathToFileURL(hook).href, fileURLToPath(new URL('../server.mjs', import.meta.url))], {
     env: { ...env, CAMERA_DATA_DIR: data, CAMERA_HUB_PORT: String(cameraPort), CAMERA_GO2RTC_PORT: String(enginePort),
       CAMERA_ARCHIVE_BROKER_PORT: String(brokerPort), CAMERA_LIVE_RECORDING_DIRECTORY: join(data, 'recordings'),
@@ -143,6 +145,8 @@ test('native catalog and device operations survive a stopped engine and refuse a
   assert.equal(native.features.direct, true);
   assert.equal(native.features.liveRecording, true);
   assert.equal(native.features.archiveRecording, true);
+  assert.equal(native.features.catalogWarmup, true);
+  assert.equal(native.features.catalogLiveTrial, true);
   assert.equal(native.features.go2rtcRecording, undefined);
   assert.equal(online.cameras[1].features?.liveRecording, undefined);
   assert.equal(online.cameras[1].features?.archiveRecording, undefined);

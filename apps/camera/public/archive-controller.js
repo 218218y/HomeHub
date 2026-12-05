@@ -302,7 +302,7 @@ export function archiveController(workspace, {
 
   function catalogMessage(displayed) {
     if (displayed.refreshing) return 'רשימת ההקלטות מתעדכנת…';
-    if (displayed.catalogStatus === 'miss') return 'יש לטעון את רשימת ההקלטות מהכרטיס.';
+    if (displayed.catalogStatus === 'miss') return 'רשימת ההקלטות עדיין אינה זמינה.';
     return catalogNotice(displayed) || (!displayed.clips.length ? 'אין הקלטות זמינות ביום שנבחר.' : '');
   }
 
