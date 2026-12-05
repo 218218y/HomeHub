@@ -56,7 +56,7 @@ let modulePromise;
 let moduleAttempt = 0;
 let archiveGroup;
 let archiveLiveId;
-let fullscreenReview;
+let cardReview;
 let hiddenTimer;
 let backgroundPaused = false;
 let catalogOrder = [];
@@ -130,7 +130,7 @@ function isSuspended(camera) {
     archiveOwner: camera.id === archiveLiveId,
     archived: isArchived(camera),
     conflictingDevice: Boolean(solo && camera !== solo && usesNative(solo) && !usesShared(solo) && samePhysical(camera, solo)),
-    policy: preferences.policy, background: backgroundPaused, reviewing: archiveGroup !== undefined && !fullscreenReview?.claimed,
+    policy: preferences.policy, background: backgroundPaused, reviewing: archiveGroup !== undefined && !cardReview?.claimed,
     otherControl: Boolean(focusId && solo && camera !== solo),
   });
 }
@@ -305,7 +305,7 @@ function updateTile(camera) {
   buttons.talk.hidden = !showTalk;
   buttons.talk.disabled = !(showTalk && camera.native && live);
   if (buttons.talk.disabled) camera.talk.stop();
-  const hasSound = !fullscreenReview?.claimed && (talkSoundId ?? soundId) === camera.id;
+  const hasSound = !cardReview?.claimed && (talkSoundId ?? soundId) === camera.id;
   icon(buttons.sound, hasSound ? 'volume' : 'mute');
   label(buttons.sound, hasSound ? 'השתק' : 'הפעל שמע', name);
   buttons.sound.disabled = camera.catalogPending ? soundId !== camera.id : !live || talkSoundId !== undefined;
@@ -342,7 +342,7 @@ function canUseNativeActions(camera) {
 function updateToolbar() {
   const all = Array.from(devices.values());
   byId('start-all').disabled = !all.some(camera => !camera.wanted && engineChoice(camera).available);
-  byId('stop-all').disabled = !all.some(camera => camera.wanted);
+  byId('stop-all').disabled = !cardReview?.engaged && !all.some(camera => camera.wanted);
   byId('refresh').disabled = refreshing;
   byId('reorder').disabled = !all.some(camera => !camera.catalogPending) || !!focusId;
   const index = order.indexOf(focusId);
@@ -894,7 +894,8 @@ function setFocus(id) {
   byId('reorder-hint').hidden = !editing || !!id;
   grid.classList.toggle('is-focused', !!id);
   for (const camera of devices.values()) camera.card.hidden = Boolean(id && camera.id !== id);
-  syncFullscreenReview();
+  if (id && cardReview && cardReview.camera.id !== id) closeCardReview();
+  syncCardReviewFullscreen();
   syncPresentation();
   if (id) {
     byId('leave-focus').focus({ preventScroll: true });
@@ -929,29 +930,36 @@ function syncPresentation() {
   syncCameraSessions();
 }
 
-function endFullscreenReview() {
-  const review = fullscreenReview;
+function closeCardReview() {
+  const review = cardReview;
   if (!review) return;
-  fullscreenReview = undefined;
+  cardReview = undefined;
   review.close();
 }
 
-function syncFullscreenReview() {
-  const camera = devices.get(fullscreenId);
-  if (fullscreenReview?.camera === camera) return;
-  endFullscreenReview();
+function openCardReview(camera, fullscreen) {
   if (!pageActive || !camera?.features?.recordings || !canUseNativeActions(camera) || archive.active) return;
-  // Attach one reusable timeline without replacing the live video element.
-  fullscreenReview = camera.review ??= bindFullscreenReview(camera);
-  fullscreenReview.open();
+  if (cardReview?.camera !== camera) {
+    closeCardReview();
+    cardReview = camera.review ??= bindCardReview(camera);
+    cardReview.open(fullscreen);
+  } else cardReview.setFullscreen(fullscreen);
 }
 
-function bindFullscreenReview(camera) {
+function syncCardReviewFullscreen() {
+  const camera = devices.get(fullscreenId);
+  if (camera) openCardReview(camera, true);
+  else cardReview?.setFullscreen(false);
+}
+
+function bindCardReview(camera) {
   const fragment = byId('camera-archive-template').content.cloneNode(true);
   const surface = fragment.querySelector('.archive-screen');
   const dock = fragment.querySelector('.archive-overlay');
   const trigger = fragment.querySelector('.archive-timeline-trigger');
   const current = dock.querySelector('.camera-archive-mode');
+  const close = dock.querySelector('.camera-archive-close');
+  const browse = dock.querySelector('.camera-archive-browse');
   const load = dock.querySelector('.camera-archive-load');
   const live = dock.querySelector('.camera-archive-return');
   const catalogInfo = dock.querySelector('.camera-archive-catalog-info');
@@ -1012,6 +1020,7 @@ function bindFullscreenReview(camera) {
       restoreLive();
     },
   });
+  camera.buttons.archive.setAttribute('aria-controls', dock.id);
 
   function updateControls() {
     live.hidden = phase === 'live';
@@ -1020,12 +1029,15 @@ function bindFullscreenReview(camera) {
     load.hidden = phase !== 'catalog' && phase !== 'live';
     load.disabled = phase === 'catalog';
     load.querySelector('span').textContent = !catalog || catalog.catalogStatus === 'miss' ? 'טען הקלטות' : 'רענן הקלטות';
+    browse.hidden = phase !== 'live' || controller.presentation.fullscreen;
+    close.hidden = controller.presentation.fullscreen;
   }
 
   function setPhase(value) {
     phase = value;
     updateControls();
     updateLive();
+    updateToolbar();
   }
 
   async function cache(date, quiet = false) {
@@ -1123,23 +1135,39 @@ function bindFullscreenReview(camera) {
   });
   load.addEventListener('click', loadRecordings);
   live.addEventListener('click', () => returnLive(true));
+  close.addEventListener('click', () => {
+    closeCardReview();
+    camera.buttons.archive.focus({ preventScroll: true });
+  });
+  browse.addEventListener('click', () => {
+    closeCardReview();
+    void archive.open(camera, () => canUseNativeActions(camera) && devices.get(camera.id) === camera);
+  });
+
+  function setFullscreen(full) {
+    controller.presentation.setFullscreen(full);
+    updateControls();
+  }
 
   return {
-    camera, get claimed() { return ownerGroup !== undefined; }, updateLive,
+    camera, get claimed() { return ownerGroup !== undefined; }, get engaged() { return phase !== 'live'; }, updateLive, setFullscreen,
     checkCache() {
       if (!cacheOperation && Date.now() - (Date.parse(catalog?.checkedAt) || 0) >= 60000) void cache(selectedDay, true);
     },
-    open() {
+    open(full) {
       opened = true;
       dock.hidden = false;
-      setPhase('live');
+      camera.buttons.archive.setAttribute('aria-expanded', 'true');
       controller.setCamera(camera);
+      setFullscreen(full);
       controller.presentation.open();
+      setPhase('live');
       clockTimer = setInterval(updateClock, 1000);
       void cache();
     },
     close() {
       opened = false;
+      camera.buttons.archive.setAttribute('aria-expanded', 'false');
       liveRefresh?.abort();
       liveRefresh = undefined;
       cacheOperation = selectedDay = catalog = today = undefined;
@@ -1289,8 +1317,8 @@ function buildCard(id, name, layoutId, presentation) {
   camera.fullscreen = bindFullscreen(card, buttons.fullscreen, active => {
     fullscreenId = active ? id : undefined;
     if (!pageActive) return;
-    if (active && !camera.wanted) setWanted(camera, true);
-    syncFullscreenReview();
+    if (active && !camera.wanted && !camera.review?.engaged) setWanted(camera, true);
+    syncCardReviewFullscreen();
     syncPresentation();
   });
   buttons.edit.addEventListener('click', () => editPresentation(camera));
@@ -1364,8 +1392,8 @@ function buildCard(id, name, layoutId, presentation) {
   camera.cancelMove = bindMove(camera, () => canUseNativeActions(camera));
   buttons.archive.addEventListener('click', () => {
     if (!canUseNativeActions(camera)) return;
-    if (camera.card.classList.contains('is-expanded')) return;
-    void archive.open(camera, () => canUseNativeActions(camera) && devices.get(id) === camera);
+    if (cardReview?.camera === camera) closeCardReview();
+    else openCardReview(camera, false);
   });
   buttons.previous.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) - 1]));
   buttons.next.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) + 1]));
@@ -1455,7 +1483,7 @@ function applyCatalogRows(cameras, sources, preview = false) {
     if (editedCamera === camera && cameraEdit.open) cameraEdit.close();
     clearTimeout(camera.retryTimer);
     clearPlayback(camera);
-    if (fullscreenReview?.camera === camera) endFullscreenReview();
+    if (cardReview?.camera === camera) closeCardReview();
     void camera.fullscreen.close(false);
     camera.card.remove();
     devices.delete(id);
@@ -1476,7 +1504,10 @@ function applyCatalogRows(cameras, sources, preview = false) {
     camera.membership = membership;
     camera.go2rtcAvailable = go2rtcAvailable;
     camera.go2rtcConfigured = go2rtcConfigured;
-    if (inventoryAvailable) camera.features = features;
+    if (inventoryAvailable) {
+      if (cardReview?.camera === camera && (!features?.recordings || camera.features?.group !== features.group)) closeCardReview();
+      camera.features = features;
+    }
     camera.buttons.archive.hidden = !inventoryAvailable || !camera.features?.recordings;
     setCatalogPending(camera, preview || Boolean(membership?.length && membership.every(uncertain)));
   }
@@ -1496,7 +1527,7 @@ function setCatalogPending(camera, pending) {
     camera.cancelMove();
     camera.talk.stop();
     archive.closeCamera(camera);
-    if (fullscreenReview?.camera === camera) endFullscreenReview();
+    if (cardReview?.camera === camera) closeCardReview();
     camera.controlOpening?.abort();
     void releaseControl(camera);
   }
@@ -1559,7 +1590,7 @@ async function refreshCatalog() {
         camera.retryTimer = undefined;
       }
     }
-    syncFullscreenReview();
+    syncCardReviewFullscreen();
     syncPresentation();
     status.textContent = presentationIssue === 'presentationInvalid' ? 'חלק מהגדרות שמות המצלמות והחדרים פגומות. הקובץ המקורי נשמר.'
       : presentationIssue === 'presentationUnreadable' ? 'קובץ שמות המצלמות והחדרים אינו נגיש.'
@@ -1794,7 +1825,6 @@ if (!mount && accountDialog) {
   }
 }
 function positionSettings() {
-  if (!viewSettings.open) return;
   const anchor = viewSummary.getBoundingClientRect();
   const gutter = 12;
   const width = Math.min(320, innerWidth - gutter * 2);
@@ -1803,10 +1833,19 @@ function positionSettings() {
   viewOptions.style.top = top + 'px';
   viewOptions.style.width = width + 'px';
   viewOptions.style.maxHeight = Math.max(0, innerHeight - top - gutter) + 'px';
+  viewOptions.dataset.positioned = '';
 }
-viewSettings.addEventListener('toggle', positionSettings);
-window.addEventListener('resize', positionSettings);
-window.addEventListener('scroll', positionSettings, { passive: true });
+// The summary's default action opens details after click dispatch. Set the
+// geometry in that same task, before the first paint of the open panel.
+viewSummary.addEventListener('click', () => { if (!viewSettings.open) positionSettings(); });
+function updateSettingsPosition() {
+  if (viewSettings.open) positionSettings();
+  else delete viewOptions.dataset.positioned;
+}
+viewSettings.addEventListener('toggle', updateSettingsPosition);
+window.addEventListener('resize', updateSettingsPosition);
+window.addEventListener('scroll', updateSettingsPosition, { passive: true });
+updateSettingsPosition();
 document.addEventListener('pointerdown', event => {
   if (viewSettings.open && !viewSettings.contains(event.target)) viewSettings.open = false;
 });
@@ -2027,6 +2066,7 @@ byId('start-all').addEventListener('click', () => {
 });
 byId('stop-all').addEventListener('click', () => {
   focusRequest?.abort();
+  closeCardReview();
   for (const camera of devices.values()) {
     camera.focusAutoplay = false;
     setWanted(camera, false);
@@ -2065,7 +2105,7 @@ function syncVisibility() {
 }
 document.addEventListener('visibilitychange', syncVisibility);
 window.addEventListener('focus', () => {
-  fullscreenReview?.checkCache();
+  cardReview?.checkCache();
   for (const camera of devices.values()) {
     if (isDisplayed(camera) && !camera.archivePaused) camera.player?.resume?.();
   }
@@ -2076,7 +2116,7 @@ document.addEventListener('keydown', event => {
 window.addEventListener('pagehide', () => {
   pageActive = false;
   catalogueWarmup?.abort();
-  endFullscreenReview();
+  closeCardReview();
   focusRequest?.abort();
   for (const camera of devices.values()) {
     void camera.fullscreen.close(false);
@@ -2103,7 +2143,7 @@ window.addEventListener('pageshow', event => {
   pageActive = true;
   if (event.persisted) {
     for (const camera of devices.values()) camera.recording.resume();
-    syncFullscreenReview();
+    syncCardReviewFullscreen();
     syncVisibility();
   }
 });

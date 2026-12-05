@@ -429,6 +429,18 @@ async function exerciseContinuous(browser) {
 
   try {
     await page.goto(origin + '/cameras/');
+    const firstMenuOpen = await page.locator('.view-settings summary').evaluate(summary => {
+      const panel = summary.nextElementSibling;
+      const anchor = summary.getBoundingClientRect();
+      summary.click();
+      const first = panel.getBoundingClientRect();
+      const width = Math.min(320, innerWidth - 24);
+      return { actual: [first.left, first.top, first.width, getComputedStyle(panel).visibility],
+        expected: [Math.max(12, Math.min(anchor.left, innerWidth - width - 12)),
+          Math.min(anchor.bottom + 8, Math.max(12, innerHeight - 140)), width, 'visible'] };
+    });
+    assert.deepEqual(firstMenuOpen.actual, firstMenuOpen.expected, 'the first open is positioned in the click task');
+    await page.keyboard.press('Escape');
     const scrub = await page.evaluate(async at => {
       const { archiveExport } = await import('/assets/archive-export.js');
       const root = document.querySelector('#camera-archive .archive-playback').cloneNode(true);
@@ -680,6 +692,34 @@ async function exerciseContinuous(browser) {
       input.dispatchEvent(new Event('input'));
     });
     assert.equal(await dock.isVisible(), false);
+    const archivePicture = tile.locator('.archive-screen video');
+    await tile.locator('.recording-play').click();
+    await page.waitForFunction(video => video.paused, await archivePicture.elementHandle());
+    const fullPlayback = await archivePicture.elementHandle();
+    const fullTime = await fullPlayback.evaluate(video => video.currentTime);
+    const fullRequests = media.length;
+    await clickControl('fullscreen');
+    await dock.waitFor();
+    assert.equal(await archivePicture.evaluate((video, prior) => video === prior && video.paused, fullPlayback), true);
+    assert.equal(await archivePicture.evaluate(video => video.currentTime), fullTime);
+    assert.equal(media.length, fullRequests);
+    await tile.locator('.camera-archive-return').click();
+    await tile.locator('.camera-archive-mode').getByText('חי', { exact: true }).waitFor();
+
+    // Start in the compact card and enter fullscreen with the current player.
+    await track.evaluate((input, at) => { input.value = at; input.dispatchEvent(new Event('change')); }, begin);
+    await archivePicture.waitFor();
+    await tile.locator('.recording-play').click();
+    await page.waitForFunction(video => video.paused, await archivePicture.elementHandle());
+    const compactPlayback = await archivePicture.elementHandle();
+    const compactTime = await compactPlayback.evaluate(video => video.currentTime);
+    const compactRequests = media.length;
+    await clickControl('fullscreen');
+    assert.equal(await archivePicture.evaluate((video, prior) => video === prior && video.paused, compactPlayback), true);
+    assert.equal(await archivePicture.evaluate(video => video.currentTime), compactTime);
+    assert.equal(media.length, compactRequests);
+    await tile.locator('.recording-play').click();
+    await page.waitForFunction(({ video, at }) => !video.paused && video.currentTime > at, { video: compactPlayback, at: compactTime });
     await trigger.click();
     await tile.locator('.camera-archive-return').click();
     await tile.locator('.camera-archive-mode').getByText('חי', { exact: true }).waitFor();
@@ -688,7 +728,7 @@ async function exerciseContinuous(browser) {
     assert.equal(await page.locator('#camera-archive').evaluate(dialog => dialog.open), false);
 
     await clickControl('fullscreen');
-    await clickControl('archive');
+    await tile.locator('.camera-archive-browse').click();
     const dialog = page.locator('#camera-archive');
     await dialog.locator('.archive-newer:enabled').click();
     await dialog.locator('.archive-list button').nth(2).waitFor();
@@ -755,6 +795,8 @@ async function exerciseContinuous(browser) {
     await dock.waitFor({ state: 'hidden' });
     await page.keyboard.press('Escape');
     await page.locator('.camera-card.viewer-fullscreen').waitFor({ state: 'detached' });
+    await tile.locator('.archive-screen video').waitFor();
+    await tile.locator('.camera-archive-return').click();
     await tile.locator('.video-layer video').waitFor();
     assert.deepEqual(errors, []);
   } finally {

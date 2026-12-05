@@ -149,8 +149,18 @@ uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
   await page.getByText('21.3°C', { exact: true }).waitFor();
   await externalState({ temperature: 24 });
   await page.getByText('24.0°C', { exact: true }).waitFor();
-  await externalPM(19);
-  await page.waitForFunction(() => document.querySelector('.gauge strong')?.textContent === '19', { }, { timeout: 15000 });
+  for (const [value, quality, label] of [[20, 'good', 'טובה'], [21, 'moderate', 'בינונית'],
+    [55, 'moderate', 'בינונית'], [56, 'poor', 'ירודה'], [600, 'poor', 'ירודה']]) {
+    await externalPM(value);
+    const reading = page.locator(`.air[data-air-quality="${quality}"]`);
+    await reading.locator('.gauge strong').getByText(String(value), { exact: true }).waitFor({ timeout: 15000 });
+    assert.equal(await reading.locator('.air-quality-label').textContent(), 'איכות אוויר ' + label);
+    assert.equal(await reading.locator('[data-band="' + quality + '"]').evaluate(segment => {
+      const tone = getComputedStyle(segment).stroke;
+      return tone === getComputedStyle(segment.closest('.air').querySelector('.gauge strong')).color &&
+        [...segment.parentElement.children].filter(item => getComputedStyle(item).stroke === tone).length === 1;
+    }), true);
+  }
   await externalPM(8);
   await page.waitForFunction(() => document.querySelector('.gauge strong')?.textContent === '8', { }, { timeout: 15000 });
   const range = page.getByRole('slider', { name: 'עוצמה מועדפת' });
