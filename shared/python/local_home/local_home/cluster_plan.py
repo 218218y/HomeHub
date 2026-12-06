@@ -2,12 +2,13 @@
 
 import json
 import sys
+from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from itertools import combinations
 from math import isfinite
 from uuid import UUID
 
-from .scheduler import RETRY_WINDOW, START_GRACE, next_occurrence, overlapping
+from .scheduler import RETRY_WINDOW, START_GRACE, next_occurrence
 
 
 def _uuid(value):
@@ -57,6 +58,39 @@ def _schedule(item, devices, normalize):
     return normalize(local, [devices[target] for target in targets]), skip
 
 
+def _group_occurrences(events, actions_conflict):
+    minutes = defaultdict(list)
+    for event in events:
+        if not event["skipped"]:
+            minutes[event["deviceId"], event["occurrenceUtc"][:16]].append(event)
+
+    conflicts, operations = [], []
+    blocked = set()
+    for (device, minute), entries in minutes.items():
+        if any(actions_conflict(left["action"], right["action"]) for left, right in combinations(entries, 2)):
+            conflicts.append({"deviceId": device, "minuteUtc": minute + ":00Z",
+                              "scheduleIds": sorted({event["scheduleId"] for event in entries})})
+            blocked.add((device, minute))
+            continue
+        by_instant = defaultdict(list)
+        for event in entries:
+            by_instant[event["occurrenceUtc"]].append(event)
+        for stamp, same_time in by_instant.items():
+            action = {}
+            for event in same_time:
+                action.update(event["action"])
+            operations.append({
+                "deviceId": device, "occurrenceUtc": stamp, "action": action,
+                "dispatchDeadlineUtc": same_time[0]["dispatchDeadlineUtc"],
+                "startGraceSeconds": min(event["startGraceSeconds"] for event in same_time),
+                "members": [{key: event[key] for key in ("scheduleId", "edge", "definitionRevision", "profileId", "profileRevision")}
+                            for event in same_time],
+            })
+    eligible = [event for event in events if event["skipped"] or (event["deviceId"], event["occurrenceUtc"][:16]) not in blocked]
+    operations.sort(key=lambda operation: (operation["occurrenceUtc"], operation["deviceId"]))
+    return conflicts, eligible, operations
+
+
 def compile_plan(request, adapter, *, normalize, actions_conflict, is_shutdown, parse_profile=None):
     definitions = request["definitions"]
     if definitions["adapter"] != adapter:
@@ -83,14 +117,6 @@ def compile_plan(request, adapter, *, normalize, actions_conflict, is_shutdown, 
         if len(rules) > 512:
             raise ValueError("Plan exceeded the lab schedule limit")
 
-    # Use the application's normal conflict predicate on the same normalized rules.
-    relevant = [(identity, rule) for identity, _, rule, _ in rules if next_occurrence(rule, after)]
-    conflicts = [[first_id, second_id] for (first_id, first), (second_id, second) in combinations(relevant, 2)
-                 if overlapping(first, second, actions_conflict)]
-    if conflicts:
-        return {"adapter": adapter, "definitionCursor": definitions["cursor"], "catalogCursor": request["catalog"]["cursor"],
-                "conflicts": conflicts, "occurrences": []}
-
     occurrences = []
     for schedule_id, row, rule, skip in rules:
         event = next_occurrence(rule, after)
@@ -109,8 +135,9 @@ def compile_plan(request, adapter, *, normalize, actions_conflict, is_shutdown, 
                     raise ValueError("Plan exceeded the lab occurrence limit")
             event = next_occurrence(rule, stamp)
     occurrences.sort(key=lambda item: (item["occurrenceUtc"], item["deviceId"], item["scheduleId"], item["edge"]))
+    conflicts, eligible, operations = _group_occurrences(occurrences, actions_conflict)
     return {"adapter": adapter, "definitionCursor": definitions["cursor"], "catalogCursor": request["catalog"]["cursor"],
-            "conflicts": [], "occurrences": occurrences}
+            "conflicts": conflicts, "occurrences": eligible, "operations": operations}
 
 
 def plan_from_stdin(plan):

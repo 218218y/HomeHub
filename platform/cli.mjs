@@ -19,17 +19,17 @@ const exec = promisify(execFile);
 const [command, ...args] = process.argv.slice(2);
 const expectedLegacyNames = 'Camera Hub|Dreame(?: Web Control)?|Tadiran|Home Lighting|Switcher';
 
-async function backupPassphrase() {
-  if (process.stdin.isTTY) throw new Error('Use Manage.cmd to enter the backup passphrase securely');
+async function operatorSecret(minimum, maximum = 1024) {
+  if (process.stdin.isTTY) throw new Error('Use Manage.cmd to enter the credential securely');
   const chunks = [];
   let size = 0;
   try {
     for await (const chunk of process.stdin) {
       chunks.push(chunk);
       size += chunk.length;
-      if (size > 1024) throw new Error('Backup passphrase is too long');
+      if (size > maximum) throw new Error('Credential is too long');
     }
-    if (size < 16) throw new Error('The backup passphrase must contain at least 16 UTF-8 bytes');
+    if (size < minimum) throw new Error(`The credential must contain at least ${minimum} UTF-8 bytes`);
     return Buffer.concat(chunks);
   } finally { for (const chunk of chunks) chunk.fill(0); }
 }
@@ -96,7 +96,8 @@ async function doctor() {
       listeners: rows.filter(row => [ports.go2rtc, ports.rtsp, ports.webrtc].includes(row.port))
         .map(row => ({ port: row.port, transport: row.protocol, loopback: row.loopback, processId: row.pid })),
     },
-    startup, ffprobe, platform: await release(runtime, 'platform').then(() => 'verified', () =>
+    startup, ffprobe, cluster: live?.cluster ? { mode: live.cluster.mode, state: live.cluster.state, lastSync: live.cluster.lastSync } : null,
+    platform: await release(runtime, 'platform').then(() => 'verified', () =>
       process.env.HOMEHUB_REGISTRY ? 'source' : 'invalid'),
     backups: await fs.readdir(join(data, 'backups')).then(entries => entries.filter(name => /^[a-f0-9]{32}$/.test(name)).length, () => 0),
     dataWritable: await fs.access(data, constants.W_OK).then(() => true, () => false),
@@ -120,7 +121,7 @@ try {
     output = { version: value.version, buildId: value.buildId };
   } else if (command === 'backup-export' || command === 'backup-import') {
     if (args.length !== (command === 'backup-export' ? 2 : 1)) throw new Error('Invalid backup command arguments');
-    const passphrase = await backupPassphrase();
+    const passphrase = await operatorSecret(16);
     try {
       output = await manageBackups(backups => command === 'backup-export'
         ? backups.export(...args, passphrase) : backups.import(args[0], passphrase));
@@ -128,6 +129,16 @@ try {
       if (error.code === 'ENOENT') throw new Error('The backup or destination path is unavailable');
       throw error;
     } finally { passphrase.fill(0); }
+  } else if (command === 'cluster-pair') {
+    if (args.length !== 1) throw new Error('Use Manage.cmd cluster-pair EMAIL');
+    const password = await operatorSecret(1);
+    try { output = await rpc(pipe, await token(), command, [...args, password.toString('utf8')], 90000); }
+    finally { password.fill(0); }
+  } else if (command === 'cluster-owner') {
+    const { manageOwner } = await import('./cluster/owner.mts');
+    const input = await operatorSecret(1, 8192);
+    try { output = await manageOwner(args, JSON.parse(input.toString('utf8'))); }
+    finally { input.fill(0); }
   } else {
     const secret = await token();
     if (command === 'wait' || command === 'wait-hub' || command === 'wait-exit') {

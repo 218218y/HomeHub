@@ -19,14 +19,14 @@ export function projectOrigin(value: unknown): string {
 
 const jwtPattern = /^([\w-]+)\.([\w-]+)\.([\w-]+)$/;
 
-function tokenClaims(token: string): Record<string, unknown> | null {
+export function tokenClaims(token: string): Record<string, unknown> | null {
   const encoded = jwtPattern.exec(token)?.[2];
   if (!encoded) return null;
   try { return jsonObject(JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'))); }
   catch { return null; }
 }
 
-function clientKey(value: unknown): string {
+export function clientKey(value: unknown): string {
   if (typeof value === 'string' && value.length <= 4096) {
     if (/^sb_publishable_[\w-]+$/.test(value)) return value;
     if (tokenClaims(value)?.role === 'anon') return value;
@@ -48,13 +48,13 @@ export function pairingProof(value: unknown): PairingProof {
   return { nodeId, publicKey, code };
 }
 
-async function boundedJson(response: Response): Promise<unknown> {
+export async function boundedJson(response: Response, limit = 384 * 1024): Promise<unknown> {
   if (!response.body) throw new Error('Missing cluster response');
   const chunks: Uint8Array[] = [];
   let size = 0;
   for await (const chunk of response.body) {
     size += chunk.byteLength;
-    if (size > 384 * 1024) throw new Error('Cluster response exceeded its size limit');
+    if (size > limit) throw new Error('Cluster response exceeded its size limit');
     chunks.push(chunk);
   }
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -81,14 +81,14 @@ export class ControlPlane {
     });
   }
 
-  async #rpc(name: string, parameters: Record<string, unknown>, expectJson = false): Promise<unknown> {
+  async #rpc(name: string, parameters: Record<string, unknown>, expectJson = false, limit?: number): Promise<unknown> {
     const response = await fetch(`${this.origin}/rest/v1/rpc/homehub_${name}`, {
       method: 'POST', headers: this.#headers, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
       body: JSON.stringify({ p_home: this.home, p_protocol: protocol, ...parameters }),
     });
-    if (response.ok && expectJson) return boundedJson(response);
+    if (response.ok && expectJson) return boundedJson(response, limit);
     await response.body?.cancel();
-    if (!response.ok) throw new Error(`Cluster RPC failed (${response.status})`);
+    if (!response.ok) throw Object.assign(new Error(`Cluster RPC failed (${response.status})`), { status: response.status });
   }
 
   async pair(proof: PairingProof) {
@@ -146,5 +146,10 @@ export class ControlPlane {
     return this.#rpc('definitions_mutate', {
       p_adapter: mutation.adapter, p_mutation: mutation.mutationId, p_expected: mutation.expectedRevision, p_changes: mutation.changes,
     }, true);
+  }
+
+  readShadow(nodeId: string, known: { catalog: number; climate: number; lighting: number } | null) {
+    if (!isUuid(nodeId)) throw new Error('Invalid cluster node ID');
+    return this.#rpc('shadow_snapshot', { p_node: nodeId, p_known: known }, true, 768 * 1024);
   }
 }

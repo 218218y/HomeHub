@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import json
 import logging
 import msvcrt
 import os
@@ -15,6 +16,8 @@ import win32service
 import win32serviceutil
 
 from backend.app import create_app
+from backend.device_observation import observe
+from backend.lan import ERRORS
 
 PORT = 38733
 FRONTEND = Path(__file__).resolve().parent / "dist" / "web"
@@ -78,7 +81,17 @@ def main():
     parser.add_argument("--port", type=int, default=PORT)
     parser.add_argument("--data", type=Path, default=Path(os.environ["LOCALAPPDATA"]) / "TadiranSmartClimate")
     parser.add_argument("--backup-to", type=Path, help="Write an integrity-checked snapshot of the database and exit")
+    parser.add_argument("--homehub-observe", nargs=2, metavar=("DEVICE_ID", "ADDRESS"), help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.homehub_observe:
+        if args.backup_to:
+            parser.error("Device observation must run by itself")
+        identity, address = args.homehub_observe
+        try:
+            print(json.dumps(asyncio.run(observe(address, identity))))
+        except ERRORS:
+            parser.exit(2, "Climate identity or readback was not verified.\n")
+        return
     if args.backup_to:
         source = args.data / "climate.sqlite3"
         backup_database(source, args.backup_to)

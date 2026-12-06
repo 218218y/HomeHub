@@ -47,3 +47,19 @@ class LightingPlanTests(unittest.TestCase):
         self.data["definitions"]["items"] = [self.rule]
         with self.assertRaisesRegex(ValueError, "profile is missing"):
             plan(self.data)
+
+    def test_compatible_profile_and_direct_action_keep_their_independent_revisions(self):
+        other = {**self.rule, "id": str(uuid4()), "revision": 2, "value": {**self.rule["value"],
+            "profile": None, "action": {"main_power": True, "ambient_brightness": 20}}}
+        self.data["definitions"]["items"].append(other)
+        result = plan(self.data)
+        self.assertEqual(result["conflicts"], [])
+        proposed, = result["operations"]
+        self.assertEqual(proposed["action"], {"main_power": True, "main_brightness": 35, "ambient_brightness": 20})
+        members = {event["scheduleId"]: event for event in proposed["members"]}
+        self.assertEqual(members[other["id"]]["definitionRevision"], 2)
+        self.assertEqual(members[self.schedule_id]["profileRevision"], 3)
+        other["value"]["action"]["main_brightness"] = 40
+        result = plan(self.data)
+        self.assertEqual(result["operations"], [])
+        self.assertEqual(result["conflicts"][0]["deviceId"], self.device)

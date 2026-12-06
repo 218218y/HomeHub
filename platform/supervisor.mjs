@@ -29,9 +29,13 @@ import { RestoreCoordinator } from './restore-coordinator.mts';
 import { TransactionManager } from './transaction-manager.mts';
 import { event, eventJournal, events } from './events.mjs';
 import { beginTransaction, endTransaction, init, metadata, readTransaction, state, token } from './state.mts';
+import { ShadowAgent, shadowConfiguration } from './cluster/agent.mts';
+import { observationAddress, observeDevice } from './cluster/device-observation.mts';
+import { isUuid } from './cluster/control-plane.mts';
 
 const registry = await loadRegistry();
 const ids = Object.keys(registry.apps);
+const agent = new ShadowAgent(stateDir);
 const platformBuildId = basename(runtime);
 let trial = process.env.HOMEHUB_PLATFORM_TRIAL === platformBuildId;
 const trialChecks = new Map();
@@ -127,7 +131,7 @@ async function inspect(id, rows) {
     pointerMatches: Boolean(current && sameVersion(group?.active, current.active)),
     recoveryReason: restoreState.holds(id) ? 'restoreRecoveryRequired' : transactions.blocksRuntime(id) ? 'versionRecoveryRequired' : null });
   return { current, group, desired, processId, health: { ...health, inMaintenance },
-    target: health.routable && registry.apps[id].gateway !== false && group?.release.gatewayPath === 1 &&
+    target: !agent.shadow && health.routable && registry.apps[id].gateway !== false && group?.release.gatewayPath === 1 &&
       !coordinator.closing ? local(registry.ports[id]) : null };
 }
 
@@ -150,6 +154,7 @@ async function describe(id, rows) {
 async function status() {
   const rows = await listeners().catch(() => null);
   return { apiVersion: 1, platformBuildId, supervisorProcessId: process.pid, platformTrial: trial, lan: lan.status(), automaticBackup: backupScheduler,
+    cluster: agent.status(),
     restoreRecovery: restoreState.report, restoreResumeFailures: restoreState.resumeFailures, versionRecovery: transactions.report,
     operationJournal: maintenance?.status() ?? 'journalUnavailable', operationClock: 1, eventJournal: eventJournal.report,
     apps: await Promise.all(ids.map(id => describe(id, rows))) };
@@ -164,6 +169,7 @@ async function support() {
     automaticBackup: { status: backupScheduler.status },
     restoreRecovery: system.restoreRecovery, restoreResumeFailures: system.restoreResumeFailures, versionRecovery: system.versionRecovery,
     operationJournal: system.operationJournal, eventJournal: system.eventJournal,
+    cluster: { mode: system.cluster.mode, state: system.cluster.state, lastSync: system.cluster.lastSync },
     lan: { enabled: system.lan.enabled, listening: system.lan.listening, error: system.lan.error },
     processes: await processEvents(),
     faults: (await faults().catch(() => [])).slice(-40),
@@ -171,6 +177,7 @@ async function support() {
 }
 
 const lan = gatewayHost(async requested => {
+  if (agent.shadow) { requested(false); return null; }
   const config = await optional(join(data, 'lan.json'), null);
   requested(config?.enabled === true);
   lanAccess ??= await gatewayAccess(data);
@@ -200,6 +207,7 @@ async function stop(id) {
   return result;
 }
 async function start(id, active, verified, config = registry, options = {}) {
+  if (agent.shadow && id !== 'hub' && !options.probe) throw rejected('Hardware components are disabled in shadow mode.');
   if (id === 'lighting' && lightingPreparation.held) throw rejected('Lighting has an active DEV preparation.');
   if (!options.probe) {
     const selected = await state(id);
@@ -241,6 +249,7 @@ async function supervisorTick() {
   let rows;
   const online = [];
   for (const id of ids) {
+    if (agent.shadow && id !== 'hub') continue;
     if (coordinator.onlineMaintenance(id)) {
       const group = groups.get(id);
       if (!alive(group?.app)) continue;
@@ -371,10 +380,71 @@ async function dispatch(command, args, mode) {
   if (await platformIsTrial() && !['ping', 'status', 'support', 'lan-status', 'shutdown'].includes(command)) {
     throw rejected('Platform activation is being verified');
   }
+  if (agent.shadow && (['restore','restore-portable','restore-disaster','migrate','dreame-shortcuts','lan-account','dev-lighting-prepare'].includes(command) ||
+      (['install','update','repair','start','restart','rollback'].includes(command) && id !== 'hub'))) {
+    throw rejected('The operation is unavailable in shadow mode.');
+  }
   switch (command) {
     case 'ping': return { supervisor: true };
     case 'status': return status();
     case 'support': return support();
+    case 'cluster-status': return agent.status();
+    case 'cluster-shadow': {
+      if (args.length !== 4) throw rejected('Use cluster-shadow PROJECT_URL HOME_ID PUBLISHABLE_KEY COMPUTER_NAME.');
+      let settings;
+      try { settings = shadowConfiguration(id, value, third, fourth); }
+      catch { throw rejected('Invalid shadow project, home, publishable key or computer name.'); }
+      if (agent.shadow) throw rejected('This installation is already in shadow mode.');
+      return runMaintenance(ids, 'cluster-shadow', async () => {
+        if (maintenance?.pending() || restoreState.report.status !== 'clear' || lightingPreparation.held || await exists(join(install, 'platform.transaction'))) {
+          throw rejected('Finish existing HomeHub maintenance before joining in shadow mode.');
+        }
+        for (const app of ids.filter(component => component !== 'hub')) {
+          if ((await state(app))?.desired === 'running' || groups.has(app)) {
+            throw rejected('Stop all managed hardware components before enabling shadow mode.');
+          }
+        }
+        const rows = await listeners().catch(() => null);
+        const hardwarePorts = Object.entries(registry.ports).filter(([component]) => component !== 'hub').map(([, port]) => port);
+        if (!rows || rows.some(row => hardwarePorts.includes(row.port))) {
+          throw rejected('Hardware ports are in use or their ownership could not be verified.');
+        }
+        await agent.configure(settings);
+        lan.shutdown();
+        return agent.status();
+      });
+    }
+    case 'cluster-pair':
+      if (args.length !== 2 || !agent.shadow) throw rejected('Enable shadow mode before signing in a node.');
+      try { return await agent.pair(id, value); }
+      catch { throw rejected('Pairing failed. Check the assigned node account, project and home, or try again after synchronization.'); }
+    case 'cluster-sign-out':
+      if (args.length || !agent.shadow) throw rejected('Shadow mode is required.');
+      await agent.signOut();
+      return agent.status();
+    case 'cluster-observe': {
+      if (args.length !== 3 || !['climate','lighting'].includes(id) || !isUuid(value)) {
+        throw rejected('Use cluster-observe climate|lighting CATALOG_DEVICE_ID PRIVATE_IPV4.');
+      }
+      let address;
+      try { address = observationAddress(third); }
+      catch { throw rejected('Select a private IPv4 address.'); }
+      return runMaintenance([id], 'cluster-observe', async () => {
+        const binding = agent.shadowDevice(id, value);
+        if (!binding) throw rejected('Synchronize an approved shadow installation before observing a catalog device.');
+        const active = (await state(id))?.active;
+        if (!active) throw rejected('The device component is not installed.');
+        const folder = codeDir(id, active.buildId);
+        const manifest = await verifyRelease(folder, id);
+        if (manifest.buildId !== active.buildId || manifest.clusterObservation !== 1) {
+          throw rejected('This component release does not support read-only device observation.');
+        }
+        const capabilities = await observeDevice(join(folder, registry.apps[id].entry), binding.vendorRef, address);
+        if (agent.shadowDevice(id, value)?.revision !== binding.revision) throw rejected('The catalog changed during observation.');
+        return { deviceId: value, vendorRef: binding.vendorRef, catalogRevision: binding.revision,
+          observedAt: new Date().toISOString(), capabilities, writeReady: false };
+      });
+    }
     case 'lan-status': return lan.status();
     case 'lan-account':
       if (!lanAccess) throw rejected('LAN account storage is unavailable');
@@ -417,6 +487,7 @@ async function dispatch(command, args, mode) {
     case 'queue-operation-clock': {
       if (!maintenance || coordinator.closing) throw rejected('Maintenance operations are unavailable');
       const request = maintenanceRequest(args, command !== 'queue-operation');
+      if (agent.shadow && !['backup','stop'].includes(request.action)) throw rejected('The operation is unavailable in shadow mode.');
       if (request.args[0] !== 'all') validate(request.args[0]);
       if (lightingPreparation.held && ['all', 'lighting'].includes(request.args[0])) {
         throw rejected('Release the Lighting DEV preparation before maintenance.');
@@ -436,6 +507,7 @@ async function dispatch(command, args, mode) {
       try { await coordinator.waitForIdle(); }
       catch (error) { coordinator.cancelShutdown(); throw error; }
       lan.shutdown();
+      await agent.close();
       await Promise.allSettled(ids.map(stop));
       const eventsPending = await eventJournal.drain();
       if (eventsPending) process.stderr.write(`HomeHub shutdown: ${eventsPending} events could not be saved.\n`);
@@ -485,6 +557,7 @@ async function checkMaintenanceJournal() {
 }
 
 await init();
+await agent.load();
 await lightingPreparation.load();
 await events();
 let restoreInitialized = false;
@@ -515,6 +588,7 @@ while (true) {
       if (!coordinator.closing) verifyPlatformTrial();
     } else {
       if (!restoreInitialized) await initializeRecovery();
+      if (!coordinator.closing) void agent.tick()?.catch(() => {});
       if (restoreState.report.status === 'clear') void scheduleBackup();
       if (!coordinator.closing) void restoreState.tick();
       await checkMaintenanceJournal();

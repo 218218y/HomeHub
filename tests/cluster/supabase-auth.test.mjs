@@ -81,6 +81,7 @@ test('Supabase Auth signs tokens for one MFA owner and three isolated nodes thro
     const node = api(token);
     const proof = { nodeId: randomUUID(), publicKey: randomBytes(32).toString('hex'), code: randomUUID() };
     await node.pair(proof);
+    assert.deepEqual(await node.readShadow(proof.nodeId, null), { state: 'pending' });
     await assert.rejects(node.readDefinitions('climate', null), /403/);
     await assert.rejects(node.contact(proof.nodeId), /403/);
     return { node, token, proof };
@@ -101,9 +102,14 @@ test('Supabase Auth signs tokens for one MFA owner and three isolated nodes thro
   assert.deepEqual(snapshots[1], snapshots[0]);
   assert.deepEqual(snapshots[2], snapshots[0]);
   const [first, second] = enrolled;
+  const shadow = await first.node.readShadow(first.proof.nodeId, null);
+  assert.deepEqual(shadow.revisions, { catalog: 1, climate: 1, lighting: 0 });
+  assert.deepEqual(shadow.snapshot.climate, snapshots[0]);
+  assert.equal((await first.node.readShadow(first.proof.nodeId, shadow.revisions)).snapshot, null);
   await assert.rejects(second.node.contact(first.proof.nodeId), /403/);
   await assert.rejects(api(first.token, otherHome).readDefinitions('climate', null), /403/);
   await manager.revoke(first.proof.nodeId);
   await assert.rejects(first.node.readDefinitions('climate', 1), /403/);
+  await assert.rejects(first.node.readShadow(first.proof.nodeId, null), /403/);
   assert.equal((await second.node.readDefinitions('climate', 1)).cursor, 1);
 });

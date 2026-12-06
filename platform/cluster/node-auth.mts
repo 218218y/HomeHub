@@ -1,0 +1,78 @@
+import { boundedJson, clientKey, isUuid, jsonObject, projectOrigin, tokenClaims } from './control-plane.mts';
+
+type Session = { accessToken: string; refreshToken: string; actor: string; refreshAt: number };
+
+export function refreshCredential(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{8,512}$/.test(value);
+}
+
+export class AuthRejected extends Error {}
+
+export class NodeAuth {
+  #url: string;
+  #key: string;
+
+  constructor(origin: string, key: string) {
+    this.#url = projectOrigin(origin) + '/auth/v1';
+    this.#key = clientKey(key);
+  }
+
+  signIn(email: string, password: string) {
+    if (!/^[^\s@]+@[^\s@]+$/.test(email) || email.length > 254 || !password || password.length > 1024) throw new AuthRejected();
+    return this.#issue('password', { email, password });
+  }
+
+  refresh(refreshToken: string) {
+    if (!refreshCredential(refreshToken)) throw new AuthRejected();
+    return this.#issue('refresh_token', { refresh_token: refreshToken });
+  }
+
+  async #request(path: string, input?: Record<string, string>, token?: string): Promise<unknown> {
+    const response = await fetch(`${this.#url}${path}`, {
+      method: input ? 'POST' : 'GET', headers: { apikey: this.#key, 'content-type': 'application/json',
+        ...(token && { authorization: `Bearer ${token}` }) },
+      ...(input && { body: JSON.stringify(input) }), redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      if ([400, 401, 403, 422].includes(response.status)) throw new AuthRejected();
+      throw new Error('Supabase Auth is unavailable');
+    }
+    if (path.startsWith('/logout?')) { await response.body?.cancel(); return null; }
+    return boundedJson(response, 65536);
+  }
+
+  async #issue(grant: 'password' | 'refresh_token', credentials: Record<string, string>): Promise<Session> {
+    const { access_token, refresh_token, expires_in } = jsonObject(await this.#request(`/token?grant_type=${grant}`, credentials));
+    if (typeof access_token !== 'string' || access_token.length > 8192 || !refreshCredential(refresh_token) ||
+        typeof expires_in !== 'number' || !Number.isSafeInteger(expires_in) || expires_in < 10 || expires_in > 604800) {
+      throw new Error('Invalid Supabase Auth session');
+    }
+    const claims = tokenClaims(access_token);
+    if (claims?.role !== 'authenticated' || !isUuid(claims.sub)) throw new Error('Invalid Supabase Auth actor');
+    return { accessToken: access_token, refreshToken: refresh_token, actor: claims.sub,
+      refreshAt: performance.now() + (expires_in - Math.min(60, expires_in / 2)) * 1000 };
+  }
+
+  async verifyOwner(session: Session, code: string) {
+    if (!/^\d{6}$/.test(code)) throw new Error('Enter a six-digit authenticator code.');
+    const user = jsonObject(await this.#request('/user', undefined, session.accessToken));
+    if (user.id !== session.actor || !Array.isArray(user.factors)) throw new Error('Owner account has no verified TOTP factor.');
+    const factors = user.factors.map(jsonObject).filter(factor => factor.factor_type === 'totp' && factor.status === 'verified');
+    if (!factors.length) throw new Error('Owner account has no verified TOTP factor.');
+    const factor = factors[0]?.id;
+    if (factors.length !== 1 || !isUuid(factor)) throw new Error('Owner management requires one verified TOTP factor.');
+    const path = `/factors/${factor}`;
+    const challenge = jsonObject(await this.#request(`${path}/challenge`, {}, session.accessToken));
+    if (!isUuid(challenge.id)) throw new Error('Invalid owner MFA challenge');
+    const verified = jsonObject(await this.#request(`${path}/verify`, { challenge_id: challenge.id, code }, session.accessToken));
+    if (typeof verified.access_token !== 'string' || verified.access_token.length > 8192) throw new Error('Owner MFA returned no access token');
+    const claims = tokenClaims(verified.access_token);
+    if (claims?.sub !== session.actor || claims.role !== 'authenticated' || claims.aal !== 'aal2') throw new Error('Owner MFA was not verified');
+    return verified.access_token;
+  }
+
+  signOut(accessToken: string) {
+    return this.#request('/logout?scope=local', {}, accessToken);
+  }
+}

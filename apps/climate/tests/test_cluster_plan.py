@@ -44,12 +44,42 @@ class ClimatePlanTests(unittest.TestCase):
         self.rule["value"]["pausedUntil"] = "2026-04-03T03:00:00"
         self.assertEqual(plan(self.data)["occurrences"], [])
 
-    def test_conflicting_actions_are_reported_before_planning(self):
+    def test_conflicting_actions_block_only_the_affected_device_and_minute(self):
+        other = str(uuid4())
+        self.data["catalog"]["items"].append({"id": other, "revision": 2, "value": {
+            "adapter": "climate", "vendorRef": "665544332211",
+        }})
         alternate = {**self.rule, "id": str(uuid4()), "value": {**self.rule["value"], "action": {"power": 1, "mode": 3}}}
+        self.rule["value"]["devices"] = [self.device, other]
         self.data["definitions"]["items"].append(alternate)
         result = plan(self.data)
-        self.assertEqual(result["conflicts"], [[self.rule["id"], alternate["id"]]])
-        self.assertEqual(result["occurrences"], [])
+        self.assertEqual(result["conflicts"], [{"deviceId": self.device, "minuteUtc": "2026-12-06T21:00:00Z",
+            "scheduleIds": sorted((self.rule["id"], alternate["id"]))}])
+        start, *ends = result["operations"]
+        self.assertEqual(start["deviceId"], other)
+        self.assertEqual(len(start["members"]), 1)
+        self.assertEqual({event["deviceId"] for event in ends}, {self.device, other})
+        self.assertEqual(sum(len(event["members"]) for event in ends), 3)
+
+    def test_compatible_actions_merge_only_at_an_identical_instant_and_skips_stay_visible(self):
+        self.rule["value"].update(cadence="weekly", end=None)
+        self.rule["value"]["skipUtc"] = datetime.fromisoformat("2026-12-06T21:00:00Z").timestamp()
+        def another(action, at):
+            return {**self.rule, "id": str(uuid4()), "value": {**self.rule["value"], "skipUtc": None,
+                "cadence": "once", "days": [], "time": None, "action": action, "at": at}}
+
+        first = another({"power": 1}, "2026-12-06T21:00:20Z")
+        second = another({"temperature": 24}, "2026-12-06T21:00:20Z")
+        later = another({"mode": 2}, "2026-12-06T21:00:21Z")
+        self.data["definitions"]["items"].extend((first, second, later))
+        result = plan(self.data)
+        self.assertEqual(result["conflicts"], [])
+        self.assertEqual(len(result["occurrences"]), 4)
+        self.assertTrue(result["occurrences"][0]["skipped"])
+        merged, single = result["operations"]
+        self.assertEqual(merged["action"], {"power": 1, "temperature": 24})
+        self.assertEqual({entry["scheduleId"] for entry in merged["members"]}, {first["id"], second["id"]})
+        self.assertEqual(single["members"][0]["scheduleId"], later["id"])
 
     def test_projection_rejects_missing_devices_and_model_rejected_actions(self):
         original = self.rule["value"]["devices"]

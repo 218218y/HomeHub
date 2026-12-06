@@ -82,6 +82,7 @@ interface SystemStatus {
   eventJournal?: { status: string; discarded?: number };
   versionRecovery?: { id: string }[];
   restoreRecovery?: { status: string };
+  cluster?: { mode: 'standalone' | 'shadow'; state: string; name: string | null; lastSync: string | null; writeReady: false };
 }
 
 export interface SystemEvent { date: string; id: string; action: string; outcome: string }
@@ -126,7 +127,9 @@ function status(value: unknown): SystemStatus {
     optional(value.operationClock, item => item === 1) &&
     optional(value.eventJournal, item => record(item) && text(item.status) && optional(item.discarded, integer)) &&
     optional(value.versionRecovery, item => Array.isArray(item) && item.every(row => record(row) && appId(row.id))) &&
-    optional(value.restoreRecovery, item => record(item) && text(item.status)));
+    optional(value.restoreRecovery, item => record(item) && text(item.status)) &&
+    optional(value.cluster, item => record(item) && (item.mode === 'standalone' || item.mode === 'shadow') &&
+      text(item.state) && nullable(item.name, text) && nullable(item.lastSync, date) && item.writeReady === false));
 }
 
 function events(value: unknown): SystemEvent[] {

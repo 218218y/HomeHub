@@ -4,7 +4,7 @@ import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { isUuid, jsonObject } from './control-plane.mts';
 
-async function protect(operation: 'Protect' | 'Unprotect', input: Buffer): Promise<Buffer<ArrayBuffer>> {
+export async function protect(operation: 'Protect' | 'Unprotect', input: Buffer): Promise<Buffer<ArrayBuffer>> {
   if (process.platform !== 'win32' || !process.env.SystemRoot) throw new Error('Cluster identity requires Windows DPAPI');
   const powershell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const script = [
@@ -45,9 +45,11 @@ export function labProfilePath(profile: string) {
 }
 
 export async function nodeIdentity(profile: string, binding: { origin: string; home: string }, create = false) {
-  const base = labProfilePath(profile);
-  const folder = dirname(base);
-  const path = `${base}.dpapi`;
+  return readNodeIdentity(`${labProfilePath(profile)}.dpapi`, binding, create);
+}
+
+export async function readNodeIdentity(path: string, binding: { origin: string; home: string }, create = false) {
+  const folder = dirname(path);
   let ciphertext = await fs.readFile(path).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT' && create) return null;
     if (error.code === 'ENOENT') throw new Error('Cluster identity has not been created');

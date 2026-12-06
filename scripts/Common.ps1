@@ -112,6 +112,13 @@ function ConfirmHomeHubPublisher([string]$Manifest, [string]$Digest, [string]$Bu
     }
     [DistributionTrust]::VerifyRelease($Manifest, $Digest, $DataRoot, $BuildPublisher)
 }
+function ConfirmShadowPlatform([bool]$SupportsShadow) {
+    if ($SupportsShadow) { return }
+    try { [IO.File]::GetAttributes((Join-Path $DataRoot 'state/cluster-shadow.json')) | Out-Null }
+    catch [IO.FileNotFoundException] { return }
+    catch [IO.DirectoryNotFoundException] { return }
+    throw 'The shadow installation requires a compatible Platform package.'
+}
 function VerifyPlatform([string]$Path, [string]$BuildPublisher) {
     $manifestPath = Join-Path $Path 'release.json'
     $attributes = [IO.File]::GetAttributes($manifestPath)
@@ -130,15 +137,30 @@ function VerifyPlatform([string]$Path, [string]$BuildPublisher) {
     if ($manifest.id -ne 'platform' -or $manifest.apiVersion -ne 1 -or $manifest.buildId -cnotmatch '^[a-f0-9]{32}$') {
         throw 'Invalid platform manifest.'
     }
-    if ((Get-Item -LiteralPath $Path).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Platform path is a reparse point.' }
-    $items = Get-ChildItem -LiteralPath $Path -Force
-    if (@($items | Where-Object { $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }).Count) {
+    $shadowVersion = $manifest.clusterShadow
+    $supportsShadow = ($shadowVersion -is [int] -or $shadowVersion -is [long]) -and $shadowVersion -eq 1
+    ConfirmShadowPlatform $supportsShadow
+    $platformRoot = Get-Item -LiteralPath $Path
+    if ($platformRoot.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Platform path is a reparse point.' }
+    $items = Get-ChildItem -LiteralPath $platformRoot.FullName -Force
+    if (@($items | Where-Object { ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        ($_.PSIsContainer -and ($_.Name -cne 'cluster' -or !$supportsShadow)) }).Count) {
         throw 'Unexpected platform package entry.'
     }
-    $files = @($items | Where-Object Name -NotIn 'release.json','release.json.p7s')
-    if ($files.Count -ne @($manifest.files.PSObject.Properties).Count) { throw 'Platform package file count mismatch.' }
-    foreach ($file in $files) {
-        if ((FileDigest $file.FullName) -ne $manifest.files.($file.Name)) {
+    $clusterFolder = @($items | Where-Object PSIsContainer)
+    $clusterFiles = @(if ($clusterFolder) { Get-ChildItem -LiteralPath $clusterFolder[0].FullName -Force })
+    if ($supportsShadow -and !($clusterFiles | Where-Object Name -CEQ 'agent.mts')) { throw 'Platform shadow runtime is incomplete.' }
+    if (@($clusterFiles | Where-Object { $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        $_.Name -cnotmatch '^[a-z][a-z0-9-]{0,47}\.mts$' }).Count) { throw 'Unexpected platform cluster package entry.' }
+    $files = @($items | Where-Object { !$_.PSIsContainer -and $_.Name -notin 'release.json','release.json.p7s' })
+    $hashes = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    foreach ($property in $manifest.files.PSObject.Properties) { $hashes.Add($property.Name, $property.Value) }
+    if ($files.Count + $clusterFiles.Count -ne $hashes.Count) {
+        throw 'Platform package file count mismatch.'
+    }
+    foreach ($file in $files + $clusterFiles) {
+        $relative = if ($file.DirectoryName -eq $platformRoot.FullName) { $file.Name } else { 'cluster/' + $file.Name }
+        if ((FileDigest $file.FullName) -ne $hashes[$relative]) {
             throw 'Platform package SHA256 failed.'
         }
     }
@@ -324,6 +346,9 @@ function UpdatePlatform {
         try {
             InvokeHomeHub 'shutdown' | Out-Null
             InvokeHomeHub 'wait-exit' | Out-Null
+            # A shadow transition can finish between staging and shutdown. The transaction
+            # blocks new transitions while the stopped supervisor's durable marker is checked.
+            VerifyPlatform $candidate | Out-Null
             $trial = Start-Process -FilePath "$candidate/HomeHub.exe" -ArgumentList @('--trial',[string]$PID,[string]$ownerStart) `
                 -WorkingDirectory $candidate -WindowStyle Hidden -PassThru
             WaitHomeHubComponents $candidate $next $before $trial -Offline
@@ -366,6 +391,7 @@ function WaitHomeHubComponents([string]$Runtime, [string]$Build, $Before, [Diagn
                     !($prior.id -eq 'camera' -and $actual.status -eq 'degraded' -and $actual.readiness -eq $true))
         })
         if ($status.platformBuildId -eq $Build -and $status.platformTrial -eq [bool]$Offline -and !$pending.Count -and
+            ($Before.cluster.mode -ne 'shadow' -or $status.cluster.mode -eq 'shadow') -and
             (!($Before.lan.enabled -or $status.lan.enabled) -or $status.lan.listening)) {
             if (++$ready -ge 3) { return }
         } else { $ready = 0 }
@@ -389,7 +415,7 @@ function StopExistingHomeHub([string]$Runtime) {
         $mutex.ReleaseMutex()
     } finally { $mutex.Dispose() }
 }
-function InvokeHomeHub([string]$Verb, [string[]]$Arguments = @(), [string]$Runtime = $Platform, [securestring]$InputSecret) {
+function InvokeHomeHub([string]$Verb, [string[]]$Arguments = @(), [string]$Runtime = $Platform, [securestring]$InputSecret, [securestring[]]$InputSecrets) {
     $executable = Join-Path $Runtime 'node.exe'
     if (!(Test-Path -LiteralPath $executable)) { throw 'HomeHub platform is missing. Run Install.cmd.' }
     $info = New-Object Diagnostics.ProcessStartInfo
@@ -398,8 +424,8 @@ function InvokeHomeHub([string]$Verb, [string[]]$Arguments = @(), [string]$Runti
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
-    $info.RedirectStandardInput = $null -ne $InputSecret
-    if ($InputSecret -and $info.PSObject.Properties['StandardInputEncoding']) { $info.StandardInputEncoding = [Text.UTF8Encoding]::new($false) }
+    $info.RedirectStandardInput = ($null -ne $InputSecret -or ($null -ne $InputSecrets -and $InputSecrets.Length -gt 0))
+    if ($info.RedirectStandardInput -and $info.PSObject.Properties['StandardInputEncoding']) { $info.StandardInputEncoding = [Text.UTF8Encoding]::new($false) }
     $info.StandardOutputEncoding = [Text.Encoding]::UTF8
     $info.StandardErrorEncoding = [Text.Encoding]::UTF8
     $items = @('--no-warnings', (Join-Path $Runtime 'cli.mjs'), $Verb) + $Arguments
@@ -413,8 +439,9 @@ function InvokeHomeHub([string]$Verb, [string[]]$Arguments = @(), [string]$Runti
     try {
         $output = $process.StandardOutput.ReadToEndAsync()
         $errors = $process.StandardError.ReadToEndAsync()
-        if ($InputSecret) {
-            $plain = [Net.NetworkCredential]::new('', $InputSecret).Password
+        if ($info.RedirectStandardInput) {
+            $plain = if ($InputSecret) { [Net.NetworkCredential]::new('', $InputSecret).Password }
+                else { ConvertTo-Json -Compress -InputObject @($InputSecrets | ForEach-Object { [Net.NetworkCredential]::new('', $_).Password }) }
             $bytes = [Text.Encoding]::UTF8.GetBytes($plain)
             try { $process.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length) }
             finally { [Array]::Clear($bytes, 0, $bytes.Length); $plain = $null; $process.StandardInput.Close() }

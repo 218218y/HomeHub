@@ -1097,6 +1097,35 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     assert.deepEqual(await state('switcher'), other);
   });
 
+  await t.test('the sealed Platform starts the shadow agent and keeps device engines stopped after restart', async () => {
+    const runtime = await platform();
+    const manifest = await release(runtime, 'platform');
+    assert.equal(manifest.clusterShadow, 1);
+    const files = await fs.readdir(join(runtime, 'cluster'));
+    assert.ok(files.includes('agent.mts'));
+    assert.ok(!files.includes('lab.mts'));
+    assert.equal((await cli('cluster-status')).mode, 'standalone');
+    const config = ['http://127.0.0.1:54321', crypto.randomUUID(), 'sb_publishable_fixture', 'Shadow fixture'];
+    await assert.rejects(cli('cluster-shadow', ...config), /Stop all managed hardware components/);
+    for (const app of (await cli('status')).apps) {
+      if (app.id !== 'hub' && app.desired === 'running') await cli('stop', app.id);
+    }
+    assert.equal((await cli('cluster-shadow', ...config)).state, 'signInRequired');
+    await assert.rejects(cli('start', 'lighting'), /unavailable in shadow mode/);
+    await assert.rejects(cli('restore', 'all', '0'.repeat(32)), /unavailable in shadow mode/);
+    await cli('shutdown');
+    await cli('wait-exit');
+    const launcher = spawn(join(runtime, 'HomeHub.exe'), ['--supervise'], { cwd: runtime, env, windowsHide: true, stdio: 'ignore' });
+    launcher.unref();
+    await waitFor(async () => (await status('hub').catch(() => null))?.status === 'ready');
+    const after = await cli('status');
+    assert.equal(after.cluster.mode, 'shadow');
+    assert.equal(after.cluster.writeReady, false);
+    assert.equal(after.lan.listening, false);
+    assert.ok(after.apps.every(app => app.id === 'hub' || (app.processId === null && app.desired !== 'running')));
+    await assert.rejects(cli('start', 'climate'), /unavailable in shadow mode/);
+  });
+
   await t.test('migrate a legacy SQLite database without modifying the source', async migration => {
     const oldData = join(legacy, 'SwitcherLocal');
     const oldDb = join(oldData, 'switcher.sqlite3');

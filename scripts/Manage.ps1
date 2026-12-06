@@ -9,6 +9,32 @@ if ($CustomInstallRoot) { $env:HOMEHUB_INSTALL = $CustomInstallRoot }
 if ($CustomDataRoot) { $env:HOMEHUB_DATA = $CustomDataRoot }
 . "$PSScriptRoot/Common.ps1"
 
+if ($Operation -eq 'cluster-owner') {
+    $action = $Arguments[0]
+    $expected = switch ($action) { 'list' { 5 } 'revoke' { 6 } 'approve' { 7 } default { 0 } }
+    if (!$expected -or @($Arguments).Count -ne $expected) {
+        throw 'Use cluster-owner list|approve|revoke PROJECT_URL HOME_ID PUBLISHABLE_KEY OWNER_EMAIL [NODE_ID [PUBLIC_KEY]].'
+    }
+    $secrets = @()
+    try {
+        $secrets += Read-Host 'Supabase owner password' -AsSecureString
+        $secrets += Read-Host 'Owner authenticator code' -AsSecureString
+        if ($action -eq 'approve') { $secrets += Read-Host 'Pairing code from the node' -AsSecureString }
+        InvokeHomeHub $Operation $Arguments -InputSecrets $secrets
+    } finally { foreach ($secret in $secrets) { $secret.Dispose() } }
+    return
+}
+
+if ($Operation -in 'cluster-shadow','cluster-pair','cluster-status','cluster-sign-out','cluster-observe') {
+    if ($Operation -eq 'cluster-pair') {
+        if (@($Arguments).Count -ne 1) { throw 'Use cluster-pair EMAIL.' }
+        $secret = Read-Host 'Supabase node password' -AsSecureString
+        try { InvokeHomeHub $Operation $Arguments -InputSecret $secret }
+        finally { $secret.Dispose() }
+    } else { InvokeHomeHub $Operation $Arguments }
+    return
+}
+
 if ($Operation -in 'backup-export','backup-import') {
     $expected = if ($Operation -eq 'backup-export') { 2 } else { 1 }
     if (@($Arguments).Count -ne $expected) { throw 'Use backup-export ID DESTINATION or backup-import ARCHIVE.' }
