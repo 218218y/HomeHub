@@ -155,6 +155,33 @@ class Application(unittest.TestCase):
         self.assertEqual(result, {"status": "superseded"})
         self.assertEqual(state["bg_bright"], "18")
 
+    def test_main_power_readback_accepts_native_ambient_follow(self):
+        state = INITIAL.copy()
+
+        async def read(bulb):
+            return state.copy()
+
+        async def send(method, params):
+            self.assertEqual(method, "set_power")
+            state.update(main_power=params[0], bg_power=params[0], power=params[0])
+
+        self.ctl.send = send
+        with patch.object(lan, "read", read):
+            for target in (False, True):
+                response = self.client.patch(f"{API}/devices/{ID}/main", json={"main_power": target})
+                self.assertEqual(response.status_code, 200)
+                result = response.json()
+                self.assertEqual(result["status"], "verified")
+                self.assertEqual(result["verified_fields"], ["main_power"])
+                self.assertEqual(result["unverified_fields"], [])
+                self.assertIs(result["state"]["main_power"], target)
+                self.assertIs(result["state"]["ambient_power"], target)
+
+            result = self.client.patch(f"{API}/devices/{ID}/state",
+                                       json={"main_power": False, "ambient_power": True}).json()
+            self.assertEqual(result["status"], "partial")
+            self.assertEqual(result["unverified_fields"], ["ambient_power"])
+
 
 class Execution(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
