@@ -47,8 +47,8 @@ test('Supabase Auth signs tokens for one MFA owner and three isolated nodes thro
     const email = `homehub-${randomUUID()}@example.com`;
     const { user } = data('Create fixture user', await admin.auth.admin.createUser({ email, password, email_confirm: true }));
     assert.equal(isUuid(user.id), true);
-    const auth = client();
-    const { session } = data('Sign in fixture user', await auth.auth.signInWithPassword({ email, password }));
+    const auth = client().auth;
+    const { session } = data('Sign in fixture user', await auth.signInWithPassword({ email, password }));
     return { userId: user.id, auth, token: session.access_token };
   };
 
