@@ -121,6 +121,7 @@ export function Management() {
   const operations = usePolling(readOperations, refreshTime);
   const maintenance = useMaintenance(system.value?.operationClock === 1);
   const status = system.value;
+  const shadow = status?.cluster?.mode === 'shadow' ? status.cluster : null;
   const apps = status?.apps ?? [];
   const panels = new Map(Object.entries(registry.apps).map(([id, app]) => [id, { label: app.label, app: undefined as AppStatus | undefined }]));
   for (const app of apps) panels.set(app.id, { label: app.label, app });
@@ -130,7 +131,7 @@ export function Management() {
     system.checkedAt < maintenance.settledAt || operations.checkedAt < maintenance.settledAt ||
     pending.has('all') || status?.operationJournal === 'journalUnavailable';
   const disabled = (app: AppStatus) => commandsUnavailable || pending.has(app.id) ||
-    !app.active || app.inMaintenance || ['maintenance', 'conflict'].includes(app.status);
+    !app.active || app.inMaintenance || Boolean(shadow && app.id !== 'hub') || ['maintenance', 'conflict'].includes(app.status);
   const alerts = [
     status?.operationJournal === 'journalUnavailable' && 'שמירת יומן המשימות אינה זמינה. המערכת תנסה שוב.',
     status?.eventJournal?.status === 'journalUnavailable' && 'שמירת יומן האירועים ממתינה.',
@@ -145,6 +146,17 @@ export function Management() {
       {[...maintenance.feedback].map(([id, entry]) => <FloatingNotice key={id} message={entry.message} kind={entry.kind}
         source={validId(id) ? id.slice(0, 8) : panels.get(id)?.label} onEmpty={() => maintenance.dismiss(id)} />)}
     </NoticeStack>
+    {shadow && <section className="system-panel" aria-labelledby="shadow-title">
+      <h2 id="shadow-title">בית משותף במצב תצוגה</h2>
+      {shadow.name && <p>{shadow.name}</p>}
+      <p>{new Map([
+        ['configurationError', 'הגדרות המחשב אינן תקינות.'], ['signInRequired', 'נדרשת התחברות של חשבון המחשב.'],
+        ['pending', 'המחשב ממתין לאישור בעל הבית.'], ['offline', 'הסנכרון כרגע אינו זמין.'],
+        ['denied', 'למחשב אין הרשאה לבית.'], ['synced', 'תמונת המצב הביתית מסונכרנת.'],
+      ]).get(shadow.state) ?? 'מצב הסנכרון אינו זמין.'}</p>
+      {shadow.lastSync && <p>סנכרון אחרון {new Date(shadow.lastSync).toLocaleString('he-IL')}</p>}
+      <p>פעולות חומרה מושהות במחשב הזה.</p>
+    </section>}
     <section aria-labelledby="services-title">
       <h2 id="services-title">רכיבים</h2>
       <Freshness reading={system} />

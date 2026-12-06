@@ -9,6 +9,16 @@ if ($CustomInstallRoot) { $env:HOMEHUB_INSTALL = $CustomInstallRoot }
 if ($CustomDataRoot) { $env:HOMEHUB_DATA = $CustomDataRoot }
 . "$PSScriptRoot/Common.ps1"
 
+if ($Operation -in 'cluster-shadow','cluster-pair','cluster-status','cluster-sign-out') {
+    if ($Operation -eq 'cluster-pair') {
+        if (@($Arguments).Count -ne 1) { throw 'Use cluster-pair EMAIL.' }
+        $secret = Read-Host 'Supabase node password' -AsSecureString
+        try { InvokeHomeHub $Operation $Arguments -InputSecret $secret }
+        finally { $secret.Dispose() }
+    } else { InvokeHomeHub $Operation $Arguments }
+    return
+}
+
 if ($Operation -in 'backup-export','backup-import') {
     $expected = if ($Operation -eq 'backup-export') { 2 } else { 1 }
     if (@($Arguments).Count -ne $expected) { throw 'Use backup-export ID DESTINATION or backup-import ARCHIVE.' }

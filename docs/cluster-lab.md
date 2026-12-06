@@ -1,6 +1,17 @@
 # HomeHub cluster lab
 
-This source-only lab exercises enrollment and presence against a separate Supabase project. The Windows installer and the supervisor have no switch to run it. Use synthetic homes, profiles and devices in the lab.
+Use synthetic homes, profiles and devices in the lab. The installed Platform can run the read-only shadow agent. The source tools below remain separate from the installed package.
+
+## Installed shadow pilot
+
+Use a separate approved Supabase sandbox and a test Windows profile. Provision one owner account with MFA and a distinct invited Auth account per node using the sandbox procedure below. Each node needs a provisioned membership for the chosen home. Preview and import metadata from one chosen fixture source.
+
+1. In the isolated installation, stop any installed hardware components through `Manage.cmd stop COMPONENT`. Stop separate legacy, portable and DEV instances that can access the test devices. Use `Manage.cmd doctor` to review startup tasks and port ownership. Keep the Hub running.
+2. Run `Manage.cmd cluster-shadow PROJECT_URL HOME_UUID PUBLISHABLE_KEY "COMPUTER NAME"`. Only the configured project origin and publishable or legacy anon key are accepted. Enter shadow mode only on the installations selected for the pilot. Shadow mode persists locally, keeps the LAN gateway closed and disables component starts and restores. Keep the current household executor separate from this pilot.
+3. Run `Manage.cmd cluster-pair NODE_EMAIL`. Enter the password at the secure prompt. Verify the displayed pairing proof through a trusted channel. An owner approves it using the sandbox approval tool below. The installed node maintains its own session under the Windows account that runs the supervisor and stores its refresh credential with DPAPI. Use unique non-owner accounts. Logout and reboot do not make the node a standalone executor.
+4. Run `Manage.cmd cluster-status` or open the local management page. Check the approval state, synchronization time and revisions. The agent polls the authorized household snapshot as one unit and stores it atomically in its dedicated state directory. The cached snapshot is for the pilot and is never consumed by the device engines. Approve the same home's three distinct IDs and check convergence. To withdraw access, revoke the node through the owner tool and run `Manage.cmd cluster-sign-out` on the host when available. This removes local session and snapshot state while retaining shadow mode.
+
+The installed pilot still uses the source owner tool and manual Auth provisioning. Component controls and hardware execution require subsequent integration. For running the agent before login, use the existing `Manage.cmd server-startup on` under the Windows identity that enrolled the node. Verify startup off the test PC after reboot. [Windows startup procedure](operations.md)
 
 ## Source baseline
 

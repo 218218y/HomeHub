@@ -72,6 +72,8 @@ foreach ($id in $components) {
                 & "$PSScriptRoot/Test.ps1" -Component platform -NodeBinary $bundledNode -ReportPath "$bundle/test-results.json"
                 Copy-Item -Path "$root/platform/*.mjs" -Exclude 'seal-build.mjs','build-evidence.mjs' -Destination $bundle
                 Copy-Item -Path "$root/platform/*.mts" -Destination $bundle
+                $cluster = New-Item -ItemType Directory -Path "$bundle/cluster"
+                Copy-Item -Path "$root/platform/cluster/*.mts" -Exclude 'lab.mts','definition-preview.mts' -Destination $cluster.FullName
                 Copy-Item -LiteralPath "$root/shared/node/atomic-json.mjs" -Destination $bundle -Force
                 Copy-Item -LiteralPath "$root/shared/node/camera-persistence.mts" -Destination "$bundle/camera-data-contract.mts" -Force
                 $cameraValidator = Join-Path $bundle 'camera-config.exe'

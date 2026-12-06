@@ -45,7 +45,7 @@ export function catalogResult(input: unknown) {
   return { status, current: current === null ? null : deviceRecord(current) };
 }
 
-function validatedPage(input: unknown, after: number | null): CatalogPage {
+export function validatedCatalog(input: unknown, after: number | null): CatalogPage {
   const { kind, cursor, items } = jsonObject(input);
   if ((kind !== 'snapshot' && kind !== 'delta') || !isCursor(cursor) ||
       (after !== null && cursor < after) || !Array.isArray(items) || items.length > (kind === 'snapshot' ? 200 : 256)) {
@@ -92,7 +92,7 @@ export class CatalogReplica {
   }
 
   apply(after: number | null, input: unknown) {
-    const page = validatedPage(input, after);
+    const page = validatedCatalog(input, after);
     this.#db.exec('BEGIN IMMEDIATE');
     try {
       if (this.cursor() !== after) throw new Error('Catalog cursor advanced during fetch');

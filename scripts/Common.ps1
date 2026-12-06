@@ -310,6 +310,10 @@ function UpdatePlatform {
             !(Test-Path -LiteralPath "$candidate/HomeHub-Job.exe" -PathType Leaf)) {
             throw 'This Platform package does not support isolated transactional activation.'
         }
+        $shadowMarker = Join-Path $DataRoot 'state/cluster-shadow.json'
+        if ((Test-Path -LiteralPath $shadowMarker) -and $metadata.clusterShadow -ne 1) {
+            throw 'The shadow installation requires a compatible Platform package.'
+        }
         StartHomeHubSupervisor
         $before = InvokeHomeHub 'status' | ConvertFrom-Json
         if ($before.platformBuildId -and $before.platformBuildId -ne $previous) {
@@ -366,6 +370,7 @@ function WaitHomeHubComponents([string]$Runtime, [string]$Build, $Before, [Diagn
                     !($prior.id -eq 'camera' -and $actual.status -eq 'degraded' -and $actual.readiness -eq $true))
         })
         if ($status.platformBuildId -eq $Build -and $status.platformTrial -eq [bool]$Offline -and !$pending.Count -and
+            ($Before.cluster.mode -ne 'shadow' -or $status.cluster.mode -eq 'shadow') -and
             (!($Before.lan.enabled -or $status.lan.enabled) -or $status.lan.listening)) {
             if (++$ready -ge 3) { return }
         } else { $ready = 0 }

@@ -1,0 +1,186 @@
+import { randomUUID } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import { join } from 'node:path';
+import { optional, write } from '../paths.mjs';
+import { clientKey, ControlPlane, isUuid, jsonObject, projectOrigin } from './control-plane.mts';
+import { protect, readNodeIdentity } from './identity.mts';
+import { AuthRejected, NodeAuth, refreshCredential } from './node-auth.mts';
+import { shadowSnapshot } from './shadow-snapshot.mts';
+import type { ShadowRevisions } from './shadow-snapshot.mts';
+
+type Config = { format: 1; origin: string; home: string; publishableKey: string; name: string };
+type StoredSession = { actor: string; refreshToken: string };
+type Session = Awaited<ReturnType<NodeAuth['refresh']>>;
+type State = 'standalone' | 'configurationError' | 'signInRequired' | 'pending' | 'offline' | 'denied' | 'synced';
+
+function config(input: unknown): Config {
+  const { format, origin, home, publishableKey, name } = jsonObject(input);
+  if (format !== 1 || !isUuid(home) || typeof name !== 'string' || !name.trim() || name.length > 80 || /[\x00-\x1f\x7f]/u.test(name)) {
+    throw new Error('Invalid shadow installation configuration');
+  }
+  return { format, origin: projectOrigin(origin), home, publishableKey: clientKey(publishableKey), name: name.trim() };
+}
+
+export function shadowConfiguration(origin: string, home: string, publishableKey: string, name: string) {
+  return config({ format: 1, origin, home, publishableKey, name });
+}
+
+function errorStatus(error: unknown) {
+  return error instanceof Error && 'status' in error ? error.status : null;
+}
+
+export class ShadowAgent {
+  #folder: string;
+  #marker: string;
+  #settings: Config | null = null;
+  #session: Session | null = null;
+  #identity: Awaited<ReturnType<typeof readNodeIdentity>> | null = null;
+  #state: State = 'standalone';
+  #work: Promise<unknown> | null = null;
+  #next = 0;
+  #failures = 0;
+  #lastSync: string | null = null;
+  #revisions: ShadowRevisions | null = null;
+  #closing = false;
+
+  constructor(stateDirectory: string) {
+    this.#folder = join(stateDirectory, 'cluster');
+    this.#marker = join(stateDirectory, 'cluster-shadow.json');
+  }
+
+  get shadow() { return this.#state !== 'standalone'; }
+
+  status() {
+    return { mode: this.shadow ? 'shadow' : 'standalone', state: this.#state, name: this.#settings?.name ?? null,
+      nodeId: this.#identity?.nodeId ?? null, lastSync: this.#lastSync, revisions: this.#revisions, writeReady: false };
+  }
+
+  async load() {
+    try {
+      const data = await optional(this.#marker, undefined);
+      if (data === undefined) return;
+      this.#settings = config(data);
+      this.#state = 'signInRequired';
+    } catch { this.#state = 'configurationError'; }
+  }
+
+  async configure(settings: Config) {
+    if (this.shadow || this.#closing) throw new Error('Shadow installation already configured');
+    await write(this.#marker, settings);
+    this.#settings = settings;
+    this.#state = 'signInRequired';
+  }
+
+  async #readVault(settings: Config): Promise<StoredSession | null> {
+    const file = await optional(join(this.#folder, 'session.json'), undefined);
+    if (file === undefined) return null;
+    if (typeof file !== 'string' || file.length > 4096 || !/^[A-Za-z0-9+/=]+$/.test(file)) throw new AuthRejected();
+    let open;
+    try { open = await protect('Unprotect', Buffer.from(file, 'base64')); }
+    catch { throw new AuthRejected(); }
+    try {
+      const stored = jsonObject(JSON.parse(open.toString('utf8')));
+      if (stored.origin !== settings.origin || stored.home !== settings.home || !isUuid(stored.actor) ||
+          !refreshCredential(stored.refreshToken)) throw new AuthRejected();
+      return { actor: stored.actor, refreshToken: stored.refreshToken };
+    } finally { open.fill(0); }
+  }
+
+  async #writeVault(settings: Config, session: Session) {
+    const clear = Buffer.from(JSON.stringify({ origin: settings.origin, home: settings.home,
+      actor: session.actor, refreshToken: session.refreshToken }));
+    try {
+      const ciphertext = await protect('Protect', clear);
+      await fs.mkdir(this.#folder, { recursive: true });
+      await write(join(this.#folder, 'session.json'), ciphertext.toString('base64'));
+    } finally { clear.fill(0); }
+  }
+
+  #one<T>(task: () => Promise<T>): Promise<T> {
+    if (this.#work || this.#closing) throw new Error('Shadow agent is busy');
+    const work = task().finally(() => { this.#work = null; });
+    this.#work = work;
+    return work;
+  }
+
+  pair(email: string, password: string) {
+    const settings = this.#settings;
+    if (!settings) throw new Error('Shadow installation is not configured');
+    return this.#one(async () => {
+      const session = await new NodeAuth(settings.origin, settings.publishableKey).signIn(email, password);
+      const proof = { ...await readNodeIdentity(join(this.#folder, 'identity.dpapi'), settings, true), code: randomUUID() };
+      const api = new ControlPlane({ ...settings, accessToken: session.accessToken });
+      await api.pair(proof);
+      await this.#writeVault(settings, session);
+      this.#identity = { nodeId: proof.nodeId, publicKey: proof.publicKey };
+      this.#session = session;
+      this.#state = 'pending';
+      this.#revisions = null;
+      this.#lastSync = null;
+      this.#next = 0;
+      return proof;
+    });
+  }
+
+  signOut() {
+    return this.#one(async () => {
+      await fs.rm(join(this.#folder, 'session.json'), { force: true });
+      this.#session = null;
+      this.#revisions = null;
+      this.#lastSync = null;
+      this.#state = this.#settings ? 'signInRequired' : this.#state;
+      this.#next = 0;
+      await fs.rm(join(this.#folder, 'shadow-snapshot.json'), { force: true });
+    });
+  }
+
+  async close() {
+    this.#closing = true;
+    await this.#work?.catch(() => {});
+    this.#session = null;
+  }
+
+  tick(now = performance.now()) {
+    const settings = this.#settings;
+    if (!settings || this.#work || this.#closing || now < this.#next || this.#state === 'denied') return;
+    return this.#one(async () => {
+      try {
+        if (this.#session && now >= this.#session.refreshAt) this.#session = null;
+        if (!this.#session) {
+          const stored = await this.#readVault(settings);
+          if (!stored) { this.#state = 'signInRequired'; return; }
+          const session = await new NodeAuth(settings.origin, settings.publishableKey).refresh(stored.refreshToken);
+          if (session.actor !== stored.actor) throw new AuthRejected();
+          await this.#writeVault(settings, session);
+          this.#session = session;
+        }
+        this.#identity ??= await readNodeIdentity(join(this.#folder, 'identity.dpapi'), settings);
+        const api = new ControlPlane({ ...settings, accessToken: this.#session.accessToken });
+        const update = shadowSnapshot(await api.readShadow(this.#identity.nodeId, this.#revisions), this.#revisions);
+        this.#failures = 0;
+        if (update.state === 'pending') { this.#state = 'pending'; return; }
+        if (update.snapshot) await write(join(this.#folder, 'shadow-snapshot.json'), {
+          format: 1, home: settings.home, nodeId: this.#identity.nodeId, revisions: update.revisions, ...update.snapshot,
+        });
+        this.#revisions = update.revisions;
+        this.#lastSync = new Date().toISOString();
+        this.#state = 'synced';
+      } catch (error) {
+        if (error instanceof AuthRejected || errorStatus(error) === 401) {
+          this.#session = null;
+          this.#state = 'signInRequired';
+        } else if (errorStatus(error) === 403) {
+          this.#session = null;
+          this.#state = 'denied';
+          this.#revisions = null;
+          this.#lastSync = null;
+          await fs.rm(join(this.#folder, 'shadow-snapshot.json'), { force: true }).catch(() => {});
+        } else this.#state = 'offline';
+        this.#failures++;
+      } finally {
+        this.#next = performance.now() + Math.min(60000, 2500 * 2 ** Math.min(this.#failures, 5)) + Math.random() * 250;
+        if (this.#state === 'signInRequired') this.#next = performance.now() + 30000;
+      }
+    });
+  }
+}

@@ -34,7 +34,12 @@ jobs:
           npm install --prefix "$stack" --save-exact --ignore-scripts --no-audit --no-fund @supabase/supabase-js@2.120.0
           supabase start --workdir "$stack" --exclude realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor >/dev/null
           supabase status --workdir "$stack" -o env > "$stack/connection.env"
-          HOMEHUB_AUTH_TEST_CONNECTION="$stack/connection.env" node --test tests/cluster/supabase-auth.test.mjs
+          HOMEHUB_AUTH_TEST_CONNECTION="$stack/connection.env" node --test tests/cluster/supabase-auth.test.mjs | tee "$RUNNER_TEMP/homehub-cluster-auth.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cluster-auth-${{ github.sha }}
+          path: ${{ runner.temp }}/homehub-cluster-auth.log
       - name: Stop the disposable stack
         if: always()
         shell: bash
@@ -64,11 +69,13 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify the cluster migrations and role boundaries on PostgreSQL
+        shell: bash
         env:
           PGHOST: 127.0.0.1
           PGUSER: postgres
           PGPASSWORD: homehub_ci
         run: |
+          set -euo pipefail
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/auth-fixture.sql
           for migration in supabase/migrations/*.sql; do
             psql -X -v ON_ERROR_STOP=1 -f "$migration"
@@ -79,7 +86,13 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/definitions.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/occurrences.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/planned_claims.sql
-          python3 tests/cluster/dispatch_race.py
+          psql -X -v ON_ERROR_STOP=1 -f tests/cluster/shadow.sql
+          python3 tests/cluster/dispatch_race.py | tee "$RUNNER_TEMP/homehub-cluster-database.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cluster-database-${{ github.sha }}
+          path: ${{ runner.temp }}/homehub-cluster-database.log
 
   portable-streams:
     runs-on: ubuntu-24.04
