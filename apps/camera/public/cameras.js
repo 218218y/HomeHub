@@ -1102,9 +1102,15 @@ function bindCardReview(camera) {
       surface.hidden = false;
       setPhase('archive');
     },
-    onReadOutcome() {
-      controller.release();
-      restoreLive();
+    onReadOutcome(outcome) {
+      if (outcome === 'catalog' || outcome === 'catalog-error' || ownerGroup === undefined) {
+        controller.release();
+        restoreLive();
+        return;
+      }
+      surface.hidden = false;
+      setPhase('archive');
+      controller.presentation.revealTimeline();
     },
   });
   camera.buttons.archive.setAttribute('aria-controls', dock.id);
