@@ -66,7 +66,7 @@ test('native catalog and device operations survive a stopped engine and refuse a
     registerHooks({ load(url, context, next) {
       if (url.endsWith('/device-inventory.mjs')) return { format: 'module', shortCircuit: true, source:
         'const sources = new Map(Object.entries(' + JSON.stringify(inventory) + '));' +
-        'export const cameraInventory = async () => ({ sources, executable: true });' +
+        'export const cameraInventory = async () => ({ sources, executable: true, revision: "fixture-revision" });' +
         'export const configuredCameras = async () => sources;' };
       if (url.endsWith('/device-tool.mjs')) return { format: 'module', shortCircuit: true, source:
         'import { DeviceError } from "./device-protocol.mts";' +
@@ -74,6 +74,7 @@ test('native catalog and device operations survive a stopped engine and refuse a
         'export const activeWorkers = () => 0, stopWorkers = async () => {};' +
         'export const startTool = async () => { throw new DeviceError("profileSignIn"); };' +
         'export const runTool = async (target, operation, extra) => {' +
+        'if (operation === "catalog") return Buffer.from(JSON.stringify({ clips: [{ start: 1700000000, duration: 60, event: false }], partial: false }));' +
         'if (operation === "xiaomiStatus") return Buffer.from(JSON.stringify({ accounts: 0 }));' +
         'if (operation === "xiaomiDiscovery") return Buffer.from(JSON.stringify({ refreshedAccounts: 1, matchedChannels: 1 }));' +
         'if (operation === "xiaomiLogout") return Buffer.from(JSON.stringify({ removed: true }));' +
@@ -198,6 +199,16 @@ test('native catalog and device operations survive a stopped engine and refuse a
   t.after(() => proxy.destroy());
   assert.equal((await json('/health')).device.liveClients, 1);
   const cached = origin + '/api/devices/' + native.id + '/archive?cacheOnly=1';
+  const warm = () => fetch(origin + '/api/devices/' + native.id + '/catalog-warmup', { method: 'POST',
+    headers: { Origin: origin, 'X-Camera-Action': 'catalog-warmup' } }).then(async response => {
+    assert.equal(response.status, 200);
+    return response.json();
+  });
+  const deferred = await warm();
+  assert.equal(deferred.status, 'deferred');
+  assert.equal(deferred.checkedAt, null);
+  assert.equal(deferred.lastRefresh, null);
+  assert.ok(deferred.retryInMs <= 15000 && deferred.retryInMs > 0);
   const cachedResponse = await fetch(cached);
   assert.equal(cachedResponse.status, 200);
   assert.equal(cachedResponse.headers.get('cache-control'), 'no-store');
@@ -210,6 +221,13 @@ test('native catalog and device operations survive a stopped engine and refuse a
   proxy.end();
   for (let attempt = 0; attempt < 30 && (await json('/health')).device.liveClients; attempt++) await delay(15);
   assert.equal((await json('/health')).device.liveClients, 0, 'a TCP FIN must release go2rtc even if its upstream socket stays open');
+  const refreshed = await warm();
+  assert.equal(refreshed.status, 'refreshed');
+  assert.equal(refreshed.lastRefresh, 'complete');
+  const fresh = await warm();
+  assert.equal(fresh.status, 'fresh');
+  assert.equal(fresh.checkedAt, refreshed.checkedAt);
+  assert.ok(fresh.retryInMs > 290000 && fresh.retryInMs <= 300000);
   const reverse = await openEngineProxy(origin, native.id);
   t.after(() => reverse.destroy());
   assert.equal((await json('/health')).device.liveClients, 1);
