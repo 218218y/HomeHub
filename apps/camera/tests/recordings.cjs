@@ -115,7 +115,7 @@ async function startFixture() {
     assert.equal(await page.locator('.day-rail-header .day-rail-clock').textContent(), '10:12:30');
     assert.equal(await page.locator('.day-rail-footer, .day-rail-help').count(), 0);
     assert.match(await page.locator('#review-catalog-notice').textContent(), /רשימת הקלטות חלקית/);
-    assert.equal(await page.locator('#review-message').textContent(), '');
+    assert.equal(await page.locator('.review-video .archive-navigation-status').textContent(), '');
     assert.equal(await playbackButton.getAttribute('aria-label'), 'השהה');
     await playbackButton.click();
     assert.equal(await playbackButton.getAttribute('aria-label'), 'נגן');
@@ -166,8 +166,11 @@ async function startFixture() {
     });
     assert.equal(iconUpdates, 0);
     assert.equal(await playbackButton.locator('use').getAttribute('href'), '/assets/icons.svg#play');
-    await page.locator('#review-camera').selectOption(ids[1]);
-    await page.locator('#review-message').getByText(/אין כיסוי מאומת/).waitFor();
+    await page.locator('.review-camera-picker summary').click();
+    await page.getByRole('checkbox', { name: 'מצלמה 1' }).uncheck();
+    await page.getByRole('checkbox', { name: 'מצלמה 2' }).check();
+    await page.locator('.review-video .archive-navigation-status').getByText(/אין כיסוי מאומת/).waitFor();
+    await page.locator('.review-camera-picker summary').click();
     assert.deepEqual(queryTimes, [lookup, lookup]);
     assert.equal(await page.locator('#review-time').inputValue(), '10:12:30');
     assert.equal(await page.locator('.recording-controls').isVisible(), false);
@@ -215,7 +218,7 @@ async function startFixture() {
     await page.locator('#review-time').fill('01:30:00');
     await page.locator('#review-occurrence').selectOption('1');
     await page.locator('#review-show').click();
-    await page.locator('#review-message').getByText(/אין כיסוי מאומת/).waitFor();
+    await page.locator('.review-video .archive-navigation-status').getByText(/אין כיסוי מאומת/).waitFor();
     assert.equal(queryTimes.at(-1), Date.parse('2026-10-25T01:30:00+02:00') / 1000);
     const beforeDrag = queryTimes.length;
     await track.hover();
@@ -230,12 +233,13 @@ async function startFixture() {
     assert.equal(await rail.locator('.day-rail-clock').textContent(), '01:30:00');
     await page.mouse.up();
     await page.waitForFunction(at => new URLSearchParams(location.search).get('at') === String(at), chosen);
-    await page.waitForFunction(() => document.querySelector('#review-message').textContent !== 'בודק הקלטות בשעה שנבחרה…');
+    await page.waitForFunction(() => document.querySelector('.review-video .archive-navigation-status').textContent !== 'בודק הקלטות בשעה שנבחרה…');
     assert.equal(queryTimes.length, beforeDrag + 1);
     assert.equal(queryTimes.at(-1), chosen);
     assert.equal(await page.locator('.archive-time-preview').isVisible(), false);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
     assert.deepEqual(errors, []);
+    await exerciseMultipleCameras(browser);
     await exerciseContinuous(browser);
     await exerciseRecordingControl(browser);
     await exerciseAutomaticCatalogue(browser);
@@ -245,6 +249,94 @@ async function startFixture() {
     await stop();
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
+async function exerciseMultipleCameras(browser) {
+  const context = await browser.newContext({ viewport: { width: 1240, height: 820 } });
+  const page = await context.newPage();
+  const ids = ['1', '2', '3', '4'].map(value => value.repeat(24));
+  const start = Date.parse('2026-11-24T10:12:30+02:00') / 1000;
+  const clips = [{ start, duration: 2 }];
+  const requests = [];
+  const peerMedia = Promise.withResolvers();
+  const file = readFileSync(join(__dirname, '../../../tests/fixtures/archive-av-red.mp4'));
+  const packet = (kind, body = Buffer.alloc(0)) => {
+    const header = Buffer.alloc(5);
+    header.write(kind);
+    header.writeUInt32BE(body.length, 1);
+    return Buffer.concat([header, body]);
+  };
+  try {
+    await page.route('**/api/cameras', route => route.fulfill({ json: { inventoryAvailable: true,
+      cameras: ids.map((id, index) => ({ id, name: `מצלמה ${index + 1}`, features: { recordings: true, group: index === 3 ? ids[0] : id } })),
+    } }));
+    await page.route(url => url.pathname.endsWith('/archive'), route => {
+      const url = new URL(route.request().url());
+      const id = url.pathname.split('/').at(-2);
+      const at = Number(url.searchParams.get('at'));
+      if (at) requests.push([id, at]);
+      const entries = id === ids[2] ? [] : clips;
+      return route.fulfill({ json: { date: '2026-11-24', days: ['2026-11-24'], clips: entries,
+        catalogStatus: 'complete', match: entries.find(clip => clip.start <= at && at < clip.start + clip.duration) ?? null,
+      } });
+    });
+    await page.route(/\/archive\/\d+/, async route => {
+      if (route.request().url().includes(ids[1])) await peerMedia.promise;
+      const report = { start, speed: 1, firstMs: 0, lastMs: 1960, maxGapMs: 40, reason: 'finished' };
+      return route.fulfill({ body: Buffer.concat([packet('M', file), packet('A', Buffer.from(JSON.stringify(report))), packet('X')]),
+        headers: { 'X-Camera-Video-Type': 'video/mp4; codecs="avc1.42c00a,mp4a.40.2"' } }).catch(() => {});
+    });
+    await page.goto(origin + '/cameras/recordings/');
+    await page.locator('.review-camera-picker summary').click();
+    await page.getByRole('checkbox', { name: 'מצלמה 2' }).check();
+    await page.getByRole('checkbox', { name: 'מצלמה 3' }).check();
+    assert.equal(await page.getByRole('checkbox', { name: 'מצלמה 4' }).isDisabled(), true);
+    assert.deepEqual(await page.locator('.review-tile-heading h2').allTextContents(), ['מצלמה 1', 'מצלמה 2', 'מצלמה 3']);
+    assert.equal(requests.length, 0);
+    await page.locator('#review-date').fill('2026-11-24');
+    await page.locator('#review-time').fill('10:12:30');
+    await page.locator('#review-show').click();
+    const first = page.getByRole('region', { name: 'מצלמה 1' });
+    const second = page.getByRole('region', { name: 'מצלמה 2' });
+    const missing = page.getByRole('region', { name: 'מצלמה 3' });
+    const firstVideo = first.locator('video');
+    const secondVideo = second.locator('video');
+    await firstVideo.waitFor();
+    await missing.getByText('אין הקלטה במצלמה הזו ברגע שנבחר.').waitFor();
+    assert.equal(await firstVideo.evaluate(video => video.paused), true, 'the ready player waits for the other camera');
+    assert.deepEqual(requests.slice().sort(), ids.slice(0, 3).map(id => [id, start]));
+    const width = (await first.boundingBox()).width;
+    const sidebar = page.locator('#review-navigation');
+    assert.ok((await sidebar.boundingBox()).x < (await second.boundingBox()).x);
+    await page.getByRole('button', { name: 'קפל סרגל בחירה' }).click();
+    assert.equal(await sidebar.isVisible(), false);
+    assert.ok((await first.boundingBox()).width > width);
+    assert.equal((await first.boundingBox()).y, (await second.boundingBox()).y);
+    peerMedia.resolve();
+    await secondVideo.waitFor();
+    await page.waitForFunction(() => {
+      const [a, b] = [...document.querySelectorAll('.review-video video')];
+      return !a.paused && !b.paused && a.currentTime > .15 && b.currentTime > .15 && Math.abs(a.currentTime - b.currentTime) < .3;
+    });
+    await page.getByRole('button', { name: 'השהה הכול' }).click();
+    assert.equal(await firstVideo.evaluate(video => video.paused), true);
+    assert.equal(await secondVideo.evaluate(video => video.paused), true);
+    await page.getByRole('button', { name: 'נגן הכול' }).click();
+    assert.equal(await firstVideo.evaluate(video => video.paused), false);
+    assert.equal(await secondVideo.evaluate(video => video.paused), false);
+    const old = await firstVideo.elementHandle();
+    await page.getByRole('button', { name: 'פתח סרגל בחירה' }).click();
+    await page.getByRole('checkbox', { name: 'מצלמה 3' }).uncheck();
+    assert.equal(await firstVideo.evaluate((video, node) => video === node, old), true);
+    assert.equal(await missing.count(), 0);
+    assert.deepEqual(await page.evaluate(() => new URL(location.href).searchParams.getAll('camera')), ids.slice(0, 2));
+    await page.setViewportSize({ width: 390, height: 780 });
+    assert.ok((await first.boundingBox()).y < (await second.boundingBox()).y);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  } finally {
+    peerMedia.resolve();
+    await context.close();
+  }
+}
 
 async function exerciseAutomaticCatalogue(browser) {
   const { installMockLiveTransport } = await import('../../../tests/camera-playback-fixture.mjs');

@@ -66,9 +66,9 @@ async function measure() {
       if (preview) void preview.catch(() => {});
       // Reach the production recordings selector without opening a recording.
       await page.goto(origin + '/cameras/recordings/');
-      const selector = page.locator('#review-camera:enabled');
-      await selector.waitFor({ timeout: 15000 });
-      const camera = await selector.evaluate((select, channel) => select.options[channel - 1]?.value, channel);
+      const selector = page.locator('#review-camera input[type="checkbox"]');
+      await selector.first().waitFor({ state: 'attached', timeout: 15000 });
+      const camera = await selector.evaluateAll((inputs, channel) => inputs[channel - 1]?.value, channel);
       if (!/^[0-9a-f]{24}$/.test(camera ?? '')) {
         console.error('No archive-enabled camera at that position in the recordings selector.');
         return 1;
