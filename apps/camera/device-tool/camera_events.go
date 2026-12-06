@@ -85,10 +85,10 @@ func readCameraEvents(ctx context.Context, source cameraEventSource, did, model 
 				result.Events = append(result.Events, event)
 			}
 		}
-		if !*page.Data.More || page.Data.Next == window.BeginMS {
+		if !*page.Data.More {
 			break
 		}
-		if page.Data.Next < window.BeginMS || page.Data.Next >= end || i == 5 {
+		if page.Data.Next <= window.BeginMS || page.Data.Next >= end || i == 5 {
 			result.Partial = true
 			break
 		}

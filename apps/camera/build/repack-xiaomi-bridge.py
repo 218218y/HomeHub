@@ -25,6 +25,7 @@ PATCHES = (
     ("xiaomi-miot-property-context.patch", ("cloud/api.go",)),
     ("xiaomi-catalogue-only-session.patch", ("stream/stream.go",)),
     ("xiaomi-camera-event-metadata.patch", ()),
+    ("xiaomi-recording-event-index.patch", ("stream/stream.go",)),
 )
 
 

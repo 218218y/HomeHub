@@ -40,6 +40,7 @@ type request struct {
 	QualityLab    *qualityLabOptions `json:"qualityLab,omitempty"`
 	EventWindow   *cameraEventWindow `json:"eventWindow,omitempty"`
 	LiveQuality   string             `json:"liveQuality,omitempty"`
+	EventProbeAt  int64              `json:"eventProbeAt,omitempty"`
 }
 
 type inventoryEntry struct {
@@ -173,7 +174,7 @@ func requestContext(parent context.Context, req request) (context.Context, conte
 	switch req.Operation {
 	case "step":
 		limit = 10000
-	case "catalog", "catalogOnlyLab":
+	case "catalog", "catalogOnlyLab", "eventIndexLab":
 		limit = 53000
 	case "dualLab":
 		limit = 30000 + 4*req.DualWindowMS
@@ -247,7 +248,7 @@ func main() {
 		return
 	}
 	if req.Enrollment != nil || !slices.Contains([]string{"catalog", "step", "session", "inventory", "locate", "archiveLab",
-		"dualLab", "powerLab", "cameraPower", "cameraEvents", "qualityLab", "catalogOnlyLab", "sharedLive", "xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh", "xiaomiStatus", "xiaomiLogout"}, req.Operation) {
+		"dualLab", "powerLab", "cameraPower", "cameraEvents", "eventIndexLab", "qualityLab", "catalogOnlyLab", "sharedLive", "xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh", "xiaomiStatus", "xiaomiLogout"}, req.Operation) {
 		stop("invalidRequest")
 	}
 	if req.Operation == "powerLab" || req.Operation == "cameraPower" {
@@ -280,6 +281,14 @@ func main() {
 			stop("invalidRequest")
 		}
 	} else if req.EventWindow != nil {
+		stop("invalidRequest")
+	}
+	if req.Operation == "eventIndexLab" {
+		if os.Getenv("CAMERA_EVENT_INDEX_LAB") != "1" || !req.Managed || !supportsRecordings(req.Model, req.Lens) ||
+			req.EventProbeAt <= 0 || req.EventProbeAt > time.Now().Unix() || req.Review || req.Talk || req.Single || req.Direction != "" {
+			stop("invalidRequest")
+		}
+	} else if req.EventProbeAt != 0 {
 		stop("invalidRequest")
 	}
 	if req.Operation == "xiaomiLogout" {
@@ -545,6 +554,17 @@ func main() {
 			sessionOutput{os.Stdout}.send('R', 0, []byte(session.ArchiveDiagnosticTransport()))
 		}
 		serveSession(lifetime, session, req.Model, channel, req.Review, req.Single, req.Talk, commands, os.Stdout)
+		return
+	}
+	if req.Operation == "eventIndexLab" {
+		probe, probeCancel := context.WithTimeout(opening, 8*time.Second)
+		report, err := session.ArchiveEventIndexProbe(probe, channel, req.EventProbeAt)
+		probeCancel()
+		session.Close()
+		if err != nil {
+			stop(openingIssue(opening, err, "cameraEventsUnavailable"))
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(report)
 		return
 	}
 	catalog, err := session.ArchiveIndexContext(opening, channel)
