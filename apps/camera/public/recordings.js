@@ -33,6 +33,7 @@ const multi = () => tiles.size > 1;
 const physical = camera => camera.features.group ?? camera.id;
 const cameraName = camera => camera.alias || camera.name.replaceAll('_', ' ');
 const validInstant = at => Number.isSafeInteger(at) && at > 0 && at <= 0xffffffff;
+const requestedInstant = () => localInstants(date.value, time.value)[Number(occurrence.value)];
 
 function positionText(at, withDate) {
   const local = localParts(Math.floor(at));
@@ -265,7 +266,7 @@ function changeSelection(camera, checked) {
   requestRevision++;
   const before = tiles.values().next().value;
   const wasMulti = multi();
-  const at = Math.floor(batchTime() ?? before?.archive.instant ?? lastRequested ?? instant);
+  const at = editedTime ? requestedInstant() : Math.floor(batchTime() ?? before?.archive.instant ?? lastRequested ?? instant);
   const releases = [nativeRelease];
   if (checked) addTile(camera);
   else {
@@ -313,7 +314,7 @@ sidebarToggle.addEventListener('click', () => {
 
 element('#review-time-form').addEventListener('submit', event => {
   event.preventDefault();
-  const requested = localInstants(date.value, time.value)[Number(occurrence.value)];
+  const requested = requestedInstant();
   if (!validInstant(requested)) { message.textContent = 'בחרו תאריך ושעה תקינים לפי שעון ישראל.'; return; }
   message.textContent = '';
   seekAll(requested);
