@@ -53,6 +53,7 @@ let catalogReadyMs;
 let firstLiveFrameMs;
 let catalogueWarmup;
 let catalogueWarmupTimer;
+let catalogueWakeAt = Infinity;
 let allStreams;
 let modulePromise;
 let moduleAttempt = 0;
@@ -70,6 +71,7 @@ const archive = createArchive(byId('camera-archive'), camera => {
   archiveLiveId = camera?.native && camera.live && !camera.sharedNative ? camera.id : undefined;
   claimArchive(archiveGroup);
   syncCameraSessions();
+  if (!group) scheduleCatalogueRefresh(1800);
 }, camera => {
   if (archiveLiveId !== camera.id) return;
   archiveLiveId = undefined;
@@ -79,6 +81,7 @@ watchArchives(groups => {
   if (groups.size === otherArchives.size && [...groups].every(group => otherArchives.has(group))) return;
   otherArchives = groups;
   syncCameraSessions();
+  scheduleCatalogueRefresh(1800);
 });
 
 function syncCameraSessions() {
@@ -424,7 +427,6 @@ function addPlaybackTotals(totals, attempt) {
 function clearPlayback(camera, preserveSound = false) {
   void camera.recording?.stop();
   if (camera.live) {
-    camera.liveObservedAt = performance.now();
     if (!camera.wanted && camera.features?.catalogWarmup) scheduleCatalogueRefresh(3500);
   }
   camera.liveSince = undefined;
@@ -747,7 +749,6 @@ async function mountPlayback(camera) {
       attempt.firstFrameMs ??= Math.round(now - startedAt);
       attempt.playingSince ??= now;
       firstLiveFrameMs ??= Math.round(now);
-      camera.liveObservedAt = now;
       if (!allStreams?.cancelled && allStreams?.remaining.delete(camera.id)) {
         const elapsed = Math.round(now - allStreams.startedAt);
         allStreams.firstMs ??= elapsed;
@@ -852,6 +853,8 @@ function reconcile() {
 
 function setWanted(camera, wanted, retry = false) {
   if (wanted && camera.catalogPending) return;
+  if (wanted && catalogueWarmup && !catalogueWarmup.viaLive &&
+      (catalogueWarmup.camera === camera || samePhysical(catalogueWarmup.camera, camera))) catalogueWarmup.controller.abort();
   if (!wanted && allStreams?.remaining.has(camera.id)) allStreams.cancelled = true;
   if (!wanted) { camera.controlOpening?.abort(); releaseControl(camera); }
   if (wanted !== camera.wanted || retry) {
@@ -1139,10 +1142,10 @@ function bindCardReview(camera) {
     get timelineVisible() { return controller.presentation.timelineVisible; },
     revealTimeline: controller.presentation.revealTimeline,
     toggleTimeline: controller.presentation.toggleTimeline,
-    backgroundChanged() {
+    backgroundChanged(readCache = false) {
       if (!opened || phase !== 'live') return;
       updateControls();
-      if (!catalogueWarmup || catalogueWarmup.camera !== camera) void cache(selectedDay, true);
+      if (readCache) void cache(selectedDay, true);
     },
     checkCache() {
       if (!cacheOperation && Date.now() - (Date.parse(catalog?.checkedAt) || 0) >= 60000) void cache(selectedDay, true);
@@ -1182,6 +1185,7 @@ const observer = new IntersectionObserver(entries => {
     if (camera) camera.inView = entry.isIntersecting;
   }
   reconcile();
+  scheduleCatalogueRefresh(4000);
 }, { threshold: 0.01 });
 
 function setPresentation(camera, { alias = '', room = '' }) {
@@ -1626,16 +1630,26 @@ async function refreshCatalog() {
     refreshing = false;
     if (pageActive && !document.hidden) catalogRetry = setTimeout(refreshCatalog, catalogNeedsRefresh ? 15000 : 45000);
     reconcile();
-    scheduleCatalogueRefresh(1800);
+    scheduleCatalogueRefresh(4000);
   }
 }
 
 function scheduleCatalogueRefresh(delay) {
-  if (mount || !pageActive || document.hidden || catalogueWarmupTimer !== undefined) return;
+  if (mount || !pageActive || document.hidden || catalogueWarmup) return;
+  const wakeAt = performance.now() + delay;
+  if (wakeAt >= catalogueWakeAt) return;
+  clearTimeout(catalogueWarmupTimer);
+  catalogueWakeAt = wakeAt;
   catalogueWarmupTimer = setTimeout(() => {
-    catalogueWarmupTimer = undefined;
+    clearCatalogueWakeup();
     void warmCatalogue();
   }, delay);
+}
+
+function clearCatalogueWakeup() {
+  clearTimeout(catalogueWarmupTimer);
+  catalogueWarmupTimer = undefined;
+  catalogueWakeAt = Infinity;
 }
 
 async function warmCatalogue() {
@@ -1643,24 +1657,31 @@ async function warmCatalogue() {
   const now = performance.now();
   const showing = cardReview?.timelineVisible && cardReview.camera;
   const cameras = [...devices.values()];
-  const eligible = camera => isDisplayed(camera) && canUseNativeActions(camera) && camera.features?.addressStatus === 'ready' &&
-    !isArchived(camera) && now >= (camera.catalogWarmupAfter ?? 0);
-  const canRefreshLive = camera => eligible(camera) && camera.features.catalogLiveTrial && camera.native && !camera.sharedNative && camera.live;
-  const live = camera => canRefreshLive(camera) && now - camera.liveSince >= 1500;
-  const idle = camera => eligible(camera) && camera.features.catalogWarmup && !camera.wanted && !camera.player &&
-    (camera === showing || now - camera.liveObservedAt < 300000) &&
-    !cameras.some(peer => samePhysical(camera, peer) && (peer.wanted || peer.player));
-  const camera = showing && (live(showing) || idle(showing)) ? showing : cameras.find(live) ?? cameras.find(idle);
-  if (!camera) {
-    const stabilizing = cameras.find(canRefreshLive);
-    if (stabilizing) scheduleCatalogueRefresh(Math.max(100, 1600 - (now - stabilizing.liveSince)));
+  const occupiedGroups = new Set(cameras.filter(camera => camera.wanted || camera.player).map(camera => camera.features?.group).filter(Boolean));
+  const candidates = [];
+  for (const camera of cameras) {
+    if (!isDisplayed(camera) || !canUseNativeActions(camera) || camera.features?.addressStatus !== 'ready' || isArchived(camera)) continue;
+    const live = camera.features.catalogLiveTrial && camera.native && !camera.sharedNative && camera.live &&
+      camera.catalogUnsupportedPlayer !== camera.player;
+    const idle = camera.features.catalogWarmup && !camera.wanted && !camera.player && !occupiedGroups.has(camera.features.group);
+    if (!live && !idle) continue;
+    const nextAt = live ? Math.max(camera.catalogLiveAfter ?? 0, camera.liveSince + 1500) : camera.catalogIdleAfter ?? 0;
+    const priority = camera === showing || camera.id === focusId || camera.id === fullscreenId ? 0 : live ? 1 : 2;
+    candidates.push({ camera, viaLive: live, nextAt, priority });
+  }
+  const candidate = candidates.filter(value => value.nextAt <= now).sort((a, b) => a.priority - b.priority || a.nextAt - b.nextAt)[0];
+  if (!candidate) {
+    if (candidates.length) scheduleCatalogueRefresh(Math.max(100, Math.min(...candidates.map(value => value.nextAt)) - now));
     return;
   }
-  const viaLive = live(camera);
+  const { camera, viaLive } = candidate;
   const action = viaLive ? 'catalog-live' : 'catalog-warmup';
+  const deadline = viaLive ? 'catalogLiveAfter' : 'catalogIdleAfter';
+  const player = camera.player;
   const controller = new AbortController();
-  catalogueWarmup = { controller, camera };
-  camera.catalogWarmupAfter = now + 30000;
+  catalogueWarmup = { controller, camera, viaLive };
+  let retry = 30000;
+  let cacheChanged = false;
   camera.review?.backgroundChanged();
   try {
     const headers = { 'X-Camera-Action': action };
@@ -1668,11 +1689,18 @@ async function warmCatalogue() {
     if (body) headers['Content-Type'] = 'application/json';
     const response = await fetch('/api/devices/' + camera.id + '/' + action, { method: 'POST', headers, body,
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(58000)]) });
-    if (response.ok) camera.catalogWarmupAfter = performance.now() + (viaLive ? 120000 : 300000);
+    const result = await response.json();
+    if (response.ok && ['refreshed', 'fresh', 'deferred'].includes(result.status) && Number.isFinite(result.retryInMs)) {
+      retry = Math.min(300000, Math.max(1000, result.retryInMs));
+      cacheChanged = result.status !== 'deferred';
+    } else if (viaLive && result.error === 'unsupported' && camera.player === player) {
+      camera.catalogUnsupportedPlayer = player;
+    }
   } catch { /* The catalogue panel keeps its saved data and manual refresh. */ }
   finally {
+    camera[deadline] = performance.now() + retry + Math.random() * 1000;
     catalogueWarmup = undefined;
-    camera.review?.backgroundChanged();
+    camera.review?.backgroundChanged(cacheChanged);
     scheduleCatalogueRefresh(350);
   }
 }
@@ -2142,8 +2170,7 @@ function syncVisibility() {
   syncCameraSessions();
   if (document.hidden) {
     catalogueWarmup?.controller.abort();
-    clearTimeout(catalogueWarmupTimer);
-    catalogueWarmupTimer = undefined;
+    clearCatalogueWakeup();
     clearTimeout(catalogRetry);
     catalogRetry = undefined;
   } else void refreshCatalog();
@@ -2161,8 +2188,7 @@ document.addEventListener('keydown', event => {
 window.addEventListener('pagehide', () => {
   pageActive = false;
   catalogueWarmup?.controller.abort();
-  clearTimeout(catalogueWarmupTimer);
-  catalogueWarmupTimer = undefined;
+  clearCatalogueWakeup();
   closeCardReview();
   focusRequest?.abort();
   for (const camera of devices.values()) {
