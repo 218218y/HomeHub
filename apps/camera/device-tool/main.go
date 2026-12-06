@@ -170,7 +170,7 @@ func requestContext(parent context.Context, req request) (context.Context, conte
 	switch req.Operation {
 	case "step":
 		limit = 10000
-	case "catalog":
+	case "catalog", "catalogOnlyLab":
 		limit = 53000
 	case "dualLab":
 		limit = 30000 + 4*req.DualWindowMS
@@ -242,7 +242,7 @@ func main() {
 		return
 	}
 	if req.Enrollment != nil || !slices.Contains([]string{"catalog", "step", "session", "inventory", "locate", "archiveLab",
-		"dualLab", "powerLab", "qualityLab", "sharedLive", "xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh", "xiaomiStatus", "xiaomiLogout"}, req.Operation) {
+		"dualLab", "powerLab", "qualityLab", "catalogOnlyLab", "sharedLive", "xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh", "xiaomiStatus", "xiaomiLogout"}, req.Operation) {
 		stop("invalidRequest")
 	}
 	if req.Operation == "powerLab" {
@@ -257,6 +257,10 @@ func main() {
 			stop("invalidRequest")
 		}
 	} else if req.QualityLab != nil {
+		stop("invalidRequest")
+	}
+	if req.Operation == "catalogOnlyLab" && (os.Getenv("CAMERA_CATALOG_ONLY_LAB") != "1" || req.Model != "isa.camera.hlc7" ||
+		(req.Lens != "" && req.Lens != "0") || req.Review || req.Talk || req.Single || req.Connect != "" || req.Direction != "") {
 		stop("invalidRequest")
 	}
 	if req.Operation == "xiaomiLogout" {
@@ -452,6 +456,24 @@ func main() {
 		if err != nil {
 			stop(openingIssue(opening, err, "cameraUnavailable"))
 		}
+		return
+	}
+	if req.Operation == "catalogOnlyLab" {
+		started := time.Now()
+		p.Audio = false
+		session, err := stream.OpenCatalogueContext(opening, p)
+		if err != nil {
+			stop(openingIssue(opening, err, "cameraUnavailable"))
+		}
+		catalog, err := session.ArchiveIndexContext(opening, channel)
+		session.Close()
+		if err != nil {
+			stop(openingIssue(opening, err, catalogIssue(err)))
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
+			"elapsedMs": time.Since(started).Milliseconds(), "transport": session.ArchiveDiagnosticTransport(),
+			"entries": len(catalog.Clips), "partial": catalog.Partial, "mediaFrames": session.Stats().Frames,
+		})
 		return
 	}
 	if req.Operation == "sharedLive" {

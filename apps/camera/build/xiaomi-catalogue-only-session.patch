@@ -1,0 +1,128 @@
+--- a/bridge/internal/stream/stream.go
++++ b/bridge/internal/stream/stream.go
+@@ -89,8 +89,9 @@
+ }
+ 
+ type Session struct {
+-	client *miss.Client
+-	shared *sharedPhysical
++	client        *miss.Client
++	shared        *sharedPhysical
++	catalogueOnly bool
+ 
+ 	// Whether this session asked the camera for audio, which is what makes the
+ 	// silence of an audio-less session worth acting on.
+@@ -173,29 +174,47 @@
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-
++	return startSession(client, cfg, false), nil
++}
++
++// OpenCatalogueContext starts the receive pumps after authentication. The
++// caller owns an idle physical camera and may use the RDT catalogue only.
++func OpenCatalogueContext(ctx context.Context, cfg Config) (*Session, error) {
++	client, err := dialMediaClient(ctx, cfg)
++	if err != nil {
++		return nil, err
++	}
++	return startSession(client, cfg, true), nil
++}
++
++func startSession(client *miss.Client, cfg Config, catalogueOnly bool) *Session {
+ 	s := &Session{
+-		client:     client,
+-		wantAudio:  cfg.Audio,
+-		channel:    cfg.Channel,
+-		quality:    cfg.Quality,
+-		frames:     make(chan *Frame, queueDepth),
+-		done:       make(chan struct{}),
+-		rdtFeed:    make(chan rdtMessage, feedDepth),
+-		replyFeed:  make(chan reply, feedDepth),
+-		Protocol:   client.Protocol(),
+-		RemoteAddr: client.RemoteAddr().String(),
+-	}
+-
+-	go s.reader()
++		client:        client,
++		catalogueOnly: catalogueOnly,
++		wantAudio:     cfg.Audio,
++		channel:       cfg.Channel,
++		quality:       cfg.Quality,
++		frames:        make(chan *Frame, queueDepth),
++		done:          make(chan struct{}),
++		rdtFeed:       make(chan rdtMessage, feedDepth),
++		replyFeed:     make(chan reply, feedDepth),
++		Protocol:      client.Protocol(),
++		RemoteAddr:    client.RemoteAddr().String(),
++	}
++
++	if catalogueOnly {
++		go s.drainUnexpectedMedia()
++	} else {
++		go s.reader()
++	}
+ 	go s.commandReader()
+ 	go rdtPump(client, s.done, s.deliverRDT, s.scrapePlain, s.noteTap, &s.rdtReset)
+ 
+-	return s, nil
+-}
+-
+-func startMedia(ctx context.Context, cfg Config) (*miss.Client, error) {
+-	client, err := miss.DialContext(ctx, miss.Config{
++	return s
++}
++
++func dialMediaClient(ctx context.Context, cfg Config) (*miss.Client, error) {
++	return miss.DialContext(ctx, miss.Config{
+ 		Host:          cfg.Host,
+ 		Transport:     cfg.Transport,
+ 		Model:         cfg.Model,
+@@ -204,6 +223,10 @@
+ 		ClientPrivate: cfg.ClientPrivate,
+ 		Sign:          cfg.Sign,
+ 	})
++}
++
++func startMedia(ctx context.Context, cfg Config) (*miss.Client, error) {
++	client, err := dialMediaClient(ctx, cfg)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -336,6 +359,22 @@
+ // audioGrace is how long a session that asked for audio waits for the first
+ // audio packet before asking again with the separate audio command.
+ const audioGrace = 3 * time.Second
++
++// Observe any unsolicited packets without waiting for media or altering the
++// transport deadline used by RDT.
++func (s *Session) drainUnexpectedMedia() {
++	defer s.end(nil)
++	for {
++		packet, err := s.client.ReadPacket()
++		if err != nil {
++			return
++		}
++		if frame := toFrame(packet); frame != nil {
++			s.frameCount.Add(1)
++			s.byteCount.Add(uint64(len(frame.Data)))
++		}
++	}
++}
+ 
+ func (s *Session) reader() {
+ 	defer s.end(nil)
+@@ -1020,7 +1059,11 @@
+ 			s.shared.detach(s, stop)
+ 			return
+ 		}
+-		s.client.Shutdown(stop)
++		if s.catalogueOnly {
++			_ = s.client.Close()
++		} else {
++			s.client.Shutdown(stop)
++		}
+ 		// The reader goroutine observes the closed connection and closes the
+ 		// frame channel, which is what actually releases a blocked Read.
+ 	})
