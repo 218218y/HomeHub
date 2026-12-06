@@ -116,6 +116,39 @@ test('distribution source evidence requires every passing CI lane and report fro
   await assert.rejects(qualityEvidence(file, commit), /required reports/);
 });
 
+test('Windows packaging verifies sealed shadow modules and preserves flat Platform releases', {
+  skip: process.platform !== 'win32', timeout: 30000,
+}, async t => {
+  const folder = await testWorkspace(t, 'platform-package');
+  const bundle = join(folder, 'platform');
+  const cluster = join(bundle, 'cluster');
+  const agent = join(cluster, 'agent.mts');
+  const identity = { id: 'platform', apiVersion: 1, buildId: 'a'.repeat(32) };
+  const common = fileURLToPath(new URL('../scripts/Common.ps1', import.meta.url));
+  const verify = () => promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    "$ErrorActionPreference = 'Stop'; . $env:HOMEHUB_TEST_COMMON; $null = VerifyPlatform $env:HOMEHUB_TEST_BUNDLE"], {
+    windowsHide: true,
+    env: { ...process.env, HOMEHUB_TEST_COMMON: common, HOMEHUB_TEST_BUNDLE: bundle,
+      HOMEHUB_DATA: join(folder, 'data'), HOMEHUB_INSTALL: join(folder, 'installed') },
+  });
+  const rejects = pattern => assert.rejects(verify(), error => (assert.match(error.stderr, pattern), true));
+
+  await mkdir(bundle);
+  await writeFile(join(bundle, 'cli.mjs'), 'entry');
+  await seal(bundle, identity);
+  await verify();
+  await mkdir(cluster);
+  await writeFile(agent, 'agent');
+  await rejects(/Unexpected platform package entry/);
+  await seal(bundle, { ...identity, clusterShadow: 1 });
+  await verify();
+  await writeFile(agent, 'changed');
+  await rejects(/Platform package SHA256 failed/);
+  await writeFile(agent, 'agent');
+  await mkdir(join(cluster, 'extra'));
+  await rejects(/Unexpected platform cluster package entry/);
+});
+
 test('Windows build plans reject incompatible camera reports and use invariant UTC timestamps', {
   skip: process.platform !== 'win32', timeout: 40000,
 }, async t => {

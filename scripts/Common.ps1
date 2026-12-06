@@ -130,15 +130,27 @@ function VerifyPlatform([string]$Path, [string]$BuildPublisher) {
     if ($manifest.id -ne 'platform' -or $manifest.apiVersion -ne 1 -or $manifest.buildId -cnotmatch '^[a-f0-9]{32}$') {
         throw 'Invalid platform manifest.'
     }
-    if ((Get-Item -LiteralPath $Path).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Platform path is a reparse point.' }
-    $items = Get-ChildItem -LiteralPath $Path -Force
-    if (@($items | Where-Object { $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }).Count) {
+    $platformRoot = Get-Item -LiteralPath $Path
+    if ($platformRoot.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Platform path is a reparse point.' }
+    $items = Get-ChildItem -LiteralPath $platformRoot.FullName -Force
+    if (@($items | Where-Object { ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        ($_.PSIsContainer -and ($_.Name -cne 'cluster' -or $manifest.clusterShadow -ne 1)) }).Count) {
         throw 'Unexpected platform package entry.'
     }
-    $files = @($items | Where-Object Name -NotIn 'release.json','release.json.p7s')
-    if ($files.Count -ne @($manifest.files.PSObject.Properties).Count) { throw 'Platform package file count mismatch.' }
-    foreach ($file in $files) {
-        if ((FileDigest $file.FullName) -ne $manifest.files.($file.Name)) {
+    $clusterFolder = @($items | Where-Object PSIsContainer)
+    $clusterFiles = @(if ($clusterFolder) { Get-ChildItem -LiteralPath $clusterFolder[0].FullName -Force })
+    if ($manifest.clusterShadow -eq 1 -and !($clusterFiles | Where-Object Name -CEQ 'agent.mts')) { throw 'Platform shadow runtime is incomplete.' }
+    if (@($clusterFiles | Where-Object { $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        $_.Name -cnotmatch '^[a-z][a-z0-9-]{0,47}\.mts$' }).Count) { throw 'Unexpected platform cluster package entry.' }
+    $files = @($items | Where-Object { !$_.PSIsContainer -and $_.Name -notin 'release.json','release.json.p7s' })
+    $hashes = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    foreach ($property in $manifest.files.PSObject.Properties) { $hashes.Add($property.Name, $property.Value) }
+    if ($files.Count + $clusterFiles.Count -ne $hashes.Count) {
+        throw 'Platform package file count mismatch.'
+    }
+    foreach ($file in $files + $clusterFiles) {
+        $relative = if ($file.DirectoryName -eq $platformRoot.FullName) { $file.Name } else { 'cluster/' + $file.Name }
+        if ((FileDigest $file.FullName) -ne $hashes[$relative]) {
             throw 'Platform package SHA256 failed.'
         }
     }

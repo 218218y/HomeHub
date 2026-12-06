@@ -77,13 +77,40 @@ internal static class Runtime
             throw new InvalidOperationException("Invalid Platform manifest.");
         var files = (Dictionary<string, object>)contents;
         var names = requiredFile == null ? files.Keys.ToArray() : new[] { requiredFile };
-        if (requiredFile == null && Directory.EnumerateFileSystemEntries(directory).Count() != files.Count + (signed ? 2 : 1))
-            throw new InvalidOperationException("Platform file count mismatch.");
+        object shadowCapability;
+        var shadow = manifest.TryGetValue("clusterShadow", out shadowCapability) && Equals(shadowCapability, 1);
+        if (requiredFile == null)
+        {
+            var actual = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
+            {
+                var name = Path.GetFileName(entry);
+                var attributes = File.GetAttributes(entry);
+                if ((attributes & FileAttributes.ReparsePoint) != 0) throw new InvalidOperationException("Invalid Platform file path.");
+                if ((attributes & FileAttributes.Directory) == 0)
+                {
+                    if (name != "release.json" && !(name == "release.json.p7s" && signed)) actual.Add(name);
+                    continue;
+                }
+                if (!shadow || name != "cluster") throw new InvalidOperationException("Invalid Platform directory.");
+                foreach (var module in Directory.EnumerateFileSystemEntries(entry))
+                {
+                    if ((File.GetAttributes(module) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
+                        throw new InvalidOperationException("Invalid Platform cluster file path.");
+                    actual.Add("cluster/" + Path.GetFileName(module));
+                }
+            }
+            if (!actual.SetEquals(files.Keys) || (shadow && !actual.Contains("cluster/agent.mts")))
+                throw new InvalidOperationException("Platform file list mismatch.");
+        }
         foreach (var name in names)
         {
             object expected;
-            if (!Regex.IsMatch(name, @"\A[\w.-]+\z") || name == "." || name == ".." || !files.TryGetValue(name, out expected))
+            var clusterModule = shadow && Regex.IsMatch(name, @"\Acluster/[a-z][a-z0-9-]{0,47}\.mts\z");
+            if ((!clusterModule && (!Regex.IsMatch(name, @"\A[\w.-]+\z") || name == "." || name == "..")) || !files.TryGetValue(name, out expected))
                 throw new InvalidOperationException("Invalid Platform file name.");
+            if (clusterModule && (File.GetAttributes(Path.Combine(directory, "cluster")) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidOperationException("Invalid Platform cluster path.");
             var path = Path.Combine(directory, name);
             if ((File.GetAttributes(path) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
                 throw new InvalidOperationException("Invalid Platform file path.");
