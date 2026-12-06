@@ -1,5 +1,6 @@
 import type { Adapter, CatalogMutation } from './catalog.mts';
 import type { DefinitionMutation } from './definition-contract.mts';
+import type { initialImport } from './initial-import.mts';
 
 export const protocol = 1;
 
@@ -146,6 +147,12 @@ export class ControlPlane {
     return this.#rpc('definitions_mutate', {
       p_adapter: mutation.adapter, p_mutation: mutation.mutationId, p_expected: mutation.expectedRevision, p_changes: mutation.changes,
     }, true);
+  }
+
+  publishInitialImport(config: ReturnType<typeof initialImport>) {
+    if (config.origin !== this.origin || config.home !== this.home) throw new Error('Initial import destination changed');
+    return this.#rpc('initial_import', { p_import: config.importId, p_devices: config.devices,
+      p_climate: config.climate, p_lighting: config.lighting }, true);
   }
 
   readShadow(nodeId: string, known: { catalog: number; climate: number; lighting: number } | null) {

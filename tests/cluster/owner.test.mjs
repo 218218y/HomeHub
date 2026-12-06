@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { manageOwner } from '../../platform/cluster/owner.mts';
+import { testWorkspace } from '../workspace.mjs';
 
 test('the owner command uses a disposable AAL2 session and never makes an approval with AAL1', async t => {
   const actor = randomUUID();
@@ -10,6 +13,8 @@ test('the owner command uses a disposable AAL2 session and never makes an approv
   const factor = randomUUID();
   const challenge = randomUUID();
   const proof = { node: randomUUID(), publicKey: '01'.repeat(32), code: randomUUID() };
+  const importId = randomUUID();
+  const devices = [{ id: randomUUID(), value: { adapter: 'climate', vendorRef: '112233445566', name: 'Test AC', room: '' } }];
   const jwt = aal => 'fixture.' + Buffer.from(JSON.stringify({ role: 'authenticated', sub: actor, aal })).toString('base64url') + '.signature';
   const routes = [];
   const failures = [];
@@ -38,6 +43,10 @@ test('the owner command uses a disposable AAL2 session and never makes an approv
           assert.equal(req.headers.authorization, `Bearer ${jwt('aal2')}`);
           assert.deepEqual(body, { p_home: home, p_protocol: 1, p_node: proof.node, p_key: proof.publicKey, p_code: proof.code });
           return res.writeHead(204).end();
+        case '/rest/v1/rpc/homehub_initial_import':
+          assert.equal(req.headers.authorization, `Bearer ${jwt('aal2')}`);
+          assert.deepEqual(body, { p_home: home, p_protocol: 1, p_import: importId, p_devices: devices, p_climate: [], p_lighting: [] });
+          return send({ catalog: 1, climate: 0, lighting: 0 });
         case '/auth/v1/logout?scope=local':
           assert.equal(req.headers.authorization, `Bearer ${jwt(grant ? 'aal2' : 'aal1')}`);
           return res.writeHead(204).end();
@@ -53,5 +62,18 @@ test('the owner command uses a disposable AAL2 session and never makes an approv
   grant = false;
   await assert.rejects(manageOwner(args, ['pass', '987654', proof.code]), /MFA was not verified/);
   assert.equal(routes.filter(route => route === '/rest/v1/rpc/homehub_approve_node').length, 1);
+  grant = true;
+  const folder = await testWorkspace(t, 'reviewed-initial-import');
+  const file = join(folder, 'before-import.json');
+  const reviewed = JSON.stringify({ format: 1, origin: args[1], home, importId, devices, climate: [], lighting: [] });
+  await writeFile(file, reviewed);
+  const digest = createHash('sha256').update(reviewed).digest('hex');
+  const importer = ['import', ...args.slice(1, 5), file, digest];
+  assert.deepEqual(await manageOwner(importer, ['pass', '987654']), { catalog: 1, climate: 0, lighting: 0 });
+  assert.equal(routes.at(-1), '/auth/v1/logout?scope=local');
+  const requests = routes.length;
+  await writeFile(file, reviewed + ' ');
+  await assert.rejects(manageOwner(importer, ['pass', '987654']), /changed after review/);
+  assert.equal(routes.length, requests);
   assert.deepEqual(failures, []);
 });

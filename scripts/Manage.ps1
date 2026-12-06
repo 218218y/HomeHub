@@ -11,9 +11,9 @@ if ($CustomDataRoot) { $env:HOMEHUB_DATA = $CustomDataRoot }
 
 if ($Operation -eq 'cluster-owner') {
     $action = $Arguments[0]
-    $expected = switch ($action) { 'list' { 5 } 'revoke' { 6 } 'approve' { 7 } default { 0 } }
+    $expected = switch ($action) { 'list' { 5 } 'revoke' { 6 } 'approve' { 7 } 'import' { 7 } default { 0 } }
     if (!$expected -or @($Arguments).Count -ne $expected) {
-        throw 'Use cluster-owner list|approve|revoke PROJECT_URL HOME_ID PUBLISHABLE_KEY OWNER_EMAIL [NODE_ID [PUBLIC_KEY]].'
+        throw 'Use cluster-owner list|approve|revoke|import PROJECT_URL HOME_ID PUBLISHABLE_KEY OWNER_EMAIL [NODE_ID [PUBLIC_KEY] | REVIEWED_FILE SHA256].'
     }
     $secrets = @()
     try {

@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { definitionMutation } from '../../platform/cluster/definition-contract.mts';
-import { definitionsPreview } from '../../platform/cluster/definition-preview.mts';
+import { definitionsPreview, initialImportPreview } from '../../platform/cluster/definition-preview.mts';
 import { DefinitionReplica } from '../../platform/cluster/definition-replica.mts';
+import { reviewedInitialImport } from '../../platform/cluster/initial-import.mts';
+import { testWorkspace } from '../workspace.mjs';
 
 const device = randomUUID();
 const profile = { id: randomUUID(), kind: 'profile', value: {
@@ -96,4 +98,43 @@ test('climate preview maps group targets independently and retains overnight sch
   assert.equal(rule.value.end, '00:30');
   assert.deepEqual(rule.value.days, [0, 4]);
   assert.throws(() => definitionMutation({ adapter: 'lighting', mutationId: randomUUID(), expectedRevision: 1, changes: [group] }), /adapter/);
+});
+
+test('initial preview binds one closed backup to the chosen home and checks the reviewed bytes', async t => {
+  const folder = await testWorkspace(t, 'cluster-import-preview');
+  const database = join(folder, 'lighting.sqlite');
+  const previewFile = join(folder, 'review.json');
+  const origin = 'http://127.0.0.1:54321';
+  const home = randomUUID();
+  const source = new DatabaseSync(database);
+  source.exec('CREATE TABLE records (kind TEXT,id TEXT,data TEXT,PRIMARY KEY(kind,id))');
+  const insert = source.prepare('INSERT INTO records VALUES (?,?,?)');
+  insert.run('settings', 'device', JSON.stringify({ id: '0x23', ip: '192.168.0.23' }));
+  insert.run('settings', 'name', JSON.stringify('אור בדיקה'));
+  insert.run('profiles', 'legacy-profile', JSON.stringify(profile.value));
+  insert.run('schedules', 'legacy-schedule', JSON.stringify({
+    form: { name: 'ערב', enabled: true, kind: 'once', at: '2026-10-25T01:30:00+02:00', profile: 'legacy-profile' },
+    devices: ['0x23'], cursor: 1234,
+  }));
+  source.close();
+  const before = await fs.readFile(database);
+  const sources = { lighting: database, climate: null };
+  const preview = await initialImportPreview(origin, home, sources);
+  const same = await initialImportPreview(origin, home, sources);
+  assert.deepEqual(same.devices, preview.devices);
+  assert.deepEqual(same.lighting, preview.lighting);
+  assert.deepEqual(preview.lighting[1].value.devices, [preview.devices[0].id]);
+  const other = await initialImportPreview(origin, randomUUID(), sources);
+  assert.notEqual(other.devices[0].id, preview.devices[0].id);
+  const bytes = JSON.stringify(preview);
+  assert.doesNotMatch(bytes, /192\.168|cursor/);
+  await fs.writeFile(previewFile, bytes);
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  assert.deepEqual(await reviewedInitialImport(previewFile, digest, { origin, home }), preview);
+  await assert.rejects(reviewedInitialImport(previewFile, digest, { origin, home: other.home }), /mismatched destination/);
+  await fs.appendFile(previewFile, '\n');
+  await assert.rejects(reviewedInitialImport(previewFile, digest, { origin, home }), /changed after review/);
+  await fs.writeFile(database + '-wal', '');
+  await assert.rejects(initialImportPreview(origin, home, sources), /closed SQLite backup/);
+  assert.deepEqual(await fs.readFile(database), before);
 });
