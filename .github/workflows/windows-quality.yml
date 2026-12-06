@@ -9,6 +9,41 @@ permissions:
   contents: read
 
 jobs:
+  cluster-auth:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.2
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13
+        with:
+          version: 3.5.0
+      - name: Exercise real Supabase Auth and PostgREST with disposable users
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          stack="$RUNNER_TEMP/homehub-auth-stack"
+          mkdir -p "$stack/supabase"
+          cp tests/cluster/supabase-local.toml "$stack/supabase/config.toml"
+          cp -R supabase/migrations "$stack/supabase/"
+          npm install --prefix "$stack" --save-exact --ignore-scripts --no-audit --no-fund @supabase/supabase-js@2.120.0
+          supabase start --workdir "$stack" --exclude realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor >/dev/null
+          supabase status --workdir "$stack" -o env > "$stack/connection.env"
+          HOMEHUB_AUTH_TEST_CONNECTION="$stack/connection.env" node --test tests/cluster/supabase-auth.test.mjs
+      - name: Stop the disposable stack
+        if: always()
+        shell: bash
+        run: |
+          stack="$RUNNER_TEMP/homehub-auth-stack"
+          if [ -f "$stack/supabase/config.toml" ]; then
+            supabase stop --workdir "$stack" --no-backup
+          fi
+
   cluster-database:
     runs-on: ubuntu-24.04
     timeout-minutes: 5

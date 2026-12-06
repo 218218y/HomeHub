@@ -35,6 +35,8 @@ Use one migration tracking mechanism per project. The Supabase connector records
 
 The agent test verifies the fixed HTTP contract, redirect rejection and Windows DPAPI persistence. The SQL fixture uses the Supabase claim and role model in a real PostgreSQL instance. It covers three independent enrollments, another home, direct table access, role checking, MFA, incorrect or expired proof, replay and revocation. The hosted sandbox verifies the deployed API separately. Physical scheduler execution, vendor sessions, installation on three computers and signing require their own tests.
 
+The `cluster-auth` CI job starts a disposable Supabase stack from the same migrations and uses real Auth tokens with PostgREST. It exercises an MFA owner, three distinct test installations, disabled signup, paired and pending states, tenant isolation and revocation of an already-issued token. Its fixture credentials and privileged key belong to the loopback-only test stack.
+
 ## Shadow catalog
 
 With a **lab** component database, run `node platform/cluster/lab.mts catalog-preview climate PATH` or `node platform/cluster/lab.mts catalog-preview lighting PATH`. It opens the source in read-only mode and prints the recognized vendor identity, name and room. Review and select rows from one source to seed the lab home. The preview has no network client.
