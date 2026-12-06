@@ -1,27 +1,36 @@
 import { randomUUID } from 'node:crypto';
 import { ControlPlane, jsonObject, pairingProof } from './control-plane.mts';
 import { catalogMutation, CatalogReplica, catalogResult, inventoryPreview } from './catalog.mts';
+import { definitionAdapter, definitionMutation, definitionReceipt } from './definition-contract.mts';
+import { definitionsPreview } from './definition-preview.mts';
+import { DefinitionReplica } from './definition-replica.mts';
 import { labProfilePath, nodeIdentity } from './identity.mts';
 
-// Source-only lab entry point. There is no installed service or hardware dispatcher on this path.
-async function run() {
-  const [command, profile, source, ...extra] = process.argv.slice(2);
-  if (command === 'catalog-preview' && (profile === 'climate' || profile === 'lighting') && source && !extra.length) {
-    return inventoryPreview(profile, source);
-  }
-  if (source !== undefined || !command || !['pair', 'approve', 'revoke', 'contact', 'list', 'catalog-sync', 'catalog-mutate'].includes(command) ||
-      (['pair', 'contact', 'catalog-sync'].includes(command) ? !profile : profile !== undefined) || process.stdin.isTTY) {
-    throw new Error('Invalid cluster lab command');
-  }
-
+async function readInput() {
+  if (process.stdin.isTTY) throw new Error('Cluster lab input must arrive via stdin');
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of process.stdin) {
     size += chunk.length;
-    if (size > 16384) throw new Error('Cluster lab input exceeded its size limit');
+    if (size > 114688) throw new Error('Cluster lab input exceeded its size limit');
     chunks.push(chunk);
   }
-  const input = jsonObject(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+  return jsonObject(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+}
+
+// Source-only lab entry point. There is no installed service or hardware dispatcher on this path.
+async function run() {
+  const [command, profile, argument, ...extra] = process.argv.slice(2);
+  if (!extra.length && argument && (profile === 'climate' || profile === 'lighting')) {
+    if (command === 'catalog-preview') return inventoryPreview(profile, argument);
+    if (command === 'definitions-preview') return definitionsPreview(profile, argument, (await readInput()).bindings);
+  }
+  const nodeCommands = ['pair', 'contact', 'catalog-sync', 'definitions-sync'];
+  const ownerCommands = ['approve', 'revoke', 'list', 'catalog-mutate', 'definitions-mutate'];
+  if (extra.length || !command || (nodeCommands.includes(command) ? !profile : !ownerCommands.includes(command) || !!profile) ||
+      (command === 'definitions-sync' ? !argument : argument !== undefined)) throw new Error('Invalid cluster lab command');
+
+  const input = await readInput();
   const api = new ControlPlane(input);
   switch (command) {
     case 'pair': {
@@ -51,6 +60,20 @@ async function run() {
     }
     case 'catalog-mutate':
       return catalogResult(await api.mutateCatalog(catalogMutation(input.mutation)));
+    case 'definitions-mutate':
+      return definitionReceipt(await api.mutateDefinitions(definitionMutation(input.mutation)));
+    case 'definitions-sync': {
+      const adapter = definitionAdapter(argument);
+      const { nodeId } = await nodeIdentity(profile!, api);
+      await api.contact(nodeId);
+      const replica = new DefinitionReplica(`${labProfilePath(profile!)}.${adapter}.definitions.sqlite3`, {
+        origin: api.origin, home: api.home, nodeId, adapter,
+      });
+      try {
+        const cursor = replica.cursor();
+        return replica.apply(cursor, await api.readDefinitions(adapter, cursor));
+      } finally { replica.close(); }
+    }
   }
 }
 

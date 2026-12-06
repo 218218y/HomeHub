@@ -41,6 +41,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/enrollment.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/catalog.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/dispatch.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/cluster/definitions.sql
           python3 tests/cluster/dispatch_race.py
 
   portable-streams:
