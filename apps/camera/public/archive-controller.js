@@ -1,5 +1,5 @@
 import { catalogNotice, checked, recordingConnection, recordingPlayer } from './recording-player.js';
-import { archiveTimeline, coveringClip, dayBounds, localInstants, localParts } from './archive-timeline.js';
+import { archiveTimeline, coveringClip, dayBounds, localInstants, localParts, personPlaybackStart } from './archive-timeline.js';
 import { archivePresentation } from './archive-presentation.js';
 import { archiveExport } from './archive-export.js';
 import { mount } from './runtime.js';
@@ -20,18 +20,33 @@ export function archiveController(workspace, {
   const eventList = eventPanel?.querySelector('ul');
   const eventNotice = eventPanel?.querySelector('.archive-events-notice');
   const screen = element('.archive-screen');
-  const presentation = archivePresentation(workspace, { initiallyActive: active, externalFullscreen });
+  let eventRequest, eventResult, eventDay, eventTimer, eventRetryAt = 0, eventError;
+  let timelineVisible = active && !externalFullscreen;
+  const presentation = archivePresentation(workspace, {
+    initiallyActive: active, externalFullscreen, onTimelineVisibility: visible => {
+      timelineVisible = visible;
+      if (visible) scheduleEvents();
+      else clearTimeout(eventTimer);
+    },
+  });
   const connection = recordingConnection();
   const lifetime = new AbortController();
   let camera, operation, catalogRequest, mediaLease, rollover, data, requestedAt, presentedAt, mode = 'continuous', boundedClip;
   let nextAt, lastBoundary, lastCacheNotice;
   let playbackRevision = 0, selectionRevision = 0;
-  let eventRequest, eventResult, eventDay, eventsRequested = false;
 
-  const navigateTo = (at, { resume = false } = {}) => onNavigate?.(at) === true ? undefined : seek(at, { resume });
+  function navigateTo(at, { resume = false, person } = {}) {
+    rail.anchorPerson(person);
+    return onNavigate?.(at) === true ? undefined : seek(at, { resume });
+  }
+
+  function navigateToPerson(at) {
+    const start = personPlaybackStart(data?.clips ?? [], at);
+    if (start !== undefined) return navigateTo(start, { resume: true, person: at });
+  }
   const rail = archiveTimeline(element('.archive-day-rail'), {
     onSeek: navigateTo,
-    onPerson: at => navigateTo(at, { resume: true }),
+    onPerson: navigateToPerson,
     onPreview: at => presentation.preview(at, value => localParts(value).time),
     async onDate(day, position) {
       const { date, time } = localParts(position);
@@ -147,10 +162,11 @@ export function archiveController(workspace, {
       if (eventDay !== result.date) {
         eventRequest?.abort();
         eventDay = result.date;
-        eventRequest = eventResult = undefined;
+        eventRequest = eventResult = eventError = undefined;
+        eventRetryAt = 0;
         renderCameraEvents();
-        if (eventsRequested) void loadCameraEvents();
       } else if (eventResult) renderCameraEvents();
+      scheduleEvents();
     }
     onCatalog(result, at);
   }
@@ -159,19 +175,18 @@ export function archiveController(workspace, {
     eventList.replaceChildren();
     if (!eventResult) {
       rail.setPersonEvents([]);
-      eventNotice.textContent = 'אפשר לבדוק סימוני אירועים מ־Xiaomi מול ההקלטות בכרטיס.';
+      eventNotice.textContent = eventError ?? 'סימוני Xiaomi נטענים כשהציר פתוח.';
       return;
     }
-    const entries = eventResult.events.filter(event => event.kind === 'person' || event.kind === 'motion').map(event => {
+    const entries = eventResult.events.map(event => {
       const at = Math.floor(event.atMs / 1000);
       return { at, kind: event.kind, available: !!coveringClip(data?.clips ?? [], at) };
     });
     rail.setPersonEvents([...new Set(entries.filter(event => event.kind === 'person' && event.available).map(event => event.at))]
       .sort((a, b) => a - b));
-    eventNotice.textContent = entries.length
-      ? 'סיווג מענן Xiaomi' + (eventResult.scope === 'device' ? ' לכל המצלמה, ללא שיוך לעדשה' : '') +
-        (eventResult.partial ? ' · התקבל מידע חלקי' : '')
-      : 'ענן Xiaomi לא החזיר סימוני אדם או תנועה ליום הזה.';
+    const source = entries.length ? 'סיווג מענן Xiaomi' : 'ענן Xiaomi לא החזיר סימוני אירועים.';
+    eventNotice.textContent = [source, eventResult.scope === 'device' && 'לכל המצלמה',
+      eventResult.partial && 'מידע חלקי', eventError && 'העדכון נכשל · מוצגים סימונים מהבדיקה הקודמת'].filter(Boolean).join(' · ');
     for (const { at, kind, available } of entries.toReversed()) {
       const row = document.createElement('li');
       const button = document.createElement('button');
@@ -182,21 +197,28 @@ export function archiveController(workspace, {
       const time = document.createElement('time');
       time.dir = 'ltr';
       time.textContent = localParts(at).time;
-      button.append(time, kind === 'person' ? 'אדם' : 'תנועה');
+      button.append(time, { person: 'אדם', motion: 'תנועה', unknown: 'סוג לא ידוע' }[kind]);
       if (!available) button.append(' · אין כיסוי בכרטיס');
-      button.addEventListener('click', () => void navigateTo(at, { resume: true }));
+      button.addEventListener('click', () => void (kind === 'person' ? navigateToPerson(at) : navigateTo(at, { resume: true })));
       row.append(button);
       eventList.append(row);
     }
   }
 
+  function scheduleEvents() {
+    clearTimeout(eventTimer);
+    if (!eventDay || !camera?.features?.eventMetadata || eventRequest || !timelineVisible || document.hidden) return;
+    eventTimer = setTimeout(loadCameraEvents, Math.max(0, eventRetryAt - Date.now()));
+  }
+
   async function loadCameraEvents() {
-    if (!eventDay || !camera || eventRequest || eventResult) return;
     const [begin, end] = dayBounds(eventDay).map(value => value * 1000);
-    const until = Math.min(end, Math.floor(Date.now() / 60000) * 60000);
-    if (until <= begin) return;
+    const until = Math.min(end, Math.floor(Date.now() / 30000) * 30000);
+    const current = end > Date.now();
+    eventRetryAt = Date.now() + (current ? 120000 : 600000);
+    if (until <= begin) { scheduleEvents(); return; }
     const request = eventRequest = new AbortController();
-    eventNotice.textContent = 'בודק סימוני אירועים…';
+    if (!eventResult) eventNotice.textContent = 'בודק סימוני אירועים…';
     try {
       const query = new URLSearchParams({ begin: String(begin), end: String(until) });
       const response = await checked(fetch(mount + '/api/devices/' + camera.id + '/events?' + query, {
@@ -205,16 +227,20 @@ export function archiveController(workspace, {
       const result = await response.json();
       if (eventRequest !== request) return;
       eventResult = result;
+      eventError = undefined;
+      if (result.partial) eventRetryAt = Date.now() + 45000;
       renderCameraEvents();
-    } catch (error) { if (eventRequest === request) eventNotice.textContent = error.message; }
-    finally { if (eventRequest === request) eventRequest = undefined; }
+    } catch (error) {
+      if (eventRequest !== request) return;
+      eventError = error.code ? error.message : 'טעינת הסימונים מ־Xiaomi לא הצליחה.';
+      eventRetryAt = Date.now() + 45000;
+      renderCameraEvents();
+    } finally {
+      if (eventRequest === request) { eventRequest = undefined; scheduleEvents(); }
+    }
   }
 
-  eventPanel?.addEventListener('toggle', () => {
-    if (!eventPanel.open) return;
-    eventsRequested = true;
-    void loadCameraEvents();
-  });
+  document.addEventListener('visibilitychange', scheduleEvents, { signal: lifetime.signal });
 
   function updateRail(at) {
     rail.position(at);
@@ -454,8 +480,9 @@ export function archiveController(workspace, {
     if (!keepCatalog) {
       rail.hide();
       eventRequest?.abort();
-      eventRequest = eventDay = eventResult = undefined;
-      eventsRequested = false;
+      clearTimeout(eventTimer);
+      eventRequest = eventDay = eventResult = eventError = undefined;
+      eventRetryAt = 0;
       if (eventPanel) {
         eventPanel.open = false;
         renderCameraEvents();

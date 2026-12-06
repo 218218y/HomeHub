@@ -266,6 +266,11 @@ function updateQuality(camera) {
   if (resolution.textContent !== dims) resolution.textContent = dims;
   resolution.hidden = !dims;
   qualityChoice.options[2].textContent = camera.features?.originalHighProfile ? 'איכות מקורית' : 'גבוהה';
+  const requested = player && camera.attempt?.quality;
+  const current = requested === 'low' ? 'חסכונית' : requested === 'high' ? qualityChoice.options[2].textContent : '';
+  const pending = requested && requested !== requestedLiveQuality(camera);
+  qualityChoice.title = [current && 'האיכות שהתבקשה בחיבור הפעיל: ' + current,
+    pending ? 'הבחירה תוחל בחיבור הבא' : !current && 'איכות בחיבור הבא'].filter(Boolean).join(' · ');
   qualityChoice.hidden = !camera.features?.liveQuality || !(player ? camera.native : usesNative(camera)) || camera.catalogPending;
   qualityPanel.hidden = !dims && qualityChoice.hidden;
 }
@@ -274,7 +279,7 @@ function requestedLiveQuality(camera) {
   if (!camera.features?.liveQuality) return;
   if (camera.qualityChoice.value !== 'auto') return camera.qualityChoice.value;
   const width = camera.layer.clientWidth * Math.min(2, window.devicePixelRatio || 1);
-  return width > 0 && width <= 520 && !focusId && !fullscreenId ? 'low' : 'high';
+  return width > 0 && width <= 520 && focusId !== camera.id && fullscreenId !== camera.id ? 'low' : 'high';
 }
 
 function updateTile(camera) {
@@ -282,10 +287,11 @@ function updateTile(camera) {
   const { card, buttons, name, wanted, player, live } = camera;
   const power = cameraPower.get(camera.features?.group);
   const off = power?.on === false || (!power && camera.features?.poweredOff === true);
+  const powerPending = power?.on === null || (!power && camera.features?.powerPending);
   buttons.power.hidden = Boolean(mount || !canUseNativeActions(camera) || !camera.features?.power);
   buttons.power.disabled = Boolean(power?.busy);
   buttons.power.toggleAttribute('data-off', off);
-  label(buttons.power, power?.busy ? 'בודק מצב הפעלה…' : off ? 'הפעל מצלמה' : 'מצב הפעלת מצלמה', name);
+  label(buttons.power, power?.busy ? 'בודק מצב הפעלה…' : off ? 'הפעל מצלמה' : powerPending ? 'בדוק מצב הפעלה' : 'מצב הפעלת מצלמה', name);
   const choice = engineChoice(camera);
   const pausedLens = alternateLens(camera);
   const groupBlocked = choice.reason === 'groupGo2rtc';
@@ -303,7 +309,8 @@ function updateTile(camera) {
   };
   card.dataset.state = state;
   card.dataset.size = preferences.large.has(camera.layoutId) ? 'large' : 'regular';
-  const status = off ? 'המצלמה כבויה' : power?.busy ? 'בודק מצב הפעלה…' : camera.locating?.checkingNetwork ? 'בודק חיבור רשת…' : camera.locating ? 'בודק כתובת מצלמה…'
+  const status = off ? 'המצלמה כבויה' : power?.busy ? 'בודק מצב הפעלה…' : powerPending ? 'מצב ההפעלה טרם אומת'
+    : camera.locating?.checkingNetwork ? 'בודק חיבור רשת…' : camera.locating ? 'בודק כתובת מצלמה…'
     : isArchived(camera) && wanted ? 'מושהה לצפייה בהקלטות'
     : groupBlocked ? engineIssue(choice) : pausedLens ? 'בחרו בעדשה זו כדי לעבור אליה' : isSuspended(camera) && wanted ? 'מושהה זמנית'
     : camera.autoplayBlocked ? 'לחצו לנגן כדי להתחיל צפייה' : camera.stalled ? 'ממתין לחידוש הווידאו…' : error || stateLabels[state];
@@ -394,7 +401,8 @@ function isDisplayed(camera) {
 
 function canStartPlayback(camera) {
   const power = cameraPower.get(camera.features?.group);
-  if (power?.busy || power?.on === false || !power && camera.features?.poweredOff === true) return false;
+  if (power?.busy || power?.on === false || power?.on === null ||
+      !power && (camera.features?.poweredOff || camera.features?.powerPending)) return false;
   return camera.wanted && !camera.recoveryBlocked && !camera.retryTimer && !camera.locating &&
     !isArchived(camera) && !isSuspended(camera) && !alternateLens(camera) && pageActive &&
     isPlaybackContextActive(camera) && engineChoice(camera).available;
@@ -420,7 +428,7 @@ async function toggleCameraPower(camera) {
     state.on = observed.on;
     const on = !observed.on;
     const name = camera.name;
-    const prompt = on ? 'להפעיל את ' + name + '?' : 'לכבות את ' + name + '? הכיבוי יפסיק שידור והקלטה במצלמה.';
+    const prompt = on ? 'להפעיל את ' + name + '?' : 'לכבות את ' + name + '? הכיבוי יפסיק את השידור מהמצלמה.';
     if (!window.confirm(prompt)) return;
     changing = true;
     if (!on) {
@@ -441,7 +449,7 @@ async function toggleCameraPower(camera) {
   } catch (error) {
     if (changing) {
       try { state.on = (await read()).on; }
-      catch { state.on = undefined; }
+      catch { state.on = null; }
     }
     reportCatalogIssue(error.message);
   } finally {
@@ -786,6 +794,7 @@ async function mountPlayback(camera) {
       attempts: (previous?.attempts ?? 0) + 1, firstFrameMs: null, freezeCount: 0, freezeMs: 0, stalledSince: null,
       watchMs: 0, playingSince: null, stalledMedia: null, reason: null };
     const quality = native ? requestedLiveQuality(camera) : undefined;
+    attempt.quality = quality;
     const url = mount + '/stream?id=' + camera.id + '&tab=' + liveTab + (native
       ? '&engine=xiaomi&view=' + camera.owner + (ticket ? '&control=' + ticket : '') + (dual ? '&dual=1' : '') +
         (quality ? '&quality=' + quality : '')
@@ -1380,6 +1389,7 @@ function buildCard(id, name, layoutId, presentation) {
   camera.qualityChoice.addEventListener('change', () => {
     try { localStorage.setItem('camera-hub.quality.' + camera.layoutId, camera.qualityChoice.value); }
     catch { /* The choice is still available in this view. */ }
+    updateQuality(camera);
   });
   camera.talk = bindLiveTalk(camera, card.querySelector('.talk-status'), listening => {
     if (listening) {
@@ -1610,8 +1620,10 @@ function applyCatalogRows(cameras, sources, preview = false) {
     if (inventoryAvailable) {
       if (cardReview?.camera === camera && (!features?.recordings || camera.features?.group !== features.group)) closeCardReview();
       camera.features = features;
-      if (features?.power && typeof features.poweredOff === 'boolean' && !cameraPower.get(features.group)?.busy) {
-        cameraPower.set(features.group, { on: !features.poweredOff });
+      if (features?.power && !cameraPower.get(features.group)?.busy) {
+        if (features.powerPending) cameraPower.set(features.group, { on: null });
+        else if (typeof features.poweredOff === 'boolean') cameraPower.set(features.group, { on: !features.poweredOff });
+        else cameraPower.delete(features.group);
       }
     }
     camera.buttons.archive.hidden = !inventoryAvailable || !camera.features?.recordings;
@@ -1676,6 +1688,7 @@ function reportCatalogIssue(message) {
   if (!message) return;
   const stack = byId('catalog-status');
   if (Array.from(stack.querySelectorAll('.toast-copy')).some(item => item.textContent === message)) return;
+  if (stack.childElementCount >= 4) stack.firstElementChild.remove();
   const notice = byId('catalog-notice-template').content.firstElementChild.cloneNode(true);
   notice.querySelector('button').addEventListener('click', () => notice.remove());
   stack.append(notice);
@@ -1764,7 +1777,8 @@ async function warmCatalogue() {
   const candidates = [];
   for (const camera of cameras) {
     const power = cameraPower.get(camera.features?.group);
-    if (power?.busy || power?.on === false || !isDisplayed(camera) || !canUseNativeActions(camera) ||
+    if (power?.busy || power?.on === false || power?.on === null || camera.features?.powerPending ||
+        !isDisplayed(camera) || !canUseNativeActions(camera) ||
         camera.features?.addressStatus !== 'ready' || isArchived(camera)) continue;
     const live = camera.features.catalogLiveTrial && camera.native && !camera.sharedNative && camera.live &&
       camera.catalogUnsupportedPlayer !== camera.player;

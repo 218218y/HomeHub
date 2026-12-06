@@ -7,10 +7,12 @@ interface Snapshot {
   key: string;
   checkedAt: number;
   clips: Index['ordered'];
+  partial: boolean;
 }
 
 const fileLimit = 8 * 1024 * 1024;
 const capacity = 16;
+const partialRetention = 5 * 60 * 1000;
 const keyPattern = /^[0-9a-f]{64}$/;
 
 async function readSnapshotFile(location: URL) {
@@ -35,16 +37,19 @@ export function recordingCatalogDisk(location: URL, now = Date.now) {
   let loaded: Promise<void> | undefined;
   let writes = Promise.resolve();
   let pending = false;
-  const usable = (time: number) => Number.isSafeInteger(time) && time > 0 && time <= now() && now() - time < catalogRetention;
+  const usable = (time: number, partial: boolean) => Number.isSafeInteger(time) && time > 0 &&
+    time <= now() && now() - time < (partial ? partialRetention : catalogRetention);
 
   function load() {
     return loaded ??= readSnapshotFile(location).then(document => {
-      if (document?.version !== 1 || !Array.isArray(document.snapshots) || document.snapshots.length > capacity) return;
+      if (![1, 2].includes(document?.version) || !Array.isArray(document.snapshots) || document.snapshots.length > capacity) return;
       for (const entry of document.snapshots) {
-        if (typeof entry?.key !== 'string' || !keyPattern.test(entry.key) || !usable(entry.checkedAt)) continue;
+        const partial = document.version === 2 ? entry?.partial : false;
+        if (typeof entry?.key !== 'string' || !keyPattern.test(entry.key) ||
+            typeof partial !== 'boolean' || !usable(entry.checkedAt, partial)) continue;
         try {
-          const { clips } = catalogEntries({ clips: entry.clips, partial: false });
-          snapshots.set(entry.key, { key: entry.key, checkedAt: entry.checkedAt, clips });
+          const { clips } = catalogEntries({ clips: entry.clips, partial });
+          snapshots.set(entry.key, { key: entry.key, checkedAt: entry.checkedAt, clips, partial });
         } catch { /* A malformed entry cannot be reused. */ }
       }
     }).catch(() => {});
@@ -54,15 +59,17 @@ export function recordingCatalogDisk(location: URL, now = Date.now) {
     async get(key: string) {
       await load();
       const saved = snapshots.get(key);
-      if (!saved || !usable(saved.checkedAt)) return;
+      if (!saved || !usable(saved.checkedAt, saved.partial)) return;
       const view = views.get(key);
       if (view?.verifiedAt === saved.checkedAt) return view;
-      return views.replace(key, { clips: saved.clips, partial: false }, saved.checkedAt);
+      return views.replace(key, { clips: saved.clips, partial: saved.partial }, saved.checkedAt);
     },
     remember(key: string, index: Index) {
-      if (index.stale || index.partial || !keyPattern.test(key) || !usable(index.verifiedAt)) return;
-      const entry = { key, checkedAt: index.verifiedAt, clips: index.ordered };
+      if (index.stale || !keyPattern.test(key) || !usable(index.verifiedAt, index.partial)) return;
+      const entry = { key, checkedAt: index.verifiedAt, clips: index.ordered, partial: index.partial };
       const changed = load().then(() => {
+        const current = snapshots.get(key);
+        if (entry.partial && current && !current.partial && usable(current.checkedAt, false)) return;
         snapshots.delete(key);
         snapshots.set(key, entry);
         if (snapshots.size > capacity) snapshots.delete(snapshots.keys().next().value!);
@@ -70,7 +77,7 @@ export function recordingCatalogDisk(location: URL, now = Date.now) {
         pending = true;
         writes = writes.then(async () => {
           pending = false;
-          const ordered = [...snapshots.values()].filter(item => usable(item.checkedAt)).reverse().slice(0, capacity);
+          const ordered = [...snapshots.values()].filter(item => usable(item.checkedAt, item.partial)).reverse().slice(0, capacity);
           let bytes = 128;
           const bounded = [];
           for (const item of ordered) {
@@ -80,7 +87,7 @@ export function recordingCatalogDisk(location: URL, now = Date.now) {
           }
           snapshots.clear();
           for (const item of bounded.reverse()) snapshots.set(item.key, item);
-          await writeAtomicJson(location, { version: 1, snapshots: bounded });
+          await writeAtomicJson(location, { version: 2, snapshots: bounded });
         }).catch(() => {});
       });
       return changed.then(() => writes);

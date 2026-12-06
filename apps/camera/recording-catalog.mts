@@ -82,7 +82,7 @@ export function recordingCatalog({ lifetime = 15 * 60 * 1000, maxAge = 60000,
     replace(key: string, input: unknown, checkedAt?: number) {
       const { clips, partial } = catalogEntries(input);
       const previous = get(key);
-      if (partial && previous && !previous.partial) {
+      if (partial && previous && (!previous.partial || clips.length < previous.ordered.length)) {
         stale(key);
         return previous;
       }

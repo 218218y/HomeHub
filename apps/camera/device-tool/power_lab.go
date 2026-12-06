@@ -111,7 +111,7 @@ func runPowerLab(ctx context.Context, account powerProperties, did string, optio
 	cancel()
 	if err == nil {
 		props, err := powerResults(body, did)
-		if err != nil || len(props) != 1 || props[1].Code == nil || *props[1].Code != 0 {
+		if err == nil && len(props) == 1 && props[1].Code != nil && *props[1].Code != 0 {
 			return state, errPowerUnverified
 		}
 	}

@@ -236,8 +236,12 @@ test('native catalog and device operations survive a stopped engine and refuse a
   assert.equal(fresh.status, 'fresh');
   assert.equal(fresh.checkedAt, refreshed.checkedAt);
   assert.ok(fresh.retryInMs > 290000 && fresh.retryInMs <= 300000);
-  const events = await json('/api/devices/' + native.id + '/events?begin=1700000000000&end=1700000300000');
-  assert.deepEqual(events, { scope: 'lens', partial: false, events: [{ atMs: 1700000001000, kind: 'person' }] });
+  const eventPath = '/api/devices/' + native.id + '/events?begin=1700000000000&end=1700000300000';
+  const [events, concurrent] = await Promise.all([json(eventPath), json(eventPath)]);
+  const { checkedAt, ...details } = events;
+  assert.ok(Number.isSafeInteger(checkedAt));
+  assert.deepEqual(events, concurrent);
+  assert.deepEqual(details, { scope: 'lens', partial: false, events: [{ atMs: 1700000001000, kind: 'person' }] });
   assert.equal((await (await power(false, true)).json()).on, false);
   assert.match(await directResponse(origin, native.id), /cameraOff/);
   assert.equal((await (await power(true, false)).json()).on, true);
