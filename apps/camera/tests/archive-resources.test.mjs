@@ -172,6 +172,7 @@ test('persisted catalogues are stale, scoped and bounded by the original verific
   const store = recordingCatalogDisk(file, now);
   const clip = { start: 1796385550, duration: 60, event: true };
   await store.remember(lens, memory.replace(lens, { clips: [clip], partial: false }));
+  await store.remember(other, memory.replace(other, { clips: [clip], partial: true }));
   await store.drain();
   const bytes = await readFile(file);
   time += 1000;
@@ -179,10 +180,13 @@ test('persisted catalogues are stale, scoped and bounded by the original verific
   assert.deepEqual(catalogDay(await reopened.get(lens), null).clips, [clip]);
   assert.equal(catalogDay(await reopened.get(lens), null).catalogStatus, 'stale');
   assert.equal(catalogDay(await reopened.get(lens), null).checkedAt, checked);
+  assert.equal((await reopened.get(other)).partial, true);
+  assert.equal(catalogDay(await reopened.get(other), null).catalogStatus, 'stale');
+  time += 300000;
   assert.equal(await reopened.get(other), undefined);
   time += 3600000;
   assert.equal(await reopened.get(lens), undefined);
-  time -= 3700000;
+  time = Date.parse(checked) - 1000;
   assert.equal(await recordingCatalogDisk(file, now).get(lens), undefined);
   await writeFile(file, bytes.subarray(0, 20));
   assert.equal(await recordingCatalogDisk(file, now).get(lens), undefined);

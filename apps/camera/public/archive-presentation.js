@@ -79,7 +79,7 @@ export function bindFullscreen(host, button, onChange) {
 }
 
 // The timeline is independent of activity on the image or its playback controls.
-export function archivePresentation(workspace, { initiallyActive = true, externalFullscreen } = {}) {
+export function archivePresentation(workspace, { initiallyActive = true, externalFullscreen, onTimelineVisibility } = {}) {
   const screen = workspace.querySelector('.archive-screen');
   const overlay = workspace.querySelector('.archive-overlay');
   const trigger = workspace.querySelector('.archive-timeline-trigger');
@@ -102,6 +102,7 @@ export function archivePresentation(workspace, { initiallyActive = true, externa
     trigger.setAttribute('aria-expanded', String(open));
     if (alternateTrigger) alternateTrigger.setAttribute('aria-expanded', String(open));
     overlay.inert = floats() && !open;
+    onTimelineVisibility?.(active && (!floats() || open));
   }
 
   function measure() {

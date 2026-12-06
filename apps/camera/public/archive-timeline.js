@@ -70,6 +70,19 @@ export function coveringClip(clips, at) {
   return clips.findLast(clip => clip.start <= at && at < clip.start + clip.duration);
 }
 
+export function personPlaybackStart(clips, at) {
+  let clip = coveringClip(clips, at);
+  if (!clip) return;
+  const desired = at - 8;
+  let coveredFrom = clip.start;
+  while (coveredFrom > desired) {
+    clip = coveringClip(clips, coveredFrom - 1);
+    if (!clip) break;
+    coveredFrom = clip.start;
+  }
+  return Math.max(desired, coveredFrom);
+}
+
 export function adjacentClip(clips, end) {
   return clips.find(clip => Math.abs(clip.start - end) <= 1 && clip.start + clip.duration > end + 1);
 }
@@ -96,7 +109,7 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPreview
   const pointers = new Map();
   let start, end, from, to, position, day, preview, gesture, wheelTimer, frame;
   let coverage = [], events = [], people = [];
-  let personBefore, personAfter;
+  let personBefore, personAfter, personAnchor;
   const width = () => to - from;
   const midpoint = () => (from + to) / 2;
   const fraction = x => clamp((x - track.getBoundingClientRect().left) / Math.max(1, track.clientWidth), 0, 1);
@@ -150,8 +163,10 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPreview
   function schedulePaint() { if (frame === undefined) frame = requestAnimationFrame(paint); }
 
   function updatePersonNavigation() {
-    personBefore = people.findLast(at => at < position);
-    personAfter = people.find(at => at > position);
+    if (position > personAnchor) personAnchor = undefined;
+    const at = personAnchor ?? position;
+    personBefore = people.findLast(time => time < at);
+    personAfter = people.find(time => time > at);
     previousPerson.disabled = personBefore === undefined;
     nextPerson.disabled = personAfter === undefined;
   }
@@ -296,8 +311,9 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPreview
   const resize = new ResizeObserver(schedulePaint);
 
   return {
-    hide() { cancelGesture(); resize.disconnect(); container.hidden = true; day = undefined; setPersonEvents([]); },
+    hide() { cancelGesture(); resize.disconnect(); container.hidden = true; day = personAnchor = undefined; setPersonEvents([]); },
     setPersonEvents,
+    anchorPerson(at) { personAnchor = at; },
     setDay({ date, days, clips, catalogStatus }, at, { preservePosition = false } = {}) {
       if (!date) return this.hide();
       const sameDay = day === date && !container.hidden;
@@ -308,7 +324,7 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPreview
       [start, end] = dayBounds(day);
       if (!Number.isFinite(start) || !Number.isFinite(end)) return this.hide();
       position = valid(sameDay && preservePosition ? position : at ?? clips[0]?.start ?? start);
-      if (!sameDay) setPersonEvents([]);
+      if (!sameDay) { personAnchor = undefined; setPersonEvents([]); }
       else updatePersonNavigation();
       coverage = merged(clips);
       events = merged(clips.filter(clip => clip.event));
@@ -342,8 +358,8 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPreview
       if (container.hidden || at < start || at >= end) return;
       const old = position;
       position = valid(at);
-      if (old === position) return;
       updatePersonNavigation();
+      if (old === position) return;
       label.textContent = localParts(position).time;
       if (preview !== undefined || pointers.size) return;
       if (old >= from && old < to && (position < from || position >= to)) viewport(position);
