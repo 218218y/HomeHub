@@ -152,10 +152,15 @@ async function startFixture() {
     assert.equal(await playbackButton.locator('use').getAttribute('href'), '/assets/icons.svg#play');
     await playbackButton.click();
     await page.getByText('הקטע אינו זמין. רעננו את רשימת ההקלטות ונסו שוב.').waitFor();
-    const speed = page.getByLabel('מהירות צפייה');
-    assert.equal(await speed.inputValue(), '1');
+    const speed = page.locator('.recording-speed');
+    const speedMenu = page.locator('.recording-speed-menu');
+    assert.equal(await speed.textContent(), '1×');
     for (const rate of ['0.5', '4', '16']) {
-      await speed.selectOption(rate);
+      await speed.click();
+      await speedMenu.waitFor();
+      assert.deepEqual(await speedMenu.getByRole('button').allTextContents(), ['0.5×', '1×', '4×', '16×']);
+      await speedMenu.getByRole('button', { name: rate + '×', exact: true }).click();
+      await speedMenu.waitFor({ state: 'hidden' });
       assert.equal(await page.locator('.archive-screen video').evaluate(video => video.playbackRate), Number(rate));
     }
     await page.getByRole('button', { name: 'הורדת קטע' }).click();
@@ -247,7 +252,7 @@ async function startFixture() {
     await page.locator('.archive-gap-next').click();
     await page.waitForFunction(() => document.querySelector('#review-time').value === '10:12:22');
     await rail.locator('.day-rail-track input[aria-valuetext="10:12:22"]').waitFor();
-    assert.equal(await speed.inputValue(), '16');
+    assert.equal(await speed.textContent(), '16×');
     assert.equal(await page.locator('.archive-screen video').evaluate(video => video.defaultPlaybackRate), 16);
     assert.equal(await rail.locator('.day-rail-track input').getAttribute('aria-valuetext'), '10:12:22');
     await rail.locator('.day-rail-dates button').first().click();
@@ -572,7 +577,8 @@ async function exerciseContinuous(browser) {
   const turned = new Promise(resolve => { releaseCatalog = resolve; });
   const items = [cameraId, peerId].map((id, index) => ({
     id, layoutId: id, name: 'מצלמת בדיקה ' + index,
-    features: { recordings: index === 0, direct: index === 0, eventMetadata: index === 0, group: index ? '2'.repeat(24) : group },
+    features: { recordings: index === 0, direct: index === 0, eventMetadata: index === 0, archiveRecording: index === 0,
+      group: index ? '2'.repeat(24) : group },
     go2rtcAvailable: true, go2rtcConfigured: true,
   }));
   await page.addInitScript(() => {
@@ -600,7 +606,9 @@ async function exerciseContinuous(browser) {
   await page.route('**/events?*', route => {
     const query = new URL(route.request().url()).searchParams;
     const atMs = Math.max(begin * 1000, Number(query.get('begin')));
-    return route.fulfill({ json: { scope: 'lens', partial: false, events: [{ atMs, kind: 'person' }] } });
+    const events = [{ atMs, kind: 'person' }];
+    if (atMs === (begin + 2) * 1000) events.push({ atMs: (begin + 9) * 1000, kind: 'person' });
+    return route.fulfill({ json: { scope: 'lens', partial: false, events } });
   });
   await installMockLiveTransport(page);
   let catalogScope = 'original';
@@ -939,12 +947,29 @@ async function exerciseContinuous(browser) {
       throw error;
     });
     assert.equal(await tile.locator('.camera-archive-mode').textContent(), 'הקלטות');
-    assert.equal(await tile.locator('.recording-speed').evaluate(control => {
+    const cardSpeed = tile.locator('.recording-speed');
+    assert.equal(await cardSpeed.evaluate(control => {
       const audio = control.parentElement.querySelector('.recording-audio');
+      const capture = control.parentElement.querySelector('.recording-capture');
       const speedBox = control.getBoundingClientRect();
       const audioBox = audio.getBoundingClientRect();
-      return speedBox.bottom <= audioBox.top && speedBox.left === audioBox.left && speedBox.width === audioBox.width;
+      const captureBox = capture.getBoundingClientRect();
+      return captureBox.height > 0 && captureBox.bottom <= speedBox.top && speedBox.bottom <= audioBox.top &&
+        captureBox.left === speedBox.left && speedBox.left === audioBox.left && speedBox.width === audioBox.width;
     }), true);
+    await cardSpeed.click();
+    const cardSpeedMenu = tile.locator('.recording-speed-menu');
+    await cardSpeedMenu.waitFor();
+    assert.equal(await cardSpeedMenu.evaluate(menu => {
+      return [...menu.children].every(option => {
+        const { left, top, width, height } = option.getBoundingClientRect();
+        return document.elementFromPoint(left + width / 2, top + height / 2) === option;
+      });
+    }), true);
+    await screenshot('camera-archive-speed-menu');
+    await page.keyboard.press('Escape');
+    await cardSpeedMenu.waitFor({ state: 'hidden' });
+    assert.equal(await cardSpeed.evaluate(button => button === document.activeElement), true);
     await screenshot('camera-archive-fullscreen');
     assert.equal(await tile.locator('.archive-export, .archive-download').count(), 0);
     assert.equal(await tile.evaluate(card => card.classList.contains('viewer-fullscreen')), true);
@@ -1004,7 +1029,7 @@ async function exerciseContinuous(browser) {
     await trigger.hover();
     await eventsPanel.locator('summary').click();
     const firstEventRead = media.length;
-    await eventsPanel.locator('button[data-kind="person"]').click();
+    await eventsPanel.getByRole('button', { name: /23:59:58.*אדם/ }).click();
     await eventsPanel.locator('summary').click();
     await archivePicture.waitFor();
     await tile.locator('.archive-gap-next').waitFor();
@@ -1020,6 +1045,33 @@ async function exerciseContinuous(browser) {
 
     await clickControl('fullscreen');
     await trigger.hover();
+    await tile.locator('.camera-archive-calendar summary').click();
+    await tile.getByLabel('יום הקלטה', { exact: true }).fill(dates[0]);
+    const earlier = tile.getByRole('button', { name: 'אירוע האדם הקודם' });
+    const later = tile.getByRole('button', { name: 'אירוע האדם הבא' });
+    await tile.locator('.day-rail-person').nth(1).waitFor();
+    assert.equal(await earlier.isEnabled(), true);
+    assert.equal(await later.isDisabled(), true);
+    const ruler = tile.locator('.day-rail-ticks');
+    assert.equal(await ruler.locator('.day-tick-hour').count(), 24);
+    assert.equal(await ruler.locator('.day-tick-half').count(), 24);
+    assert.equal(await ruler.locator('.day-tick-quarter').count(), 48);
+    assert.equal(await ruler.evaluate(scale => {
+      const bounds = scale.getBoundingClientRect();
+      const summary = scale.closest('.archive-day-rail').querySelector('.archive-person-events summary').getBoundingClientRect();
+      return summary.top >= bounds.bottom && [...scale.querySelectorAll('.day-tick-label')].every(caption => {
+        const { top, bottom } = caption.getBoundingClientRect();
+        return top >= bounds.top && bottom <= bounds.bottom;
+      });
+    }), true);
+    await earlier.click();
+    await track.and(tile.locator('input[aria-valuetext="00:00:07"]')).waitFor();
+    await earlier.click();
+    await track.and(tile.locator('input[aria-valuetext="00:00:00"]')).waitFor();
+    await later.click();
+    await track.and(tile.locator('input[aria-valuetext="00:00:07"]')).waitFor();
+    await tile.locator('.camera-archive-return').click();
+    await tile.locator('.camera-archive-mode').getByText('חי', { exact: true }).waitFor();
     await tile.locator('.camera-archive-browse').click();
     const dialog = page.locator('#camera-archive');
     await dialog.locator('.archive-newer:enabled').click();

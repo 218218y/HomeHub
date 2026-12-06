@@ -109,7 +109,7 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPreview
   const pointers = new Map();
   let start, end, from, to, position, day, preview, gesture, wheelTimer, frame;
   let coverage = [], events = [], people = [];
-  let personBefore, personAfter, personAnchor;
+  let personBefore, personAfter, personAnchor, liveReference;
   const width = () => to - from;
   const midpoint = () => (from + to) / 2;
   const fraction = x => clamp((x - track.getBoundingClientRect().left) / Math.max(1, track.clientWidth), 0, 1);
@@ -147,15 +147,33 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPreview
       return mark;
     });
     spans.replaceChildren(...segments(coverage, false), ...segments(events, true), ...personMarkers);
-    const desired = width() * 86 / Math.max(1, track.clientWidth);
-    const interval = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 14400, 21600, 43200].find(value => value >= desired) ?? 86400;
+    const pixelsPerSecond = Math.max(1, track.clientWidth) / width();
+    const hourWidth = pixelsPerSecond * 3600;
+    const fullHours = hourWidth >= 43;
+    const labelStride = Math.max(1, Math.ceil(19 / hourWidth));
+    // Retain hour, half-hour and quarter-hour marks. At higher zoom, subdivide
+    // the quarters along the same elapsed-time grid.
+    const interval = [5, 15, 30, 60, 180, 300, 900].find(value => value * pixelsPerSecond >= 6) ?? 900;
     const marks = [];
     for (let at = start + Math.ceil((from - start) / interval) * interval; at < to; at += interval) {
-      if (at - from < width() * 24 / Math.max(1, track.clientWidth) || to - at < width() * 24 / Math.max(1, track.clientWidth)) continue;
+      const seconds = at - start;
+      const hour = seconds % 3600 === 0;
+      const half = seconds % 1800 === 0;
+      const quarter = seconds % 900 === 0;
       const mark = document.createElement('span');
       mark.style.left = percent(at);
-      mark.textContent = localParts(at).time.slice(0, interval < 60 ? 8 : 5);
+      mark.className = hour ? 'day-tick-hour' : half ? 'day-tick-half' : quarter ? 'day-tick-quarter' : 'day-tick-minor';
       marks.push(mark);
+      const withLabel = (hour && (seconds / 3600) % labelStride === 0) ||
+        (!hour && (interval * pixelsPerSecond >= 52 || seconds % (interval * 2) === 0 && interval * pixelsPerSecond >= 26));
+      if (!withLabel) continue;
+      const caption = document.createElement('span');
+      const time = localParts(at).time;
+      caption.className = 'day-tick-label';
+      caption.textContent = time.slice(0, hour ? fullHours ? 5 : 2 : interval < 60 ? 8 : 5);
+      const edge = (caption.textContent.length * 6.1) / 2 + 2;
+      caption.style.left = 'clamp(' + edge + 'px, ' + percent(at) + ', calc(100% - ' + edge + 'px))';
+      marks.push(caption);
     }
     ticks.replaceChildren(...marks);
     place(preview ?? position);
@@ -163,9 +181,8 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPreview
   function schedulePaint() { if (frame === undefined) frame = requestAnimationFrame(paint); }
 
   function updatePersonNavigation() {
-    if (position > personAnchor) personAnchor = undefined;
-    const at = personAnchor ?? position;
-    personBefore = people.findLast(time => time < at);
+    const at = liveReference ?? Math.max(position, personAnchor ?? -Infinity);
+    personBefore = people.findLast(time => time < at && time !== personAnchor);
     personAfter = people.find(time => time > at);
     previousPerson.disabled = personBefore === undefined;
     nextPerson.disabled = personAfter === undefined;
@@ -311,9 +328,14 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPreview
   const resize = new ResizeObserver(schedulePaint);
 
   return {
-    hide() { cancelGesture(); resize.disconnect(); container.hidden = true; day = personAnchor = undefined; setPersonEvents([]); },
+    hide() { cancelGesture(); resize.disconnect(); container.hidden = true; day = personAnchor = liveReference = undefined; setPersonEvents([]); },
     setPersonEvents,
-    anchorPerson(at) { personAnchor = at; },
+    anchorPerson(at) { personAnchor = at; updatePersonNavigation(); },
+    setLiveReference(at) {
+      liveReference = at;
+      if (at !== undefined) personAnchor = undefined;
+      updatePersonNavigation();
+    },
     setDay({ date, days, clips, catalogStatus }, at, { preservePosition = false } = {}) {
       if (!date) return this.hide();
       const sameDay = day === date && !container.hidden;

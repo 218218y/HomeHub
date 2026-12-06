@@ -111,6 +111,7 @@ export function archivePresentation(workspace, { initiallyActive = true, externa
   const resize = new ResizeObserver(measure);
 
   function fullscreenState(full) {
+    transport.querySelector('.recording-speed-menu:popover-open')?.hidePopover();
     const focused = transport.contains(document.activeElement) ? document.activeElement : undefined;
     if (button) {
       button.title = full ? 'צא ממסך מלא' : 'מסך מלא';
@@ -139,6 +140,7 @@ export function archivePresentation(workspace, { initiallyActive = true, externa
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
       if (!pinned && !pressed.size && !overlay.matches(':hover') && !trigger.matches(':hover') && !transport.matches(':hover') &&
+          !transport.querySelector(':popover-open') &&
           !overlay.querySelector(':focus-visible')) setTimeline(false);
     }, 250);
   }
@@ -168,7 +170,7 @@ export function archivePresentation(workspace, { initiallyActive = true, externa
   });
   workspace.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || !active || !floats() || !withinTimeline(event.target) ||
-        trigger.getAttribute('aria-expanded') !== 'true') return;
+        trigger.getAttribute('aria-expanded') !== 'true' || transport.querySelector(':popover-open')) return;
     event.preventDefault();
     pinned = false;
     trigger.focus({ preventScroll: true });

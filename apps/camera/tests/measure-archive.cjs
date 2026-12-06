@@ -152,10 +152,10 @@ async function measure() {
         const entered = performance.now();
         document.addEventListener('DOMContentLoaded', () => {
           const video = document.querySelector('.archive-screen video');
-          const select = document.querySelector('.recording-speed');
-          if (!video || !select || !video.requestVideoFrameCallback) return;
-          select.value = String(requestedRate);
-          select.dispatchEvent(new Event('change'));
+          const rate = [...document.querySelectorAll('.recording-speed-menu button')]
+            .find(button => Number(button.value) === requestedRate);
+          if (!video || !rate || !video.requestVideoFrameCallback) return;
+          rate.click();
           const values = window.archiveMeasurement = { entered, firstFrameMs: null, presented: 0, largestFrameGapMs: 0,
             sources: 0, mediaSeconds: 0, mappedFrames: 0, droppedFrames: 0, waits: 0, waitMs: 0, waitingSince: null,
             boundaries: [], nativeBoundaries: [], restarts: [], decisions: {}, mediaTimings: [], deliveredBytes: 0,
