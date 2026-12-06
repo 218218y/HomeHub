@@ -137,10 +137,17 @@ test('Windows packaging verifies sealed shadow modules and preserves flat Platfo
   await writeFile(join(bundle, 'cli.mjs'), 'entry');
   await seal(bundle, identity);
   await verify();
+  const settings = join(folder, 'data', 'state');
+  const marker = join(settings, 'cluster-shadow.json');
+  await mkdir(settings, { recursive: true });
+  await writeFile(marker, 'invalid config still requires shadow support');
+  await rejects(/requires a compatible Platform package/);
+  await unlink(marker);
   await mkdir(cluster);
   await writeFile(agent, 'agent');
   await rejects(/Unexpected platform package entry/);
   await seal(bundle, { ...identity, clusterShadow: 1 });
+  await writeFile(marker, '{}');
   await verify();
   await writeFile(agent, 'changed');
   await rejects(/Platform package SHA256 failed/);

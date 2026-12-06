@@ -55,7 +55,11 @@ internal static class Runtime
     {
         var manifestPath = Path.Combine(directory, "release.json");
         bool signed = DistributionTrust.IsConfigured(Data) || File.Exists(manifestPath + ".p7s");
-        if (!signed && recoveryBuild == null) return;
+        bool shadowRequired;
+        try { File.GetAttributes(Path.Combine(Data, "state", "cluster-shadow.json")); shadowRequired = true; }
+        catch (FileNotFoundException) { shadowRequired = false; }
+        catch (DirectoryNotFoundException) { shadowRequired = false; }
+        if (!signed && recoveryBuild == null && !shadowRequired) return;
         if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0 ||
             (File.GetAttributes(manifestPath) & FileAttributes.ReparsePoint) != 0)
             throw new InvalidOperationException("Invalid Platform manifest path.");
@@ -79,6 +83,7 @@ internal static class Runtime
         var names = requiredFile == null ? files.Keys.ToArray() : new[] { requiredFile };
         object shadowCapability;
         var shadow = manifest.TryGetValue("clusterShadow", out shadowCapability) && Equals(shadowCapability, 1);
+        if (shadowRequired && !shadow) throw new InvalidOperationException("The shadow installation requires a compatible Platform package.");
         if (requiredFile == null)
         {
             var actual = new HashSet<string>(StringComparer.Ordinal);

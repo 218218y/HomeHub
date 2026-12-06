@@ -112,6 +112,13 @@ function ConfirmHomeHubPublisher([string]$Manifest, [string]$Digest, [string]$Bu
     }
     [DistributionTrust]::VerifyRelease($Manifest, $Digest, $DataRoot, $BuildPublisher)
 }
+function ConfirmShadowPlatform([bool]$SupportsShadow) {
+    if ($SupportsShadow) { return }
+    try { [IO.File]::GetAttributes((Join-Path $DataRoot 'state/cluster-shadow.json')) | Out-Null }
+    catch [IO.FileNotFoundException] { return }
+    catch [IO.DirectoryNotFoundException] { return }
+    throw 'The shadow installation requires a compatible Platform package.'
+}
 function VerifyPlatform([string]$Path, [string]$BuildPublisher) {
     $manifestPath = Join-Path $Path 'release.json'
     $attributes = [IO.File]::GetAttributes($manifestPath)
@@ -130,16 +137,19 @@ function VerifyPlatform([string]$Path, [string]$BuildPublisher) {
     if ($manifest.id -ne 'platform' -or $manifest.apiVersion -ne 1 -or $manifest.buildId -cnotmatch '^[a-f0-9]{32}$') {
         throw 'Invalid platform manifest.'
     }
+    $shadowVersion = $manifest.clusterShadow
+    $supportsShadow = ($shadowVersion -is [int] -or $shadowVersion -is [long]) -and $shadowVersion -eq 1
+    ConfirmShadowPlatform $supportsShadow
     $platformRoot = Get-Item -LiteralPath $Path
     if ($platformRoot.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Platform path is a reparse point.' }
     $items = Get-ChildItem -LiteralPath $platformRoot.FullName -Force
     if (@($items | Where-Object { ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-        ($_.PSIsContainer -and ($_.Name -cne 'cluster' -or $manifest.clusterShadow -ne 1)) }).Count) {
+        ($_.PSIsContainer -and ($_.Name -cne 'cluster' -or !$supportsShadow)) }).Count) {
         throw 'Unexpected platform package entry.'
     }
     $clusterFolder = @($items | Where-Object PSIsContainer)
     $clusterFiles = @(if ($clusterFolder) { Get-ChildItem -LiteralPath $clusterFolder[0].FullName -Force })
-    if ($manifest.clusterShadow -eq 1 -and !($clusterFiles | Where-Object Name -CEQ 'agent.mts')) { throw 'Platform shadow runtime is incomplete.' }
+    if ($supportsShadow -and !($clusterFiles | Where-Object Name -CEQ 'agent.mts')) { throw 'Platform shadow runtime is incomplete.' }
     if (@($clusterFiles | Where-Object { $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
         $_.Name -cnotmatch '^[a-z][a-z0-9-]{0,47}\.mts$' }).Count) { throw 'Unexpected platform cluster package entry.' }
     $files = @($items | Where-Object { !$_.PSIsContainer -and $_.Name -notin 'release.json','release.json.p7s' })
@@ -322,10 +332,6 @@ function UpdatePlatform {
             !(Test-Path -LiteralPath "$candidate/HomeHub-Job.exe" -PathType Leaf)) {
             throw 'This Platform package does not support isolated transactional activation.'
         }
-        $shadowMarker = Join-Path $DataRoot 'state/cluster-shadow.json'
-        if ((Test-Path -LiteralPath $shadowMarker) -and $metadata.clusterShadow -ne 1) {
-            throw 'The shadow installation requires a compatible Platform package.'
-        }
         StartHomeHubSupervisor
         $before = InvokeHomeHub 'status' | ConvertFrom-Json
         if ($before.platformBuildId -and $before.platformBuildId -ne $previous) {
@@ -340,6 +346,9 @@ function UpdatePlatform {
         try {
             InvokeHomeHub 'shutdown' | Out-Null
             InvokeHomeHub 'wait-exit' | Out-Null
+            # A shadow transition can finish between staging and shutdown. The transaction
+            # blocks new transitions while the stopped supervisor's durable marker is checked.
+            VerifyPlatform $candidate | Out-Null
             $trial = Start-Process -FilePath "$candidate/HomeHub.exe" -ArgumentList @('--trial',[string]$PID,[string]$ownerStart) `
                 -WorkingDirectory $candidate -WindowStyle Hidden -PassThru
             WaitHomeHubComponents $candidate $next $before $trial -Offline
