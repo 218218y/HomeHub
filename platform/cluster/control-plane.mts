@@ -1,3 +1,5 @@
+import type { CatalogMutation } from './catalog.mts';
+
 export const protocol = 1;
 
 export const isUuid = (value: unknown): value is string => typeof value === 'string' &&
@@ -45,7 +47,7 @@ async function boundedJson(response: Response): Promise<unknown> {
   let size = 0;
   for await (const chunk of response.body) {
     size += chunk.byteLength;
-    if (size > 128 * 1024) throw new Error('Cluster response exceeded its size limit');
+    if (size > 384 * 1024) throw new Error('Cluster response exceeded its size limit');
     chunks.push(chunk);
   }
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -114,5 +116,15 @@ export class ControlPlane {
       }
       return { nodeId, publicKey, lastSeen, state };
     });
+  }
+
+  readCatalog(after: number | null) {
+    return this.#rpc('catalog_read', { p_after: after }, true);
+  }
+
+  mutateCatalog(mutation: CatalogMutation) {
+    return this.#rpc('catalog_mutate', {
+      p_mutation: mutation.mutationId, p_id: mutation.id, p_expected: mutation.expectedRevision, p_value: mutation.value,
+    }, true);
   }
 }

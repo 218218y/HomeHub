@@ -1,13 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { ControlPlane, jsonObject, pairingProof } from './control-plane.mts';
-import { nodeIdentity } from './identity.mts';
+import { catalogMutation, CatalogReplica, catalogResult, inventoryPreview } from './catalog.mts';
+import { labProfilePath, nodeIdentity } from './identity.mts';
 
 // Source-only lab entry point. There is no installed service or hardware dispatcher on this path.
 async function run() {
-  const [command, profile, ...extra] = process.argv.slice(2);
-  if (extra.length || !command || !['pair', 'approve', 'revoke', 'contact', 'list'].includes(command) ||
-      (['pair', 'contact'].includes(command) ? !profile : profile !== undefined) || process.stdin.isTTY) {
-    throw new Error('Usage: node platform/cluster/lab.mts pair|contact PROFILE, or approve|revoke|list. Supply JSON via stdin.');
+  const [command, profile, source, ...extra] = process.argv.slice(2);
+  if (command === 'catalog-preview' && (profile === 'climate' || profile === 'lighting') && source && !extra.length) {
+    return inventoryPreview(profile, source);
+  }
+  if (source !== undefined || !command || !['pair', 'approve', 'revoke', 'contact', 'list', 'catalog-sync', 'catalog-mutate'].includes(command) ||
+      (['pair', 'contact', 'catalog-sync'].includes(command) ? !profile : profile !== undefined) || process.stdin.isTTY) {
+    throw new Error('Invalid cluster lab command');
   }
 
   const chunks: Buffer[] = [];
@@ -36,6 +40,17 @@ async function run() {
       return { revoked: true };
     case 'list':
       return api.listNodes();
+    case 'catalog-sync': {
+      const { nodeId } = await nodeIdentity(profile!, api);
+      await api.contact(nodeId);
+      const replica = new CatalogReplica(`${labProfilePath(profile!)}.catalog.sqlite3`, { origin: api.origin, home: api.home, nodeId });
+      try {
+        const cursor = replica.cursor();
+        return replica.apply(cursor, await api.readCatalog(cursor));
+      } finally { replica.close(); }
+    }
+    case 'catalog-mutate':
+      return catalogResult(await api.mutateCatalog(catalogMutation(input.mutation)));
   }
 }
 
