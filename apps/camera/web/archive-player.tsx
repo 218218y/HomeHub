@@ -64,7 +64,7 @@ export function ArchiveTimePreview() {
   return <output className="archive-time-preview" dir="ltr" aria-hidden="true" hidden></output>;
 }
 
-export function ArchiveOverlay({ review = false, embedded = false }: { review?: boolean, embedded?: boolean }) {
+export function ArchiveOverlay({ embedded = false }: { embedded?: boolean }) {
   return <><div className="archive-overlay">
     {embedded && <div className="camera-archive-actions">
       <span className="camera-archive-mode" role="status">חי</span>
@@ -92,12 +92,12 @@ export function ArchiveOverlay({ review = false, embedded = false }: { review?: 
       <button type="button" className="button archive-native-recover" hidden>נסה בדפדפן ליד נקודת העצירה</button>
       <p className="archive-native-status" role="status">יש להפעיל במחשב את רכיב VLC של HomeHub ולהדביק ממנו את קוד הצימוד.</p>
     </details>}
-    <p className="archive-navigation-status" id={review ? "review-message" : undefined} role="status"></p>
+    <p className="archive-navigation-status" role="status"></p>
     <button type="button" className="button archive-gap-next" hidden>המשך להקלטה הבאה</button>
   </div>
   {!embedded && <button type="button" className="archive-timeline-trigger" aria-label="ציר הקלטות" aria-expanded="false" hidden />}</>;
 }
 
 export function ArchivePlayer({ review = false }: { review?: boolean }) {
-  return <><ArchiveSurface review={review} /><ArchiveOverlay review={review} /></>;
+  return <><ArchiveSurface review={review} /><ArchiveOverlay /></>;
 }

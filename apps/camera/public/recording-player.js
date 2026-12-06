@@ -218,7 +218,8 @@ function identicalInit(previous, incoming) {
   return previous?.length === incoming.length && previous.every((value, index) => value === incoming[index]);
 }
 
-export function recordingPlayer({ screen, controls, status, onSeek, onPosition = () => {}, onEnded = () => false, onStopped = () => {}, onFrame = () => {}, onFailure = () => {} }) {
+export function recordingPlayer({ screen, controls, status, onSeek, onPosition = () => {}, onEnded = () => false,
+  onStopped = () => {}, onFrame = () => {}, onReady = () => {}, onFailure = () => {}, onTogglePlayback, signal }) {
   const video = screen.querySelector('video');
   const placeholder = screen.querySelector('.archive-placeholder');
   const playPause = controls.querySelector('.recording-play');
@@ -240,6 +241,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   let soundOn = !video.muted;
   let wantsPlay = true;
   let readyToPlay = false;
+  let reportedReady = false, held = false, sharedRate = false, sharedPlaying;
   let waitingTimer, sourceGap, absoluteMediaClock, decoderRecovery, lastAutomaticRecovery;
   let captureSource, captureEnd, captureHint;
   const captureButton = controls.querySelector('.recording-capture');
@@ -270,7 +272,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     captureHint = 'בחרו מחדש את הקטע כדי להקליט ממנו';
     recording.render();
   }
-  if (recording) window.addEventListener('pagehide', retireCapture);
+  if (recording) window.addEventListener('pagehide', retireCapture, { signal });
 
   function currentOffset() {
     if (pendingSeek !== undefined) return pendingSeek;
@@ -323,10 +325,11 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       (sourceGap !== undefined ? 'המשך אחרי הפער' : undefined);
     recoveryButton.hidden = action === undefined;
     recoveryButton.textContent = action ?? '';
-    const label = wantsPlay ? 'השהה' : 'נגן';
+    const playing = sharedPlaying ?? wantsPlay;
+    const label = (playing ? 'השהה' : 'נגן') + (sharedPlaying === undefined ? '' : ' הכול');
     if (playPause.getAttribute('aria-label') === label) return;
     playPause.setAttribute('aria-label', label);
-    playPause.querySelector('use').setAttribute('href', '/assets/icons.svg#' + (wantsPlay ? 'pause' : 'play'));
+    playPause.querySelector('use').setAttribute('href', '/assets/icons.svg#' + (playing ? 'pause' : 'play'));
   }
 
   function update() {
@@ -341,6 +344,10 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       placeholder.hidden = true;
       onFrame();
     }
+    if (!reportedReady) {
+      reportedReady = true;
+      onReady();
+    }
   }
 
   function playbackDiagnostic(reason, detail = {}) {
@@ -351,7 +358,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   }
 
   function playVideo() {
-    if (!wantsPlay || !readyToPlay || !video.paused || sourceGap !== undefined ||
+    if (held || !wantsPlay || !readyToPlay || !video.paused || sourceGap !== undefined ||
         decoderRecovery && decoderRecovery.phase !== 'playing') return;
     if (Number(speed.value) > 1 && !streamFinished) {
       const at = video.currentTime;
@@ -427,6 +434,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     retryAt = sourceGap = absoluteMediaClock = decoderRecovery = lastPresented = lastAutomaticRecovery = undefined;
     mediaSpeed = requestedSpeed = 1;
     readyToPlay = false;
+    reportedReady = false;
     wantsPlay = true;
     video.pause();
     video.hidden = true;
@@ -481,7 +489,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     const url = new URL(path, location.href);
     continuous = url.searchParams.get('continuous') === '1';
     speed.querySelectorAll('option').forEach(option => { option.disabled = !continuous && Number(option.value) > 1; });
-    speed.value = String(continuous ? continuousRate : clipRate);
+    speed.value = String(sharedRate ? 1 : continuous ? continuousRate : clipRate);
     captureHint = captureCamera && (video.requestVideoFrameCallback ? 'ממתין לתמונה מההקלטה' : 'הדפדפן אינו מספק אישור הצגת תמונה');
     recording?.render();
     syncSound();
@@ -846,6 +854,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     renderIntent();
     pendingSeek = offset;
     readyToPlay = false;
+    reportedReady = false;
     invalidatePresentedFrame();
     if (!covered) video.pause();
     status.textContent = 'טוען את נקודת הזמן…';
@@ -882,6 +891,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   });
 
   playPause.addEventListener('click', () => {
+    if (sharedPlaying !== undefined) { onTogglePlayback?.(); return; }
     if ((video.ended || (!readyToPlay && request?.signal.aborted)) && clip) {
       wantsPlay = true;
       renderIntent();
@@ -1158,6 +1168,35 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   });
   return {
     play, prepareSeek, reset, seekBuffered,
+    hold(value) {
+      if (held === value) return;
+      held = value;
+      if (held) video.pause();
+      else playVideo();
+    },
+    set sharedRate(value) { sharedRate = value; },
+    set sharedPlaying(value) { sharedPlaying = value; renderIntent(); },
+    get rates() { return { continuous: continuousRate, clip: clipRate }; },
+    set rates(value) {
+      continuousRate = value.continuous;
+      clipRate = value.clip;
+      speed.value = String(continuous ? continuousRate : clipRate);
+      syncSound();
+      setPlaybackRate();
+    },
+    catchUp(at) {
+      if (held || !wantsPlay || !readyToPlay || !clip || video.seeking || video.ended ||
+          sourceGap || decoderRecovery || at - (clip.start + currentOffset()) < 1.5) return;
+      const target = (at - clip.start - startOffset) / mediaSpeed;
+      for (let i = 0; i < video.buffered.length; i++) {
+        if (target < video.buffered.start(i) || target + 0.35 > video.buffered.end(i)) continue;
+        // Only correct within verified, already buffered media. Never jump a source gap.
+        if (video.currentTime < video.buffered.start(i) - 0.015) return;
+        invalidatePresentedFrame();
+        video.currentTime = target;
+        return;
+      }
+    },
     releaseRead() { request?.abort(); },
     get presentedInstant() { return lastPresented; },
     get reading() { return Boolean(request && !request.signal.aborted && !streamFinished); },
