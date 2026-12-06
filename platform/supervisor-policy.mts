@@ -4,7 +4,7 @@ import { isComponentId } from './runtime-contract.mts';
 
 const actions = ['start', 'stop', 'restart', 'backup', 'rollback', 'restore'] as const;
 const queueCommands = ['queue-operation', 'queue-operation-keyed', 'queue-operation-clock'];
-const queries = ['status', 'events', 'backups', 'operations', 'support', ...queueCommands];
+const queries = ['status', 'events', 'backups', 'operations', 'support', 'cluster-configuration', ...queueCommands];
 
 function webAction(value: unknown): value is typeof actions[number] {
   return actions.some(action => action === value);

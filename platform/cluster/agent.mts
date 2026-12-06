@@ -12,7 +12,7 @@ type Config = { format: 1; origin: string; home: string; publishableKey: string;
 type StoredSession = { actor: string; refreshToken: string };
 type Session = Awaited<ReturnType<NodeAuth['refresh']>>;
 type State = 'standalone' | 'configurationError' | 'signInRequired' | 'pending' | 'offline' | 'denied' | 'synced';
-type Inventory = NonNullable<Extract<ReturnType<typeof shadowSnapshot>, { state: 'approved' }>['snapshot']>['devices'];
+type Snapshot = NonNullable<Extract<ReturnType<typeof shadowSnapshot>, { state: 'approved' }>['snapshot']>;
 
 function config(input: unknown): Config {
   const { format, origin, home, publishableKey, name } = jsonObject(input);
@@ -42,7 +42,7 @@ export class ShadowAgent {
   #failures = 0;
   #lastSync: string | null = null;
   #lastContact = -Infinity;
-  #devices: Inventory = [];
+  #snapshot: Snapshot | null = null;
   #revisions: ShadowRevisions | null = null;
   #closing = false;
 
@@ -58,9 +58,27 @@ export class ShadowAgent {
       nodeId: this.#identity?.nodeId ?? null, lastSync: this.#lastSync, revisions: this.#revisions, writeReady: false };
   }
 
+  #freshSnapshot() {
+    return this.#state === 'synced' && performance.now() - this.#lastContact <= 8000 ? this.#snapshot : null;
+  }
+
+  configuration() {
+    const snapshot = this.#freshSnapshot();
+    if (!snapshot || !this.#revisions) return null;
+    function definitions(rows: Snapshot['climate']) {
+      return rows.flatMap(row => row.value ? [{
+        id: row.id, kind: row.kind, name: row.value.name, enabled: row.kind === 'schedule' ? row.value.enabled : null,
+      }] : []);
+    }
+    return { revisions: this.#revisions,
+      devices: snapshot.devices.flatMap(row => row.value ? [{
+        id: row.id, adapter: row.value.adapter, name: row.value.name, room: row.value.room,
+      }] : []),
+      climate: definitions(snapshot.climate), lighting: definitions(snapshot.lighting) };
+  }
+
   shadowDevice(adapter: string, id: string) {
-    if (this.#state !== 'synced' || performance.now() - this.#lastContact > 8000) return null;
-    const device = this.#devices.find(row => row.id === id && row.value?.adapter === adapter);
+    const device = this.#freshSnapshot()?.devices.find(row => row.id === id && row.value?.adapter === adapter);
     return device?.value ? { revision: device.revision, vendorRef: device.value.vendorRef } : null;
   }
 
@@ -124,6 +142,7 @@ export class ShadowAgent {
       this.#identity = { nodeId: proof.nodeId, publicKey: proof.publicKey };
       this.#session = session;
       this.#state = 'pending';
+      this.#snapshot = null;
       this.#revisions = null;
       this.#lastSync = null;
       this.#next = 0;
@@ -135,6 +154,7 @@ export class ShadowAgent {
     return this.#one(async () => {
       await fs.rm(join(this.#folder, 'session.json'), { force: true });
       this.#session = null;
+      this.#snapshot = null;
       this.#revisions = null;
       this.#lastSync = null;
       this.#state = this.#settings ? 'signInRequired' : this.#state;
@@ -167,11 +187,17 @@ export class ShadowAgent {
         const api = new ControlPlane({ ...settings, accessToken: this.#session.accessToken });
         const update = shadowSnapshot(await api.readShadow(this.#identity.nodeId, this.#revisions), this.#revisions);
         this.#failures = 0;
-        if (update.state === 'pending') { this.#state = 'pending'; return; }
+        if (update.state === 'pending') {
+          this.#state = 'pending';
+          this.#snapshot = null;
+          this.#revisions = null;
+          this.#lastSync = null;
+          return;
+        }
         if (update.snapshot) await write(join(this.#folder, 'shadow-snapshot.json'), {
           format: 1, home: settings.home, nodeId: this.#identity.nodeId, revisions: update.revisions, ...update.snapshot,
         });
-        if (update.snapshot) this.#devices = update.snapshot.devices;
+        if (update.snapshot) this.#snapshot = update.snapshot;
         this.#revisions = update.revisions;
         this.#lastContact = performance.now();
         this.#lastSync = new Date().toISOString();
@@ -179,9 +205,13 @@ export class ShadowAgent {
       } catch (error) {
         if (error instanceof AuthRejected || errorStatus(error) === 401) {
           this.#session = null;
+          this.#snapshot = null;
+          this.#revisions = null;
+          this.#lastSync = null;
           this.#state = 'signInRequired';
         } else if (errorStatus(error) === 403) {
           this.#session = null;
+          this.#snapshot = null;
           this.#state = 'denied';
           this.#revisions = null;
           this.#lastSync = null;

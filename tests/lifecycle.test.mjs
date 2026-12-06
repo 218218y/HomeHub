@@ -364,6 +364,24 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       disconnected = false;
       await page.locator('#feedback').getByText('הגיבוי נשמר', { exact: false }).waitFor();
       assert.equal(posts, 1);
+
+      const initial = await fetch(url + '/api/v1/system/status').then(result => result.json());
+      let shadowState = 'synced';
+      await page.unroute('**/api/v1/system/status');
+      await page.route('**/api/v1/system/status', route => route.fulfill({ json: { ...initial, cluster: {
+        mode: 'shadow', state: shadowState, name: 'מחשב בדיקה', lastSync: new Date().toISOString(), writeReady: false,
+      } } }));
+      await page.route('**/api/v1/system/cluster/configuration', route => route.fulfill({ json: { apiVersion: 1,
+        data: { revisions: { catalog: 1, climate: 1, lighting: 0 },
+          devices: [{ id: crypto.randomUUID(), adapter: 'climate', name: 'מזגן בדיקה', room: 'סלון בדיקה' }],
+          climate: [{ id: crypto.randomUUID(), kind: 'group', name: 'קבוצת בדיקה', enabled: null }], lighting: [] },
+      } }));
+      await page.getByText('מכשירים מסונכרנים (1)').click();
+      await page.getByText('מזגן בדיקה', { exact: true }).waitFor();
+      await assertNoHorizontalOverflow(page);
+      shadowState = 'denied';
+      await page.getByText('למחשב אין הרשאה לבית.').waitFor();
+      assert.equal(await page.getByText('מזגן בדיקה', { exact: true }).count(), 0);
       assert.deepEqual(errors, []);
     } finally {
       await browser.close();

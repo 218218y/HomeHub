@@ -98,6 +98,15 @@ export interface MaintenanceJob {
   errorId?: string;
 }
 
+type ClusterAdapter = 'climate' | 'lighting';
+export interface ClusterConfiguration {
+  revisions: Record<ClusterAdapter | 'catalog', number>;
+  devices: { id: string; adapter: ClusterAdapter; name: string; room: string }[];
+  climate: SharedDefinition[];
+  lighting: SharedDefinition[];
+}
+interface SharedDefinition { id: string; kind: 'group' | 'profile' | 'schedule'; name: string; enabled: boolean | null }
+
 function checked<T>(input: unknown, valid: boolean | undefined): T {
   if (!valid) throw new Error('תשובת המערכת אינה תקינה.');
   return input as T;
@@ -132,6 +141,21 @@ function status(value: unknown): SystemStatus {
       text(item.state) && nullable(item.name, text) && nullable(item.lastSync, date) && item.writeReady === false));
 }
 
+function clusterConfiguration(value: unknown): ClusterConfiguration | null {
+  const uuid = (item: unknown) => text(item) && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(item);
+  const definitions = (items: unknown, namedKind: 'group' | 'profile') => Array.isArray(items) && items.length <= 1875 &&
+    items.every(row => record(row) && uuid(row.id) && text(row.name) &&
+      (row.kind === 'schedule' ? typeof row.enabled === 'boolean' : row.kind === namedKind && row.enabled === null));
+  const frame = checked<{ data: ClusterConfiguration | null }>(value, record(value) && value.apiVersion === 1 &&
+    nullable(value.data, data => record(data) && record(data.revisions) && integer(data.revisions.catalog) &&
+      integer(data.revisions.climate) && integer(data.revisions.lighting) &&
+      Array.isArray(data.devices) && data.devices.length <= 200 &&
+      data.devices.every(row => record(row) && uuid(row.id) && text(row.name) && text(row.room) &&
+        (row.adapter === 'climate' || row.adapter === 'lighting')) &&
+      definitions(data.climate, 'group') && definitions(data.lighting, 'profile')));
+  return frame.data;
+}
+
 function events(value: unknown): SystemEvent[] {
   return checked(value, Array.isArray(value) && value.every(item =>
     record(item) && date(item.date) && text(item.id) && text(item.action) && text(item.outcome)));
@@ -152,6 +176,7 @@ function isJob(value: unknown): value is MaintenanceJob {
 
 export const pendingJob = (job: MaintenanceJob) => job.status === 'queued' || job.status === 'running';
 export const readStatus = (signal: AbortSignal) => api('status', status, { signal });
+export const readClusterConfiguration = (signal: AbortSignal) => api('cluster/configuration', clusterConfiguration, { signal });
 export const readEvents = (signal: AbortSignal) => api('events', events, { signal });
 export const readBackups = (signal: AbortSignal) => api('backups', backups, { signal });
 export const readOperations = (signal: AbortSignal) =>
