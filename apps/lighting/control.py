@@ -378,7 +378,9 @@ class Controller:
                 if channel == "main" and "main_kelvin" in action:
                     night = False
                     expected["main_night"] = False
-                if target is not None:
+                if has_settings:
+                    # A level or color applies to an active channel. The other
+                    # channel can follow the lamp's native power linkage.
                     expected[power] = target
                 switching = target != implicit or (night is not None and night != before.get("main_night"))
                 if switching:
