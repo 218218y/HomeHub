@@ -18,11 +18,17 @@ export function projectOrigin(value: unknown): string {
 
 const jwtPattern = /^([\w-]+)\.([\w-]+)\.([\w-]+)$/;
 
+function tokenClaims(token: string): Record<string, unknown> | null {
+  const encoded = jwtPattern.exec(token)?.[2];
+  if (!encoded) return null;
+  try { return jsonObject(JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'))); }
+  catch { return null; }
+}
+
 function clientKey(value: unknown): string {
   if (typeof value === 'string' && value.length <= 4096) {
     if (/^sb_publishable_[\w-]+$/.test(value)) return value;
-    const encoded = jwtPattern.exec(value)?.[2];
-    if (encoded && JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'))?.role === 'anon') return value;
+    if (tokenClaims(value)?.role === 'anon') return value;
   }
   throw new Error('A publishable or legacy anon key is required');
 }
@@ -63,9 +69,12 @@ export class ControlPlane {
     this.origin = projectOrigin(origin);
     if (!isUuid(home)) throw new Error('Invalid cluster home ID');
     this.home = home;
-    if (typeof accessToken !== 'string' || accessToken.length > 8192 || !jwtPattern.test(accessToken)) {
+    if (typeof accessToken !== 'string' || accessToken.length > 8192) {
       throw new Error('A Supabase Auth access token is required');
     }
+    // This input check avoids accepting a server key in the user-token field. The API validates the signature.
+    const claims = tokenClaims(accessToken);
+    if (claims?.role !== 'authenticated' || !isUuid(claims.sub)) throw new Error('A Supabase Auth access token is required');
     this.#headers = new Headers({
       apikey: clientKey(publishableKey), authorization: `Bearer ${accessToken}`, 'content-type': 'application/json',
     });
