@@ -492,13 +492,36 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     return (idleCatalogIds?.has(id) ?? true) && target.recordings && !target.missing;
   }
 
+  function catalogueAttempt(key, index, status, nextAt) {
+    const state = catalogRefresh.state(key);
+    return {
+      status, checkedAt: index ? new Date(index.verifiedAt).toISOString() : null,
+      nextAllowedAt: new Date(nextAt).toISOString(), retryInMs: Math.max(0, nextAt - Date.now()),
+      lastRefresh: state.lastRefresh,
+    };
+  }
+
+  function proactiveCatalogue(key, index, interval) {
+    const now = Date.now();
+    const state = catalogRefresh.state(key);
+    const retry = Date.parse(state.retryAt);
+    if (retry > now) return catalogueAttempt(key, index, 'deferred', retry);
+    const expires = Math.max(index?.verifiedAt ?? 0, state.lastRefresh === 'partial' ? Date.parse(state.attemptedAt) : 0) + interval;
+    if (index && state.lastRefresh !== 'failed' && expires > now) return catalogueAttempt(key, index, 'fresh', expires);
+  }
+
   async function warmCatalog(target, id, configured, revision, signal) {
     if (!catalogWarmupAllowed(target, id) || !revision) throw new DeviceError('unsupported', 404);
     const key = recordingIndexKey(target, revision);
+    const interval = 300000;
     const occupied = () => busy.has(target.group) || controls.has(target.group) || archives.has(target.group) ||
       addressProjection.has(target.group) || liveFor(target.did, configured);
     const current = indexes.get(key) ?? await catalogDisk.get(key);
-    if (occupied() || (current && !current.partial && Date.now() - current.verifiedAt < 300000)) return;
+    const skip = proactiveCatalogue(key, current, interval);
+    if (skip) return skip;
+    const defer = () => catalogueAttempt(key, indexes.get(key) ?? current, 'deferred', Date.now() + 15000);
+    if (occupied() || liveCatalogue) return defer();
+    let result;
     await idleReads.run(target.group, signal, async idleSignal => {
       const records = await recovery.load().catch(() => null);
       if (!records || records[addressKey(target)] || occupied()) return;
@@ -511,7 +534,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         idleSignal.throwIfAborted();
         if (!engine || engineUsesCamera(target.did, configured, engine) || liveFor(target.did, configured) ||
             catalogRefresh.state(key).refreshing) return;
-        await catalogRefresh.refresh(key, serviceCatalogSubscriber, {
+        result = await catalogRefresh.refresh(key, serviceCatalogSubscriber, {
           // Hold the warming lease until the native process has actually exited.
           cancelWhenUnobserved: false,
           async read(jobSignal) {
@@ -533,6 +556,8 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         });
       }, undefined, true);
     });
+    signal.throwIfAborted();
+    return result ? catalogueAttempt(key, result, 'refreshed', Date.now() + interval) : defer();
   }
 
   function liveCatalogAllowed(target, id) {
@@ -543,20 +568,25 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
   async function refreshLiveCatalogue(target, id, revision, owner, tab, signal) {
     if (!liveCatalogAllowed(target, id) || !revision) throw new DeviceError('unsupported', 404);
     const session = sessions.get(target.group);
-    if (session && !liveCatalogIds && session.liveTransport !== 'cs2+tcp') throw new DeviceError('unsupported', 409);
+    if (!session || session.id !== id || session.owner !== owner || session.tab !== tab || session.revision !== revision) {
+      throw new DeviceError('cameraInUse', 409);
+    }
+    if (!liveCatalogIds && session.liveTransport !== 'cs2+tcp') throw new DeviceError('unsupported', 409);
     function available() {
       return session && sessions.get(target.group) === session && !session.closing && session.id === id &&
         session.owner === owner && session.tab === tab && session.revision === revision &&
-        performance.now() - session.catalogueSource?.firstMediaAt >= 1500 && !liveCatalogue &&
+        performance.now() - session.catalogueSource?.firstMediaAt >= 1500 && !liveCatalogue && !idleReads.active &&
         (!session.talkTurn || session.talkTurn.state === 'stopped') &&
         (!session.recordingSource || !recordings.busy(session.recordingSource.generation));
     }
     const key = recordingIndexKey(target, revision);
+    const interval = 120000;
     const current = indexes.get(key) ?? await catalogDisk.get(key);
-    if (current && !current.partial && catalogRefresh.state(key).lastRefresh !== 'failed' &&
-        Date.now() - current.verifiedAt < 120000) return;
-    if (!available() || archives.has(target.group)) throw new DeviceError('cameraInUse', 409);
-    await catalogRefresh.refresh(key, signal, {
+    const skip = proactiveCatalogue(key, current, interval);
+    if (skip) return skip;
+    const defer = () => catalogueAttempt(key, indexes.get(key) ?? current, 'deferred', Date.now() + 15000);
+    if (!available() || archives.has(target.group)) return defer();
+    const value = await catalogRefresh.refresh(key, signal, {
       cancelWhenUnobserved: false,
       read: (workerSignal, onPromote) => archives.run(target.group, workerSignal, async () => {
         if (!available()) throw new DeviceError('cameraInUse', 409);
@@ -573,6 +603,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       }, { catalogue: true, onPromote }),
       fallback(error) { throw error ?? new DeviceError('archiveUnavailable'); },
     });
+    return catalogueAttempt(key, value, 'refreshed', Date.now() + interval);
   }
 
   async function capabilities(configured) {
@@ -725,8 +756,8 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         if (!target || startText !== undefined || url.search) throw new DeviceError('invalidRequest', 400);
         const { view, tab } = await input(req) ?? {};
         if (![view, tab].every(value => typeof value === 'string' && viewId.test(value))) throw new DeviceError('invalidRequest', 400);
-        await refreshLiveCatalogue(target, id, revision, view, tab, abort.signal);
-        if (!abort.signal.aborted) json({});
+        const result = await refreshLiveCatalogue(target, id, revision, view, tab, abort.signal);
+        if (!abort.signal.aborted) json(result);
         return true;
       }
       if (action === 'catalog-warmup') {
@@ -734,8 +765,8 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
           throw new DeviceError('invalidRequest', 400);
         }
         if (!target) throw new DeviceError('unsupported', 404);
-        await warmCatalog(target, id, configured, revision, abort.signal);
-        if (!abort.signal.aborted) json({});
+        const result = await warmCatalog(target, id, configured, revision, abort.signal);
+        if (!abort.signal.aborted) json(result);
         return true;
       }
       const review = url.searchParams.get('mode') === 'archive';

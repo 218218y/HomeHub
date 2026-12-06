@@ -377,6 +377,8 @@ async function exerciseAutomaticCatalogue(browser) {
     const date = '2026-11-26';
     const start = Date.parse(date + 'T09:00:00+02:00') / 1000;
     const checks = [];
+    const refreshed = new Set();
+    let deferIdle = true;
     await installMockLiveTransport(page);
     await page.route('**/api/cameras', route => route.fulfill({ json: { inventoryAvailable: true, go2rtcAvailable: true,
       cameras: [live, idle].map(id => ({ id, name: id === live ? 'שידור חי' : 'מצלמה פנויה',
@@ -387,12 +389,17 @@ async function exerciseAutomaticCatalogue(browser) {
       const [id, action] = url.pathname.split('/').slice(-2);
       if (action === 'archive') {
         assert.equal(url.searchParams.get('cacheOnly'), '1');
-        const hit = checks.some(read => read.id === id);
+        const hit = refreshed.has(id);
         return route.fulfill({ json: { date: hit ? date : null, days: hit ? [date] : [], eventDays: [],
           clips: hit ? [{ start, duration: 60 }] : [], catalogStatus: hit ? 'complete' : 'miss' } });
       }
       checks.push({ id, action });
-      return route.fulfill({ json: {} });
+      if (id === idle && deferIdle) {
+        deferIdle = false;
+        return route.fulfill({ json: { status: 'deferred', retryInMs: 1200, checkedAt: null } });
+      }
+      refreshed.add(id);
+      return route.fulfill({ json: { status: 'refreshed', retryInMs: 180000 } });
     });
     await page.goto(origin + '/cameras/');
     const card = id => page.locator('.camera-card[data-id="' + id + '"]');
@@ -411,7 +418,8 @@ async function exerciseAutomaticCatalogue(browser) {
     await idleCard.locator('.archive-timeline-trigger').hover();
     assert.equal((await warm).ok(), true);
     await idleCard.locator('.day-rail-dates button').getByText('26/11').waitFor();
-    assert.deepEqual(checks, [{ id: live, action: 'catalog-live' }, { id: idle, action: 'catalog-warmup' }]);
+    assert.deepEqual(checks, [{ id: live, action: 'catalog-live' }, { id: idle, action: 'catalog-warmup' },
+      { id: idle, action: 'catalog-warmup' }]);
   } finally { await context.close(); }
 }
 
