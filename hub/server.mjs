@@ -78,6 +78,7 @@ const server = createServer(async (req, res) => {
     }
     if (get && linked) return redirect(res, 'http://127.0.0.1:' + appPorts[appLink] + registry.apps[appLink].page);
     if (get && path === '/api/v1/system/status') return json(res, 200, await call('status', []));
+    if (get && path === '/api/v1/system/cluster/configuration') return json(res, 200, await call('cluster-configuration', []));
     if (get && path === '/api/v1/system/apps') {
       const result = await call('status', []);
       return json(res, 200, { apiVersion: 1, apps: result.apps.map(({ id, label, url }) => ({ id, label, url })) });

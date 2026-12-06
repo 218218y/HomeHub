@@ -6,10 +6,10 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { newOperationId, readOperation, readStatus, submitOperation, operationResult } from '../hub/frontend/system-client.ts';
+import { newOperationId, readClusterConfiguration, readOperation, readStatus, submitOperation, operationResult } from '../hub/frontend/system-client.ts';
 import { operations } from '../platform/operations.mts';
 import { rpcServer } from '../platform/rpc.mts';
-import { maintenanceRequest } from '../platform/supervisor-policy.mts';
+import { allowedWebCommand, maintenanceRequest } from '../platform/supervisor-policy.mts';
 import { testWorkspace } from './workspace.mjs';
 
 const id = 'a'.repeat(32);
@@ -26,6 +26,25 @@ test('Hub accepts complete local status and rejects unsafe or incomplete status 
   for (const invalid of [{ ...app, url: 'javascript:alert(1)' }, { ...app, checkedAt: 'yesterday' }, { id: app.id, status: 'ready' }]) {
     item = invalid;
     await assert.rejects(readStatus(new AbortController().signal), /אינה תקינה/);
+  }
+});
+
+test('Hub reads the authorized shadow configuration and accepts its withdrawal', async t => {
+  const view = { revisions: { catalog: 1, climate: 1, lighting: 0 },
+    devices: [{ id: crypto.randomUUID(), adapter: 'climate', name: 'Test AC', room: '' }],
+    climate: [{ id: crypto.randomUUID(), kind: 'group', name: 'Downstairs', enabled: null }], lighting: [] };
+  let data = view;
+  const request = t.mock.method(globalThis, 'fetch', async () => Response.json({ apiVersion: 1, data }));
+  const signal = new AbortController().signal;
+  assert.deepEqual(await readClusterConfiguration(signal), view);
+  assert.equal(request.mock.calls[0].arguments[0], '/api/v1/system/cluster/configuration');
+  data = null;
+  assert.equal(await readClusterConfiguration(signal), null);
+  data = { ...view, lighting: view.climate };
+  await assert.rejects(readClusterConfiguration(signal), /אינה תקינה/);
+  assert.equal(allowedWebCommand('cluster-configuration'), true);
+  for (const command of ['cluster-shadow', 'cluster-pair', 'cluster-observe', 'cluster-sign-out', 'cluster-owner']) {
+    assert.equal(allowedWebCommand(command), false);
   }
 });
 
@@ -63,6 +82,7 @@ test('Hub keeps ordinary maintenance compatible and will not send a hardened ret
   const journal = await operations(directory, async () => ({ executed: ++executions }));
   const server = rpcServer('test-operator-token', secret, (command, args) => {
     if (command === 'status') return { apiVersion: 1, apps: [], ...(modern ? { operationClock: 1 } : { operationRequests: 1 }) };
+    if (command === 'cluster-configuration') return { apiVersion: 1, data: null };
     if (command === 'operations') return journal.get(args[0]);
     if (command === 'queue-operation-keyed') { legacyKeyed++; throw new Error('Unexpected legacy keyed dispatch'); }
     if (command === 'queue-operation-clock' && !modern) throw new Error('Unavailable on the legacy Platform');
@@ -92,6 +112,12 @@ test('Hub keeps ordinary maintenance compatible and will not send a hardened ret
     assert.fail('Hub operation did not reach its expected state');
   }
   await waitFor(() => fetch(origin + '/health').then(reply => reply.ok, () => false));
+  const cluster = origin + '/api/v1/system/cluster/configuration';
+  const local = await fetch(cluster);
+  assert.equal(local.headers.get('Cache-Control'), 'no-store');
+  assert.deepEqual(await local.json(), { apiVersion: 1, data: null });
+  assert.equal((await fetch(cluster, { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
+  assert.equal((await fetch(cluster, { headers: { Origin: 'https://example.invalid' } })).status, 403);
   const submit = key => fetch(origin + '/api/v1/system/backups', { method: 'POST',
     headers: { Origin: origin, 'X-HomeHub-Client': 'management', Prefer: 'respond-async',
       ...(key && { 'Idempotency-Key': key }) } });
