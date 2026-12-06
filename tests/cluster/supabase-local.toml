@@ -1,0 +1,15 @@
+project_id = "homehub-cluster-ci"
+
+[db]
+major_version = 17
+
+[db.seed]
+enabled = false
+
+[auth]
+enable_signup = false
+enable_anonymous_sign_ins = false
+
+[auth.mfa.totp]
+enroll_enabled = true
+verify_enabled = true
