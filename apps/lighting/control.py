@@ -101,11 +101,18 @@ class Schedule(Model):
         return self
 
 
-def schedule_record(form, device_id):
+def schedule_definition(form, device_id):
     spec = form.model_dump(mode="json")
     action = {"profile": form.profile} if form.profile else form.action.model_dump(exclude_none=True)
-    return {**spec, "action": action, "devices": [device_id], "form": spec,
-            "end_action": OFF, "cursor": time(), "revision": str(uuid4()), "skip": None}
+    return {**spec, "action": action, "devices": [device_id], "form": spec, "end_action": OFF}
+
+
+def schedule_record(form, device_id):
+    return {**schedule_definition(form, device_id), "cursor": time(), "revision": str(uuid4()), "skip": None}
+
+
+def is_shutdown(action):
+    return action.keys() <= OFF.keys() | {"transition_ms"} and all(action.get(key) is value for key, value in OFF.items())
 
 
 def actions_conflict(first, second):

@@ -13,7 +13,7 @@ from local_home.supervision import Worker, service_health
 from pydantic import Field
 
 import lan
-from control import Action, Controller, Model, OFF, Profile, RateLimit, Schedule, Store, TITLES, actions_conflict, capture, equal, schedule_record
+from control import Action, Controller, Model, Profile, RateLimit, Schedule, Store, TITLES, actions_conflict, capture, equal, is_shutdown, schedule_record
 
 
 class ProfileName(Model):
@@ -46,9 +46,7 @@ def service_lifespan(data, *, preflight=False, controller_factory=Controller, ha
                 app.state.store = store
                 app.state.controller = controller
                 if not preflight:
-                    engine = Scheduler(store, controller, actions_conflict,
-                                       is_shutdown=lambda action: action.keys() <= OFF.keys() | {"transition_ms"} and
-                                       all(action.get(key) is value for key, value in OFF.items()),
+                    engine = Scheduler(store, controller, actions_conflict, is_shutdown=is_shutdown,
                                        resolve_action=controller.resolve_action)
                     app.state.workers.append(Worker("scheduler", engine.run, 5, controller.changed))
                     app.state.workers.append(Worker("device_monitor", controller.loop, 45, controller.changed))
