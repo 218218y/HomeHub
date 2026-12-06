@@ -200,6 +200,12 @@ async def diagnose(address=None, *, expected_id=None):
             "address": address, "devices": checked}
 
 
+async def observe(address, expected):
+    report = await diagnose(address, expected_id=expected)
+    device, = report["devices"]
+    return {"vendorRef": device["id"], "capabilities": list(device["commands"])}
+
+
 async def test_brightness(device):
     """Opt-in test. Make a small reversible change on each lit channel."""
     results = {}

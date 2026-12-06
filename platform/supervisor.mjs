@@ -30,6 +30,8 @@ import { TransactionManager } from './transaction-manager.mts';
 import { event, eventJournal, events } from './events.mjs';
 import { beginTransaction, endTransaction, init, metadata, readTransaction, state, token } from './state.mts';
 import { ShadowAgent, shadowConfiguration } from './cluster/agent.mts';
+import { observationAddress, observeDevice } from './cluster/device-observation.mts';
+import { isUuid } from './cluster/control-plane.mts';
 
 const registry = await loadRegistry();
 const ids = Object.keys(registry.apps);
@@ -420,6 +422,29 @@ async function dispatch(command, args, mode) {
       if (args.length || !agent.shadow) throw rejected('Shadow mode is required.');
       await agent.signOut();
       return agent.status();
+    case 'cluster-observe': {
+      if (args.length !== 3 || !['climate','lighting'].includes(id) || !isUuid(value)) {
+        throw rejected('Use cluster-observe climate|lighting CATALOG_DEVICE_ID PRIVATE_IPV4.');
+      }
+      let address;
+      try { address = observationAddress(third); }
+      catch { throw rejected('Select a private IPv4 address.'); }
+      return runMaintenance([id], 'cluster-observe', async () => {
+        const binding = agent.shadowDevice(id, value);
+        if (!binding) throw rejected('Synchronize an approved shadow installation before observing a catalog device.');
+        const active = (await state(id))?.active;
+        if (!active) throw rejected('The device component is not installed.');
+        const folder = codeDir(id, active.buildId);
+        const manifest = await verifyRelease(folder, id);
+        if (manifest.buildId !== active.buildId || manifest.clusterObservation !== 1) {
+          throw rejected('This component release does not support read-only device observation.');
+        }
+        const capabilities = await observeDevice(join(folder, registry.apps[id].entry), binding.vendorRef, address);
+        if (agent.shadowDevice(id, value)?.revision !== binding.revision) throw rejected('The catalog changed during observation.');
+        return { deviceId: value, vendorRef: binding.vendorRef, catalogRevision: binding.revision,
+          observedAt: new Date().toISOString(), capabilities, writeReady: false };
+      });
+    }
     case 'lan-status': return lan.status();
     case 'lan-account':
       if (!lanAccess) throw rejected('LAN account storage is unavailable');

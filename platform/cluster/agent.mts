@@ -12,6 +12,7 @@ type Config = { format: 1; origin: string; home: string; publishableKey: string;
 type StoredSession = { actor: string; refreshToken: string };
 type Session = Awaited<ReturnType<NodeAuth['refresh']>>;
 type State = 'standalone' | 'configurationError' | 'signInRequired' | 'pending' | 'offline' | 'denied' | 'synced';
+type Inventory = NonNullable<Extract<ReturnType<typeof shadowSnapshot>, { state: 'approved' }>['snapshot']>['devices'];
 
 function config(input: unknown): Config {
   const { format, origin, home, publishableKey, name } = jsonObject(input);
@@ -40,6 +41,8 @@ export class ShadowAgent {
   #next = 0;
   #failures = 0;
   #lastSync: string | null = null;
+  #lastContact = -Infinity;
+  #devices: Inventory = [];
   #revisions: ShadowRevisions | null = null;
   #closing = false;
 
@@ -53,6 +56,12 @@ export class ShadowAgent {
   status() {
     return { mode: this.shadow ? 'shadow' : 'standalone', state: this.#state, name: this.#settings?.name ?? null,
       nodeId: this.#identity?.nodeId ?? null, lastSync: this.#lastSync, revisions: this.#revisions, writeReady: false };
+  }
+
+  shadowDevice(adapter: string, id: string) {
+    if (this.#state !== 'synced' || performance.now() - this.#lastContact > 8000) return null;
+    const device = this.#devices.find(row => row.id === id && row.value?.adapter === adapter);
+    return device?.value ? { revision: device.revision, vendorRef: device.value.vendorRef } : null;
   }
 
   async load() {
@@ -162,7 +171,9 @@ export class ShadowAgent {
         if (update.snapshot) await write(join(this.#folder, 'shadow-snapshot.json'), {
           format: 1, home: settings.home, nodeId: this.#identity.nodeId, revisions: update.revisions, ...update.snapshot,
         });
+        if (update.snapshot) this.#devices = update.snapshot.devices;
         this.#revisions = update.revisions;
+        this.#lastContact = performance.now();
         this.#lastSync = new Date().toISOString();
         this.#state = 'synced';
       } catch (error) {

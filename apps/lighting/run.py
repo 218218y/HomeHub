@@ -164,7 +164,18 @@ def main():
     parser.add_argument("--verify-brightness", metavar="DEVICE_ID",
                         help="Temporarily adjust brightness on the identified lamp and verify restoration")
     parser.add_argument("--backup-to", type=Path, help="Write an integrity-checked snapshot of the database and exit")
+    parser.add_argument("--homehub-observe", nargs=2, metavar=("DEVICE_ID", "ADDRESS"), help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.homehub_observe:
+        if args.diagnose or args.ip or args.expect_id or args.verify_brightness or args.backup_to:
+            parser.error("Device observation must run by itself")
+        identity, address = args.homehub_observe
+        try:
+            with hold_hardware():
+                print(json.dumps(asyncio.run(lan.observe(address, identity))))
+        except (*lan.ERRORS, RuntimeError):
+            parser.exit(2, "Lighting identity or readback was not verified.\n")
+        return
     if args.expect_id is not None and (not args.diagnose or not args.ip or
                                        args.verify_brightness is not None or args.backup_to is not None):
         parser.error("--expect-id requires --diagnose and --ip and is only valid for the read-only diagnostic")
