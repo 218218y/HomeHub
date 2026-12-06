@@ -1,0 +1,38 @@
+--- a/bridge/internal/cloud/api.go
++++ b/bridge/internal/cloud/api.go
+@@ -212,6 +212,10 @@
+ }
+ 
+ func (a *Account) MiotGet(did string, props []MiotProp) (json.RawMessage, error) {
++	return a.MiotGetContext(context.Background(), did, props)
++}
++
++func (a *Account) MiotGetContext(ctx context.Context, did string, props []MiotProp) (json.RawMessage, error) {
+ 	for i := range props {
+ 		props[i].Did = did
+ 	}
+@@ -219,10 +223,14 @@
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	return a.request("/miotspec/prop/get", string(body))
++	return a.requestContext(ctx, "/miotspec/prop/get", string(body))
+ }
+ 
+ func (a *Account) MiotSet(did string, props []MiotProp) (json.RawMessage, error) {
++	return a.MiotSetContext(context.Background(), did, props)
++}
++
++func (a *Account) MiotSetContext(ctx context.Context, did string, props []MiotProp) (json.RawMessage, error) {
+ 	for i := range props {
+ 		props[i].Did = did
+ 	}
+@@ -230,7 +238,7 @@
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	return a.request("/miotspec/prop/set", string(body))
++	return a.requestContext(ctx, "/miotspec/prop/set", string(body))
+ }
+ 
+ func (a *Account) MiotAction(did string, siid, aiid int, in []any) (json.RawMessage, error) {

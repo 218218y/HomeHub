@@ -33,6 +33,8 @@ python apps/camera/build/repack-xiaomi-bridge.py --write
 
 `xiaomi-opus-speaker.patch` מוסיף פתיחה וסגירה של הרמקול ושליחת Opus ל־CS2 על החיבור שכבר משדר וידאו. כתיבת השמע מקבלת מועד מוגבל בלי לשנות את מועד הקריאה של הווידאו. [מסלול הרמקול ב־go2rtc](https://github.com/AlexxIT/go2rtc/blob/v1.10.0/pkg/xiaomi/miss/backchannel.go)
 
+`xiaomi-miot-property-context.patch` מעביר ביטול ותקציב זמן לקריאה ולכתיבה של תכונות MIoT. כלי המעבדה של HLC7 משתמש רק במאפיינים `camera-control.on` ו־`recording-mode`. כתיבה מוגבלת ל־`on` ונבדקת בקריאה חוזרת מאותה מצלמה. הפעולה מופעלת במפורש במעבדה ואינה נחשפת דרך HTTP. [מפרט HLC7](https://home.miot-spec.com/spec/isa.camera.hlc7)
+
 ## חזרה לגרסה קודמת
 
 `Build-DeviceTool.ps1 -Rollback` מתאים להחלפת שני קובצי פיתוח שנבנו מול אותו מקור מקובע. בהתקנה מנוהלת, חזרה בין מקורות שונים נעשית באמצעות חבילת Camera הקודמת בשלמותה. כך מניפסט קובץ ההפעלה, ה־EXE וקובץ ה־pin עוברים יחד. ההוראות לחזרה של חבילה מנוהלת נמצאות במדריך התפעול. [תפעול](../../../docs/operations.md)

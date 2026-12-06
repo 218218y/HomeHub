@@ -36,6 +36,8 @@ type request struct {
 	XiaomiRecord  string             `json:"xiaomiRecord,omitempty"`
 	XiaomiAccount string             `json:"xiaomiAccount,omitempty"`
 	Enrollment    *enrollmentInput   `json:"enrollment,omitempty"`
+	PowerLab      *powerLabOptions   `json:"powerLab,omitempty"`
+	QualityLab    *qualityLabOptions `json:"qualityLab,omitempty"`
 }
 
 type inventoryEntry struct {
@@ -172,6 +174,10 @@ func requestContext(parent context.Context, req request) (context.Context, conte
 		limit = 53000
 	case "dualLab":
 		limit = 30000 + 4*req.DualWindowMS
+	case "powerLab":
+		limit = 20000
+	case "qualityLab":
+		limit = 25000 + req.QualityLab.WindowMS
 	case "xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh":
 		limit = 30000
 	}
@@ -236,7 +242,21 @@ func main() {
 		return
 	}
 	if req.Enrollment != nil || !slices.Contains([]string{"catalog", "step", "session", "inventory", "locate", "archiveLab",
-		"dualLab", "sharedLive", "xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh", "xiaomiStatus", "xiaomiLogout"}, req.Operation) {
+		"dualLab", "powerLab", "qualityLab", "sharedLive", "xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh", "xiaomiStatus", "xiaomiLogout"}, req.Operation) {
+		stop("invalidRequest")
+	}
+	if req.Operation == "powerLab" {
+		if os.Getenv("CAMERA_POWER_LAB") != "1" || !validPowerLab(req) {
+			stop("invalidRequest")
+		}
+	} else if req.PowerLab != nil {
+		stop("invalidRequest")
+	}
+	if req.Operation == "qualityLab" {
+		if os.Getenv("CAMERA_QUALITY_LAB") != "1" || !validQualityLab(req) {
+			stop("invalidRequest")
+		}
+	} else if req.QualityLab != nil {
 		stop("invalidRequest")
 	}
 	if req.Operation == "xiaomiLogout" {
@@ -348,6 +368,15 @@ func main() {
 	if err != nil {
 		stop(openingIssue(opening, nil, "profileSignIn"))
 	}
+	if req.Operation == "powerLab" {
+		cancelCloud()
+		report, err := runPowerLab(opening, account, req.DID, *req.PowerLab)
+		if err != nil {
+			stop(openingIssue(opening, err, "powerUnverified"))
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(report)
+		return
+	}
 	if req.Operation == "locate" {
 		locateCamera(opening, cloudCall, account, req)
 		return
@@ -416,6 +445,14 @@ func main() {
 	}
 	if req.Operation == "archiveLab" {
 		p.Transport, p.Quality = req.ArchiveLab.Transport, "hd"
+	}
+	if req.Operation == "qualityLab" {
+		report, err := runQualityLab(opening, p, *req.QualityLab)
+		_ = json.NewEncoder(os.Stdout).Encode(report)
+		if err != nil {
+			stop(openingIssue(opening, err, "cameraUnavailable"))
+		}
+		return
 	}
 	if req.Operation == "sharedLive" {
 		pool := stream.NewSharedPool()
