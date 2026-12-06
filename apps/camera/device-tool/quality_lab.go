@@ -18,7 +18,7 @@ type qualityLabOptions struct {
 }
 
 func supportsLiveQuality(model string) bool {
-	return slices.Contains([]string{"chuangmi.camera.046c04", "mxiang.camera.c301", "mxiang.camera.c500os", "isa.camera.hlc9a"}, model)
+	return supportsPower(model, "0")
 }
 
 func requestedProfile(model, quality string) string {
@@ -29,6 +29,9 @@ func requestedProfile(model, quality string) string {
 		if model == "isa.camera.hlc9a" {
 			return "0"
 		}
+		if model == "isa.camera.hlc7" {
+			return "hd"
+		}
 		return "3"
 	}
 	return "hd"
@@ -36,7 +39,7 @@ func requestedProfile(model, quality string) string {
 
 func validQualityLab(req request) bool {
 	options := req.QualityLab
-	return options != nil && !req.Review && !req.Talk && !req.Single && req.Connect == "" && req.Direction == "" &&
+	return options != nil && !req.Review && !req.Talk && !req.Single && (req.Connect == "" || req.Managed) && req.Direction == "" &&
 		supportsNativeMedia(req.Model, req.Lens) && options.WindowMS >= 2000 && options.WindowMS <= 60000 &&
 		slices.Contains([]string{"auto", "tcp", "udp"}, options.Transport) && slices.Contains([]string{"0", "1", "2", "3", "4", "5", "hd"}, options.Profile)
 }

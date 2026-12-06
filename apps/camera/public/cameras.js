@@ -265,6 +265,7 @@ function updateQuality(camera) {
   const dims = camera.live && video?.videoWidth && video.videoHeight ? `${video.videoWidth}×${video.videoHeight}` : '';
   if (resolution.textContent !== dims) resolution.textContent = dims;
   resolution.hidden = !dims;
+  qualityChoice.options[2].textContent = camera.features?.originalHighProfile ? 'איכות מקורית' : 'גבוהה';
   qualityChoice.hidden = !camera.features?.liveQuality || !(player ? camera.native : usesNative(camera)) || camera.catalogPending;
   qualityPanel.hidden = !dims && qualityChoice.hidden;
 }

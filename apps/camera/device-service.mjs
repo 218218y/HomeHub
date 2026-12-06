@@ -27,9 +27,10 @@ const directions = new Set(['up', 'down', 'left', 'right']);
 const viewId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const groupKey = randomBytes(32);
 // These families stopped delivering media while off and recovered after ON.
-const qualifiedPowerModels = new Set(['isa.camera.hlc7', 'chuangmi.camera.046c04', 'mxiang.camera.c301', 'mxiang.camera.c500os']);
+const qualifiedPowerModels = new Set(['isa.camera.hlc7', 'chuangmi.camera.046c04', 'chuangmi.camera.061a03',
+  'mxiang.camera.c301', 'mxiang.camera.moc006', 'mxiang.camera.c500os']);
 const canSwitchPower = target => target?.power && !target.missing && qualifiedPowerModels.has(target.model);
-const liveQualityModels = new Set(['chuangmi.camera.046c04', 'mxiang.camera.c301', 'mxiang.camera.c500os', 'isa.camera.hlc9a']);
+const liveQualityModels = new Set([...qualifiedPowerModels, 'isa.camera.hlc9a']);
 const hasLiveQuality = target => liveQualityModels.has(target.model) && !target.missing;
 
 function channelAllowlist(value) {
@@ -166,7 +167,9 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
 
   function assertPowered(target) {
     if (powerWrites.has(target.group)) throw new DeviceError('cameraBusy', 409);
-    if (powerStates.get(target.group)?.on === false) throw new DeviceError('cameraOff', 409);
+    const observed = powerStates.get(target.group)?.on;
+    if (observed === false) throw new DeviceError('cameraOff', 409);
+    if (observed === null) throw new DeviceError('powerUnverified', 409);
   }
 
   async function getPower(target, signal, options = {}) {
@@ -214,7 +217,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         if (result.on !== request.on) throw new DeviceError('powerUnverified', 502);
         return result;
       } catch (error) {
-        powerStates.delete(target.group);
+        powerStates.set(target.group, { on: null, verifiedAt: null });
         throw error;
       }
     } finally { powerWrites.delete(target.group); }
@@ -713,9 +716,11 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       const id = cameraId(name);
       const addressStatus = !pending ? 'unknown' : pending[addressKey(target)] ? 'recovering' : 'ready';
       return [name, { id, group, recordings, move, direct, locate: singleSource === true, addressStatus,
-        ...(canSwitchPower(target) && { power: true, ...(powerStates.has(group) && { poweredOff: !powerStates.get(group).on }) }),
+        ...(canSwitchPower(target) && { power: true,
+          ...(typeof powerStates.get(group)?.on === 'boolean' && { poweredOff: !powerStates.get(group).on }) }),
         ...(recordings && !target.missing && { eventMetadata: true }),
         ...(hasLiveQuality(target) && { liveQuality: true }),
+        ...(target.model === 'isa.camera.hlc7' && { originalHighProfile: true }),
         ...(catalogWarmupAllowed(target, id) && { catalogWarmup: true }),
         ...(liveCatalogAllowed(target, id) && { catalogLiveTrial: true }),
         ...(liveRecordingAllowed(target, id) && { liveRecording: true }),
