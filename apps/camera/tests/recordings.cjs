@@ -566,7 +566,8 @@ async function exerciseContinuous(browser) {
   let exports = 0;
   const turned = new Promise(resolve => { releaseCatalog = resolve; });
   const items = [cameraId, peerId].map((id, index) => ({
-    id, layoutId: id, name: 'מצלמת בדיקה ' + index, features: { recordings: index === 0, direct: index === 0, group: index ? '2'.repeat(24) : group },
+    id, layoutId: id, name: 'מצלמת בדיקה ' + index,
+    features: { recordings: index === 0, direct: index === 0, eventMetadata: index === 0, group: index ? '2'.repeat(24) : group },
     go2rtcAvailable: true, go2rtcConfigured: true,
   }));
   await page.addInitScript(() => {
@@ -591,6 +592,11 @@ async function exerciseContinuous(browser) {
   await page.route('**/api/cameras', route => route.fulfill({ json: {
     cameras: items, engineAvailable: true, inventoryAvailable: true, go2rtcAvailable: true,
   } }));
+  await page.route('**/events?*', route => {
+    const query = new URL(route.request().url()).searchParams;
+    const atMs = Math.max(begin * 1000, Number(query.get('begin')));
+    return route.fulfill({ json: { scope: 'lens', partial: false, events: [{ atMs, kind: 'person' }] } });
+  });
   await installMockLiveTransport(page);
   let catalogScope = 'original';
   await page.route(url => url.pathname.endsWith('/archive'), async route => {
@@ -799,7 +805,7 @@ async function exerciseContinuous(browser) {
     const peer = page.locator('.camera-card[data-id="' + peerId + '"]');
     const clickControl = async name => {
       // Reveal the controls at the top of the picture, above the timeline.
-      await tile.locator('.tile-screen').hover({ position: { x: 12, y: 8 } });
+      await tile.hover({ position: { x: 12, y: 8 } });
       await tile.locator(`[data-action="${name}"]`).click();
     };
     for (const card of [tile, peer]) {
@@ -907,6 +913,10 @@ async function exerciseContinuous(browser) {
     failMedia = true;
     await track.evaluate((input, at) => { input.value = at; input.dispatchEvent(new Event('change')); }, begin);
     await tile.locator('.archive-navigation-status').getByText(/החיבור למצלמה הסתיים/).waitFor();
+    await tile.locator('.camera-archive-mode').getByText('הקלטות', { exact: true }).waitFor();
+    await page.waitForFunction(() => window.reviewSessions === 0);
+    assert.equal(await tile.locator('.video-layer video').count(), 0);
+    await tile.locator('.camera-archive-return').click();
     await tile.locator('.camera-archive-mode').getByText('חי', { exact: true }).waitFor();
     await screenshot('camera-live-fullscreen');
     await track.evaluate((input, at) => { input.value = at; input.dispatchEvent(new Event('change')); }, begin);
@@ -961,6 +971,10 @@ async function exerciseContinuous(browser) {
     const compactPlayback = await archivePicture.elementHandle();
     const compactTime = await compactPlayback.evaluate(video => video.currentTime);
     const compactRequests = media.length;
+    if (await dock.isVisible()) {
+      await trigger.press('Escape');
+      await dock.waitFor({ state: 'hidden' });
+    }
     await clickControl('fullscreen');
     await page.locator('.camera-card.viewer-fullscreen').waitFor();
     assert.equal(await archivePicture.evaluate((video, prior) => video === prior && video.paused, compactPlayback), true);
@@ -974,6 +988,24 @@ async function exerciseContinuous(browser) {
     assert.deepEqual(await tile.locator('.video-layer video').evaluate(video => [video.muted, video.volume]), [false, 0.43]);
     assert.equal(await peer.locator('.video-layer video').evaluate((node, prior) => node === prior, peerVideo), true);
     assert.equal(await page.locator('#camera-archive').evaluate(dialog => dialog.open), false);
+
+    const eventsPanel = tile.locator('.archive-person-events');
+    await trigger.hover();
+    await eventsPanel.locator('summary').click();
+    const firstEventRead = media.length;
+    await eventsPanel.locator('button[data-kind="person"]').click();
+    await eventsPanel.locator('summary').click();
+    await archivePicture.waitFor();
+    await tile.locator('.archive-gap-next').waitFor();
+    const eventReads = media.slice(firstEventRead);
+    assert.ok(eventReads.length >= 2 && eventReads.every(read => read.continuous));
+    assert.equal(eventReads[1].start, eventReads[0].start + 2);
+    assert.equal(lookupInstants.at(-1), begin + 6);
+    assert.equal(await tile.locator('.camera-archive-mode').textContent(), 'הקלטות');
+    assert.equal(await tile.locator('.video-layer video').count(), 0);
+    await page.waitForFunction(() => window.reviewSessions === 0);
+    await tile.locator('.camera-archive-return').click();
+    await tile.locator('.camera-archive-mode').getByText('חי', { exact: true }).waitFor();
 
     await clickControl('fullscreen');
     await trigger.hover();

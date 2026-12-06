@@ -82,7 +82,7 @@ export function timelineViewport(start, end, center, duration) {
   return { from, to: from + span };
 }
 
-export function archiveTimeline(container, { onSeek, onDate, onPreview = () => {} }) {
+export function archiveTimeline(container, { onSeek, onDate, onPerson, onPreview = () => {} }) {
   const find = selector => container.querySelector(selector);
   const dates = find('.day-rail-dates');
   const track = find('.day-rail-track');
@@ -166,7 +166,7 @@ export function archiveTimeline(container, { onSeek, onDate, onPreview = () => {
   function jumpToPerson(at) {
     if (at === undefined) return;
     cancelGesture();
-    void onSeek(at);
+    void onPerson(at);
   }
   previousPerson.addEventListener('click', () => jumpToPerson(personBefore));
   nextPerson.addEventListener('click', () => jumpToPerson(personAfter));

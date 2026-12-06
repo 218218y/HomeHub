@@ -606,6 +606,7 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
 .camera-card:not(.viewer-fullscreen) .camera-archive-actions .button { padding: 2px 6px; }
 .camera-card:not(.viewer-fullscreen) .camera-archive-calendar summary { width: 28px; }
 .camera-card:not(.viewer-fullscreen) > .archive-overlay .archive-day-rail { position: sticky; bottom: 0; background: #151f29; }
+.camera-card:not(.viewer-fullscreen) .archive-day-rail:has(.archive-person-events[open]) { position: static; }
 .camera-card:not(.viewer-fullscreen) .day-rail-header { padding-inline: var(--viewer-gutter); }
 .camera-card:not(.viewer-fullscreen) .day-rail-dates button { min-height: 22px; padding: 0 7px; font-size: 11px; }
 .camera-card:not(.viewer-fullscreen) .day-rail-track { height: 32px; }

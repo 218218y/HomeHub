@@ -28,9 +28,10 @@ export function archiveController(workspace, {
   let playbackRevision = 0, selectionRevision = 0;
   let eventRequest, eventResult, eventDay, eventsRequested = false;
 
-  const navigateTo = at => onNavigate?.(at) === true ? undefined : seek(at);
+  const navigateTo = (at, { resume = false } = {}) => onNavigate?.(at) === true ? undefined : seek(at, { resume });
   const rail = archiveTimeline(element('.archive-day-rail'), {
     onSeek: navigateTo,
+    onPerson: at => navigateTo(at, { resume: true }),
     onPreview: at => presentation.preview(at, value => localParts(value).time),
     async onDate(day, position) {
       const { date, time } = localParts(position);
@@ -51,15 +52,12 @@ export function archiveController(workspace, {
     onFrame, onReady, onTogglePlayback, signal: lifetime.signal,
     onFailure(message) {
       onUnavailable();
-      if (onReadOutcome) {
-        setNotice(message, true);
-        onReadOutcome('error');
-      } else releaseReader();
+      if (onReadOutcome) setNotice(message, true);
+      finishPlayback('error');
     },
     onStopped() {
       onUnavailable();
-      if (onReadOutcome) onReadOutcome('ended');
-      else releaseReader();
+      finishPlayback('ended');
     },
     onPosition(at) {
       presentedAt = at;
@@ -171,9 +169,9 @@ export function archiveController(workspace, {
     rail.setPersonEvents([...new Set(entries.filter(event => event.kind === 'person' && event.available).map(event => event.at))]
       .sort((a, b) => a - b));
     eventNotice.textContent = entries.length
-      ? 'סיווג מ־Xiaomi' + (eventResult.scope === 'device' ? ' לכל המצלמה, ללא שיוך לעדשה' : '') +
+      ? 'סיווג מענן Xiaomi' + (eventResult.scope === 'device' ? ' לכל המצלמה, ללא שיוך לעדשה' : '') +
         (eventResult.partial ? ' · התקבל מידע חלקי' : '')
-      : 'Xiaomi לא החזירה סימוני אדם או תנועה ליום הזה.';
+      : 'ענן Xiaomi לא החזיר סימוני אדם או תנועה ליום הזה.';
     for (const { at, kind, available } of entries.toReversed()) {
       const row = document.createElement('li');
       const button = document.createElement('button');
@@ -186,7 +184,7 @@ export function archiveController(workspace, {
       time.textContent = localParts(at).time;
       button.append(time, kind === 'person' ? 'אדם' : 'תנועה');
       if (!available) button.append(' · אין כיסוי בכרטיס');
-      button.addEventListener('click', () => void navigateTo(at));
+      button.addEventListener('click', () => void navigateTo(at, { resume: true }));
       row.append(button);
       eventList.append(row);
     }
@@ -280,6 +278,11 @@ export function archiveController(workspace, {
     claim?.(undefined);
   }
 
+  function finishPlayback(outcome) {
+    releaseReader();
+    onReadOutcome?.(outcome);
+  }
+
   function release() {
     releaseReader();
     player.reset();
@@ -343,8 +346,7 @@ export function archiveController(workspace, {
           status.textContent = nextAt === undefined ? 'הגעתם לסוף ההקלטות הזמינות.' : 'יש פער עד ההקלטה הבאה.';
         } else status.textContent = emptyMessage;
         onUnavailable();
-        if (onReadOutcome) onReadOutcome('gap');
-        else release();
+        finishPlayback('gap');
         return;
       }
       selectClip(match, at, Boolean(clip) && !restoring && selectionRevision === exportRevision);
@@ -365,8 +367,7 @@ export function archiveController(workspace, {
         status.dataset.important = '';
         status.textContent = error.name === 'TimeoutError' ? 'תם הזמן שהוקצב לחיבור להקלטות. נסו שוב.' : error.message;
         onUnavailable();
-        if (onReadOutcome) onReadOutcome('error');
-        else releaseOwnership();
+        finishPlayback('error');
       }
     }
   }
@@ -439,7 +440,7 @@ export function archiveController(workspace, {
         showCatalog({ ...data, catalogStatus: 'stale' }, undefined, true);
       }
       setNotice(error.message, true);
-      if (onReadOutcome) onReadOutcome('error');
+      if (onReadOutcome) onReadOutcome('catalog-error');
       else releaseReader();
     }
   }
