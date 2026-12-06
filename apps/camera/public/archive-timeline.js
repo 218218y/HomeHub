@@ -147,14 +147,15 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPreview
       return mark;
     });
     spans.replaceChildren(...segments(coverage, false), ...segments(events, true), ...personMarkers);
-    const pixelsPerSecond = Math.max(1, track.clientWidth) / width();
+    const trackWidth = Math.max(1, track.clientWidth);
+    const pixelsPerSecond = trackWidth / width();
     const hourWidth = pixelsPerSecond * 3600;
     const fullHours = hourWidth >= 43;
-    const labelStride = Math.max(1, Math.ceil(19 / hourWidth));
     // Retain hour, half-hour and quarter-hour marks. At higher zoom, subdivide
     // the quarters along the same elapsed-time grid.
     const interval = [5, 15, 30, 60, 180, 300, 900].find(value => value * pixelsPerSecond >= 6) ?? 900;
     const marks = [];
+    let labelRight = -Infinity;
     for (let at = start + Math.ceil((from - start) / interval) * interval; at < to; at += interval) {
       const seconds = at - start;
       const hour = seconds % 3600 === 0;
@@ -164,15 +165,20 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPreview
       mark.style.left = percent(at);
       mark.className = hour ? 'day-tick-hour' : half ? 'day-tick-half' : quarter ? 'day-tick-quarter' : 'day-tick-minor';
       marks.push(mark);
-      const withLabel = (hour && (seconds / 3600) % labelStride === 0) ||
-        (!hour && (interval * pixelsPerSecond >= 52 || seconds % (interval * 2) === 0 && interval * pixelsPerSecond >= 26));
+      const withLabel = hour || interval * pixelsPerSecond >= 52 ||
+        seconds % (interval * 2) === 0 && interval * pixelsPerSecond >= 26;
       if (!withLabel) continue;
+      const time = localParts(at).time.slice(0, hour ? (fullHours ? 5 : 2) : (interval < 60 ? 8 : 5));
+      const halfWidth = time.length * 6.1 / 2;
+      const edge = halfWidth + 2;
+      if (2 * edge > trackWidth) continue;
+      const center = clamp((at - from) * pixelsPerSecond, edge, trackWidth - edge);
+      if (center - halfWidth < labelRight + 3) continue;
+      labelRight = center + halfWidth;
       const caption = document.createElement('span');
-      const time = localParts(at).time;
       caption.className = 'day-tick-label';
-      caption.textContent = time.slice(0, hour ? fullHours ? 5 : 2 : interval < 60 ? 8 : 5);
-      const edge = (caption.textContent.length * 6.1) / 2 + 2;
-      caption.style.left = 'clamp(' + edge + 'px, ' + percent(at) + ', calc(100% - ' + edge + 'px))';
+      caption.textContent = time;
+      caption.style.left = center + 'px';
       marks.push(caption);
     }
     ticks.replaceChildren(...marks);

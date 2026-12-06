@@ -51,7 +51,7 @@
 .camera-grid[data-columns="2"] { --columns: 2; }
 .camera-grid[data-columns="4"] { --columns: 4; }
 .camera-card {
-  position: relative; min-width: 0; overflow: hidden; isolation: isolate;
+  position: relative; min-width: 0; overflow: hidden; isolation: isolate; container-type: inline-size;
   border: 1px solid #303a42; border-radius: 20px; background: #0c1116;
   box-shadow: 0 2px 9px #05090e24;
 }
@@ -574,9 +574,7 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
   --viewer-handle: 18px;
   --viewer-gutter: 8px;
   --viewer-controls-offset: var(--viewer-handle);
-}
-.camera-card:not(.viewer-fullscreen).timeline-open {
-  --viewer-controls-offset: var(--viewer-timeline-height, var(--viewer-handle));
+  --transport-key: clamp(24px, 10cqw, 32px);
 }
 .viewer-fullscreen {
   --viewer-handle: calc(24px + env(safe-area-inset-bottom));
@@ -667,9 +665,34 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
   position: absolute; bottom: 0; left: 52px; width: 92px; padding: 5px;
   border-radius: 999px; background: #202932e8;
 }
-.camera-card:not(.viewer-fullscreen) > .recording-controls .icon-button { width: 32px; height: 32px; }
-.camera-card:not(.viewer-fullscreen) > .recording-controls .recording-speed { width: 32px; min-height: 32px; font-size: 11px; }
-.camera-card:not(.viewer-fullscreen) > .recording-controls .recording-volume { left: 40px; }
+.camera-card:not(.viewer-fullscreen) > .recording-controls .icon-button {
+  width: var(--transport-key); height: var(--transport-key); min-width: 0; min-height: 0; padding: 0;
+}
+.camera-card:not(.viewer-fullscreen) > .recording-controls .recording-speed { font-size: 11px; }
+.camera-card:not(.viewer-fullscreen) > .recording-controls .recording-volume { left: calc(var(--transport-key) + var(--viewer-gutter)); }
+
+/* An open compact timeline and its transport share the width of the picture. */
+.camera-card.timeline-open:not(.viewer-fullscreen):has(> .recording-controls:not([hidden])) > .archive-overlay {
+  left: calc(2 * var(--viewer-gutter) + var(--transport-key));
+  max-height: min(78%, calc(100% - 32px));
+  border-top-left-radius: 10px;
+}
+.camera-card.timeline-open:not(.viewer-fullscreen) > .recording-controls {
+  z-index: 8; inset-block: 4px; right: auto; width: var(--transport-key);
+  flex-direction: column; justify-content: center; gap: 3px;
+}
+.camera-card.timeline-open:not(.viewer-fullscreen) > .recording-controls .recording-side-controls { gap: inherit; }
+.camera-card.timeline-open:not(.viewer-fullscreen) > .recording-controls .recording-play { position: static; transform: none; }
+.camera-card.timeline-open:not(.viewer-fullscreen) > .recording-controls .recording-volume { top: 0; bottom: auto; }
+@container (max-width: 360px) {
+  .camera-card:not(.viewer-fullscreen) > .archive-overlay { bottom: var(--viewer-handle); padding-block-end: 0; }
+  .camera-card:not(.viewer-fullscreen) > .archive-overlay .archive-day-rail {
+    display: flex; flex-direction: column; order: 0; margin-block-start: 2px;
+  }
+  .camera-card:not(.viewer-fullscreen) .day-rail-header { order: 1; margin-block: 4px; }
+  .camera-card:not(.viewer-fullscreen) .archive-person-events { padding-block: 2px; }
+  .camera-card.timeline-open:not(.viewer-fullscreen) > .recording-controls .recording-volume { height: 14px; padding: 0; }
+}
 .tile-button:is(.action-size, .action-fullscreen, .archive-fullscreen) {
   border-radius: 12px; border-color: #c2d9e357; background: #16242dd9; color: #e6f4f9;
 }
