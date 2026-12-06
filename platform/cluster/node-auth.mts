@@ -27,9 +27,9 @@ export class NodeAuth {
     return this.#issue('refresh_token', { refresh_token: refreshToken });
   }
 
-  async #request(path: string, input?: Record<string, string>, token?: string): Promise<unknown> {
+  async #request(path: string, input?: Record<string, string>, token?: string, method = input ? 'POST' : 'GET'): Promise<unknown> {
     const response = await fetch(`${this.#url}${path}`, {
-      method: input ? 'POST' : 'GET', headers: { apikey: this.#key, 'content-type': 'application/json',
+      method, headers: { apikey: this.#key, 'content-type': 'application/json',
         ...(token && { authorization: `Bearer ${token}` }) },
       ...(input && { body: JSON.stringify(input) }), redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
     });
@@ -38,7 +38,7 @@ export class NodeAuth {
       if ([400, 401, 403, 422].includes(response.status)) throw new AuthRejected();
       throw new Error('Supabase Auth is unavailable');
     }
-    if (path.startsWith('/logout?')) { await response.body?.cancel(); return null; }
+    if (path.startsWith('/logout?') || method === 'DELETE') { await response.body?.cancel(); return null; }
     return boundedJson(response, 65536);
   }
 
@@ -54,14 +54,47 @@ export class NodeAuth {
       refreshAt: performance.now() + (expires_in - Math.min(60, expires_in / 2)) * 1000 };
   }
 
-  async verifyOwner(session: Session, code: string) {
-    if (!/^\d{6}$/.test(code)) throw new Error('Enter a six-digit authenticator code.');
+  async #factors(session: Session) {
     const user = jsonObject(await this.#request('/user', undefined, session.accessToken));
-    if (user.id !== session.actor || !Array.isArray(user.factors)) throw new Error('Owner account has no verified TOTP factor.');
-    const factors = user.factors.map(jsonObject).filter(factor => factor.factor_type === 'totp' && factor.status === 'verified');
+    const factors = user.factors ?? [];
+    if (user.id !== session.actor || !Array.isArray(factors)) throw new Error('Could not verify the owner account.');
+    return factors.map(jsonObject);
+  }
+
+  async verifyOwner(session: Session, code: string) {
+    const factors = (await this.#factors(session)).filter(factor => factor.factor_type === 'totp' && factor.status === 'verified');
     if (!factors.length) throw new Error('Owner account has no verified TOTP factor.');
     const factor = factors[0]?.id;
     if (factors.length !== 1 || !isUuid(factor)) throw new Error('Owner management requires one verified TOTP factor.');
+    return this.#verifyFactor(session, factor, code);
+  }
+
+  async startOwnerMfa(session: Session) {
+    const factors = await this.#factors(session);
+    if (factors.some(factor => factor.status === 'verified')) throw new Error('This account already has an active MFA factor.');
+    const pending = factors.find(factor => factor.factor_type === 'totp' && factor.status === 'unverified');
+    if (pending && isUuid(pending.id)) return { state: 'pending' as const, factorId: pending.id };
+    const { id, type, totp } = jsonObject(await this.#request('/factors', { factor_type: 'totp' }, session.accessToken));
+    const { secret } = jsonObject(totp);
+    if (!isUuid(id) || type !== 'totp' || typeof secret !== 'string' || !/^[A-Z2-7]{16,128}={0,6}$/.test(secret)) {
+      throw new Error('Could not read the authenticator setup details.');
+    }
+    return { state: 'enrollmentStarted' as const, factorId: id, setupKey: secret };
+  }
+
+  async finishOwnerMfa(session: Session, factor: string, code: string | null) {
+    const factors = await this.#factors(session);
+    if (factors.some(entry => entry.status === 'verified')) throw new Error('This account already has an active MFA factor.');
+    if (!factors.some(entry => entry.id === factor && entry.factor_type === 'totp' && entry.status === 'unverified')) {
+      throw new Error('The pending authenticator factor was not found.');
+    }
+    if (code !== null) return this.#verifyFactor(session, factor, code);
+    await this.#request(`/factors/${factor}`, undefined, session.accessToken, 'DELETE');
+    return null;
+  }
+
+  async #verifyFactor(session: Session, factor: string, code: string) {
+    if (!/^\d{6}$/.test(code)) throw new Error('Enter a six-digit authenticator code.');
     const path = `/factors/${factor}`;
     const challenge = jsonObject(await this.#request(`${path}/challenge`, {}, session.accessToken));
     if (!isUuid(challenge.id)) throw new Error('Invalid owner MFA challenge');

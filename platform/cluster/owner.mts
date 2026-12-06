@@ -2,7 +2,39 @@ import { clientKey, ControlPlane, isPublicKey, isUuid, projectOrigin } from './c
 import { initialImportReceipt, reviewedInitialImport } from './initial-import.mts';
 import { AuthRejected, NodeAuth } from './node-auth.mts';
 
+export async function setupOwnerMfa(args: string[], input: unknown) {
+  const [action, address, key, email, accountId, factorId] = args;
+  if (!address || !key || !email || !isUuid(accountId) ||
+      (action === 'enroll-mfa' ? args.length !== 5 :
+        !['verify-mfa', 'cancel-mfa'].includes(action ?? '') || args.length !== 6 || !isUuid(factorId))) {
+    throw new Error('Use cluster-owner enroll-mfa|verify-mfa|cancel-mfa PROJECT_URL PUBLISHABLE_KEY OWNER_EMAIL USER_UUID [FACTOR_UUID].');
+  }
+  if (!Array.isArray(input) || input.length !== (action === 'verify-mfa' ? 2 : 1)) throw new Error('Invalid owner credentials.');
+  const [password, code] = input as unknown[];
+  if (typeof password !== 'string' || (action === 'verify-mfa' && (typeof code !== 'string' || !/^\d{6}$/.test(code)))) {
+    throw new Error('Invalid owner credentials or authenticator code.');
+  }
+  const auth = new NodeAuth(address, key);
+  let activeToken: string | undefined;
+  try {
+    const session = await auth.signIn(email, password);
+    activeToken = session.accessToken;
+    if (session.actor !== accountId) throw new Error('The signed-in account does not match the selected user UUID.');
+    if (action === 'enroll-mfa') return await auth.startOwnerMfa(session);
+    if (!isUuid(factorId)) throw new Error('The factor UUID is required.');
+    const verified = await auth.finishOwnerMfa(session, factorId, typeof code === 'string' ? code : null);
+    if (verified) activeToken = verified;
+    return { state: verified ? 'verified' : 'canceled', factorId };
+  } catch (error) {
+    if (error instanceof AuthRejected) throw new Error('Owner sign-in or authenticator operation was rejected.');
+    throw error;
+  } finally {
+    if (activeToken) await auth.signOut(activeToken).catch(() => {});
+  }
+}
+
 export async function manageOwner(args: string[], input: unknown) {
+  if (['enroll-mfa', 'verify-mfa', 'cancel-mfa'].includes(args[0] ?? '')) return setupOwnerMfa(args, input);
   const [action, address, home, key, email, target, proof] = args;
   const count = action === 'list' ? 5 : action === 'revoke' ? 6 : action === 'approve' || action === 'import' ? 7 : 0;
   if (args.length !== count || !address || !isUuid(home) || !key || !email ||

@@ -11,14 +11,18 @@ if ($CustomDataRoot) { $env:HOMEHUB_DATA = $CustomDataRoot }
 
 if ($Operation -eq 'cluster-owner') {
     $action = $Arguments[0]
-    $expected = switch ($action) { 'list' { 5 } 'revoke' { 6 } 'approve' { 7 } 'import' { 7 } default { 0 } }
+    $expected = switch ($action) {
+        'list' { 5 } 'revoke' { 6 } 'approve' { 7 } 'import' { 7 }
+        'enroll-mfa' { 5 } 'verify-mfa' { 6 } 'cancel-mfa' { 6 }
+        default { 0 }
+    }
     if (!$expected -or @($Arguments).Count -ne $expected) {
-        throw 'Use cluster-owner list|approve|revoke|import PROJECT_URL HOME_ID PUBLISHABLE_KEY OWNER_EMAIL [NODE_ID [PUBLIC_KEY] | REVIEWED_FILE SHA256].'
+        throw 'Use cluster-owner list, approve, revoke, import, enroll-mfa, verify-mfa, or cancel-mfa with the required arguments. See the cluster pilot guide.'
     }
     $secrets = @()
     try {
         $secrets += Read-Host 'Supabase owner password' -AsSecureString
-        $secrets += Read-Host 'Owner authenticator code' -AsSecureString
+        if ($action -notin 'enroll-mfa','cancel-mfa') { $secrets += Read-Host 'Owner authenticator code' -AsSecureString }
         if ($action -eq 'approve') { $secrets += Read-Host 'Pairing code from the node' -AsSecureString }
         InvokeHomeHub $Operation $Arguments -InputSecrets $secrets
     } finally { foreach ($secret in $secrets) { $secret.Dispose() } }
