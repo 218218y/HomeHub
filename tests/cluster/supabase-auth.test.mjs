@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { parseEnv } from 'node:util';
 import { ControlPlane, isUuid, projectOrigin } from '../../platform/cluster/control-plane.mts';
+import { initialImport, initialImportReceipt } from '../../platform/cluster/initial-import.mts';
 
 function data(operation, response) {
   if (response.error || !response.data) throw new Error(`${operation} failed (${response.error?.status ?? 'no data'})`);
@@ -92,11 +93,15 @@ test('Supabase Auth signs tokens for one MFA owner and three isolated nodes thro
   }
   assert.equal((await manager.listNodes()).length, 3);
   const id = randomUUID();
-  await manager.mutateCatalog({ mutationId: randomUUID(), id, expectedRevision: 0,
-    value: { adapter: 'climate', vendorRef: '112233445566', name: 'Fixture AC', room: '' } });
-  assert.deepEqual(await manager.mutateDefinitions({ adapter: 'climate', mutationId: randomUUID(), expectedRevision: 0,
-    changes: [{ id: randomUUID(), kind: 'group', value: { name: 'Example group', actions: { [id]: { power: 1 } } } }] }),
-  { status: 'applied', cursor: 1 });
+  const config = initialImport({ format: 1, origin, home, importId: randomUUID(),
+    devices: [{ id, value: { adapter: 'climate', vendorRef: '112233445566', name: 'Fixture AC', room: '' } }],
+    climate: [{ id: randomUUID(), kind: 'group', value: { name: 'Example group', actions: { [id]: { power: 1 } } } }],
+    lighting: [],
+  }, { origin, home });
+  await assert.rejects(api(owner.token).publishInitialImport(config), /403/);
+  await assert.rejects(enrolled[0].node.publishInitialImport(config), /403/);
+  assert.deepEqual(initialImportReceipt(await manager.publishInitialImport(config)), { catalog: 1, climate: 1, lighting: 0 });
+  assert.deepEqual(initialImportReceipt(await manager.publishInitialImport(config)), { catalog: 1, climate: 1, lighting: 0 });
   const snapshots = await Promise.all(enrolled.map(({ node }) => node.readDefinitions('climate', null)));
   assert.equal(snapshots[0].items.length, 1);
   assert.deepEqual(snapshots[1], snapshots[0]);

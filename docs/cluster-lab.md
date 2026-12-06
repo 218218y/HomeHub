@@ -15,6 +15,24 @@ On a synced shadow installation with the matching Climate or Lighting component 
 
 The installed pilot uses manual Auth account and household provisioning. Component controls and hardware execution require subsequent integration. For running the agent before login, use the existing `Manage.cmd server-startup on` under the Windows identity that enrolled the node. Verify startup off the test PC after reboot. [Windows startup procedure](operations.md)
 
+### Import initial shared configuration
+
+Use a newly provisioned shadow home and retained backups from one chosen source installation. Choose the closed Climate and Lighting SQLite files from those backups. Use a single dash in place of a component you are leaving out. From the source checkout, create the review file:
+
+```powershell
+node platform/cluster/lab.mts initial-preview PROJECT_URL HOME_UUID .\homehub-review.json CLIMATE_SQLITE LIGHTING_SQLITE
+```
+
+Review the devices, rooms, groups, profiles and schedules in the JSON. It contains the allowed shared fields. Keep the review file local and compute its SHA-256 after reviewing it. The preview opens the backups read-only and checks that they did not change.
+
+```powershell
+$review = (Resolve-Path -LiteralPath .\homehub-review.json).Path
+$digest = (Get-FileHash -LiteralPath $review -Algorithm SHA256).Hash
+.\Manage.cmd cluster-owner import PROJECT_URL HOME_UUID PUBLISHABLE_KEY OWNER_EMAIL "$review" "$digest"
+```
+
+Apply the initial-import migration to the pilot project before running the owner command. Provide the owner password and authenticator code at the prompts. The operation commits the catalog and both definition sets together, returns their revisions and refuses to overwrite prior shared configuration. If the response is lost, retry with the same review file and digest. Compare the returned revisions with `Manage.cmd cluster-status` on each approved node. The import publishes configuration for shadow use and keeps all hardware writes disabled.
+
 ## Source baseline
 
 The review baseline is `9f49a6bfd59837370701461b16a39fcafbacd7e4`. The [Windows source CI](https://github.com/218218y/HomeHub/actions/runs/47648829283) passed for that exact commit. Before deploying a cluster build, run the installed Windows and hardware exercises in [acceptance.md](acceptance.md), including startup before login and an upgrade, rollback and recovery drill.

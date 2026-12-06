@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { writeFile } from 'node:fs/promises';
 import { ControlPlane, jsonObject, pairingProof } from './control-plane.mts';
 import { catalogMutation, CatalogReplica, catalogResult, inventoryPreview } from './catalog.mts';
 import { definitionAdapter, definitionMutation, definitionReceipt } from './definition-contract.mts';
-import { definitionsPreview } from './definition-preview.mts';
+import { definitionsPreview, initialImportPreview } from './definition-preview.mts';
 import { DefinitionReplica } from './definition-replica.mts';
 import { labProfilePath, nodeIdentity } from './identity.mts';
 
@@ -20,6 +21,13 @@ async function readInput() {
 
 // Source-only lab entry point. There is no installed service or hardware dispatcher on this path.
 async function run() {
+  if (process.argv[2] === 'initial-preview') {
+    const [origin, home, output, climate, lighting] = process.argv.slice(3);
+    if (process.argv.length !== 8 || !origin || !home || !output || !climate || !lighting) throw new Error('Invalid initial preview arguments');
+    const seed = await initialImportPreview(origin, home, { climate: climate === '-' ? null : climate, lighting: lighting === '-' ? null : lighting });
+    await writeFile(output, JSON.stringify(seed, null, 2) + '\n', { flag: 'wx' });
+    return { catalog: seed.devices.length, climate: seed.climate.length, lighting: seed.lighting.length };
+  }
   const [command, profile, argument, ...extra] = process.argv.slice(2);
   if (!extra.length && argument && (profile === 'climate' || profile === 'lighting')) {
     if (command === 'catalog-preview') return inventoryPreview(profile, argument);

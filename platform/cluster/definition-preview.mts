@@ -1,20 +1,57 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { lstat } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
+import { sha256 } from '../integrity.mjs';
+import { inventoryPreview } from './catalog.mts';
 import type { Adapter } from './catalog.mts';
 import { definitionChange } from './definition-contract.mts';
 import type { DefinitionChange } from './definition-contract.mts';
 import { checkProfileReferences } from './definition-replica.mts';
-import { isUuid, jsonObject } from './control-plane.mts';
+import { isUuid, jsonObject, projectOrigin } from './control-plane.mts';
+import { initialImport } from './initial-import.mts';
 
-function definitionId(adapter: Adapter, kind: DefinitionChange['kind'], sourceId: string) {
-  if (isUuid(sourceId)) return sourceId;
-  // UUIDv5 gives existing backup IDs a stable mapping without changing their component storage.
+function previewId(parts: string[]) {
   const namespace = Buffer.from('03cc7a3fd86a4136b120caf3aa362adf', 'hex');
-  const hash = createHash('sha1').update(namespace).update(JSON.stringify([adapter, kind, sourceId])).digest();
+  const hash = createHash('sha1').update(namespace).update(JSON.stringify(parts)).digest();
   hash[6] = (hash.readUInt8(6) & 0x0f) | 0x50;
   hash[8] = (hash.readUInt8(8) & 0x3f) | 0x80;
   return [hash.subarray(0, 4), hash.subarray(4, 6), hash.subarray(6, 8), hash.subarray(8, 10), hash.subarray(10, 16)]
     .map(part => part.toString('hex')).join('-');
+}
+
+function definitionId(adapter: Adapter, kind: DefinitionChange['kind'], sourceId: string) {
+  // UUIDv5 gives existing backup IDs a stable mapping without changing their component storage.
+  return isUuid(sourceId) ? sourceId : previewId([adapter, kind, sourceId]);
+}
+
+async function snapshotDigest(path: string) {
+  if (!(await lstat(path)).isFile()) throw new Error('Select a regular SQLite backup file');
+  for (const suffix of ['-wal', '-shm', '-journal']) {
+    const sidecar = await lstat(path + suffix).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    if (sidecar) throw new Error('Use a closed SQLite backup without journal sidecars');
+  }
+  return sha256(path);
+}
+
+export async function initialImportPreview(origin: string, home: string, sources: Record<Adapter, string | null>) {
+  projectOrigin(origin);
+  if (!isUuid(home)) throw new Error('Invalid initial import home ID');
+  const devices = [];
+  const definitions: Record<Adapter, DefinitionChange[]> = { climate: [], lighting: [] };
+  for (const adapter of ['climate', 'lighting'] as const) {
+    const path = sources[adapter];
+    if (!path) continue;
+    const digest = await snapshotDigest(path);
+    const catalog = inventoryPreview(adapter, path).map(value => ({ id: previewId(['device', home, adapter, value.vendorRef]), value }));
+    const bindings = Object.fromEntries(catalog.map(({ id, value }) => [value.vendorRef, id]));
+    definitions[adapter] = definitionsPreview(adapter, path, bindings);
+    if (await snapshotDigest(path) !== digest) throw new Error('SQLite backup changed during preview');
+    devices.push(...catalog);
+  }
+  return initialImport({ format: 1, origin, home, importId: randomUUID(), devices, ...definitions }, { origin, home });
 }
 
 function wallClock(value: unknown) {
