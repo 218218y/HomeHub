@@ -2,9 +2,10 @@ import { catalogNotice, checked } from './recording-player.js';
 import { archiveController } from './archive-controller.js';
 import { archiveHours, localInstants, localParts } from './archive-timeline.js';
 import { claimArchives } from './archive-presence.js';
-import { mount, nativeArchive } from './runtime.js';
+import * as runtime from './runtime.js';
 import { bindNativeArchive } from './archive-native.js';
 
+const { mount, nativeArchive } = runtime;
 const element = selector => document.querySelector(selector);
 const picker = element('#review-camera');
 const date = element('#review-date');
