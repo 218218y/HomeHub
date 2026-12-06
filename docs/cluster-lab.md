@@ -59,6 +59,8 @@ On the same lab profile, collect the JSON output of `catalog-sync` and `definiti
 
 The plan lists the catalog and definition cursors, conflicting schedule IDs, or individual occurrences with an absolute UTC time, range edge, action and the definition/profile revisions used. The adapters reuse the installed applications' validation, Israel timezone logic and shutdown classification. A skipped occurrence remains visible. The planner also reports the existing initial grace and dispatch deadline. It opens no hardware connection.
 
+The database calculates a candidate independently from the current schedule, profile and catalog. It rejects an incorrect revision, device, time or edge and handles the same Israel time folds and gaps. The check is private and read-only. A future dispatch broker must run it inside the durable claim transaction and enforce the final I/O guard.
+
 ## Dispatch simulation
 
 The private lab ledger takes a synthetic, precomputed occurrence with a device ID, UTC instant and schedule edge. The unique occurrence key is independent of the schedule definition revision. A three-second claim can be recovered until the claimant commits the transition to `dispatching`. The same claim cannot start that transition twice. A lost result blocks further dispatch to the device after the operation deadline and records `unknown` when it is next evaluated. During the simulation, the database clock admits a regular occurrence within 12 seconds and a mock shutdown within 55 seconds. The original schedulers and their retry logic continue to run independently in standalone mode.
