@@ -12,3 +12,7 @@ node_modules/
 # Source preview state and dependency caches
 /.dev-state/
 /.homehub-web.lock
+
+# Supabase CLI project links and local state
+/supabase/.temp/
+/supabase/.branches/

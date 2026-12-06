@@ -39,6 +39,7 @@ jobs:
             psql -X -v ON_ERROR_STOP=1 -f "$migration"
           done
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/enrollment.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/cluster/catalog.sql
 
   portable-streams:
     runs-on: ubuntu-24.04

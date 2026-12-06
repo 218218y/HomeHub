@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createPrivateKey, createPublicKey, generateKeyPairSync, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { isUuid, jsonObject } from './control-plane.mts';
 
 function protect(operation: 'Protect' | 'Unprotect', input: Buffer): Buffer<ArrayBuffer> {
@@ -29,10 +29,15 @@ function protect(operation: 'Protect' | 'Unprotect', input: Buffer): Buffer<Arra
   }
 }
 
-export async function nodeIdentity(profile: string, binding: { origin: string; home: string }, create = false) {
+export function labProfilePath(profile: string) {
   if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(profile) || !process.env.LOCALAPPDATA) throw new Error('Invalid cluster lab profile');
-  const folder = join(process.env.LOCALAPPDATA, 'HomeHubClusterLab');
-  const path = join(folder, `${profile}.dpapi`);
+  return join(process.env.LOCALAPPDATA, 'HomeHubClusterLab', profile);
+}
+
+export async function nodeIdentity(profile: string, binding: { origin: string; home: string }, create = false) {
+  const base = labProfilePath(profile);
+  const folder = dirname(base);
+  const path = `${base}.dpapi`;
   let ciphertext = await fs.readFile(path).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT' && create) return null;
     if (error.code === 'ENOENT') throw new Error('Cluster identity has not been created');
