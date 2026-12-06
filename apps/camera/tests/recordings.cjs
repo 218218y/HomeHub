@@ -840,8 +840,11 @@ async function exerciseContinuous(browser) {
     assert.equal((await tile.boundingBox()).height, compactHeight);
     assert.equal(await dock.evaluate(panel => {
       const bounds = panel.getBoundingClientRect();
-      const picture = panel.closest('.camera-card').querySelector('.tile-screen').getBoundingClientRect();
-      return bounds.left === picture.left && bounds.right === picture.right && bounds.bottom === picture.bottom;
+      const card = panel.closest('.camera-card');
+      const picture = card.querySelector('.tile-screen').getBoundingClientRect();
+      const handle = card.querySelector('.archive-timeline-trigger').getBoundingClientRect();
+      return bounds.left === picture.left && bounds.right === picture.right && bounds.top >= picture.top &&
+        (bounds.bottom === picture.bottom || bounds.bottom === handle.top);
     }), true, 'the timeline overlays the compact picture without extending the tile');
     releaseCatalog();
     await dock.locator('.day-rail-track').waitFor();
@@ -997,10 +1000,44 @@ async function exerciseContinuous(browser) {
     await tile.locator('.camera-archive-return').click();
     await tile.locator('.camera-archive-mode').getByText('חי', { exact: true }).waitFor();
 
-    // Start in the compact card and enter fullscreen with the current player.
+    // Keep the transport reachable with the timeline pinned in a narrow card.
+    const columns = page.locator('#columns');
+    const savedColumns = await columns.inputValue();
+    await columns.selectOption('4');
+    await trigger.click();
+    await dock.waitFor();
+    assert.ok((await tile.boundingBox()).width < 270);
     await track.evaluate((input, at) => { input.value = at; input.dispatchEvent(new Event('change')); }, begin);
     await archivePicture.waitFor();
     await page.waitForFunction(video => !video.paused && video.currentTime > 0, await archivePicture.elementHandle());
+    assert.equal(await dock.evaluate(overlay => {
+      const { top, bottom } = overlay.getBoundingClientRect();
+      const labels = [...overlay.querySelectorAll('.day-tick-label')].map(label => label.getBoundingClientRect());
+      return labels.length > 1 && labels.every((bounds, index) => bounds.top >= top && bounds.bottom <= bottom &&
+        (index === 0 || bounds.left > labels[index - 1].right));
+    }), true, 'hour labels should fit the compact scrollport without overlapping');
+    assert.equal(await dock.evaluate(overlay => {
+      const summary = overlay.querySelector('.archive-person-events summary').getBoundingClientRect();
+      const ruler = overlay.querySelector('.day-rail-ticks').getBoundingClientRect();
+      return summary.height > 0 && summary.top >= ruler.bottom && summary.bottom <= overlay.getBoundingClientRect().bottom;
+    }), true, 'the compact events button should fit below the ruler and above the handle');
+    await screenshot('camera-archive-compact-timeline');
+    assert.equal(await tile.evaluate(card => {
+      const timeline = card.querySelector('.archive-overlay').getBoundingClientRect();
+      const buttons = [...card.querySelectorAll('.recording-controls .icon-button:not([hidden])')];
+      return buttons.length === 4 && buttons.every(button => {
+        const { left, right, top, height, width } = button.getBoundingClientRect();
+        return right <= timeline.left && button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+      });
+    }), true, 'the compact timeline should leave all four transport buttons clickable');
+    await cardSpeed.click();
+    await cardSpeedMenu.waitFor();
+    assert.deepEqual(await cardSpeedMenu.getByRole('button').allTextContents(), ['0.5×', '1×', '4×', '16×']);
+    for (const option of await cardSpeedMenu.getByRole('button').all()) await option.click({ trial: true });
+    await screenshot('camera-archive-compact-speed-menu');
+    await cardSpeedMenu.getByRole('button', { name: '1×', exact: true }).click();
+    await cardSpeedMenu.waitFor({ state: 'hidden' });
+    await dock.waitFor();
     await tile.getByRole('button', { name: 'השהה', exact: true }).click();
     await tile.getByRole('button', { name: 'נגן', exact: true }).waitFor();
     await page.waitForFunction(video => video.paused, await archivePicture.elementHandle());
@@ -1011,6 +1048,7 @@ async function exerciseContinuous(browser) {
       await trigger.press('Escape');
       await dock.waitFor({ state: 'hidden' });
     }
+    await columns.selectOption(savedColumns);
     await clickControl('fullscreen');
     await page.locator('.camera-card.viewer-fullscreen').waitFor();
     assert.equal(await archivePicture.evaluate((video, prior) => video === prior && video.paused, compactPlayback), true);
