@@ -26,7 +26,7 @@ export function archiveController(workspace, {
   let camera, operation, catalogRequest, mediaLease, rollover, data, requestedAt, presentedAt, mode = 'continuous', boundedClip;
   let nextAt, lastBoundary, lastCacheNotice;
   let playbackRevision = 0, selectionRevision = 0;
-  let eventRequest, eventResult, eventDay;
+  let eventRequest, eventResult, eventDay, eventsRequested = false;
 
   const navigateTo = at => onNavigate?.(at) === true ? undefined : seek(at);
   const rail = archiveTimeline(element('.archive-day-rail'), {
@@ -151,7 +151,7 @@ export function archiveController(workspace, {
         eventDay = result.date;
         eventRequest = eventResult = undefined;
         renderCameraEvents();
-        if (eventPanel.open) void loadCameraEvents();
+        if (eventsRequested) void loadCameraEvents();
       } else if (eventResult) renderCameraEvents();
     }
     onCatalog(result, at);
@@ -160,27 +160,31 @@ export function archiveController(workspace, {
   function renderCameraEvents() {
     eventList.replaceChildren();
     if (!eventResult) {
+      rail.setPersonEvents([]);
       eventNotice.textContent = 'אפשר לבדוק סימוני אירועים מ־Xiaomi מול ההקלטות בכרטיס.';
       return;
     }
-    const entries = eventResult.events.filter(event => event.kind === 'person' || event.kind === 'motion').toReversed();
+    const entries = eventResult.events.filter(event => event.kind === 'person' || event.kind === 'motion').map(event => {
+      const at = Math.floor(event.atMs / 1000);
+      return { at, kind: event.kind, available: !!coveringClip(data?.clips ?? [], at) };
+    });
+    rail.setPersonEvents([...new Set(entries.filter(event => event.kind === 'person' && event.available).map(event => event.at))]
+      .sort((a, b) => a - b));
     eventNotice.textContent = entries.length
       ? 'סיווג מ־Xiaomi' + (eventResult.scope === 'device' ? ' לכל המצלמה, ללא שיוך לעדשה' : '') +
         (eventResult.partial ? ' · התקבל מידע חלקי' : '')
       : 'Xiaomi לא החזירה סימוני אדם או תנועה ליום הזה.';
-    for (const event of entries) {
-      const at = Math.floor(event.atMs / 1000);
-      const available = !!coveringClip(data?.clips ?? [], at);
+    for (const { at, kind, available } of entries.toReversed()) {
       const row = document.createElement('li');
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'button';
-      button.dataset.kind = event.kind;
+      button.dataset.kind = kind;
       button.disabled = !available;
       const time = document.createElement('time');
       time.dir = 'ltr';
       time.textContent = localParts(at).time;
-      button.append(time, event.kind === 'person' ? 'אדם' : 'תנועה');
+      button.append(time, kind === 'person' ? 'אדם' : 'תנועה');
       if (!available) button.append(' · אין כיסוי בכרטיס');
       button.addEventListener('click', () => void navigateTo(at));
       row.append(button);
@@ -208,7 +212,11 @@ export function archiveController(workspace, {
     finally { if (eventRequest === request) eventRequest = undefined; }
   }
 
-  eventPanel?.addEventListener('toggle', () => { if (eventPanel.open) void loadCameraEvents(); });
+  eventPanel?.addEventListener('toggle', () => {
+    if (!eventPanel.open) return;
+    eventsRequested = true;
+    void loadCameraEvents();
+  });
 
   function updateRail(at) {
     rail.position(at);
@@ -446,6 +454,7 @@ export function archiveController(workspace, {
       rail.hide();
       eventRequest?.abort();
       eventRequest = eventDay = eventResult = undefined;
+      eventsRequested = false;
       if (eventPanel) {
         eventPanel.open = false;
         renderCameraEvents();

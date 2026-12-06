@@ -91,9 +91,12 @@ export function archiveTimeline(container, { onSeek, onDate, onPreview = () => {
   const marker = find('.day-rail-marker');
   const range = track.querySelector('input');
   const label = find('.day-rail-clock');
+  const previousPerson = find('.day-rail-person-previous');
+  const nextPerson = find('.day-rail-person-next');
   const pointers = new Map();
   let start, end, from, to, position, day, preview, gesture, wheelTimer, frame;
-  let coverage = [], events = [];
+  let coverage = [], events = [], people = [];
+  let personBefore, personAfter;
   const width = () => to - from;
   const midpoint = () => (from + to) / 2;
   const fraction = x => clamp((x - track.getBoundingClientRect().left) / Math.max(1, track.clientWidth), 0, 1);
@@ -124,7 +127,13 @@ export function archiveTimeline(container, { onSeek, onDate, onPreview = () => {
         return segment;
       });
     }
-    spans.replaceChildren(...segments(coverage, false), ...segments(events, true));
+    const personMarkers = people.filter(at => at >= from && at < to).map(at => {
+      const mark = document.createElement('span');
+      mark.className = 'day-rail-person';
+      mark.style.left = percent(at);
+      return mark;
+    });
+    spans.replaceChildren(...segments(coverage, false), ...segments(events, true), ...personMarkers);
     const desired = width() * 86 / Math.max(1, track.clientWidth);
     const interval = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 14400, 21600, 43200].find(value => value >= desired) ?? 86400;
     const marks = [];
@@ -139,6 +148,28 @@ export function archiveTimeline(container, { onSeek, onDate, onPreview = () => {
     place(preview ?? position);
   }
   function schedulePaint() { if (frame === undefined) frame = requestAnimationFrame(paint); }
+
+  function updatePersonNavigation() {
+    personBefore = people.findLast(at => at < position);
+    personAfter = people.find(at => at > position);
+    previousPerson.disabled = personBefore === undefined;
+    nextPerson.disabled = personAfter === undefined;
+  }
+
+  function setPersonEvents(times) {
+    people = times.filter(at => at >= start && at < end);
+    previousPerson.hidden = nextPerson.hidden = !people.length;
+    updatePersonNavigation();
+    schedulePaint();
+  }
+
+  function jumpToPerson(at) {
+    if (at === undefined) return;
+    cancelGesture();
+    void onSeek(at);
+  }
+  previousPerson.addEventListener('click', () => jumpToPerson(personBefore));
+  nextPerson.addEventListener('click', () => jumpToPerson(personAfter));
   function viewport(center, duration = width()) {
     ({ from, to } = timelineViewport(start, end, center, duration));
     schedulePaint();
@@ -265,7 +296,8 @@ export function archiveTimeline(container, { onSeek, onDate, onPreview = () => {
   const resize = new ResizeObserver(schedulePaint);
 
   return {
-    hide() { cancelGesture(); resize.disconnect(); container.hidden = true; day = undefined; },
+    hide() { cancelGesture(); resize.disconnect(); container.hidden = true; day = undefined; setPersonEvents([]); },
+    setPersonEvents,
     setDay({ date, days, clips, catalogStatus }, at, { preservePosition = false } = {}) {
       if (!date) return this.hide();
       const sameDay = day === date && !container.hidden;
@@ -276,6 +308,8 @@ export function archiveTimeline(container, { onSeek, onDate, onPreview = () => {
       [start, end] = dayBounds(day);
       if (!Number.isFinite(start) || !Number.isFinite(end)) return this.hide();
       position = valid(sameDay && preservePosition ? position : at ?? clips[0]?.start ?? start);
+      if (!sameDay) setPersonEvents([]);
+      else updatePersonNavigation();
       coverage = merged(clips);
       events = merged(clips.filter(clip => clip.event));
       const dayList = [...new Set([...(days ?? []), day])].sort();
@@ -309,6 +343,7 @@ export function archiveTimeline(container, { onSeek, onDate, onPreview = () => {
       const old = position;
       position = valid(at);
       if (old === position) return;
+      updatePersonNavigation();
       label.textContent = localParts(position).time;
       if (preview !== undefined || pointers.size) return;
       if (old >= from && old < to && (position < from || position >= to)) viewport(position);
