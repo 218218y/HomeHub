@@ -186,7 +186,7 @@ test('persisted catalogues are stale, scoped and bounded by the original verific
   assert.equal(await reopened.get(other), undefined);
   time += 3600000;
   assert.equal(await reopened.get(lens), undefined);
-  time -= 3700000;
+  time = Date.parse(checked) - 1000;
   assert.equal(await recordingCatalogDisk(file, now).get(lens), undefined);
   await writeFile(file, bytes.subarray(0, 20));
   assert.equal(await recordingCatalogDisk(file, now).get(lens), undefined);
