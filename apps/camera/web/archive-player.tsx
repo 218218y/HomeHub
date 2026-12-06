@@ -19,6 +19,11 @@ export function ArchiveRail() {
       <div className="day-rail-marker" aria-hidden="true"></div>
       <input type="range" min="0" max="1" step="1" aria-label="שעה בציר ההקלטות" title="גלגלת או צביטה לזום · גרירה לניווט · מקלדת: חצים, + ו־−" />
     </div>
+    <details className="archive-person-events" hidden>
+      <summary>אירועי אדם ותנועה</summary>
+      <p className="archive-events-notice" role="status">אפשר לבדוק סימוני אירועים מ־Xiaomi מול ההקלטות בכרטיס.</p>
+      <ul className="archive-person-list" />
+    </details>
   </section>;
 }
 

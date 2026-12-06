@@ -63,15 +63,15 @@ export function createSharedLive(open, empty) {
   function attach(watcher) {
     if (watcher.attached || controller.signal.aborted) return;
     watcher.attached = true;
-    pipe.command('attach', { lens: watcher.lens }, watcher.id);
+    pipe.command('attach', { lens: watcher.lens, liveQuality: watcher.liveQuality }, watcher.id);
   }
 
-  function watch(target, owner, signal, live, tab) {
+  function watch(target, owner, signal, live, tab, liveQuality) {
     if (stopped || controller.signal.aborted) throw stopped ?? new DeviceError('cameraBusy', 409);
     if (watchers.has(target.lens)) throw new DeviceError('cameraInUse', 409);
     signal.throwIfAborted();
     const { promise, resolve, reject } = Promise.withResolvers();
-    const watcher = { id: ++sequence, lens: target.lens, owner, tab, signal, live, finish(error) {
+    const watcher = { id: ++sequence, lens: target.lens, owner, tab, signal, live, liveQuality, finish(error) {
       if (!watchers.delete(target.lens)) return;
       clearTimeout(watcher.timer);
       signal.removeEventListener('abort', abort);

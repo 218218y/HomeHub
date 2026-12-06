@@ -1,0 +1,90 @@
+--- /dev/null
++++ b/bridge/internal/cloud/camera_events.go
+@@ -0,0 +1,87 @@
++package cloud
++
++import (
++	"context"
++	"encoding/base64"
++	"encoding/json"
++	"errors"
++	"io"
++	"net/http"
++	"net/url"
++	"strings"
++)
++
++const cameraEventPath = "/common/app/get/eventlist"
++const maxCameraEventsReply = 2 << 20
++
++// CameraEventsContext reads one page of metadata. It does not follow redirects
++// or accept a URL from the caller.
++func (a *Account) CameraEventsContext(ctx context.Context, did, model string, begin, end int64, limit int) (json.RawMessage, error) {
++	region := strings.ToLower(a.Region)
++	host := "business.smartcamera.api.io.mi.com"
++	switch region {
++	case "", "cn":
++		region = "cn"
++	case "de", "i2", "in", "ru", "sg", "tw", "us":
++		host = region + "." + host
++	default:
++		return nil, errors.New("xiaomi: camera event region unsupported")
++	}
++	params, err := json.Marshal(map[string]any{
++		"did": did, "model": model, "beginTime": begin, "endTime": end, "limit": limit,
++		"doorBell": false, "eventType": "Default", "needMerge": true, "sortType": "DESC",
++		"region": strings.ToUpper(region), "language": "en",
++	})
++	if err != nil {
++		return nil, err
++	}
++
++	c := a.cloud
++	c.mu.Lock()
++	cookies := c.cookies
++	security := append([]byte(nil), c.ssecurity...)
++	client := *c.client
++	c.mu.Unlock()
++	if cookies == "" || len(security) == 0 {
++		return nil, errors.New("xiaomi: not signed in")
++	}
++	nonce := genNonce()
++	key := genSignedNonce(security, nonce)
++	query := url.Values{"data": {string(params)}}
++	query.Set("rc4_hash__", genSignature64(http.MethodGet, cameraEventPath, query, key))
++	for _, value := range query {
++		ciphertext, err := crypt(key, []byte(value[0]))
++		if err != nil {
++			return nil, err
++		}
++		value[0] = base64.StdEncoding.EncodeToString(ciphertext)
++	}
++	query.Set("signature", genSignature64(http.MethodGet, cameraEventPath, query, key))
++	query.Set("_nonce", base64.StdEncoding.EncodeToString(nonce))
++	endpoint := url.URL{Scheme: "https", Host: host, Path: cameraEventPath, RawQuery: query.Encode()}
++	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
++	if err != nil {
++		return nil, err
++	}
++	req.Header.Set("Cookie", cookies)
++	req.Header.Set("MIOT-ENCRYPT-ALGORITHM", "ENCRYPT-RC4")
++	req.Header.Set("Accept-Encoding", "identity")
++	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
++	res, err := client.Do(req)
++	if err != nil {
++		return nil, err
++	}
++	defer res.Body.Close()
++	if res.StatusCode != http.StatusOK {
++		return nil, errors.New("xiaomi: camera events unavailable")
++	}
++	body, err := io.ReadAll(io.LimitReader(res.Body, maxCameraEventsReply+1))
++	if err != nil || len(body) > maxCameraEventsReply {
++		return nil, errors.New("xiaomi: invalid camera events reply size")
++	}
++	encrypted, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(body)))
++	if err != nil {
++		return nil, errors.New("xiaomi: invalid camera events reply")
++	}
++	return crypt(key, encrypted)
++}

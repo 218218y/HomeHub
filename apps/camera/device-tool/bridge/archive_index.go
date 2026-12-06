@@ -16,6 +16,25 @@ type ArchiveCatalog struct {
 
 var ErrArchiveCatalogInvalid = errors.New("recordings: invalid index reply")
 
+// ArchiveEventIndexProbe compares a labelled instant against an experimental
+// event-index response. It discards raw bytes and never changes SD coverage.
+func (s *Session) ArchiveEventIndexProbe(ctx context.Context, channel uint32, at int64) (map[string]any, error) {
+	payload, err := s.readIndexContext(ctx, channel, recordings.EventCommand)
+	if err != nil {
+		return nil, err
+	}
+	info := recordings.InspectIndex(payload)
+	parsed, parseErr := recordings.ParseIndex(payload)
+	var matches int
+	for _, clip := range parsed {
+		if clip.Start <= at && at < clip.End() {
+			matches++
+		}
+	}
+	return map[string]any{"bytes": len(payload), "slots": info.Slots, "extraBits": info.ExtraBits,
+		"parsed": len(parsed), "coversSample": matches, "knownLayout": parseErr == nil}, nil
+}
+
 func (s *Session) ArchiveIndex(channel uint32) (ArchiveCatalog, error) {
 	return s.ArchiveIndexContext(context.Background(), channel)
 }

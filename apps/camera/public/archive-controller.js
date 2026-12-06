@@ -1,5 +1,5 @@
 import { catalogNotice, checked, recordingConnection, recordingPlayer } from './recording-player.js';
-import { archiveTimeline, coveringClip, localInstants, localParts } from './archive-timeline.js';
+import { archiveTimeline, coveringClip, dayBounds, localInstants, localParts } from './archive-timeline.js';
 import { archivePresentation } from './archive-presentation.js';
 import { archiveExport } from './archive-export.js';
 import { mount } from './runtime.js';
@@ -16,6 +16,9 @@ export function archiveController(workspace, {
   const element = selector => workspace.querySelector(selector);
   const status = element('.archive-navigation-status');
   const gap = element('.archive-gap-next');
+  const eventPanel = element('.archive-person-events');
+  const eventList = eventPanel?.querySelector('ul');
+  const eventNotice = eventPanel?.querySelector('.archive-events-notice');
   const screen = element('.archive-screen');
   const presentation = archivePresentation(workspace, { initiallyActive: active, externalFullscreen });
   const connection = recordingConnection();
@@ -23,6 +26,7 @@ export function archiveController(workspace, {
   let camera, operation, catalogRequest, mediaLease, rollover, data, requestedAt, presentedAt, mode = 'continuous', boundedClip;
   let nextAt, lastBoundary, lastCacheNotice;
   let playbackRevision = 0, selectionRevision = 0;
+  let eventRequest, eventResult, eventDay;
 
   const navigateTo = at => onNavigate?.(at) === true ? undefined : seek(at);
   const rail = archiveTimeline(element('.archive-day-rail'), {
@@ -141,8 +145,70 @@ export function archiveController(workspace, {
   function showCatalog(result, at, preservePosition = false) {
     data = result;
     rail.setDay(result, at, { preservePosition });
+    if (eventPanel && !eventPanel.hidden) {
+      if (eventDay !== result.date) {
+        eventRequest?.abort();
+        eventDay = result.date;
+        eventRequest = eventResult = undefined;
+        renderCameraEvents();
+        if (eventPanel.open) void loadCameraEvents();
+      } else if (eventResult) renderCameraEvents();
+    }
     onCatalog(result, at);
   }
+
+  function renderCameraEvents() {
+    eventList.replaceChildren();
+    if (!eventResult) {
+      eventNotice.textContent = 'אפשר לבדוק סימוני אירועים מ־Xiaomi מול ההקלטות בכרטיס.';
+      return;
+    }
+    const entries = eventResult.events.filter(event => event.kind === 'person' || event.kind === 'motion').toReversed();
+    eventNotice.textContent = entries.length
+      ? 'סיווג מ־Xiaomi' + (eventResult.scope === 'device' ? ' לכל המצלמה, ללא שיוך לעדשה' : '') +
+        (eventResult.partial ? ' · התקבל מידע חלקי' : '')
+      : 'Xiaomi לא החזירה סימוני אדם או תנועה ליום הזה.';
+    for (const event of entries) {
+      const at = Math.floor(event.atMs / 1000);
+      const available = !!coveringClip(data?.clips ?? [], at);
+      const row = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'button';
+      button.dataset.kind = event.kind;
+      button.disabled = !available;
+      const time = document.createElement('time');
+      time.dir = 'ltr';
+      time.textContent = localParts(at).time;
+      button.append(time, event.kind === 'person' ? 'אדם' : 'תנועה');
+      if (!available) button.append(' · אין כיסוי בכרטיס');
+      button.addEventListener('click', () => void navigateTo(at));
+      row.append(button);
+      eventList.append(row);
+    }
+  }
+
+  async function loadCameraEvents() {
+    if (!eventDay || !camera || eventRequest || eventResult) return;
+    const [begin, end] = dayBounds(eventDay).map(value => value * 1000);
+    const until = Math.min(end, Math.floor(Date.now() / 60000) * 60000);
+    if (until <= begin) return;
+    const request = eventRequest = new AbortController();
+    eventNotice.textContent = 'בודק סימוני אירועים…';
+    try {
+      const query = new URLSearchParams({ begin: String(begin), end: String(until) });
+      const response = await checked(fetch(mount + '/api/devices/' + camera.id + '/events?' + query, {
+        signal: AbortSignal.any([request.signal, AbortSignal.timeout(15500)]),
+      }));
+      const result = await response.json();
+      if (eventRequest !== request) return;
+      eventResult = result;
+      renderCameraEvents();
+    } catch (error) { if (eventRequest === request) eventNotice.textContent = error.message; }
+    finally { if (eventRequest === request) eventRequest = undefined; }
+  }
+
+  eventPanel?.addEventListener('toggle', () => { if (eventPanel.open) void loadCameraEvents(); });
 
   function updateRail(at) {
     rail.position(at);
@@ -378,6 +444,12 @@ export function archiveController(workspace, {
     mode = 'continuous';
     if (!keepCatalog) {
       rail.hide();
+      eventRequest?.abort();
+      eventRequest = eventDay = eventResult = undefined;
+      if (eventPanel) {
+        eventPanel.open = false;
+        renderCameraEvents();
+      }
       data = lastCacheNotice = undefined;
     }
   }
@@ -405,7 +477,10 @@ export function archiveController(workspace, {
     get rates() { return player.rates; },
     set rates(value) { player.rates = value; },
     destroy() { stop(); presentation.close(); lifetime.abort(); },
-    setCamera(target) { if (camera?.id !== target?.id) { stop(); camera = target; } },
+    setCamera(target) {
+      if (camera?.id !== target?.id) { stop(); camera = target; }
+      if (eventPanel) eventPanel.hidden = !target?.features?.eventMetadata;
+    },
     selectClip(clip, at = clip.start) {
       selectionRevision++;
       selectClip(clip, at, true, true);

@@ -1,0 +1,31 @@
+--- a/bridge/internal/stream/stream.go
++++ b/bridge/internal/stream/stream.go
+@@ -617,6 +617,10 @@
+ }
+ 
+ func (s *Session) fetchIndexContext(ctx context.Context, channel uint32) ([]byte, error) {
++	return s.readIndexContext(ctx, channel, recordings.IndexCommand)
++}
++
++func (s *Session) readIndexContext(ctx context.Context, channel uint32, command uint32) ([]byte, error) {
+ 	unlock := s.lockRDTOperation()
+ 	defer unlock()
+ 	if err := ctx.Err(); err != nil {
+@@ -628,7 +632,7 @@
+ 	// Anything already on the feed answers an earlier question.
+ 	drain(s.rdtFeed)
+ 
+-	if err := s.mediaClient().SendRDT(recordings.IndexCommand, recordings.IndexRequest(channel)); err != nil {
++	if err := s.mediaClient().SendRDT(command, recordings.IndexRequest(channel)); err != nil {
+ 		s.failRDT("recording index request failed: " + err.Error())
+ 		return nil, s.checkRDT()
+ 	}
+@@ -642,7 +646,7 @@
+ 			}
+ 			// The camera sends unprompted messages on this channel too, so a
+ 			// reply to something else is not an error, only not the answer.
+-			if msg.Cmd != recordings.IndexCommand {
++			if msg.Cmd != command {
+ 				continue
+ 			}
+ 			return msg.Payload, nil

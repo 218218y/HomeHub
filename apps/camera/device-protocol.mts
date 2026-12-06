@@ -1,7 +1,8 @@
 export const workerErrors = new Set(['invalidRequest', 'invalidCamera', 'profileUnavailable', 'profileSignIn',
   'cameraUnavailable', 'unsupported', 'cameraBusy', 'archiveUnavailable', 'archiveCatalogInvalid',
   'clipMissing', 'clipIncomplete', 'sessionExpired', 'timedOut',
-  'addressLookupFailed', 'clipTooLarge', 'transport', 'deviceAuthentication', 'cameraCancelled']);
+  'addressLookupFailed', 'clipTooLarge', 'transport', 'deviceAuthentication', 'cameraCancelled', 'powerUnverified',
+  'cameraEventsUnavailable']);
 export const errorStatuses: Partial<Record<string, number>> = {
   invalidRequest: 400, cameraBusy: 409, clipMissing: 404, sessionExpired: 410, timedOut: 504, clipTooLarge: 413,
   initialFrameTimeout: 504, cameraCancelled: 499, unverifiedBuild: 503,

@@ -49,6 +49,7 @@ export async function verifyBuild() {
 const workers = new Set();
 
 const operationTimeouts = { inventory: 4000, locate: 15000, step: 10000, catalog: 53000, session: 15000, sharedLive: 15000,
+  cameraPower: 20000, cameraEvents: 14000,
   xiaomiStatus: 4000, xiaomiDiscovery: 30000, xiaomiImport: 30000, xiaomiRefresh: 30000, xiaomiEnrollment: 120000,
   xiaomiLogout: 5000 };
 const cleanupTimeout = 1700;

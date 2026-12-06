@@ -17,11 +17,31 @@ type qualityLabOptions struct {
 	WindowMS  int    `json:"windowMs"`
 }
 
+func supportsLiveQuality(model string) bool {
+	return supportsPower(model, "0")
+}
+
+func requestedProfile(model, quality string) string {
+	if quality == "low" {
+		return "1"
+	}
+	if quality == "high" {
+		if model == "isa.camera.hlc9a" {
+			return "0"
+		}
+		if model == "isa.camera.hlc7" {
+			return "hd"
+		}
+		return "3"
+	}
+	return "hd"
+}
+
 func validQualityLab(req request) bool {
 	options := req.QualityLab
-	return options != nil && !req.Review && !req.Talk && !req.Single && req.Connect == "" && req.Direction == "" &&
-		req.Model == "isa.camera.hlc7" && (req.Lens == "" || req.Lens == "0") && options.WindowMS >= 2000 && options.WindowMS <= 60000 &&
-		slices.Contains([]string{"tcp", "udp"}, options.Transport) && slices.Contains([]string{"0", "1", "2", "3", "4", "5", "hd"}, options.Profile)
+	return options != nil && !req.Review && !req.Talk && !req.Single && (req.Connect == "" || req.Managed) && req.Direction == "" &&
+		supportsNativeMedia(req.Model, req.Lens) && options.WindowMS >= 2000 && options.WindowMS <= 60000 &&
+		slices.Contains([]string{"auto", "tcp", "udp"}, options.Transport) && slices.Contains([]string{"0", "1", "2", "3", "4", "5", "hd"}, options.Profile)
 }
 
 type declaredSize struct {
@@ -72,6 +92,9 @@ func runQualityLab(ctx context.Context, config stream.Config, options qualityLab
 	start := time.Now()
 	config.Transport, config.Quality, config.Audio = options.Transport, options.Profile, true
 	report := qualityLabReport{RequestedProfile: config.Quality, RequestedTransport: config.Transport, Result: "open-failed"}
+	if config.Transport == "auto" {
+		config.Transport = ""
+	}
 	opening, cancelOpening := context.WithTimeout(ctx, 15*time.Second)
 	session, err := stream.OpenContext(opening, config)
 	cancelOpening()

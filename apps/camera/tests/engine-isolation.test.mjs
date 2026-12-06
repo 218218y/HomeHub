@@ -61,7 +61,7 @@ test('native catalog and device operations survive a stopped engine and refuse a
     import { registerHooks } from 'node:module';
     const inventory = {
       entry: { did: 'private-identity', model: 'isa.camera.hlc7', lens: '0', host: '192.168.1.5',
-        direct: true, singleSource: true, recordings: true, move: true },
+        direct: true, singleSource: true, recordings: true, move: true, power: true },
     };
     registerHooks({ load(url, context, next) {
       if (url.endsWith('/device-inventory.mjs')) return { format: 'module', shortCircuit: true, source:
@@ -73,7 +73,10 @@ test('native catalog and device operations survive a stopped engine and refuse a
         'export const verifyBuild = async () => ({ verified: true, build: null });' +
         'export const activeWorkers = () => 0, stopWorkers = async () => {};' +
         'export const startTool = async () => { throw new DeviceError("profileSignIn"); };' +
+        'let on = true;' +
         'export const runTool = async (target, operation, extra) => {' +
+        'if (operation === "cameraPower") { if (extra.powerLab.on !== undefined) on = extra.powerLab.on; return Buffer.from(JSON.stringify({ on })); }' +
+        'if (operation === "cameraEvents") return Buffer.from(JSON.stringify({ events: [{ atMs: extra.eventWindow.beginMs+1000, kind: "person", ignored: "private" }], partial: false }));' +
         'if (operation === "catalog") return Buffer.from(JSON.stringify({ clips: [{ start: 1700000000, duration: 60, event: false }], partial: false }));' +
         'if (operation === "xiaomiStatus") return Buffer.from(JSON.stringify({ accounts: 0 }));' +
         'if (operation === "xiaomiDiscovery") return Buffer.from(JSON.stringify({ refreshedAccounts: 1, matchedChannels: 1 }));' +
@@ -199,6 +202,11 @@ test('native catalog and device operations survive a stopped engine and refuse a
   t.after(() => proxy.destroy());
   assert.equal((await json('/health')).device.liveClients, 1);
   const cached = origin + '/api/devices/' + native.id + '/archive?cacheOnly=1';
+  const powerPath = origin + '/api/devices/' + native.id + '/power';
+  const power = (on, expected) => fetch(powerPath, { method: 'POST', headers: { Origin: origin, 'X-Camera-Action': 'power',
+    'Content-Type': 'application/json' }, body: JSON.stringify({ on, expected }) });
+  assert.equal((await fetch(powerPath, { method: 'POST', body: '{}' })).status, 403);
+  assert.equal((await power(false, true)).status, 409, 'Power must not cut an active go2rtc stream');
   const warm = () => fetch(origin + '/api/devices/' + native.id + '/catalog-warmup', { method: 'POST',
     headers: { Origin: origin, 'X-Camera-Action': 'catalog-warmup' } }).then(async response => {
     assert.equal(response.status, 200);
@@ -228,6 +236,11 @@ test('native catalog and device operations survive a stopped engine and refuse a
   assert.equal(fresh.status, 'fresh');
   assert.equal(fresh.checkedAt, refreshed.checkedAt);
   assert.ok(fresh.retryInMs > 290000 && fresh.retryInMs <= 300000);
+  const events = await json('/api/devices/' + native.id + '/events?begin=1700000000000&end=1700000300000');
+  assert.deepEqual(events, { scope: 'lens', partial: false, events: [{ atMs: 1700000001000, kind: 'person' }] });
+  assert.equal((await (await power(false, true)).json()).on, false);
+  assert.match(await directResponse(origin, native.id), /cameraOff/);
+  assert.equal((await (await power(true, false)).json()).on, true);
   const reverse = await openEngineProxy(origin, native.id);
   t.after(() => reverse.destroy());
   assert.equal((await json('/health')).device.liveClients, 1);
@@ -250,10 +263,11 @@ test('native catalog and device operations survive a stopped engine and refuse a
   const health = await json('/health');
   assert.equal(health.ready, true);
   assert.equal(health.status, 'degraded');
-  assert.deepEqual((await json('/api/device-capabilities')).devices, [native.features]);
+  assert.deepEqual((await json('/api/device-capabilities')).devices, [{ ...native.features, poweredOff: false }]);
   assert.match(await directResponse(origin, native.id), /profileSignIn/);
 
   malformed = false;
   await listen(engine, enginePort);
+  online.cameras[0].features.poweredOff = false;
   assert.deepEqual(await json('/api/cameras'), online);
 });

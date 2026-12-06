@@ -6,6 +6,9 @@ import { bindMediaRecording } from './live-recording.js';
 const archiveRecordingTab = crypto.randomUUID();
 
 export const cameraErrors = {
+  cameraOff: 'המצלמה כבויה. אפשר להפעיל אותה מהאריח.',
+  powerUnverified: 'מצב ההפעלה לא אומת. בדקו שוב את מצב המצלמה.',
+  cameraEventsUnavailable: 'סיווג האירועים מ־Xiaomi אינו זמין כרגע.',
   cameraBusy: 'המצלמה מטפלת בבקשה נוספת. נסו שוב בעוד רגע.',
   cameraInUse: 'המצלמה פתוחה במקום נוסף. השהו אותה שם ונסו שוב.',
   archiveInUse: 'הקלטה אחרת מנוגנת כרגע. סגרו אותה ונסו שוב.',
