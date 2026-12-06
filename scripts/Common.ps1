@@ -394,7 +394,7 @@ function StopExistingHomeHub([string]$Runtime) {
         $mutex.ReleaseMutex()
     } finally { $mutex.Dispose() }
 }
-function InvokeHomeHub([string]$Verb, [string[]]$Arguments = @(), [string]$Runtime = $Platform, [securestring]$InputSecret) {
+function InvokeHomeHub([string]$Verb, [string[]]$Arguments = @(), [string]$Runtime = $Platform, [securestring]$InputSecret, [securestring[]]$InputSecrets) {
     $executable = Join-Path $Runtime 'node.exe'
     if (!(Test-Path -LiteralPath $executable)) { throw 'HomeHub platform is missing. Run Install.cmd.' }
     $info = New-Object Diagnostics.ProcessStartInfo
@@ -403,8 +403,8 @@ function InvokeHomeHub([string]$Verb, [string[]]$Arguments = @(), [string]$Runti
     $info.CreateNoWindow = $true
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
-    $info.RedirectStandardInput = $null -ne $InputSecret
-    if ($InputSecret -and $info.PSObject.Properties['StandardInputEncoding']) { $info.StandardInputEncoding = [Text.UTF8Encoding]::new($false) }
+    $info.RedirectStandardInput = ($null -ne $InputSecret -or ($null -ne $InputSecrets -and $InputSecrets.Length -gt 0))
+    if ($info.RedirectStandardInput -and $info.PSObject.Properties['StandardInputEncoding']) { $info.StandardInputEncoding = [Text.UTF8Encoding]::new($false) }
     $info.StandardOutputEncoding = [Text.Encoding]::UTF8
     $info.StandardErrorEncoding = [Text.Encoding]::UTF8
     $items = @('--no-warnings', (Join-Path $Runtime 'cli.mjs'), $Verb) + $Arguments
@@ -418,8 +418,9 @@ function InvokeHomeHub([string]$Verb, [string[]]$Arguments = @(), [string]$Runti
     try {
         $output = $process.StandardOutput.ReadToEndAsync()
         $errors = $process.StandardError.ReadToEndAsync()
-        if ($InputSecret) {
-            $plain = [Net.NetworkCredential]::new('', $InputSecret).Password
+        if ($info.RedirectStandardInput) {
+            $plain = if ($InputSecret) { [Net.NetworkCredential]::new('', $InputSecret).Password }
+                else { ConvertTo-Json -Compress -InputObject @($InputSecrets | ForEach-Object { [Net.NetworkCredential]::new('', $_).Password }) }
             $bytes = [Text.Encoding]::UTF8.GetBytes($plain)
             try { $process.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length) }
             finally { [Array]::Clear($bytes, 0, $bytes.Length); $plain = $null; $process.StandardInput.Close() }

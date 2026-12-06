@@ -21,7 +21,8 @@
     "tests/workspace-storage.test.mjs": [],
     "tests/registry.test.mjs": ["the registry covers Gateway policies, build assets and the CI matrix", "a synthetic local component uses registered identity, schema and ports without gaining LAN access"],
     "tests/build-evidence.test.mjs": ["Go license paths retain Unicode in Windows PowerShell with a legacy console code page", "source evidence is stable across clean Git checkout line endings and detects edits"],
-    "tests/cluster/shadow-agent.test.mjs": ["a combined shadow snapshot rejects wrong-device references and a regressing or unexplained revision", "the Windows shadow agent persists only protected refresh state and resumes the approved node after restart"]
+    "tests/cluster/shadow-agent.test.mjs": ["a combined shadow snapshot rejects wrong-device references and a regressing or unexplained revision", "the Windows shadow agent persists only protected refresh state and resumes the approved node after restart"],
+    "tests/cluster/owner.test.mjs": ["the owner command uses a disposable AAL2 session and never makes an approval with AAL1"]
   },
   "camera": {
     "apps/camera/tests/archive-files.test.mjs": ["a failed eviction stays charged until a later removal succeeds", "spools downloads above 16 MiB, retains earlier clips, and removes cancelled files"],

@@ -19,7 +19,7 @@ const exec = promisify(execFile);
 const [command, ...args] = process.argv.slice(2);
 const expectedLegacyNames = 'Camera Hub|Dreame(?: Web Control)?|Tadiran|Home Lighting|Switcher';
 
-async function operatorSecret(minimum) {
+async function operatorSecret(minimum, maximum = 1024) {
   if (process.stdin.isTTY) throw new Error('Use Manage.cmd to enter the credential securely');
   const chunks = [];
   let size = 0;
@@ -27,7 +27,7 @@ async function operatorSecret(minimum) {
     for await (const chunk of process.stdin) {
       chunks.push(chunk);
       size += chunk.length;
-      if (size > 1024) throw new Error('Credential is too long');
+      if (size > maximum) throw new Error('Credential is too long');
     }
     if (size < minimum) throw new Error(`The credential must contain at least ${minimum} UTF-8 bytes`);
     return Buffer.concat(chunks);
@@ -134,6 +134,11 @@ try {
     const password = await operatorSecret(1);
     try { output = await rpc(pipe, await token(), command, [...args, password.toString('utf8')], 90000); }
     finally { password.fill(0); }
+  } else if (command === 'cluster-owner') {
+    const { manageOwner } = await import('./cluster/owner.mts');
+    const input = await operatorSecret(1, 8192);
+    try { output = await manageOwner(args, JSON.parse(input.toString('utf8'))); }
+    finally { input.fill(0); }
   } else {
     const secret = await token();
     if (command === 'wait' || command === 'wait-hub' || command === 'wait-exit') {
