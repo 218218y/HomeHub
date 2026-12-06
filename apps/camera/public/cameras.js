@@ -20,6 +20,7 @@ const template = byId('camera-template');
 const cameraEdit = byId('camera-edit');
 let editedCamera;
 const devices = new Map();
+const cameraPower = new Map();
 const selectedLenses = new Map();
 const xiaomiGroups = new Map();
 const streamTimeout = 22000;
@@ -258,9 +259,32 @@ function label(button, text, name = '') {
   button.setAttribute('aria-label', name ? text + ' – ' + name : text);
 }
 
+function updateQuality(camera) {
+  const { qualityPanel, qualityChoice, resolution, player } = camera;
+  const video = player?.video;
+  const dims = camera.live && video?.videoWidth && video.videoHeight ? `${video.videoWidth}×${video.videoHeight}` : '';
+  if (resolution.textContent !== dims) resolution.textContent = dims;
+  resolution.hidden = !dims;
+  qualityChoice.hidden = !camera.features?.liveQuality || !(player ? camera.native : usesNative(camera)) || camera.catalogPending;
+  qualityPanel.hidden = !dims && qualityChoice.hidden;
+}
+
+function requestedLiveQuality(camera) {
+  if (!camera.features?.liveQuality) return;
+  if (camera.qualityChoice.value !== 'auto') return camera.qualityChoice.value;
+  const width = camera.layer.clientWidth * Math.min(2, window.devicePixelRatio || 1);
+  return width > 0 && width <= 520 && !focusId && !fullscreenId ? 'low' : 'high';
+}
+
 function updateTile(camera) {
   camera.recording?.render();
   const { card, buttons, name, wanted, player, live } = camera;
+  const power = cameraPower.get(camera.features?.group);
+  const off = power?.on === false || (!power && camera.features?.poweredOff === true);
+  buttons.power.hidden = Boolean(mount || !canUseNativeActions(camera) || !camera.features?.power);
+  buttons.power.disabled = Boolean(power?.busy);
+  buttons.power.toggleAttribute('data-off', off);
+  label(buttons.power, power?.busy ? 'בודק מצב הפעלה…' : off ? 'הפעל מצלמה' : 'מצב הפעלת מצלמה', name);
   const choice = engineChoice(camera);
   const pausedLens = alternateLens(camera);
   const groupBlocked = choice.reason === 'groupGo2rtc';
@@ -271,14 +295,14 @@ function updateTile(camera) {
     camera.zoomEnabled = expanded;
     camera.layer.parentElement.classList.toggle('zoom-enabled', expanded);
   }
-  const state = error ? 'error' : live ? 'live' : groupBlocked || pausedLens ? 'idle'
+  const state = off ? 'off' : error ? 'error' : live ? 'live' : groupBlocked || pausedLens ? 'idle'
     : player || camera.retryTimer || camera.locating ? 'loading' : wanted ? 'waiting' : 'idle';
   const stateLabels = {
     error: 'החיבור נקטע', live: 'בשידור חי', loading: 'מתחבר…', waiting: 'ממתין להתחברות', idle: 'מושהה',
   };
   card.dataset.state = state;
   card.dataset.size = preferences.large.has(camera.layoutId) ? 'large' : 'regular';
-  const status = camera.locating?.checkingNetwork ? 'בודק חיבור רשת…' : camera.locating ? 'בודק כתובת מצלמה…'
+  const status = off ? 'המצלמה כבויה' : power?.busy ? 'בודק מצב הפעלה…' : camera.locating?.checkingNetwork ? 'בודק חיבור רשת…' : camera.locating ? 'בודק כתובת מצלמה…'
     : isArchived(camera) && wanted ? 'מושהה לצפייה בהקלטות'
     : groupBlocked ? engineIssue(choice) : pausedLens ? 'בחרו בעדשה זו כדי לעבור אליה' : isSuspended(camera) && wanted ? 'מושהה זמנית'
     : camera.autoplayBlocked ? 'לחצו לנגן כדי להתחיל צפייה' : camera.stalled ? 'ממתין לחידוש הווידאו…' : error || stateLabels[state];
@@ -296,7 +320,7 @@ function updateTile(camera) {
   const disabled = !canUseNativeActions(camera) || !camera.native || !live;
   for (const direction of camera.pad.querySelectorAll('button')) direction.disabled = disabled;
   const playing = camera.catalogPending ? wanted : wanted && !camera.autoplayBlocked && !pausedLens && !groupBlocked;
-  buttons.play.disabled = camera.catalogPending ? !wanted : groupBlocked;
+  buttons.play.disabled = off || !!power?.busy || (camera.catalogPending ? !wanted : groupBlocked);
   buttons.edit.disabled = camera.catalogPending;
   buttons.fullscreen.disabled = camera.catalogPending && !player && fullscreenId !== camera.id && focusId !== camera.id;
   icon(buttons.play, playing ? 'pause' : 'play');
@@ -327,6 +351,7 @@ function updateTile(camera) {
   label(buttons.fullscreen, enlarged ? 'צא ממסך מלא' : 'מסך מלא', name);
   icon(buttons.fullscreen, enlarged ? 'contract-diagonal' : 'expand-diagonal');
   camera.review?.updateLive();
+  updateQuality(camera);
   if (player?.video) {
     player.video.muted = !hasSound;
     player.video.volume = camera.archiveVolume ?? preferences.volume / 100;
@@ -367,9 +392,62 @@ function isDisplayed(camera) {
 }
 
 function canStartPlayback(camera) {
+  const power = cameraPower.get(camera.features?.group);
+  if (power?.busy || power?.on === false || !power && camera.features?.poweredOff === true) return false;
   return camera.wanted && !camera.recoveryBlocked && !camera.retryTimer && !camera.locating &&
     !isArchived(camera) && !isSuspended(camera) && !alternateLens(camera) && pageActive &&
     isPlaybackContextActive(camera) && engineChoice(camera).available;
+}
+
+async function toggleCameraPower(camera) {
+  const group = camera.features?.group;
+  if (mount || !group || !canUseNativeActions(camera) || !camera.features?.power || cameraPower.get(group)?.busy) return;
+  const peers = () => [...devices.values()].filter(item => item.features?.group === group);
+  const paint = () => { for (const item of peers()) updateTile(item); };
+  const state = cameraPower.get(group) ?? {};
+  const endpoint = '/api/devices/' + camera.id + '/power';
+  const read = async () => (await checked(fetch(endpoint, { signal: AbortSignal.timeout(22000) }))).json();
+  const ask = async (on, expected) => (await checked(fetch(endpoint, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'power' }, body: JSON.stringify({ on, expected }),
+    signal: AbortSignal.timeout(26000) }))).json();
+  state.busy = true;
+  cameraPower.set(group, state);
+  paint();
+  let changing = false;
+  try {
+    const observed = await read();
+    state.on = observed.on;
+    const on = !observed.on;
+    const name = camera.name;
+    const prompt = on ? 'להפעיל את ' + name + '?' : 'לכבות את ' + name + '? הכיבוי יפסיק שידור והקלטה במצלמה.';
+    if (!window.confirm(prompt)) return;
+    changing = true;
+    if (!on) {
+      if (cardReview?.camera.features?.group === group) closeCardReview();
+      for (const item of peers()) {
+        archive.closeCamera(item);
+        await item.recording.stop();
+        setWanted(item, false);
+      }
+      reconcile();
+    }
+    try { state.on = (await ask(on, observed.on)).on; }
+    catch (error) {
+      if (error.code !== 'cameraInUse') throw error;
+      await new Promise(resolve => setTimeout(resolve, 850));
+      state.on = (await ask(on, observed.on)).on;
+    }
+  } catch (error) {
+    if (changing) {
+      try { state.on = (await read()).on; }
+      catch { state.on = undefined; }
+    }
+    reportCatalogIssue(error.message);
+  } finally {
+    state.busy = false;
+    paint();
+    reconcile();
+  }
 }
 
 function updatePlaybackTimer(camera) {
@@ -706,8 +784,10 @@ async function mountPlayback(camera) {
       queueMs: queuedAt === undefined ? null : Math.round(startedAt - queuedAt),
       attempts: (previous?.attempts ?? 0) + 1, firstFrameMs: null, freezeCount: 0, freezeMs: 0, stalledSince: null,
       watchMs: 0, playingSince: null, stalledMedia: null, reason: null };
+    const quality = native ? requestedLiveQuality(camera) : undefined;
     const url = mount + '/stream?id=' + camera.id + '&tab=' + liveTab + (native
-      ? '&engine=xiaomi&view=' + camera.owner + (ticket ? '&control=' + ticket : '') + (dual ? '&dual=1' : '')
+      ? '&engine=xiaomi&view=' + camera.owner + (ticket ? '&control=' + ticket : '') + (dual ? '&dual=1' : '') +
+        (quality ? '&quality=' + quality : '')
       : !mount && Mse && camera.features?.go2rtcRecording ? '&view=' + camera.owner : '');
     const recover = failure => recoverPlayback(camera, player, failure);
     const player = camera.player = Mse
@@ -728,6 +808,7 @@ async function mountPlayback(camera) {
       player.src = url;
     }
     const { video } = player;
+    video.addEventListener('resize', () => { if (camera.player === player) updateQuality(camera); });
     video.setAttribute('aria-label', camera.name);
     const whenStalled = lastFrame => {
       if (camera.player !== player || !camera.live) return;
@@ -1279,9 +1360,20 @@ function buildCard(id, name, layoutId, presentation) {
     layer: card.querySelector('.video-layer'),
     status: card.querySelector('.status-text'),
     engineLabel: card.querySelector('.engine-label'),
+    qualityPanel: card.querySelector('.tile-quality'),
+    qualityChoice: card.querySelector('.tile-quality-choice'),
+    resolution: card.querySelector('.tile-resolution'),
     buttons: Object.fromEntries(Array.from(card.querySelectorAll('[data-action]'), button => [button.dataset.action, button])),
   };
   card.dataset.id = id;
+  try {
+    const savedQuality = localStorage.getItem('camera-hub.quality.' + layoutId);
+    if (savedQuality === 'high' || savedQuality === 'low') camera.qualityChoice.value = savedQuality;
+  } catch { /* Storage is optional. */ }
+  camera.qualityChoice.addEventListener('change', () => {
+    try { localStorage.setItem('camera-hub.quality.' + camera.layoutId, camera.qualityChoice.value); }
+    catch { /* The choice is still available in this view. */ }
+  });
   camera.talk = bindLiveTalk(camera, card.querySelector('.talk-status'), listening => {
     if (listening) {
       if (talkSoundId !== id) devices.get(talkSoundId)?.talk.stop();
@@ -1392,6 +1484,7 @@ function buildCard(id, name, layoutId, presentation) {
     void requestFocus(id);
   });
   buttons.fullscreen.addEventListener('click', () => void toggleFullscreen(camera));
+  buttons.power.addEventListener('click', () => void toggleCameraPower(camera));
   camera.cancelMove = bindMove(camera, () => canUseNativeActions(camera));
   buttons.archive.addEventListener('click', () => {
     if (!canUseNativeActions(camera)) return;
@@ -1510,6 +1603,9 @@ function applyCatalogRows(cameras, sources, preview = false) {
     if (inventoryAvailable) {
       if (cardReview?.camera === camera && (!features?.recordings || camera.features?.group !== features.group)) closeCardReview();
       camera.features = features;
+      if (features?.power && typeof features.poweredOff === 'boolean' && !cameraPower.get(features.group)?.busy) {
+        cameraPower.set(features.group, { on: !features.poweredOff });
+      }
     }
     camera.buttons.archive.hidden = !inventoryAvailable || !camera.features?.recordings;
     camera.card.querySelector('.archive-timeline-trigger').hidden = camera.buttons.archive.hidden;
@@ -1660,7 +1756,9 @@ async function warmCatalogue() {
   const occupiedGroups = new Set(cameras.filter(camera => camera.wanted || camera.player).map(camera => camera.features?.group).filter(Boolean));
   const candidates = [];
   for (const camera of cameras) {
-    if (!isDisplayed(camera) || !canUseNativeActions(camera) || camera.features?.addressStatus !== 'ready' || isArchived(camera)) continue;
+    const power = cameraPower.get(camera.features?.group);
+    if (power?.busy || power?.on === false || !isDisplayed(camera) || !canUseNativeActions(camera) ||
+        camera.features?.addressStatus !== 'ready' || isArchived(camera)) continue;
     const live = camera.features.catalogLiveTrial && camera.native && !camera.sharedNative && camera.live &&
       camera.catalogUnsupportedPlayer !== camera.player;
     const idle = camera.features.catalogWarmup && !camera.wanted && !camera.player && !occupiedGroups.has(camera.features.group);

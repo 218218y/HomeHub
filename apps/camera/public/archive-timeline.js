@@ -27,7 +27,7 @@ export function localSeconds(day, clockTime) {
   return localInstants(day, clockTime)[0];
 }
 
-function dayBounds(day) {
+export function dayBounds(day) {
   const next = new Date(Date.parse(day + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
   return [localSeconds(day, '00:00:00'), localSeconds(next, '00:00:00')];
 }

@@ -204,9 +204,16 @@ export function LiveWorkspace() {
       <div className="tile-screen">
         <div className="video-layer"></div>
         <h2 className="tile-name"><button type="button" data-action="edit" aria-haspopup="dialog" dir="auto" /></h2>
+        <div className="tile-quality" data-no-reorder hidden>
+          <output className="tile-resolution" dir="ltr" aria-label="רזולוציית הווידאו המדווחת" hidden />
+          <select className="tile-quality-choice" aria-label="איכות בחיבור הבא" title="איכות בחיבור הבא" hidden>
+            <option value="auto">אוטומטי</option><option value="low">חסכונית</option><option value="high">גבוהה</option>
+          </select>
+        </div>
         <div className="tile-corners tile-controls" role="group" aria-label="גודל תצוגה">
           <button type="button" className="tile-button action-fullscreen" data-action="fullscreen"><svg aria-hidden="true"><use href="/assets/icons.svg#expand-diagonal" /></svg></button>
           <button type="button" className="tile-button action-size" data-action="size"><svg aria-hidden="true"><use href="/assets/icons.svg#widen" /></svg></button>
+          <button type="button" className="tile-button action-power" data-action="power" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#power" /></svg></button>
         </div>
         <div className="order-actions" role="group" aria-label="סידור מצלמה">
           <button type="button" className="tile-button" data-action="previous"><svg aria-hidden="true"><use href="/assets/icons.svg#up" /></svg></button>

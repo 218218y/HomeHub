@@ -24,6 +24,7 @@ PATCHES = (
     ("xiaomi-opus-speaker.patch", ("miss/client.go", "miss/cs2/conn.go", "stream/stream.go")),
     ("xiaomi-miot-property-context.patch", ("cloud/api.go",)),
     ("xiaomi-catalogue-only-session.patch", ("stream/stream.go",)),
+    ("xiaomi-camera-event-metadata.patch", ()),
 )
 
 

@@ -26,8 +26,20 @@ type powerProperties interface {
 
 var errPowerUnverified = errors.New("camera power was not verified")
 
+// Each of these models assigns the camera-wide switch to camera-control 2.1.
+// Recording mode at 2.7 is diagnostic only. Its enum differs by model.
+func supportsPower(model, lens string) bool {
+	switch model {
+	case "isa.camera.hlc7", "isa.camera.hlc9a", "chuangmi.camera.046c04", "chuangmi.camera.061a03", "mxiang.camera.c301", "mxiang.camera.moc006":
+		return lens == "" || lens == "0"
+	case "mxiang.camera.c500os":
+		return lens == "" || lens == "0" || lens == "1"
+	}
+	return false
+}
+
 func validPowerLab(req request) bool {
-	return req.Model == "isa.camera.hlc7" && (req.Lens == "" || req.Lens == "0") && req.DID != "" &&
+	return supportsPower(req.Model, req.Lens) && req.DID != "" &&
 		!req.Review && !req.Talk && !req.Single && req.Connect == "" && req.Direction == "" && req.PowerLab != nil &&
 		(req.PowerLab.On == nil) == (req.PowerLab.Expected == nil)
 }
@@ -91,7 +103,7 @@ func runPowerLab(ctx context.Context, account powerProperties, did string, optio
 	if state.On == *options.On {
 		return state, nil
 	}
-	if options.Expected == nil || state.On != *options.Expected || (!*options.On && state.Recording == nil) {
+	if options.Expected == nil || state.On != *options.Expected {
 		return state, errPowerUnverified
 	}
 	writeCtx, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)

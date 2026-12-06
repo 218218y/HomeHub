@@ -87,6 +87,10 @@ func serveSharedLive(ctx context.Context, pool *stream.SharedPool, key, openingL
 					send('J', cmd.ID, "")
 				}
 			case "attach":
+				if cmd.LiveQuality != "" && cmd.LiveQuality != "low" && cmd.LiveQuality != "high" {
+					send('E', cmd.ID, "invalidRequest")
+					continue
+				}
 				if lane != nil {
 					send('E', cmd.ID, "cameraInUse")
 					continue
@@ -96,6 +100,7 @@ func serveSharedLive(ctx context.Context, pool *stream.SharedPool, key, openingL
 					session, initial = initial, nil
 				} else {
 					config.Channel = cmd.Lens
+					config.Quality = requestedProfile(config.Model, cmd.LiveQuality)
 					attach, finish := context.WithTimeout(ctx, 6*time.Second)
 					attached, reused, err := pool.AttachContext(attach, key, config)
 					finish()

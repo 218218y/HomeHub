@@ -381,14 +381,16 @@ server.on('upgrade', async (req, socket, head) => {
     const owner = url.searchParams.get('view');
     const ticket = url.searchParams.get('control');
     const dual = url.searchParams.get('dual');
+    const quality = url.searchParams.get('quality');
     if (url.searchParams.get('engine') !== 'xiaomi' || !/^[a-f0-9-]{36}$/.test(owner ?? '') ||
         (ticket !== null && !/^[a-f0-9]{48}$/.test(ticket)) ||
         (dual !== null && dual !== '1') ||
-        [...url.searchParams.keys()].some(name => !['id', 'engine', 'view', 'control', 'dual', 'tab'].includes(name) || url.searchParams.getAll(name).length !== 1)) {
+        (quality !== null && !['low', 'high'].includes(quality)) ||
+        [...url.searchParams.keys()].some(name => !['id', 'engine', 'view', 'control', 'dual', 'tab', 'quality'].includes(name) || url.searchParams.getAll(name).length !== 1)) {
       return rejectUpgrade(socket, '400 Bad Request');
     }
     await serveLiveSocket(socket, head, req.headers['sec-websocket-key'],
-      (signal, onLive) => deviceService.streamLive(id, owner, signal, onLive, ticket, dual === '1', tab));
+      (signal, onLive) => deviceService.streamLive(id, owner, signal, onLive, ticket, dual === '1', tab, quality ?? undefined));
     return;
   }
 

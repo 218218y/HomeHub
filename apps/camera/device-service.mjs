@@ -26,6 +26,11 @@ import { DeviceError, mediaQueueLimit, videoType } from './device-protocol.mts';
 const directions = new Set(['up', 'down', 'left', 'right']);
 const viewId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const groupKey = randomBytes(32);
+// These families stopped delivering media while off and recovered after ON.
+const qualifiedPowerModels = new Set(['isa.camera.hlc7', 'chuangmi.camera.046c04', 'mxiang.camera.c301', 'mxiang.camera.c500os']);
+const canSwitchPower = target => target?.power && !target.missing && qualifiedPowerModels.has(target.model);
+const liveQualityModels = new Set(['chuangmi.camera.046c04', 'mxiang.camera.c301', 'mxiang.camera.c500os', 'isa.camera.hlc9a']);
+const hasLiveQuality = target => liveQualityModels.has(target.model) && !target.missing;
 
 function channelAllowlist(value) {
   return value === undefined ? undefined : new Set(value.split(',').map(id => id.trim()).filter(id => /^[a-f0-9]{24}$/.test(id)));
@@ -92,6 +97,11 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
   const live = new Map();
   const controls = new Map();
   const shared = new Map();
+  const powerStates = new Map();
+  const powerReads = new Map();
+  const powerWrites = new Set();
+  const eventCache = new Map();
+  const eventJobs = new Map();
   function liveFor(did, configured) {
     for (const interests of live.values()) {
       if (interests.did === did || (!interests.did && configured.get(interests.name)?.did === did)) return true;
@@ -127,6 +137,88 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       { maxBytes: recordingBudget * 1024 * 1024 }) : undefined;
   const archives = archiveQueue();
   const files = archiveFiles(fileURLToPath(new URL('archive-cache/', dataDirectory)));
+
+  async function cameraEvents(target, revision, params, signal) {
+    if (!target?.recordings || target.missing || !revision) throw new DeviceError('unsupported', 404);
+    if ([...params].length !== 2 || !/^\d{13}$/.test(params.get('begin') ?? '') || !/^\d{13}$/.test(params.get('end') ?? '')) {
+      throw new DeviceError('invalidRequest', 400);
+    }
+    const beginMs = Number(params.get('begin'));
+    const endMs = Number(params.get('end'));
+    if (endMs <= beginMs || endMs - beginMs > 90000000 || endMs > Date.now() + 1000) throw new DeviceError('invalidRequest', 400);
+    const key = JSON.stringify([revision, target.group, beginMs, endMs]);
+    const existing = eventCache.get(key);
+    if (existing && Date.now() < existing.expires) return existing.data;
+    if (eventJobs.has(key) || eventJobs.size >= 2) throw new DeviceError('cameraBusy', 429);
+    eventJobs.set(key, true);
+    try {
+      const data = JSON.parse(await runTool(target, 'cameraEvents', { eventWindow: { beginMs, endMs } }, signal));
+      if (!Array.isArray(data.events) || data.events.length > 300 || typeof data.partial !== 'boolean' ||
+          data.events.some(event => !Number.isSafeInteger(event?.atMs) || event.atMs < beginMs || event.atMs >= endMs ||
+            !['person', 'motion', 'unknown'].includes(event.kind))) throw new DeviceError('cameraEventsUnavailable', 502);
+      const result = { partial: data.partial, scope: target.model === 'mxiang.camera.c500os' ? 'device' : 'lens',
+        events: data.events.map(({ atMs, kind }) => ({ atMs, kind })) };
+      eventCache.set(key, { data: result, expires: Date.now() + (data.partial ? 15000 : 120000) });
+      if (eventCache.size > 100) eventCache.delete(eventCache.keys().next().value);
+      return result;
+    } finally { eventJobs.delete(key); }
+  }
+
+  function assertPowered(target) {
+    if (powerWrites.has(target.group)) throw new DeviceError('cameraBusy', 409);
+    if (powerStates.get(target.group)?.on === false) throw new DeviceError('cameraOff', 409);
+  }
+
+  async function getPower(target, signal, options = {}) {
+    const result = JSON.parse(await runTool(target, 'cameraPower', { powerLab: options }, signal));
+    if (typeof result.on !== 'boolean') throw new DeviceError('powerUnverified', 502);
+    const verifiedAt = new Date().toISOString();
+    const state = { on: result.on, verifiedAt };
+    powerStates.set(target.group, state);
+    return state;
+  }
+
+  async function readPower(target, signal) {
+    if (powerWrites.has(target.group) || powerReads.has(target.group)) throw new DeviceError('cameraBusy', 409);
+    const saved = powerStates.get(target.group);
+    if (saved && Date.now() - Date.parse(saved.verifiedAt) < 5000) return saved;
+    if (powerReads.size >= 2) throw new DeviceError('cameraBusy', 429);
+    const operation = getPower(target, signal);
+    powerReads.set(target.group, operation);
+    try { return await operation; }
+    finally { powerReads.delete(target.group); }
+  }
+
+  async function changePower(target, configured, request, signal) {
+    if (powerWrites.has(target.group)) throw new DeviceError('cameraBusy', 409);
+    powerWrites.add(target.group);
+    try {
+      await powerReads.get(target.group)?.catch(() => {});
+      await idleReads.preempt(target.group);
+      signal.throwIfAborted();
+      if (!request.on) {
+        const current = busy.get(target.group);
+        if (current?.signal.aborted || sessions.get(target.group)?.closing || shared.get(target.group)?.stopping) {
+          await waitForNativeRelease(current, true, signal);
+        }
+        const occupied = () => busy.has(target.group) || controls.has(target.group) || archives.has(target.group) ||
+          addressProjection.has(target.group) || liveFor(target.did, configured);
+        if (occupied()) throw new DeviceError('cameraInUse', 409);
+        const streams = await readEngineStreams({ signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]) });
+        signal.throwIfAborted();
+        if (!streams) throw new DeviceError('engineUnavailable', 503);
+        if (occupied() || engineUsesCamera(target.did, configured, streams)) throw new DeviceError('cameraInUse', 409);
+      }
+      try {
+        const result = await getPower(target, signal, request);
+        if (result.on !== request.on) throw new DeviceError('powerUnverified', 502);
+        return result;
+      } catch (error) {
+        powerStates.delete(target.group);
+        throw error;
+      }
+    } finally { powerWrites.delete(target.group); }
+  }
 
   function liveRecordingAllowed(target, id) {
     return Boolean(recordings && target.direct && !target.missing && (recordingIds?.has(id) ?? true));
@@ -215,7 +307,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     }
   }
 
-  async function startSession(target, configured, id, owner, signal, review, onLive, onReady, { ticket, tab, revision, recordingSource } = {}) {
+  async function startSession(target, configured, id, owner, signal, review, onLive, onReady, { ticket, tab, revision, recordingSource, liveQuality } = {}) {
     await exclusive(target, signal, async trace => {
       await waitCamera(target.did, configured, signal, trace);
       signal.throwIfAborted();
@@ -231,7 +323,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         }
         return onLive(kind, bytes);
       } : onLive;
-      const session = bindDeviceSession(await startTool(target, 'session', { review, ...(talk && { talk }) }, signal),
+      const session = bindDeviceSession(await startTool(target, 'session', { review, liveQuality, ...(talk && { talk }) }, signal),
         { signal, review, onLive: observe });
       trace?.('nativeWorkerStarted');
       Object.assign(session, { id, owner, talk, tab, revision, recordingSource, catalogueSource });
@@ -251,6 +343,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
   }
 
   async function exclusive(target, signal, task, session, warming = false) {
+    assertPowered(target);
     if (!warming) void idleReads.preempt(target.group);
     const started = Date.now();
     const deadline = started + nativeReleaseMs;
@@ -272,6 +365,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       await Promise.race([other.released, delay(remaining, undefined, { signal, ref: false })]);
     }
     signal.throwIfAborted();
+    assertPowered(target);
     const reservation = controls.get(target.group);
     if (reservation || session?.ticket) {
       if (!reservation || reservation.ticket !== session?.ticket || reservation.owner !== session.owner ||
@@ -333,6 +427,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     const target = targetFor(source);
     let trace;
     if (target) {
+      assertPowered(target);
       void idleReads.preempt(target.group);
       if (controls.has(target.group)) return null;
       const native = busy.get(target.group);
@@ -354,6 +449,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     if (target && !addressProjection.has(target.group) && !await settleAddress(target, configured)) throw new DeviceError('addressRecoveryPending', 503);
     signal.throwIfAborted();
     if (target ? busy.has(target.group) || controls.has(target.group) : issue && (busy.size > 0 || controls.size > 0)) return null;
+    if (target) assertPowered(target);
     const lease = Symbol();
     live.set(lease, { name, did: target?.did, tab, close });
     const release = () => live.delete(lease);
@@ -379,6 +475,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
   }
 
   function prepareControl(target, configured, id, { tab, owner }) {
+    assertPowered(target);
     if (!viewId.test(tab ?? '') || !viewId.test(owner ?? '')) throw new DeviceError('invalidRequest', 400);
     if (busy.has(target.group)) throw new DeviceError('cameraInUse', 409);
     const previous = controls.get(target.group);
@@ -437,7 +534,8 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       pair.some(([, item]) => item.lens === '1');
   }
 
-  async function sharedStream(target, configured, owner, tab, signal, onLive) {
+  async function sharedStream(target, configured, owner, tab, signal, onLive, liveQuality) {
+    assertPowered(target);
     await idleReads.preempt(target.group);
     signal.throwIfAborted();
     let group = shared.get(target.group);
@@ -448,12 +546,13 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     }
     if (group && group.physicalHost !== (target.connect || target.host)) throw new DeviceError('cameraInUse', 409);
     if (!group) {
+      assertPowered(target);
       if (busy.has(target.group) || controls.has(target.group)) throw new DeviceError('cameraInUse', 409);
       const { promise: released, resolve } = Promise.withResolvers();
       busy.set(target.group, { signal: new AbortController().signal, released });
       group = createSharedLive(async ownerSignal => {
         await waitCamera(target.did, configured, ownerSignal);
-        return startTool(target, 'sharedLive', {}, ownerSignal);
+        return startTool(target, 'sharedLive', { liveQuality }, ownerSignal);
       }, () => {
         shared.delete(target.group);
         busy.delete(target.group);
@@ -462,7 +561,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       group.physicalHost = target.connect || target.host;
       shared.set(target.group, group);
     }
-    return group.watch(target, owner, signal, onLive, tab);
+    return group.watch(target, owner, signal, onLive, tab, liveQuality);
   }
 
   async function prepareTarget(target, configured) {
@@ -614,6 +713,9 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       const id = cameraId(name);
       const addressStatus = !pending ? 'unknown' : pending[addressKey(target)] ? 'recovering' : 'ready';
       return [name, { id, group, recordings, move, direct, locate: singleSource === true, addressStatus,
+        ...(canSwitchPower(target) && { power: true, ...(powerStates.has(group) && { poweredOff: !powerStates.get(group).on }) }),
+        ...(recordings && !target.missing && { eventMetadata: true }),
+        ...(hasLiveQuality(target) && { liveQuality: true }),
         ...(catalogWarmupAllowed(target, id) && { catalogWarmup: true }),
         ...(liveCatalogAllowed(target, id) && { catalogLiveTrial: true }),
         ...(liveRecordingAllowed(target, id) && { liveRecording: true }),
@@ -700,7 +802,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
 
   async function handle(req, res, url) {
     if (await handleRecording(req, res, url)) return true;
-    const handler = url.pathname.match(/^\/api\/(?:device-capabilities|devices\/([a-f0-9]{24})\/(step|archive|session|locate|control|talk|catalog-warmup|catalog-live)(?:\/(\d{1,10}))?)$/);
+    const handler = url.pathname.match(/^\/api\/(?:device-capabilities|devices\/([a-f0-9]{24})\/(step|archive|session|locate|control|talk|power|events|catalog-warmup|catalog-live)(?:\/(\d{1,10}))?)$/);
     if (!handler) return false;
     const abort = new AbortController();
     res.once('close', () => abort.abort());
@@ -725,7 +827,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       }
       if (longNative && (action !== 'archive' || startText === undefined || download || req.method !== 'GET' ||
           !nativeWindowAuthorized(nativeToken))) throw new DeviceError('unsupported', 403);
-      if (['step', 'locate', 'control', 'talk', 'catalog-warmup', 'catalog-live'].includes(action)) {
+      if (['step', 'locate', 'control', 'talk', 'catalog-warmup', 'catalog-live'].includes(action) || action === 'power' && req.method === 'POST') {
         if (req.method !== 'POST' || req.headers.origin !== origin ||
             req.headers['x-camera-action'] !== action) throw new DeviceError('invalidRequest', 403);
       } else if (prepare) {
@@ -752,6 +854,23 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       if (issue === 'unverifiedBuild') throw new DeviceError(issue, 503);
       const name = [...configured.keys()].find(name => cameraId(name) === id);
       const target = targetFor(configured.get(name));
+      if (action === 'events') {
+        if (req.method !== 'GET' || startText !== undefined) throw new DeviceError('invalidRequest', 400);
+        json(await cameraEvents(target, revision, url.searchParams, abort.signal));
+        return true;
+      }
+      if (action === 'power') {
+        if (!canSwitchPower(target)) throw new DeviceError('unsupported', 404);
+        if (startText !== undefined || url.search) throw new DeviceError('invalidRequest', 400);
+        if (req.method === 'GET') json(await readPower(target, abort.signal));
+        else if (req.method === 'POST') {
+          const request = await input(req);
+          if (!request || Object.keys(request).length !== 2 || typeof request.on !== 'boolean' ||
+              typeof request.expected !== 'boolean') throw new DeviceError('invalidRequest', 400);
+          json(await changePower(target, configured, request, abort.signal));
+        } else throw new DeviceError('invalidRequest', 405);
+        return true;
+      }
       if (action === 'catalog-live') {
         if (!target || startText !== undefined || url.search) throw new DeviceError('invalidRequest', 400);
         const { view, tab } = await input(req) ?? {};
@@ -1175,7 +1294,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     return attachRecordingSource(id, view, tab, signal, revision);
   }
 
-  async function streamLive(id, owner, signal, onLive, ticket, dual, tab) {
+  async function streamLive(id, owner, signal, onLive, ticket, dual, tab, liveQuality) {
     let recording;
     try {
       const { sources: configured, issue, revision } = await cameraInventory();
@@ -1183,6 +1302,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       const name = [...configured.keys()].find(name => cameraId(name) === id);
       const target = targetFor(configured.get(name));
       if (!target?.direct) throw new DeviceError('unsupported', 404);
+      if (liveQuality && !hasLiveQuality(target)) throw new DeviceError('unsupported', 404);
       await prepareTarget(target, configured);
       signal.throwIfAborted();
       let display = onLive;
@@ -1196,8 +1316,9 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       }
       if (dual) {
         if (ticket || !sharedPair(configured, target)) throw new DeviceError('unsupported', 404);
-        await sharedStream(target, configured, owner, tab, signal, display);
-      } else await startSession(target, configured, id, owner, signal, false, display, undefined, { ticket, tab, revision, recordingSource: recording?.source });
+        await sharedStream(target, configured, owner, tab, signal, display, liveQuality);
+      } else await startSession(target, configured, id, owner, signal, false, display, undefined,
+        { ticket, tab, revision, recordingSource: recording?.source, liveQuality });
     } catch (error) {
       rememberError(error, signal);
       throw error;

@@ -26,16 +26,18 @@ test('shared playback attaches each lens, fences reattachments and drains the wo
   const group = createSharedLive(async () => ({ worker, done: ended.promise }), () => closes++);
   const a = new AbortController(), b = new AbortController(), c = new AbortController();
   const frames = [[], [], []];
-  const open = (lens, owner, signal, index, tab) =>
-    group.watch({ lens }, owner, signal, (kind, bytes) => frames[index].push(bytes.toString()), tab);
-  const first = open('0', 'a', a.signal, 0, 'tab-a');
+  const open = (lens, owner, signal, index, tab, quality) =>
+    group.watch({ lens }, owner, signal, (kind, bytes) => frames[index].push(bytes.toString()), tab, quality);
+  const first = open('0', 'a', a.signal, 0, 'tab-a', 'high');
   packet(worker.stdout, 'J', 0, '1');
   await setImmediate();
   assert.equal(group.ownedByTab('tab-a'), true);
-  const second = open('1', 'b', b.signal, 1, 'tab-b');
+  const second = open('1', 'b', b.signal, 1, 'tab-b', 'low');
   await setImmediate();
   assert.deepEqual(commands.map(({ operation, lens }) => [operation, lens]), [['attach', '0'], ['attach', '1']]);
   const [left, right] = commands;
+  assert.equal(left.liveQuality, 'high');
+  assert.equal(right.liveQuality, 'low');
   packet(worker.stdout, 'F', left.id, 'left');
   packet(worker.stdout, 'M', left.id, '0000ftyp');
   packet(worker.stdout, 'F', right.id, 'right');

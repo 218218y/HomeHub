@@ -71,8 +71,10 @@ async function startFixture() {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/api/cameras', route => route.fulfill({ json: {
-      inventoryAvailable: true, cameras: ids.map((id, i) => ({ id, name: 'מצלמה ' + (i + 1), features: { recordings: true } })),
+      inventoryAvailable: true, cameras: ids.map((id, i) => ({ id, name: 'מצלמה ' + (i + 1), features: { recordings: true, eventMetadata: i === 0 } })),
     } }));
+    await page.route('**/events?*', route => route.fulfill({ json: { scope: 'lens', partial: false,
+      events: [{ atMs: lookup * 1000, kind: 'person' }, { atMs: (lookup + 100) * 1000, kind: 'motion' }] } }));
     await page.route(url => url.pathname.endsWith('/archive') && !url.searchParams.has('at'), route =>
       route.fulfill({ json: { date: dates[0], days: dates, clips: [clip], timeZone: 'Asia/Jerusalem' } }));
     await page.route(/\/archive\?at=\d+/, route => {
@@ -115,6 +117,14 @@ async function startFixture() {
     assert.equal(await page.locator('.day-rail-header .day-rail-clock').textContent(), '10:12:30');
     assert.equal(await page.locator('.day-rail-footer, .day-rail-help').count(), 0);
     assert.match(await page.locator('#review-catalog-notice').textContent(), /רשימת הקלטות חלקית/);
+    const eventPanel = page.locator('.archive-person-events');
+    await eventPanel.locator('summary').click();
+    const person = eventPanel.getByRole('button', { name: /אדם/ });
+    const motion = eventPanel.getByRole('button', { name: /תנועה.*אין כיסוי/ });
+    await person.waitFor();
+    assert.equal(await person.isEnabled(), true);
+    assert.equal(await motion.isDisabled(), true);
+    await eventPanel.locator('summary').click();
     assert.equal(await page.locator('.review-video .archive-navigation-status').textContent(), '');
     assert.equal(await playbackButton.getAttribute('aria-label'), 'השהה');
     await playbackButton.click();

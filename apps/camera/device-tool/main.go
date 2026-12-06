@@ -38,6 +38,8 @@ type request struct {
 	Enrollment    *enrollmentInput   `json:"enrollment,omitempty"`
 	PowerLab      *powerLabOptions   `json:"powerLab,omitempty"`
 	QualityLab    *qualityLabOptions `json:"qualityLab,omitempty"`
+	EventWindow   *cameraEventWindow `json:"eventWindow,omitempty"`
+	LiveQuality   string             `json:"liveQuality,omitempty"`
 }
 
 type inventoryEntry struct {
@@ -52,6 +54,7 @@ type inventoryEntry struct {
 	Unprojected   bool   `json:"unprojected,omitempty"`
 	Missing       bool   `json:"missing,omitempty"`
 	SharedPeer    bool   `json:"sharedPeer,omitempty"`
+	Power         bool   `json:"power,omitempty"`
 }
 
 func supportsRecordings(model, lens string) bool {
@@ -137,7 +140,7 @@ func inventoryEntries(setup configprofile.Config, vault xiaomiVault) map[string]
 func cameraCapabilities(camera configprofile.Camera) inventoryEntry {
 	return inventoryEntry{Camera: camera, Direct: supportsNativeMedia(camera.Model, camera.Lens),
 		Recordings: supportsRecordings(camera.Model, camera.Lens), Move: supportsMove(camera.Model, camera.Lens),
-		Talk: supportsTalk(camera.Model, camera.Lens)}
+		Talk: supportsTalk(camera.Model, camera.Lens), Power: supportsPower(camera.Model, camera.Lens)}
 }
 
 func stop(code string) {
@@ -174,8 +177,10 @@ func requestContext(parent context.Context, req request) (context.Context, conte
 		limit = 53000
 	case "dualLab":
 		limit = 30000 + 4*req.DualWindowMS
-	case "powerLab":
+	case "powerLab", "cameraPower":
 		limit = 20000
+	case "cameraEvents":
+		limit = 14000
 	case "qualityLab":
 		limit = 25000 + req.QualityLab.WindowMS
 	case "xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh":
@@ -242,11 +247,12 @@ func main() {
 		return
 	}
 	if req.Enrollment != nil || !slices.Contains([]string{"catalog", "step", "session", "inventory", "locate", "archiveLab",
-		"dualLab", "powerLab", "qualityLab", "catalogOnlyLab", "sharedLive", "xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh", "xiaomiStatus", "xiaomiLogout"}, req.Operation) {
+		"dualLab", "powerLab", "cameraPower", "cameraEvents", "qualityLab", "catalogOnlyLab", "sharedLive", "xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh", "xiaomiStatus", "xiaomiLogout"}, req.Operation) {
 		stop("invalidRequest")
 	}
-	if req.Operation == "powerLab" {
-		if os.Getenv("CAMERA_POWER_LAB") != "1" || !validPowerLab(req) {
+	if req.Operation == "powerLab" || req.Operation == "cameraPower" {
+		if !validPowerLab(req) || (req.Operation == "cameraPower" && !req.Managed) ||
+			(req.Operation == "powerLab" && os.Getenv("CAMERA_POWER_LAB") != "1") {
 			stop("invalidRequest")
 		}
 	} else if req.PowerLab != nil {
@@ -261,6 +267,19 @@ func main() {
 	}
 	if req.Operation == "catalogOnlyLab" && (os.Getenv("CAMERA_CATALOG_ONLY_LAB") != "1" || req.Model != "isa.camera.hlc7" ||
 		(req.Lens != "" && req.Lens != "0") || req.Review || req.Talk || req.Single || req.Connect != "" || req.Direction != "") {
+		stop("invalidRequest")
+	}
+	if req.LiveQuality != "" && (!req.Managed || (req.Operation != "session" && req.Operation != "sharedLive") || req.Review ||
+		!supportsLiveQuality(req.Model) ||
+		(req.LiveQuality != "low" && req.LiveQuality != "high")) {
+		stop("invalidRequest")
+	}
+	if req.Operation == "cameraEvents" {
+		if !req.Managed || !supportsRecordings(req.Model, req.Lens) || !req.EventWindow.valid(time.Now()) ||
+			req.Review || req.Talk || req.Single || req.Connect != "" || req.Direction != "" {
+			stop("invalidRequest")
+		}
+	} else if req.EventWindow != nil {
 		stop("invalidRequest")
 	}
 	if req.Operation == "xiaomiLogout" {
@@ -372,13 +391,22 @@ func main() {
 	if err != nil {
 		stop(openingIssue(opening, nil, "profileSignIn"))
 	}
-	if req.Operation == "powerLab" {
+	if req.Operation == "powerLab" || req.Operation == "cameraPower" {
 		cancelCloud()
 		report, err := runPowerLab(opening, account, req.DID, *req.PowerLab)
 		if err != nil {
 			stop(openingIssue(opening, err, "powerUnverified"))
 		}
 		_ = json.NewEncoder(os.Stdout).Encode(report)
+		return
+	}
+	if req.Operation == "cameraEvents" {
+		cancelCloud()
+		result, err := readCameraEvents(opening, account, req.DID, req.Model, *req.EventWindow)
+		if err != nil {
+			stop(openingIssue(opening, err, "cameraEventsUnavailable"))
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(result)
 		return
 	}
 	if req.Operation == "locate" {
@@ -446,6 +474,9 @@ func main() {
 		// Match the native SD viewer on this firmware. TCP and a fixed video
 		// profile do not reliably open the transport used by the card.
 		p.Transport, p.Quality, p.Audio = "udp", "auto", true
+	}
+	if req.LiveQuality != "" {
+		p.Quality = requestedProfile(req.Model, req.LiveQuality)
 	}
 	if req.Operation == "archiveLab" {
 		p.Transport, p.Quality = req.ArchiveLab.Transport, "hd"
