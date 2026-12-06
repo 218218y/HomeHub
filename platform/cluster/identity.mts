@@ -1,10 +1,10 @@
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { createPrivateKey, createPublicKey, generateKeyPairSync, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { isUuid, jsonObject } from './control-plane.mts';
 
-function protect(operation: 'Protect' | 'Unprotect', input: Buffer): Buffer<ArrayBuffer> {
+async function protect(operation: 'Protect' | 'Unprotect', input: Buffer): Promise<Buffer<ArrayBuffer>> {
   if (process.platform !== 'win32' || !process.env.SystemRoot) throw new Error('Cluster identity requires Windows DPAPI');
   const powershell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const script = [
@@ -17,13 +17,23 @@ function protect(operation: 'Protect' | 'Unprotect', input: Buffer): Buffer<Arra
   ].join('; ');
   const encoded = Buffer.from(input.toString('base64'), 'ascii');
   try {
-    const output = execFileSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
-      input: encoded, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, timeout: 10000, maxBuffer: 16384,
+    const output = await new Promise<Buffer>((resolve, reject) => {
+      const child = execFile(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
+        encoding: 'buffer', windowsHide: true, timeout: 30000, maxBuffer: 16384,
+      }, (error, stdout, stderr) => {
+        stderr.fill(0);
+        if (error) {
+          stdout.fill(0);
+          reject(new Error(error.killed ? 'The Windows DPAPI helper timed out' : 'Windows DPAPI could not process the cluster identity'));
+        } else resolve(stdout);
+      });
+      child.stdin?.on('error', () => {
+        child.kill(); // The callback handles the failure without exposing input or process output.
+      });
+      child.stdin?.end(encoded);
     });
     try { return Buffer.from(output.toString('ascii'), 'base64'); }
     finally { output.fill(0); }
-  } catch {
-    throw new Error('Could not open or protect the cluster identity with Windows DPAPI');
   } finally {
     encoded.fill(0);
   }
@@ -49,7 +59,7 @@ export async function nodeIdentity(profile: string, binding: { origin: string; h
     const identity = Buffer.from(JSON.stringify({
       version: 1, origin: binding.origin, home: binding.home, nodeId: randomUUID(), key: key.toString('base64'),
     }));
-    try { ciphertext = protect('Protect', identity); }
+    try { ciphertext = await protect('Protect', identity); }
     finally { identity.fill(0); key.fill(0); }
     await fs.mkdir(folder, { recursive: true });
     const temporary = join(folder, `${randomUUID()}.tmp`);
@@ -68,7 +78,7 @@ export async function nodeIdentity(profile: string, binding: { origin: string; h
   }
 
   if (!ciphertext.length || ciphertext.length > 4096) throw new Error('Invalid cluster identity file');
-  const clear = protect('Unprotect', ciphertext);
+  const clear = await protect('Unprotect', ciphertext);
   try {
     const value = jsonObject(JSON.parse(clear.toString('utf8')));
     if (value.version !== 1 || value.origin !== binding.origin || value.home !== binding.home ||
