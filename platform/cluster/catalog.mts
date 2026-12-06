@@ -7,7 +7,7 @@ type Device = { id: string; revision: number; value: DeviceMetadata | null };
 type CatalogPage = { kind: 'snapshot' | 'delta'; cursor: number; items: Device[] };
 export type CatalogMutation = { mutationId: string; id: string; expectedRevision: number; value: DeviceMetadata | null };
 
-function label(value: unknown, allowEmpty = false): value is string {
+export function label(value: unknown, allowEmpty = false): value is string {
   return typeof value === 'string' && (allowEmpty || value.length > 0) && Array.from(value).length <= 80 &&
     value === value.replace(/^ +| +$/g, '') && !/[\u0000-\u001f\u007f-\u009f]/.test(value);
 }
@@ -20,7 +20,7 @@ export function deviceMetadata(input: unknown): DeviceMetadata {
   return { adapter, vendorRef, name, room };
 }
 
-function isCursor(value: unknown): value is number {
+export function isCursor(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 

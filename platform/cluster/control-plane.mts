@@ -1,4 +1,5 @@
-import type { CatalogMutation } from './catalog.mts';
+import type { Adapter, CatalogMutation } from './catalog.mts';
+import type { DefinitionMutation } from './definition-contract.mts';
 
 export const protocol = 1;
 
@@ -134,6 +135,16 @@ export class ControlPlane {
   mutateCatalog(mutation: CatalogMutation) {
     return this.#rpc('catalog_mutate', {
       p_mutation: mutation.mutationId, p_id: mutation.id, p_expected: mutation.expectedRevision, p_value: mutation.value,
+    }, true);
+  }
+
+  readDefinitions(adapter: Adapter, after: number | null) {
+    return this.#rpc('definitions_read', { p_adapter: adapter, p_after: after }, true);
+  }
+
+  mutateDefinitions(mutation: DefinitionMutation) {
+    return this.#rpc('definitions_mutate', {
+      p_adapter: mutation.adapter, p_mutation: mutation.mutationId, p_expected: mutation.expectedRevision, p_changes: mutation.changes,
     }, true);
   }
 }
