@@ -1,0 +1,118 @@
+export const protocol = 1;
+
+export const isUuid = (value: unknown): value is string => typeof value === 'string' &&
+  /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
+export const isPublicKey = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+
+export function projectOrigin(value: unknown): string {
+  if (typeof value !== 'string') throw new Error('Invalid cluster project URL');
+  const url = URL.parse(value);
+  if (url && value === url.origin && (
+    (url.protocol === 'https:' && url.port === '' && /^[a-z0-9]{20}\.supabase\.co$/.test(url.hostname)) ||
+    (url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port !== '')
+  )) return url.origin;
+  throw new Error('Invalid cluster project URL');
+}
+
+const jwtPattern = /^([\w-]+)\.([\w-]+)\.([\w-]+)$/;
+
+function clientKey(value: unknown): string {
+  if (typeof value === 'string' && value.length <= 4096) {
+    if (/^sb_publishable_[\w-]+$/.test(value)) return value;
+    const encoded = jwtPattern.exec(value)?.[2];
+    if (encoded && JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'))?.role === 'anon') return value;
+  }
+  throw new Error('A publishable or legacy anon key is required');
+}
+
+export function jsonObject(value: unknown): Record<string, unknown> {
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>;
+  throw new Error('Expected a cluster JSON object');
+}
+
+export type NodeKey = { nodeId: string; publicKey: string };
+export type PairingProof = NodeKey & { code: string };
+
+export function pairingProof(value: unknown): PairingProof {
+  const { nodeId, publicKey, code } = jsonObject(value);
+  if (!isUuid(nodeId) || !isPublicKey(publicKey) || !isUuid(code)) throw new Error('Invalid cluster pairing proof');
+  return { nodeId, publicKey, code };
+}
+
+async function boundedJson(response: Response): Promise<unknown> {
+  if (!response.body) throw new Error('Missing cluster response');
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.byteLength;
+    if (size > 128 * 1024) throw new Error('Cluster response exceeded its size limit');
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+export class ControlPlane {
+  readonly origin: string;
+  readonly home: string;
+  #headers: Headers;
+
+  constructor(config: unknown) {
+    const { origin, home, publishableKey, accessToken } = jsonObject(config);
+    this.origin = projectOrigin(origin);
+    if (!isUuid(home)) throw new Error('Invalid cluster home ID');
+    this.home = home;
+    if (typeof accessToken !== 'string' || accessToken.length > 8192 || !jwtPattern.test(accessToken)) {
+      throw new Error('A Supabase Auth access token is required');
+    }
+    this.#headers = new Headers({
+      apikey: clientKey(publishableKey), authorization: `Bearer ${accessToken}`, 'content-type': 'application/json',
+    });
+  }
+
+  async #rpc(name: string, parameters: Record<string, unknown>, expectJson = false): Promise<unknown> {
+    const response = await fetch(`${this.origin}/rest/v1/rpc/homehub_${name}`, {
+      method: 'POST', headers: this.#headers, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
+      body: JSON.stringify({ p_home: this.home, p_protocol: protocol, ...parameters }),
+    });
+    if (response.ok && expectJson) return boundedJson(response);
+    await response.body?.cancel();
+    if (!response.ok) throw new Error(`Cluster RPC failed (${response.status})`);
+  }
+
+  async pair(proof: PairingProof) {
+    await this.#rpc('request_pairing', { p_node: proof.nodeId, p_key: proof.publicKey, p_code: proof.code });
+  }
+
+  async approve(proof: PairingProof) {
+    await this.#rpc('approve_node', { p_node: proof.nodeId, p_key: proof.publicKey, p_code: proof.code });
+  }
+
+  async revoke(nodeId: string) {
+    if (!isUuid(nodeId)) throw new Error('Invalid cluster node ID');
+    await this.#rpc('revoke_node', { p_node: nodeId });
+  }
+
+  async contact(nodeId: string) {
+    if (!isUuid(nodeId)) throw new Error('Invalid cluster node ID');
+    const receipt = jsonObject(await this.#rpc('contact', { p_node: nodeId }, true));
+    if (receipt.nodeId !== nodeId || receipt.protocol !== protocol ||
+        typeof receipt.lastSeen !== 'string' || !Number.isFinite(Date.parse(receipt.lastSeen))) {
+      throw new Error('Invalid cluster contact receipt');
+    }
+    return { nodeId, lastSeen: receipt.lastSeen, protocol };
+  }
+
+  async listNodes() {
+    const rows = await this.#rpc('list_nodes', {}, true);
+    if (!Array.isArray(rows)) throw new Error('Invalid cluster node list');
+    return rows.map((row: unknown) => {
+      const { nodeId, publicKey, lastSeen, state } = jsonObject(row);
+      if (!isUuid(nodeId) || !isPublicKey(publicKey) || !(lastSeen === null ||
+        (typeof lastSeen === 'string' && Number.isFinite(Date.parse(lastSeen)))) ||
+        (state !== 'pending' && state !== 'expired' && state !== 'approved' && state !== 'revoked')) {
+        throw new Error('Invalid cluster node record');
+      }
+      return { nodeId, publicKey, lastSeen, state };
+    });
+  }
+}
