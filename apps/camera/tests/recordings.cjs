@@ -142,6 +142,7 @@ async function startFixture() {
     await personMarkers.nth(1).waitFor();
     assert.equal(await personMarkers.count(), 2);
     assert.equal(await personMarkers.first().evaluate(mark => getComputedStyle(mark).backgroundColor), 'rgb(100, 214, 250)');
+    assert.equal(await personMarkers.first().evaluate(mark => mark.offsetHeight === mark.parentElement.offsetHeight), true);
     assert.equal(await previousPerson.isDisabled(), true);
     assert.equal(await nextPerson.isEnabled(), true);
     assert.equal(await page.locator('.review-video .archive-navigation-status').textContent(), '');
@@ -938,6 +939,12 @@ async function exerciseContinuous(browser) {
       throw error;
     });
     assert.equal(await tile.locator('.camera-archive-mode').textContent(), 'הקלטות');
+    assert.equal(await tile.locator('.recording-speed').evaluate(control => {
+      const audio = control.parentElement.querySelector('.recording-audio');
+      const speedBox = control.getBoundingClientRect();
+      const audioBox = audio.getBoundingClientRect();
+      return speedBox.bottom <= audioBox.top && speedBox.left === audioBox.left && speedBox.width === audioBox.width;
+    }), true);
     await screenshot('camera-archive-fullscreen');
     assert.equal(await tile.locator('.archive-export, .archive-download').count(), 0);
     assert.equal(await tile.evaluate(card => card.classList.contains('viewer-fullscreen')), true);

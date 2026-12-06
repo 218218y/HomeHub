@@ -423,7 +423,7 @@
 }
 @supports (appearance: base-select) {
   .recording-speed, .recording-speed::picker(select) { appearance: base-select; }
-  .recording-speed { justify-content: center; }
+  .recording-speed { align-items: center; justify-content: center; line-height: 1; }
   .recording-speed::picker-icon { display: none; }
   .recording-speed::picker(select) {
     inset: auto; bottom: calc(anchor(top) + 8px); left: anchor(left);

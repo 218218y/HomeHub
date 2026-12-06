@@ -747,19 +747,28 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
   async function capabilities(configured) {
     await powerJournal.load();
     const pending = await recovery.load().catch(() => null);
-    return new Map([...configured].map(([name, source]) => {
-      const target = targetFor(source);
+    const targets = [...configured].map(([name, source]) => [name, targetFor(source)]);
+    const blocked = new Map();
+    for (const [, target] of targets) {
+      if (!canSwitchPower(target)) continue;
+      const key = cameraPowerKey(target);
+      if (powerJournal.get(key) && !powerWrites.has(target.group) && !powerReads.has(target.group)) blocked.set(key, target);
+    }
+    const availableReads = Math.max(0, 2 - powerReads.size);
+    const due = [...blocked].filter(([key]) => (powerRetry.get(key) ?? 0) <= Date.now())
+      .sort(([left], [right]) => (powerRetry.get(left) ?? 0) - (powerRetry.get(right) ?? 0)).slice(0, availableReads);
+    for (const [key, target] of due) {
+      powerRetry.set(key, Date.now() + 30000);
+      if (powerRetry.size > 128) powerRetry.delete(powerRetry.keys().next().value);
+      void readPower(target, AbortSignal.timeout(10000)).catch(() => {});
+    }
+    return new Map(targets.map(([name, target]) => {
       const { group, recordings, move, direct, singleSource } = target;
       const id = cameraId(name);
       const power = canSwitchPower(target);
       const key = power && cameraPowerKey(target);
       const saved = key && powerJournal.get(key);
       const observed = key && powerStates.get(key);
-      if (saved && (powerRetry.get(key) ?? 0) <= Date.now() && powerReads.size < 2) {
-        powerRetry.set(key, Date.now() + 30000);
-        if (powerRetry.size > 128) powerRetry.delete(powerRetry.keys().next().value);
-        void readPower(target, AbortSignal.timeout(10000)).catch(() => {});
-      }
       const addressStatus = !pending ? 'unknown' : pending[addressKey(target)] ? 'recovering' : 'ready';
       return [name, { id, group, recordings, move, direct, locate: singleSource === true, addressStatus,
         ...(power && { power: true, powerPending: saved === 'verify',

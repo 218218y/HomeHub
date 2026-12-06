@@ -17,6 +17,7 @@ export function archiveController(workspace, {
   const status = element('.archive-navigation-status');
   const gap = element('.archive-gap-next');
   const eventPanel = element('.archive-person-events');
+  const eventSummary = eventPanel?.querySelector('summary');
   const eventList = eventPanel?.querySelector('ul');
   const eventNotice = eventPanel?.querySelector('.archive-events-notice');
   const screen = element('.archive-screen');
@@ -176,6 +177,7 @@ export function archiveController(workspace, {
     if (!eventResult) {
       rail.setPersonEvents([]);
       eventNotice.textContent = eventError ?? 'סימוני Xiaomi נטענים כשהציר פתוח.';
+      eventSummary.title = eventNotice.textContent;
       return;
     }
     const entries = eventResult.events.map(event => {
@@ -187,6 +189,7 @@ export function archiveController(workspace, {
     const source = entries.length ? 'סיווג מענן Xiaomi' : 'ענן Xiaomi לא החזיר סימוני אירועים.';
     eventNotice.textContent = [source, eventResult.scope === 'device' && 'לכל המצלמה',
       eventResult.partial && 'מידע חלקי', eventError && 'העדכון נכשל · מוצגים סימונים מהבדיקה הקודמת'].filter(Boolean).join(' · ');
+    eventSummary.title = eventNotice.textContent;
     for (const { at, kind, available } of entries.toReversed()) {
       const row = document.createElement('li');
       const button = document.createElement('button');
