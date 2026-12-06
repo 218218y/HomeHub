@@ -60,6 +60,7 @@ async function startFixture() {
   const ids = ['1'.repeat(24), '2'.repeat(24)];
   const queryTimes = [];
   let preparations = 0;
+  let eventRequests = 0;
   const lookup = Math.floor(Date.parse('2026-11-24T10:12:30+02:00') / 1000);
   const clip = { start: lookup - 8, duration: 60, event: true };
   const dates = ['2026-11-24', '2026-11-23'];
@@ -73,8 +74,13 @@ async function startFixture() {
     await page.route('**/api/cameras', route => route.fulfill({ json: {
       inventoryAvailable: true, cameras: ids.map((id, i) => ({ id, name: 'מצלמה ' + (i + 1), features: { recordings: true, eventMetadata: i === 0 } })),
     } }));
-    await page.route('**/events?*', route => route.fulfill({ json: { scope: 'lens', partial: false,
-      events: [{ atMs: lookup * 1000, kind: 'person' }, { atMs: (lookup + 100) * 1000, kind: 'motion' }] } }));
+    await page.route('**/events?*', route => {
+      eventRequests++;
+      return route.fulfill({ json: { scope: 'lens', partial: false, events: [
+        { atMs: lookup * 1000, kind: 'person' }, { atMs: (lookup + 20) * 1000, kind: 'person' },
+        { atMs: (lookup + 90) * 1000, kind: 'person' }, { atMs: (lookup + 100) * 1000, kind: 'motion' },
+      ] } });
+    });
     await page.route(url => url.pathname.endsWith('/archive') && !url.searchParams.has('at'), route =>
       route.fulfill({ json: { date: dates[0], days: dates, clips: [clip], timeZone: 'Asia/Jerusalem' } }));
     await page.route(/\/archive\?at=\d+/, route => {
@@ -118,13 +124,25 @@ async function startFixture() {
     assert.equal(await page.locator('.day-rail-footer, .day-rail-help').count(), 0);
     assert.match(await page.locator('#review-catalog-notice').textContent(), /רשימת הקלטות חלקית/);
     const eventPanel = page.locator('.archive-person-events');
+    const personMarkers = page.locator('.day-rail-person');
+    const previousPerson = page.getByRole('button', { name: 'אירוע האדם הקודם' });
+    const nextPerson = page.getByRole('button', { name: 'אירוע האדם הבא' });
+    assert.equal(eventRequests, 0);
+    assert.equal(await nextPerson.count(), 0);
     await eventPanel.locator('summary').click();
-    const person = eventPanel.getByRole('button', { name: /אדם/ });
+    const person = eventPanel.getByRole('button', { name: /10:12:30.*אדם/ });
+    const uncoveredPerson = eventPanel.getByRole('button', { name: /אדם.*אין כיסוי/ });
     const motion = eventPanel.getByRole('button', { name: /תנועה.*אין כיסוי/ });
     await person.waitFor();
     assert.equal(await person.isEnabled(), true);
+    assert.equal(await uncoveredPerson.isDisabled(), true);
     assert.equal(await motion.isDisabled(), true);
     await eventPanel.locator('summary').click();
+    await personMarkers.nth(1).waitFor();
+    assert.equal(await personMarkers.count(), 2);
+    assert.equal(await personMarkers.first().evaluate(mark => getComputedStyle(mark).backgroundColor), 'rgb(100, 214, 250)');
+    assert.equal(await previousPerson.isDisabled(), true);
+    assert.equal(await nextPerson.isEnabled(), true);
     assert.equal(await page.locator('.review-video .archive-navigation-status').textContent(), '');
     assert.equal(await playbackButton.getAttribute('aria-label'), 'השהה');
     await playbackButton.click();
@@ -152,6 +170,8 @@ async function startFixture() {
     assert.equal(await timelineHandle.getAttribute('aria-label'), 'ציר הקלטות');
     await timelineHandle.click();
     await fullscreenRail.waitFor();
+    assert.equal(await fullscreenRail.locator('.day-rail-person').count(), 2);
+    assert.equal(await nextPerson.isEnabled(), true);
     assert.equal(await page.locator('.viewer-fullscreen .archive-overlay').evaluate(panel => {
       const { left, right, bottom } = panel.getBoundingClientRect();
       return left === 0 && right === innerWidth && bottom === innerHeight;
@@ -176,12 +196,23 @@ async function startFixture() {
     });
     assert.equal(iconUpdates, 0);
     assert.equal(await playbackButton.locator('use').getAttribute('href'), '/assets/icons.svg#play');
+    await nextPerson.click();
+    await page.locator('.day-rail-track input[aria-valuetext="10:12:50"]').waitFor();
+    assert.equal(await nextPerson.isDisabled(), true);
+    await previousPerson.click();
+    await page.locator('.day-rail-track input[aria-valuetext="10:12:30"]').waitFor();
+    await page.waitForFunction(() => document.querySelector('.archive-navigation-status').textContent !== 'בודק הקלטות בשעה שנבחרה…');
+    assert.equal(eventRequests, 1);
+    assert.deepEqual(queryTimes, [lookup, lookup + 20, lookup]);
     await page.locator('.review-camera-picker summary').click();
     await page.getByRole('checkbox', { name: 'מצלמה 1' }).uncheck();
     await page.getByRole('checkbox', { name: 'מצלמה 2' }).check();
     await page.locator('.review-video .archive-navigation-status').getByText(/אין כיסוי מאומת/).waitFor();
     await page.locator('.review-camera-picker summary').click();
-    assert.deepEqual(queryTimes, [lookup, lookup]);
+    const selectionQueries = [lookup, lookup + 20, lookup, lookup];
+    assert.deepEqual(queryTimes, selectionQueries);
+    assert.equal(await personMarkers.count(), 0);
+    assert.equal(await previousPerson.count(), 0);
     assert.equal(await page.locator('#review-time').inputValue(), '10:12:30');
     assert.equal(await page.locator('.recording-controls').isVisible(), false);
     const rail = page.locator('.archive-day-rail');
@@ -193,7 +224,7 @@ async function startFixture() {
     await track.hover();
     await page.mouse.wheel(0, -180);
     await page.waitForFunction(old => document.querySelector('.day-rail-ticks').textContent !== old, tickLabels);
-    assert.deepEqual(queryTimes, [lookup, lookup]);
+    assert.deepEqual(queryTimes, selectionQueries);
     const screen = page.locator('.archive-screen');
     const archiveVideo = await screen.locator('video').elementHandle();
     await screen.dblclick({ position: { x: 80, y: 70 } });
@@ -204,7 +235,7 @@ async function startFixture() {
     assert.equal(await page.locator('.review-video').getByText(/רשימת הקלטות חלקית/).count(), 0);
     await page.getByRole('button', { name: 'צא ממסך מלא' }).click();
     await page.locator('.review-video:not(.viewer-fullscreen)').waitFor();
-    assert.deepEqual(queryTimes, [lookup, lookup]);
+    assert.deepEqual(queryTimes, selectionQueries);
     await track.press('ArrowLeft');
     await page.locator('.archive-gap-next').waitFor();
     assert.equal(queryTimes.at(-1), lookup - 15);

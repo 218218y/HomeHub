@@ -13,11 +13,15 @@ export function ArchiveRail() {
         </select>
       </div>
     </div>
-    <div className="day-rail-track" dir="ltr">
-      <div className="day-rail-spans" aria-hidden="true"></div>
-      <div className="day-rail-ticks" aria-hidden="true"></div>
-      <div className="day-rail-marker" aria-hidden="true"></div>
-      <input type="range" min="0" max="1" step="1" aria-label="שעה בציר ההקלטות" title="גלגלת או צביטה לזום · גרירה לניווט · מקלדת: חצים, + ו־−" />
+    <div className="day-rail-navigation" dir="ltr">
+      <button className="icon-button day-rail-person-step day-rail-person-previous" type="button" aria-label="אירוע האדם הקודם" title="אירוע האדם הקודם" hidden disabled><svg aria-hidden="true"><use href="/assets/icons.svg#chevron-left" /></svg></button>
+      <div className="day-rail-track">
+        <div className="day-rail-spans" aria-hidden="true"></div>
+        <div className="day-rail-ticks" aria-hidden="true"></div>
+        <div className="day-rail-marker" aria-hidden="true"></div>
+        <input type="range" min="0" max="1" step="1" aria-label="שעה בציר ההקלטות" title="גלגלת או צביטה לזום · גרירה לניווט · מקלדת: חצים, + ו־−" />
+      </div>
+      <button className="icon-button day-rail-person-step day-rail-person-next" type="button" aria-label="אירוע האדם הבא" title="אירוע האדם הבא" hidden disabled><svg aria-hidden="true"><use href="/assets/icons.svg#chevron-right" /></svg></button>
     </div>
     <details className="archive-person-events" hidden>
       <summary>אירועי אדם ותנועה</summary>
