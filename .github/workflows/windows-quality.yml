@@ -9,6 +9,37 @@ permissions:
   contents: read
 
 jobs:
+  cluster-database:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: homehub_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the cluster migrations and role boundaries on PostgreSQL
+        env:
+          PGHOST: 127.0.0.1
+          PGUSER: postgres
+          PGPASSWORD: homehub_ci
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f tests/cluster/auth-fixture.sql
+          for migration in supabase/migrations/*.sql; do
+            psql -X -v ON_ERROR_STOP=1 -f "$migration"
+          done
+          psql -X -v ON_ERROR_STOP=1 -f tests/cluster/enrollment.sql
+
   portable-streams:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

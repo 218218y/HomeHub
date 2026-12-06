@@ -12,5 +12,5 @@
     "noUncheckedIndexedAccess": true,
     "types": ["node"]
   },
-  "include": ["platform/*.mts", "apps/camera/*.mts"]
+  "include": ["platform/**/*.mts", "apps/camera/*.mts"]
 }
