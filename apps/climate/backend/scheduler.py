@@ -34,7 +34,10 @@ def conflicting(a, b):
     return overlapping(a, b, actions_conflict)
 
 
+def is_shutdown(action):
+    return action == {"power": 0}
+
+
 class Scheduler(SharedScheduler):
     def __init__(self, store, controller):
-        super().__init__(store, controller, actions_conflict,
-                         is_shutdown=lambda action: action == {"power": 0})
+        super().__init__(store, controller, actions_conflict, is_shutdown=is_shutdown)

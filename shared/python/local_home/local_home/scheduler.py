@@ -25,18 +25,23 @@ def event_time(value):
     return value.timestamp() if value.tzinfo is not None else wall_time(value)
 
 
-def pattern(item):
+def occurrence_pattern(item):
     if item["kind"] == "once":
         moment = datetime.fromisoformat(item["at"])
         if moment.tzinfo:
             moment = moment.astimezone(ZONE)
-        yield moment.weekday(), moment.strftime("%H:%M"), moment.date(), item["action"]
+        yield moment.weekday(), moment.strftime("%H:%M"), moment.date(), item["action"], "start"
         return
     for day in item["days"]:
-        yield day, item["time"][:5], None, item["action"]
+        yield day, item["time"][:5], None, item["action"], "start"
         if item["kind"] == "range":
             overnight = item["end"] < item["time"]
-            yield (day + overnight) % 7, item["end"][:5], None, item.get("end_action", {"power": 0})
+            yield (day + overnight) % 7, item["end"][:5], None, item.get("end_action", {"power": 0}), "end"
+
+
+def pattern(item):
+    for day, clock, exact, action, _edge in occurrence_pattern(item):
+        yield day, clock, exact, action
 
 
 def overlapping(a, b, actions_conflict):
@@ -59,7 +64,7 @@ def overlapping(a, b, actions_conflict):
     return False
 
 
-def next_run(item, after):
+def next_occurrence(item, after):
     if not item["enabled"]:
         return None
     if item["paused_until"]:
@@ -68,7 +73,7 @@ def next_run(item, after):
             after = max(after, resume - .001)
     base = datetime.fromtimestamp(after, ZONE).date()
     choices = []
-    for day, clock, exact, action in pattern(item):
+    for day, clock, exact, action, edge in occurrence_pattern(item):
         candidate = exact or base + timedelta(days=(day - base.weekday()) % 7)
         for weeks in range(1 if exact else 3):
             local = datetime.fromisoformat(f"{candidate + timedelta(weeks=weeks)}T{clock}")
@@ -76,9 +81,14 @@ def next_run(item, after):
                 local = datetime.fromisoformat(item["at"])
             stamp = event_time(local)
             if stamp is not None and stamp > after:
-                choices.append((stamp, action))
+                choices.append((stamp, action, edge))
                 break
     return min(choices, key=lambda choice: choice[0], default=None)
+
+
+def next_run(item, after):
+    occurrence = next_occurrence(item, after)
+    return occurrence[:2] if occurrence else None
 
 
 class Scheduler:

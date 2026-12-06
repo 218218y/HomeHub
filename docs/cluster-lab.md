@@ -51,6 +51,12 @@ Review the preview from one source. To publish selected changes, pass the owner 
 
 Each approved lab node can run `node platform/cluster/lab.mts definitions-sync PROFILE ADAPTER` with its own settings. It receives a snapshot and subsequently gets the latest changed definitions and tombstones after its stored cursor. A source-only SQLite replica applies the changes and cursor in one transaction. The lab bounds responses to one adapter at a time. Review plans against the owning schedulers before enabling hardware execution.
 
+### Review the schedule plan
+
+On the same lab profile, collect the JSON output of `catalog-sync` and `definitions-sync`. Pass an object containing those outputs as `catalog` and `definitions`, plus UTC `afterUtc` and `throughUtc` timestamps, via stdin to the owning component's planner. From `apps/climate`, use `./.venv/Scripts/python.exe -m backend.cluster_plan`. From `apps/lighting`, use `./.venv/Scripts/python.exe -m cluster_plan`. Use the component's source Python environment from the existing test/build script. The plan window is open at the start and closed at the end, with a maximum span of eight days.
+
+The plan lists the catalog and definition cursors, conflicting schedule IDs, or individual occurrences with an absolute UTC time, range edge, action and the definition/profile revisions used. The adapters reuse the installed applications' validation, Israel timezone logic and shutdown classification. A skipped occurrence remains visible. The planner also reports the existing initial grace and dispatch deadline. It opens no hardware connection.
+
 ## Dispatch simulation
 
 The private lab ledger takes a synthetic, precomputed occurrence with a device ID, UTC instant and schedule edge. The unique occurrence key is independent of the schedule definition revision. A three-second claim can be recovered until the claimant commits the transition to `dispatching`. The same claim cannot start that transition twice. A lost result blocks further dispatch to the device after the operation deadline and records `unknown` when it is next evaluated. During the simulation, the database clock admits a regular occurrence within 12 seconds and a mock shutdown within 55 seconds. The original schedulers and their retry logic continue to run independently in standalone mode.
