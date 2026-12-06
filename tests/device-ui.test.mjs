@@ -665,8 +665,9 @@ test('the Camera React shell preserves the live workspace, recording navigation 
     new Set([cameras[1].id, cameras[2].id]));
   await page.getByRole('link', { name: 'הקלטות', exact: true }).click();
   await page.getByRole('heading', { name: 'הקלטות מצלמות' }).waitFor();
-  await page.locator('#review-camera:enabled').waitFor();
-  assert.equal(await page.locator('#review-camera option').count(), 11);
+  await page.locator('.review-camera-picker summary').click();
+  await page.locator('#review-camera input:checked').waitFor();
+  assert.equal(await page.locator('#review-camera input[type="checkbox"]').count(), 11);
   await page.getByRole('button', { name: 'מעבר למצב כהה' }).waitFor();
   assert.equal(await page.locator('html').getAttribute('dir'), 'rtl');
   await page.getByRole('link', { name: 'מצלמות', exact: true }).click();

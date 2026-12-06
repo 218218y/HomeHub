@@ -21,7 +21,7 @@ const readiness = {
   'hub/': '#home-apps > a',
   'hub/manage/': '#services [data-state="ready"]',
   'camera/cameras/': '#camera-grid .camera-card:not([data-catalog-pending])',
-  'camera/cameras/recordings/': '#review-message',
+  'camera/cameras/recordings/': '#review-selection-message',
   'lighting/': '.connection[data-online="true"]',
   'switcher/': '.work .device',
   'aircare/': '.panel.air',

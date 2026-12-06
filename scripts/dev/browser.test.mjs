@@ -59,7 +59,7 @@ test('All seven source interfaces run in Edge and navigation stays in DEV', { ti
   await page.goto(map.hub.origin + '/manage/');
   await page.locator('#services').waitFor();
   await page.goto(map.camera.origin + '/cameras/recordings/');
-  await page.locator('#review-camera').waitFor();
+  await page.locator('.review-camera-picker summary').waitFor();
   assert.deepEqual(outside, []);
   assert.deepEqual(errors, []);
 });
