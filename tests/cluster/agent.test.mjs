@@ -11,7 +11,8 @@ import { nodeIdentity } from '../../platform/cluster/identity.mts';
 const home = randomUUID();
 const nodeId = randomUUID();
 const proof = { nodeId, publicKey: '01'.repeat(32), code: randomUUID() };
-const accessToken = 'dummy.payload.signature';
+const jwt = claims => `dummy.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.signature`;
+const accessToken = jwt({ role: 'authenticated', sub: randomUUID() });
 const publishableKey = 'sb_publishable_fixture';
 
 test('the agent sends only a client key and a user JWT to canonical Supabase or local origins', () => {
@@ -24,8 +25,10 @@ test('the agent sends only a client key and a user JWT to canonical Supabase or 
   }
   const secretKey = 'sb_secret_fixture';
   assert.throws(() => new ControlPlane({ origin, home, accessToken, publishableKey: secretKey }), /publishable/);
-  const roleClaim = Buffer.from(JSON.stringify({ role: 'service_role' })).toString('base64url');
-  assert.throws(() => new ControlPlane({ origin, home, accessToken, publishableKey: `dummy.${roleClaim}.signature` }), /anon key/);
+  const serviceToken = jwt({ role: 'service_role' });
+  assert.throws(() => new ControlPlane({ origin, home, accessToken, publishableKey: serviceToken }), /anon key/);
+  assert.throws(() => new ControlPlane({ origin, home, accessToken: serviceToken, publishableKey }), /Auth access token/);
+  assert.throws(() => new ControlPlane({ origin, home, accessToken: jwt({ role: 'anon' }), publishableKey }), /Auth access token/);
 });
 
 test('pairing has a fixed RPC contract, rejects mismatched responses and never follows redirects', async t => {
