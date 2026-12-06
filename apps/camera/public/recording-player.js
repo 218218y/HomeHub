@@ -221,6 +221,64 @@ function identicalInit(previous, incoming) {
   return previous?.length === incoming.length && previous.every((value, index) => value === incoming[index]);
 }
 
+function playbackSpeed(controls, change, signal) {
+  const trigger = controls.querySelector('.recording-speed');
+  const menu = controls.querySelector('.recording-speed-menu');
+  const options = [...menu.querySelectorAll('button')];
+  menu.id = 'recording-speed-' + crypto.randomUUID();
+  trigger.setAttribute('popovertarget', menu.id);
+  trigger.setAttribute('aria-controls', menu.id);
+  let value = 1;
+
+  function update(rate) {
+    value = Number(rate);
+    trigger.textContent = value + '×';
+    trigger.setAttribute('aria-label', 'מהירות צפייה ' + trigger.textContent);
+    for (const option of options) option.setAttribute('aria-pressed', String(Number(option.value) === value));
+  }
+
+  function position() {
+    if (!menu.matches(':popover-open')) return;
+    const anchor = trigger.getBoundingClientRect();
+    const { width, height } = menu.getBoundingClientRect();
+    const left = anchor.right + width + 8 <= innerWidth - 8 ? anchor.right + 8 : anchor.left - width - 8;
+    const top = anchor.top + (anchor.height - height) / 2;
+    menu.style.left = Math.max(8, Math.min(left, innerWidth - width - 8)) + 'px';
+    menu.style.top = Math.max(8, Math.min(top, innerHeight - height - 8)) + 'px';
+  }
+
+  function close() {
+    if (menu.matches(':popover-open')) menu.hidePopover();
+  }
+
+  menu.addEventListener('beforetoggle', event => { menu.style.visibility = event.newState === 'open' ? 'hidden' : ''; });
+  menu.addEventListener('toggle', event => {
+    if (event.newState !== 'open') return;
+    position();
+    menu.style.visibility = '';
+    menu.querySelector('[aria-pressed="true"]:enabled')?.focus({ preventScroll: true });
+  });
+  window.addEventListener('resize', position, { signal });
+  window.addEventListener('scroll', position, { capture: true, passive: true, signal });
+  const layout = new ResizeObserver(position);
+  layout.observe(controls);
+  signal?.addEventListener('abort', () => layout.disconnect(), { once: true });
+  for (const option of options) option.addEventListener('click', () => {
+    close();
+    trigger.focus({ preventScroll: true });
+    if (Number(option.value) === value) return;
+    update(option.value);
+    change();
+  });
+  update(value);
+  return {
+    get value() { return value; },
+    set value(rate) { update(rate); },
+    allowFast(allowed) { for (const option of options) option.disabled = !allowed && Number(option.value) > 1; },
+    close,
+  };
+}
+
 export function recordingPlayer({ screen, controls, status, onSeek, onPosition = () => {}, onEnded = () => false,
   onStopped = () => {}, onFrame = () => {}, onReady = () => {}, onFailure = () => {}, onTogglePlayback, signal }) {
   const video = screen.querySelector('video');
@@ -232,7 +290,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   recoveryButton.hidden = true;
   status.after(recoveryButton);
   const sound = controls.querySelector('.recording-audio');
-  const speed = controls.querySelector('.recording-speed');
+  const speed = playbackSpeed(controls, changeSpeed, signal);
   const volume = controls.querySelector('.recording-volume');
   volume.addEventListener('input', () => { video.volume = Number(volume.value) / 100; });
   const zoom = attachZoom(screen, video, () => !video.hidden && video.videoWidth > 0);
@@ -303,7 +361,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     }
   }
 
-  speed.addEventListener('change', () => {
+  function changeSpeed() {
     retireCapture();
     recording?.render();
     interruptDecoderRecovery();
@@ -321,7 +379,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     }
     setPlaybackRate();
     playVideo();
-  });
+  }
 
   function renderIntent() {
     const action = decoderRecovery?.phase ? undefined : decoderRecovery?.action ??
@@ -427,6 +485,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   }
 
   function reset(keepZoom = false) {
+    speed.close();
     retireCapture();
     captureHint = undefined;
     recording?.render();
@@ -491,7 +550,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     renderIntent();
     const url = new URL(path, location.href);
     continuous = url.searchParams.get('continuous') === '1';
-    speed.querySelectorAll('option').forEach(option => { option.disabled = !continuous && Number(option.value) > 1; });
+    speed.allowFast(continuous);
     speed.value = String(sharedRate ? 1 : continuous ? continuousRate : clipRate);
     captureHint = captureCamera && (video.requestVideoFrameCallback ? 'ממתין לתמונה מההקלטה' : 'הדפדפן אינו מספק אישור הצגת תמונה');
     recording?.render();

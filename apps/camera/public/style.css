@@ -283,16 +283,28 @@
 .day-rail-person-step { flex: none; width: 44px; height: 44px; border-radius: 12px; color: var(--person-marker); }
 .day-rail-person-step:enabled:hover { border-color: currentColor; }
 .day-rail-person-step:disabled { opacity: .38; }
-.day-rail-track { position: relative; flex: 1; min-width: 0; height: 57px; isolation: isolate; cursor: ew-resize; touch-action: none; user-select: none; }
+.day-rail-track {
+  --rail-band-height: 30px; --rail-scale-height: 29px;
+  position: relative; flex: 1; min-width: 0; height: calc(var(--rail-band-height) + var(--rail-scale-height));
+  isolation: isolate; cursor: ew-resize; touch-action: none; user-select: none;
+}
 .day-rail-track:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
-.day-rail-spans { position: absolute; inset: 0 0 auto; height: 30px; overflow: hidden; border-radius: 5px; background: #26333d; pointer-events: none; }
+.day-rail-spans { position: absolute; inset: 0 0 auto; height: var(--rail-band-height); overflow: hidden; border-radius: 5px; background: #26333d; pointer-events: none; }
 .day-rail-spans span { position: absolute; inset-block: 0; background: #8c969c; }
 .day-rail-spans .day-rail-event { background: #c9b593; z-index: 1; }
 .day-rail-spans .day-rail-person { width: 4px; transform: translateX(-50%); background: var(--person-marker); z-index: 2; }
-.day-rail-ticks { position: absolute; inset: 30px 0 0; overflow: hidden; pointer-events: none; }
-.day-rail-ticks span { position: absolute; top: 0; padding-top: 13px; color: var(--text); font: 12px ui-monospace, monospace; transform: translateX(-50%); white-space: nowrap; }
-.day-rail-ticks span::before { content: ''; position: absolute; left: 50%; top: 0; width: 1px; height: 9px; background: var(--muted); }
-.day-rail-marker { position: absolute; top: -3px; bottom: 24px; width: 3px; z-index: 2; background: #fff; border-radius: 3px; box-shadow: 0 0 0 1px #111, 0 0 5px #0008; transform: translateX(-50%); pointer-events: none; }
+.day-rail-ticks { position: absolute; inset: var(--rail-band-height) 0 0; overflow: hidden; pointer-events: none; }
+.day-rail-ticks span { position: absolute; top: 0; }
+.day-tick-hour, .day-tick-half, .day-tick-quarter, .day-tick-minor { width: 1px; background: currentColor; color: var(--muted); }
+.day-tick-hour { height: 11px; color: var(--text); }
+.day-tick-half { height: 8px; }
+.day-tick-quarter { height: 4px; }
+.day-tick-minor { height: 2px; opacity: .65; }
+.day-rail-ticks .day-tick-label {
+  top: 13px; color: var(--text); font: 10px / 13px ui-monospace, monospace; font-variant-numeric: tabular-nums;
+  transform: translateX(-50%); white-space: nowrap;
+}
+.day-rail-marker { position: absolute; top: -3px; height: calc(var(--rail-band-height) + 6px); width: 3px; z-index: 2; background: #fff; border-radius: 3px; box-shadow: 0 0 0 1px #111, 0 0 5px #0008; transform: translateX(-50%); pointer-events: none; }
 .day-rail-track input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; touch-action: none; }
 .day-rail-clock { color: var(--text); font: 13px ui-monospace, monospace; font-variant-numeric: tabular-nums; }
 .archive-person-events { padding: 6px 8px; font-size: 12px; }
@@ -416,26 +428,22 @@
 .archive-list button:focus-visible, .archive-timeline button:focus-visible { outline-offset: -2px; }
 .archive-list time { font-variant-numeric: tabular-nums; font-weight: 600; font-size: 13px; }
 .archive-list button span { color: var(--muted); font-size: 12px; }
-.recording-speed {
-  appearance: none; flex: none; width: 44px; min-height: 44px; padding: 0; border: 1px solid var(--edge);
-  border-radius: 14px; background: var(--control); color: var(--text); text-align: center;
-  font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums; cursor: pointer;
+.recording-side-controls { display: flex; align-items: center; gap: 5px; }
+.recording-controls .recording-speed { font: 650 13px / 1 system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+.recording-speed-menu:popover-open {
+  position: fixed; inset: auto; margin: 0; width: min(136px, calc(100vw - 16px)); padding: 5px;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px;
+  border: 1px solid #536b7c; border-radius: 14px; background: #192833; color: #eef8ff;
+  box-shadow: 0 8px 24px #060d15b3; pointer-events: auto;
 }
-@supports (appearance: base-select) {
-  .recording-speed, .recording-speed::picker(select) { appearance: base-select; }
-  .recording-speed { align-items: center; justify-content: center; line-height: 1; }
-  .recording-speed::picker-icon { display: none; }
-  .recording-speed::picker(select) {
-    inset: auto; bottom: calc(anchor(top) + 8px); left: anchor(left);
-    min-width: 64px; padding: 4px; border: 1px solid #546774; border-radius: 14px;
-    background: #1b2630; color: #f4f8fa; box-shadow: 0 8px 24px #060d15a6;
-    position-try-fallbacks: flip-block;
-  }
-  .recording-speed option { justify-content: center; min-height: 34px; padding: 5px; border-radius: 9px; font-weight: 650; }
-  .recording-speed option::checkmark { display: none; }
-  .recording-speed option:checked { color: #10333d; background: #b4effa; }
-  .recording-speed option:hover:not(:checked) { background: #334656; }
+.recording-speed-menu button {
+  min-height: 38px; padding: 2px 4px; border: 1px solid transparent; border-radius: 9px;
+  color: inherit; background: #263a49; font: 650 13px / 1 system-ui, sans-serif; cursor: pointer;
 }
+.recording-speed-menu button:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
+.recording-speed-menu button:enabled:hover { border-color: #a2e6f9; }
+.recording-speed-menu button[aria-pressed="true"] { color: #0f303a; background: #addef1; }
+.recording-speed-menu button:disabled { opacity: .45; cursor: default; }
 .camera-room-heading {
   grid-column: 1 / -1; text-align: start; margin: 5px 0 0; padding-block-end: 5px;
   border-block-end: 1px solid var(--edge); color: var(--muted); font-size: .93rem; overflow-wrap: anywhere;
@@ -610,8 +618,6 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
 .archive-overlay .day-rail-navigation:has(.day-rail-person-step:not([hidden])) { padding-inline: var(--viewer-gutter); }
 .viewer-fullscreen > .archive-overlay .day-rail-spans { border-radius: 0; }
 .viewer-fullscreen .day-rail-track { margin-left: env(safe-area-inset-left); margin-right: env(safe-area-inset-right); }
-.camera-card.viewer-fullscreen > .archive-overlay .day-rail-track { height: 52px; }
-.camera-card.viewer-fullscreen > .archive-overlay .day-rail-marker { bottom: 24px; }
 .viewer-fullscreen .day-rail-dates button { border-radius: 999px; min-height: 38px; }
 .viewer-fullscreen :is(.archive-export, .archive-native-option) { display: none; }
 .viewer-fullscreen .archive-gap-next { align-self: flex-start; margin-block-start: 4px; }
@@ -621,15 +627,12 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
 .camera-card:not(.viewer-fullscreen) .camera-archive-actions :is(.button, summary, input) { min-height: 28px; font-size: 11px; }
 .camera-card:not(.viewer-fullscreen) .camera-archive-actions .button { padding: 2px 6px; }
 .camera-card:not(.viewer-fullscreen) .camera-archive-calendar summary { width: 28px; }
-.camera-card:not(.viewer-fullscreen) > .archive-overlay .archive-day-rail { position: sticky; bottom: 0; background: #151f29; }
-.camera-card:not(.viewer-fullscreen) .archive-day-rail:has(.archive-person-events[open]) { position: static; }
+.camera-card:not(.viewer-fullscreen) > .archive-overlay .archive-day-rail { background: #151f29; }
 .camera-card:not(.viewer-fullscreen) .day-rail-header { padding-inline: var(--viewer-gutter); }
 .camera-card:not(.viewer-fullscreen) .day-rail-dates button { min-height: 22px; padding: 0 7px; font-size: 11px; }
-.camera-card:not(.viewer-fullscreen) .day-rail-track { height: 32px; }
+.camera-card:not(.viewer-fullscreen) .day-rail-track { --rail-band-height: 16px; --rail-scale-height: 29px; }
 .camera-card:not(.viewer-fullscreen) .day-rail-person-step { width: 34px; height: 32px; border-radius: 9px; }
-.camera-card:not(.viewer-fullscreen) .day-rail-spans { height: 16px; border-radius: 0; }
-.camera-card:not(.viewer-fullscreen) .day-rail-ticks { top: 16px; }
-.camera-card:not(.viewer-fullscreen) .day-rail-marker { bottom: 15px; }
+.camera-card:not(.viewer-fullscreen) .day-rail-spans { border-radius: 0; }
 .camera-card:not(.viewer-fullscreen) > .archive-overlay :is(.archive-navigation-status, .archive-player-status) { font-size: 11px; }
 @media (max-height: 450px) {
   .viewer-fullscreen > .archive-overlay { max-height: 56dvh; }
@@ -659,7 +662,7 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
   border: 1px solid #ffffff45; border-radius: 999px; color: #fff; background: #202932e8;
 }
 :is(.camera-card, .viewer-fullscreen) > .recording-controls .recording-play { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); }
-:is(.camera-card, .viewer-fullscreen) > .recording-controls .recording-speed { position: absolute; left: 0; bottom: calc(100% + 5px); }
+:is(.camera-card, .viewer-fullscreen) > .recording-controls .recording-side-controls { flex-direction: column; }
 :is(.camera-card, .viewer-fullscreen) > .recording-controls .recording-volume {
   position: absolute; bottom: 0; left: 52px; width: 92px; padding: 5px;
   border-radius: 999px; background: #202932e8;

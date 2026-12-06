@@ -1194,8 +1194,11 @@ function bindCardReview(camera) {
 
   function updateClock() {
     liveClock.hidden = phase !== 'live' || !camera.live;
-    if (liveClock.hidden || !opened) return;
-    const now = localParts(Date.now() / 1000);
+    if (phase !== 'live' || !opened) return;
+    const instant = Math.floor(Date.now() / 1000);
+    controller.setLiveEventTime(instant);
+    if (liveClock.hidden) return;
+    const now = localParts(instant);
     liveClock.textContent = now.time;
     if (today && today !== now.date && !selectedDay && catalog?.date === today) void cache(now.date, true);
     today = now.date;

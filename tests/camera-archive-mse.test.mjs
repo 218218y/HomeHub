@@ -47,8 +47,9 @@ function frame(kind, body = Buffer.alloc(0)) {
 }
 
 const markup = '<div id="screen"><video muted playsinline hidden></video><div class="archive-placeholder"><p>בחרו הקלטה</p></div></div>' +
-  '<div id="controls"><input class="recording-volume" type="range"><select class="recording-speed">' +
-  '<option value="0.5">0.5</option><option value="1" selected>1</option><option value="4">4</option><option value="16">16</option></select>' +
+  '<div id="controls"><input class="recording-volume" type="range"><button class="recording-speed"></button>' +
+  '<div class="recording-speed-menu" popover="auto"><button value="0.5">0.5</button><button value="1">1</button>' +
+  '<button value="4">4</button><button value="16">16</button></div>' +
   '<button class="recording-play"><svg><use></use></svg></button><button class="recording-audio"><svg><use></use></svg></button></div>' +
   '<p id="status"></p>';
 const bootstrap = String.raw`
@@ -310,9 +311,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
       if (!MediaSource.isTypeSupported(type)) throw new Error('Chromium needs H.264 fMP4 support');
       const slowScan = mode === 'slow-scan';
       if (slowScan) {
-        const speed = document.querySelector('.recording-speed');
-        speed.value = '4';
-        speed.dispatchEvent(new Event('change'));
+        document.querySelector('.recording-speed-menu button[value="4"]').click();
       }
       if (mode === 'frame-clock') {
         const video = document.querySelector('video');

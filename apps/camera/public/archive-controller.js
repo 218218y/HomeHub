@@ -335,6 +335,7 @@ export function archiveController(workspace, {
     const precise = Math.round(value * 1000) / 1000;
     const at = clip ? Math.min(precise, clip.start + clip.duration - 0.15) : restoring ? precise : Math.floor(value);
     if (!camera || blocked() || !validTime(at)) return;
+    rail.setLiveReference(undefined);
     const { signal } = continuing || restoring ? begin() : navigate();
     const exportRevision = selectionRevision;
     const target = camera;
@@ -511,6 +512,7 @@ export function archiveController(workspace, {
 
   return {
     presentation, seek, load, readCached, stop, release, suspendForNative,
+    setLiveEventTime: rail.setLiveReference,
     hold: player.hold, catchUp: player.catchUp,
     set sharedRate(value) { player.sharedRate = value; },
     set sharedPlaying(value) { player.sharedPlaying = value; },
