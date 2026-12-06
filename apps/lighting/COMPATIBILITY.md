@@ -25,6 +25,7 @@
 
 ## מנוע התקשורת ותזמונים מקוריים
 
+- בדיקת גילוי וקריאה נוספת ב־ceilb קושחה 11 אימתה שוב את `main_power` ואת `bg_power`. ברשימת פקודות ה־LAN שהמנורה פרסמה הופיעו פקודות ההילה ו־`dev_toggle`. לא פורסמה פקודת קישור בין ההילה לתאורה הראשית. מפרט הדגם מתעד `set-ps` לכתיבה עם משמעות פרמטרים חסרה. [מפרט MIoT של ceilb](https://home.miot-spec.com/spec/yeelink.light.ceilb)
 - [מפרט Yeelight LAN](https://www.yeelight.com/download/Yeelight_Inter-Operation_Spec.pdf) מתעד הודעות מצב, טיימר כיבוי, סצנות להגדרה ומגבלות של 60 פקודות בדקה לחיבור ו־144 להתקן. השירות משתמש בחיבור אחד לבקרת שני הערוצים, כולל תקציב פקודות שמור לקריאת מצב.
 - [Python Yeelight](https://yeelight.readthedocs.io/en/latest/) משמש לתקשורת אסינכרונית. הספרייה ברישיון BSD. [Yeelight Client](https://tinodo.github.io/yeelightclient/articles/protocol.html) משמש להצלבת פקודות ההילה והטיימר.
 - [python-miio](https://github.com/rytilahti/python-miio) ו[חיבור Xiaomi Home הרשמי](https://github.com/xiaomi/ha_xiaomi_home) נחקרו כחלופות מותנות בדגם. השליטה במנורה זו אומתה ב־Yeelight LAN. החיבור לחשבון Xiaomi אינו נדרש.

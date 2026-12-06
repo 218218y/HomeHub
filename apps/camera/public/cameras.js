@@ -399,6 +399,7 @@ function playbackMetrics(camera) {
     watchMs: watchMs + elapsed(attempt.playingSince), stalledMedia: attempt.stalledMedia,
     ...player?.metrics, bufferedWindowMs: edge === null ? null : Math.round((edge - ranges.start(0)) * 1000),
     bufferLagMs: edge === null ? null : Math.max(0, Math.round((edge - video.currentTime) * 1000)),
+    decodedDimensions: video?.videoWidth && video.videoHeight ? { width: video.videoWidth, height: video.videoHeight } : null,
     droppedFrames: quality?.droppedVideoFrames ?? null };
 }
 
