@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { CSSProperties, FormEvent, ReactNode } from 'react';
 import {
-  Activity, BatteryCharging, Bolt, CalendarDays, CalendarClock, Camera, Check, ChevronDown, Clock3, Droplet,
+  Activity, BatteryCharging, CalendarDays, CalendarClock, Camera, ChevronDown, Clock3, Droplet,
   Globe2, House, Layers3, LayoutGrid, ListOrdered, LogIn, PanelLeftClose, Pause, Play, Plug, Repeat2, ScanLine, Settings2,
   Sparkles, Square, Waves, Wind, X,
 } from 'lucide-react';
@@ -31,6 +31,7 @@ import { RoomProfiles } from './RoomProfiles';
 import { DashboardResize, readDashboardWidth } from './DashboardResize';
 import { RoomShortcuts } from './RoomShortcuts';
 import { subscribePresentation } from '../../../../../shared/ui/react/presentation';
+import { FloatingNotice, NoticeStack } from '../../../../../shared/ui/react/FloatingNotice';
 
 type Page = 'control' | 'station' | 'history' | 'schedules' | 'photos' | 'settings';
 type Bootstrap = { csrf: string; snapshot: Snapshot; devices: Device[]; engineVersion?: string; apiVersion?: number };
@@ -158,11 +159,6 @@ export function App() {
   const faults = snapshot.faults ?? (snapshot.warning ? [{ code: snapshot.warning, meaning: snapshot.warning }] : []);
 
   useEffect(() => { savePreference('dreame.controls.collapsed', collapsed ? 'yes' : 'no'); }, [collapsed]);
-  useEffect(() => {
-    if (!notice || !transientNotices.has(notice)) return;
-    const timeout = window.setTimeout(() => setNotice(current => current === notice ? undefined : current), 5000);
-    return () => window.clearTimeout(timeout);
-  }, [notice]);
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 5000);
     return () => window.clearInterval(timer);
@@ -702,11 +698,14 @@ export function App() {
           </div>
         </div>
       </Modal>}
-      {notice && <div className="notice" role="status">{notice === 'verified' || notice === 'accepted' ? <Check size={17}/> : <Bolt size={17}/>}
-        <span>{t(notice)}</span>
-        {!demo && ['accepted', 'submitted', 'unknownReceipt', 'stopUnconfirmed', 'partial', 'settingsChanged', 'scheduleBlocked'].includes(notice) &&
-          <button className="secondary-button" onClick={openJournal}>{t('commandJournal')}</button>}
-        <button className="icon-button" onClick={() => setNotice(undefined)} aria-label={t('close')}><X size={16}/></button></div>}
+      <NoticeStack className="dreame-notices">
+        <FloatingNotice message={notice ? t(notice) : undefined}
+          kind={notice === 'verified' ? 'success' : notice && transientNotices.has(notice) ? 'info' : 'warning'}
+          ackLabel={t('acknowledgeNotice')} closeLabel={t('close')}
+          action={!demo && notice && ['accepted', 'submitted', 'unknownReceipt', 'stopUnconfirmed', 'partial', 'settingsChanged', 'scheduleBlocked'].includes(notice)
+            ? { label: t('commandJournal'), run: openJournal } : undefined}
+          onDismiss={() => setNotice(undefined)} />
+      </NoticeStack>
     </main>
 
     {dialog && <Modal title={t(devices.length && !needsLogin ? 'selectDevice' : 'signInTitle')} closeLabel={t('close')} close={() => { if (!authBusy) setDialog(false); }}>

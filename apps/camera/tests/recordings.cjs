@@ -254,6 +254,7 @@ async function exerciseMultipleCameras(browser) {
   const context = await browser.newContext({ viewport: { width: 1240, height: 820 } });
   const page = await context.newPage();
   const ids = ['1', '2', '3', '4'].map(value => value.repeat(24));
+  const generation = '50f46d38-633f-4a3b-9bf0-360395cccdd6';
   const start = Date.parse('2026-11-24T10:12:30+02:00') / 1000;
   const clips = [{ start, duration: 2 }];
   const requests = [];
@@ -267,8 +268,11 @@ async function exerciseMultipleCameras(browser) {
   };
   try {
     await page.route('**/api/cameras', route => route.fulfill({ json: { inventoryAvailable: true,
-      cameras: ids.map((id, index) => ({ id, name: `מצלמה ${index + 1}`, features: { recordings: true, group: index === 3 ? ids[0] : id } })),
+      cameras: ids.map((id, index) => ({ id, name: `מצלמה ${index + 1}`, features: {
+        recordings: true, direct: index === 0, archiveRecording: index === 0, group: index === 3 ? ids[0] : id,
+      } })),
     } }));
+    await page.route('**/api/devices/' + ids[0] + '/session?*', route => route.fulfill({ status: 200, body: '' }));
     await page.route(url => url.pathname.endsWith('/archive'), route => {
       const url = new URL(route.request().url());
       const id = url.pathname.split('/').at(-2);
@@ -280,10 +284,28 @@ async function exerciseMultipleCameras(browser) {
       } });
     });
     await page.route(/\/archive\/\d+/, async route => {
+      const request = route.request();
+      const primary = request.url().includes(ids[0]);
+      if (primary) {
+        assert.ok(new URL(request.url()).searchParams.get('view'));
+        assert.ok(request.headers()['x-camera-capture-tab']);
+      }
       if (route.request().url().includes(ids[1])) await peerMedia.promise;
       const report = { start, speed: 1, firstMs: 0, lastMs: 1960, maxGapMs: 40, reason: 'finished' };
       return route.fulfill({ body: Buffer.concat([packet('M', file), packet('A', Buffer.from(JSON.stringify(report))), packet('X')]),
-        headers: { 'X-Camera-Video-Type': 'video/mp4; codecs="avc1.42c00a,mp4a.40.2"' } }).catch(() => {});
+        headers: { 'X-Camera-Video-Type': 'video/mp4; codecs="avc1.42c00a,mp4a.40.2"',
+          ...(primary && { 'X-Camera-Recording-Source': generation }) } }).catch(() => {});
+    });
+    let archiveRequest;
+    await page.route('**/api/live-recordings/**', route => {
+      const action = new URL(route.request().url()).pathname.split('/').at(-1);
+      if (action === 'release') return route.fulfill({ json: {} });
+      if (action === generation) return route.fulfill({ body: file, contentType: 'video/mp4' });
+      const request = route.request().postDataJSON();
+      if (action === 'start') archiveRequest = request;
+      if (action === 'ticket') return route.fulfill({ json: { ticket: generation } });
+      return route.fulfill({ json: { id: request.id, audio: true,
+        ...(action === 'stop' ? { state: 'ready', filename: 'archive.mp4' } : { state: 'recording' }) } });
     });
     await page.goto(origin + '/cameras/recordings/');
     await page.locator('.review-camera-picker summary').click();
@@ -320,6 +342,14 @@ async function exerciseMultipleCameras(browser) {
     await page.getByRole('button', { name: 'השהה הכול' }).click();
     assert.equal(await firstVideo.evaluate(video => video.paused), true);
     assert.equal(await secondVideo.evaluate(video => video.paused), true);
+    assert.equal(await firstVideo.evaluate(video => video.muted), true);
+    await first.getByRole('button', { name: 'הקלט צפייה מהארכיון' }).click();
+    const downloaded = page.waitForEvent('download');
+    await first.getByRole('button', { name: 'עצור הקלטה' }).click();
+    assert.equal((await downloaded).suggestedFilename(), 'archive.mp4');
+    assert.equal(archiveRequest.generation, generation);
+    assert.equal(archiveRequest.audio, true);
+    assert.ok(archiveRequest.mediaMs >= 0);
     await page.getByRole('button', { name: 'נגן הכול' }).click();
     assert.equal(await firstVideo.evaluate(video => video.paused), false);
     assert.equal(await secondVideo.evaluate(video => video.paused), false);
@@ -397,15 +427,20 @@ async function exerciseRecordingControl(browser) {
       inventoryAvailable: true, go2rtcAvailable: true, cameras: [{ id, name: 'מצלמת בדיקה',
         features: { direct: true, liveRecording: true, talk: true, group: id }, go2rtcAvailable: true }],
     } }));
-    let request, saved = false;
+    let request, saved = false, tickets = 0;
     await page.route('**/api/live-recordings/**', route => {
       const action = new URL(route.request().url()).pathname.split('/').at(-1);
+      if (route.request().method() === 'GET' && action === generation) {
+        return route.fulfill({ contentType: 'video/mp4', body: 'fixture',
+          headers: { 'Content-Disposition': 'attachment; filename="fixture.mp4"' } });
+      }
       const data = route.request().postDataJSON();
       assert.equal(data.generation, generation);
       assert.equal(route.request().headers()['x-camera-action'], 'live-recording');
       if (action === 'start') request = data;
       if (action === 'stop') saved = true;
       assert.deepEqual(data, request);
+      if (action === 'ticket') { tickets++; return route.fulfill({ json: { ticket: generation } }); }
       return route.fulfill({ json: { id: data.id, audio: true, durationMs: 1000,
         state: saved ? 'ready' : 'recording', ...(saved && { filename: 'fixture.mp4' }) } });
     });
@@ -417,13 +452,18 @@ async function exerciseRecordingControl(browser) {
     assert.equal(await record.evaluate(button => button.nextElementSibling.dataset.action), 'talk');
     await tile.locator('[data-action=play]').click();
     await page.waitForFunction(() => document.querySelector('[data-action=record]')?.getAttribute('aria-disabled') === 'false');
+    assert.equal(await tile.locator('video').evaluate(video => video.muted), true);
     await page.mouse.move(0, 0);
     assert.equal(await record.evaluate(button => getComputedStyle(button).opacity), '1');
     await record.click();
     const stop = tile.getByRole('button', { name: 'עצור הקלטה' });
+    const downloaded = page.waitForEvent('download');
     await stop.click();
+    assert.equal((await downloaded).suggestedFilename(), 'fixture.mp4');
     await tile.getByRole('button', { name: 'הורד קובץ' }).waitFor();
     assert.equal(saved, true);
+    assert.equal(request.audio, true);
+    assert.equal(tickets, 1);
   } finally { await context.close(); }
 }
 

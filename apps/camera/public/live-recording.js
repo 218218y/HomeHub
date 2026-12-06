@@ -37,7 +37,7 @@ export function bindMediaRecording(button, panel, tab, { source, includeAudio = 
   const status = panel.querySelector('.live-recording-status');
   const clock = panel.querySelector('.live-recording-time');
   const download = panel.querySelector('button');
-  let operation, snapshot, timer, pending = false, error, closed = false;
+  let operation, snapshot, timer, pending = false, error, closed = false, automaticDownload, downloadRequest;
 
   async function call(action, request, keepalive = false) {
     const { camera, ...body } = request;
@@ -54,6 +54,36 @@ export function bindMediaRecording(button, panel, tab, { source, includeAudio = 
     const available = source();
     if (available?.generation === request.generation && available.mediaMs !== undefined) request.mediaMs = available.mediaMs;
     return request;
+  }
+
+  async function downloadFile(request, filename) {
+    downloadRequest = request;
+    render();
+    try {
+      const { ticket } = await call('ticket', request);
+      if (closed) return;
+      const link = document.createElement('a');
+      link.href = '/api/live-recordings/download/' + ticket;
+      link.download = filename;
+      document.body.append(link);
+      link.click();
+      link.remove();
+    } catch (issue) {
+      if (operation === request && !closed) error = issue.message;
+    } finally {
+      if (downloadRequest === request) {
+        downloadRequest = undefined;
+        if (!closed) render();
+      }
+    }
+  }
+
+  function accept(next) {
+    if (snapshot && !working.has(snapshot.state) && working.has(next.state)) return;
+    snapshot = next;
+    if (closed || !next.filename || automaticDownload === operation) return;
+    automaticDownload = operation;
+    void downloadFile(operation, next.filename);
   }
 
   function render() {
@@ -83,6 +113,7 @@ export function bindMediaRecording(button, panel, tab, { source, includeAudio = 
     clock.hidden = !snapshot?.durationMs;
     clock.value = snapshot?.durationMs ? elapsed(snapshot.durationMs) : '';
     download.hidden = !snapshot?.filename;
+    download.disabled = Boolean(operation && downloadRequest === operation);
   }
 
   function schedule() {
@@ -93,8 +124,8 @@ export function bindMediaRecording(button, panel, tab, { source, includeAudio = 
       try {
         const next = await call('status', presented(request));
         if (operation !== request || closed || pending) return;
-        snapshot = next;
         error = undefined;
+        accept(next);
       } catch (issue) { if (operation === request && !closed) error = issue.message; }
       if (operation === request && !closed) { render(); schedule(); }
     }, error ? 2000 : 650);
@@ -105,7 +136,7 @@ export function bindMediaRecording(button, panel, tab, { source, includeAudio = 
     const request = operation;
     try {
       const next = await call('stop', presented(request), true);
-      if (operation === request) snapshot = next;
+      if (operation === request) accept(next);
     } catch (issue) { if (operation === request) error = issue.message; }
     finally { if (operation === request && !closed) { render(); schedule(); } }
   }
@@ -121,10 +152,11 @@ export function bindMediaRecording(button, panel, tab, { source, includeAudio = 
     pending = true;
     render();
     try {
-      snapshot = await call('start', request).catch(() => {
+      const next = await call('start', request).catch(() => {
         if (closed || source()?.generation !== request.generation) throw new Error('recordingSourceChanged');
         return call('start', request);
       });
+      if (operation === request) accept(next);
       if (closed || source()?.generation !== request.generation) await stop();
     } catch (issue) {
       error = issue.message;
@@ -135,17 +167,9 @@ export function bindMediaRecording(button, panel, tab, { source, includeAudio = 
     }
   });
 
-  download.addEventListener('click', async () => {
+  download.addEventListener('click', () => {
     if (!snapshot?.filename || download.disabled) return;
-    download.disabled = true;
-    try {
-      const { ticket } = await call('ticket', operation);
-      const link = document.createElement('a');
-      link.href = '/api/live-recordings/download/' + ticket;
-      link.download = snapshot.filename;
-      link.click();
-    } catch (issue) { error = issue.message; render(); }
-    finally { download.disabled = false; }
+    void downloadFile(operation, snapshot.filename);
   });
 
   return { render, stop, suspend() { closed = true; clearTimeout(timer); void stop(); }, resume() { closed = false; render(); schedule(); } };

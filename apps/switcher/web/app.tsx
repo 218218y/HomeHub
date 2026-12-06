@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
 import { downloadJson, jsonObject, num, object } from '../../../shared/ui/react/device-client.ts';
 import { DeviceDialog, freshnessLabel, useDeviceFeed, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
-import { StatusLine } from '../../../shared/ui/react/StatusLine.tsx';
+import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice.tsx';
 import { api, connect, dateTime, history, labels, mount, result, results, setting, snapshot } from './contracts.ts';
 import type { ActionEvent, Device } from './contracts.ts';
 import { Calendar, Schedules } from './Schedules.tsx';
+import '../../../shared/ui/floating-notice.css';
 import './style.css';
 
 const filters = { all: 'הכול', on: 'פעילים', favorite: 'מועדפים' };
@@ -18,13 +19,14 @@ const endpoint = (device: Device, action: string) => `devices/${device.id}/${act
 type Panel = { kind: 'settings' | 'timer' | 'auto' | 'schedule'; id: string } |
   { kind: 'calendar' | 'alerts' | 'history' | 'diagnostics' | 'backup' };
 
-function AutoShutdown({ device, connected, writable }: {device: Device; connected: boolean; writable: boolean}) {
+function AutoShutdown({ device, connected, writable, operation }: {
+  device: Device; connected: boolean; writable: boolean; operation: ReturnType<typeof useOperation>;
+}) {
   const [seconds, setSeconds] = useState<number | null>(null);
   const [enabled, setEnabled] = useState(false);
   const [minutes, setMinutes] = useState(61);
   const [retry, setRetry] = useState(0);
-  const [error, setError] = useState('');
-  const operation = useOperation();
+  const { setNotice } = operation;
   const path = endpoint(device, 'auto-shutdown');
   function record(value: number | null) {
     setSeconds(value);
@@ -34,12 +36,11 @@ function AutoShutdown({ device, connected, writable }: {device: Device; connecte
   useEffect(() => {
     const stop = new AbortController();
     setSeconds(null);
-    setError('');
     if (connected) void api(path, setting, 'GET', undefined, stop.signal).then(reply => {
       if (!stop.signal.aborted) record(reply.seconds);
-    }).catch((cause: Error) => { if (!stop.signal.aborted) setError(cause.message); });
+    }).catch((cause: Error) => { if (!stop.signal.aborted) setNotice(cause.message, true); });
     return () => stop.abort();
-  }, [path, connected, retry]);
+  }, [path, connected, retry, setNotice]);
   return <form className="fields" onSubmit={e => {
     e.preventDefault();
     if (seconds === null || (!enabled && !confirm('לבטל כיבוי אוטומטי בשקע גם בהדלקות עתידיות?'))) return;
@@ -49,10 +50,10 @@ function AutoShutdown({ device, connected, writable }: {device: Device; connecte
       const reply = await api(path, setting, 'PATCH', { minutes: enabled ? minutes : 0, expected_seconds });
       record(reply.seconds);
       return reply;
-    }, reply => results[reply.result ?? 'unverified'] ?? reply.result ?? '');
+    }, reply => results[reply.result ?? 'unverified'] ?? reply.result ?? '', reply => reply.result !== 'verified');
   }}><p>ההגדרה נשמרת בשקע וחלה גם על הדלקות עתידיות.</p>
-    <p role="status">{error || operation.notice || (seconds === null ? 'מצב הכיבוי טרם נקרא' :
-      seconds === 0 ? 'ללא הגבלת זמן' : `מוגדר בשקע · ${Math.floor(seconds / 60)} דקות ו־${seconds % 60} שניות`)}</p>
+    <p role="status">{seconds === null ? 'מצב הכיבוי טרם נקרא' :
+      seconds === 0 ? 'ללא הגבלת זמן' : `מוגדר בשקע · ${Math.floor(seconds / 60)} דקות ו־${seconds % 60} שניות`}</p>
     <fieldset disabled={!connected || !writable || seconds === null || operation.busy} className="fields">
       <label className="check"><input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} />כיבוי אוטומטי פעיל</label>
       <label>דקות מהדלקה<input disabled={!enabled} type="number" min="1" max="1440" required value={minutes}
@@ -127,7 +128,6 @@ export function App() {
   const readonly = Boolean(mount);
   const summaryAt = useRef(0);
   function openPanel(next?: Panel) {
-    operation.setNotice('');
     setPanel(next);
   }
   useEffect(() => { try { localStorage.setItem('switcher-filter', filter); } catch {} }, [filter]);
@@ -150,7 +150,8 @@ export function App() {
     (filter === 'all' || (filter === 'on' && connected && device.online && device.state === 'on') || (filter === 'favorite' && device.favorite)));
   const selected = panel && 'id' in panel ? devices.find(device => device.id === panel.id) : undefined;
   function power(device: Device, on: boolean, minutes?: number) {
-    return operation.perform(() => api(endpoint(device, 'power'), result, 'POST', { on, minutes }), resultText);
+    return operation.perform(() => api(endpoint(device, 'power'), result, 'POST', { on, minutes }), resultText,
+      reply => (reply.outcome?.state ?? reply.result) !== 'verified');
   }
   function refresh(id: string) {
     void operation.perform(() => api(`devices/${id}/state`, jsonObject), value => 'מצב שנקרא מהמכשיר · ' + showState(value.state));
@@ -180,8 +181,6 @@ export function App() {
         </div>
       </div>
       <section className="work" aria-label="מכשירים">
-        {feed.value?.storage_error && <p className="notice" role="alert">נרשמה תקלה באחסון המקומי.</p>}
-        <StatusLine className="operation-status">{!panel && operation.notice && <div className="notice">{operation.notice}</div>}</StatusLine>
         <div className="grid">{shown.map(device => {
           const online = connected && device.online;
           const disabled = !online || device.busy || operation.busy;
@@ -222,7 +221,6 @@ export function App() {
         <button disabled={readonly} onClick={() => openPanel({ kind: 'backup' })}>גיבוי ושחזור</button></footer>
     </main>
     {panel && <DeviceDialog title={labelsForPanel[panel.kind] + (selected ? ' · ' + heading(selected) : '')} close={() => openPanel()}>
-      {operation.notice && <p className="notice" role="status">{operation.notice}</p>}
       {panel.kind === 'settings' && selected && <form className="fields" onSubmit={e => {
         e.preventDefault();
         const data = new FormData(e.currentTarget);
@@ -234,8 +232,8 @@ export function App() {
         e.preventDefault(); void power(selected, true, Number(new FormData(e.currentTarget).get('minutes')));
       }}><label>משך ההפעלה בדקות<input type="number" name="minutes" min="1" max="180" required defaultValue={30} /></label>
         <button disabled={!connected || !selected.online || selected.busy || operation.busy}>הפעלה עם טיימר</button></form>}
-      {panel.kind === 'auto' && selected && <AutoShutdown key={selected.id} device={selected} connected={connected && selected.online} writable={!readonly} />}
-      {panel.kind === 'schedule' && selected && <Schedules key={selected.id} device={selected} connected={connected} writable={!readonly} />}
+      {panel.kind === 'auto' && selected && <AutoShutdown key={selected.id} device={selected} connected={connected && selected.online} writable={!readonly} operation={operation} />}
+      {panel.kind === 'schedule' && selected && <Schedules key={selected.id} device={selected} connected={connected} writable={!readonly} operation={operation} />}
       {panel.kind === 'calendar' && <Calendar devices={devices} connected={connected} open={id => openPanel({ kind: 'schedule', id })} />}
       {panel.kind === 'history' && <History />}
       {panel.kind === 'diagnostics' && <Diagnostics />}
@@ -252,7 +250,7 @@ export function App() {
         <form className="fields" onSubmit={e => {
           e.preventDefault();
           const file = new FormData(e.currentTarget).get('file');
-          if (!(file instanceof File) || file.size > 32000 || file.size === 0) { operation.setNotice('בחרו קובץ גיבוי JSON תקין.'); return; }
+          if (!(file instanceof File) || file.size > 32000 || file.size === 0) { operation.setNotice('בחרו קובץ גיבוי JSON תקין.', true); return; }
           if (!confirm('לשחזר שמות, חדרים, מועדפים והעדפות תצוגה?')) return;
           void operation.perform(async () => {
             const backup: unknown = JSON.parse(await file.text());
@@ -267,5 +265,10 @@ export function App() {
         }}><label>בחירת קובץ גיבוי<input type="file" name="file" accept=".json,application/json" required /></label>
           <button disabled={!connected || operation.busy}>שחזור העדפות</button></form></>}
     </DeviceDialog>}
+    <NoticeStack dialog={Boolean(panel)}>
+      <FloatingNotice kind="warning" message={feed.freshness === 'stale' || feed.freshness === 'unavailable' ? freshnessLabel(feed) : undefined} />
+      <FloatingNotice kind="warning" message={feed.value?.storage_error ? 'נרשמה תקלה באחסון המקומי.' : undefined} />
+      <FloatingNotice message={operation.notice} kind={operation.important ? 'warning' : 'success'} onDismiss={() => operation.setNotice('')} />
+    </NoticeStack>
   </>;
 }

@@ -1,13 +1,25 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowUpLeft, CircleGauge, Clock3, Crosshair, Droplet, Fan, GripVertical, Headphones, Leaf, Minus, MoveHorizontal, MoveVertical, Plus, Power, ScanLine, Snowflake, Star, Sun, Thermometer, WifiOff, X, Zap } from 'lucide-react';
+import { ArrowUpLeft, CircleGauge, Clock3, Crosshair, Droplet, Fan, Headphones, Leaf, Minus, MoveHorizontal, MoveVertical, Plus, Power, ScanLine, Snowflake, Star, Sun, Thermometer, X, Zap } from 'lucide-react';
 import { actionLabel, clock, fans, modes, type Action, type Device, type Schedule } from './api';
 
 export function Modal({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const backdropPress = useRef(false);
   useEffect(() => {
-    ref.current?.showModal();
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => dialog?.close();
   }, []);
-  return <dialog ref={ref} aria-labelledby="modal-title" onCancel={event => { event.preventDefault(); close(); }}>
+  function outside(dialog: HTMLDialogElement, x: number, y: number) {
+    const bounds = dialog.getBoundingClientRect();
+    return x < bounds.left || x >= bounds.right || y < bounds.top || y >= bounds.bottom;
+  }
+  return <dialog ref={ref} aria-labelledby="modal-title" onCancel={event => { event.preventDefault(); close(); }}
+    onPointerDown={event => { backdropPress.current = event.target === event.currentTarget && outside(event.currentTarget, event.clientX, event.clientY); }}
+    onClick={event => {
+      if (backdropPress.current && event.target === event.currentTarget && outside(event.currentTarget, event.clientX, event.clientY)) close();
+      backdropPress.current = false;
+    }}>
     <div className="modal-header"><h2 id="modal-title">{title}</h2><button className="icon-button" onClick={close} aria-label="סגירה"><X /></button></div>
     {children}
   </dialog>;
@@ -19,14 +31,14 @@ const deviceModes = [
 ];
 
 function cardStatus(d: Device, connected: boolean) {
-  if (!connected) return { Icon: WifiOff, tone: 'offline', label: 'אין חיבור לשירות' };
-  if (!d.online) return { Icon: WifiOff, tone: 'offline', label: 'לא זמין' };
-  if (d.state.power === 0) return { Icon: Power, tone: 'off', label: 'כבוי' };
-  if (d.state.power !== 1) return { Icon: CircleGauge, tone: 'unknown', label: 'מצב לא ידוע' };
+  if (!connected) return { tone: 'offline', label: 'אין חיבור לשירות' };
+  if (!d.online) return { tone: 'offline', label: 'לא זמין' };
+  if (d.state.power === 0) return { tone: 'off', label: 'כבוי' };
+  if (d.state.power !== 1) return { tone: 'unknown', label: 'מצב לא ידוע' };
   if (typeof d.state.mode === 'number' && deviceModes[d.state.mode]) {
-    return { ...deviceModes[d.state.mode], label: `פועל · ${modes[d.state.mode]}` };
+    return { tone: deviceModes[d.state.mode].tone, label: `פועל · ${modes[d.state.mode]}` };
   }
-  return { Icon: Power, tone: 'running', label: 'פועל' };
+  return { tone: 'running', label: 'פועל' };
 }
 
 function TemperatureStepper({ device, disabled, control, open }: {
@@ -40,41 +52,42 @@ function TemperatureStepper({ device, disabled, control, open }: {
     ? temperature : undefined;
   const reading = <><bdi>{temperature === undefined ? '—' : `${temperature}${unit}`}</bdi><small>טמפרטורת יעד</small></>;
   return <div className={open ? 'card-setpoint' : 'setpoint'} role="group" aria-label={`טמפרטורת יעד · ${device.name}`}>
-    {adjustable && <button type="button" className="icon-button temperature-step" disabled={disabled || value === undefined || value <= min}
-      onClick={() => { if (value !== undefined) control({ temperature: value - 1 }); }} aria-label="הורדת טמפרטורה" title="הורדת טמפרטורה"><Minus size={20} /></button>}
+    {adjustable && <button type="button" className="icon-button temperature-step with-tooltip" disabled={disabled || value === undefined || value <= min}
+      onClick={() => { if (value !== undefined) control({ temperature: value - 1 }); }} aria-label="הורדת טמפרטורה"><Minus size={20} /></button>}
     {open ? <button type="button" className="temperature" onClick={open}>{reading}</button> : <div className="temperature">{reading}</div>}
-    {adjustable && <button type="button" className="icon-button temperature-step" disabled={disabled || value === undefined || value >= max}
-      onClick={() => { if (value !== undefined) control({ temperature: value + 1 }); }} aria-label="העלאת טמפרטורה" title="העלאת טמפרטורה"><Plus size={20} /></button>}
+    {adjustable && <button type="button" className="icon-button temperature-step with-tooltip" disabled={disabled || value === undefined || value >= max}
+      onClick={() => { if (value !== undefined) control({ temperature: value + 1 }); }} aria-label="העלאת טמפרטורה"><Plus size={20} /></button>}
   </div>;
 }
 
-export function DeviceCard({ device: d, list, connected, pending, control, show, showSchedules, favorite, scheduling, reorder }: {
+export function DeviceCard({ device: d, list, connected, pending, control, show, showSchedules, favorite, scheduling, move }: {
   device: Device; list: boolean; connected: boolean; pending: boolean; control: (action: Action) => void; show: () => void;
   showSchedules: () => void; favorite: () => void; scheduling: Schedule[];
-  reorder: { start: () => void; drop: () => void; move: (direction: number) => void } | null;
+  move?: (direction: number) => void;
 }) {
   const active = d.state.power === 1;
-  const { Icon, tone, label } = cardStatus(d, connected);
+  const { tone, label } = cardStatus(d, connected);
   const next = scheduling.filter(s => s.next).sort((a, b) => Number(a.next) - Number(b.next))[0];
   const disabled = !connected || !d.online || pending;
-  return <article className={`device-card${list ? ' compact' : ''}`} data-tone={tone}
+  return <article className={`device-card${list ? ' compact' : ''}`} data-tone={tone} data-id={d.id}
+    tabIndex={move ? 0 : undefined} aria-label={d.name} aria-keyshortcuts={move ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+    onKeyDown={event => {
+      if (!move || event.target !== event.currentTarget || !event.altKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+      event.preventDefault();
+      move(event.key === 'ArrowUp' ? -1 : 1);
+    }}
     onClick={event => {
       if (event.target instanceof Element && !event.target.closest('button, a, .card-setpoint')) show();
-    }}
-    onDragOver={e => { if (reorder) e.preventDefault(); }} onDrop={reorder?.drop}>
+    }}>
     <div className="device-top">
-      <button className="device-name" onClick={show}>
-        <span className="device-glyph"><Icon size={23} aria-hidden="true" /></span>
-        <span><strong>{d.name}</strong><small><i className={d.online ? 'live-dot' : 'offline-dot'} />{d.online ? d.area || 'מחובר' : d.last_seen ? `נראה לאחרונה ${clock(d.last_seen, true)}` : 'לא זמין'}</small></span>
-      </button>
-      <div className="device-tools">
-        {reorder && <button className="icon-button drag" draggable onDragStart={e => { e.dataTransfer.setData('text/plain', d.id); reorder.start(); }}
-          onKeyDown={e => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); reorder.move(e.key === 'ArrowUp' ? -1 : 1); } }}
-          aria-label="שינוי סדר באמצעות גרירה או מקשי החצים" title="שינוי סדר"><GripVertical size={17} /></button>}
-        <button className="icon-button star" aria-label={d.favorite ? 'הסרה ממועדפים' : 'הוספה למועדפים'} aria-pressed={d.favorite} onClick={favorite}><Star size={16} /></button>
-        <button className={`power${active && connected && d.online ? ' on' : ''}`} aria-label={`${active ? 'כיבוי' : 'הפעלה'} ${d.name}`}
-          onClick={() => control({ power: active ? 0 : 1 })} disabled={disabled}><Power size={19} /></button>
+      <div className="device-identity">
+        <button type="button" className={`power device-glyph with-tooltip${active && connected && d.online ? ' on' : ''}`} aria-label={`${active ? 'כיבוי' : 'הפעלה'} ${d.name}`}
+          onClick={() => control({ power: active ? 0 : 1 })} disabled={disabled || !d.capabilities.includes('power')}><Power size={20} aria-hidden="true" /></button>
+        <button type="button" className="device-name" onClick={show}>
+          <strong>{d.name}</strong><small><i className={d.online ? 'live-dot' : 'offline-dot'} />{d.online ? d.area || 'מחובר' : d.last_seen ? `נראה לאחרונה ${clock(d.last_seen, true)}` : 'לא זמין'}</small>
+        </button>
       </div>
+      <button type="button" className="icon-button star with-tooltip" aria-label={d.favorite ? 'הסרה ממועדפים' : 'הוספה למועדפים'} aria-pressed={d.favorite} onClick={favorite}><Star size={16} aria-hidden="true" /></button>
     </div>
     <div className="device-readings">
       <TemperatureStepper device={d} disabled={disabled} control={control} open={show} />
@@ -134,8 +147,8 @@ function SwingPicker({ axis, selected, disabled, change }: {
   </fieldset>;
 }
 
-export function DeviceControl({ d, pending, feedback, control, save, close }: {
-  d: Device; pending: boolean; feedback?: string; control: (action: Action) => void;
+export function DeviceControl({ d, pending, control, save, close }: {
+  d: Device; pending: boolean; control: (action: Action) => void;
   save: (details: Pick<Device, 'name' | 'area' | 'favorite'>) => Promise<unknown>; close: () => void;
 }) {
   const supports = (key: string) => d.capabilities.includes(key);
@@ -175,7 +188,6 @@ export function DeviceControl({ d, pending, feedback, control, save, close }: {
       {Object.entries(switches).filter(([key]) => supports(key)).map(([key, label]) =>
         <button key={key} aria-pressed={Boolean(d.state[key])} onClick={() => control({ [key]: d.state[key] ? 0 : 1 })}>{label}</button>)}
     </fieldset>}
-    <p className="note" role="status">{pending ? 'שולח פקודה וממתין לאימות…' : feedback}</p>
     {(d.state.timer_on || d.state.timer_off) ? <p className="note">טיימר פנימי פעיל
       {d.state.timer_on && d.state.timer_on_minutes ? ` · הפעלה בעוד ${d.state.timer_on_minutes} דקות` : ''}
       {d.state.timer_off && d.state.timer_off_minutes ? ` · כיבוי בעוד ${d.state.timer_off_minutes} דקות` : ''}</p> : null}

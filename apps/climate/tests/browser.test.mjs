@@ -19,9 +19,9 @@ test('Climate cards show live operating states and step the reported setpoint', 
     ip: `192.168.1.${index}`, version: 1, firmware: 'fixture', last_seen: 1700000000,
     capabilities: ['power', 'mode', 'temperature'], state, ...options,
   });
-  const cool = device(1, 'סלון', { power: 1, mode: 1, temperature: 23, room: 25, fan: 1 });
+  const cool = device(1, 'סלון', { power: 1, mode: 1, temperature: 23, room: 25, fan: 1 }, { favorite: true });
   const heat = device(2, 'חדר שינה', { power: 1, mode: 4, temperature: 30 });
-  const off = device(3, 'מטבח', { power: 0, mode: 4, temperature: 16 });
+  const off = device(3, 'מטבח', { power: 0, mode: 4, temperature: 16 }, { favorite: true });
   const offline = device(4, 'משרד', { power: 1, mode: 1, temperature: 23 }, { online: false });
   const fan = device(5, 'מסדרון', { power: 1, mode: 3, temperature: 72, fahrenheit: true }, { capabilities: ['power', 'mode'] });
   const unknown = device(6, 'כניסה', {});
@@ -34,9 +34,18 @@ test('Climate cards show live operating states and step the reported setpoint', 
   await page.route('http://climate.test/**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/overview') return route.fulfill({ json: overview });
+    if (path === '/api/display' && route.request().method() === 'PUT') {
+      Object.assign(display, route.request().postDataJSON());
+      return route.fulfill({ json: display });
+    }
     if (path === `/api/devices/${cool.id}/state`) {
       assert.equal(route.request().method(), 'PATCH');
       writes.push(route.request().postDataJSON());
+      if (writes.at(-1).power === 0) {
+        cool.state.power = 0;
+        events.send(JSON.stringify(overview));
+        return route.fulfill({ json: { device: cool.id, status: 'verified' } });
+      }
       if (writes.length === 1) {
         commandReceived.resolve();
         await finishCommand.promise;
@@ -48,6 +57,7 @@ test('Climate cards show live operating states and step the reported setpoint', 
     return route.fulfill({ path: join(web, path === '/' ? 'index.html' : path) });
   });
   const socketReady = Promise.withResolvers();
+  page.once('pageerror', error => socketReady.reject(error));
   await page.routeWebSocket('**/api/events', socket => {
     socket.send(JSON.stringify(overview));
     socketReady.resolve(socket);
@@ -85,8 +95,12 @@ test('Climate cards show live operating states and step the reported setpoint', 
   await card(cool.name).getByText('23°', { exact: true }).waitFor();
   finishCommand.resolve();
   await card(cool.name).getByText('24°', { exact: true }).waitFor();
+  const grid = page.locator('.device-grid');
+  const gridTop = await grid.evaluate(element => element.offsetTop);
   await up(cool.name).click();
-  await page.getByText('הפקודה לא אומתה', { exact: true }).waitFor();
+  const warning = page.locator('.operation-toast').filter({ hasText: 'הפקודה לא אומתה' });
+  await warning.waitFor();
+  assert.equal(await grid.evaluate(element => element.offsetTop), gridTop);
   assert.deepEqual(writes, [{ temperature: 24 }, { temperature: 25 }]);
   await card(cool.name).getByText('24°', { exact: true }).waitFor();
 
@@ -103,5 +117,35 @@ test('Climate cards show live operating states and step the reported setpoint', 
   }
   await card(cool.name).getByRole('button', { name: 'שליטה מלאה' }).click();
   await page.getByRole('dialog').getByText('24°', { exact: true }).waitFor();
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await page.mouse.click(4, 4);
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  const shortcut = card(cool.name).locator('.device-glyph');
+  assert.equal(await shortcut.getAttribute('aria-label'), 'כיבוי סלון');
+  await shortcut.click();
+  await page.waitForFunction(() => document.querySelector('.device-card')?.dataset.tone === 'off');
+  assert.deepEqual(writes.at(-1), { power: 0 });
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  await warning.getByRole('button', { name: 'אישור', exact: true }).click();
+  await warning.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'מועדפים', exact: true }).click();
+  await page.reload();
+  await page.getByRole('button', { name: 'מועדפים', exact: true, pressed: true }).waitFor();
+  assert.equal(await page.locator('.device-card').count(), 2);
+  const order = () => page.locator('.device-grid > .device-card').evaluateAll(cards => cards.map(item => item.dataset.id));
+  const from = await card(cool.name).locator('.device-status').boundingBox();
+  const to = await card(off.name).locator('.device-status').boundingBox();
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.locator('.device-drag-preview').waitFor();
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2);
+  await page.locator('.device-grid > .device-card[data-id="' + off.id + '"]:first-child').waitFor();
+  assert.deepEqual(display.order, []);
+  const reorderSaved = page.waitForResponse(response => response.url().endsWith('/api/display'));
+  await page.mouse.up();
+  await reorderSaved;
+  assert.deepEqual(await order(), [off.id, cool.id]);
+  assert.deepEqual(display.order.slice(0, 3), [off.id, heat.id, cool.id]);
+  assert.equal(await page.getByRole('dialog').count(), 0);
   assert.deepEqual(errors, []);
 });

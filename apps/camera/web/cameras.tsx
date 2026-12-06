@@ -75,7 +75,6 @@ export function LiveWorkspace() {
     </div>
   </header>
   <main className="cameras-main">
-    <p id="catalog-status" className="workspace-note" role="status">טוען רשימת מצלמות…</p>
     <div id="reorder-hint" className="workspace-note" hidden>לחצו על שם כדי לערוך אותו. לחצו לחיצה ארוכה על תמונת המצלמה וגררו אותה, או שנו את הסדר בעזרת החצים.</div>
     <div id="focus-bar" className="focus-bar" hidden>
       <button type="button" className="button" id="leave-focus">
@@ -94,6 +93,16 @@ export function LiveWorkspace() {
     </div>
     <p className="sr-only" id="layout-announcement" aria-live="polite"></p>
   </main>
+  <aside id="catalog-status" className="operation-toast-slot" aria-label="הודעות מצלמות"></aside>
+  <template id="catalog-notice-template">
+    <div className="operation-toast" data-kind="warning">
+      <div className="toast-content" role="alert" aria-atomic="true">
+        <span className="toast-icon" aria-hidden="true">!</span>
+        <span className="toast-copy"></span>
+      </div>
+      <button type="button" aria-label="אישור הודעה">אישור</button>
+    </div>
+  </template>
   <dialog className="camera-edit" id="xiaomi-account" aria-labelledby="xiaomi-account-heading">
     <h2 id="xiaomi-account-heading">חשבון Xiaomi</h2>
     <p id="xiaomi-account-status" role="status"></p>
@@ -224,7 +233,7 @@ export function LiveWorkspace() {
           <button type="button" className="tile-button" data-action="retry" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#refresh" /></svg></button>
           <button type="button" className="button group-engine-action" data-action="groupEngine" hidden />
         </div>
-        <div role="group" aria-label="כיוון המצלמה" className="ptz-controls tile-controls" hidden>
+        <div role="group" aria-label="כיוון המצלמה" className="ptz-controls tile-controls" data-no-reorder hidden>
           <div className="ptz-arrows" dir="ltr">
             <button className="icon-button" type="button" data-direction="up" aria-label="הזזה למעלה" title="הזזה למעלה"><svg aria-hidden="true"><use href="/assets/icons.svg#up" /></svg></button>
             <button className="icon-button" type="button" data-direction="left" aria-label="הזזה שמאלה" title="הזזה שמאלה"><svg aria-hidden="true"><use href="/assets/icons.svg#arrow" /></svg></button>

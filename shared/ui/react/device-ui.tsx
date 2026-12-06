@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import type { Decoder } from './device-client.ts';
 import type { Reading } from './usePolling.ts';
@@ -65,25 +65,26 @@ export const freshnessLabel = (reading: Reading<unknown>) =>
 
 export function useOperation() {
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState('');
+  const [{ notice, important }, setFeedback] = useState({ notice: '', important: false });
   const gate = useRef(false);
-  async function perform<T>(task: () => Promise<T>, message?: string | ((value: T) => string)) {
+  const setNotice = useCallback((notice: string, important = false) => setFeedback({ notice, important }), []);
+  async function perform<T>(task: () => Promise<T>, message?: string | ((value: T) => string), unverified?: (value: T) => boolean) {
     if (gate.current) return;
     gate.current = true;
     setBusy(true);
     setNotice('');
     try {
       const result = await task();
-      if (message) setNotice(typeof message === 'function' ? message(result) : message);
+      if (message) setNotice(typeof message === 'function' ? message(result) : message, unverified?.(result));
       return result;
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : 'אירעה שגיאה.');
+      setNotice(error instanceof Error ? error.message : 'אירעה שגיאה.', true);
     } finally {
       setBusy(false);
       gate.current = false;
     }
   }
-  return { busy, notice, setNotice, perform };
+  return { busy, notice, important, setNotice, perform };
 }
 
 export function useTheme() {

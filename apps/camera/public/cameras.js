@@ -45,6 +45,7 @@ let refreshing = false;
 let catalogNeedsRefresh = false;
 let inventoryAvailable = false;
 let catalogRetry;
+let catalogIssue = '';
 let pageActive = true;
 let queueTimer;
 let lastStreamStart = -Infinity;
@@ -1302,7 +1303,7 @@ function buildCard(id, name, layoutId, presentation) {
   });
   camera.recording = bindLiveRecording(camera, liveTab, {
     source: () => !mount && pageActive && camera.live && !camera.archivePaused && camera.player?.recordingSource || undefined,
-    includeAudio: () => byId('record-source-audio').checked,
+    includeAudio: () => byId('record-source-audio')?.checked ?? true,
     unavailable() {
       if (mount || (!camera.features?.liveRecording && !camera.features?.go2rtcRecording)) return;
       if (!camera.wanted) return 'הפעילו את השידור כדי להקליט';
@@ -1561,12 +1562,23 @@ function commitOrder(ids, id) {
   byId('layout-announcement').textContent = devices.get(id).name + ' · מיקום ' + (order.indexOf(id) + 1);
 }
 
+function reportCatalogIssue(message) {
+  if (message === catalogIssue) return;
+  catalogIssue = message;
+  if (!message) return;
+  const stack = byId('catalog-status');
+  if (Array.from(stack.querySelectorAll('.toast-copy')).some(item => item.textContent === message)) return;
+  const notice = byId('catalog-notice-template').content.firstElementChild.cloneNode(true);
+  notice.querySelector('button').addEventListener('click', () => notice.remove());
+  stack.append(notice);
+  notice.querySelector('.toast-copy').textContent = message;
+}
+
 async function refreshCatalog() {
   if (refreshing) return;
   clearTimeout(catalogRetry);
   catalogRetry = undefined;
   refreshing = true;
-  const status = byId('catalog-status');
   byId('refresh').disabled = true;
   try {
     const response = await fetch(mount + '/api/cameras', { signal: AbortSignal.timeout(4500) });
@@ -1591,9 +1603,9 @@ async function refreshCatalog() {
     }
     syncCardReviewFullscreen();
     syncPresentation();
-    status.textContent = presentationIssue === 'presentationInvalid' ? 'חלק מהגדרות שמות המצלמות והחדרים פגומות. הקובץ המקורי נשמר.'
+    reportCatalogIssue(presentationIssue === 'presentationInvalid' ? 'חלק מהגדרות שמות המצלמות והחדרים פגומות. הקובץ המקורי נשמר.'
       : presentationIssue === 'presentationUnreadable' ? 'קובץ שמות המצלמות והחדרים אינו נגיש.'
-        : !go2rtcAvailable ? 'go2rtc אינו זמין כרגע.' : !inventoryAvailable ? 'פרטי חיבור Xiaomi אינם זמינים כרגע.' : '';
+        : !go2rtcAvailable ? 'go2rtc אינו זמין כרגע.' : !inventoryAvailable ? 'פרטי חיבור Xiaomi אינם זמינים כרגע.' : '');
     if (focusId && !devices.has(focusId)) setFocus(undefined);
     byId('empty').hidden = !!order.length;
     byId('empty-title').textContent = catalogNeedsRefresh ? 'רשימת המצלמות אינה זמינה במלואה' : 'אין ערוצים מוגדרים';
@@ -1604,7 +1616,7 @@ async function refreshCatalog() {
     focusRequest?.abort();
     reorder.cancel();
     for (const camera of devices.values()) setCatalogPending(camera, true);
-    status.textContent = order.length ? 'רשימת המצלמות לא התעדכנה.' : '';
+    reportCatalogIssue(order.length ? 'רשימת המצלמות לא התעדכנה.' : '');
     byId('empty').hidden = !!order.length;
     byId('empty-title').textContent = 'רשימת המצלמות אינה זמינה';
     byId('empty-detail').textContent = 'הפעילו את Start.cmd במחשב ונסו שוב.';

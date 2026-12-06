@@ -5,6 +5,7 @@ import { presentationAssets } from '../../shared/ui/vite-presentation.mjs';
 
 export default defineConfig({
   root: 'apps/web',
+  resolve: { dedupe: ['react', 'react-dom'] },
   build: { outDir: '../../dist', emptyOutDir: true },
   server: {
     host: '127.0.0.1', strictPort: true,

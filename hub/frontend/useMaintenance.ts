@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { SystemRequestError, newOperationId, operationResult, pendingJob, readOperation, submitOperation, validId } from './system-client.ts';
+import { SystemRequestError, newOperationId, operationNoticeKind, operationResult, pendingJob, readOperation, submitOperation, validId } from './system-client.ts';
 
 const trackingKey = 'homehub.management.operations.v1';
 type TrackedJob = { id: string; target: string; route?: string };
+type Feedback = { message: string; kind: ReturnType<typeof operationNoticeKind>; done: boolean };
 
 function loadTracked(): TrackedJob[] {
   try {
@@ -22,10 +23,19 @@ function persist(jobs: TrackedJob[]) {
 export function useMaintenance(keyed: boolean) {
   const [tracked, setTracked] = useState(loadTracked);
   const [submitting, setSubmitting] = useState<string[]>([]);
-  const [feedback, setFeedback] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [feedback, setFeedback] = useState<ReadonlyMap<string, Feedback>>(() => new Map());
   const [settledAt, setSettledAt] = useState(0);
   const awaiting = useRef(new Set<string>());
   const jobs = useRef(tracked);
+
+  function dismiss(id: string) {
+    setFeedback(current => {
+      if (!current.get(id)?.done) return current;
+      const next = new Map(current);
+      next.delete(id);
+      return next;
+    });
+  }
 
   function updateJobs(next: TrackedJob[]) {
     jobs.current = next;
@@ -38,24 +48,24 @@ export function useMaintenance(keyed: boolean) {
     const stop = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function check() {
-      const details = await Promise.all(tracked.map(async ({ id, route }) => {
+      const details = await Promise.all(tracked.map(async ({ id, route }): Promise<Feedback & { id: string; accepted?: boolean }> => {
         const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(10000)]);
         try {
           const job = await readOperation(id, signal).catch(error => {
             if (!route || !keyed || !id.startsWith('ff') || !(error instanceof SystemRequestError) || error.status !== 404) throw error;
             return submitOperation(route, id, signal);
           });
-          return { id, message: operationResult(job), done: !pendingJob(job), accepted: Boolean(route) };
+          return { id, message: operationResult(job), kind: operationNoticeKind(job), done: !pendingJob(job), accepted: Boolean(route) };
         } catch (error) {
           return error instanceof SystemRequestError && error.status === 404
-            ? { id, message: 'תוצאת המשימה אינה זמינה ביומן. בדקו את מצב הרכיב.', done: !route || !id.startsWith('ff') }
+            ? { id, message: 'תוצאת המשימה אינה זמינה ביומן. בדקו את מצב הרכיב.', kind: 'warning', done: !route || !id.startsWith('ff') }
             : error instanceof SystemRequestError && error.status < 500
-            ? { id, message: error.message, done: true }
-            : { id, message: 'המעקב מנותק. המערכת תנסה להתחבר שוב.', done: false };
+            ? { id, message: error.message, kind: 'warning', done: true }
+            : { id, message: 'המעקב מנותק. המערכת תנסה להתחבר שוב.', kind: 'warning', done: false };
         }
       }));
       if (stop.signal.aborted) return;
-      setFeedback(current => new Map([...current, ...details.map(({ id, message }) => [id, message] as const)]));
+      setFeedback(current => new Map([...current, ...details.map(item => [item.id, item] as const)]));
       const terminal = new Set(details.filter(item => item.done).map(item => item.id));
       const accepted = new Set(details.filter(item => item.accepted).map(item => item.id));
       if (terminal.size || accepted.size) {
@@ -77,21 +87,21 @@ export function useMaintenance(keyed: boolean) {
     if (awaiting.current.has(target) || jobs.current.some(job => job.target === target) || jobs.current.length >= 8) return;
     if (keyed) {
       const id = newOperationId();
-      setFeedback(current => new Map([...current, [id, 'ממתין לקבלת הפעולה…']]));
+      setFeedback(current => new Map([...current, [id, { message: 'ממתין לקבלת הפעולה…', kind: 'pending', done: false }]]));
       updateJobs([...jobs.current, { id, target, route }]);
       return;
     }
     awaiting.current.add(target);
     setSubmitting([...awaiting.current]);
-    setFeedback(new Map());
     try {
       const job = await submitOperation(route);
       updateJobs([...jobs.current, { id: job.id, target }]);
-      setFeedback(current => new Map([...current, [job.id, operationResult(job)]]));
+      setFeedback(current => new Map([...current, [job.id,
+        { message: operationResult(job), kind: operationNoticeKind(job), done: !pendingJob(job) }]]));
     } catch (error) {
       const message = error instanceof SystemRequestError && error.status < 500 ? error.message :
         'קבלת הפעולה לא אומתה. בדקו את משימות התחזוקה ואת מצב הרכיב לפני ניסיון נוסף.';
-      setFeedback(current => new Map([...current, [target, message]]));
+      setFeedback(current => new Map([...current, [target, { message, kind: 'warning', done: true }]]));
       setSettledAt(Date.now());
     } finally {
       awaiting.current.delete(target);
@@ -99,5 +109,5 @@ export function useMaintenance(keyed: boolean) {
     }
   }
 
-  return { submit, feedback, settledAt, busy: [...submitting, ...tracked.map(job => job.target)] };
+  return { submit, feedback, dismiss, settledAt, busy: [...submitting, ...tracked.map(job => job.target)] };
 }

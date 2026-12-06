@@ -1,16 +1,42 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
-import { CalendarClock, CirclePower, Download, Fan, LayoutGrid, List, Moon, Plus, Power, Radar, Search, Settings2, Snowflake, Sun, Upload, Wind, X, Zap } from 'lucide-react';
+import { CalendarClock, CirclePower, Download, Fan, LayoutGrid, List, Moon, Plus, Power, Radar, Search, Settings2, Snowflake, Sun, Upload, Wind, Zap } from 'lucide-react';
 import { api, clock, decodeOverview, decodeResult, mount, status, type Action, type Device, type Diagnostic, type Display, type Group, type Overview, type Result, type Schedule } from './api';
 import { applicationSocket } from '../../../shared/ui/react/device-client';
 import { resolvedTheme, subscribePresentation } from '../../../shared/ui/react/presentation';
+import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice';
+import { bindPointerReorder } from '../../../shared/ui/pointer-reorder.js';
 import { DeviceCard, DeviceControl, Modal } from './Controls';
 import { ActionFields, ScheduleEditor, Schedules } from './Schedules';
+import '../../../shared/ui/floating-notice.css';
 import './style.css';
 
 const defaultDisplay: Display = { theme: 'system', layout: 'cards', size: 'normal', sort: 'manual', order: [], network: null };
 const empty: Overview = { devices: [], schedules: [], groups: [], display: defaultDisplay, discovery: null, health: null, history: [] };
 const pages = { devices: 'מזגנים', schedules: 'תזמונים', groups: 'תרחישים', settings: 'הגדרות' } as const;
+const filters = { all: 'הכול', on: 'פועלים', off: 'כבויים', favorite: 'מועדפים' } as const;
+const filterKey = 'homehub-climate-device-filter';
+type Filter = keyof typeof filters;
 type Page = keyof typeof pages;
+
+function initialFilter(): Filter {
+  try {
+    const value = localStorage.getItem(filterKey);
+    if (value && Object.hasOwn(filters, value)) return value as Filter;
+  } catch { /* Browser storage may be disabled. */ }
+  return 'all';
+}
+
+function climatePreview(card: HTMLElement) {
+  const bounds = card.getBoundingClientRect();
+  const preview = card.cloneNode(true) as HTMLElement;
+  preview.classList.add('device-drag-preview');
+  preview.inert = true;
+  preview.setAttribute('aria-hidden', 'true');
+  preview.style.width = `${bounds.width}px`;
+  preview.style.height = `${bounds.height}px`;
+  document.body.append(preview);
+  return { preview, bounds };
+}
 
 function initialPage(): Page {
   const key = location.hash.slice(1);
@@ -31,7 +57,8 @@ export function App() {
   const [connected, setConnected] = useState(false);
   const [connectionFailed, setConnectionFailed] = useState(false);
   const [page, setPage] = useState<Page>(initialPage);
-  const [filter, setFilter] = useState('all');
+  const [filter, setFilter] = useState<Filter>(initialFilter);
+  const [proposedOrder, setProposedOrder] = useState<string[]>();
   const [query, setQuery] = useState('');
   const [activeDevice, setActiveDevice] = useState<string | null>(null);
   const [scheduleDevice, setScheduleDevice] = useState('');
@@ -41,10 +68,10 @@ export function App() {
   const [scanning, setScanning] = useState(false);
   const [message, setMessage] = useState('');
   const [failure, setFailure] = useState('');
-  const [feedback, setFeedback] = useState<Record<string, string>>({});
   const [report, setReport] = useState<{ rows: Result[]; actions: Record<string, Action>; group?: string } | null>(null);
   const [confirm, setConfirm] = useState<{ text: string; run: () => void } | null>(null);
-  const drag = useRef<string | null>(null);
+  const deviceGrid = useRef<HTMLDivElement>(null);
+  const saveOrder = useRef<(ids: string[]) => void>(() => {});
   const main = useRef<HTMLElement>(null);
   const moveFocus = useRef(false);
   const pendingIds = useRef(new Set<string>());
@@ -114,12 +141,6 @@ export function App() {
     const next = pendingDisplay?.theme ?? snapshot?.display.theme;
     if (next) window.homeHubPresentation?.set(next, false);
   }, [snapshot?.display.theme, pendingDisplay?.theme]);
-  useEffect(() => {
-    if (!message) return;
-    const timer = window.setTimeout(() => setMessage(''), 4200);
-    return () => window.clearTimeout(timer);
-  }, [message]);
-
   function navigate(next: Page) {
     moveFocus.current = next !== page && Boolean(main.current?.contains(document.activeElement));
     setPage(next);
@@ -168,14 +189,14 @@ export function App() {
     if (pendingIds.current.has(id)) return;
     pendingIds.current.add(id);
     setPending([...pendingIds.current]);
+    setMessage('');
     try {
       const result = await api(`/devices/${id}/state`, 'PATCH', action, decodeResult);
-      setFeedback(previous => ({ ...previous, [id]: status[result.status] || result.status }));
       if (result.status === 'verified') setMessage(status.verified);
       else setFailure(status[result.status] || 'הפקודה לא הושלמה');
       // Another temperature step needs the setpoint from readback, even if the socket update is delayed.
       if (action.temperature !== undefined) await refresh().catch(fail);
-    } catch (error) { setFeedback(previous => ({ ...previous, [id]: 'הפקודה לא הושלמה' })); fail(error); }
+    } catch (error) { fail(error); }
     finally { pendingIds.current.delete(id); setPending([...pendingIds.current]); }
   }
   async function execute(actions: Record<string, Action>, group?: string, only?: string[]) {
@@ -191,14 +212,6 @@ export function App() {
     finally { requested.forEach(id => pendingIds.current.delete(id)); setPending([...pendingIds.current]); }
   }
   const order = [...new Set([...data.display.order, ...data.devices.map(d => d.id)])];
-  function reorder(id: string, to: string) {
-    if (id === to) return;
-    const target = order.indexOf(to);
-    if (target < 0) return;
-    const next = order.filter(item => item !== id);
-    next.splice(target, 0, id);
-    changeDisplay({ order: next });
-  }
   const selected = data.devices.find(d => d.id === activeDevice);
   const sorted = [...data.devices].sort((a, b) => {
     const base = order.indexOf(a.id) - order.indexOf(b.id);
@@ -209,8 +222,36 @@ export function App() {
   const visible = sorted.filter(d => (filter === 'all' || (filter === 'on' && d.online && d.state.power === 1) ||
     (filter === 'off' && d.online && d.state.power === 0) || (filter === 'favorite' && d.favorite)) &&
     `${d.name} ${d.area}`.toLocaleLowerCase().includes(query.toLocaleLowerCase().trim()));
+  const visibleKey = visible.map(d => d.id).sort().join(',');
+  useLayoutEffect(() => {
+    saveOrder.current = ids => {
+      const positions = new Set(visible.map(d => d.id));
+      if (ids.length !== positions.size || ids.some(id => !positions.has(id))) return;
+      let next = 0;
+      changeDisplay({ sort: 'manual', order: sorted.map(d => positions.has(d.id) ? ids[next++] : d.id) });
+    };
+  });
+  useLayoutEffect(() => {
+    const grid = deviceGrid.current;
+    if (!grid || !connected) return;
+    const reorder = bindPointerReorder(grid, {
+      cardSelector: '.device-card',
+      enabled: () => grid.children.length > 1,
+      floatingPreview: climatePreview,
+      previewOrder: setProposedOrder,
+      commit(ids) { setProposedOrder(undefined); saveOrder.current(ids); },
+      restore: () => setProposedOrder(undefined),
+    });
+    return () => reorder.dispose();
+  }, [connected, page, visibleKey, data.display.layout, data.display.size]);
+  function selectFilter(value: Filter) {
+    setFilter(value);
+    try { localStorage.setItem(filterKey, value); } catch { /* Filtering works without storage. */ }
+  }
+  const visibleById = new Map(visible.map(device => [device.id, device]));
+  const orderedCards = proposedOrder?.length === visible.length && proposedOrder.every(id => visibleById.has(id))
+    ? proposedOrder.map(id => visibleById.get(id)!) : visible;
   const nav = { devices: LayoutGrid, schedules: CalendarClock, groups: Zap, settings: Settings2 };
-  const title = { all: 'הכול', on: 'פועלים', off: 'כבויים', favorite: 'מועדפים' };
   function powerAll(power: number) {
     const actions = Object.fromEntries(data.devices.map(d => [d.id, { power }]));
     setConfirm({ text: power ? 'להפעיל את כל המזגנים הרשומים?' : 'לכבות את כל המזגנים הרשומים?',
@@ -243,34 +284,33 @@ export function App() {
         {theme === 'dark' ? <Sun size={20} /> : <Moon size={19} />}</button></div>
     </div></header>
     <main className="shell main" ref={main} tabIndex={-1} aria-label={pages[page]}>
-      <div className="connection-status" role="status" aria-atomic="true">{!connected && (snapshot ? 'החיבור נותק · מוצגים הנתונים האחרונים' :
-        connectionFailed ? 'שירות בקרת האקלים אינו זמין כרגע' : 'מתחבר לשירות בקרת האקלים…')}</div>
-      {connected && data.health && !data.health.running && <div className="notice alert-notice" role="alert">
-        {data.health.components.scheduler?.state === 'running' ? 'השירות מנסה להתאושש מתקלה ברקע.' : 'מנוע התזמונים אינו פעיל כרגע. השירות מנסה להפעיל אותו מחדש.'}
-      </div>}
-      {page === 'devices' && needsReview > 0 && <button className="notice alert-notice" onClick={() => { setScheduleDevice(''); navigate('schedules'); }}>
-        {needsReview} ביצועי תזמון אחרונים דורשים בדיקה
-      </button>}
       {page === 'devices' && <>
         <section className="device-section" aria-label="מזגנים">
           <fieldset className="toolbar" disabled={!snapshot || data.devices.length === 0}>
             <legend className="visually-hidden">סינון ותצוגת מזגנים</legend>
-            <div className="segmented">{Object.entries(title).map(([key, text]) => <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{text}</button>)}</div>
+            <div className="segmented">{(Object.keys(filters) as Filter[]).map(key => <button key={key} aria-pressed={filter === key} onClick={() => selectFilter(key)}>{filters[key]}</button>)}</div>
             <label className="search"><Search size={17} /><input aria-label="חיפוש מזגן" placeholder="חיפוש לפי שם או אזור" value={query} onChange={e => setQuery(e.target.value)} /></label>
-            <div className="segmented layout-choices"><button disabled={!connected} aria-label="תצוגת כרטיסים" aria-pressed={data.display.layout === 'cards'} onClick={() => changeDisplay({ layout: 'cards' })}><LayoutGrid size={17} /></button>
-              <button disabled={!connected} aria-label="תצוגת רשימה" aria-pressed={data.display.layout === 'list'} onClick={() => changeDisplay({ layout: 'list' })}><List size={19} /></button></div>
+            <div className="segmented layout-choices"><button className="with-tooltip" disabled={!connected} aria-label="תצוגת כרטיסים" aria-pressed={data.display.layout === 'cards'} onClick={() => changeDisplay({ layout: 'cards' })}><LayoutGrid size={17} /></button>
+              <button className="with-tooltip" disabled={!connected} aria-label="תצוגת רשימה" aria-pressed={data.display.layout === 'list'} onClick={() => changeDisplay({ layout: 'list' })}><List size={19} /></button></div>
           </fieldset>
           {!visible.length ? <div className="empty"><Snowflake size={32} /><strong>{!snapshot
             ? connectionFailed ? 'לא ניתן לקרוא את רשימת המזגנים' : 'טוען את רשימת המזגנים…'
             : data.devices.length ? 'אין מזגנים שתואמים לסינון' : 'המזגנים יופיעו כאן לאחר הגילוי'}</strong>
             {snapshot && !data.devices.length && <button className="secondary" onClick={() => navigate('settings')}>הוספה לפי כתובת IP</button>}</div> :
-            <div className={`device-grid ${data.display.layout}`} data-size={data.display.size}>{visible.map(d => <DeviceCard key={d.id} device={d} list={data.display.layout === 'list'}
+            <div ref={deviceGrid} className={`device-grid ${data.display.layout}`} data-size={data.display.size}>{orderedCards.map(d => <DeviceCard key={d.id} device={d} list={data.display.layout === 'list'}
               connected={connected} pending={pending.includes(d.id)} control={action => void command(d.id, action)}
               favorite={() => { void mutate(`/devices/${d.id}`, 'PATCH', { name: d.name, area: d.area, favorite: !d.favorite }).catch(() => undefined); }}
               show={() => setActiveDevice(d.id)} showSchedules={() => { setScheduleDevice(d.id); navigate('schedules'); }}
               scheduling={data.schedules.filter(s => s.devices.includes(d.id))}
-              reorder={data.display.sort === 'manual' ? { start: () => { drag.current = d.id; }, drop: () => { if (drag.current) reorder(drag.current, d.id); drag.current = null; },
-                move: n => { const to = sorted[sorted.indexOf(d) + n]; if (to) reorder(d.id, to.id); } } : null} />)}</div>}
+              move={connected && visible.length > 1 ? direction => {
+                const ids = visible.map(item => item.id);
+                const position = ids.indexOf(d.id);
+                const destination = position + direction;
+                if (destination < 0 || destination >= ids.length) return;
+                ids.splice(position, 1);
+                ids.splice(destination, 0, d.id);
+                saveOrder.current(ids);
+              } : undefined} />)}</div>}
           <div className="bulk-actions">
             <div className="row-actions">
               <button className="secondary" onClick={() => void scan()} disabled={scanning || !connected}><Radar size={18} />{scanning ? 'מחפש…' : 'גילוי מזגנים'}</button>
@@ -297,7 +337,7 @@ export function App() {
         remove={d => setConfirm({ text: `להסיר את ״${d.name}״? תזמונים שמשויכים אליו יושהו. אפשר להוסיף אותו מחדש לפי IP.`,
           run: () => { void mutate(`/devices/${d.id}`, 'DELETE').catch(() => undefined); } })} />}
     </main>
-    {selected && <DeviceControl key={selected.id} d={connected ? selected : { ...selected, online: false }} pending={pending.includes(selected.id)} feedback={feedback[selected.id]} close={() => setActiveDevice(null)}
+    {selected && <DeviceControl key={selected.id} d={connected ? selected : { ...selected, online: false }} pending={pending.includes(selected.id)} close={() => setActiveDevice(null)}
       control={action => void command(selected.id, action)} save={details => mutate(`/devices/${selected.id}`, 'PATCH', details).then(() => setMessage('פרטי המזגן נשמרו')).catch(() => undefined)} />}
     {editor && <ScheduleEditor devices={data.devices} initial={editor} preset={scheduleDevice} close={() => setEditor(null)} save={async rule => {
       await api(editor.id ? `/schedules/${editor.id}` : '/schedules', editor.id ? 'PATCH' : 'POST', rule);
@@ -319,8 +359,17 @@ export function App() {
       {report.rows.map(row => row.status !== 'verified').some(Boolean) && <button className="secondary" disabled={report.rows.some(row => pending.includes(row.device))}
         onClick={() => void execute(report.actions, report.group, report.rows.filter(row => row.status !== 'verified').map(row => row.device))}>ניסיון חוזר למזגנים שלא אומתו</button>}
     </Modal>}
-    {message && <div className="toast" role="status">{message}</div>}
-    {failure && <div className="toast error" role="alert">{failure}<button className="icon-button" aria-label="סגירת הודעה" onClick={() => setFailure('')}><X size={17} /></button></div>}
+    <NoticeStack dialog={Boolean(selected || editor || groupEditor || confirm || report)}>
+      <FloatingNotice kind="warning" message={!connected && (snapshot || connectionFailed) ? snapshot
+        ? 'החיבור נותק · מוצגים הנתונים האחרונים' : 'שירות בקרת האקלים אינו זמין כרגע' : undefined} />
+      <FloatingNotice kind="warning" message={connected && data.health && !data.health.running ? data.health.components.scheduler?.state === 'running'
+        ? 'השירות מנסה להתאושש מתקלה ברקע.' : 'מנוע התזמונים אינו פעיל כרגע. השירות מנסה להפעיל אותו מחדש.' : undefined} />
+      <FloatingNotice kind="warning" message={page === 'devices' && needsReview > 0 ? `${needsReview} ביצועי תזמון אחרונים דורשים בדיקה` : undefined}
+        action={{ label: 'לתזמונים', run: () => { setScheduleDevice(''); navigate('schedules'); } }} />
+      <FloatingNotice message={message} onDismiss={() => setMessage('')} />
+      <FloatingNotice kind="warning" message={failure} onDismiss={() => setFailure('')} />
+      <FloatingNotice kind="pending" message={selected && pending.includes(selected.id) ? 'שולח פקודה וממתין לאימות…' : undefined} />
+    </NoticeStack>
   </>;
 }
 

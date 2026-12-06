@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useOperation } from '../../../shared/ui/react/device-ui.tsx';
+import type { useOperation } from '../../../shared/ui/react/device-ui.tsx';
 import { api, dateTime, plan, result, results, weekdays } from './contracts.ts';
 import type { Device, Plan, Slot } from './contracts.ts';
 
@@ -24,22 +24,26 @@ function confirmSchedule(values: Draft, items: Slot[], id?: string) {
   return confirm(`לשמור הפעלה ב־${values.start} וכיבוי ב־${values.end}${values.end < values.start ? ' ביום הבא' : ''} בימים ${days}?` +
     (overlap ? '\nחלון הפעולה חופף לתזמון שבועי פעיל אחר במכשיר.' : ''));
 }
-export function Schedules({ device, connected, writable }: { device: Device; connected: boolean; writable: boolean }) {
+export function Schedules({ device, connected, writable, operation }: {
+  device: Device; connected: boolean; writable: boolean; operation: ReturnType<typeof useOperation>;
+}) {
   const endpoint = `devices/${device.id}/schedules`;
   const [schedule, setSchedule] = useState<Plan>();
   const [draft, setDraft] = useState<Draft>(initial);
   const [edit, setEdit] = useState<string>();
   const [error, setError] = useState('');
   const [editOpen, setEditOpen] = useState(false);
-  const operation = useOperation();
+  const { setNotice } = operation;
   useEffect(() => {
     const stop = new AbortController();
     setError('');
     if (connected) void api(endpoint, plan, 'GET', undefined, stop.signal).then(value => {
       if (!stop.signal.aborted) setSchedule(value);
-    }).catch((cause: Error) => { if (!stop.signal.aborted) setError(cause.message); });
+    }).catch((cause: Error) => {
+      if (!stop.signal.aborted) { setError(cause.message); setNotice(cause.message, true); }
+    });
     return () => stop.abort();
-  }, [endpoint, connected]);
+  }, [endpoint, connected, setNotice]);
   const readonly = !writable || !connected || !device.online || Boolean(error) || operation.busy;
   function mutate(suffix: string, method: string, body: unknown, after?: () => void) {
     void operation.perform(async () => {
@@ -48,11 +52,10 @@ export function Schedules({ device, connected, writable }: { device: Device; con
       if (reply.result === 'verified') after?.();
       setSchedule(await api(endpoint, plan));
       return reply;
-    }, reply => results[reply.result] ?? reply.result);
+    }, reply => results[reply.result] ?? reply.result, reply => reply.result !== 'verified');
   }
   return <>
     <p>התזמונים נשמרים ומופעלים במכשיר.</p>
-    {error && <p role="status">{error}</p>}{operation.notice && <p role="status">{operation.notice}</p>}
     <button disabled={!connected || operation.busy} onClick={() => void operation.perform(async () => {
       setSchedule(undefined);
       setError('');
@@ -77,7 +80,7 @@ export function Schedules({ device, connected, writable }: { device: Device; con
       {writable && <details open={editOpen} onToggle={e => setEditOpen(e.currentTarget.open)}><summary>{edit ? 'עריכת תזמון באותו חריץ' : 'תזמון שבועי חדש'}</summary>
         <form className="fields" onSubmit={e => {
           e.preventDefault();
-          if (!draft.days.length || draft.start === draft.end) { operation.setNotice('בחרו ימים ושעות הפעלה וכיבוי שונות.'); return; }
+          if (!draft.days.length || draft.start === draft.end) { setNotice('בחרו ימים ושעות הפעלה וכיבוי שונות.', true); return; }
           if (!confirmSchedule(draft, schedule.items, edit)) return;
           const { start, end, days } = draft;
           mutate(edit ? '/' + edit : '', edit ? 'PUT' : 'POST', { start, end, days, revision: schedule.revision }, () => {
@@ -94,7 +97,7 @@ export function Schedules({ device, connected, writable }: { device: Device; con
             <button className="primary">שמירה במכשיר</button><button type="button" onClick={() => { setEdit(undefined); setDraft(initial); }}>תזמון חדש</button></div>
         </fieldset></form>
       </details>}
-    </> : !error && <p>רשימת התזמונים טרם נקראה.</p>}
+    </> : <p>רשימת התזמונים טרם נקראה.</p>}
   </>;
 }
 

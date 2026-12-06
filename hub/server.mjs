@@ -18,6 +18,7 @@ const routes = {
   '/assets/presentation.css': ['presentation.css', 'text/css'],
   '/assets/presentation.js': ['presentation.js', 'text/javascript'],
   '/assets/manage.css': ['manage.css', 'text/css'],
+  '/assets/floating-notice.css': ['floating-notice.css', 'text/css'],
   '/assets/icons.svg': ['icons.svg', 'image/svg+xml'],
   '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
   '/assets/theme.js': ['theme.js', 'text/javascript'],
@@ -115,7 +116,7 @@ const server = createServer(async (req, res) => {
     if (!get || !assetRoute) return json(res, 404, { error: 'notFound' });
     const [file, type] = assetRoute;
     const asset = await readFile(new URL('./frontend/' + file, import.meta.url)).catch(error => {
-      if (error.code === 'ENOENT' && ['base.css', 'theme.js', 'icons.svg', 'favicon.svg', 'presentation.css', 'presentation.js'].includes(file)) {
+      if (error.code === 'ENOENT' && ['base.css', 'theme.js', 'icons.svg', 'favicon.svg', 'presentation.css', 'presentation.js', 'floating-notice.css'].includes(file)) {
         return readFile(new URL('../shared/ui/' + file, import.meta.url));
       }
       throw error;

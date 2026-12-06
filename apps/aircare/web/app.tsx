@@ -3,10 +3,11 @@ import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
 import { array, bool, decode, deviceClient, num, object, optionalOutcome, str } from '../../../shared/ui/react/device-client.ts';
 import type { CommandOutcome } from '../../../shared/ui/react/device-client.ts';
 import { DeviceDialog, freshnessLabel, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
-import { StatusLine } from '../../../shared/ui/react/StatusLine.tsx';
+import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice.tsx';
 import { usePolling } from '../../../shared/ui/react/usePolling.ts';
 import { RangeControl, Toggle, Segments, ModeIcon, coverage } from './controls.tsx';
 import { XiaomiWizard } from './xiaomi-wizard.tsx';
+import '../../../shared/ui/floating-notice.css';
 import './style.css';
 
 const availability = { waiting: 'ממתין לקריאה', online: 'מחובר', offline: 'המטהר אינו זמין', needsAuthorization: 'נדרש חיבור מחדש',
@@ -43,34 +44,6 @@ function savedSelection() {
 type NoticeTone = 'success' | 'info' | 'warning';
 type Feedback = { message: string; tone: NoticeTone };
 const pendingMessage = 'מבצע פעולה וממתין לאימות מהמטהר…';
-
-function OperationToast({ busy, notice, tone, source, dismiss }: {
-  busy: boolean; notice: string; tone: NoticeTone; source?: string; dismiss: () => void;
-}) {
-  const [hovered, setHovered] = useState(false);
-  const [focused, setFocused] = useState(false);
-  const text = busy ? pendingMessage : notice;
-  const kind = busy ? 'pending' : tone;
-  // The dismiss button is removed during an operation; do not retain its old focus.
-  useEffect(() => { if (busy) setFocused(false); }, [busy]);
-  useEffect(() => {
-    // Only verified successes expire. Unverified outcomes/errors remain available to read.
-    if (!notice || busy || tone !== 'success' || hovered || focused) return;
-    const timer = setTimeout(dismiss, 6000);
-    return () => clearTimeout(timer);
-  }, [busy, notice, tone, hovered, focused, dismiss]);
-  return <div className="operation-toast-slot">
-    <div className={text ? 'operation-toast' : 'operation-toast-empty'} data-kind={kind}
-      onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
-      onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}>
-      <div className="toast-content" role="status" aria-atomic="true">
-        {text && <><span className="toast-icon" aria-hidden="true">{busy ? '' : tone === 'success' ? '✓' : tone === 'warning' ? '!' : 'i'}</span>
-          <div className="toast-copy">{source && <bdi className="toast-source">{source}</bdi>}<p>{text}</p></div></>}
-      </div>
-      {!busy && notice && <button type="button" className="toast-dismiss" aria-label="סגירת הודעה" onClick={() => { setFocused(false); setHovered(false); dismiss(); }}>×</button>}
-    </div>
-  </div>;
-}
 
 function Graph({ samples }: { samples: Sample[] }) {
   if (samples.length < 2) return <p className="empty-chart">הגרף יתעדכן לאחר שיצטברו מדידות.</p>;
@@ -223,7 +196,6 @@ export function App() {
       </div>
     </AppHeader>
     <main>
-    <StatusLine className="feed-status muted">{device && stream.freshness !== 'current' ? freshnessLabel(stream) : undefined}</StatusLine>
     {!device && <section className="panel empty"><h2>{stream.freshness === 'loading' ? 'טוען את רשימת המטהרים…' : stream.freshness === 'current' ? 'אין מטהרים ברשימה' : 'לא ניתן לקרוא את רשימת המטהרים'}</h2>
       {stream.freshness === 'current' && <><p>יש לחבר מטהר שכבר מופיע באפליקציית Xiaomi Home.</p><button onClick={() => setShowXiaomi(true)}>חיבור מטהר</button></>}</section>}
     {device && <>
@@ -284,7 +256,6 @@ export function App() {
     </>}
     {settings && device && <DeviceDialog title="ניהול חיבור המטהר" close={() => setSettings(false)}>
       <p dir="ltr" className="model">{device.model} · {device.ip}</p>
-      {(operation.busy || operation.notice) && <p role="status">{feedback.source && <><bdi>{feedback.source}</bdi> · </>}{operation.busy ? pendingMessage : operation.notice}</p>}
       <div className="actions"><button onClick={() => { setSettings(false); setShowXiaomi(true); }}>עדכון חיבור מחשבון Xiaomi</button>
         <button onClick={() => { setSettings(false); setEnroll(device); }}>עדכון כתובת או אסימון ידנית</button>
         {confirm ? <button disabled={operation.busy} onClick={() => void perform(device.name, async () => { await api('/devices/' + id, none, 'DELETE'); setSettings(false); reload(); }, () => ({ message: 'המטהר הוסר מ־HomeHub.', tone: 'success' }))}>אישור הסרה מ־HomeHub</button> :
@@ -297,6 +268,10 @@ export function App() {
     }} />}
     <footer>שליטה מקומית · הנתונים נקראים מהמטהר</footer>
     </main>
-    {!settings && !showXiaomi && !enroll && <OperationToast busy={operation.busy} notice={operation.notice} tone={feedback.tone} source={feedback.source} dismiss={dismissNotice}/>}
+    <NoticeStack dialog={Boolean(settings && device)}>
+      <FloatingNotice kind="warning" message={device && (stream.freshness === 'stale' || stream.freshness === 'unavailable') ? freshnessLabel(stream) : undefined} />
+      <FloatingNotice message={operation.busy ? pendingMessage : operation.notice}
+        kind={operation.busy ? 'pending' : feedback.tone} source={feedback.source} onDismiss={dismissNotice} />
+    </NoticeStack>
   </>;
 }

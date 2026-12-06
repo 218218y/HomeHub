@@ -261,7 +261,7 @@ uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
   await toast.getByText('התוצאה לא אומתה. קראו שוב את מצב המטהר.').waitFor();
   assert.equal(await toast.getAttribute('data-kind'), 'warning');
   assert.equal(await toast.locator('.toast-source').innerText(), 'מטהר ראשון');
-  await toast.getByRole('button', { name: 'סגירת הודעה' }).click();
+  await toast.getByRole('button', { name: 'אישור', exact: true }).click();
   await toast.waitFor({ state: 'hidden' });
   await page.unroute(commandUrl);
   await page.route(base + '/home', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<a href="/">מטהר אוויר</a>' }));

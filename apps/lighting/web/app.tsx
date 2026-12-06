@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
 import { downloadJson, jsonObject } from '../../../shared/ui/react/device-client.ts';
 import { freshnessLabel, useDeviceFeed, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
 import { StatusLine } from '../../../shared/ui/react/StatusLine.tsx';
+import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice.tsx';
 import { api, actions, clock, colorNumber, connect, hex, mount, overview, result, status, timer, weekdays } from './contracts.ts';
 import type { Action, LampState, Profile, Result, Rule, Schedule } from './contracts.ts';
 import { ProfileEditor, ScheduleEditor, rulePayload } from './Editors.tsx';
+import '../../../shared/ui/floating-notice.css';
 import './app.css';
 
 const tabs = { light: 'שליטה', profiles: 'פרופילים', schedules: 'תזמונים', settings: 'הגדרות' };
@@ -36,7 +38,9 @@ function Slider({ label, min, max, value, suffix, disabled, apply }: {
   </label>;
 }
 
-function Channels({ state, disabled, apply }: { state: LampState; disabled: boolean; apply: (action: Action) => void }) {
+function Channels({ state, disabled, apply, favorites }: {
+  state: LampState; disabled: boolean; apply: (action: Action) => void; favorites: ReactNode;
+}) {
   const color = hex(state.ambient_rgb ?? 15494281);
   const [draft, setDraft] = useState<string>();
   const [transition, setTransition] = useState(0);
@@ -54,10 +58,13 @@ function Channels({ state, disabled, apply }: { state: LampState; disabled: bool
   }, [apply, transition]);
   const write = (action: Action) => apply({ ...action, transition_ms: transition });
   return <>
-    <div className="power-actions" role="group" aria-label="מצבי תאורה">
-      {([['on', 'הדלקת הכול'], ['off', 'כיבוי הכול'], ['main', 'ראשית בלבד'], ['ambient', 'הילה בלבד']] as const).map(([key, text]) =>
-        <button key={key} disabled={disabled} className={key === 'on' ? 'primary' : undefined}
-          onClick={() => write(actions[key]!)}>{text}</button>)}
+    <div className="lighting-toolbar">
+      <div className="power-actions" role="group" aria-label="מצבי תאורה">
+        {([['on', 'הדלקת הכול'], ['off', 'כיבוי הכול'], ['main', 'ראשית בלבד'], ['ambient', 'הילה בלבד']] as const).map(([key, text]) =>
+          <button key={key} disabled={disabled} className={key === 'on' ? 'primary' : undefined}
+            onClick={() => write(actions[key]!)}>{text}</button>)}
+      </div>
+      {favorites}
     </div>
     <div className="channels">
       <article className="panel channel">
@@ -93,12 +100,11 @@ function Channels({ state, disabled, apply }: { state: LampState; disabled: bool
   </>;
 }
 
-function NativeTimer({ id, enabled, show }: { id: string; enabled: boolean; show: (message: string) => void }) {
+function NativeTimer({ id, enabled, operation }: { id: string; enabled: boolean; operation: ReturnType<typeof useOperation> }) {
   const [deadline, setDeadline] = useState<number | null>();
   const [now, setNow] = useState(Date.now);
   const revision = useRef(0);
   const writing = useRef(false);
-  const operation = useOperation();
   useEffect(() => {
     if (!enabled) return;
     const stop = new AbortController();
@@ -124,15 +130,14 @@ function NativeTimer({ id, enabled, show }: { id: string; enabled: boolean; show
         const reply = await api('/devices/' + id + '/timer', timer, minutes === undefined ? 'GET' : 'POST',
           minutes === undefined ? undefined : { minutes });
         setDeadline(reply.timers[0] ? Date.now() + reply.timers[0].delay * 60_000 : null);
-        show(reply.verified ? 'מצב הטיימר נקרא מההתקן' : 'הטיימר המבוקש טרם אומת');
+        return reply;
       } finally { writing.current = false; }
-    });
+    }, reply => reply.verified ? 'מצב הטיימר נקרא מההתקן' : 'הטיימר המבוקש טרם אומת', reply => !reply.verified);
   }
   const remaining = deadline ? Math.ceil((deadline - now) / 60_000) : 0;
   return <>
     <p role="status">{!enabled ? 'הטיימר בהתקן אינו זמין' : deadline === undefined ? 'מצב הטיימר טרם נקרא' :
       deadline === null ? 'אין טיימר כיבוי בהתקן' : remaining > 0 ? 'כ־' + remaining + ' דקות לטיימר בהתקן' : 'מועד הכיבוי המשוער הגיע · נדרשת קריאה'}</p>
-    {operation.notice && <p role="status">{operation.notice}</p>}
     <form className="inline" onSubmit={e => { e.preventDefault(); readOrSet(Number(new FormData(e.currentTarget).get('minutes'))); }}>
       <fieldset disabled={!enabled || operation.busy} className="inline"><label>טיימר כיבוי פנימי בדקות <input type="number" name="minutes" min="1" max="60" defaultValue="30" required /></label>
         <button>הפעל טיימר</button><button type="button" onClick={() => readOrSet()}>בדיקת טיימר</button>
@@ -179,9 +184,9 @@ export function App() {
     setProfile(undefined);
     const demo = preview.current;
     void endPreview(demo)?.then(reply => {
-      if (preview.current === demo) operation.setNotice(restored(reply));
+      if (preview.current === demo) operation.setNotice(restored(reply), reply.status !== 'verified');
     }).catch(error => {
-      if (preview.current === demo) operation.setNotice(error instanceof Error ? error.message : 'שחזור התאורה לא אומת');
+      if (preview.current === demo) operation.setNotice(error instanceof Error ? error.message : 'שחזור התאורה לא אומת', true);
     });
   }
   function changeTab(next: Tab) {
@@ -195,16 +200,16 @@ export function App() {
       preview.current = demo;
       try { await endPreview(previous); }
       catch (error) { preview.current = previous; throw error; }
-      if (demo.closed) return '';
+      if (demo.closed) return { message: '', important: false };
 
       const reply = await api('/preview', result, 'POST', action);
       if (reply.token) demo.token = reply.token;
       if (demo.closed) {
         const canceled = await endPreview(demo);
-        return canceled ? restored(canceled) : '';
+        return { message: canceled ? restored(canceled) : '', important: Boolean(canceled && canceled.status !== 'verified') };
       }
-      return reply.token ? 'התצוגה החיה פעילה לדקה' : describe(reply);
-    }, message => message);
+      return { message: reply.token ? 'התצוגה החיה פעילה לדקה' : describe(reply), important: !reply.token };
+    }, reply => reply.message, reply => reply.important);
   }
   function mutate(path: string, method: string, body: unknown, feedback: string) {
     return operation.perform(() => api(path, jsonObject, method, body), feedback);
@@ -221,8 +226,11 @@ export function App() {
       setSchedule(undefined);
     }
   }
-  const applyProfile = (id: string) => void operation.perform(() => api('/profiles/' + id + '/apply', result, 'POST'), describe);
+  const applyProfile = (id: string) => void operation.perform(() => api('/profiles/' + id + '/apply', result, 'POST'), describe, reply => reply.status !== 'verified');
   const favorites = data?.profiles.filter(item => item.favorite) ?? [];
+  const favoriteActions = favorites.length > 0 && <div className="favorites" role="group" aria-label="פרופילים מועדפים">{favorites.map(item =>
+    <button key={item.id} className="profile-button" disabled={liveDisabled} aria-pressed={data?.active_profile === item.id} onClick={() => applyProfile(item.id)}>
+      <span aria-hidden="true">{icon[item.icon]}</span><bdi>{item.name}</bdi></button>)}</div>;
   const activeProfile = data?.profiles.find(item => item.id === data.active_profile)?.name;
   const customName = data?.name && data.name !== 'המנורה שלי' ? data.name : undefined;
   return <>
@@ -233,20 +241,14 @@ export function App() {
       </nav>
     </AppHeader>
     <main>
-      {(customName || activeProfile || favorites.length > 0) && <div className="lamp-summary">
+      {tab === 'light' && <Channels state={state} disabled={liveDisabled} favorites={favoriteActions} apply={action => data?.device && void operation.perform(
+        () => api('/devices/' + data.device!.id + '/state', result, 'PATCH', action), describe, reply => reply.status !== 'verified')} />}
+      {(customName || activeProfile || (tab !== 'light' && favoriteActions)) && <div className="lamp-summary">
         {(customName || activeProfile) && <div className="lamp-heading">{customName && <h2 dir="auto">{customName}</h2>}
           {activeProfile && <p id="active-profile">{activeProfile}</p>}</div>}
-        {favorites.length > 0 && <div className="favorites">{favorites.map(item =>
-          <button key={item.id} className="profile-button" disabled={liveDisabled} aria-pressed={data?.active_profile === item.id} onClick={() => applyProfile(item.id)}>
-            <span aria-hidden="true">{icon[item.icon]}</span><bdi>{item.name}</bdi></button>)}</div>}
+        {tab !== 'light' && favoriteActions}
       </div>}
-      <StatusLine className="operation-status">{operation.notice && <span id="notice">{operation.notice}</span>}</StatusLine>
-      {data?.health.components.scheduler?.state && data.health.components.scheduler.state !== 'running' &&
-        <p className="service-alert" role="alert">מנוע התזמונים אינו פעיל כרגע.</p>}
-      {pending > 0 && <button className="service-alert" onClick={() => changeTab('schedules')}>{pending} ביצועי תזמון דורשים בדיקה</button>}
       {tab === 'light' && <>
-        <Channels state={state} disabled={liveDisabled} apply={action => data?.device && void operation.perform(
-          () => api('/devices/' + data.device!.id + '/state', result, 'PATCH', action), describe)} />
         <p>{data?.schedules.find(item => item.enabled && item.next)?.next
           ? 'התזמון הבא · ' + clock.format(data.schedules.find(item => item.enabled && item.next)!.next! * 1000) : ''}</p>
       </>}
@@ -327,7 +329,7 @@ export function App() {
         </div>
         <details><summary>טיימר בהתקן וברירת מחדל</summary>
           {data?.device && <NativeTimer key={data.device.id} id={data.device.id} enabled={!liveDisabled && data.device.commands.includes('cron_get')}
-            show={operation.setNotice} />}
+            operation={operation} />}
           <button disabled={liveDisabled || readonly || !data?.device?.commands.some(item => item === 'set_default' || item === 'bg_set_default')} onClick={() => {
             if (data?.device && confirm('לשמור בהתקן את מצב הערוצים הדולקים לאחר חזרת החשמל?')) void operation.perform(
               () => api('/devices/' + data.device!.id + '/power-on-default', result, 'POST'), describe);
@@ -336,5 +338,13 @@ export function App() {
         <details><summary>פרופילים ותזמונים מהאפליקציה המקורית</summary><p>אפשר להפעיל פרופיל באפליקציה המקורית ולשמור את המצב כאן. תזמונים מקוריים מנוהלים באפליקציה שבה נוצרו.</p></details>
       </section>}
     </main>
+    <NoticeStack>
+      <FloatingNotice kind="warning" message={feed.freshness === 'stale' || feed.freshness === 'unavailable' ? freshnessLabel(feed) : undefined} />
+      <FloatingNotice kind="warning" message={data?.health.components.scheduler?.state && data.health.components.scheduler.state !== 'running'
+        ? 'מנוע התזמונים אינו פעיל כרגע.' : undefined} />
+      <FloatingNotice kind="warning" message={pending > 0 ? `${pending} ביצועי תזמון דורשים בדיקה` : undefined}
+        action={{ label: 'לתזמונים', run: () => changeTab('schedules') }} />
+      <FloatingNotice id="notice" message={operation.notice} kind={operation.important ? 'warning' : 'success'} onDismiss={() => operation.setNotice('')} />
+    </NoticeStack>
   </>;
 }

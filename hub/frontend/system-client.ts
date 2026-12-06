@@ -169,14 +169,25 @@ export function submitOperation(route: string, id?: string, signal?: AbortSignal
   });
 }
 
+function operationFollowup(result: unknown) {
+  const reauthenticate = record(result) && Array.isArray(result.reauthenticate) && result.reauthenticate.includes('dreame');
+  const restart = record(result) && (result.restartPending === true || (Array.isArray(result.restartPending) && result.restartPending.length > 0));
+  return { reauthenticate, restart };
+}
+
+export function operationNoticeKind(job: MaintenanceJob) {
+  if (pendingJob(job)) return 'pending';
+  const { reauthenticate, restart } = operationFollowup(job.result);
+  return job.status !== 'completed' || reauthenticate || restart ? 'warning' : 'success';
+}
+
 export function operationResult(job: MaintenanceJob): string {
   if (job.status === 'interrupted') return 'הפעולה נקטעה. בדקו את מצב הרכיב ואת היומן.';
   if (job.status === 'failed') return operationFailure(job);
   if (job.status !== 'completed') return 'הפעולה מתבצעת…';
   if (record(job.result)) {
     if (job.action === 'backup' && validId(job.result.id)) return 'הגיבוי נשמר. מזהה גיבוי ' + job.result.id;
-    const reauthenticate = Array.isArray(job.result.reauthenticate) && job.result.reauthenticate.includes('dreame');
-    const restart = job.result.restartPending === true || (Array.isArray(job.result.restartPending) && job.result.restartPending.length > 0);
+    const { reauthenticate, restart } = operationFollowup(job.result);
     return [reauthenticate ? 'השחזור הושלם.' : 'הפעולה הושלמה.',
       reauthenticate && 'יש להתחבר מחדש ל־Dreame.', restart && 'הפעלת הרכיב עדיין ממתינה.'].filter(Boolean).join(' ');
   }

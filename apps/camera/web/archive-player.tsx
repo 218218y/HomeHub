@@ -23,7 +23,7 @@ export function ArchiveRail() {
 }
 
 export function ArchiveSurface({ review = false, embedded = false }: { review?: boolean, embedded?: boolean }) {
-  return <div className="archive-screen" hidden={embedded}>
+  return <div className="archive-screen" data-no-reorder hidden={embedded}>
     <div className="archive-placeholder"><svg aria-hidden="true"><use href={review ? "/assets/icons.svg#sd-card" : "/assets/icons.svg#play"} /></svg><p>{review ? "בחרו תאריך ושעה לצפייה" : "בחרו הקלטה כדי לצפות בה"}</p></div>
     <video playsInline muted preload="none" hidden></video>
     <div className="live-recording archive-capture-status" hidden>

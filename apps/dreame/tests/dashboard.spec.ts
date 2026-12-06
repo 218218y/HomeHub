@@ -303,7 +303,7 @@ test('mop water controls skip null wetness and normal receipts dismiss while a r
   await page.goto('/');
   await expect(page.getByLabel('רטיבות מגבים')).toHaveCount(0);
   await page.getByRole('group', { name: 'כמות מים' }).getByRole('button', { name: 'גבוהה' }).click();
-  const notice = page.locator('.notice');
+  const notice = page.locator('.dreame-notices .operation-toast');
   await expect(notice).toContainText('השואב אישר קבלת פקודה');
   await page.clock.fastForward(5500);
   await expect(notice).toHaveCount(0);
@@ -319,6 +319,8 @@ test('mop water controls skip null wetness and normal receipts dismiss while a r
   await expect(notice).toContainText('השינוי ברטיבות המגבים נדחה');
   await page.clock.fastForward(7000);
   await expect(notice).toContainText('השינוי ברטיבות המגבים נדחה');
+  await notice.getByRole('button', { name: 'אישור' }).click();
+  await expect(notice).toHaveCount(0);
 });
 
 test('account settings switch robots and command payloads target the newly selected robot', async ({ page }) => {

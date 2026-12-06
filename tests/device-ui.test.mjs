@@ -526,7 +526,7 @@ test('the Camera React shell preserves the live workspace, recording navigation 
     const name = path === '/cameras/' ? 'cameras.html' : path === '/cameras/recordings/' ? 'recordings.html' : path.split('/').at(-1);
     if (!name || !/^[-\w]+\.(?:html|js|css|svg)$/.test(name)) return res.writeHead(404).end();
     const dir = ['cameras.html', 'recordings.html', 'camera-shell.js'].includes(name) ? workspace :
-      ['base.css', 'icons.svg', 'favicon.svg', 'presentation.css', 'presentation.js'].includes(name) ? 'shared/ui' : 'apps/camera/public';
+      ['base.css', 'icons.svg', 'favicon.svg', 'presentation.css', 'presentation.js', 'pointer-reorder.js', 'floating-notice.css'].includes(name) ? 'shared/ui' : 'apps/camera/public';
     void readFile(join(dir, name), 'utf8').then(content => {
       const extension = name.split('.').at(-1);
       res.writeHead(200, { 'Content-Type': types[extension] })
@@ -598,7 +598,7 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   await cards.nth(10).waitFor();
   const gridGap = await page.locator('#camera-grid').evaluate(grid =>
     grid.getBoundingClientRect().top - document.querySelector('.sitebar').getBoundingClientRect().bottom);
-  assert.ok(gridGap >= 24 && gridGap <= 34, 'the grid leaves room for a compact catalog status');
+  assert.ok(gridGap >= 20 && gridGap <= 28, 'the grid starts just below the toolbar');
   assert.equal(await cards.first().getAttribute('data-id'), cameras[1].id);
   assert.equal(await page.locator('#camera-grid').getAttribute('data-columns'), '2');
   await page.getByText('שער צפוני', { exact: true }).waitFor();
@@ -739,9 +739,12 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   const video = await streaming.locator('video').elementHandle();
   const opened = await page.evaluate(() => window.fixtureSessions.length);
   await clickCameraControl(streaming, 'sound');
+  const gridTop = await page.locator('#camera-grid').evaluate(grid => grid.offsetTop);
   source = 'catalog-down';
   await page.locator('#refresh').click();
-  await page.locator('#catalog-status').getByText('רשימת המצלמות לא התעדכנה.').waitFor();
+  const catalogWarning = page.locator('#catalog-status .operation-toast').filter({ hasText: 'רשימת המצלמות לא התעדכנה.' });
+  await catalogWarning.waitFor();
+  assert.equal(await page.locator('#camera-grid').evaluate(grid => grid.offsetTop), gridTop);
   assert.equal(await streaming.getAttribute('data-catalog-pending'), '');
   assert.equal(await video.evaluate(node => node.isConnected), true);
   await clickCameraControl(streaming, 'sound');
@@ -759,6 +762,8 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   source = 'partial';
   await page.locator('#refresh').click();
   await page.locator('#refresh:enabled').waitFor();
+  await catalogWarning.getByRole('button', { name: 'אישור הודעה' }).click();
+  await catalogWarning.waitFor({ state: 'detached' });
   assert.equal(await page.evaluate(() => window.fixtureSessions.length), opened);
   assert.equal(await streaming.locator('video').count(), 0);
   assert.equal(await page.locator('#stop-all').isDisabled(), true);

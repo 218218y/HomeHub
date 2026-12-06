@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import registry from '../../config/apps.json';
 import { usePolling } from '../../shared/ui/react/usePolling.ts';
 import type { Reading } from '../../shared/ui/react/usePolling.ts';
+import { FloatingNotice, NoticeStack } from '../../shared/ui/react/FloatingNotice.tsx';
 import {
   labels, operationResult, pendingJob, readBackups, readEvents, readOperations, readStatus, refreshTime, validId,
 } from './system-client.ts';
@@ -139,11 +140,11 @@ export function Management() {
       'התאוששות משחזור ממתינה. המצב זמין דרך Manage.cmd restore-recovery.',
   ].filter(Boolean);
   return <>
-    <div id="feedback" role="status">
-      {[...maintenance.feedback].map(([id, message]) =>
-        <p key={id}>{message}{validId(id) && <> <bdi dir="ltr">{id.slice(0, 8)}</bdi></>}</p>)}
-    </div>
-    {alerts.length > 0 && <p id="maintenance-warning" role="alert">{alerts.join(' ')}</p>}
+    <NoticeStack id="feedback">
+      <FloatingNotice kind="warning" message={alerts.join(' ')} />
+      {[...maintenance.feedback].map(([id, entry]) => <FloatingNotice key={id} message={entry.message} kind={entry.kind}
+        source={validId(id) ? id.slice(0, 8) : panels.get(id)?.label} onEmpty={() => maintenance.dismiss(id)} />)}
+    </NoticeStack>
     <section aria-labelledby="services-title">
       <h2 id="services-title">רכיבים</h2>
       <Freshness reading={system} />

@@ -1,0 +1,33 @@
+.operation-toast-slot {
+  position: fixed; z-index: 30; bottom: var(--notice-bottom, max(16px, env(safe-area-inset-bottom))); left: max(16px, env(safe-area-inset-left));
+  display: grid; gap: 7px; width: max-content; max-width: min(410px, calc(100% - 32px)); pointer-events: none;
+  max-height: min(50dvh, 420px); overflow-y: auto; overscroll-behavior: contain;
+}
+.operation-toast-slot:empty { display: none; }
+.operation-toast {
+  --notice-accent: var(--accent, #4a9376);
+  display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+  border: 1px solid var(--line, var(--edge, #637087)); border-inline-start: 3px solid var(--notice-accent);
+  border-radius: 13px; background: var(--panel, var(--surface, Canvas)); color: var(--text, CanvasText);
+  box-shadow: 0 8px 26px #0004; pointer-events: auto; animation: notice-in .16s ease-out;
+}
+.operation-toast[data-kind="warning"] { --notice-accent: var(--warn, light-dark(#8b461b, #ffc080)); }
+.toast-content { display: flex; align-items: center; gap: 9px; flex: 1; min-width: 0; }
+.toast-copy { font-size: .88rem; line-height: 1.45; overflow-wrap: anywhere; }
+.toast-source { display: block; color: var(--muted); font-size: .76rem; font-weight: 600; }
+.toast-icon {
+  display: grid; place-items: center; flex: none; width: 25px; height: 25px; border: 1px solid var(--notice-accent);
+  border-radius: 50%; color: var(--notice-accent); font-weight: 700;
+}
+.operation-toast[data-kind="pending"] .toast-icon {
+  border: 2px solid var(--line, var(--edge, #637087)); border-top-color: var(--notice-accent); animation: notice-spin .8s linear infinite;
+}
+.operation-toast button {
+  flex: none; min-height: 32px; padding: 3px 8px; font: inherit; font-size: .8rem; cursor: pointer;
+  color: inherit; border: 1px solid var(--line, var(--edge, #637087)); border-radius: 7px;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+.operation-toast button:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+@keyframes notice-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes notice-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .operation-toast, .operation-toast[data-kind="pending"] .toast-icon { animation: none; } }

@@ -51,6 +51,7 @@ const assets = new Map([
   ['/cameras/', ['cameras.html', 'text/html']],
   ['/cameras/recordings/', ['recordings.html', 'text/html']],
   ['/assets/style.css', ['style.css', 'text/css']],
+  ['/assets/floating-notice.css', ['floating-notice.css', 'text/css']],
   ['/assets/base.css', ['base.css', 'text/css']],
   ['/assets/presentation.css', ['presentation.css', 'text/css']],
   ['/assets/presentation.js', ['presentation.js', 'text/javascript']],
@@ -58,6 +59,7 @@ const assets = new Map([
   ['/assets/icons.svg', ['icons.svg', 'image/svg+xml']],
   ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
   ['/assets/cameras.js', ['cameras.js', 'text/javascript']],
+  ['/assets/pointer-reorder.js', ['pointer-reorder.js', 'text/javascript']],
   ['/assets/camera-reorder.js', ['camera-reorder.js', 'text/javascript']],
   ['/assets/camera-shell.js', ['camera-shell.js', 'text/javascript']],
   ['/assets/browser-state.js', ['browser-state.js', 'text/javascript']],
@@ -329,7 +331,7 @@ const server = createServer(async (req, res) => {
     if (!asset) return send(res, 404);
     const [file, type] = asset;
     const content = await readFile(new URL('./public/' + file, import.meta.url)).catch(error => {
-      if (error.code === 'ENOENT' && ['base.css', 'theme.js', 'icons.svg', 'favicon.svg', 'presentation.css', 'presentation.js'].includes(file)) {
+      if (error.code === 'ENOENT' && ['base.css', 'theme.js', 'icons.svg', 'favicon.svg', 'presentation.css', 'presentation.js', 'pointer-reorder.js', 'floating-notice.css'].includes(file)) {
         return readFile(new URL('../../shared/ui/' + file, import.meta.url));
       }
       if (error.code === 'ENOENT' && ['cameras.html', 'recordings.html', 'camera-shell.js'].includes(file)) {
