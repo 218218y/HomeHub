@@ -164,13 +164,17 @@ export class ControlPlane {
     await this.#rpc('lighting_power_binding', { p_node: nodeId, p_device: deviceId, p_revision: revision });
   }
 
-  lightingPowerClaim(nodeId: string, deviceId: string) {
-    return this.#rpc('lighting_power_claim', { p_node: nodeId, p_device: deviceId, p_version: 1 }, true);
+  lightingPowerClaim(nodeId: string, deviceId: string, plan: {
+    occurrenceUtc: string; deviceRevision: number; definitionRevision: number; power: boolean;
+  }) {
+    return this.#rpc('lighting_power_plan_claim', { p_node: nodeId, p_device: deviceId, p_version: 2,
+      p_occurrence: plan.occurrenceUtc, p_device_revision: plan.deviceRevision,
+      p_definition_revision: plan.definitionRevision, p_power: plan.power }, true);
   }
 
   async lightingPowerReadiness(nodeId: string, deviceId: string, revision: number) {
-    const ready = await this.#rpc('lighting_power_readiness', {
-      p_node: nodeId, p_device: deviceId, p_revision: revision, p_version: 1,
+    const ready = await this.#rpc('lighting_power_plan_readiness', {
+      p_node: nodeId, p_device: deviceId, p_revision: revision, p_version: 2,
     }, true);
     if (ready !== 'ready' && ready !== 'unapproved' && ready !== 'uncertain') throw new Error('Invalid Lighting readiness');
     return ready;

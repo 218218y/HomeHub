@@ -23,11 +23,11 @@ begin
     insert into homehub_private.principals(home_id,user_id,role)
         values (home,manager,'owner'),(home,other_user,'node'),(home,peer_user,'node');
     set local role anon;
-    perform test.denied(format('select public.homehub_lighting_power_claim(%L,1,%L,1,%L)',home,node,device));
+    perform test.denied(format('select public.homehub_lighting_power_plan_claim(%L,1,%L,2,%L,%L,1,1,true)',home,node,device,stamp));
     set local role authenticated;
     perform test.actor(other_user::text);
     perform public.homehub_request_pairing(home,1,node,repeat('12',32),code);
-    perform test.denied(format('select public.homehub_lighting_power_claim(%L,1,%L,1,%L)',home,node,device));
+    perform test.denied(format('select public.homehub_lighting_power_plan_claim(%L,1,%L,2,%L,%L,1,1,true)',home,node,device,stamp));
     perform test.actor(peer_user::text);
     perform public.homehub_request_pairing(home,1,peer,repeat('34',32),peer_code);
     perform test.actor(manager::text,'aal2');
@@ -44,21 +44,28 @@ begin
     perform test.denied(format('select public.homehub_lighting_power_binding(%L,1,%L,%L,1)',home,node,device));
     perform test.actor(other_user::text);
     perform test.denied(format('select public.homehub_lighting_power_binding(%L,1,%L,%L,1)',home,node,device));
-    perform test.check(public.homehub_lighting_power_claim(home,1,node,1,device) is null,'unbound node cannot claim');
-    perform test.check(public.homehub_lighting_power_readiness(home,1,node,1,device,1)='unapproved','unbound device is not ready');
+    perform test.check(public.homehub_lighting_power_plan_claim(home,1,node,2,device,stamp,1,1,true) is null,'unbound node cannot claim');
+    perform test.check(public.homehub_lighting_power_plan_readiness(home,1,node,2,device,1)='unapproved','unbound device is not ready');
     perform test.actor(manager::text,'aal2');
     perform public.homehub_lighting_power_binding(home,1,node,device,1);
     perform public.homehub_lighting_power_binding(home,1,peer,device,1);
     perform test.actor(other_user::text);
-    perform test.check(public.homehub_lighting_power_readiness(home,1,node,1,device,1)='ready'
-        and public.homehub_lighting_power_readiness(home,1,node,1,device,2)='unapproved',
+    perform test.check(public.homehub_lighting_power_plan_readiness(home,1,node,2,device,1)='ready'
+        and public.homehub_lighting_power_plan_readiness(home,1,node,2,device,2)='unapproved',
         'readiness applies only to the approved device revision');
-    perform test.denied(format('select public.homehub_lighting_power_claim(%L,1,%L,2,%L)',home,node,device));
-    claim := public.homehub_lighting_power_pilot_claim(home,1,node,1,device);
+    perform test.denied(format('select public.homehub_lighting_power_claim(%L,1,%L,1,%L)',home,node,device));
+    perform test.denied(format('select public.homehub_lighting_power_pilot_claim(%L,1,%L,1,%L)',home,node,device));
+    perform test.denied(format('select public.homehub_lighting_power_plan_claim(%L,1,%L,1,%L,%L,1,1,true)',home,node,device,stamp));
+    perform test.check(public.homehub_lighting_power_plan_claim(home,1,node,2,device,stamp,2,1,true) is null
+        and public.homehub_lighting_power_plan_claim(home,1,node,2,device,stamp,1,2,true) is null
+        and public.homehub_lighting_power_plan_claim(home,1,node,2,device,stamp+interval '1 microsecond',1,1,true) is null
+        and public.homehub_lighting_power_plan_claim(home,1,node,2,device,stamp,1,1,false) is null,
+        'stale catalog or definition revisions, distinct occurrences and changed actions cannot claim');
+    claim := public.homehub_lighting_power_plan_claim(home,1,node,2,device,stamp,1,1,true);
     perform test.check(claim->'power'='true' and claim->>'vendorRef'='0x23','database selects the due action without a client action');
     perform test.check((claim->>'occurrenceUtc')::timestamptz=stamp,'the executor records the database-selected occurrence timestamp');
     perform test.actor(peer_user::text);
-    perform test.check(public.homehub_lighting_power_claim(home,1,peer,1,device) is null,'a simultaneous peer cannot claim');
+    perform test.check(public.homehub_lighting_power_plan_claim(home,1,peer,2,device,stamp,1,1,true) is null,'a simultaneous peer cannot claim');
     perform test.actor(manager::text,'aal2');
     perform public.homehub_definitions_mutate(home,1,'lighting',gen_random_uuid(),1,jsonb_build_array(
         jsonb_build_object('id',contender,'kind','schedule','value',jsonb_set(document,'{action}','{"main_power":false}'))));
@@ -71,12 +78,12 @@ begin
         where home_id=home and id=(claim->>'id')::uuid;
     set local role authenticated;
     perform test.actor(peer_user::text);
-    perform test.check(public.homehub_lighting_power_claim(home,1,peer,1,device) is null,'conflicts remain blocked after a lease expires');
+    perform test.check(public.homehub_lighting_power_plan_claim(home,1,peer,2,device,stamp,1,2,true) is null,'conflicts remain blocked after a lease expires');
     perform test.actor(manager::text,'aal2');
     perform public.homehub_definitions_mutate(home,1,'lighting',gen_random_uuid(),2,jsonb_build_array(
         jsonb_build_object('id',contender,'kind','schedule','value',document)));
     perform test.actor(peer_user::text);
-    recovered := public.homehub_lighting_power_claim(home,1,peer,1,device);
+    recovered := public.homehub_lighting_power_plan_claim(home,1,peer,2,device,stamp,1,3,true);
     perform test.check(recovered->>'id'=claim->>'id' and recovered->>'token'<>claim->>'token','compatible rows share one operation with a new token');
     perform test.actor(other_user::text);
     perform test.check(public.homehub_lighting_power_begin(home,1,node,1,(claim->>'id')::uuid,(claim->>'token')::uuid) is null,
@@ -90,8 +97,8 @@ begin
         'ambiguous readback remains reserved');
     perform test.check(public.homehub_lighting_power_finish(home,1,peer,1,(recovered->>'id')::uuid,(recovered->>'token')::uuid,true)='unknown',
         'an ordinary finish retry cannot replace the first receipt');
-    perform test.check(public.homehub_lighting_power_claim(home,1,peer,1,device) is null,'an ambiguous write cannot be replayed');
-    perform test.check(public.homehub_lighting_power_readiness(home,1,peer,1,device,1)='uncertain','readiness marks an ambiguous result');
+    perform test.check(public.homehub_lighting_power_plan_claim(home,1,peer,2,device,stamp,1,3,true) is null,'an ambiguous write cannot be replayed');
+    perform test.check(public.homehub_lighting_power_plan_readiness(home,1,peer,2,device,1)='uncertain','readiness marks an ambiguous result');
     perform test.denied(format('select public.homehub_lighting_power_review_queue(%L,1)',home));
     perform test.denied(format('select public.homehub_lighting_power_review(%L,1,%L,true)',home,recovered->>'id'));
     perform test.actor(manager::text);
@@ -117,13 +124,13 @@ begin
         'review retry is idempotent and cannot change the observation');
     perform test.check(public.homehub_lighting_power_review_queue(home,1)='[]'::jsonb,'review leaves the queue');
     perform test.actor(peer_user::text);
-    perform test.check(public.homehub_lighting_power_readiness(home,1,peer,1,device,1)='ready','owner review restores readiness');
+    perform test.check(public.homehub_lighting_power_plan_readiness(home,1,peer,2,device,1)='ready','owner review restores readiness');
     perform test.check(public.homehub_lighting_power_finish(home,1,peer,1,(recovered->>'id')::uuid,(recovered->>'token')::uuid,true) is null
-        and public.homehub_lighting_power_claim(home,1,peer,1,device) is null,'neither late finish nor repeat claim reopens the reviewed occurrence');
+        and public.homehub_lighting_power_plan_claim(home,1,peer,2,device,stamp,1,3,true) is null,'neither late finish nor repeat claim reopens the reviewed occurrence');
     perform test.actor(manager::text,'aal2');
     perform public.homehub_revoke_node(home,1,peer);
     perform test.actor(peer_user::text);
-    perform test.denied(format('select public.homehub_lighting_power_claim(%L,1,%L,1,%L)',home,peer,device));
+    perform test.denied(format('select public.homehub_lighting_power_plan_claim(%L,1,%L,2,%L,%L,1,3,true)',home,peer,device,stamp));
 end;
 $$;
 rollback;

@@ -1141,7 +1141,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const lighting = await artifact('lighting');
     const lightingManifest = await release(lighting, 'lighting');
     assert.equal(lightingManifest.clusterPowerPreflight, 1);
-    assert.equal(lightingManifest.clusterPowerWorker, 2);
+    assert.equal(lightingManifest.clusterPowerWorker, 3);
     await assert.rejects(exec(join(lighting, registry.apps.lighting.entry),
       ['--homehub-power-preflight', '0x23', '127.0.0.1'], { cwd: workspace, env, windowsHide: true, timeout: 12000 }),
     /Lighting identity or main channel readback was not verified/);

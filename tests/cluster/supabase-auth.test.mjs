@@ -8,6 +8,7 @@ import { createServer as tcpServer } from 'node:net';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
 import { ControlPlane, isUuid, projectOrigin } from '../../platform/cluster/control-plane.mts';
@@ -66,30 +67,54 @@ async function wireFixture(unit, installations, schedule, connection, options = 
     } catch (error) { errors.push(error); socket.destroy(); }
   });
   await new Promise(resolve => lamp.listen(0, '127.0.0.1', resolve));
-  async function execute({ token, proof }) {
+  async function execute({ token, proof }, stopAt = undefined) {
     return new Promise((resolve, reject) => {
       const child = spawn(process.env.HOMEHUB_TEST_PYTHON || 'python',
         [fileURLToPath(new URL('./lighting-wire-fixture.py', import.meta.url))],
         { stdio: ['pipe', 'pipe', 'ignore'], signal: AbortSignal.timeout(15000) });
       const output = [];
+      let interrupted = false;
       child.stdin.on('error', reject);
       child.on('error', reject);
-      child.stdout.on('data', chunk => output.push(chunk));
-      child.on('close', code => code === 0 ? resolve(Buffer.concat(output).toString().trim()) :
-        reject(new Error('Lighting wire fixture failed')));
+      child.stdout.on('data', chunk => {
+        output.push(chunk);
+        if (stopAt && !interrupted && Buffer.concat(output).toString().trim() === 'paused') interrupted = child.kill();
+      });
+      child.on('close', code => {
+        if (interrupted) resolve('interrupted');
+        else if (code === 0 && !stopAt) resolve(Buffer.concat(output).toString().trim());
+        else reject(new Error('Lighting wire fixture failed'));
+      });
       child.stdin.end(JSON.stringify({ ...connection, token, node: proof.nodeId, vendorRef: unit.vendor,
-        device: unit.id, lampPort: lamp.address().port }));
+        device: unit.id, lampPort: lamp.address().port, stopAt, plan: candidate(unit) }));
     });
   }
   try {
     schedule([unit]);
-    const results = await Promise.all(installations.map(installation => execute(installation)));
-    assert.equal(unit.writes, 1);
-    assert.equal(messages.filter(method => method === 'set_power').length, 1);
-    assert.equal(unit.power, true);
-    assert.deepEqual(results.sort(), [...installations.slice(1).map(() => 'notClaimed'), options.dropConnection ? 'uncertain' : 'verified']);
+    let contenders = installations;
+    let expected = options.dropConnection ? 'uncertain' : 'verified';
+    if (options.interruption) {
+      assert.equal(await execute(installations[0], options.interruption), 'interrupted');
+      assert.equal(unit.writes, options.interruption === 'finish' ? 1 : 0);
+      contenders = installations.slice(1);
+      if (options.interruption === 'claim') await delay(3200);
+      else expected = 'notClaimed';
+    }
+    const results = await Promise.all(contenders.map(installation => execute(installation)));
+    const writes = options.interruption === 'begin' ? 0 : 1;
+    assert.equal(unit.writes, writes);
+    assert.equal(messages.filter(method => method === 'set_power').length, writes);
+    assert.equal(unit.power, writes === 1);
+    assert.deepEqual(results.sort(), [...contenders.slice(1).map(() => 'notClaimed'), expected]);
     assert.equal(await execute(installations[0]), 'notClaimed');
-    assert.equal(unit.writes, 1);
+    assert.equal(unit.writes, writes);
+    if (options.interruption === 'begin' || options.interruption === 'finish') {
+      await delay(12500);
+      const { node, proof } = installations[1];
+      assert.equal(await node.lightingPowerReadiness(proof.nodeId, unit.id, unit.revision), 'uncertain');
+      assert.equal(await execute(installations[1]), 'notClaimed');
+      assert.equal(unit.writes, writes);
+    }
     assert.deepEqual(errors, []);
   } finally {
     for (const socket of sockets) socket.destroy();
@@ -97,9 +122,13 @@ async function wireFixture(unit, installations, schedule, connection, options = 
   }
 }
 
+function candidate(unit) {
+  return { occurrenceUtc: unit.due, deviceRevision: unit.revision, definitionRevision: 1, power: true };
+}
+
 async function lightingFixture(home, database, manager, installations, t, connection) {
-  const units = Array.from({ length: 106 }, (_, index) => ({
-    id: randomUUID(), schedule: randomUUID(), vendor: '0x' + (index + 1).toString(16), power: false, writes: 0,
+  const units = Array.from({ length: 109 }, (_, index) => ({
+    id: randomUUID(), schedule: randomUUID(), vendor: '0x' + (index + 1).toString(16), revision: index + 2, power: false, writes: 0,
   }));
   const targets = new Map(units.map(unit => [unit.id, unit]));
   const errors = [];
@@ -125,7 +154,7 @@ async function lightingFixture(home, database, manager, installations, t, connec
   const peers = installations.map(({ proof }) => proof.nodeId);
   seed(`
     insert into homehub_private.catalog_devices(home_id,id,revision,adapter,vendor_ref,label,room)
-      values ${units.map((unit, i) => `('${home}','${unit.id}',${i + 2},'lighting','${unit.vendor}','Fixture','')`).join(',')};
+      values ${units.map(unit => `('${home}','${unit.id}',${unit.revision},'lighting','${unit.vendor}','Fixture','')`).join(',')};
     insert into homehub_private.definition_streams(home_id,adapter,revision) values ('${home}','lighting',1);
     insert into homehub_private.lighting_power_bindings(home_id,device_id,node_id,catalog_revision)
     select d.home_id,d.id,n.node_id,d.revision from homehub_private.catalog_devices d
@@ -133,7 +162,9 @@ async function lightingFixture(home, database, manager, installations, t, connec
       where d.home_id='${home}' and d.adapter='lighting' and d.id<>'${units[0].id}';
   `);
   const first = installations[0];
-  assert.equal(await first.node.lightingPowerClaim(first.proof.nodeId, units[0].id), null);
+  assert.equal(await first.node.lightingPowerClaim(first.proof.nodeId, units[0].id, {
+    ...candidate(units[0]), occurrenceUtc: new Date().toISOString(),
+  }), null);
   await assert.rejects(first.node.lightingPowerBinding(first.proof.nodeId, units[0].id, 2), /403/);
   for (const id of peers) await manager.lightingPowerBinding(id, units[0].id, 2);
   async function run(unit, { proof, node }) {
@@ -144,14 +175,16 @@ async function lightingFixture(home, database, manager, installations, t, connec
       assert.equal(consumeGuard(), false);
       const response = await fetch(url, { method: 'POST', body: JSON.stringify({ power }) });
       return (await response.json()).power;
-    } });
+    } }, candidate(unit));
   }
   function schedule(batch) {
+    const due = new Date().toISOString();
+    for (const unit of batch) unit.due = due;
     seed(`
       insert into homehub_private.definition_records(home_id,adapter,id,kind,revision,document)
       select '${home}','lighting',seed_row.schedule,'schedule',1,
        jsonb_build_object('name','Fixture','devices',jsonb_build_array(seed_row.device),'cadence','once',
-         'days','[]'::jsonb,'time',null,'end',null,'at',to_char(now() at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+         'days','[]'::jsonb,'time',null,'end',null,'at','${due}',
          'profile',null,'action','{"main_power":true}'::jsonb,'enabled',true,'pausedUntil',null,'skipUtc',null)
       from (values ${batch.map(unit => `('${unit.schedule}'::uuid,'${unit.id}'::uuid)`).join(',')}) seed_row(schedule,device);
     `);
@@ -159,6 +192,13 @@ async function lightingFixture(home, database, manager, installations, t, connec
   for (let offset = 0; offset < 100; offset += 10) {
     const batch = units.slice(offset, offset + 10);
     schedule(batch);
+    if (offset === 0) {
+      const unit = batch[0];
+      for (const change of [
+        { deviceRevision: unit.revision + 1 }, { definitionRevision: 2 }, { power: false },
+        { occurrenceUtc: unit.due.replace(/Z$/, '001Z') },
+      ]) assert.equal(await first.node.lightingPowerClaim(first.proof.nodeId, unit.id, { ...candidate(unit), ...change }), null);
+    }
     await Promise.all(batch.map(async unit => {
       const results = await Promise.all(installations.map(installation => run(unit, installation)));
       assert.deepEqual(results.sort(), ['notClaimed', 'notClaimed', 'verified']);
@@ -176,6 +216,9 @@ async function lightingFixture(home, database, manager, installations, t, connec
   await wireFixture(units[104], installations, schedule, connection, { rejectAck: true });
   await wireFixture(units[105], installations, schedule, connection, { dropConnection: true });
   t.diagnostic('The Python executor sent one Yeelight wire write in each of six independent schedules, including lost acknowledgments.');
+  await Promise.all(['claim', 'begin', 'finish'].map((interruption, index) =>
+    wireFixture(units[106 + index], installations, schedule, connection, { interruption })));
+  t.diagnostic('A lost executor was replaced after a claim expired. Interruptions after begin and after wire did not cause another write.');
 }
 
 test('Supabase Auth signs tokens for one MFA owner and three isolated nodes through the real Data API', { timeout: 110000 }, async t => {

@@ -9,14 +9,23 @@ export interface LightingPowerTarget {
   setPower(power: boolean, consumeGuard: () => boolean): Promise<boolean | null>;
 }
 
-export async function dispatchLightingPower(api: ControlPlane, nodeId: string, deviceId: string, target: LightingPowerTarget) {
-  if (!isUuid(nodeId) || !isUuid(deviceId) || !/^0x[a-f0-9]{1,32}$/.test(target.vendorRef)) {
+function utcMicros(value: unknown) {
+  if (typeof value !== 'string') return null;
+  const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,6}))?Z$/.exec(value);
+  return match && Number.isFinite(Date.parse(value)) ? match[1] + '.' + (match[2] ?? '').padEnd(6, '0') : null;
+}
+
+export async function dispatchLightingPower(api: ControlPlane, nodeId: string, deviceId: string, target: LightingPowerTarget,
+  plan: Parameters<ControlPlane['lightingPowerClaim']>[2]) {
+  const due = utcMicros(plan.occurrenceUtc);
+  if (!isUuid(nodeId) || !isUuid(deviceId) || !due || !/^0x[a-f0-9]{1,32}$/.test(target.vendorRef)) {
     throw new Error('Invalid lighting dispatch identity');
   }
-  const response = await api.lightingPowerClaim(nodeId, deviceId);
+  const response = await api.lightingPowerClaim(nodeId, deviceId, plan);
   if (response === null) return 'notClaimed';
-  const { id, token, vendorRef, power } = document(response, ['id', 'token', 'vendorRef', 'power']);
-  if (!isUuid(id) || !isUuid(token) || vendorRef !== target.vendorRef || typeof power !== 'boolean') {
+  const { id, token, vendorRef, power, occurrenceUtc } = document(response, ['id', 'token', 'vendorRef', 'power', 'occurrenceUtc']);
+  if (!isUuid(id) || !isUuid(token) || vendorRef !== target.vendorRef || power !== plan.power ||
+      utcMicros(occurrenceUtc) !== due) {
     throw new Error('Invalid lighting dispatch claim');
   }
   const claim = { id, token };

@@ -6,6 +6,7 @@ import http.client
 import json
 import re
 import time
+from datetime import datetime
 from urllib.parse import urlsplit
 
 
@@ -77,16 +78,27 @@ class PowerProject:
         finally:
             connection.close()
 
-    async def execute(self, wire, device, vendor_ref):
+    async def execute(self, wire, device, vendor_ref, plan):
         if not matches(UUID, device, 36):
             raise ValueError("Invalid Lighting catalog device.")
-        claim = await asyncio.to_thread(self._post, "pilot_claim", {"p_device": device})
+        plan = object_fields(plan, "occurrenceUtc", "deviceRevision", "definitionRevision", "power")
+        occurrence = plan["occurrenceUtc"]
+        if (not matches(UTC, occurrence, 27) or type(plan["power"]) is not bool
+                or not all(type(plan[name]) is int and 1 <= plan[name] <= 9007199254740991
+                           for name in ("deviceRevision", "definitionRevision"))):
+            raise ValueError("Invalid Lighting execution plan.")
+        due = datetime.fromisoformat(occurrence)
+        claim = await asyncio.to_thread(self._post, "plan_claim", {
+            "p_version": 2, "p_device": device, "p_occurrence": occurrence, "p_device_revision": plan["deviceRevision"],
+            "p_definition_revision": plan["definitionRevision"], "p_power": plan["power"],
+        })
         if claim is None:
             return {"outcome": "notClaimed", "occurrenceUtc": None}
         claim = object_fields(claim, "id", "token", "vendorRef", "power", "occurrenceUtc")
         if (not all(matches(UUID, claim[key], 36) for key in ("id", "token"))
-                or claim["vendorRef"] != vendor_ref or type(claim["power"]) is not bool
-                or not matches(UTC, claim["occurrenceUtc"], 27)):
+                or claim["vendorRef"] != vendor_ref or claim["power"] is not plan["power"]
+                or not matches(UTC, claim["occurrenceUtc"], 27)
+                or datetime.fromisoformat(claim["occurrenceUtc"]) != due):
             raise ValueError("Invalid Lighting dispatch claim.")
         uncertain = {"outcome": "uncertain", "occurrenceUtc": claim["occurrenceUtc"]}
 

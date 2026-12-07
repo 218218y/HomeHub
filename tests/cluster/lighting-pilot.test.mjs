@@ -26,10 +26,12 @@ test('an enabled Lighting pilot retries a pending claim in its window and never 
   const worker = {
     get active() { return reserved; },
     async inspect(target) { assert.equal(target.deviceId, deviceId); return false; },
-    async dispatch(target, actualCredentials) {
+    async dispatch(target, actualCredentials, plan) {
       assert.equal(reserved, true);
       assert.equal(target.address, address);
       assert.deepEqual(actualCredentials, credentials);
+      assert.deepEqual(plan, { occurrenceUtc: new Date(occurrence).toISOString(), power: true,
+        deviceRevision: 7, definitionRevision: 12 });
       return ++calls === 1 ? { outcome: 'notClaimed', occurrenceUtc: null } :
         { outcome: 'verified', occurrenceUtc: new Date(occurrence).toISOString() };
     },
@@ -38,8 +40,8 @@ test('an enabled Lighting pilot retries a pending claim in its window and never 
   const tools = { async open() { reserved = true; return worker; }, async preview() { return { operations }; } };
   t.mock.method(Date, 'now', () => now);
   t.mock.method(globalThis, 'fetch', async (url, request) => {
-    assert.equal(url, credentials.origin + '/rest/v1/rpc/homehub_lighting_power_readiness');
-    assert.deepEqual(JSON.parse(request.body), { p_home: home, p_protocol: 1, p_node: node, p_device: deviceId, p_revision: 7, p_version: 1 });
+    assert.equal(url, credentials.origin + '/rest/v1/rpc/homehub_lighting_power_plan_readiness');
+    assert.deepEqual(JSON.parse(request.body), { p_home: home, p_protocol: 1, p_node: node, p_device: deviceId, p_revision: 7, p_version: 2 });
     return Response.json('ready');
   });
 
