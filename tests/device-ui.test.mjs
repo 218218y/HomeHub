@@ -29,7 +29,7 @@ test('Camera talk retries a lost stop reply without taking the microphone again'
       const value = JSON.parse(Buffer.concat(parts));
       commands.push(value);
       if (value.action === 'stop' && commands.filter(item => item.action === 'stop').length === 1) return res.writeHead(504).end();
-      return res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}');
+      return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ accepted: true, dropped: 0 }));
     }
     return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(`
       <button>דיבור</button><p role="status" hidden></p><script type="module">
@@ -60,8 +60,13 @@ test('Camera talk retries a lost stop reply without taking the microphone again'
   const page = await browser.newPage();
   page.setDefaultTimeout(7000);
   await page.goto('http://127.0.0.1:' + port);
-  await page.getByRole('button', { name: 'דיבור', exact: true }).click();
-  await page.getByText('דיבור דו־צדדי פתוח', { exact: true }).waitFor();
+  await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/talk') && response.request().method() === 'POST' &&
+      response.request().postDataJSON().action === 'frames' && response.ok()),
+    page.getByRole('button', { name: 'דיבור', exact: true }).click(),
+  ]);
+  await page.getByText('השיחה פתוחה', { exact: true }).waitFor();
+  assert.ok(commands.some(item => item.action === 'frames' && item.packets.length >= 4 && item.packets.every(packet => Buffer.from(packet, 'base64').length > 0)));
   await page.getByRole('button', { name: 'סגור דיבור דו־צדדי' }).click();
   await page.getByRole('button', { name: 'נסה שוב לסגור את הדיבור' }).click();
   const open = page.getByRole('button', { name: 'פתח דיבור דו־צדדי' });
@@ -71,7 +76,7 @@ test('Camera talk retries a lost stop reply without taking the microphone again'
   assert.deepEqual(stops[0], stops[1]);
   assert.equal(await page.evaluate(() => window.microphoneRequests), 1);
   await open.click();
-  await page.getByText('דיבור דו־צדדי פתוח', { exact: true }).waitFor();
+  await page.getByText('השיחה פתוחה', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.microphoneRequests), 2);
   await page.getByRole('button', { name: 'סגור דיבור דו־צדדי' }).click();
   await open.waitFor();

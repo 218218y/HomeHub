@@ -98,3 +98,49 @@ test('packetization trial requires explicit lab opt-in; cached stop excludes cap
   assert.deepEqual((await send('stop')).probe, capture);
   assert.deepEqual(await send('stop'), { accepted: true });
 });
+
+test('overlapping stop requests cannot receive the same private diagnostic capture', async () => {
+  const id = 'e'.repeat(24), owner = crypto.randomUUID(), lease = crypto.randomUUID();
+  const signal = new AbortController().signal;
+  const capture = { version: 1, rx: [{ data: 'private' }] };
+  const pending = Promise.withResolvers();
+  let stops = 0;
+  const session = { id, owner, talk: true, command(name) {
+    if (name === 'talkStop') { stops++; return pending.promise; }
+    return { accepted: true };
+  }};
+  const send = (action, extra = {}) => talkCommand(session, id, { action, view: owner, lease, generation: 1, ...extra }, signal);
+  await send('start', { probe: true });
+  const first = send('stop');
+  const concurrent = send('stop');
+  pending.resolve({ accepted: true, probe: capture });
+  assert.deepEqual((await first).probe, capture);
+  assert.deepEqual(await concurrent, { accepted: true });
+  assert.deepEqual(await send('stop'), { accepted: true });
+  assert.equal(stops, 1);
+});
+
+test('a missing worker receipt never opens or releases the server-side talk turn', async () => {
+  const id = 'e'.repeat(24), owner = crypto.randomUUID(), lease = crypto.randomUUID();
+  const signal = new AbortController().signal;
+  let valid = false;
+  const session = { id, owner, talk: true, command() { return valid ? { accepted: true } : {}; } };
+  const send = action => talkCommand(session, id, { action, view: owner, lease, generation: 1 }, signal);
+  await assert.rejects(send('start'), { status: 502 });
+  assert.equal(session.talkTurn.state, 'unconfirmed');
+  await assert.rejects(send('stop'), { status: 502 });
+  assert.equal(session.talkTurn.state, 'unconfirmed');
+  valid = true;
+  await send('stop');
+  assert.equal(session.talkTurn.state, 'stopped');
+});
+
+test('a normal conversation never publishes an unsolicited probe, even if returned by the worker', async () => {
+  const id = 'e'.repeat(24), owner = crypto.randomUUID(), lease = crypto.randomUUID();
+  const signal = new AbortController().signal;
+  const session = { id, owner, talk: true, command() { return { accepted: true, probe: { rx: [{ data: 'private' }] } }; } };
+  const send = (action, extra = {}) => talkCommand(session, id, { action, view: owner, lease, generation: 1, ...extra }, signal);
+  assert.deepEqual(await send('start'), { accepted: true });
+  assert.deepEqual(await send('frames', { packets: ['+AE='] }), { accepted: true });
+  assert.deepEqual(await send('stop'), { accepted: true });
+});

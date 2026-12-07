@@ -3,6 +3,14 @@ import { DeviceError } from './device-protocol.mts';
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const base64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 const commands = { start: 'talkStart', frames: 'talkFrames', stop: 'talkStop' };
+function requireReceipt(result) {
+  if (result?.accepted !== true) throw new DeviceError('cameraUnavailable', 502);
+  return result;
+}
+function withoutProbe(result) {
+  const { probe: _capture, ...receipt } = result;
+  return receipt;
+}
 export const talkRequestLimit = 11000;
 
 export function talkActive(session) {
@@ -48,7 +56,7 @@ export async function talkCommand(session, id, value, signal) {
   if (newTurn) {
     if (action === 'frames') throw new DeviceError('sessionExpired', 410);
     if (turn && turn.state !== 'stopped') throw new DeviceError('cameraBusy', 409);
-    turn = session.talkTurn = { lease, generation, state: 'opening' };
+    turn = session.talkTurn = { lease, generation, state: 'opening', probe: action === 'start' && probe === true };
   } else if (turn.generation !== generation || turn.lease !== lease) {
     throw new DeviceError('sessionExpired', 410);
   }
@@ -56,10 +64,10 @@ export async function talkCommand(session, id, value, signal) {
     // A stop can arrive first if the browser cancels an in-flight start.
     if (!newTurn) throw new DeviceError('sessionExpired', 410);
     try {
-      const result = await session.command(commands.start, { talkLease: lease, ...(probe === true && { talkProbe: true, talkFrameMs: frameMs ?? 20 }) }, signal);
+      const result = requireReceipt(await session.command(commands.start, { talkLease: lease, ...(probe === true && { talkProbe: true, talkFrameMs: frameMs ?? 20 }) }, signal));
       if (turn.state !== 'opening') throw new DeviceError('sessionExpired', 410);
       turn.state = 'open';
-      return result;
+      return withoutProbe(result);
     } finally {
       if (turn.state === 'opening') turn.state = 'unconfirmed';
     }
@@ -68,29 +76,26 @@ export async function talkCommand(session, id, value, signal) {
     if (turn.state === 'stopped') return turn.stop;
     if (turn.state === 'stopping') return turn.stop;
     turn.state = 'stopping';
-    turn.stop = (async () => {
+    const firstStop = (async () => {
       try {
-        const result = await session.command(commands.stop, { talkLease: lease }, signal);
+        const result = requireReceipt(await session.command(commands.stop, { talkLease: lease }, signal));
         turn.state = 'stopped';
-        // Do not retain the explicitly requested speech capture in the cached
-        // idempotent stop response. The first caller may export it; retries
-        // still receive the stop receipt but not the speech itself.
-        if (result?.probe) {
-          const { probe: _capture, ...receipt } = result;
-          turn.stop = Promise.resolve(receipt);
-        }
-        return result;
+        return turn.probe ? result : withoutProbe(result);
       } finally {
         if (turn.state === 'stopping') turn.state = 'unconfirmed';
       }
     })();
-    return turn.stop;
+    // Concurrent retries share the command, but never the private audio.
+    // Cache only the non-audio receipt, including while the command is pending.
+    turn.stop = firstStop.then(withoutProbe);
+    void turn.stop.catch(() => {});
+    return firstStop;
   }
   if (turn.state !== 'open') throw new DeviceError('sessionExpired', 410);
   if (turn.sending) throw new DeviceError('cameraBusy', 409);
   turn.sending = true;
   try {
-    return await session.command(commands.frames, { talkLease: lease, talkFrames: packets }, signal);
+    return withoutProbe(requireReceipt(await session.command(commands.frames, { talkLease: lease, talkFrames: packets }, signal)));
   } finally {
     turn.sending = false;
   }

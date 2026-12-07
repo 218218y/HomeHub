@@ -1,18 +1,29 @@
+// Limit the number of unacknowledged blocks crossing the audio/main-thread
+// boundary. A stalled UI must not accumulate seconds of old microphone audio.
+const maxOutstanding = 12;
 class TalkCapture extends AudioWorkletProcessor {
   constructor() {
     super();
     this.block = new Float32Array(960);
     this.offset = 0;
+    this.sequence = 0;
+    this.pending = new Set();
+    this.port.onmessage = ({ data }) => this.pending.delete(data?.ack);
   }
 
   process(inputs) {
     const mono = inputs[0]?.[0];
-    if (!mono) return true;
-    for (const sample of mono) {
-      this.block[this.offset++] = sample;
+    if (!mono) { this.offset = 0; return true; }
+    for (let i = 0; i < mono.length; i++) {
+      if (!this.offset) this.startFrame = currentFrame + i;
+      this.block[this.offset++] = mono[i];
       if (this.offset !== this.block.length) continue;
-      this.port.postMessage(this.block, [this.block.buffer]);
-      this.block = new Float32Array(960);
+      const sequence = this.sequence++;
+      if (this.pending.size < maxOutstanding) {
+        this.pending.add(sequence);
+        this.port.postMessage({ samples: this.block, sequence, startFrame: this.startFrame }, [this.block.buffer]);
+        this.block = new Float32Array(960);
+      }
       this.offset = 0;
     }
     return true;
