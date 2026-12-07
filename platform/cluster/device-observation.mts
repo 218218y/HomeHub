@@ -13,14 +13,24 @@ export function observationAddress(value: string) {
   throw new Error('Select a private IPv4 address');
 }
 
-export async function observeDevice(executable: string, vendorRef: string, address: string) {
-  const output = await exec(executable, ['--homehub-observe', vendorRef, observationAddress(address)], {
+async function inspect(executable: string, command: '--homehub-observe' | '--homehub-power-preflight', vendorRef: string, address: string) {
+  const output = await exec(executable, [command, vendorRef, observationAddress(address)], {
     windowsHide: true, timeout: 12000, maxBuffer: 32768, encoding: 'utf8',
   }).catch(() => { throw new Error('The component could not verify the device identity and readback'); });
-  const { vendorRef: observed, capabilities } = document(JSON.parse(output.stdout), ['vendorRef', 'capabilities']);
+  return JSON.parse(output.stdout) as unknown;
+}
+
+export async function observeDevice(executable: string, vendorRef: string, address: string) {
+  const { vendorRef: observed, capabilities } = document(await inspect(executable, '--homehub-observe', vendorRef, address), ['vendorRef', 'capabilities']);
   if (observed !== vendorRef || !Array.isArray(capabilities) || capabilities.length > 200 ||
       !capabilities.every((name: unknown): name is string => typeof name === 'string' && /^[A-Za-z0-9_]{1,64}$/.test(name))) {
     throw new Error('Invalid device observation');
   }
   return [...new Set(capabilities)].sort();
+}
+
+export async function inspectLightingPower(executable: string, vendorRef: string, address: string) {
+  const { vendorRef: observed, mainPower } = document(await inspect(executable, '--homehub-power-preflight', vendorRef, address), ['vendorRef', 'mainPower']);
+  if (observed !== vendorRef || typeof mainPower !== 'boolean') throw new Error('Invalid Lighting power preflight');
+  return mainPower;
 }

@@ -30,13 +30,13 @@ import { TransactionManager } from './transaction-manager.mts';
 import { event, eventJournal, events } from './events.mjs';
 import { beginTransaction, endTransaction, init, metadata, readTransaction, state, token } from './state.mts';
 import { ShadowAgent, shadowConfiguration } from './cluster/agent.mts';
-import { observationAddress, observeDevice } from './cluster/device-observation.mts';
+import { inspectLightingPower, observationAddress, observeDevice } from './cluster/device-observation.mts';
 import { isUuid } from './cluster/control-plane.mts';
 import { previewWindow, schedulePreview } from './cluster/schedule-preview.mts';
 
 const registry = await loadRegistry();
 const ids = Object.keys(registry.apps);
-const agent = new ShadowAgent(stateDir);
+const agent = new ShadowAgent(stateDir, install);
 const platformBuildId = basename(runtime);
 let trial = process.env.HOMEHUB_PLATFORM_TRIAL === platformBuildId;
 const trialChecks = new Map();
@@ -435,21 +435,25 @@ async function dispatch(command, args, mode) {
       if (args.length || !agent.shadow) throw rejected('Shadow mode is required.');
       await agent.signOut();
       return agent.status();
-    case 'cluster-observe': {
-      if (args.length !== 3 || !['climate','lighting'].includes(id) || !isUuid(value)) {
-        throw rejected('Use cluster-observe climate|lighting CATALOG_DEVICE_ID PRIVATE_IPV4.');
+    case 'cluster-observe':
+    case 'cluster-power-preflight': {
+      const powerPreflight = command === 'cluster-power-preflight';
+      if (args.length !== 3 || !(powerPreflight ? ['lighting'] : ['climate','lighting']).includes(id) || !isUuid(value)) {
+        throw rejected(powerPreflight ? 'Use cluster-power-preflight lighting CATALOG_DEVICE_ID PRIVATE_IPV4.' :
+          'Use cluster-observe climate|lighting CATALOG_DEVICE_ID PRIVATE_IPV4.');
       }
       let address;
       try { address = observationAddress(third); }
       catch { throw rejected('Select a private IPv4 address.'); }
-      return runMaintenance([id], 'cluster-observe', async () => {
+      return runMaintenance([id], command, async () => {
         const binding = agent.shadowDevice(id, value);
         if (!binding) throw rejected('Synchronize an approved shadow installation before observing a catalog device.');
-        const executable = await clusterComponent(id, 'clusterObservation');
-        const capabilities = await observeDevice(executable, binding.vendorRef, address);
+        const executable = await clusterComponent(id, powerPreflight ? 'clusterPowerPreflight' : 'clusterObservation');
+        const observation = powerPreflight ? { mainPower: await inspectLightingPower(executable, binding.vendorRef, address) }
+          : { capabilities: await observeDevice(executable, binding.vendorRef, address) };
         if (agent.shadowDevice(id, value)?.revision !== binding.revision) throw rejected('The catalog changed during observation.');
         return { deviceId: value, vendorRef: binding.vendorRef, catalogRevision: binding.revision,
-          observedAt: new Date().toISOString(), capabilities, writeReady: false };
+          observedAt: new Date().toISOString(), ...observation, writeReady: false };
       });
     }
     case 'cluster-plan': {

@@ -1119,6 +1119,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const runtime = await platform();
     const manifest = await release(runtime, 'platform');
     assert.equal(manifest.clusterShadow, 1);
+    assert.equal(manifest.clusterEnrollmentGuard, 1);
     const files = await fs.readdir(join(runtime, 'cluster'));
     assert.ok(files.includes('agent.mts'));
     assert.ok(!files.includes('lab.mts'));
@@ -1132,6 +1133,13 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     await assert.rejects(cli('start', 'lighting'), /unavailable in shadow mode/);
     await assert.rejects(cli('restore', 'all', '0'.repeat(32)), /unavailable in shadow mode/);
     await assert.rejects(cli('cluster-plan', 'climate'), /Synchronize an approved shadow installation/);
+    await assert.rejects(cli('cluster-power-preflight', 'lighting', crypto.randomUUID(), '192.168.0.112'),
+      /Synchronize an approved shadow installation/);
+    const lighting = await artifact('lighting');
+    assert.equal((await release(lighting, 'lighting')).clusterPowerPreflight, 1);
+    await assert.rejects(exec(join(lighting, registry.apps.lighting.entry),
+      ['--homehub-power-preflight', '0x23', '127.0.0.1'], { cwd: workspace, env, windowsHide: true, timeout: 12000 }),
+    /Lighting identity or main channel readback was not verified/);
     const { schedulePreview } = await import(pathToFileURL(join(runtime, 'cluster', 'schedule-preview.mts')));
     for (const adapter of ['climate', 'lighting']) {
       const bundle = await artifact(adapter);
@@ -1167,6 +1175,18 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     assert.equal(after.lan.listening, false);
     assert.ok(after.apps.every(app => app.id === 'hub' || (app.processId === null && app.desired !== 'running')));
     await assert.rejects(cli('start', 'climate'), /unavailable in shadow mode/);
+    await cli('shutdown');
+    await cli('wait-exit');
+    await fs.unlink(join(data, 'state', 'cluster-shadow.json'));
+    const recovered = spawn(join(runtime, 'HomeHub.exe'), ['--supervise'], { cwd: runtime, env, windowsHide: true, stdio: 'ignore' });
+    recovered.unref();
+    await waitFor(async () => (await status('hub').catch(() => null))?.status === 'ready');
+    const protectedStatus = await cli('status');
+    assert.equal(protectedStatus.cluster.state, 'configurationError');
+    assert.equal(protectedStatus.cluster.mode, 'shadow');
+    assert.equal(protectedStatus.lan.listening, false);
+    assert.ok(protectedStatus.apps.every(app => app.id === 'hub' || app.processId === null));
+    await assert.rejects(cli('start', 'lighting'), /unavailable in shadow mode/);
   });
 
   await t.test('migrate a legacy SQLite database without modifying the source', async migration => {

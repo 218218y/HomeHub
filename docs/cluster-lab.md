@@ -13,9 +13,13 @@ Use a separate approved Supabase sandbox and a test Windows profile. Provision o
 
 On a synced shadow installation with the matching Climate or Lighting component installed, run `Manage.cmd cluster-observe ADAPTER CATALOG_DEVICE_UUID PRIVATE_IPV4`. This performs fresh discovery and readback against the expected vendor ID. A different identity, failed read, stale snapshot or changed catalog row invalidates the observation. This operation reports only the observed identity and capabilities. The LAN address and device state stay local. The result grants no write authority and must be repeated at the appropriate boundary in a future clustered executor.
 
+For a Lighting device, `Manage.cmd cluster-power-preflight lighting CATALOG_DEVICE_UUID PRIVATE_IPV4` verifies discovery and the main power state on one TCP connection while holding the local Lighting hardware exclusion. The command opens a read-only preflight from the installed, verified adapter and issues no power change.
+
 Run `Manage.cmd cluster-plan climate` or `Manage.cmd cluster-plan lighting` to preview the next 48 hours using the installed component's scheduling rules and the recently synchronized revisions. You can pass a start and end in UTC ISO format, such as `2026-12-06T18:50:00Z 2026-12-06T19:10:00Z`. Read the `conflicts`, `occurrences` and `operations` against the returned catalog and definition revisions. The preview performs no hardware I/O. If the snapshot changes during planning, run the preview again. Shorten the window if the resulting plan is too large.
 
 The installed pilot uses manual Auth account and household provisioning. Component controls and hardware execution require subsequent integration. For running the agent before login, use the existing `Manage.cmd server-startup on` under the Windows identity that enrolled the node. Verify startup off the test PC after reboot. [Windows startup procedure](operations.md)
+
+The Platform records the project and home as enrollment data in both the installed code directory and the retained data directory. If the network configuration is missing or conflicts with that enrollment, HomeHub stays in shadow mode and reports a configuration error. Recover a matching configuration from the original installation, or contact the household owner before re-enrolling. An older Platform package without the enrollment guard is blocked on an enrolled installation.
 
 ### Set up the owner's authenticator
 
@@ -114,7 +118,7 @@ The database calculates a candidate independently from the current schedule, pro
 
 The separate lighting power ledger accepts one operation per device and UTC minute. It resolves the current schedules and profiles under the household lock, including every candidate for that minute. Identical main-channel power changes at the same instant share one operation. Conflicting changes, multiple instants and actions involving other fields are ineligible in this slice. An MFA owner authorizes each approved node and catalog revision. The first authorization for I/O expires within one second, and the preceding claim is recoverable only if dispatch has yet to begin. Unknown outcomes hold the device for reconciliation.
 
-The CI Auth test uses three independently authenticated nodes and a counting HTTP endpoint bound to loopback. It measures a hundred scheduled operations at that endpoint. The installed home still runs the shadow agent. Live dispatch requires an installed Yeelight transport that checks the identified device and consumes the permit at the final write boundary, recovery for unknowns, and a qualified rollout that excludes standalone writers. Keep this migration and its test bindings in disposable environments until that path is qualified.
+The CI Auth test uses three independently authenticated nodes and a counting HTTP endpoint bound to loopback. It measures a hundred scheduled operations at that endpoint. The Lighting suite independently measures Yeelight TCP commands for a revoked local permit and a lost acknowledgment. The installed home still runs the shadow agent. Live dispatch requires connecting server-issued permits to that transport, recovery for unknowns, and a qualified rollout that excludes standalone writers. Keep this migration and its test bindings in disposable environments until that path is qualified.
 
 ## Dispatch simulation
 

@@ -148,6 +148,13 @@ async def diagnostic(args):
                 "brightness_test": await lan.test_brightness(device)}
 
 
+async def power_preflight(address, identity):
+    from coordinated_power import verified_power_connection
+
+    async with verified_power_connection(address, identity) as (_, power):
+        return {"vendorRef": identity, "mainPower": power}
+
+
 def main():
     if sys.argv[1:] == ["--homehub-plan"]:
         from cluster_plan import plan, plan_from_stdin
@@ -169,7 +176,17 @@ def main():
                         help="Temporarily adjust brightness on the identified lamp and verify restoration")
     parser.add_argument("--backup-to", type=Path, help="Write an integrity-checked snapshot of the database and exit")
     parser.add_argument("--homehub-observe", nargs=2, metavar=("DEVICE_ID", "ADDRESS"), help=argparse.SUPPRESS)
+    parser.add_argument("--homehub-power-preflight", nargs=2, metavar=("DEVICE_ID", "ADDRESS"), help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.homehub_power_preflight:
+        if len(sys.argv) != 4:
+            parser.error("Lighting power preflight must run by itself")
+        identity, address = args.homehub_power_preflight
+        try:
+            print(json.dumps(asyncio.run(power_preflight(address, identity))))
+        except (*lan.ERRORS, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+            parser.exit(2, "Lighting identity or main channel readback was not verified.\n")
+        return
     if args.homehub_observe:
         if args.diagnose or args.ip or args.expect_id or args.verify_brightness or args.backup_to:
             parser.error("Device observation must run by itself")

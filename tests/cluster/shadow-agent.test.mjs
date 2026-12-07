@@ -44,10 +44,44 @@ test('an installed schedule preview uses an explicit bounded UTC window', () => 
   assert.throws(() => previewWindow('2026-12-06T00:00:00Z', '2026-12-15T00:00:00Z'), /eight days/);
 });
 
+test('a retained cluster enrollment fails closed when either installation loses its configuration', async t => {
+  const root = await testWorkspace(t, 'shadow-enrollment');
+  const installed = join(root, 'installed');
+  const state = join(root, 'state');
+  await Promise.all([fs.mkdir(installed), fs.mkdir(state)]);
+  const marker = join(state, 'cluster-shadow.json');
+  const installEnrollment = join(installed, 'cluster-enrollment.json');
+  const stateEnrollment = join(state, 'cluster-enrollment.json');
+  const config = shadowConfiguration('http://127.0.0.1:54321', home, 'sb_publishable_fixture', 'Test Node');
+  await fs.writeFile(marker, JSON.stringify(config));
+  const upgraded = new ShadowAgent(state, installed);
+  await upgraded.load();
+  assert.equal(upgraded.status().state, 'signInRequired');
+  const guard = JSON.parse(await fs.readFile(stateEnrollment, 'utf8'));
+  assert.deepEqual(JSON.parse(await fs.readFile(installEnrollment, 'utf8')), guard);
+  await fs.unlink(marker);
+  const withoutConfig = new ShadowAgent(state, installed);
+  await withoutConfig.load();
+  assert.equal(withoutConfig.status().mode, 'shadow');
+  assert.equal(withoutConfig.status().state, 'configurationError');
+  await fs.writeFile(marker, JSON.stringify({ ...config, home: randomUUID() }));
+  const wrongHome = new ShadowAgent(state, installed);
+  await wrongHome.load();
+  assert.equal(wrongHome.status().state, 'configurationError');
+  await fs.unlink(stateEnrollment);
+  await fs.writeFile(marker, JSON.stringify(config));
+  const recovered = new ShadowAgent(state, installed);
+  await recovered.load();
+  assert.equal(recovered.status().state, 'signInRequired');
+  assert.deepEqual(JSON.parse(await fs.readFile(stateEnrollment, 'utf8')), guard);
+});
+
 test('the Windows shadow agent persists only protected refresh state and resumes the approved node after restart', {
   skip: process.platform !== 'win32', timeout: 90000,
 }, async t => {
   const root = await testWorkspace(t, 'shadow-agent');
+  const installed = join(root, 'installed');
+  await fs.mkdir(installed);
   let approved = false;
   let revoked = false;
   let pairing;
@@ -79,7 +113,7 @@ test('the Windows shadow agent persists only protected refresh state and resumes
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
   const origin = `http://127.0.0.1:${server.address().port}`;
-  let agent = new ShadowAgent(root);
+  let agent = new ShadowAgent(root, installed);
   await agent.load();
   assert.equal(agent.status().mode, 'standalone');
   await agent.configure(shadowConfiguration(origin, home, 'sb_publishable_fixture', 'כחול'));
@@ -93,7 +127,7 @@ test('the Windows shadow agent persists only protected refresh state and resumes
   for (const secret of ['fixture password', 'refresh_fixture', access]) assert.ok(!session.includes(secret));
   approved = true;
   await agent.close();
-  agent = new ShadowAgent(root);
+  agent = new ShadowAgent(root, installed);
   await agent.load();
   await agent.tick();
   assert.equal(refreshes, 1);

@@ -1,0 +1,71 @@
+import asyncio
+import json
+import unittest
+from contextlib import nullcontext
+from unittest.mock import AsyncMock, patch
+
+import lan
+from coordinated_power import PowerWire, verified_power_connection
+
+
+class CoordinatedPowerTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.messages = []
+        self.power = False
+        self.reject_ack = False
+        self.reader_done = asyncio.Event()
+
+        async def target(reader, writer):
+            try:
+                while frame := await reader.readline():
+                    message = json.loads(frame)
+                    self.messages.append((message["method"], message["params"]))
+                    if message["method"] == "set_power":
+                        self.power = message["params"][0] == "on"
+                        content = {"error": {"message": "fixture acknowledgment loss"}} if self.reject_ack else {"result": ["ok"]}
+                    else:
+                        content = {"result": [("on" if self.power else "off") if name in {"main_power", "power"} else ""
+                                              for name in message["params"]]}
+                    writer.write(json.dumps({"id": message["id"], **content}).encode("ascii") + b"\r\n")
+                    await writer.drain()
+            finally:
+                writer.close()
+                await writer.wait_closed()
+                self.reader_done.set()
+
+        self.server = await asyncio.start_server(target, "127.0.0.1", 0)
+        self.addAsyncCleanup(self.server.wait_closed)
+        self.addCleanup(self.server.close)
+        self.reader, self.writer = await asyncio.open_connection("127.0.0.1", self.server.sockets[0].getsockname()[1], limit=8192)
+        self.wire = PowerWire(self.reader, self.writer)
+
+    async def asyncTearDown(self):
+        self.writer.close()
+        await self.writer.wait_closed()
+        await asyncio.wait_for(self.reader_done.wait(), 2)
+
+    async def test_guard_runs_at_the_wire_and_expired_permit_sends_nothing(self):
+        self.assertFalse(await self.wire.read_main_power())
+        self.assertIsNone(await self.wire.set_main_power(True, lambda: False))
+        with self.assertRaises(ValueError):
+            await self.wire.set_main_power(True, lambda: True)
+        self.assertEqual([method for method, _ in self.messages], ["get_prop"])
+        self.assertFalse(self.power)
+
+    async def test_lost_acknowledgment_reads_the_same_connection_without_retrying(self):
+        self.reject_ack = True
+        self.assertFalse(await self.wire.read_main_power())
+        self.assertTrue(await self.wire.set_main_power(True, lambda: True))
+        self.assertEqual([method for method, _ in self.messages], ["get_prop", "set_power", "get_prop"])
+        self.assertEqual(self.messages[1][1], ["on", "sudden", 0])
+
+    async def test_wrong_identity_is_rejected_before_connecting(self):
+        address = "192.168.1.50"
+        other = lan.Device("0x456", address, "fixture", "", "", ("get_prop", "set_power"))
+        with (patch("coordinated_power.hold_hardware", side_effect=nullcontext),
+              patch.object(lan, "discover", return_value=({other.id: other}, 1, 1)),
+              patch("coordinated_power.asyncio.open_connection", new_callable=AsyncMock) as connect):
+            with self.assertRaises(ValueError):
+                async with verified_power_connection(address, "0x123"):
+                    self.fail("A different device was accepted")
+        connect.assert_not_awaited()
