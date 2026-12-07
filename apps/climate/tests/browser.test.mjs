@@ -81,7 +81,36 @@ test('Climate cards show live operating states and step the reported setpoint', 
     const frames = await Promise.all([cool, heat, off].map(device => card(device.name).evaluate(element => getComputedStyle(element).backgroundColor)));
     assert.equal(new Set(frames).size, 1, 'Operating colours belong to the hero, not the entire card');
   }
-  await page.locator('.climate-summary').getByText('6 מזגנים', { exact: true }).waitFor();
+  const toolbar = page.locator('.device-section .device-toolbar');
+  const summary = toolbar.getByRole('group', { name: 'מצב כלל המזגנים' });
+  await summary.getByText('6 מזגנים', { exact: true }).waitFor();
+  await summary.getByText('3 פועלים', { exact: true }).waitFor();
+  await summary.getByText('1 לא זמינים', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('heading', { name: 'המזגנים שלי', exact: true }).count(), 0);
+  assert.equal(await page.getByText('שליטה באקלים בכל החדרים', { exact: true }).count(), 0);
+  const assertCompactToolbar = async () => {
+    const [bar, filters, counts, tools, header, grid] = await Promise.all([
+      toolbar.boundingBox(), toolbar.locator('.device-filters').boundingBox(), summary.boundingBox(),
+      toolbar.locator('.device-view-tools').boundingBox(), page.locator('.topbar').boundingBox(),
+      page.locator('.device-grid').boundingBox(),
+    ]);
+    const centerY = box => box.y + box.height / 2;
+    assert.ok(Math.abs(centerY(filters) - centerY(counts)) <= 2 && Math.abs(centerY(counts) - centerY(tools)) <= 2,
+      'Desktop filters, global counts and view controls share one row');
+    assert.ok(tools.x + tools.width <= counts.x + 1 && counts.x + counts.width <= filters.x + 1,
+      'Global counts sit between the filters and the view controls in RTL order');
+    assert.ok(bar.height <= 65 && bar.y - (header.y + header.height) <= 10 && grid.y - (bar.y + bar.height) <= 10,
+      'No extra dashboard height or large gaps before the cards');
+  };
+  await assertCompactToolbar();
+  await toolbar.getByRole('button', { name: 'פועלים', exact: true }).click();
+  assert.equal(await page.locator('.device-card').count(), 3);
+  await summary.getByText('6 מזגנים', { exact: true }).waitFor();
+  await toolbar.getByRole('button', { name: 'הכול', exact: true }).click();
+  await toolbar.getByRole('textbox', { name: 'חיפוש מזגן' }).fill(cool.name);
+  assert.equal(await page.locator('.device-card').count(), 1);
+  await summary.getByText('3 פועלים', { exact: true }).waitFor();
+  await toolbar.getByRole('textbox', { name: 'חיפוש מזגן' }).clear();
   await card(cool.name).getByText('בחדר 25°', { exact: true }).waitFor();
   await card(cool.name).getByText('מפוח · 1', { exact: true }).waitFor();
   // Cards respond to their own width: exercise every persisted card size in both themes.
@@ -95,6 +124,12 @@ test('Climate cards show live operating states and step the reported setpoint', 
         await page.setViewportSize({ width, height: 800 });
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         assert.equal(await page.locator('.device-card').evaluateAll(cards => cards.every(element => element.scrollWidth <= element.clientWidth + 1)), true);
+        assert.equal(await toolbar.evaluate(element => element.scrollWidth <= element.clientWidth + 1 &&
+          [...element.querySelectorAll('button, input, .climate-summary > span')].every(child => {
+            const outer = element.getBoundingClientRect(), inner = child.getBoundingClientRect();
+            return inner.left >= outer.left - 1 && inner.right <= outer.right + 1;
+          })), true, 'All toolbar controls and counters remain inside the available width');
+        if (width === 1200) await assertCompactToolbar();
         const step = await up(cool.name).boundingBox();
         assert.ok(step.width >= 44 && step.height >= 44);
       }
@@ -193,6 +228,7 @@ test('Climate cards show live operating states and step the reported setpoint', 
   assert.equal(await shortcut.getAttribute('aria-label'), 'כיבוי סלון');
   await shortcut.click();
   await page.waitForFunction(() => document.querySelector('.device-card')?.dataset.tone === 'off');
+  await summary.getByText('2 פועלים', { exact: true }).waitFor();
   assert.deepEqual(writes.at(-1), { power: 0 });
   assert.equal(await page.getByRole('dialog').count(), 0);
   await warning.getByRole('button', { name: 'אישור', exact: true }).click();

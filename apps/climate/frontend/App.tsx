@@ -286,20 +286,20 @@ export function App() {
     <main className="shell main" ref={main} tabIndex={-1} aria-label={pages[page]}>
       {page === 'devices' && <>
         <section className="device-section" aria-label="מזגנים">
-          <div className="climate-dashboard">
-            <div><h2>המזגנים שלי</h2><p>{!connected ? 'ממתין לחיבור לשירות המקומי' : 'שליטה באקלים בכל החדרים'}</p></div>
-            {snapshot && <div className="climate-summary" aria-label="מצב כלל המזגנים">
-              <span><LayoutGrid size={16} aria-hidden="true" /><strong>{data.devices.length}</strong> מזגנים</span>
-              {connected && <><span><Power size={16} aria-hidden="true" /><strong>{data.devices.filter(d => d.online && d.state.power === 1).length}</strong> פועלים</span>
-                <span><i className="offline-dot" aria-hidden="true" /><strong>{data.devices.filter(d => !d.online).length}</strong> לא זמינים</span></>}
-            </div>}
-          </div>
-          <fieldset className="toolbar" disabled={!snapshot || data.devices.length === 0}>
+          <fieldset className="toolbar device-toolbar" disabled={!snapshot || data.devices.length === 0}>
             <legend className="visually-hidden">סינון ותצוגת מזגנים</legend>
-            <div className="segmented">{(Object.keys(filters) as Filter[]).map(key => <button key={key} aria-pressed={filter === key} onClick={() => selectFilter(key)}>{filters[key]}</button>)}</div>
-            <label className="search"><Search size={17} /><input aria-label="חיפוש מזגן" placeholder="חיפוש לפי שם או אזור" value={query} onChange={e => setQuery(e.target.value)} /></label>
-            <div className="segmented layout-choices"><button className="with-tooltip" disabled={!connected} aria-label="תצוגת כרטיסים" aria-pressed={data.display.layout === 'cards'} onClick={() => changeDisplay({ layout: 'cards' })}><LayoutGrid size={17} /></button>
-              <button className="with-tooltip" disabled={!connected} aria-label="תצוגת רשימה" aria-pressed={data.display.layout === 'list'} onClick={() => changeDisplay({ layout: 'list' })}><List size={19} /></button></div>
+            <div className="segmented device-filters">{(Object.keys(filters) as Filter[]).map(key => <button key={key} aria-pressed={filter === key} onClick={() => selectFilter(key)}>{filters[key]}</button>)}</div>
+            <div className="climate-summary" role="group" aria-label="מצב כלל המזגנים">
+              {snapshot && <span><LayoutGrid size={14} aria-hidden="true" /><strong>{data.devices.length}</strong> מזגנים</span>}
+              {snapshot && connected && <><span><Power size={14} aria-hidden="true" /><strong>{data.devices.filter(d => d.online && d.state.power === 1).length}</strong> פועלים</span>
+                <span><i className="offline-dot" aria-hidden="true" /><strong>{data.devices.filter(d => !d.online).length}</strong> לא זמינים</span></>}
+              {!connected && <span role="status"><i className="offline-dot" aria-hidden="true" />ממתין לחיבור לשירות המקומי</span>}
+            </div>
+            <div className="device-view-tools">
+              <label className="search"><Search size={17} /><input aria-label="חיפוש מזגן" placeholder="חיפוש לפי שם או אזור" value={query} onChange={e => setQuery(e.target.value)} /></label>
+              <div className="segmented layout-choices"><button className="with-tooltip" disabled={!connected} aria-label="תצוגת כרטיסים" aria-pressed={data.display.layout === 'cards'} onClick={() => changeDisplay({ layout: 'cards' })}><LayoutGrid size={17} /></button>
+                <button className="with-tooltip" disabled={!connected} aria-label="תצוגת רשימה" aria-pressed={data.display.layout === 'list'} onClick={() => changeDisplay({ layout: 'list' })}><List size={19} /></button></div>
+            </div>
           </fieldset>
           {!visible.length ? <div className="empty"><Snowflake size={32} /><strong>{!snapshot
             ? connectionFailed ? 'לא ניתן לקרוא את רשימת המזגנים' : 'טוען את רשימת המזגנים…'
