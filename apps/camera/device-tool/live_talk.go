@@ -33,20 +33,38 @@ type talkTransport interface {
 	WriteSpeakerOpus([]byte) error
 }
 
+type queuedTalkFrame struct {
+	packet  []byte
+	arrived time.Time
+}
+
 type talkResult struct {
-	id      uint32
-	failure string
-	dropped int
-	metrics talkMetrics
+	id        uint32
+	operation string
+	lease     string
+	probe     *talkProbeCapture
+	failure   string
+	dropped   int
+	metrics   talkMetrics
 }
 
 type talkMetrics struct {
-	Received     int   `json:"received"`
-	Written      int   `json:"written"`
-	Underruns    int   `json:"underruns"`
-	WriteErrors  int   `json:"writeErrors"`
-	StopDiscard  int   `json:"stopDiscard"`
-	FirstWriteMS int64 `json:"firstWriteMs,omitempty"`
+	Received           int                `json:"received"`
+	Written            int                `json:"written"`
+	Underruns          int                `json:"underruns"`
+	WriteErrors        int                `json:"writeErrors"`
+	StopDiscard        int                `json:"stopDiscard"`
+	FirstWriteMS       int64              `json:"firstWriteMs,omitempty"`
+	FrameMS            int                `json:"frameMs"`
+	TransportWrites    int                `json:"transportWrites"`
+	IncompatibleFrames int                `json:"incompatibleFrames"`
+	PeakQueueMS        int64              `json:"peakQueueMs"`
+	PeakWriteMS        int64              `json:"peakWriteMs"`
+	QueueDropped       int                `json:"queueDropped"`
+	StopWriteAccepted  bool               `json:"stopWriteAccepted"`
+	ReturnBefore       *talkReturnReceipt `json:"returnBefore,omitempty"`
+	ReturnOpened       *talkReturnReceipt `json:"returnOpened,omitempty"`
+	ReturnNow          *talkReturnReceipt `json:"returnNow,omitempty"`
 }
 
 type liveTalk struct {
@@ -56,13 +74,17 @@ type liveTalk struct {
 	done    chan struct{}
 }
 
-func newLiveTalk(lifetime context.Context, transport talkTransport, enabled bool) liveTalk {
+func newLiveTalk(lifetime context.Context, transport talkTransport, enabled bool, monitors ...*talkMuxMonitor) liveTalk {
 	if !enabled {
 		return liveTalk{}
 	}
 	ctx, cancel := context.WithCancel(lifetime)
 	talk := liveTalk{make(chan sessionCommand, 2), make(chan talkResult, 2), cancel, make(chan struct{})}
-	go talk.run(ctx, transport)
+	var monitor *talkMuxMonitor
+	if len(monitors) > 0 {
+		monitor = monitors[0]
+	}
+	go talk.run(ctx, transport, monitor)
 	return talk
 }
 
@@ -91,10 +113,16 @@ func (t liveTalk) submit(cmd sessionCommand) string {
 }
 
 func validTalkFrames(cmd sessionCommand) bool {
-	if cmd.Operation != "talkFrames" {
-		return len(cmd.TalkFrames) == 0
+	switch cmd.Operation {
+	case "talkStart":
+		return len(cmd.TalkFrames) == 0 && (cmd.TalkFrameMS == 0 || cmd.TalkFrameMS == 20 || cmd.TalkProbe && cmd.TalkFrameMS == 40)
+	case "talkStop":
+		return len(cmd.TalkFrames) == 0 && !cmd.TalkProbe && cmd.TalkFrameMS == 0
+	case "talkFrames":
+	default:
+		return false
 	}
-	if len(cmd.TalkFrames) < 1 || len(cmd.TalkFrames) > talkQueueLimit {
+	if cmd.TalkProbe || cmd.TalkFrameMS != 0 || len(cmd.TalkFrames) < 1 || len(cmd.TalkFrames) > talkQueueLimit {
 		return false
 	}
 	for _, packet := range cmd.TalkFrames {
@@ -109,7 +137,7 @@ func validTalkFrames(cmd sessionCommand) bool {
 	return true
 }
 
-func (t liveTalk) run(ctx context.Context, transport talkTransport) {
+func (t liveTalk) run(ctx context.Context, transport talkTransport, monitor *talkMuxMonitor) {
 	defer close(t.done)
 	tick := time.NewTicker(talkFrameTime)
 	defer tick.Stop()
@@ -118,7 +146,15 @@ func (t liveTalk) run(ctx context.Context, transport talkTransport) {
 	var started time.Time
 	var metrics talkMetrics
 	var stoppedLease string
-	var queued [][]byte
+	var queued []queuedTalkFrame
+	source, _ := transport.(talkProbeSource)
+	var probe talkProbeRecorder
+	receipt := func() *talkReturnReceipt {
+		if source == nil {
+			return nil
+		}
+		return &talkReturnReceipt{Raw: source.TalkAudioSnapshot(), Mux: monitor.snapshot()}
+	}
 	unavailable := false
 	stop := func() {
 		stoppedLease = lease
@@ -128,12 +164,16 @@ func (t liveTalk) run(ctx context.Context, transport talkTransport) {
 		defer cancel()
 		if transport.StopSpeaker(stopCtx) != nil {
 			unavailable = true
+		} else {
+			metrics.StopWriteAccepted = true
 		}
+		metrics.ReturnNow = receipt()
 	}
 	defer func() {
 		if lease != "" {
 			stop()
 		}
+		probe.finish() // never retain diagnostic audio on disconnect
 	}()
 	for ctx.Err() == nil {
 		select {
@@ -143,13 +183,33 @@ func (t liveTalk) run(ctx context.Context, transport talkTransport) {
 			at := time.Now()
 			if lease != "" && !at.Before(idle) {
 				stop()
+				probe.finish()
 			}
-			result := talkResult{id: cmd.ID}
+			result := talkResult{id: cmd.ID, operation: cmd.Operation, lease: cmd.TalkLease}
 			switch cmd.Operation {
 			case "talkStart":
 				if lease != "" || unavailable {
 					result.failure = "cameraBusy"
 					break
+				}
+				metrics = talkMetrics{FrameMS: 20, ReturnBefore: receipt()}
+				if cmd.TalkFrameMS == 40 {
+					metrics.FrameMS = 40
+				}
+				if cmd.TalkProbe {
+					if source == nil {
+						result.failure = "unsupported"
+						break
+					}
+					probe.begin(source, time.Now(), metrics.FrameMS)
+					// Diagnostic only: obtain a short pre-speaker sample.
+					timer := time.NewTimer(400 * time.Millisecond)
+					select {
+					case <-ctx.Done():
+						timer.Stop()
+						return
+					case <-timer.C:
+					}
 				}
 				start, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
 				err := transport.StartSpeaker(start)
@@ -157,10 +217,14 @@ func (t liveTalk) run(ctx context.Context, transport talkTransport) {
 				if err != nil {
 					unavailable = true
 					stop()
+					probe.finish()
 					result.failure = "cameraUnavailable"
 				} else {
 					lease = cmd.TalkLease
-					started, metrics, stoppedLease = time.Now(), talkMetrics{}, ""
+					started, stoppedLease = time.Now(), ""
+					if probe.capture != nil {
+						probe.capture.SpeakerStartAckUS = started.Sub(probe.origin).Microseconds()
+					}
 					// Wait for the speaker to settle before acknowledging start. Capture
 					// can then begin without building a queue during speaker warm-up.
 					timer := time.NewTimer(speakerWarmup)
@@ -170,11 +234,36 @@ func (t liveTalk) run(ctx context.Context, transport talkTransport) {
 						return
 					case <-timer.C:
 					}
+					tick.Reset(time.Duration(metrics.FrameMS) * time.Millisecond)
 					idle, sendAt = time.Now().Add(talkExpiry), time.Time{}
+					metrics.ReturnOpened = receipt()
+					metrics.ReturnNow = metrics.ReturnOpened
+					result.metrics = metrics
 				}
 			case "talkStop":
+				if lease != "" && cmd.TalkLease != lease {
+					result.failure = "sessionExpired"
+					break
+				}
 				if cmd.TalkLease == lease {
 					stop()
+					if probe.capture != nil {
+						if metrics.StopWriteAccepted {
+							probe.capture.SpeakerStopWrittenUS = time.Since(probe.origin).Microseconds()
+							// Diagnostic only: observe the return immediately after close.
+							timer := time.NewTimer(400 * time.Millisecond)
+							select {
+							case <-ctx.Done():
+								timer.Stop()
+								return
+							case <-timer.C:
+							}
+							metrics.ReturnNow = receipt()
+							result.probe = probe.finish()
+						} else {
+							probe.finish()
+						}
+					}
 				}
 				if unavailable {
 					result.failure = "cameraUnavailable"
@@ -191,12 +280,16 @@ func (t liveTalk) run(ctx context.Context, transport talkTransport) {
 					if sendAt.IsZero() {
 						sendAt = at.Add(talkPrebuffer)
 					}
-					queued = append(queued, cmd.TalkFrames...)
+					for _, packet := range cmd.TalkFrames {
+						queued = append(queued, queuedTalkFrame{packet, at})
+					}
 					if excess := len(queued) - talkQueueLimit; excess > 0 {
 						result.dropped = excess
+						metrics.QueueDropped += excess
 						clear(queued[:excess])
 						queued = queued[excess:]
 					}
+					metrics.ReturnNow = receipt()
 					result.metrics = metrics
 				}
 			}
@@ -212,19 +305,41 @@ func (t liveTalk) run(ctx context.Context, transport talkTransport) {
 			}
 			if !at.Before(idle) {
 				stop()
+				probe.finish()
 			} else if !sendAt.IsZero() && !at.Before(sendAt) {
-				if len(queued) == 0 {
+				count := metrics.FrameMS / 20
+				if len(queued) < count {
 					metrics.Underruns++
-				} else if transport.WriteSpeakerOpus(queued[0]) != nil {
+					continue
+				}
+				packet := queued[0].packet
+				metrics.PeakQueueMS = max(metrics.PeakQueueMS, at.Sub(queued[0].arrived).Milliseconds())
+				if count == 2 {
+					var ok bool
+					packet, ok = joinTalkFrames(queued[0].packet, queued[1].packet)
+					if !ok {
+						metrics.IncompatibleFrames += count
+						clear(queued[:count])
+						queued = queued[count:]
+						continue
+					}
+				}
+				writeAt := time.Now()
+				if transport.WriteSpeakerOpus(packet) != nil {
 					metrics.WriteErrors++
 					stop()
-				} else {
-					if metrics.Written == 0 {
-						metrics.FirstWriteMS = time.Since(started).Milliseconds()
-					}
-					metrics.Written++
-					queued[0], queued = nil, queued[1:]
+					probe.finish()
+					continue
 				}
+				metrics.PeakWriteMS = max(metrics.PeakWriteMS, time.Since(writeAt).Milliseconds())
+				probe.written(packet, time.Now())
+				if metrics.Written == 0 {
+					metrics.FirstWriteMS = time.Since(started).Milliseconds()
+				}
+				metrics.Written += count
+				metrics.TransportWrites++
+				clear(queued[:count])
+				queued = queued[count:]
 			}
 		}
 	}

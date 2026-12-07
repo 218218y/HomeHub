@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { supportsTalk, talkCommand } from '../camera-talk.mjs';
+import { supportsTalk, talkCommand, otherTalkActive } from '../camera-talk.mjs';
 
 test('qualified talk is bound to the native view, accepts bounded packets and checks expiry', async () => {
   const id = 'e'.repeat(24);
@@ -66,4 +66,35 @@ test('an unconfirmed stop blocks a new speaker turn until the same stop succeeds
   await assert.rejects(send('start', 2, next), { status: 409 });
   await send('stop');
   await send('start', 2, next);
+});
+
+
+test('a second camera in the same tab cannot race an opening or unconfirmed speaker', () => {
+  const session = { tab: 'tab-a' };
+  const other = { tab: 'tab-a', talkTurn: { state: 'opening' } };
+  const unrelated = { tab: 'tab-b', talkTurn: { state: 'open' } };
+  assert.equal(otherTalkActive([session, other, unrelated], session), true);
+  other.talkTurn.state = 'unconfirmed';
+  assert.equal(otherTalkActive([session, other, unrelated], session), true);
+  other.talkTurn.state = 'stopped';
+  assert.equal(otherTalkActive([session, other, unrelated], session), false);
+});
+
+test('packetization trial requires explicit lab opt-in; cached stop excludes captured speech', async () => {
+  const id = 'e'.repeat(24), owner = crypto.randomUUID(), lease = crypto.randomUUID();
+  const calls = [];
+  const capture = { version: 1, rx: [{ data: 'private' }] };
+  const session = { id, owner, talk: true, async command(name, fields) {
+    calls.push([name, fields]);
+    return name === 'talkStop' ? { accepted: true, probe: capture } : { accepted: true };
+  }};
+  const signal = new AbortController().signal;
+  const send = (action, extra = {}) => talkCommand(session, id, { action, view: owner, lease, generation: 1, ...extra }, signal);
+  await assert.rejects(send('start', { frameMs: 40 }), { status: 400 });
+  await assert.rejects(send('start', { probe: true, frameMs: 60 }), { status: 400 });
+  await send('start', { probe: true, frameMs: 40 });
+  assert.deepEqual(calls[0], ['talkStart', { talkLease: lease, talkProbe: true, talkFrameMs: 40 }]);
+  await assert.rejects(send('frames', { packets: ['+AE='], probe: true }), { status: 400 });
+  assert.deepEqual((await send('stop')).probe, capture);
+  assert.deepEqual(await send('stop'), { accepted: true });
 });

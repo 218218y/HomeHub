@@ -4,7 +4,7 @@ import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { bindDeviceSession } from './device-session.mjs';
-import { supportsTalk, talkCommand, talkRequestLimit } from './camera-talk.mjs';
+import { supportsTalk, talkCommand, talkRequestLimit, otherTalkActive } from './camera-talk.mjs';
 import { createSharedLive } from './shared-live.mjs';
 import { archiveFiles, archiveReport, coversClip, probeArchiveFile } from './archive-files.mjs';
 import { addressKey, applyCameraAddress, cameraAddresses, privateAddress } from './camera-addresses.mjs';
@@ -954,7 +954,10 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         if (startText !== undefined || url.search) throw new DeviceError('invalidRequest', 400);
         const session = sessions.get(target.group);
         const value = await input(req, talkRequestLimit);
-        if (session && session === liveCatalogue && value?.action === 'start') throw new DeviceError('cameraBusy', 409);
+        if (session && value?.action === 'start' && (session === liveCatalogue ||
+            otherTalkActive(sessions.values(), session))) {
+          throw new DeviceError('cameraBusy', 409);
+        }
         json(await talkCommand(session, id, value, abort.signal));
         return true;
       }

@@ -56,6 +56,8 @@ type sessionCommand struct {
 	Following         []recordings.Clip `json:"following"`
 	TalkLease         string            `json:"talkLease,omitempty"`
 	TalkFrames        [][]byte          `json:"talkFrames,omitempty"`
+	TalkProbe         bool              `json:"talkProbe,omitempty"`
+	TalkFrameMS       int               `json:"talkFrameMs,omitempty"`
 	context           context.Context
 }
 
@@ -76,6 +78,7 @@ func (w sessionOutput) send(kind byte, id uint32, data []byte) {
 }
 
 type sessionMux struct {
+	talkAudio          *talkMuxMonitor
 	observeInput       func(*stream.Frame)
 	mux                mp4.Muxer
 	videoCodec         *core.Codec
@@ -240,6 +243,9 @@ func (m *sessionMux) sendAudio(w mediaOutput, id uint32, packet *rtp.Packet) {
 		return
 	}
 	payload := m.mux.GetPayload(1, packet)
+	if len(payload) > 0 {
+		m.talkAudio.update(func(r *talkMuxReceipt) { r.Output++; r.OutputBytes += uint64(len(payload)) })
+	}
 	if id != 0 {
 		m.audioTiming.observe(payload, 2, m.audioCodec.ClockRate)
 	}
@@ -247,7 +253,9 @@ func (m *sessionMux) sendAudio(w mediaOutput, id uint32, packet *rtp.Packet) {
 }
 
 func (m *sessionMux) audio(w mediaOutput, id uint32, frame *stream.Frame, pts int64) {
+	m.talkAudio.update(func(r *talkMuxReceipt) { r.Input++ })
 	if len(frame.Data) == 0 || (frame.SampleRate <= 0 && frame.Codec != stream.CodecOpus) {
+		m.talkAudio.update(func(r *talkMuxReceipt) { r.Invalid++ })
 		return
 	}
 	if m.videoCodec == nil && m.audioCodec == nil {
@@ -272,10 +280,23 @@ func (m *sessionMux) audio(w mediaOutput, id uint32, frame *stream.Frame, pts in
 		m.audioFormat = frame.Codec
 	}
 	if m.videoCodec == nil || m.needKey || m.audioCodec == nil || frame.Codec != m.audioFormat {
+		m.talkAudio.update(func(r *talkMuxReceipt) {
+			switch {
+			case m.videoCodec == nil:
+				r.BeforeVideo++
+			case m.needKey:
+				r.WaitingKey++
+			case m.audioCodec == nil:
+				r.NoTrack++
+			default:
+				r.CodecMismatch++
+			}
+		})
 		return
 	}
 	samples := archiveAudioSamples(frame)
 	if samples == 0 {
+		m.talkAudio.update(func(r *talkMuxReceipt) { r.Invalid++ })
 		return
 	}
 	if m.observeInput != nil {
@@ -818,7 +839,11 @@ func readCommands(lifetime context.Context, stop context.CancelFunc, input *json
 
 func serveSession(lifetime context.Context, session *stream.Session, model string, channel uint32, review, single, allowTalk bool, commands <-chan sessionCommand, stdout io.Writer) {
 	w := sessionOutput{stdout}
-	talk := newLiveTalk(lifetime, session, allowTalk)
+	var talkAudio *talkMuxMonitor
+	if allowTalk {
+		talkAudio = &talkMuxMonitor{}
+	}
+	talk := newLiveTalk(lifetime, session, allowTalk, talkAudio)
 	defer talk.close()
 	frames := make(chan *stream.Frame)
 	done := make(chan struct{})
@@ -851,7 +876,8 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 	files := make(chan fileReply, 1)
 	catalogPending := false
 	var filePending uint32
-	live := sessionMux{needKey: true}
+	live := sessionMux{needKey: true, talkAudio: talkAudio}
+	talkLease := ""
 	var lastLive int64
 	var playing *sessionRecording
 	var resumeFloor int64
@@ -1061,14 +1087,18 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 		}
 		select {
 		case result := <-talk.results:
+			if result.operation == "talkStop" && result.failure == "" && result.lease == talkLease {
+				talkLease = ""
+			}
 			if result.failure != "" {
 				w.send(packetError, result.id, []byte(result.failure))
 			} else {
 				reply, _ := json.Marshal(struct {
-					Accepted bool        `json:"accepted"`
-					Dropped  int         `json:"dropped"`
-					Metrics  talkMetrics `json:"metrics"`
-				}{true, result.dropped, result.metrics})
+					Accepted bool              `json:"accepted"`
+					Dropped  int               `json:"dropped"`
+					Metrics  talkMetrics       `json:"metrics"`
+					Probe    *talkProbeCapture `json:"probe,omitempty"`
+				}{true, result.dropped, result.metrics, result.probe})
 				w.send(packetJSON, result.id, reply)
 			}
 		case <-epochTimeout:
@@ -1087,9 +1117,14 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 			}
 			switch cmd.Operation {
 			case "talkStart", "talkFrames", "talkStop":
-				if failure := talk.submit(cmd); failure != "" {
+				if cmd.Operation == "talkStart" && (talkLease != "" || playing != nil || catalogPending || filePending != 0 || !resumeFrom.IsZero() || !cancelPending.IsZero()) {
+					w.send(packetError, cmd.ID, []byte("cameraBusy"))
+				} else if failure := talk.submit(cmd); failure != "" {
 					w.send(packetError, cmd.ID, []byte(failure))
+				} else if cmd.Operation == "talkStart" {
+					talkLease = cmd.TalkLease
 				}
+
 			case "step":
 				step, cancel := context.WithTimeout(lifetime, 4*time.Second)
 				failed := playing != nil || channel != 0 || session.StepContext(step, cmd.Direction) != nil
@@ -1100,7 +1135,7 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 					w.send(packetJSON, cmd.ID, []byte(`{"sent":true}`))
 				}
 			case "catalog":
-				if catalogPending || playing != nil || filePending != 0 {
+				if talkLease != "" || catalogPending || playing != nil || filePending != 0 {
 					w.send(packetError, cmd.ID, []byte("cameraBusy"))
 					continue
 				}
@@ -1134,7 +1169,7 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 					w.send(packetError, cmd.ID, []byte("unsupported"))
 					continue
 				}
-				if playing != nil || catalogPending || filePending != 0 {
+				if talkLease != "" || playing != nil || catalogPending || filePending != 0 {
 					w.send(packetError, cmd.ID, []byte("cameraBusy"))
 					continue
 				}

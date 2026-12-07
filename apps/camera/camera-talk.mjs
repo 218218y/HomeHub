@@ -5,21 +5,39 @@ const base64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$
 const commands = { start: 'talkStart', frames: 'talkFrames', stop: 'talkStop' };
 export const talkRequestLimit = 11000;
 
+export function talkActive(session) {
+  return Boolean(session?.talkTurn && session.talkTurn.state !== 'stopped');
+}
+
+// Keep unrelated clients independent; a tab may not open a second camera
+// until the previous speaker has completed its stop/recovery.
+export function otherTalkActive(sessions, session) {
+  return Boolean(session && [...sessions].some(other => other !== session &&
+    other.tab === session.tab && talkActive(other)));
+}
+
 export function supportsTalk(target) {
   return target.talk === true && target.direct && target.lens === '0';
 }
 
 export async function talkCommand(session, id, value, signal) {
-  const { action, view, lease, generation, packets } = value ?? {};
+  const { action, view, lease, generation, packets, probe, frameMs } = value ?? {};
   if (!Object.hasOwn(commands, action) || typeof view !== 'string' || !uuid.test(view) ||
       typeof lease !== 'string' || !uuid.test(lease) ||
       !Number.isSafeInteger(generation) || generation < 1 ||
-      Object.keys(value).some(key => !['action', 'view', 'lease', 'generation', 'packets'].includes(key))) {
+      Object.keys(value).some(key => !['action', 'view', 'lease', 'generation', 'packets', 'probe', 'frameMs'].includes(key))) {
     throw new DeviceError('invalidRequest', 400);
   }
   if (action === 'frames' ? !Array.isArray(packets) || packets.length < 1 || packets.length > 12 ||
     packets.some(packet => typeof packet !== 'string' || packet.length === 0 || packet.length > 856 ||
       !base64.test(packet) || Buffer.from(packet, 'base64').byteLength > 640) : packets !== undefined) {
+    throw new DeviceError('invalidRequest', 400);
+  }
+  // The 40 ms variant is a comparison trial, never a product default.
+  const invalidProbe = action === 'start'
+    ? (probe !== undefined && probe !== true) || (frameMs !== undefined && (probe !== true || ![20, 40].includes(frameMs)))
+    : probe !== undefined || frameMs !== undefined;
+  if (invalidProbe) {
     throw new DeviceError('invalidRequest', 400);
   }
   if (session?.id !== id || session.owner !== view || !session.talk || session.closing) {
@@ -38,7 +56,7 @@ export async function talkCommand(session, id, value, signal) {
     // A stop can arrive first if the browser cancels an in-flight start.
     if (!newTurn) throw new DeviceError('sessionExpired', 410);
     try {
-      const result = await session.command(commands.start, { talkLease: lease }, signal);
+      const result = await session.command(commands.start, { talkLease: lease, ...(probe === true && { talkProbe: true, talkFrameMs: frameMs ?? 20 }) }, signal);
       if (turn.state !== 'opening') throw new DeviceError('sessionExpired', 410);
       turn.state = 'open';
       return result;
@@ -54,6 +72,13 @@ export async function talkCommand(session, id, value, signal) {
       try {
         const result = await session.command(commands.stop, { talkLease: lease }, signal);
         turn.state = 'stopped';
+        // Do not retain the explicitly requested speech capture in the cached
+        // idempotent stop response. The first caller may export it; retries
+        // still receive the stop receipt but not the speech itself.
+        if (result?.probe) {
+          const { probe: _capture, ...receipt } = result;
+          turn.stop = Promise.resolve(receipt);
+        }
         return result;
       } finally {
         if (turn.state === 'stopping') turn.state = 'unconfirmed';

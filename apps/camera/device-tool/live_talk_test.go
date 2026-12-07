@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/configprofile"
+	"github.com/spec8472/xiaomi-viewer/bridge/internal/stream"
 )
 
 func TestSpeakerInventoryMatchesQualifiedModels(t *testing.T) {
@@ -161,4 +162,63 @@ func TestLiveTalkAbsorbsDelayedBatchesAndKeepsOrder(t *testing.T) {
 		}
 	}
 	request("talkStop", nil)
+}
+
+type probeSpeaker struct {
+	fakeSpeaker
+	began bool
+	ended bool
+}
+
+func (s *probeSpeaker) TalkAudioSnapshot() stream.TalkAudioReceipt {
+	return stream.TalkAudioReceipt{Packets: 7}
+}
+func (s *probeSpeaker) BeginTalkProbe(time.Time) { s.began = true }
+func (s *probeSpeaker) EndTalkProbe() ([]stream.TalkProbePacket, bool) {
+	s.ended = true
+	return []stream.TalkProbePacket{{Codec: stream.CodecOpus, Data: []byte{0xf8, 1}}}, false
+}
+
+func TestLiveTalkLabPairsFramesAndRejectsWrongLeaseStop(t *testing.T) {
+	s := &probeSpeaker{fakeSpeaker: fakeSpeaker{written: make(chan []byte, 8), stopped: make(chan struct{}, 2)}}
+	talk := newLiveTalk(context.Background(), s, true)
+	defer talk.close()
+	const lease = "00000000-0000-0000-0000-000000000003"
+	const wrong = "00000000-0000-0000-0000-000000000004"
+	call := func(cmd sessionCommand) talkResult {
+		t.Helper()
+		if failure := talk.submit(cmd); failure != "" {
+			t.Fatal(failure)
+		}
+		select {
+		case result := <-talk.results:
+			return result
+		case <-time.After(3 * time.Second):
+			t.Fatal("talk operation timed out")
+			return talkResult{}
+		}
+	}
+	if result := call(sessionCommand{Operation: "talkStart", TalkLease: lease, TalkProbe: true, TalkFrameMS: 40}); result.failure != "" || result.metrics.FrameMS != 40 || !s.began {
+		t.Fatalf("lab start: %+v", result)
+	}
+	if result := call(sessionCommand{Operation: "talkStop", TalkLease: wrong}); result.failure != "sessionExpired" {
+		t.Fatalf("wrong lease: %+v", result)
+	}
+	if result := call(sessionCommand{Operation: "talkFrames", TalkLease: lease, TalkFrames: [][]byte{{0xf8, 1}, {0xf8, 2}, {0xf8, 3}, {0xf8, 4}}}); result.failure != "" {
+		t.Fatal(result.failure)
+	}
+	for i := byte(1); i < 5; i += 2 {
+		select {
+		case packet := <-s.written:
+			if len(packet) != 3 || packet[0] != 0xf9 || packet[1] != i || packet[2] != i+1 {
+				t.Fatalf("unexpected joined Opus packet: %x", packet)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("speaker did not receive paired frames")
+		}
+	}
+	result := call(sessionCommand{Operation: "talkStop", TalkLease: lease})
+	if result.failure != "" || !s.ended || result.probe == nil || len(result.probe.TX) != 2 || len(result.probe.RX) != 1 || result.metrics.Written != 4 || result.metrics.TransportWrites != 2 || !result.metrics.StopWriteAccepted {
+		t.Fatalf("lab stop: %+v", result)
+	}
 }

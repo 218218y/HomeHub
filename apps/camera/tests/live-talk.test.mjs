@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bindLiveTalk, speechQueue } from '../public/live-talk.js';
+import { bindLiveTalk, speechQueue, createTalkCoordinator, playerAudioState } from '../public/live-talk.js';
 
 test('a 180 ms reply preserves captured speech and bounds the in-flight work', async () => {
   let at = 0;
@@ -59,7 +59,7 @@ test('slow transport drops bounded stale backlog, and closing never replays it',
   assert.equal(queue.stats().workerDropped, 2);
 });
 
-function fixture(t, capture, respond = () => new Response(null, { status: 200 })) {
+function fixture(t, capture, respond = () => new Response(null, { status: 200 }), options = {}) {
   const button = new EventTarget();
   const attributes = new Map();
   button.setAttribute = (key, value) => attributes.set(key, value);
@@ -103,7 +103,7 @@ function fixture(t, capture, respond = () => new Response(null, { status: 200 })
   }
   const camera = { id: 'a'.repeat(24), owner: crypto.randomUUID(), buttons: { talk: button }, player: {} };
   const reconnects = [];
-  const call = bindLiveTalk(camera, status, value => listening.push(value), () => reconnects.push(camera.player));
+  const call = bindLiveTalk(camera, status, value => listening.push(value), () => reconnects.push(camera.player), () => true, options.coordinator, options.lab);
   return { call, button, attributes, requests, listening, microphone, camera, reconnects };
 }
 
@@ -183,7 +183,7 @@ test('a second click while permission is pending closes a late microphone withou
   await settle();
   assert.equal(microphone.stopped, 1);
   assert.deepEqual(requests, []);
-  assert.deepEqual(listening, []);
+  assert.deepEqual(listening, [true, false]);
 });
 
 test('leaving the document stops the microphone and requests speaker closure', async t => {
@@ -195,4 +195,51 @@ test('leaving the document stops the microphone and requests speaker closure', a
   assert.deepEqual(requests.map(request => request.action), ['start', 'stop']);
   assert.deepEqual(listening, [true, false]);
   assert.equal(microphone.stopped, 1);
+});
+
+
+test('a tab reserves the microphone before permission and releases on cancellation', async t => {
+  const coordinator = createTalkCoordinator();
+  let grant;
+  const f = fixture(t, new Promise(resolve => { grant = resolve; }), undefined, { coordinator });
+  const other = {};
+  f.button.dispatchEvent(new Event('click'));
+  assert.equal(coordinator.acquire(other), false);
+  assert.deepEqual(f.listening, [true]);
+  await settle();
+  f.button.dispatchEvent(new Event('click'));
+  assert.equal(coordinator.acquire(other), true);
+  grant();
+  await settle();
+  assert.equal(f.microphone.stopped, 1);
+  assert.deepEqual(f.requests, []);
+});
+
+test('failed stop keeps ownership until transport is detached, without stranding other tiles', async t => {
+  const coordinator = createTalkCoordinator();
+  const f = fixture(t, null, ({ action }) => action === 'stop' ? Promise.reject(new Error('lost')) : new Response(), { coordinator });
+  f.button.dispatchEvent(new Event('click')); await settle();
+  f.button.dispatchEvent(new Event('click')); await settle();
+  assert.equal(coordinator.acquire({}), false);
+  f.call.playerClosed(f.camera.player);
+  assert.equal(coordinator.acquire({}), true);
+});
+
+test('lab opt-in goes only on start and audio capture never enters ordinary metrics', async t => {
+  const probe = { version: 1, rx: [{ data: 'private' }], tx: [] };
+  const captures = [];
+  const f = fixture(t, null, ({ action }) => action === 'stop' ? Response.json({ probe, metrics: { written: 2 } }) : new Response(),
+    { lab: { consume: () => 40, received: value => captures.push(value) } });
+  f.button.dispatchEvent(new Event('click')); await settle();
+  f.button.dispatchEvent(new Event('click')); await settle();
+  assert.equal(f.requests[0].probe, true);
+  assert.equal(f.requests[0].frameMs, 40);
+  assert.equal(f.requests[1].probe, undefined);
+  assert.deepEqual(captures, [probe]);
+  assert.equal(f.call.metrics().worker.written, 2);
+  assert.ok(!JSON.stringify(f.call.metrics()).includes('private'));
+});
+
+test('disposed media cannot prevent stop cleanup', () => {
+  assert.equal(playerAudioState({ video: { get buffered() { throw new Error('disposed'); } } }), undefined);
 });

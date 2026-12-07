@@ -26,6 +26,7 @@ PATCHES = (
     ("xiaomi-catalogue-only-session.patch", ("stream/stream.go",)),
     ("xiaomi-camera-event-metadata.patch", ()),
     ("xiaomi-recording-event-index.patch", ("stream/stream.go",)),
+    ("xiaomi-talk-receive.patch", ("stream/stream.go",)),
 )
 
 

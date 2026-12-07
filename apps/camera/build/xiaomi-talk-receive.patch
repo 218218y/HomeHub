@@ -1,0 +1,257 @@
+--- a/bridge/internal/miss/client.go
++++ b/bridge/internal/miss/client.go
+@@ -564,7 +564,7 @@
+ 	return true, len(body) == 0 || bytes.Equal(body, []byte("success"))
+ }
+ 
+-// WriteSpeakerOpus forwards a raw 20 ms Opus packet using the MISS media
++// WriteSpeakerOpus forwards a raw Opus packet (20 ms normally; 40 ms in a lab trial) using the MISS media
+ // envelope. CS2 carries the header and encrypted payload on channel 3.
+ func (c *Client) WriteSpeakerOpus(payload []byte) error {
+ 	if len(payload) < 1 || len(payload) > speakerOpusFrameMax {
+--- a/bridge/internal/stream/stream.go
++++ b/bridge/internal/stream/stream.go
+@@ -123,8 +123,10 @@
+ 	// asked. Both drop their oldest when full: a session nobody is asking
+ 	// anything of must not accumulate, and a stale answer is worth less than
+ 	// the one arriving now.
+-	rdtFeed   chan rdtMessage
+-	replyFeed chan reply
++	rdtFeed          chan rdtMessage
++	replyFeed        chan reply
++	speakerReplyFeed chan reply
++	talkAudio        talkAudioMonitor
+ 
+ 	// The pump's commentary, kept for the probes. Separate from rdtFeed because
+ 	// the two have opposite needs: a probe wants every line including the ones
+@@ -189,17 +191,18 @@
+ 
+ func startSession(client *miss.Client, cfg Config, catalogueOnly bool) *Session {
+ 	s := &Session{
+-		client:        client,
+-		catalogueOnly: catalogueOnly,
+-		wantAudio:     cfg.Audio,
+-		channel:       cfg.Channel,
+-		quality:       cfg.Quality,
+-		frames:        make(chan *Frame, queueDepth),
+-		done:          make(chan struct{}),
+-		rdtFeed:       make(chan rdtMessage, feedDepth),
+-		replyFeed:     make(chan reply, feedDepth),
+-		Protocol:      client.Protocol(),
+-		RemoteAddr:    client.RemoteAddr().String(),
++		client:           client,
++		catalogueOnly:    catalogueOnly,
++		wantAudio:        cfg.Audio,
++		channel:          cfg.Channel,
++		quality:          cfg.Quality,
++		frames:           make(chan *Frame, queueDepth),
++		done:             make(chan struct{}),
++		rdtFeed:          make(chan rdtMessage, feedDepth),
++		replyFeed:        make(chan reply, feedDepth),
++		speakerReplyFeed: make(chan reply, 4),
++		Protocol:         client.Protocol(),
++		RemoteAddr:       client.RemoteAddr().String(),
+ 	}
+ 
+ 	if catalogueOnly {
+@@ -330,7 +333,11 @@
+ func (s *Session) logReply(r reply) {
+ 	// Offered before it is logged, because the log is for a probe reading at
+ 	// its leisure and the feed is for a caller blocked on this very answer.
+-	offer(s.replyFeed, r)
++	if match, _ := miss.SpeakerStartReply(r.cmd, r.body); match && s.speakerReplyFeed != nil {
++		offer(s.speakerReplyFeed, r)
++	} else {
++		offer(s.replyFeed, r)
++	}
+ 
+ 	s.replyMu.Lock()
+ 	defer s.replyMu.Unlock()
+@@ -401,6 +408,10 @@
+ 		frame := toFrame(pkt)
+ 		if frame == nil {
+ 			continue // a codec we do not handle
++		}
++
++		if frame.Kind == KindAudio {
++			s.talkAudio.observe(frame, time.Now())
+ 		}
+ 
+ 		if !audioSeen {
+@@ -1133,13 +1144,13 @@
+ 	if s.shared != nil {
+ 		return fmt.Errorf("stream: speaker needs an exclusive session")
+ 	}
+-	drain(s.replyFeed)
++	drain(s.speakerReplyFeed)
+ 	if err := s.client.StartSpeaker(ctx); err != nil {
+ 		return err
+ 	}
+ 	for {
+ 		select {
+-		case reply := <-s.replyFeed:
++		case reply := <-s.speakerReplyFeed:
+ 			if match, accepted := miss.SpeakerStartReply(reply.cmd, reply.body); match {
+ 				if accepted {
+ 					return nil
+--- /dev/null
++++ b/bridge/internal/stream/talk_audio.go
+@@ -0,0 +1,95 @@
++package stream
++
++import (
++	"sync"
++	"time"
++)
++
++// TalkAudioReceipt counts audio as received from the camera, before the bridge
++// queue or MP4 mux. It never includes speech samples or identifying metadata.
++type TalkAudioReceipt struct {
++	Packets      uint64 `json:"packets"`
++	Bytes        uint64 `json:"bytes"`
++	LastCodec    int32  `json:"lastCodec"`
++	LastRate     int32  `json:"lastRate"`
++	LastSequence uint32 `json:"lastSequence"`
++	LastPTS      int64  `json:"lastPts"`
++	LastAgeMS    int64  `json:"lastAgeMs"`
++	QueueDrops   uint64 `json:"queueDrops"`
++}
++
++// TalkProbePacket is only allocated during an explicitly requested bounded
++// diagnostic capture. AtUS uses the same monotonic origin for RX and TX.
++type TalkProbePacket struct {
++	AtUS       int64  `json:"atUs"`
++	PTS        int64  `json:"pts,omitempty"`
++	Sequence   uint32 `json:"sequence,omitempty"`
++	Codec      int32  `json:"codec"`
++	SampleRate int32  `json:"sampleRate"`
++	Data       []byte `json:"data"`
++}
++
++const TalkProbeDuration = 10 * time.Second
++const TalkProbeMaxBytes = 256 * 1024
++const TalkProbeMaxPackets = 1024
++
++type talkAudioMonitor struct {
++	mu         sync.Mutex
++	receipt    TalkAudioReceipt
++	last       time.Time
++	probeStart time.Time
++	probe      []TalkProbePacket
++	probeBytes int
++	truncated  bool
++}
++
++func (m *talkAudioMonitor) observe(frame *Frame, now time.Time) {
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	m.receipt.Packets++
++	m.receipt.Bytes += uint64(len(frame.Data))
++	m.receipt.LastCodec, m.receipt.LastRate = frame.Codec, frame.SampleRate
++	m.receipt.LastSequence, m.receipt.LastPTS = frame.Sequence, frame.PTS
++	m.last = now
++	if m.probeStart.IsZero() || now.Before(m.probeStart) || now.Sub(m.probeStart) >= TalkProbeDuration {
++		return
++	}
++	if len(m.probe) >= TalkProbeMaxPackets || len(frame.Data) > TalkProbeMaxBytes-m.probeBytes {
++		m.truncated = true
++		return
++	}
++	m.probe = append(m.probe, TalkProbePacket{AtUS: now.Sub(m.probeStart).Microseconds(), PTS: frame.PTS, Sequence: frame.Sequence, Codec: frame.Codec, SampleRate: frame.SampleRate, Data: append([]byte(nil), frame.Data...)})
++	m.probeBytes += len(frame.Data)
++}
++
++func (m *talkAudioMonitor) snapshot(now time.Time) TalkAudioReceipt {
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	receipt := m.receipt
++	receipt.LastAgeMS = -1
++	if !m.last.IsZero() {
++		receipt.LastAgeMS = now.Sub(m.last).Milliseconds()
++	}
++	return receipt
++}
++
++func (m *talkAudioMonitor) begin(at time.Time) {
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	m.probeStart, m.probe, m.probeBytes, m.truncated = at, nil, 0, false
++}
++func (m *talkAudioMonitor) end() ([]TalkProbePacket, bool) {
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	packets, truncated := m.probe, m.truncated
++	m.probeStart, m.probe, m.probeBytes, m.truncated = time.Time{}, nil, 0, false
++	return packets, truncated
++}
++
++func (s *Session) TalkAudioSnapshot() TalkAudioReceipt {
++	receipt := s.talkAudio.snapshot(time.Now())
++	receipt.QueueDrops = s.dropped.Load()
++	return receipt
++}
++func (s *Session) BeginTalkProbe(at time.Time)             { s.talkAudio.begin(at) }
++func (s *Session) EndTalkProbe() ([]TalkProbePacket, bool) { return s.talkAudio.end() }
+--- /dev/null
++++ b/bridge/internal/stream/talk_audio_test.go
+@@ -0,0 +1,60 @@
++package stream
++
++import (
++	"github.com/spec8472/xiaomi-viewer/bridge/internal/miss"
++	"testing"
++	"time"
++)
++
++func TestTalkAudioMonitorPrivacyBoundsAndCopy(t *testing.T) {
++	var monitor talkAudioMonitor
++	now := time.Now()
++	frame := &Frame{Kind: KindAudio, Codec: CodecOpus, Data: []byte{1, 2}, Sequence: 7}
++	monitor.observe(frame, now)
++	if packets, _ := monitor.end(); len(packets) != 0 {
++		t.Fatal("ordinary talk captured speech")
++	}
++	monitor.begin(now)
++	monitor.observe(frame, now.Add(time.Millisecond))
++	frame.Data[0] = 9
++	for i := 0; i < TalkProbeMaxPackets; i++ {
++		monitor.observe(frame, now.Add(2*time.Millisecond))
++	}
++	monitor.observe(frame, now.Add(TalkProbeDuration))
++	packets, truncated := monitor.end()
++	if len(packets) != TalkProbeMaxPackets || !truncated || packets[0].Data[0] != 1 || packets[0].AtUS != 1000 {
++		t.Fatal("invalid probe bounds or ownership")
++	}
++	if monitor.snapshot(now.Add(TalkProbeDuration)).Packets != uint64(TalkProbeMaxPackets+3) {
++		t.Fatal("receipt did not count all audio")
++	}
++	if packets, _ := monitor.end(); len(packets) != 0 {
++		t.Fatal("probe not discarded")
++	}
++}
++
++func TestSpeakerReplyDoesNotConsumePlaybackReply(t *testing.T) {
++	s := &Session{replyFeed: make(chan reply, 2), speakerReplyFeed: make(chan reply, 2)}
++	const speaker = uint32(0x107) // cmdSpeakerStartRes in the pinned MISS protocol
++	if match, _ := miss.SpeakerStartReply(speaker, nil); !match {
++		t.Fatal("speaker reply ID changed")
++	}
++	s.logReply(reply{cmd: speaker})
++	s.logReply(reply{cmd: miss.CmdPlaybackRes})
++	select {
++	case got := <-s.speakerReplyFeed:
++		if got.cmd != speaker {
++			t.Fatal(got.cmd)
++		}
++	default:
++		t.Fatal("speaker ACK missing")
++	}
++	select {
++	case got := <-s.replyFeed:
++		if got.cmd != miss.CmdPlaybackRes {
++			t.Fatal(got.cmd)
++		}
++	default:
++		t.Fatal("other ACK missing")
++	}
++}

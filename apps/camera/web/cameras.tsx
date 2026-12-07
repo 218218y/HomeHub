@@ -68,6 +68,14 @@ export function LiveWorkspace() {
             <output id="service-status" role="status" hidden></output>
             <a className="button" id="save-service-report" href="/health" download="camera-hub-health.json" hidden>הורדת דוח אבחון</a>
             <button type="button" className="button" id="save-playback-report">הורדת מדדי צפייה חיה</button>
+            <label htmlFor="talk-probe-mode">מעבדת שמע – לשיחה הבאה בלבד</label>
+            <select id="talk-probe-mode" aria-describedby="talk-probe-note">
+              <option value="off">כבוי (רגיל)</option>
+              <option value="20">בדיקת שמע גולמי – 20ms</option>
+              <option value="40">ניסוי השוואה – 40ms</option>
+            </select>
+            <small id="talk-probe-note">לצורך בדיקה בהסכמת המשתתפים בלבד: עד 10 שניות קול משני הכיוונים בזיכרון. סיימו את השיחה והורידו בתוך שתי דקות, או שהדגימה תימחק. לא נכלל בדוח הצפייה הרגיל.</small>
+            <button type="button" className="button" id="save-talk-probe" disabled>הורדת דגימת מעבדת שמע</button>
             <SettingSwitch inputId="record-source-audio" title="כלול את שמע המצלמה בהקלטת וידאו" detail="משפיע על הקובץ הנשמר, לא על השמע בצפייה" defaultChecked id="record-source-audio-setting" hidden />
           </div>
         </details>

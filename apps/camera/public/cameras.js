@@ -10,7 +10,7 @@ import { claimArchive, watchArchives } from './archive-presence.js';
 import { layoutState } from './browser-state.js';
 import { columns as columnOptions, layoutKey as storageKey, parseLayout, defaultCameraAudio } from './layout-preference.js';
 import { mount } from './runtime.js';
-import { bindLiveTalk, supportsLiveTalk } from './live-talk.js';
+import { bindLiveTalk, supportsLiveTalk, createTalkCoordinator } from './live-talk.js';
 import { bindLiveRecording } from './live-recording.js';
 import { bindCameraReorder } from './camera-reorder.js';
 
@@ -39,6 +39,21 @@ let focusId;
 let focusRequest;
 const liveTab = crypto.randomUUID();
 let talkSoundId;
+const talkCoordinator = createTalkCoordinator();
+let talkProbe;
+let talkProbeTimer;
+function discardTalkProbe() {
+  clearTimeout(talkProbeTimer);
+  talkProbe = undefined;
+  byId('save-talk-probe').disabled = true;
+}
+function receiveTalkProbe(probe) {
+  if (!pageActive) return;
+  discardTalkProbe();
+  talkProbe = probe;
+  byId('save-talk-probe').disabled = false;
+  talkProbeTimer = setTimeout(discardTalkProbe, 120000);
+}
 let fullscreenId;
 let editing = false;
 let refreshing = false;
@@ -545,6 +560,7 @@ function clearPlayback(camera, preservePreview = false) {
   if (player) {
     player.ondisconnect();
     player.remove?.();
+    camera.talk.playerClosed(player);
   }
   updateTile(camera);
 }
@@ -1413,7 +1429,16 @@ function buildCard(id, name, layoutId, presentation) {
     clearPlayback(camera, true);
     setWanted(camera, true, true);
     reconcile();
-  }, () => canUseNativeActions(camera));
+  }, () => canUseNativeActions(camera), talkCoordinator, {
+    consume() {
+      const select = byId('talk-probe-mode');
+      const mode = select.value;
+      select.value = 'off';
+      discardTalkProbe();
+      return mode === '20' ? 20 : mode === '40' ? 40 : undefined;
+    },
+    received: receiveTalkProbe,
+  });
   setPresentation(camera, presentation);
   const { buttons } = camera;
   const timeline = card.querySelector('.archive-timeline-trigger');
@@ -2211,6 +2236,17 @@ byId('check-service').addEventListener('click', async () => {
     status.textContent = 'לא התקבל מענה מהשירות המקומי';
   }
 });
+byId('save-talk-probe').addEventListener('click', () => {
+  if (!talkProbe) return;
+  const url = URL.createObjectURL(new Blob([JSON.stringify(talkProbe)], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'homehub-talk-lab.json';
+  link.click();
+  discardTalkProbe();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+});
+window.addEventListener('pagehide', discardTalkProbe);
 byId('save-playback-report').addEventListener('click', async event => {
   const channels = order.flatMap((id, index) => {
     const camera = devices.get(id);
