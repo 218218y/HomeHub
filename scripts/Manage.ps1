@@ -30,7 +30,7 @@ if ($Operation -eq 'cluster-owner') {
     return
 }
 
-if ($Operation -in 'cluster-shadow','cluster-pair','cluster-status','cluster-sign-out','cluster-observe','cluster-plan','cluster-power-preflight') {
+if ($Operation -in 'cluster-shadow','cluster-pair','cluster-status','cluster-sign-out','cluster-observe','cluster-plan','cluster-power-preflight','cluster-lighting-pilot') {
     if ($Operation -eq 'cluster-pair') {
         if (@($Arguments).Count -ne 1) { throw 'Use cluster-pair EMAIL.' }
         $secret = Read-Host 'Supabase node password' -AsSecureString

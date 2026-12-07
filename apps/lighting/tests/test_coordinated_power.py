@@ -75,18 +75,22 @@ class CoordinatedPowerTests(unittest.IsolatedAsyncioTestCase):
     async def test_lost_begin_response_never_reaches_the_lamp(self):
         device, execution, token = (str(uuid4()) for _ in range(3))
         project = PowerProject(None, str(uuid4()), str(uuid4()), "test", "test")
-        claim = {"id": execution, "token": token, "vendorRef": "0x123", "power": True}
+        claim = {"id": execution, "token": token, "vendorRef": "0x123", "power": True,
+                 "occurrenceUtc": "2026-12-07T02:00:00Z"}
         with patch.object(project, "_post", side_effect=[claim, TimeoutError()]) as rpc:
-            self.assertEqual(await project.execute(self.wire, device, "0x123"), "uncertain")
-        self.assertEqual([call.args[0] for call in rpc.call_args_list], ["claim", "begin"])
+            self.assertEqual(await project.execute(self.wire, device, "0x123"),
+                             {"outcome": "uncertain", "occurrenceUtc": claim["occurrenceUtc"]})
+        self.assertEqual([call.args[0] for call in rpc.call_args_list], ["pilot_claim", "begin"])
         self.assertEqual(self.messages, [])
 
     async def test_late_begin_response_reports_unknown_without_writing(self):
         device, execution, token = (str(uuid4()) for _ in range(3))
         project = PowerProject(None, str(uuid4()), str(uuid4()), "test", "test")
-        claim = {"id": execution, "token": token, "vendorRef": "0x123", "power": True}
+        claim = {"id": execution, "token": token, "vendorRef": "0x123", "power": True,
+                 "occurrenceUtc": "2026-12-07T02:00:00Z"}
         with (patch.object(project, "_post", side_effect=[claim, {"budgetMs": 1}, "unknown"]) as rpc,
               patch("power_execution.time.time_ns", side_effect=[0, 2_000_000])):
-            self.assertEqual(await project.execute(self.wire, device, "0x123"), "uncertain")
+            self.assertEqual(await project.execute(self.wire, device, "0x123"),
+                             {"outcome": "uncertain", "occurrenceUtc": claim["occurrenceUtc"]})
         self.assertEqual(rpc.call_args.args, ("finish", {"p_id": execution, "p_token": token, "p_observed": None}))
         self.assertEqual(self.messages, [])

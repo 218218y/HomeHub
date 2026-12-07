@@ -13,6 +13,7 @@ UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 TOKEN = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){2}")
 PUBLISHABLE_KEY = re.compile(r"sb_publishable_[A-Za-z0-9_-]+")
 PROJECT = re.compile(r"[a-z0-9]{20}\.supabase\.co")
+UTC = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z")
 CONNECTION_ERRORS = (OSError, ValueError, http.client.HTTPException)
 
 
@@ -79,13 +80,15 @@ class PowerProject:
     async def execute(self, wire, device, vendor_ref):
         if not matches(UUID, device, 36):
             raise ValueError("Invalid Lighting catalog device.")
-        claim = await asyncio.to_thread(self._post, "claim", {"p_device": device})
+        claim = await asyncio.to_thread(self._post, "pilot_claim", {"p_device": device})
         if claim is None:
-            return "notClaimed"
-        claim = object_fields(claim, "id", "token", "vendorRef", "power")
+            return {"outcome": "notClaimed", "occurrenceUtc": None}
+        claim = object_fields(claim, "id", "token", "vendorRef", "power", "occurrenceUtc")
         if (not all(matches(UUID, claim[key], 36) for key in ("id", "token"))
-                or claim["vendorRef"] != vendor_ref or type(claim["power"]) is not bool):
+                or claim["vendorRef"] != vendor_ref or type(claim["power"]) is not bool
+                or not matches(UTC, claim["occurrenceUtc"], 27)):
             raise ValueError("Invalid Lighting dispatch claim.")
+        uncertain = {"outcome": "uncertain", "occurrenceUtc": claim["occurrenceUtc"]}
 
         proof = {"p_id": claim["id"], "p_token": claim["token"]}
         started = time.monotonic_ns()
@@ -94,9 +97,9 @@ class PowerProject:
             permit = await asyncio.to_thread(self._post, "begin", proof)
         except CONNECTION_ERRORS:
             # The authority may have committed. A missing reply never permits a wire write.
-            return "uncertain"
+            return uncertain
         if permit is None:
-            return "notAuthorized"
+            return {"outcome": "notAuthorized", "occurrenceUtc": claim["occurrenceUtc"]}
 
         observed = None
         guard_consumed = False
@@ -123,7 +126,7 @@ class PowerProject:
         try:
             outcome = await asyncio.to_thread(self._post, "finish", proof | {"p_observed": observed})
             if outcome == "verified" and observed is claim["power"]:
-                return "verified"
+                return {"outcome": "verified", "occurrenceUtc": claim["occurrenceUtc"]}
         except CONNECTION_ERRORS:
             pass
-        return "uncertain"
+        return uncertain

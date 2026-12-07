@@ -45,13 +45,18 @@ begin
     perform test.actor(other_user::text);
     perform test.denied(format('select public.homehub_lighting_power_binding(%L,1,%L,%L,1)',home,node,device));
     perform test.check(public.homehub_lighting_power_claim(home,1,node,1,device) is null,'unbound node cannot claim');
+    perform test.check(public.homehub_lighting_power_readiness(home,1,node,1,device,1)='unapproved','unbound device is not ready');
     perform test.actor(manager::text,'aal2');
     perform public.homehub_lighting_power_binding(home,1,node,device,1);
     perform public.homehub_lighting_power_binding(home,1,peer,device,1);
     perform test.actor(other_user::text);
+    perform test.check(public.homehub_lighting_power_readiness(home,1,node,1,device,1)='ready'
+        and public.homehub_lighting_power_readiness(home,1,node,1,device,2)='unapproved',
+        'readiness applies only to the approved device revision');
     perform test.denied(format('select public.homehub_lighting_power_claim(%L,1,%L,2,%L)',home,node,device));
-    claim := public.homehub_lighting_power_claim(home,1,node,1,device);
+    claim := public.homehub_lighting_power_pilot_claim(home,1,node,1,device);
     perform test.check(claim->'power'='true' and claim->>'vendorRef'='0x23','database selects the due action without a client action');
+    perform test.check((claim->>'occurrenceUtc')::timestamptz=stamp,'the executor records the database-selected occurrence timestamp');
     perform test.actor(peer_user::text);
     perform test.check(public.homehub_lighting_power_claim(home,1,peer,1,device) is null,'a simultaneous peer cannot claim');
     perform test.actor(manager::text,'aal2');
@@ -86,6 +91,7 @@ begin
     perform test.check(public.homehub_lighting_power_finish(home,1,peer,1,(recovered->>'id')::uuid,(recovered->>'token')::uuid,true)='unknown',
         'an ordinary finish retry cannot replace the first receipt');
     perform test.check(public.homehub_lighting_power_claim(home,1,peer,1,device) is null,'an ambiguous write cannot be replayed');
+    perform test.check(public.homehub_lighting_power_readiness(home,1,peer,1,device,1)='uncertain','readiness marks an ambiguous result');
     perform test.denied(format('select public.homehub_lighting_power_review_queue(%L,1)',home));
     perform test.denied(format('select public.homehub_lighting_power_review(%L,1,%L,true)',home,recovered->>'id'));
     perform test.actor(manager::text);
@@ -111,6 +117,7 @@ begin
         'review retry is idempotent and cannot change the observation');
     perform test.check(public.homehub_lighting_power_review_queue(home,1)='[]'::jsonb,'review leaves the queue');
     perform test.actor(peer_user::text);
+    perform test.check(public.homehub_lighting_power_readiness(home,1,peer,1,device,1)='ready','owner review restores readiness');
     perform test.check(public.homehub_lighting_power_finish(home,1,peer,1,(recovered->>'id')::uuid,(recovered->>'token')::uuid,true) is null
         and public.homehub_lighting_power_claim(home,1,peer,1,device) is null,'neither late finish nor repeat claim reopens the reviewed occurrence');
     perform test.actor(manager::text,'aal2');

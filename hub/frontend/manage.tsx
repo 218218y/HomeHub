@@ -152,6 +152,7 @@ export function Management() {
   const maintenance = useMaintenance(system.value?.operationClock === 1);
   const status = system.value;
   const shadow = status?.cluster?.mode === 'shadow' ? status.cluster : null;
+  const lightingPilot = shadow?.lightingPilot;
   const apps = status?.apps ?? [];
   const panels = new Map(Object.entries(registry.apps).map(([id, app]) => [id, { label: app.label, app: undefined as AppStatus | undefined }]));
   for (const app of apps) panels.set(app.id, { label: app.label, app });
@@ -185,7 +186,15 @@ export function Management() {
         ['denied', 'למחשב אין הרשאה לבית.'], ['synced', 'תמונת המצב הביתית מסונכרנת.'],
       ]).get(shadow.state) ?? 'מצב הסנכרון אינו זמין.'}</p>
       {shadow.lastSync && <p>סנכרון אחרון {new Date(shadow.lastSync).toLocaleString('he-IL')}</p>}
-      <p>פעולות חומרה מושהות במחשב הזה.</p>
+      {lightingPilot && lightingPilot.state !== 'disabled' ? <p>{new Map([
+        ['configurationError', 'הגדרות פיילוט התאורה אינן תקינות.'],
+        ['waitingForSync', 'פיילוט התאורה ממתין לסנכרון של המחשב והמנורה.'],
+        ['waitingForApproval', 'פיילוט התאורה ממתין לאישור.'],
+        ['checkingDevice', 'החיבור למנורה נבדק.'],
+        ['deviceUnavailable', 'פיילוט התאורה אינו יכול לאמת את המנורה או את החיבור לתיאום.'],
+        ['uncertain', 'פיילוט התאורה ממתין לבירור פעולה של בעל הבית.'],
+        ['ready', lightingPilot.writeReady ? 'המחשב כשיר לתזמון הדלקה וכיבוי של מנורת הפיילוט.' : 'כשירות התאורה נבדקת.'],
+      ]).get(lightingPilot.state)}</p> : <p>פעולות חומרה מושהות במחשב הזה.</p>}
       {system.freshness === 'current' && shadow.state === 'synced' && <SharedConfiguration />}
     </section>}
     <section aria-labelledby="services-title">

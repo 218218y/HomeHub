@@ -168,6 +168,14 @@ export class ControlPlane {
     return this.#rpc('lighting_power_claim', { p_node: nodeId, p_device: deviceId, p_version: 1 }, true);
   }
 
+  async lightingPowerReadiness(nodeId: string, deviceId: string, revision: number) {
+    const ready = await this.#rpc('lighting_power_readiness', {
+      p_node: nodeId, p_device: deviceId, p_revision: revision, p_version: 1,
+    }, true);
+    if (ready !== 'ready' && ready !== 'unapproved' && ready !== 'uncertain') throw new Error('Invalid Lighting readiness');
+    return ready;
+  }
+
   lightingPowerBegin(nodeId: string, claim: { id: string; token: string }) {
     return this.#rpc('lighting_power_begin', { p_node: nodeId, p_id: claim.id, p_token: claim.token, p_version: 1 }, true);
   }

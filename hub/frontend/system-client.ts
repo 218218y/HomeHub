@@ -82,7 +82,8 @@ interface SystemStatus {
   eventJournal?: { status: string; discarded?: number };
   versionRecovery?: { id: string }[];
   restoreRecovery?: { status: string };
-  cluster?: { mode: 'standalone' | 'shadow'; state: string; name: string | null; lastSync: string | null; writeReady: false };
+  cluster?: { mode: 'standalone' | 'shadow'; state: string; name: string | null; lastSync: string | null; writeReady: false;
+    lightingPilot?: { state: string; deviceId: string | null; writeReady: boolean } };
 }
 
 export interface SystemEvent { date: string; id: string; action: string; outcome: string }

@@ -1130,6 +1130,9 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       if (app.id !== 'hub' && app.desired === 'running') await cli('stop', app.id);
     }
     assert.equal((await cli('cluster-shadow', ...config)).state, 'signInRequired');
+    assert.equal((await cli('cluster-status')).lightingPilot.state, 'disabled');
+    await assert.rejects(cli('cluster-lighting-pilot', 'enable', crypto.randomUUID(), '192.168.0.112'),
+      /Lighting pilot readiness failed/);
     await assert.rejects(cli('start', 'lighting'), /unavailable in shadow mode/);
     await assert.rejects(cli('restore', 'all', '0'.repeat(32)), /unavailable in shadow mode/);
     await assert.rejects(cli('cluster-plan', 'climate'), /Synchronize an approved shadow installation/);
@@ -1138,7 +1141,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const lighting = await artifact('lighting');
     const lightingManifest = await release(lighting, 'lighting');
     assert.equal(lightingManifest.clusterPowerPreflight, 1);
-    assert.equal(lightingManifest.clusterPowerWorker, 1);
+    assert.equal(lightingManifest.clusterPowerWorker, 2);
     await assert.rejects(exec(join(lighting, registry.apps.lighting.entry),
       ['--homehub-power-preflight', '0x23', '127.0.0.1'], { cwd: workspace, env, windowsHide: true, timeout: 12000 }),
     /Lighting identity or main channel readback was not verified/);

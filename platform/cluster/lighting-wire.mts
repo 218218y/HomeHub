@@ -78,9 +78,13 @@ export async function openLightingWorker(executable: string, signal: AbortSignal
       return mainPower;
     },
     async dispatch(target: LightingTarget, credentials: LightingCredentials) {
-      const { outcome } = document(await request(target, credentials), ['outcome']);
-      if (!outcomes.includes(outcome as Outcome)) throw new Error('Invalid Lighting execution result');
-      return outcome as Outcome;
+      const { outcome, occurrenceUtc } = document(await request(target, credentials), ['outcome', 'occurrenceUtc']);
+      if (!outcomes.includes(outcome as Outcome) ||
+          (outcome === 'notClaimed' ? occurrenceUtc !== null :
+            typeof occurrenceUtc !== 'string' || !Number.isFinite(Date.parse(occurrenceUtc)))) {
+        throw new Error('Invalid Lighting execution result');
+      }
+      return { outcome: outcome as Outcome, occurrenceUtc: occurrenceUtc as string | null };
     },
     async close() {
       failed();

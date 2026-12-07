@@ -24,7 +24,8 @@ async def main():
     try:
         wire = PowerWire(reader, writer)
         await wire.read_main_power()
-        print(await project.execute(wire, parameters["device"], parameters["vendorRef"]))
+        receipt = await project.execute(wire, parameters["device"], parameters["vendorRef"])
+        print(receipt["outcome"])
     finally:
         writer.close()
         await writer.wait_closed()

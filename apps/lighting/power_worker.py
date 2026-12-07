@@ -19,7 +19,7 @@ async def run_request(request):
     async with verified_power_connection(body["address"], body["vendorRef"], nullcontext()) as (wire, power):
         if project is None:
             return {"mainPower": power}
-        return {"outcome": await project.execute(wire, body["deviceId"], body["vendorRef"])}
+        return await project.execute(wire, body["deviceId"], body["vendorRef"])
 
 
 def work(source, write):
