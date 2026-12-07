@@ -465,11 +465,13 @@ async function exerciseAutomaticCatalogue(browser) {
     assert.deepEqual(checks, [{ id: live, action: 'catalog-live' }]);
     assert.equal(await liveCard.locator('.archive-timeline-trigger').getAttribute('aria-expanded'), 'false');
     await liveCard.locator('.archive-timeline-trigger').hover();
-    await liveCard.locator('.day-rail-dates button').getByText('26/11').waitFor();
+    await liveCard.locator('select.day-rail-dates').waitFor();
+    assert.equal(await liveCard.locator('select.day-rail-dates').inputValue(), '2026-11-26');
     const warm = page.waitForResponse(response => response.url().endsWith('/catalog-warmup'));
     await idleCard.locator('.archive-timeline-trigger').hover();
     assert.equal((await warm).ok(), true);
-    await idleCard.locator('.day-rail-dates button').getByText('26/11').waitFor();
+    await idleCard.locator('select.day-rail-dates').waitFor();
+    assert.equal(await idleCard.locator('select.day-rail-dates').inputValue(), '2026-11-26');
     assert.deepEqual(checks, [{ id: live, action: 'catalog-live' }, { id: idle, action: 'catalog-warmup' },
       { id: idle, action: 'catalog-warmup' }]);
   } finally { await context.close(); }
@@ -848,7 +850,10 @@ async function exerciseContinuous(browser) {
         (bounds.bottom === picture.bottom || bounds.bottom === handle.top);
     }), true, 'the timeline overlays the compact picture without extending the tile');
     releaseCatalog();
-    await dock.locator('.day-rail-track').waitFor();
+    await tile.locator('.archive-navigation-status').filter({ hasText: 'רשימת ההקלטות עדיין אינה זמינה' }).waitFor({ state: 'attached' });
+    assert.equal(await dock.locator('.day-rail-track').isVisible(), false, 'a cache miss must not show a useless ruler');
+    assert.equal(await tile.locator('.camera-archive-load').isVisible(), true);
+    assert.ok((await dock.boundingBox()).height <= 60, 'the unloaded dock must remain minimal');
     await page.mouse.move(0, 0);
     await dock.waitFor({ state: 'hidden' });
     const beforeFullscreen = await liveVideo.evaluate(video => video.currentTime);
@@ -865,35 +870,45 @@ async function exerciseContinuous(browser) {
     assert.equal(await dock.isVisible(), false);
     await trigger.hover();
     await dock.waitFor();
-    await dock.locator('.day-rail-track').waitFor();
+    assert.equal(await dock.locator('.day-rail-track').isVisible(), false);
     const soundBounds = await sound.boundingBox();
     const dockBounds = await dock.boundingBox();
     assert.ok(soundBounds.y + soundBounds.height <= dockBounds.y, 'sound stays above the overlay');
     assert.equal(await dock.evaluate(panel => {
       const bounds = panel.getBoundingClientRect();
-      const track = panel.querySelector('.day-rail-track').getBoundingClientRect();
-      return bounds.left === 0 && bounds.right === innerWidth && bounds.bottom === innerHeight &&
-        track.left === bounds.left && track.right === bounds.right;
-    }), true, 'the dock and the timeline track span the bottom edge');
+      return bounds.left === 0 && bounds.right === innerWidth && bounds.bottom === innerHeight && bounds.height <= 60 &&
+        panel.scrollWidth <= panel.clientWidth + 1 && panel.scrollHeight <= panel.clientHeight + 1;
+    }), true, 'the unloaded dock is short and has no scrolling');
     await page.mouse.move(soundBounds.x + soundBounds.width / 2, soundBounds.y + soundBounds.height / 2);
     await dock.waitFor({ state: 'hidden' });
     await trigger.click();
+    const infoSummary = tile.locator('.camera-archive-information > summary');
+    await infoSummary.click();
+    await tile.locator('.camera-archive-popover:popover-open').waitFor();
     await tile.locator('.camera-archive-calendar summary').click();
     await tile.getByLabel('יום הקלטה', { exact: true }).waitFor();
     await tile.locator('.camera-archive-calendar summary').click();
+    await infoSummary.click();
     assert.equal(await tile.locator('[data-action=archive]').isVisible(), false);
     await assertViewport(liveScreen);
     const originalFullscreen = await page.evaluateHandle(() => document.fullscreenElement);
     await tile.locator('.camera-archive-load').click();
     assert.deepEqual(dialogs, [], 'catalogue access must stay inside the fullscreen workspace');
     assert.ok(colors >= 4.5, 'the fullscreen speed control needs readable text in the light theme');
-    await tile.locator('.archive-navigation-status').getByText(/החיבור למצלמה הסתיים/).waitFor();
+    await tile.locator('.camera-archive-alert').filter({ hasText: /החיבור למצלמה הסתיים/ }).waitFor();
     await tile.locator('.camera-archive-mode').getByText('חי', { exact: true }).waitFor();
     const refreshed = page.waitForResponse(response => new URL(response.url()).searchParams.has('refresh') && response.ok());
     await tile.locator('.camera-archive-load').click();
     await refreshed;
     const track = tile.locator('.day-rail-track input');
     await track.waitFor();
+    assert.equal(await dock.evaluate(panel => {
+      const row = panel.querySelector('.camera-archive-actions');
+      const ruler = panel.querySelector('.day-rail-track');
+      const bounds = panel.getBoundingClientRect();
+      return bounds.height <= 100 && row.scrollWidth <= row.clientWidth + 1 &&
+        ruler.getBoundingClientRect().bottom <= bounds.bottom && getComputedStyle(panel).overflow === 'visible';
+    }), true, 'loaded fullscreen dock uses a compact, non-scrolling ruler and toolbar');
     await tile.locator('.camera-archive-mode').getByText('חי', { exact: true }).waitFor();
     assert.equal(await page.evaluate(original => document.fullscreenElement === original, originalFullscreen), true);
     const refreshControl = tile.locator('.camera-archive-load');
@@ -916,7 +931,7 @@ async function exerciseContinuous(browser) {
         window.dispatchEvent(new Event('focus'));
       });
       await response;
-      await tile.locator('.camera-archive-catalog-info').getByText(/רשימה שמורה/).waitFor();
+      await tile.locator('.camera-archive-catalog-info').filter({ hasText: /רשימה שמורה/ }).waitFor({ state: 'attached' });
     };
     cacheStatus = 'stale';
     await refreshCache();
@@ -924,12 +939,12 @@ async function exerciseContinuous(browser) {
     await refreshCache();
     cacheStatus = 'complete';
     cacheMissing = false;
-    assert.equal(await tile.locator('.archive-day-rail .day-rail-dates button').count(), 2);
+    assert.equal(await tile.locator('select.day-rail-dates option').count(), 2);
     assert.equal(await tile.locator('.video-layer video').evaluate((node, prior) => node === prior, recentLive), true);
     assert.equal(physicalLookups, readsBeforeFocus);
     failMedia = true;
     await track.evaluate((input, at) => { input.value = at; input.dispatchEvent(new Event('change')); }, begin);
-    await tile.locator('.archive-navigation-status').getByText(/החיבור למצלמה הסתיים/).waitFor();
+    await tile.locator('.camera-archive-alert').filter({ hasText: /החיבור למצלמה הסתיים/ }).waitFor();
     await tile.locator('.camera-archive-mode').getByText('הקלטות', { exact: true }).waitFor();
     await page.waitForFunction(() => window.reviewSessions === 0);
     assert.equal(await tile.locator('.video-layer video').count(), 0);
@@ -1020,8 +1035,10 @@ async function exerciseContinuous(browser) {
     assert.equal(await dock.evaluate(overlay => {
       const summary = overlay.querySelector('.archive-person-events summary').getBoundingClientRect();
       const ruler = overlay.querySelector('.day-rail-ticks').getBoundingClientRect();
-      return summary.height > 0 && summary.top >= ruler.bottom && summary.bottom <= overlay.getBoundingClientRect().bottom;
-    }), true, 'the compact events button should fit below the ruler and above the handle');
+      return summary.height > 0 && summary.bottom <= ruler.top && summary.width === summary.height &&
+        overlay.querySelector('.camera-archive-actions').scrollWidth <= overlay.querySelector('.camera-archive-actions').clientWidth + 1 &&
+        overlay.getBoundingClientRect().height <= 90;
+    }), true, 'the events icon shares the command row above the ruler without overflow');
     await screenshot('camera-archive-compact-timeline');
     assert.equal(await tile.evaluate(card => {
       const timeline = card.querySelector('.archive-overlay').getBoundingClientRect();
@@ -1084,6 +1101,8 @@ async function exerciseContinuous(browser) {
 
     await clickControl('fullscreen');
     await trigger.hover();
+    await infoSummary.click();
+    await tile.locator('.camera-archive-popover:popover-open').waitFor();
     await tile.locator('.camera-archive-calendar summary').click();
     await tile.getByLabel('יום הקלטה', { exact: true }).fill(dates[0]);
     const earlier = tile.getByRole('button', { name: 'אירוע האדם הקודם' });
@@ -1097,8 +1116,8 @@ async function exerciseContinuous(browser) {
     assert.equal(await ruler.locator('.day-tick-quarter').count(), 48);
     assert.equal(await ruler.evaluate(scale => {
       const bounds = scale.getBoundingClientRect();
-      const summary = scale.closest('.archive-day-rail').querySelector('.archive-person-events summary').getBoundingClientRect();
-      return summary.top >= bounds.bottom && [...scale.querySelectorAll('.day-tick-label')].every(caption => {
+      const summary = scale.closest('.camera-archive-dock').querySelector('.archive-person-events summary').getBoundingClientRect();
+      return summary.bottom <= bounds.top && [...scale.querySelectorAll('.day-tick-label')].every(caption => {
         const { top, bottom } = caption.getBoundingClientRect();
         return top >= bounds.top && bottom <= bounds.bottom;
       });
@@ -1111,6 +1130,8 @@ async function exerciseContinuous(browser) {
     await track.and(tile.locator('input[aria-valuetext="00:00:07"]')).waitFor();
     await tile.locator('.camera-archive-return').click();
     await tile.locator('.camera-archive-mode').getByText('חי', { exact: true }).waitFor();
+    await infoSummary.click();
+    await tile.locator('.camera-archive-popover:popover-open').waitFor();
     await tile.locator('.camera-archive-browse').click();
     const dialog = page.locator('#camera-archive');
     await dialog.locator('.archive-newer:enabled').click();

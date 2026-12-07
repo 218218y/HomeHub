@@ -47,6 +47,7 @@ export function archiveController(workspace, {
     if (start !== undefined) return navigateTo(start, { resume: true, person: at });
   }
   const rail = archiveTimeline(element('.archive-day-rail'), {
+    controlsRoot: externalFullscreen ? element('.camera-archive-actions') : element('.archive-day-rail'),
     onSeek: navigateTo,
     onPerson: navigateToPerson,
     onPreview: at => presentation.preview(at, value => localParts(value).time),
@@ -159,9 +160,17 @@ export function archiveController(workspace, {
 
   function showCatalog(result, at, preservePosition = false) {
     data = result;
-    rail.setDay(result, at, { preservePosition });
+    if (externalFullscreen && result.catalogStatus === 'miss') rail.hide();
+    else rail.setDay(result, at, { preservePosition });
     if (eventPanel && !eventPanel.hidden) {
-      if (eventDay !== result.date) {
+      if (externalFullscreen && result.catalogStatus === 'miss') {
+        eventRequest?.abort();
+        clearTimeout(eventTimer);
+        eventDay = eventRequest = eventResult = eventError = undefined;
+        eventRetryAt = 0;
+        eventPanel.open = false;
+        renderCameraEvents();
+      } else if (eventDay !== result.date) {
         eventRequest?.abort();
         eventDay = result.date;
         eventRequest = eventResult = eventError = undefined;

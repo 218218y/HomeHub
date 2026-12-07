@@ -95,15 +95,20 @@ export function timelineViewport(start, end, center, duration) {
   return { from, to: from + span };
 }
 
-export function archiveTimeline(container, { onSeek, onDate, onPerson, onPreview = () => {} }) {
+export function archiveTimeline(container, { onSeek, onDate, onPerson, onPreview = () => {}, controlsRoot = container }) {
   const find = selector => container.querySelector(selector);
-  const dates = find('.day-rail-dates');
+  const dates = controlsRoot.querySelector('.day-rail-dates');
+  const compactDates = dates.tagName === 'SELECT';
   const track = find('.day-rail-track');
   const spans = find('.day-rail-spans');
   const ticks = find('.day-rail-ticks');
   const marker = find('.day-rail-marker');
   const range = track.querySelector('input');
-  const label = find('.day-rail-clock');
+  const label = controlsRoot.querySelector('.day-rail-clock');
+  if (compactDates) dates.addEventListener('change', () => {
+    const chosen = dates.value;
+    if (chosen !== day && day) { dates.value = day; cancelGesture(); void onDate(chosen, position); }
+  });
   const previousPerson = find('.day-rail-person-previous');
   const nextPerson = find('.day-rail-person-next');
   const pointers = new Map();
@@ -334,7 +339,7 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPreview
   const resize = new ResizeObserver(schedulePaint);
 
   return {
-    hide() { cancelGesture(); resize.disconnect(); container.hidden = true; day = personAnchor = liveReference = undefined; setPersonEvents([]); },
+    hide() { cancelGesture(); resize.disconnect(); container.hidden = true; if (compactDates) dates.hidden = label.hidden = true; day = personAnchor = liveReference = undefined; setPersonEvents([]); },
     setPersonEvents,
     anchorPerson(at) { personAnchor = at; updatePersonNavigation(); },
     setLiveReference(at) {
@@ -361,6 +366,13 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPreview
       if (dates.dataset.key !== dateKey) {
         dates.dataset.key = dateKey;
         dates.replaceChildren(...dayList.map(value => {
+          if (compactDates) {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = value.slice(8, 10) + '/' + value.slice(5, 7);
+            option.title = dayTitle.format(new Date(value + 'T12:00:00Z'));
+            return option;
+          }
           const button = document.createElement('button');
           button.type = 'button';
           button.textContent = value.slice(8, 10) + '/' + value.slice(5, 7);
@@ -373,6 +385,7 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPreview
           return button;
         }));
       }
+      if (compactDates) { dates.value = day; dates.title = dayTitle.format(new Date(day + 'T12:00:00Z')); dates.hidden = label.hidden = false; }
       if (container.hidden) resize.observe(track);
       container.hidden = false;
       if (!sameDay) viewport(position, end - start);

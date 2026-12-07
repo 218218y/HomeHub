@@ -114,6 +114,8 @@ const motorCamera = Number(process.env.CAMERA_MOTOR_TEST || 0);
     const catalogStarted = Date.now();
     await tile(archive.id).locator('.tile-screen').hover();
     await tile(archive.id).locator('[data-action="archive"]').click();
+    await tile(archive.id).locator('.camera-archive-information > summary').click();
+    await tile(archive.id).locator('.camera-archive-popover:popover-open').waitFor();
     await tile(archive.id).locator('.camera-archive-browse').click();
     const dialog = page.getByRole('dialog');
     await dialog.locator('.archive-list button').first().waitFor({ timeout: 25000 });

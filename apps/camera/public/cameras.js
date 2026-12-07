@@ -1067,6 +1067,7 @@ function bindCardReview(camera) {
   const calendar = dock.querySelector('.camera-archive-calendar');
   const day = calendar.querySelector('input');
   const liveClock = dock.querySelector('.camera-archive-live-clock');
+  const information = dock.querySelector('.camera-archive-information');
   camera.layer.parentElement.append(surface, fragment.querySelector('.archive-time-preview'));
   camera.card.append(dock);
   dock.hidden = true;
@@ -1125,12 +1126,18 @@ function bindCardReview(camera) {
 
   function updateControls() {
     const working = catalogueWarmup?.camera === camera || catalog?.refreshing;
+    const ready = Boolean(catalog && catalog.catalogStatus !== 'miss');
+    dock.toggleAttribute('data-catalog-ready', ready);
+    dock.toggleAttribute('data-catalog-working', Boolean(working || phase === 'catalog'));
     live.hidden = phase === 'live';
     calendar.hidden = phase !== 'live';
     if (calendar.hidden) calendar.open = false;
-    load.hidden = phase !== 'catalog' && (phase !== 'live' || working);
-    load.disabled = phase === 'catalog';
-    load.querySelector('span').textContent = !catalog || catalog.catalogStatus === 'miss' ? 'טען הקלטות' : 'רענן הקלטות';
+    load.hidden = phase !== 'catalog' && phase !== 'live';
+    load.disabled = phase === 'catalog' || Boolean(working);
+    const loadLabel = load.disabled ? 'טוען הקלטות…' : ready ? 'רענן הקלטות' : 'טען הקלטות';
+    load.querySelector('span').textContent = loadLabel;
+    load.title = loadLabel;
+    load.setAttribute('aria-label', loadLabel);
     browse.hidden = phase !== 'live' || controller.presentation.fullscreen;
     const stamp = catalog?.checkedAt && new Date(catalog.checkedAt);
     const age = stamp && Number.isFinite(stamp.getTime()) ? 'נבדק ' + checkedAt.format(stamp) : '';
@@ -1208,6 +1215,7 @@ function bindCardReview(camera) {
         : phase === 'opening' ? 'פותח הקלטה…'
           : camera.live ? 'חי' : camera.wanted ? 'מתחבר לשידור חי…' : 'השידור מושהה';
     if (current.textContent !== text) current.textContent = text;
+    current.title = text;
   }
 
   function loadRecordings() {
@@ -1217,9 +1225,10 @@ function bindCardReview(camera) {
   }
   day.addEventListener('change', () => {
     selectedDay = day.value || undefined;
-    const summary = calendar.querySelector('summary');
+    const summary = information.querySelector('summary');
     summary.focus({ preventScroll: true });
     calendar.open = false;
+    information.open = false;
     void cache(selectedDay);
   });
   load.addEventListener('click', loadRecordings);

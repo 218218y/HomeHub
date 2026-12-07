@@ -1,8 +1,18 @@
-export function ArchiveRail() {
+function EventPanel({ compact = false }: { compact?: boolean }) {
+  return <details className="archive-person-events" hidden>
+    <summary aria-label="אירועי אדם ותנועה" title="אירועי אדם ותנועה">{compact ? <svg aria-hidden="true"><use href="/assets/icons.svg#event" /></svg> : 'אירועי אדם ותנועה'}</summary>
+    <div className="archive-event-content" popover={compact ? "manual" : undefined}>
+      <p className="archive-events-notice" role="status">אפשר לבדוק סימוני אירועים מ־Xiaomi מול ההקלטות בכרטיס.</p>
+      <ul className="archive-person-list" />
+    </div>
+  </details>;
+}
+
+export function ArchiveRail({ embedded = false }: { embedded?: boolean }) {
   return <section className="archive-day-rail" aria-label="ציר זמן יומי" hidden>
     <div className="day-rail-header">
-      <div className="day-rail-dates" role="group" aria-label="ימי הקלטה"></div>
-      <time className="day-rail-clock" dir="ltr" aria-label="שעת צפייה"></time>
+      {!embedded && <><div className="day-rail-dates" role="group" aria-label="ימי הקלטה"></div>
+      <time className="day-rail-clock" dir="ltr" aria-label="שעת צפייה"></time></>}
       <div className="recording-controls" role="group" aria-label="פקדי ניגון" hidden>
         <button className="icon-button recording-play" type="button" aria-label="נגן"><svg aria-hidden="true"><use href="/assets/icons.svg#play" /></svg></button>
         <div className="recording-side-controls">
@@ -26,11 +36,7 @@ export function ArchiveRail() {
       </div>
       <button className="icon-button day-rail-person-step day-rail-person-next" type="button" aria-label="אירוע האדם הבא" title="אירוע האדם הבא" hidden disabled><svg aria-hidden="true"><use href="/assets/icons.svg#chevron-right" /></svg></button>
     </div>
-    <details className="archive-person-events" hidden>
-      <summary>אירועי אדם ותנועה</summary>
-      <p className="archive-events-notice" role="status">אפשר לבדוק סימוני אירועים מ־Xiaomi מול ההקלטות בכרטיס.</p>
-      <ul className="archive-person-list" />
-    </details>
+    {!embedded && <EventPanel />}
   </section>;
 }
 
@@ -77,25 +83,39 @@ export function ArchiveTimePreview() {
 }
 
 export function ArchiveOverlay({ embedded = false }: { embedded?: boolean }) {
-  return <><div className="archive-overlay">
-    {embedded && <div className="camera-archive-actions">
-      <span className="camera-archive-mode" role="status">חי</span>
-      <button type="button" className="button camera-archive-return" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#camera" /></svg>חזרה לשידור חי</button>
+  return <><div className={embedded ? "archive-overlay camera-archive-dock" : "archive-overlay"}>
+    {embedded && <><button type="button" className="camera-archive-alert" hidden />
+    <span className="sr-only camera-archive-announcement" role="status" aria-live="polite" />
+    <div className="camera-archive-actions">
       <button type="button" className="button camera-archive-load" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#refresh" /></svg><span>טען הקלטות</span></button>
-      <button type="button" className="button camera-archive-browse" hidden>רשימת קטעים</button>
-      <details className="camera-archive-calendar" hidden>
-        <summary className="icon-button" aria-label="בחירת יום אחר" title="בחירת יום אחר"><svg aria-hidden="true"><use href="/assets/icons.svg#calendar" /></svg></summary>
-        <label>יום הקלטה <input className="camera-archive-date" type="date" /></label>
+      <button type="button" className="button camera-archive-return" aria-label="חזרה לשידור חי" title="חזרה לשידור חי" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#camera" /></svg></button>
+      <select className="day-rail-dates" aria-label="יום הקלטה בציר" title="בחירת יום הקלטה" dir="ltr" hidden />
+      <time className="day-rail-clock" dir="ltr" aria-label="שעת צפייה" hidden />
+      <span className="camera-archive-mode" role="status">חי</span>
+      <EventPanel compact />
+      <button type="button" className="button archive-gap-next" aria-label="המשך להקלטה הבאה" title="המשך להקלטה הבאה" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#chevron-right" /></svg></button>
+      <details className="camera-archive-information">
+        <summary className="icon-button" aria-label="פרטי הקלטות ואפשרויות נוספות" title="פרטי הקלטות ואפשרויות נוספות"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg></summary>
+        <div className="camera-archive-popover" popover="manual">
+          <strong>הקלטות מכרטיס הזיכרון</strong>
+          <time className="camera-archive-live-clock" aria-label="שעת השידור החי" dir="ltr" hidden></time>
+          <span className="camera-archive-catalog-info"></span>
+          <p className="archive-player-status" role="status"></p>
+          <p className="archive-navigation-status" role="status"></p>
+          <details className="camera-archive-calendar" hidden>
+            <summary className="button" aria-label="בחירת יום אחר" title="בחירת יום אחר"><svg aria-hidden="true"><use href="/assets/icons.svg#calendar" /></svg>בחירת יום אחר</summary>
+            <label>יום הקלטה <input className="camera-archive-date" type="date" /></label>
+          </details>
+          <button type="button" className="button camera-archive-browse" hidden>רשימת קטעים</button>
+        </div>
       </details>
-      <time className="camera-archive-live-clock" aria-label="שעת השידור החי" dir="ltr" hidden></time>
-      <span className="camera-archive-catalog-info"></span>
-    </div>}
-    <ArchiveRail />
-    {!embedded && <ExportStrip />}
+    </div></>}
+    <ArchiveRail embedded={embedded} />
+    {!embedded && <><ExportStrip />
     <div className="archive-media-bar">
       <p className="archive-player-status" role="status"></p>
-      {!embedded && <p className="archive-download-status" role="status"></p>}
-    </div>
+      <p className="archive-download-status" role="status"></p>
+    </div></>}
     {!embedded && <details className="archive-native-option" hidden>
       <summary>נגן מקומי של VLC · ניסיוני</summary>
       <label>קוד צימוד <input className="archive-native-pair" type="password" autoComplete="off" spellCheck={false} dir="ltr" /></label>
@@ -104,8 +124,8 @@ export function ArchiveOverlay({ embedded = false }: { embedded?: boolean }) {
       <button type="button" className="button archive-native-recover" hidden>נסה בדפדפן ליד נקודת העצירה</button>
       <p className="archive-native-status" role="status">יש להפעיל במחשב את רכיב VLC של HomeHub ולהדביק ממנו את קוד הצימוד.</p>
     </details>}
-    <p className="archive-navigation-status" role="status"></p>
-    <button type="button" className="button archive-gap-next" hidden>המשך להקלטה הבאה</button>
+    {!embedded && <><p className="archive-navigation-status" role="status"></p>
+    <button type="button" className="button archive-gap-next" hidden>המשך להקלטה הבאה</button></>}
   </div>
   {!embedded && <button type="button" className="archive-timeline-trigger" aria-label="ציר הקלטות" aria-expanded="false" hidden />}</>;
 }
