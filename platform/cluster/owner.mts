@@ -1,6 +1,8 @@
 import { clientKey, ControlPlane, isPublicKey, isUuid, projectOrigin } from './control-plane.mts';
+import { definitionAdapter, definitionMutation, definitionPage, definitionReceipt, document } from './definition-contract.mts';
 import { initialImportReceipt, reviewedInitialImport } from './initial-import.mts';
 import { AuthRejected, NodeAuth } from './node-auth.mts';
+import { reviewedJson } from './reviewed-json.mts';
 
 export async function setupOwnerMfa(args: string[], input: unknown) {
   const [action, address, key, email, accountId, factorId] = args;
@@ -38,6 +40,7 @@ export async function manageOwner(args: string[], input: unknown) {
   const [action, address, home, key, email, target, proof, revision] = args;
   const counts = new Map([
     ['list', 5], ['revoke', 6], ['approve', 7], ['import', 7],
+    ['definitions-view', 6], ['definitions-apply', 7],
     ['lighting-review-queue', 5], ['lighting-review', 7], ['lighting-bind', 8], ['lighting-unbind', 7],
   ]);
   const count = counts.get(action ?? '');
@@ -46,7 +49,7 @@ export async function manageOwner(args: string[], input: unknown) {
   if (args.length !== count || !address || !isUuid(home) || !key || !email ||
       ((action === 'approve' || action === 'revoke') && !isUuid(target)) ||
       (action === 'approve' && !isPublicKey(proof)) ||
-      (action === 'import' && (!target || !proof || !/^[a-f0-9]{64}$/i.test(proof))) ||
+      ((action === 'import' || action === 'definitions-apply') && (!target || !proof || !/^[a-f0-9]{64}$/i.test(proof))) ||
       (binding && (!isUuid(target) || !isUuid(proof))) ||
       (action === 'lighting-bind' && !Number.isSafeInteger(revisionNumber)) ||
       (action === 'lighting-review' && (!isUuid(target) || (proof !== 'on' && proof !== 'off')))) {
@@ -61,6 +64,15 @@ export async function manageOwner(args: string[], input: unknown) {
   const origin = projectOrigin(address);
   const publishableKey = clientKey(key);
   const seed = action === 'import' && target && proof ? await reviewedInitialImport(target, proof, { origin, home }) : null;
+  const adapter = action === 'definitions-view' ? definitionAdapter(target) : null;
+  let mutation;
+  if (action === 'definitions-apply' && target && proof) {
+    const reviewed = document(await reviewedJson(target, proof, 'Shared definitions', 128 * 1024), ['format', 'origin', 'home', 'mutation']);
+    if (reviewed.format !== 1 || reviewed.origin !== origin || reviewed.home !== home) {
+      throw new Error('The reviewed definitions were prepared for a different home or project');
+    }
+    mutation = definitionMutation(reviewed.mutation);
+  }
   const auth = new NodeAuth(origin, publishableKey);
   let activeToken: string | undefined;
   try {
@@ -70,6 +82,8 @@ export async function manageOwner(args: string[], input: unknown) {
     const api = new ControlPlane({ origin, home, publishableKey, accessToken: activeToken });
     if (action === 'list') return await api.listNodes();
     if (seed) return initialImportReceipt(await api.publishInitialImport(seed));
+    if (adapter) return { format: 1, origin, home, ...definitionPage(await api.readDefinitions(adapter, null), adapter, null) };
+    if (mutation) return definitionReceipt(await api.mutateDefinitions(mutation));
     if (action === 'lighting-review-queue') return await api.lightingPowerReviewQueue();
     if (action === 'lighting-review' && isUuid(target)) {
       const reviewed = await api.reviewLightingPower(target, proof === 'on');

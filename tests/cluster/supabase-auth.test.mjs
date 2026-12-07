@@ -11,6 +11,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
 import { ControlPlane, isUuid, projectOrigin } from '../../platform/cluster/control-plane.mts';
+import { definitionMutation, definitionReceipt } from '../../platform/cluster/definition-contract.mts';
 import { initialImport, initialImportReceipt } from '../../platform/cluster/initial-import.mts';
 import { NodeAuth } from '../../platform/cluster/node-auth.mts';
 import { manageOwner } from '../../platform/cluster/owner.mts';
@@ -271,9 +272,28 @@ test('Supabase Auth signs tokens for one MFA owner and three isolated nodes thro
   assert.equal((await first.node.readShadow(first.proof.nodeId, shadow.revisions)).snapshot, null);
   await assert.rejects(second.node.contact(first.proof.nodeId), /403/);
   await assert.rejects(api(first.token, otherHome).readDefinitions('climate', null), /403/);
+  const schedule = randomUUID();
+  const scheduleValue = { name: 'Cloud edit fixture', cadence: 'once', at: new Date(Date.now() + 3600000).toISOString(),
+    enabled: true, days: [], time: null, end: null, devices: [id], profile: null, action: { power: 1 }, skipUtc: null, pausedUntil: null };
+  const change = (revision, value) => definitionMutation({ adapter: 'climate', expectedRevision: revision,
+    mutationId: randomUUID(), changes: [{ id: schedule, kind: 'schedule', value }] });
+  const creation = change(1, scheduleValue);
+  await assert.rejects(first.node.mutateDefinitions(creation), /403/);
+  assert.deepEqual(definitionReceipt(await manager.mutateDefinitions(creation)), { status: 'applied', cursor: 2 });
+  assert.deepEqual(definitionReceipt(await manager.mutateDefinitions(creation)), { status: 'applied', cursor: 2 });
+  assert.deepEqual(definitionReceipt(await manager.mutateDefinitions(change(1, { ...scheduleValue, enabled: false }))),
+    { status: 'conflict', cursor: 2 });
+  assert.deepEqual(definitionReceipt(await manager.mutateDefinitions(change(2, { ...scheduleValue, enabled: false }))),
+    { status: 'applied', cursor: 3 });
+  const caughtUp = await Promise.all(enrolled.map(({ node, proof }) => node.readShadow(proof.nodeId, shadow.revisions)));
+  for (const current of caughtUp) {
+    assert.equal(current.revisions.climate, 3);
+    assert.equal(current.snapshot.climate.items.find(record => record.id === schedule).value.enabled, false);
+    assert.deepEqual(current, caughtUp[0]);
+  }
   await lightingFixture(home, db, manager, enrolled, t, { origin, home, key });
   await manager.revoke(first.proof.nodeId);
   await assert.rejects(first.node.readDefinitions('climate', 1), /403/);
   await assert.rejects(first.node.readShadow(first.proof.nodeId, null), /403/);
-  assert.equal((await second.node.readDefinitions('climate', 1)).cursor, 1);
+  assert.equal((await second.node.readDefinitions('climate', 3)).cursor, 3);
 });

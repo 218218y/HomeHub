@@ -13,6 +13,7 @@ if ($Operation -eq 'cluster-owner') {
     $action = $Arguments[0]
     $expected = switch ($action) {
         'list' { 5 } 'revoke' { 6 } 'approve' { 7 } 'import' { 7 }
+        'definitions-view' { 6 } 'definitions-apply' { 7 }
         'enroll-mfa' { 5 } 'verify-mfa' { 6 } 'cancel-mfa' { 6 }
         'lighting-review-queue' { 5 } 'lighting-review' { 7 } 'lighting-bind' { 8 } 'lighting-unbind' { 7 }
         default { 0 }

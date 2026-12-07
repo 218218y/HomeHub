@@ -49,6 +49,45 @@ Enter the owner password at the prompt. In your authenticator app, add a time-ba
 
 Enter the password and the current six-digit code. Once the command reports `verified`, a fresh code can authorize pairing and import. If enrollment was interrupted before the key was saved in the authenticator, run `cancel-mfa` with the same arguments as `verify-mfa` and enroll again. The setup commands accept one pending authenticator at a time and leave active factors intact. [Supabase TOTP authentication](https://supabase.com/docs/guides/auth/auth-mfa/totp)
 
+### Review and apply a shared definition edit
+
+Use `Manage.cmd cluster-owner definitions-view PROJECT_URL HOME_UUID PUBLISHABLE_KEY OWNER_EMAIL lighting` to read the Lighting definitions and their current `cursor`. Use `climate` for Climate. Prepare a UTF-8 JSON change file with the same `origin` and `home`, and use that cursor as the expected revision. For an update, copy the complete `value` from the snapshot and edit the needed fields. Reuse the existing record UUID and kind. Use a new record UUID when adding a definition. Use `null` as the value only for an intentional deletion.
+
+```json
+{
+  "format": 1,
+  "origin": "https://PROJECT_REF.supabase.co",
+  "home": "HOME_UUID",
+  "mutation": {
+    "adapter": "lighting",
+    "mutationId": "NEW_MUTATION_UUID",
+    "expectedRevision": 3,
+    "changes": [
+      {
+        "id": "RECORD_UUID",
+        "kind": "schedule",
+        "value": {
+          "name": "Pilot lamp evening schedule",
+          "enabled": false,
+          "devices": ["CATALOG_DEVICE_UUID"],
+          "cadence": "weekly",
+          "days": [0, 1, 2, 3, 4, 5, 6],
+          "time": "21:00",
+          "end": null,
+          "at": null,
+          "profile": null,
+          "action": {"main_power": false},
+          "skipUtc": null,
+          "pausedUntil": null
+        }
+      }
+    ]
+  }
+}
+```
+
+Review the file, compute its SHA-256 with `Get-FileHash -Algorithm SHA256`, and run `Manage.cmd cluster-owner definitions-apply PROJECT_URL HOME_UUID PUBLISHABLE_KEY OWNER_EMAIL REVIEWED_FILE SHA256`. An `applied` receipt reports the new cursor. An exact retry returns the same receipt. If the receipt says `conflict`, read the current definitions and review a new file with a new mutation UUID before applying it. Confirm the new revision in the shared configuration on the approved installations.
+
 ### Import initial shared configuration
 
 Use a newly provisioned shadow home and retained backups from one chosen source installation. Choose the closed Climate and Lighting SQLite files from those backups. Use a single dash in place of a component you are leaving out. From the source checkout, create the review file:

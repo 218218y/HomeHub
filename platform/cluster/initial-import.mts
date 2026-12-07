@@ -1,13 +1,9 @@
-import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { lstat } from 'node:fs/promises';
 import { deviceMetadata, isCursor } from './catalog.mts';
 import type { Adapter } from './catalog.mts';
 import { isUuid, projectOrigin } from './control-plane.mts';
 import { definitionChange, document } from './definition-contract.mts';
 import { checkProfileReferences } from './definition-replica.mts';
-
-const fileLimit = 768 * 1024;
+import { reviewedJson } from './reviewed-json.mts';
 
 export function initialImport(input: unknown, destination: { origin: string; home: string }) {
   const { format, origin, home, importId, devices: rawDevices, climate, lighting } =
@@ -43,17 +39,7 @@ export function initialImport(input: unknown, destination: { origin: string; hom
 }
 
 export async function reviewedInitialImport(path: string, digest: string, destination: { origin: string; home: string }) {
-  if (!(await lstat(path)).isFile()) throw new Error('Select a regular initial import file');
-  const chunks: Buffer[] = [];
-  let bytes = 0;
-  for await (const chunk of createReadStream(path, { end: fileLimit })) {
-    bytes += chunk.length;
-    if (bytes > fileLimit) throw new Error('Initial import file exceeds its size limit');
-    chunks.push(chunk);
-  }
-  const file = Buffer.concat(chunks);
-  if (createHash('sha256').update(file).digest('hex') !== digest.toLowerCase()) throw new Error('Initial import file changed after review');
-  return initialImport(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(file)), destination);
+  return initialImport(await reviewedJson(path, digest, 'Initial import', 768 * 1024), destination);
 }
 
 export function initialImportReceipt(input: unknown) {

@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { isCursor } from './catalog.mts';
 import type { Adapter } from './catalog.mts';
-import { definitionRecord, document } from './definition-contract.mts';
+import { definitionPage, definitionRecord } from './definition-contract.mts';
 import type { DefinitionChange } from './definition-contract.mts';
 
 export function checkProfileReferences(definitions: DefinitionChange[]) {
@@ -40,15 +40,7 @@ export class DefinitionReplica {
   }
 
   apply(after: number | null, page: unknown) {
-    const { adapter, kind, cursor, items } = document(page, ['adapter', 'kind', 'cursor', 'items']);
-    if (adapter !== this.#adapter || kind !== (after === null ? 'snapshot' : 'delta') || !isCursor(cursor) ||
-        (after !== null && cursor < after) || !Array.isArray(items) || items.length > 1875) throw new Error('Invalid shared definitions page');
-    const records = items.map(item => definitionRecord(this.#adapter, item));
-    if (new Set(records.map(record => record.id)).size !== records.length ||
-        records.some(record => record.revision > cursor || (after === null ? record.value === null : record.revision <= after)) ||
-        (after !== null && cursor > after && !records.some(record => record.revision === cursor))) {
-      throw new Error('Invalid shared definitions revisions');
-    }
+    const { kind, cursor, items: records } = definitionPage(page, this.#adapter, after);
     this.#db.exec('BEGIN IMMEDIATE');
     try {
       if (this.cursor() !== after) throw new Error('Definitions cursor advanced during fetch');
