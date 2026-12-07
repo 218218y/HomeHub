@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { isUuid, jsonObject } from './control-plane.mts';
+import type { ControlPlane } from './control-plane.mts';
 import { document } from './definition-contract.mts';
 import { observationAddress } from './device-observation.mts';
 
@@ -8,6 +9,7 @@ const outcomes = ['notClaimed', 'notAuthorized', 'verified', 'uncertain'] as con
 type Outcome = typeof outcomes[number];
 export type LightingCredentials = { origin: string; home: string; node: string; publishableKey: string; accessToken: string };
 export type LightingTarget = { deviceId: string; vendorRef: string; address: string };
+export type LightingPlan = Parameters<ControlPlane['lightingPowerClaim']>[2];
 
 export async function openLightingWorker(executable: string, signal: AbortSignal) {
   signal.throwIfAborted();
@@ -50,12 +52,12 @@ export async function openLightingWorker(executable: string, signal: AbortSignal
     });
   }
 
-  async function request(target: LightingTarget, credentials: LightingCredentials | null) {
+  async function request(target: LightingTarget, credentials: LightingCredentials | null, plan: LightingPlan | null) {
     if (!isUuid(target.deviceId) || !/^0x[a-f0-9]{1,32}$/.test(target.vendorRef)) {
       throw new Error('Invalid Lighting execution identity');
     }
     const payload = JSON.stringify({ deviceId: target.deviceId, vendorRef: target.vendorRef,
-      address: observationAddress(target.address), credentials });
+      address: observationAddress(target.address), credentials, plan });
     if (Buffer.byteLength(payload) >= 16 * 1024) throw new Error('Lighting worker input exceeded its limit');
     const response = jsonObject(await exchange(payload));
     if (response.state === 'unavailable') throw new Error('Lighting target or coordinator was unavailable');
@@ -73,12 +75,12 @@ export async function openLightingWorker(executable: string, signal: AbortSignal
   return {
     get active() { return active; },
     async inspect(target: LightingTarget) {
-      const { mainPower } = document(await request(target, null), ['mainPower']);
+      const { mainPower } = document(await request(target, null, null), ['mainPower']);
       if (typeof mainPower !== 'boolean') throw new Error('Invalid Lighting worker observation');
       return mainPower;
     },
-    async dispatch(target: LightingTarget, credentials: LightingCredentials) {
-      const { outcome, occurrenceUtc } = document(await request(target, credentials), ['outcome', 'occurrenceUtc']);
+    async dispatch(target: LightingTarget, credentials: LightingCredentials, plan: LightingPlan) {
+      const { outcome, occurrenceUtc } = document(await request(target, credentials, plan), ['outcome', 'occurrenceUtc']);
       if (!outcomes.includes(outcome as Outcome) ||
           (outcome === 'notClaimed' ? occurrenceUtc !== null :
             typeof occurrenceUtc !== 'string' || !Number.isFinite(Date.parse(occurrenceUtc)))) {

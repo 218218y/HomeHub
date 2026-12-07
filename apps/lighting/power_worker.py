@@ -11,15 +11,15 @@ from power_execution import CONNECTION_ERRORS, UUID, PowerProject, matches, obje
 
 
 async def run_request(request):
-    body = object_fields(request, "deviceId", "vendorRef", "address", "credentials")
+    body = object_fields(request, "deviceId", "vendorRef", "address", "credentials", "plan")
     if (not matches(UUID, body["deviceId"], 36) or not matches(lan.DEVICE_ID, body["vendorRef"], 34)
-            or not isinstance(body["address"], str)):
+            or not isinstance(body["address"], str) or (body["credentials"] is None) != (body["plan"] is None)):
         raise ValueError("Invalid Lighting worker request.")
     project = None if body["credentials"] is None else PowerProject.configured(body["credentials"])
     async with verified_power_connection(body["address"], body["vendorRef"], nullcontext()) as (wire, power):
         if project is None:
             return {"mainPower": power}
-        return await project.execute(wire, body["deviceId"], body["vendorRef"])
+        return await project.execute(wire, body["deviceId"], body["vendorRef"], body["plan"])
 
 
 def work(source, write):

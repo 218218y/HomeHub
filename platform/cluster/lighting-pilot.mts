@@ -9,7 +9,8 @@ import { schedulePreview } from './schedule-preview.mts';
 
 type Scope = { format: 1; origin: string; home: string; node: string; deviceId: string;
   vendorRef: string; revision: number; address: string };
-type Plan = { key: string; through: number; due: number[]; settled: Set<number> };
+type Start = { stamp: number; occurrenceUtc: string; power: boolean };
+type Plan = { key: string; through: number; due: Start[]; settled: Set<number> };
 type Outcome = 'disabled' | 'configurationError' | 'waitingForSync' | 'waitingForApproval' |
   'checkingDevice' | 'deviceUnavailable' | 'ready' | 'uncertain';
 const hardware = { open: openLightingWorker, preview: schedulePreview };
@@ -21,20 +22,20 @@ function pilotScope(value: unknown): Scope {
       typeof row.revision !== 'number' || !Number.isSafeInteger(row.revision) || row.revision < 1 ||
       typeof row.address !== 'string') throw new Error('Invalid local Lighting pilot configuration');
   const origin = projectOrigin(row.origin);
-  if (!origin.startsWith('https://')) throw new Error('Lighting pilot requires a hosted coordinator');
+  if (!origin.startsWith('https://')) throw new Error('Lighting pilot requires an HTTPS coordinator');
   return { format: 1, origin, home: row.home, node: row.node, deviceId: row.deviceId,
     vendorRef: row.vendorRef, revision: row.revision, address: observationAddress(row.address) };
 }
 
 export function lightingStarts(operations: unknown[], target: string) {
-  return [...new Set(operations.flatMap(value => {
+  return operations.flatMap((value): Start[] => {
     const row = document(value, ['deviceId', 'occurrenceUtc', 'action', 'dispatchDeadlineUtc', 'startGraceSeconds', 'members']);
     if (row.deviceId !== target || typeof row.occurrenceUtc !== 'string' ||
         !row.action || typeof row.action !== 'object' || Array.isArray(row.action) ||
         Object.keys(row.action).length !== 1 || !('main_power' in row.action) || typeof row.action.main_power !== 'boolean') return [];
     const stamp = Date.parse(row.occurrenceUtc);
-    return Number.isFinite(stamp) ? [stamp] : [];
-  }))].sort((left, right) => left - right);
+    return Number.isFinite(stamp) ? [{ stamp, occurrenceUtc: row.occurrenceUtc, power: row.action.main_power }] : [];
+  }).sort((left, right) => left.stamp - right.stamp);
 }
 
 export class LightingPilot {
@@ -181,11 +182,15 @@ export class LightingPilot {
       if (!current || current.plan.catalog.cursor !== context.plan.catalog.cursor ||
           current.plan.definitions.cursor !== context.plan.definitions.cursor || this.#closing) return;
       const wallNow = Date.now();
-      const stamp = this.#plan.due.find(start => wallNow >= start && wallNow - start < 12000 && !this.#plan?.settled.has(start));
-      if (stamp === undefined || performance.now() >= this.#checkAfter) return;
-      const { outcome, occurrenceUtc } = await this.#worker.dispatch(scope, current.credentials);
+      const settled = this.#plan.settled;
+      const start = this.#plan.due.find(({ stamp }) => wallNow >= stamp && wallNow - stamp < 12000 && !settled.has(stamp));
+      if (!start || performance.now() >= this.#checkAfter) return;
+      const { outcome, occurrenceUtc } = await this.#worker.dispatch(scope, current.credentials, {
+        occurrenceUtc: start.occurrenceUtc, power: start.power,
+        deviceRevision: scope.revision, definitionRevision: current.plan.definitions.cursor,
+      });
       if ((outcome === 'verified' || outcome === 'uncertain') && occurrenceUtc) {
-        this.#plan.settled.add(Date.parse(occurrenceUtc));
+        settled.add(start.stamp);
         this.#lastResult = { occurrenceUtc, outcome };
       }
       if (outcome === 'uncertain') {

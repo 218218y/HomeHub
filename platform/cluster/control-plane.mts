@@ -1,6 +1,7 @@
 import type { Adapter, CatalogMutation } from './catalog.mts';
 import type { DefinitionMutation } from './definition-contract.mts';
 import type { initialImport } from './initial-import.mts';
+import { localAuthorityHost, projectRequest } from './project-transport.mts';
 
 export const protocol = 1;
 
@@ -12,7 +13,8 @@ export function projectOrigin(value: unknown): string {
   if (typeof value !== 'string') throw new Error('Invalid cluster project URL');
   const url = URL.parse(value);
   if (url && value === url.origin && (
-    (url.protocol === 'https:' && url.port === '' && /^[a-z0-9]{20}\.supabase\.co$/.test(url.hostname)) ||
+    (url.protocol === 'https:' && url.port === '' &&
+      (/^[a-z0-9]{20}\.supabase\.co$/.test(url.hostname) || localAuthorityHost.test(url.hostname))) ||
     (url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port !== '')
   )) return url.origin;
   throw new Error('Invalid cluster project URL');
@@ -83,8 +85,8 @@ export class ControlPlane {
   }
 
   async #rpc(name: string, parameters: Record<string, unknown>, expectJson = false, limit?: number): Promise<unknown> {
-    const response = await fetch(`${this.origin}/rest/v1/rpc/homehub_${name}`, {
-      method: 'POST', headers: this.#headers, redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
+    const response = await projectRequest(this.origin, `/rest/v1/rpc/homehub_${name}`, {
+      method: 'POST', headers: this.#headers,
       body: JSON.stringify({ p_home: this.home, p_protocol: protocol, ...parameters }),
     });
     if (response.ok && expectJson) return boundedJson(response, limit);
@@ -164,13 +166,17 @@ export class ControlPlane {
     await this.#rpc('lighting_power_binding', { p_node: nodeId, p_device: deviceId, p_revision: revision });
   }
 
-  lightingPowerClaim(nodeId: string, deviceId: string) {
-    return this.#rpc('lighting_power_claim', { p_node: nodeId, p_device: deviceId, p_version: 1 }, true);
+  lightingPowerClaim(nodeId: string, deviceId: string, plan: {
+    occurrenceUtc: string; deviceRevision: number; definitionRevision: number; power: boolean;
+  }) {
+    return this.#rpc('lighting_power_plan_claim', { p_node: nodeId, p_device: deviceId, p_version: 2,
+      p_occurrence: plan.occurrenceUtc, p_device_revision: plan.deviceRevision,
+      p_definition_revision: plan.definitionRevision, p_power: plan.power }, true);
   }
 
   async lightingPowerReadiness(nodeId: string, deviceId: string, revision: number) {
-    const ready = await this.#rpc('lighting_power_readiness', {
-      p_node: nodeId, p_device: deviceId, p_revision: revision, p_version: 1,
+    const ready = await this.#rpc('lighting_power_plan_readiness', {
+      p_node: nodeId, p_device: deviceId, p_revision: revision, p_version: 2,
     }, true);
     if (ready !== 'ready' && ready !== 'unapproved' && ready !== 'uncertain') throw new Error('Invalid Lighting readiness');
     return ready;

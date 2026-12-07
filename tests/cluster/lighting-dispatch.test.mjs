@@ -5,15 +5,17 @@ import { dispatchLightingPower } from '../../platform/cluster/lighting-dispatch.
 
 const node = randomUUID();
 const device = randomUUID();
-const claim = { id: randomUUID(), token: randomUUID(), power: true, vendorRef: '0x23' };
+const plan = { occurrenceUtc: '2026-12-07T02:00:00.000000Z', power: true, deviceRevision: 3, definitionRevision: 7 };
+const claim = { id: randomUUID(), token: randomUUID(), power: plan.power, vendorRef: '0x23', occurrenceUtc: plan.occurrenceUtc };
 
 function fixture(begin = async () => ({ budgetMs: 1000 })) {
   const receipts = [];
   let writes = 0;
   const api = {
-    async lightingPowerClaim(nodeId, deviceId) {
+    async lightingPowerClaim(nodeId, deviceId, candidate) {
       assert.equal(nodeId, node);
       assert.equal(deviceId, device);
+      assert.deepEqual(candidate, plan);
       return claim;
     },
     lightingPowerBegin: begin,
@@ -37,23 +39,23 @@ function fixture(begin = async () => ({ budgetMs: 1000 })) {
 
 test('lighting dispatch consumes its short authorization once and confirms readback', async () => {
   const { api, target, receipts, writes } = fixture();
-  assert.equal(await dispatchLightingPower(api, node, device, target), 'verified');
+  assert.equal(await dispatchLightingPower(api, node, device, target, plan), 'verified');
   assert.deepEqual(receipts, [true]);
   assert.equal(writes(), 1);
-  await assert.rejects(dispatchLightingPower(api, node, device, { ...target, vendorRef: '0x24' }), /dispatch claim/);
+  await assert.rejects(dispatchLightingPower(api, node, device, { ...target, vendorRef: '0x24' }, plan), /dispatch claim/);
   assert.equal(writes(), 1);
 });
 
 test('lighting dispatch never sends after a lost or stale begin response', async t => {
   const lost = fixture(async () => { throw new Error('Response lost after commit'); });
-  assert.equal(await dispatchLightingPower(lost.api, node, device, lost.target), 'uncertain');
+  assert.equal(await dispatchLightingPower(lost.api, node, device, lost.target, plan), 'uncertain');
   assert.equal(lost.writes(), 0);
   assert.deepEqual(lost.receipts, []);
 
   let wall = Date.now();
   t.mock.method(Date, 'now', () => wall);
   const stale = fixture(async () => { wall += 101; return { budgetMs: 100 }; });
-  assert.equal(await dispatchLightingPower(stale.api, node, device, stale.target), 'uncertain');
+  assert.equal(await dispatchLightingPower(stale.api, node, device, stale.target, plan), 'uncertain');
   assert.equal(stale.writes(), 0);
   assert.deepEqual(stale.receipts, [null]);
 });
@@ -64,7 +66,7 @@ test('lighting acknowledgment loss records uncertainty without repeating the dev
     await target.setPower(power, consume);
     throw new Error('Readback unavailable');
   } };
-  assert.equal(await dispatchLightingPower(api, node, device, unreliable), 'uncertain');
+  assert.equal(await dispatchLightingPower(api, node, device, unreliable, plan), 'uncertain');
   assert.equal(writes(), 1);
   assert.deepEqual(receipts, [null]);
 });

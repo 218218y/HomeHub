@@ -1,4 +1,4 @@
-"""Execute one cloud-authorized main power occurrence on a verified connection."""
+"""Execute one coordinator-authorized main power occurrence on a verified connection."""
 
 import asyncio
 import base64
@@ -6,6 +6,7 @@ import http.client
 import json
 import re
 import time
+from datetime import datetime
 from urllib.parse import urlsplit
 
 
@@ -13,6 +14,7 @@ UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 TOKEN = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){2}")
 PUBLISHABLE_KEY = re.compile(r"sb_publishable_[A-Za-z0-9_-]+")
 PROJECT = re.compile(r"[a-z0-9]{20}\.supabase\.co")
+LOCAL_AUTHORITY = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.home\.arpa")
 UTC = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z")
 CONNECTION_ERRORS = (OSError, ValueError, http.client.HTTPException)
 
@@ -49,10 +51,11 @@ class PowerProject:
     def configured(cls, value):
         config = object_fields(value, "origin", "home", "node", "publishableKey", "accessToken")
         origin = config["origin"]
-        if not isinstance(origin, str) or len(origin) > 64:
+        if not isinstance(origin, str) or len(origin) > 81:
             raise ValueError("Invalid Lighting coordination project.")
         url = urlsplit(origin)
-        if not url.hostname or not PROJECT.fullmatch(url.hostname) or origin != f"https://{url.hostname}":
+        if (not url.hostname or origin != f"https://{url.hostname}"
+                or not (PROJECT.fullmatch(url.hostname) or LOCAL_AUTHORITY.fullmatch(url.hostname))):
             raise ValueError("Invalid Lighting coordination project.")
         if (not all(matches(UUID, config[key], 36) for key in ("home", "node"))
                 or not (matches(PUBLISHABLE_KEY, config["publishableKey"], 4096)
@@ -77,16 +80,27 @@ class PowerProject:
         finally:
             connection.close()
 
-    async def execute(self, wire, device, vendor_ref):
+    async def execute(self, wire, device, vendor_ref, plan):
         if not matches(UUID, device, 36):
             raise ValueError("Invalid Lighting catalog device.")
-        claim = await asyncio.to_thread(self._post, "pilot_claim", {"p_device": device})
+        plan = object_fields(plan, "occurrenceUtc", "deviceRevision", "definitionRevision", "power")
+        occurrence = plan["occurrenceUtc"]
+        if (not matches(UTC, occurrence, 27) or type(plan["power"]) is not bool
+                or not all(type(plan[name]) is int and 1 <= plan[name] <= 9007199254740991
+                           for name in ("deviceRevision", "definitionRevision"))):
+            raise ValueError("Invalid Lighting execution plan.")
+        due = datetime.fromisoformat(occurrence)
+        claim = await asyncio.to_thread(self._post, "plan_claim", {
+            "p_version": 2, "p_device": device, "p_occurrence": occurrence, "p_device_revision": plan["deviceRevision"],
+            "p_definition_revision": plan["definitionRevision"], "p_power": plan["power"],
+        })
         if claim is None:
             return {"outcome": "notClaimed", "occurrenceUtc": None}
         claim = object_fields(claim, "id", "token", "vendorRef", "power", "occurrenceUtc")
         if (not all(matches(UUID, claim[key], 36) for key in ("id", "token"))
-                or claim["vendorRef"] != vendor_ref or type(claim["power"]) is not bool
-                or not matches(UTC, claim["occurrenceUtc"], 27)):
+                or claim["vendorRef"] != vendor_ref or claim["power"] is not plan["power"]
+                or not matches(UTC, claim["occurrenceUtc"], 27)
+                or datetime.fromisoformat(claim["occurrenceUtc"]) != due):
             raise ValueError("Invalid Lighting dispatch claim.")
         uncertain = {"outcome": "uncertain", "occurrenceUtc": claim["occurrenceUtc"]}
 

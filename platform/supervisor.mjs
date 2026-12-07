@@ -39,7 +39,7 @@ const registry = await loadRegistry();
 const ids = Object.keys(registry.apps);
 const agent = new ShadowAgent(stateDir, install);
 const lightingPilot = new LightingPilot(join(stateDir, 'cluster-lighting-pilot.json'), agent,
-  () => clusterComponent('lighting', 'clusterPowerWorker', 2));
+  () => clusterComponent('lighting', 'clusterPowerWorker', 3));
 const platformBuildId = basename(runtime);
 let trial = process.env.HOMEHUB_PLATFORM_TRIAL === platformBuildId;
 const trialChecks = new Map();
