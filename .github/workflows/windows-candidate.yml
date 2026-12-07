@@ -21,6 +21,8 @@ on:
       - 'windows/*.cs'
       - 'apps/*/web/**'
       - 'apps/climate/frontend/**'
+      - 'apps/lighting/*.py'
+      - 'apps/lighting/windows/**'
       - 'apps/dreame/apps/web/**'
       - 'apps/camera/catalog-html.mjs'
       - 'apps/camera/camera-catalog.mjs'

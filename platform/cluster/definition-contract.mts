@@ -147,3 +147,16 @@ export function definitionRecord(adapter: Adapter, input: unknown): DefinitionRe
   if (!isCursor(revision) || revision === 0) throw new Error('Invalid shared definition revision');
   return { ...definitionChange(adapter, change), revision };
 }
+
+export function definitionPage(value: unknown, expectedAdapter: Adapter, after: number | null) {
+  const { adapter, kind, cursor, items } = document(value, ['adapter', 'kind', 'cursor', 'items']);
+  if (adapter !== expectedAdapter || kind !== (after === null ? 'snapshot' : 'delta') || !isCursor(cursor) ||
+      (after !== null && cursor < after) || !Array.isArray(items) || items.length > 1875) throw new Error('Invalid shared definitions page');
+  const records = items.map(item => definitionRecord(expectedAdapter, item));
+  if (new Set(records.map(record => record.id)).size !== records.length ||
+      records.some(record => record.revision > cursor || (after === null ? record.value === null : record.revision <= after)) ||
+      (after !== null && cursor > after && !records.some(record => record.revision === cursor))) {
+    throw new Error('Invalid shared definitions revisions');
+  }
+  return { adapter: expectedAdapter, kind, cursor, items: records };
+}

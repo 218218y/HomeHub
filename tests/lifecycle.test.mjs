@@ -1130,16 +1130,34 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       if (app.id !== 'hub' && app.desired === 'running') await cli('stop', app.id);
     }
     assert.equal((await cli('cluster-shadow', ...config)).state, 'signInRequired');
+    assert.equal((await cli('cluster-status')).lightingPilot.state, 'disabled');
+    await assert.rejects(cli('cluster-lighting-pilot', 'enable', crypto.randomUUID(), '192.168.0.112'),
+      /Lighting pilot readiness failed/);
     await assert.rejects(cli('start', 'lighting'), /unavailable in shadow mode/);
     await assert.rejects(cli('restore', 'all', '0'.repeat(32)), /unavailable in shadow mode/);
     await assert.rejects(cli('cluster-plan', 'climate'), /Synchronize an approved shadow installation/);
     await assert.rejects(cli('cluster-power-preflight', 'lighting', crypto.randomUUID(), '192.168.0.112'),
       /Synchronize an approved shadow installation/);
     const lighting = await artifact('lighting');
-    assert.equal((await release(lighting, 'lighting')).clusterPowerPreflight, 1);
+    const lightingManifest = await release(lighting, 'lighting');
+    assert.equal(lightingManifest.clusterPowerPreflight, 1);
+    assert.equal(lightingManifest.clusterPowerWorker, 2);
     await assert.rejects(exec(join(lighting, registry.apps.lighting.entry),
       ['--homehub-power-preflight', '0x23', '127.0.0.1'], { cwd: workspace, env, windowsHide: true, timeout: 12000 }),
     /Lighting identity or main channel readback was not verified/);
+    const { openLightingWorker } = await import(pathToFileURL(join(runtime, 'cluster', 'lighting-wire.mts')));
+    const lightingEntry = join(lighting, registry.apps.lighting.entry);
+    const worker = await openLightingWorker(lightingEntry, AbortSignal.timeout(45000));
+    try {
+      assert.equal(worker.active, true);
+      await assert.rejects(openLightingWorker(lightingEntry, AbortSignal.timeout(15000)), /Lighting worker was unavailable/);
+      await assert.rejects(worker.dispatch({ deviceId: crypto.randomUUID(), vendorRef: '0x23', address: '192.168.0.112' }, {
+        origin: config[0], home: config[1], node: crypto.randomUUID(), publishableKey: config[2], accessToken: 'invalid',
+      }), /Lighting target or coordinator was unavailable/);
+      assert.equal(worker.active, true);
+    } finally { await worker.close(); }
+    const replacement = await openLightingWorker(lightingEntry, AbortSignal.timeout(15000));
+    await replacement.close();
     const { schedulePreview } = await import(pathToFileURL(join(runtime, 'cluster', 'schedule-preview.mts')));
     for (const adapter of ['climate', 'lighting']) {
       const bundle = await artifact(adapter);

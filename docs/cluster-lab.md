@@ -15,9 +15,21 @@ On a synced shadow installation with the matching Climate or Lighting component 
 
 For a Lighting device, `Manage.cmd cluster-power-preflight lighting CATALOG_DEVICE_UUID PRIVATE_IPV4` verifies discovery and the main power state on one TCP connection while holding the local Lighting hardware exclusion. The command opens a read-only preflight from the installed, verified adapter and issues no power change.
 
+### Lighting pilot permissions and ambiguous outcomes
+
+For an approved test device, the owner can use `Manage.cmd cluster-owner lighting-bind PROJECT_URL HOME_UUID PUBLISHABLE_KEY OWNER_EMAIL NODE_UUID CATALOG_DEVICE_UUID CATALOG_REVISION`. Use the device and revision reported by that node's power preflight. `lighting-unbind` takes the same arguments through the catalog device UUID. A binding applies to one approved installation and one catalog revision.
+
+After an ambiguous write, `Manage.cmd cluster-owner lighting-review-queue PROJECT_URL HOME_UUID PUBLISHABLE_KEY OWNER_EMAIL` lists occurrences once their receipt window has closed. Verify the lamp's current main power through a fresh preflight on an approved node or inspect the lamp directly. Record the observed state with `Manage.cmd cluster-owner lighting-review PROJECT_URL HOME_UUID PUBLISHABLE_KEY OWNER_EMAIL EXECUTION_UUID on` or use `off`. The ledger retains the original receipt, the owner's observed state and when the owner reviewed it. Review allows subsequent occurrences and keeps the original occurrence closed to further dispatch.
+
 Run `Manage.cmd cluster-plan climate` or `Manage.cmd cluster-plan lighting` to preview the next 48 hours using the installed component's scheduling rules and the recently synchronized revisions. You can pass a start and end in UTC ISO format, such as `2026-12-06T18:50:00Z 2026-12-06T19:10:00Z`. Read the `conflicts`, `occurrences` and `operations` against the returned catalog and definition revisions. The preview performs no hardware I/O. If the snapshot changes during planning, run the preview again. Shorten the window if the resulting plan is too large.
 
-The installed pilot uses manual Auth account and household provisioning. Component controls and hardware execution require subsequent integration. For running the agent before login, use the existing `Manage.cmd server-startup on` under the Windows identity that enrolled the node. Verify startup off the test PC after reboot. [Windows startup procedure](operations.md)
+The installed pilot uses manual Auth account and household provisioning. For running the agent before login, use the existing `Manage.cmd server-startup on` under the Windows identity that enrolled the node. Verify startup off the test PC after reboot. [Windows startup procedure](operations.md)
+
+### Schedule a single test lamp from approved installations
+
+Use an approved test window, a noncritical Yeelight lamp and the isolated project with the Lighting pilot migrations. Stop every independent Lighting runtime that can reach that lamp, including standalone and DEV instances on other computers. On each approved test installation, run a power preflight and have the owner bind its device and catalog revision. Then run `Manage.cmd cluster-lighting-pilot enable CATALOG_DEVICE_UUID PRIVATE_IPV4` on each selected installation. The address stays on that computer. The worker keeps the local hardware lock while active and verifies identity anew before it asks the coordinator to claim an occurrence.
+
+Check `Manage.cmd cluster-status` for `lightingPilot.writeReady`. Start with an enabled schedule whose entire action is main power on or off. Exercise it with one approved installation running at a time and then with all three running. Compare the device state with `lightingPilot.lastResult` on the installation that dispatched the occurrence and the corresponding row in the sandbox ledger. Remove local activation with `Manage.cmd cluster-lighting-pilot disable`. To withdraw server permission, use the owner's unbind command or revoke the installation. Investigate an uncertain result through the owner review procedure before scheduling another action on that device.
 
 The Platform records the project and home as enrollment data in both the installed code directory and the retained data directory. If the network configuration is missing or conflicts with that enrollment, HomeHub stays in shadow mode and reports a configuration error. Recover a matching configuration from the original installation, or contact the household owner before re-enrolling. An older Platform package without the enrollment guard is blocked on an enrolled installation.
 
@@ -36,6 +48,45 @@ Enter the owner password at the prompt. In your authenticator app, add a time-ba
 ```
 
 Enter the password and the current six-digit code. Once the command reports `verified`, a fresh code can authorize pairing and import. If enrollment was interrupted before the key was saved in the authenticator, run `cancel-mfa` with the same arguments as `verify-mfa` and enroll again. The setup commands accept one pending authenticator at a time and leave active factors intact. [Supabase TOTP authentication](https://supabase.com/docs/guides/auth/auth-mfa/totp)
+
+### Review and apply a shared definition edit
+
+Use `Manage.cmd cluster-owner definitions-view PROJECT_URL HOME_UUID PUBLISHABLE_KEY OWNER_EMAIL lighting` to read the Lighting definitions and their current `cursor`. Use `climate` for Climate. Prepare a UTF-8 JSON change file with the same `origin` and `home`, and use that cursor as the expected revision. For an update, copy the complete `value` from the snapshot and edit the needed fields. Reuse the existing record UUID and kind. Use a new record UUID when adding a definition. Use `null` as the value only for an intentional deletion.
+
+```json
+{
+  "format": 1,
+  "origin": "https://PROJECT_REF.supabase.co",
+  "home": "HOME_UUID",
+  "mutation": {
+    "adapter": "lighting",
+    "mutationId": "NEW_MUTATION_UUID",
+    "expectedRevision": 3,
+    "changes": [
+      {
+        "id": "RECORD_UUID",
+        "kind": "schedule",
+        "value": {
+          "name": "Pilot lamp evening schedule",
+          "enabled": false,
+          "devices": ["CATALOG_DEVICE_UUID"],
+          "cadence": "weekly",
+          "days": [0, 1, 2, 3, 4, 5, 6],
+          "time": "21:00",
+          "end": null,
+          "at": null,
+          "profile": null,
+          "action": {"main_power": false},
+          "skipUtc": null,
+          "pausedUntil": null
+        }
+      }
+    ]
+  }
+}
+```
+
+Review the file, compute its SHA-256 with `Get-FileHash -Algorithm SHA256`, and run `Manage.cmd cluster-owner definitions-apply PROJECT_URL HOME_UUID PUBLISHABLE_KEY OWNER_EMAIL REVIEWED_FILE SHA256`. An `applied` receipt reports the new cursor. An exact retry returns the same receipt. If the receipt says `conflict`, read the current definitions and review a new file with a new mutation UUID before applying it. Confirm the new revision in the shared configuration on the approved installations.
 
 ### Import initial shared configuration
 

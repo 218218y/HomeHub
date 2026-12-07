@@ -13,11 +13,13 @@ if ($Operation -eq 'cluster-owner') {
     $action = $Arguments[0]
     $expected = switch ($action) {
         'list' { 5 } 'revoke' { 6 } 'approve' { 7 } 'import' { 7 }
+        'definitions-view' { 6 } 'definitions-apply' { 7 }
         'enroll-mfa' { 5 } 'verify-mfa' { 6 } 'cancel-mfa' { 6 }
+        'lighting-review-queue' { 5 } 'lighting-review' { 7 } 'lighting-bind' { 8 } 'lighting-unbind' { 7 }
         default { 0 }
     }
     if (!$expected -or @($Arguments).Count -ne $expected) {
-        throw 'Use cluster-owner list, approve, revoke, import, enroll-mfa, verify-mfa, or cancel-mfa with the required arguments. See the cluster pilot guide.'
+        throw 'Invalid cluster-owner command or arguments. See the cluster pilot guide.'
     }
     $secrets = @()
     try {
@@ -29,7 +31,7 @@ if ($Operation -eq 'cluster-owner') {
     return
 }
 
-if ($Operation -in 'cluster-shadow','cluster-pair','cluster-status','cluster-sign-out','cluster-observe','cluster-plan','cluster-power-preflight') {
+if ($Operation -in 'cluster-shadow','cluster-pair','cluster-status','cluster-sign-out','cluster-observe','cluster-plan','cluster-power-preflight','cluster-lighting-pilot') {
     if ($Operation -eq 'cluster-pair') {
         if (@($Arguments).Count -ne 1) { throw 'Use cluster-pair EMAIL.' }
         $secret = Read-Host 'Supabase node password' -AsSecureString
@@ -80,9 +82,7 @@ if ($Operation -eq 'server-startup') {
     if ($Arguments -eq 'on') { EnableHomeHubBootStartup; return }
     if ($Arguments -eq 'personal') { EnableHomeHubStartup -ReplaceBoot; return }
     if ($Arguments -ne 'status') { throw 'Use server-startup status, on, or personal.' }
-    $task = GetHomeHubStartupTask
-    $mode = if (!$task -or $task.State -eq 'Disabled') { 'disabled' } elseif ([string]$task.Principal.LogonType -eq 'Password') { 'boot' } else { 'personal' }
-    @{ mode = $mode; state = if ($task) { [string]$task.State } else { 'Missing' } } | ConvertTo-Json -Compress
+    GetHomeHubStartupAssessment (GetHomeHubStartupTask) | ConvertTo-Json -Compress
     return
 }
 if ($Operation -eq 'camera-network') { EnableHomeHubCameraNetwork; return }

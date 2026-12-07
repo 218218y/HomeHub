@@ -15,6 +15,8 @@ test('the owner command uses a disposable AAL2 session and never makes an approv
   const proof = { node: randomUUID(), publicKey: '01'.repeat(32), code: randomUUID() };
   const importId = randomUUID();
   const devices = [{ id: randomUUID(), value: { adapter: 'climate', vendorRef: '112233445566', name: 'Test AC', room: '' } }];
+  const mutation = { adapter: 'climate', mutationId: randomUUID(), expectedRevision: 0,
+    changes: [{ id: randomUUID(), kind: 'group', value: { name: 'Test', actions: { [devices[0].id]: { power: 1 } } } }] };
   const jwt = aal => 'fixture.' + Buffer.from(JSON.stringify({ role: 'authenticated', sub: actor, aal })).toString('base64url') + '.signature';
   const routes = [];
   const failures = [];
@@ -47,6 +49,15 @@ test('the owner command uses a disposable AAL2 session and never makes an approv
           assert.equal(req.headers.authorization, `Bearer ${jwt('aal2')}`);
           assert.deepEqual(body, { p_home: home, p_protocol: 1, p_import: importId, p_devices: devices, p_climate: [], p_lighting: [] });
           return send({ catalog: 1, climate: 0, lighting: 0 });
+        case '/rest/v1/rpc/homehub_definitions_read':
+          assert.equal(req.headers.authorization, `Bearer ${jwt('aal2')}`);
+          assert.deepEqual(body, { p_home: home, p_protocol: 1, p_adapter: 'climate', p_after: null });
+          return send({ adapter: 'climate', kind: 'snapshot', cursor: 0, items: [] });
+        case '/rest/v1/rpc/homehub_definitions_mutate':
+          assert.equal(req.headers.authorization, `Bearer ${jwt('aal2')}`);
+          assert.deepEqual(body, { p_home: home, p_protocol: 1, p_adapter: mutation.adapter, p_mutation: mutation.mutationId,
+            p_expected: mutation.expectedRevision, p_changes: mutation.changes });
+          return send({ status: 'applied', cursor: 1 });
         case '/auth/v1/logout?scope=local':
           assert.equal(req.headers.authorization, `Bearer ${jwt(grant ? 'aal2' : 'aal1')}`);
           return res.writeHead(204).end();
@@ -75,5 +86,18 @@ test('the owner command uses a disposable AAL2 session and never makes an approv
   await writeFile(file, reviewed + ' ');
   await assert.rejects(manageOwner(importer, ['pass', '987654']), /changed after review/);
   assert.equal(routes.length, requests);
+  assert.equal((await manageOwner(['definitions-view', ...args.slice(1, 5), 'climate'], ['pass', '987654'])).cursor, 0);
+  const edit = join(folder, 'reviewed-edit.json');
+  const edited = JSON.stringify({ format: 1, origin: args[1], home, mutation });
+  await writeFile(edit, edited);
+  const editDigest = createHash('sha256').update(edited).digest('hex');
+  const command = ['definitions-apply', ...args.slice(1, 5), edit, editDigest];
+  assert.deepEqual(await manageOwner(command, ['pass', '987654']), { status: 'applied', cursor: 1 });
+  assert.equal(routes.at(-1), '/auth/v1/logout?scope=local');
+  const total = routes.length;
+  const wrongHome = [...command];
+  wrongHome[2] = randomUUID();
+  await assert.rejects(manageOwner(wrongHome, ['pass', '987654']), /different home or project/);
+  assert.equal(routes.length, total);
   assert.deepEqual(failures, []);
 });

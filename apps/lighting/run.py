@@ -160,6 +160,16 @@ def main():
         from cluster_plan import plan, plan_from_stdin
 
         raise SystemExit(plan_from_stdin(plan))
+    if sys.argv[1:] == ["--homehub-power-worker"]:
+        from power_worker import work
+
+        if sys.stdin.isatty():
+            raise SystemExit("Lighting worker requires an isolated coordinator pipe.")
+        try:
+            work(sys.stdin.buffer, lambda message: print(json.dumps(message), flush=True))
+        except (OSError, ValueError):
+            raise SystemExit("Lighting worker was unavailable.") from None
+        return
     if "--service" in sys.argv:
         from windows_service import dispatch
         dispatch(create_app, PORT)

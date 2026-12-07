@@ -49,5 +49,7 @@ export async function schedulePreview(executable: string, input: PlanInput) {
   if (plan.adapter !== input.definitions.adapter || plan.definitionCursor !== input.definitions.cursor ||
       plan.catalogCursor !== input.catalog.cursor || !Array.isArray(plan.conflicts) ||
       !Array.isArray(plan.occurrences) || !Array.isArray(plan.operations)) throw new Error('Invalid installed schedule plan');
-  return { ...plan, afterUtc: input.afterUtc, throughUtc: input.throughUtc, writeReady: false };
+  return { adapter: plan.adapter, catalogCursor: plan.catalogCursor, definitionCursor: plan.definitionCursor,
+    conflicts: plan.conflicts, occurrences: plan.occurrences, operations: plan.operations,
+    afterUtc: input.afterUtc, throughUtc: input.throughUtc, writeReady: false };
 }
