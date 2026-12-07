@@ -177,6 +177,13 @@ async def probe(address, device=None):
     return info
 
 
+def require_discovered_device(devices, address, expected_id):
+    device = devices.get(expected_id)
+    if len(devices) != 1 or device is None or device.ip != address:
+        raise ValueError("The requested Yeelight identity was not uniquely confirmed at the supplied address.")
+    return device
+
+
 async def diagnose(address=None, *, expected_id=None):
     if expected_id is not None:
         expected_id = expected_id.lower()
@@ -186,9 +193,7 @@ async def diagnose(address=None, *, expected_id=None):
     devices, interface_count, working_interfaces = await discover(address)
     found = list(devices.values())
     if expected_id is not None:
-        device = devices.get(expected_id)
-        if len(devices) != 1 or device is None or device.ip != address:
-            raise ValueError("The requested Yeelight identity was not uniquely confirmed at the supplied address.")
+        device = require_discovered_device(devices, address, expected_id)
         checked = [await probe(device.ip, device)]
         if checked[0]["lan"] != "verified":
             raise OSError("The expected Yeelight responded to discovery but did not return a verified state.")

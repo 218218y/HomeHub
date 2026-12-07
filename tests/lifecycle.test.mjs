@@ -1133,6 +1133,13 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     await assert.rejects(cli('start', 'lighting'), /unavailable in shadow mode/);
     await assert.rejects(cli('restore', 'all', '0'.repeat(32)), /unavailable in shadow mode/);
     await assert.rejects(cli('cluster-plan', 'climate'), /Synchronize an approved shadow installation/);
+    await assert.rejects(cli('cluster-power-preflight', 'lighting', crypto.randomUUID(), '192.168.0.112'),
+      /Synchronize an approved shadow installation/);
+    const lighting = await artifact('lighting');
+    assert.equal((await release(lighting, 'lighting')).clusterPowerPreflight, 1);
+    await assert.rejects(exec(join(lighting, registry.apps.lighting.entry),
+      ['--homehub-power-preflight', '0x23', '127.0.0.1'], { cwd: workspace, env, windowsHide: true, timeout: 12000 }),
+    /Lighting identity or main channel readback was not verified/);
     const { schedulePreview } = await import(pathToFileURL(join(runtime, 'cluster', 'schedule-preview.mts')));
     for (const adapter of ['climate', 'lighting']) {
       const bundle = await artifact(adapter);

@@ -21,6 +21,7 @@ await seal(target, {
   commit: current.commit, dirty: current.dirty, verification,
   ...(id === 'platform' && { platformActivation: 1, offlineComponentTrial: 1, encryptedBackups: 1, clusterShadow: 1, clusterEnrollmentGuard: 1 }),
   ...(['climate', 'lighting'].includes(id) && { clusterObservation: 1, clusterSchedulePreview: 1 }),
+  ...(id === 'lighting' && { clusterPowerPreflight: 1 }),
   ...(id === 'camera' && { go2rtcVersion: registry.go2rtc.version }),
   ...(id !== 'platform' && { offlinePreflight: 1, gracefulStop: 1, dataSchema }),
   ...(registry.apps[id]?.gateway === true && { gatewayPath: 1 }),
