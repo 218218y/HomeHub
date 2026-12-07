@@ -39,7 +39,9 @@ export class NodeAuth {
       throw new Error('Supabase Auth is unavailable');
     }
     if (path.startsWith('/logout?') || method === 'DELETE') { await response.body?.cancel(); return null; }
-    return boundedJson(response, 65536);
+    // Supabase embeds an SVG QR code in the enrollment response even when the
+    // caller uses the manual setup key. Keep the larger limit local to that endpoint.
+    return boundedJson(response, path === '/factors' && method === 'POST' ? 1024 * 1024 : 65536);
   }
 
   async #issue(grant: 'password' | 'refresh_token', credentials: Record<string, string>): Promise<Session> {
