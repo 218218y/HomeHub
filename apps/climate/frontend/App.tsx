@@ -284,7 +284,10 @@ export function App() {
         {theme === 'dark' ? <Sun size={20} /> : <Moon size={19} />}</button></div>
     </div></header>
     <main className="shell main" ref={main} tabIndex={-1} aria-label={pages[page]}>
-      {page === 'devices' && <>
+      {page === 'devices' && !snapshot && <section className="device-loading" aria-label="מזגנים" role="status">
+        <Snowflake size={32} aria-hidden="true" /><strong>{connectionFailed ? 'לא ניתן לקרוא את רשימת המזגנים' : 'טוען את רשימת המזגנים…'}</strong>
+      </section>}
+      {page === 'devices' && snapshot && <>
         <section className="device-section" aria-label="מזגנים">
           <fieldset className="toolbar device-toolbar" disabled={!snapshot || data.devices.length === 0}>
             <legend className="visually-hidden">סינון ותצוגת מזגנים</legend>
@@ -301,9 +304,7 @@ export function App() {
                 <button className="with-tooltip" disabled={!connected} aria-label="תצוגת רשימה" aria-pressed={data.display.layout === 'list'} onClick={() => changeDisplay({ layout: 'list' })}><List size={19} /></button></div>
             </div>
           </fieldset>
-          {!visible.length ? <div className="empty"><Snowflake size={32} /><strong>{!snapshot
-            ? connectionFailed ? 'לא ניתן לקרוא את רשימת המזגנים' : 'טוען את רשימת המזגנים…'
-            : data.devices.length ? 'אין מזגנים שתואמים לסינון' : 'המזגנים יופיעו כאן לאחר הגילוי'}</strong>
+          {!visible.length ? <div className="empty"><Snowflake size={32} /><strong>{data.devices.length ? 'אין מזגנים שתואמים לסינון' : 'המזגנים יופיעו כאן לאחר הגילוי'}</strong>
             {snapshot && !data.devices.length && <button className="secondary" onClick={() => navigate('settings')}>הוספה לפי כתובת IP</button>}</div> :
             <div ref={deviceGrid} className={`device-grid ${data.display.layout}`} data-size={data.display.size}>{orderedCards.map(d => <DeviceCard key={d.id} device={d} list={data.display.layout === 'list'}
               connected={connected} pending={pending.includes(d.id)} control={action => void command(d.id, action)}

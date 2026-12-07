@@ -31,12 +31,21 @@ test('Climate cards show live operating states and step the reported setpoint', 
   const display = { theme: 'light', layout: 'cards', size: 'normal', sort: 'manual', order: [], network: null };
   const overview = { devices: [cool, heat, off, offline, fan, unknown], display, schedules: [], groups: [],
     discovery: null, health: null, history: [] };
+  // Hold both initial data paths to expose the loading-to-inventory transition.
+  const initialInventory = Promise.withResolvers();
+  t.after(() => initialInventory.resolve());
+  await page.addInitScript(() => {
+    window.startupShifts = [];
+    new PerformanceObserver(list => {
+      for (const entry of list.getEntries()) if (!entry.hadRecentInput) window.startupShifts.push(entry.value);
+    }).observe({ type: 'layout-shift', buffered: true });
+  });
   const writes = [];
   const commandReceived = Promise.withResolvers();
   const finishCommand = Promise.withResolvers();
   await page.route('http://climate.test/**', async route => {
     const path = new URL(route.request().url()).pathname;
-    if (path === '/api/overview') return route.fulfill({ json: overview });
+    if (path === '/api/overview') { await initialInventory.promise; return route.fulfill({ json: overview }); }
     if (path === '/api/display' && route.request().method() === 'PUT') {
       Object.assign(display, route.request().postDataJSON());
       return route.fulfill({ json: display });
@@ -62,11 +71,19 @@ test('Climate cards show live operating states and step the reported setpoint', 
   const socketReady = Promise.withResolvers();
   page.once('pageerror', error => socketReady.reject(error));
   await page.routeWebSocket('**/api/events', socket => {
-    socket.send(JSON.stringify(overview));
     socketReady.resolve(socket);
+    void initialInventory.promise.then(() => socket.send(JSON.stringify(overview)));
   });
   await page.goto('http://climate.test/');
   const events = await socketReady.promise;
+  await page.locator('.device-loading').waitFor();
+  assert.equal(await page.locator('.device-section .bulk-actions').count(), 0);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  initialInventory.resolve();
+  await page.locator('.device-grid > .device-card').first().waitFor();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const cls = await page.evaluate(() => window.startupShifts.reduce((sum, value) => sum + value, 0));
+  assert.ok(cls <= 0.05, 'Delayed inventory CLS ' + cls);
   const card = name => page.getByRole('article').filter({ has: page.getByRole('button', { name: new RegExp(`^${name}`) }) });
   const up = name => card(name).getByRole('button', { name: 'העלאת טמפרטורה' });
   const down = name => card(name).getByRole('button', { name: 'הורדת טמפרטורה' });

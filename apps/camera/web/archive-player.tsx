@@ -1,5 +1,5 @@
 function EventPanel({ compact = false }: { compact?: boolean }) {
-  return <details className="archive-person-events" hidden>
+  return <details className="archive-person-events" data-archive-popover={compact ? "" : undefined} hidden>
     <summary aria-label="אירועי אדם ותנועה" title="אירועי אדם ותנועה">{compact ? <svg aria-hidden="true"><use href="/assets/icons.svg#event" /></svg> : 'אירועי אדם ותנועה'}</summary>
     <div className="archive-event-content" popover={compact ? "manual" : undefined}>
       <p className="archive-events-notice" role="status">אפשר לבדוק סימוני אירועים מ־Xiaomi מול ההקלטות בכרטיס.</p>
@@ -8,10 +8,10 @@ function EventPanel({ compact = false }: { compact?: boolean }) {
   </details>;
 }
 
-export function ArchiveRail({ embedded = false }: { embedded?: boolean }) {
+export function ArchiveRail({ embedded = false, review = false }: { embedded?: boolean, review?: boolean }) {
   return <section className="archive-day-rail" aria-label="ציר זמן יומי" hidden>
     <div className="day-rail-header">
-      {!embedded && <><div className="day-rail-dates" role="group" aria-label="ימי הקלטה"></div>
+      {!embedded && <>{review ? <select className="day-rail-dates" aria-label="יום הקלטה בציר" title="בחירת יום הקלטה" dir="ltr" hidden /> : <div className="day-rail-dates" role="group" aria-label="ימי הקלטה"></div>}
       <time className="day-rail-clock" dir="ltr" aria-label="שעת צפייה"></time></>}
       <div className="recording-controls" role="group" aria-label="פקדי ניגון" hidden>
         <button className="icon-button recording-play" type="button" aria-label="נגן"><svg aria-hidden="true"><use href="/assets/icons.svg#play" /></svg></button>
@@ -25,6 +25,7 @@ export function ArchiveRail({ embedded = false }: { embedded?: boolean }) {
         </div>
         <input type="range" className="recording-volume" min="0" max="100" defaultValue="100" aria-label="עוצמת השמע בהקלטה" hidden />
       </div>
+      {review && <EventPanel compact />}
     </div>
     <div className="day-rail-navigation" dir="ltr">
       <button className="icon-button day-rail-person-step day-rail-person-previous" type="button" aria-label="אירוע האדם הקודם" title="אירוע האדם הקודם" hidden disabled><svg aria-hidden="true"><use href="/assets/icons.svg#chevron-left" /></svg></button>
@@ -36,7 +37,7 @@ export function ArchiveRail({ embedded = false }: { embedded?: boolean }) {
       </div>
       <button className="icon-button day-rail-person-step day-rail-person-next" type="button" aria-label="אירוע האדם הבא" title="אירוע האדם הבא" hidden disabled><svg aria-hidden="true"><use href="/assets/icons.svg#chevron-right" /></svg></button>
     </div>
-    {!embedded && <EventPanel />}
+    {!embedded && !review && <EventPanel />}
   </section>;
 }
 
@@ -82,8 +83,8 @@ export function ArchiveTimePreview() {
   return <output className="archive-time-preview" dir="ltr" aria-hidden="true" hidden></output>;
 }
 
-export function ArchiveOverlay({ embedded = false }: { embedded?: boolean }) {
-  return <><div className={embedded ? "archive-overlay camera-archive-dock" : "archive-overlay"}>
+export function ArchiveOverlay({ embedded = false, review = false }: { embedded?: boolean, review?: boolean }) {
+  return <><div className={embedded ? "archive-overlay camera-archive-dock" : review ? "archive-overlay review-archive-dock" : "archive-overlay"}>
     {embedded && <><button type="button" className="camera-archive-alert" hidden />
     <span className="sr-only camera-archive-announcement" role="status" aria-live="polite" />
     <div className="camera-archive-actions">
@@ -94,7 +95,7 @@ export function ArchiveOverlay({ embedded = false }: { embedded?: boolean }) {
       <span className="camera-archive-mode" role="status">חי</span>
       <EventPanel compact />
       <button type="button" className="button archive-gap-next" aria-label="המשך להקלטה הבאה" title="המשך להקלטה הבאה" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#chevron-right" /></svg></button>
-      <details className="camera-archive-information">
+      <details className="camera-archive-information" data-archive-popover>
         <summary className="icon-button" aria-label="פרטי הקלטות ואפשרויות נוספות" title="פרטי הקלטות ואפשרויות נוספות"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg></summary>
         <div className="camera-archive-popover" popover="manual">
           <strong>הקלטות מכרטיס הזיכרון</strong>
@@ -110,7 +111,7 @@ export function ArchiveOverlay({ embedded = false }: { embedded?: boolean }) {
         </div>
       </details>
     </div></>}
-    <ArchiveRail embedded={embedded} />
+    <ArchiveRail embedded={embedded} review={review} />
     {!embedded && <><ExportStrip />
     <div className="archive-media-bar">
       <p className="archive-player-status" role="status"></p>
@@ -131,5 +132,5 @@ export function ArchiveOverlay({ embedded = false }: { embedded?: boolean }) {
 }
 
 export function ArchivePlayer({ review = false }: { review?: boolean }) {
-  return <><ArchiveSurface review={review} /><ArchiveOverlay /></>;
+  return <><ArchiveSurface review={review} /><ArchiveOverlay review={review} /></>;
 }

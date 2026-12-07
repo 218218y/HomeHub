@@ -82,7 +82,7 @@ foreach ($id in $components) {
                 $yamlModule = Get-GoModuleDirectory -WorkingDirectory $cameraBuild -Module 'gopkg.in/yaml.v3'
                 Copy-Item -LiteralPath (Join-Path $yamlModule 'LICENSE') -Destination "$bundle/yaml-LICENSE.txt"
                 Copy-Item -LiteralPath "$root/config/apps.json","$root/scripts/Watch.ps1","$root/shared/licenses/node-LICENSE.txt" -Destination $bundle
-                Copy-Item -LiteralPath "$root/shared/ui/favicon.svg","$root/shared/ui/homehub.webmanifest","$root/shared/ui/homehub-192.png","$root/shared/ui/homehub-512.png","$root/windows/HomeHub.ico" -Destination $bundle
+                Copy-Item -LiteralPath "$root/shared/ui/favicon.svg","$root/shared/ui/homehub.webmanifest","$root/shared/ui/homehub-192.png","$root/shared/ui/homehub-512.png","$root/shared/ui/presentation.js","$root/windows/HomeHub.ico" -Destination $bundle
                 & "$root/windows/Build.ps1" -OutputDirectory $bundle
                 if ($certificate) {
                     foreach ($name in 'HomeHub.exe','HomeHub-Updater.exe','HomeHub-Entry.exe','HomeHub-Job.exe','camera-config.exe') {

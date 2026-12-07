@@ -1,72 +1,154 @@
-// The head loads this as a classic script before application code.
+// The head loads this classic script before application code (including on a cold navigation).
 (() => {
   const root = document.documentElement;
   const app = root.dataset.presentation;
-  const key = {
-    hub: 'camera-hub.theme', camera: 'camera-hub.theme', lighting: 'homehub.theme',
-    switcher: 'switcher-theme', aircare: 'aircare-theme', climate: 'climate.display-theme',
-    dreame: 'dreame.lang',
-  }[app];
+  const hub = app === 'hub' || app === 'portal';
   const climate = app === 'climate';
   const dreame = app === 'dreame';
-  const fallback = dreame ? 'he' : climate ? 'system' : 'dark';
+  const key = {
+    hub: 'camera-hub.theme', portal: 'homehub.portal-theme', camera: 'camera-hub.theme',
+    lighting: 'homehub.theme', switcher: 'switcher-theme', aircare: 'aircare-theme',
+    climate: 'climate.display-theme', dreame: 'dreame.theme',
+  }[app];
+  if (!key) return;
+  const fallback = dreame ? 'light' : climate || app === 'portal' ? 'system' : 'dark';
+  const normalize = value => value === 'light' || value === 'dark' || value === 'system' && (climate || app === 'portal') ? value : fallback;
+  const valid = value => value === 'light' || value === 'dark' || value === 'system' && (climate || app === 'portal');
   const media = matchMedia('(prefers-color-scheme: dark)');
   const meta = document.querySelector('meta[name="theme-color"]');
-  const normalize = value => dreame ? (value === 'en' ? value : 'he') :
-    value === 'light' || value === 'dark' ? value : fallback;
-  const handoff = app === 'camera' && /^#homehub-theme=(light|dark)$/.exec(location.hash);
-  const read = () => {
-    const stored = localStorage.getItem(key);
-    return normalize(handoff && stored !== 'light' && stored !== 'dark' ? handoff[1] : stored);
-  };
+  const port = location.port || (location.protocol === 'https:' ? '443' : '80');
+  const prefix = 'homehub_palette_v1_';
+  const cookieName = prefix + port;
+  const overrideKey = key + '.override.v1';
+  let legacyHandoff = app === 'camera' && /^#homehub-theme=(light|dark)$/.exec(location.hash);
   const listeners = new Set();
-  let preference = fallback;
-  let resolved;
-  let explicitChoice = false;
+  let preference = fallback, resolved, language = 'he', globalChoice, localChoice, volatileChoice, volatileGlobal;
+  let explicitChoice = false, volatileLanguage;
+  let cachedFallback;
 
-  function apply(value) {
+  function get(key) { try { return localStorage.getItem(key); } catch { return null; } }
+  function put(key, value) { try { localStorage.setItem(key, value); return true; } catch { return false; } }
+  function readGlobal() {
+    // Cookies are shared by ports on the same host; localStorage is not. This is only
+    // a non-sensitive presentation preference, scoped to the actual installation's
+    // configured ports (including DEV offsets). A single cookie is the atomic broadcast.
+    try {
+      for (const item of document.cookie.split(';')) {
+        const match = /^homehub_palette_v1_(\d+)=(light|dark)\.([a-f0-9]{32})\.([0-9-]+)$/.exec(item.trim());
+        if (!match) continue;
+        if (hub ? match[1] === port : match[4].split('-').includes(port)) {
+          return { mode: match[2], revision: match[3] };
+        }
+      }
+    } catch { /* Storage restrictions must not stop the UI. */ }
+    return undefined;
+  }
+  function readLocal() {
+    try {
+      const choice = JSON.parse(get(overrideKey));
+      if (choice && valid(choice.mode) && (choice.revision === null || /^[a-f0-9]{32}$/.test(choice.revision))) return choice;
+    } catch { /* Ignore invalid historical preferences. */ }
+    return undefined;
+  }
+  function apply(value, nextLanguage = language) {
     const next = normalize(value);
-    const mode = dreame ? 'light' : next === 'system' ? media.matches ? 'dark' : 'light' : next;
-    const changed = preference !== next || resolved !== mode;
+    const mode = next === 'system' ? media.matches ? 'dark' : 'light' : next;
+    const changed = preference !== next || resolved !== mode || language !== nextLanguage;
     preference = next;
     resolved = mode;
+    language = nextLanguage;
     if (dreame) {
-      root.lang = next;
-      root.dir = next === 'en' ? 'ltr' : 'rtl';
-    } else {
-      root.dataset.theme = mode;
+      root.lang = language;
+      root.dir = language === 'en' ? 'ltr' : 'rtl';
     }
+    if (!changed && root.dataset.theme === mode) return;
+    root.dataset.theme = mode;
     const color = getComputedStyle(root).getPropertyValue('--prepaint-' + mode).trim();
     if (meta && color) meta.content = color;
     if (changed) listeners.forEach(listener => listener());
   }
-  function restore() {
-    try { apply(read()); } catch { /* Preserve the in-memory choice when storage is blocked. */ }
+  function effective() {
+    const revision = globalChoice?.revision ?? null;
+    if (!hub && localChoice?.revision === revision) return localChoice.mode;
+    if (globalChoice) return globalChoice.mode;
+    const stored = get(key);
+    return valid(stored) ? stored : cachedFallback ?? (legacyHandoff ? legacyHandoff[1] : fallback);
   }
-  try { apply(read()); } catch { apply(fallback); }
-  if (handoff) history.replaceState(history.state, '', location.pathname + location.search);
+  function restore() {
+    globalChoice = volatileGlobal ?? readGlobal();
+    localChoice = volatileChoice ?? readLocal();
+    apply(effective(), dreame ? volatileLanguage ?? (get('dreame.lang') === 'en' ? 'en' : 'he') : language);
+  }
+  function broadcast(mode) {
+    // A new revision invalidates every previous app override, even if an app
+    // was closed at the time. No requests to hardware or app APIs are needed.
+    const revision = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
+    const ports = [...new Set([port, ...(root.dataset.themePorts || '').split(',').filter(p => /^\d{1,5}$/.test(p))])];
+    try {
+      document.cookie = `${cookieName}=${mode}.${revision}.${ports.join('-')}; Path=/; Max-Age=34560000; SameSite=Strict${location.protocol === 'https:' ? '; Secure' : ''}`;
+    } catch { /* Keep the current page functional with cookies disabled. */ }
+    const saved = readGlobal();
+    volatileGlobal = saved?.revision === revision ? undefined : { mode, revision };
+    globalChoice = volatileGlobal ?? saved;
+  }
+  restore();
+  if (legacyHandoff) {
+    cachedFallback = legacyHandoff[1];
+    history.replaceState(history.state, '', location.pathname + location.search);
+    legacyHandoff = null;
+  }
   window.homeHubPresentation = {
     get preference() { return preference; },
     get resolvedTheme() { return resolved; },
-    get explicitChoice() { return explicitChoice; },
+    get explicitChoice() { return explicitChoice || Boolean(globalChoice || localChoice); },
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    set(value, persist = true) {
-      if (persist) {
-        explicitChoice = true;
-        try { localStorage.setItem(key, normalize(value)); } catch { /* The new setting still applies in this page. */ }
+    set(value) {
+      if (dreame && (value === 'en' || value === 'he')) {
+        volatileLanguage = put('dreame.lang', value) ? undefined : value;
+        apply(preference, value);
+        return;
+      }
+      if (!valid(value)) return;
+      explicitChoice = true;
+      if (hub) {
+        broadcast(value === 'system' ? media.matches ? 'dark' : 'light' : value);
+        put(key, value);
+      } else {
+        // Read the latest broadcast before recording an independent choice.
+        globalChoice = volatileGlobal ?? readGlobal();
+        localChoice = { mode: value, revision: globalChoice?.revision ?? null };
+        volatileChoice = put(overrideKey, JSON.stringify(localChoice)) ? undefined : localChoice;
+        put(key, value); // Preserve the existing app preference for older versions.
       }
       apply(value);
     },
     cache(value) {
-      try { localStorage.setItem(key, normalize(value)); } catch { /* The cache is optional. */ }
+      // Climate's existing server preference is a migration/default source only;
+      // a delayed overview must never replace a browser's explicit choice.
+      if (!climate || !valid(value)) return;
+      const current = readGlobal();
+      if (current?.revision !== globalChoice?.revision) restore();
+      if (globalChoice || localChoice || explicitChoice) return;
+      cachedFallback = value;
+      put(key, value);
+      apply(value);
     },
     restore,
   };
-  if (climate) media.addEventListener('change', () => apply(preference));
+  media.addEventListener('change', () => { if (preference === 'system') apply(preference); });
   addEventListener('storage', event => {
-    if (!climate && (event.key === key || event.key === null)) {
-      try { if (event.storageArea === localStorage) restore(); } catch { /* Storage can be blocked. */ }
-    }
+    if (event.key === key || event.key === overrideKey || event.key === 'dreame.lang' || event.key === null) restore();
   });
-  addEventListener('pageshow', event => { if (event.persisted && !climate) restore(); });
+  addEventListener('pageshow', event => { if (event.persisted) restore(); });
+  addEventListener('focus', restore);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) restore(); });
+  // CookieStore is not supported by all installed browser versions. A lightweight
+  // periodic check is the fallback and also covers cross-port notifications.
+  window.cookieStore?.addEventListener('change', event => {
+    if ([...event.changed, ...event.deleted].some(cookie => cookie.name.startsWith(prefix)) &&
+        !volatileGlobal && readGlobal()?.revision !== globalChoice?.revision) restore();
+  });
+  setInterval(() => {
+    if (!volatileGlobal && readGlobal()?.revision !== globalChoice?.revision) restore();
+  }, 1000);
 })();

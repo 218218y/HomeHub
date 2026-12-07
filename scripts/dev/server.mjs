@@ -124,7 +124,8 @@ export async function startComponent(c, selected, map = components, { sharedDire
               return send(res,200,html,'text/html');
             }
             const { renderHubPage } = await server.ssrLoadModule('/home-render.tsx');
-            html = renderHubPage(name, html);
+            html = renderHubPage(name, html).replace('data-presentation="hub"',
+              `data-presentation="hub" data-theme-ports="${Object.values(map).map(app => app.port).join(',')}"`);
             return send(res,200,await server.transformIndexHtml(path,useViteCss(html)),'text/html');
           }
           if (c.id === 'camera' && ['/cameras','/cameras/','/cameras/recordings','/cameras/recordings/'].includes(path)) {

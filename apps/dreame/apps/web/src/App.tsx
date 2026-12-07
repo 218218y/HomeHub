@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import type { CSSProperties, FormEvent, ReactNode } from 'react';
 import {
   Activity, BatteryCharging, CalendarDays, CalendarClock, Camera, ChevronDown, Clock3, Droplet,
-  Globe2, House, Layers3, LayoutGrid, ListOrdered, LogIn, PanelLeftClose, Pause, Play, Plug, Repeat2, ScanLine, Settings2,
+  Globe2, House, Moon, Sun, Layers3, LayoutGrid, ListOrdered, LogIn, PanelLeftClose, Pause, Play, Plug, Repeat2, ScanLine, Settings2,
   Sparkles, Square, Waves, Wind, X,
 } from 'lucide-react';
 import type { Bounds, Command, Device, History, HistoryMap, MapData, MapEdit, ObstaclePhoto, Receipt, Route,
@@ -30,7 +30,7 @@ import { HardwareValidation } from './HardwareValidation';
 import { RoomProfiles } from './RoomProfiles';
 import { DashboardResize, readDashboardWidth } from './DashboardResize';
 import { RoomShortcuts } from './RoomShortcuts';
-import { subscribePresentation } from '../../../../../shared/ui/react/presentation';
+import { resolvedTheme, subscribePresentation } from '../../../../../shared/ui/react/presentation';
 import { FloatingNotice, NoticeStack } from '../../../../../shared/ui/react/FloatingNotice';
 
 type Page = 'control' | 'station' | 'history' | 'schedules' | 'photos' | 'settings';
@@ -77,6 +77,7 @@ function RobotMark() {
 
 export function App() {
   const lang = useSyncExternalStore(subscribePresentation, language);
+  const theme = useSyncExternalStore(subscribePresentation, resolvedTheme);
   const setLang = (value: Language) => window.homeHubPresentation?.set(value);
   const t: Translator = useCallback((key: TextKey) => translations[lang][key] ?? key, [lang]);
   const [demo, setDemo] = useState(initialDemo);
@@ -468,6 +469,12 @@ export function App() {
     </div>
   </div>;
 
+  const themeLabel = lang === 'he' ? (theme === 'dark' ? 'מעבר למצב בהיר' : 'מעבר למצב כהה')
+    : (theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode');
+  const themeButton = <button type="button" className="icon-button dreame-theme-toggle" aria-label={themeLabel} title={themeLabel}
+    onClick={() => window.homeHubPresentation?.set(theme === 'dark' ? 'light' : 'dark')}>
+    {theme === 'dark' ? <Sun size={18}/> : <Moon size={18}/>}
+  </button>;
   const brand = <>
     <a className="home-link" href={mount ? '/' : '/home'} aria-label={t('home')} title={t('home')}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M9 21v-8h6v8"/></svg>
@@ -493,14 +500,17 @@ export function App() {
         <button className="device-shortcut" onClick={() => setPage('settings')}>
           <RobotMark/><span><strong dir="auto">{name}</strong><small><i/>{t(connection)}</small></span>
         </button>
-        <button className="side-language" onClick={() => setLang(lang === 'he' ? 'en' : 'he')}>
-          <Globe2 size={16}/>{lang === 'he' ? t('english') : t('hebrew')}
-        </button>
+        <div className="sidebar-preferences">
+          <button className="side-language" onClick={() => setLang(lang === 'he' ? 'en' : 'he')}>
+            <Globe2 size={16}/>{lang === 'he' ? t('english') : t('hebrew')}
+          </button>
+          {themeButton}
+        </div>
       </div>
     </aside>
 
     <main>
-      <header className="mobile-brand">{brand}</header>
+      <header className="mobile-brand">{brand}{themeButton}</header>
       <div className="content" data-page={page}>
         {page === 'control' ?
           <div className={`dashboard ${collapsed ? 'collapsed' : ''}`}

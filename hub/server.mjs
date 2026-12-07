@@ -129,7 +129,9 @@ const server = createServer(async (req, res) => {
       ...headers, ...(path === '/camera-browser-state' ? { 'Content-Security-Policy': csp + cameraOrigin } : {}),
       'Content-Type': type.startsWith('image/') ? type : type + '; charset=utf-8',
     });
-    res.end(req.method === 'HEAD' ? undefined : asset);
+    const body = path === '/' || path === '/manage/' ? asset.toString('utf8').replace('data-presentation="hub"',
+      `data-presentation="hub" data-theme-ports="${[port, ...Object.keys(registry.apps).filter(id => id !== 'hub').map(id => id === 'camera' ? new URL(cameraOrigin).port : appPorts[id])].map(Number).filter(p => Number.isInteger(p) && p > 0 && p <= 65535).join(',')}"`) : asset;
+    res.end(req.method === 'HEAD' ? undefined : body);
   } catch (error) {
     if (error.status === 409 && /^[a-f0-9]{32}$/.test(error.errorId ?? '') && /^[a-zA-Z]+$/.test(error.errorCode ?? '')) {
       return json(res, 409, { error: 'operationFailed', errorCode: error.errorCode, errorId: error.errorId });

@@ -7,8 +7,8 @@ html[data-presentation] {
 html[data-presentation="aircare"] { --prepaint-dark: #101a23; --prepaint-light: #edf4f3; }
 html[data-presentation="lighting"], html[data-presentation="climate"] { --prepaint-dark: #101c1b; --prepaint-light: #f4f7f5; }
 html[data-presentation="switcher"] { --prepaint-dark: #141a18; --prepaint-light: #f3f5ed; }
-html[data-presentation="dreame"] { --prepaint-light: #f5f7f4; }
-html[data-presentation][data-theme="light"], html[data-presentation="dreame"],
+html[data-presentation="dreame"] { --prepaint-light: #f5f7f4; --prepaint-dark: #14201d; }
+html[data-presentation][data-theme="light"], html[data-presentation="dreame"]:not([data-theme]),
 html[data-presentation="climate"]:not([data-theme]) {
   color-scheme: light;
   background-color: var(--prepaint-light);

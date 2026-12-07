@@ -86,6 +86,10 @@ export async function listenGateway(settings: Settings, directory: string, acces
     });
     installAssets.set('/' + name, { type, body });
   }
+  const presentation = await readFile(new URL('./presentation.js', import.meta.url), 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return readFile(new URL('../shared/ui/presentation.js', import.meta.url), 'utf8');
+  });
   const attempts = new Map<string | undefined, { count: number; until: number }>();
   const server = createServer({ ...tls, requestTimeout: 15000, headersTimeout: 10000, handshakeTimeout: 10000,
     maxHeaderSize: 8192, keepAliveTimeout: 5000 }, async (req, res) => {
@@ -101,6 +105,7 @@ export async function listenGateway(settings: Settings, directory: string, acces
       if (!url) return fail(403);
       const asset = assets.get(url.pathname);
       if (safe(req.method) && asset) return send(res, 200, asset[0], req.method === 'HEAD' ? '' : asset[1]);
+      if (safe(req.method) && url.pathname === '/portal-presentation.js') return send(res, 200, 'text/javascript', req.method === 'HEAD' ? '' : presentation);
       if (safe(req.method) && url.pathname === '/favicon.svg') return send(res, 200, 'image/svg+xml', req.method === 'HEAD' ? '' : favicon);
       const installAsset = installAssets.get(url.pathname);
       if (safe(req.method) && installAsset) {

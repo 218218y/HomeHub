@@ -135,6 +135,7 @@ async function startFixture() {
     const uncoveredPerson = eventPanel.getByRole('button', { name: /אדם.*אין כיסוי/ });
     const motion = eventPanel.getByRole('button', { name: /תנועה.*אין כיסוי/ });
     await person.waitFor();
+    assert.equal(await eventPanel.locator('.archive-event-content').evaluate(el => el.matches(':popover-open')), true);
     assert.equal(await person.isEnabled(), true);
     assert.equal(await uncoveredPerson.isDisabled(), true);
     assert.equal(await motion.isDisabled(), true);
@@ -178,10 +179,17 @@ async function startFixture() {
     await timelineHandle.click();
     await fullscreenRail.waitFor();
     assert.equal(await fullscreenRail.locator('.day-rail-person').count(), 2);
+    assert.equal(await fullscreenRail.locator('select.day-rail-dates').inputValue(), dates[0]);
+    await eventPanel.locator('summary').click();
+    await eventPanel.locator('.archive-event-content:popover-open').waitFor();
+    await page.keyboard.press('Escape');
+    await eventPanel.locator('.archive-event-content:popover-open').waitFor({ state: 'hidden' });
+    assert.equal(await fullscreenRail.isVisible(), true);
     assert.equal(await nextPerson.isEnabled(), true);
     assert.equal(await page.locator('.viewer-fullscreen .archive-overlay').evaluate(panel => {
       const { left, right, bottom } = panel.getBoundingClientRect();
-      return left === 0 && right === innerWidth && bottom === innerHeight;
+      return left === 0 && right === innerWidth && bottom === innerHeight &&
+        panel.scrollWidth <= panel.clientWidth + 1 && panel.scrollHeight <= panel.clientHeight + 1;
     }), true);
     assert.equal(await page.locator('.archive-export').isVisible(), false);
     assert.equal(await page.locator('.archive-screen video').evaluate((video, original) => video === original, originalVideo), true);
@@ -226,7 +234,7 @@ async function startFixture() {
     assert.equal(await page.locator('#review-time').inputValue(), '10:12:30');
     assert.equal(await page.locator('.recording-controls').isVisible(), false);
     const rail = page.locator('.archive-day-rail');
-    assert.equal(await rail.locator('.day-rail-dates button').count(), 2);
+    assert.equal(await rail.locator('select.day-rail-dates option').count(), 2);
     assert.equal(await rail.locator('.day-rail-track input').getAttribute('aria-valuetext'), '10:12:30');
     const track = rail.locator('.day-rail-track input');
     assert.equal(await rail.locator('[data-scale]').count(), 0);
@@ -255,7 +263,7 @@ async function startFixture() {
     assert.equal(await speed.textContent(), '16×');
     assert.equal(await page.locator('.archive-screen video').evaluate(video => video.defaultPlaybackRate), 16);
     assert.equal(await rail.locator('.day-rail-track input').getAttribute('aria-valuetext'), '10:12:22');
-    await rail.locator('.day-rail-dates button').first().click();
+    await rail.locator('select.day-rail-dates').selectOption('2026-11-23');
     await page.waitForFunction(() => document.querySelector('#review-date').value === '2026-11-23');
     const dstWidths = await page.evaluate(async () => {
       const { localSeconds } = await import('/assets/archive-timeline.js');
@@ -377,6 +385,12 @@ async function exerciseMultipleCameras(browser) {
     await missing.getByText('אין הקלטה במצלמה הזו ברגע שנבחר.').waitFor();
     assert.equal(await firstVideo.evaluate(video => video.paused), true, 'the ready player waits for the other camera');
     assert.deepEqual(requests.slice().sort(), ids.slice(0, 3).map(id => [id, start]));
+    for (const tile of [first, second, missing]) {
+      const rail = tile.locator('.archive-day-rail');
+      await rail.waitFor();
+      assert.equal(await rail.locator('select.day-rail-dates').inputValue(), '2026-11-24');
+      assert.equal(await rail.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
+    }
     const width = (await first.boundingBox()).width;
     const sidebar = page.locator('#review-navigation');
     assert.ok((await sidebar.boundingBox()).x < (await second.boundingBox()).x);
@@ -747,7 +761,7 @@ async function exerciseContinuous(browser) {
     assert.equal(await page.evaluate(() => window.reviewSessions), 0, 'a terminal gap releases the review session');
     await observer.waitForFunction(group => window.archiveClaims.includes(group) && window.archiveClaims.at(-1) === null, group);
     assert.deepEqual(media, clips.slice(0, 3).map(({ start }) => ({ start, continuous: true })));
-    assert.equal(await page.locator('.day-rail-dates [aria-pressed=true]').textContent(), '26/11');
+    assert.equal(await page.locator('select.day-rail-dates').inputValue(), '2026-11-26');
     await page.getByRole('button', { name: 'צא ממסך מלא' }).click();
 
     // A source-reported short tail stops in the media player without a second catalogue lookup.

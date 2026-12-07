@@ -44,7 +44,7 @@ function maximumSessionShift(entries) {
   return maximum;
 }
 
-test('Saved presentation and home links are available with application scripts held back', { timeout: 150000 }, async t => {
+test('Saved presentation and home links are available with application scripts held back', { timeout: 210000 }, async t => {
   const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
   t.after(() => browser.close());
@@ -250,6 +250,48 @@ test('Saved presentation and home links are available with application scripts h
     await page.waitForURL(components.camera.origin + '/cameras/');
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
     assert.equal(await page.evaluate(() => localStorage.getItem('camera-hub.theme')), null);
+  });
+
+  await t.test('Home theme resets local overrides across all six application origins', async t => {
+    const context = await browser.newContext({ colorScheme: 'light', reducedMotion: 'reduce' });
+    t.after(() => context.close());
+    const home = await context.newPage();
+    await home.goto(components.hub.origin);
+    const pages = new Map();
+    for (const id of ids.filter(id => id !== 'hub')) {
+      const page = await context.newPage();
+      await page.goto(components[id].origin + components[id].page);
+      pages.set(id, page);
+      await page.evaluate(() => window.homeHubPresentation.set('dark'));
+    }
+    await home.getByRole('button', { name: 'מעבר למצב בהיר' }).click();
+    for (const page of pages.values()) await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+    for (const [id, page] of pages) {
+      await page.evaluate(() => window.homeHubPresentation.set('dark'));
+      await page.reload();
+      await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+      assert.equal(await home.locator('html').getAttribute('data-theme'), 'light', id);
+    }
+    const climate = pages.get('climate');
+    await climate.evaluate(() => window.homeHubPresentation.cache('light'));
+    assert.equal(await climate.locator('html').getAttribute('data-theme'), 'dark');
+    await climate.close();
+    pages.delete('climate');
+    await home.getByRole('button', { name: 'מעבר למצב כהה' }).click();
+    await home.getByRole('button', { name: 'מעבר למצב בהיר' }).click();
+    for (const page of pages.values()) await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+    const reopened = await context.newPage();
+    await reopened.goto(components.climate.origin);
+    await reopened.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+    await reopened.evaluate(() => window.homeHubPresentation.cache('dark'));
+    assert.equal(await reopened.locator('html').getAttribute('data-theme'), 'light');
+    const dreame = pages.get('dreame');
+    const language = await dreame.locator('html').getAttribute('lang');
+    await dreame.getByRole('button', { name: language === 'en' ? 'Switch to dark mode' : 'מעבר למצב כהה' }).click();
+    await dreame.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+    assert.equal(await dreame.locator('html').getAttribute('lang'), language);
+    assert.equal(await dreame.locator('.panel').first().evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(29, 44, 39)');
+    assert.equal(await home.locator('html').getAttribute('data-theme'), 'light');
   });
 
   await t.test('Management keeps service panels and core controls across initial loading', async t => {
