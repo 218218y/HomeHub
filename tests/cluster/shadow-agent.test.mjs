@@ -75,6 +75,7 @@ test('the Windows shadow agent persists only protected refresh state and resumes
   assert.equal(proof.nodeId, pairing.p_node);
   await agent.tick();
   assert.equal(agent.status().state, 'pending');
+  assert.equal(agent.configuration(), null);
   const session = await fs.readFile(join(root, 'cluster', 'session.json'), 'utf8');
   for (const secret of ['fixture password', 'refresh_fixture', access]) assert.ok(!session.includes(secret));
   approved = true;
@@ -86,12 +87,16 @@ test('the Windows shadow agent persists only protected refresh state and resumes
   assert.equal(agent.status().nodeId, proof.nodeId);
   assert.equal(agent.status().state, 'synced');
   assert.equal(agent.status().writeReady, false);
+  assert.deepEqual(agent.configuration(), { revisions: known,
+    devices: [{ id: device, adapter: 'climate', name: 'Cooling', room: '' }],
+    climate: [{ id: group, kind: 'group', name: 'Every room', enabled: null }], lighting: [] });
   const cached = JSON.parse(await fs.readFile(join(root, 'cluster', 'shadow-snapshot.json'), 'utf8'));
   assert.deepEqual(cached.revisions, known);
   assert.equal(cached.climate[0].id, group);
   revoked = true;
   await agent.tick(performance.now() + 3500);
   assert.equal(agent.status().state, 'denied');
+  assert.equal(agent.configuration(), null);
   await assert.rejects(fs.stat(join(root, 'cluster', 'shadow-snapshot.json')), { code: 'ENOENT' });
   await agent.signOut();
   assert.equal(agent.status().mode, 'shadow');

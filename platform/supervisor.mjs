@@ -389,6 +389,7 @@ async function dispatch(command, args, mode) {
     case 'status': return status();
     case 'support': return support();
     case 'cluster-status': return agent.status();
+    case 'cluster-configuration': return { apiVersion: 1, data: agent.configuration() };
     case 'cluster-shadow': {
       if (args.length !== 4) throw rejected('Use cluster-shadow PROJECT_URL HOME_ID PUBLISHABLE_KEY COMPUTER_NAME.');
       let settings;

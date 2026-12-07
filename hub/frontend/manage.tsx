@@ -4,7 +4,7 @@ import { usePolling } from '../../shared/ui/react/usePolling.ts';
 import type { Reading } from '../../shared/ui/react/usePolling.ts';
 import { FloatingNotice, NoticeStack } from '../../shared/ui/react/FloatingNotice.tsx';
 import {
-  labels, operationResult, pendingJob, readBackups, readEvents, readOperations, readStatus, refreshTime, validId,
+  labels, operationResult, pendingJob, readBackups, readClusterConfiguration, readEvents, readOperations, readStatus, refreshTime, validId,
 } from './system-client.ts';
 import type { AppStatus, JobStatus, SystemBackup } from './system-client.ts';
 import { useMaintenance } from './useMaintenance.ts';
@@ -114,6 +114,36 @@ function BackupDetails({ entry, apps, disabled, restore }: {
   </details>;
 }
 
+function SharedConfiguration() {
+  const reading = usePolling(readClusterConfiguration, refreshTime);
+  if (reading.freshness !== 'current') return <Freshness reading={reading} />;
+  const data = reading.value;
+  if (!data) return <p role="status">ממתין לתמונת מצב מאומתת.</p>;
+  return <>
+    <dl className="service-meta">
+      <Detail label="גרסת קטלוג" ltr>{String(data.revisions.catalog)}</Detail>
+      <Detail label="גרסת הגדרות מיזוג" ltr>{String(data.revisions.climate)}</Detail>
+      <Detail label="גרסת הגדרות תאורה" ltr>{String(data.revisions.lighting)}</Detail>
+    </dl>
+    <details className="service-details">
+      <summary>מכשירים מסונכרנים ({data.devices.length})</summary>
+      {data.devices.length ? <ul className="system-feed">{data.devices.map(device => <li key={device.id}>
+        <bdi>{device.name}</bdi> · {registry.apps[device.adapter].label}
+        {device.room && <> · <bdi>{device.room}</bdi></>}
+        <div><bdi dir="ltr">{device.id}</bdi></div>
+      </li>)}</ul> : <p>קטלוג הבית ריק.</p>}
+    </details>
+    {(['climate', 'lighting'] as const).map(adapter =>
+      <details className="service-details" key={adapter}>
+        <summary>הגדרות {registry.apps[adapter].label} ({data[adapter].length})</summary>
+        {data[adapter].length ? <ul className="system-feed">{data[adapter].map(item => <li key={item.id}>
+          <bdi>{item.name}</bdi> · {item.kind === 'group' ? 'קבוצה' : item.kind === 'profile' ? 'פרופיל' :
+            item.enabled ? 'תזמון פעיל בהגדרות הבית' : 'תזמון מושבת'}
+        </li>)}</ul> : <p>אין הגדרות משותפות לרכיב.</p>}
+      </details>)}
+  </>;
+}
+
 export function Management() {
   const system = usePolling(readStatus, refreshTime);
   const events = usePolling(readEvents, refreshTime);
@@ -156,6 +186,7 @@ export function Management() {
       ]).get(shadow.state) ?? 'מצב הסנכרון אינו זמין.'}</p>
       {shadow.lastSync && <p>סנכרון אחרון {new Date(shadow.lastSync).toLocaleString('he-IL')}</p>}
       <p>פעולות חומרה מושהות במחשב הזה.</p>
+      {system.freshness === 'current' && shadow.state === 'synced' && <SharedConfiguration />}
     </section>}
     <section aria-labelledby="services-title">
       <h2 id="services-title">רכיבים</h2>
