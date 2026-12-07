@@ -8,6 +8,8 @@ import { test } from 'node:test';
 import { parseEnv } from 'node:util';
 import { ControlPlane, isUuid, projectOrigin } from '../../platform/cluster/control-plane.mts';
 import { initialImport, initialImportReceipt } from '../../platform/cluster/initial-import.mts';
+import { NodeAuth } from '../../platform/cluster/node-auth.mts';
+import { manageOwner } from '../../platform/cluster/owner.mts';
 
 function data(operation, response) {
   if (response.error || !response.data) throw new Error(`${operation} failed (${response.error?.status ?? 'no data'})`);
@@ -50,7 +52,7 @@ test('Supabase Auth signs tokens for one MFA owner and three isolated nodes thro
     assert.equal(isUuid(user.id), true);
     const auth = client().auth;
     const { session } = data('Sign in fixture user', await auth.signInWithPassword({ email, password }));
-    return { userId: user.id, auth, token: session.access_token };
+    return { userId: user.id, email, token: session.access_token };
   };
 
   const signUp = await client().auth.signUp({ email: `blocked-${randomUUID()}@example.com`, password });
@@ -66,16 +68,26 @@ test('Supabase Auth signs tokens for one MFA owner and three isolated nodes thro
     ` });
   } catch { throw new Error('Could not seed disposable Auth fixture memberships'); }
 
-  const api = (accessToken, target = home) => new ControlPlane({ origin, home: target,
-    publishableKey: connection.PUBLISHABLE_KEY || connection.ANON_KEY, accessToken });
+  const key = connection.PUBLISHABLE_KEY || connection.ANON_KEY;
+  const api = (accessToken, target = home) => new ControlPlane({ origin, home: target, publishableKey: key, accessToken });
   await assert.rejects(api(owner.token).listNodes(), /403/);
-  const factor = data('Enroll fixture MFA', await owner.auth.mfa.enroll({ factorType: 'totp' }));
-  const challenge = data('Challenge fixture MFA', await owner.auth.mfa.challenge({ factorId: factor.id }));
-  data('Verify fixture MFA', await owner.auth.mfa.verify({
-    factorId: factor.id, challengeId: challenge.id, code: fixtureTotp(factor.totp.secret),
-  }));
-  const { session } = data('Read fixture MFA session', await owner.auth.getSession());
-  const manager = api(session.access_token);
+  const args = [origin, key, owner.email, owner.userId];
+  await assert.rejects(manageOwner(['enroll-mfa', ...args.slice(0, 3), installations[0].userId], [password]), /does not match/);
+  const abandoned = await manageOwner(['enroll-mfa', ...args], [password]);
+  assert.equal(abandoned.state, 'enrollmentStarted');
+  assert.deepEqual(await manageOwner(['enroll-mfa', ...args], [password]), { state: 'pending', factorId: abandoned.factorId });
+  assert.deepEqual(await manageOwner(['cancel-mfa', ...args, abandoned.factorId], [password]), { state: 'canceled', factorId: abandoned.factorId });
+  const factor = await manageOwner(['enroll-mfa', ...args], [password]);
+  assert.equal(factor.state, 'enrollmentStarted');
+  assert.notEqual(factor.factorId, abandoned.factorId);
+  assert.deepEqual(await manageOwner(['verify-mfa', ...args, factor.factorId], [password, fixtureTotp(factor.setupKey)]),
+    { state: 'verified', factorId: factor.factorId });
+  await assert.rejects(manageOwner(['cancel-mfa', ...args, factor.factorId], [password]), /active MFA factor/);
+  const auth = new NodeAuth(origin, key);
+  const signedIn = await auth.signIn(owner.email, password);
+  // Auth prevents reusing an OTP after successful verification. Wait for the next code.
+  await new Promise(resolve => setTimeout(resolve, 30500 - Date.now() % 30000));
+  const manager = api(await auth.verifyOwner(signedIn, fixtureTotp(factor.setupKey)));
   assert.deepEqual(await manager.listNodes(), []);
 
   const enrolled = await Promise.all(installations.map(async ({ token }) => {

@@ -15,6 +15,22 @@ On a synced shadow installation with the matching Climate or Lighting component 
 
 The installed pilot uses manual Auth account and household provisioning. Component controls and hardware execution require subsequent integration. For running the agent before login, use the existing `Manage.cmd server-startup on` under the Windows identity that enrolled the node. Verify startup off the test PC after reboot. [Windows startup procedure](operations.md)
 
+### Set up the owner's authenticator
+
+In the Supabase project, create a dedicated owner account in **Authentication → Users** and copy its **User UID**. From a private terminal in the installed HomeHub directory, start setup:
+
+```powershell
+.\Manage.cmd cluster-owner enroll-mfa PROJECT_URL PUBLISHABLE_KEY OWNER_EMAIL USER_UUID
+```
+
+Enter the owner password at the prompt. In your authenticator app, add a time-based account using the returned `setupKey`. Enter the setup key only in your authenticator. Use the returned `factorId` in the verification command:
+
+```powershell
+.\Manage.cmd cluster-owner verify-mfa PROJECT_URL PUBLISHABLE_KEY OWNER_EMAIL USER_UUID FACTOR_UUID
+```
+
+Enter the password and the current six-digit code. Once the command reports `verified`, a fresh code can authorize pairing and import. If enrollment was interrupted before the key was saved in the authenticator, run `cancel-mfa` with the same arguments as `verify-mfa` and enroll again. The setup commands accept one pending authenticator at a time and leave active factors intact. [Supabase TOTP authentication](https://supabase.com/docs/guides/auth/auth-mfa/totp)
+
 ### Import initial shared configuration
 
 Use a newly provisioned shadow home and retained backups from one chosen source installation. Choose the closed Climate and Lighting SQLite files from those backups. Use a single dash in place of a component you are leaving out. From the source checkout, create the review file:
