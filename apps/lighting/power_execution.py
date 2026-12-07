@@ -43,6 +43,7 @@ def has_role(token, role, limit):
 class PowerProject:
     def __init__(self, target, home, node, publishable_key, access_token):
         self.target = target
+        self.connection = None
         self.parameters = {"p_home": home, "p_node": node, "p_protocol": 1, "p_version": 1}
         self.headers = {"apikey": publishable_key, "authorization": f"Bearer {access_token}",
                         "content-type": "application/json", "cache-control": "no-store"}
@@ -66,7 +67,9 @@ class PowerProject:
                    config["publishableKey"], config["accessToken"])
 
     def _post(self, operation, parameters):
-        connection = self.target()
+        if self.connection is None:
+            self.connection = self.target()
+        connection = self.connection
         try:
             connection.request("POST", f"/rest/v1/rpc/homehub_lighting_power_{operation}",
                                json.dumps(self.parameters | parameters), self.headers)
@@ -77,8 +80,14 @@ class PowerProject:
             if len(payload) > 4096:
                 raise ValueError("Lighting coordination response exceeded its limit.")
             return json.loads(payload)
-        finally:
-            connection.close()
+        except CONNECTION_ERRORS:
+            self.close()
+            raise
+
+    def close(self):
+        if self.connection is not None:
+            self.connection.close()
+            self.connection = None
 
     async def execute(self, wire, device, vendor_ref, plan):
         if not matches(UUID, device, 36):
@@ -90,33 +99,43 @@ class PowerProject:
                            for name in ("deviceRevision", "definitionRevision"))):
             raise ValueError("Invalid Lighting execution plan.")
         due = datetime.fromisoformat(occurrence)
+        timings = dict.fromkeys(("claim", "begin", "wire", "finish"))
+
+        def receipt(outcome, evidence, occurrence_utc=occurrence):
+            return {"outcome": outcome, "occurrenceUtc": occurrence_utc, "evidence": evidence, "timingsMs": timings}
+
+        phase = time.perf_counter()
         claim = await asyncio.to_thread(self._post, "plan_claim", {
             "p_version": 2, "p_device": device, "p_occurrence": occurrence, "p_device_revision": plan["deviceRevision"],
             "p_definition_revision": plan["definitionRevision"], "p_power": plan["power"],
         })
+        timings["claim"] = round((time.perf_counter() - phase) * 1000)
         if claim is None:
-            return {"outcome": "notClaimed", "occurrenceUtc": None}
+            return receipt("notClaimed", "noClaim", None)
         claim = object_fields(claim, "id", "token", "vendorRef", "power", "occurrenceUtc")
         if (not all(matches(UUID, claim[key], 36) for key in ("id", "token"))
                 or claim["vendorRef"] != vendor_ref or claim["power"] is not plan["power"]
                 or not matches(UTC, claim["occurrenceUtc"], 27)
                 or datetime.fromisoformat(claim["occurrenceUtc"]) != due):
             raise ValueError("Invalid Lighting dispatch claim.")
-        uncertain = {"outcome": "uncertain", "occurrenceUtc": claim["occurrenceUtc"]}
-
         proof = {"p_id": claim["id"], "p_token": claim["token"]}
+        phase = time.perf_counter()
         started = time.monotonic_ns()
         wall_started = time.time_ns()
         try:
             permit = await asyncio.to_thread(self._post, "begin", proof)
         except CONNECTION_ERRORS:
             # The authority may have committed. A missing reply never permits a wire write.
-            return uncertain
+            timings["begin"] = round((time.perf_counter() - phase) * 1000)
+            return receipt("uncertain", "beginUnconfirmed")
+        timings["begin"] = round((time.perf_counter() - phase) * 1000)
         if permit is None:
-            return {"outcome": "notAuthorized", "occurrenceUtc": claim["occurrenceUtc"]}
+            return receipt("notAuthorized", "beginDenied")
 
         observed = None
         guard_consumed = False
+        evidence = "notSent"
+        phase = time.perf_counter()
         try:
             budget = object_fields(permit, "budgetMs")["budgetMs"]
             if type(budget) is not int or not 1 <= budget <= 1000:
@@ -137,10 +156,19 @@ class PowerProject:
         except CONNECTION_ERRORS:
             # A failed write or invalid readback is resolved by the coordinator as unknown.
             pass
+        timings["wire"] = round((time.perf_counter() - phase) * 1000)
+        if guard_consumed:
+            if observed is None:
+                evidence = "writeUnverified"
+            else:
+                evidence = "observedExpected" if observed is claim["power"] else "observedDifferent"
+        phase = time.perf_counter()
         try:
             outcome = await asyncio.to_thread(self._post, "finish", proof | {"p_observed": observed})
             if outcome == "verified" and observed is claim["power"]:
-                return {"outcome": "verified", "occurrenceUtc": claim["occurrenceUtc"]}
+                return receipt("verified", evidence)
         except CONNECTION_ERRORS:
             pass
-        return uncertain
+        finally:
+            timings["finish"] = round((time.perf_counter() - phase) * 1000)
+        return receipt("uncertain", evidence)

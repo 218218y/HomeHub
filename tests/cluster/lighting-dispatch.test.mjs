@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { dispatchLightingPower } from '../../platform/cluster/lighting-dispatch.mts';
+import { dispatchLightingPower } from './lighting-dispatch-fixture.mts';
 
 const node = randomUUID();
 const device = randomUUID();

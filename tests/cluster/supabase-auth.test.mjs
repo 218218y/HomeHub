@@ -16,7 +16,7 @@ import { definitionMutation, definitionReceipt } from '../../platform/cluster/de
 import { initialImport, initialImportReceipt } from '../../platform/cluster/initial-import.mts';
 import { NodeAuth } from '../../platform/cluster/node-auth.mts';
 import { manageOwner } from '../../platform/cluster/owner.mts';
-import { dispatchLightingPower } from '../../platform/cluster/lighting-dispatch.mts';
+import { dispatchLightingPower } from './lighting-dispatch-fixture.mts';
 
 function data(operation, response) {
   if (response.error || !response.data) throw new Error(`${operation} failed (${response.error?.status ?? 'no data'})`);
@@ -90,7 +90,7 @@ async function wireFixture(unit, installations, schedule, connection, options = 
     });
   }
   try {
-    schedule([unit]);
+    schedule([unit], options.elapsedMs);
     let contenders = installations;
     let expected = options.dropConnection ? 'uncertain' : 'verified';
     if (options.interruption) {
@@ -101,6 +101,7 @@ async function wireFixture(unit, installations, schedule, connection, options = 
       else expected = 'notClaimed';
     }
     const results = await Promise.all(contenders.map(installation => execute(installation)));
+    if (options.preferFirst) assert.equal(results[0], 'verified');
     const writes = options.interruption === 'begin' ? 0 : 1;
     assert.equal(unit.writes, writes);
     assert.equal(messages.filter(method => method === 'set_power').length, writes);
@@ -127,7 +128,7 @@ function candidate(unit) {
 }
 
 async function lightingFixture(home, database, manager, installations, t, connection) {
-  const units = Array.from({ length: 109 }, (_, index) => ({
+  const units = Array.from({ length: 112 }, (_, index) => ({
     id: randomUUID(), schedule: randomUUID(), vendor: '0x' + (index + 1).toString(16), revision: index + 2, power: false, writes: 0,
   }));
   const targets = new Map(units.map(unit => [unit.id, unit]));
@@ -177,8 +178,8 @@ async function lightingFixture(home, database, manager, installations, t, connec
       return (await response.json()).power;
     } }, candidate(unit));
   }
-  function schedule(batch) {
-    const due = new Date().toISOString();
+  function schedule(batch, elapsedMs = 0) {
+    const due = new Date(Date.now() - elapsedMs).toISOString();
     for (const unit of batch) unit.due = due;
     seed(`
       insert into homehub_private.definition_records(home_id,adapter,id,kind,revision,document)
@@ -219,6 +220,24 @@ async function lightingFixture(home, database, manager, installations, t, connec
   await Promise.all(['claim', 'begin', 'finish'].map((interruption, index) =>
     wireFixture(units[106 + index], installations, schedule, connection, { interruption })));
   t.diagnostic('A lost executor was replaced after a claim expired. Interruptions after begin and after wire did not cause another write.');
+
+  assert.deepEqual(await manager.lightingExecutorOrder(null), []);
+  await assert.rejects(first.node.lightingExecutorOrder(peers), /403/);
+  await assert.rejects(manager.lightingExecutorOrder([peers[0], peers[0]]), /400/);
+  await assert.rejects(manager.lightingExecutorOrder([randomUUID()]), /400/);
+  assert.deepEqual(await manager.lightingExecutorOrder(peers), peers);
+  assert.deepEqual(await manager.lightingExecutorOrder(null), peers);
+  const orderedLamp = units[109];
+  assert.equal(await first.node.lightingPowerReadiness(first.proof.nodeId, orderedLamp.id, orderedLamp.revision, true), 'ready');
+  await wireFixture(orderedLamp, installations, schedule, connection, { preferFirst: true });
+  await wireFixture(units[110], [installations[2]], schedule, connection);
+  const handoverLamp = units[111];
+  for (const { node, proof } of installations.slice(0, 2)) {
+    assert.equal(await node.lightingPowerReadiness(proof.nodeId, handoverLamp.id, handoverLamp.revision, true), 'ready');
+  }
+  await wireFixture(handoverLamp, [installations[2]], schedule, connection, { elapsedMs: 4700 });
+  assert.deepEqual(await manager.lightingExecutorOrder([]), []);
+  t.diagnostic('The preferred verified installation won, and another installed identity dispatched alone with or without recent readiness from missing peers.');
 }
 
 test('Supabase Auth signs tokens for one MFA owner and three isolated nodes through the real Data API', { timeout: 110000 }, async t => {

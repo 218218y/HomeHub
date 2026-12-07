@@ -1,8 +1,11 @@
 import asyncio
 import base64
+import http.client
 import json
 import unittest
 from contextlib import nullcontext
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
@@ -29,6 +32,67 @@ class CoordinatorConfigurationTests(unittest.TestCase):
                        "https://a.coordinator.home.arpa", "https://" + "a" * 64 + ".home.arpa"):
             with self.subTest(origin=origin), self.assertRaisesRegex(ValueError, "coordination project"):
                 PowerProject.configured({**config, "origin": origin})
+
+    def test_claim_begin_and_finish_reuse_one_verified_project_connection(self):
+        calls = []
+
+        class Coordinator(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                calls.append((self.client_address[1], self.path.rsplit("_", 1)[1]))
+                body = b"null" if len(calls) == 1 else b'"verified"'
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_):
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Coordinator) as server:
+            listener = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+            listener.start()
+            project = PowerProject(lambda: http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=1),
+                                   str(uuid4()), str(uuid4()), "fixture", "fixture")
+            try:
+                for operation in ("claim", "begin", "finish"):
+                    project._post(operation, {})
+            finally:
+                project.close()
+                server.shutdown()
+                listener.join()
+        self.assertEqual([operation for _, operation in calls], ["claim", "begin", "finish"])
+        self.assertEqual(len({port for port, _ in calls}), 1)
+
+    def test_begin_round_trip_remains_inside_the_single_send_budget(self):
+        async def simulate(delay_ms):
+            project = PowerProject(None, str(uuid4()), str(uuid4()), "fixture", "fixture")
+            claim = {"id": str(uuid4()), "token": str(uuid4()), "vendorRef": "0x23", "power": True,
+                     "occurrenceUtc": PLAN["occurrenceUtc"]}
+            writes = []
+
+            async def set_main_power(power, guard):
+                if guard():
+                    writes.append(power)
+                    self.assertFalse(guard())
+                    return power
+                return None
+
+            wire = AsyncMock()
+            wire.set_main_power.side_effect = set_main_power
+            elapsed = delay_ms * 1_000_000
+            with (patch.object(project, "_post", side_effect=[claim, {"budgetMs": 1000}, "verified"]) as rpc,
+                  patch("power_execution.time.time_ns", side_effect=[0, elapsed, elapsed]),
+                  patch("power_execution.time.monotonic_ns", side_effect=[0, elapsed, elapsed])):
+                receipt = await project.execute(wire, str(uuid4()), "0x23", PLAN)
+            return receipt["outcome"], writes, rpc.call_args.args[1]["p_observed"]
+
+        for latency in (50, 150, 300, 800, 1000, 1500):
+            with self.subTest(begin_round_trip_ms=latency):
+                expected = ("verified", [True], True) if latency < 1000 else ("uncertain", [], None)
+                self.assertEqual(asyncio.run(simulate(latency)), expected)
 
 
 class CoordinatedPowerTests(unittest.IsolatedAsyncioTestCase):
@@ -99,8 +163,11 @@ class CoordinatedPowerTests(unittest.IsolatedAsyncioTestCase):
         claim = {"id": execution, "token": token, "vendorRef": "0x123", "power": True,
                  "occurrenceUtc": PLAN["occurrenceUtc"]}
         with patch.object(project, "_post", side_effect=[claim, TimeoutError()]) as rpc:
-            self.assertEqual(await project.execute(self.wire, device, "0x123", PLAN),
-                             {"outcome": "uncertain", "occurrenceUtc": claim["occurrenceUtc"]})
+            result = await project.execute(self.wire, device, "0x123", PLAN)
+        self.assertEqual((result["outcome"], result["occurrenceUtc"], result["evidence"]),
+                         ("uncertain", claim["occurrenceUtc"], "beginUnconfirmed"))
+        self.assertIsNotNone(result["timingsMs"]["begin"])
+        self.assertIsNone(result["timingsMs"]["wire"])
         self.assertEqual([call.args[0] for call in rpc.call_args_list], ["plan_claim", "begin"])
         self.assertEqual(rpc.call_args_list[0].args[1], {"p_version": 2, "p_device": device, "p_occurrence": PLAN["occurrenceUtc"],
                          "p_device_revision": 2, "p_definition_revision": 13, "p_power": True})
@@ -113,8 +180,9 @@ class CoordinatedPowerTests(unittest.IsolatedAsyncioTestCase):
                  "occurrenceUtc": PLAN["occurrenceUtc"]}
         with (patch.object(project, "_post", side_effect=[claim, {"budgetMs": 1}, "unknown"]) as rpc,
               patch("power_execution.time.time_ns", side_effect=[0, 2_000_000])):
-            self.assertEqual(await project.execute(self.wire, device, "0x123", PLAN),
-                             {"outcome": "uncertain", "occurrenceUtc": claim["occurrenceUtc"]})
+            result = await project.execute(self.wire, device, "0x123", PLAN)
+        self.assertEqual((result["outcome"], result["occurrenceUtc"], result["evidence"]),
+                         ("uncertain", claim["occurrenceUtc"], "notSent"))
         self.assertEqual(rpc.call_args.args, ("finish", {"p_id": execution, "p_token": token, "p_observed": None}))
         self.assertEqual(self.messages, [])
 

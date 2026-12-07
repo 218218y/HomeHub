@@ -5,14 +5,16 @@ import { ControlPlane, isUuid, projectOrigin } from './control-plane.mts';
 import { document } from './definition-contract.mts';
 import { observationAddress } from './device-observation.mts';
 import { openLightingWorker } from './lighting-wire.mts';
+import type { LightingExecutionReceipt } from './lighting-wire.mts';
 import { schedulePreview } from './schedule-preview.mts';
 
 type Scope = { format: 1; origin: string; home: string; node: string; deviceId: string;
   vendorRef: string; revision: number; address: string };
 type Start = { stamp: number; occurrenceUtc: string; power: boolean };
 type Plan = { key: string; through: number; due: Start[]; settled: Set<number> };
+type Runtime = { buildId: string; executable: () => Promise<string> };
 type Outcome = 'disabled' | 'configurationError' | 'waitingForSync' | 'waitingForApproval' |
-  'checkingDevice' | 'deviceUnavailable' | 'ready' | 'uncertain';
+  'checkingDevice' | 'deviceUnavailable' | 'maintenance' | 'ready' | 'uncertain';
 const hardware = { open: openLightingWorker, preview: schedulePreview };
 
 function pilotScope(value: unknown): Scope {
@@ -41,22 +43,24 @@ export function lightingStarts(operations: unknown[], target: string) {
 export class LightingPilot {
   #file: string;
   #agent: Pick<ShadowAgent, 'lightingContext'>;
-  #verifiedExecutable: () => Promise<string>;
+  #runtime: () => Promise<Runtime | null>;
   #hardware: typeof hardware;
   #scope: Scope | null = null;
   #state: Outcome = 'disabled';
   #worker: Awaited<ReturnType<typeof openLightingWorker>> | null = null;
+  #workerBuild: string | null = null;
   #workerSignal = new AbortController();
   #checkAfter = 0;
-  #lastResult: { occurrenceUtc: string; outcome: 'verified' | 'uncertain' } | null = null;
+  #checkedRevision: number | null = null;
+  #lastResult: LightingExecutionReceipt | null = null;
   #plan: Plan | null = null;
   #clockOffset: number | null = null;
   #closing = false;
 
-  constructor(file: string, agent: Pick<ShadowAgent, 'lightingContext'>, verifiedExecutable: () => Promise<string>, tools = hardware) {
+  constructor(file: string, agent: Pick<ShadowAgent, 'lightingContext'>, runtime: () => Promise<Runtime | null>, tools = hardware) {
     this.#file = file;
     this.#agent = agent;
-    this.#verifiedExecutable = verifiedExecutable;
+    this.#runtime = runtime;
     this.#hardware = tools;
   }
 
@@ -64,18 +68,20 @@ export class LightingPilot {
 
   #context(scope: Scope) {
     const context = this.#agent.lightingContext(scope.deviceId);
-    if (!context || context.device.vendorRef !== scope.vendorRef || context.device.revision !== scope.revision ||
+    if (!context || context.device.vendorRef !== scope.vendorRef || context.device.revision < scope.revision ||
         context.credentials.origin !== scope.origin || context.credentials.home !== scope.home ||
         context.credentials.node !== scope.node) return null;
     return context;
   }
 
-  status() {
+  status(maintenance = false) {
     const scope = this.#scope;
-    return { state: scope && !this.#context(scope) ? 'waitingForSync' : this.#state, deviceId: scope?.deviceId ?? null,
+    const context = scope && this.#context(scope);
+    const state = scope && maintenance ? 'maintenance' : scope && !context ? 'waitingForSync' : this.#state;
+    return { state, deviceId: scope?.deviceId ?? null,
       lastResult: this.#lastResult,
-      writeReady: Boolean(scope && this.#plan && this.#state === 'ready' && this.#worker?.active &&
-        this.#context(scope) && performance.now() <= this.#checkAfter) };
+      writeReady: Boolean(scope && this.#plan && state === 'ready' && this.#worker?.active &&
+        context && context.device.revision === this.#checkedRevision && performance.now() <= this.#checkAfter) };
   }
 
   async load() {
@@ -90,18 +96,24 @@ export class LightingPilot {
 
   async enable(deviceId: string, address: string) {
     if (this.#scope || this.#closing) throw new Error('Disable the current Lighting pilot first');
+    const runtime = await this.#runtime();
+    if (!runtime) throw new Error('Lighting recovery must finish before enabling the pilot');
     const context = this.#agent.lightingContext(deviceId);
     if (!context) throw new Error('Synchronize an approved installation before enabling the Lighting pilot');
     const { origin, home, node } = context.credentials;
     const scope = pilotScope({ format: 1, origin, home, node, deviceId, address,
       vendorRef: context.device.vendorRef, revision: context.device.revision });
     const api = new ControlPlane(context.credentials);
-    const readiness = await api.lightingPowerReadiness(node, deviceId, scope.revision);
+    let readiness = await api.lightingPowerReadiness(node, deviceId, scope.revision);
     if (readiness === 'unapproved') throw new Error('Owner approval is required for this device and revision');
-    const worker = await this.#hardware.open(await this.#verifiedExecutable(), this.#workerSignal.signal);
+    const worker = await this.#hardware.open(await runtime.executable(), this.#workerSignal.signal);
     try {
       await worker.inspect(scope);
-      if (!this.#context(scope)) throw new Error('Lighting catalog changed during readiness checks');
+      if (this.#context(scope)?.device.revision !== scope.revision) throw new Error('Lighting catalog changed during readiness checks');
+      if (readiness === 'ready') readiness = await api.lightingPowerReadiness(node, deviceId, scope.revision, true);
+      if (readiness === 'unapproved' || this.#context(scope)?.device.revision !== scope.revision) {
+        throw new Error('Lighting approval changed during preflight');
+      }
       await write(this.#file, scope);
     } catch (error) {
       await worker.close();
@@ -109,7 +121,9 @@ export class LightingPilot {
     }
     this.#scope = scope;
     this.#worker = worker;
+    this.#workerBuild = runtime.buildId;
     this.#state = readiness;
+    this.#checkedRevision = readiness === 'ready' ? scope.revision : null;
     this.#checkAfter = readiness === 'ready' ? performance.now() + 15000 : 0;
     return this.status();
   }
@@ -118,28 +132,42 @@ export class LightingPilot {
     await fs.rm(this.#file, { force: true });
     this.#scope = null;
     this.#state = 'disabled';
-    this.#plan = null;
     this.#lastResult = null;
-    this.#checkAfter = 0;
-    await this.#worker?.close();
-    this.#worker = null;
+    await this.#releaseWorker();
   }
 
   async close() {
     this.#closing = true;
     this.#workerSignal.abort();
-    await this.#worker?.close();
+    await this.#releaseWorker();
+  }
+
+  async #releaseWorker() {
+    const worker = this.#worker;
+    this.#worker = null;
+    this.#workerBuild = null;
+    this.#plan = null;
+    this.#checkAfter = 0;
+    this.#checkedRevision = null;
+    await worker?.close();
   }
 
   inspect(deviceId: string, address: string) {
     const scope = this.#scope;
-    if (!scope || deviceId !== scope.deviceId || address !== scope.address || !this.#worker?.active || !this.#context(scope)) return null;
-    return this.#worker.inspect(scope);
+    if (!scope || deviceId !== scope.deviceId || !this.#worker?.active || !this.#context(scope)) return null;
+    return this.#worker.inspect({ ...scope, address });
   }
 
   async tick() {
     const scope = this.#scope;
     if (!scope || this.#closing) return;
+    const runtime = await this.#runtime().catch(() => null);
+    if (!runtime) {
+      this.#state = 'maintenance';
+      await this.#releaseWorker();
+      return;
+    }
+    if (this.#worker && this.#workerBuild !== runtime.buildId) await this.#releaseWorker();
     const context = this.#context(scope);
     if (!context) {
       this.#state = 'waitingForSync';
@@ -152,27 +180,36 @@ export class LightingPilot {
     if (this.#clockOffset !== null && Math.abs(offset - this.#clockOffset) >= 1000) this.#plan = null;
     this.#clockOffset = offset;
     try {
-      if (mono >= this.#checkAfter || !this.#worker?.active) {
+      const revision = context.device.revision;
+      if (mono >= this.#checkAfter || !this.#worker?.active || this.#checkedRevision !== revision) {
         this.#state = 'waitingForApproval';
         this.#checkAfter = 0;
         const api = new ControlPlane(context.credentials);
-        const readiness = await api.lightingPowerReadiness(scope.node, scope.deviceId, scope.revision);
-        if (!this.#context(scope) || readiness === 'unapproved') return;
+        const readiness = await api.lightingPowerReadiness(scope.node, scope.deviceId, revision);
+        if (this.#context(scope)?.device.revision !== revision || readiness === 'unapproved') return;
         if (readiness === 'uncertain') {
           this.#state = 'uncertain';
           return;
         }
         this.#state = 'checkingDevice';
         this.#worker = this.#worker?.active ? this.#worker :
-          await this.#hardware.open(await this.#verifiedExecutable(), this.#workerSignal.signal);
+          await this.#hardware.open(await runtime.executable(), this.#workerSignal.signal);
+        this.#workerBuild = runtime.buildId;
         await this.#worker.inspect(scope);
+        if (this.#context(scope)?.device.revision !== revision) return;
+        const observed = await api.lightingPowerReadiness(scope.node, scope.deviceId, revision, true);
+        if (observed !== 'ready') {
+          this.#state = observed === 'uncertain' ? 'uncertain' : 'waitingForApproval';
+          return;
+        }
+        this.#checkedRevision = revision;
         this.#checkAfter = performance.now() + 15000;
       }
       this.#state = 'ready';
       const key = context.plan.catalog.cursor + '/' + context.plan.definitions.cursor;
       if (this.#plan?.key !== key || now >= this.#plan.through - 5000) {
         const through = now + 300000;
-        const plan = await this.#hardware.preview(await this.#verifiedExecutable(), {
+        const plan = await this.#hardware.preview(await runtime.executable(), {
           ...context.plan, afterUtc: new Date(now - 12001).toISOString(), throughUtc: new Date(through).toISOString(),
         });
         const settled = this.#plan?.key === key ? [...this.#plan.settled].filter(start => now - start <= 12000) : [];
@@ -180,18 +217,20 @@ export class LightingPilot {
       }
       const current = this.#context(scope);
       if (!current || current.plan.catalog.cursor !== context.plan.catalog.cursor ||
-          current.plan.definitions.cursor !== context.plan.definitions.cursor || this.#closing) return;
+          current.plan.definitions.cursor !== context.plan.definitions.cursor ||
+          current.device.revision !== this.#checkedRevision || this.#closing) return;
       const wallNow = Date.now();
       const settled = this.#plan.settled;
       const start = this.#plan.due.find(({ stamp }) => wallNow >= stamp && wallNow - stamp < 12000 && !settled.has(stamp));
       if (!start || performance.now() >= this.#checkAfter) return;
-      const { outcome, occurrenceUtc } = await this.#worker.dispatch(scope, current.credentials, {
+      const receipt = await this.#worker.dispatch(scope, current.credentials, {
         occurrenceUtc: start.occurrenceUtc, power: start.power,
-        deviceRevision: scope.revision, definitionRevision: current.plan.definitions.cursor,
+        deviceRevision: current.device.revision, definitionRevision: current.plan.definitions.cursor,
       });
+      const { outcome, occurrenceUtc } = receipt;
       if ((outcome === 'verified' || outcome === 'uncertain') && occurrenceUtc) {
         settled.add(start.stamp);
-        this.#lastResult = { occurrenceUtc, outcome };
+        this.#lastResult = receipt;
       }
       if (outcome === 'uncertain') {
         this.#state = 'uncertain';

@@ -16,9 +16,10 @@ if ($Operation -eq 'cluster-owner') {
         'definitions-view' { 6 } 'definitions-apply' { 7 }
         'enroll-mfa' { 5 } 'verify-mfa' { 6 } 'cancel-mfa' { 6 }
         'lighting-review-queue' { 5 } 'lighting-review' { 7 } 'lighting-bind' { 8 } 'lighting-unbind' { 7 }
+        'lighting-order' { 5; 6; 7; 8 }
         default { 0 }
     }
-    if (!$expected -or @($Arguments).Count -ne $expected) {
+    if (!$expected -or @($Arguments).Count -notin $expected) {
         throw 'Invalid cluster-owner command or arguments. See the cluster pilot guide.'
     }
     $secrets = @()

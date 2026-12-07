@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from time import perf_counter
 from contextlib import nullcontext
 
 import lan
@@ -16,10 +17,18 @@ async def run_request(request):
             or not isinstance(body["address"], str) or (body["credentials"] is None) != (body["plan"] is None)):
         raise ValueError("Invalid Lighting worker request.")
     project = None if body["credentials"] is None else PowerProject.configured(body["credentials"])
-    async with verified_power_connection(body["address"], body["vendorRef"], nullcontext()) as (wire, power):
-        if project is None:
-            return {"mainPower": power}
-        return await project.execute(wire, body["deviceId"], body["vendorRef"], body["plan"])
+    preflight = perf_counter()
+    try:
+        async with verified_power_connection(body["address"], body["vendorRef"], nullcontext()) as (wire, power):
+            if project is None:
+                return {"mainPower": power}
+            preflight_ms = round((perf_counter() - preflight) * 1000)
+            receipt = await project.execute(wire, body["deviceId"], body["vendorRef"], body["plan"])
+            receipt["timingsMs"]["preflight"] = preflight_ms
+            return receipt
+    finally:
+        if project is not None:
+            project.close()
 
 
 def work(source, write):

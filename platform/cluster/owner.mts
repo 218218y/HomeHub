@@ -45,8 +45,13 @@ export async function manageOwner(args: string[], input: unknown) {
   ]);
   const count = counts.get(action ?? '');
   const binding = action === 'lighting-bind' || action === 'lighting-unbind';
+  const editingOrder = action === 'lighting-order';
+  const requestedOrder = args.slice(5);
+  const order = requestedOrder.length === 0 ? null :
+    requestedOrder.length === 1 && requestedOrder[0] === 'clear' ? [] : requestedOrder;
+  const validOrder = order === null || (order.length <= 3 && order.every(isUuid) && new Set(order).size === order.length);
   const revisionNumber = revision !== undefined && /^[1-9]\d{0,15}$/.test(revision) ? Number(revision) : NaN;
-  if (args.length !== count || !address || !isUuid(home) || !key || !email ||
+  if ((editingOrder ? !validOrder : args.length !== count) || !address || !isUuid(home) || !key || !email ||
       ((action === 'approve' || action === 'revoke') && !isUuid(target)) ||
       (action === 'approve' && !isPublicKey(proof)) ||
       ((action === 'import' || action === 'definitions-apply') && (!target || !proof || !/^[a-f0-9]{64}$/i.test(proof))) ||
@@ -81,6 +86,7 @@ export async function manageOwner(args: string[], input: unknown) {
     activeToken = await auth.verifyOwner(session, totp);
     const api = new ControlPlane({ origin, home, publishableKey, accessToken: activeToken });
     if (action === 'list') return await api.listNodes();
+    if (editingOrder) return { nodeOrder: await api.lightingExecutorOrder(order) };
     if (seed) return initialImportReceipt(await api.publishInitialImport(seed));
     if (adapter) return { format: 1, origin, home, ...definitionPage(await api.readDefinitions(adapter, null), adapter, null) };
     if (mutation) return definitionReceipt(await api.mutateDefinitions(mutation));

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
+import { randomInt } from 'node:crypto';
 import { createSocket } from 'node:dgram';
 import { once } from 'node:events';
 import { promises as fs } from 'node:fs';
@@ -47,19 +48,56 @@ async function assertNoHorizontalOverflow(page) {
     `Horizontal overflow at ${new URL(page.url()).pathname}: ${scrollWidth}px in a ${layoutWidth}px layout`);
 }
 
+async function windowsPortOwners(platform) {
+  const { stdout } = await exec(join(platform, 'HomeHub-Job.exe'), ['--ports'],
+    { windowsHide: true, timeout: 5000, maxBuffer: 8 * 1024 * 1024 });
+  return JSON.parse(stdout);
+}
+
 async function reserve(keys) {
-  const sockets = [];
+  // Port zero selects the Windows dynamic client range. Use available service
+  // ports so test reservations do not compete with outbound connections after release.
+  const dynamic = await Promise.all(['ipv4', 'ipv6'].flatMap(family => ['tcp', 'udp'].map(async protocol => {
+    const { stdout } = await exec('netsh.exe', ['int', family, 'show', 'dynamicport', protocol], { windowsHide: true });
+    const [start, count] = [...stdout.matchAll(/:\s*(\d+)[ \t]*\r?$/gm)].map(match => Number(match[1]));
+    assert.ok(Number.isInteger(start) && Number.isInteger(count) && start >= 1 && count >= 1 && start + count <= 65536);
+    return { start, end: start + count };
+  })));
+  const occupied = new Set((await windowsPortOwners(await artifact('platform'))).map(row => row.port));
+  const close = [];
   const ports = {};
   try {
     for (const key of keys) {
-      const socket = createServer();
-      sockets.push(socket);
-      ports[key] = await new Promise((resolve, reject) => {
-        socket.once('error', reject);
-        socket.listen(0, '127.0.0.1', () => resolve(socket.address().port));
-      });
+      for (let attempt = 0; attempt < 120; attempt++) {
+        const port = randomInt(20000, 49152);
+        if (occupied.has(port) || dynamic.some(({ start, end }) => port >= start && port < end)) continue;
+        const tcp = createServer();
+        try {
+          tcp.listen({ host: '127.0.0.1', port, exclusive: true });
+          await once(tcp, 'listening');
+          if (key === 'webrtc') {
+            const udp = createSocket('udp4');
+            try {
+              udp.bind({ address: '127.0.0.1', port, exclusive: true });
+              await once(udp, 'listening');
+              close.push(() => new Promise(resolve => udp.close(resolve)));
+            } catch (error) {
+              udp.close();
+              throw error;
+            }
+          }
+          close.push(() => new Promise(resolve => tcp.close(resolve)));
+          ports[key] = port;
+          occupied.add(port);
+          break;
+        } catch (error) {
+          if (tcp.listening) await new Promise(resolve => tcp.close(resolve));
+          if (error.code !== 'EADDRINUSE' && error.code !== 'EACCES') throw error;
+        }
+      }
+      assert.ok(ports[key], `Could not reserve an available ${key} service port`);
     }
-  } finally { await Promise.all(sockets.map(socket => new Promise(resolve => socket.close(resolve)))); }
+  } finally { await Promise.all(close.map(releasePort => releasePort())); }
   return ports;
 }
 
@@ -80,8 +118,7 @@ async function verifyWindowsPortOwners(platform) {
       });
       open.push(socket);
     }
-    const { stdout } = await exec(join(platform, 'HomeHub-Job.exe'), ['--ports'], { windowsHide: true, timeout: 5000 });
-    const rows = JSON.parse(stdout);
+    const rows = await windowsPortOwners(platform);
     for (const { protocol, address, socket } of endpoints) {
       const port = socket.address().port;
       assert.ok(rows.some(row => row.protocol === protocol && row.port === port && row.pid === process.pid &&
@@ -277,8 +314,14 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       registered.map(name => [name, name === 'hub' ? 'ready' : 'missing']));
     assert.deepEqual(apps.filter(app => app.active).map(app => app.id), ['hub']);
   });
-  await t.test('install default components and identify all registered components', async () => {
-    await ps('Install', ['all', '-PackagesOnly']);
+  await t.test('install default components and identify all registered components', async test => {
+    try { await ps('Install', ['all', '-PackagesOnly']); }
+    catch (error) {
+      const listeners = await platform().then(windowsPortOwners).catch(() => []);
+      const configuredPorts = new Set(Object.values(ports));
+      test.diagnostic(JSON.stringify({ ports, listeners: listeners.filter(row => configuredPorts.has(row.port)) }));
+      throw error;
+    }
     installed = true;
     const { apps } = await cli('status');
     assert.deepEqual(apps.map(app => [app.id, app.status]),
@@ -1123,6 +1166,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const files = await fs.readdir(join(runtime, 'cluster'));
     assert.ok(files.includes('agent.mts'));
     assert.ok(!files.includes('lab.mts'));
+    assert.ok(!files.includes('lighting-dispatch.mts'));
     assert.equal((await cli('cluster-status')).mode, 'standalone');
     const config = ['http://127.0.0.1:54321', crypto.randomUUID(), 'sb_publishable_fixture', 'Shadow fixture'];
     await assert.rejects(cli('cluster-shadow', ...config), /Stop all managed hardware components/);
@@ -1141,7 +1185,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const lighting = await artifact('lighting');
     const lightingManifest = await release(lighting, 'lighting');
     assert.equal(lightingManifest.clusterPowerPreflight, 1);
-    assert.equal(lightingManifest.clusterPowerWorker, 3);
+    assert.equal(lightingManifest.clusterPowerWorker, 4);
     await assert.rejects(exec(join(lighting, registry.apps.lighting.entry),
       ['--homehub-power-preflight', '0x23', '127.0.0.1'], { cwd: workspace, env, windowsHide: true, timeout: 12000 }),
     /Lighting identity or main channel readback was not verified/);
@@ -1153,7 +1197,8 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       await assert.rejects(openLightingWorker(lightingEntry, AbortSignal.timeout(15000)), /Lighting worker was unavailable/);
       await assert.rejects(worker.dispatch({ deviceId: crypto.randomUUID(), vendorRef: '0x23', address: '192.168.0.112' }, {
         origin: config[0], home: config[1], node: crypto.randomUUID(), publishableKey: config[2], accessToken: 'invalid',
-      }), /Lighting target or coordinator was unavailable/);
+      }, { occurrenceUtc: new Date().toISOString(), power: true, deviceRevision: 1, definitionRevision: 1 }),
+      /Lighting target or coordinator was unavailable/);
       assert.equal(worker.active, true);
     } finally { await worker.close(); }
     const replacement = await openLightingWorker(lightingEntry, AbortSignal.timeout(15000));
