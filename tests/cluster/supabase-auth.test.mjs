@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
@@ -10,6 +11,7 @@ import { ControlPlane, isUuid, projectOrigin } from '../../platform/cluster/cont
 import { initialImport, initialImportReceipt } from '../../platform/cluster/initial-import.mts';
 import { NodeAuth } from '../../platform/cluster/node-auth.mts';
 import { manageOwner } from '../../platform/cluster/owner.mts';
+import { dispatchLightingPower } from '../../platform/cluster/lighting-dispatch.mts';
 
 function data(operation, response) {
   if (response.error || !response.data) throw new Error(`${operation} failed (${response.error?.status ?? 'no data'})`);
@@ -31,7 +33,78 @@ function fixtureTotp(secret) {
   return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1000000).padStart(6, '0');
 }
 
-test('Supabase Auth signs tokens for one MFA owner and three isolated nodes through the real Data API', { timeout: 90000 }, async () => {
+async function lightingFixture(home, database, manager, installations, t) {
+  const units = Array.from({ length: 100 }, (_, index) => ({
+    id: randomUUID(), schedule: randomUUID(), vendor: '0x' + (index + 1).toString(16), power: false, writes: 0,
+  }));
+  const targets = new Map(units.map(unit => [unit.id, unit]));
+  const errors = [];
+  const lamp = createServer(async (request, response) => {
+    try {
+      const unit = targets.get(request.url?.slice(1));
+      assert.ok(unit);
+      if (request.method === 'POST') {
+        const buffers = [];
+        for await (const chunk of request) buffers.push(chunk);
+        const setting = JSON.parse(Buffer.concat(buffers));
+        assert.equal(typeof setting.power, 'boolean');
+        unit.power = setting.power;
+        unit.writes++;
+      } else assert.equal(request.method, 'GET');
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ power: unit.power, vendorRef: unit.vendor }));
+    } catch (error) { errors.push(error); response.writeHead(500).end(); }
+  });
+  await new Promise(resolve => lamp.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => { lamp.closeAllConnections(); lamp.close(resolve); }));
+  const fixture = 'http://127.0.0.1:' + lamp.address().port;
+  const seed = sql => execFileSync('psql', [database.href, '-X', '-q', '-v', 'ON_ERROR_STOP=1'], { stdio: 'pipe', input: sql });
+  const peers = installations.map(({ proof }) => proof.nodeId);
+  seed(`
+    insert into homehub_private.catalog_devices(home_id,id,revision,adapter,vendor_ref,label,room)
+      values ${units.map((unit, i) => `('${home}','${unit.id}',${i + 2},'lighting','${unit.vendor}','Fixture','')`).join(',')};
+    insert into homehub_private.definition_streams(home_id,adapter,revision) values ('${home}','lighting',1);
+    insert into homehub_private.lighting_power_bindings(home_id,device_id,node_id,catalog_revision)
+    select d.home_id,d.id,n.node_id,d.revision from homehub_private.catalog_devices d
+      cross join (values ${peers.map(id => `('${id}'::uuid)`).join(',')}) n(node_id)
+      where d.home_id='${home}' and d.adapter='lighting' and d.id<>'${units[0].id}';
+  `);
+  const first = installations[0];
+  assert.equal(await first.node.lightingPowerClaim(first.proof.nodeId, units[0].id), null);
+  await assert.rejects(first.node.lightingPowerBinding(first.proof.nodeId, units[0].id, 2), /403/);
+  for (const id of peers) await manager.lightingPowerBinding(id, units[0].id, 2);
+  async function run(unit, { proof, node }) {
+    const url = fixture + '/' + unit.id;
+    const { vendorRef } = await fetch(url).then(result => result.json());
+    return dispatchLightingPower(node, proof.nodeId, unit.id, { vendorRef, async setPower(power, consumeGuard) {
+      if (!consumeGuard()) return null;
+      assert.equal(consumeGuard(), false);
+      const response = await fetch(url, { method: 'POST', body: JSON.stringify({ power }) });
+      return (await response.json()).power;
+    } });
+  }
+  for (let offset = 0; offset < units.length; offset += 10) {
+    const batch = units.slice(offset, offset + 10);
+    seed(`
+      insert into homehub_private.definition_records(home_id,adapter,id,kind,revision,document)
+      select '${home}','lighting',seed_row.schedule,'schedule',1,
+       jsonb_build_object('name','Fixture','devices',jsonb_build_array(seed_row.device),'cadence','once',
+         'days','[]'::jsonb,'time',null,'end',null,'at',to_char(now() at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+         'profile',null,'action','{"main_power":true}'::jsonb,'enabled',true,'pausedUntil',null,'skipUtc',null)
+      from (values ${batch.map(unit => `('${unit.schedule}'::uuid,'${unit.id}'::uuid)`).join(',')}) seed_row(schedule,device);
+    `);
+    await Promise.all(batch.map(async unit => {
+      const results = await Promise.all(installations.map(installation => run(unit, installation)));
+      assert.deepEqual(results.sort(), ['notClaimed', 'notClaimed', 'verified']);
+      assert.equal(unit.writes, 1);
+      assert.equal(unit.power, true);
+    }));
+  }
+  for (const unit of units.slice(-10)) assert.equal(await run(unit, first), 'notClaimed');
+  assert.equal(units.reduce((count, unit) => count + unit.writes, 0), 100);
+  assert.deepEqual(errors, []);
+}
+
+test('Supabase Auth signs tokens for one MFA owner and three isolated nodes through the real Data API', { timeout: 110000 }, async t => {
   const connectionFile = resolve(process.env.HOMEHUB_AUTH_TEST_CONNECTION ?? '');
   const connection = parseEnv(readFileSync(connectionFile, 'utf8'));
   const origin = projectOrigin(connection.API_URL);
@@ -125,6 +198,7 @@ test('Supabase Auth signs tokens for one MFA owner and three isolated nodes thro
   assert.equal((await first.node.readShadow(first.proof.nodeId, shadow.revisions)).snapshot, null);
   await assert.rejects(second.node.contact(first.proof.nodeId), /403/);
   await assert.rejects(api(first.token, otherHome).readDefinitions('climate', null), /403/);
+  await lightingFixture(home, db, manager, enrolled, t);
   await manager.revoke(first.proof.nodeId);
   await assert.rejects(first.node.readDefinitions('climate', 1), /403/);
   await assert.rejects(first.node.readShadow(first.proof.nodeId, null), /403/);

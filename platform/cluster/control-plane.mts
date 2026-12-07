@@ -159,4 +159,22 @@ export class ControlPlane {
     if (!isUuid(nodeId)) throw new Error('Invalid cluster node ID');
     return this.#rpc('shadow_snapshot', { p_node: nodeId, p_known: known }, true, 768 * 1024);
   }
+
+  async lightingPowerBinding(nodeId: string, deviceId: string, revision: number | null) {
+    await this.#rpc('lighting_power_binding', { p_node: nodeId, p_device: deviceId, p_revision: revision });
+  }
+
+  lightingPowerClaim(nodeId: string, deviceId: string) {
+    return this.#rpc('lighting_power_claim', { p_node: nodeId, p_device: deviceId, p_version: 1 }, true);
+  }
+
+  lightingPowerBegin(nodeId: string, claim: { id: string; token: string }) {
+    return this.#rpc('lighting_power_begin', { p_node: nodeId, p_id: claim.id, p_token: claim.token, p_version: 1 }, true);
+  }
+
+  lightingPowerFinish(nodeId: string, claim: { id: string; token: string }, observed: boolean | null) {
+    return this.#rpc('lighting_power_finish', {
+      p_node: nodeId, p_id: claim.id, p_token: claim.token, p_observed: observed, p_version: 1,
+    }, true);
+  }
 }
