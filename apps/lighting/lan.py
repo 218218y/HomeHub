@@ -79,7 +79,7 @@ def parse_discovery(payload, source):
                   headers.get("name", "")[:120], tuple(sorted(set(headers.get("support", "").split()))))
 
 
-async def search(ip, destinations, duration):
+async def search(ip, destinations, duration, address=None):
     loop = asyncio.get_running_loop()
     devices = {}
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP) as sock:
@@ -99,6 +99,8 @@ async def search(ip, destinations, duration):
             async with asyncio.timeout(duration):
                 while len(devices) < 32:
                     payload, (source, _) = await loop.sock_recvfrom(sock, 8192)
+                    if address is not None and source != address:
+                        continue
                     with suppress(ValueError):
                         device = parse_discovery(payload, source)
                         if device:
@@ -113,7 +115,9 @@ async def discover(address=None):
         address = local_ipv4(address)
     networks = interfaces()
     results = await asyncio.gather(*(
-        search(ip, (address,) if address else (GROUP, broadcast), 1.3 if address else 2.5)
+        # Some lamps answer the standard discovery destinations only. A targeted
+        # probe still accepts replies solely from the requested address.
+        search(ip, (address, GROUP, broadcast) if address else (GROUP, broadcast), 1.3 if address else 2.5, address)
         for ip, broadcast in networks.items()
     ), return_exceptions=True)
     devices = {}

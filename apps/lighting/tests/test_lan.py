@@ -72,6 +72,17 @@ class TestLocalProtocol(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(direct["commands"])
         self.assertEqual(self.writes, [])
 
+    async def test_targeted_discovery_uses_standard_destinations_and_excludes_other_addresses(self):
+        target = "192.168.10.22"
+        other = "192.168.10.23"
+        lamp = lan.Device("0x1", target, "fixture", "1", "", ("get_prop", "set_power"))
+        unrelated = lan.Device("0x2", other, "fixture", "1", "", ())
+        search = AsyncMock(return_value={lamp.id: lamp, unrelated.id: unrelated})
+        with patch.object(lan, "interfaces", return_value={"192.168.10.10": "192.168.10.255"}), patch.object(lan, "search", search):
+            devices, _, _ = await lan.discover(target)
+        search.assert_awaited_once_with("192.168.10.10", (target, lan.GROUP, "192.168.10.255"), 1.3, target)
+        self.assertEqual(devices, {lamp.id: lamp})
+
     async def test_identified_diagnostic_only_reads_the_confirmed_device(self):
         discovery = AsyncMock(return_value=({self.device.id: self.device}, 1, 1))
         with patch.object(lan, "local_ipv4", return_value=self.device.ip), patch.object(lan, "discover", discovery):

@@ -142,6 +142,21 @@ begin
     perform test.check(public.homehub_lighting_power_finish(home,1,peer,1,(recovered->>'id')::uuid,(recovered->>'token')::uuid,true) is null
         and public.homehub_lighting_power_plan_claim(home,1,peer,2,device,stamp,1,3,true) is null,'neither late finish nor repeat claim reopens the reviewed occurrence');
     perform test.actor(manager::text,'aal2');
+    perform public.homehub_catalog_mutate(home,1,gen_random_uuid(),device,1,
+        '{"adapter":"lighting","vendorRef":"0x23","name":"Renamed fixture","room":"Living room"}');
+    perform test.actor(peer_user::text);
+    perform test.check(public.homehub_lighting_power_plan_readiness(home,1,peer,2,device,1)='unapproved'
+        and public.homehub_lighting_power_plan_readiness(home,1,peer,2,device,2)='ready',
+        'renaming an immutable device carries approval to its new revision');
+    perform test.actor(manager::text,'aal2');
+    perform public.homehub_definitions_mutate(home,1,'lighting',gen_random_uuid(),3,jsonb_build_array(
+        jsonb_build_object('id',schedule,'kind','schedule','value',null),
+        jsonb_build_object('id',contender,'kind','schedule','value',null)));
+    perform public.homehub_catalog_mutate(home,1,gen_random_uuid(),device,2,null);
+    perform test.actor(peer_user::text);
+    perform test.check(public.homehub_lighting_power_plan_readiness(home,1,peer,2,device,3)='unapproved',
+        'deleting the device never carries binding approval forward');
+    perform test.actor(manager::text,'aal2');
     perform public.homehub_revoke_node(home,1,peer);
     perform test.actor(peer_user::text);
     perform test.denied(format('select public.homehub_lighting_power_plan_claim(%L,1,%L,2,%L,%L,1,3,true)',home,peer,device,stamp));

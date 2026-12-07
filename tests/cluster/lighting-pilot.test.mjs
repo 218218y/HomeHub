@@ -51,7 +51,8 @@ test('an enabled Lighting pilot retries a pending claim in its window and never 
   t.mock.method(globalThis, 'fetch', async (url, request) => {
     assert.ok(['plan_readiness', 'report_ready'].some(operation =>
       url === credentials.origin + '/rest/v1/rpc/homehub_lighting_power_' + operation));
-    assert.deepEqual(JSON.parse(request.body), { p_home: home, p_protocol: 1, p_node: node, p_device: deviceId, p_revision: 7, p_version: 2 });
+    assert.deepEqual(JSON.parse(request.body), { p_home: home, p_protocol: 1, p_node: node, p_device: deviceId,
+      p_revision: context.device.revision, p_version: 2 });
     return Response.json('ready');
   });
 
@@ -79,6 +80,13 @@ test('an enabled Lighting pilot retries a pending claim in its window and never 
   now += 4000;
   await pilot.tick();
   await pilot.tick();
+  assert.equal(calls, 2);
+  context.device.revision = 8;
+  context.plan.catalog.cursor = 8;
+  now += 15000;
+  assert.equal(pilot.status().writeReady, false);
+  await pilot.tick();
+  assert.equal(pilot.status().writeReady, true);
   assert.equal(calls, 2);
   sync = false;
   await pilot.tick();

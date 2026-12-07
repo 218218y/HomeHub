@@ -37,6 +37,8 @@ A verified peer in a higher position gets a head start for that lamp. A missing 
 
 Use the Platform and Lighting packages from the same build with `clusterPowerWorker=4`. For each physical trial record the occurrence time, node UUID, ledger result and `lightingPilot.lastResult` from the dispatching PC. The result separates authorization, local wire evidence and coordinator confirmation. Its `timingsMs` values cover device preflight, claim, begin, wire and finish. An unconfirmed occurrence still goes through owner review even when the worker observed the requested state.
 
+Renaming the same device or changing its room keeps the binding. Each PC verifies the updated revision and the device again before dispatch. If DHCP changes the address, run a new read-only preflight at the new address against the same catalog device, then disable and enable the local pilot with the verified address. Test at the old address too and check that a different vendor ID or ambiguous reply cannot reach the send path.
+
 The Platform records the project and home as enrollment data in both the installed code directory and the retained data directory. If the network configuration is missing or conflicts with that enrollment, HomeHub stays in shadow mode and reports a configuration error. Recover a matching configuration from the original installation, or contact the household owner before re-enrolling. An older Platform package without the enrollment guard is blocked on an enrolled installation.
 
 ### Qualify a dedicated LAN coordinator

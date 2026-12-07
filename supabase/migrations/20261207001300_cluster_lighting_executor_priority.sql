@@ -6,6 +6,23 @@ alter table homehub_private.lighting_power_bindings
     add column ready_revision bigint,
     add column ready_until timestamptz;
 
+create function homehub_private.advance_lighting_binding_revision()
+returns trigger language plpgsql set search_path='' as $$
+begin
+    -- Catalog identities are immutable through the mutation API. Carry an
+    -- approved binding across label/room changes, and expire its readiness.
+    update homehub_private.lighting_power_bindings set catalog_revision=new.revision,
+        ready_revision=null,ready_until=null
+    where home_id=old.home_id and device_id=old.id and catalog_revision=old.revision;
+    return null;
+end;
+$$;
+revoke all on function homehub_private.advance_lighting_binding_revision() from public,anon,authenticated,service_role;
+create trigger advance_lighting_binding_revision after update of revision on homehub_private.catalog_devices
+for each row when (old.adapter='lighting' and new.adapter=old.adapter and new.vendor_ref=old.vendor_ref
+    and new.home_id=old.home_id and new.id=old.id and not old.deleted and not new.deleted and new.revision>old.revision)
+execute function homehub_private.advance_lighting_binding_revision();
+
 create function homehub_private.lighting_executor_order(p_home uuid,p_protocol integer,p_nodes uuid[])
 returns jsonb language plpgsql security definer set search_path='' as $$
 begin
