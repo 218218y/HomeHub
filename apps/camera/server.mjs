@@ -70,6 +70,10 @@ const assets = new Map([
   ['/assets/live-talk.js', ['live-talk.js', 'text/javascript']],
   ['/assets/live-recording.js', ['live-recording.js', 'text/javascript']],
   ['/assets/talk-capture.js', ['talk-capture.js', 'text/javascript']],
+  ['/assets/talk-return.js', ['talk-return.js', 'text/javascript']],
+  ['/assets/talk-voice.js', ['talk-voice.js', 'text/javascript']],
+  ['/assets/fluidvad.js', ['fluidvad.js', 'text/javascript']],
+  ['/assets/fluidvad_bg.wasm', ['fluidvad_bg.wasm', 'application/wasm']],
   ['/assets/archive-coverage.js', ['archive-coverage.js', 'text/javascript']],
   ['/assets/archive-controller.js', ['archive-controller.js', 'text/javascript']],
   ['/assets/archive-export.js', ['archive-export.js', 'text/javascript']],
@@ -163,8 +167,9 @@ async function accountRequest(req, res, url) {
   }
 }
 
-function send(res, status, type = 'text/plain', content = '') {
-  res.writeHead(status, { ...securityHeaders, 'Content-Type': type + '; charset=utf-8' });
+function send(res, status, type = 'text/plain', content = '', csp = securityHeaders['Content-Security-Policy']) {
+  res.writeHead(status, { ...securityHeaders, 'Content-Security-Policy': csp,
+    'Content-Type': type === 'application/wasm' ? type : type + '; charset=utf-8' });
   res.end(content);
 }
 
@@ -334,7 +339,7 @@ const server = createServer(async (req, res) => {
       if (error.code === 'ENOENT' && ['base.css', 'theme.js', 'icons.svg', 'favicon.svg', 'presentation.css', 'presentation.js', 'pointer-reorder.js', 'floating-notice.css'].includes(file)) {
         return readFile(new URL('../../shared/ui/' + file, import.meta.url));
       }
-      if (error.code === 'ENOENT' && ['cameras.html', 'recordings.html', 'camera-shell.js'].includes(file)) {
+      if (error.code === 'ENOENT' && ['cameras.html', 'recordings.html', 'camera-shell.js', 'fluidvad.js', 'fluidvad_bg.wasm'].includes(file)) {
         return readFile(new URL('./.web/' + file, import.meta.url));
       }
       throw error;
@@ -343,7 +348,8 @@ const server = createServer(async (req, res) => {
       const [cached, { labels }] = await Promise.all([catalogSources.cached(), cameraPresentation()]);
       return send(res, 200, type, catalogShell(content.toString('utf8'), cached, labels));
     }
-    return send(res, 200, type, content);
+    const csp = file === 'talk-voice.js' ? "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'" : undefined;
+    return send(res, 200, type, content, csp);
   } catch {
     return send(res, 503, 'application/json', '{"error":"unavailable"}');
   }

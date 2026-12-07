@@ -4,7 +4,7 @@ import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { bindDeviceSession } from './device-session.mjs';
-import { supportsTalk, talkCommand, talkRequestLimit } from './camera-talk.mjs';
+import { supportsTalk, talkCommand, talkNeedsEchoFilter, talkRequestLimit } from './camera-talk.mjs';
 import { createSharedLive } from './shared-live.mjs';
 import { archiveFiles, archiveReport, coversClip, probeArchiveFile } from './archive-files.mjs';
 import { addressKey, applyCameraAddress, cameraAddresses, privateAddress } from './camera-addresses.mjs';
@@ -782,7 +782,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
         ...(engineRecordingAllowed(id) && { go2rtcRecording: true }),
         ...(archiveRecordingAllowed(target, id) && { archiveRecording: true }),
         ...(sharedPair(configured, target) && { sharedLive: true }),
-        ...(supportsTalk(target) && { talk: true }),
+        ...(supportsTalk(target) && { talk: true, ...(talkNeedsEchoFilter(target) && { talkEchoFilter: true }) }),
         ...(target.label && { displayName: target.label }),
         ...(target.missing && { missingFromAccount: true }),
         archiveLocalPilot: direct && recordings && target.model === 'isa.camera.hlc7' && target.lens === '0' }];

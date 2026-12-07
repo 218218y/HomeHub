@@ -20,6 +20,11 @@ test('live sound is independent per feed; talk, archive pause and browser block 
   assert.equal(liveSound(b), true);
   assert.equal(liveSound(a, 'a'), true);
   assert.equal(liveSound(b, 'a'), false);
+  a.talkEchoMuted = true;
+  assert.equal(liveSound(a, 'a'), false);
+  assert.equal(liveSound(b), true);
+  a.talkEchoMuted = false;
+  assert.equal(liveSound(a, 'a'), true);
   assert.equal(liveSound(a), false);
   assert.equal(liveSound(b), true);
   b.audioBlocked = true;

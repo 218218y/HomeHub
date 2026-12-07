@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createServer, normalizePath } from 'vite';
 import react from '@vitejs/plugin-react';
 import { viteCache } from './control.mjs';
@@ -13,11 +14,12 @@ import { catalogShell } from '../../apps/camera/catalog-html.mjs';
 const ui = join(root, 'shared/ui');
 const cameraPublic = join(root, 'apps/camera/public');
 const sharedAssets = ['base.css','theme.js','icons.svg','favicon.svg','presentation.css','presentation.js','pointer-reorder.js','floating-notice.css'];
-const cameraAssets = ['style.css','cameras.js','camera-reorder.js','recordings.js','browser-state.js','layout-preference.js','mse-player.js','live-policy.js','camera-tools.js','recording-player.js','archive-timeline.js','archive-presentation.js','archive-presence.js','archive-controller.js','archive-coverage.js','archive-export.js','archive-native.js','live-talk.js','live-recording.js','talk-capture.js','video-zoom.js'];
+const cameraAssets = ['style.css','cameras.js','camera-reorder.js','recordings.js','browser-state.js','layout-preference.js','mse-player.js','live-policy.js','camera-tools.js','recording-player.js','archive-timeline.js','archive-presentation.js','archive-presence.js','archive-controller.js','archive-coverage.js','archive-export.js','archive-native.js','live-talk.js','live-recording.js','talk-capture.js','talk-return.js','talk-voice.js','video-zoom.js'];
+const voiceAssets = ['fluidvad.js', 'fluidvad_bg.wasm'];
 const hubInstallAssets = ['homehub.webmanifest','homehub-192.png','homehub-512.png'];
-const types = { webmanifest:'application/manifest+json', png:'image/png', css:'text/css', js:'text/javascript', svg:'image/svg+xml', html:'text/html' };
+const types = { webmanifest:'application/manifest+json', png:'image/png', css:'text/css', js:'text/javascript', svg:'image/svg+xml', html:'text/html', wasm:'application/wasm' };
 function send(res, status, body, type = 'application/json') {
-  res.writeHead(status, { 'Content-Type': `${type}; charset=utf-8`, 'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'no-referrer' });
+  res.writeHead(status, { 'Content-Type': type === 'application/wasm' ? type : `${type}; charset=utf-8`, 'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'no-referrer' });
   res.end(status === 204 ? undefined : type === 'application/json' ? JSON.stringify(body) : body);
 }
 function redirect(res, target) { res.writeHead(302, { Location: target, 'Cache-Control':'no-store' }); res.end(); }
@@ -42,6 +44,7 @@ function staticFile(c, path, sharedDirectory) {
   if (c.id === 'hub' && hubInstallAssets.includes(name)) return join(sharedDirectory, name);
   if (sharedAssets.includes(name)) return join(sharedDirectory, name);
   if (c.id === 'camera' && cameraAssets.includes(name)) return join(cameraPublic, name);
+  if (c.id === 'camera' && voiceAssets.includes(name)) return fileURLToPath(import.meta.resolve('@fluidinference/fluidvad/dist/' + name));
   if (c.id === 'hub' && ['style.css','manage.css','camera-browser-state.js'].includes(name)) return join(c.source, name);
   return null;
 }
@@ -113,7 +116,12 @@ export async function startComponent(c, selected, map = components, { sharedDire
             return send(res,200,`export const mount = ''; export const home = ${JSON.stringify(hub.origin)}; export const nativeArchive = null;`,'text/javascript');
           }
           const file = staticFile(c, path, sharedDirectory);
-          if (file && ['GET','HEAD'].includes(req.method)) return send(res,200,req.method === 'HEAD' ? '' : await readFile(file),types[file.split('.').at(-1)]);
+          if (file && ['GET','HEAD'].includes(req.method)) {
+            if (c.id === 'camera' && path === '/assets/talk-voice.js') {
+              res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'");
+            }
+            return send(res,200,req.method === 'HEAD' ? '' : await readFile(file),types[file.split('.').at(-1)]);
+          }
           if (c.id === 'hub' && ['/','/manage','/manage/','/manage.html','/camera-browser-state'].includes(path)) {
             const name = path === '/' ? 'index' : path === '/camera-browser-state' ? 'camera-browser-state' : 'manage';
             let html = await readFile(join(c.source,name+'.html'),'utf8');

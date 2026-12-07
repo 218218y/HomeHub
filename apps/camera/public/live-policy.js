@@ -53,5 +53,5 @@ export function suspendLive({ archiveOwner, archived, conflictingDevice, policy,
 // Talkback intentionally isolates its return audio to avoid competing feeds.
 export function liveSound(camera, talking) {
   return !camera.archivePaused && !camera.audioBlocked &&
-    (talking === undefined ? camera.soundEnabled : talking === camera.id);
+    (talking === undefined ? camera.soundEnabled : talking === camera.id && !camera.talkEchoMuted);
 }

@@ -1413,7 +1413,10 @@ function buildCard(id, name, layoutId, presentation) {
     clearPlayback(camera, true);
     setWanted(camera, true, true);
     reconcile();
-  }, () => canUseNativeActions(camera));
+  }, () => canUseNativeActions(camera), muted => {
+    camera.talkEchoMuted = muted;
+    if (talkSoundId === id) updateTile(camera);
+  });
   setPresentation(camera, presentation);
   const { buttons } = camera;
   const timeline = card.querySelector('.archive-timeline-trigger');

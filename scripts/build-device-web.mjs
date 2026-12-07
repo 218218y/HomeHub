@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
-import { writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { copyFile, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import { build } from 'vite';
 import { presentationAssets } from '../shared/ui/vite-presentation.mjs';
 import { renderWeb } from './render-web.mjs';
@@ -21,6 +21,13 @@ if (app !== 'camera') {
   await build({ ...config, build: { ...config.build, rollupOptions: {
     input: join(root, 'client.tsx'), output: { entryFileNames: 'camera-shell.js', codeSplitting: false },
   } } });
+  const voice = dirname(fileURLToPath(import.meta.resolve('@fluidinference/fluidvad/dist/fluidvad.js')));
+  await Promise.all([
+    copyFile(join(voice, 'fluidvad.js'), join(outDir, 'fluidvad.js')),
+    copyFile(join(voice, 'fluidvad_bg.wasm'), join(outDir, 'fluidvad_bg.wasm')),
+    copyFile(join(voice, '..', 'LICENSE'), join(outDir, 'FluidVad-LICENSE.txt')),
+    copyFile(join(voice, '..', 'SILERO_LICENSE'), join(outDir, 'SileroVAD-LICENSE.txt')),
+  ]);
   await renderWeb(config, join(root, 'shell.tsx'), async ({ renderPage }) => {
     await Promise.all(['cameras', 'recordings'].map(page => writeFile(join(outDir, page + '.html'), renderPage(page))));
   });

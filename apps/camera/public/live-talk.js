@@ -1,3 +1,5 @@
+import { filterTalkReturn } from './talk-return.js';
+
 export const supportsLiveTalk = () => Boolean(window.isSecureContext && navigator.mediaDevices?.getUserMedia &&
   window.AudioContext && window.AudioWorkletNode && window.AudioData && window.AudioEncoder);
 
@@ -54,7 +56,7 @@ export function speechQueue(send, fail, now = () => performance.now()) {
   };
 }
 
-export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => true) {
+export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => true, muteEcho = () => {}) {
   const button = camera.buttons.talk;
   const address = '/api/devices/' + camera.id + '/talk';
   let current;
@@ -132,6 +134,7 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
     if (expected.encoder?.state !== undefined && expected.encoder.state !== 'closed') expected.encoder.close();
     void expected.context?.close().catch(() => {});
     expected.queue.close();
+    expected.echoFilter?.close();
     lastMetrics = { ...expected.queue.stats(), encoderDropped: expected.encoderDropped };
     window.removeEventListener('blur', loseFocus);
     window.removeEventListener('pagehide', loseFocus);
@@ -190,6 +193,14 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
       await resume;
       await turn.context.audioWorklet.addModule('/assets/talk-capture.js');
       if (turn.cancel.signal.aborted) return;
+      if (camera.features?.talkEchoFilter && turn.player?.video) {
+        const filterFailed = () => {
+          turn.echoUnavailable = true;
+          if (current === turn && turn.listening) message('השיחה פתוחה. סינון ההד אינו זמין.');
+        };
+        try { turn.echoFilter = filterTalkReturn(turn.player, muteEcho, filterFailed); }
+        catch { filterFailed(); }
+      }
       turn.encoder = new AudioEncoder({
         output(chunk) {
           if (turn.cancel.signal.aborted) return;
@@ -204,6 +215,8 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
         error: () => failed(turn),
       });
       turn.encoder.configure(format);
+      await turn.echoFilter?.initialized;
+      if (turn.cancel.signal.aborted) return;
       turn.requested = true;
       message('מתחבר לרמקול המצלמה…');
       await command(turn, 'start');
@@ -221,13 +234,15 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
         try { turn.encoder.encode(frame); }
         catch { failed(turn); }
         finally { frame.close(); }
+        turn.echoFilter?.reference(data);
       };
       turn.source = turn.context.createMediaStreamSource(capture);
       turn.source.connect(turn.node);
       turn.firstBatch = setTimeout(() => failed(turn), 1000);
       turn.listening = true;
       listen(true);
-      if (current === turn) message('דיבור דו־צדדי פתוח');
+      if (current === turn) message(turn.echoUnavailable ? 'השיחה פתוחה. סינון ההד אינו זמין.'
+        : turn.echoFilter ? 'השיחה פתוחה · האזנה בהפסקות הדיבור' : 'דיבור דו־צדדי פתוח');
     } catch (error) {
       stop(error.name === 'NotAllowedError' ? 'דרושה הרשאת מיקרופון' : 'פתיחת השיחה נכשלה', turn);
     }

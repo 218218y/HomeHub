@@ -9,6 +9,10 @@ export function supportsTalk(target) {
   return target.talk === true && target.direct && target.lens === '0';
 }
 
+export function talkNeedsEchoFilter(target) {
+  return target.model === 'mxiang.camera.moc006';
+}
+
 export async function talkCommand(session, id, value, signal) {
   const { action, view, lease, generation, packets } = value ?? {};
   if (!Object.hasOwn(commands, action) || typeof view !== 'string' || !uuid.test(view) ||
