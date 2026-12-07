@@ -82,6 +82,16 @@ export class ShadowAgent {
     return device?.value ? { revision: device.revision, vendorRef: device.value.vendorRef } : null;
   }
 
+  planInput(adapter: 'climate' | 'lighting') {
+    const snapshot = this.#freshSnapshot();
+    const revisions = this.#revisions;
+    if (!snapshot || !revisions) return null;
+    return {
+      catalog: { cursor: revisions.catalog, items: snapshot.devices.filter(row => row.value?.adapter === adapter) },
+      definitions: { adapter, cursor: revisions[adapter], items: snapshot[adapter] },
+    };
+  }
+
   async load() {
     try {
       const data = await optional(this.#marker, undefined);

@@ -13,6 +13,8 @@ Use a separate approved Supabase sandbox and a test Windows profile. Provision o
 
 On a synced shadow installation with the matching Climate or Lighting component installed, run `Manage.cmd cluster-observe ADAPTER CATALOG_DEVICE_UUID PRIVATE_IPV4`. This performs fresh discovery and readback against the expected vendor ID. A different identity, failed read, stale snapshot or changed catalog row invalidates the observation. This operation reports only the observed identity and capabilities. The LAN address and device state stay local. The result grants no write authority and must be repeated at the appropriate boundary in a future clustered executor.
 
+Run `Manage.cmd cluster-plan climate` or `Manage.cmd cluster-plan lighting` to preview the next 48 hours using the installed component's scheduling rules and the recently synchronized revisions. You can pass a start and end in UTC ISO format, such as `2026-12-06T18:50:00Z 2026-12-06T19:10:00Z`. Read the `conflicts`, `occurrences` and `operations` against the returned catalog and definition revisions. The preview performs no hardware I/O. If the snapshot changes during planning, run the preview again. Shorten the window if the resulting plan is too large.
+
 The installed pilot uses manual Auth account and household provisioning. Component controls and hardware execution require subsequent integration. For running the agent before login, use the existing `Manage.cmd server-startup on` under the Windows identity that enrolled the node. Verify startup off the test PC after reboot. [Windows startup procedure](operations.md)
 
 ### Set up the owner's authenticator

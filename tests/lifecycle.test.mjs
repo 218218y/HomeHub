@@ -1131,6 +1131,31 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     assert.equal((await cli('cluster-shadow', ...config)).state, 'signInRequired');
     await assert.rejects(cli('start', 'lighting'), /unavailable in shadow mode/);
     await assert.rejects(cli('restore', 'all', '0'.repeat(32)), /unavailable in shadow mode/);
+    await assert.rejects(cli('cluster-plan', 'climate'), /Synchronize an approved shadow installation/);
+    const { schedulePreview } = await import(pathToFileURL(join(runtime, 'cluster', 'schedule-preview.mts')));
+    for (const adapter of ['climate', 'lighting']) {
+      const bundle = await artifact(adapter);
+      assert.equal((await release(bundle, adapter)).clusterSchedulePreview, 1);
+      const device = crypto.randomUUID();
+      const schedule = crypto.randomUUID();
+      const input = {
+        afterUtc: '2026-12-06T18:50:00Z', throughUtc: '2026-12-06T19:10:00Z',
+        catalog: { cursor: 1, items: [{ id: device, revision: 1, value: {
+          adapter, name: 'Schedule fixture', room: '', vendorRef: adapter === 'climate' ? '112233445566' : '0x23',
+        } }] },
+        definitions: { adapter, cursor: 1, items: [{ id: schedule, revision: 1, kind: 'schedule', value: {
+          name: 'Schedule fixture', cadence: 'weekly', days: [6], time: '21:00', end: null, at: null,
+          enabled: true, devices: [device], profile: null, skipUtc: null, pausedUntil: null,
+          action: adapter === 'climate' ? { power: 1 } : { main_power: true },
+        } }] },
+      };
+      const plan = await schedulePreview(join(bundle, registry.apps[adapter].entry), input);
+      assert.equal(plan.adapter, adapter);
+      assert.equal(plan.writeReady, false);
+      assert.equal(plan.operations.length, 1);
+      assert.equal(plan.operations[0].occurrenceUtc, '2026-12-06T19:00:00.000000Z');
+      assert.equal(plan.operations[0].members[0].scheduleId, schedule);
+    }
     await cli('shutdown');
     await cli('wait-exit');
     const launcher = spawn(join(runtime, 'HomeHub.exe'), ['--supervise'], { cwd: runtime, env, windowsHide: true, stdio: 'ignore' });

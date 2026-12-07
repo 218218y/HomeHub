@@ -32,6 +32,7 @@ import { beginTransaction, endTransaction, init, metadata, readTransaction, stat
 import { ShadowAgent, shadowConfiguration } from './cluster/agent.mts';
 import { observationAddress, observeDevice } from './cluster/device-observation.mts';
 import { isUuid } from './cluster/control-plane.mts';
+import { previewWindow, schedulePreview } from './cluster/schedule-preview.mts';
 
 const registry = await loadRegistry();
 const ids = Object.keys(registry.apps);
@@ -374,6 +375,17 @@ async function restore(id, backupId, portable = false, disaster = false) {
     restoreBackup(registry, backups, { id, backupId, portable, disaster }, lifecycle, restoreState)));
 }
 
+async function clusterComponent(id, capability) {
+  const active = (await state(id))?.active;
+  if (!active) throw rejected('The device component is not installed.');
+  const folder = codeDir(id, active.buildId);
+  const manifest = await verifyRelease(folder, id);
+  if (manifest.buildId !== active.buildId || manifest[capability] !== 1) {
+    throw rejected('Update the device component to support this operation.');
+  }
+  return join(folder, registry.apps[id].entry);
+}
+
 async function dispatch(command, args, mode) {
   const [id, value, third, fourth] = args;
   if (mode === 'web' && !allowedWebCommand(command, id)) throw rejected('Forbidden');
@@ -433,17 +445,32 @@ async function dispatch(command, args, mode) {
       return runMaintenance([id], 'cluster-observe', async () => {
         const binding = agent.shadowDevice(id, value);
         if (!binding) throw rejected('Synchronize an approved shadow installation before observing a catalog device.');
-        const active = (await state(id))?.active;
-        if (!active) throw rejected('The device component is not installed.');
-        const folder = codeDir(id, active.buildId);
-        const manifest = await verifyRelease(folder, id);
-        if (manifest.buildId !== active.buildId || manifest.clusterObservation !== 1) {
-          throw rejected('This component release does not support read-only device observation.');
-        }
-        const capabilities = await observeDevice(join(folder, registry.apps[id].entry), binding.vendorRef, address);
+        const executable = await clusterComponent(id, 'clusterObservation');
+        const capabilities = await observeDevice(executable, binding.vendorRef, address);
         if (agent.shadowDevice(id, value)?.revision !== binding.revision) throw rejected('The catalog changed during observation.');
         return { deviceId: value, vendorRef: binding.vendorRef, catalogRevision: binding.revision,
           observedAt: new Date().toISOString(), capabilities, writeReady: false };
+      });
+    }
+    case 'cluster-plan': {
+      if (![1, 3].includes(args.length) || !['climate','lighting'].includes(id)) {
+        throw rejected('Use cluster-plan climate|lighting [AFTER_UTC THROUGH_UTC].');
+      }
+      let window;
+      try { window = previewWindow(value, third); }
+      catch (error) { throw rejected(error.message); }
+      return runMaintenance([id], 'cluster-plan', async () => {
+        const input = agent.planInput(id);
+        if (!input) throw rejected('Synchronize an approved shadow installation before previewing schedules.');
+        const executable = await clusterComponent(id, 'clusterSchedulePreview');
+        let result;
+        try { result = await schedulePreview(executable, { ...input, ...window }); }
+        catch (error) { throw rejected(error.message); }
+        const current = agent.planInput(id);
+        if (!current || current.catalog.cursor !== input.catalog.cursor || current.definitions.cursor !== input.definitions.cursor) {
+          throw rejected('The shared configuration changed during the preview. Run it again.');
+        }
+        return result;
       });
     }
     case 'lan-status': return lan.status();

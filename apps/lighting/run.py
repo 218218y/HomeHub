@@ -149,6 +149,10 @@ async def diagnostic(args):
 
 
 def main():
+    if sys.argv[1:] == ["--homehub-plan"]:
+        from cluster_plan import plan, plan_from_stdin
+
+        raise SystemExit(plan_from_stdin(plan))
     if "--service" in sys.argv:
         from windows_service import dispatch
         dispatch(create_app, PORT)
