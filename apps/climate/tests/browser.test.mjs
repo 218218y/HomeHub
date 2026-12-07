@@ -9,7 +9,9 @@ test('Climate cards show live operating states and step the reported setpoint', 
   const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH).href);
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, colorScheme: 'light' });
+  // Both origins must share an explicit context: browser.newPage() owns a single-page context.
+  const context = await browser.newContext({ viewport: { width: 1200, height: 800 }, colorScheme: 'light' });
+  const page = await context.newPage();
   page.setDefaultTimeout(5000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -103,7 +105,8 @@ test('Climate cards show live operating states and step the reported setpoint', 
 
   // Use the real shared presentation runtime on a second origin (same host,
   // different port), so a HomeHub-wide broadcast exercises browser cookie scope.
-  const home = await page.context().newPage();
+  const home = await context.newPage();
+  home.on('pageerror', error => errors.push(error.message));
   await home.route('http://climate.test:38732/**', route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/assets/presentation.js') return route.fulfill({ path: join(web, path), contentType: 'text/javascript' });
