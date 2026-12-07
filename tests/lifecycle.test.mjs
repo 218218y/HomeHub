@@ -1138,14 +1138,23 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const lighting = await artifact('lighting');
     const lightingManifest = await release(lighting, 'lighting');
     assert.equal(lightingManifest.clusterPowerPreflight, 1);
-    assert.equal(lightingManifest.clusterPowerDispatch, 1);
+    assert.equal(lightingManifest.clusterPowerWorker, 1);
     await assert.rejects(exec(join(lighting, registry.apps.lighting.entry),
       ['--homehub-power-preflight', '0x23', '127.0.0.1'], { cwd: workspace, env, windowsHide: true, timeout: 12000 }),
     /Lighting identity or main channel readback was not verified/);
-    const { executeLightingWire } = await import(pathToFileURL(join(runtime, 'cluster', 'lighting-wire.mts')));
-    await assert.rejects(executeLightingWire(join(lighting, registry.apps.lighting.entry), {
-      origin: config[0], home: config[1], node: crypto.randomUUID(), publishableKey: config[2], accessToken: 'invalid',
-    }, crypto.randomUUID(), '0x23', '192.168.0.112', AbortSignal.timeout(12000)), /Lighting execution was unavailable/);
+    const { openLightingWorker } = await import(pathToFileURL(join(runtime, 'cluster', 'lighting-wire.mts')));
+    const lightingEntry = join(lighting, registry.apps.lighting.entry);
+    const worker = await openLightingWorker(lightingEntry, AbortSignal.timeout(45000));
+    try {
+      assert.equal(worker.active, true);
+      await assert.rejects(openLightingWorker(lightingEntry, AbortSignal.timeout(15000)), /Lighting worker was unavailable/);
+      await assert.rejects(worker.dispatch({ deviceId: crypto.randomUUID(), vendorRef: '0x23', address: '192.168.0.112' }, {
+        origin: config[0], home: config[1], node: crypto.randomUUID(), publishableKey: config[2], accessToken: 'invalid',
+      }), /Lighting target or coordinator was unavailable/);
+      assert.equal(worker.active, true);
+    } finally { await worker.close(); }
+    const replacement = await openLightingWorker(lightingEntry, AbortSignal.timeout(15000));
+    await replacement.close();
     const { schedulePreview } = await import(pathToFileURL(join(runtime, 'cluster', 'schedule-preview.mts')));
     for (const adapter of ['climate', 'lighting']) {
       const bundle = await artifact(adapter);

@@ -160,6 +160,16 @@ def main():
         from cluster_plan import plan, plan_from_stdin
 
         raise SystemExit(plan_from_stdin(plan))
+    if sys.argv[1:] == ["--homehub-power-worker"]:
+        from power_worker import work
+
+        if sys.stdin.isatty():
+            raise SystemExit("Lighting worker requires an isolated coordinator pipe.")
+        try:
+            work(sys.stdin.buffer, lambda message: print(json.dumps(message), flush=True))
+        except (OSError, ValueError):
+            raise SystemExit("Lighting worker was unavailable.") from None
+        return
     if "--service" in sys.argv:
         from windows_service import dispatch
         dispatch(create_app, PORT)
@@ -177,29 +187,7 @@ def main():
     parser.add_argument("--backup-to", type=Path, help="Write an integrity-checked snapshot of the database and exit")
     parser.add_argument("--homehub-observe", nargs=2, metavar=("DEVICE_ID", "ADDRESS"), help=argparse.SUPPRESS)
     parser.add_argument("--homehub-power-preflight", nargs=2, metavar=("DEVICE_ID", "ADDRESS"), help=argparse.SUPPRESS)
-    parser.add_argument("--homehub-power-dispatch", nargs=3, metavar=("CATALOG_ID", "DEVICE_ID", "ADDRESS"),
-                        help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if args.homehub_power_dispatch:
-        if len(sys.argv) != 5 or sys.stdin.isatty():
-            parser.error("Lighting dispatch requires an isolated coordinator pipe")
-        from coordinated_power import verified_power_connection
-        from power_execution import CONNECTION_ERRORS, PowerProject, UUID, matches
-
-        async def dispatch(project, device, identity, address):
-            async with verified_power_connection(address, identity) as (wire, _):
-                return await project.execute(wire, device, identity)
-
-        device, identity, address = args.homehub_power_dispatch
-        try:
-            payload = sys.stdin.buffer.read(16 * 1024 + 1)
-            if len(payload) > 16 * 1024 or not matches(UUID, device, 36):
-                raise ValueError("Invalid Lighting dispatch request.")
-            project = PowerProject.configured(json.loads(payload))
-            print(asyncio.run(dispatch(project, device, identity, address)))
-        except (*CONNECTION_ERRORS, *lan.ERRORS, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
-            parser.exit(2, "Lighting dispatch was unavailable.\n")
-        return
     if args.homehub_power_preflight:
         if len(sys.argv) != 4:
             parser.error("Lighting power preflight must run by itself")
