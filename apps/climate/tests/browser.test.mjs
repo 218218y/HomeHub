@@ -5,7 +5,7 @@ import test from 'node:test';
 
 const web = fileURLToPath(new URL('../dist/web/', import.meta.url));
 
-test('Climate cards show live operating states and step the reported setpoint', { timeout: 25_000 }, async t => {
+test('Climate cards show live operating states and step the reported setpoint', { timeout: 60_000 }, async t => {
   const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH).href);
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
   t.after(() => browser.close());
@@ -19,7 +19,10 @@ test('Climate cards show live operating states and step the reported setpoint', 
     ip: `192.168.1.${index}`, version: 1, firmware: 'fixture', last_seen: 1700000000,
     capabilities: ['power', 'mode', 'temperature'], state, ...options,
   });
-  const cool = device(1, 'סלון', { power: 1, mode: 1, temperature: 23, room: 25, fan: 1 }, { favorite: true });
+  const cool = device(1, 'סלון', { power: 1, mode: 1, temperature: 23, room: 25, outdoor: 19, fan: 1,
+    vertical: 4, horizontal: 4, quiet: 0, turbo: 0, sleep: 0, display: 1, health: 1, energy: 0, xfan: 0, air: 0,
+    ifeel: 0, lock: 0, timer_off: 1, timer_off_minutes: 30, fault: 'E1' }, { favorite: true,
+    capabilities: ['power', 'mode', 'temperature', 'fan', 'vertical', 'horizontal', 'quiet', 'turbo', 'sleep', 'display', 'health', 'energy', 'xfan', 'air', 'ifeel', 'lock'] });
   const heat = device(2, 'חדר שינה', { power: 1, mode: 4, temperature: 30 });
   const off = device(3, 'מטבח', { power: 0, mode: 4, temperature: 16 }, { favorite: true });
   const offline = device(4, 'משרד', { power: 1, mode: 1, temperature: 23 }, { online: false });
@@ -73,9 +76,34 @@ test('Climate cards show live operating states and step the reported setpoint', 
     display.theme = theme;
     events.send(JSON.stringify(overview));
     await page.locator(`html[data-theme=${theme}]`).waitFor();
-    const colors = await Promise.all([cool, heat, off].map(device => card(device.name).evaluate(element => getComputedStyle(element).backgroundColor)));
+    const colors = await Promise.all([cool, heat, off].map(device => card(device.name).locator('.device-hero').evaluate(element => getComputedStyle(element).backgroundColor)));
     assert.equal(new Set(colors).size, 3);
+    const frames = await Promise.all([cool, heat, off].map(device => card(device.name).evaluate(element => getComputedStyle(element).backgroundColor)));
+    assert.equal(new Set(frames).size, 1, 'Operating colours belong to the hero, not the entire card');
   }
+  await page.locator('.climate-summary').getByText('6 מזגנים', { exact: true }).waitFor();
+  await card(cool.name).getByText('בחדר 25°', { exact: true }).waitFor();
+  await card(cool.name).getByText('מפוח · 1', { exact: true }).waitFor();
+  // Cards respond to their own width: exercise every persisted card size in both themes.
+  for (const theme of ['light', 'dark']) {
+    display.theme = theme;
+    for (const size of ['small', 'normal', 'large']) {
+      display.size = size;
+      events.send(JSON.stringify(overview));
+      await page.locator(`html[data-theme=${theme}] .device-grid[data-size=${size}]`).waitFor();
+      for (const width of [320, 540, 800, 1200]) {
+        await page.setViewportSize({ width, height: 800 });
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        assert.equal(await page.locator('.device-card').evaluateAll(cards => cards.every(element => element.scrollWidth <= element.clientWidth + 1)), true);
+        const step = await up(cool.name).boundingBox();
+        assert.ok(step.width >= 44 && step.height >= 44);
+      }
+    }
+  }
+  display.size = 'normal';
+  events.send(JSON.stringify(overview));
+  await page.locator('.device-grid[data-size=normal]').waitFor();
+  await page.setViewportSize({ width: 1200, height: 800 });
   assert.equal(await up(heat.name).isDisabled(), true);
   assert.equal(await down(off.name).isDisabled(), true);
   assert.equal(await up(off.name).isEnabled(), true);
@@ -88,12 +116,14 @@ test('Climate cards show live operating states and step the reported setpoint', 
   await up(cool.name).click();
   await commandReceived.promise;
   assert.deepEqual(writes, [{ temperature: 24 }]);
+  await card(cool.name).getByRole('status').getByText('שולח פקודה…', { exact: true }).waitFor();
   assert.equal(await up(cool.name).isDisabled(), true);
   assert.equal(await down(cool.name).isDisabled(), true);
   assert.equal(await down(heat.name).isEnabled(), true);
   assert.equal(await page.getByRole('dialog').count(), 0);
   await card(cool.name).getByText('23°', { exact: true }).waitFor();
   finishCommand.resolve();
+  await card(cool.name).getByRole('status').waitFor({ state: 'detached' });
   await card(cool.name).getByText('24°', { exact: true }).waitFor();
   const grid = page.locator('.device-grid');
   const gridTop = await grid.evaluate(element => element.offsetTop);
@@ -116,10 +146,49 @@ test('Climate cards show live operating states and step the reported setpoint', 
     assert.ok(button.width >= 44 && button.height >= 44);
   }
   await card(cool.name).getByRole('button', { name: 'שליטה מלאה' }).click();
-  await page.getByRole('dialog').getByText('24°', { exact: true }).waitFor();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText('24°', { exact: true }).waitFor();
+  assert.equal(await dialog.locator('.climate-control').getAttribute('data-tone'), 'heat');
+  for (const name of ['מצב עבודה', 'מהירות מפוח', 'תריס אנכי', 'תריס אופקי', 'פונקציות נוספות']) {
+    await dialog.getByRole('group', { name, exact: true }).waitFor();
+  }
+  for (const name of ['חימום', 'מהירות 1', 'תצוגה', 'מצב בריאות']) {
+    assert.equal(await dialog.getByRole('button', { name, exact: true }).getAttribute('aria-pressed'), 'true');
+  }
+  for (const label of ['בחדר 25°', 'בחוץ 19°', 'טיימר פנימי פעיל · כיבוי בעוד 30 דקות', 'קוד תקלה E1']) {
+    await dialog.getByText(label, { exact: true }).waitFor();
+  }
+  await dialog.getByRole('button', { name: 'שמירת פרטים' }).waitFor();
+  await dialog.getByRole('region', { name: 'פרטי המזגן' }).waitFor();
+  for (const theme of ['light', 'dark']) {
+    display.theme = theme;
+    events.send(JSON.stringify(overview));
+    await page.locator(`html[data-theme=${theme}]`).waitFor();
+    for (const width of [320, 540, 720, 1200]) {
+      await page.setViewportSize({ width, height: 800 });
+      assert.equal(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true);
+      const step = await dialog.getByRole('button', { name: 'העלאת טמפרטורה' }).boundingBox();
+      assert.ok(step.width >= 44 && step.height >= 44);
+    }
+  }
+  // The full-control view uses the same reported status and disables controls on loss of availability.
+  cool.online = false;
+  events.send(JSON.stringify(overview));
+  await dialog.locator('.climate-control[data-tone="offline"]').waitFor();
+  assert.equal(await dialog.getByRole('button', { name: 'הפעלה או כיבוי' }).isDisabled(), true);
+  assert.equal(await dialog.getByRole('button', { name: 'מהירות 1', exact: true }).isDisabled(), true);
+  cool.online = true;
+  events.send(JSON.stringify(overview));
+  await dialog.locator('.climate-control[data-tone="heat"]').waitFor();
   await page.setViewportSize({ width: 1200, height: 800 });
   await page.mouse.click(4, 4);
   await page.getByRole('dialog').waitFor({ state: 'detached' });
+  await card(fan.name).getByRole('button', { name: 'שליטה מלאה' }).click();
+  await dialog.getByText('72°F', { exact: true }).waitFor();
+  assert.equal(await dialog.getByRole('button', { name: 'העלאת טמפרטורה' }).count(), 0);
+  assert.equal(await dialog.getByRole('group', { name: 'מהירות מפוח', exact: true }).count(), 0);
+  await dialog.getByRole('button', { name: 'סגירה' }).click();
+  await dialog.waitFor({ state: 'detached' });
   const shortcut = card(cool.name).locator('.device-glyph');
   assert.equal(await shortcut.getAttribute('aria-label'), 'כיבוי סלון');
   await shortcut.click();

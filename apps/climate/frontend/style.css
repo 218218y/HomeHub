@@ -61,6 +61,13 @@ nav a:hover, nav a[aria-current] { color: var(--accent); background: var(--accen
 .main { padding-block: 8px 46px; }
 .live-dot, .offline-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #31956a; }
 .offline-dot { background: #9b998b; }
+.climate-dashboard { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; margin-block: 13px 17px; }
+.climate-dashboard h2 { font-size: clamp(23px, 3.1vw, 31px); letter-spacing: -.04em; line-height: 1.15; }
+.climate-dashboard p { color: var(--muted); font-size: 13px; margin-top: 5px; }
+.climate-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.climate-summary > span { display: flex; align-items: center; gap: 6px; padding: 8px 11px; border: 1px solid var(--line); background: var(--panel); border-radius: 12px; color: var(--muted); font-size: 13px; }
+.climate-summary strong { color: var(--text); font-size: 16px; font-variant-numeric: tabular-nums; line-height: 1; }
+.climate-summary svg { color: var(--accent); }
 .section-heading { display: flex; flex-wrap: wrap; gap: 15px; align-items: end; justify-content: space-between; margin-bottom: 18px; }
 .section-heading h2, .section-heading h1 { font-size: clamp(24px, 3vw, 35px); letter-spacing: -.035em; line-height: 1.18; }
 .section-heading p, .muted, small, .plain-card p { color: var(--muted); }
@@ -72,6 +79,7 @@ nav a:hover, nav a[aria-current] { color: var(--accent); background: var(--accen
 .secondary:hover, .icon-button:hover, .power:not(.on):hover { background: var(--subtle); border-color: var(--accent); }
 .danger, .error { color: var(--warn); }
 .icon-button { padding: 0; min-width: 36px; min-height: 36px; background: transparent; }
+.device-section .toolbar { padding: 8px; background: var(--panel); border-radius: 16px; border: 1px solid var(--line); margin-bottom: 15px; }
 .toolbar { display: flex; gap: 10px; align-items: center; margin: 0 0 10px; padding: 0; border: 0; min-inline-size: 0; }
 .toolbar legend.visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
 .bulk-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 7px 12px; margin-top: 12px; padding-block-start: 11px; border-top: 1px solid var(--line); }
@@ -82,67 +90,153 @@ nav a:hover, nav a[aria-current] { color: var(--accent); background: var(--accen
 .search input { width: 100%; border: 0; padding-inline: 3px; background: transparent; }
 .search input:focus { outline-offset: -2px; }
 .device-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 14px; }
-.device-grid[data-size="small"] { grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); }
-.device-grid[data-size="large"] { grid-template-columns: repeat(auto-fit, minmax(min(100%, 395px), 1fr)); }
+.device-section .device-grid { gap: 16px; }
+.device-section .device-grid.cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); }
+.device-section .device-grid.cards[data-size="small"] { grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); }
+.device-section .device-grid.cards[data-size="large"] { grid-template-columns: repeat(auto-fit, minmax(min(100%, 395px), 1fr)); }
 .device-grid.list { grid-template-columns: 1fr; }
 .device-card, .plain-card, .schedule-row { min-width: 0; border-radius: 17px; border: 1px solid var(--line); background: var(--panel); box-shadow: var(--shadow); }
-.device-card {
-  --device-accent: light-dark(#475569, #cbd5e1);
-  --device-stripe: light-dark(#64748b, #8294aa);
-  --device-tint: light-dark(#e5ebf2, #293442);
-  background: color-mix(in srgb, var(--device-tint) 60%, var(--panel));
-  border-color: color-mix(in srgb, var(--device-stripe) 40%, var(--line));
-  border-inline-start: 5px solid var(--device-stripe);
-  cursor: pointer; touch-action: pan-y pinch-zoom; user-select: none; -webkit-touch-callout: none;
+/* Climate surfaces. The frame remains neutral; only the operating surface carries colour.
+   Each state defines both its hero colours and the matching selection colours. */
+:is(.device-card, .climate-control) {
+  --hero-start: light-dark(#edf1f6, #273244);
+  --hero-end: light-dark(#e2e8f0, #1b2534);
+  --hero-text: light-dark(#26394f, #e6edf7);
+  --hero-muted: light-dark(#53657a, #bac8da);
+  --hero-glass: light-dark(#ffffffb0, #ffffff12);
+  --hero-border: light-dark(#ffffffcc, #ffffff26);
+  --hero-orbit: light-dark(#8ca1bd35, #a2b9db25);
+  --device-accent: light-dark(#435672, #d5e1f3);
+  --device-tint: light-dark(#e8eef7, #303e53);
+  --device-stripe: light-dark(#8296b3, #91a9ce);
+}
+:is(.device-card, .climate-control)[data-tone="cool"] {
+  --hero-start: #174d82; --hero-end: #205f90;
+  --hero-text: #fff; --hero-muted: #e2f2ff; --hero-glass: #ffffff1e; --hero-border: #ffffff50; --hero-orbit: #c2e6ff27;
+  --device-accent: light-dark(#175b91, #b7e2ff); --device-tint: light-dark(#e1f0fd, #203e59); --device-stripe: light-dark(#5c9bd0, #83bde7);
+}
+:is(.device-card, .climate-control)[data-tone="heat"] {
+  --hero-start: #9a432b; --hero-end: #a34d2e;
+  --hero-text: #fff; --hero-muted: #fff0df; --hero-glass: #ffffff1e; --hero-border: #ffffff50; --hero-orbit: #ffe0b833;
+  --device-accent: light-dark(#98401f, #ffd0ad); --device-tint: light-dark(#fff0e4, #50382e); --device-stripe: light-dark(#d08b63, #f6ac83);
+}
+:is(.device-card, .climate-control)[data-tone="running"] {
+  --hero-start: #235d57; --hero-end: #24685e;
+  --hero-text: #fff; --hero-muted: #dffaf2; --hero-glass: #ffffff1e; --hero-border: #ffffff50; --hero-orbit: #c6ffeb28;
+  --device-accent: light-dark(#20665b, #b7f1df); --device-tint: light-dark(#e1f4ed, #25483f); --device-stripe: light-dark(#72aa9c, #7fd2ba);
+}
+:is(.device-card, .climate-control):is([data-tone="offline"], [data-tone="unknown"]) {
+  --hero-start: light-dark(#f1f1f3, #31343c); --hero-end: light-dark(#e8e8ed, #252830);
+  --hero-text: light-dark(#3e4654, #e1e4ec); --hero-muted: light-dark(#565d6a, #bfc4d0);
+  --hero-orbit: light-dark(#9ca4b329, #c8ccda1b);
 }
 .device-grid.is-dragging, .device-grid.is-dragging * { cursor: grabbing; }
 .device-card.dragging { opacity: .34; outline: 2px dashed var(--accent); outline-offset: -3px; }
 .device-drag-preview { position: fixed; inset: 0 auto auto 0; z-index: 30; pointer-events: none; box-shadow: 0 14px 34px #0005; }
-.device-card:hover { border-color: var(--device-stripe); }
-.device-card[data-tone="cool"] { --device-accent: light-dark(#134d98, #c1e0ff); --device-stripe: light-dark(#2478d5, #61affe); --device-tint: light-dark(#d5e9ff, #1e3a5c); }
-.device-card[data-tone="heat"] { --device-accent: light-dark(#8e3513, #ffddba); --device-stripe: light-dark(#c45926, #fb9e63); --device-tint: light-dark(#ffe5d2, #503023); }
-.device-card[data-tone="running"] { --device-accent: light-dark(#175b45, #bcf0d9); --device-stripe: light-dark(#258669, #68c9aa); --device-tint: light-dark(#d9f1e6, #20463d); }
-.device-card[data-tone="offline"], .device-card[data-tone="unknown"] { background: var(--panel); border-inline-start-style: dashed; }
-.device-top, .device-readings, .device-bottom { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.device-top { padding: 12px 12px 0; }
-.device-identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.device-name { display: block; min-width: 0; padding: 0; text-align: start; background: none; border: 0; }
-.device-name strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
-.device-name small { display: flex; align-items: center; gap: 5px; font-size: 12px; }
-.device-top .device-glyph { display: grid; flex: none; place-items: center; width: 40px; min-height: 40px; border-radius: 10px; }
-.device-top .star { flex: none; min-width: 36px; min-height: 36px; }
-.star[aria-pressed="true"] svg { fill: #e5a83b; stroke: #ab741e; }
-.with-tooltip { position: relative; }
-.with-tooltip::after {
-  content: attr(aria-label); position: absolute; z-index: 5; top: calc(100% + 6px); left: 50%;
-  transform: translateX(-50%); pointer-events: none; opacity: 0; width: max-content; max-width: 180px;
-  padding: 4px 8px; border-radius: 7px; background: var(--text); color: var(--panel); font-size: 12px;
+.device-card {
+  display: grid; grid-template-rows: auto 1fr auto; min-width: 0; container-type: inline-size;
+  border-radius: 22px; background: var(--panel); border: 1px solid var(--line);
+  box-shadow: 0 2px 3px #182d2910, 0 10px 32px #182d2909;
+  cursor: pointer; touch-action: pan-y pinch-zoom; user-select: none; -webkit-touch-callout: none;
+  transition: border-color .16s, box-shadow .16s;
 }
+.device-card:hover { border-color: var(--device-stripe); box-shadow: 0 8px 25px color-mix(in srgb, var(--device-stripe) 18%, transparent); }
+.device-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.device-top, .device-bottom { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.device-top { padding: 13px 14px; }
+.device-identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.device-avatar { flex: none; width: 42px; height: 42px; display: grid; place-items: center; border-radius: 14px; background: var(--subtle); color: var(--muted); }
+.device-name { display: block; min-width: 0; padding: 0; text-align: start; background: none; border: 0; }
+.device-name strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 17px; font-weight: 750; line-height: 1.35; }
+.device-name small { display: block; font-size: 12px; overflow-wrap: anywhere; line-height: 1.4; }
+.device-top .star { flex: none; min-width: 44px; min-height: 44px; border-radius: 14px; border-color: transparent; color: var(--muted); }
+.star[aria-pressed="true"] { background: light-dark(#fff5dc, #4a3b24); }
+.star[aria-pressed="true"] svg { fill: #e5a83b; stroke: light-dark(#946116, #f4c66b); }
+.with-tooltip { position: relative; }
+.with-tooltip::after { content: attr(aria-label); position: absolute; z-index: 5; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); pointer-events: none; opacity: 0; width: max-content; max-width: 180px; padding: 4px 8px; border-radius: 7px; background: var(--text); color: var(--panel); font-size: 12px; }
 .with-tooltip:focus-visible::after { opacity: 1; }
 @media (hover: hover) { .with-tooltip:hover::after { opacity: 1; transition: opacity .15s .25s; } }
 .device-top .star::after, .layout-choices button:last-child::after { left: 0; transform: none; }
-.device-top .device-glyph::after { left: auto; right: 0; transform: none; }
 .power { width: 40px; min-height: 39px; padding: 0; color: var(--muted); background: var(--subtle); }
 .power.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
-.device-readings { padding: 10px 14px; flex-wrap: wrap; gap: 8px 12px; }
-.card-setpoint { display: flex; align-items: center; gap: 5px; }
-.temperature-step { min-width: 44px; min-height: 44px; background: var(--panel); border-color: color-mix(in srgb, var(--device-stripe, var(--muted)) 55%, var(--line)); }
-.temperature-step:not(:disabled):hover { background: var(--device-tint, var(--accent-soft)); border-color: var(--device-stripe, var(--accent)); }
-.temperature { border: 0; padding: 0; background: none; text-align: center; color: var(--text); }
-.temperature bdi { display: block; letter-spacing: -.05em; font-size: 34px; font-weight: 755; line-height: 1.07; }
-.temperature small { display: block; font-size: 12px; margin-top: 2px; white-space: nowrap; }
-.reading-details { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
-.reading-details span { display: flex; gap: 5px; align-items: center; }
-.device-status { justify-self: start; padding: 3px 8px; border-radius: 7px; background: var(--device-tint); color: var(--device-accent); font-weight: 750; }
-.device-bottom { min-height: 43px; border-top: 1px solid var(--line); padding: 7px 15px; gap: 4px; }
-.detail-link, .schedule-link { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; border-radius: 7px; padding: 5px 3px; font-size: 13px; }
-.detail-link { color: var(--accent); font-weight: 680; white-space: nowrap; }
-.schedule-link { color: var(--muted); }
+.device-readings { display: grid; grid-template-rows: auto 1fr; gap: 0; padding-inline: 12px; min-width: 0; }
+/* Decorative contours, not a progress or temperature-range gauge. */
+.device-hero, .control-hero {
+  position: relative; isolation: isolate; overflow: hidden; min-width: 0;
+  background-color: var(--hero-start);
+  background-image: radial-gradient(ellipse at 80% 95%, var(--hero-orbit), transparent 65%), linear-gradient(135deg, var(--hero-start), var(--hero-end));
+  color: var(--hero-text); border-radius: 16px;
+}
+.device-hero::before, .control-hero::before {
+  content: ''; position: absolute; z-index: -1; pointer-events: none; inset: 0; border-radius: inherit;
+  background: repeating-radial-gradient(circle at 4% 115%, transparent 0 23px, var(--hero-orbit) 24px 25px); opacity: .9;
+}
+.device-hero { padding: 12px 13px 15px; display: grid; gap: 13px; }
+.hero-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-width: 0; }
+.device-status { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; min-width: 0; border-radius: 9px; background: var(--hero-glass); color: var(--hero-text); font-size: 12px; line-height: 1.35; font-weight: 680; overflow-wrap: anywhere; }
+:is(.device-card, .climate-control):is([data-tone="cool"], [data-tone="heat"], [data-tone="running"]) .device-status { background: #0002; }
+:is(.device-hero, .control-hero) .power { flex: none; min-width: 44px; min-height: 44px; border-radius: 50%; color: var(--hero-text); background: var(--hero-glass); border: 1px solid var(--hero-border); }
+:is(.device-hero, .control-hero) .power.on { background: var(--hero-text); color: var(--hero-start); border-color: var(--hero-text); }
+:is(.device-hero, .control-hero) .power:not(:disabled):hover { box-shadow: 0 0 0 3px var(--hero-orbit); }
+:is(.device-hero, .control-hero) button:focus-visible { outline-color: var(--hero-text); outline-offset: 2px; }
+.card-setpoint, .setpoint { display: flex; flex-direction: row-reverse; align-items: end; justify-content: space-between; gap: 8px; min-width: 0; }
+.temperature { display: grid; justify-items: end; text-align: right; align-content: center; min-width: 0; padding: 0; border: 0; background: none; color: var(--hero-text); }
+.temperature small { display: block; color: var(--hero-muted); font-size: 12px; line-height: 1.45; }
+.temperature bdi { display: flex; direction: ltr; align-items: flex-start; gap: 2px; font-variant-numeric: tabular-nums; font-size: clamp(40px, 17cqi, 68px); letter-spacing: -.065em; line-height: 1.12; font-weight: 560; }
+.temperature-unit { font-size: .46em; line-height: 1.4; letter-spacing: -.025em; margin-top: .1em; font-weight: 550; }
+.temperature-actions { display: flex; flex: none; align-items: center; padding: 2px; gap: 2px; border: 1px solid var(--hero-border); border-radius: 13px; background: var(--hero-glass); }
+.temperature-step { flex: none; width: 44px; min-width: 44px; min-height: 44px; border-radius: 10px; color: var(--hero-text); background: transparent; border-color: transparent; }
+.temperature-step:not(:disabled):hover { color: var(--hero-text); background: var(--hero-glass); border-color: var(--hero-border); }
+.temperature-step:disabled { opacity: .53; }
+.card-metrics { display: grid; align-content: start; min-width: 0; padding: 11px 2px 6px; gap: 9px; }
+.connection-line { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); line-height: 1.4; min-width: 0; overflow-wrap: anywhere; }
+.connection-line i { flex: none; }
+.pending-caption { font-size: 12px; color: var(--device-accent); font-weight: 650; }
+.reading-details { display: flex; flex-wrap: wrap; gap: 6px; font-size: 13px; min-width: 0; }
+.reading-details:empty { display: none; }
+.reading-empty { display: flex; align-items: center; min-height: 43px; border-radius: 11px; padding: 9px; color: var(--muted); background: var(--subtle); font-size: 12px; }
+.reading-item { flex: 1 1 85px; display: flex; align-items: center; gap: 7px; padding: 9px; min-height: 43px; min-width: 0; color: var(--muted); border-radius: 11px; background: var(--subtle); overflow-wrap: anywhere; }
+.reading-item svg { color: var(--device-accent); }
+.reading-item bdi { font-weight: 750; color: var(--text); }
+.device-bottom { border-top: 1px solid var(--line); min-height: 57px; padding: 7px 12px; margin-top: 5px; gap: 5px; }
+.detail-link, .schedule-link { display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 10px; background: transparent; padding: 7px 6px; font-size: 12px; min-height: 44px; min-width: 0; }
+.detail-link { flex: none; color: var(--accent); font-weight: 700; white-space: nowrap; background: var(--accent-soft); }
+.schedule-link { color: var(--muted); text-align: start; }
+.schedule-label { min-width: 0; overflow-wrap: anywhere; }
 .detail-link:hover, .schedule-link:hover { background: var(--subtle); }
-.count { color: var(--accent); background: var(--accent-soft); padding: 0 5px; border-radius: 5px; }
-.compact { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; }
-.compact .device-top, .compact .device-readings, .compact .device-bottom { padding: 12px; border: 0; }
-.compact .temperature bdi { font-size: 30px; }
+.count { flex: none; color: var(--accent); background: var(--accent-soft); padding: 0 6px; border-radius: 6px; font-variant-numeric: tabular-nums; }
+@container (max-width: 310px) {
+  .device-top { padding-inline: 10px; gap: 4px; }
+  .device-identity { gap: 7px; }
+  .device-avatar { width: 36px; height: 36px; border-radius: 11px; }
+  .device-readings { padding-inline: 9px; }
+  .device-hero { padding: 10px; }
+  .temperature-actions { flex-direction: column-reverse; gap: 0; padding: 1px; }
+  .device-bottom { flex-wrap: wrap; padding-inline: 9px; }
+  .schedule-link { flex: 1 1 110px; }
+}
+/* List mode is an intentionally horizontal layout rather than a stretched card. */
+.compact { grid-template-columns: minmax(0, .9fr) minmax(0, 1.85fr) minmax(0, 1fr); grid-template-rows: auto; align-items: center; }
+.compact .device-top, .compact .device-readings, .compact .device-bottom { padding: 10px; border: 0; margin: 0; }
+.compact .device-readings { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); grid-template-rows: auto; gap: 10px; align-items: center; }
+.compact .device-hero { padding: 8px 10px; gap: 3px; }
+.compact .temperature bdi { font-size: 36px; }
+.compact .temperature small { font-size: 11px; }
+.compact .card-metrics { padding: 0; }
+.compact .device-bottom { flex-wrap: wrap; }
+.compact .temperature-actions { flex-direction: row; }
+@media (max-width: 1100px) {
+  .compact { grid-template-columns: minmax(0, .8fr) minmax(0, 1.5fr); }
+  .compact .device-bottom { grid-column: 1 / -1; border-top: 1px solid var(--line); }
+}
+@media (max-width: 790px) {
+  .compact { grid-template-columns: minmax(0, 1fr); }
+  .compact .device-readings { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
+@media (max-width: 480px) {
+  .compact .device-readings { grid-template-columns: minmax(0, 1fr); }
+  .compact .temperature-actions { flex-direction: column-reverse; }
+}
 .empty, .empty-small { padding: 35px 14px; color: var(--muted); border: 1px dashed var(--line); border-radius: 17px; text-align: center; }
 .empty { display: grid; justify-items: center; gap: 12px; }
 .empty svg { color: var(--accent); }
@@ -179,10 +273,6 @@ dialog { padding: 21px; border: 1px solid var(--line); border-radius: 20px; widt
 dialog::backdrop { background: #071b1bb0; }
 .modal-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
 .modal-header h2 { font-size: 25px; line-height: 1.15; }
-.control-head { display: flex; align-items: center; justify-content: space-between; }
-.control-head p { color: var(--muted); }
-.setpoint { display: flex; justify-content: center; align-items: center; gap: 26px; min-height: 78px; text-align: center; background: var(--subtle); border-radius: 12px; margin-block: 13px; }
-.setpoint .temperature bdi { font-size: 36px; }
 input, select { min-height: 37px; padding: 6px 9px; background: var(--subtle); border: 1px solid var(--line); border-radius: 8px; min-width: 0; color: var(--text); }
 label:not(.secondary, .search, .check-label, .choices label) { display: grid; gap: 4px; font-weight: 630; font-size: 14px; }
 .inline-label { display: flex !important; align-items: center; }
@@ -215,6 +305,96 @@ legend { font-weight: 680; padding-inline: 4px; }
 .swing-labels b { color: var(--accent); }
 .form-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr)); gap: 9px; align-items: end; }
 .device-edit { margin-top: 15px; border-top: 1px solid var(--line); padding-top: 15px; }
+/* Full control: overview, direct controls and metadata are separate visual regions. */
+.climate-dialog { width: min(calc(100% - 26px), 1040px); max-height: 92dvh; padding: 0; border-radius: 26px; background: var(--background); }
+.climate-dialog .modal-header { position: sticky; top: 0; z-index: 3; margin: 0; padding: 15px clamp(12px, 2.7vw, 26px); background: var(--panel); border-bottom: 1px solid var(--line); }
+.climate-dialog .modal-header h2 { overflow-wrap: anywhere; font-size: clamp(20px, 3vw, 26px); letter-spacing: -.025em; }
+.climate-dialog .modal-header .icon-button { flex: none; min-width: 44px; min-height: 44px; border-radius: 14px; }
+.climate-control { display: grid; grid-template-columns: minmax(0, .82fr) minmax(0, 1.5fr); gap: 18px; align-items: start; padding: clamp(10px, 2.7vw, 24px); }
+.control-overview { display: grid; align-content: start; gap: 10px; min-width: 0; }
+.control-hero { display: grid; gap: 12px; padding: 17px; border-radius: 22px; }
+.control-hero::before { opacity: .7; }
+.control-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.control-head > div { min-width: 0; overflow-wrap: anywhere; }
+.control-head p { font-size: 13px; color: var(--hero-muted); }
+.control-head .power { width: 52px; min-height: 52px; }
+.control-head .live-dot { background: #8bf1c4; outline: 1px solid #164c41; }
+.control-hero > .device-status { justify-self: start; }
+.control-hero .setpoint { align-items: center; flex-direction: column; justify-content: center; gap: 19px; padding-block: 5px 3px; }
+.control-hero .temperature { width: min(100%, 182px); aspect-ratio: 1; border-radius: 50%; border: 1px solid var(--hero-border); box-shadow: inset 0 0 0 9px var(--hero-glass), 0 0 0 10px var(--hero-orbit); justify-items: center; text-align: center; align-content: center; background: radial-gradient(circle at 50% 30%, var(--hero-glass), transparent 74%); }
+.control-hero .temperature bdi { font-size: clamp(52px, 6.7vw, 76px); }
+.control-hero .temperature small { font-size: 13px; }
+.control-hero .temperature-actions { padding: 4px; border-radius: 18px; gap: 4px; width: min(100%, 204px); }
+.control-hero .temperature-step { flex: 1; min-height: 48px; border-radius: 13px; }
+.control-hero .pending-caption { color: var(--hero-text); }
+.control-overview .reading-details { display: flex; gap: 8px; }
+.control-overview .reading-item { flex-basis: 125px; min-height: 54px; background: var(--panel); border: 1px solid var(--line); padding: 12px; }
+.control-note { margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow-wrap: anywhere; }
+.control-note.fault { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 30%, var(--line)); }
+.control-options { display: grid; min-width: 0; gap: 12px; }
+.control-options-heading { padding: 3px 2px 0; }
+.control-options-heading h3, .device-edit-section h3 { font-size: 18px; font-weight: 750; margin: 0; }
+.control-options-heading p { font-size: 13px; color: var(--muted); }
+.climate-control .mode-picker { margin: 0; padding: 10px 12px 12px; border-radius: 17px; background: var(--panel); border: 1px solid var(--line); gap: 7px; }
+.climate-control .mode-picker legend { color: var(--text); font-size: 14px; font-weight: 740; padding-inline: 7px; }
+.climate-control .mode-picker button { min-width: 0; min-height: 44px; white-space: normal; overflow-wrap: anywhere; line-height: 1.25; border-color: transparent; border-radius: 11px; background: var(--subtle); color: var(--text); }
+.climate-control .mode-picker button[aria-pressed="true"] { background: var(--device-tint); color: var(--device-accent); border-color: var(--device-stripe); }
+.climate-control .mode-picker button:not(:disabled):hover { border-color: var(--device-stripe); }
+/* Work modes are large direct choices; their own colours do not depend on the current mode. */
+.climate-control .mode-tiles { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.climate-control .mode-tiles button { min-height: 78px; gap: 8px; padding: 7px 3px; font-weight: 620; }
+.climate-control .mode-tiles button svg { width: 24px; height: 24px; color: var(--muted); }
+.climate-control .mode-tiles button[data-mode="cool"] svg { color: light-dark(#2777b8, #a4d8ff); }
+.climate-control .mode-tiles button[data-mode="heat"] svg { color: light-dark(#b24e26, #ffc29a); }
+.climate-control .mode-tiles button[data-mode="running"] svg { color: light-dark(#25766a, #9ae3cc); }
+.climate-control .mode-tiles button[aria-pressed="true"] { font-weight: 750; }
+/* Fan is a single segmented rail; quiet/turbo are independent functions below it. */
+.climate-control .fan-picker { display: grid; }
+.climate-control .fan-steps { border-radius: 14px; padding: 4px; gap: 3px; background: var(--subtle); }
+.climate-control .fan-steps button { background: transparent; min-height: 52px; }
+.climate-control .fan-steps button[aria-pressed="true"] { background: var(--panel); box-shadow: 0 1px 4px #1112; }
+.fan-extras { display: flex; flex-wrap: wrap; gap: 7px; }
+.fan-extras:empty { display: none; }
+.fan-extras button { flex: 1 1 90px; }
+/* Airflow: a row of direct motion choices and a separate position rail. */
+.climate-control .swing-modes { gap: 6px; }
+.climate-control .swing-modes button { min-height: 54px; flex-direction: column; gap: 5px; padding: 5px 3px; }
+.climate-control .swing-position { background: var(--subtle); border-radius: 12px; padding: 3px 10px 9px; }
+.climate-control .swing-steps button, .climate-control .swing-steps button[aria-pressed="true"] { background: transparent; border: 0; }
+.climate-control .swing-steps button[aria-pressed="true"] span { background: var(--device-accent); border-color: var(--device-accent); box-shadow: 0 0 0 4px var(--device-tint); }
+.climate-control .swing-labels b { color: var(--device-accent); text-align: center; }
+/* Independent functions use compact switches with a clear selected border, not another mode rail. */
+.climate-control .feature-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr)); }
+.climate-control .feature-tiles button { justify-content: start; min-height: 49px; font-size: 13px; padding: 6px 9px; gap: 8px; text-align: start; }
+.climate-control .feature-tiles button::after { content: ''; flex: none; margin-inline-start: auto; width: 23px; height: 13px; border: 1px solid var(--muted); border-radius: 10px; background: radial-gradient(circle at 6px 50%, var(--muted) 0 3px, transparent 3.5px); direction: ltr; }
+.climate-control .feature-tiles button[aria-pressed="true"]::after { background: radial-gradient(circle at 16px 50%, var(--panel) 0 4px, transparent 4.5px), var(--device-accent); border-color: var(--device-accent); }
+.device-edit-section { margin: 0 clamp(10px, 2.7vw, 24px) 24px; padding: 15px; border: 1px solid var(--line); background: var(--panel); border-radius: 17px; }
+.climate-dialog .device-edit { border: 0; margin: 12px 0 0; padding: 0; grid-template-columns: repeat(2, minmax(0, 1fr)) auto; }
+@media (min-width: 1000px) {
+  .control-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .control-options > :not(.swing-picker) { grid-column: 1 / -1; }
+  .control-options:not(:has(> .swing-picker + .swing-picker)) > .swing-picker { grid-column: 1 / -1; }
+  .control-options .swing-modes[data-axis="vertical"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .control-options .swing-modes[data-axis="horizontal"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .control-options .swing-picker { align-content: start; }
+}
+@media (min-width: 761px) and (min-height: 980px) { .control-overview { position: sticky; top: 90px; } }
+@media (max-width: 760px) {
+  .climate-control { grid-template-columns: minmax(0, 1fr); }
+  .control-overview { position: static; }
+  .control-hero { gap: 12px; }
+  .control-hero .temperature { width: min(100%, 170px); }
+  .control-hero .temperature bdi { font-size: 59px; }
+  .climate-dialog .device-edit { grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); }
+}
+@media (max-width: 430px) {
+  .climate-dialog .modal-header { padding-block: 10px; }
+  .control-hero { padding: 13px; }
+  .climate-control .mode-tiles, .climate-control .fan-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .climate-control .swing-modes[data-axis="vertical"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .climate-control .feature-tiles { grid-template-columns: repeat(auto-fit, minmax(min(100%, 125px), 1fr)); }
+  .climate-control .feature-tiles button { padding-inline: 6px; gap: 5px; }
+}
 .editor { display: grid; gap: 13px; }
 .editor > button, .device-edit > button { justify-self: start; }
 .choices { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -223,7 +403,8 @@ input[type="checkbox"] { min-height: auto; accent-color: var(--accent); width: 1
 .note { color: var(--muted); font-size: 14px; margin-block: 8px; }
 .upload { position: relative; cursor: pointer; }
 .upload input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
-@media (max-width: 820px) { .top-inner { flex-wrap: wrap; padding-top: 12px; } nav { order: 3; width: 100%; } nav a { flex: 1; justify-content: center; } .compact { grid-template-columns: 1fr 1fr; } .compact .device-bottom { grid-column: 1 / -1; border-top: 1px solid var(--line); } }
-@media (max-width: 540px) { .top-inner nav { gap: 4px; } .top-inner nav a { padding-inline: 4px; gap: 4px; font-size: 13px; } .toolbar { flex-wrap: wrap; } .toolbar .segmented button { padding-inline: 7px; } .search { min-width: 100px; flex: 1 1 auto; } .schedule-row { flex-wrap: wrap; } .schedule-row .row-actions { width: 100%; } .compact { display: block; } }
-@media (max-width: 360px) { .top-inner nav { gap: 1px; } .top-inner nav a { padding-inline: 3px; font-size: 12px; } .top-inner nav a svg { width: 14px; } }
+@media (max-width: 820px) { .top-inner { flex-wrap: wrap; padding-top: 12px; } nav { order: 3; width: 100%; } nav a { flex: 1; justify-content: center; } }
+@media (max-width: 760px) { .device-section .toolbar { flex-wrap: wrap; } }
+@media (max-width: 540px) { .top-inner nav { gap: 4px; } .top-inner nav a { padding-inline: 4px; gap: 4px; font-size: 13px; } .toolbar { flex-wrap: wrap; } .toolbar .segmented button { padding-inline: 7px; } .search { min-width: 100px; flex: 1 1 auto; } .schedule-row { flex-wrap: wrap; } .schedule-row .row-actions { width: 100%; } }
+@media (max-width: 360px) { .device-section .toolbar > .segmented:first-of-type { flex-wrap: wrap; max-width: 100%; } .top-inner nav { gap: 1px; } .top-inner nav a { padding-inline: 3px; font-size: 12px; } .top-inner nav a svg { width: 14px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; } }
