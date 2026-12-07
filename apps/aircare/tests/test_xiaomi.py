@@ -9,6 +9,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 from urllib.parse import parse_qs
 
 import httpx
@@ -519,6 +520,8 @@ class ImportApiTests(unittest.TestCase):
         self.assertIsNone(self.app.state.xiaomi.flow)
 
     def test_qr_batch_import_pending_then_verified_without_cloud_and_preserves_history(self):
+        first_sample = 1_800_000_000
+        clock = self.enterContext(patch("devices.time", return_value=first_sample))
         self.assertEqual(self.client.post("/api/xiaomi", json={"region": "de"}).status_code, 403)
         self.assertEqual(self.client.post("/api/xiaomi", headers=HEADERS, json={"region": "xx"}).status_code, 422)
         self.assertEqual(self.client.post("/api/xiaomi", headers=HEADERS, json={"region": "de"}).status_code, 202)
@@ -543,18 +546,20 @@ class ImportApiTests(unittest.TestCase):
         self.assertEqual(self.client.post(f"/api/devices/{SECOND}/refresh", headers=HEADERS).json()["availability"], "online")
         self.assertEqual(self.client.post(f"/api/devices/{ID}/command", headers=HEADERS,
                                          json={"field": "power", "value": False}).json()["outcome"]["state"], "verified")
-        history = self.client.get(f"/api/devices/{ID}/history", headers=HEADERS).json()
-        self.assertTrue(history["samples"])
+        history = self.client.get(f"/api/devices/{ID}/history", headers=HEADERS).json()["samples"]
+        self.assertEqual(history, [{"time": first_sample, "pm25": 8.0}])
         self.transport.states["192.168.1.31"] = self.transport.states.pop("192.168.1.20")
+        clock.return_value = first_sample + 60
         self.cloud.rows = [(device(ip="192.168.1.31", name="שם אחר בענן"), "חדר אחר", False)]
         self.client.post("/api/xiaomi", headers=HEADERS, json={"region": "de"})
         flow = self.wait_phase("ready")
         self.assertTrue(flow["devices"][0]["registered"])
         self.client.post(f"/api/xiaomi/{flow['id']}/import", headers=HEADERS, json={"keys": [flow["devices"][0]["key"]]})
-        self.wait_phase("done")
+        self.assertEqual([row["code"] for row in self.wait_phase("done")["results"]], ["verified"])
         first = next(row for row in self.client.get("/api/devices", headers=HEADERS).json()["devices"] if row["id"] == ID)
         self.assertEqual((first["name"], first["room"], first["ip"]), ("מטהר מהחשבון", "סלון", "192.168.1.31"))
-        self.assertEqual(self.client.get(f"/api/devices/{ID}/history", headers=HEADERS).json(), history)
+        self.assertEqual(self.client.get(f"/api/devices/{ID}/history", headers=HEADERS).json()["samples"],
+                         [*history, {"time": first_sample + 60, "pm25": 8.0}])
         self.assertEqual(len(list((self.folder / "vault").glob("*.dpapi"))), 2)
         for path in self.folder.glob("aircare.sqlite3*"):
             self.assertNotIn(SECRET, path.read_bytes())
