@@ -10,6 +10,57 @@ import { testWorkspace } from './workspace.mjs';
 
 const run = promisify(execFile);
 
+test('nested Windows builds retain the exclusive workspace dependency lock through every script scope', {
+  skip: process.platform !== 'win32', timeout: 45000,
+}, async t => {
+  const root = await testWorkspace(t, 'build-web-lock');
+  const options = { cwd: root, windowsHide: true, timeout: 35000, env: {
+    ...process.env, HOMEHUB_TEST_WEB_LOCK: fileURLToPath(new URL('../scripts/WorkspaceWebAccess.ps1', import.meta.url)),
+  } };
+  const ps = (file, ...args) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+    '-File', join(root, file), ...args], options);
+  const acquire = `
+$ErrorActionPreference = 'Stop'
+. $env:HOMEHUB_TEST_WEB_LOCK
+$homeHubWebAccess = Open-HomeHubWebAccess $PSScriptRoot
+`;
+  await fs.writeFile(join(root, 'contender.ps1'), `${acquire}
+try { 'acquired' } finally { if ($homeHubWebAccess) { $homeHubWebAccess.Dispose() } }
+`);
+  await fs.writeFile(join(root, 'frontend.ps1'), `${acquire}
+try {
+    if (!$homeHubWebAccess -or $homeHubWebAccess.OwnsStream) { throw 'Expected an inherited frontend lease.' }
+} finally { if ($homeHubWebAccess) { $homeHubWebAccess.Dispose() } }
+`);
+  await fs.writeFile(join(root, 'component.ps1'), `${acquire}
+try {
+    & "$PSScriptRoot/frontend.ps1"
+    if (!$homeHubWebAccess -or !$homeHubWebAccess.Stream.CanWrite) { throw 'The frontend released the workspace.' }
+} finally { if ($homeHubWebAccess) { $homeHubWebAccess.Dispose() } }
+`);
+  await fs.writeFile(join(root, 'distribution.ps1'), `${acquire}
+try {
+    & "$PSScriptRoot/component.ps1"
+    $other = [Diagnostics.ProcessStartInfo]::new('powershell.exe',
+        '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + "$PSScriptRoot/contender.ps1" + '"')
+    $other.UseShellExecute = $false
+    $other.CreateNoWindow = $true
+    $other.RedirectStandardError = $true
+    $process = [Diagnostics.Process]::Start($other)
+    try {
+        $errorText = $process.StandardError.ReadToEnd()
+        $process.WaitForExit()
+        if ($process.ExitCode -eq 0 -or $errorText -notmatch 'already owns the workspace web dependencies') {
+            throw 'The workspace was not locked against a separate process.'
+        }
+    } finally { $process.Dispose() }
+    throw 'Simulated distribution failure'
+} finally { if ($homeHubWebAccess) { $homeHubWebAccess.Dispose() } }
+`);
+  await assert.rejects(ps('distribution.ps1'), /Simulated distribution failure/);
+  assert.equal((await ps('contender.ps1')).stdout.trim(), 'acquired');
+});
+
 test('platform builds reuse a verified installed Node and only cache verified downloads', {
   skip: process.platform !== 'win32', timeout: 90000,
 }, async t => {
