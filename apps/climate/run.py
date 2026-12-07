@@ -72,6 +72,10 @@ class ClimateService(win32serviceutil.ServiceFramework):
 
 
 def main():
+    if sys.argv[1:] == ["--homehub-plan"]:
+        from backend.cluster_plan import plan, plan_from_stdin
+
+        raise SystemExit(plan_from_stdin(plan))
     if "--service" in sys.argv:
         servicemanager.Initialize()
         servicemanager.PrepareToHostSingle(ClimateService)

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { ShadowAgent, shadowConfiguration } from '../../platform/cluster/agent.mts';
 import { shadowSnapshot } from '../../platform/cluster/shadow-snapshot.mts';
+import { previewWindow } from '../../platform/cluster/schedule-preview.mts';
 import { testWorkspace } from '../workspace.mjs';
 
 const home = randomUUID();
@@ -30,6 +31,17 @@ test('a combined shadow snapshot rejects wrong-device references and a regressin
   assert.throws(() => shadowSnapshot(changed, null), /no catalog device/);
   assert.throws(() => shadowSnapshot(valid, { ...known, lighting: 2 }), /revisions/);
   assert.throws(() => shadowSnapshot({ ...valid, snapshot: null }, null), /Missing changed/);
+});
+
+test('an installed schedule preview uses an explicit bounded UTC window', () => {
+  const now = previewWindow();
+  assert.equal(Date.parse(now.throughUtc) - Date.parse(now.afterUtc), 2 * 86400000);
+  assert.deepEqual(previewWindow('2026-12-06T00:00:00Z', '2026-12-07T00:00:00.100Z'), {
+    afterUtc: '2026-12-06T00:00:00.000Z', throughUtc: '2026-12-07T00:00:00.100Z',
+  });
+  assert.throws(() => previewWindow('2026-12-06T00:00:00Z'), /timestamps/);
+  assert.throws(() => previewWindow('2026-11-31T00:00:00Z', '2026-12-06T00:00:00Z'), /valid UTC/);
+  assert.throws(() => previewWindow('2026-12-06T00:00:00Z', '2026-12-15T00:00:00Z'), /eight days/);
 });
 
 test('the Windows shadow agent persists only protected refresh state and resumes the approved node after restart', {
@@ -76,6 +88,7 @@ test('the Windows shadow agent persists only protected refresh state and resumes
   await agent.tick();
   assert.equal(agent.status().state, 'pending');
   assert.equal(agent.configuration(), null);
+  assert.equal(agent.planInput('climate'), null);
   const session = await fs.readFile(join(root, 'cluster', 'session.json'), 'utf8');
   for (const secret of ['fixture password', 'refresh_fixture', access]) assert.ok(!session.includes(secret));
   approved = true;
@@ -90,6 +103,10 @@ test('the Windows shadow agent persists only protected refresh state and resumes
   assert.deepEqual(agent.configuration(), { revisions: known,
     devices: [{ id: device, adapter: 'climate', name: 'Cooling', room: '' }],
     climate: [{ id: group, kind: 'group', name: 'Every room', enabled: null }], lighting: [] });
+  assert.deepEqual(agent.planInput('climate'), { catalog: { cursor: 1, items: snapshot.catalog.items },
+    definitions: { adapter: 'climate', cursor: 1, items: snapshot.climate.items } });
+  assert.deepEqual(agent.planInput('lighting'), { catalog: { cursor: 1, items: [] },
+    definitions: { adapter: 'lighting', cursor: 0, items: [] } });
   const cached = JSON.parse(await fs.readFile(join(root, 'cluster', 'shadow-snapshot.json'), 'utf8'));
   assert.deepEqual(cached.revisions, known);
   assert.equal(cached.climate[0].id, group);
@@ -97,6 +114,7 @@ test('the Windows shadow agent persists only protected refresh state and resumes
   await agent.tick(performance.now() + 3500);
   assert.equal(agent.status().state, 'denied');
   assert.equal(agent.configuration(), null);
+  assert.equal(agent.planInput('climate'), null);
   await assert.rejects(fs.stat(join(root, 'cluster', 'shadow-snapshot.json')), { code: 'ENOENT' });
   await agent.signOut();
   assert.equal(agent.status().mode, 'shadow');

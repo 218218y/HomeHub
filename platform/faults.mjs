@@ -5,7 +5,7 @@ import { isComponentId } from './runtime-contract.mts';
 const file = join(data, 'operation-faults.json');
 const actions = new Set([
   'dev-lighting-prepare', 'dev-lighting-release', 'dev-lighting-status',
-  'cluster-shadow', 'cluster-pair', 'cluster-sign-out', 'cluster-status', 'cluster-observe',
+  'cluster-shadow', 'cluster-pair', 'cluster-sign-out', 'cluster-status', 'cluster-observe', 'cluster-plan',
   'status', 'support', 'lan-status', 'lan-account', 'events', 'operations', 'queue-operation', 'queue-operation-keyed', 'queue-operation-clock',
   'backups', 'backup', 'backup-portable', 'restore', 'restore-portable', 'dreame-shortcuts',
   'shutdown', 'install', 'update', 'repair', 'start', 'stop', 'restart', 'rollback', 'migrate',
