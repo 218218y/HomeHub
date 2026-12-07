@@ -34,7 +34,7 @@ export const cameraErrors = {
 };
 
 export function catalogNotice(data) {
-  if (data.catalogStatus === 'stale') return 'מוצגת רשימת הקלטות שמורה. ניתן לרענן אותה מהכרטיס.';
+  if (data.catalogStatus === 'stale') return 'מוצגת רשימת הקלטות שמורה. ניתן לרענן את רשימת ההקלטות.';
   if (data.catalogStatus === 'partial') return 'המצלמה החזירה רשימת הקלטות חלקית. אפשר לנסות לרענן.';
   return '';
 }

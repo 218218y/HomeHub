@@ -299,6 +299,7 @@ async function startFixture() {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
     assert.deepEqual(errors, []);
     await exerciseMultipleCameras(browser);
+    await exerciseReviewRefresh(browser);
     await exerciseContinuous(browser);
     await exerciseRecordingControl(browser);
     await exerciseAutomaticCatalogue(browser);
@@ -432,6 +433,48 @@ async function exerciseMultipleCameras(browser) {
     peerMedia.resolve();
     await context.close();
   }
+}
+
+async function exerciseReviewRefresh(browser) {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const ids = ['1', '2'].map(id => id.repeat(24));
+  const requests = [];
+  try {
+    await page.route('**/api/cameras', route => route.fulfill({ json: { inventoryAvailable: true,
+      cameras: ids.map((id, index) => ({ id, name: `מצלמה ${index + 1}`, features: { recordings: true } })),
+    } }));
+    await page.route(url => url.pathname.endsWith('/archive'), route => {
+      const url = new URL(route.request().url());
+      const params = url.searchParams;
+      requests.push({ id: url.pathname.split('/').at(-2), refresh: params.get('refresh'), date: params.get('date'), at: params.get('at') });
+      return params.get('refresh') === '1'
+        ? route.fulfill({ json: { date: '2026-11-24', days: ['2026-11-24'], clips: [], catalogStatus: 'complete', match: null } })
+        : route.fulfill({ status: 503, json: { error: 'archiveCatalogInvalid' } });
+    });
+    const initial = page.waitForResponse(response => response.url().includes('/archive') && response.status() === 503);
+    await page.goto(origin + '/cameras/recordings/');
+    await initial;
+    const refresh = page.getByRole('button', { name: 'רענן הקלטות', exact: true });
+    await refresh.waitFor();
+    await page.locator('#review-date').fill('2026-11-24');
+    await page.locator('#review-time').fill('10:12:30');
+    await refresh.click();
+    await refresh.waitFor();
+    assert.ok(requests.some(r => r.id === ids[0] && r.refresh === '1' && r.date === '2026-11-24' && !r.at));
+    assert.equal(await page.locator('#review-time').inputValue(), '10:12:30');
+    await page.locator('.review-camera-picker summary').click();
+    await page.getByRole('checkbox', { name: 'מצלמה 2' }).check();
+    const at = String(Date.parse('2026-11-24T10:12:30+02:00') / 1000);
+    const failed = page.waitForResponse(response => response.url().includes('at=' + at) && response.status() === 503);
+    await page.locator('#review-show').click();
+    await failed;
+    const before = requests.length;
+    await refresh.click();
+    await refresh.waitFor();
+    assert.deepEqual(requests.slice(before).filter(r => r.refresh === '1').map(r => [r.id, r.at]).sort(), ids.map(id => [id, at]));
+    assert.equal(await page.locator('#review-time').inputValue(), '10:12:30');
+  } finally { await context.close(); }
 }
 
 async function exerciseAutomaticCatalogue(browser) {

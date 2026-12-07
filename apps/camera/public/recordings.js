@@ -21,13 +21,14 @@ const transport = element('#review-transport');
 const sidebar = element('#review-navigation');
 const sidebarToggle = element('#review-sidebar-toggle');
 const show = element('#review-show');
+const refresh = element('#review-refresh');
 const tiles = new Map();
 const choices = new Map();
 const claims = new Map();
 const maxCameras = 4;
 const firstFrameWaitMs = 8000;
 let instant, lastRequested, lastPresentDay, restoreAt, batch, singlePreferences, inventoryReady = false, editedTime = false;
-let requestRevision = 0, nativeRelease;
+let requestRevision = 0, nativeRelease, refreshing = false, inventoryLoading = false;
 
 const multi = () => tiles.size > 1;
 const physical = camera => camera.features.group ?? camera.id;
@@ -106,7 +107,8 @@ function addTile(camera) {
     emptyMessage: 'אין הקלטה במצלמה הזו ברגע שנבחר.',
     onCatalog(data, at) {
       tile.catalog = data;
-      if (!multi() && data.date && !editedTime && at === undefined) {
+      if (tiles.get(camera.id) !== tile) return;
+      if (!multi() && data.date && !editedTime && !refreshing && at === undefined) {
         const midnight = localInstants(data.date, '00:00:00')[0];
         const initial = data.clips[0]?.start ?? midnight;
         if (validInstant(initial)) setInstant(initial);
@@ -207,7 +209,7 @@ function settleTile(tile, ready) {
   paintTransport();
 }
 
-async function seekAll(at, { force = false } = {}) {
+async function seekAll(at, { force = false, refreshCatalog = false, paused = false } = {}) {
   if (!validInstant(at) || !tiles.size) return;
   const revision = ++requestRevision;
   if (nativeRelease) await nativeRelease;
@@ -218,13 +220,13 @@ async function seekAll(at, { force = false } = {}) {
   writeLocation(at);
   showHours();
   const shared = multi();
-  if (shared) batch = { at, pending: new Set(tiles.values()), ready: new Set(), paused: false };
+  if (shared) batch = { at, pending: new Set(tiles.values()), ready: new Set(), paused };
   paintTransport();
-  for (const tile of tiles.values()) {
+  await Promise.all([...tiles.values()].map(tile => {
     tile.clock.hidden = true;
     tile.archive.hold(shared);
-    void tile.archive.seek(at, { force, resume: shared });
-  }
+    return tile.archive.seek(at, { force, refresh: refreshCatalog, resume: shared });
+  }));
 }
 
 function togglePlayback() {
@@ -248,6 +250,46 @@ function updateCatalogueSummary() {
   showHours();
 }
 
+function paintRefresh() {
+  const busy = refreshing || inventoryLoading;
+  refresh.disabled = busy || (inventoryReady && !tiles.size);
+  if (busy) refresh.setAttribute('aria-busy', 'true');
+  else refresh.removeAttribute('aria-busy');
+  refresh.querySelector('span').textContent = busy ? 'מרענן הקלטות…' : 'רענן הקלטות';
+}
+
+async function refreshCatalogues() {
+  if (refreshing || inventoryLoading) return;
+  if (!inventoryReady) { await load(); return; }
+  if (!tiles.size) return;
+  if ([...tiles.values()].some(tile => tile.native.active())) {
+    message.textContent = 'חזרו לנגן הדפדפן לפני רענון ההקלטות.';
+    return;
+  }
+  refreshing = true;
+  paintRefresh();
+  try {
+    const first = tiles.values().next().value;
+    // A forced lookup uses the same reader lifecycle as a regular seek. Never
+    // run a second SD reader alongside playback, or reuse a buffered seek.
+    if (validInstant(lastRequested)) {
+      const at = editedTime ? requestedInstant() : Math.floor(batchTime() ?? first.archive.instant ?? lastRequested);
+      if (!validInstant(at)) { message.textContent = 'בחרו תאריך ושעה תקינים לפי שעון ישראל.'; return; }
+      message.textContent = '';
+      await seekAll(at, { force: true, refreshCatalog: true, paused: batch?.paused ?? false });
+    } else {
+      const day = date.value;
+      const selected = requestedInstant();
+      if (validInstant(selected)) setInstant(selected);
+      await Promise.all([...tiles.values()].map(tile => tile.archive.load({ date: day, refresh: true })));
+    }
+  } finally {
+    refreshing = false;
+    paintRefresh();
+  }
+}
+refresh.addEventListener('click', () => void refreshCatalogues());
+
 function updatePicker() {
   const selectedGroups = new Set([...tiles.values()].map(tile => physical(tile.camera)));
   element('#review-camera-count').textContent = tiles.size ? String(tiles.size) + ' נבחרו' : 'בחרו מצלמות';
@@ -259,6 +301,7 @@ function updatePicker() {
   }
   date.disabled = time.disabled = show.disabled = !tiles.size;
   grid.dataset.multiple = String(multi());
+  paintRefresh();
 }
 
 function changeSelection(camera, checked) {
@@ -345,6 +388,9 @@ window.addEventListener('pageshow', event => {
 });
 
 async function load() {
+  if (inventoryLoading || inventoryReady) return;
+  inventoryLoading = true;
+  paintRefresh();
   try {
     message.textContent = 'טוען מצלמות…';
     const catalog = await (await checked(fetch(mount + '/api/cameras', { signal: AbortSignal.timeout(8000) }))).json();
@@ -402,6 +448,9 @@ async function load() {
     else if (!multi()) void tiles.values().next().value.archive.load();
   } catch (error) {
     message.textContent = error.message;
+  } finally {
+    inventoryLoading = false;
+    paintRefresh();
   }
 }
 void load();

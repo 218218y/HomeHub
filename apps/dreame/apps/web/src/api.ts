@@ -49,6 +49,9 @@ export function isSnapshot(value: unknown): value is Snapshot {
     && Array.isArray(next.maps) && next.maps.every(map => map && typeof map.id === 'string' && typeof map.name === 'string')
     && Array.isArray(next.modes) && Array.isArray(next.suctionLevels) && Array.isArray(next.routes)
     && Array.isArray(next.station) && Array.isArray(next.consumables)
+    && (next.cleaningScope == null || ['all', 'rooms', 'zone'].includes(next.cleaningScope))
+    && (next.live?.activeZones === undefined || (Array.isArray(next.live.activeZones) && next.live.activeZones.every(zone =>
+      Array.isArray(zone) && zone.length === 4 && zone.every(Number.isFinite) && zone[0] < zone[2] && zone[1] < zone[3])))
     && (next.devices === undefined || Array.isArray(next.devices))
     && (next.vaultIssue === undefined || vaultIssues.includes(next.vaultIssue));
 }

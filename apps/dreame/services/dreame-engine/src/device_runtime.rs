@@ -69,6 +69,7 @@ pub(super) async fn run_worker(
     let mut floor_generation = 0;
     let mut last_frame: Option<Instant> = None;
     let mut cleaning_job = false;
+    let mut job_scope: Option<String> = None;
     let mut job_generation = 0;
     let mut pending_map: Option<ScopedJob> = None;
     let mut pending_progress: Option<ScopedJob> = None;
@@ -81,14 +82,16 @@ pub(super) async fn run_worker(
     let mut map_refresh_pending = false;
     let mut events = robot.events().ok();
     loop {
-        let current_job = {
+        let (current_job, current_scope) = {
             let live = app.live.read().unwrap();
             if live.epoch != epoch || live.snapshot["connection"] == "reauthRequired" {
                 break;
             }
-            live.snapshot["cleaningJob"].as_bool().unwrap_or(false)
+            (live.snapshot["cleaningJob"].as_bool().unwrap_or(false),
+                live.snapshot["cleaningScope"].as_str().map(str::to_owned))
         };
-        if current_job && !cleaning_job {
+        let changed_scope = current_scope.as_ref().zip(job_scope.as_ref()).is_some_and(|(a, b)| a != b);
+        if current_job && (!cleaning_job || changed_scope) {
             job_generation += 1;
             tracker = maps::LiveMap::new(version);
             last_frame = None;
@@ -98,10 +101,13 @@ pub(super) async fn run_worker(
                     overlay.remove("path");
                     overlay.remove("coverage");
                     overlay.insert("activeRooms".into(), json!([]));
+                    overlay.remove("activeZones");
                 }
+                live.snapshot["freshness"]["progressAt"] = Value::Null;
             });
             progress_tick.reset_immediately();
         }
+        if !current_job || current_scope.is_some() { job_scope = current_scope; }
         cleaning_job = current_job;
         tokio::select! {
             _ = freshness_tick.tick() => { app.update(epoch, update_freshness); }
@@ -336,6 +342,13 @@ pub(super) fn update_freshness(live: &mut Live) {
     if stale && live.snapshot["connection"] == "online" {
         live.snapshot["connection"] = json!("stale");
     }
+    // The last known task must not masquerade as the current task after its
+    // own telemetry expires, even when battery/state messages remain fresh.
+    live.snapshot["cleaningScope"] = if live.telemetry.is_stale(telemetry::TASK) {
+        Value::Null
+    } else {
+        json!(commands::cleaning_scope(&live.telemetry.status))
+    };
     let now = timestamp();
     let age = |key: &str, limit| {
         live.snapshot["freshness"][key]

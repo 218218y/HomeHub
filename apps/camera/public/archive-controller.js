@@ -341,7 +341,7 @@ export function archiveController(workspace, {
     });
   }
 
-  async function seek(value, { clip, continuing = false, force = false, restoring = false, resume = false } = {}) {
+  async function seek(value, { clip, continuing = false, force = false, refresh = false, restoring = false, resume = false } = {}) {
     const precise = Math.round(value * 1000) / 1000;
     const at = clip ? Math.min(precise, clip.start + clip.duration - 0.15) : restoring ? precise : Math.floor(value);
     if (!camera || blocked() || !validTime(at)) return;
@@ -357,7 +357,7 @@ export function archiveController(workspace, {
     if (resume) player.intent = true;
     if (!continuing && !restoring) onRequest(at);
     rail.position(at);
-    if (!force && previousMode === mode && (!clip || sameClip(clip, previousClip)) && player.seekBuffered(at)) {
+    if (!force && !refresh && previousMode === mode && (!clip || sameClip(clip, previousClip)) && player.seekBuffered(at)) {
       selectClip(clip ?? coveringClip(data?.clips ?? [], at), at, Boolean(clip));
       return;
     }
@@ -370,7 +370,9 @@ export function archiveController(workspace, {
     try {
       await beforeRead?.(signal);
       signal.throwIfAborted();
-      const { result, owner } = await lookup(target, new URLSearchParams({ at: String(Math.floor(at)) }), signal);
+      const lookupParams = new URLSearchParams({ at: String(Math.floor(at)) });
+      if (refresh) lookupParams.set('refresh', '1');
+      const { result, owner } = await lookup(target, lookupParams, signal);
       signal.throwIfAborted();
       // Do not substitute another overlapping entry for a specifically selected clip.
       const match = clip ? result.clips.find(item => sameClip(item, clip)) : result.match;

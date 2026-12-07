@@ -25,8 +25,9 @@ export type MapData = {
   walls: [number, number, number, number][]; dock?: Pose; savedRobot?: Pose;
 };
 export type Coverage = { sweep: string; mop: string };
-export type MapLive = { id: string; robot?: Pose; path?: string; coverage?: Coverage; activeRooms: number[] };
+export type MapLive = { id: string; robot?: Pose; path?: string; coverage?: Coverage; activeRooms: number[]; activeZones?: Bounds[] };
 export type Phase = 'idle' | 'docked' | 'cleaning' | 'paused' | 'returning' | 'error' | 'stationBusy' | 'unknown';
+export type CleaningScope = 'all' | 'rooms' | 'zone';
 export type Mode = 'sweep' | 'mop' | 'both' | 'sweepThenMop';
 export type Route = 'quick' | 'standard' | 'intensive' | 'slow';
 export type Level = 'quiet' | 'standard' | 'strong' | 'turbo' | 'max';
@@ -72,7 +73,7 @@ export type Snapshot = {
   water?: Water | null; waterLevels?: Water[]; wetness?: number | null; route?: Route; routes: Route[];
   maps: { id: string; name: string; revision?: string }[]; activeMap?: string; live?: MapLive;
   station: StationAction[]; stationAfterCancel?: StationAction[];
-  workActive?: boolean; canCancel?: boolean; cleaningJob?: boolean;
+  workActive?: boolean; canCancel?: boolean; cleaningJob?: boolean; cleaningScope?: CleaningScope | null;
   stationStatus?: string; supplies?: { name: string; state: string }[];
   deviceSettings?: DeviceSettings;
   consumables: Consumable[]; autoEmptyFrequency?: number | null;

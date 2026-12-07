@@ -236,6 +236,26 @@ fn cleaning_job(s: &Status) -> bool {
             })
 }
 
+/// Only the robot's task status identifies the cleaning scope. A generic
+/// cleaning/paused state (or an empty room list) does not mean whole-home.
+pub(crate) fn cleaning_scope(s: &Status) -> Option<&'static str> {
+    if !cleaning_job(s) {
+        return None;
+    }
+    match s.task_status?.known()? {
+        TaskStatus::AutoCleaning | TaskStatus::AutoCleaningPaused
+        | TaskStatus::AutoMoppingPaused | TaskStatus::AutoDockingPaused
+        | TaskStatus::AutoCleaningWashingPaused => Some("all"),
+        TaskStatus::SegmentCleaning | TaskStatus::SegmentCleaningPaused
+        | TaskStatus::SegmentMoppingPaused | TaskStatus::SegmentDockingPaused
+        | TaskStatus::CustomCleaningWashingPaused => Some("rooms"),
+        TaskStatus::ZoneCleaning | TaskStatus::ZoneCleaningPaused
+        | TaskStatus::ZoneMoppingPaused | TaskStatus::ZoneDockingPaused
+        | TaskStatus::AreaCleaningWashingPaused => Some("zone"),
+        _ => None,
+    }
+}
+
 fn free_for_work(s: &Status) -> bool {
     matches!(phase(s), "idle" | "docked") && !active_work(s)
 }
@@ -375,7 +395,7 @@ fn l20_variant(model: &str) -> Option<&str> {
     }
 }
 
-fn supported_wetness(model: &str, firmware: &str, discovered: bool, status: &Status) -> Option<u8> {
+fn supports_wetness(model: &str, firmware: &str, discovered: bool) -> bool {
     // Tasshack's DEVICE_INFO lists numeric wetness on these L20 variants from
     // builds 1617/1618. The pinned discovery table does not list those models.
     let listed = l20_variant(model).is_some_and(|variant| {
@@ -385,8 +405,17 @@ fn supported_wetness(model: &str, firmware: &str, discovered: bool, status: &Sta
             .and_then(|(_, build)| build.parse::<u32>().ok())
             .is_some_and(|build| build >= first_build)
     });
+    discovered || listed
+}
+
+fn supported_wetness(model: &str, firmware: &str, discovered: bool, status: &Status) -> Option<u8> {
     let level = u8::try_from(status.wetness?).ok()?;
-    ((discovered || listed) && (1..=32).contains(&level)).then_some(level)
+    (supports_wetness(model, firmware, discovered) && (1..=32).contains(&level)).then_some(level)
+}
+
+pub(crate) fn robot_supports_wetness(robot: &Robot) -> bool {
+    let device = &robot.cloud_link().device;
+    supports_wetness(&device.model, &device.firmware, robot.has(Feature::Wetness) == Some(true))
 }
 
 pub(crate) fn wetness_level(robot: &Robot, status: &Status) -> Option<u8> {
@@ -681,6 +710,7 @@ pub fn snapshot(robot: &Robot, s: &Status) -> Value {
         "wetness": wetness,
         "route": current, "routes": routes.map(|r| r.options.iter().map(|p| p.0).collect::<Vec<_>>()).unwrap_or_default(),
         "workActive": active_work(s), "canCancel": can_cancel(s), "cleaningJob": cleaning_job(s),
+        "cleaningScope": cleaning_scope(s),
         "station": station_options(robot, s, false),
         "stationAfterCancel": if can_cancel(s) { station_options(robot, s, true) } else { vec![] },
         "stationStatus": if washing_paused(s) { Some("stationPaused") } else { station_state(s).map(|value| match value {
@@ -1763,6 +1793,28 @@ mod tests {
         std::fs::remove_dir(dir.join("command-receipts")).unwrap();
         std::fs::remove_dir(dir).unwrap();
         result
+    }
+
+    #[test]
+    fn reported_cleaning_scope_does_not_invent_whole_home() {
+        let mut status = Status::default();
+        status.update(STATE, &RawValue::Int(State::Sweeping.code()));
+        assert_eq!(cleaning_scope(&status), None);
+        for (task, expected) in [
+            (TaskStatus::AutoCleaning, Some("all")),
+            (TaskStatus::AutoMoppingPaused, Some("all")),
+            (TaskStatus::SegmentCleaning, Some("rooms")),
+            (TaskStatus::SegmentDockingPaused, Some("rooms")),
+            (TaskStatus::CustomCleaningWashingPaused, Some("rooms")),
+            (TaskStatus::ZoneCleaning, Some("zone")),
+            (TaskStatus::ZoneCleaningPaused, Some("zone")),
+            (TaskStatus::AreaCleaningWashingPaused, Some("zone")),
+            (TaskStatus::SpotCleaning, None),
+            (TaskStatus::Completed, None),
+        ] {
+            status.update(TASK, &RawValue::Int(task.code()));
+            assert_eq!(cleaning_scope(&status), expected);
+        }
     }
 
     #[test]

@@ -337,6 +337,10 @@
 .review-main { max-width: 1800px; margin-inline: auto; padding: clamp(10px, 1.7vw, 24px); }
 .review-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-block-end: 10px; }
 .review-heading h1 { margin: 0; margin-inline-end: auto; font-size: clamp(20px, 2vw, 28px); }
+.review-refresh { color: var(--accent); flex: none; }
+.review-refresh[aria-busy] svg { animation: review-refresh-spin 1s linear infinite; }
+@keyframes review-refresh-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .review-refresh[aria-busy] svg { animation: none; } }
 .review-sidebar-toggle[aria-expanded="false"] { border-color: var(--accent); }
 .review-sidebar-toggle[aria-expanded="false"] svg { transform: scaleX(-1); }
 .review-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 270px); gap: clamp(8px, 1.4vw, 16px); align-items: start; }

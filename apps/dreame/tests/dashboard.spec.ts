@@ -806,3 +806,65 @@ test('maintenance resets only the confirmed counter and history shows each job p
   await expect(path).toBeVisible();
   await expect(path).not.toHaveAttribute('d', first!);
 });
+
+
+test('external cleaning jobs report scope, targets and settings without submitting a new plan', async ({ page }) => {
+  const device = { id: 'external-robot', name: 'Robot', model: 'fixture', firmware: '1' };
+  const floor = { ...demoMaps.main, id: '1', revision: 'a' };
+  let snapshot: Snapshot = { ...emptySnapshot, connection: 'online', phase: 'cleaning', device,
+    cleaningJob: true, cleaningScope: 'rooms', workActive: true, canCancel: true,
+    activeMap: floor.id, maps: [{ id: floor.id, name: floor.name, revision: floor.revision }],
+    live: { id: floor.id, activeRooms: [1, 2] },
+    freshness: { http: 'fresh', mqtt: 'fresh', geometryAt: Date.now(), progressAt: Date.now() },
+    mode: 'both', modes: ['sweep', 'mop', 'both'], suction: 'strong', suctionLevels: ['quiet', 'standard', 'strong'],
+    route: 'quick', routes: ['standard', 'quick'], wetness: 23,
+  };
+  const sent: unknown[] = [];
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    window.EventSource = class {
+      onmessage?: (event: MessageEvent) => void;
+      forward = (event: Event) => this.onmessage?.(event as MessageEvent);
+      constructor() { window.addEventListener('mock-job', this.forward); }
+      close() { window.removeEventListener('mock-job', this.forward); }
+    } as unknown as typeof EventSource;
+  });
+  await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot } }));
+  await page.route('**/api/v1/maps/1', route => route.fulfill({ json: floor }));
+  await page.route('**/api/v1/commands', route => { sent.push(route.request().postDataJSON()); return route.abort(); });
+  const publish = async (update: Partial<Snapshot>) => {
+    snapshot = { ...snapshot, ...update };
+    await page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-job', { data: JSON.stringify(value) })), snapshot);
+  };
+  await page.goto('/');
+  const all = page.getByRole('button', { name: 'כל הבית', exact: true });
+  const rooms = page.getByRole('button', { name: 'חדרים', exact: true });
+  const zone = page.getByRole('button', { name: 'אזור', exact: true });
+  const wetness = page.getByRole('slider', { name: 'רטיבות מגבים', exact: true });
+  await expect(rooms).toHaveAttribute('aria-pressed', 'true');
+  await expect(all).toHaveAttribute('aria-pressed', 'false');
+  await expect(rooms).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'התחל ניקיון חדש', exact: true })).toHaveCount(0);
+  await expect(page.locator('[data-room-state="active"]')).toHaveCount(2);
+  await expect(page.locator('.passes-button')).toHaveCount(0);
+  await expect(wetness).toHaveValue('23');
+  await publish({ phase: 'paused', cleaningScope: 'zone', wetness: 12, live: { id: floor.id, activeRooms: [], activeZones: [[110, 72, 200, 200], [300, 100, 400, 200]] } });
+  await expect(zone).toHaveAttribute('aria-pressed', 'true');
+  await expect(wetness).toHaveValue('12');
+  await expect(page.locator('.active-zone')).toHaveCount(2);
+  await expect(page.locator('[data-room-state="active"]')).toHaveCount(0);
+  await page.reload();
+  await expect(zone).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.active-zone')).toHaveCount(2);
+  await publish({ cleaningScope: null });
+  await expect(page.locator('.scope-options button[aria-pressed="true"]')).toHaveCount(0);
+  await expect(page.locator('.active-zone')).toHaveCount(0);
+  await publish({ cleaningScope: 'all' });
+  await expect(all).toHaveAttribute('aria-pressed', 'true');
+  await publish({ phase: 'docked', cleaningJob: false, workActive: false, canCancel: false, cleaningScope: null });
+  await expect(all).toBeEnabled();
+  await rooms.click();
+  await expect(rooms).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.passes-button')).toBeVisible();
+  expect(sent).toEqual([]);
+});

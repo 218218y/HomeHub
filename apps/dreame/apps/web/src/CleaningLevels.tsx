@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Droplet, Fan, Gauge, Moon, Wind } from 'lucide-react';
 import type { Command, Level, Snapshot } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
@@ -9,8 +9,10 @@ const suctionLabel: Record<Level, TextKey> = { quiet: 'quiet', standard: 'standa
 export function CleaningLevels({ snapshot, disabled, change, t }: {
   snapshot: Snapshot; disabled: boolean; change: (command: Command) => void; t: (key: TextKey) => string;
 }) {
-  const [wetnessDraft, setWetnessDraft] = useState<number>();
-  const wetness = wetnessDraft ?? snapshot.wetness;
+  const [wetnessDraft, setWetnessDraft] = useState<{ value: number; reported: number | null | undefined }>();
+  useEffect(() => { setWetnessDraft(undefined); }, [snapshot.wetness, snapshot.cleaningJob, snapshot.cleaningScope]);
+  const wetness = wetnessDraft?.reported === snapshot.wetness && wetnessDraft
+    ? wetnessDraft.value : snapshot.wetness;
   return <div className="cleaning-levels">
     {snapshot.suctionLevels.length > 0 && <div className="control-group">
       <h3>{t('suction')}</h3>
@@ -31,7 +33,7 @@ export function CleaningLevels({ snapshot, disabled, change, t }: {
         <output htmlFor="mop-wetness">{wetness}</output></div>
       <div className="wetness-controls">
         <div><input id="mop-wetness" type="range" min="1" max="32" value={wetness} disabled={disabled}
-          onChange={event => setWetnessDraft(Number(event.target.value))}/>
+          onChange={event => setWetnessDraft({ value: Number(event.target.value), reported: snapshot.wetness })}/>
           <div className="wetness-scale" aria-hidden="true"><span>{t('wetnessLow')}</span><span>{t('wetnessMid')}</span><span>{t('wetnessHigh')}</span></div>
         </div>
         <button type="button" className="secondary-button" disabled={disabled || wetness === snapshot.wetness}

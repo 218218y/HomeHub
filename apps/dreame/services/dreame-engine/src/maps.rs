@@ -31,6 +31,7 @@ pub struct LiveMap {
     merged: MapState,
     needs_full_frame: bool,
     rooms: Vec<u32>,
+    zones: Vec<[f64; 4]>,
 }
 
 impl LiveMap {
@@ -39,6 +40,7 @@ impl LiveMap {
             merged: MapState::new(version),
             needs_full_frame: true,
             rooms: Vec::new(),
+            zones: Vec::new(),
         }
     }
 
@@ -89,9 +91,19 @@ impl LiveMap {
                 .find(['S', 'M', 'W'])
                 .map(|start| trace[start..].to_owned());
         }
+        let new_sequence = previous.is_none();
         match self.merged.push(frame) {
             Ok(PushOutcome::Applied { .. }) => {
                 self.needs_full_frame = self.merged.queued() > 0;
+                if new_sequence {
+                    self.rooms.clear();
+                    self.zones.clear();
+                }
+                if let Some(areas) = self.merged.current()
+                    .and_then(|frame| frame.trailer.extra.get("da2"))
+                {
+                    self.zones = active_zones(areas);
+                }
                 if let Some(rooms) = self
                     .merged
                     .current()
@@ -124,8 +136,22 @@ impl LiveMap {
         });
         let trace = self.merged.path();
         Some(json!({ "id": floor.to_string(), "robot": robot.map(pose),
-            "path": path_svg(trace), "coverage": coverage(trace), "activeRooms": self.rooms }))
+            "path": path_svg(trace), "coverage": coverage(trace), "activeRooms": self.rooms,
+            "activeZones": self.zones }))
     }
+}
+
+// Dreame live-map `da2.areas` entries start with opposite corners in world mm.
+// Do not infer a zone from the robot path, map boundaries or saved restrictions.
+fn active_zones(data: &Value) -> Vec<[f64; 4]> {
+    data.get("areas").and_then(Value::as_array).into_iter().flatten()
+        .filter_map(|entry| {
+            let coords = entry.as_array()?;
+            let [x0, y0, x1, y1] = [coords.first()?.as_f64()?, coords.get(1)?.as_f64()?,
+                coords.get(2)?.as_f64()?, coords.get(3)?.as_f64()?];
+            (x0 != x1 && y0 != y1 && [x0, y0, x1, y1].iter().all(|n| n.is_finite()))
+                .then_some([x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)])
+        }).collect()
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -1057,6 +1083,14 @@ mod tests {
     use dreame_map::header::{FrameType, Header, Pose};
 
     #[test]
+    fn active_zone_coordinates_are_only_read_from_reported_areas() {
+        assert_eq!(active_zones(&json!({"areas":[[30,50,10,20,2], [1,2,3,4], [1,1,1,2], ["bad",0,4,5]]})),
+            vec![[10.0,20.0,30.0,50.0], [1.0,2.0,3.0,4.0]]);
+        assert!(active_zones(&json!({"areas":[]})).is_empty());
+        assert!(active_zones(&json!(null)).is_empty());
+    }
+
+    #[test]
     fn live_map_resumes_at_the_cached_frame_and_keeps_cleaning_modes_separate() {
         let frame = |kind, number, trailer| Frame {
             header: Header {
@@ -1077,7 +1111,7 @@ mod tests {
             frame(
                 FrameType::I,
                 42,
-                json!({"curid":5,"sa":[[3],[1]],"tr":"M0,0L75,50"})
+                json!({"curid":5,"sa":[[3],[1]],"da2":{"areas":[[100,100,200,200]]},"tr":"M0,0L75,50"})
             ),
             true
         ));
@@ -1092,6 +1126,7 @@ mod tests {
         ));
         let view = live.view(5).unwrap();
         assert_eq!(view["activeRooms"], json!([3, 1]));
+        assert_eq!(view["activeZones"], json!([[100.0,100.0,200.0,200.0]]));
         assert_eq!(view["coverage"]["mop"], "M0 0L75 50L100 50M0 100L75 150");
         assert_eq!(view["coverage"]["sweep"], "M0 100L75 150M0 200L120 200");
         assert!(!live.push(5, frame(FrameType::I, 42, json!({"curid":5})), true));

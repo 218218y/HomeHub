@@ -156,6 +156,14 @@ export function App() {
   const phase = snapshot.phase;
   const active = snapshot.workActive ?? ['cleaning', 'paused', 'returning', 'stationBusy'].includes(phase);
   const canCancel = snapshot.canCancel ?? active;
+  // The running job is read-only observation, never a draft to be submitted.
+  // Keep the next-job selection independent, including when external updates arrive.
+  const scopeLocked = !demo && (snapshot.cleaningJob ?? (phase === 'cleaning' || phase === 'paused'));
+  const reportedScope = snapshot.cleaningScope;
+  const displayedScope = scopeLocked ? reportedScope : scope;
+  const jobLive = !mapIsStale && onActiveMap ? live : undefined;
+  const displayedRooms = scopeLocked ? (reportedScope === 'rooms' ? jobLive?.activeRooms ?? [] : []) : rooms;
+  const displayedZones = scopeLocked && reportedScope === 'zone' ? jobLive?.activeZones ?? [] : [];
   const inactive = !active && (phase === 'docked' || phase === 'idle');
   const faults = snapshot.faults ?? (snapshot.warning ? [{ code: snapshot.warning, meaning: snapshot.warning }] : []);
 
@@ -402,6 +410,7 @@ export function App() {
   function selectScope(value: Scope) { setScope(value); setZone(undefined); setRooms([]); setPasses(value === 'rooms' ? 0 : 1); }
   const jobAction = phase === 'cleaning' ? 'pause' : phase === 'paused' ? 'resume' : undefined;
   function startNew() {
+    if (scopeLocked) return;
     if (scope === 'rooms') requestChange({ kind: 'rooms', rooms, mapId, revision, passes: passes || undefined });
     else if (scope === 'zone' && zone) requestChange({ kind: 'zone', zone, mapId, revision, passes: passes || undefined });
     else if (scope === 'all') requestChange({ kind: 'start' });
@@ -410,7 +419,7 @@ export function App() {
   const genius = snapshot.cleanGenius;
   const geniusActive = Boolean(genius && genius.level !== 'off');
   const readyScope = scope === 'all' || (!geniusActive && mapCurrent && onActiveMap && !mapIsStale && (scope === 'rooms' ? rooms.length > 0 : Boolean(zone)));
-  const canStart = Boolean(jobAction) || ((inactive || canCancel) && readyScope);
+  const canStart = Boolean(jobAction) || (!scopeLocked && (inactive || canCancel) && readyScope);
   const disabled = pending || stopping || !canControl;
   const settingsDisabled = disabled || (!inactive && !canCancel);
   const stopPending = !canStop || stopping;
@@ -435,10 +444,11 @@ export function App() {
     return <button type="button" key={action} className="secondary-button" data-active-action={activeAction || undefined} disabled={disabled}
       onClick={() => requestChange({ kind: action }, !directStation.includes(action))}><Icon size={15} aria-hidden="true"/>{t(label)}</button>;
   });
-  const dashboardExtras = (stationActions.length > 0 || (canCancel && jobAction)) && <div className="dashboard-station"
+  const canReplaceJob = !scopeLocked && canCancel && Boolean(jobAction);
+  const dashboardExtras = (stationActions.length > 0 || canReplaceJob) && <div className="dashboard-station"
     role="group" aria-label={t('station')}>
     {stationActions}
-    {canCancel && jobAction && <button type="button" className="secondary-button" disabled={disabled || !readyScope}
+    {canReplaceJob && <button type="button" className="secondary-button" disabled={disabled || !readyScope}
       onClick={startNew}><Play size={15} aria-hidden="true"/>{t('startNew')}</button>}
   </div>;
   const cancelButton = (canCancel || (canStop && (snapshot.connection === 'stale' || streamLost))) && <button type="button" className="secondary-button cancel-work"
@@ -515,9 +525,9 @@ export function App() {
         {page === 'control' ?
           <div className={`dashboard ${collapsed ? 'collapsed' : ''}`}
             style={controlsWidth ? { '--controls-width': `${controlsWidth}px` } as CSSProperties : undefined}>
-            <MapView map={map} live={live} deviceId={snapshot.device?.id ?? 'none'} demo={demo} scope={scope} rooms={rooms}
+            <MapView map={map} live={live} deviceId={snapshot.device?.id ?? 'none'} demo={demo} scope={displayedScope ?? 'all'} rooms={displayedRooms} scopeLocked={scopeLocked} activeZones={displayedZones}
               cleaningJob={snapshot.cleaningJob ?? (phase === 'cleaning' || phase === 'paused')}
-              zone={zone} toggleRoom={toggleRoom}
+              zone={scopeLocked ? undefined : zone} toggleRoom={toggleRoom}
               setZone={setZone} maps={snapshot.maps} mapId={mapId} setMapId={setFloor} t={t}
               connection={connection} updated={mapTime ? timeFormat.format(mapTime) : undefined}
               csrf={csrf}
@@ -535,7 +545,7 @@ export function App() {
               </div>}
               connect={(!realState.device || demo || needsLogin) && <button className="secondary-button connect-button" onClick={openConnection}>
                 <LogIn size={15}/>{t(connectionAction)}</button>}
-              canEdit={!!map && mapCurrent && onActiveMap && canControl && !mapIsStale} canSave={mapCurrent && inactive && !disabled && !mapIsStale} saveEdit={saveMapEdit}/>
+              canEdit={!!map && mapCurrent && onActiveMap && canControl && !mapIsStale && !scopeLocked} canSave={mapCurrent && inactive && !disabled && !mapIsStale} saveEdit={saveMapEdit}/>
             {!collapsed && <DashboardResize width={controlsWidth} change={setControlsWidth} t={t}/>}
             {collapsed ? <div className="panel compact-controls">
               <button className="icon-button" onClick={() => setCollapsed(false)} aria-label={t('expand')} title={t('expand')}><Settings2 size={20}/></button>
@@ -550,12 +560,19 @@ export function App() {
                       <button className="icon-button collapse-button" title={t('collapse')} aria-label={t('collapse')}
                         onClick={() => setCollapsed(true)}><PanelLeftClose size={17}/></button>
                     </div>
-                  </div><div className="segments scope-options">
-                    {scopeItems.map(([value, Icon]) => <button key={value} aria-pressed={scope === value} disabled={value !== 'all' && !map}
+                  </div><div className="segments scope-options" data-observing={scopeLocked || undefined}>
+                    {scopeItems.map(([value, Icon]) => <button key={value} aria-pressed={displayedScope === value} disabled={scopeLocked || (value !== 'all' && !map)}
                       onClick={() => selectScope(value)}><Icon size={15}/>{t(value)}</button>)}
                   </div></div>
-                  {scope !== 'all' && map && !onActiveMap && <p className="info-copy" role="status">{t('mapWarning')}</p>}
-                  {scope !== 'all' && onActiveMap && <div className="station-actions room-options">
+                  {scopeLocked && <p className="info-copy" role="status">{t(!reportedScope ? 'jobScopeUnknown' : 'jobScopeReported')}</p>}
+                  {scopeLocked && (reportedScope === 'rooms' || reportedScope === 'zone') && <p className="info-copy">
+                    {reportedScope === 'rooms' && displayedRooms.length ? `${displayedRooms.length} ${t('selected')} · ` : ''}
+                    {reportedScope === 'zone' && displayedZones.length ? `${displayedZones.length} ${t('zone')} · ` : ''}
+                    {!(reportedScope === 'rooms' ? displayedRooms.length : displayedZones.length) && `${t('jobTargetsUnknown')} · `}
+                    {t('jobPassesUnknown')}</p>}
+                  {scopeLocked && snapshot.deviceSettings?.customizedCleaning && <p className="info-copy">{t('jobCustomizedSettings')}</p>}
+                  {!scopeLocked && scope !== 'all' && map && !onActiveMap && <p className="info-copy" role="status">{t('mapWarning')}</p>}
+                  {!scopeLocked && scope !== 'all' && onActiveMap && <div className="station-actions room-options">
                     <button type="button" className="secondary-button passes-button"
                       onClick={() => setPasses(current => scope === 'rooms' ? (current + 1) % 4 : current % 3 + 1)}>
                       <Repeat2 size={16} aria-hidden="true"/>{t('passes')} <b>{passes || t('roomDefault')}</b>
@@ -564,7 +581,7 @@ export function App() {
                       <RoomProfiles key={deviceId + ':' + map.id + ':' + revision} map={map} device={deviceId}
                         disabled={disabled || !inactive} selected={rooms} save={saveMapEdit} t={t}/>}
                   </div>}
-                  {scope === 'rooms' && onActiveMap && map && mapCurrent && deviceId &&
+                  {!scopeLocked && scope === 'rooms' && onActiveMap && map && mapCurrent && deviceId &&
                     <RoomShortcuts key={`${deviceId}:${mapId}`} device={deviceId} csrf={csrf}
                       map={map} rooms={rooms} passes={passes} demo={demo} disabled={mapIsStale}
                       load={(selected, count) => { setRooms(selected); setPasses(count); }} t={t}/>}
@@ -579,9 +596,9 @@ export function App() {
                         </button>;
                       }) : <span className="info-copy">{t('unknown')}</span>}
                     </div>
-                    {geniusActive && scope !== 'all' && <p className="info-copy" role="status">{t('geniusWholeHome')}</p>}
+                    {!scopeLocked && geniusActive && scope !== 'all' && <p className="info-copy" role="status">{t('geniusWholeHome')}</p>}
                   </div>
-                  {scope === 'all' && genius && <>
+                  {(displayedScope === 'all' || (scopeLocked && geniusActive)) && genius && <>
                     <div className="control-group genius-controls">
                       <h3>{t('cleanGenius')}</h3>
                       <div className="segments" role="group" aria-label={t('cleanGenius')}>

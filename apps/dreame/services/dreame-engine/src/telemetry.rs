@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 const STATE: PropId = PropId::new(2, 1);
-const TASK: PropId = PropId::new(4, 7);
+pub(crate) const TASK: PropId = PropId::new(4, 7);
 pub const ROBOT_MAX_AGE: Duration = Duration::from_secs(90);
 
 #[derive(Default)]
@@ -94,14 +94,38 @@ pub async fn read(robot: &Robot) -> anyhow::Result<(Status, Vec<CachedProp>)> {
         })
         .filter(|id| robot.capabilities().is_none_or(|caps| caps.present(*id)))
         .collect();
+    // These settings are outside services 2–4. Read them from the robot, not
+    // solely the cloud cache. Isolate the optional read from core telemetry.
+    let mut cleaning_settings = Vec::new();
+    if crate::commands::robot_supports_wetness(robot) {
+        cleaning_settings.push(crate::commands::WETNESS);
+    }
+    let genius = crate::commands::GENIUS_MODE;
+    if ids.contains(&genius)
+        && robot.profile().prop(genius).is_none_or(|prop| !prop.access.documented_unreadable())
+        && robot.capabilities().is_none_or(|caps| caps.present(genius))
+    {
+        cleaning_settings.push(genius);
+    }
     let link = robot.cloud_link();
-    let (cache, direct) = tokio::join!(
+    let (cache, direct, settings) = tokio::join!(
         link.client.cached_properties(&link.device.did, &ids),
         crate::commands::fresh(robot, &core),
+        async {
+            if cleaning_settings.is_empty() { return None; }
+            tokio::time::timeout(Duration::from_secs(3), crate::commands::fresh(robot, &cleaning_settings))
+                .await.ok().and_then(Result::ok)
+        },
     );
     let mut status = direct?;
+    if let Some(settings) = settings {
+        for (id, value) in settings.raw {
+            status.update(id, &value);
+        }
+    }
     let mut cache = cache.unwrap_or_default();
-    cache.retain(|property| property.id != MAP_FRAMES && !core.contains(&property.id));
+    cache.retain(|property| property.id != MAP_FRAMES && !core.contains(&property.id)
+        && !(cleaning_settings.contains(&property.id) && status.raw.contains_key(&property.id)));
     if device_settings::auto_empty_frequency(&status).is_none()
         && !cache
             .iter()

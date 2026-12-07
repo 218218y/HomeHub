@@ -135,6 +135,7 @@ select { color: inherit; }
 .wall-draft { stroke: #ad564e; stroke-linecap: round; }
 .virtual-wall { stroke: #ad564e; stroke-width: 2; vector-effect: non-scaling-stroke; }
 .zone-draft { fill: #60b78444; stroke: #367756; }
+.active-zone { fill: #60b78455; stroke-dasharray: none; stroke-width: 2; }
 .clean-path { fill: none; stroke: #fff; stroke-width: 1.5; opacity: .88; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .mop-coverage { fill: none; stroke: #387bab; opacity: .36; stroke-linecap: round; stroke-linejoin: round; }
 .map-legend { display: flex; gap: 10px;
@@ -194,6 +195,7 @@ button.control-state[data-phase="paused"]:not(:disabled):hover { background: lig
 .segments button { flex: 1; min-width: 0; border: 1px solid transparent; border-radius: 7px; background: transparent; color: light-dark(#52665a, #b2c5ba);
   min-height: 33px; padding: 5px 3px; font-size: 12px; line-height: 1.18; font-weight: 630; display: flex; justify-content: center; align-items: center; gap: 4px; }
 .segments button[aria-pressed="true"] { border-color: light-dark(#dfebe1, #456b56); color: light-dark(#255a43, #8bd4ae); background: light-dark(white, #1d2c27); box-shadow: 0 1px 3px #24473013; }
+.scope-options[data-observing] button[aria-pressed="true"]:disabled { opacity: 1; }
 .segments button:not(:disabled):hover, .route-choices button:not(:disabled):hover { background: light-dark(#e5f2e8, #294a3b); }
 .mode-segments:has(> :nth-child(4)) { display: grid; grid-template-columns: repeat(2, 1fr); }
 .cleaning-levels { display: grid; gap: 10px; padding-block: 8px; border-block: 1px solid light-dark(#eef1ed, #354a40); }

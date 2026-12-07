@@ -10,6 +10,7 @@ export function RecordingWorkspace() {
   <main className="review-main">
     <div className="review-heading">
       <h1 data-page-entry>הקלטות מצלמות</h1>
+      <button type="button" className="button review-refresh" id="review-refresh"><svg aria-hidden="true"><use href="/assets/icons.svg#refresh" /></svg><span>רענן הקלטות</span></button>
       <button type="button" className="button" id="review-transport" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#pause" /></svg><span>השהה הכול</span></button>
       <button type="button" className="button review-sidebar-toggle" id="review-sidebar-toggle" aria-controls="review-navigation" aria-expanded="true" title="קפל את סרגל הבחירה">
         <svg aria-hidden="true"><use href="/assets/icons.svg#review-sidebar" /></svg><span>קפל סרגל בחירה</span>
