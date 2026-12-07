@@ -9,7 +9,7 @@ test('Climate cards show live operating states and step the reported setpoint', 
   const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH).href);
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+  const page = await browser.newPage({ viewport: { width: 1200, height: 800 }, colorScheme: 'light' });
   page.setDefaultTimeout(5000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -41,15 +41,18 @@ test('Climate cards show live operating states and step the reported setpoint', 
     }).observe({ type: 'layout-shift', buffered: true });
   });
   const writes = [];
+  const displayWrites = [];
   const commandReceived = Promise.withResolvers();
   const finishCommand = Promise.withResolvers();
   await page.route('http://climate.test/**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/overview') { await initialInventory.promise; return route.fulfill({ json: overview }); }
     if (path === '/api/display' && route.request().method() === 'PUT') {
-      Object.assign(display, route.request().postDataJSON());
+      displayWrites.push(route.request().postDataJSON());
+      Object.assign(display, displayWrites.at(-1));
       return route.fulfill({ json: display });
     }
+    if (path === '/api/diagnostics') return route.fulfill({ json: { version: 'fixture', timezone: 'Asia/Jerusalem', online: 5, networks: [] } });
     if (path === `/api/devices/${cool.id}/state`) {
       assert.equal(route.request().method(), 'PATCH');
       writes.push(route.request().postDataJSON());
@@ -77,6 +80,16 @@ test('Climate cards show live operating states and step the reported setpoint', 
   await page.goto('http://climate.test/');
   const events = await socketReady.promise;
   await page.locator('.device-loading').waitFor();
+  const themeButton = page.getByRole('button', { name: 'החלפת ערכת נושא', exact: true });
+  const expectTheme = theme => page.locator(`html[data-theme=${theme}]`).waitFor();
+  const chooseTheme = async theme => {
+    if (await page.locator('html').getAttribute('data-theme') !== theme) await themeButton.click();
+    await expectTheme(theme);
+  };
+  // Presentation is available during loading and independent of the backend.
+  await expectTheme('light');
+  assert.equal(await themeButton.isEnabled(), true);
+  assert.equal(await page.locator('.device-section .device-toolbar').count(), 0);
   assert.equal(await page.locator('.device-section .bulk-actions').count(), 0);
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   initialInventory.resolve();
@@ -84,15 +97,52 @@ test('Climate cards show live operating states and step the reported setpoint', 
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const cls = await page.evaluate(() => window.startupShifts.reduce((sum, value) => sum + value, 0));
   assert.ok(cls <= 0.05, 'Delayed inventory CLS ' + cls);
+  await expectTheme('light');
+  await chooseTheme('dark'); // The initial server overview still says light.
+  assert.equal(displayWrites.length, 0);
+
+  // Use the real shared presentation runtime on a second origin (same host,
+  // different port), so a HomeHub-wide broadcast exercises browser cookie scope.
+  const home = await page.context().newPage();
+  await home.route('http://climate.test:38732/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/assets/presentation.js') return route.fulfill({ path: join(web, path), contentType: 'text/javascript' });
+    return route.fulfill({ contentType: 'text/html', body: '<!doctype html><html data-presentation="hub" data-theme-ports="80"><head><script src="/assets/presentation.js"></script></head><body></body></html>' });
+  });
+  await home.goto('http://climate.test:38732/');
+  const broadcastTheme = async theme => {
+    await home.evaluate(theme => window.homeHubPresentation.set(theme), theme);
+    await expectTheme(theme);
+  };
+  await broadcastTheme('light');
+  await page.getByRole('link', { name: 'הגדרות', exact: true }).click();
+  const themeSelect = page.getByLabel('ערכת נושא', { exact: true });
+  assert.equal(await themeSelect.inputValue(), 'light');
+  await themeSelect.selectOption('dark');
+  await expectTheme('dark');
+  // Wait for an unrelated change in a stale overview, then verify the setting
+  // still reflects the local override, not the server's light preference.
+  display.size = 'small';
+  events.send(JSON.stringify(overview));
+  await page.waitForFunction(() => document.querySelector('select option[value="small"]')?.selected === true);
+  assert.equal(await themeSelect.inputValue(), 'dark');
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+  assert.equal(await home.locator('html').getAttribute('data-theme'), 'light');
+  await broadcastTheme('light'); // A fresh global revision also resets a local override.
+  await page.waitForFunction(() => document.querySelector('select option[value="light"]')?.selected === true);
+  assert.equal(await themeSelect.inputValue(), 'light');
+  assert.equal(displayWrites.length, 0);
+  await page.getByRole('link', { name: 'מזגנים', exact: true }).click();
+  display.size = 'normal';
+  events.send(JSON.stringify(overview));
+  await page.locator('.device-grid[data-size=normal]').waitFor();
   const card = name => page.getByRole('article').filter({ has: page.getByRole('button', { name: new RegExp(`^${name}`) }) });
   const up = name => card(name).getByRole('button', { name: 'העלאת טמפרטורה' });
   const down = name => card(name).getByRole('button', { name: 'הורדת טמפרטורה' });
   const states = [[cool, 'פועל · קירור'], [heat, 'פועל · חימום'], [off, 'כבוי'], [offline, 'לא זמין'], [fan, 'פועל · אוורור'], [unknown, 'מצב לא ידוע']];
   for (const [device, label] of states) await card(device.name).locator('.device-status').getByText(label, { exact: true }).waitFor();
   for (const theme of ['light', 'dark']) {
-    display.theme = theme;
-    events.send(JSON.stringify(overview));
-    await page.locator(`html[data-theme=${theme}]`).waitFor();
+    await chooseTheme(theme);
     const colors = await Promise.all([cool, heat, off].map(device => card(device.name).locator('.device-hero').evaluate(element => getComputedStyle(element).backgroundColor)));
     assert.equal(new Set(colors).size, 3);
     const frames = await Promise.all([cool, heat, off].map(device => card(device.name).evaluate(element => getComputedStyle(element).backgroundColor)));
@@ -132,7 +182,7 @@ test('Climate cards show live operating states and step the reported setpoint', 
   await card(cool.name).getByText('מפוח · 1', { exact: true }).waitFor();
   // Cards respond to their own width: exercise every persisted card size in both themes.
   for (const theme of ['light', 'dark']) {
-    display.theme = theme;
+    await chooseTheme(theme);
     for (const size of ['small', 'normal', 'large']) {
       display.size = size;
       events.send(JSON.stringify(overview));
@@ -213,9 +263,7 @@ test('Climate cards show live operating states and step the reported setpoint', 
   await dialog.getByRole('button', { name: 'שמירת פרטים' }).waitFor();
   await dialog.getByRole('region', { name: 'פרטי המזגן' }).waitFor();
   for (const theme of ['light', 'dark']) {
-    display.theme = theme;
-    events.send(JSON.stringify(overview));
-    await page.locator(`html[data-theme=${theme}]`).waitFor();
+    await broadcastTheme(theme);
     for (const width of [320, 540, 720, 1200]) {
       await page.setViewportSize({ width, height: 800 });
       assert.equal(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1), true);
@@ -251,8 +299,11 @@ test('Climate cards show live operating states and step the reported setpoint', 
   await warning.getByRole('button', { name: 'אישור', exact: true }).click();
   await warning.waitFor({ state: 'detached' });
   await page.getByRole('button', { name: 'מועדפים', exact: true }).click();
+  await broadcastTheme('light');
+  await chooseTheme('dark');
   await page.reload();
   await page.getByRole('button', { name: 'מועדפים', exact: true, pressed: true }).waitFor();
+  await expectTheme('dark'); // The local override survives reload even though home and server are light.
   assert.equal(await page.locator('.device-card').count(), 2);
   const order = () => page.locator('.device-grid > .device-card').evaluateAll(cards => cards.map(item => item.dataset.id));
   const from = await card(cool.name).locator('.device-status').boundingBox();
@@ -269,5 +320,6 @@ test('Climate cards show live operating states and step the reported setpoint', 
   assert.deepEqual(await order(), [off.id, cool.id]);
   assert.deepEqual(display.order.slice(0, 3), [off.id, heat.id, cool.id]);
   assert.equal(await page.getByRole('dialog').count(), 0);
+  await broadcastTheme('light');
   assert.deepEqual(errors, []);
 });

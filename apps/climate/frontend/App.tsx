@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { CalendarClock, CirclePower, Download, Fan, LayoutGrid, List, Moon, Plus, Power, Radar, Search, Settings2, Snowflake, Sun, Upload, Wind, Zap } from 'lucide-react';
 import { api, clock, decodeOverview, decodeResult, mount, status, type Action, type Device, type Diagnostic, type Display, type Group, type Overview, type Result, type Schedule } from './api';
 import { applicationSocket } from '../../../shared/ui/react/device-client';
-import { resolvedTheme, subscribePresentation } from '../../../shared/ui/react/presentation';
+import { resolvedTheme, subscribePresentation, themePreference } from '../../../shared/ui/react/presentation';
 import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice';
 import { bindPointerReorder } from '../../../shared/ui/pointer-reorder.js';
 import { DeviceCard, DeviceControl, Modal } from './Controls';
@@ -51,9 +51,9 @@ export function App() {
   const writeId = useRef(0);
   const revision = useRef(0);
   const theme = useSyncExternalStore(subscribePresentation, resolvedTheme);
-  const cachedTheme = window.homeHubPresentation?.preference;
-  const display = snapshot?.display ?? { ...defaultDisplay, theme: cachedTheme === 'dark' || cachedTheme === 'light' ? cachedTheme : 'system' };
-  const data: Overview = { ...(snapshot ?? empty), display: { ...display, ...pendingDisplay } };
+  const preference = useSyncExternalStore(subscribePresentation, themePreference);
+  const display = snapshot?.display ?? defaultDisplay;
+  const data: Overview = { ...(snapshot ?? empty), display: { ...display, ...pendingDisplay, theme: preference } };
   const [connected, setConnected] = useState(false);
   const [connectionFailed, setConnectionFailed] = useState(false);
   const [page, setPage] = useState<Page>(initialPage);
@@ -137,10 +137,6 @@ export function App() {
     };
   }, []);
 
-  useLayoutEffect(() => {
-    const next = pendingDisplay?.theme ?? snapshot?.display.theme;
-    if (next) window.homeHubPresentation?.set(next, false);
-  }, [snapshot?.display.theme, pendingDisplay?.theme]);
   function navigate(next: Page) {
     moveFocus.current = next !== page && Boolean(main.current?.contains(document.activeElement));
     setPage(next);
@@ -156,11 +152,11 @@ export function App() {
     try { const result = await api(path, method, body); await refresh(); return result; }
     catch (error) { fail(error); throw error; }
   }
-  function changeDisplay(patch: Partial<Display>) {
-    if (!snapshot || !connected) return;
+  function changeDisplay({ theme, ...patch }: Partial<Display>) {
+    if (theme) window.homeHubPresentation?.set(theme);
+    if (!Object.keys(patch).length || !snapshot || !connected) return;
     const id = ++writeId.current;
     setPendingDisplay(previous => ({ ...previous, ...patch }));
-    if (patch.theme) window.homeHubPresentation?.set(patch.theme, false);
     writes.current = writes.current.then(async () => {
       try {
         const display = { ...latest.current.display, ...patch };
@@ -280,7 +276,7 @@ export function App() {
           navigate(key);
         }}><Icon size={17} />{pages[key]}</a>; })}</nav>
       <div className="utility"><button className="icon-button" aria-label="החלפת ערכת נושא" title="החלפת ערכת נושא"
-        disabled={!snapshot || !connected} onClick={() => changeDisplay({ theme: theme === 'dark' ? 'light' : 'dark' })}>
+        onClick={() => changeDisplay({ theme: theme === 'dark' ? 'light' : 'dark' })}>
         {theme === 'dark' ? <Sun size={20} /> : <Moon size={19} />}</button></div>
     </div></header>
     <main className="shell main" ref={main} tabIndex={-1} aria-label={pages[page]}>
