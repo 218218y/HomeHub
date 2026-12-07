@@ -432,6 +432,10 @@ th, td { text-align: start; padding: 9px; border-bottom: 1px solid var(--line); 
 }
 .manual-drive-pad { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
 .manual-drive-pad .secondary-button { min-height: 3rem; justify-content: center; touch-action: none; }
+.manual-drive-pad [data-direction="forward"] { grid-column: 2; grid-row: 1; }
+.manual-drive-pad [data-direction="left"] { grid-column: 1; grid-row: 2; }
+.manual-drive-pad [data-direction="turnAround"] { grid-column: 2; grid-row: 2; }
+.manual-drive-pad [data-direction="right"] { grid-column: 3; grid-row: 2; }
 .manual-drive-stop { grid-column: 1 / -1; }
 .drive-recovery-steps { margin-block: 0 1rem; padding-inline-start: 1.5rem; }
 .drive-recovery-steps li + li { margin-block-start: .5rem; }

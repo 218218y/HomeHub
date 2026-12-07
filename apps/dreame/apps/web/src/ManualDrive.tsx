@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, ArrowUp, Square } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUp, RotateCcw, Square } from 'lucide-react';
 import { prefix, read } from './api';
 import { Modal } from './Modal';
 import type { Language } from '../../../packages/i18n';
 
-type Direction = 'forward' | 'left' | 'right';
+const directions = [['forward', ArrowUp], ['left', ArrowLeft], ['turnAround', RotateCcw], ['right', ArrowRight]] as const;
+type Direction = typeof directions[number][0];
+const keys: ReadonlyMap<string, Direction> = new Map([
+  ['ArrowUp', 'forward'], ['ArrowLeft', 'left'], ['ArrowRight', 'right'], ['ArrowDown', 'turnAround'],
+]);
 type DriveState = 'ready' | 'arming' | 'holding' | 'stopping' | 'acknowledged' | 'uncertain' | 'blocked';
 
 const labels = {
-  he: { title: 'נהיגה ידנית במעבדה', close: 'סגור', forward: 'קדימה', left: 'סובב שמאלה', right: 'סובב ימינה', stop: 'עצור',
-    instructions: 'הפעילו בשטח פנוי ובהשגחה. החזיקו כפתור או חץ במקלדת לכיוון השואב ושחררו לעצירה.',
+  he: { title: 'נהיגה ידנית', close: 'סגור', forward: 'קדימה', left: 'סובב שמאלה', right: 'סובב ימינה', turnAround: 'סיבוב פרסה', stop: 'עצור',
+    instructions: 'הפעילו בשטח פנוי ובהשגחה. החזיקו כפתור או חץ במקלדת ושחררו לעצירה. החץ למטה שולח סיבוב פרסה אחד בכל לחיצה ממושכת.',
     ready: 'מוכן', arming: 'בודק זמינות…', holding: 'שולח כיוון…', stopping: 'ממתין לאישור עצירה…',
     acknowledged: 'התקבל אישור לפקודת העצירה.', uncertain: 'העצירה לא אומתה. בדקו את השואב. נהיגה ופקודות תנועה חסומות כל עוד העצירה אינה ודאית.',
     blocked: 'לא ניתן להתחיל. השואב צריך להיות פנוי ומחוץ לעמדה.',
@@ -19,8 +23,8 @@ const labels = {
     recoverySteps: ['ודאו ליד השואב שהוא עצר לחלוטין.', 'כבו והפעילו את השואב מחדש.', 'הניחו את השואב ידנית בעמדת הטעינה והמתינו לסיום פעולות העמדה.'],
     confirmDock: 'אני ליד השואב והשלמתי את כל השלבים', confirmCheck: 'אמת מצב', cancel: 'ביטול',
     readOnly: 'המערכת תקרא את מצב השואב והעמדה.' },
-  en: { title: 'Manual drive trial', close: 'Close', forward: 'Forward', left: 'Turn left', right: 'Turn right', stop: 'Stop',
-    instructions: 'Use in a clear area under supervision. Hold a button or arrow relative to the robot. Release to stop.',
+  en: { title: 'Manual drive', close: 'Close', forward: 'Forward', left: 'Turn left', right: 'Turn right', turnAround: 'Turn around', stop: 'Stop',
+    instructions: 'Use in a clear area under supervision. Hold a button or arrow key and release to stop. The down arrow requests one turn-around per hold.',
     ready: 'Ready', arming: 'Checking availability…', holding: 'Sending direction…', stopping: 'Waiting for stop acknowledgement…',
     acknowledged: 'The stop command was acknowledged.', uncertain: 'Stop could not be verified. Check the robot. Driving and other motion commands are blocked while the stop is uncertain.',
     blocked: 'The robot must be idle and off its dock.',
@@ -43,6 +47,8 @@ export function ManualDrive({ device, csrf, online, lang }: {
   const [recovery, setRecovery] = useState<'' | 'checking' | 'recovered' | 'recoveryFailed'>('');
   const [confirmation, setConfirmation] = useState<null | boolean>(null);
   const current = useRef<Hold | undefined>(undefined);
+  const pendingStop = useRef<Promise<boolean> | undefined>(undefined);
+  const pad = useRef<HTMLDivElement>(null);
   const messages = labels[lang];
 
   useEffect(() => {
@@ -70,12 +76,16 @@ export function ManualDrive({ device, csrf, online, lang }: {
     current.current = undefined;
     window.clearTimeout(hold.timer);
     if (!hold.lease) {
-      setState('ready');
+      if (!pendingStop.current) setState('ready');
       return;
     }
     setState('stopping');
-    void release(hold.lease).then(result => setState(result === 'stopAcknowledged' ? 'acknowledged'
-      : result === 'noMovement' ? 'ready' : 'uncertain'), () => setState('uncertain'));
+    pendingStop.current = release(hold.lease).catch(() => 'uncertain').then(result => {
+      const next = result === 'stopAcknowledged' ? 'acknowledged' : result === 'noMovement' ? 'ready' : 'uncertain';
+      setState(next);
+      pendingStop.current = undefined;
+      return next !== 'uncertain';
+    });
   }, [release]);
 
   useEffect(() => {
@@ -94,15 +104,21 @@ export function ManualDrive({ device, csrf, online, lang }: {
     };
   }, [stop]);
   useEffect(() => { if (!online) stop(); }, [online, stop]);
+  useEffect(() => { if (open && confirmation === null) pad.current?.focus(); }, [open, confirmation]);
 
   async function start(direction: Direction, input: string) {
     if (current.current) {
       if (current.current.input !== input) stop();
       return;
     }
-    if (!online || !open || state === 'stopping' || state === 'uncertain') return;
+    if (!online || !open || state === 'uncertain') return;
     const hold: Hold = { direction, input, sequence: 0 };
     current.current = hold;
+    if (pendingStop.current) {
+      const stopped = await pendingStop.current;
+      if (current.current !== hold) return;
+      if (!stopped) { current.current = undefined; return; }
+    }
     setState('arming');
     try {
       const { lease } = await read<{ lease: string }>('/drive', 'POST', { action: 'arm', device }, csrf, AbortSignal.timeout(6000));
@@ -144,7 +160,6 @@ export function ManualDrive({ device, csrf, online, lang }: {
     onClick={() => setConfirmation(false)}>{messages.recover}</button>;
   const recoveryStatus = recovery && <p role="status">{messages[recovery]}</p>;
   const close = () => { stop(); setOpen(false); };
-  const items = [['forward', ArrowUp], ['left', ArrowLeft], ['right', ArrowRight]] as const;
   return <>
     {available && <button type="button" className="secondary-button" disabled={!online} onClick={() => setOpen(true)}>{messages.title}</button>}
     {state === 'uncertain' && !open && <><p role="alert">{messages.uncertain}</p>{recoveryButton}</>}
@@ -164,17 +179,17 @@ export function ManualDrive({ device, csrf, online, lang }: {
     </Modal>}
     {open && confirmation === null && <Modal title={messages.title} closeLabel={messages.close} close={close}>
       <p>{messages.instructions}</p>
-      <div className="manual-drive-pad" dir="ltr" tabIndex={0} aria-label={messages.title}
+      <div ref={pad} className="manual-drive-pad" dir="ltr" tabIndex={0} role="group" aria-label={messages.title}
         onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) stop(); }}
         onKeyDown={event => {
-          const direction = ({ ArrowUp: 'forward', ArrowLeft: 'left', ArrowRight: 'right' } as const)[event.key as 'ArrowUp'];
+          const direction = keys.get(event.key);
           if (event.key === ' ' || event.key === 'Escape') { event.preventDefault(); stop(); return; }
           if (!direction) return;
           event.preventDefault();
           if (!event.repeat) void start(direction, event.key);
         }}>
-        {items.map(([direction, Icon]) => <button key={direction} type="button" className="secondary-button"
-          aria-label={messages[direction]} disabled={!online || state === 'stopping' || state === 'uncertain'}
+        {directions.map(([direction, Icon]) => <button key={direction} type="button" className="secondary-button" data-direction={direction}
+          aria-label={messages[direction]} title={messages[direction]} disabled={!online || state === 'uncertain'}
           onPointerDown={event => {
             if (event.button !== 0) return;
             event.currentTarget.setPointerCapture(event.pointerId);

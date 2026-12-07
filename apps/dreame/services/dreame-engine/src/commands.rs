@@ -1589,11 +1589,11 @@ pub(crate) async fn send_once(robot: &Robot, command: &Command) -> anyhow::Resul
     }
 }
 
-pub(crate) async fn drive_qualification_ready(robot: &Robot) -> anyhow::Result<bool> {
+pub(crate) async fn drive_qualification_status(robot: &Robot, may_resume: bool) -> anyhow::Result<Option<Status>> {
     let mut properties = ACTIVITY.to_vec();
     properties.extend([PropId::new(2, 2), PropId::new(3, 1)]);
     let status = fresh(robot, &properties).await?;
-    Ok(phase(&status) == "idle" && drive_status_safe(robot, &status))
+    Ok(drive_status_safe(robot, &status, may_resume).then_some(status))
 }
 
 pub(super) async fn drive_recovery_ready(robot: &Robot) -> anyhow::Result<bool> {
@@ -1609,11 +1609,20 @@ fn is_docked_for_drive_recovery(status: &Status) -> bool {
         && status.station.self_wash_base.and_then(|value| value.known()) == Some(SelfWashBaseStatus::Idle)
 }
 
-pub(crate) fn drive_status_safe(robot: &Robot, status: &Status) -> bool {
-    (phase(status) == "idle" || status.state.and_then(|state| state.known()) == Some(State::RemoteControl))
+fn drive_phase_ready(status: &Status, may_resume: bool) -> bool {
+    !matches!(status.charging.and_then(|value| value.known()),
+        Some(ChargingStatus::Charging | ChargingStatus::ChargingCompleted))
+        && match phase(status) {
+            "idle" => true,
+            "unknown" => may_resume && status.state.and_then(|state| state.known()) == Some(State::RemoteControl),
+            _ => false,
+        }
+}
+
+pub(crate) fn drive_status_safe(robot: &Robot, status: &Status, may_resume: bool) -> bool {
+    drive_phase_ready(status, may_resume)
         && !active_work(status)
         && status.battery.is_some_and(|value| value >= 20)
-        && status.charging.and_then(|value| value.known()) != Some(ChargingStatus::Charging)
         && visible_faults(status, &robot.cloud_link().device.model, true).is_empty()
 }
 
@@ -2144,6 +2153,18 @@ mod tests {
         );
         status.update(WETNESS, &RawValue::Int(0));
         assert_eq!(supported_wetness(model, "4.3.6_1639", false, &status), None);
+    }
+
+    #[test]
+    fn drive_can_resume_before_remote_control_mode_expires() {
+        let mut status = Status::new(Default::default());
+        status.update(STATE, &RawValue::Int(State::RemoteControl.code()));
+        assert!(!drive_phase_ready(&status, false));
+        assert!(drive_phase_ready(&status, true));
+        for docked in [ChargingStatus::Charging, ChargingStatus::ChargingCompleted] {
+            status.update(CHARGING, &RawValue::Int(docked.code()));
+            assert!(!drive_phase_ready(&status, true));
+        }
     }
 
     #[test]

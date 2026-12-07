@@ -26,8 +26,8 @@ pub(super) async fn run_from_command_line() -> anyhow::Result<()> {
         let (selected, robot) = tokio::time::timeout(Duration::from_secs(16), account::qualification_robot(&data, MODEL))
             .await.ok().and_then(Result::ok).ok_or_else(|| anyhow::anyhow!("the selected robot is unavailable for qualification"))?;
         let device = &robot.cloud_link().device;
-        let ready = tokio::time::timeout(Duration::from_secs(4), commands::drive_qualification_ready(&robot))
-            .await.ok().and_then(Result::ok).unwrap_or(false);
+        let ready = tokio::time::timeout(Duration::from_secs(4), commands::drive_qualification_status(&robot, false))
+            .await.is_ok_and(|result| result.is_ok_and(|status| status.is_some()));
         anyhow::ensure!(ready, "the robot must be idle, off the dock and free of active faults");
         let motion = MotionRecord::begin(&data, selected)
             .map_err(|_| anyhow::anyhow!("motion is blocked by the persistent stop interlock"))?;

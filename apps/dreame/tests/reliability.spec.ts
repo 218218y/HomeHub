@@ -45,8 +45,8 @@ test('manual drive starts on a held key only and terminates when the document lo
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('button', { name: 'Manual drive trial' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Manual drive trial' });
+  await page.getByRole('button', { name: 'Manual drive' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Manual drive' });
   expect(commands).toEqual([]);
   await dialog.locator('.manual-drive-pad').focus();
   await page.keyboard.down('ArrowLeft');
@@ -60,10 +60,92 @@ test('manual drive starts on a held key only and terminates when the document lo
   expect(commands.at(-1)).toBe('stop');
   await page.reload();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('button', { name: 'Manual drive trial' }).click();
+  await page.getByRole('button', { name: 'Manual drive' }).click();
   await expect(dialog.getByRole('button', { name: 'Turn left' })).toBeDisabled();
   expect(commands.filter(action => action === 'arm')).toHaveLength(1);
 });
+
+test('turn around uses the down arrow and the pointer, then sends stop on release', async ({ page }) => {
+  await mockBridge(page, { phase: 'idle' });
+  const actions: string[] = [];
+  await page.route('**/api/v1/drive', route => {
+    if (route.request().method() === 'GET') {
+      return route.fulfill({ json: { available: true, stopUncertain: false } });
+    }
+    const command = route.request().postDataJSON();
+    actions.push(command.action);
+    if (command.action === 'hold') expect(command.direction).toBe('turnAround');
+    return route.fulfill({ json: command.action === 'arm' ? { lease: 'fixture' }
+      : command.action === 'stop' ? { state: 'stopAcknowledged' } : { accepted: true } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Manual drive' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+  await expect(dialog.getByRole('group', { name: 'Manual drive' })).toBeFocused();
+  await page.keyboard.down('ArrowDown');
+  await expect(dialog.getByRole('status')).toHaveText('Sending direction…');
+  await page.keyboard.up('ArrowDown');
+  await expect(dialog.getByRole('status')).toHaveText('The stop command was acknowledged.');
+  expect(actions.filter(action => action !== 'hold')).toEqual(['arm', 'stop']);
+
+  await dialog.getByRole('button', { name: 'Turn around' }).hover();
+  await page.mouse.down();
+  await expect(dialog.getByRole('status')).toHaveText('Sending direction…');
+  await page.mouse.up();
+  await expect(dialog.getByRole('status')).toHaveText('The stop command was acknowledged.');
+  expect(actions.filter(action => action !== 'hold')).toEqual(['arm', 'stop', 'arm', 'stop']);
+});
+
+for (const stopState of ['stopAcknowledged', 'uncertain']) {
+  test(`a held next direction waits for the previous stop (${stopState})`, async ({ page }) => {
+    await mockBridge(page, { phase: 'idle' });
+    let arms = 0;
+    let stopRequested = false;
+    let stopReplied = false;
+    let rightHeld = false;
+    let reply!: () => void;
+    const stopping = new Promise<void>(resolve => { reply = resolve; });
+    await page.route('**/api/v1/drive', async route => {
+      if (route.request().method() === 'GET') {
+        return route.fulfill({ json: { available: true, stopUncertain: false } });
+      }
+      const command = route.request().postDataJSON();
+      if (command.action === 'arm') {
+        if (++arms > 1) expect(stopReplied).toBe(true);
+        return route.fulfill({ json: { lease: `fixture-${arms}` } });
+      }
+      if (command.action === 'stop') {
+        stopRequested = true;
+        await stopping;
+        stopReplied = true;
+        return route.fulfill({ json: { state: stopState } });
+      }
+      if (command.direction === 'right') rightHeld = true;
+      return route.fulfill({ json: { accepted: true } });
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('button', { name: 'Manual drive' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+    await page.keyboard.down('ArrowLeft');
+    await expect(dialog.getByRole('status')).toHaveText('Sending direction…');
+    await page.keyboard.up('ArrowLeft');
+    await expect.poll(() => stopRequested).toBe(true);
+    await page.keyboard.down('ArrowRight');
+    expect(arms).toBe(1);
+    reply();
+    if (stopState === 'stopAcknowledged') {
+      await expect.poll(() => rightHeld).toBe(true);
+      expect(arms).toBe(2);
+    } else {
+      await expect(dialog.getByRole('alert')).toHaveText(/Stop could not be verified/);
+      expect(arms).toBe(1);
+      expect(rightHeld).toBe(false);
+    }
+    await page.keyboard.up('ArrowRight');
+  });
+}
 
 test('stop stays available with stale robot data and waits for verification', async ({ page }) => {
   await mockBridge(page, { connection: 'stale', phase: 'cleaning', canCancel: true });
@@ -98,7 +180,7 @@ test('dock recovery is available without manual drive and requires a verified re
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const verify = page.getByRole('button', { name: 'Verify the docked robot' });
   await expect(verify).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Manual drive trial' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Manual drive' })).toHaveCount(0);
   await verify.click();
   const confirmation = page.getByRole('dialog', { name: 'Verify safety at the dock' });
   const check = confirmation.getByRole('button', { name: 'Check status' });

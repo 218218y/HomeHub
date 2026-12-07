@@ -1,9 +1,10 @@
-use crate::{Api, App, Bridge, commands, timestamp};
+use crate::{Api, App, Bridge, commands, device_runtime::{Observation, publish_status}};
 use axum::{Json, extract::State, http::StatusCode};
 use dreame::Robot;
 use dreame_model::commands::{REMOTE_REPEAT_MS, RemoteMove, remote_move};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -23,6 +24,7 @@ pub(super) enum Direction {
     Forward,
     Left,
     Right,
+    TurnAround,
 }
 
 impl Direction {
@@ -31,7 +33,12 @@ impl Direction {
             Self::Forward => RemoteMove::FORWARD,
             Self::Left => RemoteMove::LEFT,
             Self::Right => RemoteMove::RIGHT,
+            Self::TurnAround => RemoteMove::TURN_AROUND,
         }
+    }
+
+    fn can_repeat(self) -> bool {
+        self != Self::TurnAround
     }
 }
 
@@ -100,6 +107,19 @@ impl Lease {
 pub(super) struct Drive {
     active: Mutex<Option<Arc<Lease>>>,
     last: Mutex<Option<(Uuid, &'static str)>>,
+    last_confirmed_stop: Mutex<Option<ConfirmedStop>>,
+}
+
+struct ConfirmedStop {
+    device: Uuid,
+    epoch: u64,
+    at: Instant,
+}
+
+impl ConfirmedStop {
+    fn permits_resume(&self, device: Uuid, epoch: u64, now: Instant) -> bool {
+        self.device == device && self.epoch == epoch && now.duration_since(self.at) < MAX_HOLD
+    }
 }
 
 pub(super) struct MotionRecord(PathBuf);
@@ -157,22 +177,25 @@ impl Drive {
     }
 }
 
-fn verified_unit(app: &Bridge) -> Option<Uuid> {
-    let enabled = std::env::var("DREAME_MANUAL_DRIVE_TRIAL").ok()?;
-    let selected = enabled.parse::<Uuid>().ok()?;
-    let live = app.live.read().unwrap();
-    let attached = &live.robot.as_ref()?.cloud_link().device;
-    (live.selected_device() == Some(selected)
-        && attached.model == MODEL
-        && attached.firmware == FIRMWARE)
-        .then_some(selected)
+fn supports_drive(device: Uuid, model: &str, firmware: &str, restriction: Option<&OsStr>) -> bool {
+    model == MODEL && firmware == FIRMWARE
+        && restriction.is_none_or(|value| value.to_str().and_then(|value| value.parse().ok()) == Some(device))
 }
 
 pub(super) async fn status(State(app): State<App>) -> Api<Value> {
-    let selected = app.live.read().unwrap().selected_device();
+    let restriction = std::env::var_os("DREAME_MANUAL_DRIVE_TRIAL");
+    let (selected, available) = {
+        let live = app.live.read().unwrap();
+        let selected = live.selected_device();
+        let available = selected.zip(live.robot.as_ref()).is_some_and(|(device, robot)| {
+            let attached = &robot.cloud_link().device;
+            supports_drive(device, &attached.model, &attached.firmware, restriction.as_deref())
+        });
+        (selected, available)
+    };
     let stop_uncertain = selected.is_some_and(|device| MotionRecord::blocked(&app.data_dir, device));
     let active = app.drive.active.lock().unwrap().is_some();
-    Ok(Json(json!({ "available": verified_unit(&app).is_some(), "stopUncertain": stop_uncertain && !active })))
+    Ok(Json(json!({ "available": available, "stopUncertain": stop_uncertain && !active })))
 }
 
 pub(super) async fn command(State(app): State<App>, Json(request): Json<Request>) -> Api<Value> {
@@ -243,25 +266,36 @@ async fn recover(app: &Bridge, device: Uuid, docked_and_stopped: bool) -> Api<Va
 }
 
 async fn arm(app: App, device: Uuid) -> Api<Value> {
-    if verified_unit(&app) != Some(device) {
-        return Err(StatusCode::FORBIDDEN);
-    }
     let gate = app
         .commands
         .clone()
         .try_lock_owned()
         .map_err(|_| StatusCode::CONFLICT)?;
+    let (robot, epoch) = crate::robot_context(&app)?;
+    let attached = &robot.cloud_link().device;
+    let restriction = std::env::var_os("DREAME_MANUAL_DRIVE_TRIAL");
+    if app.live.read().unwrap().selected_device() != Some(device)
+        || !supports_drive(device, &attached.model, &attached.firmware, restriction.as_deref())
+    {
+        return Err(StatusCode::FORBIDDEN);
+    }
     if MotionRecord::blocked(&app.data_dir, device) {
         return Err(StatusCode::CONFLICT);
     }
-    let (robot, epoch) = crate::robot_context(&app)?;
+    let may_resume = app.drive.last_confirmed_stop.lock().unwrap().as_ref()
+        .is_some_and(|stop| stop.permits_resume(device, epoch, Instant::now()));
     let mut explicit_stop = app.stop.subscribe();
-    let ready = tokio::select! {
-        _ = explicit_stop.changed() => false,
-        sample = tokio::time::timeout(Duration::from_secs(4), commands::drive_qualification_ready(&robot)) =>
-            sample.ok().and_then(Result::ok).unwrap_or(false),
+    let observed = std::time::Instant::now();
+    let status = tokio::select! {
+        biased;
+        _ = explicit_stop.changed() => None,
+        sample = tokio::time::timeout(Duration::from_secs(4), commands::drive_qualification_status(&robot, may_resume)) =>
+            sample.ok().and_then(Result::ok).flatten(),
     };
-    if !ready || !healthy(&app, &robot, epoch) {
+    let status = status.ok_or(StatusCode::CONFLICT)?;
+    // Use the direct readiness check to refresh the safety data before the first movement.
+    publish_status(&app, epoch, &robot, &status, observed, Observation::Http(Vec::new()));
+    if !healthy(&app, &robot, epoch) {
         return Err(StatusCode::CONFLICT);
     }
     let lease = Arc::new(Lease {
@@ -281,10 +315,8 @@ fn healthy(app: &Bridge, robot: &Robot, epoch: u64) -> bool {
     let live = app.live.read().unwrap();
     live.epoch == epoch
         && live.snapshot["connection"] == "online"
-        && live.snapshot["freshness"]["robotAt"]
-            .as_u64()
-            .is_some_and(|at| timestamp().saturating_sub(at) < 20_000)
-        && commands::drive_status_safe(robot, &live.telemetry.status)
+        && live.telemetry.robot_at.is_some_and(|at| at.elapsed() < Duration::from_secs(20))
+        && commands::drive_status_safe(robot, &live.telemetry.status, true)
 }
 
 async fn run(
@@ -325,7 +357,7 @@ async fn run(
                     continue;
                 };
                 if instant.duration_since(intent.updated) >= HEARTBEAT { break; }
-                if now < next { continue; }
+                if now < next || (sent && !intent.direction.can_repeat()) { continue; }
                 if record.is_none() {
                     match MotionRecord::begin(&app.data_dir, device) {
                         Ok(entry) => record = Some(entry),
@@ -369,6 +401,10 @@ async fn run(
     if outcome != "uncertain" && record.is_some_and(|entry| entry.clear().is_err()) {
         outcome = "uncertain";
     }
+    if outcome != "noMovement" {
+        *app.drive.last_confirmed_stop.lock().unwrap() = (outcome == "stopAcknowledged")
+            .then(|| ConfirmedStop { device, epoch, at: Instant::now() });
+    }
     *app.drive.last.lock().unwrap() = Some((lease.id, outcome));
     *app.drive.active.lock().unwrap() = None;
     drop(gate);
@@ -388,6 +424,41 @@ async fn wait_for_stop(lease: &Lease) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::timestamp;
+
+    #[test]
+    fn only_a_recent_stop_for_the_same_robot_session_allows_immediate_resume() {
+        let now = Instant::now();
+        let device = Uuid::new_v4();
+        let stop = ConfirmedStop { device, epoch: 1, at: now };
+        assert!(stop.permits_resume(device, 1, now));
+        assert!(!stop.permits_resume(device, 2, now));
+        assert!(!stop.permits_resume(Uuid::nil(), 1, now));
+        assert!(!stop.permits_resume(device, 1, now + MAX_HOLD));
+    }
+
+    #[test]
+    fn release_enables_the_supported_firmware_and_honors_the_existing_unit_restriction() {
+        let device = Uuid::new_v4();
+        let allowed = device.to_string();
+        let different = Uuid::new_v4().to_string();
+        assert!(supports_drive(device, MODEL, FIRMWARE, None));
+        assert!(!supports_drive(device, MODEL, "4.3.6_1640", None));
+        assert!(!supports_drive(device, "dreame.vacuum.r2253", FIRMWARE, None));
+        assert!(supports_drive(device, MODEL, FIRMWARE, Some(OsStr::new(&allowed))));
+        assert!(!supports_drive(device, MODEL, FIRMWARE, Some(OsStr::new(&different))));
+        assert!(!supports_drive(device, MODEL, FIRMWARE, Some(OsStr::new("off"))));
+    }
+
+    #[test]
+    fn turn_around_is_a_single_stationary_rotation() {
+        let Request::Hold { direction, .. } = serde_json::from_value(json!({
+            "action": "hold", "lease": Uuid::nil(), "sequence": 1, "direction": "turnAround"
+        })).unwrap() else { panic!("expected hold") };
+        assert_eq!(direction.motion(), RemoteMove { forward: 0, turn: 180 });
+        assert!(!direction.can_repeat());
+        assert!([Direction::Forward, Direction::Left, Direction::Right].into_iter().all(Direction::can_repeat));
+    }
 
     #[test]
     fn cancelled_lease_refuses_late_heartbeats_and_accepts_only_same_direction() {
