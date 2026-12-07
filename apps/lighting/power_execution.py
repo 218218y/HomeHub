@@ -1,0 +1,129 @@
+"""Execute one cloud-authorized main power occurrence on a verified connection."""
+
+import asyncio
+import base64
+import http.client
+import json
+import re
+import time
+from urllib.parse import urlsplit
+
+
+UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+TOKEN = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){2}")
+PUBLISHABLE_KEY = re.compile(r"sb_publishable_[A-Za-z0-9_-]+")
+PROJECT = re.compile(r"[a-z0-9]{20}\.supabase\.co")
+CONNECTION_ERRORS = (OSError, ValueError, http.client.HTTPException)
+
+
+def object_fields(value, *fields):
+    if not isinstance(value, dict) or value.keys() != set(fields):
+        raise ValueError("Invalid Lighting coordination message.")
+    return value
+
+
+def matches(pattern, value, limit):
+    return isinstance(value, str) and len(value) <= limit and pattern.fullmatch(value) is not None
+
+
+def has_role(token, role, limit):
+    if not matches(TOKEN, token, limit):
+        return False
+    encoded = token.split(".")[1]
+    try:
+        claims = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+    except ValueError:
+        return False
+    return isinstance(claims, dict) and claims.get("role") == role
+
+
+class PowerProject:
+    def __init__(self, target, home, node, publishable_key, access_token):
+        self.target = target
+        self.parameters = {"p_home": home, "p_node": node, "p_protocol": 1, "p_version": 1}
+        self.headers = {"apikey": publishable_key, "authorization": f"Bearer {access_token}",
+                        "content-type": "application/json", "cache-control": "no-store"}
+
+    @classmethod
+    def configured(cls, value):
+        config = object_fields(value, "origin", "home", "node", "publishableKey", "accessToken")
+        origin = config["origin"]
+        if not isinstance(origin, str) or len(origin) > 64:
+            raise ValueError("Invalid Lighting coordination project.")
+        url = urlsplit(origin)
+        if not url.hostname or not PROJECT.fullmatch(url.hostname) or origin != f"https://{url.hostname}":
+            raise ValueError("Invalid Lighting coordination project.")
+        if (not all(matches(UUID, config[key], 36) for key in ("home", "node"))
+                or not (matches(PUBLISHABLE_KEY, config["publishableKey"], 4096)
+                        or has_role(config["publishableKey"], "anon", 4096))
+                or not has_role(config["accessToken"], "authenticated", 8192)):
+            raise ValueError("Invalid Lighting coordination credentials.")
+        return cls(lambda: http.client.HTTPSConnection(url.hostname, timeout=5), config["home"], config["node"],
+                   config["publishableKey"], config["accessToken"])
+
+    def _post(self, operation, parameters):
+        connection = self.target()
+        try:
+            connection.request("POST", f"/rest/v1/rpc/homehub_lighting_power_{operation}",
+                               json.dumps(self.parameters | parameters), self.headers)
+            response = connection.getresponse()
+            if response.status != 200:
+                raise ValueError("Lighting coordination was denied.")
+            payload = response.read(4097)
+            if len(payload) > 4096:
+                raise ValueError("Lighting coordination response exceeded its limit.")
+            return json.loads(payload)
+        finally:
+            connection.close()
+
+    async def execute(self, wire, device, vendor_ref):
+        if not matches(UUID, device, 36):
+            raise ValueError("Invalid Lighting catalog device.")
+        claim = await asyncio.to_thread(self._post, "claim", {"p_device": device})
+        if claim is None:
+            return "notClaimed"
+        claim = object_fields(claim, "id", "token", "vendorRef", "power")
+        if (not all(matches(UUID, claim[key], 36) for key in ("id", "token"))
+                or claim["vendorRef"] != vendor_ref or type(claim["power"]) is not bool):
+            raise ValueError("Invalid Lighting dispatch claim.")
+
+        proof = {"p_id": claim["id"], "p_token": claim["token"]}
+        started = time.monotonic_ns()
+        wall_started = time.time_ns()
+        try:
+            permit = await asyncio.to_thread(self._post, "begin", proof)
+        except CONNECTION_ERRORS:
+            # The authority may have committed. A missing reply never permits a wire write.
+            return "uncertain"
+        if permit is None:
+            return "notAuthorized"
+
+        observed = None
+        guard_consumed = False
+        try:
+            budget = object_fields(permit, "budgetMs")["budgetMs"]
+            if type(budget) is not int or not 1 <= budget <= 1000:
+                raise ValueError("Invalid Lighting dispatch budget.")
+            budget_ns = budget * 1_000_000
+
+            def consume_guard():
+                nonlocal guard_consumed
+                wall_elapsed = time.time_ns() - wall_started
+                if guard_consumed or not 0 <= wall_elapsed < budget_ns or time.monotonic_ns() - started >= budget_ns:
+                    return False
+                guard_consumed = True
+                return True
+
+            readback = await wire.set_main_power(claim["power"], consume_guard)
+            if guard_consumed and type(readback) is bool:
+                observed = readback
+        except CONNECTION_ERRORS:
+            # A failed write or invalid readback is resolved by the coordinator as unknown.
+            pass
+        try:
+            outcome = await asyncio.to_thread(self._post, "finish", proof | {"p_observed": observed})
+            if outcome == "verified" and observed is claim["power"]:
+                return "verified"
+        except CONNECTION_ERRORS:
+            pass
+        return "uncertain"

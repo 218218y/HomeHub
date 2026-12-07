@@ -3,9 +3,11 @@ import json
 import unittest
 from contextlib import nullcontext
 from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
 import lan
 from coordinated_power import PowerWire, verified_power_connection
+from power_execution import PowerProject
 
 
 class CoordinatedPowerTests(unittest.IsolatedAsyncioTestCase):
@@ -62,10 +64,29 @@ class CoordinatedPowerTests(unittest.IsolatedAsyncioTestCase):
     async def test_wrong_identity_is_rejected_before_connecting(self):
         address = "192.168.1.50"
         other = lan.Device("0x456", address, "fixture", "", "", ("get_prop", "set_power"))
-        with (patch("coordinated_power.hold_hardware", side_effect=nullcontext),
+        with (patch("hardware_ownership.hold_hardware", side_effect=nullcontext),
               patch.object(lan, "discover", return_value=({other.id: other}, 1, 1)),
               patch("coordinated_power.asyncio.open_connection", new_callable=AsyncMock) as connect):
             with self.assertRaises(ValueError):
                 async with verified_power_connection(address, "0x123"):
                     self.fail("A different device was accepted")
         connect.assert_not_awaited()
+
+    async def test_lost_begin_response_never_reaches_the_lamp(self):
+        device, execution, token = (str(uuid4()) for _ in range(3))
+        project = PowerProject(None, str(uuid4()), str(uuid4()), "test", "test")
+        claim = {"id": execution, "token": token, "vendorRef": "0x123", "power": True}
+        with patch.object(project, "_post", side_effect=[claim, TimeoutError()]) as rpc:
+            self.assertEqual(await project.execute(self.wire, device, "0x123"), "uncertain")
+        self.assertEqual([call.args[0] for call in rpc.call_args_list], ["claim", "begin"])
+        self.assertEqual(self.messages, [])
+
+    async def test_late_begin_response_reports_unknown_without_writing(self):
+        device, execution, token = (str(uuid4()) for _ in range(3))
+        project = PowerProject(None, str(uuid4()), str(uuid4()), "test", "test")
+        claim = {"id": execution, "token": token, "vendorRef": "0x123", "power": True}
+        with (patch.object(project, "_post", side_effect=[claim, {"budgetMs": 1}, "unknown"]) as rpc,
+              patch("power_execution.time.time_ns", side_effect=[0, 2_000_000])):
+            self.assertEqual(await project.execute(self.wire, device, "0x123"), "uncertain")
+        self.assertEqual(rpc.call_args.args, ("finish", {"p_id": execution, "p_token": token, "p_observed": None}))
+        self.assertEqual(self.messages, [])
