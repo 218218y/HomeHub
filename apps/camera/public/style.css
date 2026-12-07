@@ -40,8 +40,18 @@
 .view-options select { width: 100%; min-height: 35px; padding-inline: 7px; border: 1px solid #424b52; border-radius: 6px; background: #171c20; }
 .view-options .button { white-space: normal; text-align: center; }
 .view-options input { width: 100%; accent-color: var(--accent); }
-.view-options :is(.view-checkbox, .resume-selection) { display: flex; align-items: center; gap: 7px; font-size: 13px; }
-.view-options :is(.view-checkbox, .resume-selection) input { width: auto; flex: none; }
+/* Native checkbox semantics with a large, direction-aware switch target. */
+.view-options .setting-switch:not([hidden]) { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 58px; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 12px; background: var(--surface); cursor: pointer; }
+.setting-switch-copy { min-width: 0; display: grid; gap: 3px; }
+.setting-switch-copy strong { font-size: 13px; font-weight: 650; line-height: 1.4; }
+.setting-switch-copy small { font-size: 11px; color: var(--muted); line-height: 1.4; }
+.view-options .setting-switch input { appearance: none; flex: none; position: relative; width: 42px; height: 24px; margin: 0; padding: 0; border: 1px solid var(--edge); border-radius: 999px; background: var(--control); cursor: pointer; transition: background .18s, border-color .18s; }
+.setting-switch input::before { content: ''; position: absolute; inset-block-start: 3px; inset-inline-start: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: inset-inline-start .18s; }
+.setting-switch input:checked { background: var(--accent); border-color: var(--accent); }
+.setting-switch input:checked::before { inset-inline-start: 21px; background: var(--accent-text); }
+.setting-switch input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) { .setting-switch input, .setting-switch input::before { transition: none; } }
+@media (forced-colors: active) { .view-options .setting-switch input { appearance: auto; } .setting-switch input::before { display: none; } }
 .save-layout { display: flex; gap: 6px; }
 .save-layout input { min-width: 0; flex: 1; border: 1px solid #424b52; border-radius: 6px; background: #171c20; padding-inline: 7px; }
 

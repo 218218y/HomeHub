@@ -393,7 +393,8 @@ async function exerciseMultipleCameras(browser) {
     await page.getByRole('button', { name: 'השהה הכול' }).click();
     assert.equal(await firstVideo.evaluate(video => video.paused), true);
     assert.equal(await secondVideo.evaluate(video => video.paused), true);
-    assert.equal(await firstVideo.evaluate(video => video.muted), true);
+    assert.equal(await firstVideo.evaluate(video => video.muted), false);
+    assert.equal(await secondVideo.evaluate(video => video.muted), false);
     await first.getByRole('button', { name: 'הקלט צפייה מהארכיון' }).click();
     const downloaded = page.waitForEvent('download');
     await first.getByRole('button', { name: 'עצור הקלטה' }).click();
@@ -511,7 +512,7 @@ async function exerciseRecordingControl(browser) {
     assert.equal(await record.evaluate(button => button.nextElementSibling.dataset.action), 'talk');
     await tile.locator('[data-action=play]').click();
     await page.waitForFunction(() => document.querySelector('[data-action=record]')?.getAttribute('aria-disabled') === 'false');
-    assert.equal(await tile.locator('video').evaluate(video => video.muted), true);
+    assert.equal(await tile.locator('video').evaluate(video => video.muted), false);
     await page.mouse.move(0, 0);
     assert.equal(await record.evaluate(button => getComputedStyle(button).opacity), '1');
     await record.click();
@@ -977,7 +978,7 @@ async function exerciseContinuous(browser) {
     assert.equal(await tile.locator('.archive-export, .archive-download').count(), 0);
     assert.equal(await tile.evaluate(card => card.classList.contains('viewer-fullscreen')), true);
     assert.equal(await peer.locator('.video-layer video').evaluate((node, prior) => node === prior, peerVideo), true);
-    await tile.locator('.recording-audio').click();
+    if (await tile.locator('.archive-screen video').evaluate(video => video.muted)) await tile.locator('.recording-audio').click();
     await tile.locator('.recording-volume').evaluate(input => {
       input.value = '43';
       input.dispatchEvent(new Event('input'));

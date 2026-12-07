@@ -202,11 +202,16 @@ async function consumerCounts(names) {
     await action(0, 'play').click();
     await waitVideo(0);
     await waitFor(bothAreConnected);
+    // Enable in case this browser denied automatic audio before user interaction.
+    for (const i of [0, 1]) {
+      const video = tile(i).locator('.video-layer video');
+      if (await video.evaluate(node => node.muted)) await clickControl(i, 'sound');
+      assert.equal(await video.evaluate(node => node.muted), false);
+    }
     await clickControl(0, 'sound');
-    assert.equal(await tile(0).locator('.video-layer video').evaluate(video => video.muted), false);
-    await clickControl(1, 'sound');
     assert.equal(await tile(0).locator('.video-layer video').evaluate(video => video.muted), true);
     assert.equal(await tile(1).locator('.video-layer video').evaluate(video => video.muted), false);
+    await clickControl(0, 'sound');
     const connectionsBeforeFullscreen = streamConnections;
     const screen = tile(0).locator('.tile-screen');
     await screen.dblclick({ position: { x: 35, y: 65 } });

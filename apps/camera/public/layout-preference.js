@@ -12,12 +12,18 @@ export function parseLayout(raw) {
   }
 }
 
+// Missing or invalid legacy values opt in; only explicit false disables audio.
+export function defaultCameraAudio(layout) { return layout?.audioByDefault !== false; }
+export function savedCameraAudio() {
+  try { return defaultCameraAudio(parseLayout(localStorage.getItem(layoutKey))); }
+  catch { return true; }
+}
 export function validLayout(raw) {
   const layout = parseLayout(raw);
   const ids = value => Array.isArray(value) && value.every(id => typeof id === 'string');
   return layout !== null && (columns.has(layout.columns) || ids(layout.order) || ids(layout.large) ||
     ids(layout.selected) || Array.isArray(layout.layouts) ||
     ['keep', 'balanced', 'economy'].includes(layout.policy) || ['xiaomi', 'go2rtc'].includes(layout.engine) ||
-    typeof layout.dualView === 'boolean' || typeof layout.groupRooms === 'boolean' || typeof layout.resumeSelection === 'boolean' ||
+    typeof layout.audioByDefault === 'boolean' || typeof layout.dualView === 'boolean' || typeof layout.groupRooms === 'boolean' || typeof layout.resumeSelection === 'boolean' ||
     (Number.isInteger(layout.volume) && layout.volume >= 0 && layout.volume <= 100));
 }

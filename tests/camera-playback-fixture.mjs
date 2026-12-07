@@ -10,9 +10,9 @@ export async function installMockLiveTransport(page, mount = '', recordingSource
   await page.route(url => url.pathname === `${mount}/assets/mse-player.js` && !url.search, route => route.fulfill({
     contentType: 'text/javascript', body: `
       export { observeLiveFrames } from './mse-player.js?real=1';
-      export function createMsePlayer(Source, layer, path, visible, failed, direct) {
+      export function createMsePlayer(Source, layer, path, visible, failed, direct, initialSound = false) {
         const video = document.createElement('video');
-        video.muted = true; video.playsInline = true;
+        video.muted = !initialSound; video.playsInline = true;
         const canvas = document.createElement('canvas');
         canvas.width = 160; canvas.height = 90;
         const ctx = canvas.getContext('2d');
@@ -251,19 +251,32 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   assert.equal(recovered.totals.freezeCount, 1);
   assert.ok(recovered.totals.watchMs > 0 && recovered.totals.freezeMs > 0);
   await page.locator('.view-settings summary').click();
+  const playingSound = await peer.locator('.video-layer video').elementHandle();
+  assert.equal(await steady.evaluate(video => video.muted), false);
+  assert.equal(await playingSound.evaluate(video => video.muted), false);
+  await clickCameraControl(tile, 'sound');
+  assert.equal(await steady.evaluate(video => video.muted), true);
+  assert.equal(await playingSound.evaluate(video => video.muted), false);
   await clickCameraControl(tile, 'sound');
   assert.equal(await steady.evaluate(video => video.muted), false);
-  await clickCameraControl(peer, 'sound');
+  await page.locator('.view-settings summary').click();
+  const audioDefault = page.locator('#audio-by-default');
+  assert.equal(await audioDefault.isChecked(), true);
+  await audioDefault.uncheck();
   assert.equal(await steady.evaluate(video => video.muted), true);
-  const playingSound = await peer.locator('.video-layer video').elementHandle();
+  assert.equal(await playingSound.evaluate(video => video.muted), true);
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('camera-hub.layout.v1')).audioByDefault), false);
+  await audioDefault.check();
+  assert.equal(await steady.evaluate(video => video.muted), false);
   assert.equal(await playingSound.evaluate(video => video.muted), false);
+  await page.locator('.view-settings summary').click();
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
   await page.waitForFunction(() => window.fixtureSessions.every(session => session.closed));
   assert.equal(await page.locator('.camera-card video').count(), 0);
   assert.equal(await playingSound.evaluate(video => video.paused && !video.srcObject), true);
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
   await Promise.all(allIds.map(key => live(key, sharedIds.has(key) ? 'go2rtc' : 'xiaomi')));
-  assert.equal(await peer.locator('.video-layer video').evaluate(video => video.muted), true);
+  assert.equal(await peer.locator('.video-layer video').evaluate(video => video.muted), false);
   // Leave the streams active: the caller tests the recordings navigation.
 
 }

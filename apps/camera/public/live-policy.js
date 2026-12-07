@@ -49,3 +49,9 @@ export function suspendLive({ archiveOwner, archived, conflictingDevice, policy,
   if (archived || conflictingDevice) return true;
   return policy !== 'keep' && Boolean(background || reviewing || (policy === 'economy' && otherControl));
 }
+
+// Talkback intentionally isolates its return audio to avoid competing feeds.
+export function liveSound(camera, talking) {
+  return !camera.archivePaused && !camera.audioBlocked &&
+    (talking === undefined ? camera.soundEnabled : talking === camera.id);
+}

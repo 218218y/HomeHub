@@ -3,6 +3,7 @@ import { archiveTimeline, coveringClip, dayBounds, localInstants, localParts, pe
 import { archivePresentation } from './archive-presentation.js';
 import { archiveExport } from './archive-export.js';
 import { mount } from './runtime.js';
+import { savedCameraAudio } from './layout-preference.js';
 
 const validTime = at => Number.isFinite(at) && at >= 1 && at <= 0xffffffff;
 const sameClip = (left, right) => left?.start === right?.start && left?.duration === right?.duration;
@@ -520,7 +521,11 @@ export function archiveController(workspace, {
     set rates(value) { player.rates = value; },
     destroy() { stop(); presentation.close(); lifetime.abort(); },
     setCamera(target) {
-      if (camera?.id !== target?.id) { stop(); camera = target; }
+      if (camera?.id !== target?.id) {
+        stop();
+        camera = target;
+        if (target) player.sound = { ...player.sound, enabled: savedCameraAudio() };
+      }
       if (eventPanel) eventPanel.hidden = !target?.features?.eventMetadata;
     },
     selectClip(clip, at = clip.start) {

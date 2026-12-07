@@ -1,6 +1,7 @@
 import { archiveBoundary } from './archive-coverage.js';
 import { attachZoom } from './video-zoom.js';
 import { mount } from './runtime.js';
+import { savedCameraAudio } from './layout-preference.js';
 import { bindMediaRecording } from './live-recording.js';
 
 const archiveRecordingTab = crypto.randomUUID();
@@ -299,7 +300,8 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   let startOffset = 0, firstClipEnd = 0;
   let mediaSpeed = 1, requestedSpeed = 1, continuousRate = 1, clipRate = 1, continuous = true;
   let receivedStart, receivedAt, streamFinished;
-  let soundOn = !video.muted;
+  let soundOn = savedCameraAudio();
+  let autoplayMuted = false;
   let wantsPlay = true;
   let readyToPlay = false;
   let reportedReady = false, held = false, sharedRate = false, sharedPlaying;
@@ -344,10 +346,10 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
 
   function syncSound() {
     sound.disabled = Number(speed.value) > 1;
-    video.muted = sound.disabled || !soundOn;
+    video.muted = sound.disabled || !soundOn || autoplayMuted;
     volume.hidden = video.muted;
     sound.setAttribute('aria-pressed', String(!video.muted));
-    sound.title = sound.disabled ? 'צפייה מהירה ללא שמע' : '';
+    sound.title = sound.disabled ? 'צפייה מהירה ללא שמע' : autoplayMuted ? 'הדפדפן חסם שמע אוטומטי — לחצו להפעלה' : '';
     sound.setAttribute('aria-label', sound.title || (video.muted ? 'הפעל שמע' : 'השתק'));
     sound.querySelector('use').setAttribute('href', '/assets/icons.svg#' + (video.muted ? 'mute' : 'volume'));
   }
@@ -450,6 +452,12 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       if (request !== current) return;
       playbackDiagnostic('play-rejected', { denied: error.name === 'NotAllowedError' });
       if (error.name === 'NotAllowedError' && wantsPlay && readyToPlay) {
+        if (!video.muted) {
+          autoplayMuted = true;
+          syncSound();
+          playVideo();
+          return;
+        }
         wantsPlay = false;
         if (attempt === decoderRecovery) interruptDecoderRecovery();
         renderIntent();
@@ -970,8 +978,10 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     else if (readyToPlay) playVideo();
   });
   sound.addEventListener('click', () => {
-    soundOn = !soundOn;
+    soundOn = video.muted;
+    autoplayMuted = false;
     syncSound();
+    if (soundOn && wantsPlay && readyToPlay) playVideo();
   });
   function showBufferedGap() {
     if (!absoluteMediaClock || !wantsPlay || !readyToPlay || video.seeking ||
@@ -1271,6 +1281,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     get sound() { return { enabled: soundOn, volume: video.volume }; },
     set sound({ enabled, volume: level }) {
       soundOn = enabled;
+      autoplayMuted = false;
       video.volume = level;
       volume.value = String(Math.round(level * 100));
       syncSound();

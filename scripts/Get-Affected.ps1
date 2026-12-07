@@ -27,6 +27,7 @@ function CompareSource([string]$Revision) {
         '^shared/ui/((vite-)?presentation\.(css|js|mjs|d\.mts)|react/presentation\.ts)$' {
             foreach ($id in 'climate','dreame','lighting','switcher','aircare') { $null = $selected.Add($id) }
         }
+        '^shared/ui/homehub(?:-192\.png|-512\.png|\.webmanifest)$' { $null = $selected.Add('platform'); $null = $selected.Add('hub') }
         '^shared/ui/favicon\.svg$' { $null = $selected.Add('platform'); $null = $selected.Add('switcher') }
         '^(platform/|windows/|config/apps\.json$|package(-lock)?\.json$|tsconfig\.platform\.json$|scripts/(Build-Tools|Common|Watch|Provision-FFprobe)\.ps1$|shared/node/atomic-json\.mjs$|shared/licenses/node-)' {
             $null = $selected.Add('platform')

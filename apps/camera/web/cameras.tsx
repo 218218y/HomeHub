@@ -40,17 +40,18 @@ export function LiveWorkspace() {
               <option value="go2rtc">go2rtc – צפייה מהירה</option>
               <option value="xiaomi">Xiaomi – צפייה ושליטה</option>
             </select>
-            <label className="view-checkbox"><input type="checkbox" id="live-dual-view" /> צפייה בשתי עדשות C500os דרך Xiaomi</label>
+            <SettingSwitch inputId="live-dual-view" title="צפייה בשתי עדשות C500os דרך Xiaomi" detail="שידור מקביל במצלמות נתמכות" />
             <label htmlFor="stream-policy">שידורים ברקע</label>
             <select id="stream-policy">
               <option value="keep">שמירה על שידורים פתוחים</option>
               <option value="balanced">שמירה בהגדלה, חיסכון בהקלטות</option>
               <option value="economy">חיסכון במיקוד ואחרי דקה ברקע</option>
             </select>
+            <SettingSwitch inputId="audio-by-default" title="שמע פעיל כברירת מחדל" detail="בכל מצלמה בצפייה חיה ובהקלטות" defaultChecked />
             <label htmlFor="live-volume">עוצמת שמע חי</label>
             <input id="live-volume" type="range" min="0" max="100" defaultValue="100" />
-            <label className="resume-selection"><input id="resume-selection" type="checkbox" /> הפעל את המצלמות שבחרתי בפתיחה הבאה</label>
-            <label className="view-checkbox"><input id="group-rooms" type="checkbox" /> קבץ מצלמות לפי חדר</label>
+            <SettingSwitch inputId="resume-selection" title="הפעל את המצלמות שבחרתי בפתיחה הבאה" detail="זכור את בחירת המצלמות" />
+            <SettingSwitch inputId="group-rooms" title="קבץ מצלמות לפי חדר" detail="סדר את התצוגה לפי חדרים" />
             <button type="button" className="button" id="reorder" aria-pressed="false">עריכת שמות וסדר מצלמות</button>
             <button type="button" className="button" id="reset-layout">איפוס פריסה</button>
             <label htmlFor="saved-layouts">פריסות שמורות</label>
@@ -67,7 +68,7 @@ export function LiveWorkspace() {
             <output id="service-status" role="status" hidden></output>
             <a className="button" id="save-service-report" href="/health" download="camera-hub-health.json" hidden>הורדת דוח אבחון</a>
             <button type="button" className="button" id="save-playback-report">הורדת מדדי צפייה חיה</button>
-            <label id="record-source-audio-setting" hidden><input id="record-source-audio" type="checkbox" defaultChecked /> כלול את שמע המצלמה בהקלטת וידאו</label>
+            <SettingSwitch inputId="record-source-audio" title="כלול את שמע המצלמה בהקלטת וידאו" detail="משפיע על הקובץ הנשמר, לא על השמע בצפייה" defaultChecked id="record-source-audio-setting" hidden />
           </div>
         </details>
         <ThemeSlot />
@@ -253,4 +254,13 @@ export function LiveWorkspace() {
     </article>
   </template>
   </>;
+}
+
+function SettingSwitch({ inputId, title, detail, defaultChecked, id, hidden }: {
+  inputId: string; title: string; detail: string; defaultChecked?: boolean; id?: string; hidden?: boolean;
+}) {
+  return <label className="setting-switch" id={id} hidden={hidden}>
+    <span className="setting-switch-copy"><strong>{title}</strong><small id={inputId + '-detail'}>{detail}</small></span>
+    <input id={inputId} type="checkbox" role="switch" aria-label={title} aria-describedby={inputId + '-detail'} defaultChecked={defaultChecked} />
+  </label>;
 }

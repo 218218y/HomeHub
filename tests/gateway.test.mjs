@@ -159,6 +159,16 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   const app = '/apps/switcher/api/devices/012345/power';
   const media = '/apps/camera/api/devices/0123456789abcdef01234567/archive/12';
   assert.equal((await send('/api/v1/status')).status, 401);
+  const manifest = await send('/homehub.webmanifest');
+  assert.equal(manifest.status, 200);
+  assert.equal(manifest.headers['content-type'], 'application/manifest+json');
+  for (const icon of JSON.parse(manifest.body).icons) {
+    const image = await send(icon.src, { method: 'HEAD' });
+    assert.equal(image.status, 200);
+    assert.equal(image.headers['content-type'], 'image/png');
+    assert.ok(Number(image.headers['content-length']) > 100);
+    assert.equal(image.body, '');
+  }
   assert.equal((await send('/', { headers: { Host: 'invalid.local' } })).status, 403);
   const session = await login(viewer);
   assert.deepEqual(JSON.parse((await send('/api/v1/status', { headers: withSession(session) })).body).apps.map(app => app.id),

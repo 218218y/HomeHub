@@ -738,7 +738,7 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   const streaming = cards.first();
   const video = await streaming.locator('video').elementHandle();
   const opened = await page.evaluate(() => window.fixtureSessions.length);
-  await clickCameraControl(streaming, 'sound');
+  assert.equal(await video.evaluate(node => node.muted), false);
   const gridTop = await page.locator('#camera-grid').evaluate(grid => grid.offsetTop);
   source = 'catalog-down';
   await page.locator('#refresh').click();

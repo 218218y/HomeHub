@@ -1,6 +1,6 @@
 export const page = '<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8">' +
   '<meta name="viewport" content="width=device-width,initial-scale=1"><title>HomeHub</title>' +
-  '<meta name="color-scheme" content="light dark"><link rel="icon" href="/favicon.svg" type="image/svg+xml">' +
+  '<meta name="color-scheme" content="light dark"><meta name="theme-color" content="#111417"><link rel="icon" href="/homehub-192.png" type="image/png" sizes="192x192"><link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any"><link rel="manifest" href="/homehub.webmanifest">' +
   '<link rel="stylesheet" href="/portal.css"><script src="/portal.js" type="module"></script></head>' +
   '<body><main><header><h1><img src="/favicon.svg" width="40" height="40" alt="">HomeHub</h1><button id="logout" hidden>יציאה</button></header>' +
   '<p id="notice" role="status">בודק את החיבור…</p><form id="login" hidden><label for="account">חשבון</label><input id="account" name="account" required maxlength="32" autocomplete="username">' +

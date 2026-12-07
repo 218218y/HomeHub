@@ -21,6 +21,9 @@ const routes = {
   '/assets/floating-notice.css': ['floating-notice.css', 'text/css'],
   '/assets/icons.svg': ['icons.svg', 'image/svg+xml'],
   '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
+  '/homehub.webmanifest': ['homehub.webmanifest', 'application/manifest+json'],
+  '/homehub-192.png': ['homehub-192.png', 'image/png'],
+  '/homehub-512.png': ['homehub-512.png', 'image/png'],
   '/assets/theme.js': ['theme.js', 'text/javascript'],
   '/assets/home.js': ['home.js', 'text/javascript'],
   '/assets/manage.js': ['manage.js', 'text/javascript'],
@@ -30,7 +33,7 @@ const routes = {
 const appPorts = { ...registry.ports, ...JSON.parse(process.env.HOMEHUB_APP_PORTS || '{}') };
 const manageable = id => id !== 'hub' && Object.hasOwn(registry.apps, id);
 const pageRequests = new Set(['/', '/manage/', '/cameras', '/cameras/', '/cameras/recordings', '/cameras/recordings/']);
-const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
+const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; manifest-src 'self'; " +
   "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors ";
 const headers = {
   'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
@@ -117,14 +120,14 @@ const server = createServer(async (req, res) => {
     if (!get || !assetRoute) return json(res, 404, { error: 'notFound' });
     const [file, type] = assetRoute;
     const asset = await readFile(new URL('./frontend/' + file, import.meta.url)).catch(error => {
-      if (error.code === 'ENOENT' && ['base.css', 'theme.js', 'icons.svg', 'favicon.svg', 'presentation.css', 'presentation.js', 'floating-notice.css'].includes(file)) {
+      if (error.code === 'ENOENT' && ['base.css', 'theme.js', 'icons.svg', 'favicon.svg', 'homehub.webmanifest', 'homehub-192.png', 'homehub-512.png', 'presentation.css', 'presentation.js', 'floating-notice.css'].includes(file)) {
         return readFile(new URL('../shared/ui/' + file, import.meta.url));
       }
       throw error;
     });
     res.writeHead(200, {
       ...headers, ...(path === '/camera-browser-state' ? { 'Content-Security-Policy': csp + cameraOrigin } : {}),
-      'Content-Type': type + '; charset=utf-8',
+      'Content-Type': type.startsWith('image/') ? type : type + '; charset=utf-8',
     });
     res.end(req.method === 'HEAD' ? undefined : asset);
   } catch (error) {

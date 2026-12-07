@@ -151,7 +151,6 @@ function addTile(camera) {
   archive.setCamera(camera);
   if (!tiles.size && singlePreferences) {
     archive.rates = singlePreferences.rates;
-    archive.sound = singlePreferences.sound;
   }
   tiles.set(camera.id, tile);
   grid.append(root);
@@ -271,7 +270,7 @@ function changeSelection(camera, checked) {
   if (checked) addTile(camera);
   else {
     const tile = tiles.get(camera.id);
-    if (!wasMulti) singlePreferences = { rates: tile.archive.rates, sound: tile.archive.sound };
+    if (!wasMulti) singlePreferences = { rates: tile.archive.rates };
     releases.push(tile.native.close());
     tile.archive.destroy();
     tile.root.remove();

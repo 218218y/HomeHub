@@ -72,11 +72,11 @@ export function observeLiveFrames(video, visible, presented, stalled) {
   };
 }
 
-export function createMsePlayer(Source, layer, path, visible, failed, direct = false) {
+export function createMsePlayer(Source, layer, path, visible, failed, direct = false, initialSound = false) {
   let recordingSource;
   const video = document.createElement('video');
   video.playsInline = true;
-  video.muted = true;
+  video.muted = !initialSound;
   const media = new Source();
   const address = new URL(path, location.href);
   address.protocol = address.protocol === 'https:' ? 'wss:' : 'ws:';

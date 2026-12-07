@@ -334,7 +334,7 @@ function UpdatePlatform {
         $previous = Split-Path -Leaf $Platform
         [IO.File]::Delete($PlatformTransaction)
         $next = StagePlatform (PackagePath 'platform')
-        if ($next -eq $previous) { CopyLaunchers; return @{ unchanged = $true; buildId = $previous } }
+        if ($next -eq $previous) { CopyLaunchers; InstallHomeHubShortcut; return @{ unchanged = $true; buildId = $previous } }
         $candidate = Join-Path $InstallRoot "runtime/$next"
         $metadata = Get-Content -LiteralPath "$candidate/release.json" -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($metadata.platformActivation -ne 1 -or $metadata.offlineComponentTrial -ne 1 -or
@@ -694,11 +694,18 @@ function InstallHomeHubShortcut {
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut((Join-Path $desktop 'HomeHub.lnk'))
     $native = Join-Path $InstallRoot 'HomeHub.exe'
-    if (Test-Path -LiteralPath $native) {
+    if (Test-Path -LiteralPath $native -PathType Leaf) {
         $shortcut.TargetPath = $native
-        $shortcut.IconLocation = "$native,0"
     } else {
         $shortcut.TargetPath = Join-Path $InstallRoot 'Start.cmd'
+    }
+    $icon = Join-Path $Platform 'HomeHub.ico'
+    if (Test-Path -LiteralPath $icon -PathType Leaf) {
+        # Use the verified, versioned ICO independently of the launcher binary and its icon cache.
+        $shortcut.IconLocation = "$icon,0"
+    } elseif (Test-Path -LiteralPath $native -PathType Leaf) {
+        $shortcut.IconLocation = "$native,0"
+    } else {
         $shortcut.IconLocation = ''
     }
     $shortcut.WorkingDirectory = $InstallRoot

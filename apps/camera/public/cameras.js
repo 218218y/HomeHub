@@ -1,5 +1,5 @@
 import { createMsePlayer, observeLiveFrames } from './mse-player.js';
-import { exclusiveLens, liveEngine, nativeBusy, recoverNative, savedDualView, savedLiveEngine, savedStreamPolicy, suspendLive } from './live-policy.js';
+import { exclusiveLens, liveEngine, liveSound, nativeBusy, recoverNative, savedDualView, savedLiveEngine, savedStreamPolicy, suspendLive } from './live-policy.js';
 import { attachZoom } from './video-zoom.js';
 import { bindMove, createArchive } from './camera-tools.js';
 import { localParts } from './archive-timeline.js';
@@ -8,7 +8,7 @@ import { bindFullscreen } from './archive-presentation.js';
 import { checked } from './recording-player.js';
 import { claimArchive, watchArchives } from './archive-presence.js';
 import { layoutState } from './browser-state.js';
-import { columns as columnOptions, layoutKey as storageKey, parseLayout } from './layout-preference.js';
+import { columns as columnOptions, layoutKey as storageKey, parseLayout, defaultCameraAudio } from './layout-preference.js';
 import { mount } from './runtime.js';
 import { bindLiveTalk, supportsLiveTalk } from './live-talk.js';
 import { bindLiveRecording } from './live-recording.js';
@@ -30,7 +30,7 @@ const streamStartInterval = 160;
 const policies = new Set(['balanced', 'keep', 'economy']);
 const engines = new Set(['go2rtc', 'xiaomi']);
 const defaultPreferences = () => ({ columns: 'auto', order: [], large: new Set(), policy: 'keep', engine: 'xiaomi', volume: 100,
-  dualView: savedDualView(), groupRooms: true, resumeSelection: false, selected: new Set(), layouts: [] });
+  audioByDefault: true, dualView: savedDualView(), groupRooms: true, resumeSelection: false, selected: new Set(), layouts: [] });
 const layoutLimit = 6;
 await layoutState;
 const preferences = readPreferences();
@@ -38,7 +38,6 @@ let order = [];
 let focusId;
 let focusRequest;
 const liveTab = crypto.randomUUID();
-let soundId;
 let talkSoundId;
 let fullscreenId;
 let editing = false;
@@ -207,6 +206,7 @@ function readPreferences() {
       large: new Set(Array.isArray(layout?.large) ? layout.large : []),
       policy: savedStreamPolicy(layout),
       engine: savedLiveEngine(layout),
+      audioByDefault: defaultCameraAudio(layout),
       dualView: savedDualView(layout),
       groupRooms: layout?.groupRooms !== false,
       volume: Number.isInteger(layout?.volume) && layout.volume >= 0 && layout.volume <= 100 ? layout.volume : 100,
@@ -238,6 +238,7 @@ function savePreferences() {
       policyVersion: 1,
       engine: preferences.engine,
       enginePreferenceVersion: 1,
+      audioByDefault: preferences.audioByDefault,
       dualView: preferences.dualView,
       groupRooms: preferences.groupRooms,
       volume: preferences.volume,
@@ -342,11 +343,12 @@ function updateTile(camera) {
   buttons.talk.hidden = !showTalk;
   buttons.talk.disabled = !(showTalk && camera.native && live);
   if (buttons.talk.disabled) camera.talk.stop();
-  const hasSound = !cardReview?.claimed && (talkSoundId ?? soundId) === camera.id;
+  const hasSound = liveSound(camera, talkSoundId);
   icon(buttons.sound, hasSound ? 'volume' : 'mute');
   label(buttons.sound, hasSound ? 'השתק' : 'הפעל שמע', name);
-  buttons.sound.disabled = camera.catalogPending ? soundId !== camera.id : !live || talkSoundId !== undefined;
-  buttons.sound.hidden = !live && soundId !== camera.id;
+  if (camera.audioBlocked && !hasSound) buttons.sound.title = 'הדפדפן חסם שמע אוטומטי — לחצו להפעלה';
+  buttons.sound.disabled = (camera.catalogPending ? !hasSound : !live) || talkSoundId !== undefined;
+  buttons.sound.hidden = !live;
   buttons.sound.setAttribute('aria-pressed', String(hasSound));
   label(buttons.size, preferences.large.has(camera.layoutId) ? 'הקטן חלון' : 'הגדל חלון', name);
   icon(buttons.size, preferences.large.has(camera.layoutId) ? 'narrow' : 'widen');
@@ -511,7 +513,7 @@ function addPlaybackTotals(totals, attempt) {
   if (attempt.reason) totals.failures[attempt.reason] = (totals.failures[attempt.reason] ?? 0) + 1;
 }
 
-function clearPlayback(camera, preserveSound = false) {
+function clearPlayback(camera, preservePreview = false) {
   void camera.recording?.stop();
   if (camera.live) {
     if (!camera.wanted && camera.features?.catalogWarmup) scheduleCatalogueRefresh(3500);
@@ -530,13 +532,13 @@ function clearPlayback(camera, preserveSound = false) {
   camera.live = false;
   camera.stalled = false;
   camera.autoplayBlocked = false;
+  camera.audioBlocked = false;
   camera.frameObserver?.stop();
   camera.frameObserver = undefined;
   clearTimeout(camera.stableTimer);
   camera.stableTimer = undefined;
   updatePlaybackTimer(camera);
-  if (!preserveSound && soundId === camera.id) soundId = undefined;
-  if (!preserveSound) {
+  if (!preservePreview) {
     camera.preview?.remove();
     camera.preview = undefined;
   }
@@ -801,7 +803,7 @@ async function mountPlayback(camera) {
       : !mount && Mse && camera.features?.go2rtcRecording ? '&view=' + camera.owner : '');
     const recover = failure => recoverPlayback(camera, player, failure);
     const player = camera.player = Mse
-      ? createMsePlayer(Mse, camera.layer, url, () => isDisplayed(camera), recover, native)
+      ? createMsePlayer(Mse, camera.layer, url, () => isDisplayed(camera), recover, native, liveSound(camera, talkSoundId))
       : document.createElement('camera-stream');
     camera.native = native;
     camera.sharedNative = dual;
@@ -814,7 +816,7 @@ async function mountPlayback(camera) {
       player.resume = () => { if (player.video.paused) player.play(); };
       camera.layer.append(player);
       player.video.controls = false;
-      player.video.muted = true;
+      player.video.muted = !liveSound(camera, talkSoundId);
       player.src = url;
     }
     const { video } = player;
@@ -871,12 +873,9 @@ async function mountPlayback(camera) {
     camera.frameObserver = observeLiveFrames(video,
       () => camera.player === player && !camera.archivePaused && isDisplayed(camera), whenPlaying, whenStalled);
     video.addEventListener('homehub-auto-muted', () => {
-      if (camera.player !== player || (talkSoundId ?? soundId) !== camera.id) return;
-      if (talkSoundId === camera.id) {
-        camera.talk.stop('הדפדפן חסם את שמע המצלמה');
-        return;
-      }
-      soundId = undefined;
+      if (camera.player !== player || !liveSound(camera, talkSoundId)) return;
+      camera.audioBlocked = true;
+      if (talkSoundId === camera.id) camera.talk.stop('הדפדפן חסם את שמע המצלמה');
       updateTile(camera);
     });
     video.addEventListener('homehub-play-blocked', () => {
@@ -962,11 +961,12 @@ function setWanted(camera, wanted, retry = false) {
     camera.error = undefined;
     if (!wanted) {
       camera.desiredNative = usesNative(camera);
-      if (soundId === camera.id) soundId = undefined;
+      camera.soundEnabled = preferences.audioByDefault;
       camera.preview?.remove();
       camera.preview = undefined;
     }
   }
+  if (wanted && !camera.wanted) camera.soundEnabled = preferences.audioByDefault;
   camera.wanted = wanted;
   updateTile(camera);
 }
@@ -1071,7 +1071,7 @@ function bindCardReview(camera) {
   camera.card.append(dock);
   dock.hidden = true;
   const checkedAt = new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', dateStyle: 'short', timeStyle: 'short' });
-  let ownerGroup, opened = false, phase = 'live', catalog, selectedDay, clockTimer, cacheTimer, cacheOperation, soundAtHandoff;
+  let ownerGroup, opened = false, phase = 'live', catalog, selectedDay, clockTimer, cacheTimer, cacheOperation;
   let today;
   const controller = archiveController(camera.card, {
     active: false,
@@ -1094,8 +1094,7 @@ function bindCardReview(camera) {
       }));
       signal.throwIfAborted();
       if (camera.features?.group !== group) throw new Error('החיבור למצלמה השתנה. נסו שוב.');
-      controller.sound = { enabled: soundId === camera.id, volume: camera.archiveVolume ?? preferences.volume / 100 };
-      soundAtHandoff = soundId;
+      controller.sound = { enabled: camera.soundEnabled, volume: camera.archiveVolume ?? preferences.volume / 100 };
       ownerGroup = group;
       archiveGroup = ownerGroup;
       claimArchive(ownerGroup);
@@ -1174,10 +1173,8 @@ function bindCardReview(camera) {
     if (releasedGroup !== undefined && archiveGroup === releasedGroup) {
       const sound = controller.sound;
       camera.archiveVolume = sound.volume;
-      if (soundId === soundAtHandoff) {
-        if (sound.enabled) soundId = camera.id;
-        else if (soundId === camera.id) soundId = undefined;
-      }
+      camera.soundEnabled = sound.enabled;
+      camera.audioBlocked = false;
       archiveGroup = undefined;
       claimArchive(undefined);
       if (pageActive) syncCameraSessions();
@@ -1239,6 +1236,7 @@ function bindCardReview(camera) {
 
   return {
     camera, get claimed() { return ownerGroup !== undefined; }, get engaged() { return phase !== 'live'; }, updateLive, setFullscreen,
+    setDefaultAudio(enabled) { controller.sound = { ...controller.sound, enabled }; },
     get timelineVisible() { return controller.presentation.timelineVisible; },
     revealTimeline: controller.presentation.revealTimeline,
     toggleTimeline: controller.presentation.toggleTimeline,
@@ -1373,7 +1371,7 @@ function buildCard(id, name, layoutId, presentation) {
   const card = template.content.firstElementChild.cloneNode(true);
   const camera = {
     id, layoutId, sourceName: name.replaceAll('_', ' '), card, wanted: preferences.resumeSelection && preferences.selected.has(layoutId),
-    live: false, inView: false, player: null, retries: 0,
+    live: false, inView: false, player: null, retries: 0, soundEnabled: preferences.audioByDefault,
     owner: crypto.randomUUID(), desiredNative: false,
     pad: card.querySelector('.ptz-controls'),
     layer: card.querySelector('.video-layer'),
@@ -1398,6 +1396,7 @@ function buildCard(id, name, layoutId, presentation) {
     if (listening) {
       if (talkSoundId !== id) devices.get(talkSoundId)?.talk.stop();
       talkSoundId = id;
+      camera.audioBlocked = false;
     } else if (talkSoundId === id) talkSoundId = undefined;
     for (const tile of devices.values()) updateTile(tile);
   }, () => {
@@ -1487,11 +1486,11 @@ function buildCard(id, name, layoutId, presentation) {
     void toggleFullscreen(camera);
   });
   buttons.sound.addEventListener('click', () => {
-    if (camera.catalogPending && soundId !== id) return;
-    const previous = devices.get(soundId);
-    soundId = soundId === id ? undefined : id;
-    if (previous) updateTile(previous);
+    if (talkSoundId !== undefined || (camera.catalogPending && !liveSound(camera, talkSoundId))) return;
+    camera.soundEnabled = !liveSound(camera, talkSoundId);
+    camera.audioBlocked = false;
     updateTile(camera);
+    if (camera.soundEnabled) camera.player?.resume();
   });
   buttons.size.addEventListener('click', () => {
     if (preferences.large.has(camera.layoutId)) preferences.large.delete(camera.layoutId);
@@ -2071,6 +2070,18 @@ byId('live-dual-view').addEventListener('change', event => {
   savePreferences();
   syncPresentation();
 });
+byId('audio-by-default').checked = preferences.audioByDefault;
+byId('audio-by-default').addEventListener('change', event => {
+  preferences.audioByDefault = event.target.checked;
+  for (const camera of devices.values()) {
+    camera.soundEnabled = preferences.audioByDefault;
+    camera.audioBlocked = false;
+    updateTile(camera);
+    if (camera.soundEnabled && camera.live && !camera.archivePaused) camera.player?.resume();
+  }
+  if (cardReview?.claimed) cardReview.setDefaultAudio(preferences.audioByDefault);
+  savePreferences();
+});
 byId('live-volume').value = preferences.volume;
 byId('resume-selection').checked = preferences.resumeSelection;
 byId('resume-selection').addEventListener('change', event => {
@@ -2086,9 +2097,10 @@ byId('stream-policy').addEventListener('change', event => {
 });
 byId('live-volume').addEventListener('input', event => {
   preferences.volume = Number(event.target.value);
-  const camera = devices.get(talkSoundId ?? soundId);
-  for (const item of devices.values()) item.archiveVolume = undefined;
-  if (camera) updateTile(camera);
+  for (const item of devices.values()) {
+    item.archiveVolume = undefined;
+    updateTile(item);
+  }
 });
 byId('live-volume').addEventListener('change', savePreferences);
 byId('reset-layout').addEventListener('click', () => {

@@ -27,7 +27,7 @@ interface Resources {
   status(ids: readonly LanApp[]): unknown;
 }
 
-const portalPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const portalPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const errors = { 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 413: 'Payload Too Large',
   429: 'Too Many Requests', 502: 'Bad Gateway', 503: 'Service Unavailable' };
 const assets = new Map<string, [string, string]>([['/', ['text/html', page]], ['/portal.css', ['text/css', style]], ['/portal.js', ['text/javascript', script]]]);
@@ -78,6 +78,14 @@ export async function listenGateway(settings: Settings, directory: string, acces
     if (error.code !== 'ENOENT') throw error;
     return readFile(new URL('../shared/ui/favicon.svg', import.meta.url), 'utf8');
   });
+  const installAssets = new Map<string, { type: string; body: Buffer }>();
+  for (const [name, type] of [['homehub.webmanifest', 'application/manifest+json'], ['homehub-192.png', 'image/png'], ['homehub-512.png', 'image/png']] as const) {
+    const body = await readFile(new URL('./' + name, import.meta.url)).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+      return readFile(new URL('../shared/ui/' + name, import.meta.url));
+    });
+    installAssets.set('/' + name, { type, body });
+  }
   const attempts = new Map<string | undefined, { count: number; until: number }>();
   const server = createServer({ ...tls, requestTimeout: 15000, headersTimeout: 10000, handshakeTimeout: 10000,
     maxHeaderSize: 8192, keepAliveTimeout: 5000 }, async (req, res) => {
@@ -94,6 +102,11 @@ export async function listenGateway(settings: Settings, directory: string, acces
       const asset = assets.get(url.pathname);
       if (safe(req.method) && asset) return send(res, 200, asset[0], req.method === 'HEAD' ? '' : asset[1]);
       if (safe(req.method) && url.pathname === '/favicon.svg') return send(res, 200, 'image/svg+xml', req.method === 'HEAD' ? '' : favicon);
+      const installAsset = installAssets.get(url.pathname);
+      if (safe(req.method) && installAsset) {
+        res.writeHead(200, { 'Content-Type': installAsset.type, 'Content-Length': installAsset.body.length });
+        return res.end(req.method === 'HEAD' ? undefined : installAsset.body);
+      }
       const session = access.current(req);
       if (req.method === 'POST' && url.pathname === '/session' && req.headers['x-homehub-lan'] === 'portal') {
         const peer = req.socket.remoteAddress;
