@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
+import { randomInt } from 'node:crypto';
 import { createSocket } from 'node:dgram';
 import { once } from 'node:events';
 import { promises as fs } from 'node:fs';
@@ -47,19 +48,56 @@ async function assertNoHorizontalOverflow(page) {
     `Horizontal overflow at ${new URL(page.url()).pathname}: ${scrollWidth}px in a ${layoutWidth}px layout`);
 }
 
+async function windowsPortOwners(platform) {
+  const { stdout } = await exec(join(platform, 'HomeHub-Job.exe'), ['--ports'],
+    { windowsHide: true, timeout: 5000, maxBuffer: 8 * 1024 * 1024 });
+  return JSON.parse(stdout);
+}
+
 async function reserve(keys) {
-  const sockets = [];
+  // Port zero selects the Windows dynamic client range. Use available service
+  // ports so test reservations do not compete with outbound connections after release.
+  const dynamic = await Promise.all(['ipv4', 'ipv6'].flatMap(family => ['tcp', 'udp'].map(async protocol => {
+    const { stdout } = await exec('netsh.exe', ['int', family, 'show', 'dynamicport', protocol], { windowsHide: true });
+    const [start, count] = [...stdout.matchAll(/:\s*(\d+)[ \t]*\r?$/gm)].map(match => Number(match[1]));
+    assert.ok(Number.isInteger(start) && Number.isInteger(count) && start >= 1 && count >= 1 && start + count <= 65536);
+    return { start, end: start + count };
+  })));
+  const occupied = new Set((await windowsPortOwners(await artifact('platform'))).map(row => row.port));
+  const close = [];
   const ports = {};
   try {
     for (const key of keys) {
-      const socket = createServer();
-      sockets.push(socket);
-      ports[key] = await new Promise((resolve, reject) => {
-        socket.once('error', reject);
-        socket.listen(0, '127.0.0.1', () => resolve(socket.address().port));
-      });
+      for (let attempt = 0; attempt < 120; attempt++) {
+        const port = randomInt(20000, 49152);
+        if (occupied.has(port) || dynamic.some(({ start, end }) => port >= start && port < end)) continue;
+        const tcp = createServer();
+        try {
+          tcp.listen({ host: '127.0.0.1', port, exclusive: true });
+          await once(tcp, 'listening');
+          if (key === 'webrtc') {
+            const udp = createSocket('udp4');
+            try {
+              udp.bind({ address: '127.0.0.1', port, exclusive: true });
+              await once(udp, 'listening');
+              close.push(() => new Promise(resolve => udp.close(resolve)));
+            } catch (error) {
+              udp.close();
+              throw error;
+            }
+          }
+          close.push(() => new Promise(resolve => tcp.close(resolve)));
+          ports[key] = port;
+          occupied.add(port);
+          break;
+        } catch (error) {
+          if (tcp.listening) await new Promise(resolve => tcp.close(resolve));
+          if (error.code !== 'EADDRINUSE' && error.code !== 'EACCES') throw error;
+        }
+      }
+      assert.ok(ports[key], `Could not reserve an available ${key} service port`);
     }
-  } finally { await Promise.all(sockets.map(socket => new Promise(resolve => socket.close(resolve)))); }
+  } finally { await Promise.all(close.map(releasePort => releasePort())); }
   return ports;
 }
 
@@ -80,8 +118,7 @@ async function verifyWindowsPortOwners(platform) {
       });
       open.push(socket);
     }
-    const { stdout } = await exec(join(platform, 'HomeHub-Job.exe'), ['--ports'], { windowsHide: true, timeout: 5000 });
-    const rows = JSON.parse(stdout);
+    const rows = await windowsPortOwners(platform);
     for (const { protocol, address, socket } of endpoints) {
       const port = socket.address().port;
       assert.ok(rows.some(row => row.protocol === protocol && row.port === port && row.pid === process.pid &&
@@ -277,8 +314,14 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       registered.map(name => [name, name === 'hub' ? 'ready' : 'missing']));
     assert.deepEqual(apps.filter(app => app.active).map(app => app.id), ['hub']);
   });
-  await t.test('install default components and identify all registered components', async () => {
-    await ps('Install', ['all', '-PackagesOnly']);
+  await t.test('install default components and identify all registered components', async test => {
+    try { await ps('Install', ['all', '-PackagesOnly']); }
+    catch (error) {
+      const listeners = await platform().then(windowsPortOwners).catch(() => []);
+      const configuredPorts = new Set(Object.values(ports));
+      test.diagnostic(JSON.stringify({ ports, listeners: listeners.filter(row => configuredPorts.has(row.port)) }));
+      throw error;
+    }
     installed = true;
     const { apps } = await cli('status');
     assert.deepEqual(apps.map(app => [app.id, app.status]),
