@@ -86,6 +86,33 @@ begin
     perform test.check(public.homehub_lighting_power_finish(home,1,peer,1,(recovered->>'id')::uuid,(recovered->>'token')::uuid,true)='unknown',
         'an ordinary finish retry cannot replace the first receipt');
     perform test.check(public.homehub_lighting_power_claim(home,1,peer,1,device) is null,'an ambiguous write cannot be replayed');
+    perform test.denied(format('select public.homehub_lighting_power_review_queue(%L,1)',home));
+    perform test.denied(format('select public.homehub_lighting_power_review(%L,1,%L,true)',home,recovered->>'id'));
+    perform test.actor(manager::text);
+    perform test.denied(format('select public.homehub_lighting_power_review_queue(%L,1)',home));
+    perform test.actor(manager::text,'aal2');
+    perform test.check(public.homehub_lighting_power_review_queue(home,1)='[]'::jsonb,'a late receipt may still arrive');
+    perform test.check(public.homehub_lighting_power_review(home,1,(recovered->>'id')::uuid,false) is null,
+        'the owner cannot clear a live receipt window');
+
+    reset role;
+    update homehub_private.lighting_power_executions set send_deadline=clock_timestamp()-interval '11 seconds'
+        where home_id=home and id=(recovered->>'id')::uuid;
+    set local role authenticated;
+    perform test.actor(manager::text,'aal2');
+    result := public.homehub_lighting_power_review_queue(home,1)->0;
+    perform test.check(result->>'id'=recovered->>'id' and result->'expectedPower'='true'
+        and result->'receiptPower'='null','the queue shows the intended state and original receipt');
+    result := public.homehub_lighting_power_review(home,1,(recovered->>'id')::uuid,false);
+    perform test.check(result->>'state'='reviewed' and result->'observedPower'='false',
+        'owner review records the observation without declaring the command successful');
+    perform test.check(public.homehub_lighting_power_review(home,1,(recovered->>'id')::uuid,false)=result
+        and public.homehub_lighting_power_review(home,1,(recovered->>'id')::uuid,true) is null,
+        'review retry is idempotent and cannot change the observation');
+    perform test.check(public.homehub_lighting_power_review_queue(home,1)='[]'::jsonb,'review leaves the queue');
+    perform test.actor(peer_user::text);
+    perform test.check(public.homehub_lighting_power_finish(home,1,peer,1,(recovered->>'id')::uuid,(recovered->>'token')::uuid,true) is null
+        and public.homehub_lighting_power_claim(home,1,peer,1,device) is null,'neither late finish nor repeat claim reopens the reviewed occurrence');
     perform test.actor(manager::text,'aal2');
     perform public.homehub_revoke_node(home,1,peer);
     perform test.actor(peer_user::text);

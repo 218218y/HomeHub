@@ -177,4 +177,27 @@ export class ControlPlane {
       p_node: nodeId, p_id: claim.id, p_token: claim.token, p_observed: observed, p_version: 1,
     }, true);
   }
+
+  async lightingPowerReviewQueue() {
+    const rows = await this.#rpc('lighting_power_review_queue', {}, true, 32768);
+    if (!Array.isArray(rows) || rows.length > 100) throw new Error('Invalid Lighting review queue');
+    return rows.map((row: unknown) => {
+      const { id, deviceId, nodeId, minuteUtc, expectedPower, receiptPower } = jsonObject(row);
+      if (!isUuid(id) || !isUuid(deviceId) || !isUuid(nodeId) || typeof minuteUtc !== 'string' ||
+          !Number.isFinite(Date.parse(minuteUtc)) || typeof expectedPower !== 'boolean' ||
+          !(typeof receiptPower === 'boolean' || receiptPower === null)) throw new Error('Invalid Lighting review record');
+      return { id, deviceId, nodeId, minuteUtc, expectedPower, receiptPower };
+    });
+  }
+
+  async reviewLightingPower(id: string, observedPower: boolean) {
+    const result = await this.#rpc('lighting_power_review', { p_id: id, p_observed: observedPower }, true);
+    if (result === null) return null;
+    const row = jsonObject(result);
+    if (row.id !== id || row.state !== 'reviewed' || row.observedPower !== observedPower ||
+        typeof row.reviewedAt !== 'string' || !Number.isFinite(Date.parse(row.reviewedAt))) {
+      throw new Error('Invalid Lighting review receipt');
+    }
+    return { id, state: 'reviewed', observedPower, reviewedAt: row.reviewedAt };
+  }
 }
