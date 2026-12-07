@@ -119,21 +119,28 @@ test('Climate cards show live operating states and step the reported setpoint', 
   };
   await broadcastTheme('light');
   await page.getByRole('link', { name: 'הגדרות', exact: true }).click();
-  const themeSelect = page.getByLabel('ערכת נושא', { exact: true });
-  assert.equal(await themeSelect.inputValue(), 'light');
+  // Native selects have an implicit label containing their option text in
+  // getByLabel; the accessible combobox name excludes that text.
+  const themeSelect = page.getByRole('combobox', { name: 'ערכת נושא', exact: true });
+  const sizeSelect = page.getByRole('combobox', { name: 'גודל כרטיסים', exact: true });
+  const expectSelected = async (select, value) => {
+    await select.locator(`option[value="${value}"]:checked`).waitFor({ state: 'attached' });
+    assert.equal(await select.inputValue(), value);
+  };
+  await expectSelected(themeSelect, 'light');
   await themeSelect.selectOption('dark');
   await expectTheme('dark');
+  await expectSelected(themeSelect, 'dark');
   // Wait for an unrelated change in a stale overview, then verify the setting
   // still reflects the local override, not the server's light preference.
   display.size = 'small';
   events.send(JSON.stringify(overview));
-  await page.waitForFunction(() => document.querySelector('select option[value="small"]')?.selected === true);
-  assert.equal(await themeSelect.inputValue(), 'dark');
+  await expectSelected(sizeSelect, 'small');
+  await expectSelected(themeSelect, 'dark');
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
   assert.equal(await home.locator('html').getAttribute('data-theme'), 'light');
   await broadcastTheme('light'); // A fresh global revision also resets a local override.
-  await page.waitForFunction(() => document.querySelector('select option[value="light"]')?.selected === true);
-  assert.equal(await themeSelect.inputValue(), 'light');
+  await expectSelected(themeSelect, 'light');
   assert.equal(displayWrites.length, 0);
   await page.getByRole('link', { name: 'מזגנים', exact: true }).click();
   display.size = 'normal';
