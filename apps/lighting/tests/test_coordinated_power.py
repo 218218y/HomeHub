@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import unittest
 from contextlib import nullcontext
@@ -11,6 +12,23 @@ from power_execution import PowerProject
 
 
 PLAN = {"occurrenceUtc": "2026-12-07T02:00:00.000001Z", "deviceRevision": 2, "definitionRevision": 13, "power": True}
+
+
+class CoordinatorConfigurationTests(unittest.TestCase):
+    def test_only_canonical_https_coordinator_origins_are_allowed(self):
+        claims = base64.urlsafe_b64encode(b'{"role":"authenticated"}').rstrip(b"=").decode("ascii")
+        config = {"home": str(uuid4()), "node": str(uuid4()), "publishableKey": "sb_publishable_fixture",
+                  "accessToken": f"fixture.{claims}.signature"}
+        for hostname in ("coordinator.home.arpa", "a" * 63 + ".home.arpa", "abcdefghijklmnopqrst.supabase.co"):
+            with self.subTest(hostname=hostname), patch("power_execution.http.client.HTTPSConnection") as connect:
+                PowerProject.configured({**config, "origin": f"https://{hostname}"}).target()
+                connect.assert_called_once_with(hostname, timeout=5)
+        for origin in ("https://coordinator.home.arpa:443", "https://coordinator.home.arpa/",
+                       "https://user@coordinator.home.arpa", "http://coordinator.home.arpa",
+                       "https://-coordinator.home.arpa", "https://coordinator.home.arpa.example.org",
+                       "https://a.coordinator.home.arpa", "https://" + "a" * 64 + ".home.arpa"):
+            with self.subTest(origin=origin), self.assertRaisesRegex(ValueError, "coordination project"):
+                PowerProject.configured({**config, "origin": origin})
 
 
 class CoordinatedPowerTests(unittest.IsolatedAsyncioTestCase):

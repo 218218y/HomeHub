@@ -22,7 +22,7 @@ function pilotScope(value: unknown): Scope {
       typeof row.revision !== 'number' || !Number.isSafeInteger(row.revision) || row.revision < 1 ||
       typeof row.address !== 'string') throw new Error('Invalid local Lighting pilot configuration');
   const origin = projectOrigin(row.origin);
-  if (!origin.startsWith('https://')) throw new Error('Lighting pilot requires a hosted coordinator');
+  if (!origin.startsWith('https://')) throw new Error('Lighting pilot requires an HTTPS coordinator');
   return { format: 1, origin, home: row.home, node: row.node, deviceId: row.deviceId,
     vendorRef: row.vendorRef, revision: row.revision, address: observationAddress(row.address) };
 }

@@ -1,4 +1,5 @@
 import { boundedJson, clientKey, isUuid, jsonObject, projectOrigin, tokenClaims } from './control-plane.mts';
+import { projectRequest } from './project-transport.mts';
 
 type Session = { accessToken: string; refreshToken: string; actor: string; refreshAt: number };
 
@@ -9,11 +10,11 @@ export function refreshCredential(value: unknown): value is string {
 export class AuthRejected extends Error {}
 
 export class NodeAuth {
-  #url: string;
+  #origin: string;
   #key: string;
 
   constructor(origin: string, key: string) {
-    this.#url = projectOrigin(origin) + '/auth/v1';
+    this.#origin = projectOrigin(origin);
     this.#key = clientKey(key);
   }
 
@@ -27,11 +28,12 @@ export class NodeAuth {
     return this.#issue('refresh_token', { refresh_token: refreshToken });
   }
 
-  async #request(path: string, input?: Record<string, string>, token?: string, method = input ? 'POST' : 'GET'): Promise<unknown> {
-    const response = await fetch(`${this.#url}${path}`, {
+  async #request(path: string, input?: Record<string, string>, token?: string,
+    method: 'GET' | 'POST' | 'DELETE' = input ? 'POST' : 'GET'): Promise<unknown> {
+    const response = await projectRequest(this.#origin, '/auth/v1' + path, {
       method, headers: { apikey: this.#key, 'content-type': 'application/json',
         ...(token && { authorization: `Bearer ${token}` }) },
-      ...(input && { body: JSON.stringify(input) }), redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
+      ...(input && { body: JSON.stringify(input) }),
     });
     if (!response.ok) {
       await response.body?.cancel();

@@ -1,4 +1,4 @@
-"""Execute one cloud-authorized main power occurrence on a verified connection."""
+"""Execute one coordinator-authorized main power occurrence on a verified connection."""
 
 import asyncio
 import base64
@@ -14,6 +14,7 @@ UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 TOKEN = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){2}")
 PUBLISHABLE_KEY = re.compile(r"sb_publishable_[A-Za-z0-9_-]+")
 PROJECT = re.compile(r"[a-z0-9]{20}\.supabase\.co")
+LOCAL_AUTHORITY = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.home\.arpa")
 UTC = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z")
 CONNECTION_ERRORS = (OSError, ValueError, http.client.HTTPException)
 
@@ -50,10 +51,11 @@ class PowerProject:
     def configured(cls, value):
         config = object_fields(value, "origin", "home", "node", "publishableKey", "accessToken")
         origin = config["origin"]
-        if not isinstance(origin, str) or len(origin) > 64:
+        if not isinstance(origin, str) or len(origin) > 81:
             raise ValueError("Invalid Lighting coordination project.")
         url = urlsplit(origin)
-        if not url.hostname or not PROJECT.fullmatch(url.hostname) or origin != f"https://{url.hostname}":
+        if (not url.hostname or origin != f"https://{url.hostname}"
+                or not (PROJECT.fullmatch(url.hostname) or LOCAL_AUTHORITY.fullmatch(url.hostname))):
             raise ValueError("Invalid Lighting coordination project.")
         if (not all(matches(UUID, config[key], 36) for key in ("home", "node"))
                 or not (matches(PUBLISHABLE_KEY, config["publishableKey"], 4096)
