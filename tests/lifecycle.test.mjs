@@ -1119,6 +1119,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const runtime = await platform();
     const manifest = await release(runtime, 'platform');
     assert.equal(manifest.clusterShadow, 1);
+    assert.equal(manifest.clusterEnrollmentGuard, 1);
     const files = await fs.readdir(join(runtime, 'cluster'));
     assert.ok(files.includes('agent.mts'));
     assert.ok(!files.includes('lab.mts'));
@@ -1167,6 +1168,18 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     assert.equal(after.lan.listening, false);
     assert.ok(after.apps.every(app => app.id === 'hub' || (app.processId === null && app.desired !== 'running')));
     await assert.rejects(cli('start', 'climate'), /unavailable in shadow mode/);
+    await cli('shutdown');
+    await cli('wait-exit');
+    await fs.unlink(join(data, 'state', 'cluster-shadow.json'));
+    const recovered = spawn(join(runtime, 'HomeHub.exe'), ['--supervise'], { cwd: runtime, env, windowsHide: true, stdio: 'ignore' });
+    recovered.unref();
+    await waitFor(async () => (await status('hub').catch(() => null))?.status === 'ready');
+    const protectedStatus = await cli('status');
+    assert.equal(protectedStatus.cluster.state, 'configurationError');
+    assert.equal(protectedStatus.cluster.mode, 'shadow');
+    assert.equal(protectedStatus.lan.listening, false);
+    assert.ok(protectedStatus.apps.every(app => app.id === 'hub' || app.processId === null));
+    await assert.rejects(cli('start', 'lighting'), /unavailable in shadow mode/);
   });
 
   await t.test('migrate a legacy SQLite database without modifying the source', async migration => {

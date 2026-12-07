@@ -112,12 +112,19 @@ function ConfirmHomeHubPublisher([string]$Manifest, [string]$Digest, [string]$Bu
     }
     [DistributionTrust]::VerifyRelease($Manifest, $Digest, $DataRoot, $BuildPublisher)
 }
-function ConfirmShadowPlatform([bool]$SupportsShadow) {
-    if ($SupportsShadow) { return }
-    try { [IO.File]::GetAttributes((Join-Path $DataRoot 'state/cluster-shadow.json')) | Out-Null }
-    catch [IO.FileNotFoundException] { return }
-    catch [IO.DirectoryNotFoundException] { return }
-    throw 'The shadow installation requires a compatible Platform package.'
+function HomeHubEnrollmentExists([string]$Path) {
+    try { [IO.File]::GetAttributes($Path) | Out-Null; return $true }
+    catch [IO.FileNotFoundException] { return $false }
+    catch [IO.DirectoryNotFoundException] { return $false }
+}
+function ConfirmShadowPlatform([bool]$SupportsShadow, [bool]$SupportsEnrollment) {
+    if (!$SupportsEnrollment -and ((HomeHubEnrollmentExists (Join-Path $InstallRoot 'cluster-enrollment.json')) -or
+                                    (HomeHubEnrollmentExists (Join-Path $DataRoot 'state/cluster-enrollment.json')))) {
+        throw 'The enrolled installation requires a Platform package with enrollment protection.'
+    }
+    if (!$SupportsShadow -and (HomeHubEnrollmentExists (Join-Path $DataRoot 'state/cluster-shadow.json'))) {
+        throw 'The shadow installation requires a compatible Platform package.'
+    }
 }
 function VerifyPlatform([string]$Path, [string]$BuildPublisher) {
     $manifestPath = Join-Path $Path 'release.json'
@@ -139,7 +146,9 @@ function VerifyPlatform([string]$Path, [string]$BuildPublisher) {
     }
     $shadowVersion = $manifest.clusterShadow
     $supportsShadow = ($shadowVersion -is [int] -or $shadowVersion -is [long]) -and $shadowVersion -eq 1
-    ConfirmShadowPlatform $supportsShadow
+    $enrollmentVersion = $manifest.clusterEnrollmentGuard
+    $supportsEnrollment = $supportsShadow -and ($enrollmentVersion -is [int] -or $enrollmentVersion -is [long]) -and $enrollmentVersion -eq 1
+    ConfirmShadowPlatform $supportsShadow $supportsEnrollment
     $platformRoot = Get-Item -LiteralPath $Path
     if ($platformRoot.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Platform path is a reparse point.' }
     $items = Get-ChildItem -LiteralPath $platformRoot.FullName -Force

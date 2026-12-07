@@ -149,6 +149,13 @@ test('Windows packaging verifies sealed shadow modules and preserves flat Platfo
   await seal(bundle, { ...identity, clusterShadow: 1 });
   await writeFile(marker, '{}');
   await verify();
+  const enrolled = join(folder, 'installed');
+  await mkdir(enrolled);
+  await writeFile(join(enrolled, 'cluster-enrollment.json'), '{}');
+  await unlink(marker);
+  await rejects(/requires a Platform package with enrollment protection/);
+  await seal(bundle, { ...identity, clusterShadow: 1, clusterEnrollmentGuard: 1 });
+  await verify();
   await writeFile(agent, 'changed');
   await rejects(/Platform package SHA256 failed/);
   await writeFile(agent, 'agent');

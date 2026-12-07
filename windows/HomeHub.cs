@@ -51,14 +51,20 @@ internal static class Runtime
         return directory;
     }
 
+    private static bool EnrollmentExists(string location)
+    {
+        try { File.GetAttributes(location); return true; }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+    }
+
     internal static void VerifyPlatformFiles(string directory, string requiredFile = null, string recoveryBuild = null)
     {
         var manifestPath = Path.Combine(directory, "release.json");
         bool signed = DistributionTrust.IsConfigured(Data) || File.Exists(manifestPath + ".p7s");
-        bool shadowRequired;
-        try { File.GetAttributes(Path.Combine(Data, "state", "cluster-shadow.json")); shadowRequired = true; }
-        catch (FileNotFoundException) { shadowRequired = false; }
-        catch (DirectoryNotFoundException) { shadowRequired = false; }
+        var enrollmentRequired = EnrollmentExists(Path.Combine(Install, "cluster-enrollment.json")) ||
+                                 EnrollmentExists(Path.Combine(Data, "state", "cluster-enrollment.json"));
+        var shadowRequired = enrollmentRequired || EnrollmentExists(Path.Combine(Data, "state", "cluster-shadow.json"));
         if (!signed && recoveryBuild == null && !shadowRequired) return;
         if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0 ||
             (File.GetAttributes(manifestPath) & FileAttributes.ReparsePoint) != 0)
@@ -84,6 +90,9 @@ internal static class Runtime
         object shadowCapability;
         var shadow = manifest.TryGetValue("clusterShadow", out shadowCapability) && Equals(shadowCapability, 1);
         if (shadowRequired && !shadow) throw new InvalidOperationException("The shadow installation requires a compatible Platform package.");
+        object enrollmentCapability;
+        if (enrollmentRequired && (!manifest.TryGetValue("clusterEnrollmentGuard", out enrollmentCapability) || !Equals(enrollmentCapability, 1)))
+            throw new InvalidOperationException("The enrolled installation requires a Platform package with enrollment protection.");
         if (requiredFile == null)
         {
             var actual = new HashSet<string>(StringComparer.Ordinal);

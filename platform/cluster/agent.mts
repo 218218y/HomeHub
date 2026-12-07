@@ -33,6 +33,7 @@ function errorStatus(error: unknown) {
 export class ShadowAgent {
   #folder: string;
   #marker: string;
+  #enrollment: string[];
   #settings: Config | null = null;
   #session: Session | null = null;
   #identity: Awaited<ReturnType<typeof readNodeIdentity>> | null = null;
@@ -46,9 +47,10 @@ export class ShadowAgent {
   #revisions: ShadowRevisions | null = null;
   #closing = false;
 
-  constructor(stateDirectory: string) {
+  constructor(stateDirectory: string, installDirectory: string) {
     this.#folder = join(stateDirectory, 'cluster');
     this.#marker = join(stateDirectory, 'cluster-shadow.json');
+    this.#enrollment = [join(stateDirectory, 'cluster-enrollment.json'), join(installDirectory, 'cluster-enrollment.json')];
   }
 
   get shadow() { return this.#state !== 'standalone'; }
@@ -95,14 +97,33 @@ export class ShadowAgent {
   async load() {
     try {
       const data = await optional(this.#marker, undefined);
-      if (data === undefined) return;
-      this.#settings = config(data);
+      const guards = await Promise.all(this.#enrollment.map(path => optional(path, undefined)));
+      if (data === undefined && guards.every(guard => guard === undefined)) return;
+      const settings = config(data);
+      await this.#recordEnrollment(settings, guards);
+      this.#settings = settings;
       this.#state = 'signInRequired';
     } catch { this.#state = 'configurationError'; }
   }
 
+  async #recordEnrollment(settings: Config, guards: unknown[]) {
+    const enrollment = { format: 1, home: settings.home, origin: settings.origin };
+    for (const value of guards) {
+      if (value === undefined) continue;
+      const saved = jsonObject(value);
+      if (saved.format !== enrollment.format || saved.home !== enrollment.home || saved.origin !== enrollment.origin) {
+        throw new Error('Enrollment does not match the configured home');
+      }
+    }
+    for (const [index, path] of this.#enrollment.entries()) {
+      if (guards[index] === undefined) await write(path, enrollment);
+    }
+  }
+
   async configure(settings: Config) {
     if (this.shadow || this.#closing) throw new Error('Shadow installation already configured');
+    this.#state = 'configurationError';
+    await this.#recordEnrollment(settings, await Promise.all(this.#enrollment.map(path => optional(path, undefined))));
     await write(this.#marker, settings);
     this.#settings = settings;
     this.#state = 'signInRequired';

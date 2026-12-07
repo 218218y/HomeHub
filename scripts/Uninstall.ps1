@@ -21,6 +21,17 @@ WithPlatformLock {
         try { $package = PackagePath 'platform'; VerifyPlatform $package | Out-Null; $package } catch { $null }
     }
     StopExistingHomeHub $trusted
+    $installEnrollment = Join-Path $InstallRoot 'cluster-enrollment.json'
+    $retainedEnrollment = Join-Path $DataRoot 'state/cluster-enrollment.json'
+    if ((HomeHubEnrollmentExists $installEnrollment) -and !(HomeHubEnrollmentExists $retainedEnrollment)) {
+        $record = Get-Item -LiteralPath $installEnrollment -Force
+        if ($record.PSIsContainer -or ($record.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $record.Length -gt 4096) {
+            throw 'The enrollment record must be recovered before uninstalling HomeHub.'
+        }
+        InitializeDataDirectory
+        [IO.Directory]::CreateDirectory((Split-Path -Parent $retainedEnrollment)) | Out-Null
+        WritePlatformRecord $retainedEnrollment ([IO.File]::ReadAllText($installEnrollment))
+    }
     if ($InstallRoot -eq (Join-Path $env:LOCALAPPDATA 'Programs\HomeHub')) {
         $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
         $task = Get-ScheduledTask -TaskName "HomeHub $sid" -ErrorAction SilentlyContinue

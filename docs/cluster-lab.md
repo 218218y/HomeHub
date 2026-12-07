@@ -17,6 +17,8 @@ Run `Manage.cmd cluster-plan climate` or `Manage.cmd cluster-plan lighting` to p
 
 The installed pilot uses manual Auth account and household provisioning. Component controls and hardware execution require subsequent integration. For running the agent before login, use the existing `Manage.cmd server-startup on` under the Windows identity that enrolled the node. Verify startup off the test PC after reboot. [Windows startup procedure](operations.md)
 
+The Platform records the project and home as enrollment data in both the installed code directory and the retained data directory. If the network configuration is missing or conflicts with that enrollment, HomeHub stays in shadow mode and reports a configuration error. Recover a matching configuration from the original installation, or contact the household owner before re-enrolling. An older Platform package without the enrollment guard is blocked on an enrolled installation.
+
 ### Set up the owner's authenticator
 
 In the Supabase project, create a dedicated owner account in **Authentication → Users** and copy its **User UID**. From a private terminal in the installed HomeHub directory, start setup:

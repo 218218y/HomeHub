@@ -36,7 +36,7 @@ import { previewWindow, schedulePreview } from './cluster/schedule-preview.mts';
 
 const registry = await loadRegistry();
 const ids = Object.keys(registry.apps);
-const agent = new ShadowAgent(stateDir);
+const agent = new ShadowAgent(stateDir, install);
 const platformBuildId = basename(runtime);
 let trial = process.env.HOMEHUB_PLATFORM_TRIAL === platformBuildId;
 const trialChecks = new Map();
