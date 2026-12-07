@@ -82,11 +82,19 @@ test('self-contained installer, local ZIP update, matching-build repair and offl
   const startup = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
     '. $env:HOMEHUB_COMMON_SCRIPT; ' +
     '$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; ' +
-    "$modes=@('boot','personal'); $modes | ForEach-Object { $task=NewHomeHubStartupDefinition $_ $sid; " +
-    '[string]$task.Principal.LogonType + ":" + [string]$task.Principal.RunLevel + ":" + $task.Triggers[0].CimClass.CimClassName }'],
+    "$boot=NewHomeHubStartupDefinition boot $sid; $personal=NewHomeHubStartupDefinition personal $sid; " +
+    "$good=GetHomeHubStartupAssessment $boot; $login=GetHomeHubStartupAssessment $personal; " +
+    "$boot.Actions[0].Arguments='--check'; $invalid=GetHomeHubStartupAssessment $boot; " +
+    "@{ boot=$good; personal=$login; invalid=$invalid } | ConvertTo-Json -Compress"],
   { ...options, env: { ...env, HOMEHUB_COMMON_SCRIPT: resolve(install, 'scripts/Common.ps1') } });
-  assert.equal(startup.stdout.trim().replaceAll('\r', ''),
-    'Password:Limited:MSFT_TaskBootTrigger\nInteractive:Limited:MSFT_TaskLogonTrigger');
+  const tasks = JSON.parse(startup.stdout);
+  assert.equal(tasks.boot.mode, 'boot');
+  assert.equal(tasks.boot.bootConfigurationVerified, true);
+  assert.equal(tasks.personal.mode, 'personal');
+  assert.equal(tasks.personal.bootConfigurationVerified, false);
+  assert.equal(tasks.invalid.mode, 'invalid');
+  assert.equal(tasks.invalid.bootConfigurationVerified, false);
+  assert.deepEqual(tasks.invalid.issues, ['launcherAction']);
   const pointer = join(data, 'state', 'hub.json');
   const before = JSON.parse(await fs.readFile(pointer, 'utf8'));
   const asset = join(install, 'releases', 'hub', before.active.buildId, 'frontend', 'home.js');

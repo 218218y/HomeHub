@@ -23,7 +23,7 @@
 
 במחשב שמפעיל את הבית, פתחו Windows PowerShell כמנהלים תחת אותו חשבון שמחזיק בהתקנה והפעילו `Manage.cmd server-startup on`. Windows יבקש את סיסמת החשבון. המשימה מחליפה את משימת הכניסה הקיימת באתחול עם השהיה של 30 שניות, בהרשאות רגילות של אותו משתמש. HomeHub מוסר את הסיסמה לרישום ב־Task Scheduler; הוא אינו כותב אותה לקובצי ההגדרות. [תיעוד Windows לרישום משימה בחשבון משתמש](https://learn.microsoft.com/en-us/powershell/module/scheduledtasks/register-scheduledtask?view=win10-ps)
 
-אחרי רישום או שינוי סיסמת החשבון, תכננו בדיקת אתחול. לפני כניסת משתמש, בדקו מחיבור LAN מורשה שהשרת עונה ושהרכיבים פועלים. אחרי כניסה בדקו גם שמצב Dreame מדווח על חיבור ושאין משימות ישנות שמתחרות על המכשירים. הפקודה `Manage.cmd server-startup status` מראה את המצב הרשום. כדי לחזור להפעלה בכניסה ל־Windows השתמשו ב־`Manage.cmd server-startup personal`. [הגנה על נתונים באמצעות DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)
+אחרי רישום או שינוי סיסמת החשבון, הפעילו `Manage.cmd server-startup status`. הערך `bootConfigurationVerified` מראה שהמשימה הפעילה משויכת לחשבון הנוכחי, כוללת טריגר אתחול ומצביעה להתקנה הנכונה. אם המצב הוא `invalid`, בדקו את `issues` ורשמו מחדש את המשימה דרך `Manage.cmd server-startup on`. באתחול מתוכנן, בדקו לפני כניסת משתמש מחיבור LAN מורשה שהשרת עונה ושהרכיבים שהוגדרו זמינים. אחרי כניסה בדקו שהרכיבים מדווחים על חיבור ושאין משימות ישנות שמתחרות על המכשירים. כדי לחזור להפעלה בכניסה ל־Windows השתמשו ב־`Manage.cmd server-startup personal`. [הגנה על נתונים באמצעות DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)
 
 מיקומי מקור, עבודה והפצה יכולים להימצא בכונן אחר. `Start.cmd` ו־`Manage.cmd` זמינים גם בשורש ההתקנה. התקנת עדכון דורשת את חבילת העדכון או את עץ המקור.
 

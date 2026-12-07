@@ -81,9 +81,7 @@ if ($Operation -eq 'server-startup') {
     if ($Arguments -eq 'on') { EnableHomeHubBootStartup; return }
     if ($Arguments -eq 'personal') { EnableHomeHubStartup -ReplaceBoot; return }
     if ($Arguments -ne 'status') { throw 'Use server-startup status, on, or personal.' }
-    $task = GetHomeHubStartupTask
-    $mode = if (!$task -or $task.State -eq 'Disabled') { 'disabled' } elseif ([string]$task.Principal.LogonType -eq 'Password') { 'boot' } else { 'personal' }
-    @{ mode = $mode; state = if ($task) { [string]$task.State } else { 'Missing' } } | ConvertTo-Json -Compress
+    GetHomeHubStartupAssessment (GetHomeHubStartupTask) | ConvertTo-Json -Compress
     return
 }
 if ($Operation -eq 'camera-network') { EnableHomeHubCameraNetwork; return }

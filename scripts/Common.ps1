@@ -487,6 +487,46 @@ function GetHomeHubStartupTask {
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     Get-ScheduledTask -TaskName "HomeHub $sid" -TaskPath '\' -ErrorAction SilentlyContinue
 }
+function GetHomeHubStartupAssessment($Task) {
+    if (!$Task) { return @{ mode = 'disabled'; state = 'Missing'; bootConfigurationVerified = $false; issues = @() } }
+    $state = [string]$Task.State
+    if ($state -eq 'Disabled' -or $Task.Settings.Enabled -eq $false) {
+        return @{ mode = 'disabled'; state = $state; bootConfigurationVerified = $false; issues = @() }
+    }
+    $triggers = @($Task.Triggers)
+    $logonType = [string]$Task.Principal.LogonType
+    if ($logonType -eq 'Interactive' -and $triggers.Count -eq 1 -and
+        $triggers[0].CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' -and $triggers[0].Enabled -ne $false) {
+        return @{ mode = 'personal'; state = $state; bootConfigurationVerified = $false; issues = @() }
+    }
+    $issues = [Collections.Generic.List[string]]::new()
+    if ($logonType -ne 'Password' -or [string]$Task.Principal.RunLevel -ne 'Limited') { $issues.Add('principalMode') }
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $user = [string]$Task.Principal.UserId
+    if ($user -ne $identity.User.Value -and $user -ne $identity.Name) {
+        $taskSid = try { [Security.Principal.NTAccount]::new($user).Translate([Security.Principal.SecurityIdentifier]).Value } catch { $null }
+        if ($taskSid -ne $identity.User.Value) { $issues.Add('principalIdentity') }
+    }
+    $delay = if ($triggers.Count -eq 1) {
+        try { [Xml.XmlConvert]::ToTimeSpan([string]$triggers[0].Delay) } catch { $null }
+    }
+    if ($triggers.Count -ne 1 -or $triggers[0].CimClass.CimClassName -ne 'MSFT_TaskBootTrigger' -or
+        $triggers[0].Enabled -eq $false -or $delay -ne [TimeSpan]::FromSeconds(30)) { $issues.Add('bootTrigger') }
+    $actions = @($Task.Actions)
+    $launcher = Join-Path $InstallRoot 'HomeHub.exe'
+    $arguments = '--supervise "{0}" "{1}"' -f $InstallRoot,$DataRoot
+    if ($actions.Count -ne 1 -or $actions[0].CimClass.CimClassName -ne 'MSFT_TaskExecAction' -or
+        $actions[0].Execute -ne $launcher -or $actions[0].Arguments -ne $arguments -or
+        $actions[0].WorkingDirectory -ne $InstallRoot -or !(Test-Path -LiteralPath $launcher -PathType Leaf)) {
+        $issues.Add('launcherAction')
+    }
+    $limit = try { [Xml.XmlConvert]::ToTimeSpan([string]$Task.Settings.ExecutionTimeLimit) } catch { $null }
+    if ($limit -ne [TimeSpan]::Zero -or [string]$Task.Settings.MultipleInstances -ne 'IgnoreNew' -or
+        $Task.Settings.DisallowStartIfOnBatteries -ne $false -or $Task.Settings.StopIfGoingOnBatteries -ne $false -or
+        $Task.Settings.StartWhenAvailable -ne $true) { $issues.Add('taskSettings') }
+    return @{ mode = if ($issues.Count) { 'invalid' } else { 'boot' }; state = $state
+        bootConfigurationVerified = $issues.Count -eq 0; issues = $issues.ToArray() }
+}
 function NewHomeHubStartupDefinition([ValidateSet('personal','boot')][string]$Mode, [string]$Sid) {
     $launcher = Join-Path $InstallRoot 'scripts/Manage.ps1'
     $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" supervise -CustomInstallRoot "{1}" -CustomDataRoot "{2}"' -f $launcher,$InstallRoot,$DataRoot
@@ -542,10 +582,11 @@ function EnableHomeHubBootStartup {
         $credential.Password.Dispose()
     }
     $task = GetHomeHubStartupTask
-    if (!$task -or [string]$task.Principal.LogonType -ne 'Password' -or [string]$task.Principal.RunLevel -ne 'Limited' -or
-        @($task.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskBootTrigger' }).Count -ne 1) {
+    $assessment = GetHomeHubStartupAssessment $task
+    if (!$assessment.bootConfigurationVerified) {
         if ($task) { Disable-ScheduledTask -InputObject $task | Out-Null }
-        throw 'Windows did not apply the expected HomeHub boot startup settings.'
+        throw ('Windows did not apply the expected HomeHub boot startup settings. Check server-startup status. ' +
+            ($assessment.issues -join ', '))
     }
 }
 function ExpandPinnedGo2RtcArchive([string]$Archive, [string]$Destination, $Engine) {
