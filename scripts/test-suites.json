@@ -24,6 +24,7 @@
     "tests/cluster/shadow-agent.test.mjs": ["a combined shadow snapshot rejects wrong-device references and a regressing or unexplained revision", "an installed schedule preview uses an explicit bounded UTC window", "a retained cluster enrollment fails closed when either installation loses its configuration", "the Windows shadow agent persists only protected refresh state and resumes the approved node after restart"],
     "tests/cluster/definitions.test.mjs": ["initial preview binds one closed backup to the chosen home and checks the reviewed bytes"],
     "tests/cluster/lighting-dispatch.test.mjs": ["lighting dispatch consumes its short authorization once and confirms readback", "lighting dispatch never sends after a lost or stale begin response", "lighting acknowledgment loss records uncertainty without repeating the device write"],
+    "tests/cluster/lighting-pilot.test.mjs": ["an enabled Lighting pilot retries a pending claim in its window and never repeats a settled occurrence"],
     "tests/cluster/owner.test.mjs": ["the owner command uses a disposable AAL2 session and never makes an approval with AAL1"]
   },
   "camera": {

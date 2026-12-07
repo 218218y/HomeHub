@@ -38,8 +38,7 @@ import { previewWindow, schedulePreview } from './cluster/schedule-preview.mts';
 const registry = await loadRegistry();
 const ids = Object.keys(registry.apps);
 const agent = new ShadowAgent(stateDir, install);
-const lightingPilot = new LightingPilot(join(stateDir, 'cluster-lighting-pilot.json'), agent,
-  () => clusterComponent('lighting', 'clusterPowerWorker', 3));
+const lightingPilot = new LightingPilot(join(stateDir, 'cluster-lighting-pilot.json'), agent, lightingPilotRuntime);
 const platformBuildId = basename(runtime);
 let trial = process.env.HOMEHUB_PLATFORM_TRIAL === platformBuildId;
 const trialChecks = new Map();
@@ -158,7 +157,7 @@ async function describe(id, rows) {
 async function status() {
   const rows = await listeners().catch(() => null);
   return { apiVersion: 1, platformBuildId, supervisorProcessId: process.pid, platformTrial: trial, lan: lan.status(), automaticBackup: backupScheduler,
-    cluster: { ...agent.status(), lightingPilot: lightingPilot.status() },
+    cluster: { ...agent.status(), lightingPilot: lightingPilotStatus() },
     restoreRecovery: restoreState.report, restoreResumeFailures: restoreState.resumeFailures, versionRecovery: transactions.report,
     operationJournal: maintenance?.status() ?? 'journalUnavailable', operationClock: 1, eventJournal: eventJournal.report,
     apps: await Promise.all(ids.map(id => describe(id, rows))) };
@@ -378,15 +377,33 @@ async function restore(id, backupId, portable = false, disaster = false) {
     restoreBackup(registry, backups, { id, backupId, portable, disaster }, lifecycle, restoreState)));
 }
 
-async function clusterComponent(id, capability, version = 1) {
+async function clusterComponent(id, capability, version = 1, expectedBuildId) {
   const active = (await state(id))?.active;
   if (!active) throw rejected('The device component is not installed.');
+  if (expectedBuildId && active.buildId !== expectedBuildId) throw rejected('The device component changed during the operation.');
   const folder = codeDir(id, active.buildId);
   const manifest = await verifyRelease(folder, id);
   if (manifest.buildId !== active.buildId || manifest[capability] !== version) {
     throw rejected('Update the device component to support this operation.');
   }
   return join(folder, registry.apps[id].entry);
+}
+
+function lightingRecoveryHeld() {
+  return restoreState.holds('lighting') || lightingPreparation.held || transactions.blocksRuntime('lighting');
+}
+
+function lightingPilotStatus() {
+  return lightingPilot.status(trial || lightingRecoveryHeld());
+}
+
+async function lightingPilotRuntime() {
+  if (await platformIsTrial()) return null;
+  await transactions.check('lighting');
+  if (lightingRecoveryHeld()) return null;
+  const active = (await state('lighting'))?.active;
+  if (!active) return null;
+  return { buildId: active.buildId, executable: () => clusterComponent('lighting', 'clusterPowerWorker', 4, active.buildId) };
 }
 
 async function dispatch(command, args, mode) {
@@ -403,7 +420,7 @@ async function dispatch(command, args, mode) {
     case 'ping': return { supervisor: true };
     case 'status': return status();
     case 'support': return support();
-    case 'cluster-status': return { ...agent.status(), lightingPilot: lightingPilot.status() };
+    case 'cluster-status': return { ...agent.status(), lightingPilot: lightingPilotStatus() };
     case 'cluster-configuration': return { apiVersion: 1, data: agent.configuration() };
     case 'cluster-shadow': {
       if (args.length !== 4) throw rejected('Use cluster-shadow PROJECT_URL HOME_ID PUBLISHABLE_KEY COMPUTER_NAME.');
@@ -635,6 +652,12 @@ await new Promise((resolve, reject) => {
   server.once('error', reject);
   server.listen(pipe, resolve);
 });
+const pilotTimer = setInterval(() => {
+  if (restoreInitialized && !trial && lightingPilot.configured && coordinator.canReconcile('lighting')) {
+    void coordinator.run(['lighting'], 'reconcile', () => lightingPilot.tick()).catch(() => {});
+  }
+}, 750);
+pilotTimer.unref();
 while (true) {
   if (!coordinator.closing) {
     void lan.tick();
@@ -644,9 +667,6 @@ while (true) {
     } else {
       if (!restoreInitialized) await initializeRecovery();
       if (!coordinator.closing) void agent.tick()?.catch(() => {});
-      if (lightingPilot.configured && coordinator.canReconcile('lighting')) {
-        void coordinator.run(['lighting'], 'reconcile', () => lightingPilot.tick()).catch(() => {});
-      }
       if (restoreState.report.status === 'clear') void scheduleBackup();
       if (!coordinator.closing) void restoreState.tick();
       await checkMaintenanceJournal();

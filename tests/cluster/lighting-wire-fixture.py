@@ -46,6 +46,7 @@ async def main():
         receipt = await project.execute(wire, parameters["device"], parameters["vendorRef"], parameters["plan"])
         print(receipt["outcome"])
     finally:
+        project.close()
         writer.close()
         await writer.wait_closed()
 

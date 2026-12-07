@@ -174,12 +174,21 @@ export class ControlPlane {
       p_definition_revision: plan.definitionRevision, p_power: plan.power }, true);
   }
 
-  async lightingPowerReadiness(nodeId: string, deviceId: string, revision: number) {
-    const ready = await this.#rpc('lighting_power_plan_readiness', {
+  async lightingPowerReadiness(nodeId: string, deviceId: string, revision: number,
+    verifiedTarget = false): Promise<'ready' | 'unapproved' | 'uncertain'> {
+    const ready = await this.#rpc(verifiedTarget ? 'lighting_power_report_ready' : 'lighting_power_plan_readiness', {
       p_node: nodeId, p_device: deviceId, p_revision: revision, p_version: 2,
     }, true);
     if (ready !== 'ready' && ready !== 'unapproved' && ready !== 'uncertain') throw new Error('Invalid Lighting readiness');
     return ready;
+  }
+
+  async lightingExecutorOrder(order: string[] | null) {
+    const result = await this.#rpc('lighting_executor_order', { p_nodes: order }, true, 512);
+    if (!Array.isArray(result) || result.length > 3 || !result.every(isUuid) || new Set(result).size !== result.length) {
+      throw new Error('Invalid Lighting executor order');
+    }
+    return result;
   }
 
   lightingPowerBegin(nodeId: string, claim: { id: string; token: string }) {

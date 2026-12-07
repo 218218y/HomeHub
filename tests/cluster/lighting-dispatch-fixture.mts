@@ -1,6 +1,6 @@
-import { isUuid } from './control-plane.mts';
-import type { ControlPlane } from './control-plane.mts';
-import { document } from './definition-contract.mts';
+import { isUuid } from '../../platform/cluster/control-plane.mts';
+import type { ControlPlane } from '../../platform/cluster/control-plane.mts';
+import { document } from '../../platform/cluster/definition-contract.mts';
 
 export interface LightingPowerTarget {
   // Identity and connection must be checked before requesting a claim.

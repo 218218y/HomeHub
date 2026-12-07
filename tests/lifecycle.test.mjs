@@ -1123,6 +1123,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const files = await fs.readdir(join(runtime, 'cluster'));
     assert.ok(files.includes('agent.mts'));
     assert.ok(!files.includes('lab.mts'));
+    assert.ok(!files.includes('lighting-dispatch.mts'));
     assert.equal((await cli('cluster-status')).mode, 'standalone');
     const config = ['http://127.0.0.1:54321', crypto.randomUUID(), 'sb_publishable_fixture', 'Shadow fixture'];
     await assert.rejects(cli('cluster-shadow', ...config), /Stop all managed hardware components/);
@@ -1141,7 +1142,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const lighting = await artifact('lighting');
     const lightingManifest = await release(lighting, 'lighting');
     assert.equal(lightingManifest.clusterPowerPreflight, 1);
-    assert.equal(lightingManifest.clusterPowerWorker, 3);
+    assert.equal(lightingManifest.clusterPowerWorker, 4);
     await assert.rejects(exec(join(lighting, registry.apps.lighting.entry),
       ['--homehub-power-preflight', '0x23', '127.0.0.1'], { cwd: workspace, env, windowsHide: true, timeout: 12000 }),
     /Lighting identity or main channel readback was not verified/);
@@ -1153,7 +1154,8 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       await assert.rejects(openLightingWorker(lightingEntry, AbortSignal.timeout(15000)), /Lighting worker was unavailable/);
       await assert.rejects(worker.dispatch({ deviceId: crypto.randomUUID(), vendorRef: '0x23', address: '192.168.0.112' }, {
         origin: config[0], home: config[1], node: crypto.randomUUID(), publishableKey: config[2], accessToken: 'invalid',
-      }), /Lighting target or coordinator was unavailable/);
+      }, { occurrenceUtc: new Date().toISOString(), power: true, deviceRevision: 1, definitionRevision: 1 }),
+      /Lighting target or coordinator was unavailable/);
       assert.equal(worker.active, true);
     } finally { await worker.close(); }
     const replacement = await openLightingWorker(lightingEntry, AbortSignal.timeout(15000));

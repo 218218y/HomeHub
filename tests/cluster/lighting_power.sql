@@ -12,7 +12,7 @@ declare
     contender uuid := gen_random_uuid();
     code uuid := gen_random_uuid();
     peer_code uuid := gen_random_uuid();
-    stamp timestamptz := clock_timestamp()-interval '2 seconds';
+    stamp timestamptz;
     document jsonb;
     claim jsonb;
     recovered jsonb;
@@ -35,6 +35,7 @@ begin
     perform public.homehub_approve_node(home,1,peer,repeat('34',32),peer_code);
     perform public.homehub_catalog_mutate(home,1,gen_random_uuid(),device,0,
         '{"adapter":"lighting","vendorRef":"0x23","name":"Fixture","room":""}');
+    stamp := clock_timestamp();
     document := jsonb_build_object('name','Fixture','devices',jsonb_build_array(device),'cadence','once','days','[]'::jsonb,
         'time',null,'end',null,'at',to_char(stamp at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
         'profile',null,'action','{"main_power":true}'::jsonb,'enabled',true,'pausedUntil',null,'skipUtc',null);
@@ -42,6 +43,7 @@ begin
         jsonb_build_object('id',schedule,'kind','schedule','value',document)));
     perform test.actor(manager::text);
     perform test.denied(format('select public.homehub_lighting_power_binding(%L,1,%L,%L,1)',home,node,device));
+    perform test.denied(format('select public.homehub_lighting_executor_order(%L,1,null)',home));
     perform test.actor(other_user::text);
     perform test.denied(format('select public.homehub_lighting_power_binding(%L,1,%L,%L,1)',home,node,device));
     perform test.check(public.homehub_lighting_power_plan_claim(home,1,node,2,device,stamp,1,1,true) is null,'unbound node cannot claim');
@@ -49,6 +51,17 @@ begin
     perform test.actor(manager::text,'aal2');
     perform public.homehub_lighting_power_binding(home,1,node,device,1);
     perform public.homehub_lighting_power_binding(home,1,peer,device,1);
+    perform test.check(public.homehub_lighting_executor_order(home,1,null)='[]'::jsonb,'equal eligibility by default');
+    perform test.check(public.homehub_lighting_executor_order(home,1,array[node,peer])=to_jsonb(array[node,peer]),
+        'MFA owner stores a complete preferred order');
+    perform test.actor(peer_user::text);
+    perform test.denied(format('select public.homehub_lighting_power_report_ready(%L,1,%L,2,%L,1)',home,node,device));
+    perform test.actor(other_user::text);
+    perform test.check(public.homehub_lighting_power_report_ready(home,1,node,2,device,1)='ready',
+        'an approved executor can publish readiness for its own binding');
+    perform test.actor(peer_user::text);
+    perform test.check(public.homehub_lighting_power_plan_claim(home,1,peer,2,device,stamp,1,1,true) is null,
+        'a fresh preferred peer receives the first opportunity to claim');
     perform test.actor(other_user::text);
     perform test.check(public.homehub_lighting_power_plan_readiness(home,1,node,2,device,1)='ready'
         and public.homehub_lighting_power_plan_readiness(home,1,node,2,device,2)='unapproved',
@@ -67,6 +80,7 @@ begin
     perform test.actor(peer_user::text);
     perform test.check(public.homehub_lighting_power_plan_claim(home,1,peer,2,device,stamp,1,1,true) is null,'a simultaneous peer cannot claim');
     perform test.actor(manager::text,'aal2');
+    perform public.homehub_lighting_executor_order(home,1,array[]::uuid[]);
     perform public.homehub_definitions_mutate(home,1,'lighting',gen_random_uuid(),1,jsonb_build_array(
         jsonb_build_object('id',contender,'kind','schedule','value',jsonb_set(document,'{action}','{"main_power":false}'))));
     perform test.actor(other_user::text);

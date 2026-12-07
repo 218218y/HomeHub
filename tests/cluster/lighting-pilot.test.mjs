@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { LightingPilot } from '../../platform/cluster/lighting-pilot.mts';
+import { TransactionManager } from '../../platform/transaction-manager.mts';
 
 test('an enabled Lighting pilot retries a pending claim in its window and never repeats a settled occurrence', async t => {
   const temp = await fs.mkdtemp(join(tmpdir(), 'homehub-lighting-pilot-'));
@@ -18,6 +19,13 @@ test('an enabled Lighting pilot retries a pending claim in its window and never 
   const context = { device: { vendorRef, revision: 7 }, credentials,
     plan: { catalog: { cursor: 7 }, definitions: { adapter: 'lighting', cursor: 12 } } };
   const agent = { lightingContext: id => sync && id === deviceId ? context : null };
+  let journal = null, buildId = 'old';
+  const opened = [];
+  const transactions = new TransactionManager({ read: async () => journal, active: async () => ({ buildId }) });
+  const runtime = async () => {
+    await transactions.check('lighting');
+    return transactions.blocksRuntime('lighting') ? null : { buildId, executable: async () => buildId };
+  };
   let now = Date.parse('2026-01-01T10:00:00.000Z'), calls = 0, reserved = false;
   const occurrence = now + 3000;
   const operations = [{ deviceId, occurrenceUtc: new Date(occurrence).toISOString(),
@@ -37,16 +45,18 @@ test('an enabled Lighting pilot retries a pending claim in its window and never 
     },
     async close() { reserved = false; },
   };
-  const tools = { async open() { reserved = true; return worker; }, async preview() { return { operations }; } };
+  const tools = { async open(executable) { opened.push(executable); reserved = true; return worker; },
+    async preview() { return { operations }; } };
   t.mock.method(Date, 'now', () => now);
   t.mock.method(globalThis, 'fetch', async (url, request) => {
-    assert.equal(url, credentials.origin + '/rest/v1/rpc/homehub_lighting_power_plan_readiness');
+    assert.ok(['plan_readiness', 'report_ready'].some(operation =>
+      url === credentials.origin + '/rest/v1/rpc/homehub_lighting_power_' + operation));
     assert.deepEqual(JSON.parse(request.body), { p_home: home, p_protocol: 1, p_node: node, p_device: deviceId, p_revision: 7, p_version: 2 });
     return Response.json('ready');
   });
 
   const file = join(temp, 'pilot.json');
-  const pilot = new LightingPilot(file, agent, async () => 'sealed', tools);
+  const pilot = new LightingPilot(file, agent, runtime, tools);
   await pilot.load();
   assert.equal(pilot.status().state, 'disabled');
   await pilot.tick();
@@ -55,8 +65,17 @@ test('an enabled Lighting pilot retries a pending claim in its window and never 
   await pilot.tick();
   assert.equal(pilot.status().writeReady, true);
   assert.equal(calls, 0);
+  journal = { invalid: true };
   now += 4000;
   await pilot.tick();
+  assert.equal(pilot.status().state, 'maintenance');
+  assert.equal(reserved, false);
+  assert.equal(calls, 0);
+  assert.deepEqual(opened, ['old']);
+  journal = null;
+  buildId = 'new';
+  await pilot.tick();
+  assert.deepEqual(opened, ['old', 'new']);
   now += 4000;
   await pilot.tick();
   await pilot.tick();

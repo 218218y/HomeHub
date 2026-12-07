@@ -7,9 +7,14 @@ import { observationAddress } from './device-observation.mts';
 
 const outcomes = ['notClaimed', 'notAuthorized', 'verified', 'uncertain'] as const;
 type Outcome = typeof outcomes[number];
+const evidenceByOutcome = {
+  notClaimed: ['noClaim'], notAuthorized: ['beginDenied'], verified: ['observedExpected'],
+  uncertain: ['beginUnconfirmed', 'notSent', 'writeUnverified', 'observedExpected', 'observedDifferent'],
+} satisfies Record<Outcome, readonly string[]>;
 export type LightingCredentials = { origin: string; home: string; node: string; publishableKey: string; accessToken: string };
 export type LightingTarget = { deviceId: string; vendorRef: string; address: string };
 export type LightingPlan = Parameters<ControlPlane['lightingPowerClaim']>[2];
+export type LightingExecutionReceipt = { outcome: Outcome; occurrenceUtc: string | null; evidence: string; timingsMs: Record<string, unknown> };
 
 export async function openLightingWorker(executable: string, signal: AbortSignal) {
   signal.throwIfAborted();
@@ -79,14 +84,21 @@ export async function openLightingWorker(executable: string, signal: AbortSignal
       if (typeof mainPower !== 'boolean') throw new Error('Invalid Lighting worker observation');
       return mainPower;
     },
-    async dispatch(target: LightingTarget, credentials: LightingCredentials, plan: LightingPlan) {
-      const { outcome, occurrenceUtc } = document(await request(target, credentials, plan), ['outcome', 'occurrenceUtc']);
-      if (!outcomes.includes(outcome as Outcome) ||
+    async dispatch(target: LightingTarget, credentials: LightingCredentials, plan: LightingPlan): Promise<LightingExecutionReceipt> {
+      const { outcome, occurrenceUtc, evidence, timingsMs } = document(await request(target, credentials, plan),
+        ['outcome', 'occurrenceUtc', 'evidence', 'timingsMs']);
+      if (!outcomes.includes(outcome as Outcome) || typeof evidence !== 'string' ||
+          !evidenceByOutcome[outcome as Outcome].includes(evidence) ||
           (outcome === 'notClaimed' ? occurrenceUtc !== null :
             typeof occurrenceUtc !== 'string' || !Number.isFinite(Date.parse(occurrenceUtc)))) {
         throw new Error('Invalid Lighting execution result');
       }
-      return { outcome: outcome as Outcome, occurrenceUtc: occurrenceUtc as string | null };
+      const timings = document(timingsMs, ['preflight', 'claim', 'begin', 'wire', 'finish']);
+      if (Object.values(timings).some(value => value !== null &&
+          (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || value > 25000))) {
+        throw new Error('Invalid Lighting execution timings');
+      }
+      return { outcome: outcome as Outcome, occurrenceUtc: occurrenceUtc as string | null, evidence, timingsMs: timings };
     },
     async close() {
       failed();

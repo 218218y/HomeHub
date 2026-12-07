@@ -58,6 +58,10 @@ test('the owner command uses a disposable AAL2 session and never makes an approv
           assert.deepEqual(body, { p_home: home, p_protocol: 1, p_adapter: mutation.adapter, p_mutation: mutation.mutationId,
             p_expected: mutation.expectedRevision, p_changes: mutation.changes });
           return send({ status: 'applied', cursor: 1 });
+        case '/rest/v1/rpc/homehub_lighting_executor_order':
+          assert.equal(req.headers.authorization, `Bearer ${jwt('aal2')}`);
+          assert.deepEqual(body, { p_home: home, p_protocol: 1, p_nodes: [proof.node] });
+          return send([proof.node]);
         case '/auth/v1/logout?scope=local':
           assert.equal(req.headers.authorization, `Bearer ${jwt(grant ? 'aal2' : 'aal1')}`);
           return res.writeHead(204).end();
@@ -99,5 +103,8 @@ test('the owner command uses a disposable AAL2 session and never makes an approv
   wrongHome[2] = randomUUID();
   await assert.rejects(manageOwner(wrongHome, ['pass', '987654']), /different home or project/);
   assert.equal(routes.length, total);
+  const order = ['lighting-order', ...args.slice(1, 5), proof.node];
+  await assert.rejects(manageOwner([...order, proof.node], ['pass', '987654']), /Invalid cluster-owner command/);
+  assert.deepEqual(await manageOwner(order, ['pass', '987654']), { nodeOrder: [proof.node] });
   assert.deepEqual(failures, []);
 });
