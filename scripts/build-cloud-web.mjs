@@ -31,7 +31,7 @@ export async function buildCloudWeb(configPath, workspacePath = root, afterPubli
     for (const name of assets) await copyFile(join(root, 'shared/ui', name), join(stage, name));
     await writeFile(join(stage, 'site-config.js'), `export const cloudOrigin = ${JSON.stringify(cloudOrigin)};\nexport const gatewayOrigin = ${JSON.stringify(gatewayOrigin)};\n`);
     const csp = `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; frame-src ${gatewayOrigin}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'`;
-    await writeFile(join(stage, '_headers'), `/*\n  Content-Security-Policy: ${csp}\n  X-Frame-Options: DENY\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: origin\n  Permissions-Policy: fullscreen=(self "${gatewayOrigin}"), local-network=(self "${gatewayOrigin}"), local-network-access=(self "${gatewayOrigin}")\n  Cache-Control: no-store\n`);
+    await writeFile(join(stage, '_headers'), `/*\n  Content-Security-Policy: ${csp}\n  X-Frame-Options: DENY\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: origin\n  Permissions-Policy: fullscreen=(self "${gatewayOrigin}"), local-network=(self "${gatewayOrigin}"), local-network-access=(self "${gatewayOrigin}"), loopback-network=(self "${gatewayOrigin}")\n  Cache-Control: no-store\n`);
     const existing = await lstat(destination).catch(error => { if (error.code !== 'ENOENT') throw error; });
     if (existing) {
       if (!existing.isDirectory() || existing.isSymbolicLink()) throw new Error('Unsafe cloud-web output directory');

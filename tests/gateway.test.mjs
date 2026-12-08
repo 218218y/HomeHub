@@ -441,3 +441,70 @@ test('Cloud LAN configuration validates address subnet and certificate before wr
   assert.deepEqual(JSON.parse(await fs.readFile(result.path,'utf8')),{enabled:true,address:options.address,hostname:'home-lan.example.test',port:38739,subnets:[options.subnet],cloudOrigin});
   assert.equal((await configureCloudLan(options)).backup,undefined);
 });
+
+test('Explicit this-PC gateway is bound only to loopback and requires the configured cloud origin', () => {
+  const config = {enabled:true, scope:'this-pc', address:'127.0.0.1', hostname:'lan.example.test', port:38739, subnets:['127.0.0.1/32'], cloudOrigin:'https://home.example.test'};
+  const settings = gatewaySettings(config);
+  assert.equal(settings.accepts('127.0.0.1'),true);
+  for (const peer of ['127.0.0.2','192.168.1.20','::1',undefined]) assert.equal(settings.accepts(peer),false);
+  for (const change of [{scope:undefined},{scope:'unknown'},{address:'192.168.1.20'},{subnets:['127.0.0.0/8']},{subnets:['127.0.0.1/32','192.168.1.0/24']},{cloudOrigin:undefined}]) assert.throws(()=>gatewaySettings({...config,...change}));
+});
+
+test('Same-PC configuration validates TLS and does not depend on network adapters', async t => {
+  const { configureCloudLan } = await import('../scripts/configure-cloud-lan.mjs');
+  const folder = await testWorkspace(t,'cloud-this-pc');
+  const configPath = join(folder,'cloud.json');
+  await fs.writeFile(configPath,JSON.stringify({cloudOrigin:'https://home.example.test',gatewayOrigin:'https://lan.example.test:38739'}));
+  const options = {configPath,directory:folder,thisPC:true,interfaces:{}};
+  await assert.rejects(configureCloudLan(options));
+  await testCertificate(folder,'DNS:lan.example.test');
+  await configureCloudLan(options);
+  const config = JSON.parse(await fs.readFile(join(folder,'lan.json'),'utf8'));
+  assert.equal(config.scope,'this-pc');
+  assert.equal(config.address,'127.0.0.1');
+  assert.deepEqual(config.subnets,['127.0.0.1/32']);
+  assert.equal(gatewaySettings(config).accepts('192.168.1.20'),false);
+});
+
+test('Wrangler OAuth and API token are accepted without exposing credential output; account discovery is unambiguous', async () => {
+  const { authToken, discoverProject, productionBranch, deploySettings } = await import('../scripts/deploy-cloud-web.mjs');
+  const token = 'cfoat_'+'x'.repeat(40), cloud = 'https://home.example.test';
+  const good = {name:'home',source:null,domains:['home.example.test'],production_branch:'main'};
+  for (const type of ['oauth','api_token']) assert.equal(authToken(JSON.stringify({type,token})),token);
+  for (const malformed of ['not json',JSON.stringify({type:'api_key',key:token}),JSON.stringify({type:'oauth',token:'too short'})]) {
+    assert.throws(()=>authToken(malformed), error => !error.message.includes(token));
+  }
+  const accounts = [{id:'a'.repeat(32)},{id:'b'.repeat(32)}];
+  let duplicate = false, missing = false;
+  const request = async (url, options) => {
+    assert.equal(options.headers.Authorization,'Bearer '+token);
+    if (url.includes('/accounts?')) return {ok:true,json:async()=>({success:true,result:accounts,result_info:{total_pages:1}})};
+    if (missing || (!duplicate && url.includes(accounts[0].id))) return {ok:false,status:404};
+    return {ok:true,json:async()=>({success:true,result:good})};
+  };
+  const settings = deploySettings({projectName:'home'});
+  const found = await discoverProject(settings,cloud,token,request);
+  assert.equal(found.settings.accountId,accounts[1].id);
+  assert.equal(productionBranch(found.project,found.settings,cloud),'main');
+  duplicate = true;
+  await assert.rejects(discoverProject(settings,cloud,token,request),/exactly one/);
+  missing = true;
+  await assert.rejects(discoverProject(settings,cloud,token,request),/exactly one/);
+  await assert.rejects(discoverProject(settings,cloud,token,async()=>({ok:false,status:403})),/403/);
+});
+
+test('Cloud build keeps apps in a sandboxed frame and delegates only the configured gateway', async t => {
+  const folder = await testWorkspace(t,'cloud-navigation');
+  const config = join(folder,'cloud.json');
+  await fs.writeFile(config,JSON.stringify({cloudOrigin:'https://home.example.test',gatewayOrigin:'https://lan.example.test:38739'}));
+  const output = await buildCloudWeb(config,folder);
+  const html = await fs.readFile(join(output,'index.html'),'utf8');
+  const sandbox = /sandbox="([^"]+)"/.exec(html)[1].split(' ');
+  assert.deepEqual(sandbox,['allow-scripts','allow-same-origin','allow-forms','allow-downloads']);
+  assert.match(html,/allowfullscreen/);
+  const headers = await fs.readFile(join(output,'_headers'),'utf8');
+  assert.match(headers,/loopback-network=\(self "https:\/\/lan\.example\.test:38739"\)/);
+  const cameraPage = '<a href="/">Home</a><a href="/cameras/recordings/">Recordings</a><script src="/assets/cameras.js"></script><use href="/assets/icons.svg#play"></use>';
+  const mounted = mountedHtml(cameraPage,'camera','http://127.0.0.1:38732');
+  assert.equal(mounted,'<a href="/">Home</a><a href="/apps/camera/cameras/recordings/">Recordings</a><script src="/apps/camera/assets/cameras.js"></script><use href="/apps/camera/assets/icons.svg#play"></use>');
+});

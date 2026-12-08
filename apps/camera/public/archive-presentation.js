@@ -219,7 +219,10 @@ export function archivePresentation(workspace, { initiallyActive = true, externa
     if (button) {
       button.title = full ? 'צא ממסך מלא' : 'מסך מלא';
       button.setAttribute('aria-label', button.title);
-      button.querySelector('use').setAttribute('href', '/assets/icons.svg#' + (full ? 'contract-diagonal' : 'expand-diagonal'));
+      const sprite = button.querySelector('use');
+      // Keep the mounted sprite URL already rendered for this page.
+      const iconPath = (sprite.getAttribute('href') || '/assets/icons.svg').split('#')[0];
+      sprite.setAttribute('href', iconPath + '#' + (full ? 'contract-diagonal' : 'expand-diagonal'));
     }
     if (!externalFullscreen) trigger.hidden = !full;
     pinned = false;

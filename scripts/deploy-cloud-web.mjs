@@ -2,16 +2,17 @@ import { readFile, readdir, lstat, mkdtemp, copyFile, mkdir, rm } from 'node:fs/
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { spawn } from 'node:child_process';
-import { buildCloudWeb, defaultCloudConfig, publicFiles } from './build-cloud-web.mjs';
+import { spawn, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { buildCloudWeb, defaultCloudConfig, publicFiles, readCloudConfig } from './build-cloud-web.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 export const wranglerVersion = '4.171.1';
 export function deploySettings(value) {
-  if (!value || Object.keys(value).sort().join(',') !== 'accountId,projectName' ||
-      typeof value.accountId !== 'string' || !/^[a-f0-9]{32}$/.test(value.accountId) ||
+  if (!value || Object.keys(value).some(key => !['accountId', 'projectName'].includes(key)) ||
+      (value.accountId !== undefined && (typeof value.accountId !== 'string' || !/^[a-f0-9]{32}$/.test(value.accountId))) ||
       typeof value.projectName !== 'string' || !/^[a-z0-9](?:[a-z0-9-]{0,56}[a-z0-9])?$/.test(value.projectName)) {
-    throw new Error('Set accountId and projectName in config/cloud-deploy.local.json');
+    throw new Error('Set projectName and optionally accountId in config/cloud-deploy.local.json');
   }
   return value;
 }
@@ -23,14 +24,51 @@ export function productionBranch(project, settings, cloudOrigin) {
   }
   return project.production_branch;
 }
-export async function getProject(settings, token, request = fetch) {
+export async function getProject(settings, token, request = fetch, missingAllowed = false) {
   const endpoint = `https://api.cloudflare.com/client/v4/accounts/${settings.accountId}/pages/projects/${settings.projectName}`;
   const response = await request(endpoint, { headers: { Authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(30000) });
-  if (!response.ok) throw new Error(`Cloudflare project lookup failed (HTTP ${response.status}); verify the account, project and Pages Edit token.`);
+  if (missingAllowed && response.status === 404) return null;
+  if (!response.ok) throw new Error(`Cloudflare project lookup failed (HTTP ${response.status}); verify account, project and Pages permissions.`);
   const body = await response.json();
   if (body.success !== true || !body.result) throw new Error('Cloudflare project lookup did not succeed');
   return body.result;
 }
+
+export function authToken(output) {
+  let credentials;
+  try { credentials = JSON.parse(output); } catch { throw new Error('Wrangler authentication returned invalid JSON; run npx wrangler whoami'); }
+  if (!['oauth', 'api_token'].includes(credentials?.type) || typeof credentials.token !== 'string' || !/^[A-Za-z0-9_-]{20,512}$/.test(credentials.token)) {
+    throw new Error('Wrangler OAuth or API token authentication is required. Run npx wrangler login if needed.');
+  }
+  return credentials.token;
+}
+export async function discoverProject(settings, cloudOrigin, token, request = fetch) {
+  if (settings.accountId) return { settings, project: await getProject(settings, token, request) };
+  const matches = [];
+  for (let page = 1; page <= 100; page++) {
+    const response = await request(`https://api.cloudflare.com/client/v4/accounts?page=${page}&per_page=50`, {
+      headers: { Authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(30000),
+    });
+    if (!response.ok) throw new Error(`Cannot discover Cloudflare accounts (HTTP ${response.status}); set accountId explicitly.`);
+    const body = await response.json();
+    if (body.success !== true || !Array.isArray(body.result)) throw new Error('Invalid Cloudflare account response');
+    for (const account of body.result) {
+      const candidate = deploySettings({ ...settings, accountId: account.id });
+      if (!candidate.accountId) throw new Error('Cloudflare returned an invalid account');
+      const project = await getProject(candidate, token, request, true);
+      if (project?.name === settings.projectName && Array.isArray(project.domains) && project.domains.includes(new URL(cloudOrigin).hostname)) {
+        matches.push({ settings: candidate, project });
+      }
+    }
+    const total = body.result_info?.total_pages;
+    if (Number.isInteger(total) ? page >= total : body.result.length < 50) {
+      if (matches.length !== 1) throw new Error('Expected exactly one existing Pages project with the configured custom domain. Set accountId/projectName explicitly. Nothing uploaded.');
+      return matches[0];
+    }
+  }
+  throw new Error('Too many Cloudflare accounts; specify accountId explicitly.');
+}
+
 export async function snapshotPublicFiles(source, destination) {
   const entries = await readdir(source, { withFileTypes: true });
   if (entries.length !== publicFiles.length || entries.some(entry => !entry.isFile() || !publicFiles.includes(entry.name))) {
@@ -52,7 +90,7 @@ function runProcess(command, args, cwd, env) {
     child.once('close', (code, signal) => code === 0 ? ok() : fail(new Error(`Cloud deployment command failed (${signal || code}); upload not confirmed`)));
   });
 }
-export async function runWrangler(args, cwd, env) {
+async function installWrangler(cwd, env) {
   // Install the exact CLI version in an isolated directory, without passing the
   // Cloudflare API token to npm or its install scripts. npm's normal cache is reused.
   const windows = process.platform === 'win32';
@@ -67,12 +105,18 @@ export async function runWrangler(args, cwd, env) {
   if (pkg.version !== wranglerVersion || typeof pkg.bin?.wrangler !== 'string' || !/^\.?\/?bin\/[a-zA-Z0-9._-]+$/.test(pkg.bin.wrangler)) {
     throw new Error('Unexpected Wrangler package version or entry point');
   }
-  await runProcess(process.execPath, [join(pkgDir, pkg.bin.wrangler), ...args], cwd, env);
+  return join(pkgDir, pkg.bin.wrangler);
+}
+export async function runWrangler(args, cwd, env) {
+  const cli = await installWrangler(cwd, env);
+  await runProcess(process.execPath, [cli, ...args], cwd, env);
 }
 export async function deployCloudWeb({ configPath, deployConfigPath, workspace = root, token, request = fetch, run = runWrangler }) {
-  const settings = deploySettings(JSON.parse((await readFile(deployConfigPath, 'utf8')).replace(/^\uFEFF/, '')));
-  if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{20,200}$/.test(token)) throw new Error('A Cloudflare Pages Edit API token is required');
-  const project = await getProject(settings, token, request);
+  const requested = deploySettings(JSON.parse((await readFile(deployConfigPath, 'utf8')).replace(/^\uFEFF/, '')));
+  if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{20,512}$/.test(token)) throw new Error('Cloudflare authentication is required');
+  const { cloudOrigin } = await readCloudConfig(configPath);
+  const { settings, project } = await discoverProject(requested, cloudOrigin, token, request);
+  productionBranch(project, settings, cloudOrigin);
   let deployedOrigin;
   await buildCloudWeb(configPath, workspace, async (output, origins) => {
     const branch = productionBranch(project, settings, origins.cloudOrigin);
@@ -92,7 +136,26 @@ export async function deployCloudWeb({ configPath, deployConfigPath, workspace =
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
     const configPath = await defaultCloudConfig();
-    const deployConfigPath = join(root, 'config/cloud-deploy.local.json');
-    console.log('Cloudflare accepted deployment: ' + await deployCloudWeb({ configPath, deployConfigPath, token: process.env.CLOUDFLARE_API_TOKEN }));
+    let deployConfigPath = join(root, 'config/cloud-deploy.local.json');
+    try { await lstat(deployConfigPath); } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      deployConfigPath = join(root, 'config/cloud-deploy.example.json');
+    }
+    const tools = await mkdtemp(join(tmpdir(), 'homehub-wrangler-'));
+    try {
+      const cli = await installWrangler(tools, process.env);
+      // Read auth in the real project directory so Wrangler uses the existing login/profile.
+      // Never print stdout/stderr from this credential-producing command.
+      let result;
+      try {
+        result = await promisify(execFile)(process.execPath, [cli, 'auth', 'token', '--json'], {
+          cwd: root, env: { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: 'true' },
+          timeout: 60000, maxBuffer: 128 * 1024, windowsHide: true,
+        });
+      } catch { throw new Error('Wrangler authentication unavailable. Run npx wrangler whoami / npx wrangler login in HomeHub, then retry.'); }
+      const token = authToken(result.stdout);
+      const run = (args, cwd, env) => runProcess(process.execPath, [cli, ...args], cwd, env);
+      console.log('Cloudflare accepted deployment: ' + await deployCloudWeb({ configPath, deployConfigPath, token, run }));
+    } finally { await rm(tools, { recursive: true, force: true }); }
   } catch (error) { console.error('Deployment failed: ' + error.message); process.exitCode = 1; }
 }

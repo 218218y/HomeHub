@@ -284,7 +284,7 @@ function savePreferences() {
 }
 
 function icon(button, name) {
-  button.querySelector('use').setAttribute('href', '/assets/icons.svg#' + name);
+  button.querySelector('use').setAttribute('href', mount + '/assets/icons.svg#' + name);
 }
 
 function label(button, text, name = '') {

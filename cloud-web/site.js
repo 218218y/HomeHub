@@ -21,7 +21,7 @@ if (location.origin !== cloudOrigin) {
 } else {
   direct.href = gatewayOrigin + '/';
   direct.hidden = false;
-  frame.setAttribute('allow', `fullscreen ${gatewayOrigin}; local-network ${gatewayOrigin}; local-network-access ${gatewayOrigin}`);
+  frame.setAttribute('allow', `fullscreen ${gatewayOrigin}; local-network ${gatewayOrigin}; local-network-access ${gatewayOrigin}; loopback-network ${gatewayOrigin}`);
   connect.disabled = false;
   status.textContent = 'לחצו להתחברות לשירות המקומי.';
   window.addEventListener('message', event => {

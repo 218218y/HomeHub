@@ -33,7 +33,7 @@ function CompareSource([string]$Revision) {
             $null = $selected.Add('platform')
         }
         '^(hub/|platform/rpc\.m[tj]s$|shared/(ui|node)/)' { $null = $selected.Add('hub') }
-        '^(cloud-web/|config/(cloud-web|cloud-deploy|lan-cloud)\.example\.json$|scripts/(build-cloud-web|deploy-cloud-web|configure-cloud-lan)\.mjs$|scripts/Deploy-CloudWeb\.ps1$|(?:Build-CloudWeb|Deploy-CloudWeb|Configure-CloudLan)\.bat$|tests/gateway\.test\.mjs$)' { $null = $selected.Add('platform') }
+        '^(cloud-web/|config/(cloud-web|cloud-deploy|lan-cloud)\.example\.json$|scripts/(build-cloud-web|deploy-cloud-web|configure-cloud-lan)\.mjs$|scripts/(?:Deploy-CloudWeb|Setup-CloudLocal)\.ps1$|(?:Build-CloudWeb|Deploy-CloudWeb|Configure-CloudLan|Setup-CloudLocal)\.bat$|tests/gateway\.test\.mjs$)' { $null = $selected.Add('platform') }
         '^scripts/(Build-Dependencies\.ps1|dev/dependencies\.mjs)$' {
             foreach ($id in $order) { $null = $selected.Add($id) }
         }

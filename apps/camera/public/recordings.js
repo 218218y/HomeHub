@@ -167,7 +167,7 @@ function paintTransport() {
   transport.hidden = !batch || !multi() || (!batch.pending.size && !batch.ready.size);
   const paused = batch?.paused;
   transport.querySelector('span').textContent = paused ? 'נגן הכול' : 'השהה הכול';
-  transport.querySelector('use').setAttribute('href', '/assets/icons.svg#' + (paused ? 'play' : 'pause'));
+  transport.querySelector('use').setAttribute('href', mount + '/assets/icons.svg#' + (paused ? 'play' : 'pause'));
   for (const tile of tiles.values()) tile.archive.sharedPlaying = batch ? !paused : undefined;
 }
 

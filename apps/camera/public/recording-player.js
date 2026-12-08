@@ -291,7 +291,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     sound.setAttribute('aria-pressed', String(!video.muted));
     sound.title = sound.disabled ? 'צפייה מהירה ללא שמע' : autoplayMuted ? 'הדפדפן חסם שמע אוטומטי — לחצו להפעלה' : '';
     sound.setAttribute('aria-label', sound.title || (video.muted ? 'הפעל שמע' : 'השתק'));
-    sound.querySelector('use').setAttribute('href', '/assets/icons.svg#' + (video.muted ? 'mute' : 'volume'));
+    sound.querySelector('use').setAttribute('href', mount + '/assets/icons.svg#' + (video.muted ? 'mute' : 'volume'));
   }
 
   function setPlaybackRate() {
@@ -334,7 +334,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     const label = (playing ? 'השהה' : 'נגן') + (sharedPlaying === undefined ? '' : ' הכול');
     if (playPause.getAttribute('aria-label') === label) return;
     playPause.setAttribute('aria-label', label);
-    playPause.querySelector('use').setAttribute('href', '/assets/icons.svg#' + (playing ? 'pause' : 'play'));
+    playPause.querySelector('use').setAttribute('href', mount + '/assets/icons.svg#' + (playing ? 'pause' : 'play'));
   }
 
   function update() {

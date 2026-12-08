@@ -34,7 +34,7 @@ function contains(range, address) {
 
 export function gatewaySettings(value, reserved = []) {
   if (value === null) return null;
-  if (!plain(value) || Object.keys(value).some(key => !['enabled','address','hostname','port','subnets','cloudOrigin'].includes(key)) ||
+  if (!plain(value) || Object.keys(value).some(key => !['enabled','address','hostname','port','subnets','cloudOrigin','scope'].includes(key)) ||
       typeof value.enabled !== 'boolean') throw new Error('Invalid LAN gateway settings');
   if (!value.enabled) return null;
   const { address, hostname, port, subnets } = value;
@@ -42,10 +42,15 @@ export function gatewaySettings(value, reserved = []) {
   const networks = Array.isArray(subnets) && subnets.length <= 16 && subnets.map(subnet);
   const hostValid = typeof hostname === 'string' && hostname.length <= 253 &&
     (/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*$/.test(hostname) || hostname === address);
-  if (!privateNetworks.some(range => contains(range, ipv4(address))) || !hostValid ||
-      !Number.isInteger(port) || port < 1024 || port > 65535 || reserved.includes(port) ||
-      !networks?.length || networks.some(range => !range || !privateNetworks.some(parent =>
-        range.bits >= parent.bits && contains(parent, range.network)))) throw new Error('Invalid LAN gateway address, port or subnets');
+  const thisPC = value.scope === 'this-pc';
+  if (value.scope !== undefined && !thisPC) throw new Error('Invalid gateway scope');
+  // Explicit same-PC mode never exposes the listener to the physical LAN.
+  const allowedNetwork = thisPC ? address === '127.0.0.1' && value.cloudOrigin !== undefined &&
+    Array.isArray(subnets) && subnets.length === 1 && subnets[0] === '127.0.0.1/32' :
+    privateNetworks.some(range => contains(range, ipv4(address))) && networks?.length &&
+    networks.every(range => range && privateNetworks.some(parent => range.bits >= parent.bits && contains(parent, range.network)));
+  if (!allowedNetwork || !hostValid ||
+      !Number.isInteger(port) || port < 1024 || port > 65535 || reserved.includes(port)) throw new Error('Invalid LAN gateway address, port or subnets');
   const origin = 'https://' + hostname + ':' + port;
   const cloudOrigin = value.cloudOrigin === undefined ? undefined : cloudOrigins(value.cloudOrigin, origin).cloudOrigin;
   return { address, hostname, port, subnets, origin, cloudOrigin,
