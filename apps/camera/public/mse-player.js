@@ -136,7 +136,7 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
   function batch() {
     let count = 1;
     let bytes = pending[0].byteLength;
-    while (count < pending.length && bytes + pending[count].byteLength <= maxAppendBatch) {
+    while (count < pending.length && pending[count] instanceof Uint8Array && bytes + pending[count].byteLength <= maxAppendBatch) {
       bytes += pending[count++].byteLength;
     }
     if (count === 1) return { data: pending[0], count, bytes };
@@ -197,6 +197,17 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
       }
       if (!retryBatch && evict(ranges, bufferSeconds, 2)) return;
       if (!pending.length) return;
+      // The marker is ordered with the old and new initialization segments.
+      // No SourceBuffer replacement or seek is required.
+      while (!retryBatch && typeof pending[0] === 'string') {
+        const type = pending.shift();
+        if (type !== metrics.mimeType) {
+          if (!Source.isTypeSupported(type) || typeof sourceBuffer.changeType !== 'function') return fail('format');
+          sourceBuffer.changeType(type);
+          metrics.mimeType = type;
+        }
+        if (!pending.length) return;
+      }
       const next = retryBatch ?? batch();
       const { data, count, bytes } = next;
       try {
@@ -262,6 +273,12 @@ export function createMsePlayer(Source, layer, path, visible, failed, direct = f
           if (message.type === 'recording-source') {
             const { generation, audio } = message.value ?? {};
             if (/^[a-f0-9-]{36}$/.test(generation ?? '') && typeof audio === 'boolean') recordingSource = { generation, audio };
+            return;
+          }
+          if (message.type === 'mse-reconfigure' && direct) {
+            if (!sourceBuffer || typeof message.value !== 'string' || !/^video\/mp4(?:; codecs="[\w., -]+")?$/i.test(message.value) || pending.length > 4096) return fail('format');
+            pending.push(message.value);
+            // The next binary message carries the new initialization segment.
             return;
           }
           if (message.type !== 'mse' || sourceBuffer) return;

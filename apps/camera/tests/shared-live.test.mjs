@@ -51,6 +51,23 @@ test('shared playback attaches each lens, fences reattachments and drains the wo
   assert.equal(commands.at(-1).operation, 'sharedStep');
   packet(worker.stdout, 'J', commands.at(-1).id, '');
   await move;
+  packet(worker.stdout, 'M', right.id, '0000moof');
+  await setImmediate();
+  await assert.rejects(group.quality({ lens: '1' }, 'b', 'wrong-tab', b.signal, 'high'), /cameraInUse/);
+  const q1 = group.quality({ lens: '0' }, 'a', 'tab-a', a.signal, 'low');
+  const q2 = group.quality({ lens: '1' }, 'b', 'tab-b', b.signal, 'high');
+  await setImmediate();
+  assert.equal(commands.at(-1).operation, 'sharedQuality');
+  assert.equal(commands.at(-1).lens, '0');
+  assert.equal(commands.at(-1).liveQuality, 'low');
+  packet(worker.stdout, 'J', commands.at(-1).id, '');
+  await q1;
+  await setImmediate();
+  assert.equal(commands.at(-1).operation, 'sharedQuality');
+  assert.equal(commands.at(-1).lens, '1');
+  assert.equal(commands.at(-1).liveQuality, 'high');
+  packet(worker.stdout, 'J', commands.at(-1).id, '');
+  await q2;
 
   a.abort();
   await first;
@@ -63,7 +80,7 @@ test('shared playback attaches each lens, fences reattachments and drains the wo
   packet(worker.stdout, 'M', right.id, 'right continued');
   packet(worker.stdout, 'F', fresh.id, 'left returned');
   await setImmediate();
-  assert.deepEqual(frames, [['left', '0000ftyp', '0000moof'], ['right', 'right continued'], ['left returned']]);
+  assert.deepEqual(frames, [['left', '0000ftyp', '0000moof'], ['right', '0000moof', 'right continued'], ['left returned']]);
   b.abort();
   c.abort();
   await Promise.all([resumed, second, group.closed]);

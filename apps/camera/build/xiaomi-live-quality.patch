@@ -1,0 +1,91 @@
+diff --git a/bridge/internal/miss/client.go b/bridge/internal/miss/client.go
+index 0bb0159..cc7edd6 100644
+--- a/bridge/internal/miss/client.go
++++ b/bridge/internal/miss/client.go
+@@ -245,8 +245,14 @@ func command(cmd uint32, body string) []byte {
+ // secondary lens, which is requested by pinning the primary to -1 and setting
+ // videoquality2 instead.
+ func (c *Client) StartMedia(channel, quality string, audio bool) error {
++	return c.StartMediaContext(context.Background(), channel, quality, audio)
++}
++
++// StartMediaContext sends the existing video-start command on the current
++// connection without modifying its read deadline.
++func (c *Client) StartMediaContext(ctx context.Context, channel, quality string, audio bool) error {
+ 	body := mediaStartBody(c.model, channel, quality, "", audio)
+-	return c.writeCommand(command(cmdVideoStart, body))
++	return c.writeCommandContext(ctx, command(cmdVideoStart, body))
+ }
+ 
+ // StartMediaBoth asks a dual-lens camera to put both video streams on this
+@@ -254,8 +260,12 @@ func (c *Client) StartMedia(channel, quality string, audio bool) error {
+ // the ordinary media channel; the stream package separates them before either
+ // decoder sees them.
+ func (c *Client) StartMediaBoth(primaryQuality, secondaryQuality string, audio bool) error {
++	return c.StartMediaBothContext(context.Background(), primaryQuality, secondaryQuality, audio)
++}
++
++func (c *Client) StartMediaBothContext(ctx context.Context, primaryQuality, secondaryQuality string, audio bool) error {
+ 	body := mediaStartBody(c.model, "both", primaryQuality, secondaryQuality, audio)
+-	return c.writeCommand(command(cmdVideoStart, body))
++	return c.writeCommandContext(ctx, command(cmdVideoStart, body))
+ }
+ 
+ func mediaStartBody(model, channel, quality, secondaryQuality string, audio bool) string {
+diff --git a/bridge/internal/stream/live_quality.go b/bridge/internal/stream/live_quality.go
+new file mode 100644
+index 0000000..9740e60
+--- /dev/null
++++ b/bridge/internal/stream/live_quality.go
+@@ -0,0 +1,51 @@
++package stream
++
++import "context"
++
++// ChangeQualityContext reuses the authenticated media transport. Only live
++// owners call it, never an archive or catalogue-only session. The result is
++// a transport acknowledgement, not proof of the resulting decoded resolution.
++func (s *Session) ChangeQualityContext(ctx context.Context, quality string) error {
++	if s.catalogueOnly {
++		return ErrClosed
++	}
++	select {
++	case <-s.done:
++		return ErrClosed
++	default:
++	}
++	if s.shared != nil {
++		return s.shared.changeQuality(ctx, s, quality)
++	}
++	return s.client.StartMediaContext(ctx, s.channel, quality, s.wantAudio)
++}
++
++func (p *sharedPhysical) changeQuality(ctx context.Context, session *Session, quality string) error {
++	p.upgradeMu.Lock()
++	defer p.upgradeMu.Unlock()
++	p.mu.Lock()
++	lane, present := p.sessions[session]
++	if !present || p.closed {
++		p.mu.Unlock()
++		return ErrClosed
++	}
++	profiles, channel, audio, dual := p.quality, p.channel, p.wantAudio, p.dual
++	profiles[lane] = quality
++	p.mu.Unlock()
++	var err error
++	if dual {
++		err = p.client.StartMediaBothContext(ctx, profiles[0], profiles[1], audio)
++	} else {
++		err = p.client.StartMediaContext(ctx, channel[lane], quality, audio)
++	}
++	if err != nil {
++		return err
++	}
++	p.mu.Lock()
++	defer p.mu.Unlock()
++	if p.closed {
++		return ErrClosed
++	}
++	p.quality[lane] = quality
++	return nil
++}

@@ -86,6 +86,19 @@ func serveSharedLive(ctx context.Context, pool *stream.SharedPool, key, openingL
 				} else {
 					send('J', cmd.ID, "")
 				}
+			case "sharedQuality":
+				if lane == nil || !supportsLiveQuality(config.Model) || (cmd.LiveQuality != "low" && cmd.LiveQuality != "high") {
+					send('E', cmd.ID, "unsupported")
+					continue
+				}
+				change, finish := context.WithTimeout(ctx, 3*time.Second)
+				err := lane.session.ChangeQualityContext(change, requestedProfile(config.Model, cmd.LiveQuality))
+				finish()
+				if err != nil {
+					send('E', cmd.ID, "cameraUnavailable")
+				} else {
+					send('J', cmd.ID, "")
+				}
 			case "attach":
 				if cmd.LiveQuality != "" && cmd.LiveQuality != "low" && cmd.LiveQuality != "high" {
 					send('E', cmd.ID, "invalidRequest")
@@ -119,7 +132,7 @@ func serveSharedLive(ctx context.Context, pool *stream.SharedPool, key, openingL
 				lanes[cmd.Lens] = lane
 				go func() {
 					sink := laneOutput{lane.id, &write, w}
-					mux := sessionMux{needKey: true}
+					mux := sessionMux{needKey: true, liveReconfigure: supportsLiveQuality(config.Model)}
 					for laneCtx.Err() == nil {
 						frame, err := lane.session.ReadContext(laneCtx)
 						if err != nil {

@@ -184,3 +184,14 @@ test('stop seals video immediately and accepts late audio only inside the sealed
   } finally { await file.close(); }
   await manager.drain();
 }));
+
+test('a live codec update invalidates the old init and prepares later captures with the new one', () => {
+  const source = liveRecordingSource();
+  source.receive('F', Buffer.from('video/mp4'));
+  assert.equal(source.receive('M', init('avc1')), 'init');
+  assert.equal(source.init.video.codec, 'avc1');
+  assert.equal(source.receive('Q', Buffer.from('video/mp4; codecs="hvc1.1.6.L153.B0"')), 'reconfigure');
+  assert.equal(source.init, undefined);
+  assert.equal(source.receive('M', init('hev1')), 'init');
+  assert.equal(source.init.video.codec, 'hev1');
+});

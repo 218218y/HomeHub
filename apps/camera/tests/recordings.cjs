@@ -619,6 +619,15 @@ async function exerciseRecordingControl(browser) {
       inventoryAvailable: true, go2rtcAvailable: true, cameras: [{ id, name: 'מצלמת בדיקה',
         features: { direct: true, liveRecording: true, liveQuality: true, originalHighProfile: true, talk: true, group: id }, go2rtcAvailable: true }],
     } }));
+    const qualityCommands = [];
+    await page.route('**/api/devices/' + id + '/quality', route => {
+      const body = route.request().postDataJSON();
+      assert.equal(route.request().headers()['x-camera-action'], 'quality');
+      assert.match(body.view, /^[a-f0-9-]{36}$/);
+      assert.match(body.tab, /^[a-f0-9-]{36}$/);
+      qualityCommands.push(body.quality);
+      return route.fulfill({ json: { sent: true } });
+    });
     let request, saved = false, tickets = 0;
     await page.route('**/api/live-recordings/**', route => {
       const action = new URL(route.request().url()).pathname.split('/').at(-1);
@@ -658,6 +667,8 @@ async function exerciseRecordingControl(browser) {
     assert.equal(await quality.textContent(), 'Auto');
     assert.equal(await tile.locator('.tile-resolution').isVisible(), false);
     const streamCount = await page.evaluate(() => window.fixtureSessions.length);
+    const originalVideo = await tile.locator('video').elementHandle();
+    const initialProfile = await page.evaluate(() => new URL(window.fixtureSessions.at(-1).path, location.href).searchParams.get('quality'));
     await clickTransient(page, quality);
     await menu.waitFor();
     assert.equal(await menu.locator('.tile-quality-resolution').textContent(), '160×90');
@@ -669,6 +680,7 @@ async function exerciseRecordingControl(browser) {
     assert.equal(await quality.textContent(), 'Low');
     assert.equal(await page.evaluate(id => JSON.parse(localStorage.getItem('camera-hub.live-quality.v1')).overrides.find(entry => entry[0] === id)?.[1], id), 'low');
     assert.equal(await page.evaluate(() => window.fixtureSessions.length), streamCount);
+    if (initialProfile === 'high') await page.waitForFunction(() => document.querySelector('.tile-quality-connection').textContent.includes('חסכונית'));
     await menu.waitFor({ state: 'hidden' });
     const settings = page.locator('.view-settings');
     await settings.locator('summary').first().click();
@@ -680,6 +692,10 @@ async function exerciseRecordingControl(browser) {
     assert.equal(await quality.textContent(), 'High');
     assert.equal(await globalQuality.locator('[value="high"]').getAttribute('aria-pressed'), 'true');
     assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('camera-hub.live-quality.v1'))), { default: 'high', overrides: [] });
+    await page.waitForFunction(() => document.querySelector('.tile-quality-connection').textContent.includes('איכות מקורית') &&
+      document.querySelector('.tile-quality-connection').textContent.includes('התבקשה'));
+    assert.equal(qualityCommands.at(-1), 'high');
+    assert.equal(await tile.locator('video').evaluate((video, original) => video === original, originalVideo), true);
     assert.equal(await page.evaluate(() => window.fixtureSessions.length), streamCount);
     await page.keyboard.press('Escape');
     await clickTransient(page, record);

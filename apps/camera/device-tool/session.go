@@ -78,6 +78,7 @@ func (w sessionOutput) send(kind byte, id uint32, data []byte) {
 }
 
 type sessionMux struct {
+	liveReconfigure    bool
 	talkAudio          *talkMuxMonitor
 	observeInput       func(*stream.Frame)
 	mux                mp4.Muxer
@@ -143,12 +144,37 @@ func (m *sessionMux) feed(w mediaOutput, id uint32, frame *stream.Frame, pts int
 	if m.needKey && !frame.Keyframe {
 		return
 	}
-	if m.videoCodec != nil && m.videoFormat != frame.Codec {
+	if m.videoCodec != nil && m.videoFormat != frame.Codec && (!m.liveReconfigure || !frame.Keyframe) {
 		return
 	}
 	sample := annexb.EncodeToAVCC(frame.Data)
 	if len(sample) == 0 {
 		return
+	}
+	if m.liveReconfigure && m.videoCodec != nil && frame.Keyframe {
+		codec := videoCodec(frame.Codec, sample)
+		if codec == nil {
+			if m.videoFormat != frame.Codec {
+				return
+			}
+		} else if codec.Name != m.videoCodec.Name || codec.FmtpLine != m.videoCodec.FmtpLine {
+			// Muxer retains this codec pointer. Refresh its initialization segment
+			// without replacing the muxer, track IDs, decode clocks or sequence.
+			previous := *m.videoCodec
+			*m.videoCodec = *codec
+			init, err := m.mux.GetInit()
+			if err != nil {
+				*m.videoCodec = previous
+				return
+			}
+			m.videoFormat = frame.Codec
+			tracks := []*core.Codec{m.videoCodec}
+			if m.audioCodec != nil {
+				tracks = append(tracks, m.audioCodec)
+			}
+			w.send('Q', id, []byte(mp4.ContentType(tracks)))
+			w.send(packetMedia, id, init)
+		}
 	}
 	if m.videoCodec == nil {
 		codec := videoCodec(frame.Codec, sample)
@@ -876,7 +902,13 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 	files := make(chan fileReply, 1)
 	catalogPending := false
 	var filePending uint32
-	live := sessionMux{needKey: true, talkAudio: talkAudio}
+	live := sessionMux{needKey: true, talkAudio: talkAudio, liveReconfigure: !review && supportsLiveQuality(model)}
+	type qualityReply struct {
+		id  uint32
+		err error
+	}
+	qualityReplies := make(chan qualityReply, 1)
+	qualityPending := false
 	talkLease := ""
 	var lastLive int64
 	var playing *sessionRecording
@@ -1105,6 +1137,13 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 			if playing.rejectEpoch(w) {
 				finish("clipIncomplete", 0)
 			}
+		case result := <-qualityReplies:
+			qualityPending = false
+			if result.err != nil {
+				w.send(packetError, result.id, []byte("cameraUnavailable"))
+			} else {
+				w.send(packetJSON, result.id, []byte(`{"sent":true}`))
+			}
 		case <-lifetime.Done():
 			talk.close()
 			session.ClosePlayback(playing != nil || !cancelPending.IsZero())
@@ -1115,7 +1154,27 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 				session.ClosePlayback(playing != nil || !cancelPending.IsZero())
 				return
 			}
+			if qualityPending && (cmd.Operation == "quality" || cmd.Operation == "play" || cmd.Operation == "catalog" || cmd.Operation == "talkStart" || cmd.Operation == "step") {
+				w.send(packetError, cmd.ID, []byte("cameraBusy"))
+				continue
+			}
 			switch cmd.Operation {
+			case "quality":
+				if review || !supportsLiveQuality(model) || (cmd.LiveQuality != "low" && cmd.LiveQuality != "high") {
+					w.send(packetError, cmd.ID, []byte("unsupported"))
+					continue
+				}
+				if live.videoCodec == nil || playing != nil || catalogPending || filePending != 0 || talkLease != "" || !resumeFrom.IsZero() || !cancelPending.IsZero() {
+					w.send(packetError, cmd.ID, []byte("cameraBusy"))
+					continue
+				}
+				qualityPending = true
+				go func(cmd sessionCommand) {
+					ctx, cancel := context.WithTimeout(lifetime, 3*time.Second)
+					defer cancel()
+					err := session.ChangeQualityContext(ctx, requestedProfile(model, cmd.LiveQuality))
+					qualityReplies <- qualityReply{cmd.ID, err}
+				}(cmd)
 			case "talkStart", "talkFrames", "talkStop":
 				if cmd.Operation == "talkStart" && (talkLease != "" || playing != nil || catalogPending || filePending != 0 || !resumeFrom.IsZero() || !cancelPending.IsZero()) {
 					w.send(packetError, cmd.ID, []byte("cameraBusy"))

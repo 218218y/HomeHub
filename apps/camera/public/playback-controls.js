@@ -39,8 +39,8 @@ export function bindPlaybackActivity(root, { className = 'playback-active', sign
 
 const compactLabels = { auto: 'Auto', low: 'Low', high: 'High' };
 
-// The selected preference and the quality requested by the active connection
-// are intentionally distinct. Selecting an option never restarts a stream.
+// Selection, last transmitted profile and decoded dimensions are distinct.
+// Quality commands must not restart the stream.
 export function bindLiveQuality(panel, { initial, change, signal }) {
   const trigger = panel.querySelector('.tile-quality-choice');
   const menu = panel.querySelector('.tile-quality-menu');
@@ -99,12 +99,11 @@ export function bindLiveQuality(panel, { initial, change, signal }) {
     options.find(option => option.value === value).focus({ preventScroll: true });
   }, { signal });
   for (const option of options) option.addEventListener('click', () => {
-    const previous = value;
     value = option.value;
     selected();
     close();
     trigger.focus({ preventScroll: true });
-    if (value !== previous) change(value);
+    change(value);
   }, { signal });
   signal?.addEventListener('abort', close, { once: true });
   selected();
@@ -116,11 +115,11 @@ export function bindLiveQuality(panel, { initial, change, signal }) {
       value = next;
       selected();
     },
-    render({ dimensions = '', available, original, requested, pending }) {
+    render({ dimensions = '', available, original, requested, pending, applying, failed }) {
       setText(highLabel, original ? 'איכות מקורית' : 'איכות גבוהה');
       selected();
       const current = requested === 'low' ? 'חסכונית' : requested === 'high' ? highLabel.textContent : '';
-      setText(connection, pending ? 'הבחירה החדשה תוחל בחיבור הבא' : current ? 'התבקשה בחיבור הנוכחי: ' + current : 'הבחירה תוחל בחיבור הבא');
+      setText(connection, applying ? 'שולח שינוי איכות למצלמה…' : failed ? 'השינוי לא אושר. ניתן לבחור שוב; השידור נשאר פתוח' : pending ? 'ממתין להחלת הבחירה' : current ? 'התבקשה בחיבור הנוכחי: ' + current : 'הבחירה תוחל בחיבור הבא');
       setText(resolution, dimensions);
       resolution.parentElement.hidden = !dimensions;
       setText(fallback, dimensions);

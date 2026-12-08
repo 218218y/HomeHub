@@ -186,3 +186,20 @@ test('a six-slot HTTP pool stalls behind legacy video responses but stays free w
   for (const connection of connections) connection.socket.close(1000);
   await Promise.all(connections.map(connection => connection.closed));
 });
+
+test('live reconfiguration keeps the same socket and preserves format/init/keyframe order', { timeout: 5000 }, async t => {
+  const origin = await fixture(t, async (_, signal, write) => {
+    write('F', Buffer.from('video/mp4; codecs="avc1.42000B"'));
+    write('M', Buffer.from([1]));
+    write('M', Buffer.from([2]));
+    write('Q', Buffer.from('video/mp4; codecs="avc1.42000D"'));
+    write('M', Buffer.from([3]));
+    write('M', Buffer.from([4]));
+  });
+  const c = connect(origin);
+  assert.equal((await c.closed).code, 1000);
+  assert.deepEqual(c.messages, [
+    { type: 'mse', value: 'video/mp4; codecs="avc1.42000B"' }, Uint8Array.of(1), Uint8Array.of(2),
+    { type: 'mse-reconfigure', value: 'video/mp4; codecs="avc1.42000D"' }, Uint8Array.of(3), Uint8Array.of(4),
+  ]);
+});

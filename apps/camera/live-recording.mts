@@ -22,6 +22,10 @@ export function liveRecordingSource() {
       if (kind === 'F') {
         if (formatted || !videoType.test(bytes.toString('ascii'))) { invalid = true; return 'invalid'; }
         formatted = true;
+      } else if (kind === 'Q') {
+        if (!formatted || !init || !videoType.test(bytes.toString('ascii'))) { invalid = true; return 'invalid'; }
+        init = undefined;
+        return 'reconfigure';
       } else if (kind === 'M' && !init) {
         try {
           if (!formatted) throw new Error('missing format');

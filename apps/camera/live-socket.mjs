@@ -80,6 +80,10 @@ export async function serveLiveSocket(socket, head, key, stream) {
         if (format || !videoType.test(type)) throw new DeviceError('clipIncomplete');
         format = true;
         text('mse', type);
+      } else if (kind === 'Q' && format) {
+        const type = bytes.toString('ascii');
+        if (!videoType.test(type)) throw new DeviceError('clipIncomplete');
+        text('mse-reconfigure', type);
       } else if (kind === 'G' && format) text('recording-source', JSON.parse(bytes));
       else if (kind === 'M' && format) send(2, bytes);
     });

@@ -300,6 +300,8 @@ function updateQuality(camera) {
   quality.render({ dimensions, requested,
     original: camera.features?.originalHighProfile,
     pending: requested && requested !== requestedLiveQuality(camera),
+    applying: Boolean(camera.attempt?.qualityApplying),
+    failed: Boolean(camera.attempt?.qualityError && camera.attempt.qualityError === requestedLiveQuality(camera)),
     available: Boolean(camera.features?.liveQuality && (player ? camera.native : usesNative(camera)) &&
       !camera.catalogPending && !camera.card.classList.contains('archive-handoff')),
   });
@@ -310,6 +312,40 @@ function requestedLiveQuality(camera) {
   if (camera.quality.value !== 'auto') return camera.quality.value;
   const width = camera.layer.clientWidth * Math.min(2, window.devicePixelRatio || 1);
   return width > 0 && width <= 520 && focusId !== camera.id && fullscreenId !== camera.id ? 'low' : 'high';
+}
+
+async function applyLiveQuality(camera, retry = false) {
+  const attempt = camera.attempt, player = camera.player;
+  if (!attempt || !player || !camera.native || !camera.live || camera.archivePaused || camera.catalogPending ||
+      camera.card.classList.contains('archive-handoff')) return;
+  if (retry) attempt.qualityError = undefined;
+  const desired = requestedLiveQuality(camera);
+  if (!desired || (desired === attempt.quality && !attempt.qualityUnknown) || attempt.qualityApplying || attempt.qualityError === desired) return;
+  attempt.qualityApplying = true;
+  updateQuality(camera);
+  try {
+    const response = await fetch(mount + '/api/devices/' + camera.id + '/quality', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'quality' },
+      body: JSON.stringify({ view: camera.owner, tab: liveTab, quality: desired }), signal: AbortSignal.timeout(12000) });
+    if (!response.ok || (await response.json()).sent !== true) throw new Error('quality command rejected');
+    if (camera.player === player && camera.attempt === attempt) {
+      attempt.quality = desired;
+      attempt.qualityUnknown = false;
+      attempt.qualityError = undefined;
+    }
+  } catch {
+    if (camera.player === player && camera.attempt === attempt) {
+      attempt.qualityError = desired;
+      attempt.qualityUnknown = true;
+    }
+  } finally {
+    attempt.qualityApplying = false;
+    if (camera.player === player && camera.attempt === attempt) {
+      updateQuality(camera);
+      // Collapse rapid selections to the latest requested profile.
+      if (requestedLiveQuality(camera) !== desired) void applyLiveQuality(camera);
+    }
+  }
 }
 
 function updateTile(camera) {
@@ -891,6 +927,7 @@ async function mountPlayback(camera) {
       }
       if (camera.live) return;
       camera.live = true;
+      void applyLiveQuality(camera);
       camera.liveSince = now;
       if (camera.features?.catalogLiveTrial && camera.native && !camera.sharedNative) scheduleCatalogueRefresh(1800);
       if (camera.native) camera.talk.playing(player);
@@ -1399,6 +1436,7 @@ function buildCard(id, name, layoutId, presentation) {
     change(value) {
       liveQualityPreference.setCamera(camera.layoutId, value);
       updateQuality(camera);
+      void applyLiveQuality(camera, true);
     },
   });
   camera.talk = bindLiveTalk(camera, card.querySelector('.talk-status'), listening => {
@@ -2133,6 +2171,7 @@ function refreshLiveQualityPreferences() {
   for (const camera of devices.values()) {
     camera.quality.setValue(liveQualityPreference.valueFor(camera.layoutId));
     updateQuality(camera);
+    void applyLiveQuality(camera, true);
   }
 }
 const defaultQualityStatus = byId('default-live-quality-status');

@@ -88,9 +88,9 @@ export function createSharedLive(open, empty) {
     return promise;
   }
 
-  function step(target, owner, signal, direction) {
+  function command(target, owner, signal, operation, fields, tab) {
     const watcher = watchers.get(target.lens);
-    if (!watcher?.ready || watcher.owner !== owner || target.lens !== '0' || controller.signal.aborted) {
+    if (!watcher?.ready || watcher.owner !== owner || (operation === 'sharedStep' ? target.lens !== '0' : watcher.tab !== tab) || controller.signal.aborted) {
       throw new DeviceError('cameraInUse', 409);
     }
     if (requests.size) throw new DeviceError('cameraBusy', 429);
@@ -108,10 +108,30 @@ export function createSharedLive(open, empty) {
     }
     requests.set(id, { finish });
     signal.addEventListener('abort', abort, { once: true });
-    pipe.command('sharedStep', { lens: target.lens, direction }, id);
+    pipe.command(operation, { lens: target.lens, ...fields }, id);
     return promise;
   }
 
-  return { watch, step, closed, get stopping() { return controller.signal.aborted; },
+  const step = (target, owner, signal, direction) => command(target, owner, signal, 'sharedStep', { direction });
+  let qualityTail = Promise.resolve();
+  const queuedQuality = new Set();
+  async function quality(target, owner, tab, signal, liveQuality) {
+    const watcher = watchers.get(target.lens);
+    if (!watcher?.ready || watcher.owner !== owner || watcher.tab !== tab || controller.signal.aborted) {
+      throw new DeviceError('cameraInUse', 409);
+    }
+    if (queuedQuality.has(watcher)) throw new DeviceError('cameraBusy', 429);
+    queuedQuality.add(watcher);
+    // Global quality selection can target both lenses at once. Serialize
+    // their updates so the second sees the first lens's current profile.
+    const result = qualityTail.then(() => {
+      if (watchers.get(target.lens) !== watcher) throw new DeviceError('sessionExpired', 410);
+      return command(target, owner, signal, 'sharedQuality', { liveQuality }, tab);
+    });
+    qualityTail = result.catch(() => {});
+    try { return await result; }
+    finally { queuedQuality.delete(watcher); }
+  }
+  return { watch, step, quality, closed, get stopping() { return controller.signal.aborted; },
     ownedByTab: tab => watchers.size > 0 && [...watchers.values()].every(watcher => watcher.tab === tab) };
 }
