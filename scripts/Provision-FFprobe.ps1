@@ -28,5 +28,4 @@ SHA256: $expected
 FFmpeg source revision: https://github.com/FFmpeg/FFmpeg/tree/946fcce07b
 Build configuration: run ffprobe.exe -buildconf. See the included upstream license and README.
 "@ | Set-Content -LiteralPath "$Bundle/ffprobe-SOURCE.txt" -Encoding UTF8
-& "$Bundle/ffprobe.exe" -version | Select-Object -First 1
-if ($LASTEXITCODE) { throw 'The bundled ffprobe executable did not run.' }
+& "$PSScriptRoot/Assert-FFprobe.ps1" -Executable "$Bundle/ffprobe.exe"

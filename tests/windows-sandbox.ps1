@@ -43,8 +43,9 @@ try {
     if ($LASTEXITCODE) { throw 'Failed to read HomeHub status in Sandbox.' }
     $report.ready = @($status.apps | Where-Object status -eq 'ready' | ForEach-Object id)
     if (($report.ready -join ',') -ne 'hub,camera,dreame,climate,lighting,switcher') { throw 'Not all applications reached ready.' }
-    $report.ffprobe = (& "$runtime\ffprobe.exe" -version | Select-Object -First 1) -match '^ffprobe version'
-    if (!$report.ffprobe) { throw 'Bundled ffprobe is unavailable.' }
+    $stage = 'verify-ffprobe'
+    & "$PSScriptRoot/Assert-FFprobe.ps1" -Executable "$runtime\ffprobe.exe" | Out-Host
+    $report.ffprobe = $true
     $stage = 'uninstall'
     InvokeGui $setup @('--uninstall','--quiet')
     if ((Test-Path -LiteralPath $install) -or !(Test-Path -LiteralPath $data -PathType Container)) {

@@ -363,3 +363,67 @@ test('Windows Cargo cache namespaces are stable, isolated by toolchain and rejec
   await fs.symlink(outside, first, 'junction');
   await assert.rejects(cache('toolchain A'), /Refusing linked or invalid Cargo cache/);
 });
+
+
+test('ffprobe smoke check waits for native exit and rejects a misleading banner', {
+  skip: process.platform !== 'win32', timeout: 75000,
+}, async t => {
+  const scratch = await testWorkspace(t, 'ffprobe-smoke');
+  const folder = join(scratch, 'בדיקת ffprobe');
+  await mkdir(folder);
+  const executable = join(folder, 'ffprobe.exe');
+  const source = join(folder, 'probe.cs');
+  const marker = join(folder, 'completed.txt');
+  const helper = fileURLToPath(new URL('../scripts/Assert-FFprobe.ps1', import.meta.url));
+  // Use a real native invocation, not a PowerShell function or mocked exit code.
+  // The first line appears before the process has done its work or chosen its exit.
+  await writeFile(source, `using System;
+using System.IO;
+using System.Threading;
+class Probe {
+  static int Main(string[] args) {
+    if (args.Length != 1 || args[0] != "-version") return 9;
+    string mode = Environment.GetEnvironmentVariable("HOMEHUB_TEST_PROBE_MODE");
+    if (mode != "empty") {
+      Console.WriteLine(mode == "wrong" ? "other program" : "ffprobe version 9.0.2-fixture");
+      Console.Out.Flush();
+      Thread.Sleep(250);
+      Console.WriteLine("additional build configuration");
+    }
+    File.WriteAllText(Environment.GetEnvironmentVariable("HOMEHUB_TEST_PROBE_MARKER"), mode);
+    return mode == "failure" ? 7 : 0;
+  }
+}`);
+  const run = promisify(execFile);
+  const compiler = join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+  await run(compiler, ['/nologo', '/target:exe', '/platform:x64', `/out:${executable}`, source], { windowsHide: true });
+  const shells = ['powershell.exe'];
+  try {
+    await run('where.exe', ['pwsh.exe'], { windowsHide: true });
+    shells.push('pwsh.exe');
+  } catch (error) {
+    if (error.code !== 1) throw error;
+    t.diagnostic('PowerShell 7 not present. Windows PowerShell is still tested.');
+  }
+  for (const shell of shells) {
+    const probe = mode => run(shell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-File', helper, '-Executable', executable], {
+      cwd: folder, windowsHide: true, timeout: 15000,
+      env: { ...process.env, HOMEHUB_TEST_PROBE_MODE: mode, HOMEHUB_TEST_PROBE_MARKER: marker },
+    });
+    for (const mode of ['success', 'failure', 'wrong', 'empty']) {
+      if (mode === 'success') {
+        assert.equal((await probe(mode)).stdout.trim(), 'ffprobe version 9.0.2-fixture');
+      } else {
+        const expected = mode === 'failure' ? /exit code 7/ : /unexpected version banner/;
+        await assert.rejects(probe(mode), error => {
+          assert.notEqual(error.code, 0);
+          assert.match(error.stderr, expected);
+          return true;
+        });
+      }
+      assert.equal(await readFile(marker, 'utf8'), mode, `${shell}: native process must finish before validating ${mode}`);
+      await unlink(marker);
+    }
+  }
+});

@@ -16,7 +16,7 @@ try {
             throw 'Installer SHA256 verification failed.'
         }
         New-Item -ItemType Directory -Path $inputDirectory,$resultDirectory | Out-Null
-        Copy-Item -LiteralPath $source.FullName,($source.FullName + '.sha256'),"$RootDirectory/tests/windows-sandbox.ps1" -Destination $inputDirectory
+        Copy-Item -LiteralPath $source.FullName,($source.FullName + '.sha256'),"$RootDirectory/tests/windows-sandbox.ps1","$PSScriptRoot/Assert-FFprobe.ps1" -Destination $inputDirectory
         if ($PublisherPin) { Set-Content -LiteralPath "$inputDirectory/publisher-pin" -Value $PublisherPin -Encoding ASCII }
     } finally { if ($lock) { $lock.Dispose() } }
     $config = '<Configuration><Networking>Disable</Networking><VGpu>Disable</VGpu><ClipboardRedirection>Disable</ClipboardRedirection><AudioInput>Disable</AudioInput><VideoInput>Disable</VideoInput><PrinterRedirection>Disable</PrinterRedirection></Configuration>'
