@@ -260,7 +260,7 @@ test('Cloud build contains only public assets and rejects unsafe configuration w
   await fs.writeFile(config, JSON.stringify({ ...value, gatewayOrigin: 'https://lan.example.test:38740' }));
   assert.equal(await buildCloudWeb(config, folder), output);
   assert.match(await fs.readFile(join(output, 'site-config.js'), 'utf8'), /38740/);
-  assert.deepEqual((await fs.readdir(folder)).sort(), ['cloud-web','config.json']);
+  assert.deepEqual((await fs.readdir(folder)).sort(), ['config.json','dist']);
 });
 
 test('Cloud framing is opt-in, bound to one sibling origin and does not authorize cross-origin API calls', async t => {
@@ -345,4 +345,99 @@ test('Cloud client accepts readiness only from its active gateway frame and hand
   pending();
   assert.equal(frame.src,undefined);
   assert.match(status.textContent,/לא התקבל אישור/);
+});
+
+test('Cloud dist rejects unrelated files and concurrent builders without deleting previous output', async t => {
+  const folder = await testWorkspace(t, 'cloud-dist');
+  const config = join(folder, 'config.json');
+  await fs.writeFile(config, JSON.stringify({cloudOrigin:'https://home.example.test',gatewayOrigin:'https://home-lan.example.test:38739'}));
+  const output = await buildCloudWeb(config, folder);
+  assert.equal(output, join(folder, 'dist'));
+  const original = await fs.readFile(join(output,'site-config.js'),'utf8');
+  await fs.writeFile(join(output,'private.txt'),'do not delete');
+  await assert.rejects(buildCloudWeb(config, folder), /unrelated files/);
+  assert.equal(await fs.readFile(join(output,'private.txt'),'utf8'),'do not delete');
+  assert.equal(await fs.readFile(join(output,'site-config.js'),'utf8'), original);
+  await fs.unlink(join(output,'private.txt'));
+  await buildCloudWeb(config, folder, async () => {
+    await assert.rejects(buildCloudWeb(config, folder), {code:'EEXIST'});
+  });
+  assert.deepEqual((await fs.readdir(folder)).sort(), ['config.json','dist']);
+});
+
+test('Cloud deployment validates account project and production domain, uploads only isolated public assets and fails closed', async t => {
+  const { deployCloudWeb, deploySettings, productionBranch, snapshotPublicFiles, wranglerArgs } = await import('../scripts/deploy-cloud-web.mjs');
+  const { publicFiles } = await import('../scripts/build-cloud-web.mjs');
+  const folder = await testWorkspace(t, 'cloud-deploy');
+  const configPath = join(folder,'cloud.json'), deployConfigPath = join(folder,'deploy.json');
+  const cloudOrigin = 'https://home.example.test', gatewayOrigin = 'https://home-lan.example.test:38739';
+  const settings = {accountId:'a'.repeat(32),projectName:'homehub-test'};
+  const token = 'test-token-'+'x'.repeat(32);
+  await fs.writeFile(configPath, JSON.stringify({cloudOrigin,gatewayOrigin}));
+  await fs.writeFile(deployConfigPath, JSON.stringify(settings));
+  await fs.writeFile(join(folder,'private.txt'),token);
+  const good = {name:settings.projectName,source:null,domains:['homehub-test.pages.dev','home.example.test'],production_branch:'main'};
+  let project = good, calls = 0, runFails = false, captured;
+  const request = async (url, options) => {
+    assert.equal(url,`https://api.cloudflare.com/client/v4/accounts/${settings.accountId}/pages/projects/${settings.projectName}`);
+    assert.equal(options.headers.Authorization,`Bearer ${token}`);
+    return {ok:true,json:async()=>({success:true,result:project})};
+  };
+  const run = async (args,cwd,env) => {
+    calls++; captured = cwd;
+    assert.deepEqual(args,wranglerArgs(settings.projectName,'main'));
+    assert.equal(env.CLOUDFLARE_ACCOUNT_ID,settings.accountId);
+    assert.equal(env.CLOUDFLARE_API_TOKEN,token);
+    assert.deepEqual(await fs.readdir(cwd),['site']);
+    const assets = (await fs.readdir(join(cwd,'site'))).sort();
+    assert.deepEqual(assets,[...publicFiles].sort());
+    for(const name of assets) {
+      const data = await fs.readFile(join(cwd,'site',name));
+      assert.deepEqual(data,await fs.readFile(join(folder,'dist',name)));
+      assert.equal(data.includes(token),false);
+    }
+    if(runFails) throw new Error('simulated upload failure');
+  };
+  const options = {configPath,deployConfigPath,workspace:folder,token,request,run};
+  assert.equal(await deployCloudWeb(options),cloudOrigin);
+  assert.equal(calls,1);
+  await assert.rejects(fs.stat(captured),{code:'ENOENT'});
+  for(const invalid of [{...good,domains:['other.example.test']},{...good,source:{type:'github'}},{...good,name:'wrong'},{...good,production_branch:'--wrong'}]) {
+    project=invalid;
+    await assert.rejects(deployCloudWeb(options),/Direct Upload/);
+  }
+  assert.equal(calls,1);
+  project=good;
+  await assert.rejects(deployCloudWeb({...options,request:async()=>({ok:false,status:403})}),/403/);
+  assert.throws(()=>deploySettings({...settings,projectName:'x & whoami'}));
+  assert.equal(productionBranch(good,settings,cloudOrigin),'main');
+  runFails=true;
+  await assert.rejects(deployCloudWeb(options),/simulated upload failure/);
+  assert.equal(calls,2);
+  await assert.rejects(fs.stat(captured),{code:'ENOENT'});
+  assert.equal((await fs.readdir(join(folder,'dist'))).length,publicFiles.length);
+  await fs.writeFile(join(folder,'dist','secret.json'),token);
+  await assert.rejects(snapshotPublicFiles(join(folder,'dist'),join(folder,'unsafe')),/Unexpected content/);
+  assert.equal((await fs.readFile(join(folder,'private.txt'),'utf8')),token);
+});
+
+test('Cloud LAN configuration validates address subnet and certificate before writing and backs up previous settings', async t => {
+  const { configureCloudLan } = await import('../scripts/configure-cloud-lan.mjs');
+  const folder = await testWorkspace(t, 'cloud-lan-config');
+  const configPath = join(folder,'cloud.json');
+  const cloudOrigin = 'https://home.example.test', gatewayOrigin = 'https://home-lan.example.test:38739';
+  await fs.writeFile(configPath, JSON.stringify({cloudOrigin,gatewayOrigin}));
+  const old = '{"enabled":false}';
+  await fs.writeFile(join(folder,'lan.json'),old);
+  const options = {configPath,directory:folder,address:'192.168.1.20',subnet:'192.168.1.0/24',interfaces:{test:[{address:'192.168.1.20',internal:false}]}};
+  await assert.rejects(configureCloudLan(options));
+  assert.equal(await fs.readFile(join(folder,'lan.json'),'utf8'),old);
+  await testCertificate(folder,'DNS:home-lan.example.test');
+  await assert.rejects(configureCloudLan({...options,subnet:'192.168.2.0/24'}),/permitted subnet/);
+  await assert.rejects(configureCloudLan({...options,address:'192.168.1.21'}),/not assigned/);
+  const result = await configureCloudLan(options);
+  assert.equal(result.origin,gatewayOrigin);
+  assert.equal(await fs.readFile(result.backup,'utf8'),old);
+  assert.deepEqual(JSON.parse(await fs.readFile(result.path,'utf8')),{enabled:true,address:options.address,hostname:'home-lan.example.test',port:38739,subnets:[options.subnet],cloudOrigin});
+  assert.equal((await configureCloudLan(options)).backup,undefined);
 });

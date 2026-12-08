@@ -6,7 +6,7 @@
 
 לבניית גרסת בדיקה מהמקור, הפעילו `Build-HomeHub.cmd`. בסיום תיפתח תיקיית ההפצה עם המתקין וה־ZIP לעדכון. [מדריך בנייה וקבלה](docs/acceptance.md)
 
-לבניית קובצי האתר הסטטי לקלאוד בנפרד, הגדירו `config/cloud-web.local.json` והפעילו `Build-CloudWeb.bat`. הפלט להעלאה בלבד נמצא ב־`artifacts/cloud-web/`. [מדריך אתר קלאוד והתחברות לשער המקומי](docs/cloud-web.md).
+לבניית קובצי האתר הסטטי לקלאוד בנפרד, הגדירו (לפי הצורך) `config/cloud-web.local.json` והפעילו `Build-CloudWeb.bat`. הפלט להעלאה בלבד נמצא ב־`dist/`. להעלאה אוטומטית ל־Cloudflare Pages השתמשו ב־`Deploy-CloudWeb.bat`. [מדריך אתר קלאוד והתחברות לשער המקומי](docs/cloud-web.md).
 
 פתחו את HomeHub-Setup.exe, בחרו רכיבים, והפעילו את HomeHub מקיצור הדרך בשולחן העבודה. HomeHub-Updater.exe זמין בתוך ההתקנה או בתיקיית ההפצה המחולצת. במחשב שמריץ שירותים מההתקנה הישנה, התחילו ב־[מדריך המעבר](docs/operations.md#מעבר-מההתקנה-הקיימת).
 

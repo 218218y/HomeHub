@@ -19,3 +19,8 @@ node_modules/
 /supabase/.branches/
 
 /config/cloud-web.local.json
+
+/dist/
+/.cloud-web-build.lock/
+/.cloud-web-stage-*/
+/config/cloud-deploy.local.json
