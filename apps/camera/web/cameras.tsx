@@ -44,6 +44,19 @@ export function LiveWorkspace() {
               <option value="go2rtc">go2rtc – צפייה מהירה</option>
               <option value="xiaomi">Xiaomi – צפייה ושליטה</option>
             </select>
+            <section className="quality-setting" aria-labelledby="default-live-quality-heading">
+              <div className="quality-setting-heading">
+                <span className="quality-setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="3"/><path d="M8 21h8M9 17v4m6-4v4M7 12l3-3 3 3 4-4"/></svg></span>
+                <div><strong id="default-live-quality-heading">איכות וידאו לכל המצלמות</strong><small>ברירת מחדל לצפייה חיה</small></div>
+              </div>
+              <div id="default-live-quality" className="quality-segments" role="group" aria-labelledby="default-live-quality-heading" aria-describedby="default-live-quality-note">
+                <button type="button" value="auto" aria-pressed="true"><span dir="ltr">Auto</span><small>אוטומטית</small></button>
+                <button type="button" value="high" aria-pressed="false"><span dir="ltr">High</span><small>גבוהה</small></button>
+                <button type="button" value="low" aria-pressed="false"><span dir="ltr">Low</span><small>חסכונית</small></button>
+              </div>
+              <small id="default-live-quality-note">לחיצה מחילה את הבחירה על כל המצלמות, גם אם נבחרה להן איכות אחרת. במצלמות Xiaomi נתמכות, האיכות תוחל בחיבור הבא ללא הפסקת שידור.</small>
+              <output id="default-live-quality-status" role="status" />
+            </section>
             <SettingSwitch inputId="live-dual-view" title="צפייה בשתי עדשות C500os דרך Xiaomi" detail="שידור מקביל במצלמות נתמכות" />
             <label htmlFor="stream-policy">שידורים ברקע</label>
             <select id="stream-policy">

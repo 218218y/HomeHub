@@ -667,9 +667,21 @@ async function exerciseRecordingControl(browser) {
     assert.equal(await menu.isVisible(), true);
     await menu.locator('[value="low"]').click();
     assert.equal(await quality.textContent(), 'Low');
-    assert.equal(await page.evaluate(id => localStorage.getItem('camera-hub.quality.' + id), id), 'low');
+    assert.equal(await page.evaluate(id => JSON.parse(localStorage.getItem('camera-hub.live-quality.v1')).overrides.find(entry => entry[0] === id)?.[1], id), 'low');
     assert.equal(await page.evaluate(() => window.fixtureSessions.length), streamCount);
     await menu.waitFor({ state: 'hidden' });
+    const settings = page.locator('.view-settings');
+    await settings.locator('summary').first().click();
+    const globalQuality = page.locator('#default-live-quality');
+    // Reapply Auto even though it was already the default: the individual Low is cleared.
+    await globalQuality.locator('[value="auto"]').click();
+    assert.equal(await quality.textContent(), 'Auto');
+    await globalQuality.locator('[value="high"]').click();
+    assert.equal(await quality.textContent(), 'High');
+    assert.equal(await globalQuality.locator('[value="high"]').getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('camera-hub.live-quality.v1'))), { default: 'high', overrides: [] });
+    assert.equal(await page.evaluate(() => window.fixtureSessions.length), streamCount);
+    await page.keyboard.press('Escape');
     await clickTransient(page, record);
     const stop = tile.getByRole('button', { name: 'עצור הקלטה' });
     await stop.waitFor();

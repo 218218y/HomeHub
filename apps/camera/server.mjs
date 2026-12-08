@@ -82,6 +82,7 @@ const assets = new Map([
   ['/assets/archive-presence.js', ['archive-presence.js', 'text/javascript']],
   ['/assets/video-zoom.js', ['video-zoom.js', 'text/javascript']],
   ['/assets/playback-controls.js', ['playback-controls.js', 'text/javascript']],
+  ['/assets/live-quality-preference.js', ['live-quality-preference.js', 'text/javascript']],
   ['/assets/recordings.js', ['recordings.js', 'text/javascript']],
 ]);
 const securityHeaders = {

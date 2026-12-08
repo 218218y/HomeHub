@@ -2,6 +2,7 @@ import { createMsePlayer, observeLiveFrames } from './mse-player.js';
 import { exclusiveLens, liveEngine, liveSound, nativeBusy, recoverNative, savedDualView, savedLiveEngine, savedStreamPolicy, suspendLive } from './live-policy.js';
 import { attachZoom } from './video-zoom.js';
 import { bindPlaybackActivity, bindLiveQuality } from './playback-controls.js';
+import { createLiveQualityPreference, bindDefaultLiveQuality, liveQualityKey } from './live-quality-preference.js';
 import { bindMove, createArchive } from './camera-tools.js';
 import { localParts } from './archive-timeline.js';
 import { archiveController } from './archive-controller.js';
@@ -38,6 +39,9 @@ const layoutLimit = 6;
 const shortcut = shortcutMode();
 await layoutState;
 const preferences = readPreferences();
+let qualityStorage;
+try { qualityStorage = localStorage; } catch { /* Storage is optional. */ }
+const liveQualityPreference = createLiveQualityPreference(qualityStorage);
 if (shortcut) {
   document.documentElement.dataset.homeShortcut = 'true';
   const surface = document.querySelector('.cameras-main');
@@ -1390,14 +1394,10 @@ function buildCard(id, name, layoutId, presentation) {
     buttons: Object.fromEntries(Array.from(card.querySelectorAll('[data-action]'), button => [button.dataset.action, button])),
   };
   card.dataset.id = id;
-  let savedQuality;
-  try { savedQuality = localStorage.getItem('camera-hub.quality.' + layoutId); }
-  catch { /* Storage is optional. */ }
   camera.quality = bindLiveQuality(card.querySelector('.tile-quality'), {
-    initial: savedQuality, signal: camera.controlsLifetime.signal,
+    initial: liveQualityPreference.valueFor(layoutId), signal: camera.controlsLifetime.signal,
     change(value) {
-      try { localStorage.setItem('camera-hub.quality.' + camera.layoutId, value); }
-      catch { /* The choice is still available in this view. */ }
+      liveQualityPreference.setCamera(camera.layoutId, value);
       updateQuality(camera);
     },
   });
@@ -1671,7 +1671,10 @@ function applyCatalogRows(cameras, sources, preview = false) {
       camera.card.hidden = !!focusId;
       devices.set(id, camera);
     } else {
-      camera.layoutId = layoutId;
+      if (camera.layoutId !== layoutId) {
+        camera.layoutId = layoutId;
+        camera.quality.setValue(liveQualityPreference.valueFor(layoutId));
+      }
       camera.sourceName = name.replaceAll('_', ' ');
       setPresentation(camera, { alias, room });
     }
@@ -2124,6 +2127,34 @@ byId('live-engine').addEventListener('change', event => {
   for (const camera of devices.values()) if (camera.wanted) setWanted(camera, true, true);
   savePreferences();
   syncPresentation();
+});
+function refreshLiveQualityPreferences() {
+  defaultQualityControl.render(liveQualityPreference.defaultValue);
+  for (const camera of devices.values()) {
+    camera.quality.setValue(liveQualityPreference.valueFor(camera.layoutId));
+    updateQuality(camera);
+  }
+}
+const defaultQualityStatus = byId('default-live-quality-status');
+const defaultQualityControl = bindDefaultLiveQuality(byId('default-live-quality'), {
+  initial: liveQualityPreference.defaultValue,
+  change(value) {
+    const saved = liveQualityPreference.setAll(value);
+    refreshLiveQualityPreferences();
+    defaultQualityStatus.textContent = saved
+      ? 'הבחירה הוחלה על כל המצלמות.'
+      : 'הבחירה הוחלה בתצוגה זו, אך לא ניתן לשמור אותה בדפדפן.';
+  },
+});
+window.addEventListener('storage', event => {
+  if (event.storageArea !== qualityStorage || (event.key !== liveQualityKey && event.key !== null)) return;
+  // Read the latest record rather than an older queued storage event.
+  try {
+    if (liveQualityPreference.sync(qualityStorage.getItem(liveQualityKey))) {
+      refreshLiveQualityPreferences();
+      defaultQualityStatus.textContent = '';
+    }
+  } catch { /* Keep the current view usable. */ }
 });
 byId('live-dual-view').checked = preferences.dualView;
 byId('live-dual-view').addEventListener('change', event => {

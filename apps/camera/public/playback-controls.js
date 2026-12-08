@@ -111,6 +111,11 @@ export function bindLiveQuality(panel, { initial, change, signal }) {
   return {
     get value() { return value; },
     close,
+    setValue(next) {
+      if (!Object.hasOwn(compactLabels, next) || next === value) return;
+      value = next;
+      selected();
+    },
     render({ dimensions = '', available, original, requested, pending }) {
       setText(highLabel, original ? 'איכות מקורית' : 'איכות גבוהה');
       selected();

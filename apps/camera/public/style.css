@@ -52,6 +52,25 @@
 .setting-switch input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) { .setting-switch input, .setting-switch input::before { transition: none; } }
 @media (forced-colors: active) { .view-options .setting-switch input { appearance: auto; } .setting-switch input::before { display: none; } }
+/* Global quality uses the same theme tokens as the adjacent setting switches. */
+.quality-setting { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--edge); border-radius: 12px; background: var(--surface); }
+.quality-setting-heading { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.quality-setting-heading > div { display: grid; gap: 3px; min-width: 0; }
+.quality-setting-heading strong { font-size: 13px; font-weight: 650; line-height: 1.4; }
+.quality-setting small { color: var(--muted); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.quality-setting-icon { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border: 1px solid var(--edge); border-radius: 10px; color: var(--accent); background: var(--control); }
+.quality-setting-icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.quality-segments { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px; background: var(--control); border: 1px solid var(--edge); border-radius: 11px; }
+.quality-segments button { display: grid; place-content: center; gap: 3px; min-width: 0; min-height: 48px; padding: 5px 2px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; text-align: center; transition: background .15s, border-color .15s; }
+.quality-segments button > span { font: 650 13px/1.3 system-ui, sans-serif; }
+.quality-segments button:hover { border-color: var(--accent); }
+.quality-segments button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.quality-segments button[aria-pressed="true"] small { color: inherit; }
+.quality-segments button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#default-live-quality-status { font-size: 11px; line-height: 1.5; color: var(--muted); }
+#default-live-quality-status:empty { display: none; }
+@media (prefers-reduced-motion: reduce) { .quality-segments button { transition: none; } }
+@media (forced-colors: active) { .quality-segments button[aria-pressed="true"] { border: 2px solid Highlight; } }
 .save-layout { display: flex; gap: 6px; }
 .save-layout input { min-width: 0; flex: 1; border: 1px solid #424b52; border-radius: 6px; background: #171c20; padding-inline: 7px; }
 
