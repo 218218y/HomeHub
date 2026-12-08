@@ -409,7 +409,7 @@ export function MapView(props: Props) {
       const point = inverse(next).map(Math.round) as Point;
       const restricted = map?.noGo.some(([x0, y0, x1, y1]) => point[0] >= Math.min(x0, x1) && point[0] <= Math.max(x0, x1)
         && point[1] >= Math.min(y0, y1) && point[1] <= Math.max(y0, y1));
-      props.driveTarget.onPick(current.room > 0 && !restricted ? point : undefined);
+      props.driveTarget.onPick(current.room !== undefined && current.room > 0 && !restricted ? point : undefined);
       return;
     }
     if (drawing && moved > 8) {

@@ -96,15 +96,31 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   assert.deepEqual(await page.locator('.camera-card').evaluateAll(cards => cards.map(card => card.dataset.id)), priorOrder);
   assert.equal(await same(tile, original), true);
   assert.equal(await same(peer, peerVideo), true);
+  const playback = tile.locator('.playback');
+  const revealPlayback = async () => {
+    // Move to two different points so a stationary pointer cannot satisfy this check.
+    await screen.hover({ position: { x: 85, y: 65 } });
+    await screen.hover({ position: { x: 130, y: 100 } });
+    await page.waitForFunction(el => {
+      const style = getComputedStyle(el);
+      return Number(style.opacity) > .9 && style.pointerEvents === 'auto' &&
+        getComputedStyle(el.querySelector('button')).pointerEvents === 'auto';
+    }, await playback.elementHandle());
+  };
+  await revealPlayback();
   for (let i = 0; i < 3; i++) {
     await full(true);
     assert.equal(await tile.locator('.ptz-controls').isVisible(), false);
     assert.equal(await action(tile, 'focus').isVisible(), true);
     assert.equal(await same(tile, original), true);
     if (!i) {
-      await screen.hover({ position: { x: 130, y: 100 } });
-      await page.waitForFunction(el => Number(getComputedStyle(el).opacity) > .9, await tile.locator('.playback').elementHandle());
-      await page.waitForFunction(el => Number(getComputedStyle(el).opacity) < .05, await tile.locator('.playback').elementHandle(), { timeout: 5000 });
+      await revealPlayback();
+      await page.waitForFunction(el => {
+        const style = getComputedStyle(el);
+        return Number(style.opacity) < .05 && style.pointerEvents === 'none' &&
+          getComputedStyle(el.querySelector('button')).pointerEvents === 'none';
+      }, await playback.elementHandle(), { timeout: 5000 });
+      await revealPlayback();
     }
     await full(false);
     assert.equal(await same(tile, original), true);

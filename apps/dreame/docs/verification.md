@@ -133,3 +133,36 @@
 - בחירת נקודה מציירת סמן בלבד; יש אישור שליחה נפרד. בדקו בהשגחה קרובה נקודה סמוכה ושטח פנוי. יש לבדוק בפועל שאין ניקוי, שאין חריגה מאזורי הגבלה, שמיקום הסמן תואם למיקום בעולם, ושפקודת Stop אכן עוצרת את השואב. אין להסיק זאת מקוד תוצאה 0 בלבד.
 - לפני שידור נוצר interlock נפרד ומתמשך ב־command-receipts/navigation-interlocks. גם לאחר ניתוק/אתחול לא ניתן להפעיל נהיגה או פקודות תנועה מתחרות עד לעצירה מאומתת. קבלת הפקודה אינה הוכחת הגעה. לחצו Stop גם בסיום הגעה; השחרור דורש ACK ל־STOP ושתי קריאות מנוחה מלאות. במקרה של עצירה לא ודאית יש להשתמש בתהליך אימות העמדה הקיים לאחר עצירה פיזית ואתחול השואב.
 - בדיקת כשל: עצרו במהלך נסיעה, נתקו את הדפדפן, אתחלו את המנוע, וודאו שהחסימה נשמרת; בדקו גם דחיית מפה מיושנת, אזור אסור ויחידה לא מורשית. אין לאפשר כברירת מחדל לפני השלמת בדיקות החומרה והבנייה.
+
+### הפעלת שני הניסויים בהתקנת HomeHub ב-Windows
+
+אחרי בנייה והתקנת הגרסה המתוקנת, פתחו PowerShell בתיקיית HomeHub שבה נמצא `Start.cmd` (אם מדיניות ההפעלה חוסמת טעינת סקריפטים, פתחו חלון ייעודי באמצעות `powershell.exe -NoProfile -ExecutionPolicy Bypass`, כפי שעושים קובצי ה-CMD של HomeHub), כאשר Dreame מחובר ובמנוחה. הפקודות קוראות את מזהה היחידה בלבד, עוצרות את כל תהליכי HomeHub בצורה מסודרת ומפעילות מחדש עם הרשאה זמנית ליחידה זו. אין צורך לשנות את קובצי ההתקנה או להגדיר משתנים קבועים ב-Windows.
+
+```powershell
+. .\scripts\Common.ps1
+$id = (Invoke-RestMethod 'http://127.0.0.1:38731/api/v1/session').snapshot.device.id
+if (-not ($id -as [guid])) { throw 'No selected Dreame device UUID' }
+StopExistingHomeHub $Platform
+$env:DREAME_MANUAL_REVERSE_TRIAL = $id
+$env:DREAME_GO_TO_POINT_TRIAL = $id
+.\Start.cmd
+```
+
+אם כפתורי הניסוי נשארים מושבתים, בדקו שהיחידה מחוברת, שהדגם והקושחה תואמים בדיוק ושלא הוגדרה חסימה ב-`DREAME_MANUAL_DRIVE_TRIAL`. אפשר לאמת את ההרשאות באמצעות קריאה מקומית בלבד (לאחר חזרת המנוע):
+
+```powershell
+Invoke-RestMethod 'http://127.0.0.1:38731/api/v1/session' -SessionVariable dreameSession | Out-Null
+Invoke-RestMethod 'http://127.0.0.1:38731/api/v1/drive' -WebSession $dreameSession
+```
+
+`reverseAvailable` ו-`goToAvailable` צריכים להיות `True`. לפני תנועה ודאו שהשואב מחוץ לעמדה, בשטח פנוי ובהשגחה. בדקו רוורס בלחיצה קצרה; שחררו ובדקו עצירה לפני שליחת יעד סמוך. לחצו עצור גם לאחר הגעה ליעד. אל תפעילו את שתי הפעולות במקביל. אם ההתנהגות אינה צפויה, עצרו פיזית ואל תמשיכו בניסוי.
+
+בסיום, לאחר עצירה מאומתת, באותו PowerShell:
+
+```powershell
+StopExistingHomeHub $Platform
+Remove-Item Env:DREAME_MANUAL_REVERSE_TRIAL, Env:DREAME_GO_TO_POINT_TRIAL -ErrorAction SilentlyContinue
+.\Start.cmd
+```
+
+אם משתנים אלה הוגדרו בעבר באופן קבוע ב-Windows, יש להסיר גם את ההגדרות הקבועות. סגירת חלון PowerShell לבדה אינה מבטלת את ההרשאות בתהליך המנוע שכבר פועל.

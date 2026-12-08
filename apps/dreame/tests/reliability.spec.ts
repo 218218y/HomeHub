@@ -351,6 +351,11 @@ test('native point trial selects on the active map and waits for explicit send a
     }, [x, y]);
     await page.mouse.click(screen.x, screen.y);
   }
+  // Inside the map bounds, but outside every room polygon.
+  await pick(200, 40);
+  await expect(dialog.locator('.drive-target-marker')).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Send to point' })).toHaveCount(0);
+  expect(commands).toEqual([]);
   await pick(150, 125);
   await expect(dialog.getByRole('button', { name: 'Send to point' })).toHaveCount(0);
   await pick(277, 224);

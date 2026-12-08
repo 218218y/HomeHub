@@ -197,9 +197,10 @@
 .camera-card[data-state="error"] .playback { bottom: 50%; transform: translate(-50%, 50%); }
 .play-control { --tile-key: clamp(36px, 11cqw, 54px); }
 /* Opacity keeps controls keyboard-focusable. Hidden controls never intercept
-   the pointer; focus, an open picker and an ongoing button press hold them open. */
+   the pointer; focus, an open picker and an ongoing button press hold them open.
+   The live-state guard must not outrank the activity rules below. */
 .tile-screen > :is(.tile-controls, .tile-quality, .zoom-reset),
-.camera-card[data-state="live"] .tile-screen > .playback {
+:where(.camera-card[data-state="live"]) .tile-screen > .playback {
   opacity: 0; pointer-events: none; transition: opacity .16s ease;
 }
 .tile-screen > :is(.tile-controls, .tile-quality, .playback) :is(button, input) { pointer-events: none; }
