@@ -5,10 +5,8 @@ $ErrorActionPreference = 'Stop'
 $homeHubWebAccess = Open-HomeHubWebAccess (Split-Path -Parent $PSScriptRoot)
 try {
 $root = Split-Path -Parent $PSScriptRoot
-if (!(Test-Path -LiteralPath "$root/node_modules/vite/package.json")) {
-    & npm.cmd --prefix $root ci --ignore-scripts --no-audit --no-fund
-    if ($LASTEXITCODE) { throw 'Could not restore the pinned frontend tools.' }
-}
+. "$PSScriptRoot/Build-Dependencies.ps1"
+Restore-HomeHubNpm $root
 & node.exe "$root/node_modules/typescript/bin/tsc" --project "$root/apps/$Component/web/tsconfig.json"
 if ($LASTEXITCODE) { throw "$Component TypeScript check failed." }
 & node.exe "$PSScriptRoot/build-device-web.mjs" $Component $OutputDirectory

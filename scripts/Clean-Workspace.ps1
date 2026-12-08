@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Apply, [ValidateRange(0, 8760)][int]$StaleHours = 24)
+param([switch]$Apply, [switch]$BuildCache, [ValidateRange(0, 8760)][int]$StaleHours = 24)
 
 . "$PSScriptRoot/Common.ps1"
 . "$PSScriptRoot/WorkspaceStorage.ps1"
@@ -15,3 +15,12 @@ try {
     Clear-WorkspaceBuildStages '^\.(?:build-[a-z]+-[a-f0-9]{32}|distribution-[a-f0-9]{8})$' $cutoff -Apply:$Apply
 } finally { if ($lock) { $lock.Dispose() } }
 Clear-WorkspaceTestArtifacts $cutoff -Apply:$Apply
+
+if ($BuildCache) {
+    . "$PSScriptRoot/WorkspaceWebAccess.ps1"
+    $homeHubWebAccess = Open-HomeHubWebAccess $RootDirectory
+    try {
+        $cache = Get-Item -LiteralPath "$RootDirectory/artifacts/build-cache/dreame" -Force -ErrorAction SilentlyContinue
+        if ($cache) { Remove-WorkspaceEntry $cache -Apply:$Apply }
+    } finally { if ($homeHubWebAccess) { $homeHubWebAccess.Dispose() } }
+}

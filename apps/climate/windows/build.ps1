@@ -6,6 +6,7 @@ $homeHubWebAccess = Open-HomeHubWebAccess ([IO.Path]::GetFullPath("$PSScriptRoot
 try {
 $project = Split-Path -Parent $PSScriptRoot
 . "$project/../../shared/powershell/InstallLocalHome.ps1"
+. "$project/../../scripts/Build-Dependencies.ps1"
 $release = Join-Path $project 'dist/release'
 $work = Join-Path $project 'build'
 $buildLock = [Threading.Mutex]::new($false, 'Local\TadiranClimateBuild')
@@ -35,8 +36,7 @@ try {
     }
     $version = & $python -c 'from backend.app import VERSION; print(VERSION)'
     CheckExit
-    & npm.cmd ci --prefer-offline --no-audit --no-fund
-    CheckExit
+    Restore-HomeHubNpm $project
     & npm.cmd run build
     CheckExit
     $freeze = @(

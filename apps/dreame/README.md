@@ -44,6 +44,8 @@ npx.cmd playwright install chromium
 pwsh -File scripts/test.ps1
 ```
 
+בנייה ובדיקות משתמשות במטמון Cargo משותף בפרופיל Release. הבדיקות אינן נעקפות. במידת הצורך ניתן לבצע בנייה קרה באמצעות משתנה הסביבה `HOMEHUB_FRESH_BUILD=1` (ראו מדריך התפעול של HomeHub).
+
 `npm run dev` מפעיל את ממשק הפיתוח עם מצב ההדגמה. התחברות לשואב מתבצעת דרך הבנייה שמוגשת מ־DreameBridge. ההגדרות האופציונליות מופיעות ב־[config.example.env](config.example.env).
 
 ראו את [החלטות הארכיטקטורה](docs/architecture.md), [תיעוד ה־API](docs/api.md), [תוצאות הבדיקות וטבלת האימות מול החומרה](docs/verification.md) ו[דוח מחקר המצלמה](docs/camera-research.md).

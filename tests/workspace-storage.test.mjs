@@ -23,7 +23,7 @@ test('workspace cleanup retains referenced packages and verified distributions',
     await fs.mkdir(dirname(path), { recursive: true });
     await fs.writeFile(path, value);
   }
-  for (const name of ['Build', 'Clean-Workspace', 'Common', 'WorkspaceStorage']) {
+  for (const name of ['Build', 'Clean-Workspace', 'Common', 'WorkspaceStorage', 'WorkspaceWebAccess']) {
     await file(join(workspace, 'scripts', name + '.ps1'), await fs.readFile(new URL(`../scripts/${name}.ps1`, import.meta.url)));
   }
   await file(join(workspace, 'config', 'apps.json'), '{"apps":{"hub":{}}}');
@@ -70,6 +70,9 @@ test('workspace cleanup retains referenced packages and verified distributions',
   await fs.utimes(oldRun, old, old);
   await fs.utimes(configuredRun, old, old);
 
+  const cargoCache = join(artifacts, 'build-cache', 'dreame', 'fixture', 'cargo-target', 'sentinel');
+  await file(cargoCache, 'retain compiled dependency');
+
   const cleanup = (...args) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
     '-File', join(workspace, 'scripts', 'Clean-Workspace.ps1'), ...args], { env, windowsHide: true });
   assert.match((await cleanup()).stdout, /Would remove/);
@@ -82,5 +85,10 @@ test('workspace cleanup retains referenced packages and verified distributions',
   }
   for (const path of [signed, clean, current, newRun, unknown, protectedFile, configuredData, join(linkedPath, 'release.json'),
     join(artifacts, 'hub-' + latest + '.zip'),
-    ...[latest, active, previous].map(id => join(artifacts, 'hub-' + id, 'release.json'))]) await fs.access(path);
+    ...[latest, active, previous].map(id => join(artifacts, 'hub-' + id, 'release.json')), cargoCache]) await fs.access(path);
+  assert.match((await cleanup('-BuildCache')).stdout, /Would remove/);
+  await fs.access(cargoCache);
+  await cleanup('-BuildCache', '-Apply');
+  await assert.rejects(fs.access(cargoCache), { code: 'ENOENT' });
+  await fs.access(protectedFile);
 });

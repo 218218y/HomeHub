@@ -152,7 +152,7 @@ try {
         $moduleVersion = & go list -mod=readonly -m -f '{{.Version}}' github.com/AlexxIT/go2rtc
         if ($LASTEXITCODE -ne 0 -or $moduleVersion -cne ('v' + $pin.go2rtc)) { throw 'Camera Device go2rtc library does not match the source pin.' }
         $testFlags = @(if ($Race) { '-race' })
-        & go test @testFlags -mod=readonly ./cmd/... ./internal/...
+        & go test @testFlags -mod=readonly -trimpath -buildvcs=false -count=1 ./cmd/... ./internal/...
         if ($LASTEXITCODE -ne 0) { throw 'Camera device tool tests failed.' }
         if ($TestOnly) { return }
         & go build -mod=readonly -trimpath -buildvcs=false -o 'camera-device.exe' ./cmd/camera-hub

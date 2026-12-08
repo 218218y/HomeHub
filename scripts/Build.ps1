@@ -47,6 +47,7 @@ foreach ($id in $components) {
     $mutex = [Threading.Mutex]::new($false, "Local\HomeHub-build-$id")
     $locked = $false
     $stage = $null
+    $componentTimer = [Diagnostics.Stopwatch]::StartNew()
     try {
         try { $locked = $mutex.WaitOne(0) }
         catch [Threading.AbandonedMutexException] { $locked = $true }
@@ -94,15 +95,13 @@ foreach ($id in $components) {
                 Set-Content -LiteralPath (Join-Path $bundle 'node-version.txt') -Value $nodeVersion -Encoding ASCII
             }
             'hub' {
-                & "$PSScriptRoot/Test.ps1" -Component hub -NodeBinary $NodeBinary
                 Copy-Item -LiteralPath "$root/hub/server.mjs","$root/platform/rpc.mts" -Destination $bundle
                 $frontend = New-Item -ItemType Directory -Path "$bundle/frontend"
                 Get-ChildItem -LiteralPath "$root/hub/frontend" -File |
                     Where-Object { $_.Extension -in '.html','.css' -or $_.Name -eq 'camera-browser-state.js' } |
                     Copy-Item -Destination $frontend.FullName
                 Copy-Item -LiteralPath "$root/shared/ui/homehub.webmanifest","$root/shared/ui/homehub-192.png","$root/shared/ui/homehub-512.png" -Destination $frontend.FullName
-                & $NodeBinary "$root/hub/build.mjs" $frontend.FullName
-                CheckExit 'Hub frontend bundle'
+                & "$PSScriptRoot/Test.ps1" -Component hub -NodeBinary $NodeBinary -HubOutputDirectory $frontend.FullName
                 Copy-Item -LiteralPath "$root/shared/node/managed-http.mjs" -Destination $bundle
                 Copy-Item -LiteralPath "$root/config/apps.json" -Destination $bundle
                 Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/theme.js","$root/shared/ui/icons.svg","$root/shared/ui/favicon.svg","$root/shared/ui/presentation.css","$root/shared/ui/presentation.js","$root/shared/ui/floating-notice.css" -Destination "$bundle/frontend"
@@ -140,7 +139,7 @@ foreach ($id in $components) {
                 Copy-Item -LiteralPath "$root/shared/licenses/go2rtc-LICENSE.txt","$root/shared/licenses/XiaomiViewer-LICENSE.txt" -Destination $bundle
             }
             'dreame' {
-                & "$source/scripts/build.ps1" -RunTests -BuildWorkDirectory "$stage/cargo-target"
+                & "$source/scripts/build.ps1" -RunTests
                 $bridge = Join-Path $source 'target/release/DreameBridge.exe'
                 $version = & $bridge --version
                 CheckExit 'Dreame version'
@@ -205,6 +204,7 @@ foreach ($id in $components) {
             catch { Write-Warning "Could not prune $id packages. $($_.Exception.Message)" }
         } finally { if ($lock) { $lock.Dispose() } }
         Write-Output "Built $id $version at $archive"
+        Write-Host "[$id] Build and verification completed in $($componentTimer.Elapsed.ToString('hh\:mm\:ss'))."
     } finally {
         if ($stage -and (Test-Path -LiteralPath $stage -PathType Container)) {
             try { Remove-WorkspaceEntry (Get-Item -LiteralPath $stage -Force) -Apply | Out-Null }

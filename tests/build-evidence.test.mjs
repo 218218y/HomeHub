@@ -221,7 +221,7 @@ test('Windows build plans reject incompatible camera reports and use invariant U
           report: { format: 2, suite: 'camera', sha256: createHash('sha256').update(report).digest('hex') } } });
       const { stdout } = await run(shell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-File', join(folder, 'probe.ps1')], {
         windowsHide: true, cwd: folder,
-        env: { ...process.env, HOMEHUB_TEST_CULTURE: culture, HOMEHUB_TEST_NODE: process.execPath,
+        env: { ...process.env, HOMEHUB_TEST_CULTURE: culture, HOMEHUB_TEST_NODE: process.execPath, HOMEHUB_FRESH_BUILD: '0',
           HOMEHUB_DATA: join(folder, 'user-data'), HOMEHUB_INSTALL: join(folder, 'installed') },
       });
       const plan = JSON.parse(stdout.split(/\r?\n/).find(line => line.startsWith('{"commit":')));
@@ -266,4 +266,79 @@ test('Go license paths retain Unicode in Windows PowerShell with a legacy consol
       HOMEHUB_TEST_GO_HELPER: fileURLToPath(new URL('../apps/camera/build/Get-GoModuleDirectory.ps1', import.meta.url)),
       HOMEHUB_TEST_GO_MODULE: module },
   });
+});
+
+test('npm build cache rejects changed package bytes, locks and missing native dependencies', async t => {
+  const directory = await testWorkspace(t, 'npm-build-cache');
+  const modules = join(directory, 'node_modules');
+  const packagePath = join(modules, 'example');
+  const nativePath = join(modules, 'native-example');
+  const checker = fileURLToPath(new URL('../scripts/dev/dependencies.mjs', import.meta.url));
+  const run = promisify(execFile);
+  const check = async (...args) => (await run(process.execPath, [checker, directory, ...args])).stdout.trim();
+  await mkdir(packagePath, { recursive: true });
+  await mkdir(nativePath);
+  const entry = { version: '1.0.0', resolved: 'https://example.invalid/example.tgz', integrity: 'sha512-example' };
+  const native = { ...entry, optional: true, os: [process.platform], cpu: [process.arch] };
+  const packages = { 'node_modules/example': entry, 'node_modules/native-example': native };
+  const lock = { lockfileVersion: 3, packages: { '': {}, ...packages,
+    'node_modules/foreign-example': { ...entry, optional: true, os: ['never-this-platform'] } } };
+  const manifestPath = join(directory, 'package.json');
+  const lockPath = join(directory, 'package-lock.json');
+  const installedPath = join(modules, '.package-lock.json');
+  await writeFile(manifestPath, JSON.stringify({ name: 'fixture', dependencies: { example: '1.0.0' } }));
+  await writeFile(lockPath, JSON.stringify(lock));
+  await writeFile(installedPath, JSON.stringify({ packages }));
+  await writeFile(join(packagePath, 'package.json'), JSON.stringify({ version: entry.version }));
+  await writeFile(join(nativePath, 'package.json'), JSON.stringify({ version: native.version }));
+  const source = join(packagePath, 'index.js');
+  await writeFile(source, 'export default 1');
+  assert.equal(await check(), '');
+  await check('--stamp');
+  const receipt = await check();
+  assert.match(receipt, /^[a-f0-9]{64}$/);
+  await mkdir(join(modules, '.vite'));
+  await writeFile(join(modules, '.vite', 'generated.js'), 'generated');
+  assert.equal(await check(), receipt);
+  await writeFile(source, 'export default 2');
+  assert.equal(await check(), '');
+  await writeFile(source, 'export default 1');
+  assert.equal(await check(), receipt);
+  await writeFile(lockPath, JSON.stringify(lock) + '\n');
+  assert.equal(await check(), '');
+  await writeFile(lockPath, JSON.stringify(lock));
+  await writeFile(installedPath, JSON.stringify({ packages: { 'node_modules/example': entry } }));
+  assert.equal(await check(), '');
+  await assert.rejects(check('--stamp'), /do not match the npm lockfile/);
+  await writeFile(installedPath, JSON.stringify({ packages }));
+  await unlink(join(nativePath, 'package.json'));
+  assert.equal(await check(), '');
+});
+
+test('Windows Cargo cache namespaces are stable, isolated by toolchain and reject junctions', {
+  skip: process.platform !== 'win32', timeout: 30000,
+}, async t => {
+  const directory = await testWorkspace(t, 'cargo-cache');
+  const helper = fileURLToPath(new URL('../scripts/Build-Cache.ps1', import.meta.url));
+  const script = join(directory, 'probe.ps1');
+  await writeFile(script, [
+    'param([string]$Helper, [string]$Workspace, [string]$Identity)',
+    '$ErrorActionPreference = "Stop"',
+    '. $Helper',
+    'Get-HomeHubDreameCargoCache $Workspace $Identity',
+  ].join('\n'));
+  const run = promisify(execFile);
+  const cache = async identity => (await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+    '-File', script, '-Helper', helper, '-Workspace', directory, '-Identity', identity], { windowsHide: true })).stdout.trim();
+  const first = await cache('toolchain A');
+  assert.equal(await cache('toolchain A'), first);
+  const second = await cache('toolchain B');
+  assert.notEqual(first, second);
+  assert.equal(join(first, '..', '..', '..', '..'), join(directory, 'artifacts'));
+  const fs = await import('node:fs/promises');
+  await fs.rm(first, { recursive: true });
+  const outside = join(directory, 'other');
+  await mkdir(outside);
+  await fs.symlink(outside, first, 'junction');
+  await assert.rejects(cache('toolchain A'), /Refusing linked or invalid Cargo cache/);
 });

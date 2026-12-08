@@ -33,6 +33,10 @@ function CompareSource([string]$Revision) {
             $null = $selected.Add('platform')
         }
         '^(hub/|platform/rpc\.m[tj]s$|shared/(ui|node)/)' { $null = $selected.Add('hub') }
+        '^scripts/(Build-Dependencies\.ps1|dev/dependencies\.mjs)$' {
+            foreach ($id in $order) { $null = $selected.Add($id) }
+        }
+        '^scripts/Build-Cache\.ps1$' { $null = $selected.Add('dreame') }
         '^scripts/render-web\.mjs$' { $null = $selected.Add('hub'); $null = $selected.Add('camera') }
         '^(shared/(ui|node)/|config/apps\.json$|shared/licenses/(go2rtc|XiaomiViewer)-)' { $null = $selected.Add('camera') }
         '^shared/python/local_home/' {

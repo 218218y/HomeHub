@@ -9,12 +9,13 @@ if (!$cargo) { $cargo = Join-Path $profileDir '.cargo/bin/cargo.exe' }
 if (!(Test-Path -LiteralPath $cargo -PathType Leaf)) { throw 'Install the Rust MSVC toolchain with rustup.' }
 $originalEnvironment = [Environment]::GetEnvironmentVariables('Process')
 $target = 'x86_64-pc-windows-msvc'
-$work = if ($BuildWorkDirectory) { [IO.Path]::GetFullPath($BuildWorkDirectory) }
+$workspace = [IO.Path]::GetFullPath("$PSScriptRoot/../../..")
+. "$workspace/scripts/Build-Dependencies.ps1"
+. "$workspace/scripts/Build-Cache.ps1"
 Push-Location (Split-Path $PSScriptRoot)
 try {
     if (!$env:npm_config_cache) { $env:npm_config_cache = Join-Path $env:TEMP 'HomeHub-npm' }
-    npm.cmd ci --no-fund
-    if ($LASTEXITCODE) { throw 'npm ci failed' }
+    Restore-HomeHubNpm (Get-Location).Path
     npm.cmd run build
     if ($LASTEXITCODE) { throw 'Web build failed' }
     $vcLink = Get-Command link.exe -ErrorAction SilentlyContinue
@@ -28,19 +29,39 @@ try {
             [Environment]::SetEnvironmentVariable($name, $originalEnvironment[$name], 'Process')
         }
     }
-    if ($work) {
-        $env:CARGO_TARGET_DIR = $work
-        $env:CARGO_INCREMENTAL = '0'
-        $env:CARGO_PROFILE_TEST_DEBUG = '0'
+    # Keep Cargo's own fingerprints and dependency outputs outside the disposable
+    # package stage. A new compiler/SDK identity gets a separate cache namespace.
+    $rustVersion = & $cargo --version
+    if ($LASTEXITCODE) { throw 'Could not identify Cargo.' }
+    $link = Get-Command link.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
+    $rustc = Join-Path (Split-Path -Parent $cargo) 'rustc.exe'
+    $compilerVersion = & $rustc -vV
+    if ($LASTEXITCODE) { throw 'Could not identify the Rust toolchain.' }
+    $toolchain = @($rustVersion, ($compilerVersion -join "`n"), $link.Source,
+        (Get-Item -LiteralPath $link.Source).VersionInfo.FileVersion,
+        $env:VCToolsInstallDir, $env:WindowsSdkDir, $env:WindowsSDKVersion, $env:LIB, $env:INCLUDE)
+    $work = if ($BuildWorkDirectory) { [IO.Path]::GetFullPath($BuildWorkDirectory) }
+        else { Get-HomeHubDreameCargoCache $workspace ($toolchain -join "`n") }
+    $env:CARGO_TARGET_DIR = $work
+    # Cargo owns invalidation. Keep release optimization unchanged; only local
+    # crate incremental data may be retained, not test results or package seals.
+    $env:CARGO_INCREMENTAL = if ($env:CI -or $env:HOMEHUB_FRESH_BUILD -eq '1') { '0' } else { '1' }
+    if ($env:HOMEHUB_FRESH_BUILD -eq '1') {
+        if ($BuildWorkDirectory) { throw 'A fresh build requires the managed Cargo cache, not a custom work directory.' }
+        & $cargo clean --target-dir $work
+        if ($LASTEXITCODE) { throw 'Could not clean the Dreame Cargo cache.' }
     }
+    Write-Host "[dreame] Cargo target: $work (release profile)"
+
     if ($RunTests -or $TestOnly) {
         if (!$env:DREAME_TEST_BROWSER) {
             $edge = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft/Edge/Application/msedge.exe'
             if (Test-Path -LiteralPath $edge) { $env:DREAME_TEST_BROWSER = $edge }
         }
+        $env:HOMEHUB_DREAME_ISOLATED_TEST = '1'
         npm.cmd test
         if ($LASTEXITCODE) { throw 'Dreame browser tests failed.' }
-        & $cargo test --locked --target $target
+        & $cargo test --release --locked --target $target
         if ($LASTEXITCODE) { throw 'Dreame Rust tests failed.' }
         if ($TestOnly) { return }
     }
@@ -54,7 +75,10 @@ try {
     }
     $standalone = Join-Path (Get-Location) 'target/release'
     New-Item -ItemType Directory -Path $standalone -Force | Out-Null
-    Copy-Item -LiteralPath $engine -Destination $standalone -Force
+    $destination = Join-Path $standalone 'DreameBridge.exe'
+    if ([IO.Path]::GetFullPath($engine) -ne [IO.Path]::GetFullPath($destination)) {
+        Copy-Item -LiteralPath $engine -Destination $destination -Force
+    }
     if ($Package) { & (Join-Path $PSScriptRoot 'package.ps1') }
 } finally {
     foreach ($name in [Environment]::GetEnvironmentVariables('Process').Keys) {

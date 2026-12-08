@@ -28,17 +28,7 @@ $plan = if (!$profileCommand) {
     $output | ConvertFrom-Json
 }
 
-function Restore-DevDependencies([string]$Directory) {
-    $hash = & $node @nodeFlags "$PSScriptRoot/dev/dependencies.mjs" $Directory
-    if ($LASTEXITCODE) { throw "Cannot check DEV dependencies: $Directory" }
-    if ($hash) { return }
-    Write-Host "Restoring locked DEV dependencies: $Directory"
-    & npm.cmd --prefix $Directory ci --ignore-scripts --no-audit --no-fund
-    if ($LASTEXITCODE) { throw "npm ci failed: $Directory" }
-    & $node @nodeFlags "$PSScriptRoot/dev/dependencies.mjs" $Directory --stamp
-    if ($LASTEXITCODE) { throw "Cannot verify installed DEV dependencies: $Directory" }
-}
-
+. "$PSScriptRoot/Build-Dependencies.ps1"
 function Restore-LightingSandbox {
     $python = (Get-Command python.exe -CommandType Application -TotalCount 1 -ErrorAction Stop).Source
     $pythonVersion = & $python -I -c 'import platform; print(platform.python_version())'
@@ -66,7 +56,7 @@ function Restore-LightingSandbox {
 . "$PSScriptRoot/WorkspaceWebAccess.ps1"
 $homeHubWebAccess = Open-HomeHubWebAccess $root
 try {
-    foreach ($directory in $plan.packages) { Restore-DevDependencies $directory }
+    foreach ($directory in $plan.packages) { Restore-HomeHubNpm $directory }
     if ($sandbox -or $profileCommand -or $plan.mode -eq 'sandbox') { Restore-LightingSandbox }
     if ($verify) {
         & $node @nodeFlags --test --test-concurrency=1 (Join-Path $PSScriptRoot 'dev/server.test.mjs') (Join-Path $PSScriptRoot 'dev/manager.test.mjs')

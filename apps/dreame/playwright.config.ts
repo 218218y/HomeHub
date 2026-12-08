@@ -9,6 +9,6 @@ export default defineConfig({
   webServer: {
     command: 'npm run dev -- --port 4173',
     url: 'http://127.0.0.1:4173',
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: !process.env.CI && process.env.HOMEHUB_DREAME_ISOLATED_TEST !== '1',
   },
 });

@@ -3,6 +3,7 @@ param(
     [string]$Component = 'all',
     [string]$Distribution,
     [string]$ReportPath,
+    [string]$HubOutputDirectory,
     [string]$NodeBinary = (Get-Command node.exe).Source
 )
 $ErrorActionPreference = 'Stop'
@@ -12,10 +13,12 @@ try {
 . "$PSScriptRoot/Common.ps1"
 . "$PSScriptRoot/WorkspaceStorage.ps1"
 . "$PSScriptRoot/Test-Evidence.ps1"
+. "$PSScriptRoot/Build-Dependencies.ps1"
 $root = Split-Path -Parent $PSScriptRoot
 $registry = ReadHomeHubRegistry
 $known = @('platform') + @($registry.apps.PSObject.Properties.Name)
 if ($Component -notin (@('all','lifecycle') + $known)) { throw "Unknown test component $Component." }
+if ($HubOutputDirectory -and $Component -ne 'hub') { throw 'HubOutputDirectory requires -Component hub.' }
 $targets = if ($Component -eq 'all') { $known } else { @($Component.ToLowerInvariant()) }
 if ($ReportPath -and $Component -notin 'platform','camera','lifecycle') { throw 'Select one supported Node test suite for a report.' }
 $nodeReport = @(if ($ReportPath) { Get-HomeHubTestReporter $ReportPath })
@@ -29,29 +32,18 @@ foreach ($id in $targets) {
                 if ($LASTEXITCODE) { throw "Syntax check failed for $($file.Name)." }
             }
             if ($id -eq 'hub') {
-                if (!(Test-Path -LiteralPath "$root/node_modules/vite/package.json")) {
-                    & npm.cmd --prefix $root ci --ignore-scripts --no-audit --no-fund
-                    if ($LASTEXITCODE) { throw 'Could not restore the pinned Hub frontend tools.' }
-                }
+                Restore-HomeHubNpm $root
                 & $NodeBinary "$root/node_modules/typescript/bin/tsc" --project "$root/hub/tsconfig.json"
                 if ($LASTEXITCODE) { throw 'Hub strict type check failed.' }
-                & $NodeBinary "$root/hub/build.mjs" --check
+                $hubDestination = if ($HubOutputDirectory) { (Resolve-Path -LiteralPath $HubOutputDirectory).Path } else { '--check' }
+                & $NodeBinary "$root/hub/build.mjs" $hubDestination
                 if ($LASTEXITCODE) { throw 'Hub frontend build check failed.' }
                 & $NodeBinary --test "$root/tests/hub-contracts.test.mjs" "$root/tests/presentation-theme.test.mjs" "$root/tests/presentation-assets.test.mjs"
                 if ($LASTEXITCODE) { throw 'Hub system contracts failed.' }
             }
             if ($id -eq 'platform') {
-                $tools = Get-Content -LiteralPath "$root/package.json" -Raw | ConvertFrom-Json
+                Restore-HomeHubNpm $root
                 $compiler = Join-Path $root 'node_modules/typescript/bin/tsc'
-                $installedCompiler = Join-Path $root 'node_modules/typescript/package.json'
-                $installedTypes = Join-Path $root 'node_modules/@types/node/package.json'
-                $currentCompiler = if (Test-Path -LiteralPath $installedCompiler) { (Get-Content -LiteralPath $installedCompiler -Raw | ConvertFrom-Json).version }
-                $currentTypes = if (Test-Path -LiteralPath $installedTypes) { (Get-Content -LiteralPath $installedTypes -Raw | ConvertFrom-Json).version }
-                if (!(Test-Path -LiteralPath $compiler -PathType Leaf) -or $currentCompiler -ne $tools.devDependencies.typescript -or
-                    $currentTypes -ne $tools.devDependencies.'@types/node') {
-                    & npm.cmd --prefix $root ci --ignore-scripts --no-audit --no-fund
-                    if ($LASTEXITCODE) { throw 'Could not restore the pinned Platform type checker.' }
-                }
                 & $NodeBinary $compiler --project "$root/tsconfig.platform.json"
                 if ($LASTEXITCODE) { throw 'Platform strict type check failed.' }
                 $testFiles = @("$root/tests/gateway.test.mjs", "$root/tests/maintenance.test.mjs",
@@ -79,12 +71,7 @@ foreach ($id in $targets) {
             }
         }
         'dreame' {
-            $scratch = Join-Path "$root/.test-state" ('dreame-' + [guid]::NewGuid().ToString('N'))
-            try { & "$source/scripts/build.ps1" -TestOnly -BuildWorkDirectory $scratch }
-            finally {
-                $item = Get-Item -LiteralPath $scratch -Force -ErrorAction SilentlyContinue
-                if ($item) { Remove-WorkspaceEntry $item -Apply | Out-Null }
-            }
+            & "$source/scripts/build.ps1" -TestOnly
         }
         { $registry.apps.$id.adapter -eq 'python' } {
             if ($registry.apps.$id.build.script -cnotmatch '^(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.ps1$') { throw "Invalid test script for $id." }
