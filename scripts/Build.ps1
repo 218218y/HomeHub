@@ -155,7 +155,8 @@ foreach ($id in $components) {
                 }
                 $builder = Join-Path $source $spec.script
                 & $builder -BundleDirectory $freeze -RunTests
-                $python = Join-Path $source '.venv/Scripts/python.exe'
+                . "$root/shared/powershell/InstallLocalHome.ps1"
+                $python = Get-HomeHubBuildPython $source
                 Push-Location $source
                 try {
                     $version = & $python -c "from $($spec.versionModule) import VERSION; print(VERSION)"
@@ -165,7 +166,7 @@ foreach ($id in $components) {
                 Get-ChildItem -LiteralPath "$freeze/$entry" -Force | Copy-Item -Destination $bundle -Recurse
                 if ($id -eq 'switcher') {
                     New-Item -ItemType Directory -Path "$bundle/licenses" | Out-Null
-                    Get-ChildItem -Path "$source/.venv/Lib/site-packages" -Directory -Filter '*.dist-info' | ForEach-Object {
+                    Get-ChildItem -Path (Join-Path (Split-Path -Parent (Split-Path -Parent $python)) 'Lib/site-packages') -Directory -Filter '*.dist-info' | ForEach-Object {
                         $license = Join-Path $_.FullName 'licenses'
                         if (Test-Path -LiteralPath $license) {
                             Copy-Item -LiteralPath $license -Destination (Join-Path "$bundle/licenses" $_.Name) -Recurse

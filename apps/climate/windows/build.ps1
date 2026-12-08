@@ -29,9 +29,6 @@ try {
         }
     }
     $python = Get-HomeHubBuildPython $project
-    & $python -m pip install -r requirements.txt pyinstaller==6.22.3
-    CheckExit
-    Install-LocalHomePackage $python $work
     if ($RunTests -or $TestOnly) {
         Test-HomeHubPython $python $project
         if ($TestOnly) { return }
@@ -59,7 +56,7 @@ try {
     New-Item -ItemType Directory -Force -Path $licenses | Out-Null
     Copy-Item "$project/backend/ewpe/LICENSE" (Join-Path $licenses 'EWPE-Smart-MIT.txt')
     Copy-Item 'licenses/Heebo-OFL.txt','licenses/Lucide.txt','licenses/React-MIT.txt' -Destination $licenses
-    $sitePackages = Join-Path $project '.venv/Lib/site-packages'
+    $sitePackages = Join-Path (Split-Path -Parent (Split-Path -Parent $python)) 'Lib/site-packages'
     foreach ($meta in Get-ChildItem -Path $sitePackages -Directory -Filter '*.dist-info') {
         if (Test-Path (Join-Path $meta.FullName 'licenses')) {
             Copy-Item (Join-Path $meta.FullName 'licenses') -Destination (Join-Path $licenses $meta.BaseName) -Recurse

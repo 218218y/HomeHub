@@ -12,7 +12,7 @@ if (!$archive -and $LocalToolDirectory) {
 if (!$archive) {
     $archive = Join-Path $WorkDirectory "$name.7z"
     $url = "https://www.gyan.dev/ffmpeg/builds/packages/$name.7z"
-    & curl.exe --fail --location --silent --show-error --max-time 180 --output $archive $url
+    & curl.exe --fail --location --silent --show-error --connect-timeout 20 --max-time 180 --retry 3 --retry-max-time 180 --output $archive $url
     if ($LASTEXITCODE) { throw 'Could not download the pinned FFmpeg archive. Set HOMEHUB_FFPROBE_ARCHIVE to a verified local copy.' }
 }
 if ((FileDigest (Resolve-Path -LiteralPath $archive).ProviderPath) -ne $expected) { throw 'FFmpeg archive SHA256 verification failed.' }

@@ -25,9 +25,6 @@ try {
     }
 
     $python = Get-HomeHubBuildPython $root
-    & $python -m pip install -r (Join-Path $root 'requirements.txt') pyinstaller==6.22.3 pywin32==312
-    if ($LASTEXITCODE) { throw 'Could not install build dependencies.' }
-    Install-LocalHomePackage $python $work
     $web = Join-Path $work 'web'
     & "$root/../../scripts/Build-DeviceWeb.ps1" lighting $web
     if ($RunTests -or $TestOnly) {
@@ -47,7 +44,7 @@ try {
     Set-Content -LiteralPath (Join-Path $bundle 'release-version.txt') -Value $version -Encoding ASCII
     $licenses = Join-Path $bundle 'licenses'
     New-Item -ItemType Directory -Force -Path $licenses | Out-Null
-    foreach ($metadata in Get-ChildItem (Join-Path $root '.venv\Lib\site-packages') -Directory -Filter '*.dist-info') {
+    foreach ($metadata in Get-ChildItem (Join-Path (Split-Path -Parent (Split-Path -Parent $python)) 'Lib/site-packages') -Directory -Filter '*.dist-info') {
         $source = Join-Path $metadata.FullName 'licenses'
         if (Test-Path $source) { Copy-Item -LiteralPath $source -Destination (Join-Path $licenses $metadata.BaseName) -Recurse -Force }
     }

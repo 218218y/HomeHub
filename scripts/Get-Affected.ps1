@@ -38,7 +38,7 @@ function CompareSource([string]$Revision) {
         '^shared/python/local_home/' {
             foreach ($id in $pythonApps) { $null = $selected.Add($id) }
         }
-        '^shared/powershell/InstallLocalHome\.ps1$' {
+        '^(shared/powershell/InstallLocalHome\.ps1|scripts/(Prepare-PythonBuild|python_lock_contract)\.py)$' {
             foreach ($id in $pythonApps) { $null = $selected.Add($id) }
         }
         '^(scripts/(Build|Test)\.ps1|config/apps\.json)$' {

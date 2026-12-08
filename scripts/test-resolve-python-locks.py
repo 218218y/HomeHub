@@ -29,15 +29,16 @@ class LockTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 locks.lock_from_report(report)
 
-    def test_build_inputs_match_existing_build_and_test_scripts(self):
+    def test_build_scripts_use_the_shared_locked_environment(self):
         build_scripts = {"aircare": "Build.ps1", "climate": "windows/build.ps1", "lighting": "windows/Build.ps1", "switcher": "Build.ps1"}
-        import re
         for app, path in build_scripts.items():
             source = (locks.ROOT / "apps" / app / path).read_text(encoding="utf-8-sig")
-            self.assertEqual(set(re.findall(r"pyinstaller==[0-9.]+", source)), {arg for arg in locks.inputs_for(app) if arg.startswith("pyinstaller==")})
+            self.assertIn("Get-HomeHubBuildPython", source)
+            self.assertNotIn("pip install", source)
+            self.assertNotIn("Install-LocalHomePackage", source)
         helper = (locks.ROOT / "shared/powershell/InstallLocalHome.ps1").read_text(encoding="utf-8-sig")
-        self.assertEqual(set(re.findall(r"httpx==[0-9.]+", helper)), {arg for arg in locks.inputs_for("switcher") if arg.startswith("httpx==")})
-        self.assertIn("3.14.10", helper)
+        self.assertIn("Prepare-PythonBuild.py", helper)
+        self.assertNotIn("pip install", helper)
 
     def test_build_inputs_cover_four_apps_and_shared_scheduler(self):
         for app in locks.APPS:

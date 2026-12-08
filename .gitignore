@@ -4,6 +4,7 @@
 __pycache__/
 *.pyc
 .venv/
+.venv-build/
 node_modules/
 /apps/switcher/build/
 /apps/camera/.web/

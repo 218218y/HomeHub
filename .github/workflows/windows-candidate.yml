@@ -11,6 +11,13 @@ on:
       - 'apps/*/package.json'
       - 'apps/*/package-lock.json'
       - 'apps/*/requirements*.txt'
+      - 'apps/*/python-build.lock'
+      - 'scripts/Prepare-PythonBuild.py'
+      - 'scripts/python_lock_contract.py'
+      - 'scripts/Resolve-PythonLocks.py'
+      - 'scripts/test-resolve-python-locks.py'
+      - 'scripts/test-prepare-python-build.py'
+      - 'scripts/Provision-FFprobe.ps1'
       - 'apps/dreame/Cargo.toml'
       - 'apps/dreame/Cargo.lock'
       - 'apps/dreame/rust-toolchain.toml'
@@ -71,16 +78,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.14.10'
-      - name: Prepare Python environments from the tested interpreter
+      - name: Validate Python build locks before packaging
         run: |
-          $python = Join-Path $env:pythonLocation 'python.exe'
-          if ((& $python --version) -cne 'Python 3.14.10') { throw 'Unexpected Python build interpreter.' }
-          $registry = Get-Content -LiteralPath ./config/apps.json -Raw | ConvertFrom-Json
-          foreach ($component in $registry.apps.PSObject.Properties) {
-            if ($component.Value.adapter -ne 'python') { continue }
-            & $python -m venv "apps/$($component.Name)/.venv"
-            if ($LASTEXITCODE) { throw "Could not prepare the $($component.Name) build environment." }
-          }
+          python scripts/Prepare-PythonBuild.py --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Install the tested Rust toolchain
         run: |
           rustup toolchain install 1.100.1 --profile minimal --target x86_64-pc-windows-msvc

@@ -132,6 +132,8 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/test-resolve-python-locks.py 2>&1 | tee -a "$RUNNER_TEMP/homehub-streams.log"
+          python3 scripts/test-prepare-python-build.py 2>&1 | tee -a "$RUNNER_TEMP/homehub-streams.log"
+          python3 scripts/Prepare-PythonBuild.py --check 2>&1 | tee -a "$RUNNER_TEMP/homehub-streams.log"
       - name: Reconstruct the pinned Xiaomi bridge source
         if: matrix.node == '24.22.3'
         shell: bash
@@ -335,7 +337,7 @@ jobs:
         with:
           python-version: '3.14.10'
           cache: pip
-          cache-dependency-path: apps/${{ matrix.component }}/requirements.txt
+          cache-dependency-path: apps/${{ matrix.component }}/python-build.lock
       - uses: actions/setup-node@v4
         with:
           node-version: 24.22.3
@@ -348,7 +350,9 @@ jobs:
         env:
           PYTHONPATH: shared/python/local_home
         run: |
-          python -m unittest discover -s shared/python/local_home/tests *>&1 |
+          . ./shared/powershell/InstallLocalHome.ps1
+          $python = Get-HomeHubBuildPython apps/switcher
+          & $python -m unittest discover -s shared/python/local_home/tests *>&1 |
             Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-shared-python.log"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Python application regression
@@ -373,6 +377,8 @@ jobs:
           npm.cmd --prefix apps/dreame ci --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:PLAYWRIGHT_PATH = (Resolve-Path 'apps/dreame/node_modules/playwright/index.mjs').Path
+          . ./shared/powershell/InstallLocalHome.ps1
+          $env:HOMEHUB_BUILD_PYTHON = Get-HomeHubBuildPython "apps/$env:HOMEHUB_TEST_COMPONENT"
           $env:BROWSER_PATH = Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.exe'
           node --test "apps/$env:HOMEHUB_TEST_COMPONENT/tests/browser.test.mjs" | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-device-browser.log"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

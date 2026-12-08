@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { rename, writeFile } from 'node:fs/promises';
@@ -85,7 +85,8 @@ uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
 `;
   const base = 'http://127.0.0.1:' + port;
   async function start() {
-    const child = spawn(join(application, '.venv', 'Scripts', 'python.exe'), ['-c', bootstrap, String(port), folder], {
+    const python = process.env.HOMEHUB_BUILD_PYTHON || JSON.parse(execFileSync('python.exe', ['-E', '-s', join(application, '../../scripts/Prepare-PythonBuild.py'), 'aircare'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })).python;
+    const child = spawn(python, ['-c', bootstrap, String(port), folder], {
       cwd: application, env: { ...process.env, PYTHONPATH: join(application, 'tests') }, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
     });
     let errors = '';
