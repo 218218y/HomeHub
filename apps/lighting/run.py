@@ -13,7 +13,7 @@ from time import monotonic
 
 import uvicorn
 from local_home.backup import backup_database
-from local_home.navigation import home_redirect
+from local_home.navigation import home_redirect, shortcut_frame_ancestor
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from local_home.supervision import serve_managed, service_health
@@ -72,7 +72,7 @@ def create_app(port=PORT, data=None, *, preflight=False, web_directory=STATIC, c
             "Cache-Control": "no-store",
             "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
                                        f"connect-src 'self' ws://{host}; style-src-attr 'unsafe-inline'; "
-                                       "manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+                                       f"manifest-src 'self'; base-uri 'none'; frame-ancestors {shortcut_frame_ancestor(request)}; form-action 'self'",
             "Cross-Origin-Resource-Policy": "same-origin",
             "Referrer-Policy": "no-referrer",
             "X-Content-Type-Options": "nosniff",

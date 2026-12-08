@@ -1,3 +1,6 @@
+import { TemperatureStepper } from './Controls';
+import { HomeShortcutSettings, ShortcutCard } from '../../../shared/ui/react/HomeShortcuts.tsx';
+import { shortcutMode } from '../../../shared/ui/home-shortcuts.js';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { CalendarClock, CirclePower, Download, Fan, LayoutGrid, List, Moon, Plus, Power, Radar, Search, Settings2, Snowflake, Sun, Upload, Wind, Zap } from 'lucide-react';
 import { api, clock, decodeOverview, decodeResult, mount, status, type Action, type Device, type Diagnostic, type Display, type Group, type Overview, type Result, type Schedule } from './api';
@@ -44,6 +47,7 @@ function initialPage(): Page {
 }
 
 export function App() {
+  const shortcut = shortcutMode();
   const [snapshot, setSnapshot] = useState<Overview>();
   const [pendingDisplay, setPendingDisplay] = useState<Partial<Display>>();
   const latest = useRef<Overview>(empty);
@@ -261,6 +265,16 @@ export function App() {
     seenRuns.add(key);
     return ['unverified', 'clean_reverted', 'offline', 'missed', 'conflict', 'unknown', 'unsupported'].includes(entry.status);
   }).length;
+  if (shortcut) {
+    const device = data.devices.find(item => item.id === shortcut);
+    if (!device) return <ShortcutCard name="מזגן" state={snapshot ? 'המכשיר אינו זמין' : 'טוען…'} />;
+    const disabled = !connected || !device.online || pending.includes(device.id);
+    const power = device.state.power;
+    return <ShortcutCard name={device.name} state={!connected || !device.online ? 'לא זמין' : power === 1 ? 'פועל' : power === 0 ? 'כבוי' : 'מצב לא ידוע'} notice={failure || message}>
+      <button className="primary" disabled={disabled || !device.capabilities.includes('power') || (power !== 0 && power !== 1)} onClick={() => void command(device.id, { power: power === 1 ? 0 : 1 })}>{power === 1 ? 'כיבוי' : 'הפעלה'}</button>
+      <TemperatureStepper device={device} disabled={disabled} control={action => void command(device.id, action)} />
+    </ShortcutCard>;
+  }
   return <>
     <header className="topbar"><div className="shell top-inner">
       <div className="brand">
@@ -433,6 +447,7 @@ function Settings({ data, display, scan, scanning, edit, fail, restore, remove }
           const file = e.target.files?.[0]; e.target.value = ''; if (!file) return;
           try { restore(JSON.parse(await file.text())); } catch { fail(new Error('קובץ הגיבוי אינו תקין')); }
         }} /></label></div></article></div>
+    <HomeShortcutSettings devices={data.devices} />
     <h2 className="history-heading">התקנים</h2><div className="schedule-rows">{data.devices.map(d => <article key={d.id} className="schedule-row">
       <Fan size={24} /><div className="schedule-copy"><strong>{d.name}</strong><p><bdi>{d.ip || 'ממתין לזיהוי'} · GREE V{d.version} · {d.firmware || '—'}</bdi></p>
         <small>{d.online ? 'מחובר' : 'לא זמין'} · {d.capabilities.length} פקדים מזוהים</small></div>

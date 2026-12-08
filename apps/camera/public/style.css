@@ -928,3 +928,12 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
 .review-navigation #review-available .archive-time-header { min-height: 22px; color: var(--muted); }
 .review-navigation #review-available .archive-timeline { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 3px; }
 .review-navigation #review-available .archive-timeline button { min-height: 26px; border-radius: 6px; font-size: 10px; overflow-wrap: anywhere; }
+
+#home-shortcut-choices { display:grid; gap:8px; padding-block:8px; }
+#home-shortcut-choices label { display:flex; align-items:center; gap:8px; }
+[data-home-shortcut] .sitebar, [data-home-shortcut] .action-size, [data-home-shortcut] .action-fullscreen,
+[data-home-shortcut] .open-camera, [data-home-shortcut] .archive-timeline-trigger,
+[data-home-shortcut] .action-record, [data-home-shortcut] .action-talk, [data-home-shortcut] .action-power { display:none !important; }
+[data-home-shortcut] .cameras-main { margin:0; padding:6px; max-width:none; }
+[data-home-shortcut] .camera-grid { grid-template-columns:minmax(0,1fr); gap:0; }
+[data-home-shortcut] .camera-card { min-width:0; }

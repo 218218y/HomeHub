@@ -1,3 +1,5 @@
+import { HomeShortcutSettings, ShortcutCard } from '../../../shared/ui/react/HomeShortcuts.tsx';
+import { shortcutMode } from '../../../shared/ui/home-shortcuts.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
 import { downloadJson, jsonObject } from '../../../shared/ui/react/device-client.ts';
@@ -232,7 +234,17 @@ export function App() {
     <button key={item.id} className="profile-button" disabled={liveDisabled} aria-pressed={data?.active_profile === item.id} onClick={() => applyProfile(item.id)}>
       <span aria-hidden="true">{icon[item.icon]}</span><bdi>{item.name}</bdi></button>)}</div>;
   const activeProfile = data?.profiles.find(item => item.id === data.active_profile)?.name;
+  const shortcut = shortcutMode();
   const customName = data?.name && data.name !== 'המנורה שלי' ? data.name : undefined;
+  if (shortcut) {
+    if (!data?.device || data.device.id !== shortcut) return <ShortcutCard name="תאורה" state={data ? 'המכשיר אינו זמין' : 'טוען…'} />;
+    const apply = (action: Action) => void operation.perform(() => api('/devices/' + data.device!.id + '/state', result, 'PATCH', action), describe, reply => reply.status !== 'verified');
+    return <ShortcutCard name={data.name} state={liveDisabled && !operation.busy ? 'לא זמין / ממתין' : operation.busy ? 'מבצע…' : state.main_power || state.ambient_power ? 'דולק' : state.main_power === false && state.ambient_power === false ? 'כבוי' : 'מחובר'} notice={operation.notice}>
+      {typeof state.main_power === 'boolean' && <button className="primary" disabled={liveDisabled} aria-pressed={state.main_power} onClick={() => apply({ main_power: !state.main_power })}>ראשית · {state.main_power ? 'כיבוי' : 'הדלקה'}</button>}
+      {typeof state.ambient_power === 'boolean' && <button disabled={liveDisabled} aria-pressed={state.ambient_power} onClick={() => apply({ ambient_power: !state.ambient_power })}>הילה · {state.ambient_power ? 'כיבוי' : 'הדלקה'}</button>}
+      {typeof state.main_brightness === 'number' && <Slider label="עוצמה ראשית" min={1} max={100} value={state.main_brightness} suffix="%" disabled={liveDisabled || !state.main_power} apply={main_brightness => apply({ main_brightness })} />}
+    </ShortcutCard>;
+  }
   return <>
     <AppHeader title="תאורה" home={mount ? '/' : '/home'} theme={theme} toggleTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')}
       subtitle={<span className="connection" data-online={current && data?.online === true} role="status">{current ? data?.online ? 'מחובר' : 'לא זמין' : freshnessLabel(feed)}</span>}>
@@ -302,6 +314,7 @@ export function App() {
           busy={editDisabled} save={body => void saveSchedule(body)} close={() => setSchedule(undefined)} />}
       </section>}
       {tab === 'settings' && <section className="panel"><h2>הגדרות</h2>
+        <HomeShortcutSettings devices={data?.device ? [{ id: data.device.id, name: data.name }] : []} />
         <p>{data?.device ? [data.device.model, 'קושחה ' + data.device.firmware, data.device.ip].join(' · ') : 'ממתין לזיהוי המנורה'}</p>
         <form className="inline" onSubmit={e => { e.preventDefault(); if (data?.device) void mutate('/devices/' + data.device.id + '/name',
           'PATCH', { name: new FormData(e.currentTarget).get('name') }, 'השם נשמר'); }}>

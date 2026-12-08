@@ -35,6 +35,10 @@ export function LiveWorkspace() {
             <svg aria-hidden="true"><use href="/assets/icons.svg#settings" /></svg>
           </summary>
           <div className="view-options">
+            <details id="home-shortcut-settings" hidden><summary>קיצורים במסך הבית</summary>
+              <small>בחרו מצלמות לצפייה מהירה (עד 12).</small><div id="home-shortcut-choices" />
+              <p id="home-shortcut-error" role="alert" hidden>לא ניתן לשמור את הקיצור.</p>
+            </details>
             <label htmlFor="live-engine">מנוע צפייה חיה</label>
             <select id="live-engine">
               <option value="go2rtc">go2rtc – צפייה מהירה</option>

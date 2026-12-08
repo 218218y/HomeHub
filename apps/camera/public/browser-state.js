@@ -55,5 +55,5 @@ async function migrate() {
   });
 }
 
-export const browserState = migrate();
+export const browserState = window.parent === window ? migrate() : Promise.resolve();
 export const layoutState = hasLayout ? undefined : browserState;

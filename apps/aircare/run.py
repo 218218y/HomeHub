@@ -13,7 +13,7 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
-from local_home.navigation import home_redirect
+from local_home.navigation import home_redirect, shortcut_frame_ancestor
 from local_home.supervision import Worker, serve_managed, service_health
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, StrictInt, field_validator
 
@@ -180,7 +180,7 @@ def create_app(port, database, credentials, *, preflight=False, web=WEB, device_
         reply = await call_next(request)
         reply.headers.update({"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
                               "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; "
-                              "img-src 'self' blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"})
+                              f"img-src 'self' blob:; connect-src 'self'; base-uri 'none'; frame-ancestors {shortcut_frame_ancestor(request)}; form-action 'self'"})
         return reply
 
     @app.get("/")

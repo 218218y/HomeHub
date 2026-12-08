@@ -10,7 +10,7 @@ from fastapi import FastAPI, HTTPException, Request, Response, WebSocket
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from local_home.command_state import command_outcome
-from local_home.navigation import home_redirect
+from local_home.navigation import home_redirect, shortcut_frame_ancestor
 from local_home.supervision import Worker, service_health
 from pydantic import BaseModel, Field
 from starlette.websockets import WebSocketDisconnect
@@ -99,13 +99,15 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
                 limits[key] = [*recent, now]
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "DENY"
+        ancestor = shortcut_frame_ancestor(request)
+        if ancestor == "'none'":
+            response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "same-origin"
         if request.url.path.startswith("/api/") or request.url.path == "/":
             response.headers["Cache-Control"] = "no-store"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-            f"connect-src 'self' ws://{host}; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+            f"connect-src 'self' ws://{host}; object-src 'none'; base-uri 'none'; frame-ancestors {ancestor}"
         )
         return response
 

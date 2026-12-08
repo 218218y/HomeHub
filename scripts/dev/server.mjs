@@ -12,7 +12,7 @@ import { catalogShell } from '../../apps/camera/catalog-html.mjs';
 
 const ui = join(root, 'shared/ui');
 const cameraPublic = join(root, 'apps/camera/public');
-const sharedAssets = ['base.css','theme.js','icons.svg','favicon.svg','presentation.css','presentation.js','pointer-reorder.js','floating-notice.css'];
+const sharedAssets = ['base.css','theme.js','icons.svg','favicon.svg','presentation.css','presentation.js','pointer-reorder.js','home-shortcuts.js','floating-notice.css'];
 const cameraAssets = ['style.css','cameras.js','camera-reorder.js','camera-layout.js','recordings.js','browser-state.js','layout-preference.js','mse-player.js','live-policy.js','camera-tools.js','recording-player.js','archive-timeline.js','archive-presentation.js','archive-presence.js','archive-controller.js','archive-coverage.js','archive-export.js','archive-native.js','live-talk.js','live-recording.js','talk-capture.js','video-zoom.js'];
 const hubInstallAssets = ['homehub.webmanifest','homehub-192.png','homehub-512.png'];
 const types = { webmanifest:'application/manifest+json', png:'image/png', css:'text/css', js:'text/javascript', svg:'image/svg+xml', html:'text/html' };
@@ -48,12 +48,13 @@ function staticFile(c, path, sharedDirectory) {
 export async function startComponent(c, selected, map = components, { sharedDirectory = ui, sandbox, register, reportStatus } = {}) {
   const fixture = sandbox ? null : createFixtures(c.id, selected, map, reportStatus);
   const hub = map.hub;
+  const shortcutComponents = selected.filter(id => id !== 'hub').map(id => map[id]);
   const nonce = randomBytes(18).toString('base64');
   const csp = ["default-src 'none'", "script-src 'self' 'nonce-" + nonce + "'", "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:", "font-src 'self' data:", "connect-src 'self' ws://" + new URL(c.origin).host,
     "media-src 'self' blob:", "worker-src 'self' blob:", "manifest-src 'self'", "base-uri 'none'",
     "frame-ancestors 'none'", "form-action 'self'",
-    ...(c.id === 'camera' ? ['frame-src ' + hub.origin] : [])].join('; ');
+    ...(c.id === 'camera' ? ['frame-src ' + hub.origin] : c.id === 'hub' && shortcutComponents.length ? ['frame-src ' + shortcutComponents.map(app => app.origin).join(' ')] : [])].join('; ');
   function useViteCss(html) {
     return html.replace(/href="(\/assets\/[^"]+\.css)"/g, (match, path) => {
       const file = staticFile(c, path, sharedDirectory);
@@ -84,6 +85,10 @@ export async function startComponent(c, selected, map = components, { sharedDire
           res.setHeader('Content-Security-Policy', csp);
           if (!validRequest(req,c)) return send(res,403,{detail:'devForbidden'});
           const url = new URL(req.url,c.origin), path = url.pathname;
+          const ids = url.searchParams.getAll('homeShortcut');
+          if (c.id !== 'hub' && path === c.page && req.method === 'GET' && req.headers['sec-fetch-dest'] === 'iframe' && req.headers['sec-fetch-site'] === 'same-site' && ids.length === 1 && /^[A-Za-z0-9_:-]{1,96}$/.test(ids[0])) {
+            res.setHeader('Content-Security-Policy', csp.replace("frame-ancestors 'none'", 'frame-ancestors ' + hub.origin));
+          }
           if (path === '/home' || (c.id === 'camera' && path === '/')) return redirect(res,hub.origin + '/');
           if (c.id === 'hub') {
             const app = /^\/apps\/([a-z]+)\/?$/.exec(path)?.[1] ?? (path.startsWith('/cameras') ? 'camera' : null);
@@ -125,7 +130,7 @@ export async function startComponent(c, selected, map = components, { sharedDire
             }
             const { renderHubPage } = await server.ssrLoadModule('/home-render.tsx');
             html = renderHubPage(name, html).replace('data-presentation="hub"',
-              `data-presentation="hub" data-theme-ports="${Object.values(map).map(app => app.port).join(',')}"`);
+              `data-presentation="hub" data-shortcut-ports="${shortcutComponents.map(app => app.id + ':' + app.port).join(',')}" data-theme-ports="${Object.values(map).map(app => app.port).join(',')}"`);
             return send(res,200,await server.transformIndexHtml(path,useViteCss(html)),'text/html');
           }
           if (c.id === 'camera' && ['/cameras','/cameras/','/cameras/recordings','/cameras/recordings/'].includes(path)) {

@@ -1,3 +1,5 @@
+import { HomeShortcutSettings, ShortcutCard } from '../../../shared/ui/react/HomeShortcuts.tsx';
+import { shortcutMode } from '../../../shared/ui/home-shortcuts.js';
 import { useEffect, useRef, useState } from 'react';
 import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
 import { downloadJson, jsonObject, num, object } from '../../../shared/ui/react/device-client.ts';
@@ -113,6 +115,7 @@ function Diagnostics() {
 }
 
 export function App() {
+  const shortcut = shortcutMode();
   const feed = useDeviceFeed(connect, snapshot, 16000);
   const connected = feed.freshness === 'current';
   const devices = feed.value?.devices ?? [];
@@ -130,10 +133,10 @@ export function App() {
   function openPanel(next?: Panel) {
     setPanel(next);
   }
-  useEffect(() => { try { localStorage.setItem('switcher-filter', filter); } catch {} }, [filter]);
+  useEffect(() => { if (!shortcut) try { localStorage.setItem('switcher-filter', filter); } catch {} }, [filter, shortcut]);
   useEffect(() => {
     function refresh() {
-      if (!connected || document.hidden || Date.now() - summaryAt.current < 30000) return;
+      if (shortcut || !connected || document.hidden || Date.now() - summaryAt.current < 30000) return;
       if (!devices.some(device => device.online && !device.busy && ((device.auto_shutdown && device.auto_seconds === null) ||
           (device.schedules && (!device.schedule_summary || device.schedule_summary.stale))))) return;
       summaryAt.current = Date.now();
@@ -158,6 +161,16 @@ export function App() {
   }
   const labelsForPanel = { settings: 'הגדרות מכשיר', timer: 'טיימר במכשיר', auto: 'כיבוי אוטומטי בשקע', schedule: 'תזמונים במכשיר',
     calendar: 'לוח תזמונים', alerts: 'התראות פתוחות', history: 'יומן פעולות', diagnostics: 'אבחון חיבור', backup: 'גיבוי ושחזור' };
+  if (shortcut) {
+    const device = devices.find(item => item.id === shortcut);
+    if (!device) return <ShortcutCard name="Switcher" state={feed.value ? 'המכשיר אינו זמין' : 'טוען…'} />;
+    const online = connected && device.online;
+    const disabled = !online || device.busy || operation.busy;
+    return <ShortcutCard name={heading(device)} state={online ? showState(device.state) : 'לא זמין'} notice={operation.busy ? 'מבצע…' : operation.notice}>
+      <button className="primary" disabled={disabled || (device.state !== 'on' && device.state !== 'off')} aria-pressed={device.state === 'on'} onClick={() => void power(device, device.state !== 'on')}>{device.state === 'on' ? 'כיבוי' : 'הפעלה'}</button>
+      {typeof device.watts === 'number' && <span className="shortcut-reading" dir="ltr">{Math.round(device.watts)} W</span>}
+    </ShortcutCard>;
+  }
   return <>
     <AppHeader title="Switcher" home={mount ? '/' : '/home'} theme={theme} toggleTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')}
       subtitle={<p className="service" data-connected={connected} role="status">{connected && feed.value?.discovery !== 'listening' ? 'ממתין לגילוי' : freshnessLabel(feed)}</p>}>
@@ -221,6 +234,7 @@ export function App() {
         <button disabled={readonly} onClick={() => openPanel({ kind: 'backup' })}>גיבוי ושחזור</button></footer>
     </main>
     {panel && <DeviceDialog title={labelsForPanel[panel.kind] + (selected ? ' · ' + heading(selected) : '')} close={() => openPanel()}>
+      {panel.kind === 'settings' && <HomeShortcutSettings devices={devices.map(item => ({ id: item.id, name: heading(item) }))} />}
       {panel.kind === 'settings' && selected && <form className="fields" onSubmit={e => {
         e.preventDefault();
         const data = new FormData(e.currentTarget);

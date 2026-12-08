@@ -1,0 +1,15 @@
+.shortcut-settings { margin-block: .75rem; padding: .65rem .9rem; border: 1px solid var(--edge, #7776); border-radius: 12px; }
+.shortcut-settings summary { cursor: pointer; font-weight: 650; }
+.shortcut-settings label { display: flex; align-items: center; gap: .65rem; padding: .45rem 0; cursor: pointer; }
+.shortcut-settings input { width: 1.15rem; height: 1.15rem; flex: none; }
+.shortcut-settings p { font-size: .85rem; opacity: .85; }
+.shortcut-card-inner { width: 100%; max-width: none; box-sizing: border-box; padding: 12px !important; margin: 0 !important; min-height: 0; }
+.shortcut-card-title { display: flex; justify-content: space-between; align-items: center; gap: .5rem; margin-bottom: .65rem; }
+.shortcut-card-title h2 { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
+.shortcut-card-title > span { font-size: .75rem; text-align: end; opacity: .85; }
+.shortcut-card-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
+.shortcut-card-controls > button { min-height: 38px; }
+.shortcut-card-controls > label { display: flex; align-items: center; gap: .4rem; }
+.shortcut-card-controls input { max-width: 100%; }
+.shortcut-card-notice { font-size: .8rem; margin: .55rem 0 0; overflow-wrap: anywhere; }
+.shortcut-reading { font-size: 1.35rem; font-weight: 700; font-variant-numeric: tabular-nums; }

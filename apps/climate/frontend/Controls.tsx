@@ -54,7 +54,7 @@ function ReadingDetails({ device: d, outdoor = false }: { device: Device; outdoo
   </div>;
 }
 
-function TemperatureStepper({ device, disabled, control, open }: {
+export function TemperatureStepper({ device, disabled, control, open }: {
   device: Device; disabled: boolean; control: (action: Action) => void; open?: () => void;
 }) {
   const temperature = typeof device.state.temperature === 'number' ? device.state.temperature : undefined;

@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, String
 
 from control import Control, DeviceError
 from local_home.command_state import command_outcome
+from local_home.navigation import shortcut_frame_ancestor
 from store import Store
 
 PORT = 38735
@@ -150,7 +151,7 @@ def create_app(database, port=PORT, token=None, control_factory=Control, *, pref
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
         response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+            f"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors {shortcut_frame_ancestor(request)}; form-action 'self'"
         )
         return response
 

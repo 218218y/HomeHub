@@ -31,6 +31,10 @@ const routes = {
   '/assets/camera-browser-state.js': ['camera-browser-state.js', 'text/javascript'],
 };
 const appPorts = { ...registry.ports, ...JSON.parse(process.env.HOMEHUB_APP_PORTS || '{}') };
+const shortcutPorts = Object.fromEntries(['camera', 'climate', 'lighting', 'switcher', 'aircare', 'dreame']
+  .map(id => [id, Number(id === 'camera' ? new URL(cameraOrigin).port : appPorts[id])])
+  .filter(([, value]) => Number.isInteger(value) && value >= 1024 && value <= 65535 && value !== port));
+const shortcutOrigins = Object.values(shortcutPorts).map(value => 'http://127.0.0.1:' + value);
 const manageable = id => id !== 'hub' && Object.hasOwn(registry.apps, id);
 const pageRequests = new Set(['/', '/manage/', '/cameras', '/cameras/', '/cameras/recordings', '/cameras/recordings/']);
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; manifest-src 'self'; " +
@@ -127,10 +131,11 @@ const server = createServer(async (req, res) => {
     });
     res.writeHead(200, {
       ...headers, ...(path === '/camera-browser-state' ? { 'Content-Security-Policy': csp + cameraOrigin } : {}),
+      ...(path === '/' && shortcutOrigins.length ? { 'Content-Security-Policy': csp + "'none'; frame-src " + shortcutOrigins.join(' ') } : {}),
       'Content-Type': type.startsWith('image/') ? type : type + '; charset=utf-8',
     });
     const body = path === '/' || path === '/manage/' ? asset.toString('utf8').replace('data-presentation="hub"',
-      `data-presentation="hub" data-theme-ports="${[port, ...Object.keys(registry.apps).filter(id => id !== 'hub').map(id => id === 'camera' ? new URL(cameraOrigin).port : appPorts[id])].map(Number).filter(p => Number.isInteger(p) && p > 0 && p <= 65535).join(',')}"`) : asset;
+      `data-presentation="hub" data-shortcut-ports="${Object.entries(shortcutPorts).map(([id, value]) => id + ':' + value).join(',')}" data-theme-ports="${[port, ...Object.keys(registry.apps).filter(id => id !== 'hub').map(id => id === 'camera' ? new URL(cameraOrigin).port : appPorts[id])].map(Number).filter(p => Number.isInteger(p) && p > 0 && p <= 65535).join(',')}"`) : asset;
     res.end(req.method === 'HEAD' ? undefined : body);
   } catch (error) {
     if (error.status === 409 && /^[a-f0-9]{32}$/.test(error.errorId ?? '') && /^[a-zA-Z]+$/.test(error.errorCode ?? '')) {

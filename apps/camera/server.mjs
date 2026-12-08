@@ -59,6 +59,7 @@ const assets = new Map([
   ['/assets/icons.svg', ['icons.svg', 'image/svg+xml']],
   ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
   ['/assets/cameras.js', ['cameras.js', 'text/javascript']],
+  ['/assets/home-shortcuts.js', ['home-shortcuts.js', 'text/javascript']],
   ['/assets/pointer-reorder.js', ['pointer-reorder.js', 'text/javascript']],
   ['/assets/camera-reorder.js', ['camera-reorder.js', 'text/javascript']],
   ['/assets/camera-layout.js', ['camera-layout.js', 'text/javascript']],
@@ -164,8 +165,8 @@ async function accountRequest(req, res, url) {
   }
 }
 
-function send(res, status, type = 'text/plain', content = '') {
-  res.writeHead(status, { ...securityHeaders, 'Content-Type': type + '; charset=utf-8' });
+function send(res, status, type = 'text/plain', content = '', extraHeaders = {}) {
+  res.writeHead(status, { ...securityHeaders, ...extraHeaders, 'Content-Type': type + '; charset=utf-8' });
   res.end(content);
 }
 
@@ -332,7 +333,7 @@ const server = createServer(async (req, res) => {
     if (!asset) return send(res, 404);
     const [file, type] = asset;
     const content = await readFile(new URL('./public/' + file, import.meta.url)).catch(error => {
-      if (error.code === 'ENOENT' && ['base.css', 'theme.js', 'icons.svg', 'favicon.svg', 'presentation.css', 'presentation.js', 'pointer-reorder.js', 'floating-notice.css'].includes(file)) {
+      if (error.code === 'ENOENT' && ['base.css', 'theme.js', 'icons.svg', 'favicon.svg', 'presentation.css', 'presentation.js', 'pointer-reorder.js', 'floating-notice.css', 'home-shortcuts.js'].includes(file)) {
         return readFile(new URL('../../shared/ui/' + file, import.meta.url));
       }
       if (error.code === 'ENOENT' && ['cameras.html', 'recordings.html', 'camera-shell.js'].includes(file)) {
@@ -342,7 +343,12 @@ const server = createServer(async (req, res) => {
     });
     if (file === 'cameras.html' && req.method === 'GET') {
       const [cached, { labels }] = await Promise.all([catalogSources.cached(), cameraPresentation()]);
-      return send(res, 200, type, catalogShell(content.toString('utf8'), cached, labels));
+      const ids = url.searchParams.getAll('homeShortcut');
+      const shortcut = req.headers['sec-fetch-dest'] === 'iframe' && req.headers['sec-fetch-site'] === 'same-site' &&
+        ids.length === 1 && /^[A-Za-z0-9_:-]{1,96}$/.test(ids[0]);
+      return send(res, 200, type, catalogShell(content.toString('utf8'), cached, labels), shortcut ? {
+        'Content-Security-Policy': securityHeaders['Content-Security-Policy'].replace("frame-ancestors 'none'", 'frame-ancestors ' + home),
+      } : {});
     }
     return send(res, 200, type, content);
   } catch {

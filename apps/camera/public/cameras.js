@@ -7,6 +7,7 @@ import { archiveController } from './archive-controller.js';
 import { bindFullscreen } from './archive-presentation.js';
 import { checked } from './recording-player.js';
 import { claimArchive, watchArchives } from './archive-presence.js';
+import { shortcutMode, localShortcutSettings, readShortcuts, setShortcut, validShortcutId } from './home-shortcuts.js';
 import { layoutState } from './browser-state.js';
 import { columns as columnOptions, layoutKey as storageKey, parseLayout, defaultCameraAudio } from './layout-preference.js';
 import { mount } from './runtime.js';
@@ -33,8 +34,13 @@ const engines = new Set(['go2rtc', 'xiaomi']);
 const defaultPreferences = () => ({ columns: 'auto', order: [], large: new Set(), policy: 'keep', engine: 'xiaomi', volume: 100,
   audioByDefault: true, dualView: savedDualView(), groupRooms: true, resumeSelection: false, selected: new Set(), layouts: [] });
 const layoutLimit = 6;
+const shortcut = shortcutMode();
 await layoutState;
 const preferences = readPreferences();
+if (shortcut) {
+  document.documentElement.dataset.homeShortcut = 'true';
+  Object.assign(preferences, { columns: '1', order: [], large: new Set(), groupRooms: false, resumeSelection: false, selected: new Set(), audioByDefault: false, policy: 'economy' });
+}
 let order = [];
 let focusId;
 let focusRequest;
@@ -239,6 +245,7 @@ function readPreferences() {
 }
 
 function savePreferences() {
+  if (shortcut) return;
   try {
     if (preferences.resumeSelection && devices.size) {
       for (const camera of devices.values()) {
@@ -1612,7 +1619,39 @@ function paintOrder(ids, groupRooms = preferences.groupRooms && !editing) {
   cameraLayout.update();
 }
 
+function renderShortcutSettings() {
+  const panel = byId('home-shortcut-settings');
+  if (!panel) return;
+  panel.hidden = !localShortcutSettings();
+  if (panel.hidden) return;
+  const selected = readShortcuts();
+  const choices = byId('home-shortcut-choices');
+  const rows = [...devices.values()].filter(camera => validShortcutId(camera.layoutId));
+  const signature = JSON.stringify([rows.map(camera => [camera.layoutId, camera.name]), selected]);
+  if (choices.dataset.signature === signature) return;
+  choices.dataset.signature = signature;
+  choices.replaceChildren();
+  for (const camera of rows) {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = selected.includes(camera.layoutId);
+    const name = document.createElement('bdi');
+    name.textContent = camera.name;
+    input.addEventListener('change', () => {
+      const ok = setShortcut(location.port, camera.layoutId, input.checked);
+      byId('home-shortcut-error').hidden = ok;
+      input.checked = readShortcuts().includes(camera.layoutId);
+      choices.dataset.signature = '';
+    });
+    label.append(input, name);
+    choices.append(label);
+  }
+}
+window.addEventListener('focus', renderShortcutSettings);
+window.addEventListener('pageshow', renderShortcutSettings);
 function applyCatalogRows(cameras, sources, preview = false) {
+  if (shortcut) cameras = cameras.filter(camera => (camera.layoutId ?? camera.id) === shortcut);
   reorder.cancel();
   const previousOrder = order.length ? order.map(id => devices.get(id).layoutId) : preferences.order;
   const available = new Set(cameras.map(camera => camera.id));
@@ -1669,6 +1708,7 @@ function applyCatalogRows(cameras, sources, preview = false) {
   const ordered = previousOrder.map(key => byLayout.get(key) ?? key).filter(id => devices.has(id));
   order = Array.from(new Set([...ordered, ...ids]));
   renderOrder();
+  renderShortcutSettings();
   byId('empty').hidden = !!order.length;
 }
 
@@ -1788,7 +1828,7 @@ async function refreshCatalog() {
 }
 
 function scheduleCatalogueRefresh(delay) {
-  if (mount || !pageActive || document.hidden || catalogueWarmup) return;
+  if (shortcut || mount || !pageActive || document.hidden || catalogueWarmup) return;
   const wakeAt = performance.now() + delay;
   if (wakeAt >= catalogueWakeAt) return;
   clearTimeout(catalogueWarmupTimer);

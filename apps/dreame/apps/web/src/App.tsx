@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { HomeShortcutSettings, ShortcutCard } from '../../../../../shared/ui/react/HomeShortcuts';
+import { shortcutMode } from '../../../../../shared/ui/home-shortcuts.js';
 import type { CSSProperties, FormEvent, ReactNode } from 'react';
 import {
   Activity, BatteryCharging, CalendarDays, CalendarClock, Camera, ChevronDown, Clock3, Droplet,
@@ -80,11 +82,12 @@ function RobotMark() {
 }
 
 export function App() {
+  const shortcut = shortcutMode();
   const lang = useSyncExternalStore(subscribePresentation, language);
   const theme = useSyncExternalStore(subscribePresentation, resolvedTheme);
   const setLang = (value: Language) => window.homeHubPresentation?.set(value);
   const t: Translator = useCallback((key: TextKey) => translations[lang][key] ?? key, [lang]);
-  const [demo, setDemo] = useState(initialDemo);
+  const [demo, setDemo] = useState(() => shortcut ? false : initialDemo);
   const [demoState, setDemoState] = useState(demoSnapshot);
   const [demoGeometry, setDemoGeometry] = useState(demoMaps);
   const [realState, setRealState] = useState<Snapshot>(emptySnapshot);
@@ -149,13 +152,13 @@ export function App() {
     scopeContext.current++;
     return () => { scopeContext.current++; };
   }, [deviceId, demo]);
-  const mapResource = useLiveMap(demo ? undefined : deviceId, mapId, revision, loadScheduleFloor);
+  const mapResource = useLiveMap(demo || shortcut ? undefined : deviceId, mapId, revision, loadScheduleFloor);
   const map = demo ? demoGeometry[mapId] : mapResource.map;
   const mapCurrent = demo || mapResource.current;
   // The driving preview always follows the active floor, not the user's selected floor.
   const driveMapId = snapshot.activeMap ?? '';
   const driveRevision = snapshot.maps.find(entry => entry.id === driveMapId)?.revision ?? '';
-  const driveMapResource = useLiveMap(!demo && driveMapId !== mapId ? deviceId : undefined, driveMapId, driveRevision, loadScheduleFloor);
+  const driveMapResource = useLiveMap(!demo && !shortcut && driveMapId !== mapId ? deviceId : undefined, driveMapId, driveRevision, loadScheduleFloor);
   const driveGeometry = driveMapId === mapId ? mapResource : driveMapResource;
   const driveLive = driveGeometry.current && snapshot.live?.id === driveMapId ? snapshot.live : undefined;
 
@@ -185,7 +188,7 @@ export function App() {
   const inactive = !active && (phase === 'docked' || phase === 'idle');
   const faults = snapshot.faults ?? (snapshot.warning ? [{ code: snapshot.warning, meaning: snapshot.warning }] : []);
 
-  useEffect(() => { savePreference('dreame.controls.collapsed', collapsed ? 'yes' : 'no'); }, [collapsed]);
+  useEffect(() => { if (!shortcut) savePreference('dreame.controls.collapsed', collapsed ? 'yes' : 'no'); }, [collapsed, shortcut]);
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 5000);
     return () => window.clearInterval(timer);
@@ -568,6 +571,16 @@ export function App() {
     </a>
   </>;
 
+  if (shortcut) {
+    if (demo || deviceId !== shortcut) return <ShortcutCard name="Dreame" state={engineVersion ? 'השואב אינו מחובר כשואב הפעיל' : 'טוען…'} />;
+    return <ShortcutCard name={name} state={t(connection)} notice={notice && t(notice)}>
+      {typeof snapshot.battery === 'number' && <span className="shortcut-reading" dir="ltr">{snapshot.battery}%</span>}
+      <span>{scopeStatus}</span>
+      <button className="primary-button" disabled={disabled || (!jobAction && !inactive)} onClick={() => void command({ kind: jobAction ?? 'start' })}>{t(jobAction ?? 'start')}</button>
+      <button className="secondary-button" disabled={disabled || !inactive || phase === 'docked'} onClick={() => void command({ kind: 'dock' })}>{t('dock')}</button>
+      {canCancel && phase !== 'stationBusy' && <button className="secondary-button" disabled={stopPending} onClick={() => void command({ kind: 'stop' })}>{t('cancelWork')}</button>}
+    </ShortcutCard>;
+  }
   return <div className="app-shell">
     <aside className="sidebar">
       <header className="sidebar-brand">{brand}</header>
@@ -750,6 +763,7 @@ export function App() {
               save={setting => command({ kind: 'setting', setting })}/>
             <div className="secondary-content">
             <section className="panel detail"><h2>{t('deviceSettings')}</h2>
+              {!demo && <HomeShortcutSettings devices={snapshot.device ? [snapshot.device] : []} />}
               {!demo && deviceId && csrf && <div className="drive-host" ref={setDriveHost}/>}
               {devices.length > 1 && <label className="device-picker">
                 <span>{t('switchRobot')}</span>

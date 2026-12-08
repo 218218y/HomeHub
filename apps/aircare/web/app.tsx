@@ -1,3 +1,5 @@
+import { HomeShortcutSettings, ShortcutCard } from '../../../shared/ui/react/HomeShortcuts.tsx';
+import { shortcutMode } from '../../../shared/ui/home-shortcuts.js';
 import { useCallback, useEffect, useState } from 'react';
 import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
 import { array, bool, decode, deviceClient, num, object, optionalOutcome, str } from '../../../shared/ui/react/device-client.ts';
@@ -101,10 +103,11 @@ function Enrollment({ existing, close, saved }: { existing?: Device; close: () =
 }
 
 export function App() {
+  const shortcut = shortcutMode();
   const { theme, setTheme } = useTheme();
   const [epoch, setEpoch] = useState(0);
   const reload = () => setEpoch(value => value + 1);
-  const [selection, setSelection] = useState(savedSelection);
+  const [selection, setSelection] = useState(() => shortcut ?? savedSelection());
   const select = useCallback((id: string | null) => {
     setSelection(id);
     try {
@@ -142,11 +145,11 @@ export function App() {
   }, [epoch, selection, visible]);
   const stream = usePolling(load, 2500);
   const devices = stream.value?.devices ?? [];
-  const device = devices.find(item => item.id === selection) ?? devices[0];
+  const device = shortcut ? devices.find(item => item.id === shortcut) : devices.find(item => item.id === selection) ?? devices[0];
   const id = device?.id;
   useEffect(() => {
     // Only a successful response for the current selection can replace it.
-    if (stream.freshness === 'current' && stream.value.selection === selection && (id ?? null) !== selection) {
+    if (!shortcut && stream.freshness === 'current' && stream.value.selection === selection && (id ?? null) !== selection) {
       select(id ?? null);
     }
   }, [id, select, selection, stream]);
@@ -186,6 +189,14 @@ export function App() {
   const level = values[levelField];
   const selectors = [{ key: 'brightness', title: 'בהירות תצוגה', options: [0, 1, 2], names: ['כבויה', 'עמומה', 'מלאה'] },
     { key: 'temperatureUnit', title: 'יחידות תצוגה', options: [1, 2], names: ['צלזיוס', 'פרנהייט'] }];
+  if (shortcut) {
+    if (!device) return <ShortcutCard name="מטהר אוויר" state={stream.value ? 'המכשיר אינו זמין' : 'טוען…'} />;
+    return <ShortcutCard name={device.name} state={online ? values.power === true ? 'פועל' : values.power === false ? 'כבוי' : 'מחובר' : 'לא זמין / מידע ישן'} notice={operation.busy ? 'מבצע…' : operation.notice}>
+      <span className="shortcut-reading" dir="ltr">{num(values.pm25) ? values.pm25 : '—'} PM2.5</span>
+      {bool(values.power) && <button className="primary" disabled={disabled('power')} aria-pressed={values.power} onClick={() => command('power', !values.power)}>{values.power ? 'כיבוי' : 'הפעלה'}</button>}
+      {num(mode) && <label>מצב<select value={mode} disabled={disabled('mode')} onChange={event => command('mode', Number(event.target.value))}>{modeNames.map((name, index) => <option key={index} value={index}>{name}</option>)}</select></label>}
+    </ShortcutCard>;
+  }
   return <>
     <AppHeader title="מטהר אוויר" home="/home" theme={theme} toggleTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')}
       actions={<button type="button" className="primary add-purifier" disabled={operation.busy} onClick={() => setShowXiaomi(true)}>＋ הוספת מטהר</button>}>
@@ -255,6 +266,7 @@ export function App() {
       </div>
     </>}
     {settings && device && <DeviceDialog title="ניהול חיבור המטהר" close={() => setSettings(false)}>
+      <HomeShortcutSettings devices={devices} />
       <p dir="ltr" className="model">{device.model} · {device.ip}</p>
       <div className="actions"><button onClick={() => { setSettings(false); setShowXiaomi(true); }}>עדכון חיבור מחשבון Xiaomi</button>
         <button onClick={() => { setSettings(false); setEnroll(device); }}>עדכון כתובת או אסימון ידנית</button>

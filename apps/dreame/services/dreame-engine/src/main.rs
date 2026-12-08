@@ -200,20 +200,36 @@ async fn protected(State(app): State<App>, req: Request, next: Next) -> Response
             return StatusCode::FORBIDDEN.into_response();
         }
     }
+    // Only the exact local Hub can embed a dedicated shortcut navigation.
+    let shortcut = req.method() == Method::GET && req.uri().path() == "/"
+        && site == Some("same-site")
+        && header_str(headers, axum::http::HeaderName::from_static("sec-fetch-dest")) == Some("iframe")
+        && req.uri().query().and_then(|query| query.strip_prefix("homeShortcut="))
+            .is_some_and(|id| {
+                let id = id.replace("%3A", ":").replace("%3a", ":");
+                !id.is_empty() && id.len() <= 96 && id.bytes().all(|byte|
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b':'))
+            });
     let mut response = next.run(req).await;
     let headers = response.headers_mut();
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
-    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    if !shortcut {
+        headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    }
     headers.insert(
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
     );
-    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(
-        "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'; style-src 'self'",
-    ));
+    let ancestor = if shortcut {
+        let port = std::env::var("HOMEHUB_HOME_PORT").ok()
+            .and_then(|value| value.parse::<u16>().ok()).filter(|port| *port >= 1024).unwrap_or(38732);
+        format!("http://127.0.0.1:{port}")
+    } else { "'none'".to_owned() };
+    let policy = format!("default-src 'self'; base-uri 'none'; frame-ancestors {ancestor}; form-action 'self'; object-src 'none'; style-src 'self'");
+    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_str(&policy).expect("validated local frame policy"));
     headers
         .entry(header::CACHE_CONTROL)
         .or_insert(HeaderValue::from_static("no-store"));
