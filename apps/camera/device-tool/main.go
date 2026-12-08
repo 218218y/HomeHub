@@ -183,7 +183,8 @@ func requestContext(parent context.Context, req request) (context.Context, conte
 	case "cameraEvents":
 		limit = 14000
 	case "qualityLab":
-		limit = 25000 + req.QualityLab.WindowMS
+		// Account restore, transport open and keyframe wait precede the sample.
+		limit = 35000 + req.QualityLab.WindowMS
 	case "xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh":
 		limit = 30000
 	}
@@ -328,7 +329,7 @@ func main() {
 	lifetime, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var commands <-chan sessionCommand
-	if req.Operation == "session" || req.Operation == "archiveLab" || req.Managed {
+	if req.Operation == "session" || req.Operation == "archiveLab" || req.Operation == "qualityLab" || req.Managed {
 		commands = readCommands(lifetime, cancel, input)
 	}
 	opening, cancelOpening := requestContext(lifetime, req)

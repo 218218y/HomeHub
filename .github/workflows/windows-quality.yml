@@ -120,7 +120,7 @@ jobs:
         run: |
           set -o pipefail
           node --version | tee "$RUNNER_TEMP/homehub-streams.log"
-          node --experimental-strip-types --test apps/camera/tests/archive-{files,output,resources,session}.test.mjs apps/camera/tests/{go2rtc,live}-recording.test.mjs | tee -a "$RUNNER_TEMP/homehub-streams.log"
+          node --experimental-strip-types --test apps/camera/tests/archive-{files,output,resources,session}.test.mjs apps/camera/tests/{go2rtc,live}-recording.test.mjs apps/camera/tests/quality-lab.test.mjs | tee -a "$RUNNER_TEMP/homehub-streams.log"
       - name: DEV registry and fixture contracts on the supported Node versions
         shell: bash
         run: |
