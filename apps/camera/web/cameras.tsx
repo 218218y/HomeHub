@@ -168,7 +168,7 @@ export function LiveWorkspace() {
         <h2 id="archive-title">הקלטות מכרטיס הזיכרון</h2>
         <p id="archive-camera" dir="auto"></p>
       </div>
-      <button type="button" className="icon-button archive-close" aria-label="סגירת הקלטות" autoFocus><svg aria-hidden="true"><use href="/assets/icons.svg#close" /></svg></button>
+      <button type="button" className="icon-button archive-close" aria-label="סגירת הקלטות"><svg aria-hidden="true"><use href="/assets/icons.svg#close" /></svg></button>
     </header>
     <div className="archive-body">
       <section className="archive-playback" aria-label="נגן הקלטות">

@@ -316,6 +316,8 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
       eventsOnly.setAttribute('aria-pressed', 'false');
       archive.setCamera(next);
       dialog.showModal();
+      // Focus only when opening the dialog, never on initial iframe navigation.
+      element('.archive-close').focus({ preventScroll: true });
       archive.presentation.open();
       void loadDay();
     },

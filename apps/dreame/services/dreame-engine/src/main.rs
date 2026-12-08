@@ -20,7 +20,7 @@ mod views;
 
 use account::Account;
 use axum::body::Body;
-use axum::extract::{DefaultBodyLimit, Path, Request, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event as SseEvent, Sse};
@@ -168,6 +168,24 @@ fn timestamp() -> u64 {
         .as_millis() as u64
 }
 
+#[derive(serde::Deserialize)]
+struct ShortcutQuery {
+    #[serde(rename = "homeShortcut")]
+    id: String,
+}
+
+fn valid_shortcut_query(uri: &axum::http::Uri) -> bool {
+    // Parse form-encoded query parameters independently, just like URLSearchParams
+    // in the Hub. Serde rejects missing or duplicate homeShortcut fields.
+    // Other fields (including shortcutParent for resize messages) never grant
+    // framing permission: frame-ancestors is derived only from server configuration.
+    Query::<ShortcutQuery>::try_from_uri(uri).is_ok_and(|Query(query)| {
+        let id = query.id;
+        !id.is_empty() && id.len() <= 96 && id.bytes().all(|byte|
+            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b':'))
+    })
+}
+
 async fn protected(State(app): State<App>, req: Request, next: Next) -> Response {
     let headers = req.headers();
     let host = header_str(headers, header::HOST);
@@ -204,12 +222,7 @@ async fn protected(State(app): State<App>, req: Request, next: Next) -> Response
     let shortcut = req.method() == Method::GET && req.uri().path() == "/"
         && site == Some("same-site")
         && header_str(headers, axum::http::HeaderName::from_static("sec-fetch-dest")) == Some("iframe")
-        && req.uri().query().and_then(|query| query.strip_prefix("homeShortcut="))
-            .is_some_and(|id| {
-                let id = id.replace("%3A", ":").replace("%3a", ":");
-                !id.is_empty() && id.len() <= 96 && id.bytes().all(|byte|
-                    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b':'))
-            });
+        && valid_shortcut_query(req.uri());
     let mut response = next.run(req).await;
     let headers = response.headers_mut();
     headers.insert(
@@ -692,6 +705,59 @@ mod tests {
         );
     }
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn shortcut_navigation_only_allows_the_configured_home_origin() {
+        let address = "127.0.0.1:38731";
+        let dir = std::env::temp_dir().join(format!("dreame-shortcut-test-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("index.html"), "<!doctype html><title>Dreame</title>").unwrap();
+        let app = Bridge::new(address.into(), dir.clone(), dir.clone());
+        let service = routes(app);
+        let port = std::env::var("HOMEHUB_HOME_PORT").ok()
+            .and_then(|value| value.parse::<u16>().ok()).filter(|port| *port >= 1024).unwrap_or(38732);
+        let expected = format!("frame-ancestors http://127.0.0.1:{port};");
+        let cases = [
+            ("/?homeShortcut=robot-123&shortcutParent=http%3A%2F%2F127.0.0.1%3A38732", "iframe", "same-site", true),
+            ("/?shortcutParent=http%3A%2F%2F127.0.0.1%3A38732&homeShortcut=robot%3A123", "iframe", "same-site", true),
+            ("/?homeShortcut=robot-123", "iframe", "same-site", true),
+            ("/?homeShortcut=robot-123&shortcutParent=https%3A%2F%2Fevil.example", "iframe", "same-site", true),
+            ("/?homeShortcut=one&homeShortcut=two", "iframe", "same-site", false),
+            ("/?homeShortcut=one&%68omeShortcut=two", "iframe", "same-site", false),
+            ("/?homeShortcut=", "iframe", "same-site", false),
+            ("/?homeShortcut=robot%26other", "iframe", "same-site", false),
+            ("/?homeShortcut=robot+123", "iframe", "same-site", false),
+            ("/?homeShortcut=robot%ZZ", "iframe", "same-site", false),
+            ("/?shortcutParent=http%3A%2F%2F127.0.0.1%3A38732", "iframe", "same-site", false),
+            ("/?homeShortcut=robot-123", "document", "same-site", false),
+            ("/?homeShortcut=robot-123", "iframe", "same-origin", false),
+            ("/index.html?homeShortcut=robot-123", "iframe", "same-site", false),
+            ("/?homeShortcut=robot-123", "iframe", "cross-site", false),
+        ];
+        for (path, dest, site, allowed) in cases {
+            let response = service.clone().oneshot(Request::builder()
+                .uri(path).header(header::HOST, address)
+                .header("sec-fetch-dest", dest).header("sec-fetch-site", site)
+                .body(Body::empty()).unwrap()).await.unwrap();
+            if site == "cross-site" {
+                assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+                continue;
+            }
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            let headers = response.headers();
+            let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+            assert!(csp.contains(if allowed { expected.as_str() } else { "frame-ancestors 'none';" }), "{path}: {csp}");
+            assert!(!csp.contains("evil.example"), "{path}");
+            if allowed {
+                assert!(!headers.contains_key(header::X_FRAME_OPTIONS), "{path}");
+            } else {
+                assert_eq!(headers[header::X_FRAME_OPTIONS], "DENY", "{path}");
+            }
+        }
+        let long_id = format!("/?homeShortcut={}", "a".repeat(97));
+        assert!(!valid_shortcut_query(&long_id.parse().unwrap()));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[tokio::test]
     async fn local_session_and_command_boundary() {

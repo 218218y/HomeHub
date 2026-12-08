@@ -1267,6 +1267,7 @@ async function exerciseContinuous(browser) {
     await tile.locator('.camera-archive-popover:popover-open').waitFor();
     await tile.locator('.camera-archive-browse').click();
     const dialog = page.locator('#camera-archive');
+    await dialog.locator('.archive-close:focus').waitFor();
     await dialog.locator('.archive-newer:enabled').click();
     await dialog.locator('.archive-list button').nth(2).waitFor();
     await dialog.locator('.archive-list button').first().click();

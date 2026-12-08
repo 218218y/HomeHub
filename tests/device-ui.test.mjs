@@ -778,6 +778,7 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   const shortcutAsset = touchPage.waitForResponse(response => new URL(response.url()).pathname === mount + '/assets/home-shortcuts.js');
   await touchPage.goto('http://127.0.0.1:' + port + mount + '/cameras/');
   assert.equal((await shortcutAsset).status(), 200, 'the Camera module graph must load the shared shortcuts asset');
+  assert.equal(await touchPage.locator('[autofocus]').count(), 0, 'the camera shell must not autofocus during iframe navigation');
   // Hidden nested disclosures still participate in strict locator matching.
   assert.equal(await touchPage.locator('.view-settings > summary').count(), 1);
   assert.equal(await touchPage.locator('#home-shortcut-settings > summary').count(), 1);
