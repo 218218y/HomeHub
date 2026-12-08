@@ -20,7 +20,7 @@
       "camera snapshots publish valid go2rtc YAML and recoverable or orphaned address records"
     ],
     "tests/release-store.test.mjs": [],
-    "tests/updater-source.test.mjs": ["nested Windows builds retain the exclusive workspace dependency lock through every script scope"],
+    "tests/updater-source.test.mjs": ["nested Windows builds retain the exclusive workspace dependency lock through every script scope", "pinned build downloads resume safely and publish only verified cache entries"],
     "tests/workspace-storage.test.mjs": [],
     "tests/registry.test.mjs": ["the registry covers Gateway policies, build assets and the CI matrix", "a synthetic local component uses registered identity, schema and ports without gaining LAN access"],
     "tests/build-evidence.test.mjs": ["ffprobe smoke check waits for native exit and rejects a misleading banner", "npm build cache rejects changed package bytes, locks and missing native dependencies", "Windows Cargo cache namespaces are stable, isolated by toolchain and reject junctions", "Go license paths retain Unicode in Windows PowerShell with a legacy console code page", "source evidence is stable across clean Git checkout line endings and detects edits", "Windows packaging verifies sealed shadow modules and preserves flat Platform releases"],

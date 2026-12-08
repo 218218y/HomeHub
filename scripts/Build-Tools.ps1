@@ -7,6 +7,89 @@ function Find-PinnedFile([string[]]$Candidates, [string]$Sha256) {
     }
 }
 
+# A pinned download is reusable only after a complete SHA-256 match. Keep the
+# private partial file separate from the published cache entry, even on retry.
+function Get-BuildToolCache {
+    $artifacts = Join-Path $RootDirectory 'artifacts'
+    $cache = Join-Path $artifacts 'build-tools'
+    foreach ($folder in $artifacts, $cache) {
+        $item = Get-Item -LiteralPath $folder -Force -ErrorAction SilentlyContinue
+        if ($item -and (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+            throw "Build tools must be cached inside the checkout: $folder"
+        }
+        if (!$item) { $null = New-Item -ItemType Directory -Path $folder -Force }
+    }
+    return $cache
+}
+
+function Assert-BuildToolCacheFile([string]$Path) {
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if ($item -and ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+        throw "Build tool cache entries must be regular files: $Path"
+    }
+}
+
+function Resolve-PinnedDownload([string]$Name, [string]$Url, [string]$Sha256, [string]$OverrideVariable) {
+    if ($Name -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$' -or $Sha256 -cnotmatch '^[a-fA-F0-9]{64}$' -or $Url -notmatch '^https://') {
+        throw 'Invalid pinned build tool download specification.'
+    }
+    $cache = Get-BuildToolCache
+    $destination = Join-Path $cache $Name
+    Assert-BuildToolCacheFile $destination
+    if (Find-PinnedFile @($destination) $Sha256) {
+        Write-Host "[tools] Reusing verified $Name."
+        return $destination
+    }
+
+    $download = Join-Path $cache ('.tool-' + [guid]::NewGuid().ToString('N') + '.download')
+    # In PowerShell 7, handle the native exit code here even if the caller
+    # enabled conversion of native failures into terminating errors.
+    $PSNativeCommandUseErrorActionPreference = $false
+    try {
+        $resume = $false
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+            $curlArguments = @('--disable', '--fail', '--location', '--silent', '--show-error',
+                '--proto', '=https', '--proto-redir', '=https', '--connect-timeout', '20',
+                '--max-time', '900', '--speed-limit', '1024', '--speed-time', '60')
+            if ($resume) { $curlArguments += @('--continue-at', '-') }
+            Write-Host "[tools] Downloading $Name (attempt $attempt of 3, resume=$resume)..."
+            & curl.exe @curlArguments --output $download $Url | Out-Host
+            $exitCode = $LASTEXITCODE
+            if ($exitCode -eq 0) {
+                if (!(Find-PinnedFile @($download) $Sha256)) {
+                    # A resumed transfer can fail integrity if a server/proxy
+                    # served different bytes. Retry once from byte zero instead.
+                    if ($resume -and $attempt -lt 3) {
+                        Write-Warning "Resumed $Name does not match the pinned SHA-256; restarting from byte zero."
+                        [IO.File]::Delete($download)
+                        $resume = $false
+                        continue
+                    }
+                    throw "Downloaded $Name does not match the pinned SHA-256 ($Sha256)."
+                }
+                $lock = OpenHomeHubArtifacts -Write
+                try {
+                    Assert-BuildToolCacheFile $destination
+                    if (!(Find-PinnedFile @($destination) $Sha256)) {
+                        if ([IO.File]::Exists($destination)) { [IO.File]::Replace($download, $destination, [NullString]::Value) }
+                        else { [IO.File]::Move($download, $destination) }
+                    }
+                } finally { if ($lock) { $lock.Dispose() } }
+                return $destination
+            }
+            if ($attempt -eq 3) {
+                throw "Could not download pinned $Name from $Url (curl exit $exitCode). Set $OverrideVariable to a verified local copy."
+            }
+            # Resume only after interruption of a transfer. A rejected Range
+            # request (including HTTP 416), or any other failure, starts clean.
+            $resume = $exitCode -in 18,28,55,56 -and [IO.File]::Exists($download) -and (Get-Item -LiteralPath $download).Length -gt 0
+            if (!$resume) { [IO.File]::Delete($download) }
+            Write-Warning "Download of $Name interrupted (curl exit $exitCode); retrying."
+            Start-Sleep -Seconds 2
+        }
+    } finally { [IO.File]::Delete($download) }
+}
+
 function Resolve-PinnedBuildNode($Spec, [string]$NodeBinary, [string]$InstalledNode) {
     $version = $Spec.version
     $sha256 = $Spec.sha256
@@ -19,35 +102,13 @@ function Resolve-PinnedBuildNode($Spec, [string]$NodeBinary, [string]$InstalledN
         return $verified
     }
 
-    $artifacts = Join-Path $RootDirectory 'artifacts'
-    $cache = Join-Path $artifacts 'build-tools'
-    foreach ($folder in $artifacts, $cache) {
-        $item = Get-Item -LiteralPath $folder -Force -ErrorAction SilentlyContinue
-        if ($item -and (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint))) {
-            throw "Build tools must be cached inside the checkout: $folder"
-        }
-    }
+    $cache = Get-BuildToolCache
     $cachedNode = Join-Path $cache "node-$version.exe"
+    Assert-BuildToolCacheFile $cachedNode
     $tempNode = Join-Path ([IO.Path]::GetTempPath()) "HomeHub-Node-$version/node.exe"
     $pathNodes = @(Get-Command node.exe -CommandType Application -All -ErrorAction SilentlyContinue | ForEach-Object Source)
     $verified = Find-PinnedFile (@($env:HOMEHUB_NODE_BINARY, $cachedNode, $InstalledNode, $tempNode) + $pathNodes) $sha256
     if ($verified) { return $verified }
 
-    $null = New-Item -ItemType Directory -Path $cache -Force
-    $download = Join-Path $cache ('.node-' + [guid]::NewGuid().ToString('N') + '.download')
-    $url = "https://nodejs.org/dist/v$version/win-x64/node.exe"
-    Write-Host "Downloading pinned Node.js $version for Windows x64..."
-    try {
-        & curl.exe --fail --location --silent --show-error --max-time 120 --output $download $url
-        if ($LASTEXITCODE) { throw "Could not download Node.js $version from $url (curl exit $LASTEXITCODE). Set HOMEHUB_NODE_BINARY to a verified local copy." }
-        if ((FileDigest $download) -ne $sha256) { throw "Downloaded Node.js $version does not match the pinned SHA-256 ($sha256)." }
-        $lock = OpenHomeHubArtifacts -Write
-        try {
-            if (!(Find-PinnedFile @($cachedNode) $sha256)) {
-                if ([IO.File]::Exists($cachedNode)) { [IO.File]::Replace($download, $cachedNode, [NullString]::Value) }
-                else { [IO.File]::Move($download, $cachedNode) }
-            }
-        } finally { if ($lock) { $lock.Dispose() } }
-        return $cachedNode
-    } finally { [IO.File]::Delete($download) }
+    return (Resolve-PinnedDownload "node-$version.exe" "https://nodejs.org/dist/v$version/win-x64/node.exe" $sha256 'HOMEHUB_NODE_BINARY')
 }

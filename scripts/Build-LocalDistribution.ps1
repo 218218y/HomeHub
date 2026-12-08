@@ -38,8 +38,7 @@ $logging = $false
 try {
     $registry = ReadHomeHubRegistry
     $evidenceTool = Join-Path $RootDirectory 'platform/build-evidence.mjs'
-    $toolCache = Join-Path $artifacts 'build-tools'
-    $null = New-Item -Path $toolCache -ItemType Directory -Force
+    $toolCache = Get-BuildToolCache
     $tempTools = Join-Path $env:TEMP "HomeHub-Node-$($registry.node.version)"
     $NodeBinary = Resolve-PinnedBuildNode $registry.node $NodeBinary $Node
     $source = & $NodeBinary $evidenceTool --source | ConvertFrom-Json
@@ -88,17 +87,25 @@ try {
         $camera = try { (Get-Content -LiteralPath "$DataRoot/state/camera.json" -Raw -ErrorAction Stop | ConvertFrom-Json).active.buildId } catch { $null }
         $installed = if ($camera -cmatch '^[a-f0-9]{32}$') { Join-Path $InstallRoot "releases/camera/$camera/go2rtc.exe" }
         $cachedGo = Join-Path $toolCache "go2rtc-$($registry.go2rtc.version).exe"
+        Assert-BuildToolCacheFile $cachedGo
         $Go2RtcBinary = Find-PinnedFile @($Go2RtcBinary, $env:HOMEHUB_GO2RTC_BINARY, $cachedGo, $installed,
             (Join-Path $tempTools 'go2rtc/go2rtc.exe'), 'C:\go2rtc_win64\go2rtc.exe') $registry.go2rtc.sha256
         if (!$Go2RtcBinary) {
             Write-Host "Downloading pinned go2rtc $($registry.go2rtc.version)..."
-            $archive = "$cachedGo.zip"
+            $archive = Resolve-PinnedDownload "go2rtc-$($registry.go2rtc.version).zip" "https://github.com/AlexxIT/go2rtc/releases/download/v$($registry.go2rtc.version)/go2rtc_win64.zip" $registry.go2rtc.windowsArchive.sha256 'HOMEHUB_GO2RTC_BINARY'
+            $temporary = Join-Path $toolCache ('.go2rtc-' + [guid]::NewGuid().ToString('N') + '.download')
             try {
-                Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/AlexxIT/go2rtc/releases/download/v$($registry.go2rtc.version)/go2rtc_win64.zip" -OutFile $archive -TimeoutSec 120
-                ExpandPinnedGo2RtcArchive $archive "$cachedGo.download" $registry.go2rtc
-                Move-Item -LiteralPath "$cachedGo.download" -Destination $cachedGo -Force
+                ExpandPinnedGo2RtcArchive $archive $temporary $registry.go2rtc
+                $lock = OpenHomeHubArtifacts -Write
+                try {
+                    Assert-BuildToolCacheFile $cachedGo
+                    if (!(Find-PinnedFile @($cachedGo) $registry.go2rtc.sha256)) {
+                        if ([IO.File]::Exists($cachedGo)) { [IO.File]::Replace($temporary, $cachedGo, [NullString]::Value) }
+                        else { [IO.File]::Move($temporary, $cachedGo) }
+                    }
+                } finally { if ($lock) { $lock.Dispose() } }
                 $Go2RtcBinary = $cachedGo
-            } finally { [IO.File]::Delete($archive); [IO.File]::Delete("$cachedGo.download") }
+            } finally { [IO.File]::Delete($temporary) }
         }
     }
     foreach ($id in $needed) {

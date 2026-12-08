@@ -70,6 +70,8 @@ foreach ($id in $components) {
                 $bundledNode = Join-Path $bundle 'node.exe'
                 Copy-Item -LiteralPath $NodeBinary -Destination $bundledNode
                 if ((FileDigest $bundledNode) -ne $registry.node.sha256) { throw 'The platform Node.js executable changed during the build.' }
+                $localTools = Join-Path ([IO.Path]::GetTempPath()) "HomeHub-Node-$nodeVersion"
+                & "$PSScriptRoot/Provision-FFprobe.ps1" -Bundle $bundle -WorkDirectory $stage -LocalToolDirectory $localTools
                 & "$PSScriptRoot/Test.ps1" -Component platform -NodeBinary $bundledNode -ReportPath "$bundle/test-results.json"
                 Copy-Item -Path "$root/platform/*.mjs" -Exclude 'seal-build.mjs','build-evidence.mjs' -Destination $bundle
                 Copy-Item -Path "$root/platform/*.mts" -Destination $bundle
@@ -90,8 +92,6 @@ foreach ($id in $components) {
                         SignHomeHubExecutable "$bundle/$name" $certificate $TimestampServer
                     }
                 }
-                $localTools = Join-Path ([IO.Path]::GetTempPath()) "HomeHub-Node-$nodeVersion"
-                & "$PSScriptRoot/Provision-FFprobe.ps1" -Bundle $bundle -WorkDirectory $stage -LocalToolDirectory $localTools
                 Set-Content -LiteralPath (Join-Path $bundle 'node-version.txt') -Value $nodeVersion -Encoding ASCII
             }
             'hub' {

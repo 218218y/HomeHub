@@ -130,6 +130,96 @@ $resolved = Resolve-PinnedBuildNode (ReadHomeHubRegistry).node -InstalledNode $N
   assert.equal(await resolve('-CorruptDownload'), cached);
 });
 
+test('pinned build downloads resume safely and publish only verified cache entries', {
+  skip: process.platform !== 'win32', timeout: 90000,
+}, async t => {
+  const scratch = await testWorkspace(t, 'pinned-download');
+  const root = join(scratch, 'בדיקת הורדה');
+  await fs.mkdir(root);
+  const scripts = join(root, 'scripts');
+  const cache = join(root, 'artifacts', 'build-tools');
+  await fs.mkdir(scripts);
+  for (const name of ['Common.ps1', 'Build-Tools.ps1', 'Build.ps1']) {
+    await fs.copyFile(new URL(`../scripts/${name}`, import.meta.url), join(scripts, name));
+  }
+  const official = 'verified fixture content';
+  const digest = createHash('sha256').update(official).digest('hex');
+  const fixture = join(scripts, 'download-fixture.ps1');
+  await fs.writeFile(fixture, `
+param([string]$Mode)
+. "$PSScriptRoot/Common.ps1"
+. "$PSScriptRoot/Build-Tools.ps1"
+$script:attempt = 0
+function Start-Sleep { } # No network or real retry delay in the fixture.
+function curl.exe {
+    $script:attempt++
+    if ($args[-1] -ne 'https://example.invalid/fixture.7z') { throw 'Unexpected URL.' }
+    $destination = $args[([Array]::IndexOf($args, '--output') + 1)]
+    $resume = $args -contains '--continue-at'
+    if ($Mode -eq 'cache') { throw 'A verified cache must not access the network.' }
+    if ($Mode -eq 'bad') {
+        [IO.File]::WriteAllText($destination, 'invalid fixture')
+        $global:LASTEXITCODE = 0
+        return
+    }
+    if ($Mode -eq 'fail') {
+        [IO.File]::WriteAllText($destination, 'partial')
+        $global:LASTEXITCODE = 28
+        return
+    }
+    if ($script:attempt -eq 1) {
+        if ($resume -or [IO.File]::Exists($destination)) { throw 'First transfer must start clean.' }
+        [IO.File]::WriteAllText($destination, 'verified ')
+        $global:LASTEXITCODE = 28
+        return
+    }
+    if ($script:attempt -eq 2) {
+        if (!$resume -or [IO.File]::ReadAllText($destination) -ne 'verified ') { throw 'Retry lost the partial bytes.' }
+        if ($Mode -eq 'range') { $global:LASTEXITCODE = 33; return }
+        $suffix = if ($Mode -eq 'wrong-resume') { 'wrong bytes' } else { 'fixture content' }
+        [IO.File]::AppendAllText($destination, $suffix)
+        $global:LASTEXITCODE = 0
+        return
+    }
+    if ($script:attempt -ne 3 -or $resume -or [IO.File]::Exists($destination)) { throw 'Fallback must start clean.' }
+    [IO.File]::WriteAllText($destination, '${official}')
+    $global:LASTEXITCODE = 0
+}
+$resolved = Resolve-PinnedDownload 'fixture.7z' 'https://example.invalid/fixture.7z' '${digest}' 'HOMEHUB_FFPROBE_ARCHIVE'
+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($resolved))
+"attempts=$script:attempt"
+`);
+  const env = { ...process.env, HOMEHUB_INSTALL: join(root, 'installed'), HOMEHUB_DATA: join(root, 'data') };
+  const shells = ['powershell.exe'];
+  try { await run('where.exe', ['pwsh.exe'], { windowsHide: true }); shells.push('pwsh.exe'); }
+  catch (error) { if (error.code !== 1) throw error; }
+  const cached = join(cache, 'fixture.7z');
+  for (const shell of shells) {
+    const invoke = mode => run(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', fixture, mode],
+      { cwd: root, env, windowsHide: true, timeout: 15000 });
+    const verify = async (mode, attempts) => {
+      const { stdout } = await invoke(mode);
+      const lines = stdout.trim().split(/\r?\n/);
+      assert.equal(lines.at(-1), `attempts=${attempts}`);
+      assert.equal(Buffer.from(lines.at(-2), 'base64').toString('utf8'), cached);
+      assert.equal(await fs.readFile(cached, 'utf8'), official);
+      assert.deepEqual(await fs.readdir(cache), ['fixture.7z']);
+    };
+    for (const [mode, attempts] of [['resume', 2], ['range', 3], ['wrong-resume', 3]]) {
+      await fs.rm(cached, { force: true });
+      await verify(mode, attempts);
+      await verify('cache', 0);
+    }
+    // A corrupted cache never becomes trusted just because it exists.
+    await fs.writeFile(cached, 'old invalid cache');
+    await assert.rejects(invoke('bad'), /does not match the pinned SHA-256/);
+    await assert.rejects(invoke('fail'), /curl exit 28.*HOMEHUB_FFPROBE_ARCHIVE/);
+    assert.equal(await fs.readFile(cached, 'utf8'), 'old invalid cache');
+    assert.deepEqual(await fs.readdir(cache), ['fixture.7z']);
+    await verify('resume', 2);
+  }
+});
+
 test('Node test output preserves Unicode on a legacy Windows console code page', {
   skip: process.platform !== 'win32', timeout: 30000,
 }, async t => {
