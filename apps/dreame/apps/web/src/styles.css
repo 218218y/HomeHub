@@ -21,14 +21,14 @@
   --green-tint: #e6f3e9;
   --green: #24664c;
   --selected-line: #59866a;
-  --choice-bg: #24664c;
-  --choice-hover: #1a5039;
-  --choice-text: #fff;
-  --choice-edge: #194c39;
-  --choice-mark: #bde8cb;
-  --choice-disabled-bg: #d4e5d9;
-  --choice-disabled-text: #194c39;
-  --choice-disabled-edge: #59866a;
+  --choice-bg: #e6edf3;
+  --choice-hover: #dbe6ee;
+  --choice-text: #304d63;
+  --choice-edge: #7893a7;
+  --choice-mark: #537a95;
+  --choice-disabled-bg: #edf1f4;
+  --choice-disabled-text: #435968;
+  --choice-disabled-edge: #728694;
   --control-line: #829489;
   --overlay: #fffffff5;
   --text: #202c26;
@@ -76,14 +76,14 @@ html[data-presentation="dreame"][data-theme="dark"] {
   --green-tint: #294a3b;
   --green: #a3e5bd;
   --selected-line: #79b593;
-  --choice-bg: #a3e5bd;
-  --choice-hover: #b6edcb;
-  --choice-text: #14201d;
-  --choice-edge: #79b593;
-  --choice-mark: #24664c;
-  --choice-disabled-bg: #344f42;
-  --choice-disabled-text: #d7f3df;
-  --choice-disabled-edge: #79b593;
+  --choice-bg: #364650;
+  --choice-hover: #40545f;
+  --choice-text: #dbe8f2;
+  --choice-edge: #839eaf;
+  --choice-mark: #9ab5c9;
+  --choice-disabled-bg: #303d45;
+  --choice-disabled-text: #c4d4df;
+  --choice-disabled-edge: #829aa9;
   --control-line: #71877b;
   --overlay: #23352ff5;
   --text: #e5eee8;
@@ -466,6 +466,27 @@ button:is([aria-pressed="true"], [aria-current="page"]):disabled {
   }
 }
 .modal::backdrop { background: #172a22a0; }
+/* Confirmation is a separate decision surface, not a destructive primary action. */
+.work-confirm-modal { width: min(460px, calc(100vw - 32px)); padding: clamp(16px, 4vw, 24px); border-radius: 22px; }
+.work-confirm-modal .modal-header { margin-bottom: 16px; }
+.work-confirm-message { display: flex; gap: 12px; align-items: flex-start; }
+.work-confirm-message p { color: var(--text); font-size: 14px; line-height: 1.65; }
+.work-confirm-symbol { flex: 0 0 auto; display: grid; place-items: center; width: 44px; height: 44px;
+  border: 1px solid var(--warning-line); border-radius: 14px; color: var(--warning-text); background: var(--warning-bg); }
+.work-confirm-target { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  margin-top: 16px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-raised); font-size: 13px; }
+.work-confirm-target span { color: var(--muted); }
+.work-confirm-target strong { color: var(--text); }
+.work-confirm-actions { display: grid; gap: 9px; margin-top: 20px; }
+.work-confirm-actions button { display: flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 46px; padding: 10px 12px; border-width: 1px; border-style: solid; border-radius: 12px; font-size: 14px; font-weight: 680; }
+.work-keep { background: var(--choice-bg); border-color: var(--choice-edge); color: var(--choice-text); }
+.work-keep:hover { background: var(--choice-hover); }
+.work-keep:focus-visible { outline: 2px solid var(--choice-mark); outline-offset: 3px; }
+.work-keep-hint { font-size: 12px; color: var(--muted); text-align: center; }
+.work-interrupt { background: var(--surface); color: var(--danger-text); border-color: var(--danger-line); }
+.work-interrupt:not(:disabled):hover { background: var(--danger-bg); }
+.scope-change-hint { line-height: 1.45; }
 .modal-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
 .modal-header h2 { font-size: 20px; }
 .modal form, .choose-devices { display: grid; gap: 10px; }

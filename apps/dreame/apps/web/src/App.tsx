@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { CSSProperties, FormEvent, ReactNode } from 'react';
 import {
   Activity, BatteryCharging, CalendarDays, CalendarClock, Camera, ChevronDown, Clock3, Droplet,
@@ -14,6 +14,7 @@ import { demoHistory, demoHistoryMaps, demoMaps, demoSnapshot, editDemoMap, runD
 import { localizedRoom, MapView } from './MapView';
 import type { Scope } from './MapView';
 import { Modal } from './Modal';
+import { WorkConfirmation } from './WorkConfirmation';
 import { RobotSettings } from './RobotSettings';
 import { CleaningHistory } from './CleaningHistory';
 import { Maintenance } from './Maintenance';
@@ -36,6 +37,9 @@ import { FloatingNotice, NoticeStack } from '../../../../../shared/ui/react/Floa
 type Page = 'control' | 'station' | 'history' | 'schedules' | 'photos' | 'settings';
 type Bootstrap = { csrf: string; snapshot: Snapshot; devices: Device[]; engineVersion?: string; apiVersion?: number };
 type Translator = (key: TextKey) => string;
+type Confirmation =
+  | { kind: 'command'; data: Command; deviceId?: string; interrupt: boolean }
+  | { kind: 'scope'; value: Scope; deviceId?: string; demo: boolean; reportedScope?: Scope | null };
 const nav = [
   ['control', LayoutGrid], ['station', Plug], ['history', CalendarDays], ['schedules', CalendarClock], ['photos', Camera], ['settings', Settings2],
 ] as const;
@@ -122,13 +126,14 @@ export function App() {
   const [pending, setPending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [notice, setNotice] = useState<TextKey>();
-  const [confirmation, setConfirmation] = useState<{ data: Command; deviceId?: string; interrupt: boolean }>();
+  const [confirmation, setConfirmation] = useState<Confirmation>();
   const [collapsed, setCollapsed] = useState(() => readPreference('dreame.controls.collapsed') === 'yes');
   const [controlsWidth, setControlsWidth] = useState(readDashboardWidth);
   const [streamLost, setStreamLost] = useState(false);
   const commandInProgress = useRef(false);
   const stopInProgress = useRef(false);
   const noticeSequence = useRef(0);
+  const scopeContext = useRef(0);
 
   const snapshot = demo ? demoState : realState;
   const needsLogin = realState.connection === 'reauthRequired';
@@ -139,6 +144,11 @@ export function App() {
   const mapId = snapshot.maps.some(map => map.id === floor) ? floor : snapshot.activeMap ?? snapshot.maps[0]?.id ?? '';
   const revision = snapshot.maps.find(map => map.id === mapId)?.revision ?? '';
   const deviceId = snapshot.device?.id;
+  // An asynchronous stop result must never change another robot's draft.
+  useLayoutEffect(() => {
+    scopeContext.current++;
+    return () => { scopeContext.current++; };
+  }, [deviceId, demo]);
   const mapResource = useLiveMap(demo ? undefined : deviceId, mapId, revision, loadScheduleFloor);
   const map = demo ? demoGeometry[mapId] : mapResource.map;
   const mapCurrent = demo || mapResource.current;
@@ -260,7 +270,7 @@ export function App() {
 
   function changeMode(enabled: boolean, nextPage: Page = 'control') {
     savePreference('dreame.mode', enabled ? 'demo' : 'live');
-    setDemo(enabled); setFloor(''); setNotice(undefined); setScope('all'); setRooms([]); setZone(undefined);
+    setDemo(enabled); setFloor(''); setNotice(undefined); setConfirmation(undefined); setScope('all'); setRooms([]); setZone(undefined);
     setPage(nextPage);
   }
   function applySession(session: Bootstrap) {
@@ -400,7 +410,7 @@ export function App() {
   }
   function requestChange(data: Command, interrupt = active) {
     if (data.kind === 'stop' ? snapshot.phase === 'stationBusy' : interrupt) {
-      setConfirmation({ data, deviceId, interrupt: data.kind !== 'stop' });
+      setConfirmation({ kind: 'command', data, deviceId, interrupt: data.kind !== 'stop' });
     } else {
       void command(data);
     }
@@ -431,6 +441,39 @@ export function App() {
   const disabled = pending || stopping || !canControl;
   const settingsDisabled = disabled || (!inactive && !canCancel);
   const stopPending = !canStop || stopping;
+  const scopeNeedsStop = scopeLocked || (demo && Boolean(jobAction));
+  const scopeChangeAvailable = !disabled && canCancel && canStop;
+  function canSelectScope(value: Scope) {
+    if (pending || stopping || (value !== 'all' && !map)) return false;
+    return !scopeNeedsStop || (scopeChangeAvailable && value !== displayedScope);
+  }
+  function requestScopeChange(value: Scope) {
+    if (!canSelectScope(value) || value === displayedScope) return;
+    if (scopeNeedsStop) {
+      setConfirmation({ kind: 'scope', value, deviceId, demo, reportedScope: displayedScope });
+    } else selectScope(value);
+  }
+  // Revalidate at confirmation time: telemetry can change while the dialog is open.
+  const scopeConfirmationAllowed = confirmation?.kind === 'scope' && confirmation.deviceId === deviceId &&
+    confirmation.demo === demo && canSelectScope(confirmation.value) &&
+    (scopeNeedsStop ? displayedScope === confirmation.reportedScope : inactive && !disabled);
+  async function confirmWork() {
+    if (!confirmation || confirmation.deviceId !== deviceId) return;
+    if (confirmation.kind === 'command') {
+      if (confirmation.interrupt ? disabled : stopPending) return;
+      setConfirmation(undefined);
+      await command(confirmation.data, confirmation.interrupt);
+      return;
+    }
+    if (!scopeConfirmationAllowed) return;
+    setConfirmation(undefined);
+    if (!scopeNeedsStop) { selectScope(confirmation.value); return; }
+    const context = scopeContext.current;
+    // No new task is submitted here. The bridge verifies the stop before we
+    // update the independent next-job draft; live telemetry still owns the map.
+    const receipt = await command({ kind: 'stop' });
+    if (receipt?.status === 'verified' && scopeContext.current === context) selectScope(confirmation.value);
+  }
   const name = snapshot.device?.name || 'Dreame L20 Ultra';
   const linked = demo || snapshot.device;
   const locale = lang === 'he' ? 'he-IL' : 'en-GB';
@@ -592,10 +635,12 @@ export function App() {
                         onClick={() => setCollapsed(true)}><PanelLeftClose size={17}/></button>
                     </div>
                   </div><div className="segments scope-options" data-observing={scopeLocked || undefined}>
-                    {scopeItems.map(([value, Icon]) => <button key={value} aria-pressed={displayedScope === value} disabled={scopeLocked || (value !== 'all' && !map)}
-                      onClick={() => selectScope(value)}><Icon size={15}/>{t(value)}</button>)}
+                    {scopeItems.map(([value, Icon]) => <button type="button" key={value} aria-pressed={displayedScope === value}
+                      aria-haspopup={scopeNeedsStop && value !== displayedScope && canSelectScope(value) ? 'dialog' : undefined}
+                      disabled={!canSelectScope(value)} onClick={() => requestScopeChange(value)}><Icon size={15} aria-hidden="true"/>{t(value)}</button>)}
                   </div></div>
                   {scopeLocked && <p className="info-copy" role="status">{t(!reportedScope ? 'jobScopeUnknown' : 'jobScopeReported')}</p>}
+                  {scopeNeedsStop && scopeChangeAvailable && <p className="info-copy scope-change-hint">{t('scopeChangeHint')}</p>}
                   {scopeLocked && (reportedScope === 'rooms' || reportedScope === 'zone') && <p className="info-copy">
                     {reportedScope === 'rooms' && displayedRooms.length ? `${displayedRooms.length} ${t('selected')} · ` : ''}
                     {reportedScope === 'zone' && displayedZones.length ? `${displayedZones.length} ${t('zone')} · ` : ''}
@@ -743,19 +788,15 @@ export function App() {
           </div>}
         </>}
       </div>
-      {confirmation && <Modal title={t(confirmation.interrupt ? 'replaceWorkTitle' : 'cancelWorkTitle')}
-        closeLabel={t('close')} close={() => setConfirmation(undefined)}>
-        <div className="edit-confirm"><p>{t(confirmation.interrupt ? 'replaceWorkHelp' : 'cancelWorkHelp')}</p>
-          <div className="edit-confirm-actions">
-            <button type="button" className="secondary-button" autoFocus onClick={() => setConfirmation(undefined)}>{t('keepWork')}</button>
-            <button type="button" className="primary-button cancel-work-confirm" disabled={confirmation.interrupt ? disabled : stopPending}
-              onClick={() => {
-                setConfirmation(undefined);
-                if (confirmation.deviceId === deviceId) void command(confirmation.data, confirmation.interrupt);
-              }}>{t(confirmation.interrupt ? 'confirmReplace' : 'cancelWork')}</button>
-          </div>
-        </div>
-      </Modal>}
+      {confirmation && <WorkConfirmation
+        title={t(confirmation.kind === 'scope' ? 'changeScopeTitle' : confirmation.interrupt ? 'replaceWorkTitle' : 'cancelWorkTitle')}
+        description={t(confirmation.kind === 'scope' ? 'changeScopeHelp' : confirmation.interrupt ? 'replaceWorkHelp' : 'cancelWorkHelp')}
+        target={confirmation.kind === 'scope' ? t(confirmation.value) : undefined}
+        targetLabel={t('newScope')}
+        keepLabel={t('keepWork')} keepHint={t('keepWorkHint')} closeLabel={t('close')}
+        confirmLabel={t(confirmation.kind === 'scope' ? 'confirmScopeChange' : confirmation.interrupt ? 'confirmReplace' : 'cancelWork')}
+        disabled={confirmation.kind === 'scope' ? !scopeConfirmationAllowed : confirmation.interrupt ? disabled : stopPending}
+        close={() => setConfirmation(undefined)} confirm={() => void confirmWork()}/>}
       <NoticeStack className="dreame-notices">
         <FloatingNotice message={notice ? t(notice) : undefined}
           kind={notice === 'verified' ? 'success' : notice && transientNotices.has(notice) ? 'info' : 'warning'}

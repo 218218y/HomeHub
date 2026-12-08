@@ -96,6 +96,7 @@ test('active rooms keep their colors while other rooms turn gray, with typed cle
   await expect(page.locator('.sweep-coverage')).toBeVisible();
   await expect(page.locator('.mop-coverage')).toBeVisible();
   await page.getByRole('button', { name: 'כל הבית', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'השאר את הפעולה הקיימת' }).click();
   await expect(page.locator('[data-room-shape="1"]')).toHaveAttribute('data-room-state', 'active');
   await expect(page.locator('.room-label', { hasText: 'פינת אוכל' })).toContainText('2');
   await page.getByRole('button', { name: 'עצירה וביטול', exact: true }).click();
@@ -819,7 +820,8 @@ test('external cleaning jobs report scope, targets and settings without submitti
     mode: 'both', modes: ['sweep', 'mop', 'both'], suction: 'strong', suctionLevels: ['quiet', 'standard', 'strong'],
     route: 'quick', routes: ['standard', 'quick'], wetness: 23,
   };
-  const sent: unknown[] = [];
+  const sent: { id: string; command: Command; interrupt?: boolean }[] = [];
+  let stopStatus: 'stopUnconfirmed' | 'verified' = 'stopUnconfirmed';
   await page.addInitScript(() => {
     localStorage.setItem('dreame.mode', 'live');
     window.EventSource = class {
@@ -831,7 +833,11 @@ test('external cleaning jobs report scope, targets and settings without submitti
   });
   await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot } }));
   await page.route('**/api/v1/maps/1', route => route.fulfill({ json: floor }));
-  await page.route('**/api/v1/commands', route => { sent.push(route.request().postDataJSON()); return route.abort(); });
+  await page.route('**/api/v1/commands', route => {
+    const body = route.request().postDataJSON();
+    sent.push(body);
+    return body.command.kind === 'stop' ? route.fulfill({ json: { id: body.id, status: stopStatus } }) : route.abort();
+  });
   const publish = async (update: Partial<Snapshot>) => {
     snapshot = { ...snapshot, ...update };
     await page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-job', { data: JSON.stringify(value) })), snapshot);
@@ -844,6 +850,25 @@ test('external cleaning jobs report scope, targets and settings without submitti
   await expect(rooms).toHaveAttribute('aria-pressed', 'true');
   await expect(all).toHaveAttribute('aria-pressed', 'false');
   await expect(rooms).toBeDisabled();
+  await expect(all).toBeEnabled();
+  await expect(zone).toBeEnabled();
+  const dialog = page.getByRole('dialog', { name: 'לשנות את יעד הניקיון?' });
+  const keep = dialog.getByRole('button', { name: 'השאר את הפעולה הקיימת' });
+  const confirm = dialog.getByRole('button', { name: 'הפסק את הניקיון ושנה יעד' });
+  await all.click();
+  await expect(dialog).toBeVisible();
+  await expect(keep).toBeFocused();
+  await expect(dialog.locator('.work-confirm-target')).toContainText('כל הבית');
+  await page.keyboard.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  await zone.click();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await all.click();
+  await dialog.getByRole('button', { name: 'סגירה', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(sent).toEqual([]);
+  await expect(rooms).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('button', { name: 'התחל ניקיון חדש', exact: true })).toHaveCount(0);
   await expect(page.locator('[data-room-state="active"]')).toHaveCount(2);
   await expect(page.locator('.passes-button')).toHaveCount(0);
@@ -867,4 +892,48 @@ test('external cleaning jobs report scope, targets and settings without submitti
   await expect(rooms).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.passes-button')).toBeVisible();
   expect(sent).toEqual([]);
+
+  // A changed live job invalidates the dialog, not the active observation.
+  const cleaning = { phase: 'cleaning', cleaningJob: true, workActive: true, canCancel: true, cleaningScope: 'rooms' } as const;
+  const idle = { phase: 'docked', cleaningJob: false, workActive: false, canCancel: false, cleaningScope: null } as const;
+  await publish(cleaning);
+  await zone.click();
+  await publish({ cleaningScope: 'all' });
+  await expect(confirm).toBeDisabled();
+  await keep.click();
+  expect(sent).toEqual([]);
+  await publish(cleaning);
+  await zone.click();
+  await confirm.click();
+  await expect.poll(() => sent.length).toBe(1);
+  await expect(page.getByText('השואב עדיין לא אישר שהפעולה הסתיימה. בדקו את מצבו לפני שממשיכים.')).toBeVisible();
+  await expect(rooms).toHaveAttribute('aria-pressed', 'true');
+  await publish(idle);
+  // Even if telemetry later becomes idle, an unverified receipt never changes the draft.
+  await expect(rooms).toHaveAttribute('aria-pressed', 'true');
+  await expect(zone).toHaveAttribute('aria-pressed', 'false');
+
+  stopStatus = 'verified';
+  await publish({ ...cleaning, phase: 'paused' });
+  await zone.click();
+  await confirm.click();
+  await expect.poll(() => sent.length).toBe(2);
+  // The current task remains visible until a new snapshot actually releases it.
+  await expect(rooms).toHaveAttribute('aria-pressed', 'true');
+  await expect(zone).toHaveAttribute('aria-pressed', 'false');
+  await expect(zone).toBeEnabled(); // stop receipt handled, telemetry still active
+  await publish(idle);
+  await expect(zone).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'התחל ניקיון', exact: true })).toBeDisabled();
+  expect(sent.map(body => body.command)).toEqual([{ kind: 'stop' }, { kind: 'stop' }]);
+  expect(sent.every(body => body.interrupt === undefined)).toBe(true);
+
+  // If the task finishes naturally while the dialog is open, no stop is sent.
+  await publish(cleaning);
+  await all.click();
+  await publish(idle);
+  await expect(confirm).toBeEnabled();
+  await confirm.click();
+  await expect(all).toHaveAttribute('aria-pressed', 'true');
+  expect(sent).toHaveLength(2);
 });

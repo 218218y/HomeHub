@@ -20,7 +20,7 @@ for (const viewport of [{ width: 1440, height: 930 }, { width: 850, height: 800 
       await expect(panel).toHaveCSS('background-color', dark ? 'rgb(29, 44, 39)' : 'rgb(255, 255, 255)');
       await expect(map).toHaveCSS('background-color', dark ? 'rgb(38, 51, 47)' : 'rgb(247, 248, 249)');
       await expect(toggle).toHaveAccessibleName(dark ? 'מעבר למצב בהיר' : 'מעבר למצב כהה');
-      await expect(selected).toHaveCSS('background-color', dark ? 'rgb(163, 229, 189)' : 'rgb(36, 102, 76)');
+      await expect(selected).toHaveCSS('background-color', dark ? 'rgb(54, 70, 80)' : 'rgb(230, 237, 243)');
       await expect(selected).toHaveCSS('box-shadow', /inset/);
       await expect(primary).toHaveCSS('color', 'rgb(255, 255, 255)');
       for (const element of [selected, primary, toggle]) {
@@ -71,11 +71,11 @@ for (const viewport of [{ width: 1440, height: 930 }, { width: 390, height: 844 
     const assertSelected = async (button: typeof scope, dark: boolean, disabled = false) => {
       await expect(button).toHaveCount(1);
       await expect(button).toHaveCSS('background-color', disabled
-        ? (dark ? 'rgb(52, 79, 66)' : 'rgb(212, 229, 217)')
-        : (dark ? 'rgb(163, 229, 189)' : 'rgb(36, 102, 76)'));
+        ? (dark ? 'rgb(48, 61, 69)' : 'rgb(237, 241, 244)')
+        : (dark ? 'rgb(54, 70, 80)' : 'rgb(230, 237, 243)'));
       await expect(button).toHaveCSS('color', disabled
-        ? (dark ? 'rgb(215, 243, 223)' : 'rgb(25, 76, 57)')
-        : (dark ? 'rgb(20, 32, 29)' : 'rgb(255, 255, 255)'));
+        ? (dark ? 'rgb(196, 212, 223)' : 'rgb(67, 89, 104)')
+        : (dark ? 'rgb(219, 232, 242)' : 'rgb(48, 77, 99)'));
       await expect(button).toHaveCSS('box-shadow', /-3px.*inset/);
       await expect(button).toHaveCSS('opacity', '1');
     };
@@ -137,6 +137,44 @@ for (const viewport of [{ width: 1440, height: 930 }, { width: 390, height: 844 
       await assertSelected(dashboard, dark);
       await expect(root).toHaveAttribute('dir', 'rtl');
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    }
+  });
+}
+
+for (const viewport of [{ width: 1440, height: 930 }, { width: 390, height: 844 }]) {
+  test(`work confirmation keeps the safe choice prominent at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.addInitScript(() => localStorage.setItem('dreame.mode', 'demo'));
+    await page.goto('/');
+    const root = page.locator('html');
+    const toggle = page.locator('.dreame-theme-toggle:visible');
+    const start = page.getByRole('button', { name: 'התחל ניקיון', exact: true });
+    const rooms = page.locator('.scope-options').getByRole('button', { name: 'חדרים', exact: true });
+    const all = page.locator('.scope-options').getByRole('button', { name: 'כל הבית', exact: true });
+    const dialog = page.getByRole('dialog', { name: 'לשנות את יעד הניקיון?' });
+    for (const mode of ['light', 'dark'] as const) {
+      if (await root.getAttribute('data-theme') !== mode) await toggle.click();
+      await start.click();
+      await rooms.click();
+      await expect(dialog).toBeVisible();
+      const keep = dialog.getByRole('button', { name: 'השאר את הפעולה הקיימת' });
+      const stop = dialog.getByRole('button', { name: 'הפסק את הניקיון ושנה יעד' });
+      await expect(keep).toBeFocused();
+      await page.mouse.move(0, 0);
+      await expect(keep).toHaveCSS('background-color', mode === 'dark' ? 'rgb(54, 70, 80)' : 'rgb(230, 237, 243)');
+      await expect(stop).toHaveCSS('background-color', mode === 'dark' ? 'rgb(29, 44, 39)' : 'rgb(255, 255, 255)');
+      expect((await keep.boundingBox())!.y).toBeLessThan((await stop.boundingBox())!.y);
+      expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await page.keyboard.press('Enter');
+      await expect(dialog).toHaveCount(0);
+      await expect(all).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByRole('button', { name: 'השהה ניקיון', exact: true })).toBeVisible();
+      await rooms.click();
+      await stop.click();
+      await expect(rooms).toHaveAttribute('aria-pressed', 'true');
+      await expect(start).toBeDisabled(); // no automatic start and no selected rooms
+      await all.click();
+      await expect(start).toBeEnabled();
     }
   });
 }
