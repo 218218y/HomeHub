@@ -586,7 +586,9 @@ button:is([aria-pressed="true"], [aria-current="page"]):disabled {
 .drive-launcher:hover:not(:disabled) { border-color: var(--green); background: var(--green-hover); box-shadow: var(--shadow); }
 /* A single viewport budget shared by map, status and controls. */
 .drive-modal {
-  width: min(1440px, calc(100vw - 16px)); height: calc(100dvh - 16px);
+  /* Override the native dialog max-width and size against the available
+     viewport, excluding classic scrollbars, with at least 8px of clearance on each side. */
+  width: 1440px; max-width: calc(100% - 16px); height: calc(100dvh - 16px);
   max-height: calc(100dvh - 16px); padding: clamp(6px, 1dvh, 10px); overflow: auto;
 }
 .drive-modal[open] { display: grid; grid-template-rows: auto minmax(130px, 1fr) auto; gap: 5px; }

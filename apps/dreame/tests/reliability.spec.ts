@@ -308,8 +308,15 @@ test('driving map uses the active floor and shows reported position above the co
   await expect(dialog.getByRole('button', { name: 'Reverse', exact: true })).toBeEnabled();
   await expect(dialog.locator('.drive-position')).toContainText('Last reported position');
   await expect(dialog.getByRole('button', { name: 'Go to point', exact: true })).toBeDisabled();
-  for (const size of [{ width: 1440, height: 930 }, { width: 800, height: 600 }, { width: 390, height: 844 }, { width: 360, height: 640 }]) {
+  for (const size of [{ width: 1920, height: 1080 }, { width: 1440, height: 930 }, { width: 800, height: 600 }, { width: 390, height: 844 }, { width: 360, height: 640 }]) {
     await page.setViewportSize(size);
+    // Use the layout viewport, not innerWidth: classic scrollbars consume space.
+    // This also detects the native dialog max-width on overlay-scrollbar browsers.
+    await expect.poll(async () => {
+      const availableWidth = await page.evaluate(() => document.documentElement.clientWidth);
+      const dialogWidth = (await dialog.boundingBox())!.width;
+      return Math.abs(dialogWidth - Math.min(1440, availableWidth - 16));
+    }).toBeLessThanOrEqual(1);
     const map = (await dialog.locator('.drive-map').boundingBox())!;
     const pad = (await dialog.locator('.manual-drive-pad').boundingBox())!;
     expect(map.y + map.height).toBeLessThanOrEqual(pad.y);
@@ -319,7 +326,7 @@ test('driving map uses the active floor and shows reported position above the co
     expect(pad.y + pad.height).toBeLessThanOrEqual(size.height);
     const stage = (await dialog.locator('.map-stage').boundingBox())!;
     expect(stage.height).toBeGreaterThan(size.height * .45);
-    expect(stage.width).toBeGreaterThan(size.width * .8);
+    expect(stage.width).toBeGreaterThan(Math.min(size.width, 1440) * .8);
     expect(pad.width).toBeLessThanOrEqual(180);
     expect(await dialog.evaluate(node => node.scrollHeight <= node.clientHeight + 1)).toBe(true);
   }
