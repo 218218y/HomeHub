@@ -10,6 +10,7 @@ import { demoRoomKeys } from './demo';
 import { Modal } from './Modal';
 import { mapPreferencePath, read, saveMapPreference } from './api';
 
+export type DriveTarget = { selecting: boolean; point?: Point; onPick: (point?: Point) => void };
 export type Scope = 'all' | 'rooms' | 'zone';
 type CanvasEdit = Exclude<MapEdit, { kind: 'roomProfile' }>;
 type Props = {
@@ -17,6 +18,7 @@ type Props = {
   rooms: number[]; zone?: Bounds; toggleRoom: (id: number) => void; setZone: (zone?: Bounds) => void;
   maps: { id: string; name: string }[]; mapId: string; setMapId: (id: string) => void;
   connection?: TextKey; metrics?: ReactNode; headerAction?: ReactNode; connect?: ReactNode; warning?: ReactNode; updated?: string; readOnly?: boolean; drivePreview?: boolean; driveAction?: ReactNode;
+  driveTarget?: DriveTarget;
   mapState?: 'loading' | 'failed' | 'stale'; retryMap?: () => void;
   csrf?: string;
   canEdit: boolean; canSave: boolean; saveEdit: (edit: MapEdit) => Promise<Receipt | undefined>;
@@ -392,7 +394,7 @@ export function MapView(props: Props) {
     if (current?.id !== event.pointerId) return;
     const next = cursor(event);
     if (drawing) setDraft(selection(current.world, bounded(inverse(next))));
-    else if (Math.hypot(next[0] - current.start[0], next[1] - current.start[1]) > 3) {
+    else if (Math.hypot(next[0] - current.start[0], next[1] - current.start[1]) > (props.driveTarget?.selecting ? 5 : 3)) {
       updateView({ ...view, offset: panOffset(current.start, next, current.offset) }, false);
     }
   }
@@ -403,6 +405,13 @@ export function MapView(props: Props) {
     drag.current = null; setDraft(undefined);
     const next = cursor(event);
     const moved = Math.hypot(next[0] - current.start[0], next[1] - current.start[1]);
+    if (!drawing && moved <= 5 && props.driveTarget?.selecting) {
+      const point = inverse(next).map(Math.round) as Point;
+      const restricted = map?.noGo.some(([x0, y0, x1, y1]) => point[0] >= Math.min(x0, x1) && point[0] <= Math.max(x0, x1)
+        && point[1] >= Math.min(y0, y1) && point[1] <= Math.max(y0, y1));
+      props.driveTarget.onPick(current.room > 0 && !restricted ? point : undefined);
+      return;
+    }
     if (drawing && moved > 8) {
       const shape = selection(current.world, bounded(inverse(next)));
       if (lineTool || shape[2] > shape[0] && shape[3] > shape[1]) {
@@ -522,7 +531,7 @@ export function MapView(props: Props) {
       </div>
       {!props.canSave && <p className="info-copy">{t('editWhenIdle')}</p>}
     </div>}
-    <div ref={stage} className={`map-stage ${drawing ? 'drawing' : ''}`}>
+    <div ref={stage} className={`map-stage ${drawing ? 'drawing' : ''}`} data-picking={props.driveTarget?.selecting || undefined}>
       {(props.metrics || (map && typedPath)) && <div className="map-overlay">
         {props.metrics}
         {map && typedPath && <div className="map-legend">
@@ -579,6 +588,9 @@ export function MapView(props: Props) {
               </g>;
             })}
             {dock && <g transform={`translate(${place([dock.x, dock.y]).join(' ')}) rotate(${angle + 90 - dock.angle})`} className="dock-marker"><rect x="-13" y="-5" width="26" height="13" rx="4"/><path d="M-4 3H4"/></g>}
+            {props.driveTarget?.point && <g className="drive-target-marker" transform={`translate(${place(props.driveTarget.point).join(' ')})`}>
+              <circle r="11"/><path d="M-16 0H-7M7 0H16M0 -16V-7M0 7V16"/><circle r="3"/>
+            </g>}
             {robot && <g transform={`translate(${place([robot.x, robot.y]).join(' ')}) rotate(${angle + 90 - robot.angle})`} className="robot-marker"><circle r="11"/><circle r="7"/><path d="M0 -8L-2.5 -4H2.5Z"/></g>}
           </g>
         </svg>

@@ -59,20 +59,36 @@
     radial-gradient(ellipse at 49% 56%, #717e4b, #394736 62%, #29362a);
 }
 .camera-scene, .vacuum-scene, .climate-scene, .lighting-scene, .switcher-scene { position: absolute; inset: 0; display: grid; place-items: center; }
+/* The Smart Plug has a tall rounded housing, power ring above a recessed
+   Israeli three-pin socket. All face details scale with the housing. */
 .switcher-body {
-  position: relative; width: 36px; aspect-ratio: 1; border-radius: 25px; transform: rotate(-12deg);
-  border: 1px solid #eaf1d6; background: linear-gradient(148deg, #f4f6e6, #a0af92 79%, #778b70);
-  box-shadow: 5px 9px #64735b, 12px 18px 24px #121e10a8;
+  position: relative; height: min(82%, 88px); aspect-ratio: .57; border-radius: 30% / 17%;
+  border: 1px solid #fffdf0; background: linear-gradient(115deg, #ffffff 2%, #eef1e7 50%, #c9d1bf 100%);
+  transform: rotate(-9deg); box-shadow: 4px 3px 0 #a5b09a, 9px 10px 18px #172313a8;
 }
-.switcher-body i {
-  position: absolute; inset: 17%; border: 2px solid #a2b197; border-radius: 50%;
-  background: linear-gradient(155deg, #c4d1b5, #e6edda); box-shadow: inset 3px 4px 7px #51644684;
+.switcher-power {
+  position: absolute; top: 12%; left: 50%; width: 28%; aspect-ratio: 1; transform: translateX(-50%);
+  border: 2px solid #738cb0; border-radius: 50%; background: #f5f7f0;
+  box-shadow: 0 0 5px #b8d9f1a0, inset 0 0 2px #64776c;
 }
-.switcher-body i::after {
-  content: ""; position: absolute; inset: 41% 31% auto auto; width: 6px; height: 6px;
-  border-radius: 50%; background: #485747; box-shadow: -14px 0 #485747, -7px 11px #485747;
+.switcher-power::before {
+  content: ''; position: absolute; inset: 26%; border: 1px solid #7c8d82; border-top-color: transparent; border-radius: 50%;
 }
-.switcher-body b { position: absolute; inset: auto 46% 9% auto; width: 6px; height: 3px; background: #e9ffd5; border-radius: 4px; }
+.switcher-power::after {
+  content: ''; position: absolute; top: 16%; left: calc(50% - .5px); width: 1px; height: 38%; background: #7c8d82;
+}
+.switcher-socket {
+  position: absolute; bottom: 6%; left: 9%; width: 82%; aspect-ratio: 1; border-radius: 50%;
+  border: 2px solid #edf1e8; background: linear-gradient(145deg, #d8dfd0, #fafbf7 75%);
+  box-shadow: 0 0 0 1px #c7cfbe, inset 1px 2px 4px #9da99388, 0 2px 3px #66745b44;
+}
+.switcher-socket span {
+  position: absolute; width: 13%; aspect-ratio: 1; border-radius: 50%; background: #3e4036;
+  box-shadow: inset 0 1px 2px #181b12; transform: translate(-50%, -50%);
+}
+.switcher-socket span:nth-child(1) { left: 28%; top: 49%; }
+.switcher-socket span:nth-child(2) { left: 72%; top: 49%; }
+.switcher-socket span:nth-child(3) { left: 50%; top: 73%; }
 .lighting-body {
   position: relative; width: 73%; max-width: 188px; aspect-ratio: 2.65;
   border-radius: 50%; border: 1px solid #f9dfc0; transform: rotate(-13deg);
@@ -163,7 +179,7 @@
   .app-arrow { display: none; }
   .app-icon { width: 28px; height: 28px; bottom: 4px; left: 4px; border-radius: 8px; }
   .app-icon svg { width: 19px; height: 19px; }
-  .switcher-body { width: 30px; }
+  .switcher-body { height: min(80%, 75px); }
 }
 @media (max-width: 359px) {
   .apps { grid-template-columns: 1fr; }

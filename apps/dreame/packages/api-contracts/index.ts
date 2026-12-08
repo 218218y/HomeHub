@@ -81,6 +81,7 @@ export type Snapshot = {
 export type Command =
   | { kind: 'start' | 'pause' | 'resume' | 'stop' | 'dock' | 'wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry' }
   | { kind: 'rooms'; mapId: string; revision: string; rooms: number[]; passes?: number }
+  | { kind: 'goTo'; mapId: string; revision: string; point: Point }
   | { kind: 'zone'; mapId: string; revision: string; zone: Bounds; passes?: number }
   | { kind: 'mode'; value: Mode } | { kind: 'route'; value: Route }
   | { kind: 'suction'; value: Level } | { kind: 'water'; value: Water }

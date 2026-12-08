@@ -263,7 +263,9 @@ pub(super) async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
     if tokio::time::Instant::now() >= deadline {
         return Err(StatusCode::REQUEST_TIMEOUT);
     }
-    if input.command.can_initiate_motion() && crate::drive::MotionRecord::blocked(&app.data_dir, input.device_id) {
+    let navigation_pending = crate::drive::NavigationRecord::blocked(&app.data_dir, input.device_id);
+    let navigation = matches!(&input.command, commands::Request::GoTo { .. });
+    if input.command.can_initiate_motion() && (navigation_pending || crate::drive::MotionRecord::blocked(&app.data_dir, input.device_id)) {
         return Err(StatusCode::CONFLICT);
     }
     let (robot, epoch) = {
@@ -281,6 +283,12 @@ pub(super) async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
             live.epoch,
         )
     };
+    if navigation {
+        let attached = &robot.cloud_link().device;
+        if !crate::drive::go_to_trial_enabled(input.device_id, &attached.model, &attached.firmware) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+    }
     let mut entry = journal::Entry {
         device_id: input.device_id,
         outcome: None,
@@ -357,10 +365,15 @@ pub(super) async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
         journal: &app.journal,
         entry: &mut entry,
     };
-    let receipt = commands::execute(
+    let navigation_record = if navigation {
+        crate::drive::NavigationRecord::begin(&app.data_dir, input.device_id).map(Some)
+    } else { Ok(None) };
+    let (mut receipt, record) = match navigation_record {
+        Ok(record) => (commands::execute(
         &robot,
         &input.command,
         input.interrupt,
+        stop && navigation_pending,
         stop_signal,
         &mut dispatch,
     )
@@ -373,7 +386,21 @@ pub(super) async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
         error
             .downcast_ref::<commands::Failure>()
             .map_or(StatusCode::UNPROCESSABLE_ENTITY, |error| error.0)
-    });
+    }), record),
+        Err(_) => (Err(StatusCode::SERVICE_UNAVAILABLE), None),
+    };
+    // A rejected preparation never sent motion. A dispatched/unknown command
+    // must leave the record in place, including across process restarts.
+    if entry.dispatched == Some(false) {
+        if let Some(record) = record {
+            if record.clear().is_err() { receipt = Err(StatusCode::SERVICE_UNAVAILABLE); }
+        }
+    }
+    if stop && navigation_pending && receipt.is_ok_and(|r| matches!(r.status, commands::Outcome::Verified)) {
+        if crate::drive::NavigationRecord::for_recovery(&app.data_dir, input.device_id).and_then(crate::drive::MotionRecord::clear).is_err() {
+            receipt = Ok(Receipt { id: input.id, status: commands::Outcome::StopUnconfirmed });
+        }
+    }
     entry.outcome = receipt.ok().map(|receipt| receipt.status);
     entry.rejected = receipt.is_err();
     if app.journal.finish(input.id, &entry).is_err() {

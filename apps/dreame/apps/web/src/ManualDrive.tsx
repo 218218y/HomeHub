@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, Gamepad2, RotateCcw, RotateCw, Square } from 'lucide-react';
+import { ArrowDown, ArrowUp, Gamepad2, MapPin, RotateCcw, RotateCw, Square } from 'lucide-react';
 import { prefix, read } from './api';
 import { Modal } from './Modal';
+import type { Point, Receipt } from '../../../packages/api-contracts';
+import type { DriveTarget } from './MapView';
 import type { Language } from '../../../packages/i18n';
 
 const directions = [['forward', ArrowUp], ['left', RotateCcw], ['right', RotateCw], ['reverse', ArrowDown]] as const;
@@ -15,7 +17,8 @@ type DriveState = 'ready' | 'arming' | 'holding' | 'stopping' | 'acknowledged' |
 
 const labels = {
   he: { title: 'נהיגה ידנית', close: 'סגור', forward: 'קדימה', left: 'סובב שמאלה', right: 'סובב ימינה', reverse: 'נסיעה לאחור', stop: 'עצור',
-    instructions: 'הפעילו בשטח פנוי ובהשגחה. החזיקו כפתור או חץ במקלדת ושחררו לעצירה. אפשר להחליף כיוון בלי לצאת ממצב הנהיגה. זמן החזקה מרבי: 30 שניות.',
+    instructions: 'בהשגחה בלבד · החזיקו לתנועה, שחררו לעצירה (עד 30 שניות).',
+    target: 'שליחה לנקודה', targetDisabled: 'ניווט לנקודה טרם אומת בדגם זה', selectTarget: 'ניסוי בהשגחה: בחרו נקודה פנויה במפה', invalidTarget: 'בחרו נקודה בתוך חדר, מחוץ לאזור אסור', sendTarget: 'שלח לנקודה', navigationSending: 'שולח יעד…', navigationAccepted: 'הפקודה התקבלה; ההגעה טרם אומתה. בסיום לחצו עצור.', navigationUnknown: 'מצב הניווט אינו ודאי. בדקו את השואב ולחצו עצור.', navigationStopping: 'מאמת עצירת ניווט…',
     reverseUnavailable: 'נסיעה לאחור טרם אומתה בדגם זה ולכן חסומה.', reverseTrial: 'נסיעה לאחור ניסיונית – בהשגחה צמודה בלבד.',
     ready: 'מוכן', arming: 'בודק זמינות…', holding: 'שולח כיוון…', stopping: 'ממתין לאישור עצירה…',
     acknowledged: 'התקבל אישור לפקודת העצירה.', uncertain: 'העצירה לא אומתה. בדקו את השואב. נהיגה ופקודות תנועה חסומות כל עוד העצירה אינה ודאית.',
@@ -27,7 +30,8 @@ const labels = {
     confirmDock: 'אני ליד השואב והשלמתי את כל השלבים', confirmCheck: 'אמת מצב', cancel: 'ביטול',
     readOnly: 'המערכת תקרא את מצב השואב והעמדה.' },
   en: { title: 'Manual drive', close: 'Close', forward: 'Forward', left: 'Turn left', right: 'Turn right', reverse: 'Reverse', stop: 'Stop',
-    instructions: 'Use in a clear area under supervision. Hold a button or arrow key and release to stop. Change direction without leaving manual drive. Maximum hold: 30 seconds.',
+    instructions: 'Supervise · hold to move, release to stop (max 30 seconds).',
+    target: 'Go to point', targetDisabled: 'Point navigation is not verified on this model', selectTarget: 'Supervised trial: select a clear point on the map', invalidTarget: 'Select a point inside a room, outside restricted zones', sendTarget: 'Send to point', navigationSending: 'Sending destination…', navigationAccepted: 'Command acknowledged; arrival is not verified. Press Stop when finished.', navigationUnknown: 'Navigation state is uncertain. Check the robot and press Stop.', navigationStopping: 'Verifying navigation stop…',
     reverseUnavailable: 'Reverse is not yet verified on this model and is disabled.', reverseTrial: 'Experimental reverse – use only under close supervision.',
     ready: 'Ready', arming: 'Checking availability…', holding: 'Sending direction…', stopping: 'Waiting for stop acknowledgement…',
     acknowledged: 'The stop command was acknowledged.', uncertain: 'Stop could not be verified. Check the robot. Driving and other motion commands are blocked while the stop is uncertain.',
@@ -43,8 +47,13 @@ const labels = {
 type Hold = { direction: Direction; input: string; arm?: Promise<{ lease: string }>; lease?: string; sequence: number; timer?: number; wake?: () => void };
 const heartbeatMs = 200;
 
-export function ManualDrive({ device, csrf, online, lang, map, host }: {
-  device: string; csrf: string; online: boolean; lang: Language; map: ReactNode; host: HTMLElement | null;
+type Destination = { mapId: string; revision: string; point: Point };
+type NavigationState = 'ready' | 'navigationSending' | 'navigationAccepted' | 'navigationUnknown' | 'navigationStopping';
+export function ManualDrive({ device, csrf, online, lang, map, host, targetMap, canNavigate, canStopNavigation, navigate, stopNavigation }: {
+  device: string; csrf: string; online: boolean; lang: Language; host: HTMLElement | null;
+  map: (options: { headerAction: ReactNode; targetSelection: DriveTarget }) => ReactNode;
+  targetMap?: { id: string; revision: string }; canNavigate: boolean; canStopNavigation: boolean;
+  navigate: (target: Destination) => Promise<Receipt | undefined>; stopNavigation: () => Promise<Receipt | undefined>;
 }) {
   const [available, setAvailable] = useState(false);
   const [reverseAvailable, setReverseAvailable] = useState(false);
@@ -60,6 +69,41 @@ export function ManualDrive({ device, csrf, online, lang, map, host }: {
   const wasOpen = useRef(false);
   const unavailable = useRef(false);
   const messages = labels[lang];
+  const [goToAvailable, setGoToAvailable] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [destination, setDestination] = useState<Destination>();
+  const [invalidTarget, setInvalidTarget] = useState(false);
+  const [navigation, setNavigation] = useState<NavigationState>('ready');
+  const navigationRef = useRef<NavigationState>('ready');
+  const navSequence = useRef(0);
+  const navigationStopFailed = useRef(false);
+  const setNav = useCallback((next: NavigationState) => { navigationRef.current = next; setNavigation(next); }, []);
+  const navBlocked = navigation !== 'ready';
+  const selectedTarget = destination && targetMap?.id === destination.mapId && targetMap?.revision === destination.revision ? destination : undefined;
+  const canPick = goToAvailable && online && canNavigate && Boolean(targetMap) && !navBlocked && !pressed && state !== 'stopping' && state !== 'uncertain' && state !== 'arming' && state !== 'holding';
+  useEffect(() => { setPicking(false); setDestination(undefined); setInvalidTarget(false); }, [targetMap?.id, targetMap?.revision]);
+  useEffect(() => { if (!canPick) setPicking(false); }, [canPick]);
+
+  async function sendTarget() {
+    if (!canPick || !selectedTarget || !picking || current.current || pendingStop.current || unavailable.current || navigationRef.current !== 'ready') return;
+    const sequence = ++navSequence.current;
+    navigationStopFailed.current = false;
+    setNav('navigationSending'); setPicking(false);
+    const receipt = await navigate(selectedTarget).catch(() => undefined);
+    if (sequence === navSequence.current) setNav(receipt?.status === 'accepted' || receipt?.status === 'verified' ? 'navigationAccepted' : 'navigationUnknown');
+  }
+  async function stopTarget(closeAfter = false) {
+    if (!canStopNavigation || navigationRef.current === 'ready' || navigationRef.current === 'navigationStopping') return;
+    const sequence = ++navSequence.current;
+    navigationStopFailed.current = false;
+    setNav('navigationStopping');
+    const receipt = await stopNavigation().catch(() => undefined);
+    if (sequence !== navSequence.current) return;
+    if (receipt?.status === 'verified') {
+      setNav('ready'); setDestination(undefined); setInvalidTarget(false);
+      if (closeAfter) setOpen(false);
+    } else { navigationStopFailed.current = true; setNav('navigationUnknown'); }
+  }
 
   const release = useCallback(async (lease: string) => {
     const response = await fetch(prefix + '/drive', { method: 'POST', keepalive: true, cache: 'no-store',
@@ -101,11 +145,16 @@ export function ManualDrive({ device, csrf, online, lang, map, host }: {
   useEffect(() => {
     const controller = new AbortController();
     let retry: number | undefined;
-    const check = () => void read<{ available: boolean; reverseAvailable?: boolean; stopUncertain: boolean }>('/drive', 'GET', undefined, undefined, controller.signal)
+    const sequence = navSequence.current;
+    const check = () => void read<{ available: boolean; reverseAvailable?: boolean; stopUncertain: boolean; goToAvailable?: boolean; navigationPending?: boolean }>('/drive', 'GET', undefined, undefined, controller.signal)
       .then(value => {
         if (controller.signal.aborted) return;
         setAvailable(value.available === true);
         setReverseAvailable(value.reverseAvailable === true);
+        setGoToAvailable(value.goToAvailable === true);
+        if (value.navigationPending && sequence === navSequence.current && navigationRef.current === 'ready') {
+          stop(); setNav('navigationUnknown');
+        }
         if (value.stopUncertain) {
           unavailable.current = true;
           stop();
@@ -116,7 +165,7 @@ export function ManualDrive({ device, csrf, online, lang, map, host }: {
       });
     check();
     return () => { controller.abort(); window.clearTimeout(retry); };
-  }, [device, online, stop]);
+  }, [device, online, open, stop, setNav]);
 
   useEffect(() => {
     const visibility = () => { if (document.hidden) stop(); };
@@ -145,7 +194,7 @@ export function ManualDrive({ device, csrf, online, lang, map, host }: {
   }, [host, stop]);
 
   async function start(direction: Direction, input: string) {
-    if (!online || !available || !open || unavailable.current || confirmation !== null) return;
+    if (!online || !available || !open || unavailable.current || confirmation !== null || picking || navigationRef.current !== 'ready') return;
     if (direction === 'reverse' && !reverseAvailable) { stop(); return; }
     const active = current.current;
     if (active) {
@@ -206,7 +255,7 @@ export function ManualDrive({ device, csrf, online, lang, map, host }: {
   }
 
   async function verifyDock() {
-    if (!online || state !== 'uncertain' || recovery === 'checking' || confirmation !== true) return;
+    if (!online || (state !== 'uncertain' && navigationRef.current !== 'navigationUnknown') || recovery === 'checking' || confirmation !== true) return;
     setConfirmation(null);
     setRecovery('checking');
     try {
@@ -215,17 +264,32 @@ export function ManualDrive({ device, csrf, online, lang, map, host }: {
       if (result.state !== 'recovered') throw new Error('drive recovery unconfirmed');
       unavailable.current = false;
       setState('ready');
+      ++navSequence.current; navigationStopFailed.current = false; setNav('ready'); setDestination(undefined);
       setRecovery('recovered');
     } catch { setRecovery('recoveryFailed'); }
   }
-  const recoveryButton = state === 'uncertain' && <button type="button" className="secondary-button" disabled={!online || recovery === 'checking'}
+  const recoveryButton = (state === 'uncertain' || navigation === 'navigationUnknown') && <button type="button" className="secondary-button" disabled={!online || recovery === 'checking'}
     onClick={() => setConfirmation(false)}>{messages.recover}</button>;
   const recoveryStatus = recovery && <p role="status">{messages[recovery]}</p>;
-  const close = () => { stop(); setOpen(false); };
+  const close = () => {
+    stop(); setPicking(false);
+    if (navigationRef.current === 'navigationStopping') return;
+    if (navigationRef.current !== 'ready' && canStopNavigation && !navigationStopFailed.current) { void stopTarget(true); return; }
+    setOpen(false);
+  };
+  const stopAll = () => { stop(); setPicking(false); if (navigationRef.current !== 'ready') void stopTarget(); else setDestination(undefined); };
+  const navigationTools = <div className="drive-target-tools">
+    <button type="button" className="icon-button" aria-label={messages.target} title={goToAvailable ? messages.target : messages.targetDisabled}
+      aria-pressed={picking} disabled={!canPick} onClick={() => { setPicking(value => !value); setDestination(undefined); setInvalidTarget(false); }}><MapPin size={19}/></button>
+    {picking && selectedTarget && <button type="button" className="primary-button" disabled={!canPick} onClick={() => void sendTarget()}>{messages.sendTarget}</button>}
+  </div>;
+  const targetSelection: DriveTarget = { selecting: picking && canPick, point: selectedTarget?.point,
+    onPick: point => { if (!canPick || !picking || !targetMap) return; setInvalidTarget(!point); setDestination(point ? { mapId: targetMap.id, revision: targetMap.revision, point } : undefined); } };
+  const navigationStatus = navBlocked ? messages[navigation] : picking ? (invalidTarget ? messages.invalidTarget : messages.selectTarget) : undefined;
   return <>
     {host && createPortal(<>
-      {available && <button type="button" ref={launcher} className="drive-launcher" disabled={!online} onClick={() => setOpen(true)}><Gamepad2 size={20} aria-hidden="true"/><span>{messages.title}</span></button>}
-      {state === 'uncertain' && !open && <><p role="alert">{messages.uncertain}</p>{recoveryButton}</>}
+      {(available || navBlocked) && <button type="button" ref={launcher} className="drive-launcher" disabled={!online} onClick={() => setOpen(true)}><Gamepad2 size={20} aria-hidden="true"/><span>{messages.title}</span></button>}
+      {!open && (state === 'uncertain' || navBlocked) && <><p role="alert">{navBlocked ? messages.navigationUnknown : messages.uncertain}</p>{recoveryButton}</>}
       {!open && recoveryStatus}
     </>, host)}
     {confirmation !== null && <Modal title={messages.recoveryTitle} closeLabel={messages.close} close={() => setConfirmation(null)}>
@@ -242,27 +306,20 @@ export function ManualDrive({ device, csrf, online, lang, map, host }: {
       </div>
     </Modal>}
     {open && confirmation === null && <Modal title={messages.title} closeLabel={messages.close} close={close} className="drive-modal" initialFocusRef={pad}>
-      <div className="drive-map">{map}</div>
+      <div className="drive-map">{map({ headerAction: navigationTools, targetSelection })}</div>
       <div className="drive-console">
-        <div className="drive-console-copy">
-          <p className="drive-instructions">{messages.instructions}</p>
-          <p className="drive-instructions">{reverseAvailable ? messages.reverseTrial : messages.reverseUnavailable}</p>
-          <p className="drive-status" data-state={state} role={state === 'uncertain' ? 'alert' : 'status'}><i aria-hidden="true"/>{messages[state]}</p>
-          {recoveryButton}
-          {recoveryStatus}
-        </div>
         <div ref={pad} className="manual-drive-pad" dir="ltr" tabIndex={0} role="group" aria-label={messages.title}
           onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) stop(); }}
           onKeyDown={event => {
             const direction = keys.get(event.key);
-            if (event.key === ' ') { event.preventDefault(); stop(); return; }
+            if (event.key === ' ') { event.preventDefault(); stopAll(); return; }
             if (!direction) return;
             event.preventDefault();
             if (!event.repeat) void start(direction, event.key);
           }}>
           {directions.map(([direction, Icon]) => <button key={direction} type="button" className="drive-direction" data-direction={direction}
-            data-held={pressed === direction || undefined} aria-label={messages[direction]} title={messages[direction]}
-            disabled={!online || !available || state === 'uncertain' || (direction === 'reverse' && !reverseAvailable)}
+            data-held={pressed === direction || undefined} aria-label={messages[direction]} title={direction === 'reverse' && !reverseAvailable ? messages.reverseUnavailable : messages[direction]}
+            disabled={!online || !available || picking || navBlocked || state === 'uncertain' || (direction === 'reverse' && !reverseAvailable)}
             onPointerDown={event => {
               if (event.button !== 0 || !event.isPrimary) return;
               event.preventDefault();
@@ -275,7 +332,15 @@ export function ManualDrive({ device, csrf, online, lang, map, host }: {
             onContextMenu={event => event.preventDefault()}>
             <Icon size={24} aria-hidden="true"/><span dir={lang === 'he' ? 'rtl' : 'ltr'}>{messages[direction]}</span>
           </button>)}
-          <button type="button" className="manual-drive-stop" onPointerDown={stop} onClick={stop}><Square size={19} fill="currentColor" aria-hidden="true"/><span>{messages.stop}</span></button>
+          <button type="button" className="manual-drive-stop" onPointerDown={stop} onClick={stopAll} disabled={navBlocked && (!canStopNavigation || navigation === 'navigationStopping')}><Square size={19} fill="currentColor" aria-hidden="true"/><span>{messages.stop}</span></button>
+        </div>
+        <div className="drive-console-copy">
+          <p className="drive-instructions">{messages.instructions}</p>
+          <p className="drive-instructions">{reverseAvailable ? messages.reverseTrial : messages.reverseUnavailable}</p>
+          {navigationStatus && <p className="drive-target-status" role={navigation === 'navigationUnknown' ? 'alert' : 'status'} data-uncertain={navigation === 'navigationUnknown'}>{navigationStatus}</p>}
+          {!navBlocked && <p className="drive-status" data-state={state} role={state === 'uncertain' ? 'alert' : 'status'}><i aria-hidden="true"/>{messages[state]}</p>}
+          {recoveryButton}
+          {recoveryStatus}
         </div>
       </div>
     </Modal>}

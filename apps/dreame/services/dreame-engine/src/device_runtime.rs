@@ -136,7 +136,8 @@ pub(super) async fn run_worker(
                 }
             }
             _ = drive_pose_tick.tick() => {
-                if let Some(floor) = active_id.filter(|_| !cleaning_job && app.drive.tracking_pose(id, epoch))
+                if let Some(floor) = active_id.filter(|_| (!cleaning_job && app.drive.tracking_pose(id, epoch))
+                    || crate::drive::NavigationRecord::blocked(&app.data_dir, id))
                     && pending_progress.as_ref().is_none_or(|job| job.0.is_finished())
                     && last_frame.is_none_or(|time| time.elapsed() >= Duration::from_secs(3))
                 {

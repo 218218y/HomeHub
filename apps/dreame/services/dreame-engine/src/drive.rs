@@ -136,11 +136,18 @@ impl MotionRecord {
 
     pub(super) fn blocked(data: &Path, device: Uuid) -> bool {
         // An unreadable or malformed path is also unsafe to use for new motion.
-        !matches!(fs::symlink_metadata(Self::path(data, device)), Err(error) if error.kind() == io::ErrorKind::NotFound)
+        Self::blocked_at(&Self::path(data, device))
+    }
+
+    fn blocked_at(path: &Path) -> bool {
+        !matches!(fs::symlink_metadata(path), Err(error) if error.kind() == io::ErrorKind::NotFound)
     }
 
     pub(super) fn begin(data: &Path, device: Uuid) -> io::Result<Self> {
-        let path = Self::path(data, device);
+        Self::begin_at(Self::path(data, device))
+    }
+
+    fn begin_at(path: PathBuf) -> io::Result<Self> {
         fs::create_dir_all(path.parent().unwrap())?;
         OpenOptions::new()
             .write(true)
@@ -155,11 +162,32 @@ impl MotionRecord {
     }
 
     fn for_recovery(data: &Path, device: Uuid) -> io::Result<Self> {
-        let path = Self::path(data, device);
+        Self::for_recovery_at(Self::path(data, device))
+    }
+
+    fn for_recovery_at(path: PathBuf) -> io::Result<Self> {
         if !fs::symlink_metadata(&path)?.file_type().is_file() {
             return Err(io::Error::other("invalid drive interlock"));
         }
         Ok(Self(path))
+    }
+}
+
+// Unlike the hold lease, native navigation can continue after disconnection.
+// Keep this interlock until a verified stop (or supervised dock recovery).
+pub(super) struct NavigationRecord;
+impl NavigationRecord {
+    fn path(data: &Path, device: Uuid) -> PathBuf {
+        data.join("command-receipts").join("navigation-interlocks").join(device.to_string())
+    }
+    pub(super) fn blocked(data: &Path, device: Uuid) -> bool {
+        MotionRecord::blocked_at(&Self::path(data, device))
+    }
+    pub(super) fn begin(data: &Path, device: Uuid) -> io::Result<MotionRecord> {
+        MotionRecord::begin_at(Self::path(data, device))
+    }
+    pub(super) fn for_recovery(data: &Path, device: Uuid) -> io::Result<MotionRecord> {
+        MotionRecord::for_recovery_at(Self::path(data, device))
     }
 }
 
@@ -199,23 +227,38 @@ fn reverse_trial(device: Uuid, restriction: Option<&OsStr>) -> bool {
     restriction.and_then(OsStr::to_str).and_then(|value| value.parse::<Uuid>().ok()) == Some(device)
 }
 
+pub(super) fn go_to_trial_enabled(device: Uuid, model: &str, firmware: &str) -> bool {
+    supports_go_to_trial(device, model, firmware, std::env::var_os("DREAME_MANUAL_DRIVE_TRIAL").as_deref(),
+        std::env::var_os("DREAME_GO_TO_POINT_TRIAL").as_deref())
+}
+
+fn supports_go_to_trial(device: Uuid, model: &str, firmware: &str, drive: Option<&OsStr>, navigation: Option<&OsStr>) -> bool {
+    supports_drive(device, model, firmware, drive) && reverse_trial(device, navigation)
+}
+
 pub(super) async fn status(State(app): State<App>) -> Api<Value> {
     let restriction = std::env::var_os("DREAME_MANUAL_DRIVE_TRIAL");
-    let (selected, available) = {
+    let (selected, available, go_to_available) = {
         let live = app.live.read().unwrap();
         let selected = live.selected_device();
         let available = selected.zip(live.robot.as_ref()).is_some_and(|(device, robot)| {
             let attached = &robot.cloud_link().device;
             supports_drive(device, &attached.model, &attached.firmware, restriction.as_deref())
         });
-        (selected, available)
+        let go_to_available = selected.zip(live.robot.as_ref()).is_some_and(|(device, robot)| {
+            let attached = &robot.cloud_link().device;
+            go_to_trial_enabled(device, &attached.model, &attached.firmware)
+        });
+        (selected, available, go_to_available)
     };
     let stop_uncertain = selected.is_some_and(|device| MotionRecord::blocked(&app.data_dir, device));
     let active = app.drive.active.lock().unwrap().as_ref().is_some_and(|lease| Some(lease.device) == selected);
     let reverse_available = available && selected.is_some_and(|device| {
         reverse_trial(device, std::env::var_os("DREAME_MANUAL_REVERSE_TRIAL").as_deref())
     });
-    Ok(Json(json!({ "available": available, "reverseAvailable": reverse_available, "stopUncertain": stop_uncertain && !active })))
+    let navigation_pending = selected.is_some_and(|device| NavigationRecord::blocked(&app.data_dir, device));
+    Ok(Json(json!({ "available": available, "reverseAvailable": reverse_available, "stopUncertain": stop_uncertain && !active,
+        "goToAvailable": go_to_available, "navigationPending": navigation_pending })))
 }
 
 pub(super) async fn command(State(app): State<App>, Json(request): Json<Request>) -> Api<Value> {
@@ -266,7 +309,14 @@ async fn recover(app: &Bridge, device: Uuid, docked_and_stopped: bool) -> Api<Va
     if app.live.read().unwrap().selected_device() != Some(device) {
         return Err(StatusCode::CONFLICT);
     }
-    let record = MotionRecord::for_recovery(&app.data_dir, device).map_err(|_| StatusCode::CONFLICT)?;
+    let mut records = Vec::new();
+    if MotionRecord::blocked(&app.data_dir, device) {
+        records.push(MotionRecord::for_recovery(&app.data_dir, device).map_err(|_| StatusCode::CONFLICT)?);
+    }
+    if NavigationRecord::blocked(&app.data_dir, device) {
+        records.push(NavigationRecord::for_recovery(&app.data_dir, device).map_err(|_| StatusCode::CONFLICT)?);
+    }
+    if records.is_empty() { return Err(StatusCode::CONFLICT); }
     let ready = tokio::select! {
         biased;
         _ = stop.changed() => return Err(StatusCode::CONFLICT),
@@ -281,7 +331,7 @@ async fn recover(app: &Bridge, device: Uuid, docked_and_stopped: bool) -> Api<Va
     {
         return Err(StatusCode::CONFLICT);
     }
-    record.clear().map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    for record in records { record.clear().map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?; }
     Ok(Json(json!({ "state": "recovered" })))
 }
 
@@ -299,7 +349,7 @@ async fn arm(app: App, device: Uuid) -> Api<Value> {
     {
         return Err(StatusCode::FORBIDDEN);
     }
-    if MotionRecord::blocked(&app.data_dir, device) {
+    if MotionRecord::blocked(&app.data_dir, device) || NavigationRecord::blocked(&app.data_dir, device) {
         return Err(StatusCode::CONFLICT);
     }
     let may_resume = app.drive.last_confirmed_stop.lock().unwrap().as_ref()
@@ -500,6 +550,29 @@ mod tests {
         assert!(supports_drive(device, MODEL, FIRMWARE, Some(OsStr::new(&allowed))));
         assert!(!supports_drive(device, MODEL, FIRMWARE, Some(OsStr::new(&different))));
         assert!(!supports_drive(device, MODEL, FIRMWARE, Some(OsStr::new("off"))));
+    }
+
+    #[test]
+    fn point_navigation_requires_explicit_unit_and_qualified_firmware() {
+        let device = Uuid::new_v4();
+        let unit = device.to_string();
+        let trial = Some(OsStr::new(&unit));
+        assert!(!supports_go_to_trial(device, MODEL, FIRMWARE, None, None));
+        assert!(!supports_go_to_trial(device, MODEL, FIRMWARE, None, Some(OsStr::new("1"))));
+        assert!(!supports_go_to_trial(Uuid::nil(), MODEL, FIRMWARE, None, trial));
+        assert!(!supports_go_to_trial(device, MODEL, "other", None, trial));
+        assert!(!supports_go_to_trial(device, "other", FIRMWARE, None, trial));
+        assert!(!supports_go_to_trial(device, MODEL, FIRMWARE, Some(OsStr::new("off")), trial));
+        assert!(supports_go_to_trial(device, MODEL, FIRMWARE, None, trial));
+        let root = std::env::temp_dir().join(format!("dreame-navigation-{device}"));
+        let _pending = NavigationRecord::begin(&root, device).unwrap();
+        assert!(NavigationRecord::blocked(&root, device));
+        assert!(!MotionRecord::blocked(&root, device));
+        assert!(!NavigationRecord::blocked(&root, Uuid::nil()));
+        assert!(NavigationRecord::begin(&root, device).is_err());
+        NavigationRecord::for_recovery(&root, device).unwrap().clear().unwrap();
+        assert!(!NavigationRecord::blocked(&root, device));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

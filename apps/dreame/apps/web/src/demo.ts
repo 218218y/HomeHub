@@ -87,7 +87,7 @@ export function runDemo(snapshot: Snapshot, command: Command): Snapshot {
       : { ...next, deviceSettings: { ...next.deviceSettings, [command.setting.kind]: command.setting.value } };
     case 'resetConsumable': return { ...next, consumables: next.consumables.map(part =>
       part.id === command.id ? { ...part, percent: 100, hours: undefined } : part) };
-    case 'editMap': case 'schedule': return next;
+    case 'editMap': case 'schedule': case 'goTo': return next;
     case 'cleanGenius': case 'cleanGeniusMode': return next;
     case 'stopWash': return { ...next, phase: 'stationBusy', station: ['wash'], stationStatus: 'stationPaused' };
     case 'stopDry': return { ...next, phase: 'docked', station: idleStation, stationStatus: 'stationIdle' };

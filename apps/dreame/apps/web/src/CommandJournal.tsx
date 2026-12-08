@@ -7,7 +7,7 @@ import { Modal } from './Modal';
 const labels: Record<string, TextKey> = {
   start: 'start', pause: 'pause', resume: 'resume', stop: 'cancelWork', dock: 'dock',
   wash: 'wash', dry: 'dry', empty: 'empty', stopWash: 'stopWash', stopDry: 'stopDry',
-  rooms: 'rooms', zone: 'zone', mode: 'mode', route: 'route', suction: 'suction', water: 'water',
+  rooms: 'rooms', zone: 'zone', goTo: 'goToPoint', mode: 'mode', route: 'route', suction: 'suction', water: 'water',
   wetness: 'wetness', cleanGenius: 'cleanGenius', cleanGeniusMode: 'cleanGenius',
   setting: 'deviceSettings', resetConsumable: 'resetCounter', editMap: 'saveEdit',
   scheduleAdd: 'scheduleNew', scheduleToggle: 'schedules', scheduleDelete: 'scheduleDelete',

@@ -8,7 +8,7 @@ use dreame::Robot;
 use dreame::control::{self, CleanOptions};
 use dreame::robot::Link;
 use dreame_cloud::{PropId, RawValue};
-use dreame_map::model::Rect;
+use dreame_map::model::{Point, Rect};
 use dreame_model::codec::auto_switch::{AutoSwitchSettings, keys};
 use dreame_model::codec::consumables::{Consumable, ConsumableLife};
 use dreame_model::codec::faults::{FaultFilter, Faults};
@@ -72,6 +72,11 @@ pub enum Request {
         zone: [f64; 4],
         passes: Option<u32>,
     },
+    GoTo {
+        map_id: i64_string::Id,
+        revision: String,
+        point: [f64; 2],
+    },
     Mode {
         value: String,
     },
@@ -113,7 +118,7 @@ pub enum Request {
 impl Request {
     pub(super) fn can_initiate_motion(&self) -> bool {
         matches!(self, Self::Start | Self::Resume | Self::Dock | Self::Wash | Self::Dry |
-            Self::Empty | Self::Rooms { .. } | Self::Zone { .. } | Self::Schedule { .. })
+            Self::Empty | Self::Rooms { .. } | Self::Zone { .. } | Self::GoTo { .. } | Self::Schedule { .. })
     }
 }
 
@@ -860,6 +865,7 @@ impl Request {
             Self::StopDry => "stopDry",
             Self::Rooms { .. } => "rooms",
             Self::Zone { .. } => "zone",
+            Self::GoTo { .. } => "goTo",
             Self::Mode { .. } => "mode",
             Self::Route { .. } => "route",
             Self::Suction { .. } => "suction",
@@ -905,6 +911,23 @@ async fn prepare(
     after_cancel: bool,
 ) -> anyhow::Result<(Command, Verify)> {
     use Request::*;
+    // Native point navigation is distinct from cleaning a zone. Validate the
+    // current active map and fresh robot readiness before constructing it.
+    if let GoTo { map_id, revision, point } = request {
+        anyhow::ensure!(!after_cancel && point.iter().all(|n| n.is_finite() && n.abs() < 100_000.), "invalid destination");
+        let map = maps::read_target(robot, map_id.0, revision).await?;
+        let p = Point::new(point[0].round(), point[1].round());
+        anyhow::ensure!(!map.restrictions.no_go.iter().any(|rect| rect.contains(p)), "restricted destination");
+        let command = control::go_to(&map, p)?;
+        let status = drive_qualification_status(robot, false).await?
+            .ok_or_else(|| anyhow::anyhow!("robot is not ready for navigation"))?;
+        anyhow::ensure!(status.task_status.and_then(|v| v.known()) == Some(TaskStatus::Completed)
+            && status.charging.and_then(|v| v.known()).is_some()
+            && status.raw.contains_key(&PropId::new(2, 2))
+            && matches!(status.raw.get(&CLEANING_PAUSED), Some(RawValue::Bool(false) | RawValue::Int(0)))
+            && station_state(&status) == Some(SelfWashBaseStatus::Idle), "navigation readiness unknown");
+        return Ok((command, Verify::Ack));
+    }
     let extras: &[PropId] = match request {
         Mode { .. } | Route { .. } => &[MODE, ROUTE, WATER, WETNESS],
         Zone { .. } => &[MODE, SUCTION, WATER, WETNESS, ROUTE],
@@ -1163,7 +1186,7 @@ async fn prepare(
             };
             (cmd, verify)
         }
-        Stop | ResetConsumable { .. } | Schedule { .. } => unreachable!(),
+        Stop | ResetConsumable { .. } | Schedule { .. } | GoTo { .. } => unreachable!(),
     };
     Ok(action)
 }
@@ -1300,6 +1323,7 @@ pub async fn execute(
     robot: &Robot,
     request: &Request,
     interrupt: bool,
+    force_navigation_stop: bool,
     mut stop: tokio::sync::watch::Receiver<u64>,
     dispatch: &mut Dispatch<'_>,
 ) -> anyhow::Result<Outcome> {
@@ -1325,7 +1349,7 @@ pub async fn execute(
     }
     if explicit_stop || interrupt {
         let Some(stopped) =
-            cancel_work(robot, (!explicit_stop).then_some(&mut stop), dispatch).await?
+            cancel_work(robot, (!explicit_stop).then_some(&mut stop), force_navigation_stop, dispatch).await?
         else {
             return Ok(Outcome::StopUnconfirmed);
         };
@@ -1476,6 +1500,7 @@ fn cancel_action(s: &Status) -> Option<CancelAction> {
 async fn cancel_work(
     robot: &Robot,
     mut stop: Option<&mut tokio::sync::watch::Receiver<u64>>,
+    force_navigation_stop: bool,
     dispatch: &mut Dispatch<'_>,
 ) -> anyhow::Result<Option<Status>> {
     let explicit = stop.is_none();
@@ -1501,6 +1526,7 @@ async fn cancel_work(
         || cached.station.self_wash_base.is_some();
     let mut sent = HashSet::new();
     let mut idle_reads = 0;
+    let mut navigation_stop_ack = !force_navigation_stop;
     let mut deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     let mut current = status;
     // For an explicit stop, a failed status read still permits a single
@@ -1514,7 +1540,12 @@ async fn cancel_work(
             return Ok(None);
         }
         let step = if let Some(status) = current {
-            if free_for_work(&status)
+            let navigation_idle = !force_navigation_stop || (
+                status.task_status.and_then(|v| v.known()) == Some(TaskStatus::Completed)
+                && status.charging.and_then(|v| v.known()).is_some()
+                && matches!(status.raw.get(&CLEANING_PAUSED), Some(RawValue::Bool(false) | RawValue::Int(0)))
+                && station_state(&status) == Some(SelfWashBaseStatus::Idle));
+            if navigation_stop_ack && navigation_idle && free_for_work(&status)
                 && (!observes_task || status.task_status.is_some())
                 && (!observes_station || station_state(&status) == Some(SelfWashBaseStatus::Idle))
             {
@@ -1525,7 +1556,7 @@ async fn cancel_work(
             } else {
                 idle_reads = 0;
             }
-            cancel_action(&status)
+            cancel_action(&status).or_else(|| (!navigation_stop_ack && !sent.contains(&CancelAction::Job)).then_some(CancelAction::Job))
         } else {
             idle_reads = 0;
             std::mem::take(&mut fallback)
@@ -1545,6 +1576,10 @@ async fn cancel_work(
             };
             let result =
                 tokio::time::timeout(Duration::from_secs(8), send_once(robot, &command)).await;
+            if force_navigation_stop && step == CancelAction::Job {
+                if !matches!(result, Ok(Ok(Some(0)))) { return Ok(None); }
+                navigation_stop_ack = true;
+            }
             if matches!(result, Ok(Ok(Some(code))) if code != 0) && sent.is_empty() {
                 return if explicit {
                     Err(Failure(StatusCode::UNPROCESSABLE_ENTITY).into())
@@ -1783,6 +1818,7 @@ mod tests {
             robot,
             request,
             interrupt,
+            false,
             stop,
             &mut Dispatch {
                 id,
