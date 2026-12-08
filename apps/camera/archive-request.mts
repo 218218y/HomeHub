@@ -21,6 +21,14 @@ export function playbackOptions(query: URLSearchParams, duration: number) {
   return { continuous, framed, receipt, speed: Number(speedText), offset: Number(offsetText) };
 }
 
+// Keep the HTTP/session policy aligned with archiveReadSpeed in the Go worker.
+// The isolated native scan is intentionally excluded: it really sends 4× to
+// the camera and its sampled source cannot be treated as ordinary 1× media.
+export function archiveReadPolicy(model: string, speed: number, scanFour = false) {
+  const clientRate = model === 'isa.camera.hlc7' && !scanFour;
+  return { clientRate, readSpeed: clientRate ? 1 : speed };
+}
+
 interface SessionIdentity {
   id: string;
   owner: string;

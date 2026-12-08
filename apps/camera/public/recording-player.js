@@ -1,4 +1,5 @@
 import { archiveBoundary } from './archive-coverage.js';
+import { needsArchiveRead, scanBufferDecision } from './archive-scan-buffer.js';
 import { attachZoom } from './video-zoom.js';
 import { mount } from './runtime.js';
 import { savedCameraAudio } from './layout-preference.js';
@@ -297,9 +298,9 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   const zoom = attachZoom(screen, video, () => !video.hidden && video.videoWidth > 0);
   let request, clip, objectUrl, pendingSeek, completed, retryAt, lastPresented;
   let restartFrameWatch;
-  let startOffset = 0, firstClipEnd = 0;
+  let startOffset = 0;
   let mediaSpeed = 1, requestedSpeed = 1, continuousRate = 1, clipRate = 1, continuous = true;
-  let receivedStart, receivedAt, streamFinished;
+  let streamFinished, clientRate = false, scanRefilling = false;
   let soundOn = savedCameraAudio();
   let autoplayMuted = false;
   let wantsPlay = true;
@@ -318,7 +319,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   const gapMessage = 'הניגון נעצר בין טווחים שנטענו. אפשר להמשיך מהתמונה הזמינה הבאה.';
   const waitingMessage = 'ממתין להמשך ההקלטה…';
   const scanMessage = 'מכין רצף לצפייה מהירה…';
-  const slowScanMessage = 'הקריאה איטית מהקצב שנבחר. הצפייה תימשך כשהמאגר יספיק.';
+  const slowScanMessage = 'מאגר הצפייה המהירה התרוקן. הצפייה תימשך כשהמאגר יספיק.';
   const recoveringMessage = 'מחדש ניגון מהתמונה האחרונה…';
   const initialPrompt = placeholder.querySelector('p').textContent;
 
@@ -372,7 +373,9 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     else clipRate = rate;
     syncSound();
     const readSpeed = Math.max(1, rate);
-    const needsNewMedia = readSpeed < mediaSpeed || (readSpeed !== requestedSpeed && !streamFinished);
+    const needsNewMedia = needsArchiveRead({ readSpeed, requestedSpeed, mediaSpeed, clientRate, streamFinished });
+    scanRefilling = false;
+    if (status.textContent === scanMessage || status.textContent === slowScanMessage) status.textContent = '';
     if (clip && request && !request.signal.aborted && needsNewMedia) {
       const instant = clip.start + currentOffset();
       prepareSeek();
@@ -424,23 +427,16 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     if (held || !wantsPlay || !readyToPlay || !video.paused || sourceGap !== undefined ||
         decoderRecovery && decoderRecovery.phase !== 'playing') return;
     if (Number(speed.value) > 1 && !streamFinished) {
-      const at = video.currentTime;
-      const end = Array.from({ length: video.buffered.length }, (_, i) => i)
-        .findLast(i => video.buffered.start(i) <= at + 0.015 && video.buffered.end(i) > at);
-      if (end === undefined) return;
-      const last = video.buffered.end(end);
-      const seconds = (performance.now() - receivedAt) / 1000;
-      const feedRate = (last - receivedStart) / seconds;
-      const rate = video.playbackRate;
-      const remaining = Math.max(0, (clip.duration - startOffset) / mediaSpeed - at);
-      // Reserve enough buffered time for a card that sends frames more
-      // slowly than the selected scan rate. The margin absorbs frame bursts.
-      const lead = Math.min(remaining, Math.max(2 * rate, remaining * (1 - 0.9 * feedRate / rate) + rate));
-      const observedBoundary = last * mediaSpeed + startOffset >= firstClipEnd;
-      if (seconds < 2 || !observedBoundary || last - at < lead) {
+      // A real gap is not a shortage of bytes. Preserve the explicit gap
+      // action even during accelerated playback instead of waiting forever.
+      showBufferedGap();
+      if (sourceGap !== undefined) return;
+      const decision = scanBufferDecision(video.buffered, video.currentTime,
+        (clip.duration - startOffset) / mediaSpeed, video.playbackRate, scanRefilling, absoluteMediaClock);
+      if (!decision.ready) {
         if (!status.textContent || status.textContent === waitingMessage ||
             status.textContent === scanMessage || status.textContent === slowScanMessage) {
-          status.textContent = seconds >= 2 && feedRate < rate ? slowScanMessage : scanMessage;
+          status.textContent = scanRefilling ? slowScanMessage : scanMessage;
         }
         return;
       }
@@ -500,7 +496,8 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     clearTimeout(waitingTimer);
     clearTimeout(decoderRecovery?.timer);
     request?.abort();
-    request = clip = pendingSeek = completed = receivedStart = receivedAt = streamFinished = undefined;
+    request = clip = pendingSeek = completed = streamFinished = undefined;
+    clientRate = scanRefilling = false;
     retryAt = sourceGap = absoluteMediaClock = decoderRecovery = lastPresented = lastAutomaticRecovery = undefined;
     mediaSpeed = requestedSpeed = 1;
     readyToPlay = false;
@@ -551,7 +548,6 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       } else resumeFilledGap();
     }, { signal: controller.signal });
     clip = next;
-    firstClipEnd = next.duration;
     pendingSeek = Math.min(Math.max(0, offset), next.duration - 0.15);
     startOffset = 0;
     wantsPlay = intent;
@@ -684,6 +680,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
         const batchOffset = Number(offsetMs) / 1000;
         const compression = Number(response.headers.get('X-Camera-Media-Speed'));
         const batchSpeed = compression === 4 || compression === 16 ? compression : 1;
+        const batchClientRate = batchSpeed === 1 && response.headers.get('X-Camera-Rate-Mode') === 'client';
         const framed = Boolean(response.headers.get('X-Camera-Video-Type'));
         const receiptLimit = diagnostic && response.headers.get('X-Camera-Archive-Receipt-Version') === '2' ? 4096 : 1024;
         const type = response.headers.get('X-Camera-Video-Type') || response.headers.get('Content-Type');
@@ -727,6 +724,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
           watchFrames(controller.signal, absoluteMediaClock && response.headers.get('X-Camera-Archive-Media-Trial') === '1');
           startOffset = batchOffset;
           mediaSpeed = batchSpeed;
+          clientRate = batchClientRate;
           setPlaybackRate();
           extendProgress();
           if (type === 'video/mp4') {
@@ -811,6 +809,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
                 diagnostic?.('join', { reason: 'init-mismatch' });
                 break;
               }
+              clientRate = clientRate && batchClientRate;
               buffer.timestampOffset = newOrigin;
               if (captureSource && captureEnd === undefined) captureEnd = newOrigin;
               extendProgress();
@@ -829,10 +828,6 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
                 diagnostic('native-borders', { borders: offsets.map(value => from + value - batchOffset) });
               }
             }
-          }
-          if (receivedAt === undefined && video.buffered.length) {
-            receivedStart = video.buffered.end(0);
-            receivedAt = performance.now();
           }
           applySeek();
           resumeFilledGap();
@@ -923,6 +918,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     lastAutomaticRecovery = undefined;
     renderIntent();
     pendingSeek = offset;
+    scanRefilling = false;
     readyToPlay = false;
     reportedReady = false;
     invalidatePresentedFrame();
@@ -973,6 +969,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     if (!wantsPlay) {
       interruptDecoderRecovery();
       playbackDiagnostic('user-pause');
+      scanRefilling = false;
       video.pause();
     }
     else if (readyToPlay) playVideo();
@@ -1179,9 +1176,12 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   for (const event of ['timeupdate', 'play', 'pause', 'ended']) video.addEventListener(event, update);
   video.addEventListener('waiting', () => {
     if (Number(speed.value) > 1 && wantsPlay && readyToPlay && !streamFinished && !video.seeking) {
+      showBufferedGap();
+      if (sourceGap !== undefined) return;
       playbackDiagnostic('scan-buffering');
+      scanRefilling = true;
       video.pause();
-      status.textContent = scanMessage;
+      status.textContent = slowScanMessage;
       return;
     }
     clearTimeout(waitingTimer);
@@ -1195,6 +1195,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     }, 450);
   });
   video.addEventListener('canplay', resumeFilledGap);
+  video.addEventListener('playing', () => { scanRefilling = false; });
   for (const event of ['playing', 'pause']) video.addEventListener(event, () => {
     clearTimeout(waitingTimer);
     if (status.textContent === waitingMessage) status.textContent = '';

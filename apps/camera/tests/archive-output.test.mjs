@@ -35,6 +35,20 @@ test('archive response preserves timing headers and framed playback receipts', a
   assert.equal(response.writableEnded, true);
 });
 
+test('client-rate capability is advertised only for ordinary framed uncompressed media', () => {
+  for (const [line, framed, clientRate, expected] of [
+    ['video/mp4', true, true, 'client'],
+    ['video/mp4', false, true, undefined],
+    ['video/mp4', true, false, undefined],
+    ['video/mp4\t0\t120\t4', true, true, undefined],
+    ['video/mp4\t0\t120\tscan-four', true, true, undefined],
+  ]) {
+    const response = { headersSent: false, writeHead(_status, headers) { this.headers = headers; }, flushHeaders() {} };
+    archiveOutput(response, {}, framed, false).format(line, { clientRate });
+    assert.equal(response.headers['X-Camera-Rate-Mode'], expected);
+  }
+});
+
 test('framed archive output continues when uncork already drained a large packet', async t => {
   const sizes = [300, 32023, 70000, 1000, 15000, 18000];
   const server = createServer({ highWaterMark: 1024 }, async (_request, response) => {

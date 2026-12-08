@@ -38,6 +38,19 @@ function boxes(bytes) {
 const init = Buffer.concat(boxes(fixture).filter(([kind]) => ['ftyp', 'moov'].includes(kind)).map(([, box]) => box));
 const fragments = boxes(fixture).filter(([kind]) => ['moof', 'mdat'].includes(kind)).map(([, box]) => box);
 const media = Buffer.concat(fragments);
+// Reuse the existing independently decodable two-second fixture with exact
+// successive decode times. No camera media or generated binary is needed.
+const scanMedia = Buffer.concat(Array.from({ length: 16 }, (_, index) =>
+  fragments.map((box, part) => {
+    if (part % 2) return box;
+    const moof = Buffer.from(box);
+    const tfdt = moof.indexOf('tfdt');
+    const mfhd = moof.indexOf('mfhd');
+    assert.ok(tfdt > 0 && mfhd > 0);
+    moof.writeBigUInt64BE(moof.readBigUInt64BE(tfdt + 8) + BigInt(index * 2 * 12800), tfdt + 8);
+    moof.writeUInt32BE(index * 2 + part / 2 + 1, mfhd + 8);
+    return moof;
+  })).flat());
 
 function frame(kind, body = Buffer.alloc(0)) {
   const header = Buffer.alloc(5);
@@ -173,11 +186,12 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
   const lateRequested = Promise.withResolvers();
   const lateResponse = Promise.withResolvers();
   const progressiveTerminal = Promise.withResolvers();
+  const scanTerminal = Promise.withResolvers();
   const fillHoles = new Map(['transient-gap', 'transient-gap-paused', 'transient-gap-hidden'].map(mode => [mode, Promise.withResolvers()]));
   const stalledFills = new Map(['decoder-stall-filled', 'decoder-stall-paused'].map(mode => [mode, Promise.withResolvers()]));
   const server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://127.0.0.1');
-    const match = /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated|provisional-audio-short|slow-scan|progressive|complete-gap|no-report|frame-clock|frame-after-seek|frame-after-boundary|gap-resume|decoder-stall(?:-filled|-paused|-continuous|-exhausted)?|transient-gap(?:-paused|-hidden)?|trace-receipt|unnegotiated-receipt|oversize-receipt)\/(\d+)$/.exec(pathname);
+    const match = /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated|provisional-audio-short|slow-scan|scan-client|scan-start-4|scan-start-16|scan-native|progressive|complete-gap|no-report|frame-clock|frame-after-seek|frame-after-boundary|gap-resume|decoder-stall(?:-filled|-paused|-continuous|-exhausted)?|transient-gap(?:-paused|-hidden)?|trace-receipt|unnegotiated-receipt|oversize-receipt)\/(\d+)$/.exec(pathname);
     if (match) {
       const [, mode, key] = match;
       const at = Number(key);
@@ -250,6 +264,16 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
         output.end();
         return;
       }
+      if (mode.startsWith('scan-')) {
+        const output = archiveOutput(res, {}, true, false);
+        output.format(mode === 'scan-native' ? type + '\t0\t' + (at + 160) + '\t4' : type,
+          { clientRate: mode !== 'scan-native' });
+        await output.media(init);
+        await output.media(scanMedia);
+        await scanTerminal.promise;
+        if (!res.destroyed) output.end();
+        return;
+      }
       if (mode === 'slow-scan') {
         const output = archiveOutput(res, {}, true, false);
         output.format(type);
@@ -289,7 +313,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
       .end('<!doctype html>' + markup + '<script type="module" src="/fixture.js"></script>');
     if (pathname === '/fixture.js' || pathname === '/runtime.js') return res.writeHead(200, { 'Content-Type': 'text/javascript' })
       .end(pathname === '/fixture.js' ? bootstrap : "export const mount = '';");
-    if (['/recording-player.js', '/live-recording.js', '/video-zoom.js', '/archive-coverage.js', '/layout-preference.js'].includes(pathname)) {
+    if (['/recording-player.js', '/live-recording.js', '/video-zoom.js', '/archive-coverage.js', '/archive-scan-buffer.js', '/layout-preference.js'].includes(pathname)) {
       return res.writeHead(200, { 'Content-Type': 'text/javascript' })
         .end(await readFile(new URL('../apps/camera/public' + pathname, import.meta.url)));
     }
@@ -297,7 +321,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => { lateResponse.resolve(); progressiveTerminal.resolve();
+  t.after(() => { lateResponse.resolve(); progressiveTerminal.resolve(); scanTerminal.resolve();
     for (const gate of [...fillHoles.values(), ...stalledFills.values()]) gate.resolve();
     server.closeAllConnections(); server.close();
   });
@@ -310,9 +334,8 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
     await page.evaluate(({ mode, start, type }) => {
       if (!MediaSource.isTypeSupported(type)) throw new Error('Chromium needs H.264 fMP4 support');
       const slowScan = mode === 'slow-scan';
-      if (slowScan) {
-        document.querySelector('.recording-speed-menu button[value="4"]').click();
-      }
+      const initialRate = slowScan || mode === 'scan-start-4' || mode === 'scan-native' ? 4 : mode === 'scan-start-16' ? 16 : 1;
+      if (initialRate !== 1) document.querySelector('.recording-speed-menu button[value="' + initialRate + '"]').click();
       if (mode === 'frame-clock') {
         const video = document.querySelector('video');
         const callback = video.requestVideoFrameCallback.bind(video);
@@ -383,7 +406,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
             ? HTMLMediaElement.HAVE_FUTURE_DATA : HTMLMediaElement.HAVE_CURRENT_DATA });
         });
       }
-      window.player.play({ start, duration: slowScan ? 4 :
+      window.player.play({ start, duration: mode === 'scan-native' ? 160 : mode.startsWith('scan-') ? 60 : slowScan ? 4 :
         (mode === 'gap-resume' || mode.startsWith('decoder-stall') || mode.startsWith('transient-gap')) ? 3 : 2 },
         '/' + mode + '/' + start + '?continuous=1');
     }, { mode, start, type: mode === 'join' ? avType : type });
@@ -658,10 +681,70 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
     } finally { stalledFills.get('decoder-stall-paused').resolve(); await page.close(); }
   });
 
-  await t.test('a measured slow full-media read explains why a selected fast rate is buffering', async () => {
+  for (const rate of [4, 16]) {
+    await t.test('starts ' + rate + '× before the first window or terminal receipt is complete', async () => {
+      const page = await open('scan-start-' + rate);
+      try {
+        await page.waitForFunction(rate => {
+          const video = document.querySelector('video');
+          return !video.paused && video.currentTime > 0.15 && video.playbackRate === rate;
+        }, rate, { timeout: 3500 });
+        assert.equal(await page.evaluate(() => window.player.reading), true);
+        assert.equal(await page.evaluate(() => window.decisions.some(event => event.stage === 'terminal')), false);
+        assert.equal(requests.filter(([mode]) => mode === 'scan-start-' + rate).length, 1);
+      } finally { await page.close(); }
+    });
+  }
+
+  await t.test('full-rate client playback switches 1→4→16→1 on one open media source and honors pause', async () => {
+    const page = await open('scan-client');
+    try {
+      await page.waitForFunction(() => {
+        const video = document.querySelector('video');
+        return !video.paused && video.currentTime > .15 && video.buffered.end(0) >= 31;
+      });
+      const evidence = await page.evaluate(() => {
+        const video = document.querySelector('video');
+        const src = video.src;
+        const at = video.currentTime;
+        const choose = rate => document.querySelector('.recording-speed-menu button[value="' + rate + '"]').click();
+        const rates = [];
+        const mute = [];
+        for (const rate of [4, 16, 1]) {
+          choose(rate);
+          rates.push(video.playbackRate);
+          mute.push(video.muted);
+        }
+        document.querySelector('.recording-play').click();
+        choose(16);
+        return { rates, mute, sameSource: video.src === src, paused: video.paused, intent: window.player.intent,
+          unchangedTime: Math.abs(video.currentTime - at) < .15, reading: window.player.reading, seekedTo: window.seekedTo };
+      });
+      assert.deepEqual(evidence.rates, [4, 16, 1]);
+      assert.deepEqual(evidence.mute.slice(0, 2), [true, true]);
+      assert.equal(evidence.sameSource, true);
+      assert.equal(evidence.paused, true);
+      assert.equal(evidence.intent, false);
+      assert.equal(evidence.unchangedTime, true);
+      assert.equal(evidence.reading, true);
+      assert.equal(evidence.seekedTo, undefined);
+      assert.equal(requests.filter(([mode]) => mode === 'scan-client').length, 1);
+    } finally { await page.close(); }
+  });
+
+  await t.test('a camera-compressed scan still requires a new read when the rate changes', async () => {
+    const page = await open('scan-native');
+    try {
+      await page.waitForFunction(() => !document.querySelector('video').paused && document.querySelector('video').currentTime > .1);
+      await page.evaluate(() => document.querySelector('.recording-speed-menu button[value="16"]').click());
+      assert.ok(await page.evaluate(() => window.seekedTo >= 1796040000));
+    } finally { await page.close(); }
+  });
+
+  await t.test('a slow full-media read reports an empty fast-playback buffer', async () => {
     const page = await open('slow-scan');
     try {
-      await page.locator('#status').getByText('הקריאה איטית מהקצב שנבחר.', { exact: false }).waitFor({ timeout: 8000 });
+      await page.locator('#status').getByText('מאגר הצפייה המהירה התרוקן.', { exact: false }).waitFor({ timeout: 8000 });
       assert.equal(await page.locator('video').evaluate(video => video.paused), true);
     } finally { await page.close(); }
   });

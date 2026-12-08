@@ -18,7 +18,7 @@ import { recordingCatalogRefresh } from './recording-catalog-refresh.mts';
 import { recordingCatalogDisk } from './recording-catalog-disk.mts';
 import { idleCatalog } from './idle-catalog.mts';
 import { liveRecordings, liveRecordingSource } from './live-recording.mts';
-import { playbackOptions, requireArchiveSession } from './archive-request.mts';
+import { archiveReadPolicy, playbackOptions, requireArchiveSession } from './archive-request.mts';
 import { cameraInventory } from './device-inventory.mjs';
 import { activeWorkers, runTool, startTool, stopWorkers, verifyBuild } from './device-tool.mjs';
 import { cameraPowerKey, cameraPowerState } from './camera-power-state.mjs';
@@ -1241,6 +1241,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
           await writeMedia(res, req, files, cached, start, name, headers, false, abort.signal);
           return true;
         }
+        const { clientRate, readSpeed } = archiveReadPolicy(target.model, speed, scanFour);
         const companion = req.headers['x-camera-archive-companion'] === '1' && owner && framed && continuous && speed === 1;
         const captureTab = req.headers['x-camera-capture-tab'];
         const recordArchive = archiveRecordingAllowed(target, id) && typeof captureTab === 'string' &&
@@ -1263,7 +1264,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
           try {
             const rolling = process.env.CAMERA_ARCHIVE_ROLLING === '1';
             const planWindow = rolling || trace
-              ? (declaredEnd, endType) => planArchiveWindow(index, run, { rolling: rolling || companion, speed, declaredEnd, endType }) : undefined;
+              ? (declaredEnd, endType) => planArchiveWindow(index, run, { rolling: rolling || companion, speed: readSpeed, declaredEnd, endType }) : undefined;
             const sourceClock = speed === 1 && continuous && target.model === 'isa.camera.hlc7' &&
               process.env.CAMERA_ARCHIVE_SOURCE_CLOCK === '1';
             const openEnded = process.env.CAMERA_ARCHIVE_HLC7_OPEN_END === '1';
@@ -1272,7 +1273,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
               process.env.CAMERA_ARCHIVE_HLC7_NATIVE_WINDOW === '1';
             const normalizeMedia = nativeWindow && process.env.CAMERA_ARCHIVE_HLC7_MEDIA_VALIDATION === '1';
             const continuation = await readClip(target, configured, id, owner, session, clip, {
-              offset, speed, following: run?.following, ...(trace && { diagnostics: true }),
+              offset, speed: readSpeed, following: run?.following, ...(trace && { diagnostics: true }),
               ...(scanFour && { scanFour: true, scanBoundary }), ...(sourceClock && { sourceClock,
                 hlc7OpenEnded: openEnded, hlc7StayInArchive: stayInArchive, nativeWindow,
                 normalizeMedia, coverage: Boolean(companion), epochs: Boolean(companion && normalizeMedia && process.env.CAMERA_ARCHIVE_HLC7_EPOCHS === '1'), ...(longNative && { longNative: true }),
@@ -1286,7 +1287,8 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
                     recording = attachArchiveCapture(res, id, owner, captureTab, revision);
                     recording.source.receive('F', Buffer.from(mime, 'ascii'));
                   }
-                  output.format(format, { run, openMs, planWindow, trace, recordingGeneration: recording?.source.generation });
+                  output.format(format, { run, openMs, planWindow, trace, clientRate: continuous && clientRate,
+                    recordingGeneration: recording?.source.generation });
                   return;
                 }
                 if (kind !== 'M') return;
