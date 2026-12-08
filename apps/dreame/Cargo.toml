@@ -22,7 +22,7 @@ dreame-map = { git = "https://github.com/rrgmc/dreame-control", rev = "80006628f
 dreame-model = { git = "https://github.com/rrgmc/dreame-control", rev = "80006628fdbaa9b379454ff8c9365bd3e05cc5d1" }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography", "Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.101", features = ["Win32_Security_Cryptography", "Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
