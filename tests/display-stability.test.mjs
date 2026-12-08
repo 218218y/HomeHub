@@ -344,6 +344,11 @@ test('Saved presentation and home links are available with application scripts h
         const boxes = () => page.locator('#home-apps a').evaluateAll(cards => cards.map(card => card.getBoundingClientRect().toJSON()));
         const before = await boxes();
         assert.equal(before.length, 6);
+        assert.ok(await page.locator('#home-apps a').evaluateAll(cards => cards.every(card => {
+          const box = card.getBoundingClientRect(), visual = card.querySelector('.app-visual').getBoundingClientRect();
+          const copy = card.querySelector('.app-copy').getBoundingClientRect();
+          return visual.width >= box.width * .35 && visual.height >= box.height - 2 && visual.right <= copy.left + 1;
+        })), 'art fills the left side of each launcher');
         gate.resolve();
         await page.getByText('פעיל', { exact: true }).first().waitFor();
         assert.deepEqual(await boxes(), before, width + ' CSS px');
@@ -373,7 +378,7 @@ test('Saved presentation and home links are available with application scripts h
       const id = url.searchParams.get('homeShortcut');
       const app = selected.find(item => item.id === id)?.app;
       if (!app) return route.continue();
-      await route.fulfill({ contentType: 'text/html', body: `<body style="margin:0"><button>Fixture</button><script>
+      await route.fulfill({ contentType: 'text/html', body: `<body style="margin:0"><button onclick="this.dataset.clicked=String(Number(this.dataset.clicked || 0)+1)">Fixture</button><script>
         parent.postMessage(${JSON.stringify({ type: 'homehub:shortcut-size:v1', id, height: heights[app] })}, ${JSON.stringify(components.hub.origin)});
         </script></body>` });
     });
@@ -387,24 +392,54 @@ test('Saved presentation and home links are available with application scripts h
     assert.ok(Math.abs(camera.x - vacuum.x) < 2, 'small cards stack in the same column');
     assert.ok(vacuum.y >= camera.y + camera.height && vacuum.y < purifier.y + purifier.height, 'no empty full-height row');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    await page.getByRole('button', { name: 'סידור קיצורים' }).click();
-    const grip = tile('dreame').locator('.home-shortcut-grip');
-    await grip.scrollIntoViewIfNeeded();
-    const source = await grip.boundingBox();
+    assert.equal(await page.getByRole('button', { name: 'סידור קיצורים' }).count(), 0);
+    assert.equal(await page.locator('.home-shortcut-grip').count(), 0);
+    const handle = tile('dreame').locator('header > span');
+    const deviceControl = tile('aircare').frameLocator('iframe').getByRole('button', { name: 'Fixture' });
+    await deviceControl.click();
+    assert.equal(await deviceControl.getAttribute('data-clicked'), '1');
+    await handle.scrollIntoViewIfNeeded();
+    const source = await handle.boundingBox();
     const target = await tile('aircare').boundingBox();
-    await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
-    await page.mouse.down();
-    await page.locator('.home-shortcut[data-app="dreame"].dragging').waitFor();
-    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 10 });
-    await page.locator('.home-shortcut[data-app="aircare"].reorder-target').waitFor();
+    const start = async () => {
+      await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
+      await page.mouse.down();
+    };
+    await start();
+    await page.mouse.up(); // Ordinary click must not enter reorder mode.
+    assert.equal(await page.locator('.home-shortcut.dragging').count(), 0);
+    await start();
+    await page.mouse.move(source.x + source.width / 2 - 20, source.y + source.height / 2);
+    await page.waitForTimeout(450); // Movement before the hold cancels it.
+    await page.mouse.up();
+    assert.equal(await page.locator('.home-shortcut.dragging').count(), 0);
+    async function beginDrag() {
+      await start();
+      await page.locator('.home-shortcut[data-app="dreame"].dragging').waitFor();
+      assert.equal(await tile('aircare').locator('iframe').evaluate(frame => getComputedStyle(frame).pointerEvents), 'none');
+      await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 10 });
+      await page.locator('.home-shortcut[data-app="aircare"].reorder-target').waitFor();
+      assert.deepEqual(await keys(), initial); // No repacking or frame movement during the hold.
+    }
+    await beginDrag();
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    assert.deepEqual(await keys(), initial);
+    assert.equal(await page.locator('.home-shortcut-drag-preview, .home-shortcut-indicator').count(), 0);
+    assert.notEqual(await tile('aircare').locator('iframe').evaluate(frame => getComputedStyle(frame).pointerEvents), 'none');
+    await deviceControl.click();
+    assert.equal(await deviceControl.getAttribute('data-clicked'), '2');
+    await beginDrag();
     await page.mouse.up();
     const moved = [initial[3], ...initial.slice(0, 3), initial[4]];
     await page.waitForFunction(expected => JSON.stringify([...document.querySelectorAll('.home-shortcut')].map(card => card.dataset.id)) === JSON.stringify(expected), moved);
     assert.deepEqual(await keys(), moved);
-    await tile('dreame').getByRole('button', { name: 'דחיית קיצור של Dreame' }).click();
+    await handle.focus();
+    await handle.press('Alt+ArrowDown');
     const keyboard = [initial[0], initial[3], initial[1], initial[2], initial[4]];
+    await page.waitForFunction(expected => JSON.stringify([...document.querySelectorAll('.home-shortcut')].map(card => card.dataset.id)) === JSON.stringify(expected), keyboard);
     assert.deepEqual(await keys(), keyboard);
-    await page.getByRole('button', { name: 'סיום סידור' }).click();
+    assert.equal(await handle.evaluate(node => document.activeElement === node), true);
     await page.reload();
     await page.locator('.home-shortcut').first().waitFor();
     assert.deepEqual(await keys(), keyboard);
