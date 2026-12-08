@@ -408,3 +408,49 @@ test('browser handoff waits briefly for a conflicting reader and keeps the same 
     server.closeAllConnections();
   }
 });
+
+test('cancelling a native consumer aborts a blocked media read without killing the shared lease', { timeout: 5000 }, async () => {
+  const id = 'a'.repeat(24), first = sampleWindow.start;
+  const disconnected = Promise.withResolvers();
+  let reads = 0, leases = 0;
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === '/api/cameras') return res.end(JSON.stringify({ cameras: [{ id }] }));
+    if (url.pathname.endsWith('/session')) { leases++; return res.writeHead(200).flushHeaders(); }
+    if (url.pathname.endsWith('/archive')) return res.end(JSON.stringify({ catalogStatus: 'complete', match: { start: first, duration: 60 } }));
+    res.writeHead(200, { 'X-Camera-Video-Type': 'video/mp4' });
+    if (++reads === 1) {
+      res.once('close', disconnected.resolve);
+      res.write(frame('M', 'init'));
+    } else res.end(Buffer.concat([frame('M', 'next'), frame('X', '')]));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const lifetime = new AbortController(), consumer = new AbortController();
+  let session;
+  try {
+    session = await openRecordingSession({ port: server.address().port, channel: 1, signal: lifetime.signal });
+    const archive = await session.open(first * 1000, { signal: consumer.signal });
+    const media = archive.media[Symbol.asyncIterator]();
+    assert.equal((await media.next()).value.toString(), 'init');
+    const blocked = media.next();
+    const rejection = assert.rejects(blocked, { name: 'AbortError' });
+    consumer.abort();
+    await rejection;
+    await disconnected.promise;
+    assert.equal(session.signal.aborted, false);
+    archive.close();
+    const successor = await session.open(first * 1000);
+    const chunks = [];
+    for await (const chunk of successor.media) chunks.push(chunk);
+    successor.close();
+    assert.equal(Buffer.concat(chunks).toString(), 'next');
+    assert.equal(leases, 1);
+    assert.equal(reads, 2);
+  } finally {
+    lifetime.abort();
+    await session?.close();
+    server.closeAllConnections();
+    server.close();
+  }
+});

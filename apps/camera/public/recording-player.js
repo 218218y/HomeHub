@@ -1,5 +1,6 @@
 import { archiveBoundary } from './archive-coverage.js';
-import { needsArchiveRead, scanBufferDecision } from './archive-scan-buffer.js';
+import { needsArchiveRead, scanBufferDecision, archivePrefetchLead, archiveSeekOffset } from './archive-scan-buffer.js';
+import { mediaChunks } from './archive-stream.js';
 import { attachZoom } from './video-zoom.js';
 import { mount } from './runtime.js';
 import { savedCameraAudio } from './layout-preference.js';
@@ -82,69 +83,6 @@ export function recordingConnection(claim = () => {}) {
   };
 }
 
-async function* mediaChunks(body, framed, completion, receiptLimit, separateInit = false) {
-  let pending = new Uint8Array();
-  let finished = false;
-  for await (const chunk of body) {
-    completion.bytes = (completion.bytes ?? 0) + chunk.length;
-    if (!framed) { yield chunk; continue; }
-    let bytes = chunk;
-    if (pending.length) {
-      bytes = new Uint8Array(pending.length + chunk.length);
-      bytes.set(pending);
-      bytes.set(chunk, pending.length);
-    }
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const parts = [];
-    let length = 0;
-    let cursor = 0;
-    let failure;
-    while (cursor + 5 <= bytes.length) {
-      const kind = bytes[cursor];
-      const size = view.getUint32(cursor + 1);
-      if (size > (kind === 65 ? receiptLimit : 4 * 1024 * 1024) || finished) throw new Error(cameraErrors.clipIncomplete);
-      if (cursor + 5 + size > bytes.length) break;
-      cursor += 5;
-      const payload = bytes.subarray(cursor, cursor + size);
-      cursor += size;
-      if (kind === 77 && separateInit) {
-        separateInit = false;
-        if (size) yield payload;
-      }
-      else if (kind === 77) { parts.push(payload); length += size; }
-      else if (kind === 68 && size === 0) completion.downloadable = true;
-      else if (kind === 65 && completion.report === undefined) {
-        const report = JSON.parse(new TextDecoder().decode(payload));
-        if (!report || typeof report !== 'object' || Array.isArray(report)) throw new Error(cameraErrors.clipIncomplete);
-        completion.report = report;
-      }
-      else if (kind === 88) {
-        const next = size ? new TextDecoder().decode(payload) : '';
-        if (size && (!/^[1-9]\d{0,9}$/.test(next) || Number(next) > 0xffffffff)) throw new Error(cameraErrors.clipIncomplete);
-        finished = true;
-        completion.terminal = 'complete';
-        completion.next = next ? Number(next) : undefined;
-      }
-      else if (kind === 69 && size > 0 && size <= 64) {
-        finished = true;
-        completion.terminal = 'producer-error';
-        failure = new TextDecoder().decode(payload);
-      }
-      else throw new Error(cameraErrors.clipIncomplete);
-    }
-    pending = bytes.slice(cursor);
-    if (parts.length === 1) yield parts[0];
-    else if (length) {
-      const media = new Uint8Array(length);
-      let offset = 0;
-      for (const part of parts) { media.set(part, offset); offset += part.length; }
-      yield media;
-    }
-    if (failure) throw Object.assign(new Error(cameraErrors[failure] ?? cameraErrors.clipIncomplete), { code: failure });
-  }
-  if (framed && (!finished || pending.length)) throw new Error(cameraErrors.clipIncomplete);
-}
-
 function until(target, event, signal, action) {
   return new Promise((resolve, reject) => {
     const listeners = new AbortController();
@@ -154,7 +92,9 @@ function until(target, event, signal, action) {
       else resolve();
     };
     if (signal.aborted) return finish(signal.reason);
-    target.addEventListener(event, () => finish(), { signal: listeners.signal });
+    for (const name of Array.isArray(event) ? event : [event]) {
+      target.addEventListener(name, () => finish(), { signal: listeners.signal });
+    }
     const mediaFailure = () => finish(new Error(cameraErrors.clipIncomplete));
     for (const failure of ['error', 'abort']) target.addEventListener(failure, mediaFailure, { signal: listeners.signal });
     signal.addEventListener('abort', () => finish(signal.reason), { signal: listeners.signal });
@@ -166,7 +106,6 @@ function until(target, event, signal, action) {
 const boundaryTolerance = 0.075; // Only absorb sample-level rounding.
 const boundaryFrameLookback = 0.25; // A final frame precedes the exclusive source end.
 const bufferedGapLookahead = 0.25; // The decoder can stall before the end of the current range.
-const archiveLookahead = 20; // Playback seconds before requesting the next window.
 const archiveBackBuffer = 45; // Source seconds retained for short backward seeks.
 const provisionalLimit = 16 * 1024 * 1024; // Match the Camera Device whole-file budget.
 
@@ -548,7 +487,8 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       } else resumeFilledGap();
     }, { signal: controller.signal });
     clip = next;
-    pendingSeek = Math.min(Math.max(0, offset), next.duration - 0.15);
+    offset = archiveSeekOffset(offset, next.duration);
+    pendingSeek = offset;
     startOffset = 0;
     wantsPlay = intent;
     renderIntent();
@@ -563,7 +503,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     if (requestedSpeed > 1) url.searchParams.set('speed', requestedSpeed);
     url.searchParams.set('stream', '1');
     url.searchParams.set('receipt', '1');
-    if (offset > 0) url.searchParams.set('offset', Math.floor(offset * 1000));
+    if (offset > 0) url.searchParams.set('offset', Math.round(offset * 1000));
     status.textContent = 'טוען הקלטה מהכרטיס…';
     placeholder.querySelector('p').textContent = 'טוען את נקודת הזמן שנבחרה…';
     controls.hidden = false;
@@ -576,7 +516,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     let windowUrl = url;
     let completion;
     let appendStarted;
-    let previousFetchMs;
+    let previousFetchMs, previousFirstMediaMs;
     let consumedMediaBytes = 0;
     let reportConsumptionAt = 0;
     const generation = window.homehubArchiveDiagnostics === true ? crypto.randomUUID() : undefined;
@@ -646,6 +586,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
         traceId = undefined;
         const started = performance.now();
         let probation;
+        let firstMediaMs;
         const playbackSignal = AbortSignal.any([controller.signal,
           AbortSignal.timeout((Math.max(batch.duration + 25, continuous ? 330 : 85) + 6) * 1000)]);
         let signal = playbackSignal;
@@ -730,7 +671,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
           if (type === 'video/mp4') {
             const chunks = [];
             let size = 0;
-            for await (const chunk of mediaChunks(response.body, framed, completion, receiptLimit)) {
+            for await (const chunk of mediaChunks(response.body, framed, completion, receiptLimit, false, cameraErrors)) {
               size += chunk.length;
               if (size > 256 * 1024 * 1024) throw new Error(cameraErrors.clipTooLarge);
               chunks.push(chunk);
@@ -761,7 +702,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
         const nextHeader = continuous ? response.headers.get('X-Camera-Next-Window') : null;
         let firstChunk = true;
         let incompatibleInit = false;
-        let chunks = mediaChunks(response.body, framed, completion, receiptLimit, Boolean(nextHeader) || !initial);
+        let chunks = mediaChunks(response.body, framed, completion, receiptLimit, Boolean(nextHeader) || !initial, cameraErrors);
         if (!initial && !batch.progressive) {
           const held = [];
           let size = 0;
@@ -817,6 +758,10 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
             }
           }
           await append(chunk, signal);
+          if (firstMediaMs === undefined && buffer.buffered.length &&
+              buffer.buffered.end(buffer.buffered.length - 1) > (initial ? 0 : newOrigin)) {
+            firstMediaMs = performance.now() - started;
+          }
           if (!appendStarted) {
             appendStarted = true;
             diagnostic?.('append', { from: initial ? 0 : newOrigin });
@@ -852,6 +797,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
         }
         if (continuous) completed = archiveBoundary(batch, windowEnd, initial ? offset : 0, completion);
         previousFetchMs = performance.now() - started;
+        previousFirstMediaMs = firstMediaMs ?? previousFetchMs;
         const decision = nextWindow(nextHeader, windowEnd, completion, batch, batchOffset);
         diagnostic?.('terminal', { reason: completion.terminal ?? 'unframed' });
         diagnostic?.('window', { reason: decision.next && !init ? 'init-missing-or-too-large' : decision.reason });
@@ -859,8 +805,8 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
         diagnostic?.('bytes', { bytes: completion.bytes ?? 0 });
         completion = undefined;
         while (decision.next.progressive &&
-            (windowEnd - next.start - startOffset) / mediaSpeed - video.currentTime > archiveLookahead * video.playbackRate) {
-          await until(video, 'timeupdate', controller.signal);
+            (windowEnd - next.start - startOffset) / mediaSpeed - video.currentTime > archivePrefetchLead(previousFirstMediaMs) * video.playbackRate) {
+          await until(video, ['timeupdate', 'ratechange', 'seeked'], controller.signal);
         }
         controller.signal.throwIfAborted();
         batch = decision.next;
@@ -1176,6 +1122,9 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   for (const event of ['timeupdate', 'play', 'pause', 'ended']) video.addEventListener(event, update);
   video.addEventListener('waiting', () => {
     if (Number(speed.value) > 1 && wantsPlay && readyToPlay && !streamFinished && !video.seeking) {
+      // A queued waiting event may arrive after an append has already restored
+      // future data. Do not pause a healthy decoder because of that old event.
+      if (video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return;
       showBufferedGap();
       if (sourceGap !== undefined) return;
       playbackDiagnostic('scan-buffering');

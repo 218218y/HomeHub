@@ -26,3 +26,17 @@ export function needsArchiveRead({ readSpeed, requestedSpeed, mediaSpeed, client
   if (clientRate && mediaSpeed === 1) return false;
   return readSpeed < mediaSpeed || (readSpeed !== requestedSpeed && !streamFinished);
 }
+
+// The catalogue lookup uses integer seconds; media requests use milliseconds.
+// Use one normalized offset for the request, the pending seek and the receipt.
+export function archiveSeekOffset(offset, duration) {
+  return Math.round(Math.min(Math.max(0, offset), Math.max(0, duration - 0.15)) * 1000) / 1000;
+}
+
+// Progressive continuation can start before the full successor is verified.
+// Adapt only its scheduling lead, never the boundary or receipt validation.
+// Keep the existing minimum, and cap early reads to limit resource usage.
+export function archivePrefetchLead(firstMediaMs) {
+  if (!Number.isFinite(firstMediaMs) || firstMediaMs < 0) return 20;
+  return Math.min(60, Math.max(20, firstMediaMs / 1000 * 2 + 5));
+}

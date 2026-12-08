@@ -145,6 +145,7 @@ test('pinned build downloads resume safely and publish only verified cache entri
   const official = 'verified fixture content';
   const digest = createHash('sha256').update(official).digest('hex');
   const fixture = join(scripts, 'download-fixture.ps1');
+  const report = join(scripts, 'download-result.json');
   await fs.writeFile(fixture, `
 param([string]$Mode)
 . "$PSScriptRoot/Common.ps1"
@@ -185,9 +186,18 @@ function curl.exe {
     [IO.File]::WriteAllText($destination, '${official}')
     $global:LASTEXITCODE = 0
 }
-$resolved = Resolve-PinnedDownload 'fixture.7z' 'https://example.invalid/fixture.7z' '${digest}' 'HOMEHUB_FFPROBE_ARCHIVE'
-[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($resolved))
-"attempts=$script:attempt"
+# Capture the original exception, not PowerShell's width-dependent console
+# rendering. Use a UTF-8 file for both results so Unicode paths survive too.
+$report = Join-Path $PSScriptRoot 'download-result.json'
+try {
+    $resolved = Resolve-PinnedDownload 'fixture.7z' 'https://example.invalid/fixture.7z' '${digest}' 'HOMEHUB_FFPROBE_ARCHIVE'
+} catch {
+    $result = @{ status = 'error'; message = $_.Exception.Message; attempts = $script:attempt }
+    [IO.File]::WriteAllText($report, ($result | ConvertTo-Json -Compress))
+    throw
+}
+$result = @{ status = 'success'; path = $resolved; attempts = $script:attempt }
+[IO.File]::WriteAllText($report, ($result | ConvertTo-Json -Compress))
 `);
   const env = { ...process.env, HOMEHUB_INSTALL: join(root, 'installed'), HOMEHUB_DATA: join(root, 'data') };
   const shells = ['powershell.exe'];
@@ -195,13 +205,16 @@ $resolved = Resolve-PinnedDownload 'fixture.7z' 'https://example.invalid/fixture
   catch (error) { if (error.code !== 1) throw error; }
   const cached = join(cache, 'fixture.7z');
   for (const shell of shells) {
-    const invoke = mode => run(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', fixture, mode],
-      { cwd: root, env, windowsHide: true, timeout: 15000 });
+    const invoke = async mode => {
+      // A failed launch or missing report must never reuse an earlier result.
+      await fs.rm(report, { force: true });
+      return run(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', fixture, mode],
+        { cwd: root, env, windowsHide: true, timeout: 15000 });
+    };
+    const readReport = async () => JSON.parse(await fs.readFile(report, 'utf8'));
     const verify = async (mode, attempts) => {
-      const { stdout } = await invoke(mode);
-      const lines = stdout.trim().split(/\r?\n/);
-      assert.equal(lines.at(-1), `attempts=${attempts}`);
-      assert.equal(Buffer.from(lines.at(-2), 'base64').toString('utf8'), cached);
+      await invoke(mode);
+      assert.deepEqual(await readReport(), { status: 'success', path: cached, attempts });
       assert.equal(await fs.readFile(cached, 'utf8'), official);
       assert.deepEqual(await fs.readdir(cache), ['fixture.7z']);
     };
@@ -212,10 +225,15 @@ $resolved = Resolve-PinnedDownload 'fixture.7z' 'https://example.invalid/fixture
     }
     // A corrupted cache never becomes trusted just because it exists.
     await fs.writeFile(cached, 'old invalid cache');
-    await assert.rejects(invoke('bad'), /does not match the pinned SHA-256/);
-    await assert.rejects(invoke('fail'), /curl exit 28.*HOMEHUB_FFPROBE_ARCHIVE/);
-    assert.equal(await fs.readFile(cached, 'utf8'), 'old invalid cache');
-    assert.deepEqual(await fs.readdir(cache), ['fixture.7z']);
+    for (const [mode, attempts, message] of [
+      ['bad', 1, `Downloaded fixture.7z does not match the pinned SHA-256 (${digest}).`],
+      ['fail', 3, 'Could not download pinned fixture.7z from https://example.invalid/fixture.7z (curl exit 28). Set HOMEHUB_FFPROBE_ARCHIVE to a verified local copy.'],
+    ]) {
+      await assert.rejects(invoke(mode), { code: 1 });
+      assert.deepEqual(await readReport(), { status: 'error', message, attempts });
+      assert.equal(await fs.readFile(cached, 'utf8'), 'old invalid cache');
+      assert.deepEqual(await fs.readdir(cache), ['fixture.7z']);
+    }
     await verify('resume', 2);
   }
 });

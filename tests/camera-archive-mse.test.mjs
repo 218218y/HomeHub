@@ -183,6 +183,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
   t.after(() => browser.close());
   const requests = [];
+  const offsets = [];
   const lateRequested = Promise.withResolvers();
   const lateResponse = Promise.withResolvers();
   const progressiveTerminal = Promise.withResolvers();
@@ -191,11 +192,12 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
   const stalledFills = new Map(['decoder-stall-filled', 'decoder-stall-paused'].map(mode => [mode, Promise.withResolvers()]));
   const server = createServer(async (req, res) => {
     const { pathname } = new URL(req.url, 'http://127.0.0.1');
-    const match = /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated|provisional-audio-short|slow-scan|scan-client|scan-start-4|scan-start-16|scan-native|progressive|complete-gap|no-report|frame-clock|frame-after-seek|frame-after-boundary|gap-resume|decoder-stall(?:-filled|-paused|-continuous|-exhausted)?|transient-gap(?:-paused|-hidden)?|trace-receipt|unnegotiated-receipt|oversize-receipt)\/(\d+)$/.exec(pathname);
+    const match = /^\/(join|legacy|tail|offset|init|late|next-error|missing-terminal|adjusted|provisional-truncated|provisional-audio-short|slow-scan|scan-client|scan-offset|scan-start-4|scan-start-16|scan-native|progressive|complete-gap|no-report|frame-clock|frame-after-seek|frame-after-boundary|gap-resume|decoder-stall(?:-filled|-paused|-continuous|-exhausted)?|transient-gap(?:-paused|-hidden)?|trace-receipt|unnegotiated-receipt|oversize-receipt)\/(\d+)$/.exec(pathname);
     if (match) {
       const [, mode, key] = match;
       const at = Number(key);
       requests.push([mode, at]);
+      offsets.push([mode, new URL(req.url, 'http://127.0.0.1').searchParams.get('offset')]);
       if (mode === 'late' && at === start + 2) {
         lateRequested.resolve();
         await lateResponse.promise;
@@ -313,7 +315,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
       .end('<!doctype html>' + markup + '<script type="module" src="/fixture.js"></script>');
     if (pathname === '/fixture.js' || pathname === '/runtime.js') return res.writeHead(200, { 'Content-Type': 'text/javascript' })
       .end(pathname === '/fixture.js' ? bootstrap : "export const mount = '';");
-    if (['/recording-player.js', '/live-recording.js', '/video-zoom.js', '/archive-coverage.js', '/archive-scan-buffer.js', '/layout-preference.js'].includes(pathname)) {
+    if (['/recording-player.js', '/live-recording.js', '/video-zoom.js', '/archive-coverage.js', '/archive-scan-buffer.js', '/archive-stream.js', '/layout-preference.js'].includes(pathname)) {
       return res.writeHead(200, { 'Content-Type': 'text/javascript' })
         .end(await readFile(new URL('../apps/camera/public' + pathname, import.meta.url)));
     }
@@ -408,7 +410,7 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
       }
       window.player.play({ start, duration: mode === 'scan-native' ? 160 : mode.startsWith('scan-') ? 60 : slowScan ? 4 :
         (mode === 'gap-resume' || mode.startsWith('decoder-stall') || mode.startsWith('transient-gap')) ? 3 : 2 },
-        '/' + mode + '/' + start + '?continuous=1');
+        '/' + mode + '/' + start + '?continuous=1', mode === 'scan-offset' ? 1.234999895 : 0);
     }, { mode, start, type: mode === 'join' ? avType : type });
     if (mode.startsWith('decoder-stall')) {
       await page.waitForFunction(() => window.decoderStallArmed, null, { timeout: 4500 });
@@ -729,6 +731,40 @@ test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary
       assert.equal(evidence.reading, true);
       assert.equal(evidence.seekedTo, undefined);
       assert.equal(requests.filter(([mode]) => mode === 'scan-client').length, 1);
+    } finally { await page.close(); }
+  });
+
+  await t.test('media requests preserve the normalized millisecond seek offset', async () => {
+    const page = await open('scan-offset');
+    try {
+      await page.waitForFunction(() => {
+        const video = document.querySelector('video');
+        return !video.paused && video.currentTime > 1.235;
+      });
+      assert.deepEqual(offsets.filter(([mode]) => mode === 'scan-offset'), [['scan-offset', '1235']]);
+    } finally { await page.close(); }
+  });
+
+  await t.test('a queued waiting event does not pause a healthy fast decoder', async () => {
+    const page = await open('scan-client');
+    try {
+      await page.waitForFunction(() => {
+        const video = document.querySelector('video');
+        return !video.paused && video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA && video.buffered.end(0) >= 31;
+      });
+      await page.evaluate(() => document.querySelector('.recording-speed-menu button[value="4"]').click());
+      await page.waitForFunction(() => {
+        const video = document.querySelector('video');
+        return !video.paused && video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA && video.playbackRate === 4;
+      });
+      const state = await page.evaluate(() => {
+        const video = document.querySelector('video');
+        video.dispatchEvent(new Event('waiting'));
+        return { paused: video.paused, rate: video.playbackRate, status: document.querySelector('#status').textContent };
+      });
+      assert.equal(state.paused, false);
+      assert.equal(state.rate, 4);
+      assert.doesNotMatch(state.status, /התרוקן/);
     } finally { await page.close(); }
   });
 

@@ -400,11 +400,12 @@ export async function openRecordingSession({ port, channel, camera, signal, long
   return {
     get leaseEnded() { return leaseEnded; },
     signal: active,
-    async open(at, { continuing = false } = {}) {
+    async open(at, { continuing = false, signal: readSignal } = {}) {
       active.throwIfAborted();
+      readSignal?.throwIfAborted();
       if (current) throw new Error('The previous archive response is still active.');
       const mediaAbort = current = new AbortController();
-      const streamSignal = AbortSignal.any([active, mediaAbort.signal]);
+      const streamSignal = AbortSignal.any([active, mediaAbort.signal, ...(readSignal ? [readSignal] : [])]);
       function close() {
         mediaAbort.abort();
         if (current === mediaAbort) current = undefined;

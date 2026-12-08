@@ -128,7 +128,7 @@ export async function playArchive(options) {
     sink.on('error', () => {});
     try {
       playback ??= await openRecordingSession({ port, at, channel, camera, signal: active, longToken, scanToken, browserHandoff });
-      archive = await playback.open(current.at, { continuing: current.number > 1 });
+      archive = await playback.open(current.at, { continuing: current.number > 1, signal: downstream });
       delivery.timing = archive.timing;
       delivery.timings.cameraHeadersMs = progress();
       remux = spawn(ffmpeg, remuxArguments(container), { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: childEnv });
@@ -154,10 +154,19 @@ export async function playArchive(options) {
         }
       }
       const processing = AbortSignal.any([active, downstream, archive.signal]);
-      await Promise.all([
+      const transfers = [
         pipeline(Readable.from(source()), remux.stdin, { signal: processing }),
         pipeline(remux.stdout, received, sink, { signal: processing, end: false }),
-      ]);
+      ];
+      try { await Promise.all(transfers); }
+      catch (error) {
+        // Abort the actual HTTP reader before waiting for the other pipeline.
+        // Destroying a Readable.from(asyncIterator) alone cannot interrupt a
+        // pending network read; the camera lease could otherwise stay busy.
+        archive.close();
+        await Promise.allSettled(transfers);
+        throw error;
+      }
       delivery.remuxExit = await closing;
       if (delivery.remuxExit !== 0 || archive.outcome.terminal !== 'complete') throw new Error('Incomplete remux');
       const flushed = finished(sink, { readable: false, signal: processing, cleanup: true });

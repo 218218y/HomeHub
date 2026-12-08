@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { needsArchiveRead, scanBufferDecision } from '../public/archive-scan-buffer.js';
+import { needsArchiveRead, scanBufferDecision, archiveSeekOffset, archivePrefetchLead } from '../public/archive-scan-buffer.js';
 import { archiveReadPolicy } from '../archive-request.mts';
 
 const ranges = (...entries) => ({ length: entries.length, start: i => entries[i][0], end: i => entries[i][1] });
@@ -55,4 +55,18 @@ test('an explicit full-rate response allows changing rates without reopening; na
   assert.equal(needsArchiveRead({ requestedSpeed: 4, readSpeed: 16, mediaSpeed: 4, clientRate: false, streamFinished: false }), true);
   assert.equal(needsArchiveRead({ requestedSpeed: 16, readSpeed: 1, mediaSpeed: 16, clientRate: true, streamFinished: true }), true);
   assert.equal(needsArchiveRead({ requestedSpeed: 1, readSpeed: 16, mediaSpeed: 1, clientRate: false, streamFinished: true }), false);
+});
+
+test('seek offsets use the same bounded millisecond value for request and playback', () => {
+  assert.equal(archiveSeekOffset(1.234999895, 60), 1.235);
+  assert.equal(archiveSeekOffset(59.99, 60), 59.85);
+  assert.equal(archiveSeekOffset(-1, 60), 0);
+  assert.equal(archiveSeekOffset(0.1, 0.1), 0);
+});
+
+test('progressive lookahead adapts to measured first media latency with bounded lead', () => {
+  for (const ms of [undefined, NaN, -1, 0, 1000, 7500]) assert.equal(archivePrefetchLead(ms), 20);
+  assert.equal(archivePrefetchLead(12000), 29);
+  assert.equal(archivePrefetchLead(27000), 59);
+  assert.equal(archivePrefetchLead(120000), 60);
 });

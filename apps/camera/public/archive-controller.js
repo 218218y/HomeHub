@@ -71,7 +71,7 @@ export function archiveController(workspace, {
 
   const player = recordingPlayer({
     screen, controls: element('.recording-controls'), status: element('.archive-player-status'),
-    onSeek: at => void seek(at, { clip: boundedClip, force: true }),
+    onSeek: at => void seek(at, { clip: boundedClip, force: true, preservePrecision: true }),
     onFrame, onReady, onTogglePlayback, signal: lifetime.signal,
     onFailure(message) {
       onUnavailable();
@@ -456,9 +456,9 @@ export function archiveController(workspace, {
     });
   }
 
-  async function seek(value, { clip, continuing = false, force = false, refresh = false, restoring = false, resume = false, person } = {}) {
+  async function seek(value, { clip, continuing = false, force = false, refresh = false, restoring = false, resume = false, person, preservePrecision = false } = {}) {
     const precise = Math.round(value * 1000) / 1000;
-    const at = clip ? Math.min(precise, clip.start + clip.duration - 0.15) : restoring ? precise : Math.floor(value);
+    const at = clip ? Math.min(precise, clip.start + clip.duration - 0.15) : restoring || preservePrecision ? precise : Math.floor(value);
     if (!camera || blocked() || !validTime(at)) return;
     rail.setLiveReference(undefined);
     if (!continuing && !restoring) rail.anchorPerson(person);

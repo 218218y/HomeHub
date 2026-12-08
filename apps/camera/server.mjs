@@ -73,6 +73,7 @@ const assets = new Map([
   ['/assets/live-recording.js', ['live-recording.js', 'text/javascript']],
   ['/assets/talk-capture.js', ['talk-capture.js', 'text/javascript']],
   ['/assets/archive-coverage.js', ['archive-coverage.js', 'text/javascript']],
+  ['/assets/archive-stream.js', ['archive-stream.js', 'text/javascript']],
   ['/assets/archive-scan-buffer.js', ['archive-scan-buffer.js', 'text/javascript']],
   ['/assets/archive-controller.js', ['archive-controller.js', 'text/javascript']],
   ['/assets/archive-event-images.js', ['archive-event-images.js', 'text/javascript']],
