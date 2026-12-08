@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import io
 import json
+import re
 import subprocess
 import tempfile
 import zipfile
@@ -32,6 +33,60 @@ PATCHES = (
 
 def sha256(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
+
+
+def module_versions(path: Path) -> dict[str, str]:
+    """Read the pinned build dependencies, not the historical source metadata.
+
+    HomeHub uses stable, explicit versions in go.mod. Accept both forms of
+    require directives; fail closed on missing, ambiguous or unpinned values.
+    """
+    go_versions = []
+    library_versions = []
+    in_require = False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        fields = line.partition("//")[0].split()
+        if not fields:
+            continue
+        if in_require:
+            if fields == [")"]:
+                in_require = False
+                continue
+            requirement = fields
+        elif fields == ["require", "("]:
+            in_require = True
+            continue
+        elif fields[0] == "require":
+            requirement = fields[1:]
+        else:
+            if fields[0] == "go":
+                go_versions.append(fields[1:])
+            continue
+        if requirement and requirement[0] == "github.com/AlexxIT/go2rtc":
+            library_versions.append(requirement[1:])
+    if in_require:
+        raise SystemExit(f"{path}: unclosed require block.")
+    if (len(go_versions) != 1 or len(go_versions[0]) != 1
+            or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", go_versions[0][0])):
+        raise SystemExit(f"{path}: expected one exact Go release (major.minor.patch).")
+    if (len(library_versions) != 1 or len(library_versions[0]) != 1
+            or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", library_versions[0][0])):
+        raise SystemExit(f"{path}: expected one exact stable go2rtc release.")
+    return {"go": go_versions[0][0], "go2rtc": library_versions[0][0][1:]}
+
+
+def build_pin(base_pin: bytes, internal: list[tuple[str, bytes]], archive: bytes,
+              module_path: Path) -> bytes:
+    pin = json.loads(base_pin)
+    pin.update(module_versions(module_path))
+    pin["backportRevision"] = BACKPORT_REVISION
+    pin["baseVersion"] = "0.7.11"
+    pin["backportVersion"] = "0.7.13"
+    pin["internalSha256"] = sha256(
+        "\n".join(f"{path}={sha256(data)}" for path, data in internal).encode("utf-8")
+    )
+    pin["archiveSha256"] = sha256(archive)
+    return (json.dumps(pin, indent=2) + "\n").encode("utf-8")
 
 
 def snapshot() -> tuple[bytes, bytes]:
@@ -72,15 +127,24 @@ def snapshot() -> tuple[bytes, bytes]:
     base_pin = subprocess.check_output(
         ["git", "-C", str(BUILD), "show", f"{BASE}:apps/camera/build/{PIN}"]
     )
-    pin = json.loads(base_pin)
-    pin["backportRevision"] = BACKPORT_REVISION
-    pin["baseVersion"] = "0.7.11"
-    pin["backportVersion"] = "0.7.13"
-    pin["internalSha256"] = sha256(
-        "\n".join(f"{path}={sha256(data)}" for path, data in internal).encode("utf-8")
-    )
-    pin["archiveSha256"] = sha256(contents.getvalue())
-    return contents.getvalue(), (json.dumps(pin, indent=2) + "\n").encode("utf-8")
+    archive = contents.getvalue()
+    return archive, build_pin(base_pin, internal, archive, BUILD / "go.mod")
+
+
+def verify_snapshot(archive: bytes, pin: bytes) -> None:
+    actual_archive = (BUILD / ARCHIVE).read_bytes()
+    if actual_archive != archive:
+        raise SystemExit(
+            "The pinned Xiaomi bridge archive differs from the reconstructed source. "
+            f"Expected SHA-256 {sha256(archive)}, found {sha256(actual_archive)}."
+        )
+    actual_pin = json.loads((BUILD / PIN).read_bytes())
+    expected_pin = json.loads(pin)
+    if actual_pin != expected_pin:
+        fields = sorted(key for key in actual_pin.keys() | expected_pin.keys()
+                        if key not in actual_pin or key not in expected_pin
+                        or actual_pin[key] != expected_pin[key])
+        raise SystemExit("The pinned Xiaomi bridge metadata differs: " + ", ".join(fields) + ".")
 
 
 def main() -> None:
@@ -91,8 +155,8 @@ def main() -> None:
     if args.write:
         (BUILD / ARCHIVE).write_bytes(archive)
         (BUILD / PIN).write_bytes(pin)
-    elif (BUILD / ARCHIVE).read_bytes() != archive or json.loads((BUILD / PIN).read_bytes()) != json.loads(pin):
-        raise SystemExit("The pinned Xiaomi bridge differs from the reconstructed source.")
+    else:
+        verify_snapshot(archive, pin)
     print(f"Xiaomi source archive SHA-256: {sha256(archive)}")
 
 

@@ -105,6 +105,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
+      fail-fast: false
       matrix:
         node: ['22.16.0', '24.11.1', '24.22.3']
     steps:
@@ -127,12 +128,12 @@ jobs:
           node --experimental-strip-types --test scripts/dev/fixtures.test.mjs | tee -a "$RUNNER_TEMP/homehub-streams.log"
       - name: Reconstruct the pinned Xiaomi bridge source
         if: matrix.node == '24.22.3'
-        shell: pwsh
+        shell: bash
         run: |
-          git fetch --no-tags --depth=1 origin 3091807822c5238eb50ac02879e8f640450f9a9a
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python3 apps/camera/build/repack-xiaomi-bridge.py
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          set -euo pipefail
+          python3 apps/camera/tests/test-repack-xiaomi-bridge.py 2>&1 | tee -a "$RUNNER_TEMP/homehub-streams.log"
+          git fetch --no-tags --depth=1 origin 3091807822c5238eb50ac02879e8f640450f9a9a 2>&1 | tee -a "$RUNNER_TEMP/homehub-streams.log"
+          python3 apps/camera/build/repack-xiaomi-bridge.py 2>&1 | tee -a "$RUNNER_TEMP/homehub-streams.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
