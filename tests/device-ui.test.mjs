@@ -496,6 +496,127 @@ test('Lighting and Switcher render on loopback and mounted HTTPS and recover fre
   });
 });
 
+// Real CSS and pointer handling, without requiring a camera or a live stream.
+test('mixed-size Camera tiles pack, reorder and resize without recreating their videos', { timeout: 20000 }, async t => {
+  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
+  const [base, style, layoutSource, reorderSource, pointerSource] = await Promise.all([
+    'shared/ui/base.css', 'apps/camera/public/style.css', 'apps/camera/public/camera-layout.js',
+    'apps/camera/public/camera-reorder.js', 'shared/ui/pointer-reorder.js',
+  ].map(file => readFile(file, 'utf8')));
+  const moduleUrl = source => 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
+  const layoutUrl = moduleUrl(layoutSource);
+  const reorderUrl = moduleUrl(reorderSource.replace("'./pointer-reorder.js'", JSON.stringify(moduleUrl(pointerSource))));
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.setContent(`<!doctype html><html dir="rtl"><head><meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>${base}\n${style}</style></head><body><main class="cameras-main"><section class="camera-grid" data-columns="auto">${Array.from('abcdef', id =>
+      `<article class="camera-card" data-id="${id}" data-size="${id === 'a' ? 'large' : 'regular'}"><div class="tile-screen">
+        <div class="video-layer"><video></video></div><h2 class="tile-name">${id}</h2></div></article>`).join('')}
+    </section></main></body></html>`);
+  await page.addScriptTag({ type: 'module', content: `
+    import { bindCameraLayout } from ${JSON.stringify(layoutUrl)};
+    import { bindCameraReorder } from ${JSON.stringify(reorderUrl)};
+    const grid = document.querySelector('.camera-grid');
+    const layout = window.layout = bindCameraLayout(grid);
+    const cards = new Map([...grid.children].map(card => [card.dataset.id, card]));
+    let order = [...cards.keys()];
+    function paint(ids) {
+      ids.forEach((id, i) => {
+        const card = cards.get(id), reference = grid.children[i] || null;
+        if (card !== reference) {
+          if (grid.moveBefore) grid.moveBefore(card, reference); else grid.insertBefore(card, reference);
+        }
+      });
+      layout.update();
+    }
+    bindCameraReorder(grid, { enabled: () => true, previewOrder: paint, restore: () => paint(order),
+      commit(ids) { order = ids; window.committed = ids; paint(ids); } });
+    layout.update();
+  ` });
+  const tile = id => page.locator(`[data-id="${id}"]`);
+  const rect = id => tile(id).boundingBox();
+  const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1, `${actual} should equal ${expected}`);
+  const columns = count => page.waitForFunction(count => {
+    const grid = document.querySelector('.camera-grid');
+    return grid.hasAttribute('data-packed') && getComputedStyle(grid).gridTemplateColumns.split(' ').length === count &&
+      Number(grid.querySelector('[data-id=a]').style.getPropertyValue('--camera-span')) === Math.min(2, count);
+  }, count);
+  await columns(3);
+  const originalVideo = await tile('a').locator('video').elementHandle();
+  const a = await rect('a'), b = await rect('b'), c = await rect('c');
+  near(a.y, b.y); near(b.x, c.x); near(c.y, b.y + b.height + 12);
+  near(a.height, b.height * 2 + 12); near(a.width, b.width * 2 + 12);
+  assert.ok(b.x < a.x, 'RTL places the regular cameras to the left');
+  await page.mouse.move(c.x + c.width * .35, c.y + c.height * .35);
+  await page.mouse.down();
+  await page.locator('.camera-drag-preview').waitFor();
+  await page.mouse.move(b.x + b.width * .35, b.y + b.height * .35);
+  await page.waitForFunction(() => document.querySelectorAll('.camera-card')[1].dataset.id === 'c');
+  await page.mouse.up();
+  await page.waitForFunction(() => window.committed?.[1] === 'c');
+  near((await rect('c')).y, b.y); near((await rect('b')).y, c.y);
+  // Grow a second tile; four smaller ones backfill the two enlarged tiles.
+  await tile('c').evaluate(card => { card.dataset.size = 'large'; window.layout.update(); });
+  const [aa, cc, bb, dd, ee, ff] = await Promise.all(['a', 'c', 'b', 'd', 'e', 'f'].map(rect));
+  near(bb.y, aa.y); near(dd.y + dd.height, aa.y + aa.height);
+  near(ee.y, cc.y); near(ff.y + ff.height, cc.y + cc.height);
+  near(cc.y, aa.y + aa.height + 12);
+  // Moving one enlarged tile above another changes their priority and geometry.
+  async function dragBefore(fromId, toId) {
+    const from = await rect(fromId), to = await rect(toId);
+    await page.mouse.move(from.x + from.width * .35, from.y + from.height * .35);
+    await page.mouse.down();
+    await page.locator('.camera-drag-preview').waitFor();
+    await page.mouse.move(to.x + to.width * .35, to.y + to.height * .35);
+    await page.waitForFunction(id => document.querySelector('.camera-card').dataset.id === id, fromId);
+    await page.mouse.up();
+    await page.waitForFunction(id => window.committed?.[0] === id, fromId);
+  }
+  await dragBefore('c', 'a');
+  near((await rect('c')).y, aa.y);
+  await dragBefore('a', 'c');
+  near((await rect('a')).y, aa.y);
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await columns(4);
+  await page.waitForFunction(() => document.querySelector('[data-id=c]').style.getPropertyValue('--camera-row') === '1');
+  near((await rect('a')).y, (await rect('c')).y);
+  await page.setViewportSize({ width: 390, height: 840 });
+  await columns(1);
+  const mobile = await rect('a');
+  near((await rect('c')).width, mobile.width);
+  near((await rect('c')).y, mobile.y + mobile.height + 10);
+  assert.equal(await tile('a').getAttribute('data-size'), 'large');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await columns(3);
+  // Room headings form barriers; an empty slot cannot pull in a different room.
+  await page.evaluate(() => {
+    const grid = document.querySelector('.camera-grid');
+    for (const id of ['a', 'c']) {
+      const heading = document.createElement('h2'); heading.className = 'camera-room-heading'; heading.textContent = 'Room ' + id;
+      grid.insertBefore(heading, grid.querySelector(`[data-id=${id}]`));
+    }
+    window.layout.update();
+  });
+  const heading = await page.locator('.camera-room-heading').nth(1).boundingBox();
+  assert.ok(heading.y >= (await rect('a')).y + (await rect('a')).height);
+  assert.ok((await rect('b')).y > heading.y);
+  await page.evaluate(() => {
+    const grid = document.querySelector('.camera-grid'); grid.classList.add('is-focused');
+    for (const card of grid.querySelectorAll('.camera-card')) card.hidden = card.dataset.id !== 'a';
+  });
+  assert.equal(await tile('b').isVisible(), false);
+  assert.ok((await rect('a')).height < 900);
+  await page.evaluate(() => {
+    const grid = document.querySelector('.camera-grid'); grid.classList.remove('is-focused');
+    for (const card of grid.querySelectorAll('.camera-card')) card.hidden = false;
+  });
+  assert.equal(await tile('a').locator('video').evaluate((video, original) => video === original, originalVideo), true);
+  assert.deepEqual(errors, []);
+});
+
 test('the Camera React shell preserves the live workspace, recording navigation and theme', { timeout: 60000 }, async t => {
   const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
   const workspace = await testWorkspace(t, 'camera-ui');
@@ -601,6 +722,8 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
   const cards = page.locator('#camera-grid > [data-id]');
   await cards.nth(10).waitFor();
+  assert.equal(await cards.locator('[data-action=archive]').count(), 0);
+  assert.equal(await cards.locator('.archive-timeline-trigger:visible').count(), 11);
   const gridGap = await page.locator('#camera-grid').evaluate(grid =>
     grid.getBoundingClientRect().top - document.querySelector('.sitebar').getBoundingClientRect().bottom);
   assert.ok(gridGap >= 20 && gridGap <= 28, 'the grid starts just below the toolbar');
@@ -657,8 +780,10 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   await page.locator('.view-settings summary').click();
   await cards.first().locator('[data-action=size]').waitFor({ state: 'hidden' });
   await page.setViewportSize({ width: 1280, height: 850 });
+  await page.waitForFunction(() => document.querySelector('.camera-card').style.getPropertyValue('--camera-span') === '2');
   await clickCameraControl(cards.first(), 'size');
   assert.equal(await cards.first().getAttribute('data-size'), 'regular');
+  assert.equal(await cards.first().evaluate(card => card.style.getPropertyValue('--camera-span')), '1');
   await page.setViewportSize({ width: 390, height: 840 });
   await clickCameraControl(cards.first(), 'focus');
   await page.locator('#focus-bar').waitFor();

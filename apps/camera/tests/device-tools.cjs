@@ -113,7 +113,7 @@ const motorCamera = Number(process.env.CAMERA_MOTOR_TEST || 0);
     const liveVideo = archiveCamera && await tile(archive.id).locator('.video-layer video').elementHandle();
     const catalogStarted = Date.now();
     await tile(archive.id).locator('.tile-screen').hover();
-    await tile(archive.id).locator('[data-action="archive"]').click();
+    await tile(archive.id).locator('.archive-timeline-trigger').click();
     await tile(archive.id).locator('.camera-archive-information > summary').click();
     await tile(archive.id).locator('.camera-archive-popover:popover-open').waitFor();
     await tile(archive.id).locator('.camera-archive-browse').click();

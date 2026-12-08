@@ -61,6 +61,7 @@ const assets = new Map([
   ['/assets/cameras.js', ['cameras.js', 'text/javascript']],
   ['/assets/pointer-reorder.js', ['pointer-reorder.js', 'text/javascript']],
   ['/assets/camera-reorder.js', ['camera-reorder.js', 'text/javascript']],
+  ['/assets/camera-layout.js', ['camera-layout.js', 'text/javascript']],
   ['/assets/camera-shell.js', ['camera-shell.js', 'text/javascript']],
   ['/assets/browser-state.js', ['browser-state.js', 'text/javascript']],
   ['/assets/layout-preference.js', ['layout-preference.js', 'text/javascript']],

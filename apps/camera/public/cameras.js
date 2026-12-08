@@ -13,6 +13,7 @@ import { mount } from './runtime.js';
 import { bindLiveTalk, supportsLiveTalk, createTalkCoordinator } from './live-talk.js';
 import { bindLiveRecording } from './live-recording.js';
 import { bindCameraReorder } from './camera-reorder.js';
+import { bindCameraLayout } from './camera-layout.js';
 
 const byId = id => document.getElementById(id);
 const grid = byId('camera-grid');
@@ -1138,7 +1139,6 @@ function bindCardReview(camera) {
       controller.presentation.revealTimeline();
     },
   });
-  camera.buttons.archive.setAttribute('aria-controls', dock.id);
 
   function updateControls() {
     const working = catalogueWarmup?.camera === camera || catalog?.refreshing;
@@ -1319,7 +1319,6 @@ function setPresentation(camera, { alias = '', room = '' }) {
   camera.card.dataset.room = room;
   camera.buttons.edit.textContent = camera.name;
   label(camera.buttons.edit, 'עריכת שם וחדר', camera.name);
-  label(camera.buttons.archive, 'הקלטות מכרטיס הזיכרון', camera.name);
   label(camera.buttons.previous, 'הזז לפני המצלמה הקודמת', camera.name);
   label(camera.buttons.next, 'הזז אחרי המצלמה הבאה', camera.name);
   updateTile(camera);
@@ -1400,6 +1399,7 @@ function buildCard(id, name, layoutId, presentation) {
     owner: crypto.randomUUID(), desiredNative: false,
     pad: card.querySelector('.ptz-controls'),
     layer: card.querySelector('.video-layer'),
+    timeline: card.querySelector('.archive-timeline-trigger'),
     status: card.querySelector('.status-text'),
     engineLabel: card.querySelector('.engine-label'),
     qualityPanel: card.querySelector('.tile-quality'),
@@ -1441,7 +1441,7 @@ function buildCard(id, name, layoutId, presentation) {
   });
   setPresentation(camera, presentation);
   const { buttons } = camera;
-  const timeline = card.querySelector('.archive-timeline-trigger');
+  const timeline = camera.timeline;
   timeline.addEventListener('pointerenter', event => {
     if (event.pointerType !== 'mouse') return;
     if (cardReview?.camera !== camera) openCardReview(camera, camera.fullscreen.active, { passive: true })?.revealTimeline();
@@ -1531,6 +1531,7 @@ function buildCard(id, name, layoutId, presentation) {
     else preferences.large.add(camera.layoutId);
     savePreferences();
     updateTile(camera);
+    cameraLayout.update();
   });
   buttons.focus.addEventListener('click', async () => {
     await camera.fullscreen.close(false);
@@ -1539,11 +1540,6 @@ function buildCard(id, name, layoutId, presentation) {
   buttons.fullscreen.addEventListener('click', () => void toggleFullscreen(camera));
   buttons.power.addEventListener('click', () => void toggleCameraPower(camera));
   camera.cancelMove = bindMove(camera, () => canUseNativeActions(camera));
-  buttons.archive.addEventListener('click', () => {
-    if (!canUseNativeActions(camera)) return;
-    openCardReview(camera, false)?.toggleTimeline();
-    scheduleCatalogueRefresh(400);
-  });
   buttons.previous.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) - 1]));
   buttons.next.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) + 1]));
   updateTile(camera);
@@ -1551,6 +1547,7 @@ function buildCard(id, name, layoutId, presentation) {
   return camera;
 }
 
+const cameraLayout = bindCameraLayout(grid);
 const roomHeadings = new Map();
 const groupRooms = byId('group-rooms');
 groupRooms.checked = preferences.groupRooms;
@@ -1610,6 +1607,7 @@ function paintOrder(ids, groupRooms = preferences.groupRooms && !editing) {
       }
     }
   });
+  cameraLayout.update();
 }
 
 function applyCatalogRows(cameras, sources, preview = false) {
@@ -1662,8 +1660,6 @@ function applyCatalogRows(cameras, sources, preview = false) {
         else cameraPower.delete(features.group);
       }
     }
-    camera.buttons.archive.hidden = !inventoryAvailable || !camera.features?.recordings;
-    camera.card.querySelector('.archive-timeline-trigger').hidden = camera.buttons.archive.hidden;
     setCatalogPending(camera, preview || Boolean(membership?.length && membership.every(uncertain)));
   }
   const ids = [...available, ...[...devices.keys()].filter(id => !available.has(id))];
@@ -1678,6 +1674,7 @@ function setCatalogPending(camera, pending) {
   const changed = camera.catalogPending !== pending;
   camera.catalogPending = pending;
   camera.card.toggleAttribute('data-catalog-pending', pending);
+  camera.timeline.hidden = !canUseNativeActions(camera) || !camera.features?.recordings;
   if (!canUseNativeActions(camera)) {
     camera.cancelMove();
     camera.talk.stop();
@@ -1691,8 +1688,6 @@ function setCatalogPending(camera, pending) {
     camera.locating = undefined;
     clearTimeout(camera.retryTimer);
     camera.retryTimer = undefined;
-    camera.buttons.archive.hidden = true;
-    camera.card.querySelector('.archive-timeline-trigger').hidden = true;
   }
   updateTile(camera);
 }
@@ -2144,6 +2139,7 @@ byId('reset-layout').addEventListener('click', () => {
   order = catalogOrder.filter(id => devices.has(id));
   renderOrder();
   for (const camera of devices.values()) updateTile(camera);
+  cameraLayout.update();
   savePreferences();
   byId('layout-announcement').textContent = 'הפריסה אופסה';
 });
@@ -2169,6 +2165,7 @@ layoutSelect.addEventListener('change', () => {
   preferences.groupRooms = groupRooms.checked = layout.groupRooms !== false;
   renderOrder();
   for (const camera of devices.values()) updateTile(camera);
+  cameraLayout.update();
   savePreferences();
   reconcile();
 });
@@ -2282,6 +2279,7 @@ byId('columns').addEventListener('change', event => {
   reorder.cancel();
   preferences.columns = event.target.value;
   grid.dataset.columns = preferences.columns;
+  cameraLayout.update();
   savePreferences();
 });
 groupRooms.addEventListener('change', () => {

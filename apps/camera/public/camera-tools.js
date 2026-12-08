@@ -264,7 +264,7 @@ export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {
     archive.presentation.close();
     if (dialog.open) dialog.close();
     setArchiveCamera(undefined);
-    previous.buttons.archive.focus({ preventScroll: true });
+    if (!previous.timeline.hidden) previous.timeline.focus({ preventScroll: true });
   }
 
   date.addEventListener('click', () => {

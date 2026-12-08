@@ -229,7 +229,6 @@ export function LiveWorkspace() {
           <button type="button" className="tile-button" data-action="next"><svg aria-hidden="true"><use href="/assets/icons.svg#down" /></svg></button>
         </div>
         <div className="tile-stack tile-controls" role="group" aria-label="הקלטות ושמע">
-          <button type="button" className="tile-button action-device" data-action="archive" aria-expanded="false" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#sd-card" /></svg></button>
           <button type="button" className="tile-button action-record" data-action="record" aria-label="הקלט שידור חי" aria-pressed="false" hidden><span className="record-glyph" aria-hidden="true" /></button>
           <button type="button" className="tile-button action-talk" data-action="talk" aria-label="פתח דיבור דו־צדדי" aria-pressed="false" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#microphone" /></svg></button>
           <button type="button" className="tile-button action-sound" data-action="sound"><svg aria-hidden="true"><use href="/assets/icons.svg#mute" /></svg></button>

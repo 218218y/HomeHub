@@ -946,7 +946,7 @@ async function exerciseContinuous(browser) {
     await tile.getByLabel('יום הקלטה', { exact: true }).waitFor();
     await tile.locator('.camera-archive-calendar summary').click();
     await infoSummary.click();
-    assert.equal(await tile.locator('[data-action=archive]').isVisible(), false);
+    assert.equal(await tile.locator('[data-action=archive]').count(), 0);
     await assertViewport(liveScreen);
     const originalFullscreen = await page.evaluateHandle(() => document.fullscreenElement);
     await tile.locator('.camera-archive-load').click();

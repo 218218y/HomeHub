@@ -13,7 +13,7 @@ import { catalogShell } from '../../apps/camera/catalog-html.mjs';
 const ui = join(root, 'shared/ui');
 const cameraPublic = join(root, 'apps/camera/public');
 const sharedAssets = ['base.css','theme.js','icons.svg','favicon.svg','presentation.css','presentation.js','pointer-reorder.js','floating-notice.css'];
-const cameraAssets = ['style.css','cameras.js','camera-reorder.js','recordings.js','browser-state.js','layout-preference.js','mse-player.js','live-policy.js','camera-tools.js','recording-player.js','archive-timeline.js','archive-presentation.js','archive-presence.js','archive-controller.js','archive-coverage.js','archive-export.js','archive-native.js','live-talk.js','live-recording.js','talk-capture.js','video-zoom.js'];
+const cameraAssets = ['style.css','cameras.js','camera-reorder.js','camera-layout.js','recordings.js','browser-state.js','layout-preference.js','mse-player.js','live-policy.js','camera-tools.js','recording-player.js','archive-timeline.js','archive-presentation.js','archive-presence.js','archive-controller.js','archive-coverage.js','archive-export.js','archive-native.js','live-talk.js','live-recording.js','talk-capture.js','video-zoom.js'];
 const hubInstallAssets = ['homehub.webmanifest','homehub-192.png','homehub-512.png'];
 const types = { webmanifest:'application/manifest+json', png:'image/png', css:'text/css', js:'text/javascript', svg:'image/svg+xml', html:'text/html' };
 function send(res, status, body, type = 'application/json') {

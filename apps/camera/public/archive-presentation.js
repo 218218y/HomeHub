@@ -165,7 +165,6 @@ export function archivePresentation(workspace, { initiallyActive = true, externa
   const overlay = workspace.querySelector('.archive-overlay');
   const trigger = workspace.querySelector('.archive-timeline-trigger');
   const timePreview = workspace.querySelector('.archive-time-preview');
-  const alternateTrigger = externalFullscreen && workspace.querySelector('[data-action="archive"]');
   const button = screen.querySelector('.archive-fullscreen');
   const transport = overlay.querySelector('.recording-controls');
   const transportHome = transport.parentElement;
@@ -182,7 +181,6 @@ export function archivePresentation(workspace, { initiallyActive = true, externa
     clearTimeout(hideTimer);
     workspace.classList.toggle('timeline-open', open);
     trigger.setAttribute('aria-expanded', String(open));
-    if (alternateTrigger) alternateTrigger.setAttribute('aria-expanded', String(open));
     overlay.inert = floats() && !open;
     if (!open && floats()) { menus.close(); for (const menu of overlay.querySelectorAll('details[data-archive-popover][open]')) menu.open = false; }
     if (floats()) measure();
@@ -246,7 +244,7 @@ export function archivePresentation(workspace, { initiallyActive = true, externa
   workspace.addEventListener('pointerdown', event => {
     if (!active || !floats()) return;
     if (overlay.contains(event.target) || transport.contains(event.target)) pressed.add(event.pointerId);
-    else if (!withinTimeline(event.target) && !alternateTrigger?.contains(event.target)) {
+    else if (!withinTimeline(event.target)) {
       pinned = false;
       setTimeline(false);
     }
