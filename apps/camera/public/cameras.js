@@ -1902,7 +1902,7 @@ async function warmCatalogue() {
 }
 
 const viewSettings = document.querySelector('.view-settings');
-const viewSummary = viewSettings.querySelector('summary');
+const viewSummary = viewSettings.querySelector(':scope > summary');
 const viewOptions = viewSettings.querySelector('.view-options');
 const accountDialog = byId('xiaomi-account');
 if (!mount && accountDialog) {

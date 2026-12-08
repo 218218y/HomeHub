@@ -795,7 +795,7 @@ async function exerciseContinuous(browser) {
 
   try {
     await page.goto(origin + '/cameras/');
-    const firstMenuOpen = await page.locator('.view-settings summary').evaluate(summary => {
+    const firstMenuOpen = await page.locator('.view-settings > summary').evaluate(summary => {
       const panel = summary.nextElementSibling;
       const anchor = summary.getBoundingClientRect();
       summary.click();
@@ -806,7 +806,25 @@ async function exerciseContinuous(browser) {
           Math.min(anchor.bottom + 8, Math.max(12, innerHeight - 140)), width, 'visible'] };
     });
     assert.deepEqual(firstMenuOpen.actual, firstMenuOpen.expected, 'the first open is positioned in the click task');
+    const shortcutPanel = page.locator('#home-shortcut-settings');
+    const shortcutSummary = shortcutPanel.locator(':scope > summary');
+    await shortcutSummary.waitFor();
+    assert.equal(await page.locator('.view-settings > summary').count(), 1);
+    await shortcutSummary.click();
+    const shortcutChoice = shortcutPanel.getByLabel('מצלמת בדיקה 0', { exact: true });
+    await shortcutChoice.waitFor();
+    const selectedBefore = await shortcutChoice.isChecked();
+    const readSelection = () => page.evaluate(async () => (await import('/assets/home-shortcuts.js')).readShortcuts());
+    const originalSelection = await readSelection();
+    await shortcutChoice.setChecked(!selectedBefore);
+    assert.equal((await readSelection()).includes(cameraId), !selectedBefore);
+    assert.equal(await page.locator('.view-settings').evaluate(panel => panel.open), true);
+    await shortcutChoice.setChecked(selectedBefore);
+    assert.deepEqual(await readSelection(), originalSelection);
+    await shortcutSummary.click();
+    assert.equal(await shortcutPanel.evaluate(panel => panel.open), false);
     await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.view-settings').evaluate(panel => panel.open), false);
     const scrub = await page.evaluate(async at => {
       const { archiveExport } = await import('/assets/archive-export.js');
       const root = document.querySelector('#camera-archive .archive-playback').cloneNode(true);

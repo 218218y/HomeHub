@@ -64,9 +64,9 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   }, { key, engine });
   const same = (item, original) => item.locator('.video-layer video').evaluate((video, prior) => video === prior, original);
   const choose = async engine => {
-    await page.locator('.view-settings summary').click();
+    await page.locator('.view-settings > summary').click();
     await page.locator('#live-engine').selectOption(engine);
-    await page.locator('.view-settings summary').click();
+    await page.locator('.view-settings > summary').click();
   };
   const count = () => page.evaluate(() => window.fixtureSessions.length);
   const screen = tile.locator('.tile-screen');
@@ -180,13 +180,13 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   await page.waitForFunction(() => window.fixtureSessions.every(session => session.closed));
   await page.reload();
   assert.equal(await page.locator('#live-engine').inputValue(), 'xiaomi');
-  await page.locator('.view-settings summary').click();
+  await page.locator('.view-settings > summary').click();
   await page.locator('#stream-policy').selectOption('balanced');
   await page.locator('.cameras-main').click({ position: { x: 2, y: 2 } });
   assert.equal(await page.locator('.view-settings').getAttribute('open'), null);
   await page.reload();
   assert.equal(await page.locator('#stream-policy').inputValue(), 'balanced');
-  await page.locator('.view-settings summary').click();
+  await page.locator('.view-settings > summary').click();
   await page.locator('#stream-policy').selectOption('keep');
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('.view-settings').getAttribute('open'), null);
@@ -215,7 +215,7 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   await Promise.all(allIds.map(key => live(key, sharedIds.has(key) ? 'go2rtc' : 'xiaomi')));
   assert.ok(await page.evaluate(() => window.fixtureSessions.filter(s => s.direct && !s.closed).length) > 5);
   await page.route(url => url.pathname === mount + '/health', route => route.fulfill({ json: { go2rtc: { version: '1.10.0' } } }));
-  await page.locator('.view-settings summary').click();
+  await page.locator('.view-settings > summary').click();
   const download = page.waitForEvent('download');
   await page.locator('#save-playback-report').click();
   const report = JSON.parse(await readFile(await (await download).path(), 'utf8'));
@@ -227,7 +227,7 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   const direct = report.channels.find(channel => channel.path === 'xiaomi-mse');
   assert.ok(direct.firstFrameMs >= 0 && direct.queueMs >= 0);
   assert.ok(report.channels.every(channel => !('id' in channel || 'name' in channel || 'url' in channel)));
-  await page.locator('.view-settings summary').click();
+  await page.locator('.view-settings > summary').click();
   await screen.hover();
   await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname === `${mount}/api/devices/${id}/step`),
     tile.locator('[data-direction="up"]').click()]);
@@ -242,7 +242,7 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   await frozen.waitForElementState('hidden', { timeout: 11000 });
   await live(peerId, 'go2rtc');
   assert.equal(await same(tile, steady), true);
-  await page.locator('.view-settings summary').click();
+  await page.locator('.view-settings > summary').click();
   const recoveryDownload = page.waitForEvent('download');
   await page.locator('#save-playback-report').click();
   const recoveredReport = JSON.parse(await readFile(await (await recoveryDownload).path(), 'utf8'));
@@ -250,7 +250,7 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   assert.equal(recovered.previousAttempt.reason, 'playbackStalled');
   assert.equal(recovered.totals.freezeCount, 1);
   assert.ok(recovered.totals.watchMs > 0 && recovered.totals.freezeMs > 0);
-  await page.locator('.view-settings summary').click();
+  await page.locator('.view-settings > summary').click();
   const playingSound = await peer.locator('.video-layer video').elementHandle();
   assert.equal(await steady.evaluate(video => video.muted), false);
   assert.equal(await playingSound.evaluate(video => video.muted), false);
@@ -259,7 +259,7 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   assert.equal(await playingSound.evaluate(video => video.muted), false);
   await clickCameraControl(tile, 'sound');
   assert.equal(await steady.evaluate(video => video.muted), false);
-  await page.locator('.view-settings summary').click();
+  await page.locator('.view-settings > summary').click();
   const audioDefault = page.locator('#audio-by-default');
   assert.equal(await audioDefault.isChecked(), true);
   await audioDefault.uncheck();
@@ -269,7 +269,7 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   await audioDefault.check();
   assert.equal(await steady.evaluate(video => video.muted), false);
   assert.equal(await playingSound.evaluate(video => video.muted), false);
-  await page.locator('.view-settings summary').click();
+  await page.locator('.view-settings > summary').click();
   await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
   await page.waitForFunction(() => window.fixtureSessions.every(session => session.closed));
   assert.equal(await page.locator('.camera-card video').count(), 0);

@@ -80,10 +80,10 @@ async function consumerCounts(names) {
       await page.screenshot({ path: path.join(os.tmpdir(), 'camera-hub-grid.png') });
     }
     assert.equal(await page.locator('.camera-grid video').count(), 0);
-    await page.locator('.view-settings summary').click();
+    await page.locator('.view-settings > summary').click();
     assert.equal(await page.locator('#live-engine').inputValue(), 'xiaomi');
     await page.locator('#live-engine').selectOption('go2rtc');
-    await page.locator('.view-settings summary').click();
+    await page.locator('.view-settings > summary').click();
     await waitFor(backToBaseline);
 
     const tile = index => page.locator('.camera-card[data-id="' + cameras[index].id + '"]');
@@ -227,7 +227,7 @@ async function consumerCounts(names) {
 
     await clickControl(0, 'size');
     await page.locator('#columns').selectOption('2');
-    await page.locator('.view-settings summary').click();
+    await page.locator('.view-settings > summary').click();
     await page.locator('#reorder').click();
     await action(0, 'next').click();
     assert.equal(await page.locator('.camera-card').first().getAttribute('data-id'), cameras[1].id);
@@ -248,9 +248,9 @@ async function consumerCounts(names) {
     assert.equal(await page.locator('.camera-card').first().getAttribute('data-id'), cameras[1].id);
     assert.equal(await tile(0).getAttribute('data-size'), 'large');
     assert.equal(await page.locator('#columns').inputValue(), '2');
-    await page.locator('.view-settings summary').click();
+    await page.locator('.view-settings > summary').click();
     await page.locator('#reset-layout').click();
-    await page.locator('.view-settings summary').click();
+    await page.locator('.view-settings > summary').click();
     assert.equal(await page.locator('.camera-card').first().getAttribute('data-id'), cameras[0].id);
     assert.equal(await page.locator('#columns').inputValue(), 'auto');
 

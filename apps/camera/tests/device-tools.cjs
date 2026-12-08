@@ -63,9 +63,9 @@ const motorCamera = Number(process.env.CAMERA_MOTOR_TEST || 0);
     }
 
     await page.goto(origin + '/cameras/');
-    await page.locator('.view-settings summary').click();
+    await page.locator('.view-settings > summary').click();
     await page.locator('#live-engine').selectOption('go2rtc');
-    await page.locator('.view-settings summary').click();
+    await page.locator('.view-settings > summary').click();
     const tile = id => page.locator('.camera-card[data-id="' + id + '"]');
     await tile(motor.id).locator('.tile-screen').hover();
     assert.equal(await tile(motor.id).locator('.ptz-controls').isVisible(), false);

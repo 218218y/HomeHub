@@ -778,6 +778,10 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   const shortcutAsset = touchPage.waitForResponse(response => new URL(response.url()).pathname === mount + '/assets/home-shortcuts.js');
   await touchPage.goto('http://127.0.0.1:' + port + mount + '/cameras/');
   assert.equal((await shortcutAsset).status(), 200, 'the Camera module graph must load the shared shortcuts asset');
+  // Hidden nested disclosures still participate in strict locator matching.
+  assert.equal(await touchPage.locator('.view-settings > summary').count(), 1);
+  assert.equal(await touchPage.locator('#home-shortcut-settings > summary').count(), 1);
+  assert.equal(await touchPage.locator('#home-shortcut-settings').evaluate(panel => panel.hidden), true);
   const touchCards = touchPage.locator('.camera-card');
   const firstTouchTile = touchCards.first();
   await firstTouchTile.waitFor();
@@ -872,16 +876,16 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   assert.ok(directAttempts.every(url => url.searchParams.get('id') === deviceId && url.searchParams.get('view')));
   assert.equal(directRequests.length, 0);
   assert.equal(await page.locator('#live-engine').inputValue(), 'xiaomi');
-  await page.locator('.view-settings summary').click();
+  await page.locator('.view-settings > summary').click();
   await page.locator('#live-engine').selectOption('go2rtc');
-  await page.locator('.view-settings summary').click();
+  await page.locator('.view-settings > summary').click();
   await motorTile.scrollIntoViewIfNeeded();
   await motorTile.getByText('go2rtc דורש אימות', { exact: false }).waitFor();
   assert.deepEqual(engineAttempts, [deviceId]);
   assert.equal(directAttempts.length, 1);
   await page.locator('#stop-all').click();
   await page.locator('#stop-all:disabled').waitFor();
-  await page.locator('.view-settings summary').click();
+  await page.locator('.view-settings > summary').click();
   assert.equal(await page.locator('#stream-policy').inputValue(), 'keep');
   assert.equal(await page.locator('.view-options').evaluate(menu => menu.scrollWidth <= menu.clientWidth), true);
   await page.locator('#saved-layouts').selectOption('תצוגה קודמת');
@@ -889,7 +893,7 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   assert.equal(await page.locator('#live-volume').inputValue(), '45');
   assert.equal(await cards.first().getAttribute('data-id'), deviceId);
   assert.equal(await cards.first().getAttribute('data-size'), 'large');
-  await page.locator('.view-settings summary').click();
+  await page.locator('.view-settings > summary').click();
   await cards.first().locator('[data-action=size]').waitFor({ state: 'hidden' });
   await page.setViewportSize({ width: 1280, height: 850 });
   await page.waitForFunction(() => document.querySelector('.camera-card').style.getPropertyValue('--camera-span') === '2');
@@ -930,10 +934,10 @@ test('the Camera React shell preserves the live workspace, recording navigation 
     .map(({ direct, path }) => ({ direct, dual: new URL(path, location.href).searchParams.get('dual') === '1' })));
   await Promise.all([lensState(cards.first(), 'live'), lensState(cards.nth(1), 'live')]);
   assert.deepEqual(await openSockets(), [{ direct: true, dual: true }, { direct: true, dual: true }]);
-  await page.locator('.view-settings summary').click();
+  await page.locator('.view-settings > summary').click();
   await page.locator('#live-dual-view').uncheck();
   await page.locator('#resume-selection').check();
-  await page.locator('.view-settings summary').click();
+  await page.locator('.view-settings > summary').click();
   await lensState(cards.first(), 'live');
   await cards.nth(1).getByText('בחרו בעדשה זו כדי לעבור אליה').waitFor();
   await cards.nth(1).locator('[data-action=play]').click();
@@ -947,10 +951,10 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   await lensState(cards.nth(1), 'live');
   await page.reload();
   await cards.nth(1).waitFor();
-  await page.locator('.view-settings summary').click();
+  await page.locator('.view-settings > summary').click();
   assert.equal(await page.locator('#live-dual-view').isChecked(), false);
   await page.locator('#live-dual-view').check();
-  await page.locator('.view-settings summary').click();
+  await page.locator('.view-settings > summary').click();
   await page.locator('#start-all').click();
   await Promise.all([lensState(cards.first(), 'live'), lensState(cards.nth(1), 'live')]);
   assert.deepEqual(await openSockets(), [{ direct: true, dual: true }, { direct: true, dual: true }]);
@@ -959,9 +963,9 @@ test('the Camera React shell preserves the live workspace, recording navigation 
 
   source = 'partial';
   await page.locator('#refresh').click();
-  await page.locator('.view-settings summary').click();
+  await page.locator('.view-settings > summary').click();
   await page.locator('#live-engine').selectOption('go2rtc');
-  await page.locator('.view-settings summary').click();
+  await page.locator('.view-settings > summary').click();
   await page.locator('#start-all').click();
   await lensState(cards.first(), 'live', 'go2rtc');
   await lensState(cards.nth(1), 'idle', 'go2rtc');

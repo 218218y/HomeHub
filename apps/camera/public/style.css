@@ -27,8 +27,8 @@
 .focus-bar { margin-block-end: 12px; }
 .focus-bar:not([hidden]) { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .view-settings { position: relative; }
-.view-settings summary { list-style: none; cursor: pointer; }
-.view-settings summary::-webkit-details-marker { display: none; }
+.view-settings > summary { list-style: none; cursor: pointer; }
+.view-settings > summary::-webkit-details-marker { display: none; }
 .view-options {
   position: fixed; z-index: 8;
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; width: min(320px, calc(100vw - 24px)); padding: 13px;
@@ -929,6 +929,7 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
 .review-navigation #review-available .archive-timeline { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 3px; }
 .review-navigation #review-available .archive-timeline button { min-height: 26px; border-radius: 6px; font-size: 10px; overflow-wrap: anywhere; }
 
+#home-shortcut-settings > summary { cursor: pointer; }
 #home-shortcut-choices { display:grid; gap:8px; padding-block:8px; }
 #home-shortcut-choices label { display:flex; align-items:center; gap:8px; }
 [data-home-shortcut] .sitebar, [data-home-shortcut] .action-size, [data-home-shortcut] .action-fullscreen,
