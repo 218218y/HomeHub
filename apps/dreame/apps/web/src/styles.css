@@ -584,11 +584,20 @@ button:is([aria-pressed="true"], [aria-current="page"]):disabled {
   border-radius: 12px; font-weight: 720; color: var(--green-dark);
   background: var(--green-tint); }
 .drive-launcher:hover:not(:disabled) { border-color: var(--green); background: var(--green-hover); box-shadow: var(--shadow); }
-/* A single viewport budget shared by map, status and controls. */
+/* The modal is the only scrollable surface while driving. The shared
+   presentation stylesheet reserves a stable root scrollbar gutter, even
+   without overflow. A top-layer dialog uses that reduced containing block
+   while documentElement.clientWidth may not include the reserved gutter.
+   Release it only for this modal and lock background scrolling so resizing
+   cannot change the viewport budget. Closing the dialog restores both. */
+html[data-presentation="dreame"]:has(.drive-modal[open]) {
+  overflow: hidden; scrollbar-gutter: auto;
+}
+/* A single viewport budget shared by map, status and controls. Override
+   the native dialog maximum; the now scrollbar-free viewport has 8px of
+   clearance on each side. Keep internal scrolling for very short windows. */
 .drive-modal {
-  /* Override the native dialog max-width and size against the available
-     viewport, excluding classic scrollbars, with at least 8px of clearance on each side. */
-  width: 1440px; max-width: calc(100% - 16px); height: calc(100dvh - 16px);
+  width: min(1440px, calc(100dvw - 16px)); max-width: none; height: calc(100dvh - 16px);
   max-height: calc(100dvh - 16px); padding: clamp(6px, 1dvh, 10px); overflow: auto;
 }
 .drive-modal[open] { display: grid; grid-template-rows: auto minmax(130px, 1fr) auto; gap: 5px; }

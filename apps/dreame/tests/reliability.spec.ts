@@ -302,33 +302,72 @@ test('driving map uses the active floor and shows reported position above the co
   });
   await page.goto('/');
   await page.getByRole('combobox', { name: 'Main floor' }).selectOption('upper');
-  await page.getByRole('button', { name: 'Manual drive' }).click();
+  const launcher = page.getByRole('button', { name: 'Manual drive' });
   const dialog = page.getByRole('dialog', { name: 'Manual drive' });
-  await expect(dialog.locator('.robot-marker')).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Reverse', exact: true })).toBeEnabled();
-  await expect(dialog.locator('.drive-position')).toContainText('Last reported position');
-  await expect(dialog.getByRole('button', { name: 'Go to point', exact: true })).toBeDisabled();
-  for (const size of [{ width: 1920, height: 1080 }, { width: 1440, height: 930 }, { width: 800, height: 600 }, { width: 390, height: 844 }, { width: 360, height: 640 }]) {
+  const root = page.locator('html');
+  const sizes = [{ width: 1920, height: 1080 }, { width: 1440, height: 930 }, { width: 800, height: 600 },
+    { width: 390, height: 844 }, { width: 360, height: 640 }, { width: 390, height: 844 }, { width: 1440, height: 930 }];
+
+  async function checkLayout(size: { width: number; height: number }) {
     await page.setViewportSize(size);
-    // Use the layout viewport, not innerWidth: classic scrollbars consume space.
-    // This also detects the native dialog max-width on overlay-scrollbar browsers.
-    await expect.poll(async () => {
-      const availableWidth = await page.evaluate(() => document.documentElement.clientWidth);
-      const dialogWidth = (await dialog.boundingBox())!.width;
-      return Math.abs(dialogWidth - Math.min(1440, availableWidth - 16));
-    }).toBeLessThanOrEqual(1);
+    // Root scrolling and its reserved gutter must both be disabled. A stable
+    // gutter without a visible scrollbar can reduce the top-layer containing
+    // block by 15px while clientWidth still reports the full viewport.
+    await expect(root).toHaveCSS('overflow-y', 'hidden');
+    await expect(root).toHaveCSS('scrollbar-gutter', 'auto');
+    await expect.poll(() => page.evaluate(() => window.innerWidth - document.documentElement.clientWidth)).toBe(0);
+    await expect.poll(() => dialog.evaluate(node => {
+      const { width } = node.getBoundingClientRect();
+      return Math.abs(width - Math.min(1440, document.documentElement.clientWidth - 16));
+    })).toBeLessThanOrEqual(1);
+    const bounds = (await dialog.boundingBox())!;
     const map = (await dialog.locator('.drive-map').boundingBox())!;
     const pad = (await dialog.locator('.manual-drive-pad').boundingBox())!;
+    const stage = (await dialog.locator('.map-stage').boundingBox())!;
+    expect(bounds.x).toBeGreaterThanOrEqual(7);
+    expect(size.width - bounds.x - bounds.width).toBeGreaterThanOrEqual(7);
+    expect(bounds.y).toBeGreaterThanOrEqual(7);
+    expect(size.height - bounds.y - bounds.height).toBeGreaterThanOrEqual(7);
+    expect(Math.abs(bounds.x + bounds.width / 2 - size.width / 2)).toBeLessThanOrEqual(1);
     expect(map.y + map.height).toBeLessThanOrEqual(pad.y);
     expect(pad.x).toBeGreaterThanOrEqual(0);
     expect(pad.x + pad.width).toBeLessThanOrEqual(size.width);
     expect(Math.abs(pad.x + pad.width / 2 - map.x - map.width / 2)).toBeLessThan(2);
     expect(pad.y + pad.height).toBeLessThanOrEqual(size.height);
-    const stage = (await dialog.locator('.map-stage').boundingBox())!;
     expect(stage.height).toBeGreaterThan(size.height * .45);
     expect(stage.width).toBeGreaterThan(Math.min(size.width, 1440) * .8);
     expect(pad.width).toBeLessThanOrEqual(180);
-    expect(await dialog.evaluate(node => node.scrollHeight <= node.clientHeight + 1)).toBe(true);
+    expect(await dialog.evaluate(node => node.scrollHeight <= node.clientHeight + 1 && node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+    // In addition to its bounds, verify that the stop control is not covered
+    // by another element at any of the tested viewport sizes.
+    expect(await dialog.getByRole('button', { name: 'Stop', exact: true }).evaluate(node => {
+      const rect = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+    })).toBe(true);
+  }
+
+  // Preserve the real page case, then explicitly force a classic background
+  // scrollbar even on platforms where the dashboard itself does not overflow.
+  // Never disable the shared presentation stylesheet in this test.
+  for (const forcedScrollbar of [false, true]) {
+    await test.step(forcedScrollbar ? 'With forced background scrollbar' : 'With normal background', async () => {
+      await page.setViewportSize({ width: 1440, height: 930 });
+      if (forcedScrollbar) await page.addStyleTag({ content: 'html { overflow-y: scroll; }' });
+      const previousOverflow = await root.evaluate(node => getComputedStyle(node).overflowY);
+      await expect(root).toHaveCSS('scrollbar-gutter', 'stable');
+      await launcher.click();
+      await expect(dialog.locator('.robot-marker')).toBeVisible();
+      await expect(dialog.getByRole('button', { name: 'Reverse', exact: true })).toBeEnabled();
+      await expect(dialog.locator('.drive-position')).toContainText('Last reported position');
+      await expect(dialog.getByRole('button', { name: 'Go to point', exact: true })).toBeDisabled();
+      for (const size of sizes) {
+        await test.step(`${size.width} × ${size.height}`, () => checkLayout(size));
+      }
+      await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(root).toHaveCSS('overflow-y', previousOverflow);
+      await expect(root).toHaveCSS('scrollbar-gutter', 'stable');
+    });
   }
 });
 
