@@ -596,7 +596,7 @@ button:is([aria-pressed="true"], [aria-current="page"]):disabled {
 .manual-drive-pad [data-direction="forward"] { grid-column: 2; grid-row: 1; }
 .manual-drive-pad [data-direction="left"] { grid-column: 1; grid-row: 2; }
 .manual-drive-pad [data-direction="right"] { grid-column: 3; grid-row: 2; }
-.manual-drive-pad [data-direction="turnAround"] { grid-column: 2; grid-row: 3; }
+.manual-drive-pad [data-direction="reverse"] { grid-column: 2; grid-row: 3; }
 .manual-drive-stop { grid-column: 2; grid-row: 2; background: var(--danger-bg);
   border: 1px solid var(--danger-line); color: var(--danger-text); }
 .manual-drive-stop:hover { background: var(--danger-hover); }

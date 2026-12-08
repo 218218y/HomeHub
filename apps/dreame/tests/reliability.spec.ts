@@ -65,16 +65,16 @@ test('manual drive starts on a held key only and terminates when the document lo
   expect(commands.filter(action => action === 'arm')).toHaveLength(1);
 });
 
-test('turn around uses the down arrow and the pointer, then sends stop on release', async ({ page }) => {
+test('qualified reverse uses the down arrow and the pointer, then sends stop on release', async ({ page }) => {
   await mockBridge(page, { phase: 'idle' });
   const actions: string[] = [];
   await page.route('**/api/v1/drive', route => {
     if (route.request().method() === 'GET') {
-      return route.fulfill({ json: { available: true, stopUncertain: false } });
+      return route.fulfill({ json: { available: true, reverseAvailable: true, stopUncertain: false } });
     }
     const command = route.request().postDataJSON();
     actions.push(command.action);
-    if (command.action === 'hold') expect(command.direction).toBe('turnAround');
+    if (command.action === 'hold') expect(command.direction).toBe('reverse');
     return route.fulfill({ json: command.action === 'arm' ? { lease: 'fixture' }
       : command.action === 'stop' ? { state: 'stopAcknowledged' } : { accepted: true } });
   });
@@ -89,12 +89,75 @@ test('turn around uses the down arrow and the pointer, then sends stop on releas
   await expect(dialog.locator('.drive-status')).toHaveText('The stop command was acknowledged.');
   expect(actions.filter(action => action !== 'hold')).toEqual(['arm', 'stop']);
 
-  await dialog.getByRole('button', { name: 'Turn around' }).hover();
+  await dialog.getByRole('button', { name: 'Reverse' }).hover();
   await page.mouse.down();
   await expect(dialog.locator('.drive-status')).toHaveText('Sending direction…');
   await page.mouse.up();
   await expect(dialog.locator('.drive-status')).toHaveText('The stop command was acknowledged.');
   expect(actions.filter(action => action !== 'hold')).toEqual(['arm', 'stop', 'arm', 'stop']);
+});
+
+test('reverse is disabled by default and never sends a turn-around command', async ({ page }) => {
+  await mockBridge(page, { phase: 'idle' });
+  const actions: string[] = [];
+  await page.route('**/api/v1/drive', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { available: true, reverseAvailable: false, stopUncertain: false } });
+    actions.push(route.request().postDataJSON().action);
+    return route.fulfill({ json: { accepted: true } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+  await expect(dialog.getByRole('button', { name: 'Reverse' })).toBeDisabled();
+  await page.keyboard.down('ArrowDown');
+  await page.keyboard.up('ArrowDown');
+  expect(actions).toEqual([]);
+  await expect(dialog.getByText('Reverse is not yet verified on this model and is disabled.')).toBeVisible();
+});
+
+test('direction switches on one lease even while the previous heartbeat is in flight', async ({ page }) => {
+  await mockBridge(page, { phase: 'idle' });
+  const actions: string[] = [];
+  let unblock!: () => void;
+  const first = new Promise<void>(resolve => { unblock = resolve; });
+  let lastSequence = 0;
+  await page.route('**/api/v1/drive', async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { available: true, reverseAvailable: true, stopUncertain: false } });
+    const command = route.request().postDataJSON();
+    if (command.action === 'hold') {
+      expect(command.lease).toBe('fixture');
+      expect(command.sequence).toBe(++lastSequence);
+      actions.push(`hold:${command.direction}`);
+      if (lastSequence === 1) await first;
+    } else actions.push(command.action);
+    return route.fulfill({ json: command.action === 'arm' ? { lease: 'fixture' }
+      : command.action === 'stop' ? { state: 'stopAcknowledged' } : { accepted: true } });
+  });
+  try {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+    await page.keyboard.down('ArrowUp');
+    await expect.poll(() => actions).toEqual(['arm', 'hold:forward']);
+    await page.keyboard.down('ArrowLeft');
+    await page.keyboard.down('ArrowRight');
+    await page.keyboard.up('ArrowUp');
+    await page.keyboard.up('ArrowLeft');
+    expect(actions).toEqual(['arm', 'hold:forward']);
+    unblock();
+    await expect.poll(() => actions.includes('hold:right')).toBe(true);
+    expect(actions).not.toContain('hold:left');
+    expect(actions.filter(action => action === 'arm')).toHaveLength(1);
+    expect(actions).not.toContain('stop');
+    await expect(dialog.getByRole('button', { name: 'Turn right' })).toHaveAttribute('data-held', 'true');
+    await page.keyboard.down('ArrowDown');
+    await page.keyboard.up('ArrowRight');
+    await expect.poll(() => actions.includes('hold:reverse')).toBe(true);
+    await page.keyboard.up('ArrowDown');
+    await expect(dialog.locator('.drive-status')).toHaveText('The stop command was acknowledged.');
+    expect(actions.filter(action => action === 'stop')).toHaveLength(1);
+    expect(actions.at(-1)).toBe('stop');
+  } finally { unblock(); }
 });
 
 for (const stopState of ['stopAcknowledged', 'uncertain']) {

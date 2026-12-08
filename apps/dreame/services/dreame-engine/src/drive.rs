@@ -24,7 +24,7 @@ pub(super) enum Direction {
     Forward,
     Left,
     Right,
-    TurnAround,
+    Reverse,
 }
 
 impl Direction {
@@ -33,13 +33,11 @@ impl Direction {
             Self::Forward => RemoteMove::FORWARD,
             Self::Left => RemoteMove::LEFT,
             Self::Right => RemoteMove::RIGHT,
-            Self::TurnAround => RemoteMove::TURN_AROUND,
+            // Negative translation, no rotation. Only enabled for an explicitly selected trial unit.
+            Self::Reverse => RemoteMove { forward: -200, turn: 0 },
         }
     }
 
-    fn can_repeat(self) -> bool {
-        self != Self::TurnAround
-    }
 }
 
 #[derive(Deserialize)]
@@ -79,6 +77,7 @@ struct Lease {
     device: Uuid,
     epoch: u64,
     started: Instant,
+    reverse_trial: bool,
     intent: Mutex<Option<Intent>>,
     cancel: watch::Sender<bool>,
     outcome: watch::Sender<Option<&'static str>>,
@@ -92,7 +91,8 @@ impl Lease {
             || now.saturating_duration_since(intent.map_or(self.started, |old| old.updated))
                 >= HEARTBEAT
             || now.saturating_duration_since(self.started) >= MAX_HOLD
-            || intent.is_some_and(|last| last.sequence >= sequence || last.direction != direction)
+            || (direction == Direction::Reverse && !self.reverse_trial)
+            || intent.is_some_and(|last| last.sequence >= sequence)
         {
             return false;
         }
@@ -194,6 +194,11 @@ fn supports_drive(device: Uuid, model: &str, firmware: &str, restriction: Option
         && restriction.is_none_or(|value| value.to_str().and_then(|value| value.parse().ok()) == Some(device))
 }
 
+// Deliberately opt-in per unit: a signed wire value is not proof of physical reverse support.
+fn reverse_trial(device: Uuid, restriction: Option<&OsStr>) -> bool {
+    restriction.and_then(OsStr::to_str).and_then(|value| value.parse::<Uuid>().ok()) == Some(device)
+}
+
 pub(super) async fn status(State(app): State<App>) -> Api<Value> {
     let restriction = std::env::var_os("DREAME_MANUAL_DRIVE_TRIAL");
     let (selected, available) = {
@@ -207,7 +212,10 @@ pub(super) async fn status(State(app): State<App>) -> Api<Value> {
     };
     let stop_uncertain = selected.is_some_and(|device| MotionRecord::blocked(&app.data_dir, device));
     let active = app.drive.active.lock().unwrap().as_ref().is_some_and(|lease| Some(lease.device) == selected);
-    Ok(Json(json!({ "available": available, "stopUncertain": stop_uncertain && !active })))
+    let reverse_available = available && selected.is_some_and(|device| {
+        reverse_trial(device, std::env::var_os("DREAME_MANUAL_REVERSE_TRIAL").as_deref())
+    });
+    Ok(Json(json!({ "available": available, "reverseAvailable": reverse_available, "stopUncertain": stop_uncertain && !active })))
 }
 
 pub(super) async fn command(State(app): State<App>, Json(request): Json<Request>) -> Api<Value> {
@@ -315,6 +323,7 @@ async fn arm(app: App, device: Uuid) -> Api<Value> {
         device,
         epoch,
         started: Instant::now(),
+        reverse_trial: reverse_trial(device, std::env::var_os("DREAME_MANUAL_REVERSE_TRIAL").as_deref()),
         intent: Mutex::new(None),
         cancel: watch::channel(false).0,
         outcome: watch::channel(None).0,
@@ -349,7 +358,7 @@ async fn run(
     let started = lease.started;
     let mut next = started;
     let mut nonce = u16::from_le_bytes(lease.id.as_bytes()[..2].try_into().unwrap());
-    let mut sent = false;
+    let mut last_direction = None;
     let mut record = None;
     let mut storage_uncertain = false;
     let mut motion_uncertain = false;
@@ -371,20 +380,25 @@ async fn run(
                     continue;
                 };
                 if instant.duration_since(intent.updated) >= HEARTBEAT { break; }
-                if instant < next || (sent && !intent.direction.can_repeat()) { continue; }
+                if instant < next && last_direction == Some(intent.direction) { continue; }
                 if record.is_none() {
                     match MotionRecord::begin(&app.data_dir, device) {
                         Ok(entry) => record = Some(entry),
                         Err(_) => { storage_uncertain = true; break; }
                     }
                 }
+                // Creating a durable record can take time. Re-read the newest intent so a
+                // direction superseded during the disk write is not sent to the robot.
+                let Some(intent) = *lease.intent.lock().unwrap() else { break; };
                 // Creating a durable record can take time. Recheck before dispatching.
                 if *cancel.borrow() || *shutdown.borrow() || explicit_stop.has_changed().unwrap_or(true) ||
                     Instant::now().duration_since(intent.updated) >= HEARTBEAT ||
                     Instant::now().duration_since(started) >= MAX_HOLD || !healthy(&app, &robot, epoch) { break; }
-                // Pace from the actual dispatch, not a scheduled tick or the disk write.
+                if Instant::now() < next && last_direction == Some(intent.direction) { continue; }
+                // Repeat at the qualified cadence. A changed direction can replace the
+                // previous one immediately after its acknowledgement, never concurrently.
                 next = Instant::now() + Duration::from_millis(REMOTE_REPEAT_MS);
-                sent = true;
+                last_direction = Some(intent.direction);
                 let move_step = remote_move(intent.direction.motion(), false, nonce);
                 nonce = nonce.wrapping_add(1);
                 let acknowledged = tokio::time::timeout(Duration::from_millis(1500), commands::send_once(&robot, &move_step))
@@ -394,7 +408,7 @@ async fn run(
         }
     }
     lease.cancel.send_replace(true);
-    let mut outcome = if sent {
+    let mut outcome = if last_direction.is_some() {
         let stop = remote_move(RemoteMove::STOP, false, nonce);
         if tokio::time::timeout(Duration::from_secs(3), commands::send_once(&robot, &stop))
             .await
@@ -420,9 +434,12 @@ async fn run(
         *app.drive.last_confirmed_stop.lock().unwrap() = (outcome == "stopAcknowledged")
             .then(|| ConfirmedStop { device, epoch, at: Instant::now() });
     }
+    // Publish the terminal result only once the command gate is free. A late Stop
+    // must not observe a completed lease while a new Arm would still get 409.
+    let mut active = app.drive.active.lock().unwrap();
     *app.drive.last.lock().unwrap() = Some((lease.id, outcome));
-    *app.drive.active.lock().unwrap() = None;
     drop(gate);
+    *active = None;
     lease.outcome.send_replace(Some(outcome));
 }
 
@@ -448,7 +465,7 @@ mod tests {
         let epoch = 7;
         assert!(!drive.tracking_pose(device, epoch));
         *drive.active.lock().unwrap() = Some(Arc::new(Lease {
-            id: Uuid::new_v4(), device, epoch, started: Instant::now(),
+            id: Uuid::new_v4(), device, epoch, started: Instant::now(), reverse_trial: false,
             intent: Mutex::new(None), cancel: watch::channel(false).0, outcome: watch::channel(None).0,
         }));
         assert!(drive.tracking_pose(device, epoch));
@@ -486,34 +503,46 @@ mod tests {
     }
 
     #[test]
-    fn turn_around_is_a_single_stationary_rotation() {
+    fn reverse_is_signed_translation_and_requires_an_explicit_unit_trial() {
+        let device = Uuid::new_v4();
+        let unit = device.to_string();
+        assert!(!reverse_trial(device, None));
+        assert!(!reverse_trial(device, Some(OsStr::new("1"))));
+        assert!(!reverse_trial(Uuid::nil(), Some(OsStr::new(&unit))));
+        assert!(reverse_trial(device, Some(OsStr::new(&unit))));
         let Request::Hold { direction, .. } = serde_json::from_value(json!({
-            "action": "hold", "lease": Uuid::nil(), "sequence": 1, "direction": "turnAround"
+            "action": "hold", "lease": Uuid::nil(), "sequence": 1, "direction": "reverse"
         })).unwrap() else { panic!("expected hold") };
-        assert_eq!(direction.motion(), RemoteMove { forward: 0, turn: 180 });
-        assert!(!direction.can_repeat());
-        assert!([Direction::Forward, Direction::Left, Direction::Right].into_iter().all(Direction::can_repeat));
+        assert_eq!(direction.motion(), RemoteMove { forward: -200, turn: 0 });
+        let dreame_model::commands::Command::SetProperty { value, .. } = remote_move(direction.motion(), false, 1)
+            else { panic!("expected property") };
+        let dreame_cloud::RawValue::Str(payload) = value else { panic!("expected JSON string") };
+        let payload: Value = serde_json::from_str(&payload).unwrap();
+        assert_eq!(payload["spdv"], -200);
+        assert_eq!(payload["spdw"], 0);
+        assert!(serde_json::from_value::<Request>(json!({
+            "action": "hold", "lease": Uuid::nil(), "sequence": 1, "direction": "turnAround"
+        })).is_err());
     }
 
     #[test]
-    fn cancelled_lease_refuses_late_heartbeats_and_accepts_only_same_direction() {
+    fn lease_accepts_latest_direction_but_rejects_stale_or_cancelled_inputs() {
         let now = Instant::now();
-        let lease = Lease {
-            id: Uuid::nil(),
-            device: Uuid::nil(),
-            epoch: 0,
-            started: now,
-            intent: Mutex::new(None),
-            cancel: watch::channel(false).0,
-            outcome: watch::channel(None).0,
+        let mut lease = Lease {
+            id: Uuid::nil(), device: Uuid::nil(), epoch: 0, started: now, reverse_trial: false,
+            intent: Mutex::new(None), cancel: watch::channel(false).0, outcome: watch::channel(None).0,
         };
         assert!(lease.hold(1, Direction::Left, now));
+        assert!(!lease.hold(1, Direction::Forward, now));
+        assert!(lease.hold(2, Direction::Right, now));
         assert!(!lease.hold(1, Direction::Left, now));
-        assert!(!lease.hold(2, Direction::Right, now));
-        assert!(lease.hold(2, Direction::Left, now));
-        assert!(!lease.hold(3, Direction::Left, now + HEARTBEAT));
+        assert!(!lease.hold(3, Direction::Reverse, now));
+        assert_eq!(lease.intent.lock().unwrap().unwrap().direction, Direction::Right);
+        lease.reverse_trial = true;
+        assert!(lease.hold(3, Direction::Reverse, now));
+        assert!(!lease.hold(4, Direction::Left, now + HEARTBEAT));
         lease.cancel.send_replace(true);
-        assert!(!lease.hold(3, Direction::Left, now));
+        assert!(!lease.hold(4, Direction::Left, now));
     }
 
     #[test]

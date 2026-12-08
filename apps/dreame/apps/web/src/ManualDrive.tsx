@@ -1,21 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUp, Gamepad2, RotateCcw, RotateCw, Square, Undo2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Gamepad2, RotateCcw, RotateCw, Square } from 'lucide-react';
 import { prefix, read } from './api';
 import { Modal } from './Modal';
 import type { Language } from '../../../packages/i18n';
 
-const directions = [['forward', ArrowUp], ['left', RotateCcw], ['right', RotateCw], ['turnAround', Undo2]] as const;
+const directions = [['forward', ArrowUp], ['left', RotateCcw], ['right', RotateCw], ['reverse', ArrowDown]] as const;
 type Direction = typeof directions[number][0];
 const keys: ReadonlyMap<string, Direction> = new Map([
-  ['ArrowUp', 'forward'], ['ArrowLeft', 'left'], ['ArrowRight', 'right'], ['ArrowDown', 'turnAround'],
+  ['ArrowUp', 'forward'], ['ArrowLeft', 'left'], ['ArrowRight', 'right'], ['ArrowDown', 'reverse'],
 ]);
 type DriveState = 'ready' | 'arming' | 'holding' | 'stopping' | 'acknowledged' | 'uncertain' | 'blocked';
 
 const labels = {
-  he: { title: 'נהיגה ידנית', close: 'סגור', forward: 'קדימה', left: 'סובב שמאלה', right: 'סובב ימינה', turnAround: 'סיבוב פרסה', stop: 'עצור',
-    instructions: 'הפעילו בשטח פנוי ובהשגחה. החזיקו כפתור או חץ במקלדת ושחררו לעצירה. החץ למטה שולח סיבוב פרסה אחד בכל לחיצה ממושכת. זמן החזקה מרבי: 30 שניות.',
+  he: { title: 'נהיגה ידנית', close: 'סגור', forward: 'קדימה', left: 'סובב שמאלה', right: 'סובב ימינה', reverse: 'נסיעה לאחור', stop: 'עצור',
+    instructions: 'הפעילו בשטח פנוי ובהשגחה. החזיקו כפתור או חץ במקלדת ושחררו לעצירה. אפשר להחליף כיוון בלי לצאת ממצב הנהיגה. זמן החזקה מרבי: 30 שניות.',
+    reverseUnavailable: 'נסיעה לאחור טרם אומתה בדגם זה ולכן חסומה.', reverseTrial: 'נסיעה לאחור ניסיונית – בהשגחה צמודה בלבד.',
     ready: 'מוכן', arming: 'בודק זמינות…', holding: 'שולח כיוון…', stopping: 'ממתין לאישור עצירה…',
     acknowledged: 'התקבל אישור לפקודת העצירה.', uncertain: 'העצירה לא אומתה. בדקו את השואב. נהיגה ופקודות תנועה חסומות כל עוד העצירה אינה ודאית.',
     blocked: 'לא ניתן להתחיל. השואב צריך להיות פנוי ומחוץ לעמדה.',
@@ -25,8 +26,9 @@ const labels = {
     recoverySteps: ['ודאו ליד השואב שהוא עצר לחלוטין.', 'כבו והפעילו את השואב מחדש.', 'הניחו את השואב ידנית בעמדת הטעינה והמתינו לסיום פעולות העמדה.'],
     confirmDock: 'אני ליד השואב והשלמתי את כל השלבים', confirmCheck: 'אמת מצב', cancel: 'ביטול',
     readOnly: 'המערכת תקרא את מצב השואב והעמדה.' },
-  en: { title: 'Manual drive', close: 'Close', forward: 'Forward', left: 'Turn left', right: 'Turn right', turnAround: 'Turn around', stop: 'Stop',
-    instructions: 'Use in a clear area under supervision. Hold a button or arrow key and release to stop. The down arrow requests one turn-around per hold. Maximum hold: 30 seconds.',
+  en: { title: 'Manual drive', close: 'Close', forward: 'Forward', left: 'Turn left', right: 'Turn right', reverse: 'Reverse', stop: 'Stop',
+    instructions: 'Use in a clear area under supervision. Hold a button or arrow key and release to stop. Change direction without leaving manual drive. Maximum hold: 30 seconds.',
+    reverseUnavailable: 'Reverse is not yet verified on this model and is disabled.', reverseTrial: 'Experimental reverse – use only under close supervision.',
     ready: 'Ready', arming: 'Checking availability…', holding: 'Sending direction…', stopping: 'Waiting for stop acknowledgement…',
     acknowledged: 'The stop command was acknowledged.', uncertain: 'Stop could not be verified. Check the robot. Driving and other motion commands are blocked while the stop is uncertain.',
     blocked: 'The robot must be idle and off its dock.',
@@ -38,13 +40,14 @@ const labels = {
     readOnly: 'HomeHub will read the robot and dock status.' },
 };
 
-type Hold = { direction: Direction; input: string; arm?: Promise<{ lease: string }>; lease?: string; sequence: number; timer?: number };
+type Hold = { direction: Direction; input: string; arm?: Promise<{ lease: string }>; lease?: string; sequence: number; timer?: number; wake?: () => void };
 const heartbeatMs = 200;
 
 export function ManualDrive({ device, csrf, online, lang, map, host }: {
   device: string; csrf: string; online: boolean; lang: Language; map: ReactNode; host: HTMLElement | null;
 }) {
   const [available, setAvailable] = useState(false);
+  const [reverseAvailable, setReverseAvailable] = useState(false);
   const [open, setOpen] = useState(false);
   const [pressed, setPressed] = useState<Direction>();
   const [state, setState] = useState<DriveState>('ready');
@@ -98,15 +101,16 @@ export function ManualDrive({ device, csrf, online, lang, map, host }: {
   useEffect(() => {
     const controller = new AbortController();
     let retry: number | undefined;
-    const check = () => void read<{ available: boolean; stopUncertain: boolean }>('/drive', 'GET', undefined, undefined, controller.signal)
+    const check = () => void read<{ available: boolean; reverseAvailable?: boolean; stopUncertain: boolean }>('/drive', 'GET', undefined, undefined, controller.signal)
       .then(value => {
         if (controller.signal.aborted) return;
         setAvailable(value.available === true);
+        setReverseAvailable(value.reverseAvailable === true);
         if (value.stopUncertain) {
           unavailable.current = true;
           stop();
           setState('uncertain');
-        } else if (!value.available) stop();
+        } else if (!value.available || (current.current?.direction === 'reverse' && !value.reverseAvailable)) stop();
       }, () => {
         if (!controller.signal.aborted && online) retry = window.setTimeout(check, 3000);
       });
@@ -140,11 +144,19 @@ export function ManualDrive({ device, csrf, online, lang, map, host }: {
   }, [host, stop]);
 
   async function start(direction: Direction, input: string) {
-    if (current.current) {
-      if (current.current.input !== input) stop();
+    if (!online || !available || !open || unavailable.current || confirmation !== null) return;
+    if (direction === 'reverse' && !reverseAvailable) { stop(); return; }
+    const active = current.current;
+    if (active) {
+      // The newest held direction owns the lease. Releasing an older key does
+      // not stop the newer direction; releasing the owner always stops.
+      if (active.input === input && active.direction === direction) return;
+      active.input = input;
+      active.direction = direction;
+      setPressed(direction);
+      active.wake?.();
       return;
     }
-    if (!online || !available || !open || unavailable.current || confirmation !== null) return;
     const hold: Hold = { direction, input, sequence: 0 };
     current.current = hold;
     setPressed(direction);
@@ -159,17 +171,27 @@ export function ManualDrive({ device, csrf, online, lang, map, host }: {
       const { lease } = await hold.arm;
       if (current.current !== hold) return; // stop() owns cleanup of this arm.
       hold.lease = lease;
+      let inFlight = false;
       const renew = async () => {
+        if (current.current !== hold || inFlight) return;
+        window.clearTimeout(hold.timer);
+        inFlight = true;
+        const started = performance.now();
+        const sentDirection = hold.direction;
         try {
-          if (current.current !== hold) return;
-          const started = performance.now();
-          const result = await read<{ accepted: boolean }>('/drive', 'POST', { action: 'hold', lease, direction, sequence: ++hold.sequence }, csrf, AbortSignal.timeout(500));
+          const result = await read<{ accepted: boolean }>('/drive', 'POST', { action: 'hold', lease, direction: sentDirection, sequence: ++hold.sequence }, csrf, AbortSignal.timeout(500));
           if (result.accepted !== true) throw new Error('hold not accepted');
           if (current.current !== hold) return;
           setState('holding');
-          hold.timer = window.setTimeout(() => void renew(), Math.max(0, heartbeatMs - (performance.now() - started)));
         } catch { if (current.current === hold) stop(); }
+        finally { inFlight = false; }
+        if (current.current !== hold) return;
+        // Send a changed intent immediately after the outstanding request. Do
+        // not queue old directions or let two requests race at the server.
+        const delay = sentDirection !== hold.direction ? 0 : Math.max(0, heartbeatMs - (performance.now() - started));
+        hold.timer = window.setTimeout(() => void renew(), delay);
       };
+      hold.wake = () => { if (!inFlight) void renew(); };
       void renew();
     } catch {
       if (current.current === hold) {
@@ -223,6 +245,7 @@ export function ManualDrive({ device, csrf, online, lang, map, host }: {
       <div className="drive-console">
         <div className="drive-console-copy">
           <p className="drive-instructions">{messages.instructions}</p>
+          <p className="drive-instructions">{reverseAvailable ? messages.reverseTrial : messages.reverseUnavailable}</p>
           <p className="drive-status" data-state={state} role={state === 'uncertain' ? 'alert' : 'status'}><i aria-hidden="true"/>{messages[state]}</p>
           {recoveryButton}
           {recoveryStatus}
@@ -238,7 +261,7 @@ export function ManualDrive({ device, csrf, online, lang, map, host }: {
           }}>
           {directions.map(([direction, Icon]) => <button key={direction} type="button" className="drive-direction" data-direction={direction}
             data-held={pressed === direction || undefined} aria-label={messages[direction]} title={messages[direction]}
-            disabled={!online || !available || state === 'uncertain'}
+            disabled={!online || !available || state === 'uncertain' || (direction === 'reverse' && !reverseAvailable)}
             onPointerDown={event => {
               if (event.button !== 0 || !event.isPrimary) return;
               event.preventDefault();
