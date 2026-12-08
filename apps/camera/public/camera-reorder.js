@@ -29,6 +29,7 @@ export function bindCameraReorder(grid, { enabled, ...callbacks }) {
   return bindPointerReorder(grid, {
     ...callbacks,
     cardSelector: '.camera-card',
+    deferPreview: true,
     enabled: (card, origin) => enabled() && origin.closest('.tile-screen') && !card.hasAttribute('data-catalog-pending'),
     floatingPreview,
     sameGroup: (card, target) => card.dataset.room === target.dataset.room,

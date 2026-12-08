@@ -1,45 +1,94 @@
-// Pack each room independently, in saved priority order, into uniform grid slots.
-// A regular tile consumes 1×1; a large tile consumes 2×2 when space permits.
-// Scan from the start for every tile so later small tiles fill earlier holes.
-export function planCameraGrid(items, columns) {
+const track = 'var(--camera-row-height)';
+
+// Build a room by replaying enlargements in their saved priority order. Each
+// enlargement starts from the actual 1×1 slot the camera occupied immediately
+// before it grew. Earlier enlargements stay reserved; regular cameras reflow
+// in their original order into every available slot.
+function packRoom(items, columns, priority) {
+  const reserved = new Map();
+  function pack() {
+    const occupied = [];
+    function fits(row, column, span) {
+      if (column < 0 || column + span > columns) return false;
+      for (let y = row; y < row + span; y++) {
+        if (occupied[y]?.slice(column, column + span).some(Boolean)) return false;
+      }
+      return true;
+    }
+    function occupy({ row, column, span }) {
+      for (let y = row; y < row + span; y++) {
+        occupied[y] ??= Array(columns).fill(false);
+        occupied[y].fill(true, column, column + span);
+      }
+    }
+    for (const position of reserved.values()) occupy(position);
+    let cell = 0;
+    const placements = items.map((_, index) => {
+      if (reserved.has(index)) return reserved.get(index);
+      while (!fits(Math.floor(cell / columns), cell % columns, 1)) cell++;
+      const position = { row: Math.floor(cell / columns), column: cell++ % columns, span: 1 };
+      occupy(position);
+      return position;
+    });
+    return { placements, height: occupied.length };
+  }
+  function fitsReserved(row, column) {
+    return [...reserved.values()].every(other => row + 2 <= other.row || other.row + 2 <= row ||
+      column + 2 <= other.column || other.column + 2 <= column);
+  }
+  let result = pack();
+  if (columns > 1) for (const index of priority) {
+    if (items[index] !== 'large' || reserved.has(index)) continue;
+    const anchor = result.placements[index];
+    // Prefer the current row, then the closest logical column. At a trailing
+    // edge grow inward rather than jumping to the next row. Only an existing
+    // large rectangle can force a move to a different row.
+    const candidates = Array.from({ length: columns - 1 }, (_, column) => column)
+      .sort((a, b) => Math.abs(a - anchor.column) - Math.abs(b - anchor.column) || a - b);
+    let position;
+    for (let distance = 0; !position; distance++) {
+      const rows = distance === 0 ? [anchor.row] : [anchor.row + distance, anchor.row - distance];
+      for (const row of rows) {
+        if (row < 0) continue;
+        const column = candidates.find(column => fitsReserved(row, column));
+        if (column !== undefined) { position = { row, column, span: 2 }; break; }
+      }
+    }
+    reserved.set(index, position);
+    result = pack();
+  }
+  return result;
+}
+
+// Priority consists of item indices in enlargement order, not playback state.
+// Room headings form hard barriers. Missing priority entries fall back to the
+// saved camera order, including layouts created before this version.
+export function planCameraGrid(items, columns, enlargementOrder = []) {
   if (!Number.isInteger(columns) || columns < 1 || columns > 4) throw new RangeError('Invalid camera column count');
-  const rows = [];
-  const placements = [];
-  let occupied = [], offset = 0;
-  for (const item of items) {
-    if (item === 'heading') {
-      offset = rows.length;
+  const rows = [], placements = [];
+  const priority = [...new Set([...enlargementOrder, ...items.keys()])];
+  for (let start = 0; start < items.length;) {
+    if (items[start] === 'heading') {
       rows.push('auto');
-      placements.push({ row: offset + 1, column: 1, span: columns });
-      offset++;
-      occupied = [];
+      placements.push({ row: rows.length, column: 1, span: columns });
+      start++;
       continue;
     }
-    const span = item === 'large' && columns > 1 ? 2 : 1;
-    let row = 0, column = 0;
-    search: for (;; row++) {
-      searchColumn: for (column = 0; column <= columns - span; column++) {
-        for (let y = row; y < row + span; y++) {
-          if (occupied[y]?.slice(column, column + span).some(Boolean)) continue searchColumn;
-        }
-        break search;
-      }
-    }
-    for (let y = row; y < row + span; y++) {
-      if (!occupied[y]) {
-        occupied[y] = Array(columns).fill(false);
-        rows.push('var(--camera-row-height)');
-      }
-      occupied[y].fill(true, column, column + span);
-    }
-    placements.push({ row: offset + row + 1, column: column + 1, span });
+    let end = items.indexOf('heading', start);
+    if (end === -1) end = items.length;
+    const offset = rows.length;
+    const room = packRoom(items.slice(start, end), columns,
+      priority.filter(index => index >= start && index < end).map(index => index - start));
+    for (let row = 0; row < room.height; row++) rows.push(track);
+    for (const { row, column, span } of room.placements) placements.push({ row: offset + row + 1, column: column + 1, span });
+    start = end;
   }
   return { rows, placements };
 }
 
 // Keep positioning separate from player state: no moving/recreating DOM nodes
 // when a tile changes size or the viewport crosses a column breakpoint.
-export function bindCameraLayout(grid) {
+export function bindCameraLayout(grid, enlargementOrder = () => []) {
   let previousMetrics;
   function metrics() {
     const style = getComputedStyle(grid);
@@ -52,7 +101,8 @@ export function bindCameraLayout(grid) {
     previousMetrics = measurement;
     const children = [...grid.children];
     const { rows, placements } = planCameraGrid(children.map(child =>
-      child.classList.contains('camera-room-heading') ? 'heading' : child.dataset.size), columns);
+      child.classList.contains('camera-room-heading') ? 'heading' : child.dataset.size), columns,
+      enlargementOrder().map(card => children.indexOf(card)).filter(index => index >= 0));
     // Regular cards retain their 16:9 picture plus their two 1px borders.
     const cellWidth = (width - (columns - 1) * gap) / columns;
     grid.style.setProperty('--camera-row-height', `${2 + Math.max(0, cellWidth - 2) * 9 / 16}px`);

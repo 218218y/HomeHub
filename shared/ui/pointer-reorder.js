@@ -2,7 +2,7 @@ const holdMs = 380;
 const moveTolerance = 9;
 const interactive = 'button, input, select, textarea, summary, a, [contenteditable], [data-no-reorder]';
 
-export function bindPointerReorder(grid, { cardSelector, enabled, floatingPreview, previewOrder, commit, restore, sameGroup = () => true }) {
+export function bindPointerReorder(grid, { cardSelector, enabled, floatingPreview, previewOrder, commit, restore, sameGroup = () => true, deferPreview = false }) {
   const bindings = new AbortController();
   const options = { signal: bindings.signal };
   let gesture;
@@ -21,8 +21,9 @@ export function bindPointerReorder(grid, { cardSelector, enabled, floatingPrevie
     current.card.classList.remove('dragging');
     grid.classList.remove('is-dragging');
     suppressUntil = performance.now() + 400;
+    current.target?.classList.remove('reorder-target');
     if (save && current.order) commit(current.order, current.card.dataset.id, current.grouped);
-    else restore();
+    else if (!deferPreview) restore();
   }
 
   function inside(x, y) {
@@ -31,9 +32,43 @@ export function bindPointerReorder(grid, { cardSelector, enabled, floatingPrevie
       x >= 0 && x < innerWidth && y >= 0 && y < innerHeight;
   }
 
-  function paint(current) {
+  function proposal(current, target) {
+    const id = current.card.dataset.id;
+    const ids = deferPreview ? current.start : current.order ?? current.start;
+    const next = ids.filter(other => other !== id);
+    next.splice(ids.indexOf(target.dataset.id), 0, id);
+    const changed = next.some((other, index) => other !== current.start[index]);
+    const grouped = !changed || (deferPreview || current.grouped) && sameGroup(current.card, target);
+    current.order = changed ? next : undefined;
+    current.grouped = grouped;
+    if (!deferPreview) previewOrder(next, grouped);
+  }
+
+  // Mixed-size grids must not change their own hit-test geometry mid-gesture.
+  // A target is armed only inside its inset rectangle. Once armed, it remains
+  // valid to its edge; gaps and another tile's edge never arm a new target.
+  function deferredTarget(current, target, x, y) {
+    if (target) {
+      const bounds = target.getBoundingClientRect();
+      const insetX = target === current.target ? 0 : Math.min(24, bounds.width * .12);
+      const insetY = target === current.target ? 0 : Math.min(24, bounds.height * .12);
+      if (x < bounds.left + insetX || x > bounds.right - insetX ||
+          y < bounds.top + insetY || y > bounds.bottom - insetY) target = undefined;
+    }
+    if (target === current.target) return;
+    current.target?.classList.remove('reorder-target');
+    current.target = target;
+    current.order = undefined;
+    current.grouped = true;
+    if (target) {
+      target.classList.add('reorder-target');
+      proposal(current, target);
+    }
+  }
+
+  function paint(current, autoScroll = true) {
     current.frame = undefined;
-    const { x, y, card, start, preview, dx, dy } = current;
+    const { x, y, card, preview, dx, dy } = current;
     const scroll = document.scrollingElement;
     const gridBounds = grid.getBoundingClientRect();
     preview.style.transform = `translate3d(${x - dx}px, ${y - dy}px, 0)`;
@@ -41,19 +76,12 @@ export function bindPointerReorder(grid, { cardSelector, enabled, floatingPrevie
     // visible proposal until the pointer or the scroll position actually moves.
     if (inside(x, y) && (x !== current.hitX || y !== current.hitY || scroll.scrollTop !== current.hitScroll)) {
       Object.assign(current, { hitX: x, hitY: y, hitScroll: scroll.scrollTop });
-      const target = document.elementFromPoint(x, y)?.closest(cardSelector);
-      if (target?.parentElement === grid && target !== card) {
-        const id = card.dataset.id;
-        const ids = current.order ?? start;
-        const next = ids.filter(other => other !== id);
-        next.splice(ids.indexOf(target.dataset.id), 0, id);
-        const changed = next.some((other, index) => other !== start[index]);
-        const grouped = !changed || current.grouped && sameGroup(card, target);
-        current.order = changed ? next : undefined;
-        current.grouped = grouped;
-        previewOrder(next, grouped);
-      }
-    }
+      const hit = document.elementFromPoint(x, y)?.closest(cardSelector);
+      const target = hit?.parentElement === grid && hit !== card ? hit : undefined;
+      if (deferPreview) deferredTarget(current, target, x, y);
+      else if (target) proposal(current, target);
+    } else if (deferPreview && !inside(x, y)) deferredTarget(current, undefined, x, y);
+    if (!autoScroll) return;
     const edge = 64;
     if (x >= gridBounds.left && x <= gridBounds.right && y >= 0 && y < innerHeight) {
       const speed = y < edge ? (y - edge) / 4 : y > innerHeight - edge ? (y - innerHeight + edge) / 4 : 0;
@@ -105,7 +133,7 @@ export function bindPointerReorder(grid, { cardSelector, enabled, floatingPrevie
         cancelAnimationFrame(current.frame);
         current.x = up.clientX;
         current.y = up.clientY;
-        paint(current);
+        paint(current, false);
       }
       finish(inside(up.clientX, up.clientY));
     }, { signal });

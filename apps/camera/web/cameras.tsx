@@ -84,7 +84,7 @@ export function LiveWorkspace() {
     </div>
   </header>
   <main className="cameras-main">
-    <div id="reorder-hint" className="workspace-note" hidden>לחצו על שם כדי לערוך אותו. לחצו לחיצה ארוכה על תמונת המצלמה וגררו אותה, או שנו את הסדר בעזרת החצים.</div>
+    <div id="reorder-hint" className="workspace-note" hidden>לחצו על שם כדי לערוך אותו. לחצו לחיצה ארוכה על תמונת המצלמה, גררו ושחררו מעל החלונית המסומנת, או שנו את הסדר בעזרת החצים.</div>
     <div id="focus-bar" className="focus-bar" hidden>
       <button type="button" className="button" id="leave-focus">
         <svg aria-hidden="true"><use href="/assets/icons.svg#grid" /></svg>חזרה לכל המצלמות

@@ -205,6 +205,7 @@
 .camera-grid.is-dragging .tile-screen { pointer-events: none; }
 .camera-card.dragging { outline: 2px dashed var(--accent); outline-offset: -3px; }
 .camera-card.dragging .tile-screen { opacity: .2; }
+.camera-grid.is-dragging > .camera-card.reorder-target { outline: 3px solid var(--accent); outline-offset: -4px; }
 .camera-drag-preview {
   position: fixed; z-index: 30; top: 0; left: 0; overflow: hidden; pointer-events: none;
   border: 2px solid #eac391; border-radius: 20px; background: #1b2732;

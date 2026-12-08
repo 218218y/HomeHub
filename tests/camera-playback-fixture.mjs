@@ -89,8 +89,8 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   await page.mouse.down();
   await page.locator('.camera-drag-preview canvas').waitFor();
   await page.mouse.move(peerBounds.x + peerBounds.width / 2, peerBounds.y + peerBounds.height / 2);
-  await page.waitForFunction(({ id, index }) => document.querySelectorAll('.camera-card')[index].dataset.id === id,
-    { id, index: priorOrder.indexOf(peerId) });
+  await page.waitForFunction(peerId => document.querySelector('.camera-card.reorder-target')?.dataset.id === peerId, peerId);
+  assert.deepEqual(await page.locator('.camera-card').evaluateAll(cards => cards.map(card => card.dataset.id)), priorOrder);
   await page.keyboard.press('Escape');
   await page.mouse.up();
   assert.deepEqual(await page.locator('.camera-card').evaluateAll(cards => cards.map(card => card.dataset.id)), priorOrder);

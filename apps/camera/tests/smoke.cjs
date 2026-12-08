@@ -238,7 +238,8 @@ async function consumerCounts(names) {
     await page.mouse.down();
     await page.locator('.camera-drag-preview').waitFor();
     await page.mouse.move(to.x + to.width * .35, to.y + to.height * .35);
-    await page.waitForFunction(id => document.querySelector('.camera-card').dataset.id === id, cameras[0].id);
+    await page.waitForFunction(id => document.querySelector('.camera-card.reorder-target')?.dataset.id === id, cameras[1].id);
+    assert.equal(await page.locator('.camera-card').first().getAttribute('data-id'), cameras[1].id);
     await page.mouse.up();
     assert.equal(await page.locator('.camera-card').first().getAttribute('data-id'), cameras[0].id);
     await action(0, 'next').click();

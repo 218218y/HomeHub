@@ -1527,6 +1527,7 @@ function buildCard(id, name, layoutId, presentation) {
     if (camera.soundEnabled) camera.player?.resume();
   });
   buttons.size.addEventListener('click', () => {
+    reorder.cancel();
     if (preferences.large.has(camera.layoutId)) preferences.large.delete(camera.layoutId);
     else preferences.large.add(camera.layoutId);
     savePreferences();
@@ -1547,14 +1548,15 @@ function buildCard(id, name, layoutId, presentation) {
   return camera;
 }
 
-const cameraLayout = bindCameraLayout(grid);
+const cameraLayout = bindCameraLayout(grid, () => {
+  const byLayout = new Map([...devices.values()].map(camera => [camera.layoutId, camera.card]));
+  return [...preferences.large].map(id => byLayout.get(id));
+});
 const roomHeadings = new Map();
 const groupRooms = byId('group-rooms');
 groupRooms.checked = preferences.groupRooms;
 const reorder = bindCameraReorder(grid, {
   enabled: () => pageActive && !focusId && !fullscreenId && order.length > 1,
-  previewOrder: (ids, grouped) => paintOrder(ids, grouped && preferences.groupRooms && !editing),
-  restore: () => paintOrder(order),
   commit(ids, id, grouped) {
     if (!grouped || editing) preferences.groupRooms = groupRooms.checked = false;
     commitOrder(ids, id);
@@ -1704,6 +1706,10 @@ function moveCamera(id, targetId) {
 function commitOrder(ids, id) {
   const activeControl = document.activeElement;
   order = ids;
+  // An explicit reorder establishes a new placement priority. Subsequent size
+  // changes append to it, so growing another tile preserves existing large tiles.
+  const large = preferences.large;
+  preferences.large = new Set([...ids.map(id => devices.get(id).layoutId).filter(id => large.has(id)), ...large]);
   savePreferences();
   renderOrder();
   if (activeControl instanceof HTMLButtonElement && activeControl.disabled) {

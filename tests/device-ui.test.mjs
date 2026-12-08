@@ -532,8 +532,9 @@ test('mixed-size Camera tiles pack, reorder and resize without recreating their 
       });
       layout.update();
     }
-    bindCameraReorder(grid, { enabled: () => true, previewOrder: paint, restore: () => paint(order),
-      commit(ids) { order = ids; window.committed = ids; paint(ids); } });
+    window.commitCount = 0;
+    bindCameraReorder(grid, { enabled: () => true,
+      commit(ids) { order = ids; window.committed = ids; window.commitCount++; paint(ids); } });
     layout.update();
   ` });
   const tile = id => page.locator(`[data-id="${id}"]`);
@@ -554,10 +555,47 @@ test('mixed-size Camera tiles pack, reorder and resize without recreating their 
   await page.mouse.down();
   await page.locator('.camera-drag-preview').waitFor();
   await page.mouse.move(b.x + b.width * .35, b.y + b.height * .35);
-  await page.waitForFunction(() => document.querySelectorAll('.camera-card')[1].dataset.id === 'c');
+  await page.waitForFunction(() => document.querySelector('.reorder-target')?.dataset.id === 'b');
+  assert.equal(await tile('b').getAttribute('class'), 'camera-card reorder-target');
+  assert.equal(await page.locator('.camera-card').nth(1).getAttribute('data-id'), 'b');
   await page.mouse.up();
   await page.waitForFunction(() => window.committed?.[1] === 'c');
   near((await rect('c')).y, b.y); near((await rect('b')).y, c.y);
+  // Boundary jitter between a large tile and two small tiles must never repack
+  // the grid; an ambiguous drop cancels, and only a clear drop commits once.
+  const originalOrder = await page.locator('.camera-card').evaluateAll(cards => cards.map(card => card.dataset.id));
+  const originalRects = await Promise.all(originalOrder.map(rect));
+  const left = await rect('c'), big = await rect('a');
+  async function startDrag(id) {
+    const bounds = await rect(id);
+    await page.mouse.move(bounds.x + bounds.width * .35, bounds.y + bounds.height * .35);
+    await page.mouse.down();
+    await page.locator('.camera-drag-preview').waitFor();
+  }
+  async function unchanged() {
+    assert.deepEqual(await page.locator('.camera-card').evaluateAll(cards => cards.map(card => card.dataset.id)), originalOrder);
+    assert.deepEqual(await Promise.all(originalOrder.map(rect)), originalRects);
+    assert.equal(await page.evaluate(() => window.commitCount), 1);
+  }
+  for (const id of ['a', 'c']) {
+    await startDrag(id);
+    for (const offset of [-2, 1, 4, 7, 10, 13, 10, 7, 4, 1]) {
+      await page.mouse.move(left.x + left.width + offset, left.y + left.height * .4);
+      await page.waitForTimeout(25);
+      await unchanged();
+    }
+    await page.mouse.move(left.x + left.width + 6, left.y + left.height * .4);
+    await page.mouse.up();
+    await unchanged();
+    assert.equal(await page.locator('.reorder-target, .camera-drag-preview').count(), 0);
+  }
+  await startDrag('c');
+  await page.mouse.move(big.x + big.width * .4, big.y + big.height * .4);
+  await page.locator('[data-id=a].reorder-target').waitFor();
+  await unchanged();
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await unchanged();
   // Grow a second tile; four smaller ones backfill the two enlarged tiles.
   await tile('c').evaluate(card => { card.dataset.size = 'large'; window.layout.update(); });
   const [aa, cc, bb, dd, ee, ff] = await Promise.all(['a', 'c', 'b', 'd', 'e', 'f'].map(rect));
@@ -571,7 +609,8 @@ test('mixed-size Camera tiles pack, reorder and resize without recreating their 
     await page.mouse.down();
     await page.locator('.camera-drag-preview').waitFor();
     await page.mouse.move(to.x + to.width * .35, to.y + to.height * .35);
-    await page.waitForFunction(id => document.querySelector('.camera-card').dataset.id === id, fromId);
+    await page.waitForFunction(id => document.querySelector('.reorder-target')?.dataset.id === id, toId);
+    assert.equal(await page.locator('.camera-card').first().getAttribute('data-id'), toId);
     await page.mouse.up();
     await page.waitForFunction(id => window.committed?.[0] === id, fromId);
   }
@@ -614,6 +653,46 @@ test('mixed-size Camera tiles pack, reorder and resize without recreating their 
     for (const card of grid.querySelectorAll('.camera-card')) card.hidden = false;
   });
   assert.equal(await tile('a').locator('video').evaluate((video, original) => video === original, originalVideo), true);
+  // The trailing-column tile must grow within its row, even when no video
+  // is playing. Repeating with live presentation must yield identical geometry.
+  const states = await page.evaluate(() => {
+    const grid = document.querySelector('.camera-grid');
+    grid.querySelectorAll('.camera-room-heading').forEach(heading => heading.remove());
+    const cards = [...grid.querySelectorAll('.camera-card')];
+    cards.forEach(card => { card.dataset.size = 'regular'; card.dataset.state = 'idle'; });
+    window.layout.update();
+    const target = cards[2];
+    const read = () => { const r = target.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; };
+    const before = read();
+    target.dataset.size = 'large'; window.layout.update(); const idle = read();
+    target.dataset.size = 'regular'; target.dataset.state = 'live'; window.layout.update();
+    const liveBefore = read();
+    target.dataset.size = 'large'; window.layout.update(); const live = read();
+    return { before, idle, liveBefore, live };
+  });
+  near(states.before[1], states.idle[1]);
+  assert.deepEqual(states.before, states.liveBefore);
+  assert.deepEqual(states.idle, states.live);
+  // Commit both mixed-size directions, with a stable grid until release.
+  await page.evaluate(() => {
+    const cards = [...document.querySelectorAll('.camera-card')];
+    cards.forEach(card => { card.dataset.size = card.dataset.id === 'a' ? 'large' : 'regular'; });
+    window.layout.update();
+  });
+  for (const [fromId, toId] of [['c', 'a'], ['a', 'c']]) {
+    const ids = await page.locator('.camera-card').evaluateAll(cards => cards.map(card => card.dataset.id));
+    const count = await page.evaluate(() => window.commitCount);
+    const target = await rect(toId);
+    await startDrag(fromId);
+    await page.mouse.move(target.x + target.width * .4, target.y + target.height * .4);
+    await page.waitForFunction(id => document.querySelector('.reorder-target')?.dataset.id === id, toId);
+    assert.deepEqual(await page.locator('.camera-card').evaluateAll(cards => cards.map(card => card.dataset.id)), ids);
+    await page.mouse.up();
+    const expected = ids.filter(id => id !== fromId);
+    expected.splice(ids.indexOf(toId), 0, fromId);
+    assert.deepEqual(await page.locator('.camera-card').evaluateAll(cards => cards.map(card => card.dataset.id)), expected);
+    assert.equal(await page.evaluate(() => window.commitCount), count + 1);
+  }
   assert.deepEqual(errors, []);
 });
 
@@ -679,7 +758,8 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   await touchAt('touchStart', firstBounds);
   await touchPage.locator('.camera-drag-preview').waitFor({ timeout: 3000 });
   await touchAt('touchMove', secondBounds);
-  await touchPage.waitForFunction(id => document.querySelectorAll('.camera-card')[1].dataset.id === id, touchId);
+  await touchPage.locator('.camera-card.reorder-target').waitFor();
+  assert.equal(await firstTouchTile.getAttribute('data-id'), touchId);
   await touchAt('touchEnd');
   await touchPage.locator('.camera-drag-preview').waitFor({ state: 'detached' });
   await touchPage.reload();
