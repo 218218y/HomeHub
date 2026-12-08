@@ -104,7 +104,7 @@ try {
     Copy-Item -LiteralPath "$PSScriptRoot/Install.ps1","$PSScriptRoot/Common.ps1","$PSScriptRoot/Update.ps1","$PSScriptRoot/Manage.ps1","$PSScriptRoot/Uninstall.ps1","$PSScriptRoot/Repair.ps1" -Destination "$bundle/scripts"
     Copy-Item -LiteralPath "$RootDirectory/windows/DistributionTrust.cs","$RootDirectory/windows/DirectoryReplacement.cs" -Destination "$bundle/scripts"
     New-Item -ItemType Directory -Path "$bundle/config" | Out-Null
-    Copy-Item -LiteralPath "$RootDirectory/config/apps.json","$RootDirectory/config/lan.example.json","$RootDirectory/config/backup-policy.example.json" -Destination "$bundle/config"
+    Copy-Item -LiteralPath "$RootDirectory/config/apps.json","$RootDirectory/config/lan.example.json","$RootDirectory/config/lan-cloud.example.json","$RootDirectory/config/backup-policy.example.json" -Destination "$bundle/config"
     # Synthetic lifecycle builds reseal tampered and crashing fixtures in a development installation.
     # Restore verified signatures before creating the release ZIP and running signed Setup acceptance.
     try {

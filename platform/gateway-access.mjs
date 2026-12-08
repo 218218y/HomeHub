@@ -3,6 +3,7 @@ import { isIPv4 } from 'node:net';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { optional, write } from './paths.mjs';
+import { cloudOrigins } from './cloud-origin.mjs';
 import { lanApps } from './gateway-policy.mts';
 
 const privateRanges = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'];
@@ -33,7 +34,7 @@ function contains(range, address) {
 
 export function gatewaySettings(value, reserved = []) {
   if (value === null) return null;
-  if (!plain(value) || Object.keys(value).some(key => !['enabled','address','hostname','port','subnets'].includes(key)) ||
+  if (!plain(value) || Object.keys(value).some(key => !['enabled','address','hostname','port','subnets','cloudOrigin'].includes(key)) ||
       typeof value.enabled !== 'boolean') throw new Error('Invalid LAN gateway settings');
   if (!value.enabled) return null;
   const { address, hostname, port, subnets } = value;
@@ -45,7 +46,9 @@ export function gatewaySettings(value, reserved = []) {
       !Number.isInteger(port) || port < 1024 || port > 65535 || reserved.includes(port) ||
       !networks?.length || networks.some(range => !range || !privateNetworks.some(parent =>
         range.bits >= parent.bits && contains(parent, range.network)))) throw new Error('Invalid LAN gateway address, port or subnets');
-  return { address, hostname, port, subnets, origin: 'https://' + hostname + ':' + port,
+  const origin = 'https://' + hostname + ':' + port;
+  const cloudOrigin = value.cloudOrigin === undefined ? undefined : cloudOrigins(value.cloudOrigin, origin).cloudOrigin;
+  return { address, hostname, port, subnets, origin, cloudOrigin,
     accepts: peer => networks.some(range => contains(range, ipv4(peer))) };
 }
 

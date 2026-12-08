@@ -25,7 +25,7 @@ export function gatewayHost(loadSettings, loadTls, listen, revoke, report) {
       try { config = await loadSettings(enabled => { requested = enabled; }); }
       catch (error) { close(); throw error; }
       if (stopped) return;
-      if (settings?.origin !== config?.origin || settings?.address !== config?.address ||
+      if (settings?.origin !== config?.origin || settings?.address !== config?.address || settings?.cloudOrigin !== config?.cloudOrigin ||
           JSON.stringify(settings?.subnets) !== JSON.stringify(config?.subnets)) close();
       settings = config;
       if (!config) expires = null;
@@ -64,7 +64,7 @@ export function gatewayHost(loadSettings, loadTls, listen, revoke, report) {
     return { enabled: requested, listening: Boolean(server?.listening), error,
       nextAttemptAt: failures ? new Date(next).toISOString() : null,
       certificateExpiresAt: expires, certificateExpiresSoon: expires !== null && Date.parse(expires) - Date.now() < 14 * 86400000,
-      ...(settings && { origin: settings.origin, address: settings.address, port: settings.port, subnets: settings.subnets }) };
+      ...(settings && { origin: settings.origin, address: settings.address, port: settings.port, subnets: settings.subnets, cloudOrigin: settings.cloudOrigin }) };
   }
   return { tick, status, shutdown: () => { stopped = true; close(); } };
 }

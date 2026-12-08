@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="origin">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#111417">
+  <title>HomeHub – מרכז הבית</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/homehub.webmanifest">
+  <link rel="stylesheet" href="/site.css">
+  <script src="/site.js" type="module"></script>
+</head>
+<body>
+  <header><h1><img src="/favicon.svg" width="36" height="36" alt="">HomeHub</h1><div class="actions"><button id="connect" disabled>התחברות לבית</button><a id="direct" hidden target="_blank" rel="noopener" referrerpolicy="origin">פתיחה ישירה</a></div></header>
+  <main>
+    <section id="welcome" aria-labelledby="welcome-title">
+      <h2 id="welcome-title">מרכז השליטה בבית</h2>
+      <p>הגישה למכשירים זמינה ממחשב ברשת הביתית, כאשר שירות HomeHub ב־Windows פועל.</p>
+      <p id="status" role="status" aria-live="polite">טוען הגדרות…</p>
+      <p>אם הדפדפן מבקש גישה לרשת המקומית, יש לאשר אותה עבור אתר זה בלבד. אין להזין מפתחות גישה בדף הקלאוד עצמו.</p>
+    </section>
+    <iframe id="gateway" title="HomeHub – ממשק המכשירים המקומי" hidden referrerpolicy="origin" allowfullscreen></iframe>
+  </main>
+</body>
+</html>

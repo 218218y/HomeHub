@@ -17,3 +17,5 @@ node_modules/
 # Supabase CLI project links and local state
 /supabase/.temp/
 /supabase/.branches/
+
+/config/cloud-web.local.json

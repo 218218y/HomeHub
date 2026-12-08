@@ -1,3 +1,4 @@
+import { cloudFramePolicy } from './cloud-origin.mjs';
 import { request } from 'node:http';
 import { pipeline } from 'node:stream/promises';
 import { cookieValue } from './gateway-access.mjs';
@@ -88,6 +89,12 @@ export function forwardHttp(req, res, target, settings, access, session, fail) {
     try {
       const headers = responseHeaders(response.headers, target, settings);
       const html = /^text\/html\b/i.test(headers['content-type'] || '');
+      if (html && settings.cloudOrigin) {
+        delete headers['x-frame-options'];
+        if (headers['content-security-policy']) headers['content-security-policy'] =
+          cloudFramePolicy(headers['content-security-policy'], settings.cloudOrigin);
+        // If upstream has no CSP, retain the gateway's already-set policy.
+      }
       delete headers['content-length'];
       if (!html && response.headers['content-length']) headers['content-length'] = response.headers['content-length'];
       if (html && req.method !== 'HEAD') {

@@ -7,8 +7,11 @@ import { connect } from 'node:tls';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { gatewayAccess, gatewaySettings, gatewayTls } from '../platform/gateway-access.mjs';
 import { gatewayHost } from '../platform/gateway-host.mjs';
+import { cloudOrigins, cloudFramePolicy } from '../platform/cloud-origin.mjs';
+import { buildCloudWeb } from '../scripts/build-cloud-web.mjs';
 import { mountedHtml } from '../platform/gateway-proxy.mjs';
 import { listenGateway } from '../platform/gateway.mts';
 import { testCertificate } from './tls-fixture.mjs';
@@ -161,6 +164,8 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   assert.equal((await send('/api/v1/status')).status, 401);
   const portal = await send('/');
   assert.match(portal.body, /data-presentation="portal"/);
+  assert.equal(portal.headers['x-frame-options'], 'DENY');
+  assert.match(portal.headers['content-security-policy'], /frame-ancestors 'none'/);
   assert.match(portal.body, /src="\/portal-presentation.js"/);
   const presentation = await send('/portal-presentation.js');
   assert.equal(presentation.status, 200);
@@ -233,4 +238,111 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   assert.equal((await send('/api/v1/status', { headers: withSession(session) })).status, 401);
   const database = await fs.readFile(join(directory, 'lan-accounts.json'), 'utf8');
   assert.equal(database.includes(operator.accessKey), false);
+});
+
+
+test('Cloud build contains only public assets and rejects unsafe configuration without replacing its output', async t => {
+  const folder = await testWorkspace(t, 'cloud-build');
+  const config = join(folder, 'config.json');
+  const value = { cloudOrigin: 'https://homehub.example.test', gatewayOrigin: 'https://lan.example.test:38739' };
+  await fs.writeFile(config, JSON.stringify(value));
+  const output = await buildCloudWeb(config, folder);
+  assert.deepEqual((await fs.readdir(output)).sort(), ['_headers','favicon.svg','homehub-192.png','homehub-512.png','homehub.webmanifest','index.html','site-config.js','site.css','site.js'].sort());
+  const headers = await fs.readFile(join(output, '_headers'), 'utf8');
+  assert.match(headers, /frame-src https:\/\/lan\.example\.test:38739;/);
+  assert.match(headers, /frame-ancestors 'none'/);
+  const original = await fs.readFile(join(output, 'site-config.js'), 'utf8');
+  for (const gatewayOrigin of ['http://lan.example.test:38739', 'https://other.example.org:38739', 'https://lan.example.test:38738', 'https://homehub.example.test:38739', 'https://lan.example.test:443', 'https://lan.example.test:38739/x']) {
+    await fs.writeFile(config, JSON.stringify({ ...value, gatewayOrigin }));
+    await assert.rejects(buildCloudWeb(config, folder));
+    assert.equal(await fs.readFile(join(output, 'site-config.js'), 'utf8'), original);
+  }
+  await fs.writeFile(config, JSON.stringify({ ...value, gatewayOrigin: 'https://lan.example.test:38740' }));
+  assert.equal(await buildCloudWeb(config, folder), output);
+  assert.match(await fs.readFile(join(output, 'site-config.js'), 'utf8'), /38740/);
+  assert.deepEqual((await fs.readdir(folder)).sort(), ['cloud-web','config.json']);
+});
+
+test('Cloud framing is opt-in, bound to one sibling origin and does not authorize cross-origin API calls', async t => {
+  const cloudOrigin = 'https://homehub.example.test';
+  const config = { enabled: true, address: '192.168.1.20', hostname: 'lan.example.test', port: 38739, subnets: ['192.168.1.0/24'] };
+  assert.equal(gatewaySettings(config).cloudOrigin, undefined);
+  assert.equal(gatewaySettings({ ...config, cloudOrigin }).cloudOrigin, cloudOrigin);
+  assert.throws(() => gatewaySettings({ ...config, cloudOrigin: 'https://evil.example.org' }));
+  assert.throws(() => cloudOrigins('https://homehub.example.test/path', 'https://lan.example.test:38739'));
+  assert.equal(cloudFramePolicy("default-src 'self'; frame-ancestors 'none'", undefined), "default-src 'self'; frame-ancestors 'none'");
+  assert.equal(cloudFramePolicy("default-src 'self'; frame-ancestors 'none'", cloudOrigin), "default-src 'self'; frame-ancestors 'self' " + cloudOrigin);
+  let gateway, access, upstream;
+  const dir = await testWorkspace(t, 'cloud-gateway', () => { access?.shutdown(); gateway?.closeAllConnections(); gateway?.close(); upstream?.closeAllConnections(); upstream?.close(); });
+  const ca = await testCertificate(dir);
+  access = await gatewayAccess(dir);
+  const account = await access.update('set', 'viewer', 'view', 'climate');
+  upstream = createServer((req,res) => res.writeHead(200, {'Content-Type':'text/html','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; script-src 'self'; frame-ancestors 'none'"}).end('<p>local app</p>'));
+  upstream.listen(0,'127.0.0.1'); await once(upstream,'listening');
+  const local = 'http://127.0.0.1:' + upstream.address().port;
+  const settings = { address:'127.0.0.1', hostname:'localhost', port:0, origin:'', homeOrigin:local, cloudOrigin, accepts: peer => peer === '127.0.0.1' };
+  gateway = await listenGateway(settings, dir, access, { target: () => local, status: () => [] });
+  settings.origin = 'https://localhost:' + gateway.address().port;
+  const send = (path, headers = {}, body) => new Promise((resolve,reject) => {
+    const req = request(settings.origin + path, { ca, family:4, agent:false, method:body ? 'POST':'GET', headers: { ...headers, ...body && {'Content-Type':'application/json','Content-Length':Buffer.byteLength(body)} } }, res => {
+      const chunks = []; res.on('data', c => chunks.push(c)); res.on('end', () => resolve({ code:res.statusCode, headers:res.headers, body:Buffer.concat(chunks).toString() }));
+    }); req.on('error',reject); req.end(body);
+  });
+  const entry = { 'Sec-Fetch-Site':'same-site', 'Sec-Fetch-Mode':'navigate', 'Sec-Fetch-Dest':'iframe', Referer:cloudOrigin+'/' };
+  const portal = await send('/',entry);
+  assert.equal(portal.code,200);
+  assert.match(portal.body,/name="homehub-cloud-origin"/);
+  assert.equal(portal.headers['x-frame-options'],undefined);
+  assert.match(portal.headers['content-security-policy'], /frame-ancestors 'self' https:\/\/homehub\.example\.test/);
+  assert.equal((await send('/',{...entry,'Sec-Fetch-Dest':'document'})).code,200);
+  assert.equal((await send('/',{...entry,Referer:'https://evil.example.test/'})).code,403);
+  assert.equal((await send('/api/v1/status',entry)).code,403);
+  assert.equal((await send('/session',{...entry,Origin:cloudOrigin,'X-HomeHub-LAN':'portal'},JSON.stringify({name:account.name,key:account.accessKey}))).code,403);
+  const logged = await send('/session',{Origin:settings.origin,'Sec-Fetch-Site':'same-origin','X-HomeHub-LAN':'portal'},JSON.stringify({name:account.name,key:account.accessKey}));
+  assert.equal(logged.code,200);
+  const Cookie = logged.headers['set-cookie'][0].split(';')[0];
+  const app = await send('/apps/climate/',{Cookie,'Sec-Fetch-Site':'same-origin'});
+  assert.equal(app.code,200);
+  assert.equal(app.headers['x-frame-options'],undefined);
+  assert.equal(app.headers['content-security-policy'],"default-src 'self'; script-src 'self'; frame-ancestors 'self' " + cloudOrigin);
+  assert.equal((await send('/apps/climate/',{...entry,Cookie})).code,403);
+});
+
+
+test('Cloud client accepts readiness only from its active gateway frame and handles timeout without credentials', async () => {
+  const code = await fs.readFile(new URL('../cloud-web/site.js', import.meta.url), 'utf8');
+  const origin = 'https://homehub.example.test';
+  const gateway = 'https://lan.example.test:38739';
+  const elements = Object.fromEntries(['connect','gateway','direct','welcome','status'].map(id => [id, {
+    hidden: false, disabled: true, contentWindow: {},
+    setAttribute(name,value) { this[name] = value; }, removeAttribute(name) { delete this[name]; },
+    addEventListener(name,fn) { this[name] = fn; },
+  }]));
+  const { connect, gateway: frame, welcome, status } = elements;
+  const window = { addEventListener(name,fn) { this[name] = fn; } };
+  let pending;
+  runInNewContext(code.replace("import { cloudOrigin, gatewayOrigin } from './site-config.js';", ''), {
+    cloudOrigin: origin, gatewayOrigin: gateway, location: { origin }, document: { querySelector: selector => elements[selector.slice(1)] }, window,
+    setTimeout: fn => { pending = fn; return 1; }, clearTimeout: () => { pending = undefined; },
+  });
+  assert.equal(connect.disabled,false);
+  connect.click();
+  assert.equal(frame.src,gateway+'/');
+  const ready = {origin:gateway,source:frame.contentWindow,data:{type:'homehub:gateway-ready',version:1}};
+  window.message({...ready,origin:'https://evil.example.test'});
+  window.message({...ready,source:{}});
+  window.message({...ready,data:{...ready.data,version:2}});
+  assert.equal(welcome.hidden,false);
+  window.message(ready);
+  assert.equal(welcome.hidden,true);
+  assert.equal(pending,undefined);
+  connect.click();
+  assert.equal(frame.src,undefined);
+  assert.equal(welcome.hidden,false);
+  window.message(ready);
+  assert.equal(welcome.hidden,false);
+  connect.click();
+  pending();
+  assert.equal(frame.src,undefined);
+  assert.match(status.textContent,/לא התקבל אישור/);
 });

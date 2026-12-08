@@ -3,7 +3,7 @@
     "tests/coordinators.test.mjs": ["shutdown drains events immediately after a repaired journal without waiting for the retry interval", "health distinguishes capability degradation, old observations and unknown Windows port ownership"],
     "tests/lighting-preparation.test.mjs": ["The isolated Windows supervisor retains a Lighting preparation through restart and resumes saved intent"],
     "tests/distribution-trust.test.mjs": ["Windows publisher trust verifies ZIP and component manifests in their own signing domains"],
-    "tests/gateway.test.mjs": ["HTTPS portal isolates permissions, relays streams, and revokes open connections"],
+    "tests/gateway.test.mjs": ["HTTPS portal isolates permissions, relays streams, and revokes open connections", "Cloud build contains only public assets and rejects unsafe configuration without replacing its output", "Cloud framing is opt-in, bound to one sibling origin and does not authorize cross-origin API calls", "Cloud client accepts readiness only from its active gateway frame and handles timeout without credentials"],
     "tests/maintenance.test.mjs": [
       "Dreame upgrades active credentials while backups and data restores never publish historical credentials",
       "device transfer rewraps Camera credentials without changing the source or exposing the vault",

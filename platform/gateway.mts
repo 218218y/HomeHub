@@ -6,6 +6,7 @@ import type { Account, LanApp } from './gateway-policy.mts';
 import { gatewayTls, sessionCookie } from './gateway-access.mjs';
 import { appPolicy, lanPage } from './gateway-policy.mts';
 import { page, style, script } from './gateway-page.mjs';
+import { cloudFramePolicy } from './cloud-origin.mjs';
 import { forwardHttp, forwardSocket } from './gateway-proxy.mjs';
 
 interface Settings {
@@ -14,6 +15,7 @@ interface Settings {
   port: number;
   origin: string;
   homeOrigin: string;
+  cloudOrigin?: string | undefined;
   accepts(peer: string | undefined): boolean;
 }
 type Session = { id: string; account: Account & { apps: readonly LanApp[] } };
@@ -42,10 +44,16 @@ function send(res: ServerResponse, code: number, type = 'application/json',
 }
 
 function route(req: IncomingMessage, settings: Settings, requireOrigin = false) {
+  // Only the initial, read-only frame or direct navigation may cross from the configured cloud site.
+  // API requests, mutations and WebSockets still require the original same-origin checks.
+  const cloudEntry = !requireOrigin && req.method === 'GET' && req.url === '/' &&
+    settings.cloudOrigin && req.headers['sec-fetch-site'] === 'same-site' &&
+    req.headers['sec-fetch-mode'] === 'navigate' && ['iframe', 'document'].includes(String(req.headers['sec-fetch-dest'] ?? '')) &&
+    req.headers.referer === settings.cloudOrigin + '/' && !req.headers.origin;
   if (!settings.accepts(req.socket.remoteAddress) || req.headers.host?.toLowerCase() !== new URL(settings.origin).host ||
       (req.headers.origin && req.headers.origin !== settings.origin) ||
       ((requireOrigin || !safe(req.method)) && req.headers.origin !== settings.origin) ||
-      ['cross-site', 'same-site'].includes(String(req.headers['sec-fetch-site'] ?? ''))) return null;
+      (!cloudEntry && ['cross-site', 'same-site'].includes(String(req.headers['sec-fetch-site'] ?? '')))) return null;
   const request = req.url;
   const raw = request?.split('?', 1)[0];
   if (!request || !raw || !/^\/(?!\/)/.test(raw) || raw.length > 1024 || request.length > 4096) return null;
@@ -98,13 +106,17 @@ export async function listenGateway(settings: Settings, directory: string, acces
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
-    res.setHeader('Content-Security-Policy', portalPolicy);
-    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Content-Security-Policy', cloudFramePolicy(portalPolicy, settings.cloudOrigin));
+    if (!settings.cloudOrigin) res.setHeader('X-Frame-Options', 'DENY');
     try {
       const url = route(req, settings);
       if (!url) return fail(403);
       const asset = assets.get(url.pathname);
-      if (safe(req.method) && asset) return send(res, 200, asset[0], req.method === 'HEAD' ? '' : asset[1]);
+      if (safe(req.method) && asset) {
+        const body = url.pathname === '/' && settings.cloudOrigin ?
+          asset[1].replace('</head>', '<meta name="homehub-cloud-origin" content="' + settings.cloudOrigin + '"></head>') : asset[1];
+        return send(res, 200, asset[0], req.method === 'HEAD' ? '' : body);
+      }
       if (safe(req.method) && url.pathname === '/portal-presentation.js') return send(res, 200, 'text/javascript', req.method === 'HEAD' ? '' : presentation);
       if (safe(req.method) && url.pathname === '/favicon.svg') return send(res, 200, 'image/svg+xml', req.method === 'HEAD' ? '' : favicon);
       const installAsset = installAssets.get(url.pathname);

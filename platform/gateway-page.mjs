@@ -20,6 +20,7 @@ export const style = 'html{color-scheme:light dark;font:17px system-ui;scrollbar
   'p{min-block-size:2lh}[hidden]{display:none!important}';
 
 export const script = `
+const cloudOrigin = document.querySelector('meta[name="homehub-cloud-origin"]')?.content;
 const presentation = window.homeHubPresentation;
 const theme = document.querySelector('#theme');
 function renderTheme() {
@@ -102,8 +103,10 @@ logout.addEventListener('click', async () => {
     notice.textContent = 'היציאה נכשלה.';
   }
 });
-function initialStatus() { return status().catch(() => {
-  login.hidden = false;
+function initialStatus() { return status().then(() => {
+  if (cloudOrigin && window.parent !== window) window.parent.postMessage({ type: 'homehub:gateway-ready', version: 1 }, cloudOrigin);
+}).catch(() => {
+  login.hidden = true;
   notice.textContent = 'החיבור לשרת אינו זמין.';
 }); }
 
