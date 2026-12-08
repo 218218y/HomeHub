@@ -1,5 +1,5 @@
 fastapi==0.165.0
 psutil==7.2.2
-uvicorn==0.54.0
+uvicorn==0.55.0
 websockets==17.4
 yeelight==0.7.17
