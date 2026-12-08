@@ -70,3 +70,24 @@ func TestQualityRejectsKeyframeWithoutDimensions(t *testing.T) {
 		t.Fatalf("report %+v, error %v", report, err)
 	}
 }
+
+func TestQualityDecodeCaptureIsOptIn(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		calls := 0
+		read := func(context.Context) (*stream.Frame, error) {
+			calls++
+			if calls == 1 {
+				return &stream.Frame{Kind: stream.KindVideo, Codec: stream.CodecH265, Keyframe: true, Data: []byte{0, 0, 1, 38, 1, 0x55}}, nil
+			}
+			return nil, io.EOF
+		}
+		var report qualityLabReport
+		_ = sampleQuality(context.Background(), read, func(*stream.Frame) (string, declaredSize) { return "H265", declaredSize{64, 64} }, time.Now(), qualityLabOptions{WindowMS: 30, DecodeHEVC: enabled}, &report)
+		if (report.RawHEVC != nil) != enabled {
+			t.Fatal("capture enabled without request or missing when requested")
+		}
+		if enabled && (report.RawHEVC.Frames != 1 || len(report.RawHEVC.Data) != 6) {
+			t.Fatal("missing captured access unit")
+		}
+	}
+}

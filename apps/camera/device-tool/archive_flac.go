@@ -30,8 +30,32 @@ func appendFLACSampleNumber(dst []byte, number uint64) []byte {
 	return dst
 }
 
+// Keep the accepted rates and maximum block size in sync with the pinned
+// go2rtc STREAMINFO and its upstream FLAC fixes. Reject incomplete PCM before
+// allocation; the caller must not advance the audio clock on rejection.
+func validFLACRate(rate uint32) bool {
+	switch rate {
+	case 8000, 16000, 22050, 24000, 32000, 44100, 48000, 96000:
+		return true
+	}
+	return false
+}
+
+func validFLACBlock(frame *stream.Frame, samples uint32) bool {
+	if samples < 16 || samples > 32768 {
+		return false
+	}
+	switch frame.Codec {
+	case stream.CodecPCMA, stream.CodecPCMU:
+		return len(frame.Data) == int(samples)
+	case stream.CodecPCM:
+		return len(frame.Data) == 2*int(samples)
+	}
+	return false
+}
+
 func encodeArchiveFLAC(frame *stream.Frame, samples uint32, number uint64) []byte {
-	if samples < 16 || samples > 65535 || number >= 1<<36 {
+	if !validFLACBlock(frame, samples) || number >= 1<<36 {
 		return nil
 	}
 	// Variable block size, uncommon block size in 16 bits, sample rate from

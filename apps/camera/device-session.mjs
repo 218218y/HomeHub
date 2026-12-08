@@ -5,19 +5,43 @@ const maxPacket = 4 * 1024 * 1024;
 export function connectDeviceSession(worker, receive) {
   let counter = 0;
   const drained = (async () => {
-    let pending = Buffer.alloc(0);
+    // The worker's 9-byte header and payload may span any number of reads.
+    // Allocate only once for a split payload; keep complete packets zero-copy.
+    const header = Buffer.alloc(9);
+    let headerBytes = 0, length = 0, payload, filled = 0;
     for await (const chunk of worker.stdout) {
-      pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
-      while (pending.length >= 9) {
-        const length = pending.readUInt32BE(5);
-        if (length > maxPacket) throw new DeviceError('cameraUnavailable');
-        if (pending.length < length + 9) break;
-        const result = receive(String.fromCharCode(pending[0]), pending.readUInt32BE(1), pending.subarray(9, length + 9));
-        pending = pending.subarray(length + 9);
+      let offset = 0;
+      while (offset < chunk.length) {
+        if (headerBytes < header.length) {
+          const count = Math.min(header.length - headerBytes, chunk.length - offset);
+          chunk.copy(header, headerBytes, offset, offset + count);
+          headerBytes += count;
+          offset += count;
+          if (headerBytes < header.length) break;
+          length = header.readUInt32BE(5);
+          if (length > maxPacket) throw new DeviceError('cameraUnavailable');
+        }
+        let bytes;
+        if (!payload && length <= chunk.length - offset) {
+          bytes = chunk.subarray(offset, offset + length);
+          offset += length;
+        } else {
+          payload ??= Buffer.allocUnsafe(length);
+          const count = Math.min(length - filled, chunk.length - offset);
+          chunk.copy(payload, filled, offset, offset + count);
+          filled += count;
+          offset += count;
+          if (filled < length) break;
+          bytes = payload;
+        }
+        const kind = String.fromCharCode(header[0]), id = header.readUInt32BE(1);
+        headerBytes = filled = 0;
+        payload = undefined;
+        const result = receive(kind, id, bytes);
         if (result) await result;
       }
     }
-    if (pending.length) throw new DeviceError('cameraUnavailable');
+    if (headerBytes) throw new DeviceError('cameraUnavailable');
   })();
   return {
     drained,

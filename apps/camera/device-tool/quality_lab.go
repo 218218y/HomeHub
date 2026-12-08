@@ -13,9 +13,10 @@ import (
 )
 
 type qualityLabOptions struct {
-	Transport string `json:"transport"`
-	Profile   string `json:"profile"`
-	WindowMS  int    `json:"windowMs"`
+	Transport  string `json:"transport"`
+	Profile    string `json:"profile"`
+	WindowMS   int    `json:"windowMs"`
+	DecodeHEVC bool   `json:"decodeHEVC,omitempty"`
 }
 
 func supportsLiveQuality(model string) bool {
@@ -51,13 +52,14 @@ type declaredSize struct {
 }
 
 type qualityLabReport struct {
-	ReportVersion      int         `json:"reportVersion"`
-	RequestedWindowMS  int         `json:"requestedWindowMs"`
-	EffectiveTransport string      `json:"effectiveTransport"`
-	OpenMS             int64       `json:"openMs"`
-	Keyframes          int         `json:"keyframes"`
-	BridgeDrops        uint64      `json:"bridgeDrops"`
-	HEVC               qualityHEVC `json:"hevc"`
+	RawHEVC            *qualityRawCapture `json:"rawHEVC,omitempty"`
+	ReportVersion      int                `json:"reportVersion"`
+	RequestedWindowMS  int                `json:"requestedWindowMs"`
+	EffectiveTransport string             `json:"effectiveTransport"`
+	OpenMS             int64              `json:"openMs"`
+	Keyframes          int                `json:"keyframes"`
+	BridgeDrops        uint64             `json:"bridgeDrops"`
+	HEVC               qualityHEVC        `json:"hevc"`
 	qualityTiming
 	RequestedProfile   string         `json:"requestedProfile"`
 	RequestedTransport string         `json:"requestedTransport"`
@@ -100,6 +102,9 @@ func qualitySize(frame *stream.Frame) (string, declaredSize) {
 // exercise early reader termination, cancellation and completed windows.
 func sampleQuality(ctx context.Context, read func(context.Context) (*stream.Frame, error), inspect func(*stream.Frame) (string, declaredSize), start time.Time, options qualityLabOptions, report *qualityLabReport) error {
 	report.Result = "no-keyframe"
+	if options.DecodeHEVC {
+		report.RawHEVC = &qualityRawCapture{}
+	}
 	reading, cancelReading := context.WithTimeout(ctx, 8*time.Second)
 	defer func() { cancelReading() }()
 	var first time.Time
@@ -143,6 +148,9 @@ func sampleQuality(ctx context.Context, read func(context.Context) (*stream.Fram
 			case stream.KindVideo:
 				report.VideoFrames++
 				report.VideoBytes += int64(len(frame.Data))
+				if report.RawHEVC != nil {
+					report.RawHEVC.observe(frame)
+				}
 				if frame.Keyframe {
 					report.Keyframes++
 				}

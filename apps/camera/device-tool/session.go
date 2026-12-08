@@ -16,7 +16,6 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/iso"
 	"github.com/AlexxIT/go2rtc/pkg/mp4"
 	"github.com/AlexxIT/go2rtc/pkg/opus"
-	"github.com/AlexxIT/go2rtc/pkg/pcm"
 	"github.com/pion/rtp"
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/recordings"
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/stream"
@@ -86,7 +85,7 @@ type sessionMux struct {
 	videoFormat        int32
 	audioCodec         *core.Codec
 	audioFormat        int32
-	audioEncoder       core.HandlerFunc
+	audioFLACNumber    uint64
 	previous           int64
 	firstVideo         int64
 	maxVideoGap        int64
@@ -284,6 +283,11 @@ func (m *sessionMux) audio(w mediaOutput, id uint32, frame *stream.Frame, pts in
 		m.talkAudio.update(func(r *talkMuxReceipt) { r.Invalid++ })
 		return
 	}
+	samples := archiveAudioSamples(frame)
+	if samples == 0 {
+		m.talkAudio.update(func(r *talkMuxReceipt) { r.Invalid++ })
+		return
+	}
 	if m.videoCodec == nil && m.audioCodec == nil {
 		rate := uint32(frame.SampleRate)
 		name := map[int32]string{stream.CodecPCMA: core.CodecPCMA, stream.CodecPCMU: core.CodecPCMU,
@@ -296,10 +300,7 @@ func (m *sessionMux) audio(w mediaOutput, id uint32, frame *stream.Frame, pts in
 				m.audioCodec = &core.Codec{Name: name, ClockRate: rate, Channels: 1}
 				break
 			}
-			m.audioEncoder = pcm.FLACEncoder(name, rate, func(packet *rtp.Packet) {
-				m.sendAudio(w, id, packet)
-			})
-			if m.audioEncoder != nil {
+			if validFLACRate(rate) && validFLACBlock(frame, samples) {
 				m.audioCodec = &core.Codec{Name: core.CodecFLAC, ClockRate: rate, Channels: 1}
 			}
 		}
@@ -320,19 +321,17 @@ func (m *sessionMux) audio(w mediaOutput, id uint32, frame *stream.Frame, pts in
 		})
 		return
 	}
-	samples := archiveAudioSamples(frame)
-	if samples == 0 {
-		m.talkAudio.update(func(r *talkMuxReceipt) { r.Invalid++ })
-		return
-	}
 	if m.observeInput != nil {
 		m.observeInput(frame)
 	}
-	if m.source != nil {
-		if frame.Codec != stream.CodecOpus && uint32(frame.SampleRate) != m.audioCodec.ClockRate {
+	if frame.Codec != stream.CodecOpus && uint32(frame.SampleRate) != m.audioCodec.ClockRate {
+		m.talkAudio.update(func(r *talkMuxReceipt) { r.Invalid++ })
+		if m.source != nil {
 			m.source.audioDrops++
-			return
 		}
+		return
+	}
+	if m.source != nil {
 		if m.audioCodec.Name == core.CodecFLAC && m.source.normalizeFLAC {
 			m.source.audioPacket(w, id, pts, samples, m.audioCodec.ClockRate, &m.audioTiming,
 				func(sampleNumber uint64) []byte { return encodeArchiveFLAC(frame, samples, sampleNumber) })
@@ -340,13 +339,40 @@ func (m *sessionMux) audio(w mediaOutput, id uint32, frame *stream.Frame, pts in
 		}
 		m.sourceAudioPts, m.sourceAudioSamples = pts, samples
 	}
-	m.audioTime += samples
-	packet := &rtp.Packet{Header: rtp.Header{Timestamp: m.audioTime}, Payload: frame.Data}
-	if m.audioEncoder != nil {
-		m.audioEncoder(packet)
-	} else {
-		m.sendAudio(w, id, packet)
+	if m.audioCodec.Name == core.CodecFLAC {
+		if !validFLACBlock(frame, samples) {
+			m.talkAudio.update(func(r *talkMuxReceipt) { r.Invalid++ })
+			if m.source != nil {
+				m.source.audioDrops++
+			}
+			return
+		}
+		// The pinned muxer clamps durations above one second. Split an otherwise
+		// valid block evenly so every fragment has its true duration and even the
+		// final FLAC block contains at least 16 samples. The source-clock mux
+		// already writes exact durations, so preserve its original block boundary.
+		parts := uint32(1)
+		if m.source == nil {
+			parts = (samples + m.audioCodec.ClockRate - 1) / m.audioCodec.ClockRate
+		}
+		width := len(frame.Data) / int(samples)
+		for i := uint32(0); i < parts; i++ {
+			start, end := i*samples/parts, (i+1)*samples/parts
+			part := *frame
+			part.Data = frame.Data[int(start)*width : int(end)*width]
+			count := end - start
+			payload := encodeArchiveFLAC(&part, count, m.audioFLACNumber)
+			if len(payload) == 0 {
+				return
+			} // validated shape and bounded ordinal
+			m.audioFLACNumber = (m.audioFLACNumber + uint64(count)) & ((1 << 36) - 1)
+			m.audioTime += count
+			m.sendAudio(w, id, &rtp.Packet{Header: rtp.Header{Timestamp: m.audioTime}, Payload: payload})
+		}
+		return
 	}
+	m.audioTime += samples
+	m.sendAudio(w, id, &rtp.Packet{Header: rtp.Header{Timestamp: m.audioTime}, Payload: frame.Data})
 }
 
 // Advance by decoded duration, including multi-frame Opus packets.

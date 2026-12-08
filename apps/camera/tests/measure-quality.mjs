@@ -4,9 +4,10 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { worker, verifyRuntime, archiveIdle } from './camera-lab-runtime.mjs';
+import { takeQualityCapture, decodeQualityCapture } from './quality-decode.mjs';
 
 const schema = {
-  runtime: { type: 'string' }, channel: { type: 'string' },
+  runtime: { type: 'string' }, channel: { type: 'string' }, 'decode-ffmpeg': { type: 'string' },
   profiles: { type: 'string', default: 'hd' }, transports: { type: 'string', default: 'tcp,udp' },
   seconds: { type: 'string', default: '15' }, rounds: { type: 'string', default: '2' },
   'health-port': { type: 'string', default: '38737' }, 'single-reader': { type: 'boolean' },
@@ -29,12 +30,12 @@ export function qualityPlan(args) {
   }
   const profiles = choices(values.profiles, ['0', '1', '2', '3', '4', '5', 'hd']);
   const transports = choices(values.transports, ['auto', 'model', 'tcp', 'udp']);
-  const combinations = profiles.flatMap(profile => transports.map(transport => ({ profile, transport, windowMs: seconds * 1000 })));
+  const combinations = profiles.flatMap(profile => transports.map(transport => ({ profile, transport, windowMs: seconds * 1000, ...(values['decode-ffmpeg'] ? { decodeHEVC: true } : {}) })));
   if (rounds * combinations.length > 24) throw new Error('Limit a comparison to 24 trials');
   // Reverse the order every other round to reduce warm-up/order bias.
   const trials = Array.from({ length: rounds }, (_, i) => (i % 2 ? [...combinations].reverse() : combinations)
     .map(options => ({ round: i + 1, options }))).flat();
-  return { runtime: path.resolve(values.runtime), channel: values.channel, healthPort, trials };
+  return { runtime: path.resolve(values.runtime), channel: values.channel, healthPort, trials, ...(values['decode-ffmpeg'] ? { ffmpeg: path.resolve(values['decode-ffmpeg']) } : {}) };
 }
 
 export function qualityTarget(inventory, channel) {
@@ -69,23 +70,28 @@ async function main() {
     await archiveIdle(plan.healthPort);
     const inventory = await worker(runtime.binary, { operation: 'inventory' }, 10000, { signal: controller.signal });
     const target = qualityTarget(inventory, plan.channel);
-    let complete = 0;
+    let complete = 0, decodedObservations = 0;
     for (const { round, options } of plan.trials) {
       controller.signal.throwIfAborted();
       await archiveIdle(plan.healthPort);
       const { report, error } = await worker(runtime.binary, { ...target, operation: 'qualityLab', qualityLab: options },
         options.windowMs + 45000, { failureReport: true, signal: controller.signal });
+      const capture = takeQualityCapture(report);
+      if (plan.ffmpeg && report && !error && !capture) throw new Error('Rebuild the diagnostic worker with HEVC capture support');
       let idle = false;
       try { await archiveIdle(plan.healthPort); idle = true; } catch { /* Record the failure and stop. */ }
       if (report && report.reportVersion !== 2) throw new Error('Rebuild the diagnostic worker before using this tool');
       const observed = !error && idle && observationComplete(report, options);
       if (observed) complete++;
-      console.log(JSON.stringify({ round, options, report, error, observationComplete: observed, managedIdleAfter: idle, workerSha256: runtime.sha256 }));
+      const decode = plan.ffmpeg && capture && idle ? await decodeQualityCapture(plan.ffmpeg, capture, controller.signal) : undefined;
+      if (observed && decode?.status === 'decoded') decodedObservations++;
+      console.log(JSON.stringify({ round, options, report, error, decode, observationComplete: observed, managedIdleAfter: idle, workerSha256: runtime.sha256 }));
       if (!idle || (error && !['transport', 'cameraUnavailable', 'timedOut'].includes(error))) break;
       await delay(1500, undefined, { signal: controller.signal });
     }
-    console.log(JSON.stringify({ completedObservations: complete, plannedObservations: plan.trials.length, qualification: 'observation-only' }));
-    if (complete !== plan.trials.length) process.exitCode = 2;
+    console.log(JSON.stringify({ completedObservations: complete, plannedObservations: plan.trials.length,
+      ...(plan.ffmpeg ? { decodedObservations } : {}), qualification: 'observation-only' }));
+    if (complete !== plan.trials.length || (plan.ffmpeg && decodedObservations !== plan.trials.length)) process.exitCode = 2;
   } finally {
     process.removeListener('SIGINT', interrupt);
     mutex.close();
