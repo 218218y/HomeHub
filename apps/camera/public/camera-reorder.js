@@ -21,8 +21,17 @@ function floatingPreview(card) {
   name.dir = 'auto';
   name.textContent = card.querySelector('.tile-name').textContent;
   preview.append(name);
-  document.body.append(preview);
-  return { preview, bounds };
+  // A full-size floating camera can cover the entire destination. Paint its
+  // feedback independently above the preview, not inside the target card.
+  const targetIndicator = document.createElement('div');
+  targetIndicator.className = 'camera-reorder-indicator';
+  targetIndicator.setAttribute('aria-hidden', 'true');
+  targetIndicator.hidden = true;
+  const label = document.createElement('span');
+  label.textContent = 'יעד העברה';
+  targetIndicator.append(label);
+  document.body.append(preview, targetIndicator);
+  return { preview, bounds, targetIndicator };
 }
 
 export function bindCameraReorder(grid, { enabled, ...callbacks }) {

@@ -18,6 +18,7 @@ export function bindPointerReorder(grid, { cardSelector, enabled, floatingPrevie
     if (!current.preview) return;
     if (grid.hasPointerCapture(current.pointer)) grid.releasePointerCapture(current.pointer);
     current.preview.remove();
+    current.targetIndicator?.remove();
     current.card.classList.remove('dragging');
     grid.classList.remove('is-dragging');
     suppressUntil = performance.now() + 400;
@@ -66,6 +67,20 @@ export function bindPointerReorder(grid, { cardSelector, enabled, floatingPrevie
     }
   }
 
+  // Optional feedback lives outside the grid, so it never affects placement
+  // or hit testing. Synchronize it with the very same armed target as commit.
+  function paintTargetIndicator(current) {
+    const indicator = current.targetIndicator;
+    if (!indicator) return;
+    const target = current.target;
+    indicator.hidden = !target;
+    if (!target) return;
+    const { left, top, width, height } = target.getBoundingClientRect();
+    indicator.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+    indicator.style.width = `${width}px`;
+    indicator.style.height = `${height}px`;
+  }
+
   function paint(current, autoScroll = true) {
     current.frame = undefined;
     const { x, y, card, preview, dx, dy } = current;
@@ -81,6 +96,7 @@ export function bindPointerReorder(grid, { cardSelector, enabled, floatingPrevie
       if (deferPreview) deferredTarget(current, target, x, y);
       else if (target) proposal(current, target);
     } else if (deferPreview && !inside(x, y)) deferredTarget(current, undefined, x, y);
+    paintTargetIndicator(current);
     if (!autoScroll) return;
     const edge = 64;
     if (x >= gridBounds.left && x <= gridBounds.right && y >= 0 && y < innerHeight) {
@@ -113,8 +129,8 @@ export function bindPointerReorder(grid, { cardSelector, enabled, floatingPrevie
     current.timer = setTimeout(() => {
       if (card.parentElement !== grid || !enabled(card, origin)) { finish(); return; }
       current.start = [...grid.children].filter(item => item.dataset.id).map(item => item.dataset.id);
-      const { preview, bounds } = floatingPreview(card);
-      Object.assign(current, { preview, dx: x - bounds.left, dy: y - bounds.top });
+      const { preview, bounds, targetIndicator } = floatingPreview(card);
+      Object.assign(current, { preview, targetIndicator, dx: x - bounds.left, dy: y - bounds.top });
       grid.setPointerCapture(pointer);
       card.classList.add('dragging');
       grid.classList.add('is-dragging');
@@ -127,6 +143,9 @@ export function bindPointerReorder(grid, { cardSelector, enabled, floatingPrevie
       if (current.preview) schedule(current);
       else if (Math.hypot(current.x - x, current.y - y) > moveTolerance) finish();
     }, { signal });
+    window.addEventListener('scroll', () => {
+      if (current.preview && current.targetIndicator) schedule(current);
+    }, { signal, passive: true });
     window.addEventListener('pointerup', up => {
       if (up.pointerId !== pointer) return;
       if (current.preview) {

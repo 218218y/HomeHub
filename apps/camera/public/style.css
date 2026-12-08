@@ -205,7 +205,19 @@
 .camera-grid.is-dragging .tile-screen { pointer-events: none; }
 .camera-card.dragging { outline: 2px dashed var(--accent); outline-offset: -3px; }
 .camera-card.dragging .tile-screen { opacity: .2; }
-.camera-grid.is-dragging > .camera-card.reorder-target { outline: 3px solid var(--accent); outline-offset: -4px; }
+/* Destination feedback sits above the floating preview, even when a large
+   source completely overlaps a smaller target. No layout or pointer effects. */
+.camera-reorder-indicator {
+  position: fixed; z-index: 31; top: 0; left: 0; pointer-events: none;
+  border: 4px solid #ffdc9c; border-radius: 20px;
+  box-shadow: 0 0 0 2px #131a21, inset 0 0 0 2px #131a21;
+}
+.camera-reorder-indicator[hidden] { display: none; }
+.camera-reorder-indicator span {
+  position: absolute; top: 6px; left: 50%; transform: translateX(-50%);
+  padding: 4px 9px; border-radius: 7px; background: #131a21;
+  color: #ffdc9c; font-size: 12px; font-weight: 700; white-space: nowrap;
+}
 .camera-drag-preview {
   position: fixed; z-index: 30; top: 0; left: 0; overflow: hidden; pointer-events: none;
   border: 2px solid #eac391; border-radius: 20px; background: #1b2732;

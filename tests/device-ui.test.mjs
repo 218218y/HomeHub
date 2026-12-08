@@ -539,6 +539,31 @@ test('mixed-size Camera tiles pack, reorder and resize without recreating their 
   ` });
   const tile = id => page.locator(`[data-id="${id}"]`);
   const rect = id => tile(id).boundingBox();
+  const indicator = page.locator('.camera-reorder-indicator');
+  async function checkIndicator(id, covered = false) {
+    await indicator.waitFor({ state: 'visible' });
+    const target = await rect(id), marker = await indicator.boundingBox();
+    for (const key of ['x', 'y', 'width', 'height']) near(marker[key], target[key]);
+    assert.equal(await indicator.evaluate(el => getComputedStyle(el).pointerEvents), 'none');
+    assert.ok(await indicator.evaluate(el => Number(getComputedStyle(el).zIndex) >
+      Number(getComputedStyle(document.querySelector('.camera-drag-preview')).zIndex)));
+    assert.equal(await indicator.textContent(), 'יעד העברה');
+    if (covered) {
+      // Test the painted frame itself, not just the target class: a full-size
+      // floating source used to obscure the target's negative-offset outline.
+      const x = Math.round(target.x + target.width * .35), y = Math.ceil(target.y + 1);
+      const preview = await page.locator('.camera-drag-preview').boundingBox();
+      assert.ok(x > preview.x && x < preview.x + preview.width && y > preview.y && y < preview.y + preview.height);
+      const png = await page.screenshot({ clip: { x, y, width: 1, height: 1 } });
+      const pixel = await page.evaluate(async src => {
+        const image = new Image(); image.src = src; await image.decode();
+        const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
+        const ctx = canvas.getContext('2d'); ctx.drawImage(image, 0, 0, 1, 1);
+        return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+      }, 'data:image/png;base64,' + png.toString('base64'));
+      assert.deepEqual(pixel, [255, 220, 156, 255]);
+    }
+  }
   const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1, `${actual} should equal ${expected}`);
   const columns = count => page.waitForFunction(count => {
     const grid = document.querySelector('.camera-grid');
@@ -557,6 +582,7 @@ test('mixed-size Camera tiles pack, reorder and resize without recreating their 
   await page.mouse.move(b.x + b.width * .35, b.y + b.height * .35);
   await page.waitForFunction(() => document.querySelector('.reorder-target')?.dataset.id === 'b');
   assert.equal(await tile('b').getAttribute('class'), 'camera-card reorder-target');
+  await checkIndicator('b', true);
   assert.equal(await page.locator('.camera-card').nth(1).getAttribute('data-id'), 'b');
   await page.mouse.up();
   await page.waitForFunction(() => window.committed?.[1] === 'c');
@@ -587,14 +613,16 @@ test('mixed-size Camera tiles pack, reorder and resize without recreating their 
     await page.mouse.move(left.x + left.width + 6, left.y + left.height * .4);
     await page.mouse.up();
     await unchanged();
-    assert.equal(await page.locator('.reorder-target, .camera-drag-preview').count(), 0);
+    assert.equal(await page.locator('.reorder-target, .camera-drag-preview, .camera-reorder-indicator').count(), 0);
   }
   await startDrag('c');
   await page.mouse.move(big.x + big.width * .4, big.y + big.height * .4);
   await page.locator('[data-id=a].reorder-target').waitFor();
+  await checkIndicator('a');
   await unchanged();
   await page.keyboard.press('Escape');
   await page.mouse.up();
+  assert.equal(await indicator.count(), 0);
   await unchanged();
   // Grow a second tile; four smaller ones backfill the two enlarged tiles.
   await tile('c').evaluate(card => { card.dataset.size = 'large'; window.layout.update(); });
@@ -686,12 +714,14 @@ test('mixed-size Camera tiles pack, reorder and resize without recreating their 
     await startDrag(fromId);
     await page.mouse.move(target.x + target.width * .4, target.y + target.height * .4);
     await page.waitForFunction(id => document.querySelector('.reorder-target')?.dataset.id === id, toId);
+    await checkIndicator(toId, fromId === 'a');
     assert.deepEqual(await page.locator('.camera-card').evaluateAll(cards => cards.map(card => card.dataset.id)), ids);
     await page.mouse.up();
     const expected = ids.filter(id => id !== fromId);
     expected.splice(ids.indexOf(toId), 0, fromId);
     assert.deepEqual(await page.locator('.camera-card').evaluateAll(cards => cards.map(card => card.dataset.id)), expected);
     assert.equal(await page.evaluate(() => window.commitCount), count + 1);
+    assert.equal(await indicator.count(), 0);
   }
   assert.deepEqual(errors, []);
 });
