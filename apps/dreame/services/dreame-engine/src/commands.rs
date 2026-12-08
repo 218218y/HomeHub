@@ -915,7 +915,7 @@ async fn prepare(
     // current active map and fresh robot readiness before constructing it.
     if let GoTo { map_id, revision, point } = request {
         anyhow::ensure!(!after_cancel && point.iter().all(|n| n.is_finite() && n.abs() < 100_000.), "invalid destination");
-        let map = maps::read_target(robot, map_id.0, revision).await?;
+        let map = maps::read_navigation_target(robot, map_id.0, revision).await?;
         let p = Point::new(point[0].round(), point[1].round());
         anyhow::ensure!(!map.restrictions.no_go.iter().any(|rect| rect.contains(p)), "restricted destination");
         let command = control::go_to(&map, p)?;

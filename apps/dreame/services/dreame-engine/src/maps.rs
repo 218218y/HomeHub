@@ -23,6 +23,7 @@ pub struct Floor {
 
 pub struct Floors {
     pub active: Option<i64>,
+    pub navigation: Option<i64>,
     pub entries: Vec<Floor>,
     pub current: Option<Frame>,
 }
@@ -459,14 +460,33 @@ pub async fn refresh_live_frame(robot: &Robot) -> anyhow::Result<Frame> {
     live_frame(robot).await
 }
 
+// The raw saved catalog matters: a second undecodable floor must not turn
+// a multi-floor home into a single-floor home. Explicit IDs take precedence,
+// including unknown IDs (never silently replace them with a saved floor).
+fn navigation_floor_id(reported: Option<i64>, saved_current: Option<i64>,
+    saved_ids: &[i64], live_available: bool, temporary: bool) -> Option<i64> {
+    if temporary || (!live_available && saved_ids.len() != 1) { return None; }
+    let candidate = reported.or(saved_current).or_else(|| match saved_ids {
+        [only] => Some(*only),
+        _ => None,
+    })?;
+    saved_ids.contains(&candidate).then_some(candidate)
+}
+
+pub(super) fn temporary_map(frame: &Frame) -> bool {
+    frame.trailer.fsm.is_none() && matches!(frame.trailer.suw, Some(5 | 6))
+}
+
 pub async fn read_floors(robot: &Robot) -> anyhow::Result<Floors> {
     let (saved, live) = tokio::join!(robot.saved_maps(), live_frame(robot));
     let saved = saved?;
     let live = live.ok();
-    let mut active = live
-        .as_ref()
-        .and_then(|f| f.trailer.curid.as_ref().map(|id| id.value))
-        .or_else(|| saved.current_map().map(|map| map.map_id));
+    let reported = live.as_ref().and_then(|f| f.trailer.curid.as_ref().map(|id| id.value));
+    let saved_current = saved.current_map().map(|map| map.map_id);
+    let raw_ids: Vec<_> = saved.maps.iter().map(|map| map.map_id).collect();
+    let mut active = reported.or(saved_current);
+    let mut navigation = navigation_floor_id(reported, saved_current, &raw_ids, live.is_some(),
+        live.as_ref().is_some_and(temporary_map));
     let version = map_version(robot);
     let entries: Vec<_> = saved
         .maps
@@ -485,8 +505,12 @@ pub async fn read_floors(robot: &Robot) -> anyhow::Result<Floors> {
     if !entries.iter().any(|map| Some(map.id) == active) {
         active = None;
     }
+    if !entries.iter().any(|map| Some(map.id) == navigation) {
+        navigation = None;
+    }
     Ok(Floors {
         active,
+        navigation,
         entries,
         current: live,
     })
@@ -496,6 +520,28 @@ pub async fn read_floors(robot: &Robot) -> anyhow::Result<Floors> {
 pub async fn read_target(robot: &Robot, id: i64, revision: &str) -> anyhow::Result<Map> {
     let (mut map, live) = read_active(robot, id, revision).await?;
     attach_profiles(&mut map, &live);
+    Ok(map)
+}
+
+/// Point navigation uses saved world coordinates, not the live robot pose
+/// or room cleaning profiles. Re-read the complete catalog at dispatch, even
+/// if the UI already has the map. An unavailable live frame is not a reason
+/// to reject a uniquely identified saved map; contradictory IDs still reject.
+pub async fn read_navigation_target(robot: &Robot, id: i64, revision: &str) -> anyhow::Result<Map> {
+    let (saved, live) = tokio::join!(robot.saved_maps(),
+        tokio::time::timeout(std::time::Duration::from_secs(5), live_frame(robot)));
+    let saved = saved?;
+    let live = live.ok().and_then(Result::ok);
+    let raw_ids: Vec<_> = saved.maps.iter().map(|map| map.map_id).collect();
+    let reported = live.as_ref().and_then(|frame| frame.trailer.curid.as_ref().map(|v| v.value));
+    let active = navigation_floor_id(reported, saved.current_map().map(|map| map.map_id),
+        &raw_ids, live.is_some(), live.as_ref().is_some_and(temporary_map));
+    anyhow::ensure!(active == Some(id), "navigation map is not identified");
+    let entry = saved.by_id(id).ok_or_else(|| anyhow::anyhow!("map missing"))?;
+    let frame = Frame::decode(&entry.envelope, None, None)?;
+    let mut map = Map::from_frame(&frame, map_version(robot), true)?;
+    map.rotation = entry.angle;
+    anyhow::ensure!(map_revision(&map) == revision, "map changed");
     Ok(map)
 }
 
@@ -1081,6 +1127,21 @@ mod tests {
     use super::*;
     use dreame_map::Trailer;
     use dreame_map::header::{FrameType, Header, Pose};
+
+    #[test]
+    fn point_navigation_resolves_only_an_unambiguous_raw_catalog() {
+        assert_eq!(navigation_floor_id(None, None, &[5], true, false), Some(5));
+        assert_eq!(navigation_floor_id(None, None, &[5], false, false), Some(5));
+        assert_eq!(navigation_floor_id(None, Some(5), &[5, 6], false, false), None);
+        assert_eq!(navigation_floor_id(None, None, &[5, 6], true, false), None);
+        assert_eq!(navigation_floor_id(None, None, &[], true, false), None);
+        assert_eq!(navigation_floor_id(Some(6), None, &[5], true, false), None);
+        assert_eq!(navigation_floor_id(None, Some(6), &[5], true, false), None);
+        assert_eq!(navigation_floor_id(Some(6), Some(5), &[5, 6], true, false), Some(6));
+        assert_eq!(navigation_floor_id(None, Some(5), &[5, 6], true, false), Some(5));
+        assert_eq!(navigation_floor_id(None, None, &[5], true, true), None);
+        assert_eq!(navigation_floor_id(Some(5), Some(5), &[5], true, true), None);
+    }
 
     #[test]
     fn active_zone_coordinates_are_only_read_from_reported_areas() {

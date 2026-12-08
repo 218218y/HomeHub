@@ -246,16 +246,22 @@ pub(super) async fn run_worker(
                 if generation != floor_generation {
                     continue;
                 }
-                let changed_floor = active_id != floors.active;
+                // Track live pose against the resolved navigation floor even
+                // when the firmware omits curid. Keep activeMap explicit for
+                // cleaning, map editing and room settings.
+                let tracking_floor = floors.active.or(floors.navigation);
+                let changed_floor = active_id != tracking_floor;
                 if changed_floor {
                     tracker = maps::LiveMap::new(version);
                     last_frame = None;
                     pending_progress = None;
                     progress_tick.reset_immediately();
                 }
-                active_id = floors.active;
+                active_id = tracking_floor;
+                let confirmed = floors.active;
+                let navigation = floors.navigation;
                 let listing = maps::listing(&floors);
-                let applied = active_id.zip(floors.current).is_some_and(|(id, frame)| tracker.push(id, frame, true));
+                let applied = active_id.zip(floors.current).is_some_and(|(id, frame)| !maps::temporary_map(&frame) && tracker.push(id, frame, true));
                 if applied { last_frame = Some(Instant::now()); }
                 let current = active_id.and_then(|id| tracker.view(id));
                 let mut changed = HashMap::new();
@@ -275,16 +281,17 @@ pub(super) async fn run_worker(
                     live.geometry = changed;
                     live.snapshot["maps"] = json!(listing);
                     live.snapshot["freshness"]["geometryAt"] = json!(timestamp());
-                    let id = active_id.map(|n| n.to_string());
+                    let id = confirmed.map(|n| n.to_string());
                     if changed_floor || applied {
                         live.snapshot["live"] = json!(current);
                         live.snapshot["freshness"]["progressAt"] = if applied { json!(timestamp()) } else { Value::Null };
                     }
                     live.snapshot["activeMap"] = json!(id);
+                    live.snapshot["navigationMap"] = json!(navigation.map(|n| n.to_string()));
                 }) { break }
             }
             Some((floor, generation, frame)) = progress_receiver.recv() => {
-                if generation == job_generation && active_id == Some(floor) && tracker.push(floor, frame, true) {
+                if generation == job_generation && active_id == Some(floor) && !maps::temporary_map(&frame) && tracker.push(floor, frame, true) {
                     last_frame = Some(Instant::now());
                     app.update(epoch, |live| {
                         live.snapshot["live"] = json!(tracker.view(floor));
@@ -297,6 +304,12 @@ pub(super) async fn run_worker(
                     publish_status(app, epoch, &robot, &status, Instant::now(), Observation::Mqtt(&changed));
                 },
                 Some(Event::MapFrame(frame)) => {
+                    if frame.trailer.iscleanlog == Some(true) { continue; }
+                    if maps::temporary_map(&frame) {
+                        app.update(epoch, |live| { live.snapshot["navigationMap"] = Value::Null; });
+                        maps_tick.reset_immediately();
+                        continue;
+                    }
                     if active_id.is_some() && frame.trailer.curid.as_ref().is_some_and(|id| Some(id.value) != active_id)
                     {
                         active_id = None;
@@ -305,8 +318,10 @@ pub(super) async fn run_worker(
                         last_frame = None;
                         pending_map = None;
                         pending_progress = None;
+                        maps_tick.reset_immediately();
                         app.update(epoch, |live| {
                             live.snapshot["activeMap"] = Value::Null;
+                            live.snapshot["navigationMap"] = Value::Null;
                             live.snapshot["live"] = Value::Null;
                             live.snapshot["freshness"]["progressAt"] = Value::Null;
                         });

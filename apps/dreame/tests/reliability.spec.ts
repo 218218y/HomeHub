@@ -389,6 +389,12 @@ test('drive map selection distinguishes display fallback from a verified navigat
     expect(multiple.drive).toEqual(upper);
     expect(multiple.active).toBeUndefined();
   }
+  const singleAuthorized = selectMaps({ activeMap: null, navigationMap: 'main', maps: [main] }, '');
+  expect(singleAuthorized.active).toBeUndefined();
+  expect(driveTargetMap(singleAuthorized.navigation, geometry)).toEqual({ id: 'main', revision: 'v1' });
+  const explicitlyBlocked = selectMaps({ activeMap: 'main', navigationMap: null, maps: [main] }, '');
+  expect(driveTargetMap(explicitlyBlocked.navigation, geometry)).toBeUndefined();
+  expect(selectMaps({ activeMap: null, navigationMap: 'missing', maps: [main] }, '').navigation).toBeUndefined();
   const confirmed = selectMaps({ activeMap: 'main', maps: [main, upper] }, 'upper');
   expect(confirmed.dashboard).toEqual(upper);
   expect(confirmed.drive).toEqual(main);
@@ -505,10 +511,11 @@ test('driving preview keeps the last geometry of the same floor during revision 
   await expect(dialog.locator('.map-canvas')).toBeVisible();
 });
 
-for (const phase of ['idle', 'docked'] as const) {
-  test(`native point navigation from ${phase} selects on the active map and waits for explicit send and verified stop`, async ({ page }) => {
+for (const phase of ['idle', 'docked'] as const) for (const singleFloor of [false, true]) {
+  test(`native point navigation from ${phase} (${singleFloor ? 'single saved floor without live pose' : 'active floor'}) waits for explicit send and verified stop`, async ({ page }) => {
     const revision = 'fixture-map-revision';
-    await mockBridge(page, { phase, battery: 80, activeMap: 'main', maps: [{ id: 'main', name: 'Main floor', revision }] });
+    await mockBridge(page, { phase, battery: 80, activeMap: singleFloor ? null : 'main', navigationMap: 'main',
+      maps: [{ id: 'main', name: 'Main floor', revision }] });
     await page.route('**/api/v1/maps/main', route => route.fulfill({ json: { ...demoMaps.main, revision, noGo: [[125, 100, 175, 150]] } }));
     await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
     let pending = false;
@@ -528,6 +535,13 @@ for (const phase of ['idle', 'docked'] as const) {
     const dialog = page.getByRole('dialog', { name: 'Manual drive' });
     const tool = dialog.getByRole('button', { name: 'Go to point', exact: true });
     await expect(tool).toBeEnabled();
+    if (singleFloor) {
+      await expect(dialog.locator('.drive-position')).toContainText('Single saved floor identified');
+      await expect(dialog.locator('.robot-marker')).toHaveCount(0);
+    }
+    const dock = dialog.getByRole('button', { name: 'Return to charging dock', exact: true });
+    if (phase === 'idle') await expect(dock).toBeEnabled();
+    else await expect(dock).toBeDisabled();
     await tool.click();
     const room = dialog.locator('[data-room-shape="1"]');
     async function pick(x: number, y: number) {
@@ -553,12 +567,38 @@ for (const phase of ['idle', 'docked'] as const) {
     expect(Math.abs(commands[0].point![0] - 277)).toBeLessThanOrEqual(3);
     expect(Math.abs(commands[0].point![1] - 224)).toBeLessThanOrEqual(3);
     await expect(dialog.locator('.drive-target-status')).toContainText('arrival is not verified');
+    await expect(dock).toBeDisabled();
     await expect(dialog.getByRole('button', { name: 'Forward', exact: true })).toBeDisabled();
     await dialog.getByRole('button', { name: 'Stop', exact: true }).click();
     await expect.poll(() => commands.map(c => c.kind)).toEqual(['goTo', 'stop']);
     await expect(dialog.getByRole('button', { name: 'Forward', exact: true })).toBeEnabled();
   });
 }
+
+test('manual-drive home tool sends the existing dock command without a map and can stop a return', async ({ page }) => {
+  await mockBridge(page, { phase: 'idle', battery: 80, activeMap: null, navigationMap: null });
+  await page.route('**/api/v1/drive', route => {
+    expect(route.request().method()).toBe('GET');
+    return route.fulfill({ json: { available: true, goToAvailable: true, stopUncertain: false } });
+  });
+  const commands: string[] = [];
+  await page.route('**/api/v1/commands', route => {
+    const body = route.request().postDataJSON();
+    commands.push(body.command.kind);
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+  const home = dialog.getByRole('button', { name: 'Return to charging dock', exact: true });
+  await expect(dialog.getByRole('button', { name: 'Go to point', exact: true })).toBeDisabled();
+  await expect(home).toBeEnabled();
+  await home.click();
+  await expect.poll(() => commands).toEqual(['dock']);
+  await expect(dialog.locator('.drive-target-status')).toContainText('Return to dock command acknowledged');
+  await dialog.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect.poll(() => commands).toEqual(['dock', 'stop']);
+});
 
 test('the new driving console follows the selected palette, including held and stop controls', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });

@@ -157,14 +157,14 @@ export function App() {
   const mapResource = useLiveMap(demo || shortcut ? undefined : deviceId, mapId, revision, loadScheduleFloor);
   const map = demo ? demoGeometry[mapId] : mapResource.map;
   const mapCurrent = demo || mapResource.current;
-  // Prefer the confirmed active floor. Until it is known, reuse the dashboard's
-  // saved map for observation, without authorizing navigation or a live position.
+  // Point navigation uses the floor resolved by the bridge (including an
+  // unambiguous single-floor catalog), independently of room-edit authority.
   const driveMapId = selectedMaps.drive?.id ?? '';
   const driveRevision = selectedMaps.drive?.revision ?? '';
   const driveMapResource = useLiveMap(!demo && !shortcut && driveMapId !== mapId ? deviceId : undefined, driveMapId, driveRevision, loadScheduleFloor);
   const driveGeometry = driveMapId === mapId ? mapResource : driveMapResource;
-  const driveLive = selectedMaps.active && driveGeometry.current && snapshot.live?.id === driveMapId ? snapshot.live : undefined;
-  const driveTarget = driveTargetMap(selectedMaps.active, driveGeometry);
+  const driveLive = selectedMaps.navigation && driveGeometry.current && snapshot.live?.id === driveMapId ? snapshot.live : undefined;
+  const driveTarget = driveTargetMap(selectedMaps.navigation, driveGeometry);
 
   const live = mapCurrent && snapshot.live?.id === mapId ? snapshot.live : undefined;
   const geometryTime = snapshot.freshness?.geometryAt;
@@ -545,6 +545,7 @@ export function App() {
     targetMap={driveTarget}
     canNavigate={!disabled && inactive && (snapshot.battery ?? 0) >= 20 && !mapIsStale}
     canStopNavigation={canStop} navigate={target => command({ kind: 'goTo', ...target })} stopNavigation={() => command({ kind: 'stop' })}
+    canDock={!disabled && !active && phase === 'idle'} returningToDock={phase === 'returning'} atDock={phase === 'docked'} dock={() => command({ kind: 'dock' })}
     map={({ headerAction, targetSelection }) => <>
       <MapView headerAction={headerAction} driveTarget={targetSelection} map={driveGeometry.map} live={driveLive} deviceId={deviceId} demo={false} scope="all" rooms={[]}
         toggleRoom={() => {}} setZone={() => {}} maps={[]} mapId={driveMapId} setMapId={() => {}} t={t}
@@ -557,7 +558,8 @@ export function App() {
           : driveLive?.robot ? (lang === 'he' ? 'מיקום שדווח ללא זמן עדכון' : 'Reported position · update time unknown')
           : lang === 'he' ? 'טרם התקבל מיקום עדכני של השואב' : 'No reported robot position yet'}
         {!drivePositionFresh && drivePositionTime != null && <span>{lang === 'he' ? ' · ייתכן שהמיקום השתנה' : ' · Position may have changed'}</span>}
-        {driveGeometry.map && !selectedMaps.active && <span role="status"><bdi>{driveGeometry.map.name}</bdi> · {t('driveMapUnconfirmed')}</span>}
+        {driveGeometry.map && !selectedMaps.navigation && <span role="status"><bdi>{driveGeometry.map.name}</bdi> · {t('driveMapUnconfirmed')}</span>}
+        {driveGeometry.map && selectedMaps.navigation && !selectedMaps.active && <span role="status"><bdi>{driveGeometry.map.name}</bdi> · {t('driveSingleMap')}</span>}
         {driveGeometry.map && !driveGeometry.current && <span role="status">{t('mapStale')}</span>}
         {driveGeometry.map && driveGeometry.error && <button type="button" className="text-button" onClick={driveGeometry.retry}>{t('retry')}</button>}
       </div>
