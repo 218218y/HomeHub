@@ -134,11 +134,12 @@ export function ManualDrive({ device, csrf, online, lang, map, host }: {
     };
   }, [stop]);
   useEffect(() => { if (!online) stop(); }, [online, stop]);
+  // Modal owns initial pad focus on every mount, including StrictMode replay.
+  // This effect only restores the launcher when manual drive is closed.
   useEffect(() => {
-    if (open && confirmation === null) pad.current?.focus();
     if (!open && wasOpen.current) launcher.current?.focus({ preventScroll: true });
     wasOpen.current = open;
-  }, [open, confirmation]);
+  }, [open]);
   useEffect(() => {
     if (!host) { stop(); setOpen(false); setConfirmation(null); }
   }, [host, stop]);
@@ -240,7 +241,7 @@ export function ManualDrive({ device, csrf, online, lang, map, host }: {
           disabled={!confirmation || !online}>{messages.confirmCheck}</button>
       </div>
     </Modal>}
-    {open && confirmation === null && <Modal title={messages.title} closeLabel={messages.close} close={close} className="drive-modal">
+    {open && confirmation === null && <Modal title={messages.title} closeLabel={messages.close} close={close} className="drive-modal" initialFocusRef={pad}>
       <div className="drive-map">{map}</div>
       <div className="drive-console">
         <div className="drive-console-copy">

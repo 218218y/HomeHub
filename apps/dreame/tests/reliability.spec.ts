@@ -48,7 +48,7 @@ test('manual drive starts on a held key only and terminates when the document lo
   await page.getByRole('button', { name: 'Manual drive' }).click();
   const dialog = page.getByRole('dialog', { name: 'Manual drive' });
   expect(commands).toEqual([]);
-  await dialog.locator('.manual-drive-pad').focus();
+  await expect(dialog.getByRole('group', { name: 'Manual drive' })).toBeFocused();
   await page.keyboard.down('ArrowLeft');
   await expect.poll(() => commands.includes('hold')).toBe(true);
   await page.evaluate(() => window.dispatchEvent(new Event('blur')));
@@ -63,6 +63,37 @@ test('manual drive starts on a held key only and terminates when the document lo
   await page.getByRole('button', { name: 'Manual drive' }).click();
   await expect(dialog.getByRole('button', { name: 'Turn left' })).toBeDisabled();
   expect(commands.filter(action => action === 'arm')).toHaveLength(1);
+});
+
+test('manual drive owns initial focus on every opening, without issuing a motion command', async ({ page }) => {
+  await mockBridge(page, { phase: 'idle' });
+  const actions: string[] = [];
+  await page.route('**/api/v1/drive', route => {
+    if (route.request().method() === 'GET') {
+      return route.fulfill({ json: { available: true, reverseAvailable: true, stopUncertain: false } });
+    }
+    actions.push(route.request().postDataJSON().action);
+    return route.fulfill({ json: { accepted: true } });
+  });
+  await page.goto('/');
+  const launcher = page.getByRole('button', { name: 'Manual drive', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+  const pad = dialog.getByRole('group', { name: 'Manual drive' });
+  for (const section of ['dashboard', 'settings']) {
+    if (section === 'settings') await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await launcher.click();
+    await expect(pad).toBeFocused();
+    await expect(dialog.locator('.drive-status')).toHaveText('Ready');
+    // A user may deliberately leave the pad; an arrow outside it must not drive.
+    const close = dialog.getByRole('button', { name: 'Close', exact: true });
+    await close.focus();
+    await page.keyboard.press('ArrowUp');
+    await expect(close).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(launcher).toBeFocused();
+    expect(actions).toEqual([]);
+  }
 });
 
 test('qualified reverse uses the down arrow and the pointer, then sends stop on release', async ({ page }) => {
@@ -108,6 +139,7 @@ test('reverse is disabled by default and never sends a turn-around command', asy
   await page.goto('/');
   await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+  await expect(dialog.getByRole('group', { name: 'Manual drive' })).toBeFocused();
   await expect(dialog.getByRole('button', { name: 'Reverse' })).toBeDisabled();
   await page.keyboard.down('ArrowDown');
   await page.keyboard.up('ArrowDown');
@@ -316,7 +348,7 @@ test('the new driving console follows the selected palette, including held and s
       await expect(dialog.locator('.drive-console')).toHaveCSS('background-color', dark ? 'rgb(25, 39, 35)' : 'rgb(251, 252, 250)');
       await expect(forward).toHaveCSS('background-color', dark ? 'rgb(29, 44, 39)' : 'rgb(255, 255, 255)');
       await expect(stop).toHaveCSS('background-color', dark ? 'rgb(72, 44, 42)' : 'rgb(250, 240, 237)');
-      await dialog.locator('.manual-drive-pad').focus();
+      await expect(dialog.getByRole('group', { name: 'Manual drive' })).toBeFocused();
       await page.keyboard.down('ArrowUp');
       try {
         await expect(forward).toHaveAttribute('data-held', 'true');
