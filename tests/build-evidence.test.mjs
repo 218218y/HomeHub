@@ -318,24 +318,45 @@ test('npm build cache rejects changed package bytes, locks and missing native de
 test('Windows Cargo cache namespaces are stable, isolated by toolchain and reject junctions', {
   skip: process.platform !== 'win32', timeout: 30000,
 }, async t => {
-  const directory = await testWorkspace(t, 'cargo-cache');
+  // Exercise Unicode paths even on an English-only Windows CI account.
+  const scratch = await testWorkspace(t, 'cargo-cache');
+  const directory = join(scratch, 'מטמון Cargo');
+  await mkdir(directory);
   const helper = fileURLToPath(new URL('../scripts/Build-Cache.ps1', import.meta.url));
   const script = join(directory, 'probe.ps1');
   await writeFile(script, [
     'param([string]$Helper, [string]$Workspace, [string]$Identity)',
     '$ErrorActionPreference = "Stop"',
     '. $Helper',
-    'Get-HomeHubDreameCargoCache $Workspace $Identity',
+    '$originalEncoding = [Console]::OutputEncoding',
+    'try {',
+    '    [Console]::OutputEncoding = [Text.Encoding]::GetEncoding(437)',
+    '    $cache = Get-HomeHubDreameCargoCache $Workspace $Identity',
+    '    if (!(Test-Path -LiteralPath $cache -PathType Container)) { throw "Cargo cache was not created." }',
+    // Windows PowerShell 5.1 can encode stdout using a legacy console code page.
+    // Transfer the exact .NET path as UTF-8 bytes inside an ASCII-only envelope.
+    '    [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($cache))',
+    '} finally { [Console]::OutputEncoding = $originalEncoding }',
   ].join('\n'));
   const run = promisify(execFile);
-  const cache = async identity => (await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-    '-File', script, '-Helper', helper, '-Workspace', directory, '-Identity', identity], { windowsHide: true })).stdout.trim();
+  const cache = async identity => {
+    const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-File', script, '-Helper', helper, '-Workspace', directory, '-Identity', identity], { windowsHide: true });
+    const encoded = stdout.trim();
+    const bytes = Buffer.from(encoded, 'base64');
+    assert.equal(bytes.toString('base64'), encoded, 'Cargo cache probe must return one base64 path');
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  };
+  const fs = await import('node:fs/promises');
   const first = await cache('toolchain A');
   assert.equal(await cache('toolchain A'), first);
   const second = await cache('toolchain B');
   assert.notEqual(first, second);
-  assert.equal(join(first, '..', '..', '..', '..'), join(directory, 'artifacts'));
-  const fs = await import('node:fs/promises');
+  for (const path of [first, second]) {
+    assert.equal(join(path, '..', '..', '..', '..'), join(directory, 'artifacts'));
+    assert.equal(await fs.realpath(path), path);
+    assert.ok((await fs.lstat(path)).isDirectory());
+  }
   await fs.rm(first, { recursive: true });
   const outside = join(directory, 'other');
   await mkdir(outside);
