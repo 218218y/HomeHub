@@ -25,6 +25,7 @@ import { CleaningLevels } from './CleaningLevels';
 import { Schedules } from './Schedules';
 import { ObstaclePhotos } from './ObstaclePhotos';
 import { useLiveMap } from './useLiveMap';
+import { selectMaps, driveTargetMap } from './mapSelection';
 import { ApiError, isReceipt, isSnapshot, mount, prefix, read, readReceipt } from './api';
 import { CommandJournal } from './CommandJournal';
 import { CameraDiagnostics } from './CameraDiagnostics';
@@ -144,8 +145,9 @@ export function App() {
     unreadable: 'vaultUnreadable', invalid: 'vaultInvalid',
     undecryptable: 'vaultUndecryptable', cleanupPending: 'vaultCleanupPending',
   } as const)[realState.vaultIssue];
-  const mapId = snapshot.maps.some(map => map.id === floor) ? floor : snapshot.activeMap ?? snapshot.maps[0]?.id ?? '';
-  const revision = snapshot.maps.find(map => map.id === mapId)?.revision ?? '';
+  const selectedMaps = selectMaps(snapshot, floor);
+  const mapId = selectedMaps.dashboard?.id ?? '';
+  const revision = selectedMaps.dashboard?.revision ?? '';
   const deviceId = snapshot.device?.id;
   // An asynchronous stop result must never change another robot's draft.
   useLayoutEffect(() => {
@@ -155,12 +157,14 @@ export function App() {
   const mapResource = useLiveMap(demo || shortcut ? undefined : deviceId, mapId, revision, loadScheduleFloor);
   const map = demo ? demoGeometry[mapId] : mapResource.map;
   const mapCurrent = demo || mapResource.current;
-  // The driving preview always follows the active floor, not the user's selected floor.
-  const driveMapId = snapshot.activeMap ?? '';
-  const driveRevision = snapshot.maps.find(entry => entry.id === driveMapId)?.revision ?? '';
+  // Prefer the confirmed active floor. Until it is known, reuse the dashboard's
+  // saved map for observation, without authorizing navigation or a live position.
+  const driveMapId = selectedMaps.drive?.id ?? '';
+  const driveRevision = selectedMaps.drive?.revision ?? '';
   const driveMapResource = useLiveMap(!demo && !shortcut && driveMapId !== mapId ? deviceId : undefined, driveMapId, driveRevision, loadScheduleFloor);
   const driveGeometry = driveMapId === mapId ? mapResource : driveMapResource;
-  const driveLive = driveGeometry.current && snapshot.live?.id === driveMapId ? snapshot.live : undefined;
+  const driveLive = selectedMaps.active && driveGeometry.current && snapshot.live?.id === driveMapId ? snapshot.live : undefined;
+  const driveTarget = driveTargetMap(selectedMaps.active, driveGeometry);
 
   const live = mapCurrent && snapshot.live?.id === mapId ? snapshot.live : undefined;
   const geometryTime = snapshot.freshness?.geometryAt;
@@ -170,7 +174,7 @@ export function App() {
   const mapIsStale = !demo && (snapshot.connection === 'stale' || streamLost || !available ||
     (geometryTime !== undefined && clock - geometryTime > 240_000) ||
     (Boolean(snapshot.cleaningJob) && (progressTime == null || clock - progressTime > 90_000)));
-  const onActiveMap = snapshot.activeMap === mapId;
+  const onActiveMap = !!selectedMaps.active && selectedMaps.active.id === mapId;
   const canControl = !authBusy && (demo || (available && !streamLost)) && snapshot.connection === 'online';
   const canStop = !authBusy && (demo || (available && Boolean(csrf && deviceId)))
     && (snapshot.connection === 'online' || snapshot.connection === 'stale');
@@ -354,7 +358,7 @@ export function App() {
     if (!window.confirm(t('logoutPrompt'))) return;
     try {
       const result = await read<{ vaultIssue?: unknown }>('/logout', 'POST', {}, csrf);
-      setDevices([]); setRealState(emptySnapshot); mapResource.clear(); changeMode(true);
+      setDevices([]); setRealState(emptySnapshot); mapResource.clear(); driveMapResource.clear(); changeMode(true);
       if (result.vaultIssue === 'cleanupPending') setNotice('vaultCleanupPending');
     } catch { setNotice('unavailable'); }
   }
@@ -538,11 +542,11 @@ export function App() {
   const drivePositionFresh = drivePositionTime != null && clock - drivePositionTime <= 10_000 && connection === 'online';
   const driveControl = !demo && deviceId && csrf && <ManualDrive key={deviceId} device={deviceId} csrf={csrf}
     online={connection === 'online' && !streamLost} lang={lang} host={driveHost}
-    targetMap={driveGeometry.current && driveMapId && driveRevision ? { id: driveMapId, revision: driveRevision } : undefined}
+    targetMap={driveTarget}
     canNavigate={!disabled && inactive && (snapshot.battery ?? 0) >= 20 && !mapIsStale}
     canStopNavigation={canStop} navigate={target => command({ kind: 'goTo', ...target })} stopNavigation={() => command({ kind: 'stop' })}
     map={({ headerAction, targetSelection }) => <>
-      <MapView headerAction={headerAction} driveTarget={targetSelection} map={driveGeometry.current ? driveGeometry.map : undefined} live={driveLive} deviceId={deviceId} demo={false} scope="all" rooms={[]}
+      <MapView headerAction={headerAction} driveTarget={targetSelection} map={driveGeometry.map} live={driveLive} deviceId={deviceId} demo={false} scope="all" rooms={[]}
         toggleRoom={() => {}} setZone={() => {}} maps={[]} mapId={driveMapId} setMapId={() => {}} t={t}
         readOnly drivePreview canEdit={false} canSave={false} saveEdit={async () => undefined}
         mapState={driveGeometry.error ? 'failed' : driveMapId && !driveGeometry.current ? 'loading' : undefined}
@@ -553,6 +557,9 @@ export function App() {
           : driveLive?.robot ? (lang === 'he' ? 'מיקום שדווח ללא זמן עדכון' : 'Reported position · update time unknown')
           : lang === 'he' ? 'טרם התקבל מיקום עדכני של השואב' : 'No reported robot position yet'}
         {!drivePositionFresh && drivePositionTime != null && <span>{lang === 'he' ? ' · ייתכן שהמיקום השתנה' : ' · Position may have changed'}</span>}
+        {driveGeometry.map && !selectedMaps.active && <span role="status"><bdi>{driveGeometry.map.name}</bdi> · {t('driveMapUnconfirmed')}</span>}
+        {driveGeometry.map && !driveGeometry.current && <span role="status">{t('mapStale')}</span>}
+        {driveGeometry.map && driveGeometry.error && <button type="button" className="text-button" onClick={driveGeometry.retry}>{t('retry')}</button>}
       </div>
     </>}/>;
 

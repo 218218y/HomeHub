@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test';
 import { emptySnapshot } from '../packages/api-contracts';
 import type { Snapshot } from '../packages/api-contracts';
 import { demoMaps } from '../apps/web/src/demo';
+import { selectMaps, driveTargetMap } from '../apps/web/src/mapSelection';
 
 const device = { id: 'test-robot', name: 'Test robot', model: 'L20', firmware: 'test' };
 
@@ -10,7 +11,12 @@ async function mockBridge(page: Page, snapshot: Partial<Snapshot> = {}) {
   await page.addInitScript(() => {
     localStorage.setItem('dreame.mode', 'live');
     localStorage.setItem('dreame.lang', 'en');
-    window.EventSource = class { close() {} } as unknown as typeof EventSource;
+    window.EventSource = class {
+      onmessage?: (event: MessageEvent) => void;
+      forward = (event: Event) => this.onmessage?.(event as MessageEvent);
+      constructor() { window.addEventListener('mock-drive-snapshot', this.forward); }
+      close() { window.removeEventListener('mock-drive-snapshot', this.forward); }
+    } as unknown as typeof EventSource;
   });
   await page.route('**/api/v1/session', route => route.fulfill({ json: {
     csrf: 'test', devices: [device], snapshot: { ...emptySnapshot, connection: 'online', phase: 'docked', device, ...snapshot },
@@ -369,6 +375,134 @@ test('driving map uses the active floor and shows reported position above the co
       await expect(root).toHaveCSS('scrollbar-gutter', 'stable');
     });
   }
+});
+
+test('drive map selection distinguishes display fallback from a verified navigation identity', () => {
+  const main = { id: 'main', name: 'Main floor', revision: 'v1' };
+  const upper = { id: 'upper', name: 'Upper floor', revision: 'v2' };
+  const geometry = { map: { ...demoMaps.main, revision: 'v1' }, current: true };
+  for (const activeMap of [null, undefined, '', 'missing']) {
+    const single = selectMaps({ activeMap, maps: [main] }, '');
+    expect(single.drive).toEqual(main);
+    expect(driveTargetMap(single.active, geometry)).toBeUndefined();
+    const multiple = selectMaps({ activeMap, maps: [main, upper] }, 'upper');
+    expect(multiple.drive).toEqual(upper);
+    expect(multiple.active).toBeUndefined();
+  }
+  const confirmed = selectMaps({ activeMap: 'main', maps: [main, upper] }, 'upper');
+  expect(confirmed.dashboard).toEqual(upper);
+  expect(confirmed.drive).toEqual(main);
+  expect(driveTargetMap(confirmed.active, geometry)).toEqual({ id: 'main', revision: 'v1' });
+  expect(driveTargetMap(confirmed.active, { ...geometry, current: false })).toBeUndefined();
+  expect(driveTargetMap(confirmed.active, { ...geometry, map: { ...geometry.map, revision: 'old' } })).toBeUndefined();
+  expect(driveTargetMap(confirmed.active, { ...geometry, map: { ...geometry.map, id: 'upper' } })).toBeUndefined();
+  expect(driveTargetMap({ ...main, revision: undefined }, geometry)).toBeUndefined();
+  expect(selectMaps({ activeMap: 'missing', maps: [] }, '').drive).toBeUndefined();
+});
+
+test('driving map reuses the loaded saved floor while active floor is unknown, then enables navigation when confirmed', async ({ page }) => {
+  const revision = 'map-v1';
+  const snapshot: Snapshot = { ...emptySnapshot, device, connection: 'online', phase: 'idle', battery: 80,
+    activeMap: null, maps: [{ id: 'main', name: 'Main floor', revision }, { id: 'upper', name: 'Upper floor', revision }] };
+  await mockBridge(page, snapshot);
+  const mapReads: string[] = [];
+  await page.route('**/api/v1/maps/*', route => {
+    const id = route.request().url().split('/').at(-1)!;
+    mapReads.push(id);
+    return route.fulfill({ json: { ...demoMaps[id], revision } });
+  });
+  await page.route('**/api/v1/devices/test-robot/maps/*/view', route => route.fulfill({ json: null }));
+  await page.route('**/api/v1/drive', route => {
+    expect(route.request().method()).toBe('GET');
+    return route.fulfill({ json: { available: true, reverseAvailable: true, goToAvailable: true, stopUncertain: false } });
+  });
+  const commands: unknown[] = [];
+  await page.route('**/api/v1/commands', route => {
+    commands.push(route.request().postDataJSON());
+    return route.fulfill({ status: 409 });
+  });
+  const publish = (next: Partial<Snapshot>) => page.evaluate(value => {
+    window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(value) }));
+  }, { ...snapshot, ...next });
+  await page.goto('/');
+  const dashboard = page.locator('.dashboard > .map-card');
+  await expect(dashboard.locator('.map-canvas')).toBeVisible();
+  await dashboard.getByRole('combobox').selectOption('upper');
+  await expect(dashboard.locator('[data-room-shape="4"]')).toBeVisible();
+  await expect(dashboard.locator('[data-room-shape="1"]')).toHaveCount(0);
+  const readsBeforeOpening = [...mapReads];
+  await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+  const target = dialog.getByRole('button', { name: 'Go to point', exact: true });
+  await expect(dialog.locator('.map-canvas')).toBeVisible();
+  await expect(dialog.locator('[data-room-shape="4"]')).toBeVisible();
+  await expect(dialog.locator('[data-room-shape="1"]')).toHaveCount(0);
+  await expect(dialog.locator('.drive-position')).toContainText('active floor not confirmed');
+  await expect(dialog.locator('.robot-marker')).toHaveCount(0);
+  await expect(target).toBeDisabled();
+  expect(mapReads).toEqual(readsBeforeOpening);
+
+  // An unrecognized ID is not evidence that a different floor is active.
+  await publish({ activeMap: 'unknown-floor' });
+  await expect(dialog.locator('.drive-position')).toContainText('active floor not confirmed');
+  await expect(dialog.locator('[data-room-shape="4"]')).toBeVisible();
+  await expect(target).toBeDisabled();
+  expect(mapReads).toEqual(readsBeforeOpening);
+
+  // Once the engine identifies the active floor, use that floor rather than
+  // the manually selected dashboard floor, without reopening the dialog.
+  await publish({ activeMap: 'main', live: { id: 'main', robot: { x: 378, y: 115, angle: 90 }, activeRooms: [] } });
+  await expect(dialog.locator('[data-room-shape="1"]')).toBeVisible();
+  await expect(dialog.locator('.robot-marker')).toBeVisible();
+  await expect(dialog.locator('.drive-position')).not.toContainText('active floor not confirmed');
+  await expect(target).toBeEnabled();
+  await target.click();
+  await expect(dialog.locator('.map-stage')).toHaveAttribute('data-picking', 'true');
+
+  // Losing active-floor identity during selection immediately removes that
+  // authority and the position overlay, but the preview remains available.
+  await publish({ activeMap: undefined });
+  await expect(target).toBeDisabled();
+  await expect(dialog.locator('.map-stage')).not.toHaveAttribute('data-picking', 'true');
+  await expect(dialog.locator('.map-canvas')).toBeVisible();
+  await expect(dialog.locator('[data-room-shape="1"]')).toHaveCount(0);
+  await expect(dialog.locator('.robot-marker')).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Send to point' })).toHaveCount(0);
+  expect(commands).toEqual([]);
+});
+
+test('driving preview keeps the last geometry of the same floor during revision failure without authorizing a destination', async ({ page }) => {
+  const snapshot: Snapshot = { ...emptySnapshot, device, connection: 'online', phase: 'idle', battery: 80,
+    activeMap: 'main', maps: [{ id: 'main', name: 'Main floor', revision: 'v1' }] };
+  await mockBridge(page, snapshot);
+  let revision = 'v1';
+  let fail = false;
+  await page.route('**/api/v1/maps/main', route => fail ? route.fulfill({ status: 503 })
+    : route.fulfill({ json: { ...demoMaps.main, revision } }));
+  await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
+  await page.route('**/api/v1/drive', route => {
+    expect(route.request().method()).toBe('GET');
+    return route.fulfill({ json: { available: true, goToAvailable: true, stopUncertain: false } });
+  });
+  await page.goto('/');
+  await expect(page.locator('.dashboard .map-canvas')).toBeVisible();
+  await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+  const target = dialog.getByRole('button', { name: 'Go to point', exact: true });
+  await expect(target).toBeEnabled();
+  fail = true;
+  await page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(value) })),
+    { ...snapshot, maps: [{ id: 'main', name: 'Main floor', revision: 'v2' }] });
+  await expect(dialog.locator('.map-canvas')).toBeVisible();
+  await expect(dialog.locator('.drive-position')).toContainText('Last saved map');
+  await expect(target).toBeDisabled();
+  const retry = dialog.locator('.drive-position').getByRole('button');
+  await expect(retry).toBeVisible();
+  revision = 'v2'; fail = false;
+  await retry.click();
+  await expect(target).toBeEnabled();
+  await expect(dialog.locator('.drive-position')).not.toContainText('Last saved map');
+  await expect(dialog.locator('.map-canvas')).toBeVisible();
 });
 
 for (const phase of ['idle', 'docked'] as const) {

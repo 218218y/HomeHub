@@ -71,7 +71,7 @@ export type Snapshot = {
   mode?: Mode; modes: Mode[]; suction?: Level; suctionLevels: Level[];
   cleanGenius?: { level: GeniusLevel; mode?: GeniusMode | null } | null;
   water?: Water | null; waterLevels?: Water[]; wetness?: number | null; route?: Route; routes: Route[];
-  maps: { id: string; name: string; revision?: string }[]; activeMap?: string; live?: MapLive;
+  maps: { id: string; name: string; revision?: string }[]; activeMap?: string | null; live?: MapLive;
   station: StationAction[]; stationAfterCancel?: StationAction[];
   workActive?: boolean; canCancel?: boolean; cleaningJob?: boolean; cleaningScope?: CleaningScope | null;
   stationStatus?: string; supplies?: { name: string; state: string }[];
