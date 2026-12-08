@@ -32,6 +32,15 @@ test('release test evidence rejects skipped required tests, incorrect counts and
   assert.throws(() => validateTestReport({ ...report, counts: { ...report.counts, todo: 1 } }, 'setup'), /results/);
 });
 
+test('camera release evidence requires the real HEVC decoder test even when all reported tests pass', async () => {
+  const report = await cameraReport();
+  validateTestReport(report, 'camera');
+  const passed = report.passed.filter(([file]) => file !== 'apps/camera/tests/quality-decode.test.mjs');
+  assert.equal(passed.length, report.passed.length - 1);
+  assert.throws(() => validateTestReport({ ...report, passed,
+    counts: { ...report.counts, tests: passed.length, passed: passed.length } }, 'camera'), /Required camera test missing.*quality-decode/);
+});
+
 test('component evidence requires a matching runtime and the report sealed in the manifest', async t => {
   const directory = await testWorkspace(t, 'component-evidence');
   const path = join(directory, 'test-results.json');

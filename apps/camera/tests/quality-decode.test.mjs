@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { takeQualityCapture, decodeQualityCapture } from './quality-decode.mjs';
 import { qualityPlan } from './measure-quality.mjs';
 
@@ -23,13 +23,16 @@ test('empty HEVC capture and unavailable decoder have explicit non-success statu
   assert.equal((await decodeQualityCapture('homehub-nonexistent-ffmpeg-executable', { bytes: Buffer.from([1]), frames: 1, truncated: false })).status, 'decoder-unavailable');
 });
 
-const ffmpeg = process.env.HOMEHUB_TEST_FFMPEG;
-test('real FFmpeg decodes synthetic HEVC and rejects invalid input', { skip: !ffmpeg }, async () => {
-  const generated = spawnSync(ffmpeg, ['-hide_banner','-loglevel','error','-f','lavfi','-i','color=size=64x64:rate=10:color=black',
-    '-frames:v','10','-c:v','libx265','-x265-params','pools=1:frame-threads=1:log-level=error','-f','hevc','pipe:1'], { maxBuffer: 1024*1024, timeout: 15000 });
-  assert.equal(generated.status, 0, 'could not generate synthetic HEVC fixture');
-  const decoded = await decodeQualityCapture(ffmpeg, { bytes: generated.stdout, frames: 10, truncated: false });
-  assert.equal(decoded.status, 'decoded', JSON.stringify(decoded));
+// The release build supplies the verified decoder. Standalone development
+// tests can use FFmpeg on PATH or specify an explicit executable. Neither
+// path may silently skip the mandatory decode regression.
+const ffmpeg = process.env.HOMEHUB_TEST_FFMPEG || 'ffmpeg';
+test('real FFmpeg decodes synthetic HEVC and rejects invalid input', async () => {
+  // Ten black 64x64 frames at 10 fps, generated with libx265. Keep a fixed
+  // input so decoder regression tests do not depend on an HEVC encoder.
+  const bytes = await readFile(new URL('./fixtures/quality-synthetic.hevc', import.meta.url));
+  const decoded = await decodeQualityCapture(ffmpeg, { bytes, frames: 10, truncated: false });
+  assert.equal(decoded.status, 'decoded', `FFmpeg decode regression: ${JSON.stringify(decoded)}. Supply HOMEHUB_TEST_FFMPEG or install FFmpeg on PATH.`);
   assert.equal(decoded.decodedFrames, 10);
   assert.equal((await decodeQualityCapture(ffmpeg, { bytes: Buffer.from('invalid hevc'), frames: 1, truncated: false })).status, 'decode-failed');
 });

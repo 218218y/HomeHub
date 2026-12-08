@@ -36,6 +36,7 @@ function CompareSource([string]$Revision) {
         '^scripts/(Build-Dependencies\.ps1|dev/dependencies\.mjs)$' {
             foreach ($id in $order) { $null = $selected.Add($id) }
         }
+        '^scripts/(Provision-FFprobe|Test-Evidence)\.ps1$' { $null = $selected.Add('camera') }
         '^scripts/Build-Cache\.ps1$' { $null = $selected.Add('dreame') }
         '^scripts/render-web\.mjs$' { $null = $selected.Add('hub'); $null = $selected.Add('camera') }
         '^(shared/(ui|node)/|config/apps\.json$|shared/licenses/(go2rtc|XiaomiViewer)-)' { $null = $selected.Add('camera') }

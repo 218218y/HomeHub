@@ -54,3 +54,14 @@ node apps/camera/tests/measure-quality.mjs --runtime "$PWD\artifacts\quality-lab
 ```
 
 האפשרות אינה מופעלת כברירת מחדל. ה־worker שומר בזיכרון תחילית H.265 מפריים מפתח בלבד, עד 8 MiB או 240 יחידות גישה שלמות, ומעביר אותה לצינור מקומי של FFmpeg לאחר סיום המדידה. אין שמירה לקובץ, אין שמע, אין הפצה ואין הדפסת המדיה בדוח. שדה `decode` מדווח מספר יחידות שנלכדו, בתים, האם הדגימה קוצרה, מספר פריימים שפוענחו ותוצאה. `decoded` דורש סיום תקין עם לפחות פריים אחד וללא הודעת שגיאה; `decode-failed`, `no-hevc`, `decoder-unavailable`, `timeout` ו־`output-limit` אינם הצלחה. דוח התעבורה נותר נפרד; `decodedObservations` מונה רק תצפיות שהושלמו וגם פוענחו. קוד יציאה 2 מציין תצפית/פענוח חסרים כאשר האפשרות נדרשה. תוצאה חיובית מאמתת רק את התחילית שנדגמה, לא את איכות התמונה לאורך כל החלון, GPU בדפדפן או את יציבות המוצר. הריצו את הכלי רק באופן מקומי ובסביבה פרטית.
+
+
+### בדיקת פענוח מחייבת בבנייה וב־CI
+
+`Build.ps1 -Component camera` ו־`Test.ps1 -Component camera` מריצים אותה בדיקה אמיתית עם `ffmpeg.exe` מארכיון FFmpeg המקובע של Platform (SHA-256 מאומת). אפשר להשתמש בארכיון המאומת שכבר במטמון או לספק אותו באמצעות `HOMEHUB_FFPROBE_ARCHIVE`. רק המפענח נפרס לתיקיית עבודה זמנית; הוא אינו מצורף לחבילת Camera. בדיקת הפענוח משתמשת ב־`tests/fixtures/quality-synthetic.hevc`, עשרה פריימים שחורים סינתטיים, ובקלט פגום. היא נדרשת גם בדוח האימות של החבילה; אין דילוג בהיעדר מפענח. בריצת `npm test` ידנית נדרש FFmpeg ב־PATH או נתיב ב־`HOMEHUB_TEST_FFMPEG`.
+
+שחזור קובץ המדגם (נדרש libx265 רק ליצירת המדגם, לא להרצת הבדיקה):
+
+```sh
+ffmpeg -hide_banner -loglevel error -f lavfi -i color=size=64x64:rate=10:color=black -frames:v 10 -c:v libx265 -x265-params 'pools=1:frame-threads=1:log-level=error:info=0' -f hevc apps/camera/tests/fixtures/quality-synthetic.hevc
+```

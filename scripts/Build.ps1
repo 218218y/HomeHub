@@ -108,8 +108,7 @@ foreach ($id in $components) {
             }
             'camera' {
                 $cameraReporter = @(Get-HomeHubTestReporter "$bundle/test-results.json")
-                Invoke-HomeHubNodeTests $NodeBinary ($cameraReporter + "$source/tests/*.test.mjs")
-                CheckExit 'Camera JavaScript tests'
+                Invoke-HomeHubCameraNodeTests $NodeBinary ($cameraReporter + "$source/tests/*.test.mjs") $stage
                 if (!$Go2RtcBinary) {
                     $cameraState = Join-Path $DataRoot 'state/camera.json'
                     if (Test-Path -LiteralPath $cameraState -PathType Leaf) {

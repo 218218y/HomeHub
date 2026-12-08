@@ -1,4 +1,10 @@
-param([Parameter(Mandatory)][string]$Bundle, [Parameter(Mandatory)][string]$WorkDirectory, [string]$LocalToolDirectory)
+[CmdletBinding(DefaultParameterSetName = 'Probe')]
+param(
+    [Parameter(Mandatory, ParameterSetName = 'Probe')][string]$Bundle,
+    [Parameter(Mandatory, ParameterSetName = 'Decoder')][switch]$DecoderOnly,
+    [Parameter(Mandatory)][string]$WorkDirectory,
+    [string]$LocalToolDirectory
+)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/Common.ps1"
 . "$PSScriptRoot/Build-Tools.ps1"
@@ -18,6 +24,19 @@ if (!$archive) {
     $archive = Resolve-PinnedDownload "$name.7z" "https://www.gyan.dev/ffmpeg/builds/packages/$name.7z" $expected 'HOMEHUB_FFPROBE_ARCHIVE'
 }
 if ((FileDigest (Resolve-Path -LiteralPath $archive).ProviderPath) -ne $expected) { throw 'FFmpeg archive SHA256 verification failed.' }
+# The camera regression uses the decoder from exactly the same verified
+# archive. Extract it only into the private test workspace, not the package.
+if ($DecoderOnly) {
+    & tar.exe -xf $archive -C $WorkDirectory "$name/bin/ffmpeg.exe"
+    if ($LASTEXITCODE) { throw 'Could not extract the pinned FFmpeg test decoder.' }
+    $decoder = Join-Path $WorkDirectory "$name/bin/ffmpeg.exe"
+    if (!(Test-Path -LiteralPath $decoder -PathType Leaf)) { throw 'The pinned FFmpeg test decoder is missing.' }
+    $versionOutput = @(& $decoder -version)
+    if ($LASTEXITCODE -ne 0 -or !$versionOutput.Count -or $versionOutput[0] -cnotmatch '^ffmpeg version 9\.0\.2(?:[-+ ]|$)') {
+        throw 'The pinned FFmpeg test decoder failed its version check.'
+    }
+    return $decoder
+}
 & tar.exe -xf $archive -C $WorkDirectory "$name/bin/ffprobe.exe" "$name/LICENSE" "$name/README.txt"
 if ($LASTEXITCODE) { throw 'Could not extract the pinned ffprobe executable and notices.' }
 Copy-Item -LiteralPath "$WorkDirectory/$name/bin/ffprobe.exe" -Destination $Bundle

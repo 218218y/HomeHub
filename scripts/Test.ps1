@@ -58,10 +58,12 @@ foreach ($id in $targets) {
         }
         'camera' {
             & "$PSScriptRoot/Build-DeviceWeb.ps1" -Component camera -OutputDirectory "$source/.web"
-            Invoke-HomeHubNodeTests $NodeBinary ($nodeReport + "$source/tests/*.test.mjs")
-            if ($LASTEXITCODE) { throw 'Camera JavaScript tests failed.' }
             $scratch = Join-Path "$root/.test-state" ('go-' + [guid]::NewGuid().ToString('N'))
-            try { & "$source/Build-DeviceTool.ps1" -RuntimeDirectory $scratch -TestOnly }
+            try {
+                $null = New-Item -ItemType Directory -Path $scratch -Force
+                Invoke-HomeHubCameraNodeTests $NodeBinary ($nodeReport + "$source/tests/*.test.mjs") $scratch
+                & "$source/Build-DeviceTool.ps1" -RuntimeDirectory $scratch -TestOnly
+            }
             finally {
                 $item = Get-Item -LiteralPath $scratch -ErrorAction SilentlyContinue
                 if ($item -and $item.Parent.FullName -eq [IO.Path]::GetFullPath("$root/.test-state") -and

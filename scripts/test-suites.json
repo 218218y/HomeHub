@@ -36,7 +36,8 @@
     "apps/camera/tests/archive-resources.test.mjs": ["archive shutdown rejects waiting work and lets active cleanup finish", "continuation-only dates and events survive both DST transition nights", "a partial or malformed refresh preserves the last complete catalogue until a verified empty result"],
     "apps/camera/tests/archive-session.test.mjs": ["direct playback accepts framed seek and speed and rejects unsupported parameter combinations", "a queued archive command refuses a replacement session even when the owner matches", "one-shot playback holds the command until the device acknowledges cancellation"],
     "apps/camera/tests/camera-addresses.test.mjs": ["both lenses are validated before a change and restored when a producer update fails"],
-    "apps/camera/tests/live-network.test.mjs": ["checks for both lenses share one probe and recover when the Windows profile changes"]
+    "apps/camera/tests/live-network.test.mjs": ["checks for both lenses share one probe and recover when the Windows profile changes"],
+    "apps/camera/tests/quality-decode.test.mjs": ["real FFmpeg decodes synthetic HEVC and rejects invalid input"]
   },
   "lifecycle": {
     "tests/registered-component.test.mjs": ["a registered synthetic component installs, updates, backs up, rolls back and restores"],
