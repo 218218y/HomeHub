@@ -70,14 +70,28 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   };
   const count = () => page.evaluate(() => window.fixtureSessions.length);
   const screen = tile.locator('.tile-screen');
+  const assertCentredPlayback = async () => {
+    const offset = await screen.evaluate(picture => {
+      const p = picture.getBoundingClientRect();
+      const b = picture.querySelector('[data-action="play"]').getBoundingClientRect();
+      return { x: b.x + b.width / 2 - p.x - p.width / 2,
+        y: b.y + b.height / 2 - p.y - p.height / 2, width: b.width, height: b.height };
+    });
+    assert.ok(offset.width > 0 && offset.height > 0, 'The playback button has a layout box');
+    assert.ok(Math.abs(offset.x) <= 1, 'Playback stays horizontally centred in the picture');
+    assert.ok(Math.abs(offset.y) <= 1, 'Playback stays vertically centred in the picture');
+  };
   const full = async expected => {
     await screen.dblclick({ position: { x: 85, y: 65 } });
     await page.waitForFunction(expected => Boolean(document.fullscreenElement) === expected, expected);
+    await assertCentredPlayback();
   };
   await page.locator('#columns').selectOption('3');
+  await assertCentredPlayback();
   await action(tile, 'play').click();
   await action(peer, 'play').click();
   await Promise.all([live(id, 'go2rtc'), live(peerId, 'go2rtc')]);
+  await assertCentredPlayback();
   const original = await tile.locator('.video-layer video').elementHandle();
   const peerVideo = await peer.locator('.video-layer video').elementHandle();
   assert.equal(await count(), 2);
@@ -131,6 +145,7 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   await clickCameraControl(tile, 'focus');
   await page.waitForFunction(() => !document.fullscreenElement);
   await live(id, 'xiaomi');
+  await assertCentredPlayback();
   assert.equal(await same(tile, original), false);
   await screen.hover();
   await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname === `${mount}/api/devices/${id}/step`),
@@ -192,6 +207,19 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   assert.equal(await same(tile, xiaomi), true);
   assert.equal(await same(peer, peerVideo), true);
   assert.equal(await count(), before);
+  await assertCentredPlayback();
+  // The centred button must still stop just this stream, and then restart it.
+  await clickCameraControl(tile, 'play');
+  await page.waitForFunction(id => {
+    const card = document.querySelector(`.camera-card[data-id="${id}"]`);
+    return !card.hasAttribute('data-wanted') && !card.querySelector('.video-layer video');
+  }, id);
+  await assertCentredPlayback();
+  assert.equal(await same(peer, peerVideo), true);
+  await action(tile, 'play').click();
+  await live(id, 'xiaomi');
+  await assertCentredPlayback();
+  assert.equal(await same(peer, peerVideo), true);
   await page.locator('#stop-all').click();
   await page.waitForFunction(() => window.fixtureSessions.every(session => session.closed));
   await page.reload();

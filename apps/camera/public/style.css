@@ -99,6 +99,7 @@
 .tile-screen {
   --tile-inset: clamp(6px, 3cqw, 16px);
   --tile-key: clamp(26px, 8.5cqw, 42px);
+  --tile-play-key: clamp(36px, 11cqw, 54px);
   --tile-surface: #202932d9;
   position: relative; isolation: isolate; container-type: inline-size;
   aspect-ratio: 16 / 9; overflow: hidden; cursor: pointer;
@@ -190,12 +191,11 @@
 .is-editing:not(.is-focused) .camera-card:not(.viewer-fullscreen) .order-actions { display: flex; }
 .open-camera { position: absolute; z-index: 4; bottom: var(--tile-inset); right: var(--tile-inset); }
 .playback {
-  position: absolute; z-index: 4; bottom: var(--tile-inset); left: 50%; transform: translateX(-50%);
+  /* Play and pause share the picture centre in every live state and layout. */
+  position: absolute; z-index: 4; top: 50%; left: 50%; transform: translate(-50%, -50%);
   transition: opacity .16s ease;
 }
-.camera-card[data-state="idle"] .playback,
-.camera-card[data-state="error"] .playback { bottom: 50%; transform: translate(-50%, 50%); }
-.play-control { --tile-key: clamp(36px, 11cqw, 54px); }
+.play-control { --tile-key: var(--tile-play-key); }
 /* Opacity keeps controls keyboard-focusable. Hidden controls never intercept
    the pointer; focus, an open picker and an ongoing button press hold them open.
    The live-state guard must not outrank the activity rules below. */
@@ -226,13 +226,10 @@
 .tile-screen-status {
   display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 7px;
   width: max-content; max-width: calc(100% - 2 * (var(--tile-key) + var(--tile-inset)));
-  top: calc(50% + 30px); left: 50%; transform: translateX(-50%);
+  top: calc(50% + var(--tile-play-key) / 2 + 6px); left: 50%; transform: translateX(-50%);
 }
 .engine-label { color: #bbc8d4; unicode-bidi: isolate; }
 .camera-card:is([data-state="live"], [data-state="idle"]:not([data-wanted])):not([data-interrupted], [data-catalog-pending], :has(.group-engine-action:not([hidden]))) .tile-screen-status { display: none; }
-.camera-card:is([data-state="live"], [data-state="loading"], [data-state="waiting"]) .tile-screen-status {
-  top: auto; bottom: calc(var(--tile-inset) + 56px);
-}
 .talk-status { bottom: calc(var(--tile-inset) + var(--tile-key)); left: calc(var(--tile-inset) + var(--tile-key) + 5px); max-width: 65%; }
 .tile-recovery {
   position: absolute; z-index: 4; right: var(--tile-inset); bottom: var(--tile-inset);
@@ -652,15 +649,13 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
 .viewer-fullscreen :is(.tile-corners, .archive-fullscreen) { top: max(12px, env(safe-area-inset-top)); left: var(--viewer-gutter); }
 .viewer-fullscreen .tile-screen { --tile-inset: var(--viewer-gutter); }
 .viewer-fullscreen .tile-name { display: none; }
-.viewer-fullscreen .tile-screen > :is(.tile-stack, .ptz-controls, .open-camera, .tile-recovery, .playback) {
+.viewer-fullscreen .tile-screen > :is(.tile-stack, .ptz-controls, .open-camera, .tile-recovery) {
   bottom: calc(var(--tile-inset) + var(--viewer-controls-offset));
 }
 .viewer-fullscreen .tile-screen:has(.tile-recovery button:not([hidden])) :is(.open-camera, .ptz-controls),
 .viewer-fullscreen .tile-screen > .talk-status {
   bottom: calc(var(--tile-inset) + var(--viewer-controls-offset) + var(--tile-key) + 5px);
 }
-.viewer-fullscreen[data-state="idle"] .playback, .viewer-fullscreen[data-state="error"] .playback { bottom: 50%; }
-.viewer-fullscreen .tile-screen > .tile-screen-status { top: 50%; bottom: auto; margin-top: 32px; }
 
 :is(.camera-card, .viewer-fullscreen) > .archive-overlay {
   position: absolute; z-index: 6; inset: auto 0 0;
