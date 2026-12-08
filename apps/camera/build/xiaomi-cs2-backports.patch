@@ -547,13 +547,14 @@ diff --git a/bridge/internal/miss/cs2/lifecycle_test.go b/bridge/internal/miss/c
 new file mode 100644
 --- /dev/null
 +++ b/bridge/internal/miss/cs2/lifecycle_test.go
-@@ -0,0 +1,254 @@
+@@ -0,0 +1,347 @@
 +package cs2
 +
 +import (
 +	"bytes"
 +	"context"
 +	"errors"
++	"fmt"
 +	"io"
 +	"net"
 +	"strings"
@@ -574,20 +575,101 @@ new file mode 100644
 +	return peer
 +}
 +
-+func tcpNominee(t *testing.T) *net.UDPConn {
-+	t.Helper()
-+	var err error
-+	for range 12 {
-+		peer := udpPeer(t, "127.0.0.1", 0)
-+		listener, bindErr := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: peer.LocalAddr().(*net.UDPAddr).Port})
-+		if bindErr == nil {
-+			t.Cleanup(func() { _ = listener.Close() })
-+			return peer
++// Windows can allocate UDP ports that are excluded from TCP binds. Ask the OS
++// for an available TCP port first, then reserve the corresponding UDP socket.
++// Never release a successful pair before the handshake, and close rejected
++// listeners immediately rather than retaining sockets until test cleanup.
++const nomineeBindAttempts = 32
++
++func listenNomineePair(
++	listenTCP func(string, *net.TCPAddr) (*net.TCPListener, error),
++	listenUDP func(string, *net.UDPAddr) (*net.UDPConn, error),
++) (*net.UDPConn, *net.TCPListener, error) {
++	ip := net.IPv4(127, 0, 0, 1)
++	var lastErr error
++	for range nomineeBindAttempts {
++		listener, err := listenTCP("tcp4", &net.TCPAddr{IP: ip})
++		if err != nil {
++			return nil, nil, fmt.Errorf("allocate TCP loopback nominee: %w", err)
 +		}
-+		err = bindErr
++		port := listener.Addr().(*net.TCPAddr).Port
++		peer, err := listenUDP("udp4", &net.UDPAddr{IP: ip, Port: port})
++		if err == nil {
++			return peer, listener, nil
++		}
++		_ = listener.Close()
++		lastErr = fmt.Errorf("bind UDP nominee on TCP port %d: %w", port, err)
 +	}
-+	t.Fatalf("no loopback port can bind both transports: %v", err)
-+	return nil
++	return nil, nil, fmt.Errorf("no shared TCP/UDP loopback port after %d attempts: %w", nomineeBindAttempts, lastErr)
++}
++
++func tcpNominee(t *testing.T) (*net.UDPConn, *net.TCPListener) {
++	t.Helper()
++	peer, listener, err := listenNomineePair(net.ListenTCP, net.ListenUDP)
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { _ = peer.Close(); _ = listener.Close() })
++	deadline := time.Now().Add(5 * time.Second)
++	if err := peer.SetDeadline(deadline); err != nil {
++		t.Fatal(err)
++	}
++	if err := listener.SetDeadline(deadline); err != nil {
++		t.Fatal(err)
++	}
++	return peer, listener
++}
++
++func TestNomineePairReleasesRejectedListeners(t *testing.T) {
++	rejected := errors.New("simulated unavailable UDP port")
++	for _, exhaust := range []bool{false, true} {
++		name := "retry"
++		if exhaust {
++			name = "exhausted"
++		}
++		t.Run(name, func(t *testing.T) {
++			var listeners []*net.TCPListener
++			var attempts int
++			peer, listener, err := listenNomineePair(
++				func(network string, addr *net.TCPAddr) (*net.TCPListener, error) {
++					l, err := net.ListenTCP(network, addr)
++					if err == nil {
++						listeners = append(listeners, l)
++						t.Cleanup(func() { _ = l.Close() })
++					}
++					return l, err
++				},
++				func(network string, addr *net.UDPAddr) (*net.UDPConn, error) {
++					attempts++
++					if attempts == 1 || exhaust {
++						return nil, rejected
++					}
++					return net.ListenUDP(network, addr)
++				},
++			)
++			if exhaust {
++				if peer != nil || listener != nil || !errors.Is(err, rejected) || attempts != nomineeBindAttempts {
++					t.Fatalf("expected bounded allocation failure, attempts=%d: %v", attempts, err)
++				}
++			} else {
++				if err != nil {
++					t.Fatal(err)
++				}
++				defer peer.Close()
++				if attempts < 2 || peer.LocalAddr().(*net.UDPAddr).Port != listener.Addr().(*net.TCPAddr).Port {
++					t.Fatal("did not reserve a matching pair after rejection")
++				}
++				listeners = listeners[:len(listeners)-1] // The successful listener must remain open.
++			}
++			for _, l := range listeners {
++				// SetDeadline returns net.ErrClosed for a released listener;
++				// unlike rebinding its address, this cannot race another process.
++				if err := l.SetDeadline(time.Now()); !errors.Is(err, net.ErrClosed) {
++					t.Fatalf("rejected TCP listener was not released: %v", err)
++				}
++			}
++		})
++	}
 +}
 +
 +func readUDP(t *testing.T, peer *net.UDPConn, kind byte) *net.UDPAddr {
@@ -613,8 +695,9 @@ new file mode 100644
 +		t.Run(transport, func(t *testing.T) {
 +			search := udpPeer(t, "127.0.0.1", 0)
 +			var nominee *net.UDPConn
++			var listener *net.TCPListener
 +			if transport == "tcp" {
-+				nominee = tcpNominee(t)
++				nominee, listener = tcpNominee(t)
 +			} else {
 +				nominee = udpPeer(t, "127.0.0.1", 0)
 +			}
@@ -653,6 +736,16 @@ new file mode 100644
 +			_, tcp := got.conn.(*tcpConn)
 +			if tcp != (transport == "tcp") {
 +				t.Fatal("the handshake ignored the requested transport")
++			}
++			if tcp {
++				accepted, err := listener.AcceptTCP()
++				if err != nil {
++					t.Fatal(err)
++				}
++				defer accepted.Close()
++				if accepted.RemoteAddr().String() != got.conn.LocalAddr().String() {
++					t.Fatal("TCP listener did not accept the handoff connection")
++				}
 +			}
 +			if !tcp && got.conn.LocalAddr().(*net.UDPAddr).IP.To4() == nil {
 +				t.Fatal("an IPv4 peer did not get an IPv4 socket")
