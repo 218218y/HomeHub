@@ -21,6 +21,14 @@
   --green-tint: #e6f3e9;
   --green: #24664c;
   --selected-line: #59866a;
+  --choice-bg: #24664c;
+  --choice-hover: #1a5039;
+  --choice-text: #fff;
+  --choice-edge: #194c39;
+  --choice-mark: #bde8cb;
+  --choice-disabled-bg: #d4e5d9;
+  --choice-disabled-text: #194c39;
+  --choice-disabled-edge: #59866a;
   --control-line: #829489;
   --overlay: #fffffff5;
   --text: #202c26;
@@ -68,6 +76,14 @@ html[data-presentation="dreame"][data-theme="dark"] {
   --green-tint: #294a3b;
   --green: #a3e5bd;
   --selected-line: #79b593;
+  --choice-bg: #a3e5bd;
+  --choice-hover: #b6edcb;
+  --choice-text: #14201d;
+  --choice-edge: #79b593;
+  --choice-mark: #24664c;
+  --choice-disabled-bg: #344f42;
+  --choice-disabled-text: #d7f3df;
+  --choice-disabled-edge: #79b593;
   --control-line: #71877b;
   --overlay: #23352ff5;
   --text: #e5eee8;
@@ -121,8 +137,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
 nav { display: grid; gap: 5px; }
 nav button { width: 100%; display: flex; gap: 11px; align-items: center; color: var(--control-text); font-weight: 560; font-size: 14px;
   padding: 11px 12px; background: transparent; border: 1px solid transparent; text-align: start; border-radius: 10px; }
-nav button:hover { background: var(--surface-raised); }
-nav button.nav-active { background: var(--green-tint); color: var(--green); border-color: var(--selected-line); font-weight: 700; }
+nav button:not([aria-current="page"]):hover { background: var(--surface-raised); }
 .sidebar-bottom { margin-top: auto; display: grid; gap: 12px; }
 .device-shortcut { display: flex; align-items: center; gap: 9px; text-align: start; background: var(--surface); border: 1px solid var(--line); padding: 9px; border-radius: 11px; min-width: 0; }
 .device-shortcut strong { font-size: 12px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -131,7 +146,7 @@ nav button.nav-active { background: var(--green-tint); color: var(--green); bord
 .side-language { display: flex; align-items: center; justify-content: center; gap: 7px; background: none; border: 0; border-radius: 8px; padding: 7px; color: var(--control-text); font-size: 13px; }
 .side-language:hover { background: var(--green-tint); }
 main { min-width: 0; }
-.secondary-button:not(:disabled):hover { background: var(--green-tint); }
+.secondary-button:not(:disabled, [aria-pressed="true"]):hover { background: var(--green-tint); }
 .content { max-width: 1740px; margin: auto; padding: 12px 18px; }
 h1 { font-size: clamp(28px, 3.08vw, 47px); letter-spacing: -.047em; line-height: 1.05; font-weight: 760; overflow-wrap: anywhere; }
 .robot-mark { width: 71px; height: 71px; flex: 0 0 auto; display: grid; place-items: center;
@@ -276,21 +291,19 @@ button.control-state[data-phase="paused"]:not(:disabled):hover { background: var
 .segments { display: flex; gap: 3px; background: var(--surface-raised); border: 1px solid var(--line); padding: 3px; border-radius: 9px; }
 .segments button { flex: 1; min-width: 0; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--control-text);
   min-height: 33px; padding: 5px 3px; font-size: 12px; line-height: 1.18; font-weight: 630; display: flex; justify-content: center; align-items: center; gap: 4px; }
-.segments button[aria-pressed="true"] { border-color: var(--selected-line); color: var(--green-dark); background: var(--green-tint); box-shadow: 0 1px 3px #24473013; }
-.scope-options[data-observing] button[aria-pressed="true"]:disabled { opacity: 1; }
-.segments button:not(:disabled):hover, .route-choices button:not(:disabled):hover { background: var(--green-tint); }
+.segments button:not(:disabled, [aria-pressed="true"]):hover, .route-choices button:not(:disabled, [aria-pressed="true"]):hover { background: var(--green-tint); }
 .mode-segments:has(> :nth-child(4)) { display: grid; grid-template-columns: repeat(2, 1fr); }
 .cleaning-levels { display: grid; gap: 10px; padding-block: 8px; border-block: 1px solid var(--line); }
 .cleaning-levels:empty { display: none; }
 .suction-choices { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; }
 .suction-choices button { display: grid; justify-items: center; align-content: start; gap: 3px; padding: 2px 1px;
-  min-width: 0; background: transparent; border: 0; color: var(--control-text); font-size: 11px; line-height: 1.2; font-weight: 650; }
+  min-width: 0; background: transparent; border: 0; border-radius: 8px; color: var(--control-text); font-size: 11px; line-height: 1.2; font-weight: 650; }
 .suction-choices button > span { display: grid; place-items: center; width: 35px; height: 35px;
   border-radius: 50%; background: var(--surface-raised); border: 1px solid transparent; }
-.suction-choices button[aria-pressed="true"] { color: var(--info-text); }
-.suction-choices button[aria-pressed="true"] > span, .suction-choices button:not(:disabled):hover > span {
-  background: var(--info-bg); border-color: var(--info-line);
+.suction-choices button:not(:disabled, [aria-pressed="true"]):hover > span {
+  background: var(--green-tint); border-color: var(--selected-line);
 }
+.suction-choices button[aria-pressed="true"] > span { background: transparent; border-color: currentColor; }
 .wetness-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .wetness-header label { display: flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 700; }
 .wetness-header output { background: var(--info-bg); color: var(--info-text); border-radius: 12px; font-size: 11px; min-width: 27px;
@@ -315,11 +328,9 @@ button.control-state[data-phase="paused"]:not(:disabled):hover { background: var
 .route-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(58px, 1fr)); gap: 5px; margin-top: 7px; }
 .route-choices button { min-height: 57px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-raised); color: var(--control-text);
   padding: 5px 3px; line-height: 1.2; font-weight: 620; font-size: 10px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
-.route-choices button[aria-pressed="true"] { color: var(--green); background: var(--green-tint); border-color: var(--selected-line); }
 .route-choices path { fill: none; stroke: currentColor; stroke-linecap: round; stroke-width: 1.45; }
 .room-choices { display: flex; flex-wrap: wrap; gap: 5px; }
 .room-choices button { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; font-size: 11px; padding: 3px 7px; }
-.room-choices button[aria-pressed="true"] { color: var(--green); border-color: var(--selected-line); background: var(--green-tint); }
 .action-group { display: grid; gap: 8px; padding: 12px 14px 14px; margin-top: auto; }
 .dashboard-station { display: grid; grid-template-columns: repeat(auto-fit, minmax(86px, 1fr)); gap: 5px; }
 .dashboard-station .secondary-button { min-height: 30px; padding: 4px 7px; font-size: 11px; }
@@ -366,7 +377,6 @@ button.control-state[data-phase="paused"]:not(:disabled):hover { background: var
 .schedule-fields input, .schedule-fields select { min-width: 0; }
 .schedule-week { display: grid; grid-template-columns: repeat(7, minmax(0,1fr)); gap: 3px; }
 .schedule-week .secondary-button { padding: 3px; min-height: 31px; }
-.schedule-week .secondary-button[aria-pressed="true"] { background: var(--info-bg); border-color: var(--info-line); color: var(--info-text); }
 .photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-top: 12px; }
 .photo-grid button { display: grid; gap: 6px; border: 1px solid var(--line); background: var(--surface); padding: 6px; border-radius: 10px; font-size: 12px; }
 .photo-preview { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 3; background: var(--photo-bg); border-radius: 6px; overflow: hidden; }
@@ -416,7 +426,7 @@ button.control-state[data-phase="paused"]:not(:disabled):hover { background: var
 .history-records { padding: 8px 12px; }
 .history-records tbody tr { cursor: pointer; }
 .history-records tbody tr:hover, .history-records tbody tr[data-selected="true"] { background: var(--green-tint); }
-.history-record-button { display: inline-flex; align-items: center; gap: 6px; padding: 5px 0; border: 0; background: transparent; font-weight: 670; color: var(--green-dark); }
+.history-record-button { display: inline-flex; align-items: center; gap: 6px; padding: 5px 4px; border: 0; border-radius: 6px; background: transparent; font-weight: 670; color: var(--green-dark); }
 .history-summary { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; padding: 10px 13px; }
 .history-summary span { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; }
 .history-map { min-height: clamp(330px, 65dvh, 660px); padding-bottom: 9px; }
@@ -427,6 +437,34 @@ button.control-state[data-phase="paused"]:not(:disabled):hover { background: var
 table { width: 100%; border-collapse: collapse; white-space: nowrap; }
 th, td { text-align: start; padding: 9px; border-bottom: 1px solid var(--line); }
 .modal { background: var(--surface); width: min(440px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); color: inherit; border: 1px solid var(--line); border-radius: 16px; padding: 18px; box-shadow: 0 20px 65px #172e2353; }
+/* Persistent choices share one visual state, derived from the existing semantic
+   attributes. The inset edge and lower stripe also mark selection without relying
+   on hue or changing the button's dimensions. Momentary drive/stop and station
+   actions are deliberately excluded: those are not persistent choices. */
+button:is([aria-pressed="true"], [aria-current="page"]) {
+  color: var(--choice-text);
+  background: var(--choice-bg);
+  border-color: var(--choice-edge);
+  box-shadow: inset 0 -3px 0 var(--choice-mark), inset 0 0 0 1px var(--choice-edge);
+}
+button:is([aria-pressed="true"], [aria-current="page"]):not(:disabled):hover { background: var(--choice-hover); }
+button:is([aria-pressed="true"], [aria-current="page"]):disabled {
+  opacity: 1;
+  color: var(--choice-disabled-text);
+  background: var(--choice-disabled-bg);
+  border-color: var(--choice-disabled-edge);
+  box-shadow: inset 0 -3px 0 var(--choice-disabled-edge), inset 0 0 0 1px var(--choice-disabled-edge);
+}
+@media (forced-colors: active) {
+  button:is([aria-pressed="true"], [aria-current="page"]) {
+    /* Forced-color engines suppress box shadows. Keep a visible selection edge. */
+    outline: 2px solid Highlight; outline-offset: -2px;
+  }
+  button:is([aria-pressed="true"], [aria-current="page"]):focus-visible {
+    outline: 2px solid Highlight; outline-offset: 2px;
+    text-decoration: underline;
+  }
+}
 .modal::backdrop { background: #172a22a0; }
 .modal-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
 .modal-header h2 { font-size: 20px; }

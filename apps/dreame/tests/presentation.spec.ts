@@ -20,7 +20,8 @@ for (const viewport of [{ width: 1440, height: 930 }, { width: 850, height: 800 
       await expect(panel).toHaveCSS('background-color', dark ? 'rgb(29, 44, 39)' : 'rgb(255, 255, 255)');
       await expect(map).toHaveCSS('background-color', dark ? 'rgb(38, 51, 47)' : 'rgb(247, 248, 249)');
       await expect(toggle).toHaveAccessibleName(dark ? 'מעבר למצב בהיר' : 'מעבר למצב כהה');
-      await expect(selected).toHaveCSS('background-color', dark ? 'rgb(41, 74, 59)' : 'rgb(230, 243, 233)');
+      await expect(selected).toHaveCSS('background-color', dark ? 'rgb(163, 229, 189)' : 'rgb(36, 102, 76)');
+      await expect(selected).toHaveCSS('box-shadow', /inset/);
       await expect(primary).toHaveCSS('color', 'rgb(255, 255, 255)');
       for (const element of [selected, primary, toggle]) {
         const contrast = await element.evaluate(node => {
@@ -49,5 +50,93 @@ for (const viewport of [{ width: 1440, height: 930 }, { width: 850, height: 800 
     await assertPalette('light');
     await page.reload();
     await assertPalette('light');
+  });
+}
+
+// The choice is a persistent semantic state, not hover or the last clicked button.
+for (const viewport of [{ width: 1440, height: 930 }, { width: 390, height: 844 }]) {
+  test(`selection follows confirmed choices in both themes at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.addInitScript(() => localStorage.setItem('dreame.mode', 'demo'));
+    await page.goto('/');
+    const root = page.locator('html');
+    const toggle = page.locator('.dreame-theme-toggle:visible');
+    const scope = page.locator('.scope-options');
+    const modes = page.locator('.mode-segments');
+    const route = page.locator('.route-choices');
+    const suction = page.locator('.suction-choices');
+    const water = page.getByRole('group', { name: 'כמות מים' });
+    const nav = page.locator('nav');
+    const selection = (group: typeof scope) => group.locator('button[aria-pressed="true"]');
+    const assertSelected = async (button: typeof scope, dark: boolean, disabled = false) => {
+      await expect(button).toHaveCount(1);
+      await expect(button).toHaveCSS('background-color', disabled
+        ? (dark ? 'rgb(52, 79, 66)' : 'rgb(212, 229, 217)')
+        : (dark ? 'rgb(163, 229, 189)' : 'rgb(36, 102, 76)'));
+      await expect(button).toHaveCSS('color', disabled
+        ? (dark ? 'rgb(215, 243, 223)' : 'rgb(25, 76, 57)')
+        : (dark ? 'rgb(20, 32, 29)' : 'rgb(255, 255, 255)'));
+      await expect(button).toHaveCSS('box-shadow', /-3px.*inset/);
+      await expect(button).toHaveCSS('opacity', '1');
+    };
+    for (const mode of ['light', 'dark'] as const) {
+      if (await root.getAttribute('data-theme') !== mode) await toggle.click();
+      await expect(root).toHaveAttribute('data-theme', mode);
+      const dark = mode === 'dark';
+      await page.mouse.move(0, 0);
+      for (const group of [scope, modes, route, suction, water]) await assertSelected(selection(group), dark);
+      await assertSelected(nav.locator('button[aria-current="page"]'), dark);
+
+      const whole = scope.getByRole('button', { name: 'כל הבית', exact: true });
+      const rooms = scope.getByRole('button', { name: 'חדרים', exact: true });
+      await rooms.hover();
+      await expect(rooms).toHaveAttribute('aria-pressed', 'false');
+      await expect(rooms).toHaveCSS('box-shadow', 'none');
+      await expect(rooms).not.toHaveCSS('background-color', await whole.evaluate(el => getComputedStyle(el).backgroundColor));
+      await rooms.press('Space');
+      await page.mouse.move(0, 0);
+      await expect(rooms).toHaveAttribute('aria-pressed', 'true');
+      await assertSelected(rooms, dark);
+      await expect(whole).toHaveAttribute('aria-pressed', 'false');
+      await expect(whole).toHaveCSS('box-shadow', 'none');
+      await whole.click();
+      await page.mouse.move(0, 0);
+      await assertSelected(whole, dark);
+
+      const vacuum = modes.getByRole('button', { name: 'שאיבה', exact: true });
+      const both = modes.getByRole('button', { name: 'שאיבה ושטיפה', exact: true });
+      await vacuum.click();
+      await page.mouse.move(0, 0);
+      await assertSelected(vacuum, dark);
+      await expect(selection(route)).toBeDisabled();
+      await assertSelected(selection(route), dark, true);
+      await both.click();
+      await page.mouse.move(0, 0);
+      await expect(selection(route)).toBeEnabled();
+      await assertSelected(selection(route), dark);
+
+      const quiet = suction.getByRole('button', { name: 'שקטה', exact: true });
+      await quiet.click();
+      await page.mouse.move(0, 0);
+      await assertSelected(quiet, dark);
+      await expect(quiet.locator('span')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await suction.getByRole('button', { name: 'רגילה', exact: true }).click();
+      await page.mouse.move(0, 0);
+      await assertSelected(selection(suction), dark);
+      await expect(quiet).toHaveCSS('box-shadow', 'none');
+      const settings = nav.getByRole('button', { name: 'הגדרות', exact: true });
+      const dashboard = nav.getByRole('button', { name: 'לוח שליטה', exact: true });
+      await settings.click();
+      await page.mouse.move(0, 0);
+      await assertSelected(settings, dark);
+      await expect(dashboard).not.toHaveAttribute('aria-current', 'page');
+      await expect(dashboard).toHaveCSS('box-shadow', 'none');
+      await assertSelected(page.locator('.settings-page .segments button[aria-pressed="true"]'), dark);
+      await dashboard.click();
+      await page.mouse.move(0, 0);
+      await assertSelected(dashboard, dark);
+      await expect(root).toHaveAttribute('dir', 'rtl');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    }
   });
 }
