@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseShortcuts, readShortcuts, setShortcut, shortcutLimit, shortcutMode, localShortcutSettings, shortcutParentOrigin, readShortcutHeight, shortcutSizeMessage, observeShortcutSize, readShortcutFrameHeight } from '../shared/ui/home-shortcuts.js';
 
+import { completeOrder, moveShortcut, orderShortcuts, parseShortcutOrder, readShortcutOrder, shortcutKey, shortcutRows, writeShortcutOrder } from '../hub/frontend/home-shortcut-order.mjs';
+
 const packed = ids => encodeURIComponent(JSON.stringify(ids));
 function browser() {
   const jar = new Map();
@@ -106,4 +108,41 @@ test('parent only accepts a size update from the selected frame and service orig
   assert.equal(readShortcutFrameHeight(message, source, 'http://127.0.0.1:38734', 'ac1'), undefined);
   assert.equal(readShortcutFrameHeight(message, source, origin, 'ac2'), undefined);
   assert.equal(readShortcutFrameHeight(message, null, origin, 'ac1'), undefined);
+});
+
+// The Hub order never overrides the per-app selection cookies.
+test('global order separates apps and ports, appends newly selected devices, and ignores removed keys', () => {
+  const a = {app:'camera', port:38737, id:'same'}, b = {app:'aircare', port:38738, id:'same'},
+    c = {app:'camera', port:48737, id:'same'}, d = {app:'dreame', port:38731, id:'new:1'};
+  const order = [b,a,c].map(shortcutKey);
+  assert.deepEqual(orderShortcuts([a,b,d], order), [b,a,d]);
+  assert.deepEqual(orderShortcuts([a,c,b], order), [b,a,c]);
+  assert.equal(completeOrder([a,b,c], order), true);
+  assert.equal(completeOrder([a,b,d], order), false);
+  assert.equal(completeOrder([a,b,c], [order[0], order[0], order[2]]), false);
+  assert.deepEqual(moveShortcut(order, order[0], 1), [order[1], order[0], order[2]]);
+  assert.equal(moveShortcut(order, order[0], -1), order);
+  assert.equal(moveShortcut(order, 'missing', 1), order);
+});
+test('global order validates persisted input and reports storage restrictions', () => {
+  const key = 'camera:38737:cam:1';
+  assert.deepEqual(parseShortcutOrder(JSON.stringify([key,key])), [key]);
+  for (const value of ['{', '{}', JSON.stringify(['camera:0:cam']), JSON.stringify(['camera:038737:cam']),
+    JSON.stringify(['unknown:38737:cam']), JSON.stringify(['camera:38737:../cam']), JSON.stringify(Array(73).fill(key))]) {
+    assert.deepEqual(parseShortcutOrder(value), []);
+  }
+  const map = new Map();
+  const storage = { getItem:k=>map.get(k) ?? null, setItem:(k,v)=>map.set(k,v) };
+  assert.equal(writeShortcutOrder(storage,[key]), true);
+  assert.deepEqual(readShortcutOrder(storage),[key]);
+  assert.equal(writeShortcutOrder(storage,[key,key]),false);
+  assert.equal(writeShortcutOrder({setItem(){throw Error('blocked');}},[key]),false);
+  assert.equal(readShortcutOrder({getItem(){throw Error('blocked');}}),undefined);
+});
+test('packing spans include minimum spacing and track actual growth and shrinkage', () => {
+  for (const height of [40, 150.5, 240, 365, 1644]) {
+    const space = shortcutRows(height)*8 - height;
+    assert.ok(space >= 12 && space < 20);
+  }
+  assert.ok(shortcutRows(350)>shortcutRows(180));
 });

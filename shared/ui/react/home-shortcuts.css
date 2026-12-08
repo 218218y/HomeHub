@@ -29,7 +29,7 @@
 /* Embedded surfaces must have intrinsic height, not application viewport height. */
 html[data-home-shortcut], html[data-home-shortcut] body { min-width:0; min-height:0; margin:0; background:transparent; }
 html[data-home-shortcut] :is(#root,#app) { min-width:0; min-height:0; }
-.shortcut-surface { display:flow-root; width:100%; min-width:0; box-sizing:border-box; padding:8px; }
+.shortcut-surface { display:flow-root; width:100%; min-width:0; box-sizing:border-box; padding:0; background:var(--panel,var(--surface,transparent)); }
 .shortcut-card-inner { display:grid; gap:12px; width:100%; max-width:none; box-sizing:border-box; padding:14px; margin:0; min-height:0; min-width:0; background:var(--panel,var(--surface,transparent)); border:1px solid var(--line,var(--edge,#7776)); border-radius:15px; }
 .shortcut-card-title { display:flex; align-items:center; gap:10px; min-width:0; }
 .shortcut-card-copy { min-width:0; flex:1; display:grid; gap:3px; }
@@ -40,3 +40,11 @@ html[data-home-shortcut] :is(#root,#app) { min-width:0; min-height:0; }
 .shortcut-card-controls > button { min-height:40px; white-space:normal; overflow-wrap:anywhere; }
 .shortcut-card-notice { font-size:.8rem; margin:0; overflow-wrap:anywhere; color:var(--muted); }
 .shortcut-reading { font-size:1.35rem; font-weight:700; font-variant-numeric:tabular-nums; }
+
+/* The Hub supplies the only outer border. Scope the flat surface to embedded
+   device cards, never the ordinary app panels or their inner controls. */
+html[data-home-shortcut] .shortcut-surface > :is(.shortcut-card-inner, .aircare-shortcut, .climate-shortcut-card, .switcher-shortcut) {
+  border:0; border-radius:0; box-shadow:none; margin:0;
+}
+
+html[data-home-shortcut][data-presentation]:not(:has(:fullscreen)) { scrollbar-gutter:auto; }

@@ -12,13 +12,15 @@ export function HomeCardGrid({ status, fallback = 'בודק מצב…', stale = 
   return cards.map(card => (
     <a key={card.id} href={card.id === 'camera' && cameraTheme ? card.path + '#homehub-theme=' + cameraTheme : card.path}
       data-app={card.id} className={'app-card' + (card.art ? ' app-' + card.art : '')}>
-      {card.art && <div className="app-art" aria-hidden="true">
-        <div className={card.art + '-scene'}>
-          <div className={card.art + '-body'}><i />{card.id !== 'lighting' && <b />}</div>
-        </div>
-      </div>}
-      <div className="app-content">
+      <div className="app-visual" aria-hidden="true">
+        {card.art && <div className="app-art">
+          <div className={card.art + '-scene'}>
+            <div className={card.art + '-body'}><i />{card.id !== 'lighting' && <b />}</div>
+          </div>
+        </div>}
         <span className="app-icon">{card.icon === 'aircare' ? <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" aria-hidden="true"><rect x="5.5" y="2.5" width="13" height="19" rx="3"/><path d="M8 6h8M8 16h8M8 18.5h8"/><circle cx="12" cy="11" r="2.5"/></svg> : <Icon name={card.icon} />}</span>
+      </div>
+      <div className="app-content">
         <div className="app-copy">
           <h2 dir={card.ltr ? 'ltr' : undefined}>{card.label}</h2>
           <p>{card.summary}</p>

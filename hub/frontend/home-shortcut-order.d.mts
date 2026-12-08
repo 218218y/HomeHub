@@ -1,0 +1,10 @@
+export type ShortcutEntry = { app: string; port: number; id: string };
+export const orderStorageKey: string;
+export function shortcutKey(item: ShortcutEntry): string;
+export function parseShortcutOrder(raw: unknown): string[];
+export function orderShortcuts<T extends ShortcutEntry>(items: readonly T[], order: readonly string[]): T[];
+export function completeOrder(items: readonly ShortcutEntry[], order: readonly string[]): boolean;
+export function moveShortcut(order: string[], key: string, offset: number): string[];
+export function readShortcutOrder(storage: Storage): string[] | undefined;
+export function writeShortcutOrder(storage: Storage, order: readonly string[]): boolean;
+export function shortcutRows(height: number): number;

@@ -355,6 +355,67 @@ test('Saved presentation and home links are available with application scripts h
     }
   });
 
+  await t.test('Home shortcuts pack mixed heights and persist cross-app drag and keyboard ordering', async t => {
+    const page = await browser.newPage({ viewport: { width: 1100, height: 1000 }, reducedMotion: 'reduce' });
+    t.after(() => page.close());
+    const selected = ['aircare', 'camera', 'climate', 'dreame', 'switcher'].map(app => ({ app, port: components[app].port, id: app + '-fixture' }));
+    const initial = selected.map(({app, port, id}) => `${app}:${port}:${id}`);
+    await page.addInitScript(({ selected, initial, origin }) => {
+      if (location.origin !== origin || window !== window.top) return;
+      for (const {port,id} of selected) document.cookie = `homehub_shortcuts_v1_${port}=${encodeURIComponent(JSON.stringify([id]))}; Path=/; SameSite=Strict`;
+      if (!localStorage.getItem('homehub.shortcut-order.v1')) localStorage.setItem('homehub.shortcut-order.v1', JSON.stringify(initial));
+    }, { selected, initial, origin: components.hub.origin });
+    const heights = { aircare: 330, camera: 110, climate: 240, dreame: 125, switcher: 110 };
+    // Use deterministic embedded content, but retain the actual Hub component,
+    // service availability, cross-origin message validation and pointer engine.
+    await page.route(url => url.searchParams.has('homeShortcut'), async route => {
+      const url = new URL(route.request().url());
+      const id = url.searchParams.get('homeShortcut');
+      const app = selected.find(item => item.id === id)?.app;
+      if (!app) return route.continue();
+      await route.fulfill({ contentType: 'text/html', body: `<body style="margin:0"><button>Fixture</button><script>
+        parent.postMessage(${JSON.stringify({ type: 'homehub:shortcut-size:v1', id, height: heights[app] })}, ${JSON.stringify(components.hub.origin)});
+        </script></body>` });
+    });
+    await page.goto(components.hub.origin);
+    const tiles = page.locator('.home-shortcut-grid > article');
+    const keys = () => tiles.evaluateAll(cards => cards.map(card => card.dataset.id));
+    const tile = app => page.locator(`.home-shortcut[data-app="${app}"]`);
+    await page.waitForFunction(() => document.querySelectorAll('.home-shortcut iframe[style*="height"]').length === 5);
+    assert.deepEqual(await keys(), initial);
+    const camera = await tile('camera').boundingBox(), vacuum = await tile('dreame').boundingBox(), purifier = await tile('aircare').boundingBox();
+    assert.ok(Math.abs(camera.x - vacuum.x) < 2, 'small cards stack in the same column');
+    assert.ok(vacuum.y >= camera.y + camera.height && vacuum.y < purifier.y + purifier.height, 'no empty full-height row');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.getByRole('button', { name: 'סידור קיצורים' }).click();
+    const grip = tile('dreame').locator('.home-shortcut-grip');
+    await grip.scrollIntoViewIfNeeded();
+    const source = await grip.boundingBox();
+    const target = await tile('aircare').boundingBox();
+    await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
+    await page.mouse.down();
+    await page.locator('.home-shortcut[data-app="dreame"].dragging').waitFor();
+    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 10 });
+    await page.locator('.home-shortcut[data-app="aircare"].reorder-target').waitFor();
+    await page.mouse.up();
+    const moved = [initial[3], ...initial.slice(0, 3), initial[4]];
+    await page.waitForFunction(expected => JSON.stringify([...document.querySelectorAll('.home-shortcut')].map(card => card.dataset.id)) === JSON.stringify(expected), moved);
+    assert.deepEqual(await keys(), moved);
+    await tile('dreame').getByRole('button', { name: 'דחיית קיצור של Dreame' }).click();
+    const keyboard = [initial[0], initial[3], initial[1], initial[2], initial[4]];
+    assert.deepEqual(await keys(), keyboard);
+    await page.getByRole('button', { name: 'סיום סידור' }).click();
+    await page.reload();
+    await page.locator('.home-shortcut').first().waitFor();
+    assert.deepEqual(await keys(), keyboard);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForFunction(() => {
+      const cards = [...document.querySelectorAll('.home-shortcut')];
+      return cards.length === 5 && cards.every((card, index) => !index || card.getBoundingClientRect().top >= cards[index - 1].getBoundingClientRect().bottom);
+    });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  });
+
   await t.test('Ordinary application links and browser history work with reduced motion', async t => {
     const page = await browser.newPage({ reducedMotion: 'reduce' });
     t.after(() => page.close());
