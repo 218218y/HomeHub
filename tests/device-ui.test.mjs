@@ -761,7 +761,7 @@ test('the Camera React shell preserves the live workspace, recording navigation 
     const name = path === '/cameras/' ? 'cameras.html' : path === '/cameras/recordings/' ? 'recordings.html' : path.split('/').at(-1);
     if (!name || !/^[-\w]+\.(?:html|js|css|svg)$/.test(name)) return res.writeHead(404).end();
     const dir = ['cameras.html', 'recordings.html', 'camera-shell.js'].includes(name) ? workspace :
-      ['base.css', 'icons.svg', 'favicon.svg', 'presentation.css', 'presentation.js', 'pointer-reorder.js', 'floating-notice.css'].includes(name) ? 'shared/ui' : 'apps/camera/public';
+      ['base.css', 'icons.svg', 'favicon.svg', 'presentation.css', 'presentation.js', 'pointer-reorder.js', 'floating-notice.css', 'home-shortcuts.js'].includes(name) ? 'shared/ui' : 'apps/camera/public';
     void readFile(join(dir, name), 'utf8').then(content => {
       const extension = name.split('.').at(-1);
       res.writeHead(200, { 'Content-Type': types[extension] })
@@ -775,7 +775,9 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   const touchContext = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 840 } });
   const touchPage = await touchContext.newPage();
   const touch = await touchContext.newCDPSession(touchPage);
+  const shortcutAsset = touchPage.waitForResponse(response => new URL(response.url()).pathname === mount + '/assets/home-shortcuts.js');
   await touchPage.goto('http://127.0.0.1:' + port + mount + '/cameras/');
+  assert.equal((await shortcutAsset).status(), 200, 'the Camera module graph must load the shared shortcuts asset');
   const touchCards = touchPage.locator('.camera-card');
   const firstTouchTile = touchCards.first();
   await firstTouchTile.waitFor();

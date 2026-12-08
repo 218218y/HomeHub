@@ -164,6 +164,32 @@ class Execution(unittest.IsolatedAsyncioTestCase):
 
 
 class ApiTests(unittest.TestCase):
+    def test_shortcut_frame_policy_uses_actual_request_and_restricts_embedding(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict("os.environ", {"HOMEHUB_HOME_PORT": "38888"}):
+            root = Path(folder)
+            (root / "index.html").write_text("<h1>Climate</h1>")
+            app = create_app(root / "test.sqlite", root, 38733)
+            headers = {"Sec-Fetch-Site": "same-site", "Sec-Fetch-Dest": "iframe"}
+            with patch.object(lan, "discover", new=AsyncMock(return_value={})), TestClient(app, base_url=ORIGIN) as client:
+                allowed = client.get("/?homeShortcut=a%3Ab", headers=headers)
+                self.assertEqual(allowed.status_code, 200)
+                self.assertIn("frame-ancestors http://127.0.0.1:38888", allowed.headers["Content-Security-Policy"])
+                self.assertNotIn("X-Frame-Options", allowed.headers)
+                for path, request_headers in [
+                    ("/", headers), ("/?homeShortcut=a&homeShortcut=b", headers),
+                    ("/?homeShortcut=../api", headers), ("/?homeShortcut=a", {}),
+                    ("/?homeShortcut=a", {**headers, "Sec-Fetch-Site": "cross-site"}),
+                    ("/?homeShortcut=a", {**headers, "Sec-Fetch-Dest": "document"}),
+                    ("/api/devices?homeShortcut=a", headers),
+                ]:
+                    with self.subTest(path=path, headers=request_headers):
+                        denied = client.get(path, headers=request_headers)
+                        self.assertIn("frame-ancestors 'none'", denied.headers["Content-Security-Policy"])
+                        self.assertEqual(denied.headers["X-Frame-Options"], "DENY")
+                redirect = client.get("/home", follow_redirects=False)
+                self.assertEqual(redirect.status_code, 302)
+                self.assertEqual(redirect.headers["Location"], "http://127.0.0.1:38888/")
+
     def test_local_auth_and_schedule_backup_roundtrip(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

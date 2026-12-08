@@ -1,5 +1,5 @@
 import { TemperatureStepper } from './Controls';
-import { HomeShortcutSettings, ShortcutCard } from '../../../shared/ui/react/HomeShortcuts.tsx';
+import { HomeShortcutSettings, ShortcutCard } from '../../../shared/ui/react/HomeShortcuts';
 import { shortcutMode } from '../../../shared/ui/home-shortcuts.js';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { CalendarClock, CirclePower, Download, Fan, LayoutGrid, List, Moon, Plus, Power, Radar, Search, Settings2, Snowflake, Sun, Upload, Wind, Zap } from 'lucide-react';
