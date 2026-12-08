@@ -5,6 +5,25 @@ on:
   pull_request:
     paths:
       - '.github/workflows/windows-candidate.yml'
+      # Dependency-only PRs can change the actual packaged binaries.
+      - 'package.json'
+      - 'package-lock.json'
+      - 'apps/*/package.json'
+      - 'apps/*/package-lock.json'
+      - 'apps/*/requirements*.txt'
+      - 'apps/dreame/Cargo.toml'
+      - 'apps/dreame/Cargo.lock'
+      - 'apps/dreame/rust-toolchain.toml'
+      - 'apps/dreame/**/Cargo.toml'
+      - 'apps/camera/build/**'
+      - 'apps/camera/Build-DeviceTool.ps1'
+      - 'apps/*/Build.ps1'
+      - 'apps/*/windows/build.ps1'
+      - 'apps/*/windows/Build.ps1'
+      - 'apps/dreame/scripts/build.ps1'
+      - 'shared/powershell/InstallLocalHome.ps1'
+      - 'shared/python/local_home/**'
+      - 'config/apps.json'
       - 'scripts/Build.ps1'
       - 'scripts/Common.ps1'
       - 'scripts/Install.ps1'
@@ -49,7 +68,7 @@ jobs:
         with:
           go-version: 1.26.11
           cache: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.14.10'
       - name: Prepare Python environments from the tested interpreter

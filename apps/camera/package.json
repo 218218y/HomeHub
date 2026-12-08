@@ -11,5 +11,5 @@
     "test:watchdog": "node tests/watchdog.cjs",
     "test:integration": "npm run test:recordings && npm run test:smoke && npm run test:device-tools && npm run test:background"
   },
-  "devDependencies": { "playwright": "1.65.1" }
+  "devDependencies": { "playwright": "1.65.2" }
 }

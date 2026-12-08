@@ -1,47 +1,62 @@
 version: 2
 updates:
-  # Separate component PRs preserve each application's lockfile and CI boundary.
+  # Group related maintenance across the monorepo, not one PR per app.
+  # Keep security updates enabled; do not auto-merge anything.
   - package-ecosystem: npm
-    directory: /
+    directories: ["/", "/apps/camera", "/apps/climate", "/apps/dreame"]
     schedule: { interval: weekly, day: monday }
     open-pull-requests-limit: 2
-  - package-ecosystem: npm
-    directory: /apps/camera
-    schedule: { interval: weekly, day: monday }
+    ignore:
+      # The shipped runtime is Node 24; Node 22 is also tested.
+      - dependency-name: "@types/node"
+        versions: [">=25"]
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      react-stack:
+        patterns: ["react", "react-dom", "@types/react", "@types/react-dom"]
+        update-types: ["minor", "patch"]
+      browser-tests:
+        patterns: ["playwright", "playwright-core", "@playwright/test"]
+        update-types: ["patch"]
+      frontend-maintenance:
+        patterns: ["*"]
+        exclude-patterns: ["react", "react-dom", "@types/react", "@types/react-dom", "playwright", "playwright-core", "@playwright/test"]
+        update-types: ["patch"]
+  - package-ecosystem: pip
+    directories: ["/apps/aircare", "/apps/climate", "/apps/lighting", "/apps/switcher"]
+    schedule: { interval: weekly, day: tuesday }
     open-pull-requests-limit: 1
-  - package-ecosystem: npm
-    directory: /apps/climate
-    schedule: { interval: weekly, day: monday }
-    open-pull-requests-limit: 2
-  - package-ecosystem: npm
-    directory: /apps/dreame
-    schedule: { interval: weekly, day: monday }
-    open-pull-requests-limit: 2
-  - package-ecosystem: pip
-    directory: /apps/aircare
-    schedule: { interval: weekly, day: tuesday }
-    open-pull-requests-limit: 2
-  - package-ecosystem: pip
-    directory: /apps/climate
-    schedule: { interval: weekly, day: tuesday }
-    open-pull-requests-limit: 2
-  - package-ecosystem: pip
-    directory: /apps/lighting
-    schedule: { interval: weekly, day: tuesday }
-    open-pull-requests-limit: 2
-  - package-ecosystem: pip
-    directory: /apps/switcher
-    schedule: { interval: weekly, day: tuesday }
-    open-pull-requests-limit: 2
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      python-patches:
+        patterns: ["*"]
+        update-types: ["patch"]
   - package-ecosystem: cargo
     directory: /apps/dreame
     schedule: { interval: weekly, day: wednesday }
-    open-pull-requests-limit: 2
+    open-pull-requests-limit: 1
+    ignore:
+      - dependency-name: "windows-sys"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      rust-patches:
+        patterns: ["*"]
+        update-types: ["patch"]
   - package-ecosystem: gomod
     directory: /apps/camera/build
     schedule: { interval: weekly, day: wednesday }
-    open-pull-requests-limit: 2
+    # Bridge packages are materialized at build time. Dependabot's normal
+    # go mod tidy sees only the config checker and drops required libraries.
+    # Keep security alerts/updates; review Go dependency changes manually.
+    open-pull-requests-limit: 0
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly, day: thursday }
-    open-pull-requests-limit: 2
+    open-pull-requests-limit: 1
+    groups:
+      actions-maintenance:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
