@@ -547,7 +547,7 @@ diff --git a/bridge/internal/miss/cs2/lifecycle_test.go b/bridge/internal/miss/c
 new file mode 100644
 --- /dev/null
 +++ b/bridge/internal/miss/cs2/lifecycle_test.go
-@@ -0,0 +1,347 @@
+@@ -0,0 +1,439 @@
 +package cs2
 +
 +import (
@@ -556,6 +556,7 @@ new file mode 100644
 +	"errors"
 +	"fmt"
 +	"io"
++	"math/rand/v2"
 +	"net"
 +	"strings"
 +	"testing"
@@ -575,32 +576,45 @@ new file mode 100644
 +	return peer
 +}
 +
-+// Windows can allocate UDP ports that are excluded from TCP binds. Ask the OS
-+// for an available TCP port first, then reserve the corresponding UDP socket.
-+// Never release a successful pair before the handshake, and close rejected
-+// listeners immediately rather than retaining sockets until test cleanup.
-+const nomineeBindAttempts = 32
++// A simulated camera needs TCP and UDP on the same loopback port. Windows
++// allocates dynamic ports independently for each transport, and a port chosen
++// by one allocator may be excluded from the other. Use explicit candidates
++// below the default Windows dynamic range (49152–65535). Spread attempts across
++// the range, with a random offset to avoid contention between test processes.
++// Both binds remain authoritative: custom exclusions and occupied ports can
++// affect either protocol. Never release a successful pair before the handshake.
++const (
++	nomineeBindAttempts = 32
++	nomineePortFirst    = 16384
++	nomineePortCount    = 16384
++	nomineePortStride   = nomineePortCount / nomineeBindAttempts
++)
 +
 +func listenNomineePair(
 +	listenTCP func(string, *net.TCPAddr) (*net.TCPListener, error),
 +	listenUDP func(string, *net.UDPAddr) (*net.UDPConn, error),
 +) (*net.UDPConn, *net.TCPListener, error) {
 +	ip := net.IPv4(127, 0, 0, 1)
++	start := rand.IntN(nomineePortCount)
 +	var lastErr error
-+	for range nomineeBindAttempts {
-+		listener, err := listenTCP("tcp4", &net.TCPAddr{IP: ip})
++	var tcpRejected, udpRejected int
++	for attempt := range nomineeBindAttempts {
++		port := nomineePortFirst + (start+attempt*nomineePortStride)%nomineePortCount
++		listener, err := listenTCP("tcp4", &net.TCPAddr{IP: ip, Port: port})
 +		if err != nil {
-+			return nil, nil, fmt.Errorf("allocate TCP loopback nominee: %w", err)
++			tcpRejected++
++			lastErr = fmt.Errorf("bind TCP nominee on port %d: %w", port, err)
++			continue
 +		}
-+		port := listener.Addr().(*net.TCPAddr).Port
 +		peer, err := listenUDP("udp4", &net.UDPAddr{IP: ip, Port: port})
 +		if err == nil {
 +			return peer, listener, nil
 +		}
 +		_ = listener.Close()
++		udpRejected++
 +		lastErr = fmt.Errorf("bind UDP nominee on TCP port %d: %w", port, err)
 +	}
-+	return nil, nil, fmt.Errorf("no shared TCP/UDP loopback port after %d attempts: %w", nomineeBindAttempts, lastErr)
++	return nil, nil, fmt.Errorf("no shared TCP/UDP loopback port after %d attempts (TCP rejected %d, UDP rejected %d): %w", nomineeBindAttempts, tcpRejected, udpRejected, lastErr)
 +}
 +
 +func tcpNominee(t *testing.T) (*net.UDPConn, *net.TCPListener) {
@@ -629,9 +643,10 @@ new file mode 100644
 +		}
 +		t.Run(name, func(t *testing.T) {
 +			var listeners []*net.TCPListener
-+			var attempts int
++			var attempts, tcpAttempts int
 +			peer, listener, err := listenNomineePair(
 +				func(network string, addr *net.TCPAddr) (*net.TCPListener, error) {
++					tcpAttempts++
 +					l, err := net.ListenTCP(network, addr)
 +					if err == nil {
 +						listeners = append(listeners, l)
@@ -648,8 +663,11 @@ new file mode 100644
 +				},
 +			)
 +			if exhaust {
-+				if peer != nil || listener != nil || !errors.Is(err, rejected) || attempts != nomineeBindAttempts {
-+					t.Fatalf("expected bounded allocation failure, attempts=%d: %v", attempts, err)
++				if peer != nil || listener != nil || err == nil || tcpAttempts != nomineeBindAttempts || attempts != len(listeners) {
++					t.Fatalf("expected bounded allocation failure, TCP attempts=%d, UDP attempts=%d: %v", tcpAttempts, attempts, err)
++				}
++				if attempts == tcpAttempts && !errors.Is(err, rejected) {
++					t.Fatalf("lost UDP rejection: %v", err)
 +				}
 +			} else {
 +				if err != nil {
@@ -669,6 +687,80 @@ new file mode 100644
 +				}
 +			}
 +		})
++	}
++}
++
++// Reproduce the CI failure: an OS-selected TCP port can be unavailable to UDP,
++// and explicit candidates can also be unavailable to TCP or UDP. The real
++// loopback sockets must stay reserved throughout the successful handoff.
++func TestNomineePairAvoidsDynamicPortsAndRetriesBothTransports(t *testing.T) {
++	rejected := errors.New("simulated Windows port exclusion")
++	var tcpAttempts, udpAttempts int
++	var requestedPort int
++	var rejectedListeners []*net.TCPListener
++	peer, listener, err := listenNomineePair(
++		func(network string, addr *net.TCPAddr) (*net.TCPListener, error) {
++			tcpAttempts++
++			requestedPort = addr.Port
++			if tcpAttempts == 1 && requestedPort != 0 {
++				return nil, rejected
++			}
++			l, err := net.ListenTCP(network, addr)
++			if err == nil {
++				t.Cleanup(func() { _ = l.Close() })
++				rejectedListeners = append(rejectedListeners, l)
++			}
++			return l, err
++		},
++		func(network string, addr *net.UDPAddr) (*net.UDPConn, error) {
++			udpAttempts++
++			if requestedPort == 0 || requestedPort >= 49152 || udpAttempts == 1 {
++				return nil, rejected
++			}
++			return net.ListenUDP(network, addr)
++		},
++	)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer peer.Close()
++	defer listener.Close()
++	if tcpAttempts < 3 || udpAttempts < 2 || requestedPort == 0 || requestedPort >= 49152 ||
++		peer.LocalAddr().(*net.UDPAddr).Port != listener.Addr().(*net.TCPAddr).Port {
++		t.Fatal("did not reserve an explicit shared port after both transport rejections")
++	}
++	for _, l := range rejectedListeners[:len(rejectedListeners)-1] {
++		if err := l.SetDeadline(time.Now()); !errors.Is(err, net.ErrClosed) {
++			t.Fatalf("rejected TCP listener was not released: %v", err)
++		}
++	}
++	if err := listener.SetDeadline(time.Now().Add(time.Second)); err != nil {
++		t.Fatalf("successful TCP listener was released: %v", err)
++	}
++	if err := peer.SetDeadline(time.Now().Add(time.Second)); err != nil {
++		t.Fatalf("successful UDP socket was released: %v", err)
++	}
++}
++
++func TestNomineePairExhaustsDistinctExplicitCandidates(t *testing.T) {
++	rejected := errors.New("simulated TCP exclusion")
++	ports := make(map[int]bool)
++	peer, listener, err := listenNomineePair(
++		func(network string, addr *net.TCPAddr) (*net.TCPListener, error) {
++			if network != "tcp4" || !addr.IP.Equal(net.IPv4(127, 0, 0, 1)) ||
++				addr.Port < nomineePortFirst || addr.Port >= nomineePortFirst+nomineePortCount || ports[addr.Port] {
++				t.Fatalf("invalid or repeated candidate: %v", addr)
++			}
++			ports[addr.Port] = true
++			return nil, rejected
++		},
++		func(string, *net.UDPAddr) (*net.UDPConn, error) {
++			t.Fatal("UDP bind attempted without a TCP listener")
++			return nil, rejected
++		},
++	)
++	if peer != nil || listener != nil || !errors.Is(err, rejected) || len(ports) != nomineeBindAttempts {
++		t.Fatalf("expected bounded TCP allocation failure, candidates=%d: %v", len(ports), err)
 +	}
 +}
 +
