@@ -215,7 +215,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
   const install = join(workspace, 'install');
   const legacy = join(workspace, 'legacy');
   const env = { ...process.env, HOMEHUB_DATA: data, HOMEHUB_INSTALL: install,
-    HOMEHUB_TEST_LOCAL_ONLY: '1',
+    HOMEHUB_TEST_LOCAL_ONLY: '1', HOMEHUB_LIGHTING_TEST_SCOPE: id(),
     LOCALAPPDATA: legacy, ProgramData: join(workspace, 'legacy-system') };
   // Use the source registry as the expected contract, not the installed runtime's response.
   // Registration, default installation, Home cards and LAN exposure are distinct policies.
@@ -315,18 +315,36 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     assert.deepEqual(apps.filter(app => app.active).map(app => app.id), ['hub']);
   });
   await t.test('install default components and identify all registered components', async test => {
+    // The workspace is removed after the suite. Keep bounded, classified
+    // process evidence in the test report for startup failures.
+    const startupDiagnostics = async () => {
+      const current = await cli('status').catch(() => null);
+      const events = await cli('process-events').catch(() => []);
+      test.diagnostic(JSON.stringify({ apps: current?.apps.map(({ id, status, reason }) => ({ id, status, reason })),
+        processEvents: events.filter(event => event.id === 'lighting').slice(-16) }));
+    };
     try { await ps('Install', ['all', '-PackagesOnly']); }
     catch (error) {
       const listeners = await platform().then(windowsPortOwners).catch(() => []);
       const configuredPorts = new Set(Object.values(ports));
       test.diagnostic(JSON.stringify({ ports, listeners: listeners.filter(row => configuredPorts.has(row.port)) }));
+      await startupDiagnostics();
       throw error;
     }
     installed = true;
     const { apps } = await cli('status');
+    if (apps.some(app => defaultInstalled.includes(app.id) && app.status !== 'ready')) await startupDiagnostics();
     assert.deepEqual(apps.map(app => [app.id, app.status]),
       registered.map(name => [name, defaultInstalled.includes(name) ? 'ready' : 'missing']));
     assert.deepEqual(apps.filter(app => app.active).map(app => app.id), defaultInstalled);
+    // Check the packaged server and direct worker share the same test scope.
+    // A test worker must not be able to reserve hardware while that server runs.
+    const { openLightingWorker } = await import(pathToFileURL(join(await platform(), 'cluster', 'lighting-wire.mts')));
+    const lightingEntry = join(await artifact('lighting'), registry.apps.lighting.entry);
+    await assert.rejects(async () => {
+      const unexpected = await openLightingWorker(lightingEntry, AbortSignal.timeout(15000), env);
+      await unexpected.close();
+    }, /Lighting worker was unavailable/);
     for (const name of optional) {
       const app = apps.find(app => app.id === name);
       assert.equal(app.active, null, name);
@@ -1191,17 +1209,30 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     /Lighting identity or main channel readback was not verified/);
     const { openLightingWorker } = await import(pathToFileURL(join(runtime, 'cluster', 'lighting-wire.mts')));
     const lightingEntry = join(lighting, registry.apps.lighting.entry);
-    const worker = await openLightingWorker(lightingEntry, AbortSignal.timeout(45000));
+    const worker = await openLightingWorker(lightingEntry, AbortSignal.timeout(45000), env);
     try {
       assert.equal(worker.active, true);
-      await assert.rejects(openLightingWorker(lightingEntry, AbortSignal.timeout(15000)), /Lighting worker was unavailable/);
+      await assert.rejects(async () => {
+        const unexpected = await openLightingWorker(lightingEntry, AbortSignal.timeout(15000), env);
+        await unexpected.close();
+      }, /Lighting worker was unavailable/);
+      // An independent offline run can reserve its own namespace without
+      // releasing the first worker or acquiring the production reservation.
+      const independent = await openLightingWorker(lightingEntry, AbortSignal.timeout(15000),
+        { ...env, HOMEHUB_LIGHTING_TEST_SCOPE: id() });
+      try {
+        assert.equal(independent.active, true);
+        await assert.rejects(independent.inspect({ deviceId: crypto.randomUUID(), vendorRef: '0x23',
+          address: '192.168.0.112' }), /Lighting target or coordinator was unavailable/);
+        assert.equal(worker.active, true);
+      } finally { await independent.close(); }
       await assert.rejects(worker.dispatch({ deviceId: crypto.randomUUID(), vendorRef: '0x23', address: '192.168.0.112' }, {
         origin: config[0], home: config[1], node: crypto.randomUUID(), publishableKey: config[2], accessToken: 'invalid',
       }, { occurrenceUtc: new Date().toISOString(), power: true, deviceRevision: 1, definitionRevision: 1 }),
       /Lighting target or coordinator was unavailable/);
       assert.equal(worker.active, true);
     } finally { await worker.close(); }
-    const replacement = await openLightingWorker(lightingEntry, AbortSignal.timeout(15000));
+    const replacement = await openLightingWorker(lightingEntry, AbortSignal.timeout(15000), env);
     await replacement.close();
     const { schedulePreview } = await import(pathToFileURL(join(runtime, 'cluster', 'schedule-preview.mts')));
     for (const adapter of ['climate', 'lighting']) {

@@ -51,6 +51,24 @@ class HardwareOwnershipTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "already held"), hold_hardware():
                 self.fail("A second runtime in the same process acquired the reservation")
 
+    def test_isolated_reservations_do_not_weaken_production_exclusion(self):
+        import hardware_scope
+
+        # NAME is already randomized by setUp; no real reservation is touched.
+        with patch.object(hardware_scope, "TEST_SCOPE", None), hold_hardware():
+            with patch.object(hardware_scope, "TEST_SCOPE", "a" * 32), hold_hardware():
+                with self.assertRaisesRegex(OSError, "already held"), hold_hardware():
+                    self.fail("A second runtime acquired the same test reservation")
+                with patch.object(hardware_scope, "TEST_SCOPE", "b" * 32), hold_hardware():
+                    pass
+                with patch.object(hardware_scope, "TEST_SCOPE", None):
+                    with self.assertRaisesRegex(OSError, "already held"), hold_hardware():
+                        self.fail("An isolated runtime released the production reservation")
+            with self.assertRaisesRegex(OSError, "already held"), hold_hardware():
+                self.fail("The production reservation was not retained")
+        with patch.object(hardware_scope, "TEST_SCOPE", "a" * 32), hold_hardware():
+            pass
+
     def wait_for_marker(self, owner, marker):
         deadline = monotonic() + 10
         while monotonic() < deadline and owner.poll() is None and not marker.exists():

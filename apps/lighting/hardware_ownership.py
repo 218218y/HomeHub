@@ -4,6 +4,8 @@ import ctypes
 from contextlib import contextmanager
 from ctypes import wintypes
 
+from hardware_scope import reservation_name
+
 
 NAME = r"Global\HomeHub.Lighting.YeelightLAN"
 SYNCHRONIZE = 0x00100000
@@ -40,7 +42,7 @@ def hold_hardware():
     try:
         attributes = SecurityAttributes(ctypes.sizeof(SecurityAttributes), descriptor, False)
         ctypes.set_last_error(0)
-        handle = create_event(ctypes.byref(attributes), NAME, 0, SYNCHRONIZE)
+        handle = create_event(ctypes.byref(attributes), reservation_name(NAME), 0, SYNCHRONIZE)
         error = ctypes.get_last_error()
     finally:
         local_free(descriptor)

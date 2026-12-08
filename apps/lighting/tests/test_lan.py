@@ -18,6 +18,37 @@ class TestDiscovery(unittest.TestCase):
         self.assertIsNone(lan.parse_discovery(reply.replace(b"0xABCD", b"invalid"), "192.168.10.20"))
 
 
+class TestIsolatedTransport(unittest.IsolatedAsyncioTestCase):
+    async def test_offline_scope_blocks_all_physical_entry_points(self):
+        from contextlib import nullcontext
+        from coordinated_power import verified_power_connection
+
+        address = "192.168.10.20"
+        with (patch.object(lan.hardware_scope, "TEST_SCOPE", "a" * 32),
+              patch.object(lan.psutil, "net_if_addrs") as interfaces,
+              patch.object(lan.socket, "socket") as socket,
+              patch.object(lan, "_AsyncBulb") as bulb,
+              patch("coordinated_power.asyncio.open_connection", new_callable=AsyncMock) as connect):
+            self.assertEqual(lan.interfaces(), {})
+            self.assertEqual(await lan.discover(), ({}, 0, 0))
+            self.assertEqual(await lan.discover(address), ({}, 0, 0))
+            with self.assertRaisesRegex(OSError, "Physical Lighting transport is disabled"):
+                await lan.search(address, (address,), 1)
+            with self.assertRaisesRegex(OSError, "Physical Lighting transport is disabled"):
+                lan.AsyncBulb(address, port=lan.PORT, auto_on=False)
+            with self.assertRaisesRegex(OSError, "Physical Lighting transport is disabled"):
+                async with lan.connection(address):
+                    self.fail("A test runtime opened a physical connection")
+            # An explicit ownership context must not bypass the transport gate.
+            with self.assertRaisesRegex(OSError, "Physical Lighting transport is disabled"):
+                async with verified_power_connection(address, "0x1", nullcontext()):
+                    self.fail("A test worker opened a physical power connection")
+            interfaces.assert_not_called()
+            socket.assert_not_called()
+            bulb.assert_not_called()
+            connect.assert_not_awaited()
+
+
 class TestLocalProtocol(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.state = {"power": "on", "bright": "63", "flowing": "0", "active_mode": "0",

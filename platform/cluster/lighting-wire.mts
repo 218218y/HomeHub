@@ -16,10 +16,10 @@ export type LightingTarget = { deviceId: string; vendorRef: string; address: str
 export type LightingPlan = Parameters<ControlPlane['lightingPowerClaim']>[2];
 export type LightingExecutionReceipt = { outcome: Outcome; occurrenceUtc: string | null; evidence: string; timingsMs: Record<string, unknown> };
 
-export async function openLightingWorker(executable: string, signal: AbortSignal) {
+export async function openLightingWorker(executable: string, signal: AbortSignal, env: NodeJS.ProcessEnv = process.env) {
   signal.throwIfAborted();
   const worker = spawn(executable, ['--homehub-power-worker'], {
-    windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], signal,
+    windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], signal, env,
   });
   let active = true;
   let pending: ((line?: string) => void) | null = null;

@@ -10,7 +10,9 @@ from time import monotonic
 
 import psutil
 from yeelight import BulbException
-from yeelight.aio import AsyncBulb
+from yeelight.aio import AsyncBulb as _AsyncBulb
+
+import hardware_scope
 
 PORT = 55443
 GROUP = "239.255.255.250"
@@ -46,6 +48,8 @@ def local_ipv4(value):
 
 
 def interfaces():
+    if hardware_scope.TEST_SCOPE is not None:
+        return {}
     stats = psutil.net_if_stats()
     found = {}
     for name, entries in psutil.net_if_addrs().items():
@@ -80,6 +84,7 @@ def parse_discovery(payload, source):
 
 
 async def search(ip, destinations, duration, address=None):
+    hardware_scope.require_physical_transport()
     loop = asyncio.get_running_loop()
     devices = {}
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP) as sock:
@@ -113,6 +118,8 @@ async def search(ip, destinations, duration, address=None):
 async def discover(address=None):
     if address is not None:
         address = local_ipv4(address)
+    if hardware_scope.TEST_SCOPE is not None:
+        return {}, 0, 0
     networks = interfaces()
     results = await asyncio.gather(*(
         # Some lamps answer the standard discovery destinations only. A targeted
@@ -125,6 +132,11 @@ async def discover(address=None):
         if isinstance(result, dict):
             devices.update({key: device for key, device in result.items() if not address or device.ip == address})
     return devices, len(networks), sum(isinstance(result, dict) for result in results)
+
+
+def AsyncBulb(*args, **kwargs):
+    hardware_scope.require_physical_transport()
+    return _AsyncBulb(*args, **kwargs)
 
 
 @asynccontextmanager

@@ -5,6 +5,7 @@ import json
 from contextlib import asynccontextmanager, suppress
 
 import lan
+from hardware_scope import require_physical_transport
 
 
 class _PermitExpired(Exception):
@@ -73,11 +74,13 @@ class PowerWire:
 
 @asynccontextmanager
 async def verified_power_connection(address, expected, ownership=None):
-    from hardware_ownership import hold_hardware
-
     address = lan.local_ipv4(address)
     if not lan.DEVICE_ID.fullmatch(expected):
         raise ValueError("Invalid Lighting device identity.")
+    require_physical_transport()
+
+    from hardware_ownership import hold_hardware
+
     with (hold_hardware() if ownership is None else ownership):
         devices, _, _ = await lan.discover(address)
         device = lan.require_discovered_device(devices, address, expected)

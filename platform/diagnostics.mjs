@@ -12,6 +12,8 @@ const lineTypes = [
   [/^Error: .*EACCES\b|^PermissionError\b/, 'accessDenied'],
   [/^Error: .*cannot find module\b/i, 'moduleMissing'],
   [/^Error: .*SQLITE_CORRUPT\b|^sqlite3\.DatabaseError: database disk image is malformed/, 'sqliteCorrupt'],
+  [/^OSError: Lighting hardware access is already held by another runtime\.$/, 'lightingHardwareBusy'],
+  [/^OSError: Cannot reserve Lighting hardware access\.$/, 'lightingHardwareReservationFailed'],
   [/^Traceback \(most recent call last\):/, 'pythonTraceback'],
   [/^.{0,80}panicked at\b/, 'rustPanic'],
 ];
