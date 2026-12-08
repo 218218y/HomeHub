@@ -13,7 +13,7 @@ import { mapPreferencePath, read, saveMapPreference } from './api';
 export type Scope = 'all' | 'rooms' | 'zone';
 type CanvasEdit = Exclude<MapEdit, { kind: 'roomProfile' }>;
 type Props = {
-  map?: MapData; live?: MapLive; deviceId: string; demo: boolean; scope: Scope; cleaningJob?: boolean; scopeLocked?: boolean; activeZones?: Bounds[];
+  map?: MapData; live?: MapLive; dockedOnMap?: boolean; deviceId: string; demo: boolean; scope: Scope; cleaningJob?: boolean; scopeLocked?: boolean; activeZones?: Bounds[];
   rooms: number[]; zone?: Bounds; toggleRoom: (id: number) => void; setZone: (zone?: Bounds) => void;
   maps: { id: string; name: string }[]; mapId: string; setMapId: (id: string) => void;
   connection?: TextKey; metrics?: ReactNode; headerAction?: ReactNode; connect?: ReactNode; warning?: ReactNode; updated?: string; readOnly?: boolean; drivePreview?: boolean; driveAction?: ReactNode;
@@ -469,8 +469,9 @@ export function MapView(props: Props) {
 
   const tool = (key: TextKey, Icon: typeof Plus, onClick: () => void) =>
     <button type="button" className="icon-button" title={t(key)} aria-label={t(key)} onClick={onClick}><Icon size={toolSize}/></button>;
-  const robot = live?.robot ?? (props.drivePreview ? undefined : map?.savedRobot);
   const dock = map?.dock;
+  const robot = props.dockedOnMap && !props.readOnly && !props.drivePreview && dock
+    ? dock : live?.robot ?? (props.drivePreview ? undefined : map?.savedRobot);
   const area = drawing ? draft ?? (editTool ? editMark : props.zone) : undefined;
   const activeRooms = props.scopeLocked ? props.rooms : live?.activeRooms;
   const focused = !editTool && props.cleaningJob && activeRooms?.length ? activeRooms : undefined;

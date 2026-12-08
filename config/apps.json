@@ -1,6 +1,6 @@
 {
   "apiVersion": 1,
-  "node": { "version": "24.22.2", "sha256": "1c331340fa6cac5e4294725959070a143fa0507195a78ad77eed7943f719aac9" },
+  "node": { "version": "24.22.3", "sha256": "86fc4785327db5f5c7558dc6156c543b433c313e813a222e088086222ab4afa6" },
   "ports": { "hub": 38732, "camera": 38737, "dreame": 38731, "climate": 38733, "lighting": 38734, "switcher": 38735, "aircare": 38738, "go2rtc": 38736, "rtsp": 8554, "webrtc": 8555 },
   "apps": {
     "hub": { "label": "מרכז הבית", "adapter": "node", "entry": "server.mjs", "page": "/", "health": "/health", "service": "homehub", "dataSchema": 1 },

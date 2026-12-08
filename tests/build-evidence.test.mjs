@@ -103,9 +103,9 @@ test('distribution source evidence requires every passing CI lane and report fro
   const file = join(folder, 'source-ci.json');
   const commit = 'b'.repeat(40);
   const names = ['platform-and-camera', 'source-dev', 'dreame', 'cluster-auth', 'cluster-database', 'python-apps (climate)', 'python-apps (lighting)', 'python-apps (switcher)', 'python-apps (aircare)',
-    'portable-streams (22.16.0)', 'portable-streams (24.11.1)', 'portable-streams (24.22.2)'];
+    'portable-streams (22.16.0)', 'portable-streams (24.11.1)', 'portable-streams (24.22.3)'];
   const reports = ['platform-camera', 'source-dev', 'dreame', 'cluster-auth', 'cluster-database', 'python-climate', 'python-lighting', 'python-switcher', 'python-aircare',
-    'streams-22.16.0', 'streams-24.11.1', 'streams-24.22.2'];
+    'streams-22.16.0', 'streams-24.11.1', 'streams-24.22.3'];
   const report = { headSha: commit, run: 'https://github.com/example/HomeHub/actions/runs/1234', conclusion: 'success',
     jobs: names.map(name => ({ name, conclusion: 'success' })),
     reports: reports.map((name, index) => ({ id: index + 1, name: name + '-' + commit })) };

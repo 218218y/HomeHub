@@ -1,3 +1,24 @@
+# Keep the interpreter used by all frozen Python applications aligned with CI.
+function Get-HomeHubBuildPython([string]$Project) {
+    $required = '3.14.10'
+    $environment = Join-Path $Project '.venv'
+    $python = Join-Path $environment 'Scripts/python.exe'
+    if (!(Test-Path -LiteralPath $python -PathType Leaf)) {
+        $base = (Get-Command python.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+        $version = & $base -I -c 'import platform; print(platform.python_version())'
+        if ($LASTEXITCODE -or $version -cne $required) {
+            throw "Install Python $required for Windows x64 and put its python.exe on PATH before building. Found: $version"
+        }
+        & $base -m venv $environment | Out-Host
+        if ($LASTEXITCODE) { throw "Could not create the Python build environment: $environment" }
+    }
+    $version = & $python -I -c 'import platform; print(platform.python_version())'
+    if ($LASTEXITCODE -or $version -cne $required) {
+        throw "The build environment at $environment is not Python $required (found: $version). Move that .venv directory outside the checkout and rebuild with the pinned interpreter. No files have been deleted."
+    }
+    return $python
+}
+
 function Install-LocalHomePackage([string]$Python, [string]$WorkDirectory) {
     $source = Join-Path $PSScriptRoot '../python/local_home'
     $staging = Join-Path $WorkDirectory 'local-home'

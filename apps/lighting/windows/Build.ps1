@@ -4,7 +4,6 @@ param([ValidatePattern('^\.update-[0-9a-f]{32}$')][string]$StageName, [string]$B
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . "$root/../../shared/powershell/InstallLocalHome.ps1"
-$python = Join-Path $root '.venv\Scripts\python.exe'
 $release = Join-Path $root 'dist'
 $work = Join-Path $root 'build'
 $buildLock = [Threading.Mutex]::new($false, 'Local\HomeLightingBuild')
@@ -25,10 +24,7 @@ try {
         }
     }
 
-    if (!(Test-Path -LiteralPath $python)) {
-        python -m venv (Join-Path $root '.venv')
-        if ($LASTEXITCODE) { throw 'Could not create the Python environment.' }
-    }
+    $python = Get-HomeHubBuildPython $root
     & $python -m pip install -r (Join-Path $root 'requirements.txt') pyinstaller==6.22.3 pywin32==312
     if ($LASTEXITCODE) { throw 'Could not install build dependencies.' }
     Install-LocalHomePackage $python $work

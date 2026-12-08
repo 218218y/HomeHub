@@ -366,6 +366,25 @@ test('the new driving console follows the selected palette, including held and s
   }
 });
 
+test('a docked robot is drawn on the dock on the active floor only', async ({ page }) => {
+  await mockBridge(page, { phase: 'docked', activeMap: 'main', maps: [{ id: 'main', name: 'Main floor' }, { id: 'upper', name: 'Upper floor' }],
+    live: { id: 'main', robot: { x: 378, y: 115, angle: 90 }, activeRooms: [] } });
+  await page.route('**/api/v1/maps/main', route => route.fulfill({ json: demoMaps.main }));
+  await page.route('**/api/v1/maps/upper', route => route.fulfill({ json: { ...demoMaps.upper, dock: { x: 500, y: 100, angle: 90 } } }));
+  await page.route('**/api/v1/devices/test-robot/maps/*/view', route => route.fulfill({ json: null }));
+  await page.goto('/');
+  const dock = page.locator('.dock-marker');
+  const robot = page.locator('.robot-marker');
+  await expect(dock).toBeVisible();
+  await expect.poll(async () => {
+    const pose = await dock.getAttribute('transform');
+    return pose !== null && pose === await robot.getAttribute('transform');
+  }).toBe(true);
+  await page.getByRole('combobox', { name: 'Main floor' }).selectOption('upper');
+  await expect(dock).toBeVisible();
+  await expect(robot).toHaveCount(0);
+});
+
 test('a saved position is not presented as a live robot location in the drive preview', async ({ page }) => {
   await mockBridge(page, { phase: 'idle', activeMap: 'main', maps: [{ id: 'main', name: 'Main floor' }] });
   await page.route('**/api/v1/maps/main', route => route.fulfill({ json: { ...demoMaps.main, savedRobot: { x: 378, y: 115, angle: 90 } } }));

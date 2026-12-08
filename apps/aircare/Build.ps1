@@ -4,14 +4,10 @@ param([string]$BundleDirectory, [switch]$TestOnly, [switch]$RunTests, [switch]$P
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . "$root/shared/powershell/InstallLocalHome.ps1"
-$python = Join-Path $PSScriptRoot '.venv/Scripts/python.exe'
+$python = Get-HomeHubBuildPython $PSScriptRoot
 $output = if ($BundleDirectory) { [IO.Path]::GetFullPath($BundleDirectory) } else { Join-Path $PSScriptRoot 'build' }
 $work = Join-Path $output '.work'
 $web = Join-Path $output 'web'
-if (!(Test-Path -LiteralPath $python -PathType Leaf)) {
-    python -m venv (Join-Path $PSScriptRoot '.venv')
-    if ($LASTEXITCODE) { throw 'Could not create the AirCare Python environment.' }
-}
 & $python -m pip install --disable-pip-version-check -r (Join-Path $PSScriptRoot 'requirements.txt')
 if ($LASTEXITCODE) { throw 'Could not install AirCare dependencies.' }
 Install-LocalHomePackage $python $work

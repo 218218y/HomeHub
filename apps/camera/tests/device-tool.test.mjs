@@ -17,7 +17,7 @@ test('every native process is gated by the current manifest and binary', async t
   const manifest = join(root, 'local', 'camera-device.json');
   const content = 'a known binary fixture';
   const valid = { sha256: createHash('sha256').update(content).digest('hex'), bridgeRevision: pin.revision,
-    bridgeSourceSha256: pin.internalSha256, go2rtcLibrary: pin.go2rtc, go: 'go1.26.0 windows/amd64' };
+    bridgeSourceSha256: pin.internalSha256, go2rtcLibrary: pin.go2rtc, go: 'go1.26.11 windows/amd64' };
   await writeFile(binary, content);
   const tool = await import(pathToFileURL(join(root, 'device-tool.mjs')).href);
   const signal = new AbortController().signal;

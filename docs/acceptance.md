@@ -29,7 +29,7 @@
 
 במחשב הפיתוח, הפעילו את `Build-HomeHub.cmd` בלחיצה כפולה מתוך תיקיית הפרויקט. הוא בודק שהמקור נקי, משיג את דוח CI של הקומיט, מאמת חבילות שכבר נבנו ובונה את החסרות. לאחר בדיקות האריזה הוא פותח את `artifacts/RC-<commit>`. במקרה של כשל המסוף נשאר פתוח עם מיקום יומן הבנייה. אפשר להפעיל שוב את אותו קובץ כדי להמשיך. כלי ההידור הנדרשים מפורטים במדריך התפעול. [דרישות בנייה והפצה](operations.md#בנייה-ועדכון)
 
-לבנייה ידנית פתחו PowerShell בתיקיית המקור ב־Windows x64. השתמשו ב־Node.js ‏24.22.2 וב־go2rtc ‏1.10.0 שהגיבובים שלהם מקובעים ב־`config/apps.json`. ודאו שיש התקנת Python, ‏Go, ‏Rust ו־MSVC כמפורט במדריך. אם הבינאריים נמצאים בתיקיות אחרות, עדכנו את שני הנתיבים בדוגמה. [דרישות בנייה והפצה](operations.md#בנייה-ועדכון)
+לבנייה ידנית פתחו PowerShell בתיקיית המקור ב־Windows x64. השתמשו ב־Node.js ‏24.22.3 וב־go2rtc ‏1.10.0 שהגיבובים שלהם מקובעים ב־`config/apps.json`. ודאו שיש התקנת Python, ‏Go, ‏Rust ו־MSVC כמפורט במדריך. אם הבינאריים נמצאים בתיקיות אחרות, עדכנו את שני הנתיבים בדוגמה. [דרישות בנייה והפצה](operations.md#בנייה-ועדכון)
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -39,7 +39,7 @@ git pull --ff-only
 if ($LASTEXITCODE) { throw 'Could not update main.' }
 $commit = git rev-parse HEAD
 $receipt = Join-Path $PWD ('artifacts/HomeHub-CI-' + $commit.Substring(0, 7) + '.json')
-$node = Join-Path $env:TEMP 'HomeHub-Node-24.22.2/node.exe'
+$node = Join-Path $env:TEMP 'HomeHub-Node-24.22.3/node.exe'
 $go2rtc = 'C:\go2rtc_win64\go2rtc.exe'
 & $node .\platform\build-evidence.mjs --quality-report $receipt $commit
 if ($LASTEXITCODE) { throw 'CI evidence does not match this checkout.' }

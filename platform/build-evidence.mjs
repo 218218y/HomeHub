@@ -59,7 +59,7 @@ const qualityReports = new Map([
   ['dreame', 'dreame'],
   ['cluster-auth', 'cluster-auth'],
   ['cluster-database', 'cluster-database'],
-  ...['22.16.0', '24.11.1', '24.22.2'].map(version => ['portable-streams (' + version + ')', 'streams-' + version]),
+  ...['22.16.0', '24.11.1', registry.node.version].map(version => ['portable-streams (' + version + ')', 'streams-' + version]),
   ...pythonComponents.map(component => ['python-apps (' + component + ')', 'python-' + component]),
 ]);
 

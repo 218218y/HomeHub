@@ -435,13 +435,17 @@ struct FaultAlert {
 }
 
 fn visible_faults(status: &Status, model: &str, self_wash_base: bool) -> Vec<FaultAlert> {
+    // Upstream 1.8.0 distinguishes a normal post-job 68 from State::Error.
+    // HomeHub also has station-capability evidence outside Status.ctx, and applies
+    // the same rule to both 2.2 and 4.18 while preserving legacy fault filtering.
+    let in_error = status.state.is_some_and(|state| state.is(State::Error));
     let filter = FaultFilter {
         legacy_warnings: status.ctx.legacy_warnings
             || matches!(l20_variant(model), Some(variant) if variant != "r2253"),
         charging: status
             .charging
             .is_some_and(|value| value.is(ChargingStatus::Charging)),
-        self_wash_base,
+        self_wash_base: self_wash_base && !in_error,
         ..FaultFilter::default()
     };
     let visible = |code| {
@@ -456,14 +460,13 @@ fn visible_faults(status: &Status, model: &str, self_wash_base: bool) -> Vec<Fau
         .filter(|code| *code > 0 && seen.insert(*code))
         .filter_map(visible)
         .collect();
-    if faults.is_empty() {
-        faults.extend(
-            status
-                .error
-                .map(|error| error.code())
-                .filter(|code| *code > 0)
-                .and_then(visible),
-        );
+    let primary = status.error.map(|error| error.code()).filter(|code| *code > 0);
+    if let Some(code) = primary {
+        // Normally 2.2 is only a fallback for an empty active fault list. An
+        // explicit error 68 must not disappear behind unrelated 4.18 warnings.
+        if faults.is_empty() || (in_error && code == 68 && !faults.iter().any(|fault| fault.code == code)) {
+            faults.extend(visible(code));
+        }
     }
     faults
 }
@@ -2291,6 +2294,29 @@ mod tests {
             &RawValue::Int(ChargingStatus::Charging.code()),
         );
         assert!(visible_faults(&status, model, true).is_empty());
+    }
+
+    #[test]
+    fn station_fault_68_remains_visible_in_an_actual_error_state() {
+        let mut status = Status::default();
+        let error = PropId::new(2, 2);
+        let faults = PropId::new(4, 18);
+        let model = "dreame.vacuum.r2253w";
+        status.update(STATE, &RawValue::Int(State::Error.code()));
+        status.update(error, &RawValue::Int(68));
+        let mop = FaultAlert { code: 68, meaning: 68 };
+        assert_eq!(visible_faults(&status, model, true), vec![FaultAlert { code: 68, meaning: 68 }]);
+        status.update(faults, &RawValue::Str("12".into()));
+        assert_eq!(visible_faults(&status, model, true), vec![FaultAlert { code: 12, meaning: 12 }, FaultAlert { code: 68, meaning: 68 }]);
+        status.update(faults, &RawValue::Str("68,68,12".into()));
+        assert_eq!(visible_faults(&status, model, true), vec![mop, FaultAlert { code: 12, meaning: 12 }]);
+        status.update(STATE, &RawValue::Int(State::Charging.code()));
+        assert_eq!(visible_faults(&status, model, true), vec![FaultAlert { code: 12, meaning: 12 }]);
+        status.update(faults, &RawValue::Str("68".into()));
+        assert!(visible_faults(&status, model, true).is_empty());
+        assert_eq!(status.error.map(|e| e.code()), Some(68));
+        assert_eq!(status.faults.as_ref().unwrap().codes, vec![68]);
+        assert_eq!(visible_faults(&status, model, false), vec![FaultAlert { code: 68, meaning: 68 }]);
     }
 
     #[test]

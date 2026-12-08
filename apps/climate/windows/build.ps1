@@ -6,7 +6,6 @@ $homeHubWebAccess = Open-HomeHubWebAccess ([IO.Path]::GetFullPath("$PSScriptRoot
 try {
 $project = Split-Path -Parent $PSScriptRoot
 . "$project/../../shared/powershell/InstallLocalHome.ps1"
-$python = Join-Path $project '.venv/Scripts/python.exe'
 $release = Join-Path $project 'dist/release'
 $work = Join-Path $project 'build'
 $buildLock = [Threading.Mutex]::new($false, 'Local\TadiranClimateBuild')
@@ -29,7 +28,7 @@ try {
             throw 'The portable release is running. Use Update.cmd to build and update it.'
         }
     }
-    if (-not (Test-Path -LiteralPath $python)) { py -3 -m venv (Join-Path $project '.venv'); CheckExit }
+    $python = Get-HomeHubBuildPython $project
     & $python -m pip install -r requirements.txt pyinstaller==6.22.3
     CheckExit
     Install-LocalHomePackage $python $work

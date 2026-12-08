@@ -16,10 +16,10 @@ serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net", "sync", "signal"] }
 uuid = { version = "1", features = ["v4", "v5", "serde"] }
 
-dreame = { git = "https://github.com/rrgmc/dreame-control", rev = "618a0c6065def531726e88bd732eb0e1f58d835a" }
-dreame-cloud = { git = "https://github.com/rrgmc/dreame-control", rev = "618a0c6065def531726e88bd732eb0e1f58d835a" }
-dreame-map = { git = "https://github.com/rrgmc/dreame-control", rev = "618a0c6065def531726e88bd732eb0e1f58d835a" }
-dreame-model = { git = "https://github.com/rrgmc/dreame-control", rev = "618a0c6065def531726e88bd732eb0e1f58d835a" }
+dreame = { git = "https://github.com/rrgmc/dreame-control", rev = "80006628fdbaa9b379454ff8c9365bd3e05cc5d1" }
+dreame-cloud = { git = "https://github.com/rrgmc/dreame-control", rev = "80006628fdbaa9b379454ff8c9365bd3e05cc5d1" }
+dreame-map = { git = "https://github.com/rrgmc/dreame-control", rev = "80006628fdbaa9b379454ff8c9365bd3e05cc5d1" }
+dreame-model = { git = "https://github.com/rrgmc/dreame-control", rev = "80006628fdbaa9b379454ff8c9365bd3e05cc5d1" }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography", "Win32_Foundation", "Win32_Storage_FileSystem"] }

@@ -156,7 +156,7 @@ test('Windows PowerShell 5.1 decodes launcher paths on the Hebrew console code p
     "$flags = @(if ($env:DEV_NODE_VERSION.StartsWith('22.')) { '--experimental-strip-types' })",
     '$plan = & $env:DEV_NODE @flags $launcher plan lighting --mode sandbox',
     "if ($LASTEXITCODE -or ($plan | ConvertFrom-Json).packages[0] -cne $PSScriptRoot) { throw 'Wrong package path' }",
-    '$devProfile = & $env:DEV_NODE @flags $launcher python-home 3.14.6 $env:DEV_NODE',
+    '$devProfile = & $env:DEV_NODE @flags $launcher python-home 3.14.10 $env:DEV_NODE',
     "$directory = ($devProfile | ConvertFrom-Json).directory",
     "if ($LASTEXITCODE -or !$directory.StartsWith($env:LOCALAPPDATA) -or ![IO.Directory]::Exists($directory)) { throw 'Wrong sandbox path' }",
   ].join('\r\n'));

@@ -44,18 +44,18 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 24.22.2
+          node-version: 24.22.3
       - uses: actions/setup-go@v5
         with:
-          go-version: 1.26.0
+          go-version: 1.26.11
           cache: false
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.14.6'
+          python-version: '3.14.10'
       - name: Prepare Python environments from the tested interpreter
         run: |
           $python = Join-Path $env:pythonLocation 'python.exe'
-          if ((& $python --version) -cne 'Python 3.14.6') { throw 'Unexpected Python build interpreter.' }
+          if ((& $python --version) -cne 'Python 3.14.10') { throw 'Unexpected Python build interpreter.' }
           $registry = Get-Content -LiteralPath ./config/apps.json -Raw | ConvertFrom-Json
           foreach ($component in $registry.apps.PSObject.Properties) {
             if ($component.Value.adapter -ne 'python') { continue }
@@ -64,8 +64,8 @@ jobs:
           }
       - name: Install the tested Rust toolchain
         run: |
-          rustup toolchain install 1.100.0 --profile minimal --target x86_64-pc-windows-msvc
-          rustup default 1.100.0
+          rustup toolchain install 1.100.1 --profile minimal --target x86_64-pc-windows-msvc
+          rustup default 1.100.1
       - name: Build and verify the Windows distribution
         env:
           HOMEHUB_PACKAGED_DISPLAY_REPORT: ${{ runner.temp }}/homehub-packaged-display

@@ -1,6 +1,6 @@
 module github.com/spec8472/xiaomi-viewer/bridge
 
-go 1.26.0
+go 1.26.11
 
 require (
 	github.com/AlexxIT/go2rtc v1.10.0

@@ -49,7 +49,9 @@ Manage.cmd migrate switcher
 
 ## בנייה ועדכון
 
-מסביבת פיתוח Windows x64 דרושים Git, Node.js 24, Python 3.14, Go 1.26 ומעלה, Rust ותשתית MSVC. בניית Platform משתמשת בגרסה הרשמית של Node.js שמקובעת ב־`config/apps.json` ומאמתת את גיבוב ה־SHA‑256 שלה. אפשר לספק עותק מקומי באמצעות `HOMEHUB_NODE_BINARY`. אם אין עותק מתאים בהתקנה או בתיקיות הכלים, הבנייה מורידה את הקובץ הרשמי למטמון `artifacts/build-tools`. לצורך בניית המצלמות יש לספק את קובץ go2rtc שגיבובו מקובע במרשם.
+מסביבת פיתוח Windows x64 דרושים Git, Node.js 24, Python 3.14.10, Go 1.26.11 ומעלה, Rust 1.100.1 ותשתית MSVC. בניית Platform משתמשת בגרסה הרשמית של Node.js שמקובעת ב־`config/apps.json` ומאמתת את גיבוב ה־SHA‑256 שלה. אפשר לספק עותק מקומי באמצעות `HOMEHUB_NODE_BINARY`. אם אין עותק מתאים בהתקנה או בתיקיות הכלים, הבנייה מורידה את הקובץ הרשמי למטמון `artifacts/build-tools`. לצורך בניית המצלמות יש לספק את קובץ go2rtc שגיבובו מקובע במרשם.
+
+ארבעת בוני Python מאמתים ש־`.venv` משתמש ב־Python 3.14.10 לפני התקנת התלויות. אחרי עדכון Python יש להעביר סביבת `.venv` ישנה בכל אפליקציה לתיקיית גיבוי מחוץ למאגר (כשהבנייה וה־DEV סגורים), ולא למחוק נתוני משתמש. הבנייה יוצרת סביבה חדשה לפי `python.exe` שב־PATH.
 
 בניית Platform יכולה להשתמש גם בארכיון FFprobe מקומי דרך `HOMEHUB_FFPROBE_ARCHIVE`. אם המשתנה ריק, הבנייה מחפשת עותק מאומת בתיקיית הכלים הזמנית לפני ניסיון הורדה.
 
@@ -86,7 +88,7 @@ $env:HOMEHUB_GO2RTC_BINARY = 'C:\go2rtc_win64\go2rtc.exe'
 
 כל מניפסט בנייה מתעד גיבוב של תמונת המקור לפני ואחרי הבדיקות, רשימת בדיקות, מזהה בנייה וגרסת Node. בתוך ה־ZIP, הקובץ `build-verification.json` מקשר בין חבילת ההפצה, גיבובי המניפסטים ותוצאת בדיקת מחזור החיים. הפצה חתומה דורשת שכל החבילות יבואו מאותה תמונת מקור נקייה. זרימת GitHub Actions מפעילה בדיקות Platform, ‏Hub ומצלמות ב־Windows. בדיקות המתקין, חומרת הבית ו־Windows Sandbox מופעלות בנפרד.
 
-בדיקת `Test.ps1 -Component platform` מפעילה גם בדיקת TypeScript במצב Strict עם גרסאות נעולות. אפשר להריץ את בדיקת הטיפוסים בנפרד עם `npm run check:platform` לאחר שחזור תלויות הפיתוח. זמן הריצה מפעיל את מודולי TypeScript בעזרת התמיכה המובנית ב־Node, ותלויות הבדיקה נשארות בסביבת הפיתוח. [תיעוד TypeScript ב־Node.js](https://nodejs.org/download/release/v24.22.2/docs/api/typescript.html)
+בדיקת `Test.ps1 -Component platform` מפעילה גם בדיקת TypeScript במצב Strict עם גרסאות נעולות. אפשר להריץ את בדיקת הטיפוסים בנפרד עם `npm run check:platform` לאחר שחזור תלויות הפיתוח. זמן הריצה מפעיל את מודולי TypeScript בעזרת התמיכה המובנית ב־Node, ותלויות הבדיקה נשארות בסביבת הפיתוח. [תיעוד TypeScript ב־Node.js](https://nodejs.org/download/release/v24.22.3/docs/api/typescript.html)
 
 ### שמירה על נפח תיקיית הפרויקט
 
