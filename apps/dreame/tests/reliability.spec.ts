@@ -221,6 +221,56 @@ test('driving map uses the active floor and shows reported position above the co
   }
 });
 
+test('the new driving console follows the selected palette, including held and stop controls', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await mockBridge(page, { phase: 'idle', activeMap: 'main', maps: [{ id: 'main', name: 'Main floor' }] });
+  await page.route('**/api/v1/maps/main', route => route.fulfill({ json: demoMaps.main }));
+  await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
+  await page.route('**/api/v1/drive', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { available: true, stopUncertain: false } });
+    const { action } = route.request().postDataJSON();
+    return route.fulfill({ json: action === 'arm' ? { lease: 'fixture' }
+      : action === 'stop' ? { state: 'stopAcknowledged' } : { accepted: true } });
+  });
+  await page.goto('/');
+  const root = page.locator('html');
+  const toggle = page.locator('.dreame-theme-toggle:visible');
+  const launcher = page.getByRole('button', { name: 'Manual drive', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+  const forward = dialog.getByRole('button', { name: 'Forward', exact: true });
+  const stop = dialog.getByRole('button', { name: 'Stop', exact: true });
+  for (const viewport of [{ width: 1440, height: 930 }, { width: 850, height: 800 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport);
+    for (const mode of ['light', 'dark'] as const) {
+      if (await root.getAttribute('data-theme') !== mode) await toggle.click();
+      await expect(root).toHaveAttribute('data-theme', mode);
+      const dark = mode === 'dark';
+      await expect(launcher).toHaveCSS('background-color', dark ? 'rgb(41, 74, 59)' : 'rgb(230, 243, 233)');
+      await launcher.click();
+      await page.mouse.move(0, 0);
+      await expect(dialog).toBeVisible();
+      await expect(dialog.locator('.drive-preview-map .map-stage')).toHaveCSS('background-color', dark ? 'rgb(38, 51, 47)' : 'rgb(247, 248, 249)');
+      await expect(dialog.locator('.drive-console')).toHaveCSS('background-color', dark ? 'rgb(25, 39, 35)' : 'rgb(251, 252, 250)');
+      await expect(forward).toHaveCSS('background-color', dark ? 'rgb(29, 44, 39)' : 'rgb(255, 255, 255)');
+      await expect(stop).toHaveCSS('background-color', dark ? 'rgb(72, 44, 42)' : 'rgb(250, 240, 237)');
+      await dialog.locator('.manual-drive-pad').focus();
+      await page.keyboard.down('ArrowUp');
+      try {
+        await expect(forward).toHaveAttribute('data-held', 'true');
+        await expect(forward).toHaveCSS('background-color', dark ? 'rgb(139, 212, 174)' : 'rgb(36, 102, 76)');
+        await expect(forward).toHaveCSS('color', dark ? 'rgb(20, 32, 29)' : 'rgb(255, 255, 255)');
+        await expect(dialog.locator('.drive-status')).toHaveText('Sending direction…');
+      } finally { await page.keyboard.up('ArrowUp'); }
+      await expect(dialog.locator('.drive-status')).toHaveText('The stop command was acknowledged.');
+      await expect(forward).not.toHaveAttribute('data-held', 'true');
+      await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+      // The pointer may now be over the launcher; keep its hover state out of the next assertion.
+      await page.mouse.move(0, 0);
+    }
+  }
+});
+
 test('a saved position is not presented as a live robot location in the drive preview', async ({ page }) => {
   await mockBridge(page, { phase: 'idle', activeMap: 'main', maps: [{ id: 'main', name: 'Main floor' }] });
   await page.route('**/api/v1/maps/main', route => route.fulfill({ json: { ...demoMaps.main, savedRobot: { x: 378, y: 115, angle: 90 } } }));

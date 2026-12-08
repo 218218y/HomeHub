@@ -11,7 +11,7 @@ export default defineConfig({
     host: '127.0.0.1', strictPort: true,
     fs: { allow: [searchForWorkspaceRoot(process.cwd()), fileURLToPath(new URL('../../shared/ui/', import.meta.url))] },
   },
-  plugins: [presentationAssets(), {
+  plugins: [presentationAssets({ versioned: true }), {
     name: 'dreame-release-manifest',
     generateBundle(_, bundle) {
       this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({

@@ -509,6 +509,13 @@ async fn get_obstacle_photo(
         .into_response())
 }
 
+fn asset_cache_control(asset: &str) -> &'static str {
+    match asset {
+        "presentation.css" | "presentation.js" => "no-store",
+        _ => "public, max-age=31536000, immutable",
+    }
+}
+
 async fn web(State(app): State<App>, req: Request) -> Response {
     if req.method() != Method::GET && req.method() != Method::HEAD {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
@@ -554,7 +561,10 @@ async fn web(State(app): State<App>, req: Request) -> Response {
         (
             app.web_dir.join("assets").join(asset),
             media,
-            "public, max-age=31536000, immutable",
+            // These shared bootstrap files have stable filenames, unlike Vite's
+            // content-hashed bundles. Never let a stale controller/palette survive
+            // an application update (including direct requests without a version).
+            asset_cache_control(asset),
         )
     };
     match tokio::task::spawn_blocking(move || std::fs::read(file)).await {
@@ -623,6 +633,16 @@ mod tests {
     use crate::command_api::{CommandRequest, execute};
     use crate::device_runtime::update_freshness;
     use dreame_cloud::{CloudClient, CloudConfig, DeviceInfo, Region};
+
+    #[test]
+    fn shared_presentation_assets_are_never_immutable() {
+        assert_eq!(asset_cache_control("presentation.js"), "no-store");
+        assert_eq!(asset_cache_control("presentation.css"), "no-store");
+        assert_eq!(
+            asset_cache_control("index-C0ntentHash.js"),
+            "public, max-age=31536000, immutable"
+        );
+    }
 
     #[test]
     fn a_connected_transport_does_not_keep_old_robot_data_fresh() {

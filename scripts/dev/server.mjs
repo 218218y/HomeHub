@@ -157,7 +157,7 @@ export async function startComponent(c, selected, map = components, { sharedDire
     cacheDir:await viteCache(c.id), clearScreen:false, html:{ cspNonce:nonce },
     resolve:{ dedupe:['react','react-dom'] },
     optimizeDeps:{ entries:c.id === 'hub' ? ['home-client.tsx','manage-client.tsx'] : c.id === 'camera' ? ['client.tsx','shell.tsx'] : ['index.html'] },
-    plugins:[plugin, react(), presentationAssets({ brandIcon: c.id === 'switcher' })],
+    plugins:[plugin, react(), presentationAssets({ brandIcon: c.id === 'switcher', versioned: c.id === 'dreame' })],
     server:{ host:'127.0.0.1', port:c.port, strictPort:true, cors:false, open:false, proxy:sandbox?.proxy,
       watch:{ awaitWriteFinish:{ stabilityThreshold:120, pollInterval:30 } },
       fs:{ strict:true, allow:[c.source,sharedDirectory,...(c.id === 'camera' ? [cameraPublic] : []),join(root,'node_modules'),join(packageRoot,'node_modules'),join(root,'config/apps.json'), ...(c.id === 'dreame' ? [join(packageRoot,'packages')] : [])] } },

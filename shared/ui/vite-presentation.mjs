@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 const assets = {
@@ -6,15 +7,21 @@ const assets = {
 };
 const source = name => readFileSync(new URL(name, import.meta.url), 'utf8');
 
-export function presentationAssets({ brandIcon = false } = {}) {
+export function presentationAssets({ brandIcon = false, versioned = false } = {}) {
   const files = brandIcon ? { ...assets, 'favicon.svg': 'image/svg+xml' } : assets;
+  // Stable asset paths are part of the gateway contract. Version the URL rather
+  // than reusing a browser's previously immutable copy after an update.
+  const url = name => '/assets/' + name + (versioned
+    ? '?v=' + createHash('sha256').update(source(name)).digest('hex').slice(0, 24) : '');
   return {
     name: 'homehub-presentation-assets',
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
-        const name = req.url?.startsWith('/assets/') && req.url.slice(8);
+        const path = req.url?.split('?', 1)[0];
+        const name = path?.startsWith('/assets/') && path.slice(8);
         if (!Object.hasOwn(files, name)) return next();
         res.setHeader('Content-Type', files[name] + '; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
         res.setHeader('X-Content-Type-Options', 'nosniff');
         res.end(source(name));
       });
@@ -23,8 +30,8 @@ export function presentationAssets({ brandIcon = false } = {}) {
       order: 'post',
       handler(html) {
         return html.replace('<!-- homehub-presentation -->',
-          '<link rel="stylesheet" href="/assets/presentation.css">\n' +
-          '<script src="/assets/presentation.js" blocking="render"></script>');
+          `<link rel="stylesheet" href="${url('presentation.css')}">\n` +
+          `<script src="${url('presentation.js')}" blocking="render"></script>`);
       },
     },
     generateBundle: {

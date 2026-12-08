@@ -510,7 +510,10 @@ export function App() {
   const themeLabel = lang === 'he' ? (theme === 'dark' ? 'מעבר למצב בהיר' : 'מעבר למצב כהה')
     : (theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode');
   const themeButton = <button type="button" className="icon-button dreame-theme-toggle" aria-label={themeLabel} title={themeLabel}
-    onClick={() => window.homeHubPresentation?.set(theme === 'dark' ? 'light' : 'dark')}>
+    onClick={() => {
+      const presentation = window.homeHubPresentation;
+      if (presentation) presentation.set(presentation.resolvedTheme === 'dark' ? 'light' : 'dark');
+    }}>
     {theme === 'dark' ? <Sun size={18}/> : <Moon size={18}/>}
   </button>;
   const brand = <>
