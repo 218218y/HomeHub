@@ -76,6 +76,8 @@ struct Intent {
 
 struct Lease {
     id: Uuid,
+    device: Uuid,
+    epoch: u64,
     started: Instant,
     intent: Mutex<Option<Intent>>,
     cancel: watch::Sender<bool>,
@@ -162,6 +164,16 @@ impl MotionRecord {
 }
 
 impl Drive {
+    // Map tracking is observational and scoped to the same robot/session.
+    pub(super) fn tracking_pose(&self, device: Uuid, epoch: u64) -> bool {
+        if self.active.lock().unwrap().as_ref().is_some_and(|lease| lease.device == device && lease.epoch == epoch) {
+            return true;
+        }
+        self.last_confirmed_stop.lock().unwrap().as_ref().is_some_and(|stop| {
+            stop.device == device && stop.epoch == epoch && stop.at.elapsed() < Duration::from_secs(6)
+        })
+    }
+
     pub(super) fn revoke(&self) {
         if let Some(current) = self.active.lock().unwrap().as_ref() {
             current.cancel.send_replace(true);
@@ -194,7 +206,7 @@ pub(super) async fn status(State(app): State<App>) -> Api<Value> {
         (selected, available)
     };
     let stop_uncertain = selected.is_some_and(|device| MotionRecord::blocked(&app.data_dir, device));
-    let active = app.drive.active.lock().unwrap().is_some();
+    let active = app.drive.active.lock().unwrap().as_ref().is_some_and(|lease| Some(lease.device) == selected);
     Ok(Json(json!({ "available": available, "stopUncertain": stop_uncertain && !active })))
 }
 
@@ -300,6 +312,8 @@ async fn arm(app: App, device: Uuid) -> Api<Value> {
     }
     let lease = Arc::new(Lease {
         id: Uuid::new_v4(),
+        device,
+        epoch,
         started: Instant::now(),
         intent: Mutex::new(None),
         cancel: watch::channel(false).0,
@@ -348,7 +362,7 @@ async fn run(
             _ = explicit_stop.changed() => break,
             _ = cancel.changed() => break,
             _ = shutdown.changed() => break,
-            now = tick.tick() => {
+            _ = tick.tick() => {
                 let instant = Instant::now();
                 if instant.duration_since(started) >= MAX_HOLD || !healthy(&app, &robot, epoch) { break; }
                 let intent = *lease.intent.lock().unwrap();
@@ -357,7 +371,7 @@ async fn run(
                     continue;
                 };
                 if instant.duration_since(intent.updated) >= HEARTBEAT { break; }
-                if now < next || (sent && !intent.direction.can_repeat()) { continue; }
+                if instant < next || (sent && !intent.direction.can_repeat()) { continue; }
                 if record.is_none() {
                     match MotionRecord::begin(&app.data_dir, device) {
                         Ok(entry) => record = Some(entry),
@@ -368,7 +382,8 @@ async fn run(
                 if *cancel.borrow() || *shutdown.borrow() || explicit_stop.has_changed().unwrap_or(true) ||
                     Instant::now().duration_since(intent.updated) >= HEARTBEAT ||
                     Instant::now().duration_since(started) >= MAX_HOLD || !healthy(&app, &robot, epoch) { break; }
-                next = instant + Duration::from_millis(REMOTE_REPEAT_MS);
+                // Pace from the actual dispatch, not a scheduled tick or the disk write.
+                next = Instant::now() + Duration::from_millis(REMOTE_REPEAT_MS);
                 sent = true;
                 let move_step = remote_move(intent.direction.motion(), false, nonce);
                 nonce = nonce.wrapping_add(1);
@@ -427,6 +442,26 @@ mod tests {
     use crate::timestamp;
 
     #[test]
+    fn pose_tracking_is_limited_to_the_active_or_just_stopped_robot_session() {
+        let drive = Drive::default();
+        let device = Uuid::new_v4();
+        let epoch = 7;
+        assert!(!drive.tracking_pose(device, epoch));
+        *drive.active.lock().unwrap() = Some(Arc::new(Lease {
+            id: Uuid::new_v4(), device, epoch, started: Instant::now(),
+            intent: Mutex::new(None), cancel: watch::channel(false).0, outcome: watch::channel(None).0,
+        }));
+        assert!(drive.tracking_pose(device, epoch));
+        assert!(!drive.tracking_pose(device, epoch + 1));
+        assert!(!drive.tracking_pose(Uuid::nil(), epoch));
+        *drive.active.lock().unwrap() = None;
+        *drive.last_confirmed_stop.lock().unwrap() = Some(ConfirmedStop { device, epoch, at: Instant::now() });
+        assert!(drive.tracking_pose(device, epoch));
+        *drive.last_confirmed_stop.lock().unwrap() = Some(ConfirmedStop { device, epoch, at: Instant::now() - Duration::from_secs(7) });
+        assert!(!drive.tracking_pose(device, epoch));
+    }
+
+    #[test]
     fn only_a_recent_stop_for_the_same_robot_session_allows_immediate_resume() {
         let now = Instant::now();
         let device = Uuid::new_v4();
@@ -465,6 +500,8 @@ mod tests {
         let now = Instant::now();
         let lease = Lease {
             id: Uuid::nil(),
+            device: Uuid::nil(),
+            epoch: 0,
             started: now,
             intent: Mutex::new(None),
             cancel: watch::channel(false).0,

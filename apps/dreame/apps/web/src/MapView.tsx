@@ -16,7 +16,7 @@ type Props = {
   map?: MapData; live?: MapLive; deviceId: string; demo: boolean; scope: Scope; cleaningJob?: boolean; scopeLocked?: boolean; activeZones?: Bounds[];
   rooms: number[]; zone?: Bounds; toggleRoom: (id: number) => void; setZone: (zone?: Bounds) => void;
   maps: { id: string; name: string }[]; mapId: string; setMapId: (id: string) => void;
-  connection?: TextKey; metrics?: ReactNode; headerAction?: ReactNode; connect?: ReactNode; warning?: ReactNode; updated?: string; readOnly?: boolean;
+  connection?: TextKey; metrics?: ReactNode; headerAction?: ReactNode; connect?: ReactNode; warning?: ReactNode; updated?: string; readOnly?: boolean; drivePreview?: boolean; driveAction?: ReactNode;
   mapState?: 'loading' | 'failed' | 'stale'; retryMap?: () => void;
   csrf?: string;
   canEdit: boolean; canSave: boolean; saveEdit: (edit: MapEdit) => Promise<Receipt | undefined>;
@@ -469,7 +469,7 @@ export function MapView(props: Props) {
 
   const tool = (key: TextKey, Icon: typeof Plus, onClick: () => void) =>
     <button type="button" className="icon-button" title={t(key)} aria-label={t(key)} onClick={onClick}><Icon size={toolSize}/></button>;
-  const robot = live?.robot ?? map?.savedRobot;
+  const robot = live?.robot ?? (props.drivePreview ? undefined : map?.savedRobot);
   const dock = map?.dock;
   const area = drawing ? draft ?? (editTool ? editMark : props.zone) : undefined;
   const activeRooms = props.scopeLocked ? props.rooms : live?.activeRooms;
@@ -477,8 +477,8 @@ export function MapView(props: Props) {
   const selected = editTool ? editRoom ? [editRoom, ...(otherRoom ? [otherRoom] : [])] : noRooms : props.cleaningJob ? noRooms : props.rooms;
   const coverage = editTool ? undefined : live?.coverage;
   const typedPath = Boolean(coverage?.sweep || coverage?.mop);
-  const heading = props.readOnly ? 'historyMap' : 'map';
-  return <section ref={panel} className={`map-card panel ${props.readOnly ? 'history-map' : ''}`} aria-label={t(heading)}>
+  const heading = props.readOnly && !props.drivePreview ? 'historyMap' : 'map';
+  return <section ref={panel} className={`map-card panel ${props.drivePreview ? 'drive-preview-map' : props.readOnly ? 'history-map' : ''}`} aria-label={t(heading)}>
     <div className="map-header">
       <div className="map-title"><span className="small-icon"><MapIcon size={18}/></span>
         <div><h2>{t(heading)}</h2>{props.connection && <span className="map-label" data-state={props.connection}><i/>{t(props.connection)}</span>}</div>
@@ -588,7 +588,7 @@ export function MapView(props: Props) {
             {tool('rotateLeft', RotateCcw, () => rotate(-90))}</div>
           <div>{tool('resetZoom', LocateFixed, () => updateView({ ...view, zoom: 1, offset: [0, 0] }))}
             {tool('reset', Undo2, reset)}</div>
-          {document.fullscreenEnabled && <div>{tool(fullscreen ? 'exitFullscreen' : 'fullscreen',
+          {!props.drivePreview && document.fullscreenEnabled && <div>{tool(fullscreen ? 'exitFullscreen' : 'fullscreen',
             fullscreen ? Minimize2 : Maximize2, toggleFullscreen)}</div>}
         </div>
       </>}
@@ -616,6 +616,7 @@ export function MapView(props: Props) {
       </div>
       <div className="map-footer-actions">
         {props.connect}
+        {props.driveAction}
         {!editTool && props.maps.length > 1 && <label className="floor-picker"><Layers size={15}/>
           <select aria-label={t('floor')} value={props.mapId} onChange={event => props.setMapId(event.target.value)}>
             {props.maps.map(({ id, name }) => <option key={id} value={id}>{props.demo && mapNames[id] ? t(mapNames[id]) : name}</option>)}

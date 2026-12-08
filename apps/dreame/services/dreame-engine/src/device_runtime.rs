@@ -58,6 +58,10 @@ pub(super) async fn run_worker(
     maps_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut progress_tick = tokio::time::interval(Duration::from_secs(20));
     progress_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // The manual-drive view needs position updates outside a cleaning job.
+    // Read only the existing cloud frame; never send request_map while steering.
+    let mut drive_pose_tick = tokio::time::interval(Duration::from_secs(3));
+    drive_pose_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut refresh_tick = tokio::time::interval(Duration::from_secs(45));
     refresh_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     refresh_tick.tick().await;
@@ -129,6 +133,21 @@ pub(super) async fn run_worker(
                     })));
                 } else if map_refresh_pending {
                     maps_tick.reset_after(Duration::from_secs(1));
+                }
+            }
+            _ = drive_pose_tick.tick() => {
+                if let Some(floor) = active_id.filter(|_| !cleaning_job && app.drive.tracking_pose(id, epoch))
+                    && pending_progress.as_ref().is_none_or(|job| job.0.is_finished())
+                    && last_frame.is_none_or(|time| time.elapsed() >= Duration::from_secs(3))
+                {
+                    let robot = Arc::clone(&robot);
+                    let send = progress_sender.clone();
+                    let generation = job_generation;
+                    pending_progress = Some(ScopedJob(tokio::spawn(async move {
+                        if let Ok(Ok(frame)) = tokio::time::timeout(Duration::from_secs(4), maps::live_frame(&robot)).await {
+                            let _ = send.send((floor, generation, frame)).await;
+                        }
+                    })));
                 }
             }
             _ = progress_tick.tick() => {

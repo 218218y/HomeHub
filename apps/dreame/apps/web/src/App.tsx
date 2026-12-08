@@ -89,6 +89,7 @@ export function App() {
   const [devices, setDevices] = useState<Device[]>([]);
   const [csrf, setCsrf] = useState('');
   const [page, setPage] = useState<Page>('control');
+  const [driveHost, setDriveHost] = useState<HTMLDivElement | null>(null);
   const [supervised, setSupervised] = useState<boolean>();
   useEffect(() => {
     if (demo || page !== 'settings' || !available || !engineVersion) return;
@@ -141,6 +142,13 @@ export function App() {
   const mapResource = useLiveMap(demo ? undefined : deviceId, mapId, revision, loadScheduleFloor);
   const map = demo ? demoGeometry[mapId] : mapResource.map;
   const mapCurrent = demo || mapResource.current;
+  // The driving preview always follows the active floor, not the user's selected floor.
+  const driveMapId = snapshot.activeMap ?? '';
+  const driveRevision = snapshot.maps.find(entry => entry.id === driveMapId)?.revision ?? '';
+  const driveMapResource = useLiveMap(!demo && driveMapId !== mapId ? deviceId : undefined, driveMapId, driveRevision, loadScheduleFloor);
+  const driveGeometry = driveMapId === mapId ? mapResource : driveMapResource;
+  const driveLive = driveGeometry.current && snapshot.live?.id === driveMapId ? snapshot.live : undefined;
+
   const live = mapCurrent && snapshot.live?.id === mapId ? snapshot.live : undefined;
   const geometryTime = snapshot.freshness?.geometryAt;
   const progressTime = live ? snapshot.freshness?.progressAt : undefined;
@@ -479,6 +487,26 @@ export function App() {
     </div>
   </div>;
 
+  const drivePositionTime = driveLive?.robot ? snapshot.freshness?.progressAt : undefined;
+  const drivePositionFormat = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Jerusalem' });
+  const drivePositionFresh = drivePositionTime != null && clock - drivePositionTime <= 10_000 && connection === 'online';
+  const driveControl = !demo && deviceId && csrf && <ManualDrive key={deviceId} device={deviceId} csrf={csrf}
+    online={connection === 'online' && !streamLost} lang={lang} host={driveHost}
+    map={<>
+      <MapView map={driveGeometry.current ? driveGeometry.map : undefined} live={driveLive} deviceId={deviceId} demo={false} scope="all" rooms={[]}
+        toggleRoom={() => {}} setZone={() => {}} maps={[]} mapId={driveMapId} setMapId={() => {}} t={t}
+        readOnly drivePreview canEdit={false} canSave={false} saveEdit={async () => undefined}
+        mapState={driveGeometry.error ? 'failed' : driveMapId && !driveGeometry.current ? 'loading' : undefined}
+        retryMap={driveGeometry.retry}/>
+      <div className="drive-position" data-fresh={drivePositionFresh}>
+        <i aria-hidden="true"/>{drivePositionTime != null
+          ? (lang === 'he' ? 'מיקום אחרון שהתקבל' : 'Last reported position') + ' · ' + drivePositionFormat.format(drivePositionTime)
+          : driveLive?.robot ? (lang === 'he' ? 'מיקום שדווח ללא זמן עדכון' : 'Reported position · update time unknown')
+          : lang === 'he' ? 'טרם התקבל מיקום עדכני של השואב' : 'No reported robot position yet'}
+        {!drivePositionFresh && drivePositionTime != null && <span>{lang === 'he' ? ' · ייתכן שהמיקום השתנה' : ' · Position may have changed'}</span>}
+      </div>
+    </>}/>;
+
   const themeLabel = lang === 'he' ? (theme === 'dark' ? 'מעבר למצב בהיר' : 'מעבר למצב כהה')
     : (theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode');
   const themeButton = <button type="button" className="icon-button dreame-theme-toggle" aria-label={themeLabel} title={themeLabel}
@@ -537,7 +565,7 @@ export function App() {
               warning={!demo && (!available && !faults.length ?
                 <div className="map-warning" role="status">{t('unavailable')}</div> :
                 <FaultAlerts key={deviceId} faults={faults} lang={lang} t={t}/>)}
-              headerAction={statusControl}
+              headerAction={statusControl} driveAction={!demo && deviceId && csrf && <div className="drive-host" ref={setDriveHost}/>}
               metrics={<div className="metrics" role="group" aria-label={t('metrics')}>
                 <Metric label={t('battery')} value={snapshot.battery == null ? undefined : `${snapshot.battery}%`} icon={<BatteryCharging size={17}/>}/>
                 <Metric label={t('area')} value={snapshot.area} unit={t('sqm')} icon={<ScanLine size={16}/>}/>
@@ -674,7 +702,7 @@ export function App() {
               save={setting => command({ kind: 'setting', setting })}/>
             <div className="secondary-content">
             <section className="panel detail"><h2>{t('deviceSettings')}</h2>
-              {!demo && deviceId && csrf && <ManualDrive key={deviceId} device={deviceId} csrf={csrf} online={connection === 'online' && !streamLost} lang={lang}/>}
+              {!demo && deviceId && csrf && <div className="drive-host" ref={setDriveHost}/>}
               {devices.length > 1 && <label className="device-picker">
                 <span>{t('switchRobot')}</span>
                 <select value={demo ? '' : realState.device?.id ?? ''} disabled={authBusy || pending || stopping || !available || !csrf}
@@ -735,6 +763,7 @@ export function App() {
       </NoticeStack>
     </main>
 
+    {driveControl}
     {dialog && <Modal title={t(devices.length && !needsLogin ? 'selectDevice' : 'signInTitle')} closeLabel={t('close')} close={() => { if (!authBusy) setDialog(false); }}>
       {!devices.length || needsLogin ? <form onSubmit={event => void login(event)}>
         <p>{t('signInInfo')}</p>

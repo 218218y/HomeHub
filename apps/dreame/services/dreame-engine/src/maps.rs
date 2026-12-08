@@ -413,7 +413,7 @@ pub async fn historical_map(
     Ok(Some(Map::from_frame(&frame, version, false)?))
 }
 
-async fn live_frame(robot: &Robot) -> anyhow::Result<Frame> {
+pub(super) async fn live_frame(robot: &Robot) -> anyhow::Result<Frame> {
     let link = robot.cloud_link();
     let pointer = link.live_pointer().await?;
     Ok(Frame::decode(
