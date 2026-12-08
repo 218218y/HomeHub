@@ -1,3 +1,12 @@
+// Chromium/Edge represents a precision-touchpad pinch as Ctrl+wheel with
+// pixel deltas. Its logarithmic scale needs a different gain from wheel notches.
+export function wheelZoomFactor(deltaY, deltaMode = 0, ctrlKey = false) {
+  const delta = deltaMode ? Math.sign(deltaY) * 80 : Math.max(-160, Math.min(160, deltaY));
+  return Math.exp(-delta * (ctrlKey ? 0.01 : 0.003));
+}
+
+const interactive = 'button, input, select, textarea, [popover], .ptz-controls, .tile-quality, .live-recording';
+
 export function attachZoom(surface, picture, enabled) {
   const pointers = new Map();
   const resetButton = document.createElement('button');
@@ -43,13 +52,12 @@ export function attachZoom(surface, picture, enabled) {
   }
 
   surface.addEventListener('wheel', event => {
-    if (!enabled() || event.target.closest('.ptz-controls') || (scale === 1 && event.deltaY > 0 && !event.ctrlKey)) return;
+    if (!enabled() || !event.deltaY || event.target.closest(interactive) || (scale === 1 && event.deltaY > 0 && !event.ctrlKey)) return;
     event.preventDefault();
-    const delta = event.deltaMode ? Math.sign(event.deltaY) * 80 : Math.max(-160, Math.min(160, event.deltaY));
-    zoomBy(Math.exp(-delta * 0.003), event);
+    zoomBy(wheelZoomFactor(event.deltaY, event.deltaMode, event.ctrlKey), event);
   }, { passive: false });
   surface.addEventListener('pointerdown', event => {
-    if (!enabled() || event.target.closest('button') || pointers.size >= 2 ||
+    if (!enabled() || event.target.closest(interactive) || pointers.size >= 2 ||
         (event.pointerType === 'mouse' && (event.button !== 0 || scale === 1))) return;
     pointers.set(event.pointerId, event);
     surface.setPointerCapture(event.pointerId);

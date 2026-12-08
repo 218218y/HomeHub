@@ -121,14 +121,37 @@
 .tile-button:hover:not(:disabled) { border-color: #ffffffaa; background: #475767; }
 .tile-button:focus-visible, .tile-name button:focus-visible { outline-color: #fff; }
 .tile-button:disabled { opacity: .52; }
-.tile-controls .action-power:not([hidden]) { pointer-events: auto; opacity: .8; }
 .tile-controls .action-power[data-off] { opacity: 1; color: #ffd3a7; border-color: #e5a775; }
-.tile-quality { position: absolute; z-index: 4; right: var(--tile-inset); top: calc(var(--tile-inset) + var(--tile-key) + 6px); display: flex;
-  flex-wrap: wrap; justify-content: end; align-items: center; gap: 5px; max-width: 82%; font-size: 11px; }
+/* A single compact quality badge; detailed resolution is inside the picker. */
+.tile-quality { position: absolute; z-index: 4; right: var(--tile-inset); top: calc(var(--tile-inset) + var(--tile-key) + 6px); }
 .camera-card[data-state="live"] .tile-quality { top: var(--tile-inset); }
-.tile-quality :is(output, select) { padding: 4px 6px; color: #fff; border: 1px solid #c6d3df42; border-radius: 8px; background: #192531eb; font: inherit; }
-.tile-resolution { font-variant-numeric: tabular-nums; letter-spacing: .025em; }
-.tile-quality-choice { cursor: pointer; }
+.tile-quality :is(.tile-resolution, .tile-quality-choice) {
+  display: grid; place-items: center; min-width: var(--tile-key); min-height: var(--tile-key); padding: 0 8px;
+  border: 1px solid #dceaf87a; border-radius: 10px; background: #15232de0; color: #fff;
+  box-shadow: 0 2px 10px #0004; font: 650 clamp(11px, 3.5cqw, 14px)/1 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums; letter-spacing: .01em;
+}
+.tile-quality-choice:enabled:is(:hover, :focus-visible, [aria-expanded="true"]) { border-color: #b3e5f7; background: #263e4c; }
+.tile-quality-menu:popover-open {
+  position: fixed; inset: auto; margin: 0; box-sizing: border-box;
+  width: min(220px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow: auto;
+  display: grid; gap: 5px; padding: 8px; border: 1px solid #526674; border-radius: 14px;
+  background: #17252f; color: #f0f7fb; box-shadow: 0 10px 28px #0009; direction: rtl;
+}
+.tile-quality-menu > strong { padding: 4px 7px; font-size: 12px; color: #b6c9d6; }
+.tile-quality-menu > button {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 40px; padding: 7px 10px; border: 1px solid transparent; border-radius: 9px;
+  background: #263945; color: inherit; text-align: start; font-size: 13px;
+}
+.tile-quality-menu > button:hover { border-color: #92c2d7; }
+.tile-quality-menu > button[aria-pressed="true"] { background: #b7e5f3; color: #17323d; border-color: #c9effa; }
+.tile-quality-menu > button:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
+.quality-code { font: 650 12px/1 system-ui, sans-serif; }
+.quality-details { display: grid; gap: 4px; padding: 6px 7px 2px; color: #becdd6; font-size: 11px; border-top: 1px solid #ffffff20; }
+.quality-details > span { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 5px; }
+.quality-details output { color: #fff; font-variant-numeric: tabular-nums; }
+.quality-details small { font-size: inherit; }
 .archive-handoff .tile-quality { display: none; }
 .tile-button[aria-pressed="true"], .tile-button[data-recovery="true"] { color: #fff5e4; border-color: #ffce96a6; background: #693b22f2; }
 .live-recording { position: absolute; z-index: 4; right: max(6px, env(safe-area-inset-right));
@@ -154,22 +177,20 @@
 .camera-card[data-state="idle"] .playback,
 .camera-card[data-state="error"] .playback { bottom: 50%; transform: translate(-50%, 50%); }
 .play-control { --tile-key: clamp(36px, 11cqw, 54px); }
-.tile-controls, .camera-card[data-state="live"] .playback {
+/* Opacity keeps controls keyboard-focusable. Hidden controls never intercept
+   the pointer; focus, an open picker and an ongoing button press hold them open. */
+.tile-screen > :is(.tile-controls, .tile-quality, .zoom-reset),
+.camera-card[data-state="live"] .tile-screen > .playback {
   opacity: 0; pointer-events: none; transition: opacity .16s ease;
 }
-.tile-controls :is(button, input) { pointer-events: none; }
-.tile-stack.tile-controls { opacity: 1; }
-.tile-stack > button { opacity: 0; }
-.tile-screen:is(.playback-active, :has(:focus-visible)) .tile-controls,
-.tile-screen:is(.playback-active, :has(:focus-visible)) .tile-controls button,
-.tile-screen:is(.playback-active, :has(:focus-visible)) .playback,
-.action-talk:is([aria-pressed="true"], [aria-busy="true"], [data-recovery="true"]),
-.tile-stack > .action-record:not([hidden]) { opacity: 1; pointer-events: auto; }
-@media (hover: hover) {
-  .camera-card:not(.is-expanded) .tile-screen:hover .tile-controls,
-  .camera-card:not(.is-expanded) .tile-screen:hover .tile-controls button,
-  .camera-card:not(.is-expanded)[data-state="live"] .tile-screen:hover .playback { opacity: 1; pointer-events: auto; }
-}
+.tile-screen > :is(.tile-controls, .tile-quality, .playback) :is(button, input) { pointer-events: none; }
+/* Retain the dedicated safety control while two-way audio is in progress. */
+.tile-screen > .tile-stack.tile-controls { opacity: 1; }
+.tile-stack > button { opacity: 0; transition: opacity .16s ease; }
+.tile-screen:is(.playback-active, :has(:focus-visible, :popover-open, button:active)) > :is(.tile-controls, .tile-quality, .playback, .zoom-reset),
+.tile-screen:is(.playback-active, :has(:focus-visible, :popover-open, button:active)) > :is(.tile-controls, .tile-quality, .playback) :is(button, input),
+.tile-screen > .tile-stack > .action-talk:is([aria-pressed="true"], [aria-busy="true"], [data-recovery="true"]),
+.camera-card:not([data-state="live"]) .tile-screen > .playback :is(button, input) { opacity: 1; pointer-events: auto; }
 @media (pointer: coarse) {
   .tile-screen { --tile-key: clamp(32px, 10cqw, 46px); }
 }
@@ -974,3 +995,16 @@ html[data-home-shortcut] .cameras-main { padding:0; background:var(--surface); }
 html[data-home-shortcut] .camera-card:not(.viewer-fullscreen) { border:0; border-radius:0; box-shadow:none; }
 
 html[data-home-shortcut][data-presentation]:not(:has(:fullscreen)) { scrollbar-gutter:auto; }
+
+/* Archive transport is inline outside the picture, but floats in fullscreen
+   and in the embedded camera viewer. Only picture overlays auto-hide as a group;
+   the inline capture action follows the same inactivity policy independently. */
+:is(.camera-card, .review-video, .archive-playback):not(.archive-playback-active):not(:has(.recording-controls :focus-visible, .recording-controls :popover-open, .recording-controls button:active, .archive-screen :focus-visible, .archive-screen button:active)) :is(.archive-screen > .zoom-reset, .archive-screen:has(video:not([hidden])) > .archive-fullscreen, .recording-capture),
+:is(.camera-card, .viewer-fullscreen):not(.archive-playback-active):not(:has(.recording-controls :focus-visible, .recording-controls :popover-open, .recording-controls button:active, .archive-screen :focus-visible, .archive-screen button:active)) > .recording-controls {
+  opacity: 0; pointer-events: none;
+}
+:is(.camera-card, .viewer-fullscreen):not(.archive-playback-active):not(:has(.recording-controls :focus-visible, .recording-controls :popover-open, .recording-controls button:active, .archive-screen :focus-visible, .archive-screen button:active)) > .recording-controls :is(button, input, .recording-side-controls) { pointer-events: none; }
+.archive-screen > :is(.zoom-reset, .archive-fullscreen), .recording-capture,
+:is(.camera-card, .viewer-fullscreen) > .recording-controls { transition: opacity .16s ease; }
+/* Keep recording status and download separate from the transient recording button. */
+.tile-screen > .live-recording { top: calc(var(--tile-inset) + var(--tile-key) + 6px); right: var(--tile-inset); }

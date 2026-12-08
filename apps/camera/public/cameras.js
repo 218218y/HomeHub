@@ -1,6 +1,7 @@
 import { createMsePlayer, observeLiveFrames } from './mse-player.js';
 import { exclusiveLens, liveEngine, liveSound, nativeBusy, recoverNative, savedDualView, savedLiveEngine, savedStreamPolicy, suspendLive } from './live-policy.js';
 import { attachZoom } from './video-zoom.js';
+import { bindPlaybackActivity, bindLiveQuality } from './playback-controls.js';
 import { bindMove, createArchive } from './camera-tools.js';
 import { localParts } from './archive-timeline.js';
 import { archiveController } from './archive-controller.js';
@@ -288,24 +289,21 @@ function label(button, text, name = '') {
 }
 
 function updateQuality(camera) {
-  const { qualityPanel, qualityChoice, resolution, player } = camera;
+  const { player, quality } = camera;
   const video = player?.video;
-  const dims = camera.live && video?.videoWidth && video.videoHeight ? `${video.videoWidth}×${video.videoHeight}` : '';
-  if (resolution.textContent !== dims) resolution.textContent = dims;
-  resolution.hidden = !dims;
-  qualityChoice.options[2].textContent = camera.features?.originalHighProfile ? 'איכות מקורית' : 'גבוהה';
+  const dimensions = camera.live && video?.videoWidth && video.videoHeight ? `${video.videoWidth}×${video.videoHeight}` : '';
   const requested = player && camera.attempt?.quality;
-  const current = requested === 'low' ? 'חסכונית' : requested === 'high' ? qualityChoice.options[2].textContent : '';
-  const pending = requested && requested !== requestedLiveQuality(camera);
-  qualityChoice.title = [current && 'האיכות שהתבקשה בחיבור הפעיל: ' + current,
-    pending ? 'הבחירה תוחל בחיבור הבא' : !current && 'איכות בחיבור הבא'].filter(Boolean).join(' · ');
-  qualityChoice.hidden = !camera.features?.liveQuality || !(player ? camera.native : usesNative(camera)) || camera.catalogPending;
-  qualityPanel.hidden = !dims && qualityChoice.hidden;
+  quality.render({ dimensions, requested,
+    original: camera.features?.originalHighProfile,
+    pending: requested && requested !== requestedLiveQuality(camera),
+    available: Boolean(camera.features?.liveQuality && (player ? camera.native : usesNative(camera)) &&
+      !camera.catalogPending && !camera.card.classList.contains('archive-handoff')),
+  });
 }
 
 function requestedLiveQuality(camera) {
   if (!camera.features?.liveQuality) return;
-  if (camera.qualityChoice.value !== 'auto') return camera.qualityChoice.value;
+  if (camera.quality.value !== 'auto') return camera.quality.value;
   const width = camera.layer.clientWidth * Math.min(2, window.devicePixelRatio || 1);
   return width > 0 && width <= 520 && focusId !== camera.id && fullscreenId !== camera.id ? 'low' : 'high';
 }
@@ -1110,6 +1108,7 @@ function bindCardReview(camera) {
       if (ownerGroup !== undefined) return;
       const group = camera.features?.group;
       if (!group) throw new Error('פרטי החיבור למצלמה אינם זמינים.');
+      camera.quality.close();
       camera.card.classList.add('archive-handoff');
       const siblings = [...devices.values()].filter(item => samePhysical(camera, item));
       const stopped = await Promise.all(siblings.map(item => item.talk.stopAndConfirm()));
@@ -1376,32 +1375,6 @@ byId('camera-edit-form').addEventListener('submit', async event => {
   } finally { save.disabled = false; }
 });
 
-function bindPlaybackActivity(screen) {
-  let timer;
-  let lastX, lastY;
-  const hide = () => {
-    clearTimeout(timer);
-    screen.classList.remove('playback-active');
-  };
-  const reveal = () => {
-    clearTimeout(timer);
-    screen.classList.add('playback-active');
-    timer = setTimeout(hide, 2500);
-  };
-  screen.addEventListener('pointerenter', reveal);
-  screen.addEventListener('pointermove', event => {
-    if (event.clientX === lastX && event.clientY === lastY) return;
-    lastX = event.clientX;
-    lastY = event.clientY;
-    reveal();
-  });
-  screen.addEventListener('pointerleave', event => {
-    if (event.pointerType !== 'touch') hide();
-  });
-  screen.addEventListener('pointerdown', reveal);
-  screen.addEventListener('focusin', reveal);
-}
-
 function buildCard(id, name, layoutId, presentation) {
   const card = template.content.firstElementChild.cloneNode(true);
   const camera = {
@@ -1413,20 +1386,20 @@ function buildCard(id, name, layoutId, presentation) {
     timeline: card.querySelector('.archive-timeline-trigger'),
     status: card.querySelector('.status-text'),
     engineLabel: card.querySelector('.engine-label'),
-    qualityPanel: card.querySelector('.tile-quality'),
-    qualityChoice: card.querySelector('.tile-quality-choice'),
-    resolution: card.querySelector('.tile-resolution'),
+    controlsLifetime: new AbortController(),
     buttons: Object.fromEntries(Array.from(card.querySelectorAll('[data-action]'), button => [button.dataset.action, button])),
   };
   card.dataset.id = id;
-  try {
-    const savedQuality = localStorage.getItem('camera-hub.quality.' + layoutId);
-    if (savedQuality === 'high' || savedQuality === 'low') camera.qualityChoice.value = savedQuality;
-  } catch { /* Storage is optional. */ }
-  camera.qualityChoice.addEventListener('change', () => {
-    try { localStorage.setItem('camera-hub.quality.' + camera.layoutId, camera.qualityChoice.value); }
-    catch { /* The choice is still available in this view. */ }
-    updateQuality(camera);
+  let savedQuality;
+  try { savedQuality = localStorage.getItem('camera-hub.quality.' + layoutId); }
+  catch { /* Storage is optional. */ }
+  camera.quality = bindLiveQuality(card.querySelector('.tile-quality'), {
+    initial: savedQuality, signal: camera.controlsLifetime.signal,
+    change(value) {
+      try { localStorage.setItem('camera-hub.quality.' + camera.layoutId, value); }
+      catch { /* The choice is still available in this view. */ }
+      updateQuality(camera);
+    },
   });
   camera.talk = bindLiveTalk(camera, card.querySelector('.talk-status'), listening => {
     if (listening) {
@@ -1524,9 +1497,9 @@ function buildCard(id, name, layoutId, presentation) {
   });
   const screen = camera.layer.parentElement;
   camera.zoom = attachZoom(screen, camera.layer, () => camera.zoomEnabled && camera.live);
-  bindPlaybackActivity(screen);
+  bindPlaybackActivity(screen, { signal: camera.controlsLifetime.signal });
   screen.addEventListener('dblclick', event => {
-    if (event.target.closest('button, .ptz-controls, .archive-overlay')) return;
+    if (event.target.closest('button, .ptz-controls, .tile-quality, .archive-overlay')) return;
     event.preventDefault();
     void toggleFullscreen(camera);
   });
@@ -1685,6 +1658,7 @@ function applyCatalogRows(cameras, sources, preview = false) {
     clearPlayback(camera);
     if (cardReview?.camera === camera) closeCardReview();
     void camera.fullscreen.close(false);
+    camera.controlsLifetime.abort();
     camera.card.remove();
     devices.delete(id);
   }

@@ -218,10 +218,15 @@ export function LiveWorkspace() {
         <div className="video-layer"></div>
         <h2 className="tile-name"><button type="button" data-action="edit" aria-haspopup="dialog" dir="auto" /></h2>
         <div className="tile-quality" data-no-reorder hidden>
+          <button type="button" className="tile-quality-choice" aria-label="איכות וידאו" aria-expanded="false" hidden>Auto</button>
           <output className="tile-resolution" dir="ltr" aria-label="רזולוציית הווידאו המדווחת" hidden />
-          <select className="tile-quality-choice" aria-label="איכות בחיבור הבא" title="איכות בחיבור הבא" hidden>
-            <option value="auto">אוטומטי</option><option value="low">חסכונית</option><option value="high">גבוהה</option>
-          </select>
+          <div className="tile-quality-menu" popover="auto" role="group" aria-label="בחירת איכות וידאו">
+            <strong>איכות וידאו</strong>
+            <button type="button" value="auto" aria-pressed="true"><span className="quality-label">אוטומטית</span><span className="quality-code" dir="ltr">Auto</span></button>
+            <button type="button" value="high" aria-pressed="false"><span className="quality-label">איכות גבוהה</span><span className="quality-code" dir="ltr">High</span></button>
+            <button type="button" value="low" aria-pressed="false"><span className="quality-label">חסכונית</span><span className="quality-code" dir="ltr">Low</span></button>
+            <div className="quality-details"><span hidden>רזולוציה בפועל <output className="tile-quality-resolution" dir="ltr" /></span><small className="tile-quality-connection" /></div>
+          </div>
         </div>
         <div className="tile-corners tile-controls" role="group" aria-label="גודל תצוגה">
           <button type="button" className="tile-button action-fullscreen" data-action="fullscreen"><svg aria-hidden="true"><use href="/assets/icons.svg#expand-diagonal" /></svg></button>

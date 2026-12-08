@@ -1,3 +1,5 @@
+import { bindPlaybackActivity } from './playback-controls.js';
+
 let fullscreenOwner;
 
 // Keep the player in its original DOM tree, including when the browser blocks
@@ -215,6 +217,7 @@ export function archivePresentation(workspace, { initiallyActive = true, externa
       workspace.style.removeProperty('--viewer-timeline-height');
     }
     focused?.focus({ preventScroll: true });
+    if (active) activity?.reveal();
   }
 
   const withinTimeline = target => target instanceof Node &&
@@ -266,12 +269,14 @@ export function archivePresentation(workspace, { initiallyActive = true, externa
   if (viewer) screen.addEventListener('dblclick', event => {
     if (active && !event.target.closest('button')) { event.preventDefault(); void viewer.toggle(); }
   });
-  let listeners;
+  let listeners, activity;
   function open() {
     if (active) return;
     active = true;
     listeners = new AbortController();
     const { signal } = listeners;
+    activity = bindPlaybackActivity(workspace, { className: 'archive-playback-active', signal });
+    activity.reveal();
     for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, event => {
       if (pressed.delete(event.pointerId)) scheduleHide();
     }, { signal });

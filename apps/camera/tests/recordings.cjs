@@ -15,6 +15,17 @@ const executablePath = process.env.BROWSER_PATH || [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
 ].find(file => existsSync(file));
 
+// Move the real pointer over a transient control before asking Playwright to
+// click it. An invisible control must not accept pointer input.
+async function clickTransient(page, control) {
+  await control.scrollIntoViewIfNeeded();
+  const box = await control.boundingBox();
+  assert.ok(box, 'the control has a layout box');
+  await page.mouse.move(box.x + box.width / 2 - 1, box.y + box.height / 2);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await control.click();
+}
+
 async function assertViewport(locator) {
   assert.equal(await locator.evaluate(node => {
     const { left, top, right, bottom } = node.getBoundingClientRect();
@@ -170,7 +181,7 @@ async function startFixture() {
     await page.getByRole('button', { name: 'הורדת קטע' }).click();
     await page.locator('.archive-download-status').getByText(/לא ניתן לאמת/).waitFor();
     const originalVideo = await page.locator('.archive-screen video').elementHandle();
-    await page.getByRole('button', { name: 'מסך מלא', exact: true }).click();
+    await clickTransient(page, page.getByRole('button', { name: 'מסך מלא', exact: true }));
     const fullscreenRail = page.locator('.viewer-fullscreen .archive-day-rail');
     assert.equal(await fullscreenRail.isVisible(), false);
     const timelineHandle = page.locator('.viewer-fullscreen .archive-timeline-trigger');
@@ -193,7 +204,7 @@ async function startFixture() {
     }), true);
     assert.equal(await page.locator('.archive-export').isVisible(), false);
     assert.equal(await page.locator('.archive-screen video').evaluate((video, original) => video === original, originalVideo), true);
-    await page.getByRole('button', { name: 'צא ממסך מלא' }).click();
+    await clickTransient(page, page.getByRole('button', { name: 'צא ממסך מלא' }));
     await page.locator('.archive-export').waitFor();
     assert.deepEqual(queryTimes, [lookup]);
     assert.equal(await page.locator('.recording-progress input').inputValue(), '8');
@@ -251,7 +262,7 @@ async function startFixture() {
     assert.equal(await rail.locator('.day-rail-track input').getAttribute('aria-valuetext'), '10:12:30');
     assert.equal(await screen.locator('video').evaluate((video, original) => video === original, archiveVideo), true);
     assert.equal(await page.locator('.review-video').getByText(/רשימת הקלטות חלקית/).count(), 0);
-    await page.getByRole('button', { name: 'צא ממסך מלא' }).click();
+    await clickTransient(page, page.getByRole('button', { name: 'צא ממסך מלא' }));
     await page.locator('.review-video:not(.viewer-fullscreen)').waitFor();
     assert.deepEqual(queryTimes, selectionQueries);
     await track.press('ArrowLeft');
@@ -468,9 +479,13 @@ async function exerciseMultipleCameras(browser) {
     assert.equal(await secondVideo.evaluate(video => video.paused), true);
     assert.equal(await firstVideo.evaluate(video => video.muted), false);
     assert.equal(await secondVideo.evaluate(video => video.muted), false);
-    await first.getByRole('button', { name: 'הקלט צפייה מהארכיון' }).click();
+    await first.locator('.archive-screen').hover({ position: { x: 60, y: 40 } });
+    const archiveCapture = first.locator('.recording-capture');
+    await page.waitForFunction(control => getComputedStyle(control).opacity === '1', await archiveCapture.elementHandle());
+    await page.waitForFunction(control => getComputedStyle(control).opacity === '0' && getComputedStyle(control).pointerEvents === 'none', await archiveCapture.elementHandle());
+    await clickTransient(page, first.getByRole('button', { name: 'הקלט צפייה מהארכיון' }));
     const downloaded = page.waitForEvent('download');
-    await first.getByRole('button', { name: 'עצור הקלטה' }).click();
+    await clickTransient(page, first.getByRole('button', { name: 'עצור הקלטה' }));
     assert.equal((await downloaded).suggestedFilename(), 'archive.mp4');
     assert.equal(archiveRequest.generation, generation);
     assert.equal(archiveRequest.audio, true);
@@ -602,7 +617,7 @@ async function exerciseRecordingControl(browser) {
     await installMockLiveTransport(page, '', { generation, audio: true });
     await page.route('**/api/cameras', route => route.fulfill({ json: {
       inventoryAvailable: true, go2rtcAvailable: true, cameras: [{ id, name: 'מצלמת בדיקה',
-        features: { direct: true, liveRecording: true, talk: true, group: id }, go2rtcAvailable: true }],
+        features: { direct: true, liveRecording: true, liveQuality: true, originalHighProfile: true, talk: true, group: id }, go2rtcAvailable: true }],
     } }));
     let request, saved = false, tickets = 0;
     await page.route('**/api/live-recordings/**', route => {
@@ -630,12 +645,38 @@ async function exerciseRecordingControl(browser) {
     await tile.locator('[data-action=play]').click();
     await page.waitForFunction(() => document.querySelector('[data-action=record]')?.getAttribute('aria-disabled') === 'false');
     assert.equal(await tile.locator('video').evaluate(video => video.muted), false);
-    await page.mouse.move(0, 0);
-    assert.equal(await record.evaluate(button => getComputedStyle(button).opacity), '1');
-    await record.click();
+    const screen = tile.locator('.tile-screen');
+    const quality = tile.locator('.tile-quality-choice');
+    const menu = tile.locator('.tile-quality-menu');
+    await screen.hover({ position: { x: 80, y: 60 } });
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.action-record')).opacity === '1');
+    await page.waitForFunction(() => {
+      const record = document.querySelector('.action-record');
+      const quality = document.querySelector('.tile-quality');
+      return [record, quality].every(control => getComputedStyle(control).opacity === '0' && getComputedStyle(control).pointerEvents === 'none');
+    });
+    assert.equal(await quality.textContent(), 'Auto');
+    assert.equal(await tile.locator('.tile-resolution').isVisible(), false);
+    const streamCount = await page.evaluate(() => window.fixtureSessions.length);
+    await clickTransient(page, quality);
+    await menu.waitFor();
+    assert.equal(await menu.locator('.tile-quality-resolution').textContent(), '160×90');
+    assert.equal(await menu.locator('[value="high"] .quality-label').textContent(), 'איכות מקורית');
+    // The menu stays open even when the activity timer expires.
+    await page.waitForFunction(() => !document.querySelector('.tile-screen').classList.contains('playback-active'));
+    assert.equal(await menu.isVisible(), true);
+    await menu.locator('[value="low"]').click();
+    assert.equal(await quality.textContent(), 'Low');
+    assert.equal(await page.evaluate(id => localStorage.getItem('camera-hub.quality.' + id), id), 'low');
+    assert.equal(await page.evaluate(() => window.fixtureSessions.length), streamCount);
+    await menu.waitFor({ state: 'hidden' });
+    await clickTransient(page, record);
     const stop = tile.getByRole('button', { name: 'עצור הקלטה' });
+    await stop.waitFor();
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.action-record')).opacity === '0');
+    assert.equal(await tile.locator('.live-recording').isVisible(), true, 'recording status survives the hidden stop control');
     const downloaded = page.waitForEvent('download');
-    await stop.click();
+    await clickTransient(page, stop);
     assert.equal((await downloaded).suggestedFilename(), 'fixture.mp4');
     await tile.getByRole('button', { name: 'הורד קובץ' }).waitFor();
     assert.equal(saved, true);
@@ -854,7 +895,7 @@ async function exerciseContinuous(browser) {
     await video.waitFor({ state: 'visible' });
     const original = await video.elementHandle();
     await screenshot('recordings');
-    await page.getByRole('button', { name: 'מסך מלא', exact: true }).click();
+    await clickTransient(page, page.getByRole('button', { name: 'מסך מלא', exact: true }));
     const review = page.locator('.review-video.viewer-fullscreen');
     await review.waitFor();
     await assertViewport(review.locator('.archive-screen'));
@@ -881,7 +922,7 @@ async function exerciseContinuous(browser) {
     await observer.waitForFunction(group => window.archiveClaims.includes(group) && window.archiveClaims.at(-1) === null, group);
     assert.deepEqual(media, clips.slice(0, 3).map(({ start }) => ({ start, continuous: true })));
     assert.equal(await page.locator('select.day-rail-dates').inputValue(), '2026-11-26');
-    await page.getByRole('button', { name: 'צא ממסך מלא' }).click();
+    await clickTransient(page, page.getByRole('button', { name: 'צא ממסך מלא' }));
 
     // A source-reported short tail stops in the media player without a second catalogue lookup.
     shortTail = true;
@@ -1109,7 +1150,7 @@ async function exerciseContinuous(browser) {
       return captureBox.height > 0 && captureBox.bottom <= speedBox.top && speedBox.bottom <= audioBox.top &&
         captureBox.left === speedBox.left && speedBox.left === audioBox.left && speedBox.width === audioBox.width;
     }), true);
-    await cardSpeed.click();
+    await clickTransient(page, cardSpeed);
     const cardSpeedMenu = tile.locator('.recording-speed-menu');
     await cardSpeedMenu.waitFor();
     assert.equal(await cardSpeedMenu.evaluate(menu => {
@@ -1126,7 +1167,7 @@ async function exerciseContinuous(browser) {
     assert.equal(await tile.locator('.archive-export, .archive-download').count(), 0);
     assert.equal(await tile.evaluate(card => card.classList.contains('viewer-fullscreen')), true);
     assert.equal(await peer.locator('.video-layer video').evaluate((node, prior) => node === prior, peerVideo), true);
-    if (await tile.locator('.archive-screen video').evaluate(video => video.muted)) await tile.locator('.recording-audio').click();
+    if (await tile.locator('.archive-screen video').evaluate(video => video.muted)) await clickTransient(page, tile.locator('.recording-audio'));
     await tile.locator('.recording-volume').evaluate(input => {
       input.value = '43';
       input.dispatchEvent(new Event('input'));
@@ -1135,7 +1176,7 @@ async function exerciseContinuous(browser) {
     await page.keyboard.press('Escape');
     await dock.waitFor({ state: 'hidden' });
     const archivePicture = tile.locator('.archive-screen video');
-    await tile.locator('.recording-play').click();
+    await clickTransient(page, tile.locator('.recording-play'));
     await page.waitForFunction(video => video.paused, await archivePicture.elementHandle());
     const fullPlayback = await archivePicture.elementHandle();
     const fullTime = await fullPlayback.evaluate(video => video.currentTime);
@@ -1173,6 +1214,8 @@ async function exerciseContinuous(browser) {
         overlay.getBoundingClientRect().height <= 90;
     }), true, 'the events icon shares the command row above the ruler without overflow');
     await screenshot('camera-archive-compact-timeline');
+    await trigger.hover({ position: { x: 10, y: 4 } });
+    await page.waitForFunction(card => getComputedStyle(card.querySelector('.recording-controls')).opacity === '1', await tile.elementHandle());
     assert.equal(await tile.evaluate(card => {
       const timeline = card.querySelector('.archive-overlay').getBoundingClientRect();
       const buttons = [...card.querySelectorAll('.recording-controls .icon-button:not([hidden])')];
@@ -1181,7 +1224,7 @@ async function exerciseContinuous(browser) {
         return right <= timeline.left && button.contains(document.elementFromPoint(left + width / 2, top + height / 2));
       });
     }), true, 'the compact timeline should leave all four transport buttons clickable');
-    await cardSpeed.click();
+    await clickTransient(page, cardSpeed);
     await cardSpeedMenu.waitFor();
     assert.deepEqual(await cardSpeedMenu.getByRole('button').allTextContents(), ['0.5×', '1×', '4×', '16×']);
     for (const option of await cardSpeedMenu.getByRole('button').all()) await option.click({ trial: true });
@@ -1189,7 +1232,7 @@ async function exerciseContinuous(browser) {
     await cardSpeedMenu.getByRole('button', { name: '1×', exact: true }).click();
     await cardSpeedMenu.waitFor({ state: 'hidden' });
     await dock.waitFor();
-    await tile.getByRole('button', { name: 'השהה', exact: true }).click();
+    await clickTransient(page, tile.getByRole('button', { name: 'השהה', exact: true }));
     await tile.getByRole('button', { name: 'נגן', exact: true }).waitFor();
     await page.waitForFunction(video => video.paused, await archivePicture.elementHandle());
     const compactPlayback = await archivePicture.elementHandle();
@@ -1205,7 +1248,7 @@ async function exerciseContinuous(browser) {
     assert.equal(await archivePicture.evaluate((video, prior) => video === prior && video.paused, compactPlayback), true);
     assert.equal(await archivePicture.evaluate(video => video.currentTime), compactTime);
     assert.equal(media.length, compactRequests);
-    await tile.locator('.recording-play').click();
+    await clickTransient(page, tile.locator('.recording-play'));
     await page.waitForFunction(({ video, at }) => !video.paused && video.currentTime > at, { video: compactPlayback, at: compactTime });
     await trigger.click();
     await tile.locator('.camera-archive-return').click();
@@ -1279,11 +1322,11 @@ async function exerciseContinuous(browser) {
     assert.equal(media.at(-1).continuous, false);
     const archiveVideo = await dialog.locator('.archive-screen video').elementHandle();
     await screenshot('camera-recordings');
-    await dialog.locator('.archive-fullscreen').click();
+    await clickTransient(page, dialog.locator('.archive-fullscreen'));
     assert.equal(await dialog.locator('.archive-export').isVisible(), false);
     assert.equal(await dialog.locator('.archive-screen video').evaluate((node, prior) => node === prior, archiveVideo), true);
     await screenshot('camera-recordings-fullscreen');
-    await dialog.locator('.archive-fullscreen').click();
+    await clickTransient(page, dialog.locator('.archive-fullscreen'));
 
     // Start another media read and hold it until a physical export suspends it.
     await dialog.locator('.archive-list button').nth(1).click();
