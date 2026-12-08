@@ -115,9 +115,9 @@ function addTile(camera) {
       }
       updateCatalogueSummary();
     },
-    onNavigate(at) {
+    onNavigate(at, { person } = {}) {
       if (!multi()) return false;
-      seekAll(at);
+      seekAll(at, { person, source: tile });
       return true;
     },
     onRequest(at) {
@@ -209,7 +209,7 @@ function settleTile(tile, ready) {
   paintTransport();
 }
 
-async function seekAll(at, { force = false, refreshCatalog = false, paused = false } = {}) {
+async function seekAll(at, { force = false, refreshCatalog = false, paused = false, person, source } = {}) {
   if (!validInstant(at) || !tiles.size) return;
   const revision = ++requestRevision;
   if (nativeRelease) await nativeRelease;
@@ -225,7 +225,7 @@ async function seekAll(at, { force = false, refreshCatalog = false, paused = fal
   await Promise.all([...tiles.values()].map(tile => {
     tile.clock.hidden = true;
     tile.archive.hold(shared);
-    return tile.archive.seek(at, { force, refresh: refreshCatalog, resume: shared });
+    return tile.archive.seek(at, { force, refresh: refreshCatalog, resume: shared, person: tile === source ? person : undefined });
   }));
 }
 

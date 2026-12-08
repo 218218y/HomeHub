@@ -144,7 +144,7 @@ async function startFixture() {
     assert.equal(await personMarkers.count(), 2);
     assert.equal(await personMarkers.first().evaluate(mark => getComputedStyle(mark).backgroundColor), 'rgb(100, 214, 250)');
     assert.equal(await personMarkers.first().evaluate(mark => mark.offsetHeight === mark.parentElement.offsetHeight), true);
-    assert.equal(await previousPerson.isDisabled(), true);
+    assert.equal(await previousPerson.isEnabled(), true); // A preceding catalog day is searchable.
     assert.equal(await nextPerson.isEnabled(), true);
     assert.equal(await page.locator('.review-video .archive-navigation-status').textContent(), '');
     assert.equal(await playbackButton.getAttribute('aria-label'), 'השהה');
@@ -298,6 +298,7 @@ async function startFixture() {
     assert.equal(await page.locator('.archive-time-preview').isVisible(), false);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
     assert.deepEqual(errors, []);
+    await exercisePersonDays(browser);
     await exerciseMultipleCameras(browser);
     await exerciseReviewRefresh(browser);
     await exerciseContinuous(browser);
@@ -309,6 +310,63 @@ async function startFixture() {
     await stop();
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
+async function exercisePersonDays(browser) {
+  const page = await browser.newPage();
+  const id = '1'.repeat(24);
+  const days = ['2026-11-24', '2026-11-23', '2026-11-22', '2026-11-21'];
+  const midnight = day => Date.parse(day + 'T00:00:00+02:00') / 1000;
+  const clips = day => [{ start: midnight(day) + 3600, duration: 120 }];
+  const events = day => day === days[1] || day === days[2] ? [] : [20, 90].map(offset => ({
+    atMs: (clips(day)[0].start + offset) * 1000, kind: 'person',
+  }));
+  const localDay = seconds => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date(seconds * 1000));
+  const eventReads = [], cacheReads = [], seeks = [];
+  try {
+    await page.route('**/api/cameras', route => route.fulfill({ json: { inventoryAvailable: true,
+      cameras: [{ id, name: 'מצלמת בדיקה', features: { recordings: true, eventMetadata: true } }] } }));
+    await page.route('**/events?*', route => {
+      const day = localDay(Number(new URL(route.request().url()).searchParams.get('begin')) / 1000);
+      eventReads.push(day);
+      return route.fulfill({ json: { scope: 'lens', partial: false, events: events(day) } });
+    });
+    await page.route(url => url.pathname.endsWith('/archive'), route => {
+      const query = new URL(route.request().url()).searchParams;
+      const at = Number(query.get('at'));
+      const day = query.get('date') ?? (at ? localDay(at) : days[0]);
+      if (query.has('cacheOnly')) cacheReads.push(day);
+      if (at) seeks.push(at);
+      const entries = clips(day);
+      return route.fulfill({ json: { date: day, days, clips: entries, catalogStatus: 'complete',
+        match: entries.find(clip => clip.start <= at && at < clip.start + clip.duration) ?? null } });
+    });
+    await page.route(/\/archive\/\d+/, route => route.fulfill({ status: 502, json: { error: 'clipMissing' } }));
+    await page.goto(origin + '/cameras/');
+    await page.locator('#open-recordings').click();
+    await page.locator('#review-date').fill(days[1]);
+    await page.locator('#review-time').fill('12:00:00');
+    await page.locator('#review-show').click();
+    const previous = page.getByRole('button', { name: 'אירוע האדם הקודם' });
+    const next = page.getByRole('button', { name: 'אירוע האדם הבא' });
+    const day = page.locator('.day-rail-dates');
+    await page.waitForFunction(value => document.querySelector('.day-rail-dates').value === value, days[1]);
+    await previous.waitFor();
+    await previous.click();
+    await page.waitForFunction(value => document.querySelector('.day-rail-dates').value === value, days[3]);
+    assert.equal(seeks.at(-1), clips(days[3])[0].start + 82);
+    await previous.click();
+    await page.waitForFunction(value => document.querySelector('#review-time').value === value, '01:00:12');
+    assert.equal(seeks.at(-1), clips(days[3])[0].start + 12);
+    await next.click();
+    await page.waitForFunction(value => document.querySelector('#review-time').value === value, '01:01:22');
+    await next.click();
+    await page.waitForFunction(value => document.querySelector('.day-rail-dates').value === value, days[0]);
+    assert.equal(seeks.at(-1), clips(days[0])[0].start + 12);
+    assert.equal(await day.inputValue(), days[0]);
+    assert.ok(cacheReads.includes(days[2]) && cacheReads.includes(days[3]));
+    assert.equal(eventReads.filter(value => value === days[3]).length, 1);
+  } finally { await page.close(); }
+}
 
 async function exerciseMultipleCameras(browser) {
   const context = await browser.newContext({ viewport: { width: 1240, height: 820 } });

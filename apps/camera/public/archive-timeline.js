@@ -95,7 +95,35 @@ export function timelineViewport(start, end, center, duration) {
   return { from, to: from + span };
 }
 
-export function archiveTimeline(container, { onSeek, onDate, onPerson, onPreview = () => {}, controlsRoot = container }) {
+// SD catalog dates describe actual recording coverage; eventDays only describes
+// generic motion flags, not Xiaomi's person classification.
+export function personSearchDays(day, days, direction) {
+  return [day, ...[...new Set(days ?? [])].filter(value => direction < 0 ? value < day : value > day)
+    .sort((a, b) => direction < 0 ? b.localeCompare(a) : a.localeCompare(b))];
+}
+
+export function coveredPersonTimes(day, clips, events) {
+  const [start, end] = dayBounds(day);
+  return [...new Set(events.filter(event => event.kind === 'person').map(event => Math.floor(event.atMs / 1000))
+    .filter(at => at >= start && at < end && coveringClip(clips, at)))].sort((a, b) => a - b);
+}
+
+export async function findPersonAcrossDays({ day, days, direction, reference, anchor, readDay, signal }) {
+  for (const date of personSearchDays(day, days, direction)) {
+    signal.throwIfAborted();
+    const { clips, events, partial } = await readDay(date);
+    signal.throwIfAborted();
+    const times = coveredPersonTimes(date, clips, events);
+    const eligible = at => at !== anchor && (date !== day || (direction < 0 ? at < reference : at > reference));
+    const at = direction < 0 ? times.findLast(eligible) : times.find(eligible);
+    if (at !== undefined) return { at, start: Math.max(dayBounds(date)[0], personPlaybackStart(clips, at)), partial };
+    // A truncated or failed event response is not proof that this day is empty.
+    if (partial) return { incomplete: date };
+  }
+  return {};
+}
+
+export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonSearch, onPreview = () => {}, controlsRoot = container }) {
   const find = selector => container.querySelector(selector);
   const dates = controlsRoot.querySelector('.day-rail-dates');
   const compactDates = dates.tagName === 'SELECT';
@@ -115,6 +143,7 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPreview
   let start, end, from, to, position, day, preview, gesture, wheelTimer, frame;
   let coverage = [], events = [], people = [];
   let personBefore, personAfter, personAnchor, liveReference;
+  let earlierPersonDay = false, laterPersonDay = false, personSupported = false, personReady = false, personBusy = false;
   const width = () => to - from;
   const midpoint = () => (from + to) / 2;
   const fraction = x => clamp((x - track.getBoundingClientRect().left) / Math.max(1, track.clientWidth), 0, 1);
@@ -191,28 +220,41 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPreview
   }
   function schedulePaint() { if (frame === undefined) frame = requestAnimationFrame(paint); }
 
-  function updatePersonNavigation() {
-    const at = liveReference ?? Math.max(position, personAnchor ?? -Infinity);
-    personBefore = people.findLast(time => time < at && time !== personAnchor);
-    personAfter = people.find(time => time > at);
-    previousPerson.disabled = personBefore === undefined;
-    nextPerson.disabled = personAfter === undefined;
+  function personReference() {
+    return liveReference === undefined ? Math.max(position, personAnchor ?? -Infinity) : clamp(liveReference, start, end);
   }
 
-  function setPersonEvents(times) {
+  function updatePersonNavigation() {
+    const at = personReference();
+    personBefore = people.findLast(time => time < at && time !== personAnchor);
+    personAfter = people.find(time => time > at && time !== personAnchor);
+    for (const [button, direction, local] of [[previousPerson, -1, personBefore], [nextPerson, 1, personAfter]]) {
+      const remote = day && (!personReady || (direction < 0 ? earlierPersonDay : laterPersonDay));
+      const changingDay = personAnchor !== undefined && (personAnchor < start || personAnchor >= end);
+      button.hidden = !personSupported || !day;
+      button.disabled = button.hidden || personBusy || changingDay || (local === undefined && !remote);
+      button.setAttribute('aria-busy', String(personBusy));
+      button.title = personBusy ? 'מחפש זיהויי אדם…' : direction < 0 ? 'אירוע האדם הקודם (גם בימים קודמים)' : 'אירוע האדם הבא (גם בימים הבאים)';
+    }
+  }
+
+  function setPersonEvents(times, { ready = false } = {}) {
     people = times.filter(at => at >= start && at < end);
-    previousPerson.hidden = nextPerson.hidden = !people.length;
+    personReady = ready;
     updatePersonNavigation();
     schedulePaint();
   }
 
-  function jumpToPerson(at) {
-    if (at === undefined) return;
+  function jumpToPerson(direction) {
+    const button = direction < 0 ? previousPerson : nextPerson;
+    if (button.disabled) return;
+    const at = direction < 0 ? personBefore : personAfter;
     cancelGesture();
-    void onPerson(at);
+    if (at !== undefined) void onPerson(at);
+    else void onPersonSearch?.(direction, personReference(), personAnchor, day);
   }
-  previousPerson.addEventListener('click', () => jumpToPerson(personBefore));
-  nextPerson.addEventListener('click', () => jumpToPerson(personAfter));
+  previousPerson.addEventListener('click', () => jumpToPerson(-1));
+  nextPerson.addEventListener('click', () => jumpToPerson(1));
   function viewport(center, duration = width()) {
     ({ from, to } = timelineViewport(start, end, center, duration));
     schedulePaint();
@@ -341,6 +383,11 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPreview
   return {
     hide() { cancelGesture(); resize.disconnect(); container.hidden = true; if (compactDates) dates.hidden = label.hidden = true; day = personAnchor = liveReference = undefined; setPersonEvents([]); },
     setPersonEvents,
+    setPersonNavigation({ supported = personSupported, busy = personBusy } = {}) {
+      personSupported = supported;
+      personBusy = busy;
+      updatePersonNavigation();
+    },
     anchorPerson(at) { personAnchor = at; updatePersonNavigation(); },
     setLiveReference(at) {
       liveReference = at;
@@ -357,8 +404,12 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPreview
       [start, end] = dayBounds(day);
       if (!Number.isFinite(start) || !Number.isFinite(end)) return this.hide();
       position = valid(sameDay && preservePosition ? position : at ?? clips[0]?.start ?? start);
-      if (!sameDay) { personAnchor = undefined; setPersonEvents([]); }
-      else updatePersonNavigation();
+      earlierPersonDay = (days ?? []).some(value => value < day);
+      laterPersonDay = (days ?? []).some(value => value > day);
+      if (!sameDay) {
+        if (personAnchor !== undefined && localParts(personAnchor).date !== day) personAnchor = undefined;
+        setPersonEvents([]);
+      } else updatePersonNavigation();
       coverage = merged(clips);
       events = merged(clips.filter(clip => clip.event));
       const dayList = [...new Set([...(days ?? []), day])].sort();

@@ -1,5 +1,5 @@
 import { catalogNotice, checked, recordingConnection, recordingPlayer } from './recording-player.js';
-import { archiveTimeline, coveringClip, dayBounds, localInstants, localParts, personPlaybackStart } from './archive-timeline.js';
+import { archiveTimeline, coveringClip, dayBounds, localInstants, localParts, personPlaybackStart, coveredPersonTimes, findPersonAcrossDays } from './archive-timeline.js';
 import { archivePresentation } from './archive-presentation.js';
 import { archiveExport } from './archive-export.js';
 import { mount } from './runtime.js';
@@ -23,6 +23,8 @@ export function archiveController(workspace, {
   const eventNotice = eventPanel?.querySelector('.archive-events-notice');
   const screen = element('.archive-screen');
   let eventRequest, eventResult, eventDay, eventTimer, eventRetryAt = 0, eventError;
+  const eventCache = new Map();
+  let personSearch, eventScope;
   let timelineVisible = active && !externalFullscreen;
   const presentation = archivePresentation(workspace, {
     initiallyActive: active, externalFullscreen, onTimelineVisibility: visible => {
@@ -39,17 +41,18 @@ export function archiveController(workspace, {
 
   function navigateTo(at, { resume = false, person } = {}) {
     rail.anchorPerson(person);
-    return onNavigate?.(at) === true ? undefined : seek(at, { resume });
+    return onNavigate?.(at, { person }) === true ? undefined : seek(at, { resume, person });
   }
 
   function navigateToPerson(at) {
     const start = personPlaybackStart(data?.clips ?? [], at);
-    if (start !== undefined) return navigateTo(start, { resume: true, person: at });
+    if (start !== undefined) return navigateTo(Math.max(dayBounds(localParts(at).date)[0], start), { resume: true, person: at });
   }
   const rail = archiveTimeline(element('.archive-day-rail'), {
     controlsRoot: externalFullscreen ? element('.camera-archive-actions') : element('.archive-day-rail'),
     onSeek: navigateTo,
     onPerson: navigateToPerson,
+    onPersonSearch: searchPerson,
     onPreview: at => presentation.preview(at, value => localParts(value).time),
     async onDate(day, position) {
       const { date, time } = localParts(position);
@@ -159,11 +162,20 @@ export function archiveController(workspace, {
   }
 
   function showCatalog(result, at, preservePosition = false) {
+    if (result.catalogScope && eventScope && result.catalogScope !== eventScope) {
+      cancelPersonSearch();
+      eventRequest?.abort();
+      eventCache.clear();
+      eventDay = eventRequest = eventResult = eventError = undefined;
+      eventRetryAt = 0;
+    }
+    if (result.catalogScope) eventScope = result.catalogScope;
     data = result;
     if (externalFullscreen && result.catalogStatus === 'miss') rail.hide();
     else rail.setDay(result, at, { preservePosition });
     if (eventPanel && !eventPanel.hidden) {
       if (externalFullscreen && result.catalogStatus === 'miss') {
+        cancelPersonSearch();
         eventRequest?.abort();
         clearTimeout(eventTimer);
         eventDay = eventRequest = eventResult = eventError = undefined;
@@ -171,10 +183,13 @@ export function archiveController(workspace, {
         eventPanel.open = false;
         renderCameraEvents();
       } else if (eventDay !== result.date) {
+        cancelPersonSearch();
         eventRequest?.abort();
         eventDay = result.date;
-        eventRequest = eventResult = eventError = undefined;
-        eventRetryAt = 0;
+        eventRequest = eventError = undefined;
+        const cached = cachedEvents(eventDay);
+        eventResult = cached?.result;
+        eventRetryAt = cached?.expires ?? 0;
         renderCameraEvents();
       } else if (eventResult) renderCameraEvents();
       scheduleEvents();
@@ -194,8 +209,7 @@ export function archiveController(workspace, {
       const at = Math.floor(event.atMs / 1000);
       return { at, kind: event.kind, available: !!coveringClip(data?.clips ?? [], at) };
     });
-    rail.setPersonEvents([...new Set(entries.filter(event => event.kind === 'person' && event.available).map(event => event.at))]
-      .sort((a, b) => a - b));
+    rail.setPersonEvents(coveredPersonTimes(eventDay, data?.clips ?? [], eventResult.events), { ready: !eventResult.partial });
     const source = entries.length ? 'סיווג מענן Xiaomi' : 'ענן Xiaomi לא החזיר סימוני אירועים.';
     eventNotice.textContent = [source, eventResult.scope === 'device' && 'לכל המצלמה',
       eventResult.partial && 'מידע חלקי', eventError && 'העדכון נכשל · מוצגים סימונים מהבדיקה הקודמת'].filter(Boolean).join(' · ');
@@ -220,28 +234,46 @@ export function archiveController(workspace, {
 
   function scheduleEvents() {
     clearTimeout(eventTimer);
-    if (!eventDay || !camera?.features?.eventMetadata || eventRequest || !timelineVisible || document.hidden) return;
+    if (!eventDay || !camera?.features?.eventMetadata || eventRequest || personSearch || !timelineVisible || document.hidden) return;
     eventTimer = setTimeout(loadCameraEvents, Math.max(0, eventRetryAt - Date.now()));
   }
 
-  async function loadCameraEvents() {
-    const [begin, end] = dayBounds(eventDay).map(value => value * 1000);
+  function cachedEvents(day) {
+    const entry = eventCache.get(day);
+    const now = Date.now();
+    // A cached "today" result must not stand in for the completed day after midnight.
+    return entry && entry.expires > now && (now < entry.dayEnd || entry.until === entry.dayEnd) ? entry : undefined;
+  }
+
+  async function fetchDayEvents(target, day, signal) {
+    const cached = cachedEvents(day);
+    if (cached) return cached.result;
+    const [begin, end] = dayBounds(day).map(value => value * 1000);
     const until = Math.min(end, Math.floor(Date.now() / 30000) * 30000);
-    const current = end > Date.now();
-    eventRetryAt = Date.now() + (current ? 120000 : 600000);
-    if (until <= begin) { scheduleEvents(); return; }
-    const request = eventRequest = new AbortController();
+    if (until <= begin) return { events: [], partial: false };
+    const query = new URLSearchParams({ begin: String(begin), end: String(until) });
+    const response = await checked(fetch(mount + '/api/devices/' + target.id + '/events?' + query, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(15500)]),
+    }));
+    const result = await response.json();
+    signal.throwIfAborted();
+    const expires = Date.now() + (result.partial ? 45000 : end > Date.now() ? 120000 : 600000);
+    eventCache.delete(day);
+    eventCache.set(day, { result, expires, until, dayEnd: end });
+    if (eventCache.size > 64) eventCache.delete(eventCache.keys().next().value);
+    return result;
+  }
+
+  async function loadCameraEvents() {
+    const day = eventDay;
+    const request = eventRequest = Object.assign(new AbortController(), { day });
     if (!eventResult) eventNotice.textContent = 'בודק סימוני אירועים…';
     try {
-      const query = new URLSearchParams({ begin: String(begin), end: String(until) });
-      const response = await checked(fetch(mount + '/api/devices/' + camera.id + '/events?' + query, {
-        signal: AbortSignal.any([request.signal, AbortSignal.timeout(15500)]),
-      }));
-      const result = await response.json();
+      const result = await (request.result = fetchDayEvents(camera, day, request.signal));
       if (eventRequest !== request) return;
       eventResult = result;
       eventError = undefined;
-      if (result.partial) eventRetryAt = Date.now() + 45000;
+      eventRetryAt = cachedEvents(day)?.expires ?? Date.now() + 120000;
       renderCameraEvents();
     } catch (error) {
       if (eventRequest !== request) return;
@@ -250,6 +282,65 @@ export function archiveController(workspace, {
       renderCameraEvents();
     } finally {
       if (eventRequest === request) { eventRequest = undefined; scheduleEvents(); }
+    }
+  }
+
+  function cancelPersonSearch() {
+    if (!personSearch) return;
+    personSearch.abort();
+    personSearch = undefined;
+    rail.setPersonNavigation({ busy: false });
+    scheduleEvents();
+  }
+
+  async function searchPerson(direction, reference, anchor, day) {
+    if (personSearch || !camera?.features?.eventMetadata || !data?.date || blocked()) return;
+    const target = camera, initial = data;
+    const request = personSearch = new AbortController();
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(45000)]);
+    // Share the day cache with timeline refreshes. Only one lookup at a time
+    // per controller, and no direct camera/SD session until a target is found.
+    clearTimeout(eventTimer);
+    if (eventRequest && eventRequest.day !== day) {
+      eventRequest.abort();
+      eventRequest = undefined;
+    }
+    rail.setPersonNavigation({ busy: true });
+    setNotice('מחפש זיהויי אדם בימים הסמוכים…');
+    let found;
+    try {
+      found = await findPersonAcrossDays({ day, days: initial.days, direction, reference, anchor, signal,
+        async readDay(date) {
+          const catalog = date === initial.date ? initial : await lookupCache(target, new URLSearchParams({ date }), signal);
+          if (catalog.date !== date || catalog.catalogStatus === 'miss') throw new Error('קטלוג ההקלטות אינו זמין ליום ' + date + '. רעננו את הקטלוג ונסו שוב.');
+          if (eventScope && catalog.catalogScope && catalog.catalogScope !== eventScope) throw new Error('קטלוג ההקלטות השתנה. רעננו את הקטלוג ונסו שוב.');
+          if (!catalog.clips.length) return { clips: [], events: [], partial: false };
+          const result = await (eventRequest?.day === date ? eventRequest.result : fetchDayEvents(target, date, signal));
+          signal.throwIfAborted();
+          if (eventDay === date) {
+            eventResult = result;
+            eventError = undefined;
+            eventRetryAt = cachedEvents(date)?.expires ?? Date.now() + 120000;
+            renderCameraEvents();
+          }
+          return { clips: catalog.clips, events: result.events, partial: result.partial };
+        },
+      });
+      if (personSearch !== request || blocked()) return;
+      if (found.incomplete) setNotice('מידע זיהויי האדם חלקי ביום ' + found.incomplete + '. לא ניתן לוודא את האירוע הבא בסדר. נסו שוב.', true);
+      else if (found.at === undefined) setNotice('לא נמצא זיהוי אדם נוסף בכיוון המבוקש בימי ההקלטות הידועים.', true);
+    } catch (error) {
+      if (personSearch !== request) return;
+      setNotice(error.name === 'TimeoutError' ? 'החיפוש ארך זמן רב. לחצו שוב להמשך החיפוש באמצעות המידע שכבר נטען.' : error.message, true);
+    } finally {
+      if (personSearch === request) {
+        personSearch = undefined;
+        rail.setPersonNavigation({ busy: false });
+        scheduleEvents();
+      }
+    }
+    if (!request.signal.aborted && !signal.aborted && camera === target && !blocked() && found?.at !== undefined) {
+      void navigateTo(found.start, { resume: true, person: found.at });
     }
   }
 
@@ -295,6 +386,7 @@ export function archiveController(workspace, {
   }
 
   function navigate() {
+    cancelPersonSearch();
     playbackRevision++;
     selectionRevision++;
     lastBoundary = undefined;
@@ -341,11 +433,12 @@ export function archiveController(workspace, {
     });
   }
 
-  async function seek(value, { clip, continuing = false, force = false, refresh = false, restoring = false, resume = false } = {}) {
+  async function seek(value, { clip, continuing = false, force = false, refresh = false, restoring = false, resume = false, person } = {}) {
     const precise = Math.round(value * 1000) / 1000;
     const at = clip ? Math.min(precise, clip.start + clip.duration - 0.15) : restoring ? precise : Math.floor(value);
     if (!camera || blocked() || !validTime(at)) return;
     rail.setLiveReference(undefined);
+    if (!continuing && !restoring) rail.anchorPerson(person);
     const { signal } = continuing || restoring ? begin() : navigate();
     const exportRevision = selectionRevision;
     const target = camera;
@@ -406,6 +499,7 @@ export function archiveController(workspace, {
         !mount && target.features?.archiveRecording ? target.id : undefined);
     } catch (error) {
       if (!signal.aborted) {
+        if (person !== undefined && data?.date !== localParts(person).date) rail.anchorPerson(undefined);
         status.dataset.important = '';
         status.textContent = error.name === 'TimeoutError' ? 'תם הזמן שהוקצב לחיבור להקלטות. נסו שוב.' : error.message;
         onUnavailable();
@@ -433,6 +527,7 @@ export function archiveController(workspace, {
 
   async function readCached({ date, quiet = false } = {}) {
     if (!camera || blocked()) return;
+    if (date && data?.date !== date) cancelPersonSearch();
     const target = camera;
     catalogRequest?.abort();
     const { signal } = catalogRequest = new AbortController();
@@ -534,10 +629,19 @@ export function archiveController(workspace, {
     setCamera(target) {
       if (camera?.id !== target?.id) {
         stop();
+        eventCache.clear();
+        eventScope = undefined;
         camera = target;
         if (target) player.sound = { ...player.sound, enabled: savedCameraAudio() };
       }
+      if (!target?.features?.eventMetadata) {
+        cancelPersonSearch();
+        eventRequest?.abort();
+        clearTimeout(eventTimer);
+        eventRequest = undefined;
+      }
       if (eventPanel) eventPanel.hidden = !target?.features?.eventMetadata;
+      rail.setPersonNavigation({ supported: Boolean(eventPanel && target?.features?.eventMetadata) });
     },
     selectClip(clip, at = clip.start) {
       selectionRevision++;
