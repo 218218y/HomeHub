@@ -372,7 +372,9 @@ test('Cloud deployment validates account project and production domain, uploads 
   const configPath = join(folder,'cloud.json'), deployConfigPath = join(folder,'deploy.json');
   const cloudOrigin = 'https://home.example.test', gatewayOrigin = 'https://home-lan.example.test:38739';
   const settings = {accountId:'a'.repeat(32),projectName:'homehub-test'};
-  const token = 'test-token-'+'x'.repeat(32);
+  // Regression: both credential parsing and deploy validation used to reject
+  // an opaque Bearer token with dots or more than 512 characters.
+  const token = 'synthetic.'+'x'.repeat(600)+'.signature';
   await fs.writeFile(configPath, JSON.stringify({cloudOrigin,gatewayOrigin}));
   await fs.writeFile(deployConfigPath, JSON.stringify(settings));
   await fs.writeFile(join(folder,'private.txt'),token);
@@ -470,10 +472,21 @@ test('Wrangler OAuth and API token are accepted without exposing credential outp
   const { authToken, discoverProject, productionBranch, deploySettings } = await import('../scripts/deploy-cloud-web.mjs');
   const token = 'cfoat_'+'x'.repeat(40), cloud = 'https://home.example.test';
   const good = {name:'home',source:null,domains:['home.example.test'],production_branch:'main'};
-  for (const type of ['oauth','api_token']) assert.equal(authToken(JSON.stringify({type,token})),token);
-  for (const malformed of ['not json',JSON.stringify({type:'api_key',key:token}),JSON.stringify({type:'oauth',token:'too short'})]) {
+  for (const type of ['oauth','api_token']) {
+    for (const credential of [token, 'synthetic.'+'x'.repeat(600)+'.signature', 'opaque~+/==', 'a']) {
+      assert.equal(authToken(JSON.stringify({type,token:credential})),credential);
+    }
+  }
+  for (const malformed of ['not json', JSON.stringify({type:'api_key',key:token}),
+    JSON.stringify({type:token,token}), JSON.stringify({type:'oauth',token:'too short'}),
+    JSON.stringify({type:'oauth',token:token+'\n'}), JSON.stringify({type:'oauth',token:token+'\r\nInjected: yes'}),
+    JSON.stringify({type:'oauth',token:''}), JSON.stringify({type:'oauth',token:null})]) {
     assert.throws(()=>authToken(malformed), error => !error.message.includes(token));
   }
+  assert.throws(()=>authToken(JSON.stringify({type:'api_key',key:token})), /Global API Key/);
+  assert.throws(()=>authToken(JSON.stringify({type:'oauth',token:''})), /missing or malformed Bearer/);
+  assert.throws(()=>authToken('not json'), /non-JSON/);
+  assert.throws(()=>authToken(JSON.stringify({type:'unknown',token})), /unsupported authentication type/);
   const accounts = [{id:'a'.repeat(32)},{id:'b'.repeat(32)}];
   let duplicate = false, missing = false;
   const request = async (url, options) => {
@@ -507,4 +520,11 @@ test('Cloud build keeps apps in a sandboxed frame and delegates only the configu
   const cameraPage = '<a href="/">Home</a><a href="/cameras/recordings/">Recordings</a><script src="/assets/cameras.js"></script><use href="/assets/icons.svg#play"></use>';
   const mounted = mountedHtml(cameraPage,'camera','http://127.0.0.1:38732');
   assert.equal(mounted,'<a href="/">Home</a><a href="/apps/camera/cameras/recordings/">Recordings</a><script src="/apps/camera/assets/cameras.js"></script><use href="/apps/camera/assets/icons.svg#play"></use>');
+});
+
+
+test('Default cloud site configuration is present in source and matches the deployed domain', async () => {
+  const { readCloudConfig } = await import('../scripts/build-cloud-web.mjs');
+  const config = await readCloudConfig(new URL('../config/cloud-web.example.json', import.meta.url));
+  assert.deepEqual(config, { cloudOrigin:'https://home.bargig-furniture.com', gatewayOrigin:'https://home-lan.bargig-furniture.com:38739' });
 });

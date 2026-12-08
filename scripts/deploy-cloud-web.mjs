@@ -34,11 +34,25 @@ export async function getProject(settings, token, request = fetch, missingAllowe
   return body.result;
 }
 
+// Access tokens are opaque to this application. RFC 6750 permits dots,
+// plus, slash, tilde and trailing padding, not just URL-safe characters.
+// Cloudflare, not a guessed token length or prefix, authenticates the token.
+export function isBearerToken(value) {
+  return typeof value === 'string' && !/\s/.test(value) && /^[A-Za-z0-9._~+/-]+=*$/.test(value);
+}
 export function authToken(output) {
   let credentials;
-  try { credentials = JSON.parse(output); } catch { throw new Error('Wrangler authentication returned invalid JSON; run npx wrangler whoami'); }
-  if (!['oauth', 'api_token'].includes(credentials?.type) || typeof credentials.token !== 'string' || !/^[A-Za-z0-9_-]{20,512}$/.test(credentials.token)) {
-    throw new Error('Wrangler OAuth or API token authentication is required. Run npx wrangler login if needed.');
+  try { credentials = JSON.parse(output); } catch {
+    throw new Error('Wrangler returned non-JSON authentication output. Run npx wrangler whoami to check the CLI; do not share auth token output.');
+  }
+  if (credentials?.type === 'api_key') {
+    throw new Error('Wrangler selected a Global API Key, not OAuth. CLOUDFLARE_API_KEY and CLOUDFLARE_EMAIL take precedence over saved login. Clear those variables for this session and retry with the existing OAuth login.');
+  }
+  if (!['oauth', 'api_token'].includes(credentials?.type)) {
+    throw new Error('Wrangler returned an unsupported authentication type (credential output hidden). Check the installed Wrangler version and npx wrangler whoami.');
+  }
+  if (!isBearerToken(credentials.token)) {
+    throw new Error('Wrangler returned a missing or malformed Bearer credential (credential output hidden). Check npx wrangler whoami; logging in again is not required if the existing session works.');
   }
   return credentials.token;
 }
@@ -113,7 +127,7 @@ export async function runWrangler(args, cwd, env) {
 }
 export async function deployCloudWeb({ configPath, deployConfigPath, workspace = root, token, request = fetch, run = runWrangler }) {
   const requested = deploySettings(JSON.parse((await readFile(deployConfigPath, 'utf8')).replace(/^\uFEFF/, '')));
-  if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{20,512}$/.test(token)) throw new Error('Cloudflare authentication is required');
+  if (!isBearerToken(token)) throw new Error('A valid Bearer credential is required');
   const { cloudOrigin } = await readCloudConfig(configPath);
   const { settings, project } = await discoverProject(requested, cloudOrigin, token, request);
   productionBranch(project, settings, cloudOrigin);
@@ -136,6 +150,8 @@ export async function deployCloudWeb({ configPath, deployConfigPath, workspace =
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
     const configPath = await defaultCloudConfig();
+    // Fail before installing the CLI or reading credentials if the site config is missing/invalid.
+    await readCloudConfig(configPath);
     let deployConfigPath = join(root, 'config/cloud-deploy.local.json');
     try { await lstat(deployConfigPath); } catch (error) {
       if (error.code !== 'ENOENT') throw error;
@@ -154,6 +170,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
         });
       } catch { throw new Error('Wrangler authentication unavailable. Run npx wrangler whoami / npx wrangler login in HomeHub, then retry.'); }
       const token = authToken(result.stdout);
+      console.log('Wrangler credential received; verifying the Cloudflare account and project.');
       const run = (args, cwd, env) => runProcess(process.execPath, [cli, ...args], cwd, env);
       console.log('Cloudflare accepted deployment: ' + await deployCloudWeb({ configPath, deployConfigPath, token, run }));
     } finally { await rm(tools, { recursive: true, force: true }); }
