@@ -105,6 +105,14 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
   const powerJournal = cameraPowerState(dataDirectory);
   const powerRetry = new Map();
   const eventCache = new Map();
+  // References are process-local, scoped to the current inventory and camera.
+  // Neither cloud storage identifiers nor credentials reach the browser.
+  const eventImageRefs = new Map();
+  const eventImages = new Map();
+  const eventImageRefresh = recordingCatalogRefresh({ retryAfter: 10000, maxRetry: 60000, capacity: 512 });
+  let eventImageBytes = 0, imageReaders = 0, imageWaiters = 0;
+  const imageRefTTL = 15 * 60 * 1000;
+  const imageCacheLimit = 16 * 1024 * 1024;
   const eventRefresh = recordingCatalogRefresh({ maxRetry: 90000, capacity: 100 });
   let eventReaders = 0;
   function liveFor(did, configured) {
@@ -151,7 +159,8 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     const beginMs = Number(params.get('begin'));
     const endMs = Number(params.get('end'));
     if (endMs <= beginMs || endMs - beginMs > 90000000 || endMs > Date.now() + 1000) throw new DeviceError('invalidRequest', 400);
-    const key = JSON.stringify([revision, target.group, target.xiaomiAccount, target.model, beginMs, endMs]);
+    const scope = recordingIndexKey(target, revision);
+    const key = JSON.stringify([scope, beginMs, endMs]);
     const existing = eventCache.get(key);
     if (existing && Date.now() < existing.expires) return existing.data;
     return eventRefresh.refresh(key, signal, {
@@ -169,11 +178,72 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
           workerSignal.throwIfAborted();
           const checkedAt = Date.now();
           const value = { partial: data.partial, scope: target.model === 'mxiang.camera.c500os' ? 'device' : 'lens',
-            checkedAt, events: data.events.map(({ atMs, kind }) => ({ atMs, kind })) };
+            checkedAt, events: data.events.map(({ atMs, kind, image }) => {
+              const imageRef = registerEventImage(scope, image, checkedAt);
+              return imageRef ? { atMs, kind, imageRef } : { atMs, kind };
+            }) };
           eventCache.set(key, { data: value, expires: checkedAt + (data.partial ? 15000 : 120000) });
           if (eventCache.size > 100) eventCache.delete(eventCache.keys().next().value);
           return { value, partial: data.partial };
         } finally { eventReaders--; }
+      },
+    });
+  }
+
+  function registerEventImage(scope, image, now) {
+    if (typeof image?.fileId !== 'string' || !image.fileId || image.fileId.length > 128 ||
+        typeof image.storeId !== 'string' || !image.storeId || image.storeId.length > 2048) return undefined;
+    const ref = createHmac('sha256', groupKey).update(JSON.stringify([scope, image.fileId, image.storeId])).digest('hex');
+    eventImageRefs.delete(ref);
+    eventImageRefs.set(ref, { scope, image: { fileId: image.fileId, storeId: image.storeId }, expires: now + imageRefTTL });
+    while (eventImageRefs.size > 30000) eventImageRefs.delete(eventImageRefs.keys().next().value);
+    return ref;
+  }
+
+  async function cameraEventImage(target, revision, params, signal) {
+    if (!target?.recordings || target.missing || !revision) throw new DeviceError('unsupported', 404);
+    const ref = params.get('ref');
+    if ([...params].length !== 1 || !/^[a-f0-9]{64}$/.test(ref ?? '')) throw new DeviceError('invalidRequest', 400);
+    const entry = eventImageRefs.get(ref);
+    if (!entry || entry.scope !== recordingIndexKey(target, revision) || entry.expires <= Date.now()) {
+      throw new DeviceError('sessionExpired', 410);
+    }
+    const cached = eventImages.get(ref);
+    if (cached) {
+      eventImages.delete(ref);
+      eventImages.set(ref, cached);
+      return cached;
+    }
+    // A small independent queue prevents snapshots from flooding native workers.
+    // Coalesce concurrent requests for the same image, including multiple viewers.
+    return eventImageRefresh.refresh(ref, signal, {
+      cancelWhenUnobserved: true,
+      fallback(error) { throw error ?? new DeviceError('cameraEventsUnavailable', 502); },
+      async read(workerSignal) {
+        if (imageWaiters >= 24) throw new DeviceError('cameraBusy', 429);
+        const deadline = AbortSignal.any([workerSignal, AbortSignal.timeout(25000)]);
+        imageWaiters++;
+        try {
+          while (imageReaders >= 2) await delay(75, undefined, { signal: deadline });
+          deadline.throwIfAborted();
+          imageReaders++;
+        } finally { imageWaiters--; }
+        try {
+          if ((await cameraInventory({ cachedOnly: true })).revision !== revision) throw new DeviceError('sessionExpired', 410);
+          const image = await runTool(target, 'cameraEventImage', { eventImage: entry.image }, deadline);
+          deadline.throwIfAborted();
+          if (image.length < 4 || image.length > 2 * 1024 * 1024 || image[0] !== 255 || image[1] !== 216 ||
+              image.at(-2) !== 255 || image.at(-1) !== 217) throw new DeviceError('cameraEventsUnavailable', 502);
+          if ((await cameraInventory({ cachedOnly: true })).revision !== revision) throw new DeviceError('sessionExpired', 410);
+          eventImages.set(ref, image);
+          eventImageBytes += image.length;
+          while (eventImageBytes > imageCacheLimit || eventImages.size > 256) {
+            const oldest = eventImages.keys().next().value;
+            eventImageBytes -= eventImages.get(oldest).length;
+            eventImages.delete(oldest);
+          }
+          return { value: image, partial: false };
+        } finally { imageReaders--; }
       },
     });
   }
@@ -862,7 +932,7 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
 
   async function handle(req, res, url) {
     if (await handleRecording(req, res, url)) return true;
-    const handler = url.pathname.match(/^\/api\/(?:device-capabilities|devices\/([a-f0-9]{24})\/(step|archive|session|locate|control|talk|power|events|catalog-warmup|catalog-live|quality)(?:\/(\d{1,10}))?)$/);
+    const handler = url.pathname.match(/^\/api\/(?:device-capabilities|devices\/([a-f0-9]{24})\/(step|archive|session|locate|control|talk|power|events|event-image|catalog-warmup|catalog-live|quality)(?:\/(\d{1,10}))?)$/);
     if (!handler) return false;
     const abort = new AbortController();
     res.once('close', () => abort.abort());
@@ -914,6 +984,13 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
       if (issue === 'unverifiedBuild') throw new DeviceError(issue, 503);
       const name = [...configured.keys()].find(name => cameraId(name) === id);
       const target = targetFor(configured.get(name));
+      if (action === 'event-image') {
+        if (req.method !== 'GET' || startText !== undefined) throw new DeviceError('invalidRequest', 400);
+        const image = await cameraEventImage(target, revision, url.searchParams, abort.signal);
+        abort.signal.throwIfAborted();
+        send(res, 200, 'image/jpeg', image);
+        return true;
+      }
       if (action === 'events') {
         if (req.method !== 'GET' || startText !== undefined) throw new DeviceError('invalidRequest', 400);
         json(await cameraEvents(target, revision, url.searchParams, abort.signal));
@@ -1453,6 +1530,10 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
     const warming = idleReads.close();
     catalogRefresh.close();
     eventRefresh.close();
+    eventImageRefresh.close();
+    eventImageRefs.clear();
+    eventImages.clear();
+    eventImageBytes = 0;
     for (const reservation of controls.values()) clearTimeout(reservation.timer);
     controls.clear();
     const deadline = Date.now() + 8000;

@@ -20,8 +20,18 @@ func (w *cameraEventWindow) valid(now time.Time) bool {
 }
 
 type cameraEvent struct {
-	AtMS int64  `json:"atMs"`
-	Kind string `json:"kind"`
+	AtMS  int64             `json:"atMs"`
+	Kind  string            `json:"kind"`
+	Image *cameraEventImage `json:"image,omitempty"`
+}
+
+type cameraEventImage struct {
+	FileID  string `json:"fileId"`
+	StoreID string `json:"storeId"`
+}
+
+func (i *cameraEventImage) valid() bool {
+	return i != nil && len(i.FileID) > 0 && len(i.FileID) <= 128 && len(i.StoreID) > 0 && len(i.StoreID) <= 2048
 }
 
 type cameraEvents struct {
@@ -48,7 +58,11 @@ const cameraEventsPageSize = 50
 
 func readCameraEvents(ctx context.Context, source cameraEventSource, did, model string, window cameraEventWindow) (cameraEvents, error) {
 	result := cameraEvents{Events: []cameraEvent{}}
-	seen := make(map[cameraEvent]struct{})
+	type eventKey struct {
+		at   int64
+		kind string
+	}
+	seen := make(map[eventKey]int)
 	end := window.EndMS
 	for i := 0; i < 6; i++ {
 		if err := ctx.Err(); err != nil {
@@ -58,8 +72,10 @@ func readCameraEvents(ctx context.Context, source cameraEventSource, did, model 
 			Code *int `json:"code"`
 			Data *struct {
 				Items *[]struct {
-					Time  int64  `json:"createTime"`
-					Label string `json:"eventType"`
+					Time    int64           `json:"createTime"`
+					Label   string          `json:"eventType"`
+					FileID  json.RawMessage `json:"fileId"`
+					StoreID json.RawMessage `json:"imgStoreId"`
 				} `json:"thirdPartPlayUnits"`
 				Next int64 `json:"nextTime"`
 				More *bool `json:"isContinue"`
@@ -80,9 +96,16 @@ func readCameraEvents(ctx context.Context, source cameraEventSource, did, model 
 				continue
 			}
 			event := cameraEvent{AtMS: item.Time, Kind: cameraEventKind(item.Label)}
-			if _, exists := seen[event]; !exists {
-				seen[event] = struct{}{}
+			image := &cameraEventImage{}
+			if json.Unmarshal(item.FileID, &image.FileID) == nil && json.Unmarshal(item.StoreID, &image.StoreID) == nil && image.valid() {
+				event.Image = image
+			}
+			key := eventKey{event.AtMS, event.Kind}
+			if index, exists := seen[key]; !exists {
+				seen[key] = len(result.Events)
 				result.Events = append(result.Events, event)
+			} else if result.Events[index].Image == nil && event.Image != nil {
+				result.Events[index].Image = event.Image
 			}
 		}
 		if !*page.Data.More {

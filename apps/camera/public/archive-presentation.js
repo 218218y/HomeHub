@@ -101,6 +101,24 @@ function archiveMenus(overlay) {
     const dock = (details.closest('.archive-day-rail') || overlay).getBoundingClientRect();
     if (!anchor.width || !anchor.height) { close(); return; }
     const margin = 8;
+    if (content.classList.contains('archive-event-content')) {
+      const workspace = overlay.closest('.camera-card, .review-video, .archive-playback');
+      const surface = workspace?.querySelector('.archive-screen:not([hidden])') ?? workspace?.querySelector('.tile-screen') ?? workspace;
+      const bounds = surface?.getBoundingClientRect();
+      if (bounds && bounds.width && bounds.height) {
+        const top = Math.max(margin, bounds.top + margin);
+        const bottom = Math.min(innerHeight - margin, dock.top - margin, bounds.bottom - margin);
+        if (bottom - top >= 100) {
+          content.style.maxHeight = (bottom - top) + 'px';
+          content.style.width = Math.min(300, Math.max(140, bounds.width - 2 * margin), innerWidth - 2 * margin) + 'px';
+          const width = content.getBoundingClientRect().width;
+          content.style.left = Math.max(margin, Math.min(bounds.left + margin, innerWidth - width - margin)) + 'px';
+          content.style.top = top + 'px';
+          return;
+        }
+      }
+      content.style.removeProperty('width');
+    }
     const above = dock.top - 2 * margin;
     const below = innerHeight - dock.bottom - 2 * margin;
     const upward = above >= Math.min(180, below);

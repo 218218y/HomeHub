@@ -76,7 +76,8 @@ test('native catalog and device operations survive a stopped engine and refuse a
         'let on = true;' +
         'export const runTool = async (target, operation, extra) => {' +
         'if (operation === "cameraPower") { if (extra.powerLab.on !== undefined) on = extra.powerLab.on; return Buffer.from(JSON.stringify({ on })); }' +
-        'if (operation === "cameraEvents") return Buffer.from(JSON.stringify({ events: [{ atMs: extra.eventWindow.beginMs+1000, kind: "person", ignored: "private" }], partial: false }));' +
+        'if (operation === "cameraEvents") return Buffer.from(JSON.stringify({ events: [{ atMs: extra.eventWindow.beginMs+1000, kind: "person", ignored: "private", image: { fileId: "cloud-file", storeId: "cloud-store" } }], partial: false }));' +
+        'if (operation === "cameraEventImage") { if (extra.eventImage.fileId !== "cloud-file" || extra.eventImage.storeId !== "cloud-store") throw Error("bad image reference"); return Buffer.from([255,216,255,217]); }' +
         'if (operation === "catalog") return Buffer.from(JSON.stringify({ clips: [{ start: 1700000000, duration: 60, event: false }], partial: false }));' +
         'if (operation === "xiaomiStatus") return Buffer.from(JSON.stringify({ accounts: 0 }));' +
         'if (operation === "xiaomiDiscovery") return Buffer.from(JSON.stringify({ refreshedAccounts: 1, matchedChannels: 1 }));' +
@@ -241,7 +242,17 @@ test('native catalog and device operations survive a stopped engine and refuse a
   const { checkedAt, ...details } = events;
   assert.ok(Number.isSafeInteger(checkedAt));
   assert.deepEqual(events, concurrent);
-  assert.deepEqual(details, { scope: 'lens', partial: false, events: [{ atMs: 1700000001000, kind: 'person' }] });
+  const imageRef = details.events[0].imageRef;
+  assert.match(imageRef, /^[a-f0-9]{64}$/);
+  assert.deepEqual(details, { scope: 'lens', partial: false, events: [{ atMs: 1700000001000, kind: 'person', imageRef }] });
+  const imagePath = '/api/devices/' + native.id + '/event-image?ref=';
+  const image = await fetch(origin + imagePath + imageRef);
+  assert.equal(image.status, 200);
+  assert.match(image.headers.get('content-type'), /^image\/jpeg/);
+  assert.equal(image.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), Buffer.from([255,216,255,217]));
+  assert.equal((await fetch(origin + imagePath + '0'.repeat(64))).status, 410);
+  assert.equal((await fetch(origin + imagePath + imageRef + '&fileId=cloud-file')).status, 400);
   assert.equal((await (await power(false, true)).json()).on, false);
   assert.match(await directResponse(origin, native.id), /cameraOff/);
   assert.equal((await (await power(true, false)).json()).on, true);

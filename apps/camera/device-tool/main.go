@@ -38,6 +38,7 @@ type request struct {
 	Enrollment    *enrollmentInput   `json:"enrollment,omitempty"`
 	PowerLab      *powerLabOptions   `json:"powerLab,omitempty"`
 	QualityLab    *qualityLabOptions `json:"qualityLab,omitempty"`
+	EventImage    *cameraEventImage  `json:"eventImage,omitempty"`
 	EventWindow   *cameraEventWindow `json:"eventWindow,omitempty"`
 	LiveQuality   string             `json:"liveQuality,omitempty"`
 	EventProbeAt  int64              `json:"eventProbeAt,omitempty"`
@@ -180,7 +181,7 @@ func requestContext(parent context.Context, req request) (context.Context, conte
 		limit = 30000 + 4*req.DualWindowMS
 	case "powerLab", "cameraPower":
 		limit = 20000
-	case "cameraEvents":
+	case "cameraEvents", "cameraEventImage":
 		limit = 14000
 	case "qualityLab":
 		// Account restore, transport open and keyframe wait precede the sample.
@@ -249,7 +250,7 @@ func main() {
 		return
 	}
 	if req.Enrollment != nil || !slices.Contains([]string{"catalog", "step", "session", "inventory", "locate", "archiveLab",
-		"dualLab", "powerLab", "cameraPower", "cameraEvents", "eventIndexLab", "qualityLab", "catalogOnlyLab", "sharedLive", "xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh", "xiaomiStatus", "xiaomiLogout"}, req.Operation) {
+		"dualLab", "powerLab", "cameraPower", "cameraEvents", "cameraEventImage", "eventIndexLab", "qualityLab", "catalogOnlyLab", "sharedLive", "xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh", "xiaomiStatus", "xiaomiLogout"}, req.Operation) {
 		stop("invalidRequest")
 	}
 	if req.Operation == "powerLab" || req.Operation == "cameraPower" {
@@ -282,6 +283,13 @@ func main() {
 			stop("invalidRequest")
 		}
 	} else if req.EventWindow != nil {
+		stop("invalidRequest")
+	}
+	if req.Operation == "cameraEventImage" {
+		if !req.Managed || !supportsRecordings(req.Model, req.Lens) || !req.EventImage.valid() || req.Review || req.Talk || req.Single || req.Connect != "" || req.Direction != "" {
+			stop("invalidRequest")
+		}
+	} else if req.EventImage != nil {
 		stop("invalidRequest")
 	}
 	if req.Operation == "eventIndexLab" {
@@ -417,6 +425,17 @@ func main() {
 			stop(openingIssue(opening, err, "cameraEventsUnavailable"))
 		}
 		_ = json.NewEncoder(os.Stdout).Encode(result)
+		return
+	}
+	if req.Operation == "cameraEventImage" {
+		cancelCloud()
+		image, err := account.CameraEventImageContext(opening, req.DID, req.EventImage.FileID, req.EventImage.StoreID)
+		if err != nil {
+			stop(openingIssue(opening, err, "cameraEventsUnavailable"))
+		}
+		if _, err = os.Stdout.Write(image); err != nil {
+			stop("cameraEventsUnavailable")
+		}
 		return
 	}
 	if req.Operation == "locate" {

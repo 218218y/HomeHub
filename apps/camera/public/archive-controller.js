@@ -1,6 +1,7 @@
 import { catalogNotice, checked, recordingConnection, recordingPlayer } from './recording-player.js';
 import { archiveTimeline, coveringClip, dayBounds, localInstants, localParts, personPlaybackStart, coveredPersonTimes, findPersonAcrossDays } from './archive-timeline.js';
 import { archivePresentation } from './archive-presentation.js';
+import { archiveEventImages } from './archive-event-images.js';
 import { archiveExport } from './archive-export.js';
 import { mount } from './runtime.js';
 import { savedCameraAudio } from './layout-preference.js';
@@ -25,6 +26,7 @@ export function archiveController(workspace, {
   let eventRequest, eventResult, eventDay, eventTimer, eventRetryAt = 0, eventError;
   const eventCache = new Map();
   let personSearch, eventScope;
+  const eventImages = archiveEventImages(eventPanel);
   let timelineVisible = active && !externalFullscreen;
   const presentation = archivePresentation(workspace, {
     initiallyActive: active, externalFullscreen, onTimelineVisibility: visible => {
@@ -198,6 +200,9 @@ export function archiveController(workspace, {
   }
 
   function renderCameraEvents() {
+    if (!eventList) return;
+    eventImages.stop();
+    const scroll = eventPanel.querySelector('.archive-event-content').scrollTop;
     eventList.replaceChildren();
     if (!eventResult) {
       rail.setPersonEvents([]);
@@ -207,14 +212,14 @@ export function archiveController(workspace, {
     }
     const entries = eventResult.events.map(event => {
       const at = Math.floor(event.atMs / 1000);
-      return { at, kind: event.kind, available: !!coveringClip(data?.clips ?? [], at) };
+      return { at, kind: event.kind, imageRef: event.imageRef, available: !!coveringClip(data?.clips ?? [], at) };
     });
     rail.setPersonEvents(coveredPersonTimes(eventDay, data?.clips ?? [], eventResult.events), { ready: !eventResult.partial });
     const source = entries.length ? 'סיווג מענן Xiaomi' : 'ענן Xiaomi לא החזיר סימוני אירועים.';
     eventNotice.textContent = [source, eventResult.scope === 'device' && 'לכל המצלמה',
       eventResult.partial && 'מידע חלקי', eventError && 'העדכון נכשל · מוצגים סימונים מהבדיקה הקודמת'].filter(Boolean).join(' · ');
     eventSummary.title = eventNotice.textContent;
-    for (const { at, kind, available } of entries.toReversed()) {
+    for (const { at, kind, imageRef, available } of entries.toReversed()) {
       const row = document.createElement('li');
       const button = document.createElement('button');
       button.type = 'button';
@@ -224,12 +229,30 @@ export function archiveController(workspace, {
       const time = document.createElement('time');
       time.dir = 'ltr';
       time.textContent = localParts(at).time;
-      button.append(time, { person: 'אדם', motion: 'תנועה', unknown: 'סוג לא ידוע' }[kind]);
-      if (!available) button.append(' · אין כיסוי בכרטיס');
+      const label = document.createElement('span');
+      label.className = 'archive-event-label';
+      label.append(time, { person: 'אדם', motion: 'תנועה', unknown: 'סוג לא ידוע' }[kind]);
+      if (!available) label.append(' · אין כיסוי בכרטיס');
+      button.append(label);
+      if (camera && /^[a-f0-9]{64}$/.test(imageRef ?? '')) {
+        const thumbnail = document.createElement('span');
+        thumbnail.className = 'archive-event-thumbnail';
+        const image = document.createElement('img');
+        image.alt = '';
+        image.decoding = 'async';
+        image.dataset.url = mount + '/api/devices/' + camera.id + '/event-image?ref=' + imageRef;
+        const fallback = document.createElement('span');
+        fallback.textContent = 'תמונה לא זמינה';
+        fallback.className = 'archive-event-image-fallback';
+        thumbnail.append(image, fallback);
+        button.append(thumbnail);
+      }
       button.addEventListener('click', () => void (kind === 'person' ? navigateToPerson(at) : navigateTo(at, { resume: true })));
       row.append(button);
       eventList.append(row);
     }
+    eventPanel.querySelector('.archive-event-content').scrollTop = scroll;
+    eventImages.watch();
   }
 
   function scheduleEvents() {
@@ -635,6 +658,8 @@ export function archiveController(workspace, {
         if (target) player.sound = { ...player.sound, enabled: savedCameraAudio() };
       }
       if (!target?.features?.eventMetadata) {
+        if (eventPanel) eventPanel.open = false;
+        eventImages.stop();
         cancelPersonSearch();
         eventRequest?.abort();
         clearTimeout(eventTimer);

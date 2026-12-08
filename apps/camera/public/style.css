@@ -788,7 +788,7 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
 .camera-archive-dock:not([data-catalog-ready]) .archive-person-events { display: none; }
 .camera-archive-dock .archive-person-events > summary { color: #a9e5f6; }
 .camera-card > .camera-archive-dock .camera-archive-actions > .archive-gap-next { margin: 0; color: #f6d1a5; }
-:is(.camera-archive-dock, .review-archive-dock) :is(.camera-archive-popover, .archive-event-content) {
+:is(.camera-archive-dock, .review-archive-dock) .camera-archive-popover, .archive-overlay .archive-event-content {
   position: fixed; inset: auto; margin: 0; box-sizing: border-box;
   width: min(300px, calc(100vw - 16px)); max-height: min(280px, calc(100dvh - 16px));
   overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin;
@@ -797,7 +797,7 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
   direction: rtl; color-scheme: dark;
 }
 .camera-archive-dock .camera-archive-popover:popover-open { display: grid; gap: 6px; }
-:is(.camera-archive-dock, .review-archive-dock) :is(.camera-archive-popover, .archive-event-content):not(:popover-open) { display: none; }
+:is(.camera-archive-dock, .review-archive-dock) .camera-archive-popover:not(:popover-open), .archive-overlay .archive-event-content:not(:popover-open) { display: none; }
 .camera-archive-dock .camera-archive-alert {
   position: absolute; z-index: 1; bottom: calc(100% + 3px); inset-inline-end: var(--dock-pad);
   max-width: calc(100% - 2 * var(--dock-pad)); min-height: 20px; padding: 2px 6px;
@@ -1023,3 +1023,15 @@ html[data-home-shortcut][data-presentation]:not(:has(:fullscreen)) { scrollbar-g
 :is(.camera-card, .viewer-fullscreen) > .recording-controls { transition: opacity .16s ease; }
 /* Keep recording status and download separate from the transient recording button. */
 .tile-screen > .live-recording { top: calc(var(--tile-inset) + var(--tile-key) + 6px); right: var(--tile-inset); }
+
+/* Event snapshots are original cloud images; never crop or stretch them. */
+.archive-event-content .archive-person-list { max-height: none; overflow: visible; }
+.archive-event-content .archive-person-list button { display: flex; width: 100%; align-items: center; justify-content: space-between; text-align: start; white-space: normal; }
+.archive-event-label { display: grid; gap: 3px; min-width: 0; flex: 1; }
+.archive-event-thumbnail { width: min(55%, 152px); aspect-ratio: 16 / 10; flex: none; display: grid; place-items: center; background: #101820; border-radius: 5px; overflow: hidden; color: #c5d1dd; }
+.archive-event-thumbnail img { grid-area: 1 / 1; display: block; width: 100%; height: 100%; object-fit: contain; }
+.archive-event-thumbnail img:not([data-loaded]) { visibility: hidden; }
+.archive-event-thumbnail .archive-event-image-fallback { display: none; grid-area: 1 / 1; padding: 3px; text-align: center; font-size: 10px; }
+.archive-event-thumbnail.image-failed .archive-event-image-fallback { display: block; }
+.archive-person-list button:disabled { opacity: 1; }
+.archive-person-list button:disabled .archive-event-label { opacity: .55; }

@@ -8,6 +8,7 @@ const { join } = require('node:path');
 const { createServer } = require('node:net');
 const { setTimeout: delay } = require('node:timers/promises');
 const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
+const { exerciseEventImages } = require('./event-images.cjs');
 
 let origin = 'http://127.0.0.1:' + (process.env.CAMERA_HUB_PORT || 38737);
 const executablePath = process.env.BROWSER_PATH || [
@@ -79,6 +80,7 @@ async function startFixture() {
   let browser;
   try {
     browser = await chromium.launch({ executablePath, headless: true });
+    await exerciseEventImages(browser);
     const page = await browser.newPage({ viewport: { width: 390, height: 780 } });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));

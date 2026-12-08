@@ -1,7 +1,7 @@
 function EventPanel({ compact = false }: { compact?: boolean }) {
-  return <details className="archive-person-events" data-archive-popover={compact ? "" : undefined} hidden>
+  return <details className="archive-person-events" data-archive-popover="" hidden>
     <summary aria-label="אירועי אדם ותנועה" title="אירועי אדם ותנועה">{compact ? <svg aria-hidden="true"><use href="/assets/icons.svg#event" /></svg> : 'אירועי אדם ותנועה'}</summary>
-    <div className="archive-event-content" popover={compact ? "manual" : undefined}>
+    <div className="archive-event-content" popover="manual">
       <p className="archive-events-notice" role="status">אפשר לבדוק סימוני אירועים מ־Xiaomi מול ההקלטות בכרטיס.</p>
       <ul className="archive-person-list" />
     </div>
