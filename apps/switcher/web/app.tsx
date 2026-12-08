@@ -1,4 +1,4 @@
-import { HomeShortcutSettings, ShortcutCard } from '../../../shared/ui/react/HomeShortcuts.tsx';
+import { HomeShortcutSettings, ShortcutCard, ShortcutSurface } from '../../../shared/ui/react/HomeShortcuts.tsx';
 import { shortcutMode } from '../../../shared/ui/home-shortcuts.js';
 import { useEffect, useRef, useState } from 'react';
 import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
@@ -166,10 +166,14 @@ export function App() {
     if (!device) return <ShortcutCard name="Switcher" state={feed.value ? 'המכשיר אינו זמין' : 'טוען…'} />;
     const online = connected && device.online;
     const disabled = !online || device.busy || operation.busy;
-    return <ShortcutCard name={heading(device)} state={online ? showState(device.state) : 'לא זמין'} notice={operation.busy ? 'מבצע…' : operation.notice}>
-      <button className="primary" disabled={disabled || (device.state !== 'on' && device.state !== 'off')} aria-pressed={device.state === 'on'} onClick={() => void power(device, device.state !== 'on')}>{device.state === 'on' ? 'כיבוי' : 'הפעלה'}</button>
-      {typeof device.watts === 'number' && <span className="shortcut-reading" dir="ltr">{Math.round(device.watts)} W</span>}
-    </ShortcutCard>;
+    return <ShortcutSurface><article className="device switcher-shortcut" data-state={online ? device.state ?? 'unknown' : 'offline'} aria-label={heading(device)}>
+      <div className="shortcut-switcher-head"><span className="socket" aria-hidden="true"><i /></span><div className="identity"><h3 dir="auto">{heading(device)}</h3><p dir="auto">{[device.room, device.model].filter(Boolean).join(' · ')}</p></div></div>
+      <div className="reading"><span className="state">{!online ? 'לא זמין' : device.busy ? 'פעולה בתהליך' : device.auth_required ? 'נדרש מפתח Switcher' : showState(device.state)}</span>
+        {online && typeof device.watts === 'number' && <span className="reading-value" dir="ltr">{device.watts} W</span>}
+        {online && device.state === 'on' && device.remaining && device.remaining !== '00:00:00' && <span>נותרו {device.remaining}</span>}</div>
+      {device.power && <div className="actions"><button className="primary" disabled={disabled || (device.state !== 'on' && device.state !== 'off')} aria-pressed={device.state === 'on'} onClick={() => void power(device, device.state !== 'on')}>{device.state === 'on' ? '⏻ כיבוי' : '⏻ הפעלה'}</button></div>}
+      {(operation.busy || operation.notice) && <p className="shortcut-card-notice" role="status">{operation.busy ? 'מבצע…' : operation.notice}</p>}
+    </article></ShortcutSurface>;
   }
   return <>
     <AppHeader title="Switcher" home={mount ? '/' : '/home'} theme={theme} toggleTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')}

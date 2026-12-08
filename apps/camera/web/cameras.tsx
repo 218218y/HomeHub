@@ -35,8 +35,8 @@ export function LiveWorkspace() {
             <svg aria-hidden="true"><use href="/assets/icons.svg#settings" /></svg>
           </summary>
           <div className="view-options">
-            <details id="home-shortcut-settings" hidden><summary>קיצורים במסך הבית</summary>
-              <small>בחרו מצלמות לצפייה מהירה (עד 12).</small><div id="home-shortcut-choices" />
+            <details id="home-shortcut-settings" className="shortcut-settings" hidden><summary><span className="shortcut-setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><path d="M17.5 14v7M14 17.5h7"/></svg></span><span className="shortcut-setting-copy"><strong>קיצורים במסך הבית</strong><small>גישה מהירה למצלמות שבחרתם</small></span><span id="home-shortcut-count" className="shortcut-setting-count">0/12</span></summary>
+              <small>בחרו מצלמות לצפייה מהירה (עד 12).</small><div id="home-shortcut-choices" className="shortcut-choices" />
               <p id="home-shortcut-error" role="alert" hidden>לא ניתן לשמור את הקיצור.</p>
             </details>
             <label htmlFor="live-engine">מנוע צפייה חיה</label>

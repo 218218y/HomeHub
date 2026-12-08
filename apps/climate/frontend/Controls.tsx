@@ -73,16 +73,16 @@ export function TemperatureStepper({ device, disabled, control, open }: {
   </div>;
 }
 
-export function DeviceCard({ device: d, list, connected, pending, control, show, showSchedules, favorite, scheduling, move }: {
-  device: Device; list: boolean; connected: boolean; pending: boolean; control: (action: Action) => void; show: () => void;
-  showSchedules: () => void; favorite: () => void; scheduling: Schedule[];
+export function DeviceCard({ device: d, list, connected, pending, control, show, showSchedules, favorite, scheduling, move, shortcut = false }: {
+  device: Device; list: boolean; connected: boolean; pending: boolean; control: (action: Action) => void; show?: () => void;
+  showSchedules?: () => void; favorite?: () => void; scheduling: Schedule[]; shortcut?: boolean;
   move?: (direction: number) => void;
 }) {
   const active = d.state.power === 1;
   const { tone } = cardStatus(d, connected);
   const next = scheduling.filter(s => s.next).sort((a, b) => Number(a.next) - Number(b.next))[0];
   const disabled = !connected || !d.online || pending;
-  return <article className={`device-card${list ? ' compact' : ''}`} data-tone={tone} data-id={d.id} aria-busy={pending}
+  return <article className={`device-card${list ? ' compact' : ''}${shortcut ? ' climate-shortcut-card' : ''}`} data-tone={tone} data-id={d.id} aria-busy={pending}
     tabIndex={move ? 0 : undefined} aria-label={d.name} aria-keyshortcuts={move ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
     onKeyDown={event => {
       if (!move || event.target !== event.currentTarget || !event.altKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
@@ -90,23 +90,23 @@ export function DeviceCard({ device: d, list, connected, pending, control, show,
       move(event.key === 'ArrowUp' ? -1 : 1);
     }}
     onClick={event => {
-      if (event.target instanceof Element && !event.target.closest('button, a, .card-setpoint')) show();
+      if (show && event.target instanceof Element && !event.target.closest('button, a, .card-setpoint')) show();
     }}>
     <div className="device-top">
       <div className="device-identity">
         <span className="device-avatar" aria-hidden="true"><Wind size={22} /></span>
-        <button type="button" className="device-name" title={d.name} onClick={show}>
+        {show ? <button type="button" className="device-name" title={d.name} onClick={show}>
           <strong>{d.name}</strong><small>{d.area || 'ללא אזור'}</small>
-        </button>
+        </button> : <div className="device-name"><strong title={d.name}>{d.name}</strong><small>{d.area || 'ללא אזור'}</small></div>}
       </div>
-      <button type="button" className="icon-button star with-tooltip" aria-label={d.favorite ? 'הסרה ממועדפים' : 'הוספה למועדפים'} aria-pressed={d.favorite} onClick={favorite}><Star size={17} aria-hidden="true" /></button>
+      {favorite && <button type="button" className="icon-button star with-tooltip" aria-label={d.favorite ? 'הסרה ממועדפים' : 'הוספה למועדפים'} aria-pressed={d.favorite} onClick={favorite}><Star size={17} aria-hidden="true" /></button>}
     </div>
     <div className="device-readings">
       <div className="device-hero">
         <div className="hero-top">
           <DeviceStatus device={d} connected={connected} />
           <button type="button" className={`power device-glyph${active && connected && d.online ? ' on' : ''}`} aria-label={`${active ? 'כיבוי' : 'הפעלה'} ${d.name}`}
-            aria-pressed={connected && d.online && (d.state.power === 0 || d.state.power === 1) ? active : undefined} onClick={() => control({ power: active ? 0 : 1 })} disabled={disabled || !d.capabilities.includes('power')}><Power size={20} aria-hidden="true" /></button>
+            aria-pressed={connected && d.online && (d.state.power === 0 || d.state.power === 1) ? active : undefined} onClick={() => control({ power: active ? 0 : 1 })} disabled={disabled || !d.capabilities.includes('power') || (shortcut && d.state.power !== 0 && d.state.power !== 1)}><Power size={20} aria-hidden="true" /></button>
         </div>
         <TemperatureStepper device={d} disabled={disabled} control={control} open={show} />
       </div>
@@ -120,12 +120,12 @@ export function DeviceCard({ device: d, list, connected, pending, control, show,
           : <ReadingDetails device={d} />}
       </div>
     </div>
-    <div className="device-bottom">
+    {!shortcut && <div className="device-bottom">
       <button className="schedule-link" onClick={showSchedules}><Clock3 size={16} />
         <span className="schedule-label">{next && next.next ? `${actionLabel(next.next_action)} · ${clock(next.next)}` : 'תזמונים מקומיים'}</span>
         <span className="count">{scheduling.filter(s => s.enabled && s.next).length}</span></button>
       <button className="detail-link" onClick={show}>שליטה מלאה <ArrowUpLeft size={17} aria-hidden="true" /></button>
-    </div>
+    </div>}
   </article>;
 }
 

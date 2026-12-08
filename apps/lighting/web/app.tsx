@@ -239,10 +239,14 @@ export function App() {
   if (shortcut) {
     if (!data?.device || data.device.id !== shortcut) return <ShortcutCard name="תאורה" state={data ? 'המכשיר אינו זמין' : 'טוען…'} />;
     const apply = (action: Action) => void operation.perform(() => api('/devices/' + data.device!.id + '/state', result, 'PATCH', action), describe, reply => reply.status !== 'verified');
-    return <ShortcutCard name={data.name} state={liveDisabled && !operation.busy ? 'לא זמין / ממתין' : operation.busy ? 'מבצע…' : state.main_power || state.ambient_power ? 'דולק' : state.main_power === false && state.ambient_power === false ? 'כבוי' : 'מחובר'} notice={operation.notice}>
-      {typeof state.main_power === 'boolean' && <button className="primary" disabled={liveDisabled} aria-pressed={state.main_power} onClick={() => apply({ main_power: !state.main_power })}>ראשית · {state.main_power ? 'כיבוי' : 'הדלקה'}</button>}
-      {typeof state.ambient_power === 'boolean' && <button disabled={liveDisabled} aria-pressed={state.ambient_power} onClick={() => apply({ ambient_power: !state.ambient_power })}>הילה · {state.ambient_power ? 'כיבוי' : 'הדלקה'}</button>}
-      {typeof state.main_brightness === 'number' && <Slider label="עוצמה ראשית" min={1} max={100} value={state.main_brightness} suffix="%" disabled={liveDisabled || !state.main_power} apply={main_brightness => apply({ main_brightness })} />}
+    return <ShortcutCard name={data.name} className="lighting-shortcut" state={liveDisabled && !operation.busy ? 'לא זמין / ממתין' : operation.busy ? 'מבצע…' : state.main_power || state.ambient_power ? 'דולק' : state.main_power === false && state.ambient_power === false ? 'כבוי' : 'מחובר'} notice={operation.notice}
+      icon={<span className="shortcut-lamp" data-on={state.main_power || state.ambient_power ? 'true' : 'false'} aria-hidden="true"/>}>
+      <div className="shortcut-light-channels">
+        {typeof state.main_power === 'boolean' && <section className="channel shortcut-light-channel"><div className="section-head"><h2>תאורה ראשית</h2><button disabled={liveDisabled} aria-pressed={state.main_power} onClick={() => apply({ main_power: !state.main_power })}>{state.main_power ? 'כיבוי' : 'הדלקה'}</button></div>
+          {typeof state.main_brightness === 'number' && <Slider label="עוצמה ראשית" min={1} max={100} value={state.main_brightness} suffix="%" disabled={liveDisabled || !state.main_power} apply={main_brightness => apply({ main_brightness })} />}</section>}
+        {typeof state.ambient_power === 'boolean' && <section className="channel shortcut-light-channel"><div className="section-head"><h2>הילה אחורית</h2><button disabled={liveDisabled} aria-pressed={state.ambient_power} onClick={() => apply({ ambient_power: !state.ambient_power })}>{state.ambient_power ? 'כיבוי' : 'הדלקה'}</button></div>
+          {typeof state.ambient_brightness === 'number' && <Slider label="עוצמת הילה" min={1} max={100} value={state.ambient_brightness} suffix="%" disabled={liveDisabled || !state.ambient_power} apply={ambient_brightness => apply({ ambient_brightness })} />}</section>}
+      </div>
     </ShortcutCard>;
   }
   return <>

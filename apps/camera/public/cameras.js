@@ -7,7 +7,7 @@ import { archiveController } from './archive-controller.js';
 import { bindFullscreen } from './archive-presentation.js';
 import { checked } from './recording-player.js';
 import { claimArchive, watchArchives } from './archive-presence.js';
-import { shortcutMode, localShortcutSettings, readShortcuts, setShortcut, validShortcutId } from './home-shortcuts.js';
+import { shortcutMode, localShortcutSettings, readShortcuts, setShortcut, validShortcutId, observeShortcutSize, shortcutLimit } from './home-shortcuts.js';
 import { layoutState } from './browser-state.js';
 import { columns as columnOptions, layoutKey as storageKey, parseLayout, defaultCameraAudio } from './layout-preference.js';
 import { mount } from './runtime.js';
@@ -39,6 +39,10 @@ await layoutState;
 const preferences = readPreferences();
 if (shortcut) {
   document.documentElement.dataset.homeShortcut = 'true';
+  const surface = document.querySelector('.cameras-main');
+  let stopSizing = observeShortcutSize(surface);
+  window.addEventListener('pagehide', () => stopSizing());
+  window.addEventListener('pageshow', event => { if (event.persisted) stopSizing = observeShortcutSize(surface); });
   Object.assign(preferences, { columns: '1', order: [], large: new Set(), groupRooms: false, resumeSelection: false, selected: new Set(), audioByDefault: false, policy: 'economy' });
 }
 let order = [];
@@ -1626,6 +1630,8 @@ function renderShortcutSettings() {
   if (panel.hidden) return;
   const selected = readShortcuts();
   const choices = byId('home-shortcut-choices');
+  const count = byId('home-shortcut-count');
+  if (count) count.textContent = `${selected.length}/${shortcutLimit}`;
   const rows = [...devices.values()].filter(camera => validShortcutId(camera.layoutId));
   const signature = JSON.stringify([rows.map(camera => [camera.layoutId, camera.name]), selected]);
   if (choices.dataset.signature === signature) return;
@@ -1633,6 +1639,7 @@ function renderShortcutSettings() {
   choices.replaceChildren();
   for (const camera of rows) {
     const label = document.createElement('label');
+    label.className = 'shortcut-choice';
     const input = document.createElement('input');
     input.type = 'checkbox';
     input.checked = selected.includes(camera.layoutId);
@@ -1641,10 +1648,15 @@ function renderShortcutSettings() {
     input.addEventListener('change', () => {
       const ok = setShortcut(location.port, camera.layoutId, input.checked);
       byId('home-shortcut-error').hidden = ok;
-      input.checked = readShortcuts().includes(camera.layoutId);
+      const updated = readShortcuts();
+      input.checked = updated.includes(camera.layoutId);
+      if (count) count.textContent = `${updated.length}/${shortcutLimit}`;
       choices.dataset.signature = '';
     });
-    label.append(input, name);
+    const mark = document.createElement('span');
+    mark.className = 'shortcut-choice-mark';
+    mark.setAttribute('aria-hidden', 'true');
+    label.append(input, name, mark);
     choices.append(label);
   }
 }

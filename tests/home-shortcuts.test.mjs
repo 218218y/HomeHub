@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseShortcuts, readShortcuts, setShortcut, shortcutLimit, shortcutMode, localShortcutSettings } from '../shared/ui/home-shortcuts.js';
+import { parseShortcuts, readShortcuts, setShortcut, shortcutLimit, shortcutMode, localShortcutSettings, shortcutParentOrigin, readShortcutHeight, shortcutSizeMessage, observeShortcutSize, readShortcutFrameHeight } from '../shared/ui/home-shortcuts.js';
 
 const packed = ids => encodeURIComponent(JSON.stringify(ids));
 function browser() {
@@ -60,4 +60,50 @@ test('compact mode is only activated by an exact embedded local selection', () =
   location.pathname = '/'; location.hostname = 'example.com';
   assert.equal(shortcutMode(), undefined);
   assert.equal(setShortcut(38733, 'ac1', true), false);
+});
+
+test('shortcut resize accepts only bounded integer heights for the exact selected ID', () => {
+  const message = { type: shortcutSizeMessage, id: 'ac1', height: 270 };
+  assert.equal(readShortcutHeight(message, 'ac1'), 270);
+  for (const invalid of [null, {}, {...message, type: 'other'}, {...message, id: 'ac2'},
+    ...[0, 39, 1601, 80.5, '270', NaN, Infinity].map(height => ({...message, height}))]) {
+    assert.equal(readShortcutHeight(invalid, 'ac1'), undefined);
+  }
+  assert.equal(shortcutParentOrigin('http://127.0.0.1:38730'), 'http://127.0.0.1:38730');
+  for (const value of ['*', 'https://127.0.0.1:38730', 'http://localhost:38730',
+    'http://127.0.0.1:80', 'http://127.0.0.1:65536', 'http://127.0.0.1:38730/path', 'https://example.com', null]) {
+    assert.equal(shortcutParentOrigin(value), undefined);
+  }
+});
+test('size observer reports actual content changes to the explicit loopback parent only', () => {
+  browser();
+  location.search = '?homeShortcut=ac1&shortcutParent=http%3A%2F%2F127.0.0.1%3A38730';
+  const messages = [];
+  window.parent = { postMessage: (...args) => messages.push(args) };
+  let callback, disconnected = false, height = 231.2;
+  globalThis.ResizeObserver = class {
+    constructor(fn) { callback = fn; }
+    observe() {}
+    disconnect() { disconnected = true; }
+  };
+  try {
+    const dispose = observeShortcutSize({ getBoundingClientRect: () => ({ height }) });
+    callback(); // unchanged size must not cause another message
+    height = 192; callback(); // can shrink as well as grow
+    assert.deepEqual(messages, [
+      [{ type: shortcutSizeMessage, id: 'ac1', height: 232 }, 'http://127.0.0.1:38730'],
+      [{ type: shortcutSizeMessage, id: 'ac1', height: 192 }, 'http://127.0.0.1:38730']
+    ]);
+    dispose(); assert.equal(disconnected, true);
+  } finally { delete globalThis.ResizeObserver; }
+});
+
+test('parent only accepts a size update from the selected frame and service origin', () => {
+  const source = {}, origin = 'http://127.0.0.1:38733';
+  const message = { source, origin, data: { type: shortcutSizeMessage, id: 'ac1', height: 290 } };
+  assert.equal(readShortcutFrameHeight(message, source, origin, 'ac1'), 290);
+  assert.equal(readShortcutFrameHeight(message, {}, origin, 'ac1'), undefined);
+  assert.equal(readShortcutFrameHeight(message, source, 'http://127.0.0.1:38734', 'ac1'), undefined);
+  assert.equal(readShortcutFrameHeight(message, source, origin, 'ac2'), undefined);
+  assert.equal(readShortcutFrameHeight(message, null, origin, 'ac1'), undefined);
 });

@@ -632,3 +632,13 @@ button:is([aria-pressed="true"], [aria-current="page"]):disabled {
 .drive-recovery-confirm { display: flex; align-items: flex-start; gap: .6rem; padding: .75rem; border-radius: 9px; background: var(--green-tint); }
 .drive-recovery-confirm input { flex: none; margin-block-start: .25em; }
 .drive-recovery-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; margin-block-start: 1rem; }
+
+.dreame-shortcut-card .robot-mark { width:52px; height:52px; }
+.shortcut-vacuum-status { display:grid; gap:7px; min-width:0; }
+.shortcut-vacuum-status .metric { padding:9px; background:var(--surface-raised); }
+.shortcut-vacuum-scope { font-size:.8rem; color:var(--muted); overflow-wrap:anywhere; }
+.shortcut-vacuum-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; }
+.shortcut-vacuum-actions button { min-width:0; white-space:normal; overflow-wrap:anywhere; }
+.shortcut-vacuum-actions button svg { flex:none; }
+.shortcut-vacuum-actions .cancel-work { grid-column:1/-1; }
+@media (max-width:230px) { .shortcut-vacuum-actions { grid-template-columns:minmax(0,1fr); } }

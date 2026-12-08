@@ -121,3 +121,12 @@ fieldset label + label { margin-top: 8px; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
 
 .service-alert { padding: 9px 13px; margin-block: 0 12px; border: 1px solid var(--warn); border-radius: 8px; background: var(--subtle); color: var(--warn); }
+
+.shortcut-lamp { display:block; width:48px; height:32px; border-radius:50%; border:1px solid var(--edge); background:linear-gradient(165deg,var(--subtle),var(--surface)); }
+.shortcut-lamp[data-on="true"] { background:linear-gradient(165deg,#fff6e5,#f7cb89); border-color:#f7cb89; box-shadow:0 5px 16px #e8a45d55; }
+.shortcut-light-channels { display:grid; gap:8px; }
+.shortcut-light-channel { background:var(--subtle); border-radius:12px; padding:10px; min-width:0; }
+.shortcut-light-channel .section-head { flex-wrap:wrap; gap:6px; }
+.shortcut-light-channel h2 { font-size:.9rem; }
+.shortcut-light-channel button { min-height:36px; font-size:.82rem; }
+.shortcut-light-channel input[type="range"] { width:100%; min-width:0; }

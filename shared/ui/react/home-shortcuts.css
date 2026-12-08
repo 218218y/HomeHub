@@ -1,15 +1,42 @@
-.shortcut-settings { margin-block: .75rem; padding: .65rem .9rem; border: 1px solid var(--edge, #7776); border-radius: 12px; }
-.shortcut-settings summary { cursor: pointer; font-weight: 650; }
-.shortcut-settings label { display: flex; align-items: center; gap: .65rem; padding: .45rem 0; cursor: pointer; }
-.shortcut-settings input { width: 1.15rem; height: 1.15rem; flex: none; }
-.shortcut-settings p { font-size: .85rem; opacity: .85; }
-.shortcut-card-inner { width: 100%; max-width: none; box-sizing: border-box; padding: 12px !important; margin: 0 !important; min-height: 0; }
-.shortcut-card-title { display: flex; justify-content: space-between; align-items: center; gap: .5rem; margin-bottom: .65rem; }
-.shortcut-card-title h2 { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
-.shortcut-card-title > span { font-size: .75rem; text-align: end; opacity: .85; }
-.shortcut-card-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
-.shortcut-card-controls > button { min-height: 38px; }
-.shortcut-card-controls > label { display: flex; align-items: center; gap: .4rem; }
-.shortcut-card-controls input { max-width: 100%; }
-.shortcut-card-notice { font-size: .8rem; margin: .55rem 0 0; overflow-wrap: anywhere; }
-.shortcut-reading { font-size: 1.35rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+/* The picker inherits each application's palette and typography. */
+.shortcut-settings {
+  --pin-line: var(--line, var(--edge, #7776));
+  --pin-surface: var(--panel, var(--surface, transparent));
+  --pin-raised: var(--raised, var(--subtle, var(--surface-raised, transparent)));
+  --pin-accent: var(--accent, var(--green, currentColor));
+  margin-block: .75rem; padding: 12px; border: 1px solid var(--pin-line);
+  border-radius: 16px; background: var(--pin-surface); min-width: 0;
+}
+.shortcut-settings > summary { display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none; min-width: 0; }
+.shortcut-settings > summary::-webkit-details-marker { display: none; }
+.shortcut-settings > summary::after { content: ''; width: 8px; height: 8px; flex: none; border: solid var(--muted, currentColor); border-width: 0 2px 2px 0; transform: rotate(45deg); margin: 0 4px 4px; }
+.shortcut-settings[open] > summary::after { transform: rotate(225deg); margin-block: 4px 0; }
+.shortcut-setting-icon { display:grid; place-items:center; width:40px; height:40px; border-radius:12px; flex:none; color:var(--pin-accent); background:color-mix(in srgb,var(--pin-accent) 12%,var(--pin-surface)); }
+.shortcut-setting-copy { flex:1; min-width:0; display:grid; gap:2px; line-height:1.35; }
+.shortcut-setting-copy strong { font-size:.93rem; font-weight:700; }
+.shortcut-setting-copy small { color:var(--muted); font-size:.75rem; overflow-wrap:anywhere; }
+.shortcut-setting-count { font-size:.75rem; font-variant-numeric:tabular-nums; color:var(--pin-accent); border:1px solid var(--pin-line); padding:3px 7px; border-radius:999px; direction:ltr; flex:none; }
+.shortcut-settings p { font-size:.8rem; color:var(--muted); margin:12px 0 8px; overflow-wrap:anywhere; }
+.shortcut-choices { display:grid; gap:6px; }
+.shortcut-settings .shortcut-choice { position:relative; display:flex; align-items:center; gap:10px; min-width:0; padding:10px 12px; border:1px solid var(--pin-line); border-radius:11px; background:var(--pin-raised); cursor:pointer; margin:0; }
+.shortcut-choice bdi { flex:1; min-width:0; overflow-wrap:anywhere; font-size:.88rem; font-weight:600; }
+.shortcut-settings .shortcut-choice input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; margin:0; }
+.shortcut-choice:has(input:focus-visible) { outline:2px solid var(--pin-accent); outline-offset:2px; }
+.shortcut-choice:has(input:checked) { border-color:var(--pin-accent); background:color-mix(in srgb,var(--pin-accent) 9%,var(--pin-surface)); }
+.shortcut-choice-mark { display:grid; place-items:center; width:22px; height:22px; flex:none; border:1px solid var(--pin-line); border-radius:7px; color:var(--pin-surface); }
+.shortcut-choice input:checked ~ .shortcut-choice-mark { background:var(--pin-accent); border-color:var(--pin-accent); }
+.shortcut-choice input:checked ~ .shortcut-choice-mark::after { content:''; width:6px; height:10px; border:solid currentColor; border-width:0 2px 2px 0; transform:rotate(45deg) translate(-1px,-1px); }
+/* Embedded surfaces must have intrinsic height, not application viewport height. */
+html[data-home-shortcut], html[data-home-shortcut] body { min-width:0; min-height:0; margin:0; background:transparent; }
+html[data-home-shortcut] :is(#root,#app) { min-width:0; min-height:0; }
+.shortcut-surface { display:flow-root; width:100%; min-width:0; box-sizing:border-box; padding:8px; }
+.shortcut-card-inner { display:grid; gap:12px; width:100%; max-width:none; box-sizing:border-box; padding:14px; margin:0; min-height:0; min-width:0; background:var(--panel,var(--surface,transparent)); border:1px solid var(--line,var(--edge,#7776)); border-radius:15px; }
+.shortcut-card-title { display:flex; align-items:center; gap:10px; min-width:0; }
+.shortcut-card-copy { min-width:0; flex:1; display:grid; gap:3px; }
+.shortcut-card-title h2 { margin:0; font-size:1rem; overflow-wrap:anywhere; line-height:1.3; }
+.shortcut-card-copy > span { font-size:.78rem; color:var(--muted); overflow-wrap:anywhere; }
+.shortcut-card-controls { display:grid; gap:9px; min-width:0; }
+.shortcut-card-controls > * { min-width:0; max-width:100%; }
+.shortcut-card-controls > button { min-height:40px; white-space:normal; overflow-wrap:anywhere; }
+.shortcut-card-notice { font-size:.8rem; margin:0; overflow-wrap:anywhere; color:var(--muted); }
+.shortcut-reading { font-size:1.35rem; font-weight:700; font-variant-numeric:tabular-nums; }

@@ -170,3 +170,10 @@ pre { direction: ltr; text-align: left; padding: 9px; background: var(--raised);
   .metrics { max-width: 100%; }
   .device-summary .filters { margin-inline-start: auto; }
 }
+
+.switcher-shortcut { min-height:0; gap:10px; padding:14px; }
+.shortcut-switcher-head { display:flex; align-items:center; gap:12px; min-width:0; }
+.shortcut-switcher-head .identity { margin:0; min-width:0; overflow-wrap:anywhere; }
+.switcher-shortcut .reading { margin:0; }
+.switcher-shortcut .reading-value { margin-inline-start:auto; font-size:1.4rem; font-variant-numeric:tabular-nums; }
+.switcher-shortcut .actions { display:grid; grid-template-columns:minmax(0,1fr); }

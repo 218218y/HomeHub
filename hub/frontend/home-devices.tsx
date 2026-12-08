@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { readShortcuts, setShortcut, shortcutApps } from '../../shared/ui/home-shortcuts.js';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { readShortcuts, setShortcut, shortcutApps, readShortcutFrameHeight } from '../../shared/ui/home-shortcuts.js';
 import { labels, type AppStatus } from './system-client.ts';
 import registry from '../../config/apps.json';
 
@@ -16,6 +16,20 @@ function readPorts(): Record<string, number> {
 const entries = () => Object.entries(readPorts()).flatMap(([app, port]) =>
   readShortcuts(port).map(id => ({ app, port, id })));
 type Entry = ReturnType<typeof entries>[number];
+function DeviceFrame({ url, item, label }: { url: URL; item: Entry; label: string }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [height, setHeight] = useState<number>();
+  useLayoutEffect(() => {
+    const receive = (event: MessageEvent) => {
+      const next = readShortcutFrameHeight(event, frame.current?.contentWindow, url.origin, item.id);
+      if (next !== undefined) setHeight(next);
+    };
+    window.addEventListener('message', receive);
+    return () => window.removeEventListener('message', receive);
+  }, [url.origin, item.id]);
+  return <iframe ref={frame} loading="lazy" title={'שליטה מהירה · ' + label} src={url.href}
+    style={height === undefined ? undefined : { height }} referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin" />;
+}
 export function HomeDevices({ statuses }: { statuses?: readonly AppStatus[] }) {
   const [items, setItems] = useState(entries);
   const [error, setError] = useState(false);
@@ -37,12 +51,13 @@ export function HomeDevices({ statuses }: { statuses?: readonly AppStatus[] }) {
       if (!app) return null;
       const url = new URL(app.page, `http://127.0.0.1:${item.port}`);
       url.searchParams.set('homeShortcut', item.id);
+      url.searchParams.set('shortcutParent', location.origin);
       const status = statuses?.find(row => row.id === item.app);
       const available = status && ['ready', 'degraded'].includes(status.status) && status.port === item.port;
       return <article className="home-shortcut" data-app={item.app} key={item.app + ':' + item.port + ':' + item.id}>
-        <header><span>{app.label}</span><div><a href={item.app === 'camera' ? app.page : '/apps/' + item.app} aria-label={'פתיחת ' + app.label}>פתיחה</a>
-          <button type="button" onClick={() => remove(item)} aria-label={'הסרת קיצור של ' + app.label} title="הסרת הקיצור בלבד">×</button></div></header>
-        {available ? <iframe loading="lazy" title={'שליטה מהירה · ' + app.label} src={url.href} referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin" /> :
+        <header><span>{app.label}</span><div><a href={item.app === 'camera' ? app.page : '/apps/' + item.app} aria-label={'פתיחת ' + app.label} title="פתיחת האפליקציה"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5H19V16M19 5 5 19"/></svg></a>
+          <button type="button" onClick={() => remove(item)} aria-label={'הסרת קיצור של ' + app.label} title="הסרת הקיצור בלבד"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div></header>
+        {available ? <DeviceFrame url={url} item={item} label={app.label} /> :
           <p className="home-shortcut-unavailable" role="status">{status ? labels[status.status] : 'בודק זמינות השירות…'}</p>}
       </article>;
     })}</div>{error && <p role="alert">לא ניתן לשמור את השינוי. בדקו את הגדרות האחסון.</p>}</>;

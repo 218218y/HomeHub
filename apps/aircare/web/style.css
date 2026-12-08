@@ -174,3 +174,16 @@ main { width: var(--header-width); margin-inline: auto; padding: 8px 0 16px; }
 .range-unset input:not(:focus)::-moz-range-thumb { opacity: 0; }
 .mode-note { color: var(--muted); font-size: .83rem; margin: 0; line-height: 1.5; }
 .level-controls .segments { background: var(--raised); }
+
+.aircare-shortcut { padding:14px; min-width:0; }
+.aircare-shortcut .section-head > div { min-width:0; overflow-wrap:anywhere; }
+.aircare-shortcut .power-button { flex:none; width:44px; min-height:44px; }
+.aircare-shortcut .gauge { width:min(100%,220px); margin:12px auto 8px; }
+.aircare-shortcut .gauge-value strong { font-size:2.6rem; }
+.aircare-shortcut .gauge-value span { font-size:.72rem; }
+.aircare-shortcut .modes { grid-template-columns:repeat(4,minmax(0,1fr)); margin:10px 0 0; }
+.aircare-shortcut .modes button { min-height:54px; font-size:.72rem; gap:4px; padding:4px 0; white-space:normal; overflow-wrap:anywhere; }
+.aircare-shortcut .mode-icon { width:36px; height:36px; }
+.aircare-shortcut .metrics { gap:4px; }
+.aircare-shortcut .metrics > div { min-width:0; padding:6px 2px; overflow-wrap:anywhere; }
+@media (max-width:260px) { .aircare-shortcut .modes { grid-template-columns:repeat(2,minmax(0,1fr)); } }

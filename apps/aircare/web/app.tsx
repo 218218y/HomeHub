@@ -1,4 +1,4 @@
-import { HomeShortcutSettings, ShortcutCard } from '../../../shared/ui/react/HomeShortcuts.tsx';
+import { HomeShortcutSettings, ShortcutCard, ShortcutSurface } from '../../../shared/ui/react/HomeShortcuts.tsx';
 import { shortcutMode } from '../../../shared/ui/home-shortcuts.js';
 import { useCallback, useEffect, useState } from 'react';
 import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
@@ -189,13 +189,29 @@ export function App() {
   const level = values[levelField];
   const selectors = [{ key: 'brightness', title: 'בהירות תצוגה', options: [0, 1, 2], names: ['כבויה', 'עמומה', 'מלאה'] },
     { key: 'temperatureUnit', title: 'יחידות תצוגה', options: [1, 2], names: ['צלזיוס', 'פרנהייט'] }];
+  const airGauge = (<div className="gauge">
+            <svg viewBox="0 0 260 168" aria-hidden="true">
+              <path className="gauge-segment" d="M32 146a104 104 0 1 1 196 0" pathLength="100" strokeDasharray="29 71" data-band="good" />
+              <path className="gauge-segment" d="M32 146a104 104 0 1 1 196 0" pathLength="100" strokeDasharray="29 71" strokeDashoffset="-35.5" data-band="moderate" />
+              <path className="gauge-segment" d="M32 146a104 104 0 1 1 196 0" pathLength="100" strokeDasharray="29 71" strokeDashoffset="-71" data-band="poor" />
+            </svg>
+            <div className="gauge-value"><strong dir="ltr">{hasReading ? pm25 : '—'}</strong><span dir="ltr">PM2.5 · µg/m³</span></div>
+            <div className="air-quality-label"><span aria-hidden="true" />{qualityLabel}</div>
+          </div>);
+  const powerControl = (bool(values.power) && <button className="power-button" type="button" aria-label={values.power ? 'כיבוי' : 'הפעלה'} aria-pressed={values.power} disabled={disabled('power')} onClick={() => command('power', !values.power)}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 3v9M6 6a8 8 0 1 0 12 0"/></svg></button>);
+  const modeControls = (num(mode) && <div className="modes" role="group" aria-label="מצב פעולה">{modeNames.map((name, index) => <button key={name} type="button" aria-pressed={mode === index}
+              disabled={disabled('mode')} onClick={() => command('mode', index)}><span className="mode-icon"><ModeIcon mode={index}/></span>{name}</button>)}</div>);
   if (shortcut) {
     if (!device) return <ShortcutCard name="מטהר אוויר" state={stream.value ? 'המכשיר אינו זמין' : 'טוען…'} />;
-    return <ShortcutCard name={device.name} state={online ? values.power === true ? 'פועל' : values.power === false ? 'כבוי' : 'מחובר' : 'לא זמין / מידע ישן'} notice={operation.busy ? 'מבצע…' : operation.notice}>
-      <span className="shortcut-reading" dir="ltr">{num(values.pm25) ? values.pm25 : '—'} PM2.5</span>
-      {bool(values.power) && <button className="primary" disabled={disabled('power')} aria-pressed={values.power} onClick={() => command('power', !values.power)}>{values.power ? 'כיבוי' : 'הפעלה'}</button>}
-      {num(mode) && <label>מצב<select value={mode} disabled={disabled('mode')} onChange={event => command('mode', Number(event.target.value))}>{modeNames.map((name, index) => <option key={index} value={index}>{name}</option>)}</select></label>}
-    </ShortcutCard>;
+    return <ShortcutSurface><section className="panel air aircare-shortcut" data-air-quality={airQuality} aria-label={device.name}>
+      <div className="section-head"><div><h2 dir="auto">{device.name}</h2><span className="muted">{online ? values.power === true ? 'פועל' : values.power === false ? 'כבוי' : 'מחובר' : 'לא זמין / מידע ישן'}</span></div>{powerControl}</div>
+      {airGauge}
+      <div className="metrics"><div><b dir="ltr">{measure('temperature', '°C', 1)}</b><span>טמפרטורה</span></div>
+        <div><b dir="ltr">{measure('humidity', '%')}</b><span>לחות</span></div><div><b dir="ltr">{num(filter) ? `${filter}%` : '—'}</b><span>מסנן</span></div></div>
+      {modeControls}
+      {(operation.busy || operation.notice) && <p className="shortcut-card-notice" role="status">{operation.busy ? 'מבצע…' : operation.notice}</p>}
+    </section></ShortcutSurface>;
   }
   return <>
     <AppHeader title="מטהר אוויר" home="/home" theme={theme} toggleTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')}
@@ -215,15 +231,7 @@ export function App() {
         <section className="panel air" data-air-quality={airQuality}><div className="section-head"><div><h2>{device.name}</h2>
           <span className="muted">{device.room || 'Xiaomi Smart Air Purifier 4'}</span></div>
           <span className={'badge' + (online ? ' online' : '')}>{stream.freshness === 'current' ? availability[device.availability] : 'מידע ישן'}</span></div>
-          <div className="gauge">
-            <svg viewBox="0 0 260 168" aria-hidden="true">
-              <path className="gauge-segment" d="M32 146a104 104 0 1 1 196 0" pathLength="100" strokeDasharray="29 71" data-band="good" />
-              <path className="gauge-segment" d="M32 146a104 104 0 1 1 196 0" pathLength="100" strokeDasharray="29 71" strokeDashoffset="-35.5" data-band="moderate" />
-              <path className="gauge-segment" d="M32 146a104 104 0 1 1 196 0" pathLength="100" strokeDasharray="29 71" strokeDashoffset="-71" data-band="poor" />
-            </svg>
-            <div className="gauge-value"><strong dir="ltr">{hasReading ? pm25 : '—'}</strong><span dir="ltr">PM2.5 · µg/m³</span></div>
-            <div className="air-quality-label"><span aria-hidden="true" />{qualityLabel}</div>
-          </div>
+          {airGauge}
           <p className="freshness">{device.checkedAt !== null ? `${online ? 'נמדד' : 'מדידה אחרונה'} ב־${new Date(device.checkedAt * 1000).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : 'אין עדיין מדידה'} · {online ? 'עדכון אוטומטי' : 'הנתונים אינם חיים'}</p>
           <div className="metrics"><div><b dir="ltr">{measure('temperature', '°C', 1)}</b><span>טמפרטורה</span></div>
             <div><b dir="ltr">{measure('humidity', '%')}</b><span>לחות</span></div><div><b dir="ltr">{measure('motorRpm', '')}</b><span>סל״ד</span></div></div>
@@ -236,10 +244,8 @@ export function App() {
         </div>
         <div className="controls">
           <section className="panel control-panel" key={id}><div className="section-head"><div><h2>שליטה במטהר</h2><p className="muted">{values.power === true ? 'המטהר פועל' : values.power === false ? 'המטהר כבוי' : 'מצב הפעלה לא ידוע'}</p></div>
-            {bool(values.power) && <button className="power-button" type="button" aria-label={values.power ? 'כיבוי' : 'הפעלה'} aria-pressed={values.power} disabled={disabled('power')} onClick={() => command('power', !values.power)}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 3v9M6 6a8 8 0 1 0 12 0"/></svg></button>}</div>
-            {num(mode) && <div className="modes" role="group" aria-label="מצב פעולה">{modeNames.map((name, index) => <button key={name} type="button" aria-pressed={mode === index}
-              disabled={disabled('mode')} onClick={() => command('mode', index)}><span className="mode-icon"><ModeIcon mode={index}/></span>{name}</button>)}</div>}
+            {powerControl}</div>
+            {modeControls}
             {num(mode) && !modeConfirmed && <p className="mode-note" role="status">מצב אחרון ידוע · ממתין לקריאה עדכנית</p>}
             {mode === 2 && <div className="direct-controls favorite-controls">
               <RangeControl title="עוצמה מועדפת" value={num(values.favoriteLevel) ? values.favoriteLevel : undefined} min={0} max={11} format={coverage}

@@ -39,3 +39,36 @@ export function shortcutMode() {
 export function localShortcutSettings() {
   return typeof window !== 'undefined' && window.parent === window && location.hostname === '127.0.0.1' && !location.pathname.startsWith('/apps/');
 }
+
+// Presentation-only message; no device state or command data crosses origins.
+export const shortcutSizeMessage = 'homehub:shortcut-size:v1';
+export function shortcutParentOrigin(value) {
+  if (typeof value !== 'string' || !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(value)) return undefined;
+  const port = value.split(':').at(-1);
+  return validPort(port) ? new URL(value).origin : undefined;
+}
+export function readShortcutHeight(data, id) {
+  if (!data || data.type !== shortcutSizeMessage || data.id !== id ||
+      !Number.isInteger(data.height) || data.height < 40 || data.height > 1600) return undefined;
+  return data.height;
+}
+export function readShortcutFrameHeight(event, source, origin, id) {
+  if (!source || event.source !== source || event.origin !== origin) return undefined;
+  return readShortcutHeight(event.data, id);
+}
+export function observeShortcutSize(element) {
+  const id = shortcutMode();
+  const origin = shortcutParentOrigin(new URLSearchParams(location.search).get('shortcutParent'));
+  if (!id || !origin || !element) return () => {};
+  let last;
+  const send = () => {
+    const height = Math.ceil(element.getBoundingClientRect().height);
+    if (height === last || readShortcutHeight({ type: shortcutSizeMessage, id, height }, id) === undefined) return;
+    last = height;
+    window.parent.postMessage({ type: shortcutSizeMessage, id, height }, origin);
+  };
+  const observer = new ResizeObserver(send);
+  observer.observe(element);
+  send();
+  return () => observer.disconnect();
+}

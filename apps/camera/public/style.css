@@ -929,12 +929,42 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
 .review-navigation #review-available .archive-timeline { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 3px; }
 .review-navigation #review-available .archive-timeline button { min-height: 26px; border-radius: 6px; font-size: 10px; overflow-wrap: anywhere; }
 
-#home-shortcut-settings > summary { cursor: pointer; }
-#home-shortcut-choices { display:grid; gap:8px; padding-block:8px; }
-#home-shortcut-choices label { display:flex; align-items:center; gap:8px; }
+/* The picker inherits each application's palette and typography. */
+.shortcut-settings {
+  --pin-line: var(--line, var(--edge, #7776));
+  --pin-surface: var(--panel, var(--surface, transparent));
+  --pin-raised: var(--raised, var(--subtle, var(--surface-raised, transparent)));
+  --pin-accent: var(--accent, var(--green, currentColor));
+  margin-block: .75rem; padding: 12px; border: 1px solid var(--pin-line);
+  border-radius: 16px; background: var(--pin-surface); min-width: 0;
+}
+.shortcut-settings > summary { display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none; min-width: 0; }
+.shortcut-settings > summary::-webkit-details-marker { display: none; }
+.shortcut-settings > summary::after { content: ''; width: 8px; height: 8px; flex: none; border: solid var(--muted, currentColor); border-width: 0 2px 2px 0; transform: rotate(45deg); margin: 0 4px 4px; }
+.shortcut-settings[open] > summary::after { transform: rotate(225deg); margin-block: 4px 0; }
+.shortcut-setting-icon { display:grid; place-items:center; width:40px; height:40px; border-radius:12px; flex:none; color:var(--pin-accent); background:color-mix(in srgb,var(--pin-accent) 12%,var(--pin-surface)); }
+.shortcut-setting-copy { flex:1; min-width:0; display:grid; gap:2px; line-height:1.35; }
+.shortcut-setting-copy strong { font-size:.93rem; font-weight:700; }
+.shortcut-setting-copy small { color:var(--muted); font-size:.75rem; overflow-wrap:anywhere; }
+.shortcut-setting-count { font-size:.75rem; font-variant-numeric:tabular-nums; color:var(--pin-accent); border:1px solid var(--pin-line); padding:3px 7px; border-radius:999px; direction:ltr; flex:none; }
+.shortcut-settings p { font-size:.8rem; color:var(--muted); margin:12px 0 8px; overflow-wrap:anywhere; }
+.shortcut-choices { display:grid; gap:6px; }
+.shortcut-settings .shortcut-choice { position:relative; display:flex; align-items:center; gap:10px; min-width:0; padding:10px 12px; border:1px solid var(--pin-line); border-radius:11px; background:var(--pin-raised); cursor:pointer; margin:0; }
+.shortcut-choice bdi { flex:1; min-width:0; overflow-wrap:anywhere; font-size:.88rem; font-weight:600; }
+.shortcut-settings .shortcut-choice input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; margin:0; }
+.shortcut-choice:has(input:focus-visible) { outline:2px solid var(--pin-accent); outline-offset:2px; }
+.shortcut-choice:has(input:checked) { border-color:var(--pin-accent); background:color-mix(in srgb,var(--pin-accent) 9%,var(--pin-surface)); }
+.shortcut-choice-mark { display:grid; place-items:center; width:22px; height:22px; flex:none; border:1px solid var(--pin-line); border-radius:7px; color:var(--pin-surface); }
+.shortcut-choice input:checked ~ .shortcut-choice-mark { background:var(--pin-accent); border-color:var(--pin-accent); }
+.shortcut-choice input:checked ~ .shortcut-choice-mark::after { content:''; width:6px; height:10px; border:solid currentColor; border-width:0 2px 2px 0; transform:rotate(45deg) translate(-1px,-1px); }
 [data-home-shortcut] .sitebar, [data-home-shortcut] .action-size, [data-home-shortcut] .action-fullscreen,
 [data-home-shortcut] .open-camera, [data-home-shortcut] .archive-timeline-trigger,
 [data-home-shortcut] .action-record, [data-home-shortcut] .action-talk, [data-home-shortcut] .action-power { display:none !important; }
 [data-home-shortcut] .cameras-main { margin:0; padding:6px; max-width:none; }
 [data-home-shortcut] .camera-grid { grid-template-columns:minmax(0,1fr); gap:0; }
 [data-home-shortcut] .camera-card { min-width:0; }
+
+#home-shortcut-settings .shortcut-setting-icon svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+html[data-home-shortcut], html[data-home-shortcut] body { margin:0; min-width:0; min-height:0; background:transparent; }
+[data-home-shortcut] .cameras-main { padding:8px; display:flow-root; }
+[data-home-shortcut] .empty-state { padding:18px 8px; min-height:0; }

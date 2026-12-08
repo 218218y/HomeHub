@@ -421,3 +421,11 @@ input[type="checkbox"] { min-height: auto; accent-color: var(--accent); width: 1
   .device-section .device-toolbar { grid-template-columns: minmax(0, 1fr); }
   .device-section .climate-summary { grid-row: auto; }
 }
+
+/* Same card and tone system as the device grid, without navigation chrome. */
+.climate-shortcut-card { grid-template-rows:auto auto; cursor:default; box-shadow:none; }
+.climate-shortcut-card .device-top { padding-block-end:8px; }
+.climate-shortcut-card .device-name strong { white-space:normal; overflow-wrap:anywhere; }
+.climate-shortcut-card .card-metrics { padding-block-end:12px; }
+.climate-shortcut-card .setpoint { flex-wrap:wrap; }
+.climate-shortcut-card .temperature-actions { flex-shrink:0; }

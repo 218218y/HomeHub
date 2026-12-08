@@ -573,12 +573,14 @@ export function App() {
 
   if (shortcut) {
     if (demo || deviceId !== shortcut) return <ShortcutCard name="Dreame" state={engineVersion ? 'השואב אינו מחובר כשואב הפעיל' : 'טוען…'} />;
-    return <ShortcutCard name={name} state={t(connection)} notice={notice && t(notice)}>
-      {typeof snapshot.battery === 'number' && <span className="shortcut-reading" dir="ltr">{snapshot.battery}%</span>}
-      <span>{scopeStatus}</span>
-      <button className="primary-button" disabled={disabled || (!jobAction && !inactive)} onClick={() => void command({ kind: jobAction ?? 'start' })}>{t(jobAction ?? 'start')}</button>
-      <button className="secondary-button" disabled={disabled || !inactive || phase === 'docked'} onClick={() => void command({ kind: 'dock' })}>{t('dock')}</button>
-      {canCancel && phase !== 'stationBusy' && <button className="secondary-button" disabled={stopPending} onClick={() => void command({ kind: 'stop' })}>{t('cancelWork')}</button>}
+    return <ShortcutCard name={name} className="dreame-shortcut-card" state={t(connection)} notice={notice && t(notice)} icon={<RobotMark/>}>
+      <div className="shortcut-vacuum-status"><Metric label={t('battery')} value={snapshot.battery == null ? undefined : `${snapshot.battery}%`} icon={<BatteryCharging size={19}/>}/>
+        <div className="shortcut-vacuum-scope">{scopeStatus}</div></div>
+      <div className="shortcut-vacuum-actions">
+        <button className="primary-button" disabled={disabled || (!jobAction && !inactive)} onClick={() => void command({ kind: jobAction ?? 'start' })}>{jobAction === 'pause' ? <Pause size={17}/> : <Play size={17}/>} {t(jobAction ?? 'start')}</button>
+        <button className="secondary-button" disabled={disabled || !inactive || phase === 'docked'} onClick={() => void command({ kind: 'dock' })}><House size={17}/>{t('dock')}</button>
+        {canCancel && phase !== 'stationBusy' && <button className="secondary-button cancel-work" disabled={stopPending} onClick={() => void command({ kind: 'stop' })}><Square size={16}/>{t('cancelWork')}</button>}
+      </div>
     </ShortcutCard>;
   }
   return <div className="app-shell">

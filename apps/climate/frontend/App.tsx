@@ -1,5 +1,4 @@
-import { TemperatureStepper } from './Controls';
-import { HomeShortcutSettings, ShortcutCard } from '../../../shared/ui/react/HomeShortcuts';
+import { HomeShortcutSettings, ShortcutCard, ShortcutSurface } from '../../../shared/ui/react/HomeShortcuts';
 import { shortcutMode } from '../../../shared/ui/home-shortcuts.js';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { CalendarClock, CirclePower, Download, Fan, LayoutGrid, List, Moon, Plus, Power, Radar, Search, Settings2, Snowflake, Sun, Upload, Wind, Zap } from 'lucide-react';
@@ -268,12 +267,10 @@ export function App() {
   if (shortcut) {
     const device = data.devices.find(item => item.id === shortcut);
     if (!device) return <ShortcutCard name="מזגן" state={snapshot ? 'המכשיר אינו זמין' : 'טוען…'} />;
-    const disabled = !connected || !device.online || pending.includes(device.id);
-    const power = device.state.power;
-    return <ShortcutCard name={device.name} state={!connected || !device.online ? 'לא זמין' : power === 1 ? 'פועל' : power === 0 ? 'כבוי' : 'מצב לא ידוע'} notice={failure || message}>
-      <button className="primary" disabled={disabled || !device.capabilities.includes('power') || (power !== 0 && power !== 1)} onClick={() => void command(device.id, { power: power === 1 ? 0 : 1 })}>{power === 1 ? 'כיבוי' : 'הפעלה'}</button>
-      <TemperatureStepper device={device} disabled={disabled} control={action => void command(device.id, action)} />
-    </ShortcutCard>;
+    return <ShortcutSurface><DeviceCard device={device} list={false} shortcut connected={connected}
+      pending={pending.includes(device.id)} control={action => void command(device.id, action)} scheduling={[]} />
+      {(failure || message) && <p className="shortcut-card-notice" role="status">{failure || message}</p>}
+    </ShortcutSurface>;
   }
   return <>
     <header className="topbar"><div className="shell top-inner">
