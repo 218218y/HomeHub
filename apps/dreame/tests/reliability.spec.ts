@@ -298,13 +298,14 @@ test('driving map uses the active floor and shows reported position above the co
   await page.route('**/api/v1/devices/test-robot/maps/*/view', route => route.fulfill({ json: null }));
   await page.route('**/api/v1/drive', route => {
     expect(route.request().method()).toBe('GET');
-    return route.fulfill({ json: { available: true, stopUncertain: false } });
+    return route.fulfill({ json: { available: true, reverseAvailable: true, stopUncertain: false } });
   });
   await page.goto('/');
   await page.getByRole('combobox', { name: 'Main floor' }).selectOption('upper');
   await page.getByRole('button', { name: 'Manual drive' }).click();
   const dialog = page.getByRole('dialog', { name: 'Manual drive' });
   await expect(dialog.locator('.robot-marker')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Reverse', exact: true })).toBeEnabled();
   await expect(dialog.locator('.drive-position')).toContainText('Last reported position');
   await expect(dialog.getByRole('button', { name: 'Go to point', exact: true })).toBeDisabled();
   for (const size of [{ width: 1440, height: 930 }, { width: 800, height: 600 }, { width: 390, height: 844 }, { width: 360, height: 640 }]) {
@@ -316,62 +317,68 @@ test('driving map uses the active floor and shows reported position above the co
     expect(pad.x + pad.width).toBeLessThanOrEqual(size.width);
     expect(Math.abs(pad.x + pad.width / 2 - map.x - map.width / 2)).toBeLessThan(2);
     expect(pad.y + pad.height).toBeLessThanOrEqual(size.height);
+    const stage = (await dialog.locator('.map-stage').boundingBox())!;
+    expect(stage.height).toBeGreaterThan(size.height * .45);
+    expect(stage.width).toBeGreaterThan(size.width * .8);
+    expect(pad.width).toBeLessThanOrEqual(180);
     expect(await dialog.evaluate(node => node.scrollHeight <= node.clientHeight + 1)).toBe(true);
   }
 });
 
-test('native point trial selects on the active map and waits for explicit send and verified stop', async ({ page }) => {
-  const revision = 'fixture-map-revision';
-  await mockBridge(page, { phase: 'idle', battery: 80, activeMap: 'main', maps: [{ id: 'main', name: 'Main floor', revision }] });
-  await page.route('**/api/v1/maps/main', route => route.fulfill({ json: { ...demoMaps.main, revision, noGo: [[125, 100, 175, 150]] } }));
-  await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
-  let pending = false;
-  const commands: { kind: string; mapId?: string; revision?: string; point?: number[] }[] = [];
-  await page.route('**/api/v1/drive', route => {
-    expect(route.request().method()).toBe('GET');
-    return route.fulfill({ json: { available: true, goToAvailable: true, navigationPending: pending, stopUncertain: false } });
+for (const phase of ['idle', 'docked'] as const) {
+  test(`native point navigation from ${phase} selects on the active map and waits for explicit send and verified stop`, async ({ page }) => {
+    const revision = 'fixture-map-revision';
+    await mockBridge(page, { phase, battery: 80, activeMap: 'main', maps: [{ id: 'main', name: 'Main floor', revision }] });
+    await page.route('**/api/v1/maps/main', route => route.fulfill({ json: { ...demoMaps.main, revision, noGo: [[125, 100, 175, 150]] } }));
+    await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
+    let pending = false;
+    const commands: { kind: string; mapId?: string; revision?: string; point?: number[] }[] = [];
+    await page.route('**/api/v1/drive', route => {
+      expect(route.request().method()).toBe('GET');
+      return route.fulfill({ json: { available: true, goToAvailable: true, navigationPending: pending, stopUncertain: false } });
+    });
+    await page.route('**/api/v1/commands', route => {
+      const body = route.request().postDataJSON();
+      commands.push(body.command);
+      pending = body.command.kind === 'goTo';
+      return route.fulfill({ json: { id: body.id, status: pending ? 'accepted' : 'verified' } });
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+    const tool = dialog.getByRole('button', { name: 'Go to point', exact: true });
+    await expect(tool).toBeEnabled();
+    await tool.click();
+    const room = dialog.locator('[data-room-shape="1"]');
+    async function pick(x: number, y: number) {
+      const screen = await room.evaluate((element, point) => {
+        const p = new DOMPoint(point[0], point[1]).matrixTransform((element as SVGGraphicsElement).getScreenCTM()!);
+        return { x: p.x, y: p.y };
+      }, [x, y]);
+      await page.mouse.click(screen.x, screen.y);
+    }
+    // Inside the map bounds, but outside every room polygon.
+    await pick(200, 40);
+    await expect(dialog.locator('.drive-target-marker')).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Send to point' })).toHaveCount(0);
+    expect(commands).toEqual([]);
+    await pick(150, 125);
+    await expect(dialog.getByRole('button', { name: 'Send to point' })).toHaveCount(0);
+    await pick(277, 224);
+    await expect(dialog.locator('.drive-target-marker')).toBeVisible();
+    expect(commands).toEqual([]);
+    await dialog.getByRole('button', { name: 'Send to point' }).click();
+    await expect.poll(() => commands.length).toBe(1);
+    expect(commands[0]).toMatchObject({ kind: 'goTo', mapId: 'main', revision });
+    expect(Math.abs(commands[0].point![0] - 277)).toBeLessThanOrEqual(3);
+    expect(Math.abs(commands[0].point![1] - 224)).toBeLessThanOrEqual(3);
+    await expect(dialog.locator('.drive-target-status')).toContainText('arrival is not verified');
+    await expect(dialog.getByRole('button', { name: 'Forward', exact: true })).toBeDisabled();
+    await dialog.getByRole('button', { name: 'Stop', exact: true }).click();
+    await expect.poll(() => commands.map(c => c.kind)).toEqual(['goTo', 'stop']);
+    await expect(dialog.getByRole('button', { name: 'Forward', exact: true })).toBeEnabled();
   });
-  await page.route('**/api/v1/commands', route => {
-    const body = route.request().postDataJSON();
-    commands.push(body.command);
-    pending = body.command.kind === 'goTo';
-    return route.fulfill({ json: { id: body.id, status: pending ? 'accepted' : 'verified' } });
-  });
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Manual drive' });
-  const tool = dialog.getByRole('button', { name: 'Go to point', exact: true });
-  await expect(tool).toBeEnabled();
-  await tool.click();
-  const room = dialog.locator('[data-room-shape="1"]');
-  async function pick(x: number, y: number) {
-    const screen = await room.evaluate((element, point) => {
-      const p = new DOMPoint(point[0], point[1]).matrixTransform((element as SVGGraphicsElement).getScreenCTM()!);
-      return { x: p.x, y: p.y };
-    }, [x, y]);
-    await page.mouse.click(screen.x, screen.y);
-  }
-  // Inside the map bounds, but outside every room polygon.
-  await pick(200, 40);
-  await expect(dialog.locator('.drive-target-marker')).toHaveCount(0);
-  await expect(dialog.getByRole('button', { name: 'Send to point' })).toHaveCount(0);
-  expect(commands).toEqual([]);
-  await pick(150, 125);
-  await expect(dialog.getByRole('button', { name: 'Send to point' })).toHaveCount(0);
-  await pick(277, 224);
-  await expect(dialog.locator('.drive-target-marker')).toBeVisible();
-  expect(commands).toEqual([]);
-  await dialog.getByRole('button', { name: 'Send to point' }).click();
-  await expect.poll(() => commands.length).toBe(1);
-  expect(commands[0]).toMatchObject({ kind: 'goTo', mapId: 'main', revision });
-  expect(Math.abs(commands[0].point![0] - 277)).toBeLessThanOrEqual(3);
-  expect(Math.abs(commands[0].point![1] - 224)).toBeLessThanOrEqual(3);
-  await expect(dialog.locator('.drive-target-status')).toContainText('arrival is not verified');
-  await expect(dialog.getByRole('button', { name: 'Forward', exact: true })).toBeDisabled();
-  await dialog.getByRole('button', { name: 'Stop', exact: true }).click();
-  await expect.poll(() => commands.map(c => c.kind)).toEqual(['goTo', 'stop']);
-  await expect(dialog.getByRole('button', { name: 'Forward', exact: true })).toBeEnabled();
-});
+}
 
 test('the new driving console follows the selected palette, including held and stop controls', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });

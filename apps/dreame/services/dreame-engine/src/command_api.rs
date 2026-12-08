@@ -285,7 +285,7 @@ pub(super) async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
     };
     if navigation {
         let attached = &robot.cloud_link().device;
-        if !crate::drive::go_to_trial_enabled(input.device_id, &attached.model, &attached.firmware) {
+        if !crate::drive::go_to_enabled(input.device_id, &attached.model, &attached.firmware) {
             return Err(StatusCode::FORBIDDEN);
         }
     }

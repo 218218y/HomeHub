@@ -18,8 +18,8 @@ type DriveState = 'ready' | 'arming' | 'holding' | 'stopping' | 'acknowledged' |
 const labels = {
   he: { title: 'נהיגה ידנית', close: 'סגור', forward: 'קדימה', left: 'סובב שמאלה', right: 'סובב ימינה', reverse: 'נסיעה לאחור', stop: 'עצור',
     instructions: 'בהשגחה בלבד · החזיקו לתנועה, שחררו לעצירה (עד 30 שניות).',
-    target: 'שליחה לנקודה', targetDisabled: 'ניווט לנקודה טרם אומת בדגם זה', selectTarget: 'ניסוי בהשגחה: בחרו נקודה פנויה במפה', invalidTarget: 'בחרו נקודה בתוך חדר, מחוץ לאזור אסור', sendTarget: 'שלח לנקודה', navigationSending: 'שולח יעד…', navigationAccepted: 'הפקודה התקבלה; ההגעה טרם אומתה. בסיום לחצו עצור.', navigationUnknown: 'מצב הניווט אינו ודאי. בדקו את השואב ולחצו עצור.', navigationStopping: 'מאמת עצירת ניווט…',
-    reverseUnavailable: 'נסיעה לאחור טרם אומתה בדגם זה ולכן חסומה.', reverseTrial: 'נסיעה לאחור ניסיונית – בהשגחה צמודה בלבד.',
+    target: 'שליחה לנקודה', targetDisabled: 'ניווט לנקודה טרם אומת בדגם זה', selectTarget: 'בחרו נקודה פנויה במפה', invalidTarget: 'בחרו נקודה בתוך חדר, מחוץ לאזור אסור', sendTarget: 'שלח לנקודה', navigationSending: 'שולח יעד…', navigationAccepted: 'הפקודה התקבלה; ההגעה טרם אומתה. בסיום לחצו עצור.', navigationUnknown: 'מצב הניווט אינו ודאי. בדקו את השואב ולחצו עצור.', navigationStopping: 'מאמת עצירת ניווט…',
+    reverseUnavailable: 'נסיעה לאחור טרם אומתה בדגם זה ולכן חסומה.',
     ready: 'מוכן', arming: 'בודק זמינות…', holding: 'שולח כיוון…', stopping: 'ממתין לאישור עצירה…',
     acknowledged: 'התקבל אישור לפקודת העצירה.', uncertain: 'העצירה לא אומתה. בדקו את השואב. נהיגה ופקודות תנועה חסומות כל עוד העצירה אינה ודאית.',
     blocked: 'לא ניתן להתחיל. השואב צריך להיות פנוי ומחוץ לעמדה.',
@@ -31,8 +31,8 @@ const labels = {
     readOnly: 'המערכת תקרא את מצב השואב והעמדה.' },
   en: { title: 'Manual drive', close: 'Close', forward: 'Forward', left: 'Turn left', right: 'Turn right', reverse: 'Reverse', stop: 'Stop',
     instructions: 'Supervise · hold to move, release to stop (max 30 seconds).',
-    target: 'Go to point', targetDisabled: 'Point navigation is not verified on this model', selectTarget: 'Supervised trial: select a clear point on the map', invalidTarget: 'Select a point inside a room, outside restricted zones', sendTarget: 'Send to point', navigationSending: 'Sending destination…', navigationAccepted: 'Command acknowledged; arrival is not verified. Press Stop when finished.', navigationUnknown: 'Navigation state is uncertain. Check the robot and press Stop.', navigationStopping: 'Verifying navigation stop…',
-    reverseUnavailable: 'Reverse is not yet verified on this model and is disabled.', reverseTrial: 'Experimental reverse – use only under close supervision.',
+    target: 'Go to point', targetDisabled: 'Point navigation is not verified on this model', selectTarget: 'Select a clear point on the map', invalidTarget: 'Select a point inside a room, outside restricted zones', sendTarget: 'Send to point', navigationSending: 'Sending destination…', navigationAccepted: 'Command acknowledged; arrival is not verified. Press Stop when finished.', navigationUnknown: 'Navigation state is uncertain. Check the robot and press Stop.', navigationStopping: 'Verifying navigation stop…',
+    reverseUnavailable: 'Reverse is not yet verified on this model and is disabled.',
     ready: 'Ready', arming: 'Checking availability…', holding: 'Sending direction…', stopping: 'Waiting for stop acknowledgement…',
     acknowledged: 'The stop command was acknowledged.', uncertain: 'Stop could not be verified. Check the robot. Driving and other motion commands are blocked while the stop is uncertain.',
     blocked: 'The robot must be idle and off its dock.',
@@ -308,6 +308,14 @@ export function ManualDrive({ device, csrf, online, lang, map, host, targetMap, 
     {open && confirmation === null && <Modal title={messages.title} closeLabel={messages.close} close={close} className="drive-modal" initialFocusRef={pad}>
       <div className="drive-map">{map({ headerAction: navigationTools, targetSelection })}</div>
       <div className="drive-console">
+        <div className="drive-console-copy">
+          <p className="drive-instructions">{messages.instructions}</p>
+          {!reverseAvailable && <p className="drive-instructions">{messages.reverseUnavailable}</p>}
+          {navigationStatus && <p className="drive-target-status" role={navigation === 'navigationUnknown' ? 'alert' : 'status'} data-uncertain={navigation === 'navigationUnknown'}>{navigationStatus}</p>}
+          {!navBlocked && <p className="drive-status" data-state={state} role={state === 'uncertain' ? 'alert' : 'status'}><i aria-hidden="true"/>{messages[state]}</p>}
+          {recoveryButton}
+          {recoveryStatus}
+        </div>
         <div ref={pad} className="manual-drive-pad" dir="ltr" tabIndex={0} role="group" aria-label={messages.title}
           onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) stop(); }}
           onKeyDown={event => {
@@ -330,17 +338,9 @@ export function ManualDrive({ device, csrf, online, lang, map, host, targetMap, 
             onPointerCancel={event => { if (current.current?.input === `pointer:${event.pointerId}`) stop(); }}
             onLostPointerCapture={event => { if (current.current?.input === `pointer:${event.pointerId}`) stop(); }}
             onContextMenu={event => event.preventDefault()}>
-            <Icon size={24} aria-hidden="true"/><span dir={lang === 'he' ? 'rtl' : 'ltr'}>{messages[direction]}</span>
+            <Icon size={21} aria-hidden="true"/>
           </button>)}
           <button type="button" className="manual-drive-stop" onPointerDown={stop} onClick={stopAll} disabled={navBlocked && (!canStopNavigation || navigation === 'navigationStopping')}><Square size={19} fill="currentColor" aria-hidden="true"/><span>{messages.stop}</span></button>
-        </div>
-        <div className="drive-console-copy">
-          <p className="drive-instructions">{messages.instructions}</p>
-          <p className="drive-instructions">{reverseAvailable ? messages.reverseTrial : messages.reverseUnavailable}</p>
-          {navigationStatus && <p className="drive-target-status" role={navigation === 'navigationUnknown' ? 'alert' : 'status'} data-uncertain={navigation === 'navigationUnknown'}>{navigationStatus}</p>}
-          {!navBlocked && <p className="drive-status" data-state={state} role={state === 'uncertain' ? 'alert' : 'status'}><i aria-hidden="true"/>{messages[state]}</p>}
-          {recoveryButton}
-          {recoveryStatus}
         </div>
       </div>
     </Modal>}

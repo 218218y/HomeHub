@@ -33,7 +33,7 @@ impl Direction {
             Self::Forward => RemoteMove::FORWARD,
             Self::Left => RemoteMove::LEFT,
             Self::Right => RemoteMove::RIGHT,
-            // Negative translation, no rotation. Only enabled for an explicitly selected trial unit.
+            // Negative translation, no rotation. Qualified model/firmware only.
             Self::Reverse => RemoteMove { forward: -200, turn: 0 },
         }
     }
@@ -77,7 +77,7 @@ struct Lease {
     device: Uuid,
     epoch: u64,
     started: Instant,
-    reverse_trial: bool,
+    reverse_enabled: bool,
     intent: Mutex<Option<Intent>>,
     cancel: watch::Sender<bool>,
     outcome: watch::Sender<Option<&'static str>>,
@@ -91,7 +91,7 @@ impl Lease {
             || now.saturating_duration_since(intent.map_or(self.started, |old| old.updated))
                 >= HEARTBEAT
             || now.saturating_duration_since(self.started) >= MAX_HOLD
-            || (direction == Direction::Reverse && !self.reverse_trial)
+            || (direction == Direction::Reverse && !self.reverse_enabled)
             || intent.is_some_and(|last| last.sequence >= sequence)
         {
             return false;
@@ -219,21 +219,21 @@ impl Drive {
 
 fn supports_drive(device: Uuid, model: &str, firmware: &str, restriction: Option<&OsStr>) -> bool {
     model == MODEL && firmware == FIRMWARE
-        && restriction.is_none_or(|value| value.to_str().and_then(|value| value.parse().ok()) == Some(device))
+        && unit_allowed(device, restriction)
 }
 
-// Deliberately opt-in per unit: a signed wire value is not proof of physical reverse support.
-fn reverse_trial(device: Uuid, restriction: Option<&OsStr>) -> bool {
-    restriction.and_then(OsStr::to_str).and_then(|value| value.parse::<Uuid>().ok()) == Some(device)
+// The qualified build defaults to enabled. Existing UUID restrictions and off remain fail-closed.
+fn unit_allowed(device: Uuid, restriction: Option<&OsStr>) -> bool {
+    restriction.is_none_or(|value| value.to_str().and_then(|value| value.parse::<Uuid>().ok()) == Some(device))
 }
 
-pub(super) fn go_to_trial_enabled(device: Uuid, model: &str, firmware: &str) -> bool {
-    supports_go_to_trial(device, model, firmware, std::env::var_os("DREAME_MANUAL_DRIVE_TRIAL").as_deref(),
+pub(super) fn go_to_enabled(device: Uuid, model: &str, firmware: &str) -> bool {
+    supports_go_to(device, model, firmware, std::env::var_os("DREAME_MANUAL_DRIVE_TRIAL").as_deref(),
         std::env::var_os("DREAME_GO_TO_POINT_TRIAL").as_deref())
 }
 
-fn supports_go_to_trial(device: Uuid, model: &str, firmware: &str, drive: Option<&OsStr>, navigation: Option<&OsStr>) -> bool {
-    supports_drive(device, model, firmware, drive) && reverse_trial(device, navigation)
+fn supports_go_to(device: Uuid, model: &str, firmware: &str, drive: Option<&OsStr>, navigation: Option<&OsStr>) -> bool {
+    supports_drive(device, model, firmware, drive) && unit_allowed(device, navigation)
 }
 
 pub(super) async fn status(State(app): State<App>) -> Api<Value> {
@@ -247,14 +247,14 @@ pub(super) async fn status(State(app): State<App>) -> Api<Value> {
         });
         let go_to_available = selected.zip(live.robot.as_ref()).is_some_and(|(device, robot)| {
             let attached = &robot.cloud_link().device;
-            go_to_trial_enabled(device, &attached.model, &attached.firmware)
+            go_to_enabled(device, &attached.model, &attached.firmware)
         });
         (selected, available, go_to_available)
     };
     let stop_uncertain = selected.is_some_and(|device| MotionRecord::blocked(&app.data_dir, device));
     let active = app.drive.active.lock().unwrap().as_ref().is_some_and(|lease| Some(lease.device) == selected);
     let reverse_available = available && selected.is_some_and(|device| {
-        reverse_trial(device, std::env::var_os("DREAME_MANUAL_REVERSE_TRIAL").as_deref())
+        unit_allowed(device, std::env::var_os("DREAME_MANUAL_REVERSE_TRIAL").as_deref())
     });
     let navigation_pending = selected.is_some_and(|device| NavigationRecord::blocked(&app.data_dir, device));
     Ok(Json(json!({ "available": available, "reverseAvailable": reverse_available, "stopUncertain": stop_uncertain && !active,
@@ -373,7 +373,7 @@ async fn arm(app: App, device: Uuid) -> Api<Value> {
         device,
         epoch,
         started: Instant::now(),
-        reverse_trial: reverse_trial(device, std::env::var_os("DREAME_MANUAL_REVERSE_TRIAL").as_deref()),
+        reverse_enabled: unit_allowed(device, std::env::var_os("DREAME_MANUAL_REVERSE_TRIAL").as_deref()),
         intent: Mutex::new(None),
         cancel: watch::channel(false).0,
         outcome: watch::channel(None).0,
@@ -515,7 +515,7 @@ mod tests {
         let epoch = 7;
         assert!(!drive.tracking_pose(device, epoch));
         *drive.active.lock().unwrap() = Some(Arc::new(Lease {
-            id: Uuid::new_v4(), device, epoch, started: Instant::now(), reverse_trial: false,
+            id: Uuid::new_v4(), device, epoch, started: Instant::now(), reverse_enabled: false,
             intent: Mutex::new(None), cancel: watch::channel(false).0, outcome: watch::channel(None).0,
         }));
         assert!(drive.tracking_pose(device, epoch));
@@ -553,17 +553,20 @@ mod tests {
     }
 
     #[test]
-    fn point_navigation_requires_explicit_unit_and_qualified_firmware() {
+    fn point_navigation_defaults_to_enabled_only_on_qualified_firmware() {
         let device = Uuid::new_v4();
         let unit = device.to_string();
         let trial = Some(OsStr::new(&unit));
-        assert!(!supports_go_to_trial(device, MODEL, FIRMWARE, None, None));
-        assert!(!supports_go_to_trial(device, MODEL, FIRMWARE, None, Some(OsStr::new("1"))));
-        assert!(!supports_go_to_trial(Uuid::nil(), MODEL, FIRMWARE, None, trial));
-        assert!(!supports_go_to_trial(device, MODEL, "other", None, trial));
-        assert!(!supports_go_to_trial(device, "other", FIRMWARE, None, trial));
-        assert!(!supports_go_to_trial(device, MODEL, FIRMWARE, Some(OsStr::new("off")), trial));
-        assert!(supports_go_to_trial(device, MODEL, FIRMWARE, None, trial));
+        assert!(supports_go_to(device, MODEL, FIRMWARE, None, None));
+        assert!(!supports_go_to(device, MODEL, FIRMWARE, None, Some(OsStr::new("off"))));
+        assert!(!supports_go_to(device, MODEL, "other", None, None));
+        assert!(!supports_go_to(device, "other", FIRMWARE, None, None));
+        assert!(!supports_go_to(device, MODEL, FIRMWARE, None, Some(OsStr::new("1"))));
+        assert!(!supports_go_to(Uuid::nil(), MODEL, FIRMWARE, None, trial));
+        assert!(!supports_go_to(device, MODEL, "other", None, trial));
+        assert!(!supports_go_to(device, "other", FIRMWARE, None, trial));
+        assert!(!supports_go_to(device, MODEL, FIRMWARE, Some(OsStr::new("off")), trial));
+        assert!(supports_go_to(device, MODEL, FIRMWARE, None, trial));
         let root = std::env::temp_dir().join(format!("dreame-navigation-{device}"));
         let _pending = NavigationRecord::begin(&root, device).unwrap();
         assert!(NavigationRecord::blocked(&root, device));
@@ -576,13 +579,14 @@ mod tests {
     }
 
     #[test]
-    fn reverse_is_signed_translation_and_requires_an_explicit_unit_trial() {
+    fn reverse_is_signed_translation_and_honors_optional_unit_restriction() {
         let device = Uuid::new_v4();
         let unit = device.to_string();
-        assert!(!reverse_trial(device, None));
-        assert!(!reverse_trial(device, Some(OsStr::new("1"))));
-        assert!(!reverse_trial(Uuid::nil(), Some(OsStr::new(&unit))));
-        assert!(reverse_trial(device, Some(OsStr::new(&unit))));
+        assert!(unit_allowed(device, None));
+        assert!(!unit_allowed(device, Some(OsStr::new("off"))));
+        assert!(!unit_allowed(device, Some(OsStr::new("1"))));
+        assert!(!unit_allowed(Uuid::nil(), Some(OsStr::new(&unit))));
+        assert!(unit_allowed(device, Some(OsStr::new(&unit))));
         let Request::Hold { direction, .. } = serde_json::from_value(json!({
             "action": "hold", "lease": Uuid::nil(), "sequence": 1, "direction": "reverse"
         })).unwrap() else { panic!("expected hold") };
@@ -602,7 +606,7 @@ mod tests {
     fn lease_accepts_latest_direction_but_rejects_stale_or_cancelled_inputs() {
         let now = Instant::now();
         let mut lease = Lease {
-            id: Uuid::nil(), device: Uuid::nil(), epoch: 0, started: now, reverse_trial: false,
+            id: Uuid::nil(), device: Uuid::nil(), epoch: 0, started: now, reverse_enabled: false,
             intent: Mutex::new(None), cancel: watch::channel(false).0, outcome: watch::channel(None).0,
         };
         assert!(lease.hold(1, Direction::Left, now));
@@ -611,7 +615,7 @@ mod tests {
         assert!(!lease.hold(1, Direction::Left, now));
         assert!(!lease.hold(3, Direction::Reverse, now));
         assert_eq!(lease.intent.lock().unwrap().unwrap().direction, Direction::Right);
-        lease.reverse_trial = true;
+        lease.reverse_enabled = true;
         assert!(lease.hold(3, Direction::Reverse, now));
         assert!(!lease.hold(4, Direction::Left, now + HEARTBEAT));
         lease.cancel.send_replace(true);

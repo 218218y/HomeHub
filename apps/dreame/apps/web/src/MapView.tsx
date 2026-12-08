@@ -267,8 +267,8 @@ export function MapView(props: Props) {
 
   const angle = normalize((map?.rotation ?? 0) + rotation);
   const bounds = map?.contentBounds ?? map?.bounds;
-  const transform = useMemo(() => mapTransform(bounds ?? [0, 0, 1, 1], angle, size, zoom, [offset[0] * size[0], offset[1] * size[1]]),
-    [bounds, angle, size, zoom, offset]);
+  const transform = useMemo(() => mapTransform(bounds ?? [0, 0, 1, 1], angle, size, zoom, [offset[0] * size[0], offset[1] * size[1]], props.drivePreview),
+    [bounds, angle, size, zoom, offset, props.drivePreview]);
   const place = transform.worldToScreen;
   const inverse = transform.screenToWorld;
   const lineTool = editTool === 'wall' || editTool === 'splitRoom';

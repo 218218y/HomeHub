@@ -919,13 +919,10 @@ async fn prepare(
         let p = Point::new(point[0].round(), point[1].round());
         anyhow::ensure!(!map.restrictions.no_go.iter().any(|rect| rect.contains(p)), "restricted destination");
         let command = control::go_to(&map, p)?;
-        let status = drive_qualification_status(robot, false).await?
-            .ok_or_else(|| anyhow::anyhow!("robot is not ready for navigation"))?;
-        anyhow::ensure!(status.task_status.and_then(|v| v.known()) == Some(TaskStatus::Completed)
-            && status.charging.and_then(|v| v.known()).is_some()
-            && status.raw.contains_key(&PropId::new(2, 2))
-            && matches!(status.raw.get(&CLEANING_PAUSED), Some(RawValue::Bool(false) | RawValue::Int(0)))
-            && station_state(&status) == Some(SelfWashBaseStatus::Idle), "navigation readiness unknown");
+        // Navigation can depart a quiet charging dock. Manual drive still cannot.
+        let status = fresh(robot, &motion_readiness_properties()).await?;
+        anyhow::ensure!(navigation_status_safe(&status, &robot.cloud_link().device.model),
+            "robot is not ready for navigation");
         return Ok((command, Verify::Ack));
     }
     let extras: &[PropId] = match request {
@@ -1657,10 +1654,28 @@ pub(crate) async fn send_once(robot: &Robot, command: &Command) -> anyhow::Resul
     }
 }
 
-pub(crate) async fn drive_qualification_status(robot: &Robot, may_resume: bool) -> anyhow::Result<Option<Status>> {
+fn motion_readiness_properties() -> Vec<PropId> {
     let mut properties = ACTIVITY.to_vec();
     properties.extend([PropId::new(2, 2), PropId::new(3, 1)]);
-    let status = fresh(robot, &properties).await?;
+    properties
+}
+
+// Native navigation is allowed from an explicitly idle dock or from the floor.
+// Do not reuse the manual-drive phase exception for RemoteControl here.
+fn navigation_status_safe(status: &Status, model: &str) -> bool {
+    (is_docked_for_drive_recovery(status) || (drive_phase_ready(status, false) && !at_dock(status)))
+        && !active_work(status)
+        && status.battery.is_some_and(|value| value >= 20)
+        && status.task_status.and_then(|v| v.known()) == Some(TaskStatus::Completed)
+        && status.charging.and_then(|v| v.known()).is_some()
+        && status.raw.contains_key(&PropId::new(2, 2))
+        && matches!(status.raw.get(&CLEANING_PAUSED), Some(RawValue::Bool(false) | RawValue::Int(0)))
+        && station_state(status) == Some(SelfWashBaseStatus::Idle)
+        && visible_faults(status, model, true).is_empty()
+}
+
+pub(crate) async fn drive_qualification_status(robot: &Robot, may_resume: bool) -> anyhow::Result<Option<Status>> {
+    let status = fresh(robot, &motion_readiness_properties()).await?;
     Ok(drive_status_safe(robot, &status, may_resume).then_some(status))
 }
 
@@ -2256,6 +2271,39 @@ mod tests {
             status.update(CHARGING, &RawValue::Int(docked.code()));
             assert!(!drive_phase_ready(&status, true));
         }
+    }
+
+    #[test]
+    fn native_navigation_allows_idle_dock_but_not_busy_or_unknown_dock() {
+        let model = "dreame.vacuum.r2253w";
+        let mut status = Status::default();
+        let error = PropId::new(2, 2);
+        let battery = PropId::new(3, 1);
+        for (id, value) in [
+            (STATE, State::Charging.code()), (CHARGING, ChargingStatus::Charging.code()),
+            (TASK, TaskStatus::Completed.code()), (STATION, SelfWashBaseStatus::Idle.code()),
+            (CLEANING_PAUSED, 0), (error, 0), (battery, 80),
+        ] { status.update(id, &RawValue::Int(value)); }
+        assert!(navigation_status_safe(&status, model));
+        assert!(!drive_phase_ready(&status, false));
+        for property in [STATE, CHARGING, TASK, STATION, CLEANING_PAUSED, error, battery] {
+            let mut partial = Status::default();
+            for (key, value) in status.raw.iter().filter(|(key, _)| **key != property) {
+                partial.update(*key, value);
+            }
+            assert!(!navigation_status_safe(&partial, model), "missing {property:?}");
+        }
+        for (property, unsafe_value, restored) in [
+            (battery, 19, 80), (error, 12, 0), (CLEANING_PAUSED, 1, 0),
+            (STATION, SelfWashBaseStatus::Washing.code(), SelfWashBaseStatus::Idle.code()),
+            (TASK, TaskStatus::AutoCleaning.code(), TaskStatus::Completed.code()),
+        ] {
+            status.update(property, &RawValue::Int(unsafe_value));
+            assert!(!navigation_status_safe(&status, model));
+            status.update(property, &RawValue::Int(restored));
+        }
+        status.update(STATE, &RawValue::Int(State::RemoteControl.code()));
+        assert!(!navigation_status_safe(&status, model));
     }
 
     #[test]

@@ -17,6 +17,25 @@ test('map transforms round-trip through each rotation, resize, zoom and pan', ()
   }
 });
 
+test('compact drive fit increases the map scale without clipping or changing world coordinates', () => {
+  const bounds: Bounds = [-6500, -10104, 3094, 8412];
+  for (const angle of [0, 90, 180, 270]) {
+    for (const size of [[1366, 650], [340, 480]] as Point[]) {
+      const normal = mapTransform(bounds, angle, size, 1, [0, 0]);
+      const drive = mapTransform(bounds, angle, size, 1, [0, 0], true);
+      expect(drive.scale).toBeGreaterThan(normal.scale);
+      for (const point of [[bounds[0], bounds[1]], [bounds[2], bounds[3]]] as Point[]) {
+        const screen = drive.worldToScreen(point);
+        expect(screen[0]).toBeGreaterThanOrEqual(0);
+        expect(screen[0]).toBeLessThanOrEqual(size[0]);
+        expect(screen[1]).toBeGreaterThanOrEqual(0);
+        expect(screen[1]).toBeLessThanOrEqual(size[1]);
+        drive.screenToWorld(screen).forEach((v, i) => expect(v).toBeCloseTo(point[i], 7));
+      }
+    }
+  }
+});
+
 test('Hebrew demo switches routes without changing water, and drives the cleaning controls', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');

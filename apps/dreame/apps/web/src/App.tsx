@@ -539,7 +539,7 @@ export function App() {
   const driveControl = !demo && deviceId && csrf && <ManualDrive key={deviceId} device={deviceId} csrf={csrf}
     online={connection === 'online' && !streamLost} lang={lang} host={driveHost}
     targetMap={driveGeometry.current && driveMapId && driveRevision ? { id: driveMapId, revision: driveRevision } : undefined}
-    canNavigate={!disabled && !active && phase === 'idle' && (snapshot.battery ?? 0) >= 20 && !mapIsStale}
+    canNavigate={!disabled && inactive && (snapshot.battery ?? 0) >= 20 && !mapIsStale}
     canStopNavigation={canStop} navigate={target => command({ kind: 'goTo', ...target })} stopNavigation={() => command({ kind: 'stop' })}
     map={({ headerAction, targetSelection }) => <>
       <MapView headerAction={headerAction} driveTarget={targetSelection} map={driveGeometry.current ? driveGeometry.map : undefined} live={driveLive} deviceId={deviceId} demo={false} scope="all" rooms={[]}
