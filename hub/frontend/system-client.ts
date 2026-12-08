@@ -88,7 +88,7 @@ interface SystemStatus {
 }
 
 export interface SystemEvent { date: string; id: string; action: string; outcome: string }
-export interface SystemBackup { id: string; createdAt: string; apps: AppId[]; portable: boolean; automatic: boolean }
+export interface SystemBackup { id: string; createdAt: string; apps: AppId[]; portable: boolean; automatic: boolean; transfer?: boolean }
 export interface MaintenanceJob {
   id: string;
   action: string;
@@ -166,7 +166,7 @@ function events(value: unknown): SystemEvent[] {
 function backups(value: unknown): SystemBackup[] {
   return checked(value, Array.isArray(value) && value.every(item => record(item) && validId(item.id) &&
     date(item.createdAt) && Array.isArray(item.apps) && item.apps.every(appId) &&
-    typeof item.portable === 'boolean' && typeof item.automatic === 'boolean'));
+    typeof item.portable === 'boolean' && typeof item.automatic === 'boolean' && optional(item.transfer, value => typeof value === 'boolean')));
 }
 
 function isJob(value: unknown): value is MaintenanceJob {

@@ -1,3 +1,4 @@
+import { transferComponents } from './transfer-data.mjs';
 import { promises as fs } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -370,11 +371,11 @@ async function scheduleBackup() {
   } finally { automaticRunning = false; }
 }
 
-async function restore(id, backupId, portable = false, disaster = false) {
+async function restore(id, backupId, portable = false, disaster = false, transfer = false) {
   if (!safeId(backupId)) throw rejected('Invalid backup ID');
   if (id !== 'all') validate(id);
   return runMaintenance(id === 'all' ? ids : [id], 'restore', () => manageBackups(backups =>
-    restoreBackup(registry, backups, { id, backupId, portable, disaster }, lifecycle, restoreState)));
+    restoreBackup(registry, backups, { id, backupId, portable, disaster, transfer }, lifecycle, restoreState)));
 }
 
 async function clusterComponent(id, capability, version = 1, expectedBuildId) {
@@ -412,7 +413,7 @@ async function dispatch(command, args, mode) {
   if (await platformIsTrial() && !['ping', 'status', 'support', 'lan-status', 'shutdown'].includes(command)) {
     throw rejected('Platform activation is being verified');
   }
-  if (agent.shadow && (['restore','restore-portable','restore-disaster','migrate','dreame-shortcuts','lan-account','dev-lighting-prepare'].includes(command) ||
+  if (agent.shadow && (['restore','restore-portable','restore-disaster','transfer-apply','migrate','dreame-shortcuts','lan-account','dev-lighting-prepare'].includes(command) ||
       (['install','update','repair','start','restart','rollback'].includes(command) && id !== 'hub'))) {
     throw rejected('The operation is unavailable in shadow mode.');
   }
@@ -591,6 +592,16 @@ async function dispatch(command, args, mode) {
         const targets = id === 'all' ? ids : [id];
         return runMaintenance(targets, 'backup', () => manageBackups(backups => backups.create(registry, targets, command === 'backup-portable')));
       }
+    case 'transfer-create': {
+      if (args.length !== 1 || (id !== 'all' && !transferComponents.includes(id))) throw rejected('Use transfer-create all or a supported device component.');
+      const targets = id === 'all' ? ids.filter(name => transferComponents.includes(name)) : [id];
+      return runMaintenance(targets, 'backup', () => manageBackups(backups => backups.create(registry, targets, false, false, true)));
+    }
+    case 'transfer-apply':
+      if (args.length !== 3 || third !== 'replace' || (id !== 'all' && !transferComponents.includes(id))) {
+        throw rejected('Use transfer-apply COMPONENT BACKUP_ID replace. This replaces the selected device data and leaves the component stopped.');
+      }
+      return restore(id, value, false, false, true);
     case 'restore': return restore(id, value);
     case 'restore-portable': return restore(id, value, true);
     case 'restore-disaster':

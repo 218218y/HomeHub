@@ -6,6 +6,9 @@
     "tests/gateway.test.mjs": ["HTTPS portal isolates permissions, relays streams, and revokes open connections"],
     "tests/maintenance.test.mjs": [
       "Dreame upgrades active credentials while backups and data restores never publish historical credentials",
+      "device transfer rewraps Camera credentials without changing the source or exposing the vault",
+      "device transfer pauses both scheduler schemas and removes historical command and authorization references",
+      "Windows DPAPI protects a real transferred Camera vault in the importing account",
       "Platform validates release metadata and the active generation schema before using them",
       "Platform validates runtime registration, maintenance eligibility and historical backup identities",
       "a maintenance request survives a lost response and cannot be replayed after journal rotation",
@@ -45,6 +48,7 @@
       "open all Gateway-enabled packaged applications through one authenticated HTTPS origin",
       "queue a backup over HTTP and retrieve its durable result independently",
       "update one component, snapshot SQLite with WAL, roll back and restore",
+      "device transfer applies to the installed release and keeps imported components stopped",
       "restore restores each original state if a later component fails",
       "preserve Dreame shortcuts when updating a stopped component, with backup and recovery",
       "commit a verified Platform, refresh legacy entry points and keep component intent",

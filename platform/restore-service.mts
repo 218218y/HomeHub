@@ -9,7 +9,7 @@ import type { ReleaseIdentity } from './release-contract.mts';
 import type { RecoveryReport } from './restore-coordinator.mts';
 import type { createLifecycle } from './lifecycle.mts';
 
-type RestoreRequest = { id: ComponentId | 'all'; backupId: string; portable: boolean; disaster: boolean };
+type RestoreRequest = { id: ComponentId | 'all'; backupId: string; portable: boolean; disaster: boolean; transfer?: boolean };
 type RestoreRecovery = {
   markFailed(components: ComponentId[]): void;
   markCleanupPending(components: ComponentId[]): void;
@@ -26,14 +26,18 @@ import { beginRestore, commitRestore, finishRestore } from './restore-journal.mj
 import { state } from './state.mts';
 import { event } from './events.mjs';
 import { rejected } from './operation-coordinator.mts';
+import { dataMigrations } from './data-migrations.mts';
+import { migrationPlan } from './data-schema.mts';
+import { transferComponents, prepareTransferData, validateLocalCameraAuthorization } from './transfer-data.mjs';
 
-export async function restoreBackup(registry: Registry, backups: BackupTools, { id, backupId, portable, disaster }: RestoreRequest,
+export async function restoreBackup(registry: Registry, backups: BackupTools, { id, backupId, portable, disaster, transfer = false }: RestoreRequest,
   lifecycle: ReturnType<typeof createLifecycle>, recovery: RestoreRecovery) {
   const directory = join(backupRoot, backupId);
   const record: BackupManifest = await verify(directory, 'backup.json', (entry: unknown) =>
-    isBackupManifest(entry, backupId) && entry.format === (portable ? 2 : 1))
+    isBackupManifest(entry, backupId) && entry.format === (transfer ? 3 : portable ? 2 : 1) && (!transfer || entry.credentialState === 'local'))
     .catch(() => { throw rejected('Backup integrity verification failed'); });
   const targets = id === 'all' ? record.apps.map(item => item.id) : [id];
+  if (transfer && (portable || disaster || targets.some(name => !transferComponents.includes(name)))) throw rejected('Invalid device transfer targets');
   if (portable) await verifyRelease(join(directory, 'platform'), 'platform');
 
   const plan = [];
@@ -46,11 +50,15 @@ export async function restoreBackup(registry: Registry, backups: BackupTools, { 
     const historicalDreame = name === 'dreame' && snapshotSchema < spec.dataSchema;
     if (historicalDreame && !current) throw rejected('Install a current Dreame component before restoring historical Dreame data.');
     const importRelease = portable && !historicalDreame;
-    const buildId = historicalDreame && current ? current.active.buildId : snapshot.buildId;
+    const buildId = (transfer || historicalDreame) && current ? current.active.buildId : snapshot.buildId;
     const packageDir = importRelease ? join(directory, 'releases', name) : codeDir(name, buildId);
     const verified: ReleaseIdentity = await verifyRelease(packageDir, name);
     if (verified.buildId !== buildId) throw rejected('Release ID differs from the expected build');
-    if (historicalDreame) {
+    if (transfer) {
+      requireDataSchema(spec, snapshot);
+      requireDataSchema(spec, verified);
+      migrationPlan(snapshotSchema, releaseDataSchema(verified), dataMigrations.get(name));
+    } else if (historicalDreame) {
       requireDataSchema(spec, snapshot);
       requireDataSchema(spec, verified, { dataSchema: spec.dataSchema });
     } else {
@@ -70,8 +78,14 @@ export async function restoreBackup(registry: Registry, backups: BackupTools, { 
   try {
     for (const { name, current, verified, candidate, snapshotSchema } of plan) {
       await lifecycle.transition(name, current, candidate, verified, join(directory, name), {
-        desired: 'stopped', systemRestore: true, snapshotSchema,
-        ...(name === 'dreame' && { sourceLayout: withoutDreameToken, prepare: restoreWithoutDreameAccount }),
+        desired: 'stopped', systemRestore: true, snapshotSchema, forceStopped: transfer,
+        ...(name === 'dreame' && { sourceLayout: withoutDreameToken }),
+        ...(transfer ? { prepare: async (target: string) => {
+          // Reapply the safety policy to imported data before it can be activated.
+          await prepareTransferData(name, target);
+          if (name === 'camera') await validateLocalCameraAuthorization(target);
+          if (name === 'dreame') await restoreWithoutDreameAccount(target);
+        } } : name === 'dreame' ? { prepare: restoreWithoutDreameAccount } : {}),
       });
     }
     await commitRestore(entries);
@@ -84,7 +98,7 @@ export async function restoreBackup(registry: Registry, backups: BackupTools, { 
   try { await finishRestore(); }
   catch { recovery.markCleanupPending(targets); }
   const readiness = await Promise.all(plan.map(async ({ name, current, candidate, verified }) => {
-    const ready = current?.desired !== 'running' || await lifecycle.resume(name, candidate, verified);
+    const ready = transfer || current?.desired !== 'running' || await lifecycle.resume(name, candidate, verified);
     await event(name, 'restore', ready ? 'ready' : 'restartPending');
     return ready;
   }));
@@ -92,5 +106,6 @@ export async function restoreBackup(registry: Registry, backups: BackupTools, { 
   return { restored: targets, safetyBackupId: point?.id ?? null,
     ...(restartPending.length && { restartPending }),
     ...(disaster && { recoveryCopyId: preserved?.id ?? null }),
-    reauthenticate: targets.filter(name => name === 'dreame') };
+    reauthenticate: targets.filter(name => name === 'dreame' || (transfer && name === 'aircare')),
+    ...(transfer && { transfer: true, stopped: targets, verifyConnections: targets }) };
 }

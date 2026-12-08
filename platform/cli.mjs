@@ -119,12 +119,12 @@ try {
   } else if (command === 'verify-platform') {
     const value = await release(runtime, 'platform');
     output = { version: value.version, buildId: value.buildId };
-  } else if (command === 'backup-export' || command === 'backup-import') {
+  } else if (command === 'backup-export' || command === 'backup-import' || command === 'transfer-import') {
     if (args.length !== (command === 'backup-export' ? 2 : 1)) throw new Error('Invalid backup command arguments');
     const passphrase = await operatorSecret(16);
     try {
       output = await manageBackups(backups => command === 'backup-export'
-        ? backups.export(...args, passphrase) : backups.import(args[0], passphrase));
+        ? backups.export(...args, passphrase) : backups.import(args[0], passphrase, command === 'transfer-import'));
     } catch (error) {
       if (error.code === 'ENOENT') throw new Error('The backup or destination path is unavailable');
       throw error;

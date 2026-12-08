@@ -42,14 +42,15 @@ if ($Operation -in 'cluster-shadow','cluster-pair','cluster-status','cluster-sig
     return
 }
 
-if ($Operation -in 'backup-export','backup-import') {
-    $expected = if ($Operation -eq 'backup-export') { 2 } else { 1 }
-    if (@($Arguments).Count -ne $expected) { throw 'Use backup-export ID DESTINATION or backup-import ARCHIVE.' }
+if ($Operation -in 'backup-export','backup-import','transfer-export','transfer-import') {
+    $expected = if ($Operation -in 'backup-export','transfer-export') { 2 } else { 1 }
+    if (@($Arguments).Count -ne $expected) { throw 'Use backup-export ID DESTINATION, backup-import ARCHIVE, transfer-export COMPONENT DESTINATION or transfer-import ARCHIVE.' }
     $manifest = Get-Content -LiteralPath "$Platform/release.json" -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($manifest.encryptedBackups -ne 1) { throw 'Update Platform before exporting or importing encrypted backups.' }
+    if ($Operation -like 'transfer-*' -and $manifest.deviceTransfers -ne 1) { throw 'Update Platform before transferring devices.' }
     $secret = Read-Host 'Backup passphrase (at least 16 UTF-8 bytes)' -AsSecureString
     try {
-        if ($Operation -eq 'backup-export') {
+        if ($Operation -in 'backup-export','transfer-export') {
             $repeat = Read-Host 'Confirm backup passphrase' -AsSecureString
             try {
                 if ([Net.NetworkCredential]::new('', $secret).Password -cne [Net.NetworkCredential]::new('', $repeat).Password) {
@@ -57,7 +58,26 @@ if ($Operation -in 'backup-export','backup-import') {
                 }
             } finally { $repeat.Dispose() }
         }
-        InvokeHomeHub $Operation $Arguments -InputSecret $secret
+        if ($Operation -eq 'transfer-export') {
+            if ($Arguments[0] -cnotmatch '^(all|camera|dreame|climate|lighting|switcher|aircare)$') { throw 'Unknown device component.' }
+            $destination = (Get-Item -LiteralPath $Arguments[1] -ErrorAction Stop)
+            if (!$destination.PSIsContainer -or $destination.PSProvider.Name -ne 'FileSystem') { throw 'Select an existing file-system directory.' }
+            StartHomeHubSupervisor
+            $snapshot = InvokeHomeHub 'transfer-create' @($Arguments[0]) | ConvertFrom-Json
+            InvokeHomeHub 'backup-export' @($snapshot.id, $destination.FullName) -InputSecret $secret
+        } elseif ($Operation -eq 'transfer-import') {
+            $archive = (Get-Item -LiteralPath $Arguments[0] -ErrorAction Stop)
+            if ($archive.PSIsContainer -or $archive.PSProvider.Name -ne 'FileSystem') { throw 'Select a transfer archive.' }
+            $snapshot = InvokeHomeHub 'transfer-import' @($archive.FullName) -InputSecret $secret | ConvertFrom-Json
+            $snapshot | ConvertTo-Json -Depth 5
+            # Import itself does not modify the active installation. Applying requires explicit approval.
+            Write-Host ('Components: ' + ($snapshot.apps -join ', '))
+            Write-Host 'Applying REPLACES the selected component data, disables local schedules and leaves the components stopped. Existing data is backed up first.'
+            if ((Read-Host 'Enter APPLY to apply all, or press Enter to keep the imported file for later') -ceq 'APPLY') {
+                StartHomeHubSupervisor
+                InvokeHomeHub 'transfer-apply' @('all', $snapshot.id, 'replace')
+            } else { Write-Host ('Apply later: Manage.cmd transfer-apply COMPONENT ' + $snapshot.id + ' replace') }
+        } else { InvokeHomeHub $Operation $Arguments -InputSecret $secret }
     } finally { $secret.Dispose() }
     return
 }

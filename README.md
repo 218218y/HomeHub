@@ -19,6 +19,8 @@
 | `Manage.cmd doctor` | אבחון פורטים, התקנות, מסדי נתונים ומשימות אתחול |
 | `Manage.cmd status` | מצב נוכחי, תהליכים וגרסאות |
 | `Manage.cmd faults` | חיפוש תקלות תחזוקה לפי המזהה שמופיע במסך הניהול |
+| `Manage.cmd transfer-export all DESTINATION` | ייצוא מוצפן של מכשירים והגדרות למחשב נוסף (ללא החלפת גרסאות) |
+| `Manage.cmd transfer-import ARCHIVE` | ייבוא העברת מכשירים, הצגת הרכיבים ואישור החלה |
 | `Manage.cmd backup all` | גיבוי נתוני כל הרכיבים המותקנים |
 | `Manage.cmd backup-portable all` | גיבוי נתונים עם חבילות הקוד הפעילות |
 | `Manage.cmd backup-export ID PATH` | ייצוא גיבוי לקובץ `.hhbackup` מוצפן |

@@ -548,3 +548,129 @@ test('camera snapshots publish valid go2rtc YAML and recoverable or orphaned add
   await snapshotData(spec, source, target, validate);
   assert.equal(JSON.parse(await fs.readFile(join(target, journal), 'utf8'))[key].previous, '192.168.4.8');
 });
+
+const transferManifest = (id, apps) => ({ id, createdAt: '2026-12-08T08:00:00.000Z', format: 3,
+  credentialState: 'local', apps: apps.map(id => ({ id, buildId: '1'.repeat(32), dataSchema: id === 'dreame' ? 2 : 1, desired: 'stopped' })) });
+const cameraTransferFixture = () => Buffer.from(JSON.stringify({ version: 1, accounts: [{ user: 'test-user', region: 'de',
+  token: 'fixture-camera-token', channels: { 'front': { did: 'test-camera', model: 'isa.camera.hlc7', host: '192.168.1.10', lens: '0', label: 'Front door' } } }] }));
+
+test('device transfer rewraps Camera credentials without changing the source or exposing the vault', { timeout: 60000 }, async t => {
+  const root = await testWorkspace(t, 'device-transfer');
+  const source = join(root, 'data');
+  const destination = join(root, 'external');
+  const imported = join(root, 'imported');
+  const id = 'd'.repeat(32);
+  const camera = join(source, id, 'camera');
+  const clear = cameraTransferFixture();
+  const original = Buffer.from('source-DPAPI-fixture');
+  const targetBlob = Buffer.from('target-DPAPI-fixture');
+  await fs.mkdir(camera, { recursive: true });
+  await fs.mkdir(destination);
+  await fs.writeFile(join(camera, 'go2rtc.yaml'), 'streams: {}\n');
+  await fs.writeFile(join(camera, 'camera-presentation.json'), '{"front":{"label":"Front door"}}');
+  await fs.writeFile(join(camera, 'camera-xiaomi.dpapi'), original);
+  await seal(join(source, id), transferManifest(id, ['camera']), 'backup.json');
+  const password = Buffer.from('fixture transfer password 123');
+  const exportTransform = async (operation, bytes) => {
+    assert.equal(operation, 'Unprotect'); assert.deepEqual(bytes, original); return Buffer.from(clear);
+  };
+  const importTransform = async (operation, bytes) => {
+    assert.equal(operation, 'Protect'); assert.deepEqual(bytes, clear); return Buffer.from(targetBlob);
+  };
+  const failed = async () => { throw new Error('private fixture detail'); };
+  await assert.rejects(exportBackup(source, id, destination, [source], password, failed), /Camera authorization could not be transferred/);
+  assert.deepEqual(await fs.readdir(destination), []);
+  assert.deepEqual(await fs.readdir(source), [id]);
+  const result = await exportBackup(source, id, destination, [source], password, exportTransform);
+  assert.equal(result.transfer, true);
+  assert.equal(result.portable, false);
+  assert.deepEqual(await fs.readFile(join(camera, 'camera-xiaomi.dpapi')), original);
+  assert.deepEqual(await fs.readdir(source), [id]);
+  const archive = join(destination, result.file);
+  assert.equal((await fs.readFile(archive)).includes(Buffer.from('fixture-camera-token')), false);
+  await assert.rejects(importBackup(archive, imported, Buffer.from('fixture wrong password 123'), importTransform, true), /authenticate/);
+  await assert.rejects(importBackup(archive, imported, password, failed, true), /Camera authorization could not be transferred/);
+  assert.deepEqual(await fs.readdir(imported), []);
+  const loaded = await importBackup(archive, imported, password, importTransform, true);
+  assert.deepEqual(loaded, { id, portable: false, transfer: true, apps: ['camera'], verified: true });
+  assert.deepEqual(await fs.readFile(join(imported, id, 'camera', 'camera-xiaomi.dpapi')), targetBlob);
+  await assert.rejects(fs.access(join(imported, id, 'camera', 'camera-xiaomi.transfer')), { code: 'ENOENT' });
+  assert.equal(JSON.parse(await fs.readFile(join(imported, id, 'backup.json'), 'utf8')).credentialState, 'local');
+  await assert.rejects(importBackup(archive, imported, password, importTransform, true), /already exists/);
+  assert.equal(isBackupManifest({ ...transferManifest(id, ['camera']), credentialState: ['local'] }, id), false);
+  assert.equal(isBackupManifest(transferManifest(id, ['hub']), id), false);
+  assert.equal(isBackupManifest({ ...transferManifest(id, ['camera']), automatic: true }, id), false);
+  clear.fill(0); password.fill(0);
+});
+
+test('device transfer pauses both scheduler schemas and removes historical command and authorization references', async t => {
+  const { prepareTransferData } = await import('../platform/transfer-data.mjs');
+  const root = await testWorkspace(t, 'transfer-policy');
+  async function database(id, schema, check) {
+    const folder = join(root, id);
+    await fs.mkdir(folder);
+    const path = join(folder, id + '.sqlite3');
+    const db = new DatabaseSync(path);
+    try { db.exec(schema); } finally { db.close(); }
+    await prepareTransferData(id, folder);
+    const staged = new DatabaseSync(path, { readOnly: true });
+    try { check(staged); } finally { staged.close(); }
+  }
+  await database('climate', `CREATE TABLE devices (id TEXT, body TEXT); INSERT INTO devices VALUES ('d','{"name":"Kitchen"}');
+    CREATE TABLE schedules (id TEXT, body TEXT); INSERT INTO schedules VALUES ('s','{"enabled":true,"name":"Morning","skip":123}');
+    CREATE TABLE history (id TEXT); INSERT INTO history VALUES ('pending');`, db => {
+    const item = JSON.parse(db.prepare('SELECT body FROM schedules').get().body);
+    assert.equal(item.enabled, false); assert.equal(item.skip, null); assert.equal(item.name, 'Morning');
+    assert.equal(JSON.parse(db.prepare('SELECT body FROM devices').get().body).name, 'Kitchen');
+    assert.equal(db.prepare('SELECT count(*) AS n FROM history').get().n, 0);
+  });
+  await database('lighting', `CREATE TABLE records (kind TEXT, id TEXT, data TEXT);
+    INSERT INTO records VALUES ('schedules','s','{"enabled":true,"form":{"enabled":true,"name":"Light"},"skip":1}'), ('profiles','p','{}'), ('history','h','{}'), ('settings','last_state','{}');`, db => {
+    const item = JSON.parse(db.prepare("SELECT data FROM records WHERE kind='schedules'").get().data);
+    assert.equal(item.enabled, false); assert.equal(item.form.enabled, false); assert.equal(item.form.name, 'Light');
+    assert.deepEqual(db.prepare('SELECT kind FROM records ORDER BY kind').all().map(row => row.kind), ['profiles', 'schedules']);
+  });
+  await database('switcher', `CREATE TABLE devices (id TEXT, alias TEXT); INSERT INTO devices VALUES ('a','Boiler');
+    CREATE TABLE events (id TEXT); INSERT INTO events VALUES ('h');`, db => {
+    assert.equal(db.prepare('SELECT alias FROM devices').get().alias, 'Boiler');
+    assert.equal(db.prepare('SELECT count(*) AS n FROM events').get().n, 0);
+  });
+  await database('aircare', `CREATE TABLE devices (id TEXT, name TEXT, credential TEXT); INSERT INTO devices VALUES ('a','Bedroom','old');
+    CREATE TABLE pending_imports (id TEXT, name TEXT, credential TEXT); INSERT INTO pending_imports VALUES ('b','Office','old');
+    CREATE TABLE samples (id TEXT); INSERT INTO samples VALUES ('h');`, db => {
+    const device = db.prepare('SELECT * FROM devices').get(), pending = db.prepare('SELECT * FROM pending_imports').get();
+    assert.equal(device.name, 'Bedroom'); assert.equal(pending.name, 'Office');
+    assert.match(device.credential, /^[a-f0-9]{32}$/); assert.notEqual(device.credential, pending.credential);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM samples').get().n, 0);
+  });
+  const dreame = join(root, 'dreame');
+  await fs.mkdir(dreame);
+  for (const file of ['session.dpapi', 'session.dpapi.revoked', 'device', 'command-receipts', 'room-shortcuts']) await fs.writeFile(join(dreame, file), 'fixture');
+  await prepareTransferData('dreame', dreame);
+  assert.deepEqual((await fs.readdir(dreame)).sort(), ['device', 'room-shortcuts']);
+  const camera = join(root, 'camera');
+  await fs.mkdir(camera);
+  await fs.writeFile(join(camera, 'camera-address-recovery.json'), '{"pending":{}}');
+  await assert.rejects(prepareTransferData('camera', camera), /Complete Camera address recovery/);
+});
+
+test('Windows DPAPI protects a real transferred Camera vault in the importing account', { skip: process.platform !== 'win32', timeout: 60000 }, async t => {
+  const { protect } = await import('../platform/dpapi.mts');
+  const { convertTransferCredentials } = await import('../platform/transfer-data.mjs');
+  const folder = await testWorkspace(t, 'transfer-dpapi');
+  const id = 'e'.repeat(32), camera = join(folder, 'camera');
+  await fs.mkdir(camera);
+  const clear = cameraTransferFixture();
+  const password = Buffer.from('Windows test transfer password');
+  try {
+    await fs.writeFile(join(camera, 'camera-xiaomi.dpapi'), await protect('Protect', clear));
+    const local = transferManifest(id, ['camera']);
+    await convertTransferCredentials(folder, local, 'portable', password);
+    await assert.rejects(fs.access(join(camera, 'camera-xiaomi.dpapi')), { code: 'ENOENT' });
+    const portable = JSON.parse(await fs.readFile(join(folder, 'backup.json'), 'utf8'));
+    await convertTransferCredentials(folder, portable, 'local', password);
+    const restored = await protect('Unprotect', await fs.readFile(join(camera, 'camera-xiaomi.dpapi')));
+    assert.deepEqual(restored, clear);
+    restored.fill(0);
+  } finally { clear.fill(0); password.fill(0); }
+});

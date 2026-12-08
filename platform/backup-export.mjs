@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { safeId } from './paths.mjs';
 import { sha256, verify } from './integrity.mjs';
+import { convertTransferCredentials } from './transfer-data.mjs';
 
 const magic = Buffer.from('HOMEHUB\x01');
 const headerLength = magic.length + 16 + 12;
@@ -174,7 +175,23 @@ async function requireMissing(path) {
   if (info) throw new Error('A backup already exists at the destination');
 }
 
-export async function exportBackup(sourceRoot, id, directory, protectedPaths, passphrase) {
+export async function exportBackup(sourceRoot, id, directory, protectedPaths, passphrase, transform = undefined) {
+  // Prepare a separate, sealed copy only for a device transfer. Normal backups are unchanged.
+  if (!safeId(id)) throw new Error('Invalid backup ID');
+  const manifest = await backupManifest(join(sourceRoot, id), id);
+  if (manifest.format !== 3) return exportArchive(sourceRoot, id, directory, protectedPaths, passphrase, manifest);
+  if (manifest.credentialState !== 'local') throw new Error('Invalid local transfer state');
+  const stage = await fs.mkdtemp(join(sourceRoot, '.transfer-export-'));
+  try {
+    const copy = join(stage, id);
+    await fs.cp(join(sourceRoot, id), copy, { recursive: true, force: false, errorOnExist: true });
+    const verified = await backupManifest(copy, id);
+    await convertTransferCredentials(copy, verified, 'portable', passphrase, transform);
+    return await exportArchive(stage, id, directory, protectedPaths, passphrase);
+  } finally { await fs.rm(stage, { recursive: true, force: true }); }
+}
+
+async function exportArchive(sourceRoot, id, directory, protectedPaths, passphrase, verified = undefined) {
   if (!safeId(id) || !physicalPath(directory)) throw new Error('Use backup-export ID with an existing absolute destination directory');
   if (!(await fs.lstat(directory)).isDirectory()) throw new Error('Invalid backup destination directory');
   const root = await fs.realpath(directory);
@@ -183,7 +200,8 @@ export async function exportBackup(sourceRoot, id, directory, protectedPaths, pa
     if (within(root, protectedRoot) || within(protectedRoot, root)) throw new Error('Use a separate backup directory');
   }
   const source = join(sourceRoot, id);
-  const backup = await backupManifest(source, id);
+  const backup = verified ?? await backupManifest(source, id);
+  if (backup.format === 3 && backup.credentialState !== 'portable') throw new Error('Invalid portable transfer state');
   const hash = await sha256(join(source, 'backup.json'));
   const index = validateIndex({ id, entries: await indexFiles(source) });
   const metadata = Buffer.from(JSON.stringify(index));
@@ -209,11 +227,11 @@ export async function exportBackup(sourceRoot, id, directory, protectedPaths, pa
     await decrypt(temp, passphrase, null, { id, hashes: { ...backup.files, 'backup.json': hash } });
     await requireMissing(target);
     await fs.rename(temp, target);
-    return { id, portable: backup.format === 2, encrypted: true, verified: true, file: id + '.hhbackup' };
+    return { id, portable: backup.format === 2, ...(backup.format === 3 && { transfer: true }), encrypted: true, verified: true, file: id + '.hhbackup' };
   } finally { secret?.fill(0); await fs.rm(lock, { recursive: true, force: true }); }
 }
 
-export async function importBackup(archive, destination, passphrase) {
+export async function importBackup(archive, destination, passphrase, transform = undefined, requireTransfer = false) {
   if (!physicalPath(archive) || !archive.toLowerCase().endsWith('.hhbackup')) throw new Error('Choose an absolute .hhbackup path');
   await fs.mkdir(destination, { recursive: true });
   if (!(await fs.lstat(destination)).isDirectory()) throw new Error('Backup destination is not a regular directory');
@@ -221,9 +239,15 @@ export async function importBackup(archive, destination, passphrase) {
   try {
     const id = await decrypt(archive, passphrase, stage).catch(() => { throw new Error('Could not authenticate or read the encrypted backup'); });
     const record = await backupManifest(stage, id);
+    if (requireTransfer && record.format !== 3) throw new Error('This is a recovery backup, not a device transfer.');
     const target = join(destination, id);
     await requireMissing(target);
+    if (record.format === 3) {
+      if (record.credentialState !== 'portable') throw new Error('Invalid portable transfer state');
+      await convertTransferCredentials(stage, record, 'local', passphrase, transform);
+      await backupManifest(stage, id);
+    }
     await fs.rename(stage, target);
-    return { id, portable: record.format === 2, verified: true };
+    return { id, portable: record.format === 2, ...(record.format === 3 && { transfer: true, apps: record.apps.map(app => app.id) }), verified: true };
   } finally { await fs.rm(stage, { recursive: true, force: true }); }
 }

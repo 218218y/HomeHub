@@ -17,7 +17,7 @@ const actions: Readonly<Record<string, string>> = {
   install: 'התקנה', update: 'עדכון', start: 'הפעלה', stop: 'עצירה', restart: 'הפעלה מחדש',
   backup: 'גיבוי', rollback: 'חזרה לגרסה', restore: 'שחזור', migrate: 'העברה', activate: 'החלפת גרסה',
   preflight: 'בדיקת גרסה', watchdog: 'פיקוח', recovery: 'התאוששות מעדכון', shutdown: 'סגירה',
-  shortcuts: 'שחזור קיצורי Dreame', 'backup-portable': 'גיבוי נייד', 'backup-auto': 'גיבוי אוטומטי',
+  shortcuts: 'שחזור קיצורי Dreame', 'backup-portable': 'גיבוי נייד', 'transfer-create': 'הכנת העברת מכשירים', 'backup-auto': 'גיבוי אוטומטי',
 };
 const outcomes: Readonly<Record<string, string>> = {
   ready: 'הושלם', completed: 'הושלם', started: 'הופעל', rolledBack: 'הגרסה שוחזרה',
@@ -105,8 +105,8 @@ function BackupDetails({ entry, apps, disabled, restore }: {
 }) {
   return <details>
     <summary>{[date(entry.createdAt), entry.apps.length + ' רכיבים',
-      entry.portable ? 'גיבוי נייד' : entry.automatic ? 'גיבוי אוטומטי' : null, entry.id.slice(0, 8)].filter(Boolean).join(' · ')}</summary>
-    {entry.portable ? <p>שחזור הגיבוי הנייד זמין דרך כלי הניהול במחשב המקומי.</p> :
+      entry.transfer ? 'העברת מכשירים' : entry.portable ? 'גיבוי נייד' : entry.automatic ? 'גיבוי אוטומטי' : null, entry.id.slice(0, 8)].filter(Boolean).join(' · ')}</summary>
+    {entry.transfer ? <p>להחלת קובץ העברת המכשירים במחשב זה, הפעילו <code>Manage.cmd transfer-apply all {entry.id} replace</code> בכלי הניהול המקומי. הרכיבים יישארו עצורים עד להפעלה ידנית.</p> : entry.portable ? <p>שחזור הגיבוי הנייד זמין דרך כלי הניהול במחשב המקומי.</p> :
       <div className="service-actions">{apps.filter(app => app.id !== 'hub' && app.active && entry.apps.includes(app.id))
         .map(app => <button key={app.id} className="button" type="button" disabled={disabled(app)} onClick={() => {
           if (confirm('לשחזר את ' + app.label + ' לגרסה ולנתונים שבגיבוי?')) restore(app);
@@ -219,6 +219,11 @@ export function Management() {
         <h2 id="backups-title">גיבויים</h2>
         <button className="button" id="backup" type="button" disabled={commandsUnavailable || pending.size > 0}
           onClick={() => void maintenance.submit('backups', 'all')}>גבה את המערכת</button>
+        <details>
+          <summary>העברת מכשירים והגדרות למחשב נוסף</summary>
+          <p>בכלי הניהול המקומי, הפעילו <code>Manage.cmd transfer-export all DESTINATION</code> ובחרו סיסמה לקובץ. במחשב החדש הפעילו <code>Manage.cmd transfer-import ARCHIVE</code>, הזינו את הסיסמה ואשרו את החלת הנתונים.</p>
+          <p>הייבוא מחליף את נתוני הרכיבים שנבחרו, ללא החלפת גרסת התוכנה. תזמונים מקומיים יושבתו; ייתכן צורך בחיבור חשבון מחדש.</p>
+        </details>
         <Freshness reading={backups} />
         {backups.value && <ul className="system-feed" id="backups">
           {!backups.value.length && <li>אין גיבויים שמורים.</li>}

@@ -8,7 +8,7 @@ const actions = new Set([
   'cluster-shadow', 'cluster-pair', 'cluster-sign-out', 'cluster-status', 'cluster-observe', 'cluster-plan', 'cluster-power-preflight',
   'cluster-lighting-pilot',
   'status', 'support', 'lan-status', 'lan-account', 'events', 'operations', 'queue-operation', 'queue-operation-keyed', 'queue-operation-clock',
-  'backups', 'backup', 'backup-portable', 'restore', 'restore-portable', 'dreame-shortcuts',
+  'backups', 'transfer-create', 'transfer-apply', 'backup', 'backup-portable', 'restore', 'restore-portable', 'dreame-shortcuts',
   'shutdown', 'install', 'update', 'repair', 'start', 'stop', 'restart', 'rollback', 'migrate',
 ]);
 const codes = new Map([

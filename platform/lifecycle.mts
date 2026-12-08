@@ -25,6 +25,7 @@ export type TransitionOptions = {
   desired?: ComponentState['desired'];
   snapshotSchema?: number;
   systemRestore?: boolean;
+  forceStopped?: boolean;
   sourceLayout?: (spec: SnapshotSpec) => SnapshotSpec;
   prepare?: (target: string) => Promise<void>;
 };
@@ -111,7 +112,7 @@ export function createLifecycle({ registry, runMaintenance, start, stop, isRunni
     if (verified.offlinePreflight !== 1) throw rejected('The selected build lacks isolated startup support. Choose a current package.');
     await transactions.begin(id, old?.active ?? null, candidate);
     let stopped = false;
-    const desired = old?.desired || options.desired || 'running';
+    const desired = options.forceStopped ? 'stopped' : old?.desired || options.desired || 'running';
     try {
       await stop(id);
       stopped = true;

@@ -16,6 +16,7 @@ import { releaseDataSchema, requireDataSchema, requireGeneration } from './data-
 import { validatorFor } from './data-migrations.mts';
 import { retryFileAccess } from './atomic-json.mjs';
 import { isBackupManifest } from './backup-contract.mts';
+import { prepareTransferData, transferComponents } from './transfer-data.mjs';
 import { componentSpec, isComponentId } from './runtime-contract.mts';
 import type { ComponentId, Registry } from './runtime-contract.mts';
 import type { ComponentState, VersionPointer } from './component-state.mts';
@@ -28,7 +29,7 @@ export interface BackupTools {
   preserveForRecovery: typeof preserveForRecovery;
   prune(keep: number): Promise<string[]>;
   export(id: string, destination: string, secret: Buffer): Promise<unknown>;
-  import(archive: string, secret: Buffer): Promise<unknown>;
+  import(archive: string, secret: Buffer, transfer?: boolean): Promise<unknown>;
 }
 
 function validRecoveryCopy(record: unknown): record is RecoveryCopy {
@@ -62,7 +63,7 @@ export async function manageBackups<T>(run: (tools: BackupTools) => Promise<T>):
       preserveForRecovery,
       prune: keep => pruneAutomatic(backupRoot, keep, () => false),
       export: (id, destination, secret) => exportBackup(backupRoot, id, destination, [data, install], secret),
-      import: (archive, secret) => importBackup(archive, backupRoot, secret),
+      import: (archive, secret, transfer = false) => importBackup(archive, backupRoot, secret, undefined, transfer),
     });
   } finally {
     lock.stdin.end();
@@ -105,14 +106,15 @@ export async function listBackups() {
   const found = [];
   for (const name of dirs.filter(safeId)) {
     const manifest: unknown = await fs.readFile(join(backupRoot, name, 'backup.json'), 'utf8').then(JSON.parse).catch(() => null);
-    if (isBackupManifest(manifest, name)) {
+    if (isBackupManifest(manifest, name) && (manifest.format !== 3 || manifest.credentialState === 'local')) {
       found.push({ id: name, createdAt: manifest.createdAt, apps: manifest.apps.map(item => item.id),
-        portable: manifest.format === 2, automatic: manifest.automatic === true });
+        portable: manifest.format === 2, automatic: manifest.automatic === true, ...(manifest.format === 3 && { transfer: true }) });
     }
   }
   return found.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 50);
 }
-async function writeBackup(registry: Registry, targets: readonly ComponentId[], portable = false, automatic = false) {
+async function writeBackup(registry: Registry, targets: readonly ComponentId[], portable = false, automatic = false, transfer = false) {
+  if (transfer && (portable || automatic || targets.some(id => !transferComponents.includes(id)))) throw new Error('Invalid device transfer targets');
   const id = crypto.randomUUID().replaceAll('-', '');
   const stage = join(backupRoot, '.backup-' + id);
   await fs.mkdir(stage, { recursive: true });
@@ -129,7 +131,14 @@ async function writeBackup(registry: Registry, targets: readonly ComponentId[], 
       const layout = requireDataSchema(componentSpec(registry, app), info);
       await snapshotData(app === 'dreame' ? withoutDreameToken(layout) : layout, source, join(stage, app),
         validatorFor(app, releaseDataSchema(info)));
-      apps.push({ id: app, ...info, desired: current.desired });
+      if (transfer) {
+        try { await prepareTransferData(app, join(stage, app)); }
+        catch (cause) {
+          if (cause instanceof Error && 'expose' in cause && cause.expose === true) throw cause;
+          throw Object.assign(new Error('Device transfer data could not be prepared for ' + app + '.', { cause }), { expose: true });
+        }
+      }
+      apps.push({ id: app, ...info, desired: transfer ? 'stopped' : current.desired });
       if (portable) {
         const location = join(stage, 'releases', app);
         await verifyRelease(installed, app);
@@ -144,7 +153,7 @@ async function writeBackup(registry: Registry, targets: readonly ComponentId[], 
       await verifyRelease(join(stage, 'platform'), 'platform');
     }
     const config = join(data, 'homehub.json');
-    if (await exists(config)) await retryFileAccess(() => fs.copyFile(config, join(stage, 'homehub.json')));
+    if (!transfer && await exists(config)) await retryFileAccess(() => fs.copyFile(config, join(stage, 'homehub.json')));
     if (portable) {
       const settings = await optional(join(data, 'lan.json'), null)
         .then(lan => gatewaySettings(lan, Object.values(registry.ports))).catch(() => null);
@@ -159,12 +168,13 @@ async function writeBackup(registry: Registry, targets: readonly ComponentId[], 
       });
     }
     const createdAt = new Date().toISOString();
-    await seal(stage, { id, createdAt, account: backupAccount(), apps, format: portable ? 2 : 1,
+    await seal(stage, { id, createdAt, ...(!transfer && { account: backupAccount() }), apps, format: transfer ? 3 : portable ? 2 : 1,
+      ...(transfer && { credentialState: 'local' }),
       ...(automatic && { automatic: true }) }, 'backup.json');
     await retryFileAccess(() => fs.rename(stage, join(backupRoot, id)));
     published = true;
-    await event('system', automatic ? 'backup-auto' : portable ? 'backup-portable' : 'backup', 'completed');
-    return { id, createdAt, apps: apps.map(item => item.id), portable };
+    await event('system', transfer ? 'transfer-create' : automatic ? 'backup-auto' : portable ? 'backup-portable' : 'backup', 'completed');
+    return { id, createdAt, apps: apps.map(item => item.id), portable, ...(transfer && { transfer: true }) };
   } finally {
     if (!published) await fs.rm(stage, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 });
   }

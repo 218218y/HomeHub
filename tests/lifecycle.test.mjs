@@ -679,6 +679,45 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     assert.ok((await cli('backups')).some(item => item.id === backup));
   });
 
+  await t.test('device transfer applies to the installed release and keeps imported components stopped', async () => {
+    await waitFor(async () => (await status('switcher')).status === 'ready');
+    await database("CREATE TABLE IF NOT EXISTS transfer_fixture (value TEXT); DELETE FROM transfer_fixture; INSERT INTO transfer_fixture VALUES ('source');", true);
+    const snapshot = await cli('transfer-create', 'switcher');
+    assert.equal(snapshot.transfer, true);
+    assert.deepEqual(snapshot.apps, ['switcher']);
+    assert.equal((await status('switcher')).status, 'ready');
+    const external = join(workspace, 'device-transfer-fixture');
+    await fs.mkdir(external);
+    const password = Buffer.from(crypto.randomUUID());
+    try {
+      const archive = await archiveCli(await platform(), password, 'backup-export', snapshot.id, external);
+      assert.equal(archive.transfer, true);
+      await fs.rm(join(data, 'backups', snapshot.id), { recursive: true });
+      const imported = await archiveCli(await platform(), password, 'transfer-import', join(external, archive.file));
+      assert.equal(imported.transfer, true);
+      assert.deepEqual(imported.apps, ['switcher']);
+      const candidate = await variant('switcher');
+      await cli('update', 'switcher', candidate.folder);
+      await database("UPDATE transfer_fixture SET value='destination';", true);
+      const before = await state('switcher');
+      await assert.rejects(cli('restore', 'switcher', imported.id), /integrity/);
+      await assert.rejects(cli('transfer-apply', 'switcher', imported.id), /replace/);
+      assert.deepEqual(await state('switcher'), before);
+      const applied = await cli('transfer-apply', 'switcher', imported.id, 'replace');
+      assert.deepEqual(applied.stopped, ['switcher']);
+      assert.match(applied.safetyBackupId, /^[a-f0-9]{32}$/);
+      const after = await state('switcher');
+      assert.equal(after.active.buildId, candidate.buildId);
+      assert.equal(after.desired, 'stopped');
+      assert.equal((await status('switcher')).status, 'stopped');
+      assert.equal(await database('SELECT value FROM transfer_fixture'), 'source');
+    } finally {
+      password.fill(0);
+      await cli('start', 'switcher');
+      await waitFor(async () => (await status('switcher')).status === 'ready');
+    }
+  });
+
   await t.test('an external backup holder excludes concurrent supervisor backup operations', async () => {
     const executable = join(await platform(), 'HomeHub-Job.exe');
     const holder = spawn(executable, ['--backup-lock'], { env, windowsHide: true });
