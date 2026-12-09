@@ -54,7 +54,10 @@ function responseHeaders(source, target, settings) {
 }
 
 export function mountedHtml(html, id, homeOrigin) {
-  return html.replace(/\b(href|src)=(["'])([^"']*)\2/gi, (original, attribute, quote, value) => {
+  // The containing HomeHub portal owns the install manifest. A nested app's
+  // manifest fetch omits session cookies by default and its start_url is local.
+  const page = html.replace(/<link\b[^>]*\srel\s*=\s*(["'])manifest\1[^>]*>/gi, '');
+  return page.replace(/\b(href|src)=(["'])([^"']*)\2/gi, (original, attribute, quote, value) => {
     if (attribute.toLowerCase() === 'href' && (value === '/home' || value === homeOrigin + '/' || value === 'http://127.0.0.1:38732/')) {
       return attribute + '=' + quote + '/' + quote;
     }
@@ -63,12 +66,19 @@ export function mountedHtml(html, id, homeOrigin) {
   });
 }
 
-async function readHtml(response) {
+// Vite-generated styles can retain root-relative asset URLs. Resolve those
+// against the application's mount, never grant an unscoped root asset route.
+export function mountedCss(css, id) {
+  return css.replace(/(\burl\(\s*)(["']?)(\/assets\/[A-Za-z0-9_.-]+(?:[?#][A-Za-z0-9_.%=&-]+)?)(\2\s*\))/gi,
+    (_match, opening, quote, path, closing) => opening + quote + lanPath(id) + path + closing);
+}
+
+async function readText(response, limit) {
   const chunks = [];
   let size = 0;
   for await (const chunk of response) {
     size += chunk.length;
-    if (size > 384 * 1024) throw new Error('Unexpected application page size');
+    if (size > limit) throw new Error('Unexpected application resource size');
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString('utf8');
@@ -101,14 +111,19 @@ export function forwardHttp(req, res, target, settings, access, session, fail) {
         res.removeHeader('X-Frame-Options');
         // If upstream has no CSP, retain the gateway's already-set policy.
       }
+      const css = response.statusCode === 200 && /^text\/css\b/i.test(headers['content-type'] || '') &&
+        /^\/assets\/[A-Za-z0-9_.-]+\.css$/.test(target.upstream);
       delete headers['content-length'];
-      if (!html && response.headers['content-length']) headers['content-length'] = response.headers['content-length'];
+      if (!html && !css && response.headers['content-length']) headers['content-length'] = response.headers['content-length'];
       if (html && req.method !== 'HEAD') {
-        let body = mountedHtml(await readHtml(response), target.id, settings.homeOrigin);
+        let body = mountedHtml(await readText(response, 384 * 1024), target.id, settings.homeOrigin);
         // AirCare management stays local. Its mounted UI gets only a non-secret
         // role hint; the server-side allowlist remains the security boundary.
         if (target.id === 'aircare') body = body.replace('</head>', '<meta name="homehub-gateway-role" content="' +
           (session.account.role === 'control' ? 'control' : 'view') + '"></head>');
+        res.writeHead(response.statusCode, headers).end(body);
+      } else if (css && req.method !== 'HEAD') {
+        const body = mountedCss(await readText(response, 2 * 1024 * 1024), target.id);
         res.writeHead(response.statusCode, headers).end(body);
       } else {
         res.writeHead(response.statusCode, headers);

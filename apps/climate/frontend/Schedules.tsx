@@ -90,9 +90,9 @@ function localMoment(value: string) {
   return (/[Z+]|T\d\d:\d\d.*-/.test(value) ? wallInput(new Date(value)) : value).slice(0, 19);
 }
 
-export function Schedules({ rows, history, devices, selected, select, edit, mutate }: {
+export function Schedules({ rows, history, devices, selected, select, edit, mutate, readOnly = false }: {
   rows: Schedule[]; history: Receipt[]; devices: Device[]; selected: string; select: (id: string) => void;
-  edit: (item: Partial<Schedule>) => void; mutate: (path: string, method: string, body?: unknown) => void;
+  edit: (item: Partial<Schedule>) => void; mutate: (path: string, method: string, body?: unknown) => void; readOnly?: boolean;
 }) {
   const [view, setView] = useState('list');
   const [filter, setFilter] = useState('all');
@@ -111,7 +111,8 @@ export function Schedules({ rows, history, devices, selected, select, edit, muta
   };
   return <section className="interior">
     <div className="section-heading"><div><h1 data-page-entry>מרכז התזמונים</h1><p>{byDevice.filter(s => s.enabled && s.next).length} פעילים · {byDevice.filter(s => !s.enabled).length} מושהים</p></div>
-      <button className="primary" onClick={() => edit({})} disabled={!devices.length}><Plus size={18} />תזמון חדש</button></div>
+      {!readOnly && <button className="primary" onClick={() => edit({})} disabled={!devices.length}><Plus size={18} />תזמון חדש</button>}</div>
+    {readOnly && <p className="muted">עריכת תזמונים זמינה בממשק המקומי ב־Windows.</p>}
     <div className="notice"><CalendarClock size={21} /><div><strong>תזמוני EWPE Smart אינם נגישים</strong><p>כאן מוצגים תזמונים מקומיים. בדקו באפליקציית EWPE לפני הוספת תזמון חופף. התזמונים המקומיים פועלים כל עוד המחשב והשירות פעילים.</p></div></div>
     {failed.length > 0 && <a className="notice alert-notice" href="#schedule-history" onClick={e => {
       e.preventDefault(); document.getElementById('schedule-history')?.scrollIntoView({ block: 'start' });
@@ -126,7 +127,7 @@ export function Schedules({ rows, history, devices, selected, select, edit, muta
         const matches: { time: string; label: string }[] = [];
         if (s.days.includes(day)) matches.push({ time: s.time || '', label: actionLabel(s.action) });
         if (s.kind === 'range' && s.days.some(d => (d + Number((s.end || '') < (s.time || ''))) % 7 === day)) matches.push({ time: s.end || '', label: 'כיבוי' });
-        return matches.map(entry => <button key={s.id + entry.time} onClick={() => edit(s)}><bdi>{entry.time.slice(0, 5)}</bdi> {entry.label}<small>{names(s.devices)}</small></button>);
+        return matches.map(entry => <button key={s.id + entry.time} disabled={readOnly} onClick={() => edit(s)}><bdi>{entry.time.slice(0, 5)}</bdi> {entry.label}<small>{names(s.devices)}</small></button>);
       })}</div>)}
     </div></div> : <div className="schedule-rows">
       {visible.length === 0 && <div className="empty-small">אין תזמונים מקומיים בתצוגה הזאת.</div>}
@@ -138,17 +139,17 @@ export function Schedules({ rows, history, devices, selected, select, edit, muta
           <div className="schedule-copy"><strong>{s.name}</strong><p>{actionLabel(s.action)}{s.end && ` עד ${s.end.slice(0, 5)}`} · {names(s.devices)}</p>
             <small>{s.next ? `הבא ${clock(s.next, true)}` : 'אין ביצוע עתידי'}{s.skipping && ' · הביצוע הקרוב ידולג'}
               {last && ` · אחרון ${clock(last.time, true)} · ${status[last.status] ?? last.status}`}</small></div>
-          <div className="row-actions">
+          {!readOnly && <div className="row-actions">
             <button className="secondary" onClick={() => edit(s)}>עריכה</button>
             <button className="icon-button" title={s.enabled ? 'השהיה' : 'הפעלה'} aria-label={s.enabled ? 'השהיה' : 'הפעלה'} onClick={() => mutate(`/schedules/${s.id}`, 'PATCH', { ...rulesOnly(s), enabled: !s.enabled })}>{s.enabled ? <Pause size={17} /> : <Play size={17} />}</button>
             <button className="icon-button" aria-label={s.skipping ? 'ביטול דילוג' : 'דילוג חד־פעמי'} title={s.skipping ? 'ביטול דילוג' : 'דילוג חד־פעמי'} disabled={!s.next && !s.skipping} onClick={() => mutate(`/schedules/${s.id}/skip`, 'POST')}><SkipForward size={17} /></button>
             <button className="icon-button" aria-label="שכפול" title="שכפול" onClick={() => edit({ ...rulesOnly(s), name: s.name + ' – עותק' })}><Copy size={17} /></button>
             <button className="icon-button" aria-label="מחיקת תזמון" title="מחיקה" onClick={() => setRemove(s)}><Trash2 size={17} /></button>
-          </div>
+          </div>}
         </article>;
       })}
     </div>}
-    {rows.length > 0 && <div className="row-actions batch"><button className="secondary" onClick={() => mutate('/schedule-batch?enabled=false', 'POST')}>השהיית כל התזמונים</button><button className="secondary" onClick={() => mutate('/schedule-batch?enabled=true', 'POST')}>הפעלת כל התזמונים</button></div>}
+    {!readOnly && rows.length > 0 && <div className="row-actions batch"><button className="secondary" onClick={() => mutate('/schedule-batch?enabled=false', 'POST')}>השהיית כל התזמונים</button><button className="secondary" onClick={() => mutate('/schedule-batch?enabled=true', 'POST')}>הפעלת כל התזמונים</button></div>}
     <h2 className="history-heading" id="schedule-history">יומן ביצוע</h2>
     {!history.length && <p className="muted">אין עדיין ביצועי תזמונים ביומן.</p>}
     <div className="history-list">{history.filter(h => h.schedule && (!selected || h.device === selected)).slice(0, 20).map(h =>

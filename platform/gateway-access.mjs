@@ -12,7 +12,8 @@ const namePattern = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const keyPattern = /^[A-Za-z0-9_-]{43}$/;
 const hexPattern = /^[a-f0-9]{64}$/;
 const lifetime = 8 * 60 * 60 * 1000;
-const rememberedLifetime = 14 * 24 * 60 * 60 * 1000;
+export const rememberedDays = 30;
+const rememberedLifetime = rememberedDays * 24 * 60 * 60 * 1000;
 export const sessionAge = remember => (remember ? rememberedLifetime : lifetime) / 1000;
 const cookieName = '__Host-homehub-lan';
 const digest = text => createHash('sha256').update(text).digest('hex');
@@ -162,9 +163,17 @@ export async function gatewayAccess(directory) {
     closeConnections(session);
   }
   function add(record) {
-    const session = { ...record, connections: new Set(), timer: setTimeout(() => forget(record.id),
-      Math.max(0, record.expires - Date.now())).unref() };
+    const session = { ...record, connections: new Set(), timer: undefined };
     sessions.set(record.id, session);
+    function armExpiry() {
+      if (sessions.get(record.id) !== session) return;
+      const remaining = session.expires - Date.now();
+      if (remaining <= 0) return forget(record.id);
+      // Node's timeout is limited to a signed 32-bit millisecond delay (~24.8 days).
+      // Recheck the absolute expiry; a long session must not expire after 1 ms.
+      session.timer = setTimeout(armExpiry, Math.min(remaining, 0x7fffffff)).unref();
+    }
+    armExpiry();
   }
   const validRecord = record => plain(record) && typeof record.id === 'string' && hexPattern.test(record.id) &&
     typeof record.name === 'string' && accounts.has(record.name) &&

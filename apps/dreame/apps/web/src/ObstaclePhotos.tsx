@@ -3,8 +3,9 @@ import { Camera, RefreshCw } from 'lucide-react';
 import type { ObstaclePhoto } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 import { Modal } from './Modal';
+import { prefix } from './api';
 
-const imageUrl = (id: string) => `/api/v1/obstacles/${encodeURIComponent(id)}/photo`;
+const imageUrl = (id: string) => `${prefix}/obstacles/${encodeURIComponent(id)}/photo`;
 
 export function ObstaclePhotos({ online, load, t }: {
   online: boolean; load: (signal: AbortSignal) => Promise<ObstaclePhoto[]>; t: (key: TextKey) => string;

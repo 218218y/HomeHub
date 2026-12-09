@@ -212,7 +212,7 @@ test('room passes use stored profiles by default and can cycle through three ove
   }
 });
 
-test('creates an explicitly confirmed room schedule and opens an uploaded obstacle photo', async ({ page }) => {
+for (const mount of ['', '/apps/dreame']) test('creates an explicitly confirmed room schedule and opens an uploaded obstacle photo' + (mount ? ' through the gateway mount' : ''), async ({ page }) => {
   const device = { id: 'robot', name: 'Robot', model: 'test-model', firmware: '1.0' };
   await page.addInitScript(() => {
     localStorage.setItem('dreame.mode', 'live');
@@ -242,10 +242,13 @@ test('creates an explicitly confirmed room schedule and opens an uploaded obstac
     return route.fulfill({ json: { id: body.id, status: 'verified' } });
   });
   await page.route('**/api/v1/obstacles', route => route.fulfill({ json: [{ id: 'server-selected-id', pet: false }] }));
-  await page.route('**/api/v1/obstacles/server-selected-id/photo', route => route.fulfill({
+  await page.route('**/api/v1/obstacles/server-selected-id/photo', route => {
+    expect(new URL(route.request().url()).pathname).toBe(mount + '/api/v1/obstacles/server-selected-id/photo');
+    return route.fulfill({
     contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQI12NgYGBgAAAABQABXvMqOgAAAABJRU5ErkJggg==', 'base64'),
-  }));
-  await page.goto('/');
+    });
+  });
+  await page.goto(mount + '/');
   await page.getByRole('button', { name: 'תזמון', exact: true }).click();
   await page.getByRole('button', { name: 'תזמן ניקיון' }).click();
   const dialog = page.getByRole('dialog');
@@ -255,7 +258,9 @@ test('creates an explicitly confirmed room schedule and opens an uploaded obstac
   await expect(page.locator('.schedule-list')).toContainText('15:20');
   await page.getByRole('button', { name: 'תמונות', exact: true }).click();
   await page.getByRole('button', { name: 'תמונת מכשול 1' }).click();
-  await expect(page.getByRole('dialog').getByRole('img', { name: 'תמונת מכשול' })).toBeVisible();
+  const photo = page.getByRole('dialog').getByRole('img', { name: 'תמונת מכשול' });
+  await expect(photo).toBeVisible();
+  await expect.poll(() => photo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
 });
 
 test('desktop dashboard panels share their top and bottom edges', async ({ page }) => {

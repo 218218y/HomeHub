@@ -306,7 +306,7 @@ test('Climate cards show live operating states and step the reported setpoint', 
   await summary.getByText('2 פועלים', { exact: true }).waitFor();
   assert.deepEqual(writes.at(-1), { power: 0 });
   assert.equal(await page.getByRole('dialog').count(), 0);
-  await warning.getByRole('button', { name: 'אישור', exact: true }).click();
+  // A new successful command clears the previous failure, not the recorded history.
   await warning.waitFor({ state: 'detached' });
   await page.getByRole('button', { name: 'מועדפים', exact: true }).click();
   await broadcastTheme('light');

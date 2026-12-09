@@ -158,6 +158,12 @@ export function App() {
   function changeDisplay({ theme, ...patch }: Partial<Display>) {
     if (theme) window.homeHubPresentation?.set(theme);
     if (!Object.keys(patch).length || !snapshot || !connected) return;
+    if (mount) {
+      // Display preferences in the gateway are presentation-only; do not
+      // write the local administrator's shared /display configuration.
+      setPendingDisplay(previous => ({ ...previous, ...patch }));
+      return;
+    }
     const id = ++writeId.current;
     setPendingDisplay(previous => ({ ...previous, ...patch }));
     writes.current = writes.current.then(async () => {
@@ -189,6 +195,7 @@ export function App() {
     pendingIds.current.add(id);
     setPending([...pendingIds.current]);
     setMessage('');
+    setFailure('');
     try {
       const result = await api(`/devices/${id}/state`, 'PATCH', action, decodeResult);
       if (result.status === 'verified') setMessage(status.verified);
@@ -259,6 +266,7 @@ export function App() {
 
   const seenRuns = new Set<string>();
   const needsReview = (data.history ?? []).filter(entry => {
+    if (!entry.schedule) return false; // Manual commands are not failed scheduled executions.
     const key = entry.schedule + '/' + entry.device;
     if (seenRuns.has(key)) return false;
     seenRuns.add(key);
@@ -312,10 +320,10 @@ export function App() {
             </div>
           </fieldset>
           {!visible.length ? <div className="empty"><Snowflake size={32} /><strong>{data.devices.length ? 'אין מזגנים שתואמים לסינון' : 'המזגנים יופיעו כאן לאחר הגילוי'}</strong>
-            {snapshot && !data.devices.length && <button className="secondary" onClick={() => navigate('settings')}>הוספה לפי כתובת IP</button>}</div> :
+            {!mount && snapshot && !data.devices.length && <button className="secondary" onClick={() => navigate('settings')}>הוספה לפי כתובת IP</button>}</div> :
             <div ref={deviceGrid} className={`device-grid ${data.display.layout}`} data-size={data.display.size}>{orderedCards.map(d => <DeviceCard key={d.id} device={d} list={data.display.layout === 'list'}
               connected={connected} pending={pending.includes(d.id)} control={action => void command(d.id, action)}
-              favorite={() => { void mutate(`/devices/${d.id}`, 'PATCH', { name: d.name, area: d.area, favorite: !d.favorite }).catch(() => undefined); }}
+              favorite={mount ? undefined : () => { void mutate(`/devices/${d.id}`, 'PATCH', { name: d.name, area: d.area, favorite: !d.favorite }).catch(() => undefined); }}
               show={() => setActiveDevice(d.id)} showSchedules={() => { setScheduleDevice(d.id); navigate('schedules'); }}
               scheduling={data.schedules.filter(s => s.devices.includes(d.id))}
               move={connected && visible.length > 1 ? direction => {
@@ -329,7 +337,7 @@ export function App() {
               } : undefined} />)}</div>}
           <div className="bulk-actions">
             <div className="row-actions">
-              <button className="secondary" onClick={() => void scan()} disabled={scanning || !connected}><Radar size={18} />{scanning ? 'מחפש…' : 'גילוי מזגנים'}</button>
+              {!mount && <button className="secondary" onClick={() => void scan()} disabled={scanning || !connected}><Radar size={18} />{scanning ? 'מחפש…' : 'גילוי מזגנים'}</button>}
               <button className="secondary" onClick={() => powerAll(0)} disabled={!data.devices.length || !connected}><Power size={16} />כיבוי הכול</button>
               <button className="primary" onClick={() => powerAll(1)} disabled={!data.devices.length || !connected}><CirclePower size={16} />הפעלת הכול</button>
             </div>
@@ -338,15 +346,15 @@ export function App() {
         </section>
       </>}
       {page === 'schedules' && <Schedules rows={data.schedules} history={data.history ?? []} devices={data.devices} selected={scheduleDevice} select={setScheduleDevice}
-        edit={setEditor} mutate={(...args) => { void mutate(...args).catch(() => undefined); }} />}
+        readOnly={!!mount} edit={setEditor} mutate={(...args) => { void mutate(...args).catch(() => undefined); }} />}
       {page === 'groups' && <section className="interior"><div className="section-heading"><div><h1 data-page-entry>תרחישים</h1><p>פקודות שמורות למספר מזגנים בלחיצה.</p></div>
-        <button className="primary" disabled={!data.devices.length} onClick={() => setGroupEditor({})}><Plus size={18} />תרחיש חדש</button></div>
+        {!mount && <button className="primary" disabled={!data.devices.length} onClick={() => setGroupEditor({})}><Plus size={18} />תרחיש חדש</button>}</div>
         {!data.groups.length && <div className="empty"><Zap size={30} /><strong>{snapshot ? 'אין עדיין תרחישים שמורים' :
           connectionFailed ? 'לא ניתן לקרוא את התרחישים' : 'טוען תרחישים…'}</strong></div>}
         <div className="device-grid">{data.groups.map(group => <article className="plain-card" key={group.id}><h2>{group.name}</h2><p>{Object.keys(group.actions).length} מזגנים</p>
           <div className="row-actions"><button className="primary" disabled={Object.keys(group.actions).some(id => pending.includes(id))} onClick={() => void execute(group.actions, group.id)}>הפעלת תרחיש</button>
-            <button className="secondary" onClick={() => setGroupEditor(group)}>עריכה</button>
-            <button className="secondary" onClick={() => setConfirm({ text: `למחוק את ״${group.name}״?`, run: () => { void mutate(`/groups/${group.id}`, 'DELETE').catch(() => undefined); } })}>מחיקה</button></div></article>)}</div>
+            {!mount && <><button className="secondary" onClick={() => setGroupEditor(group)}>עריכה</button>
+            <button className="secondary" onClick={() => setConfirm({ text: `למחוק את ״${group.name}״?`, run: () => { void mutate(`/groups/${group.id}`, 'DELETE').catch(() => undefined); } })}>מחיקה</button></>}</div></article>)}</div>
       </section>}
       {page === 'settings' && <Settings data={data} scanning={scanning} scan={scan} display={changeDisplay} edit={setActiveDevice} fail={fail}
         restore={backup => setConfirm({ text: 'להחליף את התזמונים, התרחישים והעדפות התצוגה בתוכן הגיבוי?', run: () => { void mutate('/backup', 'POST', backup).then(() => setMessage('הגיבוי שוחזר')).catch(() => undefined); } })}
@@ -354,7 +362,7 @@ export function App() {
           run: () => { void mutate(`/devices/${d.id}`, 'DELETE').catch(() => undefined); } })} />}
     </main>
     {selected && <DeviceControl key={selected.id} d={connected ? selected : { ...selected, online: false }} pending={pending.includes(selected.id)} close={() => setActiveDevice(null)}
-      control={action => void command(selected.id, action)} save={details => mutate(`/devices/${selected.id}`, 'PATCH', details).then(() => setMessage('פרטי המזגן נשמרו')).catch(() => undefined)} />}
+      control={action => void command(selected.id, action)} save={mount ? undefined : details => mutate(`/devices/${selected.id}`, 'PATCH', details).then(() => setMessage('פרטי המזגן נשמרו')).catch(() => undefined)} />}
     {editor && <ScheduleEditor devices={data.devices} initial={editor} preset={scheduleDevice} close={() => setEditor(null)} save={async rule => {
       await api(editor.id ? `/schedules/${editor.id}` : '/schedules', editor.id ? 'PATCH' : 'POST', rule);
       await refresh();
@@ -416,7 +424,9 @@ function Settings({ data, display, scan, scanning, edit, fail, restore, remove }
   fail: (e: unknown) => void; restore: (backup: unknown) => void }) {
   const [details, setDetails] = useState<Diagnostic | null>(null);
   const [host, setHost] = useState('');
-  useEffect(() => { void api<Diagnostic>('/diagnostics').then(setDetails).catch(fail); }, []);
+  useEffect(() => {
+    if (!mount) void api<Diagnostic>('/diagnostics').then(setDetails).catch(fail);
+  }, []);
   function diagnostics() {
     void api<Diagnostic>('/diagnostics').then(body => {
       const url = URL.createObjectURL(new Blob([JSON.stringify(body, null, 2)], { type: 'application/json' }));
@@ -424,6 +434,15 @@ function Settings({ data, display, scan, scanning, edit, fail, restore, remove }
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     }).catch(fail);
   }
+  if (mount) return <section className="interior"><div className="section-heading"><div><h1>הגדרות</h1><p>תצוגה וקיצורים באתר</p></div></div>
+    <div className="settings-grid"><article className="plain-card"><h2>תצוגה וסידור</h2>
+      <label>ערכת נושא<select value={data.display.theme} onChange={e => display({ theme: e.target.value as Display['theme'] })}><option value="system">לפי המערכת</option><option value="light">בהירה</option><option value="dark">כהה</option></select></label>
+      <label>גודל כרטיסים<select value={data.display.size} onChange={e => display({ size: e.target.value as Display['size'] })}><option value="small">קטן</option><option value="normal">רגיל</option><option value="large">גדול</option></select></label>
+      <label>סדר מזגנים<select value={data.display.sort} onChange={e => display({ sort: e.target.value as Display['sort'] })}><option value="manual">סידור ידני</option><option value="area">לפי אזור</option><option value="favorite">מועדפים תחילה</option></select></label>
+    </article><article className="plain-card"><h2>ניהול מקומי</h2><p>גילוי והוספת מזגנים, אבחון רשת וגיבויים זמינים בממשק HomeHub המקומי ב־Windows.</p>
+      <p role="status">{data.health?.running === true ? 'שירות בקרת האקלים פעיל' : data.health?.running === false ? 'שירות בקרת האקלים מנסה להתאושש' : 'מצב השירות טרם התקבל'}</p></article></div>
+    <HomeShortcutSettings devices={data.devices} />
+  </section>;
   return <section className="interior"><div className="section-heading"><div><h1>הגדרות</h1><p>רשת מקומית, תצוגה וגיבויים</p></div></div>
     <div className="settings-grid"><article className="plain-card"><h2>רשת וגילוי</h2>
       <label>רשת סריקה<select value={data.display.network || ''} onChange={e => display({ network: e.target.value || null })}>

@@ -10,11 +10,11 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { gatewayAccess, gatewaySettings, gatewayTls, acmePemDirectory, validateAcmeChain } from '../platform/gateway-access.mjs';
+import { gatewayAccess, gatewaySettings, gatewayTls, acmePemDirectory, validateAcmeChain, sessionAge } from '../platform/gateway-access.mjs';
 import { gatewayHost } from '../platform/gateway-host.mjs';
 import { cloudOrigins, cloudFramePolicy } from '../platform/cloud-origin.mjs';
 import { buildCloudWeb } from '../scripts/build-cloud-web.mjs';
-import { mountedHtml } from '../platform/gateway-proxy.mjs';
+import { mountedHtml, mountedCss } from '../platform/gateway-proxy.mjs';
 import { listenGateway } from '../platform/gateway.mts';
 import { testCertificate } from './tls-fixture.mjs';
 import { testWorkspace } from './workspace.mjs';
@@ -35,6 +35,13 @@ test('mounted pages contain the portal link when the local HomeHub port was chan
   const html = '<a href="http://127.0.0.1:43210/">Home</a><a href="http://127.0.0.1:43211/">Other</a><script src="/app.js"></script>';
   assert.equal(mountedHtml(html, 'lighting', 'http://127.0.0.1:43210'),
     '<a href="/">Home</a><a href="http://127.0.0.1:43211/">Other</a><script src="/apps/lighting/app.js"></script>');
+});
+
+test('Mounted assets stay inside their application, with one portal manifest', () => {
+  const css = `@font-face{src:url(/assets/heebo-a.woff2),url("/assets/heebo-b.woff2?v=1"),url('../assets/heebo-c.woff2');} .x{background:url(https://example.com/assets/x.svg)}`;
+  assert.equal(mountedCss(css, 'dreame'), `@font-face{src:url(/apps/dreame/assets/heebo-a.woff2),url("/apps/dreame/assets/heebo-b.woff2?v=1"),url('../assets/heebo-c.woff2');} .x{background:url(https://example.com/assets/x.svg)}`);
+  const html = '<link href="/climate.webmanifest" rel="manifest"><link rel="icon" href="/climate-icon.png">';
+  assert.equal(mountedHtml(html, 'climate', ''), '<link rel="icon" href="/apps/climate/climate-icon.png">');
 });
 
 test('LAN listener retries a busy port and reloads TLS without dropping the listener', { timeout: 30000 }, async t => {
@@ -114,6 +121,13 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
       res.writeHead(200, { 'Content-Type': 'text/html', 'Set-Cookie': ['tadiran_climate_session=abc_123; Path=/', 'alien=token'] });
       return res.end('<a href="/assets/app.js">Go</a>');
     }
+    if (req.url === '/assets/dreame.css') {
+      const body = '@font-face{src:url(/assets/heebo-hebrew-wght-normal-BPH8bhzJ.woff2)}';
+      return res.writeHead(200, { 'Content-Type': 'text/css', 'Content-Length': Buffer.byteLength(body) }).end(body);
+    }
+    if (req.url === '/api/v1/obstacles/a8ca7f58-93e9-40af-b467-995639bba9b8/photo') {
+      return res.writeHead(200, { 'Content-Type': 'image/jpeg' }).end('fixture-photo');
+    }
     if (req.url === '/api/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });
       return res.write('data: update\n\n');
@@ -177,6 +191,7 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   assert.equal((await send('/api/v1/status')).status, 401);
   const portal = await send('/');
   assert.match(portal.body, /data-presentation="portal"/);
+  assert.match(portal.body, /ל־30 ימים/);
   assert.equal(portal.headers['x-frame-options'], 'DENY');
   assert.match(portal.headers['content-security-policy'], /frame-ancestors 'none'/);
   assert.match(portal.body, /src="\/portal-presentation.js"/);
@@ -227,6 +242,19 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   assert.equal(calls.at(-1).method, 'POST');
   assert.equal(calls.at(-1).headers['x-dreame-csrf'], 'csrf-proof');
   assert.equal((await send('/apps/dreame/assets/heebo-hebrew-wght-normal-BPH8bhzJ.woff2', { headers: withSession(control) })).status, 200);
+  const css = await send('/apps/dreame/assets/dreame.css', { headers: withSession(readOnly) });
+  assert.equal(css.status, 200);
+  assert.match(css.body, /url\(\/apps\/dreame\/assets\/heebo-hebrew-wght-normal-BPH8bhzJ\.woff2\)/);
+  assert.equal((await send('/assets/heebo-hebrew-wght-normal-BPH8bhzJ.woff2', { headers: withSession(control) })).status, 403);
+  const photoPath = '/api/v1/obstacles/a8ca7f58-93e9-40af-b467-995639bba9b8/photo';
+  const photo = await send('/apps/dreame' + photoPath, { headers: withSession(readOnly) });
+  assert.equal(photo.status, 200);
+  assert.equal(photo.headers['content-type'], 'image/jpeg');
+  assert.equal(photo.body, 'fixture-photo');
+  assert.equal((await send('/apps/dreame' + photoPath, { headers: withSession(session) })).status, 403);
+  assert.equal((await send('/apps/dreame' + photoPath)).status, 401);
+  assert.equal((await send(photoPath, { headers: withSession(control) })).status, 403);
+  assert.equal((await send('/apps/climate/api/diagnostics', { headers: withSession(session) })).status, 403);
   calls.length = 0;
   assert.equal((await send(app, { method: 'POST', headers: { ...withSession(control), Origin: 'https://other.local' }, body: '{}' })).status, 403);
   assert.equal(calls.length, 0);
@@ -631,6 +659,8 @@ test('Managed ACME TLS validates the complete chain and never falls back to loca
 
 test('Remembered login survives gateway process recreation without storing bearer or access key; logout and rotation revoke it durably', async t => {
   const dir = await testWorkspace(t, 'remembered');
+  assert.equal(sessionAge(true), 30 * 86400);
+  assert.equal(sessionAge(false), 8 * 3600);
   const binding = 'gateway-test-config', peer = '127.0.0.1';
   const req = token => ({ headers: { cookie: '__Host-homehub-lan=' + token }, socket: { remoteAddress: peer } });
   let access = await gatewayAccess(dir);
@@ -641,6 +671,7 @@ test('Remembered login survives gateway process recreation without storing beare
   const saved = await fs.readFile(join(dir, 'lan-accounts.json'), 'utf8');
   assert.ok(!saved.includes(token) && !saved.includes(temporary) && !saved.includes(account.accessKey));
   assert.equal(JSON.parse(saved).sessions.length, 1);
+  assert.ok(JSON.parse(saved).sessions[0].expires - Date.now() > 29 * 86400000);
   access.shutdown();
   access = await gatewayAccess(dir);
   assert.equal(access.current(req(token), binding).account.name, 'household');
@@ -666,6 +697,29 @@ test('Remembered login survives gateway process recreation without storing beare
   access.shutdown(); access = await gatewayAccess(dir);
   assert.equal(access.current(req(fresh), binding), null);
   access.shutdown();
+});
+
+test('Thirty-day expiry re-arms the timer and revokes active streams only at the deadline', async t => {
+  const dir = await testWorkspace(t, 'long-expiry');
+  const access = await gatewayAccess(dir);
+  const account = await access.update('set', 'household', 'control', 'camera');
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date('2026-12-01T00:00:00Z') });
+  try {
+    const token = await access.login(account.name, account.accessKey, '127.0.0.1', 'binding', true);
+    const req = { headers: {cookie:'__Host-homehub-lan='+token}, socket:{remoteAddress:'127.0.0.1'} };
+    const session = access.current(req, 'binding');
+    assert.ok(session);
+    let closed = 0;
+    assert.equal(access.track(session, {once() {}}, () => closed++), true);
+    t.mock.timers.tick(0x7fffffff);
+    assert.ok(access.current(req, 'binding'));
+    assert.equal(closed, 0);
+    t.mock.timers.tick(30 * 86400000 - 0x7fffffff - 1);
+    assert.ok(access.current(req, 'binding'));
+    t.mock.timers.tick(1);
+    assert.equal(access.current(req, 'binding'), null);
+    assert.equal(closed, 1);
+  } finally { access.shutdown(); t.mock.timers.reset(); }
 });
 
 test('Expired remembered sessions are not restored and legacy accounts retain their exact permissions', async t => {
@@ -701,6 +755,8 @@ test('AirCare mount forwards only enrolled-device operations, scoped cookie and 
     seen.push({url:req.url,method:req.method,headers:req.headers});
     if (req.url === '/') return res.writeHead(200, {'Content-Type':'text/html','Set-Cookie':'homehub_aircare=local_session; Path=/; HttpOnly; SameSite=Strict', 'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"}).end('<html><head></head><body><a href="/home">Home</a><script src="/assets/app.js"></script></body></html>');
     if (req.url.startsWith('/api/') && (req.headers.cookie !== 'homehub_aircare=local_session' || req.headers['x-aircare-client'] !== 'web')) return res.writeHead(401).end();
+    if (req.url === '/api/devices?viewing=first') return res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify({devices:[{id:'aabbccdd',availability:'offline',controls:[]}]}));
+    if (req.url === '/api/devices/aabbccdd/refresh') return res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify({id:'aabbccdd',availability:'online',controls:['power']}));
     res.writeHead(200, {'Content-Type':'application/json'}).end('{"ok":true}');
   });
   upstream.listen(0,'127.0.0.1'); await once(upstream,'listening');
@@ -715,7 +771,7 @@ test('AirCare mount forwards only enrolled-device operations, scoped cookie and 
   });
   async function login(account) {
     const reply=await send('/session','POST','',JSON.stringify({name:account.name,key:account.accessKey,remember:true}),{'X-HomeHub-LAN':'portal'});
-    assert.equal(reply.status,200); assert.match(reply.headers['set-cookie'][0],/Max-Age=1209600; Secure; HttpOnly; SameSite=Strict/);
+    assert.equal(reply.status,200); assert.match(reply.headers['set-cookie'][0],/Max-Age=2592000; Secure; HttpOnly; SameSite=Strict/);
     return reply.headers['set-cookie'][0].split(';')[0];
   }
   const op=await login(operator), view=await login(viewer), denied=await login(excluded);
@@ -736,6 +792,10 @@ test('AirCare mount forwards only enrolled-device operations, scoped cookie and 
     assert.equal((await send(mount+route,'POST',cookie,'{}')).status,200);
     assert.equal((await send(mount+route,'POST',vc,'{}')).status,403);
   }
+  const stale=await send(mount+'/api/devices?viewing=first','GET',cookie);
+  assert.equal(JSON.parse(stale.body).devices[0].availability,'offline');
+  const refreshed=await send(mount+'/api/devices/aabbccdd/refresh','POST',cookie,'{}');
+  assert.equal(JSON.parse(refreshed.body).availability,'online');
   const count=seen.length;
   for (const [method,route] of [['POST','/api/devices'],['PATCH','/api/devices/aabbccdd'],['DELETE','/api/devices/aabbccdd'],['GET','/api/xiaomi'],['POST','/api/xiaomi/password'],['POST','/api/devices/invalid/command'],['GET','/api/devices/aabbccdd/command']]) {
     assert.equal((await send(mount+route,method,cookie,method==='GET'?undefined:'{}')).status,403,method+' '+route);

@@ -37,7 +37,7 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, parse
   });
   if (!response.ok) {
     const detail = await response.json().catch(() => ({}));
-    throw new Error(typeof detail.detail === 'string' ? detail.detail : 'הפעולה לא הושלמה. בדקו את הנתונים ונסו שוב.');
+    throw new Error(typeof detail.detail === 'string' ? detail.detail : response.status === 403 && mount ? 'הפעולה אינה מורשית דרך האתר.' : response.status === 401 ? 'ההרשאה פגה. חזרו לדף הבית והתחברו מחדש.' : 'הפעולה לא הושלמה. בדקו את הנתונים ונסו שוב.');
   }
   const value: unknown = await response.json();
   return parse ? parse(value) : value as T;

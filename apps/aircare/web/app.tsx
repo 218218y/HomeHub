@@ -23,7 +23,8 @@ const messages: Record<string, string> = { invalidInput: 'בדקו את הכתו
 const modeNames = ['אוטומטי', 'שינה', 'מועדף', 'דרגות'];
 const selectionKey = 'aircare.lastDevice';
 const mount = appMount('aircare');
-const mountedControl = !mount || document.querySelector('meta[name="homehub-gateway-role"]')?.getAttribute('content') === 'control';
+const mountedRole = document.querySelector('meta[name="homehub-gateway-role"]')?.getAttribute('content');
+const mountedControl = !mount || mountedRole === 'control';
 const api = deviceClient(mount + '/api', { 'X-AirCare-Client': 'web' }, { error: code => messages[code] ?? 'הפעולה לא הושלמה.',
   timeout: 35000, renew: async () => { await fetch(mount + '/', { cache: 'no-store', signal: AbortSignal.timeout(4000) }); } });
 type Device = { id: string; name: string; room: string; model: string; ip: string; availability: keyof typeof availability;
@@ -161,6 +162,15 @@ export function App() {
   const pm25 = values.pm25;
   const filter = values.filterRemaining;
   const online = stream.freshness === 'current' && device?.availability === 'online';
+  const connectionHint = !device ? '' : stream.freshness !== 'current' ?
+    'לא התקבלה תשובה עדכנית משירות AirCare. נסו לרענן את המצב; אם הבעיה נמשכת בדקו את השער ואת השירות המקומי.' :
+    ({ offline: 'שירות AirCare לא קיבל תשובה מאומתת מהמטהר ברשת הביתית. בדקו שהוא פועל, את כתובת ה־IP ואת החיבור בממשק המקומי.',
+       needsAuthorization: 'שירות AirCare לא הצליח לקרוא את הרשאת המטהר. יש לבדוק את החיבור השמור בממשק המקומי של Windows.',
+       identityMismatch: 'המכשיר בכתובת השמורה אינו המטהר הרשום. יש לעדכן את החיבור בממשק המקומי.',
+       waiting: 'שירות AirCare ממתין לקריאה ראשונה מהמטהר.',
+       pendingVerification: 'החיבור למטהר ממתין לאימות בממשק המקומי.',
+       stale: 'שירות AirCare דיווח שהמדידה האחרונה אינה עדכנית. נסו לרענן את המצב.',
+       unverified: 'הפעולה האחרונה לא אומתה על ידי המטהר. רעננו את מצב המטהר לפני פקודה נוספת.', online: '' })[device.availability];
   // Xiaomi Smart Air Purifier 4 separates yellow and orange within the
   // middle range. Use one amber phase for both on HomeHub's three-step display.
   const hasReading = num(pm25) && pm25 >= 0;
@@ -234,6 +244,8 @@ export function App() {
           <span className="muted">{device.room || 'Xiaomi Smart Air Purifier 4'}</span></div>
           <span className={'badge' + (online ? ' online' : '')}>{stream.freshness === 'current' ? availability[device.availability] : 'מידע ישן'}</span></div>
           {airGauge}
+          {connectionHint && <p className="mode-note" role="status">{connectionHint}</p>}
+          {mount && !mountedControl && <p className="mode-note" role="status">{mountedRole === 'view' ? 'החשבון מחובר בהרשאת צפייה בלבד; השליטה ורענון יזום אינם זמינים.' : 'לא התקבלה הרשאת שליטה מהשער. בדקו שהפלטפורמה ו־AirCare מעודכנים וחזרו לדף הבית.'}</p>}
           <p className="freshness">{device.checkedAt !== null ? `${online ? 'נמדד' : 'מדידה אחרונה'} ב־${new Date(device.checkedAt * 1000).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}` : 'אין עדיין מדידה'} · {online ? 'עדכון אוטומטי' : 'הנתונים אינם חיים'}</p>
           <div className="metrics"><div><b dir="ltr">{measure('temperature', '°C', 1)}</b><span>טמפרטורה</span></div>
             <div><b dir="ltr">{measure('humidity', '%')}</b><span>לחות</span></div><div><b dir="ltr">{measure('motorRpm', '')}</b><span>סל״ד</span></div></div>
@@ -266,7 +278,7 @@ export function App() {
               .filter(item => bool(values[item.key])).map(item => <Toggle key={item.key} title={item.name} checked={Boolean(values[item.key])} disabled={disabled(item.key)} change={() => command(item.key, !values[item.key])}/>)}
             {selectors.filter(item => num(values[item.key])).map(item => <Segments key={item.key} title={item.title} value={Number(values[item.key])} options={item.options} names={item.names} disabled={disabled(item.key)} change={value => command(item.key, value)}/>)}
           </section>}
-          <section className="panel actions"><button disabled={!mountedControl || operation.busy || stream.freshness !== 'current'} onClick={() => void perform(device.name, async () => {
+          <section className="panel actions"><button disabled={!mountedControl || operation.busy} onClick={() => void perform(device.name, async () => {
             const item = await api('/devices/' + id + '/refresh', single, 'POST'); reload(); return item;
           }, item => ({ message: availability[item.availability], tone: item.availability === 'online' ? 'success' : 'warning' }))}>רענון מצב</button>
             <button disabled={operation.busy} onClick={() => setSettings(true)}>{mount ? "קיצורים ופרטי המטהר" : "ניהול חיבור המטהר"}</button></section>

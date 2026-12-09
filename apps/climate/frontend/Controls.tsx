@@ -173,7 +173,7 @@ function SwingPicker({ axis, selected, disabled, change }: {
 
 export function DeviceControl({ d, pending, control, save, close }: {
   d: Device; pending: boolean; control: (action: Action) => void;
-  save: (details: Pick<Device, 'name' | 'area' | 'favorite'>) => Promise<unknown>; close: () => void;
+  save?: (details: Pick<Device, 'name' | 'area' | 'favorite'>) => Promise<unknown>; close: () => void;
 }) {
   const supports = (key: string) => d.capabilities.includes(key);
   const disabled = pending || !d.online;
@@ -230,11 +230,11 @@ export function DeviceControl({ d, pending, control, save, close }: {
         </fieldset>}
       </div>
     </div>
-    <section className="device-edit-section" aria-label="פרטי המזגן"><h3>פרטי המזגן</h3>
+    {save && <section className="device-edit-section" aria-label="פרטי המזגן"><h3>פרטי המזגן</h3>
     <form className="form-columns device-edit" onSubmit={e => { e.preventDefault(); void save({ name, area, favorite: d.favorite }); }}>
       <label>שם המזגן<input required maxLength={80} value={name} onChange={e => setName(e.target.value)} /></label>
       <label>חדר, קומה או אזור<input maxLength={80} value={area} onChange={e => setArea(e.target.value)} /></label>
       <button className="secondary">שמירת פרטים</button>
-    </form></section>
+    </form></section>}
   </Modal>;
 }
