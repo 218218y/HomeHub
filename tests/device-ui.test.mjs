@@ -35,10 +35,21 @@ test('Camera talk retries a lost stop reply without taking the microphone again'
       <button>דיבור</button><p role="status" hidden></p><script type="module">
       import { bindLiveTalk } from '/live-talk.js';
       const button = document.querySelector('button');
+      const status = document.querySelector('p');
+      const trace = [];
+      const record = (event, detail = {}) => {
+        if (trace.length < 80) trace.push({ event, ...detail });
+      };
+      new MutationObserver(() => record('status', { text: status.textContent, hidden: status.hidden }))
+        .observe(status, { attributes: true, childList: true, characterData: true, subtree: true });
+      for (const event of ['focus', 'blur']) window.addEventListener(event, () => record(event));
+      document.addEventListener('visibilitychange', () => record('visibility', { hidden: document.hidden }));
       window.microphoneRequests = 0;
       Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async () => {
         window.microphoneRequests++;
         const context = new AudioContext({ sampleRate: 48000 });
+        record('synthetic-source-created', { state: context.state, activation: navigator.userActivation?.isActive });
+        context.addEventListener('statechange', () => record('synthetic-source-state', { state: context.state }));
         const destination = context.createMediaStreamDestination();
         const source = context.createConstantSource();
         source.offset.value = 0;
@@ -46,11 +57,31 @@ test('Camera talk retries a lost stop reply without taking the microphone again'
         source.start();
         const track = destination.stream.getAudioTracks()[0];
         const stop = track.stop.bind(track);
-        track.stop = () => { stop(); source.stop(); void context.close(); };
-        return destination.stream;
+        let closed = false;
+        track.stop = () => {
+          if (closed) return;
+          closed = true;
+          stop(); source.stop(); void context.close().catch(() => {});
+        };
+        // Unlike a real microphone this fixture has its own Web Audio source.
+        // Do not hand over a stream until its generating context is running.
+        try {
+          await context.resume();
+          if (context.state !== 'running') throw new Error('synthetic microphone not running');
+          record('synthetic-source-ready', { state: context.state, rate: context.sampleRate });
+          return destination.stream;
+        } catch (error) {
+          record('synthetic-source-error', { name: error.name, message: error.message });
+          track.stop();
+          throw error;
+        }
       } });
-      bindLiveTalk({ id: 'fixture', owner: crypto.randomUUID(), player: {}, buttons: { talk: button } },
-        document.querySelector('p'), () => {}, () => { throw new Error('unexpected reconnect'); });
+      const call = bindLiveTalk({ id: 'fixture', owner: crypto.randomUUID(), player: {}, buttons: { talk: button } },
+        status, () => {}, () => { throw new Error('unexpected reconnect'); });
+      window.talkFixtureDiagnostics = () => ({ trace, microphoneRequests: window.microphoneRequests,
+        status: status.textContent, button: button.getAttribute('aria-label'), hidden: document.hidden,
+        focused: document.hasFocus(), secure: isSecureContext, encoder: typeof AudioEncoder,
+        worklet: typeof AudioWorkletNode, metrics: call.metrics() });
       </script>`);
   });
   const port = await listen(server);
@@ -59,27 +90,41 @@ test('Camera talk retries a lost stop reply without taking the microphone again'
   t.after(() => browser.close());
   const page = await browser.newPage();
   page.setDefaultTimeout(7000);
-  await page.goto('http://127.0.0.1:' + port);
-  await Promise.all([
-    page.waitForResponse(response => response.url().endsWith('/talk') && response.request().method() === 'POST' &&
-      response.request().postDataJSON().action === 'frames' && response.ok()),
-    page.getByRole('button', { name: 'דיבור', exact: true }).click(),
-  ]);
-  await page.getByText('השיחה פתוחה', { exact: true }).waitFor();
-  assert.ok(commands.some(item => item.action === 'frames' && item.packets.length >= 4 && item.packets.every(packet => Buffer.from(packet, 'base64').length > 0)));
-  await page.getByRole('button', { name: 'סגור דיבור דו־צדדי' }).click();
-  await page.getByRole('button', { name: 'נסה שוב לסגור את הדיבור' }).click();
-  const open = page.getByRole('button', { name: 'פתח דיבור דו־צדדי' });
-  await open.waitFor();
-  const stops = commands.filter(item => item.action === 'stop');
-  assert.equal(stops.length, 2);
-  assert.deepEqual(stops[0], stops[1]);
-  assert.equal(await page.evaluate(() => window.microphoneRequests), 1);
-  await open.click();
-  await page.getByText('השיחה פתוחה', { exact: true }).waitFor();
-  assert.equal(await page.evaluate(() => window.microphoneRequests), 2);
-  await page.getByRole('button', { name: 'סגור דיבור דו־צדדי' }).click();
-  await open.waitFor();
+  const browserErrors = [];
+  const remember = (kind, message) => { if (browserErrors.length < 20) browserErrors.push({ kind, message }); };
+  page.on('pageerror', error => remember('pageerror', error.message));
+  page.on('console', message => { if (['warning', 'error'].includes(message.type())) remember(message.type(), message.text()); });
+  page.on('requestfailed', request => remember('requestfailed', `${new URL(request.url()).pathname}: ${request.failure()?.errorText}`));
+  try {
+    await page.goto('http://127.0.0.1:' + port);
+    await Promise.all([
+      page.waitForResponse(response => response.url().endsWith('/talk') && response.request().method() === 'POST' &&
+        response.request().postDataJSON().action === 'frames' && response.ok()),
+      page.getByRole('button', { name: 'דיבור', exact: true }).click(),
+    ]);
+    await page.getByText('השיחה פתוחה', { exact: true }).waitFor();
+    assert.ok(commands.some(item => item.action === 'frames' && item.packets.length >= 4 && item.packets.every(packet => Buffer.from(packet, 'base64').length > 0)));
+    await page.getByRole('button', { name: 'סגור דיבור דו־צדדי' }).click();
+    await page.getByRole('button', { name: 'נסה שוב לסגור את הדיבור' }).click();
+    const open = page.getByRole('button', { name: 'פתח דיבור דו־צדדי' });
+    await open.waitFor();
+    const stops = commands.filter(item => item.action === 'stop');
+    assert.equal(stops.length, 2);
+    assert.deepEqual(stops[0], stops[1]);
+    assert.equal(await page.evaluate(() => window.microphoneRequests), 1);
+    await open.click();
+    await page.getByText('השיחה פתוחה', { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.microphoneRequests), 2);
+    await page.getByRole('button', { name: 'סגור דיבור דו־צדדי' }).click();
+    await open.waitFor();
+  } catch (error) {
+    // Never log packet bytes or leases. Preserve the failed assertion and expose
+    // which stage of the actual browser pipeline was reached before it failed.
+    const diagnostics = await page.evaluate(() => window.talkFixtureDiagnostics?.()).catch(() => undefined);
+    t.diagnostic(JSON.stringify({ diagnostics, browserErrors,
+      commands: commands.map(item => ({ action: item.action, packetCount: item.packets?.length })) }));
+    throw error;
+  }
 });
 
 const deviceId = 'a'.repeat(24);

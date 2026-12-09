@@ -6,6 +6,11 @@ Dreame Rust, camera React, multi-node coordination, or remote access.
 
 ## Findings and decisions
 
+The profile-edit cancellation decision below was superseded by the CI fix in
+[ci-regression-6967e0b.md](ci-regression-6967e0b.md). The documented local
+Lighting contract freezes the action at claim time; the other safety guards
+remain in place.
+
 - A schedule claim was guarded only by an upper wall-clock bound. A backward
   correction could permit a future occurrence to be dispatched early. The
   dispatch guard now requires the occurrence's wall-clock window and an

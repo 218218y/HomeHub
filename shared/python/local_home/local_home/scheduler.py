@@ -1,4 +1,5 @@
 import asyncio
+from copy import deepcopy
 from itertools import combinations
 from datetime import UTC, datetime, timedelta
 from time import monotonic, time
@@ -160,7 +161,11 @@ class Scheduler:
                                    "device": device, "time": stamp, "status": status, "action": action}
                         self.store.record(receipt_id, receipt)
                         if status == "sending":
-                            due.setdefault(device, []).append((receipt, item["revision"]))
+                            # Resolve and freeze the action at claim time, inside the
+                            # same transaction as its receipt and schedule cursor.
+                            # Profile edits apply to the next claimed occurrence.
+                            due.setdefault(device, []).append((receipt, item["revision"],
+                                                               deepcopy(self.resolve_action(action))))
                 if cursor != item["cursor"]:
                     self.store.put("schedules", identity, {**item, "cursor": cursor,
                                    "skip": skip if skip is not None and skip > cursor else None})
@@ -168,24 +173,22 @@ class Scheduler:
         # Publish supersession only after the durable cursor and receipts commit.
         self.latest.update(latest)
         for device, commands in due.items():
-            stamp = max(receipt["time"] for receipt, _ in commands)
+            stamp = max(receipt["time"] for receipt, _, _ in commands)
             generation = self.controller.generations.get(device, 0)
-            prepared = [(receipt, revision, self.resolve_action(receipt["action"])) for receipt, revision in commands]
             deadline = sampled_at + max(0.0, stamp + RETRY_WINDOW - now)
-            task = asyncio.create_task(self.execute(device, stamp, generation, prepared, deadline))
+            task = asyncio.create_task(self.execute(device, stamp, generation, commands, deadline))
             self.active.add(task)
             task.add_done_callback(self.finished)
         if changed:
             self.controller.changed()
 
     async def execute(self, device, stamp, generation, commands, deadline):
-        def eligible(receipt, revision, action):
+        def eligible(receipt, revision):
             current = self.store.get("schedules", receipt["schedule"])
             now = time()
             return bool(current and current["enabled"] and current["revision"] == revision
                         and receipt["time"] <= now < receipt["time"] + RETRY_WINDOW
-                        and monotonic() < deadline
-                        and self.resolve_action(receipt["action"]) == action)
+                        and monotonic() < deadline)
 
         def superseded():
             return (self.latest.get(device) != stamp or self.controller.generations.get(device, 0) != generation
@@ -195,7 +198,7 @@ class Scheduler:
             selected = []
             for receipt, revision, action in commands:
                 identity = receipt["id"]
-                if not eligible(receipt, revision, action):
+                if not eligible(receipt, revision):
                     results.setdefault(identity, "canceled")
                 elif superseded() or receipt["time"] < stamp:
                     results[identity] = "superseded"
@@ -218,7 +221,7 @@ class Scheduler:
                     break
 
                 def guard():
-                    return not superseded() and all(eligible(r, rev, fields) for r, rev, fields in relevant)
+                    return not superseded() and all(eligible(r, rev) for r, rev, _ in relevant)
 
                 action = {}
                 for _, _, fields in relevant:

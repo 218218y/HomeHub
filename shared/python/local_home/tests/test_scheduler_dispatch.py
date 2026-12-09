@@ -64,12 +64,46 @@ class SchedulerDispatchTests(unittest.IsolatedAsyncioTestCase):
         self.controller.command.assert_not_awaited()
         self.assertEqual(self.statuses(), {'a': 'canceled'})
 
-    async def test_profile_change_while_waiting_invalidates_claim(self):
+    async def test_profile_change_preserves_claimed_fields_and_applies_to_next_occurrence(self):
         fields = {'power': 0}
         self.engine.resolve_action = lambda _: dict(fields)
         self.add(action={'profile': 'id'})
         async def command(device, action, guard, report):
             fields['power'] = 1
+            self.assertTrue(guard())
+            self.assertEqual(action, {'power': 0})
+            return 'verified'
+        self.controller.command.side_effect = command
+        self.engine.tick(self.wall)
+        await self.drain()
+        self.controller.command.assert_awaited_once()
+        self.assertEqual(self.statuses(), {'a': 'verified'})
+
+        self.wall += 60
+        self.add('b', action={'profile': 'id'})
+        self.controller.command.side_effect = None
+        self.engine.tick(self.wall)
+        await self.drain()
+        self.assertEqual(self.controller.command.await_args.args, ('device', {'power': 1}))
+        self.assertEqual(self.statuses(), {'a': 'verified', 'b': 'verified'})
+
+    async def test_claim_owns_a_copy_of_resolved_fields(self):
+        fields = {'power': 0}
+        self.engine.resolve_action = lambda _: fields
+        self.add(action={'profile': 'id'})
+        self.engine.tick(self.wall)
+        fields['power'] = 1
+        await self.drain()
+        self.assertEqual(self.controller.command.await_args.args, ('device', {'power': 0}))
+        self.assertEqual(self.statuses(), {'a': 'verified'})
+
+    async def test_schedule_revision_change_still_invalidates_claim(self):
+        self.add(action={'profile': 'id'})
+        self.engine.resolve_action = lambda _: {'power': 0}
+        async def command(device, action, guard, report):
+            with self.store.transaction():
+                item = self.store.get('schedules', 'a')
+                self.store.put('schedules', 'a', {**item, 'revision': '2'})
             self.assertFalse(guard())
             return 'canceled'
         self.controller.command.side_effect = command
@@ -77,6 +111,22 @@ class SchedulerDispatchTests(unittest.IsolatedAsyncioTestCase):
         await self.drain()
         self.controller.command.assert_awaited_once()
         self.assertEqual(self.statuses(), {'a': 'canceled'})
+
+    async def test_action_resolution_failure_rolls_back_claim_and_cursor(self):
+        stamp = self.add(action={'profile': 'id'})
+        def fail(_):
+            raise RuntimeError('profile read failed')
+        self.engine.resolve_action = fail
+        with self.assertRaisesRegex(RuntimeError, 'profile read failed'):
+            self.engine.tick(self.wall)
+        self.assertEqual(self.statuses(), {})
+        self.assertEqual(self.engine.latest, {})
+        self.assertEqual(self.engine.active, set())
+        self.assertLess(self.store.get('schedules', 'a')['cursor'], stamp)
+        self.engine.resolve_action = lambda _: {'power': 0}
+        self.engine.tick(self.wall)
+        await self.drain()
+        self.assertEqual(self.statuses(), {'a': 'verified'})
 
     async def test_rollback_does_not_publish_uncommitted_supersession(self):
         stamp = self.add()
