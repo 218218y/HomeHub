@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
 import { setImmediate } from 'node:timers/promises';
 import test from 'node:test';
+import { DeviceError } from '../device-protocol.mts';
 import { createSharedLive } from '../shared-live.mjs';
 
 function packet(stdout, kind, id, text) {
@@ -85,4 +86,22 @@ test('shared playback attaches each lens, fences reattachments and drains the wo
   c.abort();
   await Promise.all([resumed, second, group.closed]);
   assert.equal(closes, 1);
+});
+
+
+test('shared authentication failure reaches both lenses and the physical release observer', async () => {
+  const worker = { stdin: new PassThrough(), stdout: new PassThrough() };
+  const ended = Promise.withResolvers();
+  worker.stopCameraTool = () => worker.stdin.end();
+  const errors = [];
+  const group = createSharedLive(async () => ({ worker, done: ended.promise }), error => errors.push(error));
+  const signal = new AbortController().signal;
+  const first = group.watch({ lens: '0' }, 'motor', signal, () => {});
+  const second = group.watch({ lens: '1' }, 'fixed', signal, () => {});
+  const rejection = Promise.all([assert.rejects(first, /deviceAuthentication/), assert.rejects(second, /deviceAuthentication/)]);
+  const failure = new DeviceError('deviceAuthentication');
+  ended.resolve(failure);
+  worker.stdout.end();
+  await Promise.all([rejection, group.closed]);
+  assert.deepEqual(errors, [failure]);
 });

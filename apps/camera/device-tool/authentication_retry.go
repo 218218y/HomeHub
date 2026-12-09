@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
+	"strings"
 )
 
 var errFreshCameraCredentials = errors.New("fresh camera credentials unavailable")
@@ -21,4 +23,33 @@ func openWithFreshAuthentication[T any](ctx context.Context, rejected error, ope
 		return value, err
 	}
 	return open(true)
+}
+
+// Do not dial a physical camera unless the authenticated Xiaomi account has
+// supplied complete, well-formed MISS proof for that specific request.
+func validCameraProof(devicePublic, clientPublic, clientPrivate, sign string) bool {
+	if strings.TrimSpace(sign) == "" {
+		return false
+	}
+	for _, key := range []string{devicePublic, clientPublic, clientPrivate} {
+		if len(key) != 64 {
+			return false
+		}
+		raw, err := hex.DecodeString(key)
+		if err != nil {
+			return false
+		}
+		var nonzero byte
+		for _, b := range raw {
+			nonzero |= b
+		}
+		if nonzero == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func matchesCloudAccount(expected, actual string) bool {
+	return expected != "" && expected == actual
 }

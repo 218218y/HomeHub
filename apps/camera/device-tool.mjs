@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { createReadStream } from 'node:fs';
 import { open, readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { DeviceError, errorStatuses, workerErrors } from './device-protocol.mts';
+import { DeviceError, errorStatuses, workerCleanupMs, workerErrors } from './device-protocol.mts';
 
 export const executable = fileURLToPath(new URL('./local/camera-device.exe', import.meta.url));
 export const config = process.env.CAMERA_GO2RTC_CONFIG || 'C:/go2rtc_win64/go2rtc.yaml';
@@ -52,7 +52,6 @@ const operationTimeouts = { inventory: 4000, locate: 15000, step: 10000, catalog
   cameraPower: 20000, cameraEvents: 14000, cameraEventImage: 14000,
   xiaomiStatus: 4000, xiaomiDiscovery: 30000, xiaomiImport: 30000, xiaomiRefresh: 30000, xiaomiEnrollment: 120000,
   xiaomiLogout: 5000 };
-const cleanupTimeout = 1700;
 
 export async function startTool(target, operation, extra, abort) {
   const timeoutMs = operationTimeouts[operation];
@@ -90,7 +89,7 @@ export async function startTool(target, operation, extra, abort) {
     if (stopping || worker.exitCode !== null || worker.signalCode !== null) return;
     stopping = true;
     worker.stdin.end();
-    stopTimer = setTimeout(() => worker.kill(), cleanupTimeout).unref();
+    stopTimer = setTimeout(() => worker.kill(), workerCleanupMs).unref();
   };
   const done = new Promise(resolve => {
     let problem = '';

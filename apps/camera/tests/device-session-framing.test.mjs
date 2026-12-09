@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { workerCleanupMs, nativeReleaseMs } from '../device-protocol.mts';
 import { connectDeviceSession } from '../device-session.mjs';
 
 function packet(kind, id, data) {
@@ -49,4 +51,33 @@ test('worker pipe awaits consumer backpressure before delivering the next packet
   gate.resolve();
   await drained;
   assert.deepEqual(got, ['F','X']);
+});
+
+
+test('native shutdown allows all graceful close phases and still kills a stuck worker', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  function fixture() {
+    const worker = new EventEmitter();
+    worker.stdout = [];
+    worker.ended = 0;
+    worker.killed = 0;
+    worker.stdin = { end() { worker.ended++; } };
+    worker.kill = () => worker.killed++;
+    return worker;
+  }
+  assert.ok(workerCleanupMs > 350 + 450 + 1000);
+  assert.ok(nativeReleaseMs > workerCleanupMs);
+  const normal = fixture();
+  const pipe = connectDeviceSession(normal, () => {});
+  pipe.stop();
+  assert.equal(normal.ended, 1);
+  t.mock.timers.tick(1800);
+  assert.equal(normal.killed, 0);
+  normal.emit('close');
+  t.mock.timers.tick(workerCleanupMs);
+  assert.equal(normal.killed, 0);
+  const stuck = fixture();
+  connectDeviceSession(stuck, () => {}).stop();
+  t.mock.timers.tick(workerCleanupMs);
+  assert.equal(stuck.killed, 1);
 });

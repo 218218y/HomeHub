@@ -1,4 +1,4 @@
-import { DeviceError, errorStatuses, workerErrors } from './device-protocol.mts';
+import { DeviceError, errorStatuses, workerCleanupMs, workerErrors } from './device-protocol.mts';
 
 const maxPacket = 4 * 1024 * 1024;
 
@@ -51,7 +51,7 @@ export function connectDeviceSession(worker, receive) {
     },
     stop: worker.stopCameraTool ?? (() => {
       worker.stdin.end();
-      const deadline = setTimeout(() => worker.kill(), 1700).unref();
+      const deadline = setTimeout(() => worker.kill(), workerCleanupMs).unref();
       worker.once('close', () => clearTimeout(deadline));
     }),
   };

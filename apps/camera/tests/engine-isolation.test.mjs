@@ -65,14 +65,14 @@ test('native catalog and device operations survive a stopped engine and refuse a
     };
     registerHooks({ load(url, context, next) {
       if (url.endsWith('/device-inventory.mjs')) return { format: 'module', shortCircuit: true, source:
-        'const sources = new Map(Object.entries(' + JSON.stringify(inventory) + '));' +
-        'export const cameraInventory = async () => ({ sources, executable: true, revision: "fixture-revision" });' +
+        'import { existsSync } from "node:fs"; const sources = new Map(Object.entries(' + JSON.stringify(inventory) + '));' +
+        'export const cameraInventory = async () => ({ sources, executable: true, revision: existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'new-revision')))} + ') ? "new-revision" : "fixture-revision" });' +
         'export const configuredCameras = async () => sources;' };
       if (url.endsWith('/device-tool.mjs')) return { format: 'module', shortCircuit: true, source:
-        'import { DeviceError } from "./device-protocol.mts";' +
+        'import { DeviceError } from "./device-protocol.mts"; import { existsSync } from "node:fs";' +
         'export const verifyBuild = async () => ({ verified: true, build: null });' +
         'export const activeWorkers = () => 0, stopWorkers = async () => {};' +
-        'export const startTool = async () => { throw new DeviceError("profileSignIn"); };' +
+        'export const startTool = async () => { throw new DeviceError(existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'reject-auth')))} + ') ? "profileSignIn" : "cameraUnavailable"); };' +
         'let on = true;' +
         'export const runTool = async (target, operation, extra) => {' +
         'if (operation === "cameraPower") { if (extra.powerLab.on !== undefined) on = extra.powerLab.on; return Buffer.from(JSON.stringify({ on })); }' +
@@ -156,7 +156,7 @@ test('native catalog and device operations survive a stopped engine and refuse a
   assert.equal(online.cameras[1].features?.liveRecording, undefined);
   assert.equal(online.cameras[1].features?.archiveRecording, undefined);
   assert.doesNotMatch(JSON.stringify(online), /192\.168|private-identity|private-source/);
-  assert.match(await directResponse(origin, native.id), /profileSignIn/);
+  assert.match(await directResponse(origin, native.id), /cameraUnavailable/);
   assert.deepEqual(await json('/api/xiaomi-account'), { accounts: 0 });
   const preview = origin + '/api/xiaomi-account/preview';
   const headers = { Origin: origin, 'X-Camera-Action': 'xiaomi-account' };
@@ -183,7 +183,7 @@ test('native catalog and device operations survive a stopped engine and refuse a
   assert.deepEqual(await (await reserve({ tab, owner: view })).json(), { ticket });
   assert.equal((await reserve({ tab: view, owner: tab })).status, 409);
   assert.match(await directResponse(origin, native.id), /cameraInUse/);
-  assert.match(await directResponse(origin, native.id, ticket), /profileSignIn/);
+  assert.match(await directResponse(origin, native.id, ticket), /cameraUnavailable/);
   assert.match(await directResponse(origin, native.id, ticket), /cameraInUse/);
   for (let cycle = 0; cycle < 50; cycle++) {
     const proposed = await reserve({ tab, owner: view });
@@ -194,7 +194,7 @@ test('native catalog and device operations survive a stopped engine and refuse a
       assert.equal((await reserve({ tab, owner: view, release: current })).status, 200);
       assert.match(await directResponse(origin, native.id, current), /cameraInUse/);
     } else {
-      assert.match(await directResponse(origin, native.id, current), /profileSignIn/);
+      assert.match(await directResponse(origin, native.id, current), /cameraUnavailable/);
     }
   }
   assert.equal((await json('/health')).device.controlReservations, 0);
@@ -279,10 +279,23 @@ test('native catalog and device operations survive a stopped engine and refuse a
   assert.equal(health.ready, true);
   assert.equal(health.status, 'degraded');
   assert.deepEqual((await json('/api/device-capabilities')).devices, [{ ...native.features, poweredOff: false }]);
+  await writeFile(join(data, 'reject-auth'), '');
   assert.match(await directResponse(origin, native.id), /profileSignIn/);
+  assert.match(await directResponse(origin, native.id), /profileSignIn/, 'explicit live retry remains permitted');
+  const authHealth = await json('/health');
+  assert.deepEqual(authHealth.device.recentErrors.at(-1), { code: 'profileSignIn',
+    at: authHealth.device.recentErrors.at(-1).at, operation: 'live', camera: native.id, model: 'isa.camera.hlc7', lens: '0' });
 
   malformed = false;
   await listen(engine, enginePort);
   online.cameras[0].features.poweredOff = false;
   assert.deepEqual(await json('/api/cameras'), online);
+  await writeFile(join(data, 'new-revision'), '');
+  const suppressed = await warm();
+  assert.equal(suppressed.status, 'deferred');
+  assert.equal(suppressed.checkedAt, null);
+  assert.ok(suppressed.retryInMs > 100000 && suppressed.retryInMs <= 120000, 'an auth rejection must suppress a fresh background open');
+  const manual = await fetch(origin + '/api/devices/' + native.id + '/archive?date=2023-11-14');
+  assert.equal(manual.status, 200, 'a foreground catalogue request must still be allowed');
+  assert.equal((await warm()).status, 'fresh');
 });

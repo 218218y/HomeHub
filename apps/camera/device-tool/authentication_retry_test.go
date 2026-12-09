@@ -55,3 +55,22 @@ func TestFreshAuthenticationRetryRespectsCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCloudProofIsRequiredBeforeDial(t *testing.T) {
+	key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	if !validCameraProof(key, key, key, "cloud-signature") {
+		t.Fatal("complete proof rejected")
+	}
+	for _, tt := range [][4]string{
+		{key, key, key, ""}, {key, key, key, "  "}, {key[:62], key, key, "sig"},
+		{key, "xx" + key[2:], key, "sig"}, {key, key, key[:63], "sig"},
+		{"0000000000000000000000000000000000000000000000000000000000000000", key, key, "sig"},
+	} {
+		if validCameraProof(tt[0], tt[1], tt[2], tt[3]) {
+			t.Fatal("incomplete proof accepted")
+		}
+	}
+	if !matchesCloudAccount("123", "123") || matchesCloudAccount("123", "456") || matchesCloudAccount("", "") {
+		t.Fatal("account binding failed")
+	}
+}

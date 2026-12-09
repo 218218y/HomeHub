@@ -52,11 +52,12 @@ export function createSharedLive(open, empty) {
     } catch (error) {
       failure = error;
     } finally {
+      const unexpected = !controller.signal.aborted ? failure : undefined;
       stopped = failure ?? new DeviceError('cameraUnavailable');
       stop();
       for (const watcher of watchers.values()) watcher.finish(stopped);
       for (const request of requests.values()) request.finish(stopped);
-      empty();
+      empty(unexpected);
     }
   })();
 

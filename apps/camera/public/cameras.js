@@ -1,5 +1,5 @@
 import { createMsePlayer, observeLiveFrames } from './mse-player.js';
-import { exclusiveLens, liveEngine, liveSound, nativeBusy, recoverNative, savedDualView, savedLiveEngine, savedStreamPolicy, suspendLive } from './live-policy.js';
+import { canAutoLocate, exclusiveLens, groupLocationInProgress, liveEngine, liveSound, nativeBusy, recoverNative, savedDualView, savedLiveEngine, savedStreamPolicy, suspendLive } from './live-policy.js';
 import { attachZoom } from './video-zoom.js';
 import { bindPlaybackActivity, bindLiveQuality } from './playback-controls.js';
 import { createLiveQualityPreference, bindDefaultLiveQuality, liveQualityKey } from './live-quality-preference.js';
@@ -471,6 +471,7 @@ function canStartPlayback(camera) {
   if (power?.busy || power?.on === false || power?.on === null ||
       !power && (camera.features?.poweredOff || camera.features?.powerPending)) return false;
   return camera.wanted && !camera.recoveryBlocked && !camera.retryTimer && !camera.locating &&
+    !groupLocationInProgress(camera, [...devices.values()]) &&
     !isArchived(camera) && !isSuspended(camera) && !alternateLens(camera) && pageActive &&
     isPlaybackContextActive(camera) && engineChoice(camera).available;
 }
@@ -651,7 +652,8 @@ function recoverPlayback(camera, player, failure) {
     return;
   }
   const checkNetwork = failure === 'transport';
-  const canLocate = checkNetwork && !mount && Date.now() >= (camera.nextLocateAt ?? 0) && canStartPlayback(camera);
+  const canLocate = checkNetwork && !mount && Date.now() >= (camera.nextLocateAt ?? 0) && canStartPlayback(camera) &&
+    canAutoLocate(camera, [...devices.values()]);
   if (camera.native) {
     const retries = camera.nativeRetries ?? 0;
     const action = recoverNative(failure, retries);
@@ -1917,7 +1919,7 @@ async function warmCatalogue() {
     if (response.ok && ['refreshed', 'fresh', 'deferred'].includes(result.status) && Number.isFinite(result.retryInMs)) {
       retry = Math.min(300000, Math.max(1000, result.retryInMs));
       cacheChanged = result.status !== 'deferred';
-    } else if (viaLive && result.error === 'unsupported' && camera.player === player) {
+    } else if (viaLive && ['unsupported', 'sessionExpired'].includes(result.error) && camera.player === player) {
       camera.catalogUnsupportedPlayer = player;
     }
   } catch { /* The catalogue panel keeps its saved data and manual refresh. */ }

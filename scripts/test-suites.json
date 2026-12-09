@@ -37,7 +37,11 @@
     "apps/camera/tests/archive-session.test.mjs": ["direct playback accepts framed seek and speed and rejects unsupported parameter combinations", "a queued archive command refuses a replacement session even when the owner matches", "one-shot playback holds the command until the device acknowledges cancellation"],
     "apps/camera/tests/camera-addresses.test.mjs": ["both lenses are validated before a change and restored when a producer update fails"],
     "apps/camera/tests/live-network.test.mjs": ["checks for both lenses share one probe and recover when the Windows profile changes"],
-    "apps/camera/tests/quality-decode.test.mjs": ["real FFmpeg decodes synthetic HEVC and rejects invalid input"]
+    "apps/camera/tests/quality-decode.test.mjs": ["real FFmpeg decodes synthetic HEVC and rejects invalid input"],
+    "apps/camera/tests/connection-recovery.test.mjs": ["background authentication cooldown covers both lenses but not other cameras or accounts", "background cooldown is bounded and does not treat an ordinary catalogue error as authentication", "automatic address discovery never competes with an active or opening sibling and fences starts during recovery"],
+    "apps/camera/tests/device-session-framing.test.mjs": ["native shutdown allows all graceful close phases and still kills a stuck worker"],
+    "apps/camera/tests/shared-live.test.mjs": ["shared authentication failure reaches both lenses and the physical release observer"],
+    "apps/camera/tests/engine-isolation.test.mjs": ["native catalog and device operations survive a stopped engine and refuse an unverified handoff"]
   },
   "lifecycle": {
     "tests/registered-component.test.mjs": ["a registered synthetic component installs, updates, backs up, rolls back and restores"],

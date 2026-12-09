@@ -7,6 +7,12 @@ export const errorStatuses: Partial<Record<string, number>> = {
   invalidRequest: 400, cameraBusy: 409, clipMissing: 404, sessionExpired: 410, timedOut: 504, clipTooLarge: 413,
   initialFrameTimeout: 504, cameraCancelled: 499, unverifiedBuild: 503,
 };
+// The native bridge may need 350 ms to stop talk, 450 ms to stop media,
+// and 1 s to notify/close CS2. Allow that bounded cleanup before killing it.
+// Keep the physical lease until the child really exits.
+export const workerCleanupMs = 2400;
+export const nativeReleaseMs = workerCleanupMs + 400;
+
 export const mediaQueueLimit = 16 * 1024 * 1024;
 
 export class DeviceError extends Error {

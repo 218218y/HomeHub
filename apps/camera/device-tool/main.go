@@ -409,12 +409,19 @@ func main() {
 	if !found {
 		stop("profileUnavailable")
 	}
+	restoreCall, cancelRestore := context.WithTimeout(opening, 6*time.Second)
+	account, err := cloud.NewRegistry().RestoreContext(restoreCall, profile.user, profile.region, profile.token)
+	cancelRestore()
+	if err != nil {
+		stop(openingIssue(opening, err, "profileSignIn"))
+	}
+	if account == nil || !matchesCloudAccount(profile.user, account.UserID) {
+		stop("profileSignIn")
+	}
+	// Restore and proof negotiation are distinct cloud operations. Each gets
+	// its own bounded budget, still within the original opening deadline.
 	cloudCall, cancelCloud := context.WithTimeout(opening, 6*time.Second)
 	defer cancelCloud()
-	account, err := cloud.NewRegistry().RestoreContext(cloudCall, profile.user, profile.region, profile.token)
-	if err != nil {
-		stop(openingIssue(opening, nil, "profileSignIn"))
-	}
 	if req.Operation == "powerLab" || req.Operation == "cameraPower" {
 		cancelCloud()
 		report, err := runPowerLab(opening, account, req.DID, *req.PowerLab)
@@ -451,10 +458,13 @@ func main() {
 	keys, err := account.MissVendorContext(cloudCall, req.DID)
 	cancelCloud()
 	if err != nil {
-		stop(openingIssue(opening, nil, "profileUnavailable"))
+		stop(openingIssue(opening, err, "profileUnavailable"))
 	}
 	if keys.Vendor != "cs2" {
 		stop("unsupported")
+	}
+	if !validCameraProof(keys.DevicePublic, keys.ClientPublic, keys.ClientPrivate, keys.Sign) {
+		stop("profileUnavailable")
 	}
 	base := miss.Config{
 		Host: ip.String(), Model: req.Model,
@@ -468,7 +478,8 @@ func main() {
 		call, cancel := context.WithTimeout(opening, 6*time.Second)
 		defer cancel()
 		fresh, err := account.MissVendorContext(call, req.DID)
-		if err != nil || fresh.Vendor != "cs2" {
+		if err != nil || fresh.Vendor != "cs2" ||
+			!validCameraProof(fresh.DevicePublic, fresh.ClientPublic, fresh.ClientPrivate, fresh.Sign) {
 			return miss.Config{}, errFreshCameraCredentials
 		}
 		next := base

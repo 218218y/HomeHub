@@ -57,3 +57,17 @@ export function liveSound(camera, talking) {
   return !camera.archivePaused && !camera.audioBlocked &&
     (talking === undefined ? camera.soundEnabled : talking === camera.id);
 }
+
+// An automatic address probe requires exclusive access to the whole camera.
+// A second lens may be opening even without a player. When both lenses
+// are disconnected, one may locate while the other waits for it to finish.
+export function canAutoLocate(camera, peers) {
+  const group = camera.features?.group;
+  return !group || !peers.some(other => other !== camera && other.features?.group === group &&
+    (other.player || other.mounting || other.locating));
+}
+
+export function groupLocationInProgress(camera, peers) {
+  const group = camera.features?.group;
+  return Boolean(group && peers.some(other => other !== camera && other.features?.group === group && other.locating));
+}

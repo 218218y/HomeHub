@@ -53,7 +53,8 @@ func locateCamera(ctx, cloudCall context.Context, account *cloud.Account, req re
 	}
 	if host != known {
 		keys, err := account.MissVendorContext(cloudCall, req.DID)
-		if err != nil || keys.Vendor != "cs2" {
+		if err != nil || keys.Vendor != "cs2" ||
+			!validCameraProof(keys.DevicePublic, keys.ClientPublic, keys.ClientPrivate, keys.Sign) {
 			stop(openingIssue(ctx, nil, "addressLookupFailed"))
 		}
 		// An account listing can be stale. Require a decodable video keyframe
