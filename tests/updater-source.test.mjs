@@ -329,13 +329,19 @@ test('changed updates compare committed source with each installed build', {
   assert.deepEqual(await affected('-Since', current), ['platform', 'hub', 'camera']);
   await fs.unlink(join(root, 'shared', 'node', 'camera-persistence.mts'));
   await file(join(root, 'shared', 'ui', 'react', 'device-ui.tsx'), 'export {};');
-  assert.deepEqual(await affected('-Since', current), ['hub', 'camera', 'lighting', 'switcher', 'aircare']);
+  assert.deepEqual(await affected('-Since', current), ['platform', 'hub', 'camera', 'lighting', 'switcher', 'aircare']);
   await fs.unlink(join(root, 'shared', 'ui', 'react', 'device-ui.tsx'));
   await file(join(root, 'shared', 'ui', 'react', 'device-client.ts'), 'export {};');
-  assert.deepEqual(await affected('-Since', current), ['hub', 'camera', 'dreame', 'climate', 'lighting', 'switcher', 'aircare']);
+  assert.deepEqual(await affected('-Since', current), ['platform', 'hub', 'camera', 'dreame', 'climate', 'lighting', 'switcher', 'aircare']);
   await fs.unlink(join(root, 'shared', 'ui', 'react', 'device-client.ts'));
   await file(join(root, 'scripts', 'build-device-web.mjs'), 'export {};');
   assert.deepEqual(await affected('-Since', current), ['camera', 'lighting', 'switcher', 'aircare']);
+  await fs.unlink(join(root, 'scripts', 'build-device-web.mjs'));
+  // Platform embeds the Gateway dashboard and its shared UI dependencies.
+  const gatewayFrontend = join(root, 'hub', 'frontend', 'gateway-home.tsx');
+  await file(gatewayFrontend, 'export {};');
+  assert.deepEqual(await affected('-Since', current), ['platform', 'hub']);
+  await fs.unlink(gatewayFrontend);
   const configPath = join(root, 'config', 'apps.json');
   const registry = JSON.parse(await fs.readFile(configPath, 'utf8'));
   registry.apps['fixture-device'] = { ...registry.apps.lighting };

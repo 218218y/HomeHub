@@ -234,40 +234,80 @@ uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   assert.equal(await page.locator('.gauge strong').innerText(), '22');
   assert.equal(await page.getByRole('button', { name: 'שינה', exact: true }).count(), 0);
-  await firstPurifier.click();
-  await page.getByRole('heading', { name: 'מטהר ראשון' }).waitFor();
-  assert.equal(await page.locator('.gauge strong').innerText(), '8');
-  assert.equal(await firstPurifier.getAttribute('aria-pressed'), 'true');
-  assert.equal(await secondPurifier.getAttribute('aria-pressed'), 'false');
+  // Hold the newly selected device's overview to exercise the intentional
+  // refresh state, rather than hoping to observe a single React render.
+  const overviewUrl = base + '/api/devices?viewing=386af412';
+  const overviewGate = Promise.withResolvers();
+  await page.route(overviewUrl, async route => {
+    await overviewGate.promise;
+    await route.continue();
+  });
+  const disconnectNotice = page.locator('.operation-toast[data-kind=warning]').filter({ hasText: 'החיבור נותק · מידע ישן' });
+  try {
+    await Promise.all([page.waitForRequest(overviewUrl), firstPurifier.click()]);
+    await page.getByRole('heading', { name: 'מטהר ראשון' }).waitFor();
+    await page.locator('.badge').filter({ hasText: 'מרענן נתונים…' }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'מועדף', exact: true }).isDisabled(), true);
+    assert.equal(await disconnectNotice.count(), 0);
+    assert.equal(await page.locator('.gauge strong').innerText(), '8');
+    assert.equal(await firstPurifier.getAttribute('aria-pressed'), 'true');
+    assert.equal(await secondPurifier.getAttribute('aria-pressed'), 'false');
+  } finally {
+    overviewGate.resolve();
+    await page.unroute(overviewUrl);
+  }
+  await page.locator('.badge.online').waitFor();
+  assert.equal(await disconnectNotice.count(), 0);
 
   // A pending operation must not add a row above the dashboard, and switching
   // devices must not misattribute its eventual unverified outcome.
   const dashboard = page.locator('.dashboard');
   const beforeToast = await dashboard.evaluate(element => element.getBoundingClientRect().top + scrollY);
-  const toast = page.locator('.operation-toast');
+  const toast = (kind, message) => page.locator(`.operation-toast[data-kind=${kind}]`).filter({ hasText: message });
+  const pending = toast('pending', 'מבצע פעולה וממתין לאימות מהמטהר…');
+  const uncertain = toast('warning', 'התוצאה לא אומתה. קראו שוב את מצב המטהר.');
   const held = Promise.withResolvers();
   const commandUrl = '**/api/devices/386af412/command';
   await page.route(commandUrl, async route => {
     await held.promise;
     await route.fulfill({ json: { outcome: { state: 'uncertain', code: 'unverified', retryable: false } } });
   });
-  await page.getByRole('button', { name: 'מועדף', exact: true }).click();
-  await toast.getByText('מבצע פעולה וממתין לאימות מהמטהר…').waitFor();
-  assert.equal(await toast.getAttribute('data-kind'), 'pending');
-  assert.equal(await toast.getByRole('button').count(), 0);
-  assert.ok(Math.abs(await dashboard.evaluate(element => element.getBoundingClientRect().top + scrollY) - beforeToast) < 1);
-  const toastBox = await page.locator('.operation-toast-slot').boundingBox();
-  assert.ok(toastBox.x >= 0 && toastBox.x <= 20 && Math.abs(850 - toastBox.y - toastBox.height - 16) < 2);
-  assert.equal(await page.locator('main').getByText('מבצע פעולה וממתין לאימות מהמטהר…').count(), 0);
-  await secondPurifier.click();
-  await page.getByRole('heading', { name: 'מטהר שני', exact: true }).waitFor();
-  held.resolve();
-  await toast.getByText('התוצאה לא אומתה. קראו שוב את מצב המטהר.').waitFor();
-  assert.equal(await toast.getAttribute('data-kind'), 'warning');
-  assert.equal(await toast.locator('.toast-source').innerText(), 'מטהר ראשון');
-  await toast.getByRole('button', { name: 'אישור', exact: true }).click();
-  await toast.waitFor({ state: 'hidden' });
-  await page.unroute(commandUrl);
+  try {
+    await page.getByRole('button', { name: 'מועדף', exact: true }).click();
+    await pending.waitFor();
+    assert.equal(await pending.getAttribute('data-kind'), 'pending');
+    assert.equal(await pending.getByRole('button').count(), 0);
+    assert.ok(Math.abs(await dashboard.evaluate(element => element.getBoundingClientRect().top + scrollY) - beforeToast) < 1);
+    const toastBox = await page.locator('.operation-toast-slot').boundingBox();
+    assert.ok(toastBox.x >= 0 && toastBox.x <= 20 && Math.abs(850 - toastBox.y - toastBox.height - 16) < 2);
+    assert.equal(await page.locator('main').getByText('מבצע פעולה וממתין לאימות מהמטהר…').count(), 0);
+    // A real failed read is distinct from an intentional refresh, and its
+    // warning may legitimately coexist with a pending device operation.
+    await page.route(overviewUrl, route => route.fulfill({ status: 503, json: { detail: 'unavailable' } }));
+    try {
+      await disconnectNotice.waitFor();
+      assert.equal(await pending.count(), 1);
+      assert.equal(await page.getByRole('button', { name: 'מועדף', exact: true }).isDisabled(), true);
+    } finally {
+      await page.unroute(overviewUrl);
+    }
+    await secondPurifier.click();
+    await page.getByRole('heading', { name: 'מטהר שני', exact: true }).waitFor();
+    await page.locator('.badge.online').waitFor();
+    held.resolve();
+    await uncertain.waitFor();
+    assert.equal(await uncertain.getAttribute('data-kind'), 'warning');
+    assert.equal(await uncertain.locator('.toast-source').innerText(), 'מטהר ראשון');
+    await pending.waitFor({ state: 'hidden' });
+    await uncertain.getByRole('button', { name: 'אישור', exact: true }).click();
+    await uncertain.waitFor({ state: 'hidden' });
+    // Acknowledging an operation must not discard a separate connection warning.
+    await disconnectNotice.getByRole('button', { name: 'אישור', exact: true }).click();
+    await disconnectNotice.waitFor({ state: 'hidden' });
+  } finally {
+    held.resolve();
+    await page.unroute(commandUrl);
+  }
   await page.route(base + '/home', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<a href="/">מטהר אוויר</a>' }));
   await homeLink.click();
   await page.waitForURL(base + '/home');
@@ -283,9 +323,10 @@ uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
   await page.getByRole('button', { name: 'מצב בהיר' }).click();
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
   await page.getByRole('button', { name: 'רענון מצב' }).click();
-  await page.locator('.operation-toast[data-kind=success]').getByText('מחובר', { exact: true }).waitFor();
+  const refreshed = toast('success', 'מחובר');
+  await refreshed.getByText('מחובר', { exact: true }).waitFor();
   await page.mouse.move(0, 0);
-  await toast.waitFor({ state: 'hidden', timeout: 8000 });
+  await refreshed.waitFor({ state: 'hidden', timeout: 8000 });
   assert.deepEqual(pageErrors, []);
   if (process.env.AIRCARE_PREVIEW_SCREENSHOT) {
     await page.getByRole('button', { name: 'מצב כהה' }).click();

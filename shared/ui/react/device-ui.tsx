@@ -61,7 +61,7 @@ export function useDeviceFeed<T>(connect: Stream, parse: Decoder<T>, silence: nu
 }
 
 export const freshnessLabel = (reading: Reading<unknown>) =>
-  ({ current: 'מחובר', loading: 'מתחבר…', stale: 'החיבור נותק · מידע ישן', unavailable: 'השירות אינו זמין' })[reading.freshness];
+  ({ current: 'מחובר', loading: 'מתחבר…', refreshing: 'מרענן נתונים…', stale: 'החיבור נותק · מידע ישן', unavailable: 'השירות אינו זמין' })[reading.freshness];
 
 export function useOperation() {
   const [busy, setBusy] = useState(false);

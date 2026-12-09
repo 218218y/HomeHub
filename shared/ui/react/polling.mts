@@ -3,14 +3,16 @@
 export type Reading<T> =
   | { freshness: 'loading'; value?: undefined; checkedAt?: undefined }
   | { freshness: 'unavailable'; value?: undefined; checkedAt?: undefined }
-  | { freshness: 'current' | 'stale'; value: T; checkedAt: number };
+  | { freshness: 'current' | 'refreshing' | 'stale'; value: T; checkedAt: number };
 export type Reader<T> = (signal: AbortSignal) => Promise<T>;
 export type PollObservation<T> = { read: Reader<T>; scope: unknown; reading: Reading<T> };
 
 export function readingFor<T>(observation: PollObservation<T> | undefined, read: Reader<T>, scope: unknown): Reading<T> {
   if (!observation || !Object.is(observation.scope, scope)) return { freshness: 'loading' };
   if (observation.read === read) return observation.reading;
-  return observation.reading.checkedAt === undefined ? { freshness: 'loading' } : { ...observation.reading, freshness: 'stale' };
+  // A deliberate change of reader invalidates control authority, but is not
+  // evidence of a network failure. Keep the last display value while refreshing.
+  return observation.reading.checkedAt === undefined ? { freshness: 'loading' } : { ...observation.reading, freshness: 'refreshing' };
 }
 
 export function failedReading<T>(previous: Reading<T>): Reading<T> {

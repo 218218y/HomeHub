@@ -182,7 +182,7 @@ test('gateway shortcut preferences are isolated by application on a single HTTPS
 
 const { parseShortcutPorts, gatewayShortcutPorts, sameShortcutPorts, scopedShortcuts, shortcutAvailable } = await import('../hub/frontend/home-shortcut-source.mts');
 const { subscribeShortcutChanges } = await import('../shared/ui/home-shortcuts.js');
-const { readingFor, startPolling } = await import('../shared/ui/react/polling.mts');
+const { readingFor, failedReading, startPolling } = await import('../shared/ui/react/polling.mts');
 const { setTimeout: delay } = await import('node:timers/promises');
 test('shortcut source scopes permissions and ports before rendering and ignores noncanonical ports', () => {
   const camera={app:'camera',port:38737,id:'cam'}, air={app:'aircare',port:38738,id:'air'};
@@ -213,8 +213,25 @@ test('polling does not expose a previous resource as current when its reader or 
   const read=async()=>1, other=async()=>2, reading={freshness:'current',value:1,checkedAt:10};
   const observation={read,scope:'a',reading};
   assert.equal(readingFor(observation,read,'a'),reading);
-  assert.deepEqual(readingFor(observation,other,'a'),{...reading,freshness:'stale'});
+  assert.deepEqual(readingFor(observation,other,'a'),{...reading,freshness:'refreshing'});
   assert.deepEqual(readingFor(observation,other,'b'),{freshness:'loading'});
+});
+test('polling distinguishes intentional refresh from a failed observation', async () => {
+  const first = async () => 1;
+  const second = async () => { throw new Error('service unavailable'); };
+  const previous = { freshness: 'current', value: 1, checkedAt: 10 };
+  let reading = readingFor({ read: first, scope: 'same', reading: previous }, second, 'same');
+  assert.deepEqual(reading, { ...previous, freshness: 'refreshing' });
+  assert.deepEqual(failedReading(reading), { ...previous, freshness: 'stale' });
+  const published = Promise.withResolvers();
+  const dispose = startPolling(second, 100, 100, update => { reading = update(reading); published.resolve(); });
+  try {
+    await published.promise;
+    assert.deepEqual(reading, { ...previous, freshness: 'stale' });
+    assert.deepEqual(readingFor({ read: second, scope: 'same', reading }, second, 'same'), reading);
+    assert.deepEqual(readingFor({ read: second, scope: 'same', reading }, first, 'other'), { freshness: 'loading' });
+    assert.deepEqual(failedReading({ freshness: 'loading' }), { freshness: 'unavailable' });
+  } finally { dispose(); }
 });
 test('polling marks a timeout stale and never accepts a late result or overlaps the same worker', async () => {
   let reading={freshness:'current',value:1,checkedAt:10}, reads=0, complete, signal;

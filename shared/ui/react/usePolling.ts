@@ -12,6 +12,7 @@ export function usePolling<T>(read: Reader<T>, interval: number, timeout = 4500,
     return () => { active = false; dispose(); };
   }, [read, interval, timeout, scope]);
   // During the render before effect cleanup, data from a previous request is
-  // never advertised as current. A different resource scope discards it entirely.
+  // never advertised as current or reported as a failed read. A different
+  // resource scope discards it entirely.
   return readingFor(observation, read, scope);
 }

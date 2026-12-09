@@ -48,7 +48,7 @@ const reasons: Readonly<Record<string, string>> = {
 function Freshness({ reading }: { reading: Reading<unknown> }) {
   return <p className="system-freshness" role="status">
     {reading.freshness === 'current' ? undefined : reading.freshness === 'loading' ? 'טוען נתונים…' :
-      reading.freshness === 'unavailable' ? 'הנתונים אינם זמינים כרגע.' :
+      reading.freshness === 'unavailable' ? 'הנתונים אינם זמינים כרגע.' : reading.freshness === 'refreshing' ? 'מרענן נתונים…' :
       <>הנתונים המוצגים ישנים. בדיקה אחרונה <bdi>{date(reading.checkedAt)}</bdi>.</>}
   </p>;
 }
@@ -68,7 +68,7 @@ function ComponentPanel({ id, label, app, disabled, freshness, submit }: {
     <div className="panel-title">
       <h3><a href={app?.url}>{app?.label ?? label}</a></h3>
       <span className="status-text">{app ? labels[app.status] : state === 'loading' ? 'בודק מצב…' : 'מצב לא זמין'}
-        {state === 'stale' && <small>מצב אחרון</small>}</span>
+        {(state === 'stale' || state === 'refreshing') && <small>מצב אחרון</small>}</span>
     </div>
     <dl className="service-meta">
       <Detail label="גרסה" ltr>{app?.active && app.active.version + ' · ' + app.active.buildId.slice(0, 8)}</Detail>

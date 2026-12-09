@@ -74,7 +74,7 @@ function History({ id }: { id: string }) {
   const read = useCallback((signal: AbortSignal) => api('/devices/' + id + '/history', history, 'GET', undefined, signal), [id]);
   const graph = usePolling(read, 30000, 4500, id);
   return <section className="panel history"><div className="section-head"><h2>איכות האוויר היום</h2>
-    <span className="muted">{graph.freshness === 'stale' ? 'מידע ישן' : '24 שעות אחרונות'}</span></div>
+    <span className="muted">{graph.freshness === 'stale' ? 'מידע ישן' : graph.freshness === 'refreshing' ? freshnessLabel(graph) : '24 שעות אחרונות'}</span></div>
     {graph.value ? <Graph samples={graph.value.samples} /> : <p className="empty-chart">{freshnessLabel(graph)}</p>}
   </section>;
 }
@@ -162,7 +162,8 @@ export function App() {
   const pm25 = values.pm25;
   const filter = values.filterRemaining;
   const online = stream.freshness === 'current' && device?.availability === 'online';
-  const connectionHint = !device ? '' : stream.freshness !== 'current' ?
+  const connectionHint = !device ? '' : stream.freshness === 'refreshing' ?
+    'מתבצעת קריאה עדכנית; השליטה תהיה זמינה לאחר אימות מצב המטהר.' : stream.freshness !== 'current' ?
     'לא התקבלה תשובה עדכנית משירות AirCare. נסו לרענן את המצב; אם הבעיה נמשכת בדקו את השער ואת השירות המקומי.' :
     ({ offline: 'שירות AirCare לא קיבל תשובה מאומתת מהמטהר ברשת הביתית. בדקו שהוא פועל, את כתובת ה־IP ואת החיבור בממשק המקומי.',
        needsAuthorization: 'שירות AirCare לא הצליח לקרוא את הרשאת המטהר. יש לבדוק את החיבור השמור בממשק המקומי של Windows.',
@@ -217,7 +218,7 @@ export function App() {
   if (shortcut) {
     if (!device) return <ShortcutCard name="מטהר אוויר" state={stream.value ? 'המכשיר אינו זמין' : 'טוען…'} />;
     return <ShortcutSurface><section className="panel air aircare-shortcut" data-air-quality={airQuality} aria-label={device.name}>
-      <div className="section-head"><div><h2 dir="auto">{device.name}</h2><span className="muted">{online ? values.power === true ? 'פועל' : values.power === false ? 'כבוי' : 'מחובר' : 'לא זמין / מידע ישן'}</span></div>{powerControl}</div>
+      <div className="section-head"><div><h2 dir="auto">{device.name}</h2><span className="muted">{online ? values.power === true ? 'פועל' : values.power === false ? 'כבוי' : 'מחובר' : stream.freshness === 'refreshing' ? freshnessLabel(stream) : 'לא זמין / מידע ישן'}</span></div>{powerControl}</div>
       {airGauge}
       <div className="metrics"><div><b dir="ltr">{measure('temperature', '°C', 1)}</b><span>טמפרטורה</span></div>
         <div><b dir="ltr">{measure('humidity', '%')}</b><span>לחות</span></div><div><b dir="ltr">{num(filter) ? `${filter}%` : '—'}</b><span>מסנן</span></div></div>
@@ -242,7 +243,7 @@ export function App() {
         <div className="readings-column">
         <section className="panel air" data-air-quality={airQuality}><div className="section-head"><div><h2>{device.name}</h2>
           <span className="muted">{device.room || 'Xiaomi Smart Air Purifier 4'}</span></div>
-          <span className={'badge' + (online ? ' online' : '')}>{stream.freshness === 'current' ? availability[device.availability] : 'מידע ישן'}</span></div>
+          <span className={'badge' + (online ? ' online' : '')}>{stream.freshness === 'current' ? availability[device.availability] : freshnessLabel(stream)}</span></div>
           {airGauge}
           {connectionHint && <p className="mode-note" role="status">{connectionHint}</p>}
           {mount && !mountedControl && <p className="mode-note" role="status">{mountedRole === 'view' ? 'החשבון מחובר בהרשאת צפייה בלבד; השליטה ורענון יזום אינם זמינים.' : 'לא התקבלה הרשאת שליטה מהשער. בדקו שהפלטפורמה ו־AirCare מעודכנים וחזרו לדף הבית.'}</p>}
