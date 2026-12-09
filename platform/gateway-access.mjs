@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual, X509Certificate } from 'node:
 import { isIPv4 } from 'node:net';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
+import { createSecureContext, rootCertificates } from 'node:tls';
 import { optional, write } from './paths.mjs';
 import { cloudOrigins } from './cloud-origin.mjs';
 import { lanApps } from './gateway-policy.mts';
@@ -34,7 +35,7 @@ function contains(range, address) {
 
 export function gatewaySettings(value, reserved = []) {
   if (value === null) return null;
-  if (!plain(value) || Object.keys(value).some(key => !['enabled','address','hostname','port','subnets','cloudOrigin','scope'].includes(key)) ||
+  if (!plain(value) || Object.keys(value).some(key => !['enabled','address','hostname','port','subnets','cloudOrigin','scope','tlsSource'].includes(key)) ||
       typeof value.enabled !== 'boolean') throw new Error('Invalid LAN gateway settings');
   if (!value.enabled) return null;
   const { address, hostname, port, subnets } = value;
@@ -51,28 +52,69 @@ export function gatewaySettings(value, reserved = []) {
     networks.every(range => range && privateNetworks.some(parent => range.bits >= parent.bits && contains(parent, range.network)));
   if (!allowedNetwork || !hostValid ||
       !Number.isInteger(port) || port < 1024 || port > 65535 || reserved.includes(port)) throw new Error('Invalid LAN gateway address, port or subnets');
+  if (value.tlsSource !== undefined && (value.tlsSource !== 'acme' || isIPv4(hostname))) throw new Error('Invalid LAN TLS source');
   const origin = 'https://' + hostname + ':' + port;
   const cloudOrigin = value.cloudOrigin === undefined ? undefined : cloudOrigins(value.cloudOrigin, origin).cloudOrigin;
-  return { address, hostname, port, subnets, origin, cloudOrigin,
+  return { address, hostname, port, subnets, origin, cloudOrigin, tlsSource: value.tlsSource === 'acme' ? 'acme' : undefined,
     accepts: peer => networks.some(range => contains(range, ipv4(peer))) };
 }
 
+// win-acme owns this directory, outside the user-writable application data and
+// outside backups/public website assets. Never execute renewal hooks from source.
+export function acmePemDirectory(hostname, programFiles = process.env.ProgramW6432 || process.env.ProgramFiles) {
+  if (!programFiles || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*$/.test(hostname) || hostname.length > 253) {
+    throw new Error('Invalid managed ACME certificate directory');
+  }
+  return join(programFiles, 'HomeHub-ACME', 'certificates', hostname);
+}
+
+let publicRoots;
+// Validate the entire export, not just the first certificate. During a renewal
+// win-acme writes separate PEM files; incomplete/untrusted exports must not
+// replace the current TLS context. Browser validation remains authoritative.
+export function validateAcmeChain(pem, roots, now = Date.now()) {
+  const text = pem.toString('utf8');
+  const pattern = /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g;
+  const blocks = text.match(pattern) || [];
+  if (blocks.length < 2 || blocks.length > 8 || text.replace(pattern, '').trim()) throw new Error('Incomplete managed ACME certificate chain');
+  const chain = blocks.map(block => new X509Certificate(block));
+  const valid = cert => now >= +cert.validFromDate && now < +cert.validToDate;
+  if (chain[0].ca || chain.some(cert => !valid(cert))) throw new Error('Invalid managed ACME certificate validity');
+  for (let i = 1; i < chain.length; i++) {
+    const child = chain[i - 1], parent = chain[i];
+    if (!parent.ca || !child.checkIssued(parent) || !child.verify(parent.publicKey)) throw new Error('Invalid managed ACME certificate chain');
+  }
+  const last = chain.at(-1);
+  const anchors = roots ?? (publicRoots ??= rootCertificates.map(pem => new X509Certificate(pem)));
+  if (!anchors.some(root => valid(root) && root.ca && (last.fingerprint256 === root.fingerprint256 ||
+    (last.checkIssued(root) && last.verify(root.publicKey))))) throw new Error('Managed ACME chain is not anchored in a public root');
+}
+
 /**
+ * @param {string} directory
+ * @param {string} hostname
+ * @param {string | undefined} [tlsSource]
  * @returns {Promise<{options: import('node:https').ServerOptions, expiresAt: string}>}
  */
-export async function gatewayTls(directory, hostname) {
+export async function gatewayTls(directory, hostname, tlsSource) {
+  if (tlsSource !== undefined && tlsSource !== 'acme') throw new Error('Unknown LAN TLS source');
+  const managed = tlsSource === 'acme';
+  if (managed) directory = acmePemDirectory(hostname);
   const readPem = async name => {
     const file = join(directory, name);
     const info = await fs.lstat(file);
     if (!info.isFile() || info.size > 256 * 1024) throw new Error('Invalid LAN certificate file');
     return fs.readFile(file);
   };
-  const [cert, key] = await Promise.all([readPem('lan-cert.pem'), readPem('lan-key.pem')]);
+  const [cert, key] = await Promise.all([readPem(managed ? hostname + '-chain.pem' : 'lan-cert.pem'), readPem(managed ? hostname + '-key.pem' : 'lan-key.pem')]);
   const leaf = new X509Certificate(cert);
   const now = Date.now();
   const matches = isIPv4(hostname) ? leaf.checkIP(hostname) : leaf.checkHost(hostname, { subject: 'never', wildcards: false });
   if (!matches || leaf.ca || now < +leaf.validFromDate || now >= +leaf.validToDate) throw new Error('LAN certificate does not cover the configured host or has expired');
-  return { options: { cert, key, minVersion: 'TLSv1.2' }, expiresAt: leaf.validToDate.toISOString() };
+  if (managed) validateAcmeChain(cert);
+  const options = { cert, key, minVersion: /** @type {const} */ ('TLSv1.2') };
+  createSecureContext(options); // Reject a mismatched key before replacing a live context.
+  return { options, expiresAt: leaf.validToDate.toISOString() };
 }
 
 function validAccount(entry) {

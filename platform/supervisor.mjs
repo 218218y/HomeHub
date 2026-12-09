@@ -186,7 +186,7 @@ const lan = gatewayHost(async requested => {
   requested(config?.enabled === true);
   lanAccess ??= await gatewayAccess(data);
   return gatewaySettings(config, Object.values(registry.ports));
-}, settings => gatewayTls(data, settings.hostname), (settings, tls) =>
+}, settings => gatewayTls(data, settings.hostname, settings.tlsSource), (settings, tls) =>
   listenGateway({ ...settings, homeOrigin: local(registry.ports.hub) }, data, lanAccess, {
     target: async id => (await inspect(id, await listeners().catch(() => null))).target,
     status: async permitted => {

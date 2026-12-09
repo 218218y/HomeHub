@@ -4,6 +4,7 @@ export function gatewayHost(loadSettings, loadTls, listen, revoke, report) {
   let server;
   let error = null;
   let expires = null;
+  let certificateSource = null;
   let checking = false;
   let stopped = false;
   let next = 0;
@@ -28,7 +29,7 @@ export function gatewayHost(loadSettings, loadTls, listen, revoke, report) {
       if (settings?.origin !== config?.origin || settings?.address !== config?.address || settings?.cloudOrigin !== config?.cloudOrigin ||
           JSON.stringify(settings?.subnets) !== JSON.stringify(config?.subnets)) close();
       settings = config;
-      if (!config) expires = null;
+      if (!config) { expires = null; certificateSource = null; }
       else {
         const tls = await loadTls(settings);
         if (stopped) return;
@@ -47,6 +48,7 @@ export function gatewayHost(loadSettings, loadTls, listen, revoke, report) {
           report('ready');
         }
         expires = tls.expiresAt;
+        certificateSource = settings.tlsSource ?? 'local';
       }
       error = null;
       failures = 0;
@@ -63,7 +65,7 @@ export function gatewayHost(loadSettings, loadTls, listen, revoke, report) {
   function status() {
     return { enabled: requested, listening: Boolean(server?.listening), error,
       nextAttemptAt: failures ? new Date(next).toISOString() : null,
-      certificateExpiresAt: expires, certificateExpiresSoon: expires !== null && Date.parse(expires) - Date.now() < 14 * 86400000,
+      certificateSource, certificateExpiresAt: expires, certificateExpiresSoon: expires !== null && Date.parse(expires) - Date.now() < 14 * 86400000,
       ...(settings && { origin: settings.origin, address: settings.address, port: settings.port, subnets: settings.subnets, cloudOrigin: settings.cloudOrigin }) };
   }
   return { tick, status, shutdown: () => { stopped = true; close(); } };

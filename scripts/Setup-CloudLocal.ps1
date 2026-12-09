@@ -1,4 +1,5 @@
 # Run as Administrator under the same Windows user that runs HomeHub.
+param([switch]$UseExistingPem)
 $ErrorActionPreference = 'Stop'
 try {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -23,36 +24,27 @@ try {
         if ($fields.Count -gt 1 -and $fields[1..($fields.Count-1)] -contains $hostname) { $mapped += $fields[0] }
     }
     if (@($mapped | Where-Object { $_ -ne '127.0.0.1' }).Count) { throw "Conflicting hosts entry for $hostname. Resolve it manually first; nothing changed." }
-    $cert = Join-Path $data 'lan-cert.pem'
-    $key = Join-Path $data 'lan-key.pem'
-    $hasCert = Test-Path -LiteralPath $cert -PathType Leaf
-    $hasKey = Test-Path -LiteralPath $key -PathType Leaf
-    if ($hasCert -ne $hasKey) { throw 'Only one LAN TLS file exists. Resolve the existing certificate/key pair first.' }
-    if (!$hasCert) {
-        $mkcert = Get-Command mkcert.exe -CommandType Application -ErrorAction SilentlyContinue
-        if (!$mkcert) { throw 'Install mkcert from https://github.com/FiloSottile/mkcert/releases, put it on PATH and rerun, or prepare your own trusted LAN certificate.' }
+    $tlsArgs = @('--acme', '--this-pc')
+    if ($UseExistingPem) {
+        $cert = Join-Path $data 'lan-cert.pem'
+        $key = Join-Path $data 'lan-key.pem'
+        $tlsArgs = @('--this-pc')
+    } else {
+        $certDir = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) ('HomeHub-ACME\certificates\' + $hostname)
+        $cert = Join-Path $certDir ($hostname + '-chain.pem')
+        $key = Join-Path $certDir ($hostname + '-key.pem')
+    }
+    if (!(Test-Path -LiteralPath $cert -PathType Leaf) -or !(Test-Path -LiteralPath $key -PathType Leaf)) {
+        throw 'Certificate/key missing. Run Prepare-CloudCertificate.bat and finish the Let''s Encrypt wizard first (or explicitly use -UseExistingPem for existing legacy files).'
     }
     Write-Host "Site: $($config.cloudOrigin)"
     Write-Host "Gateway: $($config.gatewayOrigin) -> 127.0.0.1 (this computer only)"
     Write-Host "Data: $data"
-    Write-Host 'This replaces the enabled LAN gateway configuration with this-PC-only mode (backup retained). It does not open the firewall.'
-    if (!$hasCert) { Write-Host 'mkcert will install a locally trusted CA and issue a certificate. Only do this on a computer you administer.' }
+    Write-Host "Certificate: $cert"
+    Write-Host 'This replaces the enabled LAN gateway configuration with this-PC-only mode (backup retained). It does not open the firewall or install a root CA.'
     if ((Read-Host 'Type SETUP to approve these local changes') -cne 'SETUP') { throw 'Setup cancelled.' }
-    if (!$hasCert) {
-        & $mkcert.Source -install
-        if ($LASTEXITCODE) { throw 'mkcert CA installation failed.' }
-        $stage = Join-Path $data ('cloud-tls-' + [guid]::NewGuid().ToString('N'))
-        New-Item -ItemType Directory -Path $stage | Out-Null
-        try {
-            & $mkcert.Source -cert-file (Join-Path $stage 'cert.pem') -key-file (Join-Path $stage 'key.pem') $hostname
-            if ($LASTEXITCODE) { throw 'mkcert certificate generation failed.' }
-            [IO.File]::Copy((Join-Path $stage 'cert.pem'), $cert, $false)
-            try { [IO.File]::Copy((Join-Path $stage 'key.pem'), $key, $false) }
-            catch { Remove-Item -LiteralPath $cert -Force; throw }
-        } finally { Remove-Item -LiteralPath $stage -Recurse -Force }
-    }
     # Validate the certificate and write the gateway configuration before touching hosts.
-    & $node $configure --this-pc
+    & $node $configure @tlsArgs
     if ($LASTEXITCODE) { throw 'Gateway configuration failed. Hosts file not changed.' }
     if (!$mapped.Count) {
         $backup = Join-Path $data ('hosts-before-cloud-' + [guid]::NewGuid().ToString('N') + '.bak')
@@ -66,7 +58,7 @@ try {
     if ($LASTEXITCODE) { throw 'DNS flush failed; configuration saved. Retry ipconfig /flushdns.' }
     $resolved = @([Net.Dns]::GetHostAddresses($hostname) | ForEach-Object { $_.IPAddressToString })
     if ($resolved.Count -ne 1 -or $resolved[0] -ne '127.0.0.1') { throw 'Gateway hostname did not resolve exclusively to 127.0.0.1. Check DNS before connecting.' }
-    Write-Host 'Local configuration saved. Existing certificate trust and actual browser access still need verification.'
+    Write-Host 'Local configuration saved. Run Test-CloudLocal.bat as the normal HomeHub user to verify the live certificate and DNS.'
     Write-Host 'Update/start HomeHub, run Manage.cmd lan-status, then open the cloud site.'
     exit 0
 } catch {

@@ -16,6 +16,7 @@ interface Settings {
   origin: string;
   homeOrigin: string;
   cloudOrigin?: string | undefined;
+  tlsSource?: string | undefined;
   accepts(peer: string | undefined): boolean;
 }
 type Session = { id: string; account: Account & { apps: readonly LanApp[] } };
@@ -81,7 +82,7 @@ async function loginBody(req: IncomingMessage) {
 }
 
 export async function listenGateway(settings: Settings, directory: string, access: Access, resources: Resources, tls?: ServerOptions) {
-  tls ??= (await gatewayTls(directory, settings.hostname)).options;
+  tls ??= (await gatewayTls(directory, settings.hostname, settings.tlsSource)).options;
   const favicon = await readFile(new URL('./favicon.svg', import.meta.url), 'utf8').catch(error => {
     if (error.code !== 'ENOENT') throw error;
     return readFile(new URL('../shared/ui/favicon.svg', import.meta.url), 'utf8');

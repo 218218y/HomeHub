@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, X509Certificate } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { request } from 'node:https';
 import { connect } from 'node:tls';
 import { promises as fs } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { gatewayAccess, gatewaySettings, gatewayTls } from '../platform/gateway-access.mjs';
+import { gatewayAccess, gatewaySettings, gatewayTls, acmePemDirectory, validateAcmeChain } from '../platform/gateway-access.mjs';
 import { gatewayHost } from '../platform/gateway-host.mjs';
 import { cloudOrigins, cloudFramePolicy } from '../platform/cloud-origin.mjs';
 import { buildCloudWeb } from '../scripts/build-cloud-web.mjs';
@@ -70,11 +72,22 @@ test('LAN listener retries a busy port and reloads TLS without dropping the list
     });
   }
   const original = await certificate();
+  // win-acme exports PEMs separately. An intermediate mismatched pair cannot
+  // evict the last usable TLS context or drop existing sessions.
+  const previousKey = await fs.readFile(join(folder, 'lan-key.pem'));
   await testCertificate(folder);
+  const renewedKey = await fs.readFile(join(folder, 'lan-key.pem'));
+  await fs.writeFile(join(folder, 'lan-key.pem'), previousKey);
   await host.tick(now + 34000);
+  assert.equal(host.status().error, 'lanCertificateReloadFailed');
+  assert.equal(await certificate(), original);
+  assert.equal(host.status().listening, true);
+  await fs.writeFile(join(folder, 'lan-key.pem'), renewedKey);
+  await host.tick(now + 38000);
+  assert.equal(host.status().error, null);
   assert.notEqual(await certificate(), original);
   assert.equal(listenAttempts, 2);
-  assert.deepEqual(events, ['lanStartupFailed', 'ready']);
+  assert.deepEqual(events, ['lanStartupFailed', 'ready', 'lanCertificateReloadFailed']);
 });
 
 test('HTTPS portal isolates permissions, relays streams, and revokes open connections', { timeout: 30000 }, async t => {
@@ -527,4 +540,55 @@ test('Default cloud site configuration is present in source and matches the depl
   const { readCloudConfig } = await import('../scripts/build-cloud-web.mjs');
   const config = await readCloudConfig(new URL('../config/cloud-web.example.json', import.meta.url));
   assert.deepEqual(config, { cloudOrigin:'https://home.bargig-furniture.com', gatewayOrigin:'https://home-lan.bargig-furniture.com:38739' });
+});
+
+
+test('Managed ACME TLS validates the complete chain and never falls back to local PEMs', { timeout: 30000 }, async t => {
+  const folder = await testWorkspace(t, 'acme-chain');
+  const run = promisify(execFile);
+  const { stdout } = await run('git', ['--exec-path']);
+  const bundled = resolve(stdout.trim(), '../../../usr/bin/openssl.exe');
+  const openssl = process.env.HOMEHUB_OPENSSL || await fs.access(bundled).then(() => bundled, () => 'openssl');
+  const host = 'home-lan.example.test';
+  const dir = acmePemDirectory(host, folder);
+  assert.equal(dir, join(folder, 'HomeHub-ACME', 'certificates', host));
+  for (const unsafe of ['../secret', '127.0.0.1', 'a/b.example.test', 'x..example.test']) assert.throws(() => acmePemDirectory(unsafe, folder));
+  await fs.mkdir(dir, { recursive: true });
+  const command = args => run(openssl, args, { cwd: dir, windowsHide: true });
+  await command(['req','-x509','-newkey','rsa:2048','-nodes','-days','3','-subj','/CN=Test Root','-addext','basicConstraints=critical,CA:TRUE','-addext','keyUsage=critical,keyCertSign,cRLSign','-keyout','root.key','-out','root.pem']);
+  await command(['req','-new','-newkey','rsa:2048','-nodes','-subj','/CN=Test Intermediate','-keyout','intermediate.key','-out','intermediate.csr']);
+  await fs.writeFile(join(dir,'intermediate.ext'),'basicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign,cRLSign\n');
+  await command(['x509','-req','-in','intermediate.csr','-CA','root.pem','-CAkey','root.key','-CAcreateserial','-days','2','-extfile','intermediate.ext','-out','intermediate.pem']);
+  await command(['req','-new','-newkey','rsa:2048','-nodes','-subj','/CN='+host,'-keyout',host+'-key.pem','-out','leaf.csr']);
+  await fs.writeFile(join(dir,'leaf.ext'),'basicConstraints=critical,CA:FALSE\nsubjectAltName=DNS:'+host+'\nextendedKeyUsage=serverAuth\n');
+  await command(['x509','-req','-in','leaf.csr','-CA','intermediate.pem','-CAkey','intermediate.key','-CAcreateserial','-days','1','-extfile','leaf.ext','-out','leaf.pem']);
+  const [leaf,intermediate,root] = await Promise.all(['leaf.pem','intermediate.pem','root.pem'].map(name=>fs.readFile(join(dir,name))));
+  const chain = Buffer.concat([leaf,intermediate]);
+  const anchors = [new X509Certificate(root)];
+  assert.doesNotThrow(()=>validateAcmeChain(chain,anchors));
+  assert.throws(()=>validateAcmeChain(leaf,anchors),/Incomplete/);
+  assert.throws(()=>validateAcmeChain(Buffer.concat([leaf,root]),anchors),/Invalid managed ACME certificate chain/);
+  assert.throws(()=>validateAcmeChain(Buffer.concat([chain,Buffer.from('partial')]),anchors),/Incomplete/);
+  assert.throws(()=>validateAcmeChain(chain,[]),/public root/);
+  assert.throws(()=>validateAcmeChain(chain,anchors,Date.now()+4*86400000),/validity/);
+  await fs.writeFile(join(dir,host+'-chain.pem'),chain);
+  const previous = process.env.ProgramW6432;
+  process.env.ProgramW6432 = folder;
+  try {
+    await testCertificate(folder,'DNS:'+host);
+    assert.ok((await gatewayTls(folder,host)).expiresAt);
+    await assert.rejects(gatewayTls(folder,host,'acme'),/public root/);
+    const configPath = join(folder,'cloud.json');
+    await fs.writeFile(configPath,JSON.stringify({cloudOrigin:'https://home.example.test',gatewayOrigin:'https://'+host+':38739'}));
+    const { configureCloudLan } = await import('../scripts/configure-cloud-lan.mjs');
+    await fs.writeFile(join(folder,'lan.json'),'{"enabled":false}');
+    await assert.rejects(configureCloudLan({configPath,directory:folder,thisPC:true,acme:true}),/public root/);
+    assert.equal(await fs.readFile(join(folder,'lan.json'),'utf8'),'{"enabled":false}');
+    const value={enabled:true,scope:'this-pc',address:'127.0.0.1',hostname:host,port:38739,subnets:['127.0.0.1/32'],cloudOrigin:'https://home.example.test',tlsSource:'acme'};
+    assert.equal(gatewaySettings(value).tlsSource,'acme');
+    assert.throws(()=>gatewaySettings({...value,tlsSource:'arbitrary'}));
+  } finally {
+    if (previous === undefined) delete process.env.ProgramW6432;
+    else process.env.ProgramW6432=previous;
+  }
 });
