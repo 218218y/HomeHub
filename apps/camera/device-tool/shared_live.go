@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/spec8472/xiaomi-viewer/bridge/internal/miss/cs2"
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/stream"
 )
 
@@ -137,7 +138,7 @@ func serveSharedLive(ctx context.Context, pool *stream.SharedPool, key, openingL
 						frame, err := lane.session.ReadContext(laneCtx)
 						if err != nil {
 							if laneCtx.Err() == nil {
-								sink.send('E', 0, []byte("cameraUnavailable"))
+								sink.send('E', 0, []byte(liveReadIssue(err, cs2.ErrPeerClosed)))
 							}
 							break
 						}

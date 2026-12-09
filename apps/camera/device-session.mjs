@@ -93,6 +93,13 @@ export function bindDeviceSession({ worker, done }, { signal, review, keepIdle =
   const transport = connectDeviceSession(worker, (kind, commandId, bytes) => {
     if (commandId) return requests.get(commandId)?.packet(kind, bytes);
     if (stopping) return;
+    if (!review && kind === 'E') {
+      const issue = bytes.toString('ascii');
+      const code = workerErrors.has(issue) ? issue : 'cameraUnavailable';
+      openFailure = new DeviceError(code, errorStatuses[code]);
+      stop();
+      return;
+    }
     if (kind === 'R') {
       connected = true;
       if (bytes.length <= 32) liveTransport = bytes.toString('ascii');

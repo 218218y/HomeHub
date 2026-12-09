@@ -17,6 +17,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/mp4"
 	"github.com/AlexxIT/go2rtc/pkg/opus"
 	"github.com/pion/rtp"
+	"github.com/spec8472/xiaomi-viewer/bridge/internal/miss/cs2"
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/recordings"
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/stream"
 )
@@ -898,6 +899,7 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 	talk := newLiveTalk(lifetime, session, allowTalk, talkAudio)
 	defer talk.close()
 	frames := make(chan *stream.Frame)
+	var readErr error // published before frames is closed
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
@@ -905,6 +907,7 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 		for {
 			frame, err := session.Read()
 			if err != nil {
+				readErr = err
 				return
 			}
 			select {
@@ -1384,6 +1387,8 @@ func serveSession(lifetime context.Context, session *stream.Session, model strin
 					playing.nativeBoundary("bridge-disconnected", playing.mux.previous, playing.mux.previous)
 					playing.report(w, "clipIncomplete")
 					w.send(packetError, playing.id, []byte("clipIncomplete"))
+				} else if !review && readErr != nil && lifetime.Err() == nil {
+					w.send(packetError, 0, []byte(liveReadIssue(readErr, cs2.ErrPeerClosed)))
 				}
 				return
 			}

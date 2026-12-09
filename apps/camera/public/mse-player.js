@@ -10,7 +10,8 @@ const maxLatency = 3;
 const seekInterval = 5000;
 const deviceFailures = new Set(['unsupported', 'cameraBusy', 'sessionExpired', 'cameraUnavailable', 'profileUnavailable',
   'profileSignIn', 'timedOut', 'clipIncomplete', 'addressRecoveryPending', 'addressSettingsInvalid', 'addressSettingsUnreadable',
-  'cameraInUse', 'archiveInUse', 'transport', 'deviceAuthentication', 'deviceAuthResponse', 'initialFrameTimeout', 'unverifiedBuild', 'engineUnavailable']);
+  'cameraInUse', 'archiveInUse', 'transport', 'deviceAuthentication', 'deviceAuthResponse', 'initialFrameTimeout', 'unverifiedBuild', 'engineUnavailable',
+  'livePeerClosed', 'liveReadTimeout', 'liveReadEOF', 'liveReadFailed']);
 
 export function mseFailureReason(message, direct = false) {
   if (typeof message !== 'string') return undefined;

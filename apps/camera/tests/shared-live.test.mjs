@@ -105,3 +105,44 @@ test('shared authentication failure reaches both lenses and the physical release
   await Promise.all([rejection, group.closed]);
   assert.deepEqual(errors, [failure]);
 });
+
+
+test('established dual-lens read failure reaches both views and the physical release observer without exposing raw data', async () => {
+  const worker = { stdin: new PassThrough(), stdout: new PassThrough() };
+  const ended = Promise.withResolvers();
+  const commands = [];
+  const releases = [];
+  worker.stdin.on('data', bytes => commands.push(JSON.parse(bytes.toString())));
+  worker.stopCameraTool = () => { worker.stdout.end(); ended.resolve(null); };
+  const group = createSharedLive(async () => ({ worker, done: ended.promise }), error => releases.push(error));
+  const signal = new AbortController().signal;
+  const first = group.watch({ lens: '0' }, 'motor', signal, () => {});
+  const second = group.watch({ lens: '1' }, 'fixed', signal, () => {});
+  const rejected = Promise.all([assert.rejects(first, { message: 'livePeerClosed' }),
+    assert.rejects(second, { message: 'livePeerClosed' })]);
+  packet(worker.stdout, 'J', 0, '1');
+  await setImmediate();
+  const [left, right] = commands;
+  packet(worker.stdout, 'M', left.id, '0000moof');
+  packet(worker.stdout, 'M', right.id, '0000moof');
+  packet(worker.stdout, 'E', left.id, 'livePeerClosed');
+  packet(worker.stdout, 'E', right.id, 'livePeerClosed');
+  await Promise.all([rejected, group.closed]);
+  assert.equal(releases.length, 1);
+  assert.equal(releases[0].message, 'livePeerClosed');
+});
+
+test('unknown worker error text is redacted rather than sent to a shared live client', async () => {
+  const worker = { stdin: new PassThrough(), stdout: new PassThrough() };
+  const ended = Promise.withResolvers();
+  const commands = [];
+  worker.stdin.on('data', bytes => commands.push(JSON.parse(bytes.toString())));
+  worker.stopCameraTool = () => { worker.stdout.end(); ended.resolve(null); };
+  const group = createSharedLive(async () => ({ worker, done: ended.promise }), () => {});
+  const promise = group.watch({ lens: '0' }, 'motor', new AbortController().signal, () => {});
+  const rejected = assert.rejects(promise, { message: 'cameraUnavailable' });
+  packet(worker.stdout, 'J', 0, '1');
+  await setImmediate();
+  packet(worker.stdout, 'E', commands[0].id, 'untrusted private proof');
+  await Promise.all([rejected, group.closed]);
+});

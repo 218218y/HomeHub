@@ -177,3 +177,19 @@ test('a malformed worker continuation rejects instead of completing the archive 
     }
   } finally { await session.stop(); }
 });
+
+
+test('direct live read failure is retained after the worker exits normally or is cancelled', async () => {
+  for (const [payload, expected] of [['liveReadTimeout', 'liveReadTimeout'], ['untrusted private proof', 'cameraUnavailable']]) {
+    const fixture = fakeWorker();
+    const received = [];
+    const session = bindDeviceSession(fixture, { signal: new AbortController().signal, onLive: kind => received.push(kind) });
+    fixture.packet('F', 0, 'video/mp4');
+    await session.ready;
+    fixture.packet('E', 0, payload);
+    const failure = await session.closed;
+    assert.equal(failure.message, expected);
+    assert.deepEqual(received, ['F']);
+    assert.equal(fixture.worker.exitCode, 0);
+  }
+});

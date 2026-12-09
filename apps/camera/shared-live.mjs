@@ -1,5 +1,10 @@
 import { connectDeviceSession } from './device-session.mjs';
-import { DeviceError } from './device-protocol.mts';
+import { DeviceError, errorStatuses, workerErrors } from './device-protocol.mts';
+
+function workerFailure(bytes) {
+  const issue = bytes.toString('ascii');
+  return workerErrors.has(issue) ? new DeviceError(issue, errorStatuses[issue]) : new DeviceError('cameraUnavailable');
+}
 
 export function createSharedLive(open, empty) {
   const controller = new AbortController();
@@ -9,6 +14,7 @@ export function createSharedLive(open, empty) {
   let pipe;
   let ready = false;
   let stopped;
+  let terminalLaneFailure;
 
   function stop() {
     controller.abort();
@@ -28,13 +34,15 @@ export function createSharedLive(open, empty) {
         }
         const request = requests.get(id);
         if (request) {
-          request.finish(kind === 'J' ? null : new DeviceError('cameraUnavailable'));
+          request.finish(kind === 'J' ? null : workerFailure(bytes));
           return;
         }
         const watcher = [...watchers.values()].find(entry => entry.id === id);
         if (!watcher) return;
         if (kind === 'E') {
-          watcher.finish(new DeviceError('cameraUnavailable'));
+          const error = workerFailure(bytes);
+          if (watchers.size === 1) terminalLaneFailure = error;
+          watcher.finish(error);
           return;
         }
         try {
@@ -52,7 +60,7 @@ export function createSharedLive(open, empty) {
     } catch (error) {
       failure = error;
     } finally {
-      const unexpected = !controller.signal.aborted ? failure : undefined;
+      const unexpected = terminalLaneFailure ?? (!controller.signal.aborted ? failure : undefined);
       stopped = failure ?? new DeviceError('cameraUnavailable');
       stop();
       for (const watcher of watchers.values()) watcher.finish(stopped);

@@ -34,7 +34,8 @@ export function exclusiveLens(cameras, preferred, focused) {
 }
 
 const nativeTransient = new Set(['connectionClosed', 'transport', 'timedOut', 'cameraUnavailable', 'mediaBuffer',
-  'initialFrameTimeout', 'playbackStalled', 'decodeError', 'clipIncomplete', 'sessionExpired', 'engineUnavailable']);
+  'initialFrameTimeout', 'playbackStalled', 'decodeError', 'clipIncomplete', 'sessionExpired', 'engineUnavailable',
+  'livePeerClosed', 'liveReadTimeout', 'liveReadEOF', 'liveReadFailed']);
 
 export const nativeBusy = failure => ['cameraBusy', 'cameraInUse', 'archiveInUse'].includes(failure);
 
@@ -61,19 +62,37 @@ export function liveSound(camera, talking) {
 // An automatic address probe requires exclusive access to the whole camera.
 // A second lens may be opening even without a player. When both lenses
 // are disconnected, one may locate while the other waits for it to finish.
-export function canAutoLocate(camera, peers) {
+export const nativeStablePlaybackMs = 60000;
+
+function physicalPeers(camera, peers) {
   const group = camera.features?.group;
-  return !group || !peers.some(other => other !== camera && other.features?.group === group &&
-    (other.player || other.mounting || other.locating));
+  return [camera, ...peers.filter(other => other !== camera && group && other.features?.group === group)];
+}
+
+export function canAutoLocate(camera, peers, now = Date.now()) {
+  return physicalPeers(camera, peers).every(other => now >= (other.nextLocateAt ?? 0) &&
+    (other === camera || !(other.player || other.mounting || other.locating)));
+}
+
+// Once a session has delivered actual pictures, a broken connection is not
+// evidence that the saved address was wrong. Reopen at that address first.
+export function shouldLocateAfterTransport(camera, peers, now, failure, firstFrameMs) {
+  return failure === 'transport' && firstFrameMs == null && canAutoLocate(camera, peers, now);
+}
+
+export function reserveAddressLookup(camera, peers, until) {
+  for (const other of physicalPeers(camera, peers)) other.nextLocateAt = Math.max(other.nextLocateAt ?? 0, until);
+}
+
+export function reserveCatalogConnectionRetry(camera, peers, until) {
+  for (const other of physicalPeers(camera, peers)) other.catalogIdleAfter = Math.max(other.catalogIdleAfter ?? 0, until);
 }
 
 // A rejected MISS proof may have been presented to an obsolete address.
 // Verify the account's reported address only when the whole device is idle;
 // a rejection is never permission to weaken authentication or blindly retry.
 export function canVerifyRejectedAddress(camera, peers, now) {
-  const group = camera.features?.group;
-  const groupPeers = peers.filter(other => other === camera || group && other.features?.group === group);
-  return canAutoLocate(camera, peers) && groupPeers.every(other => now >= (other.nextLocateAt ?? 0));
+  return canAutoLocate(camera, peers, now);
 }
 
 export function verifiedAddressRetry(camera, peers, addressChanged) {

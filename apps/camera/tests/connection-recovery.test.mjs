@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { backgroundConnectionRecovery } from '../connection-recovery.mjs';
-import { canAutoLocate, canVerifyRejectedAddress, verifiedAddressRetry, groupLocationInProgress } from '../public/live-policy.js';
+import { addressLookupGate, backgroundConnectionRecovery } from '../connection-recovery.mjs';
+import { canAutoLocate, canVerifyRejectedAddress, verifiedAddressRetry, groupLocationInProgress,
+  shouldLocateAfterTransport, reserveAddressLookup, reserveCatalogConnectionRetry, nativeStablePlaybackMs } from '../public/live-policy.js';
 
 test('background authentication cooldown covers both lenses but not other cameras or accounts', () => {
   let time = 1000;
@@ -60,4 +61,64 @@ test('a rejected camera can verify its address once without reopening an unchang
   assert.deepEqual(verifiedAddressRetry(camera, [camera, peer, other], undefined), []);
   assert.deepEqual(verifiedAddressRetry(camera, [camera, peer, other], true), [camera, peer]);
   assert.deepEqual(verifiedAddressRetry(camera, [camera, { ...peer, authAddressBlocked: false }, other], true), [camera]);
+});
+
+
+test('short successful pictures do not qualify as a stable native connection and do not justify address discovery', () => {
+  assert.ok(nativeStablePlaybackMs > 25000);
+  const camera = { features: { group: 'dual' } };
+  const peer = { features: { group: 'dual' } };
+  const other = { features: { group: 'other' } };
+  const all = [camera, peer, other];
+  assert.equal(shouldLocateAfterTransport(camera, all, 100, 'transport', 0), false);
+  assert.equal(shouldLocateAfterTransport(camera, all, 100, 'transport', 1000), false);
+  assert.equal(shouldLocateAfterTransport(camera, all, 100, 'liveReadTimeout', null), false);
+  assert.equal(shouldLocateAfterTransport(camera, all, 100, 'transport', null), true);
+  reserveAddressLookup(camera, all, 120100);
+  assert.equal(canAutoLocate(peer, all, 100), false);
+  assert.equal(canVerifyRejectedAddress(peer, all, 100), false);
+  assert.equal(canAutoLocate(other, all, 100), true);
+  assert.equal(canAutoLocate(peer, all, 120100), true);
+  reserveAddressLookup(peer, all, 1000);
+  assert.equal(camera.nextLocateAt, 120100);
+  assert.equal(other.nextLocateAt, undefined);
+  reserveCatalogConnectionRetry(camera, all, 90000);
+  reserveCatalogConnectionRetry(peer, all, 50000);
+  assert.equal(peer.catalogIdleAfter, 90000);
+  assert.equal(camera.catalogIdleAfter, 90000);
+  assert.equal(other.catalogIdleAfter, undefined);
+});
+
+test('server locate gate reserves once per physical group and returns the remaining cooldown', () => {
+  let now = 0;
+  const gate = addressLookupGate({ now: () => now });
+  assert.equal(gate.remaining('dual'), 0);
+  assert.equal(gate.reserve('dual'), 0);
+  assert.equal(gate.reserve('dual'), 60000);
+  now = 25000;
+  assert.equal(gate.reserve('dual'), 35000);
+  assert.equal(gate.reserve('independent'), 0);
+  now = 60000;
+  assert.equal(gate.reserve('dual'), 0);
+  assert.equal(gate.remaining('independent'), 25000);
+});
+
+test('a native media failure or failed shared/warming operation fences background opens for both lenses', () => {
+  let now = 1000;
+  const recovery = backgroundConnectionRecovery({ now: () => now });
+  const left = { group: 'dual', lens: '0' }, right = { group: 'dual', lens: '1' };
+  recovery.failed(left, 'cameraUnavailable', 'sharedLive');
+  assert.equal(recovery.retryAt(right), 61000);
+  now = 2000;
+  recovery.failed(right, 'livePeerClosed');
+  assert.equal(recovery.retryAt(left), 62000);
+  recovery.failed(left, 'deviceAuthentication', 'catalog-warmup');
+  assert.equal(recovery.retryAt(right), 122000);
+  recovery.failed(right, 'liveReadTimeout');
+  assert.equal(recovery.retryAt(left), 122000);
+  assert.equal(recovery.retryAt({ group: 'other' }), 0);
+  now = 122000;
+  assert.equal(recovery.retryAt(left), 0);
+  recovery.failed(left, 'cameraUnavailable', 'catalog-warmup');
+  assert.equal(recovery.retryAt(right), 182000);
 });

@@ -59,7 +59,8 @@ test('legacy engine preferences migrate once and a new explicit choice survives'
 });
 
 test('Xiaomi retries temporary failures in place and stops retrying busy or permanent failures', () => {
-  for (const failure of ['connectionClosed', 'mediaBuffer', 'playbackStalled', 'decodeError']) {
+  for (const failure of ['connectionClosed', 'mediaBuffer', 'playbackStalled', 'decodeError',
+    'livePeerClosed', 'liveReadTimeout', 'liveReadEOF', 'liveReadFailed']) {
     for (const retries of [0, 1, 2]) assert.equal(recoverNative(failure, retries), 'retry');
     assert.equal(recoverNative(failure, 3), 'backoff');
   }

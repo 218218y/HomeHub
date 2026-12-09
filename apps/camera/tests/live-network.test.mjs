@@ -69,5 +69,8 @@ test('MSE distinguishes a producer UDP timeout from unsupported formats and gene
   assert.equal(mseFailureReason('archiveInUse', true), 'archiveInUse');
   assert.equal(mseFailureReason('cameraUnavailable', true), 'cameraUnavailable');
   assert.equal(mseFailureReason('profileSignIn', true), 'profileSignIn');
+  for (const issue of ['livePeerClosed', 'liveReadTimeout', 'liveReadEOF', 'liveReadFailed']) {
+    assert.equal(mseFailureReason(issue, true), issue);
+  }
   assert.equal(mseFailureReason('mse: streams: 401 Unauthorized', true), undefined);
 });

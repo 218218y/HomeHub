@@ -1,5 +1,5 @@
 import { createMsePlayer, observeLiveFrames } from './mse-player.js';
-import { canAutoLocate, canVerifyRejectedAddress, verifiedAddressRetry, exclusiveLens, groupLocationInProgress, liveEngine, liveSound, nativeBusy, recoverNative, savedDualView, savedLiveEngine, savedStreamPolicy, suspendLive } from './live-policy.js';
+import { shouldLocateAfterTransport, reserveAddressLookup, reserveCatalogConnectionRetry, nativeStablePlaybackMs, canVerifyRejectedAddress, verifiedAddressRetry, exclusiveLens, groupLocationInProgress, liveEngine, liveSound, nativeBusy, recoverNative, savedDualView, savedLiveEngine, savedStreamPolicy, suspendLive } from './live-policy.js';
 import { attachZoom } from './video-zoom.js';
 import { bindPlaybackActivity, bindLiveQuality } from './playback-controls.js';
 import { createLiveQualityPreference, bindDefaultLiveQuality, liveQualityKey } from './live-quality-preference.js';
@@ -630,6 +630,10 @@ const publicNetwork = 'Windows מסווג את רשת המצלמה כציבור�
 const nativeFailureMessages = {
   deviceAuthentication: 'המצלמה דחתה את אימות החיבור הישיר. בדקו את חשבון Xiaomi וכתובת המצלמה.',
   deviceAuthResponse: 'התקבלה תשובת אימות לא תקינה מהמצלמה. אפשר לנסות להתחבר שוב.',
+  livePeerClosed: 'המצלמה הודיעה על סיום החיבור. המערכת תנסה להתחבר שוב.',
+  liveReadTimeout: 'פג זמן ההמתנה לנתונים מהמצלמה. המערכת תנסה להתחבר שוב.',
+  liveReadEOF: 'חיבור המדיה נסגר. המערכת תנסה להתחבר שוב.',
+  liveReadFailed: 'קריאת המדיה נכשלה. המערכת תנסה להתחבר שוב.',
   profileSignIn: 'לא התקבל אישור מחשבון Xiaomi לחיבור הישיר.',
   profileUnavailable: 'פרטי החיבור הישיר לחשבון Xiaomi אינם זמינים.',
   timedOut: 'החיבור הישיר לא הושלם בזמן.',
@@ -655,8 +659,8 @@ function recoverPlayback(camera, player, failure) {
   const authRejected = failure === 'deviceAuthentication';
   const canVerifyAddress = authRejected && !mount && camera.features?.locate && canStartPlayback(camera) &&
     canVerifyRejectedAddress(camera, [...devices.values()], Date.now());
-  const canLocate = checkNetwork && !mount && Date.now() >= (camera.nextLocateAt ?? 0) && canStartPlayback(camera) &&
-    canAutoLocate(camera, [...devices.values()]);
+  const canLocate = !mount && canStartPlayback(camera) &&
+    shouldLocateAfterTransport(camera, [...devices.values()], Date.now(), failure, camera.attempt?.firstFrameMs);
   if (camera.native) {
     const retries = camera.nativeRetries ?? 0;
     const action = recoverNative(failure, retries);
@@ -714,7 +718,7 @@ function recoverPlayback(camera, player, failure) {
 
 async function locateCamera(camera, checkNetwork, authRejected = false) {
   const controller = camera.locating = new AbortController();
-  camera.nextLocateAt = Date.now() + 120000;
+  reserveAddressLookup(camera, [...devices.values()], Date.now() + 120000);
   controller.checkingNetwork = checkNetwork;
   updateTile(camera);
   let settingsError;
@@ -729,7 +733,7 @@ async function locateCamera(camera, checkNetwork, authRejected = false) {
       if (controller.signal.aborted) return;
       camera.networkWarning = issue === 'publicCameraNetwork' ? publicNetwork : undefined;
       if (camera.networkWarning) {
-        camera.nextLocateAt = Date.now() + 15000;
+        // Keep the shared discovery cooldown even if the network check failed.
         message = camera.networkWarning;
         return;
       }
@@ -741,7 +745,11 @@ async function locateCamera(camera, checkNetwork, authRejected = false) {
       method: 'POST', headers: { 'X-Camera-Action': 'locate' },
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(22000)]),
     }));
-    ({ changed, addressChanged } = await response.json());
+    const result = await response.json();
+    ({ changed, addressChanged } = result);
+    if (result.status === 'deferred' && Number.isFinite(result.retryInMs)) {
+      reserveAddressLookup(camera, [...devices.values()], Date.now() + result.retryInMs);
+    }
   } catch (failure) {
     if (['profileSignIn', 'addressSettingsInvalid', 'addressSettingsUnreadable'].includes(failure.code)) settingsError = failure.message;
   } finally {
@@ -946,7 +954,7 @@ async function mountPlayback(camera) {
           camera.stableTimer = undefined;
           camera.retries = 0;
           camera.nativeRetries = 0;
-        }, 8000);
+        }, camera.native ? nativeStablePlaybackMs : 8000);
       }
       if (camera.live) return;
       camera.live = true;
@@ -1941,12 +1949,15 @@ async function warmCatalogue() {
     if (response.ok && ['refreshed', 'fresh', 'deferred'].includes(result.status) && Number.isFinite(result.retryInMs)) {
       retry = Math.min(300000, Math.max(1000, result.retryInMs));
       cacheChanged = result.status !== 'deferred';
+      if (!viaLive && result.status === 'deferred' && result.reason === 'connectionCooldown') {
+        reserveCatalogConnectionRetry(camera, [...devices.values()], performance.now() + retry);
+      }
     } else if (viaLive && ['unsupported', 'sessionExpired'].includes(result.error) && camera.player === player) {
       camera.catalogUnsupportedPlayer = player;
     }
   } catch { /* The catalogue panel keeps its saved data and manual refresh. */ }
   finally {
-    camera[deadline] = performance.now() + retry + Math.random() * 1000;
+    camera[deadline] = Math.max(camera[deadline] ?? 0, performance.now() + retry + Math.random() * 1000);
     catalogueWarmup = undefined;
     camera.review?.backgroundChanged(cacheChanged);
     scheduleCatalogueRefresh(350);
