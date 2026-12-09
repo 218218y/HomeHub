@@ -334,6 +334,16 @@ test('changed updates compare committed source with each installed build', {
   await file(join(root, 'shared', 'ui', 'react', 'device-client.ts'), 'export {};');
   assert.deepEqual(await affected('-Since', current), ['platform', 'hub', 'camera', 'dreame', 'climate', 'lighting', 'switcher', 'aircare']);
   await fs.unlink(join(root, 'shared', 'ui', 'react', 'device-client.ts'));
+  for (const sharedUi of ['react/HomeShortcuts.tsx', 'react/home-shortcuts.css', 'react/FloatingNotice.tsx', 'home-shortcuts.js', 'home-shortcuts.d.ts', 'pointer-reorder.js', 'pointer-reorder.d.ts', 'floating-notice.css']) {
+    const sharedPath = join(root, 'shared', 'ui', sharedUi);
+    await file(sharedPath, 'fixture');
+    const affectedApps = await affected('-Since', current);
+    for (const id of ['platform', 'hub', 'camera', 'dreame', 'climate']) assert.ok(affectedApps.includes(id), `${sharedUi} must rebuild ${id}`);
+    await fs.unlink(sharedPath);
+  }
+  await file(join(root, 'scripts', 'cloud-web-artifact.mjs'), 'export {};');
+  assert.deepEqual(await affected('-Since', current), ['platform']);
+  await fs.unlink(join(root, 'scripts', 'cloud-web-artifact.mjs'));
   await file(join(root, 'scripts', 'build-device-web.mjs'), 'export {};');
   assert.deepEqual(await affected('-Since', current), ['camera', 'lighting', 'switcher', 'aircare']);
   await fs.unlink(join(root, 'scripts', 'build-device-web.mjs'));

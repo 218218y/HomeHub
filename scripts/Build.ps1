@@ -72,7 +72,7 @@ foreach ($id in $components) {
                 if ((FileDigest $bundledNode) -ne $registry.node.sha256) { throw 'The platform Node.js executable changed during the build.' }
                 $localTools = Join-Path ([IO.Path]::GetTempPath()) "HomeHub-Node-$nodeVersion"
                 & "$PSScriptRoot/Provision-FFprobe.ps1" -Bundle $bundle -WorkDirectory $stage -LocalToolDirectory $localTools
-                & "$PSScriptRoot/Test.ps1" -Component platform -NodeBinary $bundledNode -ReportPath "$bundle/test-results.json"
+                & "$PSScriptRoot/Test.ps1" -Component platform -NodeBinary $bundledNode -ReportPath "$bundle/test-results.json" -GatewayOutputDirectory $bundle
                 Copy-Item -Path "$root/platform/*.mjs" -Exclude 'seal-build.mjs','build-evidence.mjs' -Destination $bundle
                 Copy-Item -Path "$root/platform/*.mts" -Destination $bundle
                 $cluster = New-Item -ItemType Directory -Path "$bundle/cluster"
@@ -86,8 +86,6 @@ foreach ($id in $components) {
                 Copy-Item -LiteralPath (Join-Path $yamlModule 'LICENSE') -Destination "$bundle/yaml-LICENSE.txt"
                 Copy-Item -LiteralPath "$root/config/apps.json","$root/scripts/Watch.ps1","$root/shared/licenses/node-LICENSE.txt" -Destination $bundle
                 Copy-Item -LiteralPath "$root/shared/ui/favicon.svg","$root/shared/ui/homehub.webmanifest","$root/shared/ui/homehub-192.png","$root/shared/ui/homehub-512.png","$root/shared/ui/presentation.js","$root/windows/HomeHub.ico" -Destination $bundle
-                & $NodeBinary "$root/hub/build-gateway.mjs" $bundle
-                CheckExit 'Gateway dashboard build'
                 & "$root/windows/Build.ps1" -OutputDirectory $bundle
                 if ($certificate) {
                     foreach ($name in 'HomeHub.exe','HomeHub-Updater.exe','HomeHub-Entry.exe','HomeHub-Job.exe','camera-config.exe') {

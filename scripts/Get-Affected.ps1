@@ -21,8 +21,8 @@ function CompareSource([string]$Revision) {
         '^(shared/ui/react/|package(-lock)?\.json$|hub/tsconfig\.json$|scripts/(Build-DeviceWeb\.ps1|build-device-web\.mjs)$)' {
             foreach ($id in 'camera','lighting','switcher','aircare') { $null = $selected.Add($id) }
         }
-        '^shared/ui/react/device-client\.ts$' {
-            foreach ($id in 'climate','dreame') { $null = $selected.Add($id) }
+        '^shared/ui/(react/(device-client\.ts|HomeShortcuts\.tsx|home-shortcuts\.css|FloatingNotice\.tsx)|home-shortcuts\.(js|d\.ts)|pointer-reorder\.(js|d\.ts)|floating-notice\.css)$' {
+            foreach ($id in 'climate','dreame','lighting','switcher','aircare') { $null = $selected.Add($id) }
         }
         '^shared/ui/((vite-)?presentation\.(css|js|mjs|d\.mts)|react/presentation\.ts)$' {
             foreach ($id in 'climate','dreame','lighting','switcher','aircare') { $null = $selected.Add($id) }
@@ -34,7 +34,7 @@ function CompareSource([string]$Revision) {
         }
         '^(hub/(frontend/|build-gateway\.mjs$|tsconfig\.json$)|shared/ui/)' { $null = $selected.Add('platform') }
         '^(hub/|platform/rpc\.m[tj]s$|shared/(ui|node)/)' { $null = $selected.Add('hub') }
-        '^(cloud-web/|config/(cloud-web|cloud-deploy|lan-cloud)\.example\.json$|scripts/(build-cloud-web|deploy-cloud-web|configure-cloud-lan)\.mjs$|scripts/(?:Deploy-CloudWeb|Setup-CloudLocal)\.ps1$|(?:Build-CloudWeb|Deploy-CloudWeb|Configure-CloudLan|Setup-CloudLocal)\.bat$|tests/gateway\.test\.mjs$)' { $null = $selected.Add('platform') }
+        '^(cloud-web/|config/(cloud-web|cloud-deploy|lan-cloud)\.example\.json$|scripts/(build-cloud-web|deploy-cloud-web|cloud-web-artifact|configure-cloud-lan)\.mjs$|scripts/(?:Deploy-CloudWeb|Setup-CloudLocal)\.ps1$|(?:Build-CloudWeb|Deploy-CloudWeb|Configure-CloudLan|Setup-CloudLocal)\.bat$|tests/gateway\.test\.mjs$)' { $null = $selected.Add('platform') }
         '^scripts/(Build-Dependencies\.ps1|dev/dependencies\.mjs)$' {
             foreach ($id in $order) { $null = $selected.Add($id) }
         }

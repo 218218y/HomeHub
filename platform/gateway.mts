@@ -5,7 +5,7 @@ import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:
 import type { Duplex } from 'node:stream';
 import type { Account, LanApp } from './gateway-policy.mts';
 import { gatewayTls, sessionCookie, sessionAge } from './gateway-access.mjs';
-import { appPolicy, lanPage } from './gateway-policy.mts';
+import { appPolicy, canonicalAppPage } from './gateway-policy.mts';
 import { page, style, script } from './gateway-page.mjs';
 import { cloudFramePolicy } from './cloud-origin.mjs';
 import { forwardHttp, forwardSocket } from './gateway-proxy.mjs';
@@ -181,9 +181,8 @@ export async function listenGateway(settings: Settings, directory: string, acces
         const body = JSON.stringify({ apiVersion: 1, role: session.account.role, apps });
         return send(res, 200, 'application/json', req.method === 'HEAD' ? '' : body);
       }
-      if (safe(req.method) && url.pathname === '/apps/camera/' && session.account.apps.includes('camera')) {
-        return send(res, 302, 'text/plain', '', { Location: lanPage('camera') });
-      }
+      const canonical = safe(req.method) ? canonicalAppPage(url.pathname, session.account) : null;
+      if (canonical) return send(res, 302, 'text/plain', '', { Location: canonical + url.search });
       const match = appPolicy(url.pathname, req.method, session.account);
       if (!match) return fail(403);
       const length = Number(req.headers['content-length'] || 0);

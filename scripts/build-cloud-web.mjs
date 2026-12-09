@@ -3,10 +3,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join, resolve } from 'node:path';
 import { cloudOrigins } from '../platform/cloud-origin.mjs';
 
+import { cloudAssets as assets, cloudSources as sources, publicFiles, cloudGeneratedFiles, verifyCloudArtifact } from './cloud-web-artifact.mjs';
+export { publicFiles } from './cloud-web-artifact.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
-const assets = ['favicon.svg', 'homehub.webmanifest', 'homehub-192.png', 'homehub-512.png'];
-const sources = ['index.html', 'site.css', 'site.js'];
-export const publicFiles = Object.freeze([...sources, ...assets, 'site-config.js', '_headers']);
 export async function readCloudConfig(configPath) {
   const config = JSON.parse((await readFile(configPath, 'utf8')).replace(/^\uFEFF/, ''));
   if (!config || Object.keys(config).sort().join(',') !== 'cloudOrigin,gatewayOrigin') throw new Error('Invalid cloud web configuration');
@@ -29,9 +28,9 @@ export async function buildCloudWeb(configPath, workspacePath = root, afterPubli
     stage = await mkdtemp(join(workspace, '.cloud-web-stage-'));
     for (const name of sources) await copyFile(join(root, 'cloud-web', name), join(stage, name));
     for (const name of assets) await copyFile(join(root, 'shared/ui', name), join(stage, name));
-    await writeFile(join(stage, 'site-config.js'), `export const cloudOrigin = ${JSON.stringify(cloudOrigin)};\nexport const gatewayOrigin = ${JSON.stringify(gatewayOrigin)};\n`);
-    const csp = `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; frame-src ${gatewayOrigin}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'`;
-    await writeFile(join(stage, '_headers'), `/*\n  Content-Security-Policy: ${csp}\n  X-Frame-Options: DENY\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: origin\n  Permissions-Policy: fullscreen=(self "${gatewayOrigin}"), local-network=(self "${gatewayOrigin}"), local-network-access=(self "${gatewayOrigin}"), loopback-network=(self "${gatewayOrigin}")\n  Cache-Control: no-store\n`);
+    const origins = { cloudOrigin, gatewayOrigin };
+    for (const [name, content] of Object.entries(cloudGeneratedFiles(origins))) await writeFile(join(stage, name), content);
+    const receipt = await verifyCloudArtifact(stage, origins);
     const existing = await lstat(destination).catch(error => { if (error.code !== 'ENOENT') throw error; });
     if (existing) {
       if (!existing.isDirectory() || existing.isSymbolicLink()) throw new Error('Unsafe cloud-web output directory');
@@ -45,7 +44,7 @@ export async function buildCloudWeb(configPath, workspacePath = root, afterPubli
     }
     try { await rename(stage, destination); published = true; }
     catch (error) { if (previous) await rename(previous, destination); throw error; }
-    if (afterPublish) await afterPublish(destination, { cloudOrigin, gatewayOrigin });
+    if (afterPublish) await afterPublish(destination, origins, receipt);
     return destination;
   } finally {
     if (stage && !published) await rm(stage, { recursive: true, force: true });

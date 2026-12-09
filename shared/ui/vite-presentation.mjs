@@ -29,7 +29,9 @@ export function presentationAssets({ brandIcon = false, versioned = false } = {}
     transformIndexHtml: {
       order: 'post',
       handler(html) {
-        return html.replace('<!-- homehub-presentation -->',
+        const marker = '<!-- homehub-presentation -->';
+        if (html.split(marker).length !== 2) throw new Error('Expected exactly one HomeHub presentation bootstrap marker');
+        return html.replace(marker,
           `<link rel="stylesheet" href="${url('presentation.css')}">\n` +
           `<script src="${url('presentation.js')}" blocking="render"></script>`);
       },

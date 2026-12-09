@@ -29,3 +29,11 @@ test('Dreame bootstrap URLs bypass legacy immutable entries and match emitted co
   assert.match(result, /<link[^>]+>\s*<script[^>]+blocking="render"/);
   assert.match(presentationAssets().transformIndexHtml.handler(html), /src="\/assets\/presentation\.js"/);
 });
+
+
+test('presentation build rejects a missing or duplicated bootstrap marker', () => {
+  const transform = presentationAssets().transformIndexHtml.handler;
+  assert.throws(() => transform('<html><head></head></html>'), /exactly one/);
+  assert.throws(() => transform(html.replace('</head>', '<!-- homehub-presentation --></head>')), /exactly one/);
+  assert.match(transform(html), /presentation\.js/);
+});

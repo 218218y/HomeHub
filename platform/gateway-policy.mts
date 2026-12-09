@@ -57,6 +57,15 @@ const isLanApp = (id: string | undefined): id is LanApp => id !== undefined && O
 export const lanPath = (id: LanApp) => '/apps/' + id;
 export const lanPage = (id: LanApp) => lanPath(id) + policy[id].page;
 
+// Navigation aliases only, never an API or asset wildcard. The caller still
+// enforces origin, session, and read-only methods before issuing a redirect.
+export function canonicalAppPage(path: string, account: Account): string | null {
+  const id = /^\/apps\/([a-z][a-z0-9-]*)\/?$/.exec(path)?.[1];
+  if (isLanApp(id) && account.apps.includes(id) && path !== lanPage(id)) return lanPage(id);
+  if (account.apps.includes('camera') && ['/apps/camera/cameras', '/apps/camera/cameras/recordings'].includes(path)) return path + '/';
+  return null;
+}
+
 export function requireGatewayPolicies(apps: Registry['apps']) {
   const declared = Object.entries(apps).filter(([, app]) => app.gateway === true);
   if (lanApps.length !== declared.length || declared.some(([id, app]) => !isLanApp(id) || policy[id].page !== app.page)) {

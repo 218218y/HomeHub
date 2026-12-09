@@ -1,0 +1,75 @@
+import { createHash } from 'node:crypto';
+import { lstat, readFile, readdir, mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+export const cloudAssets = Object.freeze(['favicon.svg', 'homehub.webmanifest', 'homehub-192.png', 'homehub-512.png']);
+export const cloudSources = Object.freeze(['index.html', 'site.css', 'site.js']);
+export const publicFiles = Object.freeze([...cloudSources, ...cloudAssets, 'site-config.js', '_headers']);
+const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+
+export function cloudGeneratedFiles({ cloudOrigin, gatewayOrigin }) {
+  const csp = `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; frame-src ${gatewayOrigin}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'`;
+  return {
+    'site-config.js': `export const cloudOrigin = ${JSON.stringify(cloudOrigin)};\nexport const gatewayOrigin = ${JSON.stringify(gatewayOrigin)};\n`,
+    '_headers': `/*\n  Content-Security-Policy: ${csp}\n  X-Frame-Options: DENY\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: origin\n  Permissions-Policy: fullscreen=(self "${gatewayOrigin}"), local-network=(self "${gatewayOrigin}"), local-network-access=(self "${gatewayOrigin}"), loopback-network=(self "${gatewayOrigin}")\n  Cache-Control: no-store\n`,
+  };
+}
+
+async function publicBytes(folder) {
+  const entries = await readdir(folder, { withFileTypes: true });
+  if (entries.length !== publicFiles.length || entries.some(entry => !entry.isFile() || !publicFiles.includes(entry.name))) {
+    throw new Error('Unexpected content in cloud build; nothing uploaded');
+  }
+  const files = new Map();
+  for (const name of publicFiles) {
+    const path = join(folder, name);
+    if (!(await lstat(path)).isFile()) throw new Error('Unsafe public file: ' + name);
+    files.set(name, await readFile(path));
+  }
+  return files;
+}
+
+// This is an explicit contract for our small static, root-hosted site, not a
+// general HTML parser. All authored URL attributes must be quoted and point to
+// published files. Changes introducing dynamic resources need a contract update.
+export async function verifyCloudArtifact(folder, origins) {
+  const files = await publicBytes(folder);
+  const text = name => files.get(name).toString('utf8');
+  for (const [name, expected] of Object.entries(cloudGeneratedFiles(origins))) {
+    if (text(name) !== expected) throw new Error('Cloud configuration mismatch: ' + name);
+  }
+  const html = text('index.html');
+  const expectedRefs = ['/favicon.svg', '/homehub.webmanifest', '/site.css', '/site.js'];
+  const refs = [...html.matchAll(/\s(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)]
+    .map(match => match[1] ?? match[2] ?? match[3]);
+  if (refs.some(ref => !expectedRefs.includes(ref)) || expectedRefs.some(ref => !refs.includes(ref))) {
+    throw new Error('Cloud HTML references an unexpected or missing public path');
+  }
+  if (!/\bfrom\s+['"]\.\/site-config\.js['"]/.test(text('site.js'))) throw new Error('Cloud module configuration import is missing');
+  const manifest = JSON.parse(text('homehub.webmanifest'));
+  if (manifest.id !== '/' || manifest.start_url !== '/' || manifest.scope !== '/' || !Array.isArray(manifest.icons) || manifest.icons.length !== 2) {
+    throw new Error('Invalid cloud install manifest');
+  }
+  for (const size of [192, 512]) {
+    const name = `homehub-${size}.png`;
+    const icon = manifest.icons.filter(item => item?.src === '/' + name && item.sizes === `${size}x${size}` && item.type === 'image/png');
+    const png = files.get(name);
+    if (icon.length !== 1 || png.length < 33 || png.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a' ||
+        png.toString('ascii', 12, 16) !== 'IHDR' || png.readUInt32BE(16) !== size || png.readUInt32BE(20) !== size) {
+      throw new Error('Invalid cloud icon: ' + name);
+    }
+  }
+  return Object.freeze(Object.fromEntries([...files].map(([name, bytes]) => [name, digest(bytes)])));
+}
+
+// Copy the verified bytes, not a second read of a mutable path. The build's
+// receipt remains private and is not added to the public upload directory.
+export async function snapshotPublicFiles(source, destination, receipt) {
+  const files = await publicBytes(source);
+  if (!receipt || Object.keys(receipt).length !== publicFiles.length ||
+      [...files].some(([name, bytes]) => receipt[name] !== digest(bytes))) {
+    throw new Error('Cloud build changed after verification; nothing uploaded');
+  }
+  await mkdir(destination);
+  for (const [name, bytes] of files) await writeFile(join(destination, name), bytes, { flag: 'wx' });
+}

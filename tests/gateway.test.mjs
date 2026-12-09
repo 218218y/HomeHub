@@ -228,6 +228,26 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   assert.deepEqual(JSON.parse((await send('/api/v1/status', { headers: withSession(session) })).body).apps.map(app => app.id),
     ['camera', 'switcher', 'climate']);
   assert.equal((await send('/apps/dreame/', { headers: withSession(session) })).status, 403);
+  // Entry aliases are authorized locally, keep the query and never contact an engine.
+  const beforeAliases = calls.length;
+  for (const [alias, expected] of [
+    ['/apps/climate?view=compact', '/apps/climate/?view=compact'],
+    ['/apps/camera?day=2026-12-09', '/apps/camera/cameras/?day=2026-12-09'],
+    ['/apps/camera/', '/apps/camera/cameras/'],
+    ['/apps/camera/cameras', '/apps/camera/cameras/'],
+    ['/apps/camera/cameras/recordings?day=2026-12-09', '/apps/camera/cameras/recordings/?day=2026-12-09'],
+  ]) {
+    for (const method of ['GET', 'HEAD']) {
+      const response = await send(alias, { method, headers: withSession(session) });
+      assert.equal(response.status, 302);
+      assert.equal(response.headers.location, expected);
+    }
+  }
+  assert.equal((await send('/apps/dreame', { headers: withSession(session) })).status, 403);
+  assert.equal((await send('/apps/unknown', { headers: withSession(session) })).status, 403);
+  assert.equal((await send('/apps/camera', { method: 'POST', headers: withSession(session), body: '{}' })).status, 403);
+  assert.equal((await send('/apps/camera')).status, 401);
+  assert.equal(calls.length, beforeAliases);
   assert.equal((await send('/apps/switcher/api/backup', { headers: withSession(session) })).status, 403);
   assert.equal((await send('/apps/switcher/api/devices/%252e%252e/state', { headers: withSession(session) })).status, 403);
   assert.equal((await send(app, { method: 'POST', headers: withSession(session), body: '{}' })).status, 403);
@@ -1022,4 +1042,49 @@ test('portal page wiring does not publish a login completed after pagehide until
   assert.equal(reads,1); assert.equal(nodes.get('#apps').hidden,true); assert.equal(renderings.length,0);
   events.get('pageshow')({persisted:true}); await flush();
   assert.equal(reads,2); assert.equal(nodes.get('#apps').hidden,false); assert.deepEqual(renderings.at(-1),validPortalStatus().apps);
+});
+
+
+test('Cloud artifact verifies actual navigation paths, manifest icons and generated configuration', async t => {
+  const { verifyCloudArtifact } = await import('../scripts/cloud-web-artifact.mjs');
+  const folder = await testWorkspace(t, 'cloud-artifact');
+  const config = join(folder, 'config.json');
+  const origins = {cloudOrigin:'https://home.example.test',gatewayOrigin:'https://home-lan.example.test:38739'};
+  await fs.writeFile(config, JSON.stringify(origins));
+  const output = await buildCloudWeb(config, folder);
+  const receipt = await verifyCloudArtifact(output, origins);
+  assert.equal(Object.keys(receipt).length, 9);
+  const edits = [
+    ['index.html', bytes => bytes.toString().replace('/site.js', '/missing.js'), /public path/],
+    ['homehub.webmanifest', bytes => bytes.toString().replace('"start_url": "/"', '"start_url": "/missing"'), /install manifest/],
+    ['homehub-192.png', bytes => { const altered = Buffer.from(bytes); altered.writeUInt32BE(512, 16); return altered; }, /cloud icon/],
+    ['site-config.js', bytes => bytes.toString().replace('38739', '38740'), /configuration mismatch/],
+    ['_headers', bytes => bytes.toString().replace('frame-ancestors', 'unsafe-ancestors'), /configuration mismatch/],
+    ['site.js', bytes => bytes.toString().replace('./site-config.js', './missing.js'), /configuration import/],
+  ];
+  for (const [name, edit, error] of edits) {
+    const file = join(output, name);
+    const original = await fs.readFile(file);
+    await fs.writeFile(file, edit(original));
+    await assert.rejects(verifyCloudArtifact(output, origins), error);
+    await fs.writeFile(file, original);
+  }
+  assert.deepEqual(await verifyCloudArtifact(output, origins), receipt);
+});
+
+test('Cloud upload snapshot refuses changed public bytes even when filenames are unchanged', async t => {
+  const { snapshotPublicFiles } = await import('../scripts/cloud-web-artifact.mjs');
+  const folder = await testWorkspace(t, 'cloud-snapshot');
+  const config = join(folder, 'config.json');
+  await fs.writeFile(config, JSON.stringify({cloudOrigin:'https://home.example.test',gatewayOrigin:'https://home-lan.example.test:38739'}));
+  await buildCloudWeb(config, folder, async (output, _origins, receipt) => {
+    const file = join(output, 'site.js');
+    const original = await fs.readFile(file);
+    await fs.appendFile(file, '\n// changed after build\n');
+    await assert.rejects(snapshotPublicFiles(output, join(folder, 'rejected'), receipt), /changed after verification/);
+    await assert.rejects(fs.stat(join(folder, 'rejected')), {code:'ENOENT'});
+    await fs.writeFile(file, original);
+    await snapshotPublicFiles(output, join(folder, 'accepted'), receipt);
+    assert.deepEqual(await fs.readFile(join(folder, 'accepted', 'site.js')), original);
+  });
 });

@@ -1,10 +1,13 @@
-import { readFile, readdir, lstat, mkdtemp, copyFile, mkdir, rm } from 'node:fs/promises';
+import { readFile, lstat, mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { buildCloudWeb, defaultCloudConfig, publicFiles, readCloudConfig } from './build-cloud-web.mjs';
+import { buildCloudWeb, defaultCloudConfig, readCloudConfig } from './build-cloud-web.mjs';
+
+import { snapshotPublicFiles } from './cloud-web-artifact.mjs';
+export { snapshotPublicFiles } from './cloud-web-artifact.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 export const wranglerVersion = '4.171.1';
@@ -83,17 +86,6 @@ export async function discoverProject(settings, cloudOrigin, token, request = fe
   throw new Error('Too many Cloudflare accounts; specify accountId explicitly.');
 }
 
-export async function snapshotPublicFiles(source, destination) {
-  const entries = await readdir(source, { withFileTypes: true });
-  if (entries.length !== publicFiles.length || entries.some(entry => !entry.isFile() || !publicFiles.includes(entry.name))) {
-    throw new Error('Unexpected content in cloud build; nothing uploaded');
-  }
-  await mkdir(destination);
-  for (const name of publicFiles) {
-    if (!(await lstat(join(source, name))).isFile()) throw new Error('Unsafe public file');
-    await copyFile(join(source, name), join(destination, name));
-  }
-}
 export function wranglerArgs(project, branch) {
   return ['pages', 'deploy', 'site', `--project-name=${project}`, `--branch=${branch}`];
 }
@@ -132,11 +124,11 @@ export async function deployCloudWeb({ configPath, deployConfigPath, workspace =
   const { settings, project } = await discoverProject(requested, cloudOrigin, token, request);
   productionBranch(project, settings, cloudOrigin);
   let deployedOrigin;
-  await buildCloudWeb(configPath, workspace, async (output, origins) => {
+  await buildCloudWeb(configPath, workspace, async (output, origins, receipt) => {
     const branch = productionBranch(project, settings, origins.cloudOrigin);
     const temp = await mkdtemp(join(tmpdir(), 'homehub-pages-'));
     try {
-      await snapshotPublicFiles(output, join(temp, 'site'));
+      await snapshotPublicFiles(output, join(temp, 'site'), receipt);
       console.log(`Deploying ${origins.cloudOrigin} to ${settings.projectName}, production branch ${branch}`);
       await run(wranglerArgs(settings.projectName, branch), temp, {
         ...process.env, CLOUDFLARE_ACCOUNT_ID: settings.accountId, CLOUDFLARE_API_TOKEN: token,
