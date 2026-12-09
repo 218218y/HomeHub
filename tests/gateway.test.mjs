@@ -628,3 +628,121 @@ test('Managed ACME TLS validates the complete chain and never falls back to loca
     else process.env.ProgramW6432=previous;
   }
 });
+
+test('Remembered login survives gateway process recreation without storing bearer or access key; logout and rotation revoke it durably', async t => {
+  const dir = await testWorkspace(t, 'remembered');
+  const binding = 'gateway-test-config', peer = '127.0.0.1';
+  const req = token => ({ headers: { cookie: '__Host-homehub-lan=' + token }, socket: { remoteAddress: peer } });
+  let access = await gatewayAccess(dir);
+  const account = await access.update('set', 'household', 'control', 'camera,dreame');
+  const token = await access.login(account.name, account.accessKey, peer, binding, true);
+  assert.match(token, /^[A-Za-z0-9_-]{43}$/);
+  const temporary = await access.login(account.name, account.accessKey, peer, binding, false);
+  const saved = await fs.readFile(join(dir, 'lan-accounts.json'), 'utf8');
+  assert.ok(!saved.includes(token) && !saved.includes(temporary) && !saved.includes(account.accessKey));
+  assert.equal(JSON.parse(saved).sessions.length, 1);
+  access.shutdown();
+  access = await gatewayAccess(dir);
+  assert.equal(access.current(req(token), binding).account.name, 'household');
+  assert.equal(access.current(req(temporary), binding), null);
+  assert.equal(access.current(req(token), 'other-config'), null);
+  assert.equal(access.current({ ...req(token), socket: { remoteAddress: '127.0.0.2' } }, binding), null);
+  assert.equal(access.current({ ...req(token), headers: { cookie: '__Host-homehub-lan=' + token + '; __Host-homehub-lan=' + token } }, binding), null);
+  const granted = await access.update('grant', 'household', 'aircare');
+  assert.deepEqual(granted.apps, ['camera', 'dreame', 'aircare']);
+  assert.equal(granted.accessKey, undefined);
+  assert.ok(access.current(req(token), binding).account.apps.includes('aircare'));
+  assert.ok(await access.login(account.name, account.accessKey, peer, binding, false));
+  await access.end(access.current(req(token), binding).id);
+  access.shutdown(); access = await gatewayAccess(dir);
+  assert.equal(access.current(req(token), binding), null);
+  const old = await access.login(account.name, account.accessKey, peer, binding, true);
+  const rotated = await access.update('set', 'household', 'view', 'aircare');
+  access.shutdown(); access = await gatewayAccess(dir);
+  assert.equal(access.current(req(old), binding), null);
+  assert.equal(await access.login(account.name, account.accessKey, peer, binding, true), null);
+  const fresh = await access.login(rotated.name, rotated.accessKey, peer, binding, true);
+  await access.update('revoke', 'household');
+  access.shutdown(); access = await gatewayAccess(dir);
+  assert.equal(access.current(req(fresh), binding), null);
+  access.shutdown();
+});
+
+test('Expired remembered sessions are not restored and legacy accounts retain their exact permissions', async t => {
+  const dir = await testWorkspace(t, 'remembered-expiry');
+  const access = await gatewayAccess(dir);
+  const account = await access.update('set', 'legacy', 'view', 'camera,dreame,climate,lighting,switcher');
+  const file = join(dir, 'lan-accounts.json');
+  const legacy = JSON.parse(await fs.readFile(file, 'utf8'));
+  delete legacy.sessions;
+  await fs.writeFile(file, JSON.stringify(legacy));
+  const loaded = await gatewayAccess(dir);
+  assert.equal(loaded.update('list')[0].apps.includes('aircare'), false);
+  const token = await loaded.login(account.name, account.accessKey, '127.0.0.1', 'binding', true);
+  const data = JSON.parse(await fs.readFile(file, 'utf8'));
+  data.sessions[0].expires = Date.now() - 1;
+  await fs.writeFile(file, JSON.stringify(data));
+  loaded.shutdown();
+  const restarted = await gatewayAccess(dir);
+  assert.equal(restarted.current({headers:{cookie:'__Host-homehub-lan='+token},socket:{remoteAddress:'127.0.0.1'}}, 'binding'), null);
+  restarted.shutdown();
+});
+
+test('AirCare mount forwards only enrolled-device operations, scoped cookie and required header', async t => {
+  let gateway, upstream, access;
+  const dir = await testWorkspace(t, 'aircare-gateway', () => { access?.shutdown(); gateway?.closeAllConnections(); gateway?.close(); upstream?.closeAllConnections(); upstream?.close(); });
+  const ca = await testCertificate(dir);
+  access = await gatewayAccess(dir);
+  const operator = await access.update('set', 'operator', 'control', 'aircare');
+  const viewer = await access.update('set', 'viewer', 'view', 'aircare');
+  const excluded = await access.update('set', 'excluded', 'control', 'camera');
+  const seen = [];
+  upstream = createServer((req,res) => {
+    seen.push({url:req.url,method:req.method,headers:req.headers});
+    if (req.url === '/') return res.writeHead(200, {'Content-Type':'text/html','Set-Cookie':'homehub_aircare=local_session; Path=/; HttpOnly; SameSite=Strict', 'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"}).end('<html><head></head><body><a href="/home">Home</a><script src="/assets/app.js"></script></body></html>');
+    if (req.url.startsWith('/api/') && (req.headers.cookie !== 'homehub_aircare=local_session' || req.headers['x-aircare-client'] !== 'web')) return res.writeHead(401).end();
+    res.writeHead(200, {'Content-Type':'application/json'}).end('{"ok":true}');
+  });
+  upstream.listen(0,'127.0.0.1'); await once(upstream,'listening');
+  const local = 'http://127.0.0.1:' + upstream.address().port;
+  const settings = {address:'127.0.0.1',hostname:'localhost',port:0,origin:'',homeOrigin:local,cloudOrigin:'https://home.example.test',accepts:p=>p==='127.0.0.1'};
+  gateway = await listenGateway(settings,dir,access,{target:()=>local,status:ids=>ids});
+  settings.origin = 'https://localhost:' + gateway.address().port;
+  const send = (path, method='GET', cookie='', body, extra={}) => new Promise((resolve,reject)=>{
+    const req=request(settings.origin+path,{ca,family:4,agent:false,method,headers:{Origin:settings.origin,Cookie:cookie,'X-AirCare-Client':'web','Sec-Fetch-Site':'same-origin',...body!==undefined&&{'Content-Type':'application/json','Content-Length':Buffer.byteLength(body)},...extra}},res=>{
+      const chunks=[];res.on('data',c=>chunks.push(c));res.on('end',()=>resolve({status:res.statusCode,headers:res.headers,body:Buffer.concat(chunks).toString()}));
+    });req.on('error',reject);req.end(body);
+  });
+  async function login(account) {
+    const reply=await send('/session','POST','',JSON.stringify({name:account.name,key:account.accessKey,remember:true}),{'X-HomeHub-LAN':'portal'});
+    assert.equal(reply.status,200); assert.match(reply.headers['set-cookie'][0],/Max-Age=1209600; Secure; HttpOnly; SameSite=Strict/);
+    return reply.headers['set-cookie'][0].split(';')[0];
+  }
+  const op=await login(operator), view=await login(viewer), denied=await login(excluded);
+  const mount='/apps/aircare';
+  assert.equal((await send(mount+'/')).status,401);
+  assert.equal((await send(mount+'/','GET',denied)).status,403);
+  const page=await send(mount+'/','GET',op);
+  assert.equal(page.status,200); assert.match(page.body,/name="homehub-gateway-role" content="control"/);
+  assert.match(page.body,/href="\/"/); assert.match(page.body,/src="\/apps\/aircare\/assets\/app.js"/);
+  assert.match(page.headers['content-security-policy'],/frame-ancestors 'self' https:\/\/home\.example\.test/);
+  assert.match(page.headers['set-cookie'][0],/^__Secure-hh-homehub_aircare=local_session; Path=\/apps\/aircare\/; Secure; HttpOnly; SameSite=Strict$/);
+  const cookie=op+'; '+page.headers['set-cookie'][0].split(';')[0];
+  const viewerPage=await send(mount+'/','GET',view);
+  assert.match(viewerPage.body,/content="view"/);
+  const vc=view+'; '+viewerPage.headers['set-cookie'][0].split(';')[0];
+  for (const route of ['/api/devices?viewing=first','/api/devices/aabbccdd/history']) assert.equal((await send(mount+route,'GET',vc)).status,200);
+  for (const route of ['/api/devices/aabbccdd/refresh','/api/devices/aabbccdd/command']) {
+    assert.equal((await send(mount+route,'POST',cookie,'{}')).status,200);
+    assert.equal((await send(mount+route,'POST',vc,'{}')).status,403);
+  }
+  const count=seen.length;
+  for (const [method,route] of [['POST','/api/devices'],['PATCH','/api/devices/aabbccdd'],['DELETE','/api/devices/aabbccdd'],['GET','/api/xiaomi'],['POST','/api/xiaomi/password'],['POST','/api/devices/invalid/command'],['GET','/api/devices/aabbccdd/command']]) {
+    assert.equal((await send(mount+route,method,cookie,method==='GET'?undefined:'{}')).status,403,method+' '+route);
+  }
+  assert.equal((await send(mount+'/api/devices','GET',cookie,undefined,{Origin:'https://home.example.test','Sec-Fetch-Site':'same-site'})).status,403);
+  assert.equal(seen.length,count);
+  assert.ok(seen.some(r=>r.url==='/api/devices/aabbccdd/command' && r.headers.origin===local && r.headers.cookie==='homehub_aircare=local_session'));
+  assert.equal((await send('/logout','POST',op,'{}',{'X-HomeHub-LAN':'portal'})).status,200);
+  assert.equal((await send(mount+'/api/devices','GET',cookie)).status,401);
+});

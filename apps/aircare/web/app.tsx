@@ -2,7 +2,7 @@ import { HomeShortcutSettings, ShortcutCard, ShortcutSurface } from '../../../sh
 import { shortcutMode } from '../../../shared/ui/home-shortcuts.js';
 import { useCallback, useEffect, useState } from 'react';
 import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
-import { array, bool, decode, deviceClient, num, object, optionalOutcome, str } from '../../../shared/ui/react/device-client.ts';
+import { appMount, array, bool, decode, deviceClient, num, object, optionalOutcome, str } from '../../../shared/ui/react/device-client.ts';
 import type { CommandOutcome } from '../../../shared/ui/react/device-client.ts';
 import { DeviceDialog, freshnessLabel, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
 import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice.tsx';
@@ -22,8 +22,10 @@ const messages: Record<string, string> = { invalidInput: 'בדקו את הכתו
   vaultUnavailable: 'לא ניתן לשמור את ההרשאה המוצפנת ב־Windows.', busy: 'פעולה אחרת עדיין מתבצעת.', deviceLimit: 'רשימת המטהרים מלאה.' };
 const modeNames = ['אוטומטי', 'שינה', 'מועדף', 'דרגות'];
 const selectionKey = 'aircare.lastDevice';
-const api = deviceClient('/api', { 'X-AirCare-Client': 'web' }, { error: code => messages[code] ?? 'הפעולה לא הושלמה.',
-  timeout: 35000, renew: async () => { await fetch('/', { cache: 'no-store', signal: AbortSignal.timeout(4000) }); } });
+const mount = appMount('aircare');
+const mountedControl = !mount || document.querySelector('meta[name="homehub-gateway-role"]')?.getAttribute('content') === 'control';
+const api = deviceClient(mount + '/api', { 'X-AirCare-Client': 'web' }, { error: code => messages[code] ?? 'הפעולה לא הושלמה.',
+  timeout: 35000, renew: async () => { await fetch(mount + '/', { cache: 'no-store', signal: AbortSignal.timeout(4000) }); } });
 type Device = { id: string; name: string; room: string; model: string; ip: string; availability: keyof typeof availability;
   checkedAt: number | null; lastMode?: number | null; values: Record<string, number | boolean>; controls: string[] };
 type Sample = { time: number; pm25: number };
@@ -154,7 +156,7 @@ export function App() {
     }
   }, [id, select, selection, stream]);
   useEffect(() => { setSettings(false); setConfirm(false); }, [id]);
-  const controllable = (field: string) => stream.freshness === 'current' && device?.availability === 'online' && device.controls.includes(field);
+  const controllable = (field: string) => mountedControl && stream.freshness === 'current' && device?.availability === 'online' && device.controls.includes(field);
   const values = device?.values ?? {};
   const pm25 = values.pm25;
   const filter = values.filterRemaining;
@@ -214,8 +216,8 @@ export function App() {
     </section></ShortcutSurface>;
   }
   return <>
-    <AppHeader title="מטהר אוויר" home="/home" theme={theme} toggleTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')}
-      actions={<button type="button" className="primary add-purifier" disabled={operation.busy} onClick={() => setShowXiaomi(true)}>＋ הוספת מטהר</button>}>
+    <AppHeader title="מטהר אוויר" home={mount ? "/" : "/home"} theme={theme} toggleTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+      actions={!mount && <button type="button" className="primary add-purifier" disabled={operation.busy} onClick={() => setShowXiaomi(true)}>＋ הוספת מטהר</button>}>
       <div className="purifier-picker" role={devices.length > 1 ? 'group' : undefined} aria-label={devices.length > 1 ? 'בחירת מטהר' : undefined}>
         {devices.length > 1 && devices.map(item => <button key={item.id} type="button" aria-pressed={item.id === id} onClick={() => select(item.id)}>
           <bdi>{item.name}</bdi>{item.room && <small><bdi>{item.room}</bdi></small>}
@@ -224,7 +226,7 @@ export function App() {
     </AppHeader>
     <main>
     {!device && <section className="panel empty"><h2>{stream.freshness === 'loading' ? 'טוען את רשימת המטהרים…' : stream.freshness === 'current' ? 'אין מטהרים ברשימה' : 'לא ניתן לקרוא את רשימת המטהרים'}</h2>
-      {stream.freshness === 'current' && <><p>יש לחבר מטהר שכבר מופיע באפליקציית Xiaomi Home.</p><button onClick={() => setShowXiaomi(true)}>חיבור מטהר</button></>}</section>}
+      {stream.freshness === 'current' && <><p>{mount ? "יש לחבר מטהר מתוך HomeHub המקומי ב־Windows." : "יש לחבר מטהר שכבר מופיע באפליקציית Xiaomi Home."}</p>{!mount && <button onClick={() => setShowXiaomi(true)}>חיבור מטהר</button>}</>}</section>}
     {device && <>
       <div className="dashboard">
         <div className="readings-column">
@@ -264,24 +266,24 @@ export function App() {
               .filter(item => bool(values[item.key])).map(item => <Toggle key={item.key} title={item.name} checked={Boolean(values[item.key])} disabled={disabled(item.key)} change={() => command(item.key, !values[item.key])}/>)}
             {selectors.filter(item => num(values[item.key])).map(item => <Segments key={item.key} title={item.title} value={Number(values[item.key])} options={item.options} names={item.names} disabled={disabled(item.key)} change={value => command(item.key, value)}/>)}
           </section>}
-          <section className="panel actions"><button disabled={operation.busy || stream.freshness !== 'current'} onClick={() => void perform(device.name, async () => {
+          <section className="panel actions"><button disabled={!mountedControl || operation.busy || stream.freshness !== 'current'} onClick={() => void perform(device.name, async () => {
             const item = await api('/devices/' + id + '/refresh', single, 'POST'); reload(); return item;
           }, item => ({ message: availability[item.availability], tone: item.availability === 'online' ? 'success' : 'warning' }))}>רענון מצב</button>
-            <button disabled={operation.busy} onClick={() => setSettings(true)}>ניהול חיבור המטהר</button></section>
+            <button disabled={operation.busy} onClick={() => setSettings(true)}>{mount ? "קיצורים ופרטי המטהר" : "ניהול חיבור המטהר"}</button></section>
         </div>
       </div>
     </>}
-    {settings && device && <DeviceDialog title="ניהול חיבור המטהר" close={() => setSettings(false)}>
+    {settings && device && <DeviceDialog title={mount ? "קיצורים ופרטי המטהר" : "ניהול חיבור המטהר"} close={() => setSettings(false)}>
       <HomeShortcutSettings devices={devices} />
       <p dir="ltr" className="model">{device.model} · {device.ip}</p>
-      <div className="actions"><button onClick={() => { setSettings(false); setShowXiaomi(true); }}>עדכון חיבור מחשבון Xiaomi</button>
+      {!mount && <div className="actions"><button onClick={() => { setSettings(false); setShowXiaomi(true); }}>עדכון חיבור מחשבון Xiaomi</button>
         <button onClick={() => { setSettings(false); setEnroll(device); }}>עדכון כתובת או אסימון ידנית</button>
         {confirm ? <button disabled={operation.busy} onClick={() => void perform(device.name, async () => { await api('/devices/' + id, none, 'DELETE'); setSettings(false); reload(); }, () => ({ message: 'המטהר הוסר מ־HomeHub.', tone: 'success' }))}>אישור הסרה מ־HomeHub</button> :
-          <button onClick={() => setConfirm(true)}>הסרת מטהר</button>}</div>
+          <button onClick={() => setConfirm(true)}>הסרת מטהר</button>}</div>}
     </DeviceDialog>}
-    {showXiaomi && <XiaomiWizard close={() => setShowXiaomi(false)} manual={() => { setShowXiaomi(false); setEnroll('new'); }}
+    {!mount && showXiaomi && <XiaomiWizard close={() => setShowXiaomi(false)} manual={() => { setShowXiaomi(false); setEnroll('new'); }}
       imported={deviceId => { if (deviceId) select(deviceId); reload(); }} />}
-    {enroll && <Enrollment existing={enroll === 'new' ? undefined : enroll} close={() => setEnroll(undefined)} saved={id => {
+    {!mount && enroll && <Enrollment existing={enroll === 'new' ? undefined : enroll} close={() => setEnroll(undefined)} saved={id => {
       select(id); setEnroll(undefined); setFeedback({ tone: 'success' }); operation.setNotice('המטהר נוסף לאחר קריאה מאומתת.'); reload();
     }} />}
     <footer>שליטה מקומית · הנתונים נקראים מהמטהר</footer>

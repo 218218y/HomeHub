@@ -21,7 +21,7 @@
       "gateway": true, "home": { "summary": "מתגים חכמים ותזמונים", "icon": "switcher", "art": "switcher", "ltr": true } },
     "aircare": { "label": "מטהרי אוויר", "adapter": "python", "entry": "AirCare.exe", "page": "/", "health": "/health", "service": "aircare", "ready": "running", "dataSchema": 1, "database": "aircare.sqlite3",
       "build": { "script": "Build.ps1", "versionModule": "run" }, "installDefault": false,
-      "gateway": false, "home": { "summary": "איכות אוויר ושליטה במטהרים", "icon": "aircare", "art": "aircare" } }
+      "gateway": true, "home": { "summary": "איכות אוויר ושליטה במטהרים", "icon": "aircare", "art": "aircare" } }
   },
   "go2rtc": {
     "version": "1.10.0", "sha256": "2bd3bbeceb099eb24474e00efdb3f50477eb252295cd30c2ea2ee99709e7af96", "entry": "go2rtc.exe",

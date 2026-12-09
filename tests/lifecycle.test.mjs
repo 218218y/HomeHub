@@ -470,6 +470,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const account = await cli('lan-account', 'set', 'local-operator-test', 'view', 'camera');
     assert.match(account.accessKey, /^[A-Za-z0-9_-]{43}$/);
     assert.deepEqual(await cli('lan-account', 'list'), [{ name: account.name, role: 'view', apps: ['camera'] }]);
+    assert.deepEqual(await cli('lan-account', 'grant', account.name, 'aircare'), { name: account.name, role: 'view', apps: ['camera','aircare'] });
     assert.deepEqual(await cli('lan-account', 'revoke', account.name), { revoked: account.name });
     const tls = join(workspace, 'test-lan');
     await testCertificate(tls);
@@ -482,8 +483,8 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
     const settings = { address: '127.0.0.1', hostname: 'localhost', port: 0, origin: '', homeOrigin: url,
       accepts: address => address === '127.0.0.1' };
     const gateway = await listenGateway(settings, tls, access, {
-      target: name => 'http://127.0.0.1:' + ports[name],
-      status: async names => names.map(name => ({ id: name, label: name, status: 'ready', available: true, url: lanPage(name) })),
+      target: name => optional.includes(name) ? null : 'http://127.0.0.1:' + ports[name],
+      status: async names => names.map(name => ({ id: name, label: name, status: optional.includes(name) ? 'missing' : 'ready', available: !optional.includes(name), url: lanPage(name) })),
     });
     settings.origin = 'https://localhost:' + gateway.address().port;
     let browser;
@@ -500,6 +501,9 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       await page.locator('#key').fill(credentials.accessKey);
       await page.locator('#login button').click();
       await page.locator('#apps a.app-card').first().waitFor();
+      await page.reload();
+      await page.locator('#apps a.app-card').first().waitFor();
+      assert.equal(await page.locator('#login').isVisible(), false);
       assert.equal(await page.locator('#apps .app-card').count(), gatewayApps.length);
       await page.locator('#home-shortcuts .home-shortcut-heading').waitFor();
       assert.equal(await page.locator('a[href="/manage/"]').count(), 0);
@@ -518,18 +522,24 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       const authorizedGeometry = await recordDisplay(page, 'portal-view', 'header');
       assert.deepEqual(authorizedGeometry.rect, loginGeometry.rect);
       assert.deepEqual(await page.locator('#apps a').evaluateAll(links => links.map(link => link.getAttribute('href'))),
-        gatewayApps.map(name => lanPage(name)));
+        gatewayApps.map(name => optional.includes(name) ? null : lanPage(name)));
+      for (const name of gatewayApps.filter(name => optional.includes(name))) {
+        assert.equal(await page.locator(`#apps .app-card[data-app="${name}"]`).getAttribute('aria-disabled'), 'true');
+        assert.equal((await page.request.get(settings.origin + lanPage(name), { failOnStatusCode: false })).status(), 503);
+      }
       for (const [name, spec] of entries.filter(([name, spec]) => name !== 'hub' && spec.gateway !== true)) {
         const denied = await page.request.get(settings.origin + '/apps/' + name + spec.page, { failOnStatusCode: false });
         assert.equal(denied.status(), 403, name);
       }
       const endpoints = {
         camera: '/api/cameras', dreame: '/api/v1/session', climate: '/api/overview',
-        lighting: '/api/lighting/overview', switcher: '/api/events',
+        lighting: '/api/lighting/overview', switcher: '/api/events', aircare: '/api/devices',
       };
       // A new LAN application needs a real application-specific browser probe as well.
       assert.deepEqual(Object.keys(endpoints).sort(), [...gatewayApps].sort());
       for (const [name, endpoint] of Object.entries(endpoints)) {
+        // Optional AirCare is exercised with its real fixture in its own browser suite.
+        if (optional.includes(name)) continue;
         const seen = page.waitForResponse(response => response.url() === settings.origin + '/apps/' + name + endpoint &&
           response.ok(), { timeout: 15000 });
         await Promise.all([seen, page.goto(settings.origin + lanPage(name), { waitUntil: 'domcontentloaded' })])

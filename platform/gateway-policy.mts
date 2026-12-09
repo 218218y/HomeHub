@@ -43,6 +43,11 @@ const policy = {
       route('/api/(?:devices(?:/' + segment + '/(?:state|auto-shutdown|schedules))?|summary|events|history)')],
     control: [route('/api/devices/' + segment + '/power', 'POST')],
   },
+  aircare: {
+    page: '/', cookie: 'homehub_aircare', headers: ['x-aircare-client'],
+    read: [route('/|/health|' + file), route('/api/devices(?:/[a-f0-9]{8}/history)?')],
+    control: [route('/api/devices/[a-f0-9]{8}/(?:refresh|command)', 'POST')],
+  },
 } satisfies Record<string, AppPolicy>;
 
 export type LanApp = keyof typeof policy;

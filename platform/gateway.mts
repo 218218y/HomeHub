@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import type { ServerOptions } from 'node:https';
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http';
 import type { Account, LanApp } from './gateway-policy.mts';
-import { gatewayTls, sessionCookie } from './gateway-access.mjs';
+import { gatewayTls, sessionCookie, sessionAge } from './gateway-access.mjs';
 import { appPolicy, lanPage } from './gateway-policy.mts';
 import { page, style, script } from './gateway-page.mjs';
 import { cloudFramePolicy } from './cloud-origin.mjs';
@@ -17,13 +17,14 @@ interface Settings {
   homeOrigin: string;
   cloudOrigin?: string | undefined;
   tlsSource?: string | undefined;
+  subnets?: readonly string[] | undefined;
   accepts(peer: string | undefined): boolean;
 }
 type Session = { id: string; account: Account & { apps: readonly LanApp[] } };
 interface Access {
-  current(req: IncomingMessage): Session | null;
-  login(name: string | undefined, key: string | undefined, peer: string | undefined): string | null;
-  end(id: string | undefined): void;
+  current(req: IncomingMessage, binding: string): Session | null;
+  login(name: string | undefined, key: string | undefined, peer: string | undefined, binding: string, remember: boolean, replace?: string): Promise<string | null>;
+  end(id: string | undefined): Promise<void>;
 }
 interface Resources {
   target(id: LanApp): string | null | Promise<string | null>;
@@ -82,10 +83,10 @@ async function loginBody(req: IncomingMessage) {
   for await (const chunk of req) chunks.push(chunk);
   const input: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
   if (input === null || typeof input !== 'object' || !('name' in input) || typeof input.name !== 'string' ||
-      input.name.length > 32 || !('key' in input) || typeof input.key !== 'string' || input.key.length !== 43) {
+      input.name.length > 32 || !('key' in input) || typeof input.key !== 'string' || input.key.length !== 43 || ('remember' in input && typeof input.remember !== 'boolean')) {
     throw new Error('Invalid login request');
   }
-  return { name: input.name, key: input.key };
+  return { name: input.name, key: input.key, remember: 'remember' in input && input.remember === true };
 }
 
 export async function listenGateway(settings: Settings, directory: string, access: Access, resources: Resources, tls?: ServerOptions) {
@@ -106,6 +107,7 @@ export async function listenGateway(settings: Settings, directory: string, acces
     if (error.code !== 'ENOENT') throw error;
     return readFile(new URL('../shared/ui/presentation.js', import.meta.url), 'utf8');
   });
+  const binding = () => JSON.stringify([settings.origin, settings.address, settings.cloudOrigin ?? null, [...(settings.subnets ?? [])].sort()]);
   const attempts = new Map<string | undefined, { count: number; until: number }>();
   const server = createServer({ ...tls, requestTimeout: 15000, headersTimeout: 10000, handshakeTimeout: 10000,
     maxHeaderSize: 8192, keepAliveTimeout: 5000 }, async (req, res) => {
@@ -132,7 +134,7 @@ export async function listenGateway(settings: Settings, directory: string, acces
         res.writeHead(200, { 'Content-Type': installAsset.type, 'Content-Length': installAsset.body.length });
         return res.end(req.method === 'HEAD' ? undefined : installAsset.body);
       }
-      const session = access.current(req);
+      const session = access.current(req, binding());
       const dashboard = dashboardAssets.get(url.pathname);
       if (safe(req.method) && dashboard) {
         const [name, type, source] = dashboard;
@@ -154,14 +156,14 @@ export async function listenGateway(settings: Settings, directory: string, acces
         entry.count++;
         attempts.set(peer, entry);
         const credentials = await loginBody(req).catch(() => undefined);
-        const id = access.login(credentials?.name, credentials?.key, peer);
+        const id = await access.login(credentials?.name, credentials?.key, peer, binding(), credentials?.remember === true, session?.id).catch(() => undefined);
+        if (id === undefined) return fail(503);
         if (!id) return fail(401);
-        access.end(session?.id);
-        return send(res, 200, 'application/json', '{"ok":true}', { 'Set-Cookie': sessionCookie(id) });
+        return send(res, 200, 'application/json', '{"ok":true}', { 'Set-Cookie': sessionCookie(id, sessionAge(credentials?.remember === true)) });
       }
       if (!session) return fail(401);
       if (req.method === 'POST' && url.pathname === '/logout' && req.headers['x-homehub-lan'] === 'portal') {
-        access.end(session.id);
+        try { await access.end(session.id); } catch { return fail(503); }
         return send(res, 200, 'application/json', '{"ok":true}', { 'Set-Cookie': sessionCookie('', 0) });
       }
       if (safe(req.method) && url.pathname === '/api/v1/status') {
@@ -191,7 +193,7 @@ export async function listenGateway(settings: Settings, directory: string, acces
     try {
       const url = route(req, settings, true);
       if (!url) return fail(403);
-      const session = access.current(req);
+      const session = access.current(req, binding());
       if (!session) return fail(401);
       const match = appPolicy(url.pathname, req.method, session.account, true);
       if (!match) return fail(403);

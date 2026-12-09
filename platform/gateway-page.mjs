@@ -6,10 +6,11 @@ export const page = '<!doctype html><html lang="he" dir="rtl" data-presentation=
   '<body class="home-page"><main class="home-main"><header class="home-heading"><h1>מרכז הבית</h1><div class="home-tools"><button id="theme" type="button" class="icon-button theme-toggle" aria-label="החלפת ערכת נושא">◐</button><button id="logout" class="button" hidden>יציאה</button></div></header>' +
   '<p id="notice" role="status">בודק את החיבור…</p><form id="login" hidden><label for="account">חשבון</label><input id="account" name="account" required maxlength="32" autocomplete="username">' +
   '<label for="key">מפתח גישה</label><input id="key" name="key" required type="password" maxlength="43" autocomplete="current-password">' +
-  '<button class="button">כניסה</button></form><div id="apps" class="apps" aria-label="אפליקציות" hidden></div><section id="home-shortcuts" aria-label="שליטה מהירה במכשירים" hidden></section></main></body></html>';
+  '<label class="remember-device"><input type="checkbox" name="remember" checked> זכור אותי במחשב זה ל־14 ימים</label><button class="button">כניסה</button></form><div id="apps" class="apps" aria-label="אפליקציות" hidden></div><section id="home-shortcuts" aria-label="שליטה מהירה במכשירים" hidden></section></main></body></html>';
 
 export const style = '#login{width:min(100%,24rem);display:grid;gap:.65rem;padding:1.2rem;background:var(--surface);border:1px solid var(--edge);border-radius:16px;margin-inline:auto}' +
   '#login input{font:inherit;color:var(--text);background:var(--raised);padding:.7rem;border:1px solid var(--edge);border-radius:.6rem;min-width:0}' +
+  '#login .remember-device{display:flex;align-items:center;gap:.5rem;font-size:.9rem}#login .remember-device input{width:1rem;height:1rem;padding:0}' +
   '#notice{margin:0;min-block-size:0;text-align:center}#notice:empty{display:none}.app-card[aria-disabled=true]{opacity:.65;cursor:default}' +
   ':focus-visible{outline:2px solid var(--accent);outline-offset:3px}[hidden]{display:none!important}';
 
@@ -80,9 +81,9 @@ login.addEventListener('submit', async event => {
   button.disabled = true;
   generation++;
   try {
-    const response = await action('/session', { name: values.get('account'), key: values.get('key') });
+    const response = await action('/session', { name: values.get('account'), key: values.get('key'), remember: values.has('remember') });
     if (!response.ok) {
-      notice.textContent = response.status === 429 ? 'המתינו לפני ניסיון נוסף.' : 'הכניסה נכשלה.';
+      notice.textContent = response.status === 429 ? 'המתינו לפני ניסיון נוסף.' : response.status === 503 ? 'לא ניתן לשמור את ההתחברות במחשב. בדקו את שירות HomeHub.' : 'הכניסה נכשלה.';
       return;
     }
     await status();

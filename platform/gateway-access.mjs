@@ -12,6 +12,8 @@ const namePattern = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const keyPattern = /^[A-Za-z0-9_-]{43}$/;
 const hexPattern = /^[a-f0-9]{64}$/;
 const lifetime = 8 * 60 * 60 * 1000;
+const rememberedLifetime = 14 * 24 * 60 * 60 * 1000;
+export const sessionAge = remember => (remember ? rememberedLifetime : lifetime) / 1000;
 const cookieName = '__Host-homehub-lan';
 const digest = text => createHash('sha256').update(text).digest('hex');
 const secret = () => randomBytes(32).toString('base64url');
@@ -139,20 +141,52 @@ export async function gatewayAccess(directory) {
     throw new Error('Invalid LAN account store');
   }
   let accounts = new Map(saved.accounts.map(record => [record.name, record]));
+  // Only token digests are written to disk, together with the account store so
+  // revocation and key rotation cannot leave a usable remembered session behind.
   const sessions = new Map();
-  let accountWrite = Promise.resolve();
-
-  function end(id) {
+  let pending = Promise.resolve();
+  function serialized(work) {
+    const operation = pending.then(work);
+    pending = operation.catch(() => {});
+    return operation;
+  }
+  function closeConnections(session) {
+    for (const close of session.connections) close();
+    session.connections.clear();
+  }
+  function forget(id) {
     const session = sessions.get(id);
     if (!session) return;
     sessions.delete(id);
     clearTimeout(session.timer);
-    for (const close of session.connections) close();
+    closeConnections(session);
+  }
+  function add(record) {
+    const session = { ...record, connections: new Set(), timer: setTimeout(() => forget(record.id),
+      Math.max(0, record.expires - Date.now())).unref() };
+    sessions.set(record.id, session);
+  }
+  const validRecord = record => plain(record) && typeof record.id === 'string' && hexPattern.test(record.id) &&
+    typeof record.name === 'string' && accounts.has(record.name) &&
+    typeof record.peer === 'string' && isIPv4(record.peer) &&
+    typeof record.binding === 'string' && hexPattern.test(record.binding) &&
+    Number.isSafeInteger(record.expires) && record.expires > Date.now() && record.expires <= Date.now() + rememberedLifetime &&
+    record.remember === true;
+  if (Array.isArray(saved.sessions) && saved.sessions.length <= 128) {
+    for (const record of saved.sessions) if (validRecord(record) && !sessions.has(record.id)) {
+      const { id, name, peer, binding, expires } = record;
+      add({ id, name, peer, binding, expires, remember: true });
+    }
+  }
+  function persist(nextAccounts, records) {
+    return write(file, { format: 1, accounts: [...nextAccounts.values()], sessions: [...records]
+      .filter(record => record.remember && record.expires > Date.now())
+      .map(({ id, name, peer, binding, expires }) => ({ id, name, peer, binding, expires, remember: true })) });
   }
   function update(action, name, role, resources) {
     if (action === 'list' && !name) return [...accounts.values()].map(({ digest: _, ...record }) => record);
-    if (!['set', 'revoke'].includes(action) || typeof name !== 'string' || !namePattern.test(name)) throw new Error('Use lan-account list, set NAME ROLE APPS, or revoke NAME');
-    const operation = accountWrite.then(async () => {
+    if (!['set', 'revoke', 'grant'].includes(action) || typeof name !== 'string' || !namePattern.test(name)) throw new Error('Use lan-account list, set NAME ROLE APPS, grant NAME APP, or revoke NAME');
+    return serialized(async () => {
       const next = new Map(accounts);
       let key;
       if (action === 'set') {
@@ -160,27 +194,52 @@ export async function gatewayAccess(directory) {
         if (!validAccount({ name, role, apps }) || (!accounts.has(name) && accounts.size >= 32)) throw new Error('Invalid LAN role, app list or account limit');
         key = secret();
         next.set(name, { name, role, apps, digest: digest(key) });
+      } else if (action === 'grant') {
+        const account = next.get(name);
+        if (!account) throw new Error('LAN account not found');
+        if (!lanApps.includes(role) || resources !== undefined) throw new Error('Invalid LAN role or app list');
+        next.set(name, { ...account, apps: [...new Set([...account.apps, role])] });
       } else if (!next.delete(name)) throw new Error('LAN account not found');
-      await write(file, { format: 1, accounts: [...next.values()] });
+      const records = [...sessions.values()].filter(session => action === 'grant' || session.name !== name);
+      await persist(next, records);
       accounts = next;
-      for (const [id, session] of sessions) if (session.account.name === name) end(id);
+      if (action !== 'grant') for (const [id, session] of sessions) if (session.name === name) forget(id);
+      if (action === 'grant') return { name, role: next.get(name).role, apps: next.get(name).apps };
       return key ? { name, role, apps: next.get(name).apps, accessKey: key } : { revoked: name };
     });
-    accountWrite = operation.catch(() => {});
-    return operation;
   }
-  function login(name, key, peer) {
-    const account = accounts.get(name);
-    if (!keyPattern.test(key || '') || !timingSafeEqual(Buffer.from(digest(key), 'hex'),
-      Buffer.from(account?.digest || '0'.repeat(64), 'hex')) || !account || sessions.size >= 128) return null;
-    const id = secret();
-    sessions.set(id, { account, peer, connections: new Set(), timer: setTimeout(() => end(id), lifetime).unref() });
-    return id;
+  function login(name, key, peer, binding, remember = false, replace) {
+    return serialized(async () => {
+      const account = accounts.get(name);
+      if (!keyPattern.test(key || '') || !timingSafeEqual(Buffer.from(digest(key), 'hex'),
+        Buffer.from(account?.digest || '0'.repeat(64), 'hex')) || !account || !isIPv4(peer)) return null;
+      for (const [id, session] of sessions) if (session.expires <= Date.now()) forget(id);
+      if (sessions.size - Number(sessions.has(replace)) >= 128) return null;
+      const token = secret();
+      const record = { id: digest(token), name, peer, binding: digest(binding),
+        expires: Date.now() + (remember ? rememberedLifetime : lifetime), remember };
+      if (remember || sessions.get(replace)?.remember) {
+        await persist(accounts, [...sessions.values()].filter(session => session.id !== replace).concat(record));
+      }
+      forget(replace);
+      add(record);
+      return token;
+    });
   }
-  function current(req) {
-    const id = cookieValue(req.headers, cookieName);
+  function current(req, binding) {
+    const token = cookieValue(req.headers, cookieName);
+    if (!keyPattern.test(token || '')) return null;
+    const id = digest(token);
     const session = sessions.get(id);
-    return session?.peer === req.socket.remoteAddress ? { id, ...session } : null;
+    if (!session || session.expires <= Date.now() || session.peer !== req.socket.remoteAddress || session.binding !== digest(binding)) return null;
+    const account = accounts.get(session.name);
+    return account ? { id, account, connections: session.connections } : null;
+  }
+  function end(id) {
+    return serialized(async () => {
+      if (sessions.get(id)?.remember) await persist(accounts, [...sessions.values()].filter(session => session.id !== id));
+      forget(id);
+    });
   }
   function track(session, stream, close) {
     if (!sessions.has(session.id) || session.connections.size >= 24) return false;
@@ -188,5 +247,13 @@ export async function gatewayAccess(directory) {
     stream.once('close', () => session.connections.delete(close));
     return true;
   }
-  return { update, login, current, end, track, shutdown: () => { for (const id of sessions.keys()) end(id); } };
+  // Listener restarts and normal process shutdown close all streams. Remembered
+  // grants remain bound to their original gateway configuration and expiry.
+  function shutdown() {
+    for (const [id, session] of sessions) {
+      if (session.remember) closeConnections(session);
+      else forget(id);
+    }
+  }
+  return { update, login, current, end, track, shutdown };
 }

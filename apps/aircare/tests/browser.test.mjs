@@ -8,10 +8,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { testWorkspace } from '../../../tests/workspace.mjs';
+import { testCertificate } from '../../../tests/tls-fixture.mjs';
+import { gatewayAccess } from '../../../platform/gateway-access.mjs';
+import { listenGateway } from '../../../platform/gateway.mts';
 
 const application = fileURLToPath(new URL('..', import.meta.url));
 
-test('AirCare imports devices and recovers its browser session after a service restart', { timeout: 115000 }, async t => {
+test('AirCare imports devices and recovers its browser session after a service restart', { timeout: 155000 }, async t => {
   let stop;
   const folder = await testWorkspace(t, 'aircare-browser', () => stop?.());
   const { chromium } = await import(pathToFileURL(resolve(process.env.PLAYWRIGHT_PATH)).href);
@@ -386,5 +389,47 @@ uvicorn.run(app, host='127.0.0.1', port=port, access_log=False)
     page.waitForRequest(request => new URL(request.url()).pathname === '/api/devices'), page.reload(),
   ]);
   assert.equal(new URL(reloaded.url()).searchParams.get('viewing'), '386af412');
+  // Mount the actual running AirCare service (not an HTTP mock) through the
+  // same authenticated HTTPS gateway used by the cloud site's iframe.
+  const tls = join(folder, 'gateway');
+  await testCertificate(tls);
+  const access = await gatewayAccess(tls);
+  const settings = {address:'127.0.0.1',hostname:'localhost',port:0,origin:'',homeOrigin:'http://127.0.0.1:38732', accepts:peer=>peer==='127.0.0.1'};
+  const gateway = await listenGateway(settings, tls, access, {target:id=>id==='aircare'?base:null,status:()=>[]});
+  settings.origin = 'https://localhost:' + gateway.address().port;
+  try {
+    for (const role of ['control','view']) {
+      const account = await access.update('set', 'aircare-'+role, role, 'aircare');
+      const mounted = await browser.newPage({ignoreHTTPSErrors:true,viewport:{width:800,height:850}});
+      try {
+        // Authenticate using the same endpoint/headers as the portal; no built
+        // Hub dashboard is needed for the component's browser suite.
+        await mounted.goto(settings.origin);
+        const loginStatus = await mounted.evaluate(async ({name,accessKey})=>(await fetch('/session', {method:'POST',headers:{'Content-Type':'application/json','X-HomeHub-LAN':'portal'},body:JSON.stringify({name,key:accessKey,remember:true})})).status, account);
+        assert.equal(loginStatus,200);
+        const errors=[]; mounted.on('pageerror',e=>errors.push(e.message));
+        await mounted.goto(settings.origin+'/apps/aircare/');
+        await mounted.getByRole('heading',{name:'מטהר ראשון',exact:true}).waitFor();
+        assert.equal(await mounted.getByRole('link',{name:'דף הבית'}).getAttribute('href'),'/');
+        assert.equal(await mounted.getByRole('button',{name:'הוספת מטהר'}).count(),0);
+        await mounted.locator('.badge.online').waitFor();
+        const power=mounted.locator('.power-button');
+        assert.equal(await power.isEnabled(),role==='control');
+        assert.equal(await mounted.getByRole('button',{name:'רענון מצב'}).isEnabled(),role==='control');
+        if(role==='control') {
+          const response=mounted.waitForResponse(r=>r.url().endsWith('/api/devices/386af412/command') && r.request().method()==='POST');
+          await power.click(); assert.equal((await response).status(),200);
+          await mounted.reload();
+          await mounted.getByRole('heading',{name:'מטהר ראשון',exact:true}).waitFor();
+        }
+        await mounted.getByRole('button',{name:'קיצורים ופרטי המטהר'}).click();
+        assert.equal(await mounted.getByRole('button',{name:'הסרת מטהר'}).count(),0);
+        await mounted.getByText('קיצורים במסך הבית',{exact:true}).click();
+        await mounted.getByRole('checkbox',{name:'מטהר ראשון'}).check();
+        assert.deepEqual(await mounted.evaluate(()=>JSON.parse(decodeURIComponent(localStorage.getItem('homehub.gateway.shortcuts.v1.aircare')))),['386af412']);
+        assert.deepEqual(errors,[]);
+      } finally { await mounted.close(); }
+    }
+  } finally { access.shutdown(); gateway.closeAllConnections(); gateway.close(); }
   assert.deepEqual(pageErrors, []);
 });
