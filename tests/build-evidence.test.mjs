@@ -125,8 +125,15 @@ test('distribution source evidence requires every passing CI lane and report fro
   await assert.rejects(qualityEvidence(file, commit), /required reports/);
 });
 
+// The packaging test performs eight sequential, isolated Windows PowerShell
+// invocations. Budget each invocation separately; the outer deadline also
+// covers fixture creation, sealing and cleanup, even under parallel CI load.
+const platformVerifyTimeoutMs = 30_000;
+const platformVerifyScenarioCount = 8;
+
 test('Windows packaging verifies sealed shadow modules and preserves flat Platform releases', {
-  skip: process.platform !== 'win32', timeout: 30000,
+  skip: process.platform !== 'win32',
+  timeout: platformVerifyScenarioCount * platformVerifyTimeoutMs + 30_000,
 }, async t => {
   const folder = await testWorkspace(t, 'platform-package');
   const bundle = join(folder, 'platform');
@@ -134,42 +141,57 @@ test('Windows packaging verifies sealed shadow modules and preserves flat Platfo
   const agent = join(cluster, 'agent.mts');
   const identity = { id: 'platform', apiVersion: 1, buildId: 'a'.repeat(32) };
   const common = fileURLToPath(new URL('../scripts/Common.ps1', import.meta.url));
-  const verify = () => promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-    "$ErrorActionPreference = 'Stop'; . $env:HOMEHUB_TEST_COMMON; $null = VerifyPlatform $env:HOMEHUB_TEST_BUNDLE"], {
-    windowsHide: true,
-    env: { ...process.env, HOMEHUB_TEST_COMMON: common, HOMEHUB_TEST_BUNDLE: bundle,
-      HOMEHUB_DATA: join(folder, 'data'), HOMEHUB_INSTALL: join(folder, 'installed') },
-  });
-  const rejects = pattern => assert.rejects(verify(), error => (assert.match(error.stderr, pattern), true));
+  const run = promisify(execFile);
+  const verify = async (scenario, expectedError) => {
+    let stdout;
+    try {
+      ({ stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+        "$ErrorActionPreference = 'Stop'; . $env:HOMEHUB_TEST_COMMON; VerifyPlatform $env:HOMEHUB_TEST_BUNDLE"], {
+        windowsHide: true, timeout: platformVerifyTimeoutMs, signal: t.signal,
+        env: { ...process.env, HOMEHUB_TEST_COMMON: common, HOMEHUB_TEST_BUNDLE: bundle,
+          HOMEHUB_DATA: join(folder, 'data'), HOMEHUB_INSTALL: join(folder, 'installed') },
+      }));
+    } catch (error) {
+      // A timeout, cancellation or launch failure is not a package rejection,
+      // even if the process wrote the expected text before it was terminated.
+      if (!expectedError || error.code !== 1 || error.killed || error.signal || t.signal.aborted) {
+        throw new Error(`Platform verification (${scenario}) did not complete as expected: ${error.message}`, { cause: error });
+      }
+      assert.match(error.stderr, expectedError, `Platform verification (${scenario}) rejected for the wrong reason`);
+      return;
+    }
+    assert.equal(expectedError, undefined, `Platform verification (${scenario}) unexpectedly accepted the package`);
+    assert.equal(stdout.trim(), identity.buildId, `Platform verification (${scenario}) returned the wrong build ID`);
+  };
 
   await mkdir(bundle);
   await writeFile(join(bundle, 'cli.mjs'), 'entry');
   await seal(bundle, identity);
-  await verify();
+  await verify('flat legacy release');
   const settings = join(folder, 'data', 'state');
   const marker = join(settings, 'cluster-shadow.json');
   await mkdir(settings, { recursive: true });
   await writeFile(marker, 'invalid config still requires shadow support');
-  await rejects(/requires a compatible Platform package/);
+  await verify('legacy release with shadow configuration', /requires a compatible Platform package/);
   await unlink(marker);
   await mkdir(cluster);
   await writeFile(agent, 'agent');
-  await rejects(/Unexpected platform package entry/);
+  await verify('undeclared shadow directory', /Unexpected platform package entry/);
   await seal(bundle, { ...identity, clusterShadow: 1 });
   await writeFile(marker, '{}');
-  await verify();
+  await verify('sealed shadow release');
   const enrolled = join(folder, 'installed');
   await mkdir(enrolled);
   await writeFile(join(enrolled, 'cluster-enrollment.json'), '{}');
   await unlink(marker);
-  await rejects(/requires a Platform package with enrollment protection/);
+  await verify('enrolled installation without enrollment guard', /requires a Platform package with enrollment protection/);
   await seal(bundle, { ...identity, clusterShadow: 1, clusterEnrollmentGuard: 1 });
-  await verify();
+  await verify('sealed release with enrollment guard');
   await writeFile(agent, 'changed');
-  await rejects(/Platform package SHA256 failed/);
+  await verify('modified shadow agent', /Platform package SHA256 failed/);
   await writeFile(agent, 'agent');
   await mkdir(join(cluster, 'extra'));
-  await rejects(/Unexpected platform cluster package entry/);
+  await verify('unexpected nested cluster directory', /Unexpected platform cluster package entry/);
 });
 
 test('Windows build plans reject incompatible camera reports and use invariant UTC timestamps', {
