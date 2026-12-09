@@ -2,6 +2,23 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
+import { updateCommandWarning } from '../frontend/command-feedback.ts';
+
+test('Manual command warnings resolve independently of other devices', () => {
+  const empty = new Map();
+  const first = updateCommandWarning(empty, 'living', 'unverified');
+  assert.equal(empty.size, 0);
+  assert.deepEqual([...first], [['living', 'unverified']]);
+  assert.equal(updateCommandWarning(first, 'bedroom'), first);
+  assert.equal(updateCommandWarning(first, 'living', 'unverified'), first);
+  const both = updateCommandWarning(first, 'bedroom', 'offline');
+  const replaced = updateCommandWarning(both, 'living', 'offline');
+  assert.equal(both.get('living'), 'unverified');
+  assert.equal(replaced.get('living'), 'offline');
+  const resolved = updateCommandWarning(replaced, 'living');
+  assert.deepEqual([...resolved], [['bedroom', 'offline']]);
+  assert.equal(updateCommandWarning(resolved, 'bedroom').size, 0);
+});
 
 const web = fileURLToPath(new URL('../dist/web/', import.meta.url));
 
@@ -46,6 +63,9 @@ test('Climate cards show live operating states and step the reported setpoint', 
   const displayWrites = [];
   const commandReceived = Promise.withResolvers();
   const finishCommand = Promise.withResolvers();
+  const powerReceived = Promise.withResolvers();
+  const finishPower = Promise.withResolvers();
+  t.after(() => { finishCommand.resolve(); finishPower.resolve(); });
   await page.route('http://climate.test/**', async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/overview') { await initialInventory.promise; return route.fulfill({ json: overview }); }
@@ -59,6 +79,8 @@ test('Climate cards show live operating states and step the reported setpoint', 
       assert.equal(route.request().method(), 'PATCH');
       writes.push(route.request().postDataJSON());
       if (writes.at(-1).power === 0) {
+        powerReceived.resolve();
+        await finishPower.promise;
         cool.state.power = 0;
         events.send(JSON.stringify(overview));
         return route.fulfill({ json: { device: cool.id, status: 'verified' } });
@@ -70,6 +92,12 @@ test('Climate cards show live operating states and step the reported setpoint', 
         return route.fulfill({ json: { device: cool.id, status: 'verified' } });
       }
       return route.fulfill({ json: { device: cool.id, status: 'unverified' } });
+    }
+    if (path === `/api/devices/${heat.id}/state`) {
+      assert.equal(route.request().method(), 'PATCH');
+      assert.deepEqual(route.request().postDataJSON(), { temperature: 29 });
+      heat.state.temperature = 29;
+      return route.fulfill({ json: { device: heat.id, status: 'verified' } });
     }
     return route.fulfill({ path: join(web, path === '/' ? 'index.html' : path) });
   });
@@ -245,6 +273,11 @@ test('Climate cards show live operating states and step the reported setpoint', 
   assert.equal(await grid.evaluate(element => element.offsetTop), gridTop);
   assert.deepEqual(writes, [{ temperature: 24 }, { temperature: 25 }]);
   await card(cool.name).getByText('24°', { exact: true }).waitFor();
+  assert.equal(await warning.locator('.toast-source').innerText(), cool.name);
+  // A verified command for a different device must not dismiss this warning.
+  await down(heat.name).click();
+  await card(heat.name).getByText('29°', { exact: true }).waitFor();
+  assert.equal(await warning.isVisible(), true);
 
   cool.state.mode = 4;
   display.layout = 'list';
@@ -302,11 +335,14 @@ test('Climate cards show live operating states and step the reported setpoint', 
   const shortcut = card(cool.name).locator('.device-glyph');
   assert.equal(await shortcut.getAttribute('aria-label'), 'כיבוי סלון');
   await shortcut.click();
+  await powerReceived.promise;
+  assert.equal(await warning.isVisible(), true, 'An in-flight command has not resolved the warning');
+  finishPower.resolve();
   await page.waitForFunction(() => document.querySelector('.device-card')?.dataset.tone === 'off');
   await summary.getByText('2 פועלים', { exact: true }).waitFor();
   assert.deepEqual(writes.at(-1), { power: 0 });
   assert.equal(await page.getByRole('dialog').count(), 0);
-  // A new successful command clears the previous failure, not the recorded history.
+  // A verified command for the same device resolves only its displayed warning.
   await warning.waitFor({ state: 'detached' });
   await page.getByRole('button', { name: 'מועדפים', exact: true }).click();
   await broadcastTheme('light');

@@ -8,6 +8,7 @@ import { resolvedTheme, subscribePresentation, themePreference } from '../../../
 import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice';
 import { bindPointerReorder } from '../../../shared/ui/pointer-reorder.js';
 import { DeviceCard, DeviceControl, Modal } from './Controls';
+import { updateCommandWarning } from './command-feedback';
 import { ActionFields, ScheduleEditor, Schedules } from './Schedules';
 import '../../../shared/ui/floating-notice.css';
 import './style.css';
@@ -71,6 +72,7 @@ export function App() {
   const [scanning, setScanning] = useState(false);
   const [message, setMessage] = useState('');
   const [failure, setFailure] = useState('');
+  const [commandWarnings, setCommandWarnings] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [report, setReport] = useState<{ rows: Result[]; actions: Record<string, Action>; group?: string } | null>(null);
   const [confirm, setConfirm] = useState<{ text: string; run: () => void } | null>(null);
   const deviceGrid = useRef<HTMLDivElement>(null);
@@ -195,15 +197,22 @@ export function App() {
     pendingIds.current.add(id);
     setPending([...pendingIds.current]);
     setMessage('');
-    setFailure('');
+    // Keep an unresolved command warning while a new command is in flight.
+    // A verified result can resolve only the warning belonging to this device.
     try {
       const result = await api(`/devices/${id}/state`, 'PATCH', action, decodeResult);
-      if (result.status === 'verified') setMessage(status.verified);
-      else setFailure(status[result.status] || 'הפקודה לא הושלמה');
+      if (result.status === 'verified') {
+        setCommandWarnings(previous => updateCommandWarning(previous, id));
+        setMessage(status.verified);
+      } else {
+        setCommandWarnings(previous => updateCommandWarning(previous, id, status[result.status] || 'הפקודה לא הושלמה'));
+      }
       // Another temperature step needs the setpoint from readback, even if the socket update is delayed.
       if (action.temperature !== undefined) await refresh().catch(fail);
-    } catch (error) { fail(error); }
-    finally { pendingIds.current.delete(id); setPending([...pendingIds.current]); }
+    } catch (error) {
+      const warning = error instanceof Error ? error.message : 'הפעולה לא הושלמה';
+      setCommandWarnings(previous => updateCommandWarning(previous, id, warning));
+    } finally { pendingIds.current.delete(id); setPending([...pendingIds.current]); }
   }
   async function execute(actions: Record<string, Action>, group?: string, only?: string[]) {
     const requested = only || Object.keys(actions);
@@ -275,9 +284,10 @@ export function App() {
   if (shortcut) {
     const device = data.devices.find(item => item.id === shortcut);
     if (!device) return <ShortcutCard name="מזגן" state={snapshot ? 'המכשיר אינו זמין' : 'טוען…'} />;
+    const notice = commandWarnings.get(device.id) || failure || message;
     return <ShortcutSurface><DeviceCard device={device} list={false} shortcut connected={connected}
       pending={pending.includes(device.id)} control={action => void command(device.id, action)} scheduling={[]} />
-      {(failure || message) && <p className="shortcut-card-notice" role="status">{failure || message}</p>}
+      {notice && <p className="shortcut-card-notice" role="status">{notice}</p>}
     </ShortcutSurface>;
   }
   return <>
@@ -392,6 +402,16 @@ export function App() {
         action={{ label: 'לתזמונים', run: () => { setScheduleDevice(''); navigate('schedules'); } }} />
       <FloatingNotice message={message} onDismiss={() => setMessage('')} />
       <FloatingNotice kind="warning" message={failure} onDismiss={() => setFailure('')} />
+      {/* A command warning is an explicitly owned notice. Removing its entry
+          unmounts that notice, rather than relying on FloatingNotice's retained
+          warning queue to interpret an empty message as an acknowledgement. */}
+      {[...commandWarnings].map(([id, warning]) => {
+        const source = data.devices.find(device => device.id === id)?.name || id;
+        return <FloatingNotice key={JSON.stringify([id, warning, source])}
+          kind="warning" message={warning} source={source}
+          onDismiss={() => setCommandWarnings(previous => previous.get(id) === warning
+            ? updateCommandWarning(previous, id) : previous)} />;
+      })}
       <FloatingNotice kind="pending" message={selected && pending.includes(selected.id) ? 'שולח פקודה וממתין לאימות…' : undefined} />
     </NoticeStack>
   </>;
