@@ -69,6 +69,9 @@ test('Xiaomi retries temporary failures in place and stops retrying busy or perm
   }
   assert.equal(recoverNative('format', 0), 'blocked');
   assert.equal(recoverNative('profileSignIn', 0), 'blocked');
+  assert.equal(recoverNative('deviceAuthentication', 0), 'blocked');
+  assert.equal(recoverNative('deviceAuthResponse', 0), 'retry');
+  assert.equal(recoverNative('deviceAuthResponse', 1), 'blocked');
 });
 test('balanced and keep preserve existing peers during enlargement and control focus', () => {
   for (const policy of ['balanced', 'keep', 'economy']) {

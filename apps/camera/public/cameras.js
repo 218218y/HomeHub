@@ -627,7 +627,8 @@ const disconnected = 'השידור נותק. המערכת תנסה להתחבר 
 const transportError = 'מנוע השידור לא קיבל תשובה מהמצלמה. המערכת תנסה להתחבר שוב.';
 const publicNetwork = 'Windows מסווג את רשת המצלמה כציבורית. ברשת ביתית מוכרת, שנה את פרופיל הרשת לפרטי.';
 const nativeFailureMessages = {
-  deviceAuthentication: 'המצלמה דחתה את אימות החיבור הישיר.',
+  deviceAuthentication: 'המצלמה דחתה את אימות החיבור הישיר. בדקו את חשבון Xiaomi וכתובת המצלמה.',
+  deviceAuthResponse: 'התקבלה תשובת אימות לא תקינה מהמצלמה. אפשר לנסות להתחבר שוב.',
   profileSignIn: 'לא התקבל אישור מחשבון Xiaomi לחיבור הישיר.',
   profileUnavailable: 'פרטי החיבור הישיר לחשבון Xiaomi אינם זמינים.',
   timedOut: 'החיבור הישיר לא הושלם בזמן.',

@@ -1,0 +1,133 @@
+diff --git a/bridge/internal/miss/client.go b/bridge/internal/miss/client.go
+index cc7edd6..a302b0f 100644
+--- a/bridge/internal/miss/client.go
++++ b/bridge/internal/miss/client.go
+@@ -15,7 +15,6 @@ import (
+ 	"bytes"
+ 	"context"
+ 	"encoding/binary"
+-	"errors"
+ 	"fmt"
+ 	"net"
+ 	"time"
+@@ -110,8 +109,6 @@ type Client struct {
+ 	model string
+ }
+ 
+-var ErrAuthentication = errors.New("miss: authentication rejected")
+-
+ // Dial performs the CS2 handshake and the MISS authentication exchange.
+ func Dial(cfg Config) (*Client, error) {
+ 	return DialContext(context.Background(), cfg)
+@@ -152,11 +149,7 @@ func login(conn *cs2.Conn, clientPublic, sign string) error {
+ 		return err
+ 	}
+ 
+-	if !bytes.Contains(data, []byte(`"result":"success"`)) {
+-		return ErrAuthentication
+-	}
+-
+-	return nil
++	return authenticationResult(data)
+ }
+ 
+ func (c *Client) Protocol() string     { return c.conn.Protocol() }
+diff --git a/bridge/internal/miss/authentication.go b/bridge/internal/miss/authentication.go
+new file mode 100644
+index 0000000..a54de45
+--- /dev/null
++++ b/bridge/internal/miss/authentication.go
+@@ -0,0 +1,52 @@
++package miss
++
++import (
++	"bytes"
++	"encoding/json"
++	"errors"
++)
++
++var (
++	ErrAuthentication         = errors.New("miss: authentication rejected")
++	ErrAuthenticationResponse = errors.New("miss: invalid authentication response")
++)
++
++// The firmware may vary JSON formatting and append NUL padding. Accept only
++// a top-level, nonempty string result, not a substring of arbitrary data.
++// Never include the response body in an error: it may contain private data.
++func authenticationResult(data []byte) error {
++	data = bytes.TrimRight(data, "\x00")
++	if !json.Valid(data) {
++		return ErrAuthenticationResponse
++	}
++	decoder := json.NewDecoder(bytes.NewReader(data))
++	start, err := decoder.Token()
++	if err != nil || start != json.Delim('{') {
++		return ErrAuthenticationResponse
++	}
++	var result string
++	seen := false
++	for decoder.More() {
++		name, err := decoder.Token()
++		if err != nil {
++			return ErrAuthenticationResponse
++		}
++		var value json.RawMessage
++		if err := decoder.Decode(&value); err != nil {
++			return ErrAuthenticationResponse
++		}
++		if name == "result" {
++			if seen || json.Unmarshal(value, &result) != nil || result == "" {
++				return ErrAuthenticationResponse
++			}
++			seen = true
++		}
++	}
++	if !seen {
++		return ErrAuthenticationResponse
++	}
++	if result != "success" {
++		return ErrAuthentication
++	}
++	return nil
++}
+diff --git a/bridge/internal/miss/authentication_test.go b/bridge/internal/miss/authentication_test.go
+new file mode 100644
+index 0000000..3f3b312
+--- /dev/null
++++ b/bridge/internal/miss/authentication_test.go
+@@ -0,0 +1,35 @@
++package miss
++
++import (
++	"errors"
++	"testing"
++)
++
++func TestAuthenticationResult(t *testing.T) {
++	for _, tt := range []struct {
++		name, body string
++		want       error
++	}{
++		{"compact", `{"result":"success"}`, nil},
++		{"whitespace", " {\n\t\"result\" : \"success\"\n} ", nil},
++		{"padded", "{\"result\":\"success\"}\x00\x00", nil},
++		{"extra fields", `{"code":0,"result":"success"}`, nil},
++		{"explicit denial", `{"result":"fail"}`, ErrAuthentication},
++		{"nested success is not authorization", `{"result":"fail","data":{"result":"success"}}`, ErrAuthentication},
++		{"duplicate result", `{"result":"fail","result":"success"}`, ErrAuthenticationResponse},
++		{"missing", `{"code":0}`, ErrAuthenticationResponse},
++		{"empty result", `{"result":""}`, ErrAuthenticationResponse},
++		{"null", `{"result":null}`, ErrAuthenticationResponse},
++		{"numeric", `{"result":0}`, ErrAuthenticationResponse},
++		{"nested", `{"data":{"result":"success"}}`, ErrAuthenticationResponse},
++		{"truncated", `{"result":"success"`, ErrAuthenticationResponse},
++		{"trailing garbage", `{"result":"success"}garbage`, ErrAuthenticationResponse},
++		{"non-JSON", "unrelated reply", ErrAuthenticationResponse},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			if got := authenticationResult([]byte(tt.body)); !errors.Is(got, tt.want) {
++				t.Fatalf("got %v, want %v", got, tt.want)
++			}
++		})
++	}
++}

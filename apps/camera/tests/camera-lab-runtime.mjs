@@ -41,7 +41,7 @@ export async function worker(binary, request, timeoutMs, { failureReport = false
     });
     if (interrupted || cancel.aborted || signal?.aborted) throw new Error('Camera diagnostic cancelled or timed out');
     if (code !== 0 || bytes > 20 * 1024 * 1024) {
-      const safeCode = stderr.match(/^\{"error":"(invalidRequest|invalidCamera|profileUnavailable|profileSignIn|unsupported|transport|deviceAuthentication|cameraUnavailable|cameraCancelled|timedOut)"\}\r?$/m)?.[1];
+      const safeCode = stderr.match(/^\{"error":"(invalidRequest|invalidCamera|profileUnavailable|profileSignIn|unsupported|transport|deviceAuthentication|deviceAuthResponse|cameraUnavailable|cameraCancelled|timedOut)"\}\r?$/m)?.[1];
       if (failureReport && bytes <= 20 * 1024 * 1024 && safeCode) {
         // A failed trial is evidence, not a completed observation. Never expose raw stderr.
         let report;

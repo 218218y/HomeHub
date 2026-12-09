@@ -164,6 +164,12 @@ func openingIssue(ctx context.Context, err error, fallback string) string {
 	if errors.Is(err, miss.ErrAuthentication) {
 		return "deviceAuthentication"
 	}
+	if errors.Is(err, miss.ErrAuthenticationResponse) {
+		return "deviceAuthResponse"
+	}
+	if errors.Is(err, errFreshCameraCredentials) {
+		return "profileUnavailable"
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "timedOut"
 	}
@@ -455,6 +461,21 @@ func main() {
 		DevicePublic: keys.DevicePublic, ClientPublic: keys.ClientPublic,
 		ClientPrivate: keys.ClientPrivate, Sign: keys.Sign,
 	}
+	// A rejection can be temporary or tied to the cloud-issued proof. Retry
+	// once on the same verified target and within the existing deadline, never
+	// changing the stored account, address, transport or requested channel.
+	refreshBase := func() (miss.Config, error) {
+		call, cancel := context.WithTimeout(opening, 6*time.Second)
+		defer cancel()
+		fresh, err := account.MissVendorContext(call, req.DID)
+		if err != nil || fresh.Vendor != "cs2" {
+			return miss.Config{}, errFreshCameraCredentials
+		}
+		next := base
+		next.DevicePublic, next.ClientPublic = fresh.DevicePublic, fresh.ClientPublic
+		next.ClientPrivate, next.Sign = fresh.ClientPrivate, fresh.Sign
+		return next, nil
+	}
 	if req.Operation == "dualLab" {
 		report, err := runDualLab(opening, req, base)
 		_ = json.NewEncoder(os.Stdout).Encode(report)
@@ -464,7 +485,17 @@ func main() {
 		return
 	}
 	if req.Operation == "step" {
-		client, err := miss.DialContext(opening, base)
+		client, err := openWithFreshAuthentication(opening, miss.ErrAuthentication, func(refresh bool) (*miss.Client, error) {
+			cfg := base
+			if refresh {
+				fresh, err := refreshBase()
+				if err != nil {
+					return nil, err
+				}
+				cfg = fresh
+			}
+			return miss.DialContext(opening, cfg)
+		})
 		if err != nil {
 			stop(openingIssue(opening, err, "cameraBusy"))
 		}
@@ -536,9 +567,31 @@ func main() {
 		})
 		return
 	}
+	openStream := func(open func(stream.Config) (*stream.Session, error)) (*stream.Session, error) {
+		// Keep experiments single-attempt so their measurements stay comparable.
+		if !slices.Contains([]string{"session", "sharedLive", "catalog"}, req.Operation) {
+			return open(p)
+		}
+		return openWithFreshAuthentication(opening, miss.ErrAuthentication, func(refresh bool) (*stream.Session, error) {
+			cfg := p
+			if refresh {
+				fresh, err := refreshBase()
+				if err != nil {
+					return nil, err
+				}
+				cfg.DevicePublic, cfg.ClientPublic = fresh.DevicePublic, fresh.ClientPublic
+				cfg.ClientPrivate, cfg.Sign = fresh.ClientPrivate, fresh.Sign
+			}
+			session, err := open(cfg)
+			if err == nil {
+				p = cfg // Keep the successfully authenticated configuration for shared attaches.
+			}
+			return session, err
+		})
+	}
 	if req.Operation == "sharedLive" {
 		pool := stream.NewSharedPool()
-		initial, err := pool.OpenContext(opening, req.DID, p)
+		initial, err := openStream(func(cfg stream.Config) (*stream.Session, error) { return pool.OpenContext(opening, req.DID, cfg) })
 		if err != nil {
 			stop(openingIssue(opening, err, "cameraUnavailable"))
 		}
@@ -550,9 +603,11 @@ func main() {
 	if req.Operation == "session" && req.Model == "mxiang.camera.c500os" {
 		// The native viewer restarts the selected dual-lens channel on the same
 		// physical connection after playback-stop.
-		session, err = stream.NewSharedPool().OpenContext(opening, req.DID, p)
+		session, err = openStream(func(cfg stream.Config) (*stream.Session, error) {
+			return stream.NewSharedPool().OpenContext(opening, req.DID, cfg)
+		})
 	} else {
-		session, err = stream.OpenContext(opening, p)
+		session, err = openStream(func(cfg stream.Config) (*stream.Session, error) { return stream.OpenContext(opening, cfg) })
 	}
 	if err != nil {
 		stop(openingIssue(opening, err, "cameraUnavailable"))

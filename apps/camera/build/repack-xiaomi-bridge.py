@@ -29,6 +29,7 @@ PATCHES = (
     ("xiaomi-recording-event-index.patch", ("stream/stream.go",)),
     ("xiaomi-talk-receive.patch", ("stream/stream.go",)),
     ("xiaomi-live-quality.patch", ("miss/client.go",)),
+    ("xiaomi-authentication-response.patch", ("miss/client.go",)),
 )
 
 

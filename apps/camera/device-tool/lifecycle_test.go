@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spec8472/xiaomi-viewer/bridge/internal/miss"
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/miss/cs2"
 )
 
@@ -77,5 +78,20 @@ func TestOpeningCodesDistinguishTransportFromTotalDeadline(t *testing.T) {
 	<-ctx.Done()
 	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		t.Fatal(ctx.Err())
+	}
+}
+
+func TestOpeningCodesDistinguishAuthenticationReplies(t *testing.T) {
+	for _, tt := range []struct {
+		err  error
+		want string
+	}{
+		{miss.ErrAuthentication, "deviceAuthentication"},
+		{miss.ErrAuthenticationResponse, "deviceAuthResponse"},
+		{errFreshCameraCredentials, "profileUnavailable"},
+	} {
+		if got := openingIssue(context.Background(), fmt.Errorf("open: %w", tt.err), "cameraUnavailable"); got != tt.want {
+			t.Fatalf("got %s, want %s", got, tt.want)
+		}
 	}
 }

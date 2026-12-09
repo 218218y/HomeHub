@@ -39,6 +39,8 @@ const nativeTransient = new Set(['connectionClosed', 'transport', 'timedOut', 'c
 export const nativeBusy = failure => ['cameraBusy', 'cameraInUse', 'archiveInUse'].includes(failure);
 
 export function recoverNative(failure, retries) {
+  // An invalid protocol reply may be transient, but do not loop forever.
+  if (failure === 'deviceAuthResponse') return retries < 1 ? 'retry' : 'blocked';
   const busy = nativeBusy(failure);
   if (busy || nativeTransient.has(failure)) return retries < (busy ? 1 : 3) ? 'retry' : 'backoff';
   return 'blocked';

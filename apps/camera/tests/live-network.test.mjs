@@ -63,6 +63,7 @@ test('MSE distinguishes a producer UDP timeout from unsupported formats and gene
   assert.equal(mseFailureReason('read tcp 127.0.0.1:4000: connection reset'), 'transport');
   assert.equal(mseFailureReason('transport', true), 'transport');
   assert.equal(mseFailureReason('deviceAuthentication', true), 'deviceAuthentication');
+  assert.equal(mseFailureReason('deviceAuthResponse', true), 'deviceAuthResponse');
   assert.equal(mseFailureReason('cameraBusy', true), 'cameraBusy');
   assert.equal(mseFailureReason('cameraInUse', true), 'cameraInUse');
   assert.equal(mseFailureReason('archiveInUse', true), 'archiveInUse');
