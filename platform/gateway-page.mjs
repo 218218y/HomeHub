@@ -17,6 +17,7 @@ export const style = '#login{width:min(100%,24rem);display:grid;gap:.65rem;paddi
   ':focus-visible{outline:2px solid var(--accent);outline-offset:3px}[hidden]{display:none!important}';
 
 export const script = `
+import { createPortalSession, decodePortalStatus, waitForPortalTask } from '/portal-session.js';
 const cloudOrigin = document.querySelector('meta[name="homehub-cloud-origin"]')?.content;
 const presentation = window.homeHubPresentation;
 const theme = document.querySelector('#theme');
@@ -37,100 +38,56 @@ const notice = document.querySelector('#notice');
 const apps = document.querySelector('#apps');
 const shortcuts = document.querySelector('#home-shortcuts');
 let dashboard;
-let checking = false;
-let authenticated = false;
-let generation = 0;
-function hideDashboard() {
-  authenticated = false;
-  apps.hidden = shortcuts.hidden = true;
-  dashboard?.renderDashboard(null);
-}
-function showLogin() {
-  hideDashboard();
-  notice.textContent = '';
-  login.hidden = false;
-  logout.hidden = true;
-}
-
-async function status() {
-  const version = generation;
-  const response = await fetch('/api/v1/status', { cache: 'no-store' });
-  if (version !== generation) return;
-  if (response.status === 401) { showLogin(); return; }
-  if (!response.ok) throw new Error('Status unavailable');
-  const state = await response.json();
-  if (!Array.isArray(state.apps)) throw new Error('Invalid status');
-  // Do not load the authenticated dashboard until the gateway authorizes the session.
-  dashboard ??= await import('/assets/gateway-home.js');
-  if (version !== generation) return;
-  dashboard.renderDashboard(state.apps);
-  authenticated = true;
-  login.hidden = true;
-  logout.hidden = false;
-  apps.hidden = shortcuts.hidden = false;
-  notice.textContent = state.apps.length ? '' : 'אין אפליקציות זמינות לחשבון זה.';
-}
-
-async function action(path, body) {
-  return fetch(path, { method: 'POST', body: JSON.stringify(body),
-    headers: { 'Content-Type': 'application/json', 'X-HomeHub-LAN': 'portal' } });
-}
-
-login.addEventListener('submit', async event => {
+const session = createPortalSession({
+  async read(signal) {
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
+    const response = await fetch('/api/v1/status', { cache: 'no-store', signal: deadline });
+    if (response.status === 401) return null;
+    if (!response.ok) throw new Error('Status unavailable');
+    const state = decodePortalStatus(await response.json());
+    deadline.throwIfAborted();
+    // Import only after the server has authorized the session. The controller
+    // also fences the result if logout or pagehide occurs during this import.
+    dashboard ??= await waitForPortalTask(import('/assets/gateway-home.js'), deadline);
+    deadline.throwIfAborted();
+    return state;
+  },
+  async mutate(operation, body) {
+    const response = await fetch(operation === 'login' ? '/session' : '/logout', {
+      method: 'POST', body: JSON.stringify(body), signal: AbortSignal.timeout(20000),
+      headers: { 'Content-Type': 'application/json', 'X-HomeHub-LAN': 'portal' },
+    });
+    return response.status;
+  },
+  render(view) {
+    const authenticated = view.kind === 'authenticated';
+    apps.hidden = shortcuts.hidden = !authenticated;
+    dashboard?.renderDashboard(authenticated ? view.status.apps : null);
+    login.hidden = !(view.kind === 'guest' || (view.kind === 'unavailable' && !view.canLogout) || (view.kind === 'mutating' && view.operation === 'login'));
+    login.querySelector('button').disabled = view.kind === 'mutating';
+    logout.hidden = !(authenticated || view.kind === 'logoutFailed' || (view.kind === 'unavailable' && view.canLogout) || (view.kind === 'mutating' && view.operation === 'logout'));
+    logout.disabled = view.kind === 'mutating';
+    notice.textContent = authenticated ? (view.status.apps.length ? '' : 'אין אפליקציות זמינות לחשבון זה.') : view.message;
+  },
+});
+login.addEventListener('submit', event => {
   event.preventDefault();
   const values = new FormData(login);
-  const button = login.querySelector('button');
-  button.disabled = true;
-  generation++;
-  try {
-    const response = await action('/session', { name: values.get('account'), key: values.get('key'), remember: values.has('remember') });
-    if (!response.ok) {
-      notice.textContent = response.status === 429 ? 'המתינו לפני ניסיון נוסף.' : response.status === 503 ? 'לא ניתן לשמור את ההתחברות במחשב. בדקו את שירות HomeHub.' : 'הכניסה נכשלה.';
-      return;
-    }
-    await status();
-  } catch {
-    notice.textContent = 'החיבור לשרת או טעינת דף הבית נכשלו. בדקו שהותקנה הגרסה המעודכנת.';
-  } finally {
-    login.elements.key.value = '';
-    button.disabled = false;
-  }
+  login.elements.key.value = '';
+  void session.action('login', { name: values.get('account'), key: values.get('key'), remember: values.has('remember') });
 });
-
-logout.addEventListener('click', async () => {
-  generation++;
-  logout.disabled = true;
-  try {
-    if (!(await action('/logout', {})).ok) throw new Error('Logout failed');
-    notice.textContent = '';
-    await status();
-  } catch {
-    notice.textContent = 'היציאה נכשלה.';
-  } finally { logout.disabled = false; }
-});
-function initialStatus() { return status().then(() => {
-  if (cloudOrigin && window.parent !== window) window.parent.postMessage({ type: 'homehub:gateway-ready', version: 1 }, cloudOrigin);
-}).catch(() => {
-  hideDashboard();
-  login.hidden = false;
-  notice.textContent = 'החיבור לשרת או טעינת דף הבית נכשלו. בדקו שהותקנה הגרסה המעודכנת.';
-  if (cloudOrigin && window.parent !== window) window.parent.postMessage({ type: 'homehub:gateway-ready', version: 1 }, cloudOrigin);
-}); }
-
+logout.addEventListener('click', () => { void session.action('logout', {}); });
+function initialStatus() {
+  return session.resume().finally(() => {
+    if (cloudOrigin && window.parent !== window) window.parent.postMessage({ type: 'homehub:gateway-ready', version: 1 }, cloudOrigin);
+  });
+}
 window.addEventListener('pagehide', () => {
   login.elements.key.value = '';
-  generation++;
-  hideDashboard();
-  logout.hidden = true;
+  session.suspend();
 });
 window.addEventListener('pageshow', event => { if (event.persisted) void initialStatus(); });
-// A revoked or expired session must remove the dashboard and its device frames.
-setInterval(async () => {
-  if (!authenticated || checking || logout.disabled || document.hidden) return;
-  checking = true;
-  try { await status(); }
-  catch { notice.textContent = 'לא ניתן לרענן את מצב המכשירים.'; }
-  finally { checking = false; }
-}, 5000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void session.tick(); });
+setInterval(() => { if (!document.hidden) void session.tick(); }, 5000);
 void initialStatus();
 `;

@@ -161,7 +161,7 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
     accepts: address => address === '127.0.0.1' };
   gateway = await listenGateway(settings, directory, access, {
     target: async () => upstreamAvailable ? local : null,
-    status: async ids => ids.map(id => ({ id, status: 'ready' })),
+    status: async ids => ids.map(id => ({ id, label: id, status: 'ready', available: true, url: '/apps/' + id + (id === 'camera' ? '/cameras/' : '/') })),
   });
   settings.origin = 'https://localhost:' + gateway.address().port;
 
@@ -204,6 +204,11 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
     assert.equal((await send(path)).status, 200);
   }
   assert.equal((await send('/assets/manage.js')).status, 401);
+  const sessionModule = await send('/portal-session.js');
+  assert.equal(sessionModule.status, 200);
+  assert.match(sessionModule.headers['content-type'], /^text\/javascript/);
+  assert.match(sessionModule.body, /export function createPortalSession/);
+  assert.match((await send('/portal.js')).body, /from '\/portal-session\.js'/);
   const presentation = await send('/portal-presentation.js');
   assert.equal(presentation.status, 200);
   assert.match(presentation.headers['content-type'], /^text\/javascript/);
@@ -917,4 +922,104 @@ test('AirCare mount forwards only enrolled-device operations, scoped cookie and 
   assert.ok(seen.some(r=>r.url==='/api/devices/aabbccdd/command' && r.headers.origin===local && r.headers.cookie==='homehub_aircare=local_session'));
   assert.equal((await send('/logout','POST',op,'{}',{'X-HomeHub-LAN':'portal'})).status,200);
   assert.equal((await send(mount+'/api/devices','GET',cookie)).status,401);
+});
+
+// The portal controller is the exact module served by the Gateway; these tests
+// do not depend on Chromium, real credentials, or a wall-clock race.
+const { createPortalSession, decodePortalStatus } = await import('../platform/portal-session.mjs');
+const validPortalStatus = () => ({ apiVersion: 1, role: 'control', apps: [
+  { id:'camera', label:'Camera', status:'ready', available:true, url:'/apps/camera/cameras/' },
+  { id:'lighting', label:'Lighting', status:'degraded', available:false, url:'/apps/lighting/' },
+] });
+const deferred = () => { let resolve, reject; const promise = new Promise((a,b) => { resolve=a; reject=b; }); return { promise, resolve, reject }; };
+test('portal status decoder rejects unsafe routes, duplicate IDs and malformed permission data', () => {
+  const status = validPortalStatus();
+  assert.deepEqual(decodePortalStatus(status), status);
+  for (const value of [null, {...status, role:'admin'}, {...status, apiVersion:2}, {...status, apps:[status.apps[0],status.apps[0]]},
+    ...['https://evil.example/', '//evil.example/', '/apps/camera/../lighting/', '/apps/camera/cameras/?x=1'].map(url => ({...status, apps:[{...status.apps[0],url}]})),
+    {...status, apps:[{...status.apps[0],available:'false'}]}]) assert.throws(() => decodePortalStatus(value));
+});
+test('portal logout fences a delayed status result and serializes authentication mutations', async () => {
+  const views = [], late = deferred(), logout = deferred(); let reads=0, signal;
+  const session = createPortalSession({ read: async s => { signal=s; return ++reads===1 ? validPortalStatus() : late.promise; },
+    mutate: () => logout.promise, render: view => views.push(view.kind) });
+  await session.resume();
+  const pending = session.tick();
+  const action = session.action('logout', {});
+  assert.equal(signal.aborted,true);
+  assert.equal(await session.action('logout', {}),false);
+  assert.equal(await session.action('login', {}),false);
+  logout.resolve(200); await action;
+  late.resolve(validPortalStatus()); await pending;
+  assert.deepEqual(views,['loading','authenticated','mutating','guest']);
+});
+test('portal failed logout remains fenced through polling and page restoration', async () => {
+  const views=[]; let reads=0, attempts=0;
+  const session=createPortalSession({ read:async()=>{reads++;return validPortalStatus();}, mutate:async()=>++attempts===1?503:401, render:v=>views.push(v.kind) });
+  await session.resume(); await session.action('logout',{});
+  await session.tick(); session.suspend(); await session.resume();
+  assert.equal(reads,1); assert.equal(views.at(-1),'logoutFailed');
+  await session.action('logout',{}); assert.equal(views.at(-1),'guest'); assert.equal(attempts,2);
+});
+test('portal page suspension fences old reads and restores only fresh authorization', async () => {
+  const views=[], old=deferred(); let reads=0;
+  const session=createPortalSession({read:async()=>++reads===1?old.promise:null, mutate:async()=>200, render:v=>views.push(v.kind)});
+  const pending=session.resume(); session.suspend(); await session.resume();
+  old.resolve(validPortalStatus()); await pending;
+  assert.deepEqual(views,['loading','suspended','loading','guest']);
+});
+test('portal hides controls on failed status and recovers without repeating an action', async () => {
+  const views=[]; let reads=0, mutations=0;
+  const session=createPortalSession({read:async()=>{ if(++reads===2)throw Error('offline'); return validPortalStatus(); },mutate:async()=>{mutations++;return 200;},render:v=>views.push(v.kind)});
+  await session.resume(); await session.tick(); await session.tick();
+  assert.deepEqual(views,['loading','authenticated','unavailable','authenticated']); assert.equal(mutations,0);
+});
+test('portal page restoration waits for an in-flight login without sending another mutation', async () => {
+  const views=[], login=deferred(); let reads=0, mutations=0;
+  const session=createPortalSession({read:async()=>++reads===1?null:validPortalStatus(), mutate:()=>{mutations++;return login.promise;},render:v=>views.push(v.kind)});
+  await session.resume(); const pending=session.action('login',{}); session.suspend(); await session.resume();
+  assert.equal(reads,1); assert.equal(views.at(-1),'mutating');
+  login.resolve(200); await pending; assert.equal(views.at(-1),'authenticated'); assert.equal(mutations,1);
+});
+
+test('portal permits explicit logout while a previously authenticated status is unavailable', async () => {
+  let reads=0, mutations=0, view;
+  const session=createPortalSession({read:async()=>{if(++reads===1)return validPortalStatus();throw Error('offline');},mutate:async()=>{mutations++;return 200;},render:v=>{view=v;}});
+  await session.resume(); await session.tick();
+  assert.equal(view.kind,'unavailable'); assert.equal(view.canLogout,true);
+  assert.equal(await session.action('login',{}),false);
+  assert.equal(await session.action('logout',{}),true); assert.equal(view.kind,'guest'); assert.equal(mutations,1);
+});
+test('portal stops waiting for a module import at cancellation and handles its late rejection', async () => {
+  const { waitForPortalTask } = await import('../platform/portal-session.mjs');
+  const controller=new AbortController(), late=deferred();
+  const waiting=waitForPortalTask(late.promise,controller.signal);
+  controller.abort(new Error('deadline'));
+  await assert.rejects(waiting,/deadline/); late.reject(Error('late import failure'));
+  await Promise.resolve();
+  assert.equal(await waitForPortalTask(Promise.resolve('ready'),new AbortController().signal),'ready');
+});
+test('portal page wiring does not publish a login completed after pagehide until pageshow', async () => {
+  const {script}=await import('../platform/gateway-page.mjs');
+  const portal=await import('../platform/portal-session.mjs');
+  const events=new Map(), renderings=[]; let reads=0;
+  const loginReply=deferred();
+  const nodes=new Map(['#theme','#login','#logout','#notice','#apps','#home-shortcuts'].map(id=>[id,{
+    hidden:true, disabled:false, addEventListener:(name,fn)=>events.set(id+':'+name,fn),
+  }]));
+  const login=nodes.get('#login'); login.elements={key:{value:'key'}}; login.querySelector=()=>({disabled:false});
+  const window={addEventListener:(name,fn)=>events.set(name,fn)};window.parent=window;
+  const document={querySelector:id=>nodes.get(id),addEventListener:()=>{},hidden:false};
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));
+  const context={...portal,window,document,AbortSignal,FormData:class {get(){return 'value';}has(){return true;}},setInterval:()=>0,
+    loadDashboard:async()=>({renderDashboard:rows=>renderings.push(rows)}),
+    fetch:async path=>path==='/session'?loginReply.promise:++reads===1?{status:401,ok:false}:{status:200,ok:true,json:async()=>validPortalStatus()},
+  };
+  runInNewContext(script.replace(/^import .*portal-session\.js';$/m,'').replace("import('/assets/gateway-home.js')",'loadDashboard()'),context);
+  await flush(); assert.equal(login.hidden,false);
+  events.get('#login:submit')({preventDefault(){}}); events.get('pagehide')();
+  loginReply.resolve({status:200,ok:true}); await flush();
+  assert.equal(reads,1); assert.equal(nodes.get('#apps').hidden,true); assert.equal(renderings.length,0);
+  events.get('pageshow')({persisted:true}); await flush();
+  assert.equal(reads,2); assert.equal(nodes.get('#apps').hidden,false); assert.deepEqual(renderings.at(-1),validPortalStatus().apps);
 });

@@ -109,6 +109,7 @@ export async function listenGateway(settings: Settings, directory: string, acces
     if (error.code !== 'ENOENT') throw error;
     return readFile(new URL('../shared/ui/presentation.js', import.meta.url), 'utf8');
   });
+  const portalSession = await readFile(new URL('./portal-session.mjs', import.meta.url), 'utf8');
   const binding = () => JSON.stringify([settings.origin, settings.address, settings.cloudOrigin ?? null, [...(settings.subnets ?? [])].sort()]);
   // An asynchronous health/target lookup must never outlive its authorization.
   const stillCurrent = (req: IncomingMessage, session: Session) => {
@@ -134,6 +135,7 @@ export async function listenGateway(settings: Settings, directory: string, acces
           asset[1].replace('</head>', '<meta name="homehub-cloud-origin" content="' + settings.cloudOrigin + '"></head>') : asset[1];
         return send(res, 200, asset[0], req.method === 'HEAD' ? '' : body);
       }
+      if (safe(req.method) && url.pathname === '/portal-session.js') return send(res, 200, 'text/javascript', req.method === 'HEAD' ? '' : portalSession);
       if (safe(req.method) && url.pathname === '/portal-presentation.js') return send(res, 200, 'text/javascript', req.method === 'HEAD' ? '' : presentation);
       if (safe(req.method) && url.pathname === '/favicon.svg') return send(res, 200, 'image/svg+xml', req.method === 'HEAD' ? '' : favicon);
       const installAsset = installAssets.get(url.pathname);

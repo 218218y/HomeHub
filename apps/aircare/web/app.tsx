@@ -72,7 +72,7 @@ function Graph({ samples }: { samples: Sample[] }) {
 
 function History({ id }: { id: string }) {
   const read = useCallback((signal: AbortSignal) => api('/devices/' + id + '/history', history, 'GET', undefined, signal), [id]);
-  const graph = usePolling(read, 30000);
+  const graph = usePolling(read, 30000, 4500, id);
   return <section className="panel history"><div className="section-head"><h2>איכות האוויר היום</h2>
     <span className="muted">{graph.freshness === 'stale' ? 'מידע ישן' : '24 שעות אחרונות'}</span></div>
     {graph.value ? <Graph samples={graph.value.samples} /> : <p className="empty-chart">{freshnessLabel(graph)}</p>}

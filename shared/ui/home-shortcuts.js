@@ -38,6 +38,20 @@ export function readShortcuts(port) {
     return parseShortcuts(document.cookie.split(';').map(item => item.trim()).find(item => item.startsWith(prefix))?.slice(prefix.length));
   } catch { return []; }
 }
+// Same-document changes do not emit a native StorageEvent. Other documents
+// on the HTTPS origin do; loopback cookie changes still need a polling fallback.
+const shortcutChangeEvent = 'homehub:shortcuts-changed';
+export function subscribeShortcutChanges(listener) {
+  const storage = event => {
+    if (event.key === null || (typeof event.key === 'string' && event.key.startsWith('homehub.gateway.shortcuts.v1.'))) listener();
+  };
+  window.addEventListener(shortcutChangeEvent, listener);
+  window.addEventListener('storage', storage);
+  return () => {
+    window.removeEventListener(shortcutChangeEvent, listener);
+    window.removeEventListener('storage', storage);
+  };
+}
 export function setShortcut(port, id, selected) {
   port = scopeOf(port);
   const key = gatewayKey(port);
@@ -48,7 +62,9 @@ export function setShortcut(port, id, selected) {
     if (ids.length > shortcutLimit) return false;
     if (key) localStorage.setItem(key, encodeURIComponent(JSON.stringify(ids)));
     else document.cookie = `${cookieKey(port)}=${encodeURIComponent(JSON.stringify(ids))}; Path=/; Max-Age=34560000; SameSite=Strict`;
-    return readShortcuts(port).join('\n') === ids.join('\n');
+    const saved = readShortcuts(port).join('\n') === ids.join('\n');
+    if (saved && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') window.dispatchEvent(new Event(shortcutChangeEvent));
+    return saved;
   } catch { return false; }
 }
 export function shortcutMode() {

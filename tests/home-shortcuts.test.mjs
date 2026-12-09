@@ -179,3 +179,56 @@ test('gateway shortcut preferences are isolated by application on a single HTTPS
   assert.deepEqual(readShortcuts('dreame'), ['robot-1']);
   delete globalThis.localStorage;
 });
+
+const { parseShortcutPorts, gatewayShortcutPorts, sameShortcutPorts, scopedShortcuts, shortcutAvailable } = await import('../hub/frontend/home-shortcut-source.mts');
+const { subscribeShortcutChanges } = await import('../shared/ui/home-shortcuts.js');
+const { readingFor, startPolling } = await import('../shared/ui/react/polling.mts');
+const { setTimeout: delay } = await import('node:timers/promises');
+test('shortcut source scopes permissions and ports before rendering and ignores noncanonical ports', () => {
+  const camera={app:'camera',port:38737,id:'cam'}, air={app:'aircare',port:38738,id:'air'};
+  assert.deepEqual(parseShortcutPorts('camera:38737,aircare:038738,lighting:3e4,dreame:80,unknown:38731'),{camera:38737});
+  assert.deepEqual(scopedShortcuts([camera,air],{camera:38737}),[camera]);
+  assert.deepEqual(scopedShortcuts([camera],{camera:48737}),[]);
+  const ports=gatewayShortcutPorts([{id:'camera'},{id:'lighting'}],38739);
+  assert.equal(sameShortcutPorts(ports,gatewayShortcutPorts([{id:'lighting'},{id:'camera'}],38739)),true);
+  assert.equal(sameShortcutPorts(ports,{camera:38739}),false);
+});
+test('shortcut availability requires a current observation for the exact app and port', () => {
+  const item={app:'camera',port:38737,id:'cam'}, status={id:'camera',port:38737,status:'ready',available:true};
+  assert.equal(shortcutAvailable(item,status,true,true),true);
+  assert.equal(shortcutAvailable(item,status,true,false),false);
+  assert.equal(shortcutAvailable(item,{...status,available:false},true,true),false);
+  assert.equal(shortcutAvailable(item,{...status,port:48737},false,true),false);
+  assert.equal(shortcutAvailable(item,{...status,id:'lighting'},false,true),false);
+});
+test('shortcut subscriptions react to same-document and gateway storage changes and dispose', () => {
+  browser(); globalThis.window=new EventTarget(); window.parent=window;
+  let changes=0; const dispose=subscribeShortcutChanges(()=>changes++);
+  assert.equal(setShortcut(38733,'ac1',true),true); assert.equal(changes,1);
+  const storage=key=>{const event=new Event('storage');Object.defineProperty(event,'key',{value:key});window.dispatchEvent(event);};
+  storage('unrelated'); storage('homehub.gateway.shortcuts.v1.camera'); storage(null);
+  assert.equal(changes,3); dispose(); storage(null); setShortcut(38733,'ac2',true); assert.equal(changes,3);
+});
+test('polling does not expose a previous resource as current when its reader or identity changes', () => {
+  const read=async()=>1, other=async()=>2, reading={freshness:'current',value:1,checkedAt:10};
+  const observation={read,scope:'a',reading};
+  assert.equal(readingFor(observation,read,'a'),reading);
+  assert.deepEqual(readingFor(observation,other,'a'),{...reading,freshness:'stale'});
+  assert.deepEqual(readingFor(observation,other,'b'),{freshness:'loading'});
+});
+test('polling marks a timeout stale and never accepts a late result or overlaps the same worker', async () => {
+  let reading={freshness:'current',value:1,checkedAt:10}, reads=0, complete, signal;
+  const timedOut=Promise.withResolvers();
+  const dispose=startPolling(async s=>{reads++;signal=s;return new Promise(resolve=>{complete=resolve;});},10,15,update=>{reading=update(reading);timedOut.resolve();});
+  try {
+    await timedOut.promise; assert.equal(signal.aborted,true); assert.deepEqual(reading,{freshness:'stale',value:1,checkedAt:10});
+    await delay(30); assert.equal(reads,1); complete(99); await Promise.resolve(); await Promise.resolve();
+    assert.equal(reading.value,1);
+  } finally { dispose(); }
+});
+test('polling disposal fences pending reads and cancels further polling', async () => {
+  let complete, signal, published=0, reads=0;
+  const dispose=startPolling(async s=>{reads++;signal=s;return new Promise(resolve=>{complete=resolve;});},10,100,()=>published++);
+  dispose(); assert.equal(signal.aborted,true); complete(99); await delay(30);
+  assert.equal(published,0); assert.equal(reads,1);
+});

@@ -1,23 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type KeyboardEvent } from 'react';
-import { readShortcuts, setShortcut, shortcutApps, readShortcutFrameHeight } from '../../shared/ui/home-shortcuts.js';
+import { readShortcuts, setShortcut, readShortcutFrameHeight, subscribeShortcutChanges } from '../../shared/ui/home-shortcuts.js';
 import { bindPointerReorder } from '../../shared/ui/pointer-reorder.js';
 import { completeOrder, moveShortcut, orderShortcuts, orderStorageKey, readShortcutOrder, shortcutKey, shortcutRows, writeShortcutOrder, type ShortcutEntry } from './home-shortcut-order.mjs';
-import { labels, type AppStatus } from './system-client.ts';
+import { labels } from './system-client.ts';
 import registry from '../../config/apps.json';
+import { parseShortcutPorts, scopedShortcuts, shortcutAvailable, type ShortcutPorts, type ShortcutStatus } from './home-shortcut-source.mts';
 
 const apps = registry.apps as Record<string, { label: string; page: string }>;
-function readPorts(): Record<string, number> {
-  const result: Record<string, number> = {};
-  for (const entry of (document.documentElement.dataset.shortcutPorts ?? '').split(',')) {
-    const [id, raw] = entry.split(':');
-    const port = Number(raw);
-    if (id && shortcutApps.includes(id) && Number.isInteger(port) && port >= 1024 && port <= 65535) result[id] = port;
-  }
-  return result;
-}
-const gatewayHome = () => document.documentElement.dataset.presentation === 'portal';
-const entries = () => Object.entries(readPorts()).flatMap(([app, port]) =>
-  readShortcuts(gatewayHome() ? app : port).map(id => ({ app, port, id })));
+const localPorts = () => parseShortcutPorts(document.documentElement.dataset.shortcutPorts ?? '');
+const entries = (ports: ShortcutPorts, gateway: boolean) => Object.entries(ports).flatMap(([app, port]) =>
+  readShortcuts(gateway ? app : port).map(id => ({ app, port, id })));
 type Entry = ShortcutEntry;
 function storedOrder() {
   try { return readShortcutOrder(window.localStorage); } catch { return undefined; }
@@ -25,8 +17,8 @@ function storedOrder() {
 function saveOrder(order: string[]) {
   try { return writeShortcutOrder(window.localStorage, order); } catch { return false; }
 }
-function currentItems(fallback: string[] = []) {
-  return orderShortcuts(entries(), storedOrder() ?? fallback);
+function currentItems(ports: ShortcutPorts, gateway: boolean, fallback: string[] = []) {
+  return orderShortcuts(entries(ports, gateway), storedOrder() ?? fallback);
 }
 
 function DeviceFrame({ url, item, label }: { url: URL; item: Entry; label: string }) {
@@ -77,8 +69,15 @@ function floatingPreview(card: HTMLElement) {
   return { preview, bounds, targetIndicator };
 }
 
-export function HomeDevices({ statuses }: { statuses?: readonly (Pick<AppStatus, 'id' | 'status' | 'port'> & { available?: boolean; url?: string })[] }) {
-  const [items, setItems] = useState(() => currentItems());
+export function HomeDevices({ statuses, ports: providedPorts, current = true }: {
+  statuses?: readonly ShortcutStatus[]; ports?: ShortcutPorts; current?: boolean;
+}) {
+  const gateway = providedPorts !== undefined;
+  const [initialPorts] = useState(localPorts);
+  const ports = providedPorts ?? initialPorts;
+  const [savedItems, setItems] = useState(() => currentItems(ports, gateway));
+  // A permission or target change applies immediately, before effects run.
+  const items = scopedShortcuts(savedItems, ports);
   const [error, setError] = useState('');
   const sortable = items.length > 1;
   const grid = useRef<HTMLDivElement>(null);
@@ -92,19 +91,23 @@ export function HomeDevices({ statuses }: { statuses?: readonly (Pick<AppStatus,
     tile?.querySelector<HTMLElement>('header > span')?.focus({ preventScroll: true });
   }, [signature]);
   const sync = useCallback(() => setItems(old => {
-    const next = currentItems(old.map(shortcutKey));
+    const next = currentItems(ports, gateway, old.map(shortcutKey));
     return JSON.stringify(old) === JSON.stringify(next) ? old : next;
-  }), []);
+  }), [ports, gateway]);
   useEffect(() => {
+    sync();
     const storage = (event: StorageEvent) => { if (event.key === orderStorageKey || event.key === null) sync(); };
     window.addEventListener('pageshow', sync);
     window.addEventListener('focus', sync);
     window.addEventListener('storage', storage);
-    const timer = window.setInterval(sync, 2000);
-    return () => { clearInterval(timer); window.removeEventListener('pageshow', sync); window.removeEventListener('focus', sync); window.removeEventListener('storage', storage); };
-  }, [sync]);
+    const unsubscribe = subscribeShortcutChanges(sync);
+    // Loopback cookies do not generate storage events across ports. HTTPS
+    // selections use localStorage and are event-driven instead.
+    const timer = gateway ? undefined : window.setInterval(sync, 2000);
+    return () => { clearInterval(timer); unsubscribe(); window.removeEventListener('pageshow', sync); window.removeEventListener('focus', sync); window.removeEventListener('storage', storage); };
+  }, [sync, gateway]);
   const applyOrder = useCallback((order: string[]) => {
-    const fresh = entries();
+    const fresh = entries(ports, gateway);
     if (!completeOrder(fresh, order)) {
       sync();
       setError('רשימת המכשירים השתנתה. נסו לסדר שוב.');
@@ -117,7 +120,7 @@ export function HomeDevices({ statuses }: { statuses?: readonly (Pick<AppStatus,
     setError('');
     setItems(orderShortcuts(fresh, order));
     return true;
-  }, [sync]);
+  }, [sync, ports, gateway]);
   useEffect(() => {
     if (!sortable || !grid.current) return;
     // Defer changes until drop; never clone or manipulate the actual iframe.
@@ -144,11 +147,11 @@ export function HomeDevices({ statuses }: { statuses?: readonly (Pick<AppStatus,
     }
   }
   function remove(item: Entry) {
-    if (!setShortcut(gatewayHome() ? item.app : item.port, item.id, false)) {
+    if (!setShortcut(gateway ? item.app : item.port, item.id, false)) {
       setError('לא ניתן להסיר את הקיצור. בדקו את הגדרות האחסון.');
       return;
     }
-    const next = orderShortcuts(entries(), items.map(shortcutKey));
+    const next = orderShortcuts(entries(ports, gateway), items.map(shortcutKey));
     setItems(next);
     setError(saveOrder(next.map(shortcutKey)) ? '' : 'הקיצור הוסר, אך לא ניתן לעדכן את הסדר השמור.');
   }
@@ -159,13 +162,12 @@ export function HomeDevices({ statuses }: { statuses?: readonly (Pick<AppStatus,
       const app = apps[item.app];
       if (!app) return null;
       const key = shortcutKey(item);
-      const gateway = gatewayHome();
       const path = gateway ? '/apps/' + item.app + app.page : app.page;
       const url = new URL(path, gateway ? location.origin : `http://127.0.0.1:${item.port}`);
       url.searchParams.set('homeShortcut', item.id);
       url.searchParams.set('shortcutParent', location.origin);
       const status = statuses?.find(row => row.id === item.app);
-      const available = status && ['ready', 'degraded'].includes(status.status) && status.port === item.port && (!gateway || status.available === true);
+      const available = shortcutAvailable(item, status, gateway, current);
       return <ShortcutTile item={item} label={app.label} key={key}>
         <header title={sortable ? 'לחיצה ארוכה וגרירה לסידור' : undefined}><span role={sortable ? 'group' : undefined} tabIndex={sortable ? 0 : undefined}
           aria-keyshortcuts={sortable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
@@ -174,7 +176,7 @@ export function HomeDevices({ statuses }: { statuses?: readonly (Pick<AppStatus,
           <a href={gateway ? (status?.available ? path : undefined) : item.app === 'camera' ? app.page : '/apps/' + item.app} aria-label={'פתיחת ' + app.label} title="פתיחת האפליקציה"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5H19V16M19 5 5 19"/></svg></a>
           <button type="button" onClick={() => remove(item)} aria-label={'הסרת קיצור של ' + app.label} title="הסרת הקיצור בלבד"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div></header>
         {available ? <DeviceFrame url={url} item={item} label={app.label} /> :
-          <p className="home-shortcut-unavailable" role="status">{status ? labels[status.status] : 'בודק זמינות השירות…'}</p>}
+          <p className="home-shortcut-unavailable" role="status">{!current ? 'ממתין למצב שירות עדכני…' : status ? labels[status.status] ?? 'מצב לא ידוע' : 'בודק זמינות השירות…'}</p>}
       </ShortcutTile>;
     })}</div>{error && <p role="alert">{error}</p>}</>;
 }

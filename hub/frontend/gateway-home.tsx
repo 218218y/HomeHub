@@ -1,15 +1,18 @@
 import { createRoot } from 'react-dom/client';
 import { HomeCardGrid } from './home-grid.tsx';
+import { gatewayShortcutPorts, sameShortcutPorts, type ShortcutPorts } from './home-shortcut-source.mts';
 import { HomeDevices } from './home-devices.tsx';
 
 type GatewayApp = { id: string; status: string; available: boolean; url: string };
 const apps = createRoot(document.getElementById('apps')!);
 const shortcuts = createRoot(document.getElementById('home-shortcuts')!);
+let ports: ShortcutPorts = {};
 export function renderDashboard(rows: GatewayApp[] | null) {
   const port = Number(location.port);
-  document.documentElement.dataset.shortcutPorts = (rows ?? []).map(app => `${app.id}:${port}`).join(',');
-  if (!rows) { apps.render(null); shortcuts.render(null); return; }
+  if (!rows) { ports = {}; apps.render(null); shortcuts.render(null); return; }
+  const nextPorts = gatewayShortcutPorts(rows, port);
+  if (!sameShortcutPorts(ports, nextPorts)) ports = nextPorts;
   const targets = new Map(rows.map(app => [app.id, {url: app.url, available: app.available}]));
   apps.render(<HomeCardGrid gateway={targets} status={new Map(rows.map(app => [app.id, app.status]))} />);
-  shortcuts.render(<HomeDevices key={rows.map(app => app.id).sort().join(',')} statuses={rows.map(app => ({...app, port}))} />);
+  shortcuts.render(<HomeDevices ports={ports} statuses={rows.map(app => ({...app, port}))} />);
 }
