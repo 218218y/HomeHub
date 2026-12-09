@@ -15,6 +15,7 @@ import { DeviceError } from './device-protocol.mts';
 import { liveNetworkCheck } from './live-network.mjs';
 import { cameraPresentation, presentationInput, saveCameraPresentation } from './camera-presentation.mjs';
 import { managedShutdown, preflight } from './managed-http.mjs';
+import { cameraPublicAssets } from './camera-public-assets.mjs';
 
 const host = '127.0.0.1';
 const defaultCameraPort = 38737;
@@ -48,9 +49,9 @@ const engineVersion = await readFile(new URL('./release.json', import.meta.url),
   return null;
 });
 const assets = new Map([
+  ...cameraPublicAssets.map(file => ['/assets/' + file, [file, file.endsWith('.css') ? 'text/css' : 'text/javascript']]),
   ['/cameras/', ['cameras.html', 'text/html']],
   ['/cameras/recordings/', ['recordings.html', 'text/html']],
-  ['/assets/style.css', ['style.css', 'text/css']],
   ['/assets/floating-notice.css', ['floating-notice.css', 'text/css']],
   ['/assets/base.css', ['base.css', 'text/css']],
   ['/assets/presentation.css', ['presentation.css', 'text/css']],
@@ -58,35 +59,9 @@ const assets = new Map([
   ['/assets/theme.js', ['theme.js', 'text/javascript']],
   ['/assets/icons.svg', ['icons.svg', 'image/svg+xml']],
   ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
-  ['/assets/cameras.js', ['cameras.js', 'text/javascript']],
   ['/assets/home-shortcuts.js', ['home-shortcuts.js', 'text/javascript']],
   ['/assets/pointer-reorder.js', ['pointer-reorder.js', 'text/javascript']],
-  ['/assets/camera-reorder.js', ['camera-reorder.js', 'text/javascript']],
-  ['/assets/camera-layout.js', ['camera-layout.js', 'text/javascript']],
   ['/assets/camera-shell.js', ['camera-shell.js', 'text/javascript']],
-  ['/assets/browser-state.js', ['browser-state.js', 'text/javascript']],
-  ['/assets/layout-preference.js', ['layout-preference.js', 'text/javascript']],
-  ['/assets/mse-player.js', ['mse-player.js', 'text/javascript']],
-  ['/assets/live-policy.js', ['live-policy.js', 'text/javascript']],
-  ['/assets/camera-tools.js', ['camera-tools.js', 'text/javascript']],
-  ['/assets/live-talk.js', ['live-talk.js', 'text/javascript']],
-  ['/assets/live-recording.js', ['live-recording.js', 'text/javascript']],
-  ['/assets/talk-capture.js', ['talk-capture.js', 'text/javascript']],
-  ['/assets/archive-coverage.js', ['archive-coverage.js', 'text/javascript']],
-  ['/assets/archive-stream.js', ['archive-stream.js', 'text/javascript']],
-  ['/assets/archive-scan-buffer.js', ['archive-scan-buffer.js', 'text/javascript']],
-  ['/assets/archive-controller.js', ['archive-controller.js', 'text/javascript']],
-  ['/assets/archive-event-images.js', ['archive-event-images.js', 'text/javascript']],
-  ['/assets/archive-export.js', ['archive-export.js', 'text/javascript']],
-  ['/assets/archive-native.js', ['archive-native.js', 'text/javascript']],
-  ['/assets/recording-player.js', ['recording-player.js', 'text/javascript']],
-  ['/assets/archive-presentation.js', ['archive-presentation.js', 'text/javascript']],
-  ['/assets/archive-timeline.js', ['archive-timeline.js', 'text/javascript']],
-  ['/assets/archive-presence.js', ['archive-presence.js', 'text/javascript']],
-  ['/assets/video-zoom.js', ['video-zoom.js', 'text/javascript']],
-  ['/assets/playback-controls.js', ['playback-controls.js', 'text/javascript']],
-  ['/assets/live-quality-preference.js', ['live-quality-preference.js', 'text/javascript']],
-  ['/assets/recordings.js', ['recordings.js', 'text/javascript']],
 ]);
 const securityHeaders = {
   'Cache-Control': 'no-store',

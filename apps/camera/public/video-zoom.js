@@ -7,7 +7,7 @@ export function wheelZoomFactor(deltaY, deltaMode = 0, ctrlKey = false) {
 
 const interactive = 'button, input, select, textarea, [popover], .ptz-controls, .tile-quality, .live-recording';
 
-export function attachZoom(surface, picture, enabled) {
+export function attachZoom(surface, picture, enabled, signal) {
   const pointers = new Map();
   const resetButton = document.createElement('button');
   resetButton.type = 'button';
@@ -55,13 +55,13 @@ export function attachZoom(surface, picture, enabled) {
     if (!enabled() || !event.deltaY || event.target.closest(interactive) || (scale === 1 && event.deltaY > 0 && !event.ctrlKey)) return;
     event.preventDefault();
     zoomBy(wheelZoomFactor(event.deltaY, event.deltaMode, event.ctrlKey), event);
-  }, { passive: false });
+  }, { passive: false, signal });
   surface.addEventListener('pointerdown', event => {
     if (!enabled() || event.target.closest(interactive) || pointers.size >= 2 ||
         (event.pointerType === 'mouse' && (event.button !== 0 || scale === 1))) return;
     pointers.set(event.pointerId, event);
     surface.setPointerCapture(event.pointerId);
-  });
+  }, { signal });
   surface.addEventListener('pointermove', event => {
     if (!pointers.has(event.pointerId)) return;
     const before = gesture();
@@ -74,11 +74,12 @@ export function attachZoom(surface, picture, enabled) {
       y += after.clientY - before.clientY;
       render();
     }
-  });
+  }, { signal });
   for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-    surface.addEventListener(name, event => pointers.delete(event.pointerId));
+    surface.addEventListener(name, event => pointers.delete(event.pointerId), { signal });
   }
-  resetButton.addEventListener('click', reset);
-  resetButton.addEventListener('dblclick', event => event.stopPropagation());
+  resetButton.addEventListener('click', reset, { signal });
+  resetButton.addEventListener('dblclick', event => event.stopPropagation(), { signal });
+  signal?.addEventListener('abort', () => { reset(); resetButton.remove(); }, { once: true });
   return { reset };
 }

@@ -33,7 +33,7 @@ export function bindLiveRecording(camera, tab, { source, includeAudio, unavailab
   });
 }
 
-export function bindMediaRecording(button, panel, tab, { source, includeAudio = () => true, unavailable, label }) {
+export function bindMediaRecording(button, panel, tab, { source, includeAudio = () => true, unavailable, label, signal }) {
   const status = panel.querySelector('.live-recording-status');
   const clock = panel.querySelector('.live-recording-time');
   const download = panel.querySelector('button');
@@ -142,7 +142,7 @@ export function bindMediaRecording(button, panel, tab, { source, includeAudio = 
   }
 
   button.addEventListener('click', async () => {
-    if (pending) return;
+    if (closed || pending) return;
     if (working.has(snapshot?.state)) { await stop(); return; }
     const available = source();
     if (!available) return;
@@ -165,12 +165,12 @@ export function bindMediaRecording(button, panel, tab, { source, includeAudio = 
       pending = false;
       if (!closed) { render(); schedule(); }
     }
-  });
+  }, { signal });
 
   download.addEventListener('click', () => {
-    if (!snapshot?.filename || download.disabled) return;
+    if (closed || !snapshot?.filename || download.disabled) return;
     void downloadFile(operation, snapshot.filename);
-  });
+  }, { signal });
 
   return { render, stop, suspend() { closed = true; clearTimeout(timer); void stop(); }, resume() { closed = false; render(); schedule(); } };
 }

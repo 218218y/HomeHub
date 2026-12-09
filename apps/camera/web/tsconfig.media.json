@@ -1,0 +1,15 @@
+{
+  "extends": "../../../hub/tsconfig.json",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "exactOptionalPropertyTypes": true,
+    "lib": ["ES2023", "DOM", "DOM.Iterable"]
+  },
+  "include": [
+    "../public/camera-http.js",
+    "../public/archive-media-lifecycle.js",
+    "../public/archive-window.js",
+    "../public/archive-stream.js"
+  ]
+}

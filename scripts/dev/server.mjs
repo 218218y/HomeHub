@@ -9,11 +9,11 @@ import { createFixtures } from './fixtures.mjs';
 import { eventTransport } from './events.mjs';
 import { presentationAssets } from '../../shared/ui/vite-presentation.mjs';
 import { catalogShell } from '../../apps/camera/catalog-html.mjs';
+import { cameraPublicAssets } from '../../apps/camera/camera-public-assets.mjs';
 
 const ui = join(root, 'shared/ui');
 const cameraPublic = join(root, 'apps/camera/public');
 const sharedAssets = ['base.css','theme.js','icons.svg','favicon.svg','presentation.css','presentation.js','pointer-reorder.js','home-shortcuts.js','floating-notice.css'];
-const cameraAssets = ['style.css','cameras.js','camera-reorder.js','camera-layout.js','recordings.js','browser-state.js','layout-preference.js','mse-player.js','live-policy.js','camera-tools.js','recording-player.js','archive-timeline.js','archive-presentation.js','archive-presence.js','archive-controller.js','archive-event-images.js','archive-coverage.js','archive-scan-buffer.js','archive-stream.js','archive-export.js','archive-native.js','live-talk.js','live-recording.js','talk-capture.js','video-zoom.js','playback-controls.js','live-quality-preference.js'];
 const hubInstallAssets = ['homehub.webmanifest','homehub-192.png','homehub-512.png'];
 const types = { webmanifest:'application/manifest+json', png:'image/png', css:'text/css', js:'text/javascript', svg:'image/svg+xml', html:'text/html' };
 function send(res, status, body, type = 'application/json') {
@@ -41,7 +41,7 @@ function staticFile(c, path, sharedDirectory) {
   const name = path.startsWith('/assets/') ? path.slice(8) : path.slice(1);
   if (c.id === 'hub' && hubInstallAssets.includes(name)) return join(sharedDirectory, name);
   if (sharedAssets.includes(name)) return join(sharedDirectory, name);
-  if (c.id === 'camera' && cameraAssets.includes(name)) return join(cameraPublic, name);
+  if (c.id === 'camera' && cameraPublicAssets.includes(name)) return join(cameraPublic, name);
   if (c.id === 'hub' && ['style.css','manage.css','camera-browser-state.js'].includes(name)) return join(c.source, name);
   return null;
 }
@@ -71,7 +71,7 @@ export async function startComponent(c, selected, map = components, { sharedDire
       const standalone = new Set(sharedAssets.filter(file => !file.endsWith('.css')).map(file => join(sharedDirectory, file)));
       if (c.id === 'camera') {
         standalone.add(join(c.source, 'shell.tsx'));
-        for (const asset of cameraAssets.filter(file => !file.endsWith('.css'))) standalone.add(join(cameraPublic, asset));
+        for (const asset of cameraPublicAssets.filter(file => !file.endsWith('.css'))) standalone.add(join(cameraPublic, asset));
       }
       if (c.id === 'hub') {
         for (const asset of ['index.html','manage.html','home-render.tsx','camera-browser-state.js']) standalone.add(join(c.source, asset));

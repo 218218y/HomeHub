@@ -1,4 +1,6 @@
-import { catalogNotice, checked, recordingConnection, recordingPlayer } from './recording-player.js';
+import { catalogNotice, checked } from './camera-http.js';
+import { recordingConnection } from './archive-media-lifecycle.js';
+import { recordingPlayer } from './recording-player.js';
 import { archiveTimeline, coveringClip, dayBounds, localInstants, localParts, personPlaybackStart, coveredPersonTimes, findPersonAcrossDays } from './archive-timeline.js';
 import { archivePresentation } from './archive-presentation.js';
 import { archiveEventImages } from './archive-event-images.js';
@@ -35,7 +37,7 @@ export function archiveController(workspace, {
       else clearTimeout(eventTimer);
     },
   });
-  const connection = recordingConnection();
+  const connection = recordingConnection(mount);
   const lifetime = new AbortController();
   let camera, operation, catalogRequest, mediaLease, rollover, data, requestedAt, presentedAt, mode = 'continuous', boundedClip;
   let nextAt, lastBoundary, lastCacheNotice;
@@ -130,7 +132,7 @@ export function archiveController(workspace, {
   function ownerFor(target, replace = false) {
     if (replace) releaseLive?.(target);
     return (!replace && liveOwner?.(target)) || (target.features?.direct
-      ? connection.open(target.id, target.features.group, replace) : undefined);
+      ? connection.open(target.id, replace) : undefined);
   }
 
   async function lookupCache(target, params, signal) {

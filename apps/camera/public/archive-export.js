@@ -1,4 +1,4 @@
-import { cameraErrors, checked } from './recording-player.js';
+import { cameraErrors, checked } from './camera-http.js';
 
 const stamp = new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', dateStyle: 'short', timeStyle: 'medium' });
 const mb = new Intl.NumberFormat('he-IL', { maximumFractionDigits: 1 });
@@ -78,7 +78,10 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
         for (const line of lines) {
           const update = JSON.parse(line);
           if (update.ready) return;
-          if (update.error) throw Object.assign(new Error(cameraErrors[update.error] ?? cameraErrors.clipIncomplete), { code: update.error });
+          if (typeof update.error === 'string' && update.error) {
+            const message = Object.hasOwn(cameraErrors, update.error) ? cameraErrors[update.error] : cameraErrors.clipIncomplete;
+            throw Object.assign(new Error(message), { code: update.error });
+          }
           if (update.phase === 'waiting') status.textContent = 'ממתין לגישה לכרטיס הזיכרון…';
           if (update.phase === 'reading') status.textContent = 'קורא מהכרטיס · ' + mb.format(update.bytes / 1048576) + ' MiB';
           if (update.phase === 'verifying') status.textContent = 'מאמת את הקובץ…';

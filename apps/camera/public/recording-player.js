@@ -1,3 +1,6 @@
+import { cameraErrors, checked } from './camera-http.js';
+import { waitForMedia } from './archive-media-lifecycle.js';
+import { nextWindow, verifiedWindow, identicalInit, boundaryTolerance } from './archive-window.js';
 import { archiveBoundary } from './archive-coverage.js';
 import { needsArchiveRead, scanBufferDecision, archivePrefetchLead, archiveSeekOffset } from './archive-scan-buffer.js';
 import { mediaChunks } from './archive-stream.js';
@@ -8,160 +11,10 @@ import { bindMediaRecording } from './live-recording.js';
 
 const archiveRecordingTab = crypto.randomUUID();
 
-export const cameraErrors = {
-  cameraOff: 'המצלמה כבויה. אפשר להפעיל אותה מהאריח.',
-  powerUnverified: 'מצב ההפעלה לא אומת. בדקו שוב את מצב המצלמה.',
-  cameraEventsUnavailable: 'סיווג האירועים מ־Xiaomi אינו זמין כרגע.',
-  cameraBusy: 'המצלמה מטפלת בבקשה נוספת. נסו שוב בעוד רגע.',
-  cameraInUse: 'המצלמה פתוחה במקום נוסף. השהו אותה שם ונסו שוב.',
-  archiveInUse: 'הקלטה אחרת מנוגנת כרגע. סגרו אותה ונסו שוב.',
-  profileUnavailable: 'לא נמצאה הגדרת חיבור עבור המצלמה.',
-  profileSignIn: 'החיבור לחשבון Xiaomi דורש אימות מחדש.',
-  addressSettingsInvalid: 'קובץ כתובות המצלמות פגום ונשמר לעיון. יש לשחזר עותק תקין לפני שינוי כתובת.',
-  addressSettingsUnreadable: 'אין אפשרות לקרוא את קובץ כתובות המצלמות. בדקו הרשאות וגישה לקובץ.',
-  addressRecoveryPending: 'עדכון הכתובת טרם הושלם. המערכת מנסה לשחזר את כתובות הערוצים.',
-  cameraUnavailable: 'החיבור למצלמה הסתיים. אפשר לנסות שוב.',
-  transport: 'המצלמה לא השיבה לפתיחת החיבור.',
-  deviceAuthentication: 'המצלמה דחתה את אימות החיבור. בדקו את חשבון Xiaomi וכתובת המצלמה.',
-  deviceAuthResponse: 'התקבלה תשובת אימות לא תקינה מהמצלמה. נסו להתחבר שוב.',
-  sessionExpired: 'החיבור להקלטות הסתיים. אפשר לנסות שוב.',
-  unsupported: 'הפעולה אינה נתמכת במצלמה הזאת.',
-  archiveUnavailable: 'כרטיס הזיכרון אינו זמין כרגע. בדקו שהוא מותקן ושההקלטה פעילה.',
-  archiveCatalogInvalid: 'המצלמה החזירה רשימת הקלטות פגומה. נסו לרענן.',
-  clipMissing: 'הקטע אינו זמין. רעננו את רשימת ההקלטות ונסו שוב.',
-  clipIncomplete: 'המצלמה העבירה רק חלק מההקלטה. אפשר לנגן את החלק שהתקבל או לנסות שוב.',
-  clipTooLarge: 'הקובץ חורג ממגבלת 16 MiB של קריאת הקובץ הישירה מהמצלמה.',
-  archiveUnverified: 'לא ניתן לאמת שהקטע הגיע במלואו עם רצועות המדיה שלו. הקובץ לא נשמר.',
-  archiveCapacity: 'אין כרגע מקום פנוי להכנת הורדה. נסו שוב לאחר סיום הורדות אחרות.',
-  timedOut: 'המצלמה לא הגיבה בזמן. נסו שוב.',
-};
-
-export function catalogNotice(data) {
-  if (data.catalogStatus === 'stale') return 'מוצגת רשימת הקלטות שמורה. ניתן לרענן את רשימת ההקלטות.';
-  if (data.catalogStatus === 'partial') return 'המצלמה החזירה רשימת הקלטות חלקית. אפשר לנסות לרענן.';
-  return '';
-}
-
-export async function checked(response) {
-  response = await response;
-  if (response.ok) return response;
-  const { error } = await response.json().catch(() => ({}));
-  throw Object.assign(new Error(cameraErrors[error] || 'החיבור למציג אינו זמין. נסו שוב.'), { code: error });
-}
-
-export function recordingConnection(claim = () => {}) {
-  const owner = crypto.randomUUID();
-  let connection;
-  function close() {
-    const previous = connection;
-    connection = undefined;
-    previous?.controller.abort();
-    if (previous) claim(undefined);
-  }
-  return {
-    close,
-    open(id, group, replace = false) {
-      if (connection?.id === id) {
-        if (!replace) return connection.ready;
-        connection.controller.abort();
-      } else close();
-      const controller = new AbortController();
-      const current = connection = { id, controller };
-      claim(group);
-      const path = mount + '/api/devices/' + id + '/session?view=' + owner + '&mode=archive';
-      const released = () => { if (connection === current) close(); };
-      const timer = setTimeout(() => controller.abort(new DOMException('Archive connection timed out', 'TimeoutError')), 25000);
-      return current.ready = checked(fetch(path, { signal: controller.signal })).then(response => {
-        clearTimeout(timer);
-        void response.body?.pipeTo(new WritableStream(), { signal: controller.signal }).catch(() => {}).finally(released);
-        return owner;
-      }, error => {
-        clearTimeout(timer);
-        released();
-        throw error;
-      });
-    },
-  };
-}
-
-function until(target, event, signal, action) {
-  return new Promise((resolve, reject) => {
-    const listeners = new AbortController();
-    const finish = error => {
-      listeners.abort();
-      if (error) reject(error);
-      else resolve();
-    };
-    if (signal.aborted) return finish(signal.reason);
-    for (const name of Array.isArray(event) ? event : [event]) {
-      target.addEventListener(name, () => finish(), { signal: listeners.signal });
-    }
-    const mediaFailure = () => finish(new Error(cameraErrors.clipIncomplete));
-    for (const failure of ['error', 'abort']) target.addEventListener(failure, mediaFailure, { signal: listeners.signal });
-    signal.addEventListener('abort', () => finish(signal.reason), { signal: listeners.signal });
-    try { action?.(); }
-    catch (error) { finish(error); }
-  });
-}
-
-const boundaryTolerance = 0.075; // Only absorb sample-level rounding.
 const boundaryFrameLookback = 0.25; // A final frame precedes the exclusive source end.
 const bufferedGapLookahead = 0.25; // The decoder can stall before the end of the current range.
 const archiveBackBuffer = 45; // Source seconds retained for short backward seeks.
 const provisionalLimit = 16 * 1024 * 1024; // Match the Camera Device whole-file budget.
-
-function verifiedWindow(end, completion, batch, offset) {
-  const report = completion.report;
-  if (!report) return 'missing-report';
-  if (report.start !== batch.start || report.speed !== 1 || !Number.isSafeInteger(report.maxGapMs) ||
-      report.maxGapMs < 0 || !Number.isSafeInteger(report.lastMs) || !Number.isSafeInteger(report.firstMs) ||
-      report.firstMs < 0 || report.lastMs < report.firstMs) return 'invalid-report';
-  if (completion.terminal !== 'complete' || (completion.next !== undefined && completion.next !== end) ||
-      report.reason !== (completion.next === undefined ? 'finished' : 'continuation')) return 'terminal-mismatch';
-  if (report.firstMs !== Math.round(offset * 1000)) return 'first-pts-mismatch';
-  if (report.maxGapMs > 300) return 'source-gap';
-  const timing = report.timing;
-  if (timing?.version !== 1) return 'missing-fragment-timing';
-  if (timing.compressedMs || timing.segmentShiftMs) return 'clock-adjusted';
-  if (timing.indexedMs !== batch.duration * 1000 ||
-      timing.ackMs !== null && timing.ackMs !== timing.indexedMs) return 'duration-mismatch';
-
-  const readTrack = track => {
-    if (!track || !['firstTick', 'endTick', 'lastDuration', 'largestGap', 'timescale'].every(field =>
-      Number.isSafeInteger(track[field]) && track[field] >= 0) ||
-      track.timescale === 0 || track.lastDuration === 0 || track.endTick - track.firstTick < track.lastDuration) return;
-    const ms = tick => tick * 1000 / track.timescale;
-    return { first: ms(track.firstTick), last: ms(track.endTick - track.lastDuration),
-      end: ms(track.endTick), gap: ms(track.largestGap), duration: ms(track.lastDuration) };
-  };
-  const track = readTrack(timing.video);
-  if (!track || track.first !== 0 || track.duration > 300 || track.gap > boundaryTolerance * 1000) return 'missing-fragment-timing';
-  const mediaEnd = report.firstMs + track.end;
-  if (Math.abs(mediaEnd - (end - batch.start) * 1000) > boundaryTolerance * 1000) return 'fragment-end-boundary';
-  if (Math.abs(report.firstMs + track.last - report.lastMs) > boundaryTolerance * 1000) return 'last-pts-boundary';
-  if (report.audioSeen || timing.audio) {
-    const audio = readTrack(timing.audio);
-    if (!audio || audio.first > boundaryTolerance * 1000 || audio.gap > boundaryTolerance * 1000 ||
-        Math.abs(audio.end - track.end) > boundaryTolerance * 1000) return 'audio-coverage';
-  }
-  if (timing.source?.videoGaps) return 'source-gap';
-  if (timing.source?.lateVideo || timing.source?.audioDrops) return 'source-timing-unverified';
-  return 'validated';
-}
-
-function nextWindow(header, end, completion, batch, offset) {
-  if (!header) return { reason: 'no-offer' };
-  const match = /^([12]):(\d{1,10}):(\d{1,3})$/.exec(header);
-  if (!match || Number(match[2]) !== end || end <= batch.start || end > 0xffffffff ||
-      Number(match[3]) < 1 || Number(match[3]) > 900) return { reason: 'invalid-offer' };
-  const reason = verifiedWindow(end, completion, batch, offset);
-  const progressive = completion.report?.timing?.source?.absolute === true;
-  return { reason, next: reason === 'validated' ? { start: end, duration: Number(match[3]), progressive } : undefined };
-}
-
-function identicalInit(previous, incoming) {
-  return previous?.length === incoming.length && previous.every((value, index) => value === incoming[index]);
-}
 
 function playbackSpeed(controls, change, signal) {
   const trigger = controls.querySelector('.recording-speed');
@@ -193,13 +46,13 @@ function playbackSpeed(controls, change, signal) {
     if (menu.matches(':popover-open')) menu.hidePopover();
   }
 
-  menu.addEventListener('beforetoggle', event => { menu.style.visibility = event.newState === 'open' ? 'hidden' : ''; });
+  menu.addEventListener('beforetoggle', event => { menu.style.visibility = event.newState === 'open' ? 'hidden' : ''; }, { signal });
   menu.addEventListener('toggle', event => {
     if (event.newState !== 'open') return;
     position();
     menu.style.visibility = '';
     menu.querySelector('[aria-pressed="true"]:enabled')?.focus({ preventScroll: true });
-  });
+  }, { signal });
   window.addEventListener('resize', position, { signal });
   window.addEventListener('scroll', position, { capture: true, passive: true, signal });
   const layout = new ResizeObserver(position);
@@ -211,7 +64,7 @@ function playbackSpeed(controls, change, signal) {
     if (Number(option.value) === value) return;
     update(option.value);
     change();
-  });
+  }, { signal });
   update(value);
   return {
     get value() { return value; },
@@ -223,6 +76,8 @@ function playbackSpeed(controls, change, signal) {
 
 export function recordingPlayer({ screen, controls, status, onSeek, onPosition = () => {}, onEnded = () => false,
   onStopped = () => {}, onFrame = () => {}, onReady = () => {}, onFailure = () => {}, onTogglePlayback, signal }) {
+  const lifetime = new AbortController();
+  const listen = (target, name, listener) => target.addEventListener(name, listener, { signal: lifetime.signal });
   const video = screen.querySelector('video');
   const placeholder = screen.querySelector('.archive-placeholder');
   const playPause = controls.querySelector('.recording-play');
@@ -232,12 +87,12 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   recoveryButton.hidden = true;
   status.after(recoveryButton);
   const sound = controls.querySelector('.recording-audio');
-  const speed = playbackSpeed(controls, changeSpeed, signal);
+  const speed = playbackSpeed(controls, changeSpeed, lifetime.signal);
   const volume = controls.querySelector('.recording-volume');
-  volume.addEventListener('input', () => { video.volume = Number(volume.value) / 100; });
-  const zoom = attachZoom(screen, video, () => !video.hidden && video.videoWidth > 0);
+  listen(volume, 'input', () => { video.volume = Number(volume.value) / 100; });
+  const zoom = attachZoom(screen, video, () => !video.hidden && video.videoWidth > 0, lifetime.signal);
   let request, clip, objectUrl, pendingSeek, completed, retryAt, lastPresented;
-  let restartFrameWatch;
+  let restartFrameWatch, rejectedSeek;
   let startOffset = 0;
   let mediaSpeed = 1, requestedSpeed = 1, continuousRate = 1, clipRate = 1, continuous = true;
   let streamFinished, clientRate = false, scanRefilling = false;
@@ -254,7 +109,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     source: () => captureSource?.mediaMs === undefined ? undefined : captureSource,
     includeAudio: () => document.getElementById('record-source-audio')?.checked ?? true,
     unavailable: () => captureHint && (Number(speed.value) === 1 ? captureHint : 'הקלטה זמינה במהירות 1×'),
-    label: 'הקלט צפייה מהארכיון',
+    label: 'הקלט צפייה מהארכיון', signal: lifetime.signal,
   });
   const gapMessage = 'הניגון נעצר בין טווחים שנטענו. אפשר להמשיך מהתמונה הזמינה הבאה.';
   const waitingMessage = 'ממתין להמשך ההקלטה…';
@@ -276,7 +131,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     captureHint = 'בחרו מחדש את הקטע כדי להקליט ממנו';
     recording.render();
   }
-  if (recording) window.addEventListener('pagehide', retireCapture, { signal });
+  if (recording) listen(window, 'pagehide', retireCapture);
 
   function currentOffset() {
     if (pendingSeek !== undefined) return pendingSeek;
@@ -348,7 +203,9 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     if (video.hidden) {
       video.hidden = false;
       placeholder.hidden = true;
+      const current = request;
       onFrame();
+      if (request !== current || lifetime.signal.aborted) return;
     }
     if (!reportedReady) {
       reportedReady = true;
@@ -361,6 +218,12 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     video.dispatchEvent(new CustomEvent('homehub-archive-measurement', {
       detail: { stage: 'playback-state', reason, wantsPlay, readyToPlay, streamFinished: !!streamFinished, ...detail },
     }));
+  }
+
+  let playAttempt = 0;
+  function pauseVideo() {
+    playAttempt++;
+    video.pause();
   }
 
   function playVideo() {
@@ -383,11 +246,12 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     }
     if (status.textContent === scanMessage || status.textContent === slowScanMessage) status.textContent = '';
     const current = request;
+    const revision = ++playAttempt;
     const attempt = decoderRecovery?.phase === 'playing' ? decoderRecovery : undefined;
     void video.play().catch(error => {
-      if (request !== current) return;
+      if (request !== current || revision !== playAttempt) return;
       playbackDiagnostic('play-rejected', { denied: error.name === 'NotAllowedError' });
-      if (error.name === 'NotAllowedError' && wantsPlay && readyToPlay) {
+      if (error.name === 'NotAllowedError' && wantsPlay && readyToPlay && !held) {
         if (!video.muted) {
           autoplayMuted = true;
           syncSound();
@@ -423,7 +287,8 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   function rejectUncoveredSeek() {
     // MSE can finish an append before the video element has processed metadata.
     if (!streamFinished || pendingSeek === undefined || video.readyState < HTMLMediaElement.HAVE_METADATA ||
-        !video.buffered.length || request?.signal.aborted) return;
+        !video.buffered.length || request?.signal.aborted || rejectedSeek) return;
+    rejectedSeek = true;
     status.textContent = 'נקודת הזמן שבחרת נמצאת מעבר לחלק שהתקבל.';
     onFailure(status.textContent);
   }
@@ -436,14 +301,14 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     clearTimeout(waitingTimer);
     clearTimeout(decoderRecovery?.timer);
     request?.abort();
-    request = clip = pendingSeek = completed = streamFinished = undefined;
+    request = clip = pendingSeek = completed = streamFinished = rejectedSeek = undefined;
     clientRate = scanRefilling = false;
     retryAt = sourceGap = absoluteMediaClock = decoderRecovery = lastPresented = lastAutomaticRecovery = undefined;
     mediaSpeed = requestedSpeed = 1;
     readyToPlay = false;
     reportedReady = false;
     wantsPlay = true;
-    video.pause();
+    pauseVideo();
     video.hidden = true;
     if (video.hasAttribute('src') || video.srcObject) {
       video.srcObject = null;
@@ -473,6 +338,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   }
 
   async function play(next, path, offset = 0, reopen, captureCamera) {
+    if (lifetime.signal.aborted) return;
     const intent = video.ended || wantsPlay;
     reset(true);
     const controller = request = new AbortController();
@@ -516,6 +382,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     let batch = next;
     let windowUrl = url;
     let completion;
+    let responseBody;
     let appendStarted;
     let previousFetchMs, previousFirstMediaMs;
     let consumedMediaBytes = 0;
@@ -563,19 +430,22 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       const before = Math.max(0, played - (onQuota ? 5 : archiveBackBuffer / mediaSpeed));
       if (before <= trimmedTo + (onQuota ? 0.5 : 15) ||
           !buffer.buffered.length || buffer.buffered.start(0) >= before) return false;
-      await until(buffer, 'updateend', signal, () => buffer.remove(0, before));
+      await waitForMedia(buffer, 'updateend', signal, () => buffer.remove(0, before));
+      signal.throwIfAborted();
       trimmedTo = before;
       return true;
     }
 
     async function append(chunk, signal) {
       try {
-        await until(buffer, 'updateend', signal, () => buffer.appendBuffer(chunk));
+        await waitForMedia(buffer, 'updateend', signal, () => buffer.appendBuffer(chunk));
       } catch (error) {
         if (error.name !== 'QuotaExceededError' || !await trim(signal, true)) throw error;
-        await until(buffer, 'updateend', signal, () => buffer.appendBuffer(chunk));
+        await waitForMedia(buffer, 'updateend', signal, () => buffer.appendBuffer(chunk));
       }
+      signal.throwIfAborted();
       await trim(signal);
+      signal.throwIfAborted();
     }
 
     try {
@@ -610,7 +480,9 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
           }
           throw error;
         }
+        responseBody = response.body;
         signal.throwIfAborted();
+        if (!responseBody) throw new Error(cameraErrors.clipIncomplete);
         completion = {};
         if (diagnostic) {
           try {
@@ -619,6 +491,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
           } catch { /* Leave the request uncorrelated if the header is unavailable. */ }
         }
         const offsetMs = response.headers.get('X-Camera-Start-Offset') ?? '0';
+        if (initial && !/^\d{1,6}$/.test(offsetMs)) throw new Error(cameraErrors.clipIncomplete);
         const batchOffset = Number(offsetMs) / 1000;
         const compression = Number(response.headers.get('X-Camera-Media-Speed'));
         const batchSpeed = compression === 4 || compression === 16 ? compression : 1;
@@ -626,6 +499,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
         const framed = Boolean(response.headers.get('X-Camera-Video-Type'));
         const receiptLimit = diagnostic && response.headers.get('X-Camera-Archive-Receipt-Version') === '2' ? 4096 : 1024;
         const type = response.headers.get('X-Camera-Video-Type') || response.headers.get('Content-Type');
+        if (initial && !type) throw new Error(cameraErrors.clipIncomplete);
         const declaredEnd = Number(response.headers.get('X-Camera-Run-End'));
         const nativeBorders = diagnostic && response.headers.get('X-Camera-Native-Borders');
         const windowEnd = continuous && Number.isSafeInteger(declaredEnd) && declaredEnd > batch.start + batch.duration &&
@@ -689,12 +563,13 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
           const Source = window.MediaSource || window.ManagedMediaSource;
           if (!type || !Source?.isTypeSupported(type)) throw new Error('הדפדפן אינו תומך בפורמט ההקלטה.');
           source = new Source();
-          const opened = until(source, 'sourceopen', signal);
+          const opened = waitForMedia(source, 'sourceopen', signal);
           video.disableRemotePlayback = true;
           diagnostic?.('source', { speed: mediaSpeed, sourceAt: next.start + startOffset });
           if (Source === window.ManagedMediaSource) video.srcObject = source;
           else { objectUrl = URL.createObjectURL(source); video.src = objectUrl; }
           await opened;
+          signal.throwIfAborted();
           buffer = source.addSourceBuffer(type);
           firstType = type;
           source.duration = Math.max(0.1, (clip.duration - startOffset) / mediaSpeed);
@@ -759,6 +634,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
             }
           }
           await append(chunk, signal);
+          signal.throwIfAborted();
           if (firstMediaMs === undefined && buffer.buffered.length &&
               buffer.buffered.end(buffer.buffered.length - 1) > (initial ? 0 : newOrigin)) {
             firstMediaMs = performance.now() - started;
@@ -776,6 +652,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
             }
           }
           applySeek();
+          controller.signal.throwIfAborted();
           resumeFilledGap();
           if (status.textContent === waitingMessage) showBufferedGap();
           playVideo();
@@ -807,7 +684,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
         completion = undefined;
         while (decision.next.progressive &&
             (windowEnd - next.start - startOffset) / mediaSpeed - video.currentTime > archivePrefetchLead(previousFirstMediaMs) * video.playbackRate) {
-          await until(video, ['timeupdate', 'ratechange', 'seeked'], controller.signal);
+          await waitForMedia(video, ['timeupdate', 'ratechange', 'seeked'], controller.signal);
         }
         controller.signal.throwIfAborted();
         batch = decision.next;
@@ -815,9 +692,11 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
         windowUrl.pathname = windowUrl.pathname.replace(/\d+$/, String(batch.start));
         windowUrl.searchParams.delete('offset');
       }
+      controller.signal.throwIfAborted();
       streamFinished = true;
       if (source?.readyState === 'open') source.endOfStream();
       applySeek();
+      controller.signal.throwIfAborted();
       playVideo();
       rejectUncoveredSeek();
     } catch (error) {
@@ -842,6 +721,9 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       if (retryAt !== undefined) status.textContent += ' בסוף הקטע אפשר ללחוץ על נגן כדי לנסות שוב.';
       onFailure(status.textContent);
     } finally {
+      // A header/setup failure can occur before a reader takes ownership.
+      // Never wait for cancellation of a superseded source before settling UI.
+      if (responseBody && !responseBody.locked) void responseBody.cancel().catch(() => {});
       if (request === controller) {
         if (completion) diagnostic?.('bytes', { bytes: completion.bytes ?? 0 });
         diagnostic?.('consumed', { bytes: consumedMediaBytes });
@@ -865,18 +747,19 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     lastAutomaticRecovery = undefined;
     renderIntent();
     pendingSeek = offset;
+    rejectedSeek = undefined;
     scanRefilling = false;
     readyToPlay = false;
     reportedReady = false;
     invalidatePresentedFrame();
-    if (!covered) video.pause();
+    if (!covered) pauseVideo();
     status.textContent = 'טוען את נקודת הזמן…';
     applySeek();
     update();
     return true;
   }
 
-  recoveryButton.addEventListener('click', () => {
+  listen(recoveryButton, 'click', () => {
     if (decoderRecovery) {
       // An eviction or append may change the available action between
       // rendering the button and the click. Never reinterpret a click as a skip.
@@ -903,7 +786,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     }
   });
 
-  playPause.addEventListener('click', () => {
+  listen(playPause, 'click', () => {
     if (sharedPlaying !== undefined) { onTogglePlayback?.(); return; }
     if ((video.ended || (!readyToPlay && request?.signal.aborted)) && clip) {
       wantsPlay = true;
@@ -917,11 +800,11 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       interruptDecoderRecovery();
       playbackDiagnostic('user-pause');
       scanRefilling = false;
-      video.pause();
+      pauseVideo();
     }
     else if (readyToPlay) playVideo();
   });
-  sound.addEventListener('click', () => {
+  listen(sound, 'click', () => {
     soundOn = video.muted;
     autoplayMuted = false;
     syncSound();
@@ -936,7 +819,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     const previousEnd = video.buffered.end(range - 1);
     if (video.currentTime < video.buffered.start(range - 1) || previousEnd - video.currentTime > bufferedGapLookahead ||
         video.buffered.start(range) - previousEnd <= boundaryTolerance) return;
-    video.pause();
+    pauseVideo();
     sourceGap = { from: previousEnd, to: video.buffered.start(range), cursor: video.currentTime, interrupted: document.hidden };
     playbackDiagnostic('buffered-gap', { from: sourceGap.from, to: sourceGap.to });
     renderIntent();
@@ -996,7 +879,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
         (lastAutomaticRecovery !== undefined && recovery.from <= lastAutomaticRecovery + 0.25) ||
         !bufferedThrough(recovery.from, recovery.to)) return;
     lastAutomaticRecovery = recovery.from;
-    video.pause();
+    pauseVideo();
     recovery.phase = Math.abs(video.currentTime - recovery.from) > 0.015 ? 'seeking' : 'playing';
     status.textContent = recoveringMessage;
     renderIntent();
@@ -1019,7 +902,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     if (!decoderRecovery.phase) return;
     clearTimeout(decoderRecovery.timer);
     decoderRecovery.phase = decoderRecovery.replay = undefined;
-    video.pause();
+    pauseVideo();
     refreshDecoderRecovery();
     playbackDiagnostic('decoder-recovery-stopped', { from: decoderRecovery.from, to: decoderRecovery.to });
   }
@@ -1054,7 +937,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
             } else interruptDecoderRecovery();
           }
         }
-        schedule();
+        if (!signal.aborted && scheduledRevision === revision) schedule();
       });
     }
     function restart() {
@@ -1079,7 +962,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       const continuation = Math.max(at + 0.4, video.currentTime);
       if (bufferedThrough(at, continuation)) {
         decoderRecovery = { from: at, to: continuation, contiguous: true };
-        video.pause();
+        pauseVideo();
         refreshDecoderRecovery();
         tryDecoderRecovery();
         return;
@@ -1092,7 +975,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
         const to = start + 0.04;
         decoderRecovery = { from: at, to };
         playbackDiagnostic('decoder-stall', { from: at, to });
-        video.pause();
+        pauseVideo();
         refreshDecoderRecovery();
         break;
       }
@@ -1105,12 +988,12 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     }, { once: true });
   }
 
-  video.addEventListener('seeking', () => {
+  listen(video, 'seeking', () => {
     if (captureSource?.mediaMs !== undefined) retireCapture();
     if (sourceGap) sourceGap.interrupted = true;
     invalidatePresentedFrame();
   });
-  video.addEventListener('seeked', () => {
+  listen(video, 'seeked', () => {
     if (decoderRecovery?.phase !== 'seeking' || request?.signal.aborted) return;
     const { from, to } = decoderRecovery;
     if (!wantsPlay || document.hidden || !bufferedThrough(from, to) || Math.abs(video.currentTime - from) > 0.08) {
@@ -1120,8 +1003,8 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     decoderRecovery.phase = 'playing';
     playVideo();
   });
-  for (const event of ['timeupdate', 'play', 'pause', 'ended']) video.addEventListener(event, update);
-  video.addEventListener('waiting', () => {
+  for (const event of ['timeupdate', 'play', 'pause', 'ended']) listen(video, event, update);
+  listen(video, 'waiting', () => {
     if (Number(speed.value) > 1 && wantsPlay && readyToPlay && !streamFinished && !video.seeking) {
       // A queued waiting event may arrive after an append has already restored
       // future data. Do not pause a healthy decoder because of that old event.
@@ -1130,7 +1013,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       if (sourceGap !== undefined) return;
       playbackDiagnostic('scan-buffering');
       scanRefilling = true;
-      video.pause();
+      pauseVideo();
       status.textContent = slowScanMessage;
       return;
     }
@@ -1144,13 +1027,13 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       }
     }, 450);
   });
-  video.addEventListener('canplay', resumeFilledGap);
-  video.addEventListener('playing', () => { scanRefilling = false; });
-  for (const event of ['playing', 'pause']) video.addEventListener(event, () => {
+  listen(video, 'canplay', resumeFilledGap);
+  listen(video, 'playing', () => { scanRefilling = false; });
+  for (const event of ['playing', 'pause']) listen(video, event, () => {
     clearTimeout(waitingTimer);
     if (status.textContent === waitingMessage) status.textContent = '';
   });
-  video.addEventListener('ended', () => {
+  listen(video, 'ended', () => {
     if (!video.ended || !clip) return;
     retireCapture();
     let result = completed;
@@ -1173,7 +1056,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       onStopped();
     }
   });
-  video.addEventListener('error', () => {
+  listen(video, 'error', () => {
     if (!request || request.signal.aborted || !video.error) return;
     retireCapture();
     request.abort();
@@ -1182,19 +1065,29 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     status.textContent = cameraErrors.clipIncomplete;
     onFailure(status.textContent);
   });
-  for (const event of ['loadedmetadata', 'loadeddata', 'progress', 'canplay', 'seeked']) video.addEventListener(event, () => {
+  for (const event of ['loadedmetadata', 'loadeddata', 'progress', 'canplay', 'seeked']) listen(video, event, () => {
     applySeek();
     rejectUncoveredSeek();
     showFrame();
     playVideo();
     update();
   });
+  function dispose() {
+    if (lifetime.signal.aborted) return;
+    reset();
+    lifetime.abort();
+    recording?.suspend();
+    recoveryButton.remove();
+    signal?.removeEventListener('abort', dispose);
+  }
+  if (signal?.aborted) dispose();
+  else signal?.addEventListener('abort', dispose, { once: true });
   return {
-    play, prepareSeek, reset, seekBuffered,
+    play, prepareSeek, reset, seekBuffered, dispose,
     hold(value) {
       if (held === value) return;
       held = value;
-      if (held) video.pause();
+      if (held) pauseVideo();
       else playVideo();
     },
     set sharedRate(value) { sharedRate = value; },
@@ -1226,7 +1119,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     get intent() { return wantsPlay; },
     set intent(value) {
       wantsPlay = value;
-      if (!wantsPlay) { interruptDecoderRecovery(); video.pause(); }
+      if (!wantsPlay) { interruptDecoderRecovery(); pauseVideo(); }
       renderIntent();
     },
     get sound() { return { enabled: soundOn, volume: video.volume }; },

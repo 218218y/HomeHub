@@ -7,7 +7,7 @@ import { bindMove, createArchive } from './camera-tools.js';
 import { localParts } from './archive-timeline.js';
 import { archiveController } from './archive-controller.js';
 import { bindFullscreen } from './archive-presentation.js';
-import { checked } from './recording-player.js';
+import { checked } from './camera-http.js';
 import { claimArchive, watchArchives } from './archive-presence.js';
 import { shortcutMode, localShortcutSettings, readShortcuts, setShortcut, validShortcutId, observeShortcutSize, shortcutLimit } from './home-shortcuts.js';
 import { layoutState } from './browser-state.js';

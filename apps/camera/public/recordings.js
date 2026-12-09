@@ -1,4 +1,4 @@
-import { catalogNotice, checked } from './recording-player.js';
+import { catalogNotice, checked } from './camera-http.js';
 import { archiveController } from './archive-controller.js';
 import { archiveHours, localInstants, localParts } from './archive-timeline.js';
 import { claimArchives } from './archive-presence.js';

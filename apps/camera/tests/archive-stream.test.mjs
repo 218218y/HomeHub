@@ -73,3 +73,11 @@ test('unframed whole-file downloads preserve bytes and cancellation releases the
   for await (const _ of mediaChunks(source(), true, {}, 1024, true, errors)) break;
   assert.equal(closed, true);
 });
+
+test('framed transport rejects malformed UTF-8 and BOM-only producer errors without false success', async () => {
+  for (const bytes of [Buffer.concat([frame('A', Buffer.from([123, 34, 120, 34, 58, 34, 255, 34, 125])), frame('X')]),
+    frame('E', Buffer.from([0xef, 0xbb, 0xbf])), frame('E', Buffer.from([255])), frame('E', 'bad error')]) {
+    for (const step of [1, bytes.length]) await assert.rejects(read(bytes, { step }), /Incomplete/);
+  }
+  await assert.rejects(read(frame('E', 'constructor')), { message: 'Incomplete', code: 'constructor' });
+});

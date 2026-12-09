@@ -1,4 +1,4 @@
-import { cameraErrors as errors, catalogNotice, checked } from './recording-player.js';
+import { cameraErrors as errors, catalogNotice, checked } from './camera-http.js';
 import { archiveHours, localParts, localSeconds } from './archive-timeline.js';
 import { archiveController } from './archive-controller.js';
 import * as runtime from './runtime.js';
