@@ -145,6 +145,7 @@ export async function gatewayAccess(directory) {
   // Only token digests are written to disk, together with the account store so
   // revocation and key rotation cannot leave a usable remembered session behind.
   const sessions = new Map();
+  let epoch = 0;
   let pending = Promise.resolve();
   function serialized(work) {
     const operation = pending.then(work);
@@ -242,7 +243,7 @@ export async function gatewayAccess(directory) {
     const session = sessions.get(id);
     if (!session || session.expires <= Date.now() || session.peer !== req.socket.remoteAddress || session.binding !== digest(binding)) return null;
     const account = accounts.get(session.name);
-    return account ? { id, account, connections: session.connections } : null;
+    return account ? { id, account, epoch } : null;
   }
   function end(id) {
     return serialized(async () => {
@@ -251,14 +252,18 @@ export async function gatewayAccess(directory) {
     });
   }
   function track(session, stream, close) {
-    if (!sessions.has(session.id) || session.connections.size >= 24) return false;
-    session.connections.add(close);
-    stream.once('close', () => session.connections.delete(close));
+    const active = sessions.get(session.id);
+    if (!active || session.epoch !== epoch || active.expires <= Date.now() || stream.destroyed || active.connections.size >= 24) return false;
+    active.connections.add(close);
+    stream.once('close', () => active.connections.delete(close));
     return true;
   }
   // Listener restarts and normal process shutdown close all streams. Remembered
   // grants remain bound to their original gateway configuration and expiry.
   function shutdown() {
+    // Remembered credentials survive a listener restart, but authorization
+    // handles obtained by the old listener do not.
+    epoch++;
     for (const [id, session] of sessions) {
       if (session.remember) closeConnections(session);
       else forget(id);

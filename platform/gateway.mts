@@ -2,6 +2,7 @@ import { createServer } from 'node:https';
 import { readFile } from 'node:fs/promises';
 import type { ServerOptions } from 'node:https';
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http';
+import type { Duplex } from 'node:stream';
 import type { Account, LanApp } from './gateway-policy.mts';
 import { gatewayTls, sessionCookie, sessionAge } from './gateway-access.mjs';
 import { appPolicy, lanPage } from './gateway-policy.mts';
@@ -20,11 +21,12 @@ interface Settings {
   subnets?: readonly string[] | undefined;
   accepts(peer: string | undefined): boolean;
 }
-type Session = { id: string; account: Account & { apps: readonly LanApp[] } };
+type Session = { id: string; epoch: number; account: Account & { apps: readonly LanApp[] } };
 interface Access {
   current(req: IncomingMessage, binding: string): Session | null;
   login(name: string | undefined, key: string | undefined, peer: string | undefined, binding: string, remember: boolean, replace?: string): Promise<string | null>;
   end(id: string | undefined): Promise<void>;
+  track(session: Session, stream: ServerResponse | Duplex, close: () => void): boolean;
 }
 interface Resources {
   target(id: LanApp): string | null | Promise<string | null>;
@@ -108,6 +110,11 @@ export async function listenGateway(settings: Settings, directory: string, acces
     return readFile(new URL('../shared/ui/presentation.js', import.meta.url), 'utf8');
   });
   const binding = () => JSON.stringify([settings.origin, settings.address, settings.cloudOrigin ?? null, [...(settings.subnets ?? [])].sort()]);
+  // An asynchronous health/target lookup must never outlive its authorization.
+  const stillCurrent = (req: IncomingMessage, session: Session) => {
+    const current = access.current(req, binding());
+    return current?.id === session.id && current.epoch === session.epoch;
+  };
   const attempts = new Map<string | undefined, { count: number; until: number }>();
   const server = createServer({ ...tls, requestTimeout: 15000, headersTimeout: 10000, handshakeTimeout: 10000,
     maxHeaderSize: 8192, keepAliveTimeout: 5000 }, async (req, res) => {
@@ -167,7 +174,9 @@ export async function listenGateway(settings: Settings, directory: string, acces
         return send(res, 200, 'application/json', '{"ok":true}', { 'Set-Cookie': sessionCookie('', 0) });
       }
       if (safe(req.method) && url.pathname === '/api/v1/status') {
-        const body = JSON.stringify({ apiVersion: 1, role: session.account.role, apps: await resources.status(session.account.apps) });
+        const apps = await resources.status(session.account.apps);
+        if (!stillCurrent(req, session)) return fail(401);
+        const body = JSON.stringify({ apiVersion: 1, role: session.account.role, apps });
         return send(res, 200, 'application/json', req.method === 'HEAD' ? '' : body);
       }
       if (safe(req.method) && url.pathname === '/apps/camera/' && session.account.apps.includes('camera')) {
@@ -178,10 +187,14 @@ export async function listenGateway(settings: Settings, directory: string, acces
       const length = Number(req.headers['content-length'] || 0);
       if (req.headers['transfer-encoding'] || !Number.isSafeInteger(length) || length < 0 || length > 512 * 1024 ||
           (safe(req.method) && length)) return fail(413);
+      // Reserve the request before any asynchronous target lookup. Revocation
+      // and listener shutdown must own pending work as well as active streams.
+      if (!access.track(session, res, () => res.destroy())) return fail(429);
       const origin = await resources.target(match.id);
       if (res.destroyed) return;
+      if (!stillCurrent(req, session)) return fail(401);
       if (!origin) return fail(503);
-      forwardHttp(req, res, { ...match, origin, search: url.search }, settings, access, session, fail);
+      forwardHttp(req, res, { ...match, origin, search: url.search }, settings, session, fail);
     } catch { fail(400); }
   });
   server.maxConnections = 160;
@@ -197,10 +210,14 @@ export async function listenGateway(settings: Settings, directory: string, acces
       if (!session) return fail(401);
       const match = appPolicy(url.pathname, req.method, session.account, true);
       if (!match) return fail(403);
+      // Node's HTTP closeAllConnections does not close upgraded sockets.
+      // Register ownership immediately, even before the upstream is known.
+      if (!access.track(session, socket, () => socket.destroy())) return fail(429);
       const origin = await resources.target(match.id);
       if (socket.destroyed) return;
+      if (!stillCurrent(req, session)) return fail(401);
       if (!origin) return fail(503);
-      forwardSocket(req, socket, head, { ...match, origin, search: url.search }, access, session, fail);
+      forwardSocket(req, socket, head, { ...match, origin, search: url.search }, fail);
     } catch { fail(400); }
   });
   await new Promise<void>((resolve, reject) => {

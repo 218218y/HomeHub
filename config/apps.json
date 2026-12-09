@@ -11,7 +11,7 @@
       "historicalData": { "1": { "persistent": ["session.dpapi", "device", "command-receipts", "map-views", "maintenance", "room-shortcuts"] } },
       "gateway": true, "home": { "summary": "שליטה בשואב הרובוטי", "icon": "robot", "art": "vacuum", "ltr": true } },
     "climate": { "label": "מזגנים", "adapter": "python", "entry": "TadiranClimate.exe", "page": "/", "health": "/health/homehub", "service": "tadiran-climate", "ready": "running", "dataSchema": 1, "database": "climate.sqlite3",
-      "build": { "script": "windows/Build.ps1", "versionModule": "backend.app" },
+      "build": { "script": "windows/build.ps1", "versionModule": "backend.app" },
       "gateway": true, "home": { "summary": "שליטה ותזמונים למזגני תדיראן", "icon": "climate", "art": "climate" } },
     "lighting": { "label": "תאורה", "adapter": "python", "entry": "HomeLighting.exe", "page": "/", "health": "/health", "service": "lighting-diagnostics", "ready": "running", "dataSchema": 1, "database": "lighting.sqlite3",
       "build": { "script": "windows/Build.ps1", "versionModule": "run" },

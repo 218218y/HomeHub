@@ -24,3 +24,6 @@ node_modules/
 /.cloud-web-build.lock/
 /.cloud-web-stage-*/
 /config/cloud-deploy.local.json
+
+# Local Wrangler development state, never part of a source release
+/.wrangler/

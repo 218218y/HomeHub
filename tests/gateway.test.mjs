@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, X509Certificate } from 'node:crypto';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:http';
 import { request } from 'node:https';
 import { connect } from 'node:tls';
@@ -146,10 +146,11 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
     }
     res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"ok":true}');
   });
+  let badHandshake = false;
   upstream.on('upgrade', (req, socket) => {
     peers.add(socket);
     socket.on('close', () => peers.delete(socket));
-    const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    const accept = badHandshake ? Buffer.alloc(20).toString('base64') : createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
     socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
   });
   upstream.listen(0, '127.0.0.1');
@@ -287,6 +288,19 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   const stream = await send('/apps/switcher/api/events', { streaming: true, headers: withSession(session) });
   const [chunk] = await once(stream, 'data');
   assert.match(chunk.toString(), /data: update/);
+  badHandshake = true;
+  const rejectedHandshake = await new Promise((resolve, reject) => {
+    const req = request(settings.origin + '/apps/camera/stream?id=' + '0'.repeat(24), { ca, family: 4, agent: false, headers: {
+      ...withSession(session), Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13',
+      'Sec-WebSocket-Key': randomBytes(16).toString('base64'),
+    } });
+    req.on('upgrade', (_response, socket) => { socket.destroy(); resolve(101); });
+    req.on('response', res => { res.resume(); resolve(res.statusCode); });
+    req.on('error', reject);
+    req.end();
+  });
+  assert.equal(rejectedHandshake, 502);
+  badHandshake = false;
   const websocket = await new Promise((resolve, reject) => {
     const req = request(settings.origin + '/apps/camera/stream?id=' + '0'.repeat(24), { ca, family: 4, agent: false, headers: {
       ...withSession(session), Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13',
@@ -306,6 +320,77 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   assert.equal(database.includes(operator.accessKey), false);
 });
 
+
+test('Gateway fences pending proxy work across listener shutdown, including remembered WebSockets', { timeout: 10000 }, async t => {
+  let gateway, access, upstream;
+  const peers = new Set();
+  const directory = await testWorkspace(t, 'gateway-pending', () => {
+    access?.shutdown();
+    gateway?.closeAllConnections();
+    gateway?.close();
+    for (const peer of peers) peer.destroy();
+    upstream?.closeAllConnections();
+    upstream?.close();
+  });
+  const ca = await testCertificate(directory);
+  access = await gatewayAccess(directory);
+  const account = await access.update('set', 'pending', 'control', 'camera,switcher');
+  let dispatches = 0;
+  upstream = createServer((_req, res) => { dispatches++; res.end('{}'); });
+  upstream.on('upgrade', (req, socket) => {
+    dispatches++;
+    peers.add(socket);
+    socket.once('close', () => peers.delete(socket));
+    const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+  });
+  upstream.listen(0, '127.0.0.1');
+  await once(upstream, 'listening');
+  const local = 'http://127.0.0.1:' + upstream.address().port;
+  const settings = { address: '127.0.0.1', hostname: 'localhost', port: 0, origin: '', homeOrigin: local,
+    accepts: peer => peer === '127.0.0.1' };
+  const pending = [];
+  let entered;
+  const bothEntered = new Promise(resolve => { entered = resolve; });
+  gateway = await listenGateway(settings, directory, access, {
+    target: () => new Promise(resolve => {
+      pending.push(() => resolve(local));
+      if (pending.length === 2) entered();
+    }), status: () => [],
+  });
+  settings.origin = 'https://localhost:' + gateway.address().port;
+  const binding = JSON.stringify([settings.origin, settings.address, null, []]);
+  const token = await access.login(account.name, account.accessKey, '127.0.0.1', binding, true);
+  const headers = { Cookie: '__Host-homehub-lan=' + token, Origin: settings.origin };
+  function attempt(path, options) {
+    return new Promise(resolve => {
+      const req = request(settings.origin + path, { ca, family: 4, agent: false, ...options }, res => {
+        res.resume(); resolve(res.statusCode);
+      });
+      req.on('upgrade', (_res, socket) => { socket.destroy(); resolve(101); });
+      req.on('error', error => resolve(error.code));
+      req.end(options.body);
+    });
+  }
+  const http = attempt('/apps/switcher/api/devices/012345/power', { method: 'POST', body: '{}', headers: {
+    ...headers, 'Content-Length': '2', 'Content-Type': 'application/json',
+  } });
+  const ws = attempt('/apps/camera/stream', { headers: { ...headers, Connection: 'Upgrade', Upgrade: 'websocket',
+    'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': randomBytes(16).toString('base64'),
+  } });
+  await bothEntered;
+  // The production host calls shutdown before closing the listener. In particular,
+  // Node's closeAllConnections does not own sockets that have been upgraded.
+  access.shutdown();
+  gateway.close();
+  gateway.closeAllConnections();
+  for (const release of pending) release();
+  const outcomes = await Promise.all([http, ws]);
+  assert.deepEqual(outcomes, ['ECONNRESET', 'ECONNRESET']);
+  assert.equal(dispatches, 0);
+  assert.ok(access.current({ headers: { cookie: headers.Cookie }, socket: { remoteAddress: '127.0.0.1' } }, binding),
+    'listener shutdown must preserve the remembered grant for a later listener');
+});
 
 test('Cloud build contains only public assets and rejects unsafe configuration without replacing its output', async t => {
   const folder = await testWorkspace(t, 'cloud-build');
@@ -720,6 +805,33 @@ test('Thirty-day expiry re-arms the timer and revokes active streams only at the
     assert.equal(access.current(req, 'binding'), null);
     assert.equal(closed, 1);
   } finally { access.shutdown(); t.mock.timers.reset(); }
+});
+
+test('Gateway reservations release on close and stale handles cannot reserve after restart', async t => {
+  const dir = await testWorkspace(t, 'gateway-reservations');
+  const access = await gatewayAccess(dir);
+  try {
+    const account = await access.update('set', 'household', 'control', 'camera');
+    const token = await access.login(account.name, account.accessKey, '127.0.0.1', 'binding', true);
+    const req = { headers: { cookie: '__Host-homehub-lan=' + token }, socket: { remoteAddress: '127.0.0.1' } };
+    const session = access.current(req, 'binding');
+    let closed = 0;
+    const streams = Array.from({ length: 24 }, () => new EventEmitter());
+    for (const stream of streams) assert.equal(access.track(session, stream, () => closed++), true);
+    assert.equal(access.track(session, new EventEmitter(), () => closed++), false);
+    streams[0].emit('close');
+    const replacement = new EventEmitter();
+    assert.equal(access.track(session, replacement, () => closed++), true);
+    access.shutdown();
+    assert.equal(closed, 24);
+    assert.equal(access.track(session, new EventEmitter(), () => closed++), false);
+    const fresh = access.current(req, 'binding');
+    assert.ok(fresh);
+    assert.equal(access.track(fresh, { destroyed: true }, () => closed++), false);
+    assert.equal(access.track(fresh, new EventEmitter(), () => closed++), true);
+    access.shutdown();
+    assert.equal(closed, 25);
+  } finally { access.shutdown(); }
 });
 
 test('Expired remembered sessions are not restored and legacy accounts retain their exact permissions', async t => {

@@ -1,5 +1,6 @@
 import { cloudFramePolicy } from './cloud-origin.mjs';
 import { request } from 'node:http';
+import { createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { cookieValue } from './gateway-access.mjs';
 import { lanPath } from './gateway-policy.mts';
@@ -84,11 +85,8 @@ async function readText(response, limit) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-export function forwardHttp(req, res, target, settings, access, session, fail) {
-  if (!access.track(session, res, () => res.destroy())) {
-    fail(429);
-    return;
-  }
+// The gateway owns and tracks the downstream connection before resolving the target.
+export function forwardHttp(req, res, target, settings, session, fail) {
   const upstream = request(target.origin + target.upstream + target.search, {
     method: req.method, headers: upstreamHeaders(req, target),
   });
@@ -135,13 +133,13 @@ export function forwardHttp(req, res, target, settings, access, session, fail) {
   req.pipe(upstream);
 }
 
-export function forwardSocket(req, socket, head, target, access, session, fail) {
+export function forwardSocket(req, socket, head, target, fail) {
   const key = req.headers['sec-websocket-key'];
   if (req.headers.upgrade?.toLowerCase() !== 'websocket' || req.headers['sec-websocket-version'] !== '13' ||
       !/^[A-Za-z0-9+/]{22}==$/.test(key || '') || req.headers['sec-websocket-protocol']) {
     return fail(400);
   }
-  if (!access.track(session, socket, () => socket.destroy())) return fail(429);
+  const expectedAccept = createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
   const headers = { ...upstreamHeaders(req, target), connection: 'Upgrade', upgrade: 'websocket',
     'sec-websocket-version': '13', 'sec-websocket-key': key };
   const upstream = request(target.origin + target.upstream + target.search, { headers, agent: false });
@@ -151,7 +149,12 @@ export function forwardSocket(req, socket, head, target, access, session, fail) 
   upstream.on('response', response => { response.resume(); fail(502); });
   upstream.on('upgrade', (response, peer, upstreamHead) => {
     const accept = response.headers['sec-websocket-accept'];
-    if (socket.destroyed || !/^[A-Za-z0-9+/]{27}=$/.test(accept || '')) {
+    // RFC 6455: a syntactically valid digest alone does not prove the peer
+    // answered this handshake. No protocol or extension was offered upstream.
+    if (socket.destroyed || response.statusCode !== 101 || accept !== expectedAccept ||
+        response.headers.upgrade?.toLowerCase() !== 'websocket' ||
+        !response.headers.connection?.toLowerCase().split(',').some(value => value.trim() === 'upgrade') ||
+        response.headers['sec-websocket-protocol'] !== undefined || response.headers['sec-websocket-extensions'] !== undefined) {
       peer.destroy();
       return fail(502);
     }
