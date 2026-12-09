@@ -317,3 +317,176 @@ test('cache-only distinguishes absent, empty, partial and stale indexes without 
     assert.throws(() => cachedCatalog(undefined, new URLSearchParams('cacheOnly=1&' + flags)), { status: 400 });
   }
 });
+
+test('a shared failed refresh applies fallback independently for every subscriber', async () => {
+  for (const reverse of [false, true]) {
+    const refreshes = recordingCatalogRefresh();
+    const gate = Promise.withResolvers();
+    const failure = new Error('native read failed');
+    let calls = 0;
+    const signal = new AbortController().signal;
+    const options = { cancelWhenUnobserved: true, read() { calls++; return gate.promise; } };
+    const cached = () => refreshes.refresh('lens', signal, { ...options, fallback: () => 'stale' });
+    const strict = () => assert.rejects(refreshes.refresh('lens', signal, { ...options, fallback(error) { throw error; } }), failure);
+    let a, b;
+    if (reverse) { b = strict(); a = cached(); } else { a = cached(); b = strict(); }
+    gate.reject(failure);
+    assert.equal(await a, 'stale');
+    await b;
+    assert.equal(calls, 1);
+    assert.equal(refreshes.state('lens').lastRefresh, 'failed');
+  }
+});
+
+test('refresh capacity bounds distinct active jobs but still admits shared subscribers', async () => {
+  const refreshes = recordingCatalogRefresh({ activeCapacity: 1 });
+  const gate = Promise.withResolvers();
+  const signal = new AbortController().signal;
+  const options = { cancelWhenUnobserved: false, read: () => gate.promise, fallback(error) { throw error; } };
+  const first = refreshes.refresh('first', signal, options);
+  const joined = refreshes.refresh('first', signal, options);
+  await assert.rejects(refreshes.refresh('other', signal, options), { status: 429 });
+  gate.resolve({ value: 'ok', partial: false });
+  assert.deepEqual(await Promise.all([first, joined]), ['ok', 'ok']);
+  assert.equal(await refreshes.refresh('other', signal, options), 'ok');
+});
+
+test('refresh drain waits for cancelled worker cleanup before completing', async () => {
+  const refreshes = recordingCatalogRefresh();
+  const entered = Promise.withResolvers();
+  const cleanup = Promise.withResolvers();
+  const signal = new AbortController().signal;
+  const work = assert.rejects(refreshes.refresh('lens', signal, { cancelWhenUnobserved: false,
+    async read(worker) { entered.resolve(worker); await cleanup.promise; return { value: 'old', partial: false }; },
+    fallback(error) { throw error; } }), { status: 503 });
+  const worker = await entered.promise;
+  let drained = false;
+  const closing = refreshes.close().then(() => { drained = true; });
+  assert.equal(worker.aborted, true);
+  await Promise.resolve();
+  assert.equal(drained, false);
+  cleanup.resolve();
+  await Promise.all([work, closing]);
+  assert.equal(refreshes.state('lens').refreshing, false);
+  assert.equal(refreshes.state('lens').lastRefresh, null);
+});
+
+import { createRecordingCatalogService, recordingIndexKey } from '../recording-catalog-service.mts';
+import { createCameraEvents } from '../camera-events.mts';
+import { boundedCameraWork } from '../bounded-camera-work.mts';
+
+test('catalogue publication distinguishes a retained complete snapshot from a partial refresh', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'homehub-catalog-service-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let time = 1700000000000;
+  const service = createRecordingCatalogService(pathToFileURL(join(dir, 'index.json')), () => time);
+  const signal = new AbortController().signal;
+  const key = recordingIndexKey({ did: 'physical', lens: '0', model: 'model' }, 'revision');
+  const clip = { start: 1700000000, duration: 60, event: true };
+  const full = service.publish(key, { clips: [clip], partial: false }, signal);
+  time += 60001;
+  const result = await service.refresh(key, signal, { cancelWhenUnobserved: false,
+    async read(worker) { return { value: service.publish(key, { clips: [clip], partial: true }, worker), partial: true }; },
+    fallback(error) { throw error; } });
+  assert.equal(result, full);
+  const status = service.afterRefresh(key, result, 300000);
+  assert.equal(status.status, 'deferred');
+  assert.equal(status.lastRefresh, 'partial');
+  assert.equal(status.retryInMs, 15000);
+  assert.equal(status.checkedAt, new Date(1700000000000).toISOString());
+  time += 15001;
+  await service.refresh(key, signal, { cancelWhenUnobserved: false,
+    async read() { return { value: full, partial: false, observed: false }; }, fallback(error) { throw error; } });
+  assert.equal(service.state(key).lastRefresh, 'partial');
+  await service.close();
+  assert.throws(() => service.publish(key, { clips: [], partial: false }, signal), { status: 503 });
+});
+
+test('bounded camera read pool grants FIFO slots, rejects overload and removes cancelled waiters', async () => {
+  const pool = boundedCameraWork(1, 2);
+  const hold = Promise.withResolvers();
+  const signal = new AbortController().signal;
+  const cancel = new AbortController();
+  const order = [];
+  const first = pool.run(signal, () => hold.promise);
+  const second = assert.rejects(pool.run(cancel.signal, async () => assert.fail('cancelled work ran')), { name: 'AbortError' });
+  const third = pool.run(signal, async () => order.push('third'));
+  await assert.rejects(pool.run(signal, async () => {}), { status: 429 });
+  cancel.abort();
+  await second;
+  const fourth = pool.run(signal, async () => order.push('fourth'));
+  assert.equal(pool.active, 1);
+  assert.equal(pool.waiting, 2);
+  hold.resolve();
+  await Promise.all([first, third, fourth]);
+  assert.deepEqual(order, ['third', 'fourth']);
+  assert.equal(pool.active, 0);
+  assert.equal(pool.waiting, 0);
+});
+
+test('camera events coalesce reads, hide cloud identifiers and reject old revision or wrong lens references', async () => {
+  const target = { did: 'physical', model: 'mxiang.camera.c500os', lens: '0', recordings: true };
+  const begin = 1700000000000;
+  const signal = new AbortController().signal;
+  let revision = 'a', eventCalls = 0, imageCalls = 0;
+  const service = createCameraEvents({ secret: Buffer.alloc(32), now: () => begin + 2000,
+    currentRevision: async () => revision,
+    async runTool(_target, op) {
+      if (op === 'cameraEventImage') { imageCalls++; return Buffer.from([255, 216, 255, 217]); }
+      eventCalls++;
+      return Buffer.from(JSON.stringify({ partial: false, events: [{ atMs: begin + 1000, kind: 'person', image: { fileId: 'private', storeId: 'secret' }, extra: 'hidden' }] }));
+    } });
+  const params = new URLSearchParams({ begin: String(begin), end: String(begin + 2000) });
+  const [first, second] = await Promise.all([service.events(target, revision, params, signal), service.events(target, revision, params, signal)]);
+  assert.deepEqual(first, second);
+  assert.equal(eventCalls, 1);
+  assert.equal(first.scope, 'device');
+  const ref = first.events[0].imageRef;
+  assert.match(ref, /^[a-f0-9]{64}$/);
+  assert.deepEqual(Object.keys(first.events[0]).sort(), ['atMs', 'imageRef', 'kind']);
+  const query = new URLSearchParams({ ref });
+  await assert.rejects(service.image({ ...target, lens: '1' }, revision, query, signal), { status: 410 });
+  const images = await Promise.all([service.image(target, revision, query, signal), service.image(target, revision, query, signal)]);
+  assert.deepEqual(images[0], images[1]);
+  assert.equal(imageCalls, 1);
+  revision = 'b';
+  await assert.rejects(service.image(target, revision, query, signal), { status: 410 });
+  await assert.rejects(service.image(target, 'a', query, signal), { status: 410 });
+  await assert.rejects(service.events(target, 'a', params, signal), { status: 410 });
+  await service.close();
+  assert.equal(service.health().imageBytes, 0);
+  assert.equal(service.health().imageReferences, 0);
+  await assert.rejects(service.events(target, revision, params, signal), { status: 503 });
+});
+
+test('a malformed native event document is rejected without publishing partial private data', async () => {
+  const begin = 1700000000000;
+  const target = { did: 'physical', lens: '0', model: 'model', recordings: true };
+  const service = createCameraEvents({ secret: Buffer.alloc(32), now: () => begin + 2000,
+    currentRevision: async () => 'a', async runTool() {
+      return Buffer.from(JSON.stringify({ partial: false, events: [{ atMs: begin + 1, kind: 'person', image: { fileId: 'private', storeId: 'secret' } }, null] }));
+    } });
+  await assert.rejects(service.events(target, 'a', new URLSearchParams({ begin: String(begin), end: String(begin + 2000) }), new AbortController().signal),
+    { message: 'cameraEventsUnavailable', status: 502 });
+  assert.equal(service.health().eventEntries, 0);
+  assert.equal(service.health().imageReferences, 0);
+  await service.close();
+});
+
+test('a revision change during native event work prevents publication even when the worker returns valid data', async () => {
+  const begin = 1700000000000;
+  const target = { did: 'physical', lens: '0', model: 'model', recordings: true };
+  const started = Promise.withResolvers(), result = Promise.withResolvers();
+  let revision = 'a';
+  const service = createCameraEvents({ secret: Buffer.alloc(32), now: () => begin + 2000,
+    currentRevision: async () => revision, async runTool() { started.resolve(); return result.promise; } });
+  const work = assert.rejects(service.events(target, 'a', new URLSearchParams({ begin: String(begin), end: String(begin + 2000) }),
+    new AbortController().signal), { status: 410 });
+  await started.promise;
+  revision = 'b';
+  result.resolve(Buffer.from(JSON.stringify({ partial: false, events: [{ atMs: begin + 1, kind: 'person', image: { fileId: 'private', storeId: 'secret' } }] })));
+  await work;
+  assert.equal(service.health().eventEntries, 0);
+  assert.equal(service.health().imageReferences, 0);
+  await service.close();
+});
