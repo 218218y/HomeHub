@@ -15,6 +15,7 @@ internal static class JobHost
         try
         {
             if (args.Length == 1 && args[0] == "--ports") { PortOwners.Write(); return 0; }
+            if (args.Length == 1 && args[0] == "--ports-serve") return PortOwners.Serve();
             if (args.Length == 1 && args[0] == "--backup-lock") return HoldBackupLock();
             if (args.Length == 3 && (args[0] == "--replace-directory" || args[0] == "--recover-directory"))
             {

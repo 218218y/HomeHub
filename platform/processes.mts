@@ -11,6 +11,7 @@ import { ensureCameraConfig } from './data.mjs';
 import { switcherRuntime } from './switcher-runtime.mjs';
 import { observeProcess } from './diagnostics.mjs';
 import { applicationHealth, portOwnership } from './health-monitor.mts';
+import { parsePortListeners, PortReader } from './port-reader.mts';
 import { requireDataSchema } from './data-schema.mts';
 import type { HealthObservation, PortListener } from './health-monitor.mts';
 import type { ReleaseIdentity } from './release-contract.mts';
@@ -19,6 +20,15 @@ import { cameraEnginePin, componentPort, componentSpec } from './runtime-contrac
 
 const exec = promisify(execFile);
 let readingPorts: Promise<PortListener[]> | null;
+let portReader: PortReader | undefined;
+
+// Only the long-running supervisor keeps the private helper alive. Standalone
+// operator commands retain the existing one-shot executable contract.
+export function enablePortReader() {
+  portReader ??= new PortReader(join(runtime, 'HomeHub-Job.exe'));
+}
+
+export function closePortReader() { portReader?.close(); }
 
 type ManagedProcess = ChildProcess & { launchError?: string };
 type Group = {
@@ -35,23 +45,11 @@ type Group = {
   stopFile?: string;
 };
 
-function validListener(value: unknown): value is PortListener {
-  if (typeof value !== 'object' || value === null) return false;
-  const row = value as Record<string, unknown>;
-  return (row.protocol === 'TCP' || row.protocol === 'UDP') &&
-    typeof row.pid === 'number' && Number.isSafeInteger(row.pid) && row.pid >= 0 &&
-    typeof row.port === 'number' && Number.isInteger(row.port) && row.port >= 0 && row.port <= 65535 &&
-    typeof row.loopback === 'boolean';
-}
-
 export function listeners() {
+  if (portReader) return portReader.read();
   readingPorts ??= exec(join(runtime, 'HomeHub-Job.exe'), ['--ports'], {
     windowsHide: true, timeout: 5000, maxBuffer: 8 * 1024 * 1024,
-  }).then(({ stdout }) => {
-    const rows: unknown = JSON.parse(stdout);
-    if (!Array.isArray(rows) || !rows.every(validListener)) throw new Error('Invalid port ownership response');
-    return rows;
-  }).finally(() => { readingPorts = null; });
+  }).then(({ stdout }) => parsePortListeners(stdout)).finally(() => { readingPorts = null; });
   return readingPorts;
 }
 

@@ -23,7 +23,22 @@ internal static class PortOwners
     private delegate uint TableReader(IntPtr table, ref int size, int sort,
         AddressFamily family, int tableClass, int reserved);
 
-    internal static void Write()
+    // Each request reads the current OS tables. Block on the private stdin pipe
+    // between requests and exit on EOF (including when the supervisor dies).
+    internal static int Serve()
+    {
+        string request;
+        while ((request = Console.ReadLine()) != null)
+        {
+            Guid id;
+            if (request.Length != 38 || !request.StartsWith("ports ", StringComparison.Ordinal) ||
+                !Guid.TryParseExact(request.Substring(6), "N", out id)) return 2;
+            Write(id.ToString("N") + " ");
+        }
+        return 0;
+    }
+
+    internal static void Write(string prefix = "")
     {
         var rows = new List<object>();
         // The owner PID rows consist of DWORDs and, for IPv6, inline 16-byte addresses.
@@ -32,7 +47,8 @@ internal static class PortOwners
         Read(rows, "TCP", GetExtendedTcpTable, TcpListenerWithOwner, AddressFamily.InterNetworkV6, 56, 20);
         Read(rows, "UDP", GetExtendedUdpTable, UdpWithOwner, AddressFamily.InterNetwork, 12, 4);
         Read(rows, "UDP", GetExtendedUdpTable, UdpWithOwner, AddressFamily.InterNetworkV6, 28, 20);
-        Console.WriteLine(new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 }.Serialize(rows));
+        Console.WriteLine(prefix + new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 }.Serialize(rows));
+        Console.Out.Flush();
     }
 
     private static void Read(List<object> rows, string protocol, TableReader read, int tableClass,

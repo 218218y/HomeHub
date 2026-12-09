@@ -4,7 +4,7 @@ import { basename, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { codeDir, data, exists, generation, install, local, optional, pipe, read, registry as loadRegistry, runtime, safeId, stateDir, write } from './paths.mjs';
 import { trustedRelease as verifyRelease } from './release-trust.mjs';
-import { alive, assertFree, health, listeners, recoverCameraEngine, startGroup, stopGroup, verifyStable, waitHealthy } from './processes.mts';
+import { alive, assertFree, closePortReader, enablePortReader, health, listeners, recoverCameraEngine, startGroup, stopGroup, verifyStable, waitHealthy } from './processes.mts';
 import { rpcServer } from './rpc.mts';
 import { allowedWebCommand, maintenanceRequest } from './supervisor-policy.mts';
 import { gatewayAccess, gatewaySettings, gatewayTls } from './gateway-access.mjs';
@@ -37,6 +37,7 @@ import { LightingPilot } from './cluster/lighting-pilot.mts';
 import { previewWindow, schedulePreview } from './cluster/schedule-preview.mts';
 
 const registry = await loadRegistry();
+enablePortReader();
 const ids = Object.keys(registry.apps);
 const agent = new ShadowAgent(stateDir, install);
 const lightingPilot = new LightingPilot(join(stateDir, 'cluster-lighting-pilot.json'), agent, lightingPilotRuntime);
@@ -581,6 +582,7 @@ async function dispatch(command, args, mode) {
       lan.shutdown();
       await agent.close();
       await Promise.allSettled(ids.map(stop));
+      closePortReader();
       const eventsPending = await eventJournal.drain();
       if (eventsPending) process.stderr.write(`HomeHub shutdown: ${eventsPending} events could not be saved.\n`);
       setTimeout(() => process.exit(0), 120);

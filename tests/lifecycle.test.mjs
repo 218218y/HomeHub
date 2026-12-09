@@ -14,6 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { release, seal, sha256 } from '../platform/integrity.mjs';
 import { testCertificate } from './tls-fixture.mjs';
 import { testWorkspace } from './workspace.mjs';
+import { PortReader } from '../platform/port-reader.mts';
 import { releaseSigner } from './release-signature-fixture.mjs';
 
 const source = fileURLToPath(new URL('..', import.meta.url));
@@ -109,6 +110,7 @@ async function verifyWindowsPortOwners(platform) {
     { protocol: 'UDP', address: '::1', socket: createSocket('udp6') },
   ];
   const open = [];
+  const persistent = new PortReader(join(platform, 'HomeHub-Job.exe'));
   try {
     for (const { protocol, address, socket } of endpoints) {
       await new Promise((resolve, reject) => {
@@ -118,13 +120,23 @@ async function verifyWindowsPortOwners(platform) {
       });
       open.push(socket);
     }
-    const rows = await windowsPortOwners(platform);
-    for (const { protocol, address, socket } of endpoints) {
-      const port = socket.address().port;
-      assert.ok(rows.some(row => row.protocol === protocol && row.port === port && row.pid === process.pid &&
-        row.loopback === (address === '127.0.0.1')), `${protocol} ${address} on port ${port}`);
+    for (const rows of [await windowsPortOwners(platform), await persistent.read(), await persistent.read()]) {
+      for (const { protocol, address, socket } of endpoints) {
+        const port = socket.address().port;
+        assert.ok(rows.some(row => row.protocol === protocol && row.port === port && row.pid === process.pid &&
+          row.loopback === (address === '127.0.0.1')), `${protocol} ${address} on port ${port}`);
+      }
     }
-  } finally { await Promise.all(open.map(socket => new Promise(resolve => socket.close(resolve)))); }
+    const closed = endpoints[0].socket;
+    const port = closed.address().port;
+    await new Promise(resolve => closed.close(resolve));
+    open.splice(open.indexOf(closed), 1);
+    assert.ok(!(await persistent.read()).some(row => row.protocol === 'TCP' && row.port === port && row.pid === process.pid),
+      'The persistent Windows helper must observe a closed listener on its next request');
+  } finally {
+    persistent.close();
+    await Promise.all(open.map(socket => new Promise(resolve => socket.close(resolve))));
+  }
 }
 
 test('packaged publisher policy covers install, update, repair, rollback and portable restore', { timeout: 180000 }, async t => {
