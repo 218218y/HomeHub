@@ -1367,6 +1367,10 @@ function bindCardReview(camera) {
       clockTimer = setInterval(updateClock, 1000);
       void cache();
     },
+    dispose() {
+      // The reusable close path has already stopped active review before removal.
+      controller.destroy();
+    },
     close() {
       opened = false;
       cacheOperation = selectedDay = catalog = today = undefined;
@@ -1729,6 +1733,7 @@ function applyCatalogRows(cameras, sources, preview = false) {
     clearPlayback(camera);
     if (cardReview?.camera === camera) closeCardReview();
     void camera.fullscreen.close(false);
+    camera.review?.dispose();
     camera.controlsLifetime.abort();
     camera.card.remove();
     devices.delete(id);

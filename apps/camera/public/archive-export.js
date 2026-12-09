@@ -8,6 +8,8 @@ function elapsed(seconds) {
 }
 
 export function archiveExport(workspace, { play, continuePlayback, reading, suspend, onSettled }) {
+  const lifetime = new AbortController();
+  const listen = (target, type, handler) => target.addEventListener(type, handler, { signal: lifetime.signal });
   const element = selector => workspace.querySelector(selector);
   const strip = element('.archive-export');
   const download = element('.archive-download');
@@ -18,7 +20,7 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
   const progress = element('.recording-progress input');
   const time = element('.archive-export-stamp');
   let selected, request, pending, pinned, gesture, discardChange;
-  let revision = 0;
+  let revision = 0, gestureFrame;
 
   function label(value) {
     span.textContent = value;
@@ -50,6 +52,7 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
   }
 
   async function prepare(snapshot, allowRead) {
+    if (lifetime.signal.aborted) return;
     const controller = new AbortController();
     const cachedOnly = !allowRead && reading();
     const transfer = request = { controller, cachedOnly, revision };
@@ -127,17 +130,17 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
     pending = undefined;
     confirm.hidden = true;
   }
-  download.addEventListener('click', () => {
+  listen(download, 'click', () => {
     if (request) request.controller.abort();
     else if (selected && !pending) void prepare(selected, false);
   });
-  element('.archive-export-prepare').addEventListener('click', () => {
+  listen(element('.archive-export-prepare'), 'click', () => {
     const snapshot = pending;
     clearConfirmation();
     if (snapshot) void prepare(snapshot, true);
   });
-  element('.archive-export-cancel').addEventListener('click', clearConfirmation);
-  element('.archive-clip-play').addEventListener('click', () => {
+  listen(element('.archive-export-cancel'), 'click', clearConfirmation);
+  listen(element('.archive-clip-play'), 'click', () => {
     if (selected) play(selected.clip, selected.at);
   });
   function beginGesture() {
@@ -151,33 +154,50 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
     discardChange = true;
   }
 
-  progress.addEventListener('pointerdown', beginGesture);
-  progress.addEventListener('keydown', event => {
+  listen(progress, 'pointerdown', beginGesture);
+  listen(progress, 'keydown', event => {
     if (event.key === 'Escape') cancelGesture();
     else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) beginGesture();
   });
-  progress.addEventListener('input', () => {
+  listen(progress, 'input', () => {
     if (discardChange) return;
     if (selected) gesture ??= { selection: selected };
     renderOffset(Number(progress.value));
   });
-  progress.addEventListener('change', () => {
+  listen(progress, 'change', () => {
     const snapshot = gesture?.selection ?? selected;
     gesture = undefined;
     if (snapshot && !discardChange) {
       play(snapshot.clip, snapshot.clip.start + Math.min(Number(progress.value), snapshot.clip.duration - 0.15));
     }
   });
-  for (const event of ['pointercancel', 'blur']) progress.addEventListener(event, cancelGesture);
-  progress.addEventListener('pointerup', () => {
+  for (const event of ['pointercancel', 'blur']) listen(progress, event, cancelGesture);
+  listen(progress, 'pointerup', () => {
     // A native range commits change before the next rendering opportunity.
     const pointerSelection = gesture;
-    requestAnimationFrame(() => { if (gesture === pointerSelection) gesture = undefined; });
+    if (gestureFrame !== undefined) cancelAnimationFrame(gestureFrame);
+    gestureFrame = requestAnimationFrame(() => {
+      gestureFrame = undefined;
+      if (!lifetime.signal.aborted && gesture === pointerSelection) gesture = undefined;
+    });
   });
-  resume.addEventListener('click', continuePlayback);
+  listen(resume, 'click', continuePlayback);
 
+  function reset() {
+    if (gestureFrame !== undefined) cancelAnimationFrame(gestureFrame);
+    gestureFrame = undefined;
+    request?.controller.abort();
+    selected = request = undefined;
+    clearConfirmation();
+    cancelGesture();
+    discardChange = pinned = false;
+    label('הורדת קטע');
+    status.textContent = '';
+    strip.hidden = true;
+  }
   return {
     select,
+    dispose() { if (!lifetime.signal.aborted) { lifetime.abort(); reset(); } },
     get clip() { return selected?.clip; },
     navigate() {
       revision++;
@@ -204,15 +224,6 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
         renderOffset(at - selected.clip.start);
       }
     },
-    reset() {
-      request?.controller.abort();
-      selected = request = undefined;
-      clearConfirmation();
-      cancelGesture();
-      discardChange = pinned = false;
-      label('הורדת קטע');
-      status.textContent = '';
-      strip.hidden = true;
-    },
+    reset,
   };
 }

@@ -28,6 +28,7 @@ export function archiveController(workspace, {
   let eventRequest, eventResult, eventDay, eventTimer, eventRetryAt = 0, eventError;
   const eventCache = new Map();
   let personSearch, eventScope;
+  const lifetime = new AbortController();
   const eventImages = archiveEventImages(eventPanel);
   let timelineVisible = active && !externalFullscreen;
   const presentation = archivePresentation(workspace, {
@@ -38,7 +39,6 @@ export function archiveController(workspace, {
     },
   });
   const connection = recordingConnection(mount);
-  const lifetime = new AbortController();
   let camera, operation, catalogRequest, mediaLease, rollover, data, requestedAt, presentedAt, mode = 'continuous', boundedClip;
   let nextAt, lastBoundary, lastCacheNotice;
   let playbackRevision = 0, selectionRevision = 0;
@@ -67,7 +67,7 @@ export function archiveController(workspace, {
         return;
       }
       const loaded = await (beforeRead && screen.hidden ? readCached({ date: day }) : load({ date: day }));
-      if (loaded?.date === day) setNotice('השעה שנבחרה אינה קיימת בתאריך הזה. בחרו שעה בציר.', true);
+      if (!lifetime.signal.aborted && loaded?.date === day) setNotice('השעה שנבחרה אינה קיימת בתאריך הזה. בחרו שעה בציר.', true);
     },
   });
 
@@ -259,7 +259,7 @@ export function archiveController(workspace, {
 
   function scheduleEvents() {
     clearTimeout(eventTimer);
-    if (!eventDay || !camera?.features?.eventMetadata || eventRequest || personSearch || !timelineVisible || document.hidden) return;
+    if (lifetime.signal.aborted || !eventDay || !camera?.features?.eventMetadata || eventRequest || personSearch || !timelineVisible || document.hidden) return;
     eventTimer = setTimeout(loadCameraEvents, Math.max(0, eventRetryAt - Date.now()));
   }
 
@@ -392,7 +392,7 @@ export function archiveController(workspace, {
     nextAt = validTime(at) && at > after ? at : undefined;
     gap.hidden = nextAt === undefined;
   }
-  gap.addEventListener('click', () => { if (nextAt !== undefined) void navigateTo(nextAt); });
+  gap.addEventListener('click', () => { if (nextAt !== undefined) void navigateTo(nextAt); }, { signal: lifetime.signal });
 
   function setNotice(text, important = false) {
     status.toggleAttribute('data-important', important);
@@ -461,7 +461,7 @@ export function archiveController(workspace, {
   async function seek(value, { clip, continuing = false, force = false, refresh = false, restoring = false, resume = false, person, preservePrecision = false } = {}) {
     const precise = Math.round(value * 1000) / 1000;
     const at = clip ? Math.min(precise, clip.start + clip.duration - 0.15) : restoring || preservePrecision ? precise : Math.floor(value);
-    if (!camera || blocked() || !validTime(at)) return;
+    if (lifetime.signal.aborted || !camera || blocked() || !validTime(at)) return;
     rail.setLiveReference(undefined);
     if (!continuing && !restoring) rail.anchorPerson(person);
     const { signal } = continuing || restoring ? begin() : navigate();
@@ -551,7 +551,7 @@ export function archiveController(workspace, {
   }
 
   async function readCached({ date, quiet = false } = {}) {
-    if (!camera || blocked()) return;
+    if (lifetime.signal.aborted || !camera || blocked()) return;
     if (date && data?.date !== date) cancelPersonSearch();
     const target = camera;
     catalogRequest?.abort();
@@ -561,7 +561,9 @@ export function archiveController(workspace, {
     const updateNotice = !quiet || status.textContent === lastCacheNotice;
     if (!quiet) setNotice('בודק זמינות הקלטות…');
     try {
-      const displayed = showLoadedCatalog(await lookupCache(target, params, signal), date, true);
+      const result = await lookupCache(target, params, signal);
+      signal.throwIfAborted();
+      const displayed = showLoadedCatalog(result, date, true);
       if (updateNotice) setNotice(catalogMessage(displayed));
       lastCacheNotice = catalogMessage(displayed);
       return displayed;
@@ -578,7 +580,7 @@ export function archiveController(workspace, {
   }
 
   async function load({ date, refresh = false } = {}) {
-    if (!camera || blocked()) return;
+    if (lifetime.signal.aborted || !camera || blocked()) return;
     const target = camera;
     const { signal } = navigate();
     mediaLease?.abort();
@@ -590,7 +592,9 @@ export function archiveController(workspace, {
     setNotice('טוען הקלטות מכרטיס הזיכרון…');
     try {
       await beforeRead?.(signal, 'catalog');
+      signal.throwIfAborted();
       const { result } = await lookup(target, params, signal);
+      signal.throwIfAborted();
       const displayed = showLoadedCatalog(result, date, false);
       setNotice(catalogMessage(displayed));
       if (onReadOutcome) onReadOutcome('catalog');
@@ -650,8 +654,17 @@ export function archiveController(workspace, {
     set sharedPlaying(value) { player.sharedPlaying = value; },
     get rates() { return player.rates; },
     set rates(value) { player.rates = value; },
-    destroy() { stop(); presentation.close(); lifetime.abort(); },
+    destroy() {
+      if (lifetime.signal.aborted) return;
+      stop();
+      rail.dispose();
+      eventImages.dispose();
+      exportStrip?.dispose();
+      presentation.dispose();
+      lifetime.abort();
+    },
     setCamera(target) {
+      if (lifetime.signal.aborted) return;
       if (camera?.id !== target?.id) {
         stop();
         eventCache.clear();

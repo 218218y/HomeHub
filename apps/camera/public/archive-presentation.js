@@ -83,6 +83,7 @@ export function bindFullscreen(host, button, onChange) {
 // Open menus above the bottom dock, without clipping them to a small camera tile.
 // Native top-layer popovers also work when the camera is in native fullscreen.
 function archiveMenus(overlay) {
+  const lifetime = new AbortController();
   const menus = [...overlay.querySelectorAll('details[data-archive-popover]')];
   let shown, listeners, resize;
   function close() {
@@ -131,7 +132,7 @@ function archiveMenus(overlay) {
     content.style.top = top + 'px';
   }
   function open(details) {
-    if (shown?.details === details) return;
+    if (lifetime.signal.aborted || shown?.details === details) return;
     close();
     const content = details.querySelector(':scope > [popover]');
     if (!content || overlay.inert || overlay.hidden) { details.open = false; return; }
@@ -154,15 +155,17 @@ function archiveMenus(overlay) {
   for (const details of menus) details.addEventListener('toggle', () => {
     if (details.open) open(details);
     else if (shown?.details === details) close();
-  });
+  }, { signal: lifetime.signal });
   const info = overlay.querySelector('.camera-archive-information');
-  if (!info) return { close };
+  const dispose = () => { lifetime.abort(); close(); };
+  if (!info) return { close, dispose };
   const summary = info.querySelector('summary');
   const status = overlay.querySelector('.archive-navigation-status');
   const playerStatus = overlay.querySelector('.archive-player-status');
   const alert = overlay.querySelector('.camera-archive-alert');
   const announcement = overlay.querySelector('.camera-archive-announcement');
   const update = () => {
+    if (lifetime.signal.aborted) return;
     const message = status.textContent || playerStatus.textContent;
     const label = 'פרטי הקלטות ואפשרויות נוספות';
     summary.title = message ? label + ' · ' + message : label;
@@ -171,16 +174,18 @@ function archiveMenus(overlay) {
     alert.hidden = !status.hasAttribute('data-important') || !status.textContent;
     if (announcement.textContent !== message) announcement.textContent = message;
   };
-  alert.addEventListener('click', () => { info.open = true; summary.focus({ preventScroll: true }); });
+  alert.addEventListener('click', () => { info.open = true; summary.focus({ preventScroll: true }); }, { signal: lifetime.signal });
   const observer = new MutationObserver(update);
   observer.observe(status, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['data-important'] });
   observer.observe(playerStatus, { childList: true, characterData: true, subtree: true });
   update();
-  return { close };
+  return { close, dispose() { dispose(); observer.disconnect(); } };
 }
 
 // The timeline is independent of activity on the image or its playback controls.
 export function archivePresentation(workspace, { initiallyActive = true, externalFullscreen, onTimelineVisibility } = {}) {
+  const lifetime = new AbortController();
+  const listen = (target, type, handler, options = {}) => target.addEventListener(type, handler, { ...options, signal: lifetime.signal });
   const screen = workspace.querySelector('.archive-screen');
   const overlay = workspace.querySelector('.archive-overlay');
   const trigger = workspace.querySelector('.archive-timeline-trigger');
@@ -198,6 +203,7 @@ export function archivePresentation(workspace, { initiallyActive = true, externa
   trigger.setAttribute('aria-controls', overlay.id);
 
   function setTimeline(open) {
+    if (lifetime.signal.aborted) return;
     clearTimeout(hideTimer);
     workspace.classList.toggle('timeline-open', open);
     trigger.setAttribute('aria-expanded', String(open));
@@ -208,11 +214,13 @@ export function archivePresentation(workspace, { initiallyActive = true, externa
   }
 
   function measure() {
+    if (lifetime.signal.aborted) return;
     workspace.style.setProperty('--viewer-timeline-height', (!workspace.classList.contains('timeline-open') ? 0 : Math.ceil(overlay.getBoundingClientRect().height)) + 'px');
   }
   const resize = new ResizeObserver(measure);
 
   function fullscreenState(full) {
+    if (lifetime.signal.aborted) return;
     menus.close();
     transport.querySelector('.recording-speed-menu:popover-open')?.hidePopover();
     const focused = transport.contains(document.activeElement) ? document.activeElement : undefined;
@@ -244,39 +252,41 @@ export function archivePresentation(workspace, { initiallyActive = true, externa
   const withinTimeline = target => target instanceof Node &&
     (overlay.contains(target) || trigger.contains(target) || transport.contains(target));
   function scheduleHide() {
+    if (!active || lifetime.signal.aborted) return;
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
-      if (!pinned && !pressed.size && !overlay.matches(':hover') && !trigger.matches(':hover') && !transport.matches(':hover') &&
+      if (active && !pinned && !pressed.size && !overlay.matches(':hover') && !trigger.matches(':hover') && !transport.matches(':hover') &&
           !transport.querySelector(':popover-open') &&
           !overlay.querySelector(':focus-visible') &&
           !overlay.querySelector('details[data-archive-popover][open]')) setTimeline(false);
     }, 250);
   }
   for (const area of [trigger, overlay, transport]) {
-    area.addEventListener('pointerenter', event => {
+    listen(area, 'pointerenter', event => {
       if (area !== transport && active && floats() && event.pointerType === 'mouse') setTimeline(true);
     });
-    area.addEventListener('pointerleave', event => {
+    listen(area, 'pointerleave', event => {
       if (active && floats() && !withinTimeline(event.relatedTarget)) scheduleHide();
     });
   }
   function toggleTimeline() {
+    if (!active || lifetime.signal.aborted) return;
     pinned = !pinned;
     setTimeline(pinned);
   }
-  if (!externalFullscreen) trigger.addEventListener('click', toggleTimeline);
-  workspace.addEventListener('pointerdown', event => {
+  if (!externalFullscreen) listen(trigger, 'click', toggleTimeline);
+  listen(workspace, 'pointerdown', event => {
     if (!active || !floats()) return;
     if (overlay.contains(event.target) || transport.contains(event.target)) pressed.add(event.pointerId);
     else if (!withinTimeline(event.target)) {
       pinned = false;
       setTimeline(false);
     }
-  }, true);
-  overlay.addEventListener('focusout', event => {
+  }, { capture: true });
+  listen(overlay, 'focusout', event => {
     if (active && floats() && !withinTimeline(event.relatedTarget)) scheduleHide();
   });
-  workspace.addEventListener('keydown', event => {
+  listen(workspace, 'keydown', event => {
     if (event.key !== 'Escape' || !active || !withinTimeline(event.target) || transport.querySelector(':popover-open')) return;
     const menu = overlay.querySelector('details[data-archive-popover][open]');
     if (menu) { event.preventDefault(); menus.close(); menu.open = false; menu.querySelector('summary').focus({ preventScroll: true }); return; }
@@ -286,13 +296,13 @@ export function archivePresentation(workspace, { initiallyActive = true, externa
     trigger.focus({ preventScroll: true });
     setTimeline(false);
   });
-  button?.addEventListener('click', () => { if (active) void viewer.toggle(); });
-  if (viewer) screen.addEventListener('dblclick', event => {
+  if (button && viewer) listen(button, 'click', () => { if (active) void viewer.toggle(); });
+  if (viewer) listen(screen, 'dblclick', event => {
     if (active && !event.target.closest('button')) { event.preventDefault(); void viewer.toggle(); }
   });
   let listeners, activity;
   function open() {
-    if (active) return;
+    if (active || lifetime.signal.aborted) return;
     active = true;
     listeners = new AbortController();
     const { signal } = listeners;
@@ -304,6 +314,14 @@ export function archivePresentation(workspace, { initiallyActive = true, externa
     window.addEventListener('blur', () => { pressed.clear(); scheduleHide(); }, { signal });
     fullscreenState(inFullscreen());
   }
+  function close() {
+    if (lifetime.signal.aborted) return;
+    active = false;
+    externalFull = false;
+    listeners?.abort();
+    fullscreenState(false);
+    void viewer?.close(false);
+  }
   if (initiallyActive) open();
 
   return {
@@ -313,18 +331,21 @@ export function archivePresentation(workspace, { initiallyActive = true, externa
     revealTimeline() { if (active && floats()) setTimeline(true); },
     toggleTimeline,
     setFullscreen(full) {
-      if (!externalFullscreen || externalFull === full) return;
+      if (lifetime.signal.aborted || !externalFullscreen || externalFull === full) return;
       externalFull = full;
       if (active) fullscreenState(full);
     },
-    close() {
-      active = false;
-      externalFull = false;
-      listeners?.abort();
-      fullscreenState(false);
-      void viewer?.close(false);
+    close,
+    dispose() {
+      if (lifetime.signal.aborted) return;
+      close();
+      lifetime.abort();
+      clearTimeout(hideTimer);
+      resize.disconnect();
+      menus.dispose();
     },
     preview(at, format) {
+      if (lifetime.signal.aborted) return;
       timePreview.hidden = at === null;
       if (at !== null) timePreview.textContent = format(at);
     },
