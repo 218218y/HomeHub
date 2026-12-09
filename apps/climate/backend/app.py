@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from local_home.command_state import command_outcome
 from local_home.navigation import home_redirect, shortcut_frame_ancestor
-from local_home.supervision import Worker, service_health
+from local_home.supervision import Worker, service_health, stop_workers
 from pydantic import BaseModel, Field
 from starlette.websockets import WebSocketDisconnect
 
@@ -46,21 +46,21 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
     async def lifespan(_app):
         nonlocal store, controller
         store = Store(data)
-        controller = Controller(store)
-        store.prune(time() - 90 * 86400)
-        engine = scheduler.Scheduler(store, controller)
-        workers[:] = [] if preflight else [
-            Worker("scheduler", engine.run, 5, controller.changed),
-            Worker("discovery", controller.discovery_loop, 90, controller.changed),
-            Worker("polling", controller.poll_loop, 45, controller.changed),
-        ]
+        workers.clear()
         try:
+            controller = Controller(store)
+            store.prune(time() - 90 * 86400)
+            engine = scheduler.Scheduler(store, controller)
+            if not preflight:
+                workers.append(Worker("scheduler", engine.run, 5, controller.changed))
+                workers.append(Worker("discovery", controller.discovery_loop, 90, controller.changed))
+                workers.append(Worker("polling", controller.poll_loop, 45, controller.changed))
             yield
         finally:
-            for worker in workers:
-                worker.task.cancel()
-            await asyncio.gather(*(worker.task for worker in workers), return_exceptions=True)
-            store.db.close()
+            try:
+                await stop_workers(workers)
+            finally:
+                store.db.close()
 
     app = FastAPI(title="Tadiran Smart Climate", version=VERSION, docs_url=None, redoc_url=None,
                   lifespan=lifespan)

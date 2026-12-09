@@ -79,6 +79,96 @@ class LiveMonitorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.transport.writes, [(self.first, 'mode', 1)])
         self.assertEqual(self.ctl.readings[self.first]['values']['mode'], 1)
 
+    async def test_cancel_before_dispatch_never_writes(self):
+        async with self.ctl.lock(self.first):
+            request = asyncio.create_task(self.ctl.command(self.first, 'mode', 1))
+            await asyncio.sleep(0)
+            owner = self.ctl.commanding[self.first]
+            request.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await request
+        # The request cancellation itself (not service shutdown) fences the write.
+        self.assertEqual((await asyncio.wait_for(owner, 2))["code"], "canceled")
+        self.assertFalse(self.ctl.stopping)
+        self.assertEqual(self.transport.writes, [])
+
+    async def test_cancel_during_write_keeps_transport_owned_until_readback(self):
+        loop = asyncio.get_running_loop()
+        started = asyncio.Event()
+        release = Event()
+        closed = Event()
+        original = self.ctl.connection
+
+        def connect(ip, token, expected):
+            peer = original(ip, token, expected)
+            write, close = peer.write, peer.__exit__
+            def blocked(field, value):
+                loop.call_soon_threadsafe(started.set)
+                if not release.wait(5):
+                    raise TimeoutError("test did not release write")
+                if closed.is_set():
+                    raise AssertionError("socket closed while the write was still running")
+                return write(field, value)
+            peer.write = blocked
+            # __exit__ is called explicitly by the command owner.
+            def exit_peer(*args):
+                closed.set()
+                return close(*args)
+            peer.__exit__ = exit_peer
+            return peer
+
+        self.ctl.connection = connect
+        request = asyncio.create_task(self.ctl.command(self.first, 'mode', 1))
+        drain = None
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            request.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await request
+            self.assertTrue(self.ctl.lock(self.first).locked())
+            self.assertFalse(closed.is_set())
+            self.assertEqual((await self.ctl.command(self.first, 'mode', 2))['code'], 'busy')
+            drain = asyncio.create_task(self.ctl.drain_operations())
+            await asyncio.sleep(0)
+            self.assertFalse(drain.done())
+        finally:
+            release.set()
+            await asyncio.gather(request, return_exceptions=True)
+            if drain is not None:
+                await asyncio.wait_for(drain, 3)
+            else:
+                await asyncio.sleep(.1)
+        self.assertTrue(closed.is_set())
+        self.assertFalse(self.ctl.lock(self.first).locked())
+        self.assertEqual(self.transport.writes, [(self.first, 'mode', 1)])
+        self.assertEqual(self.ctl.readings[self.first]['values']['mode'], 1)
+
+    async def test_canceled_registration_keeps_lock_until_inspection_finishes(self):
+        loop = asyncio.get_running_loop()
+        started, release = asyncio.Event(), Event()
+        original = self.ctl.connection
+
+        def blocked(ip, token, expected):
+            loop.call_soon_threadsafe(started.set)
+            if not release.wait(5):
+                raise TimeoutError("test did not release inspection")
+            return original(ip, token, expected)
+
+        self.ctl.connection = blocked
+        request = asyncio.create_task(self.ctl.add('192.168.1.20', SECRET, 'Renamed', '', self.first))
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            request.cancel()
+            await asyncio.sleep(0)
+            self.assertTrue(self.ctl.registration.locked())
+            self.assertFalse(request.done())
+        finally:
+            release.set()
+            await asyncio.gather(request, return_exceptions=True)
+        self.assertTrue(request.cancelled())
+        self.assertFalse(self.ctl.registration.locked())
+        self.assertEqual(self.ctl.entry(self.first)['name'], 'A')
+
     async def test_simultaneous_refreshes_share_result(self):
         original = self.ctl.connection
         self.ctl.connection = Mock(side_effect=original)

@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from local_home.navigation import home_redirect, shortcut_frame_ancestor
-from local_home.supervision import Worker, serve_managed, service_health
+from local_home.supervision import Worker, serve_managed, service_health, stop_workers
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, StrictInt, field_validator
 
 from devices import DeviceError, Devices, Vault
@@ -134,17 +134,25 @@ def create_app(port, database, credentials, *, preflight=False, web=WEB, device_
     async def lifespan(app):
         ctl = device_factory(database, Vault(credentials))
         app.state.ctl = ctl
-        app.state.xiaomi = import_factory(ctl)
-        app.state.workers = [] if preflight else [Worker("deviceMonitor", ctl.monitor, 45, lambda: None)]
+        app.state.workers = []
+        importer = None
         try:
+            importer = app.state.xiaomi = import_factory(ctl)
+            if not preflight:
+                app.state.workers.append(Worker("deviceMonitor", ctl.monitor, 45, lambda: None))
             yield
         finally:
-            await app.state.xiaomi.stop()
-            for worker in app.state.workers:
-                worker.task.cancel()
-            await asyncio.gather(*(worker.task for worker in app.state.workers), return_exceptions=True)
-            await ctl.drain_refreshes()
-            ctl.db.close()
+            try:
+                if importer is not None:
+                    await importer.stop()
+            finally:
+                try:
+                    await stop_workers(app.state.workers)
+                finally:
+                    try:
+                        await ctl.drain_operations()
+                    finally:
+                        ctl.db.close()
 
     app = FastAPI(title="AirCare", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 

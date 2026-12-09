@@ -9,7 +9,7 @@ from fastapi import HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from local_home.command_state import CommandState, command_outcome
 from local_home.scheduler import Scheduler, next_run, overlapping
-from local_home.supervision import Worker, service_health
+from local_home.supervision import Worker, service_health, stop_workers
 from pydantic import Field
 
 import lan
@@ -59,10 +59,8 @@ def service_lifespan(data, *, preflight=False, controller_factory=Controller, ha
                             async with asyncio.timeout(3):
                                 await cleanup()
                 finally:
-                    for worker in app.state.workers:
-                        worker.task.cancel()
                     try:
-                        await asyncio.gather(*(worker.task for worker in app.state.workers), return_exceptions=True)
+                        await stop_workers(app.state.workers)
                     finally:
                         store.db.close()
     return lifespan

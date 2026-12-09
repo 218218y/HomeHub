@@ -28,7 +28,7 @@ class CommandAttempt:
         self.state = CommandState.SENT
         try:
             await write()
-        except Exception:
+        except (Exception, asyncio.CancelledError):
             self.state = CommandState.UNCERTAIN
             raise
         self.state = CommandState.ACKNOWLEDGED

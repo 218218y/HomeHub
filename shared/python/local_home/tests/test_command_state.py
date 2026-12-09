@@ -55,5 +55,6 @@ class CommandStateTests(unittest.IsolatedAsyncioTestCase):
         attempt = CommandAttempt()
         with self.assertRaises(asyncio.CancelledError):
             await attempt.send(AsyncMock(side_effect=asyncio.CancelledError))
+        self.assertEqual(attempt.state, CommandState.UNCERTAIN)
         self.assertEqual(attempt.finish(), "unverified")
         self.assertFalse(retryable_before_dispatch(attempt.finish()))

@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, String
 from control import Control, DeviceError
 from local_home.command_state import command_outcome
 from local_home.navigation import shortcut_frame_ancestor
+from local_home.task_lifecycle import cancel_tasks
 from store import Store
 
 PORT = 38735
@@ -96,28 +97,36 @@ def create_app(database, port=PORT, token=None, control_factory=Control, *, pref
     @asynccontextmanager
     async def lifespan(app):
         store = Store(database)
-        app.state.control = control_factory(store, token)
-        listener = asyncio.create_task(app.state.control.listen()) if discovery_enabled and not preflight else None
-        app.state.listener = listener
+        listener = None
+        app.state.listener = None
         app.state.writes = set()
         app.state.stream_count = 0
         app.state.summary_running = False
         app.state.stopping = False
         try:
+            app.state.control = control_factory(store, token)
+            if discovery_enabled and not preflight:
+                listener = app.state.listener = asyncio.create_task(app.state.control.listen())
             yield
         finally:
+            app.state.stopping = True
             try:
-                if listener:
-                    listener.cancel()
-                    with suppress(asyncio.CancelledError):
-                        await listener
-                if app.state.writes:
-                    _, pending = await asyncio.wait(app.state.writes, timeout=12)
-                    for task in pending:
-                        task.cancel()
-                    await asyncio.gather(*pending, return_exceptions=True)
+                if listener is not None:
+                    await cancel_tasks((listener,))
+                    if not listener.cancelled():
+                        listener.result()
             finally:
-                store.db.close()
+                try:
+                    writes = tuple(app.state.writes)
+                    if writes:
+                        try:
+                            await asyncio.wait(writes, timeout=12)
+                        finally:
+                            # Even a listener failure or a canceled shutdown must
+                            # not close SQLite while command journals are active.
+                            await cancel_tasks(writes)
+                finally:
+                    store.db.close()
 
     app = FastAPI(title="Switcher Local", version=VERSION, lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
@@ -165,6 +174,9 @@ def create_app(database, port=PORT, token=None, control_factory=Control, *, pref
         return JSONResponse({"detail": "storage_unavailable"}, status_code=503)
 
     async def finish_write(coro):
+        if app.state.stopping:
+            coro.close()
+            raise DeviceError("busy")
         task = asyncio.create_task(coro)
         app.state.writes.add(task)
 

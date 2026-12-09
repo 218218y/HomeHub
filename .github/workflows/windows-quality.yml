@@ -358,7 +358,7 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             apps/climate/package-lock.json
-      - name: Shared SQLite and command recovery
+      - name: Shared Python storage, dispatch and task lifecycle
         if: matrix.component == 'switcher'
         env:
           PYTHONPATH: shared/python/local_home

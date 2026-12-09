@@ -8,6 +8,7 @@ import pywintypes
 import win32crypt
 from local_home.command_state import CommandAttempt, command_outcome, verify_readback
 from local_home.storage import SQLiteStore
+from local_home.task_lifecycle import cancel_tasks, drain_tasks
 
 from miot import ConnectionFailure, FIELDS, IdentityMismatch, MODELS, Session
 
@@ -117,8 +118,9 @@ class Devices:
         self.registration = asyncio.Lock()
         self.viewing = {}
         self.last_poll = {}
-        self.commanding = set()
+        self.commanding = {}
         self.refresh_tasks = {}
+        self.stopping = False
 
     def entries(self):
         return self.db.execute("SELECT * FROM devices ORDER BY name, id").fetchall()
@@ -217,7 +219,7 @@ class Devices:
             return "pending"
 
     async def add(self, ip, token, name, room, expected=None, *, cloud_model=None, pending_reference=None):
-        if self.registration.locked():
+        if self.stopping or self.registration.locked():
             raise DeviceError("busy")
         async with self.registration:
             if pending_reference is not None:
@@ -234,8 +236,17 @@ class Devices:
                         raise IdentityMismatch()
                     return identity, model, snapshot(session)
 
-            identity, model, values = await asyncio.to_thread(inspect)
+            inspection = asyncio.create_task(asyncio.to_thread(inspect))
+            try:
+                identity, model, values = await asyncio.shield(inspection)
+            except asyncio.CancelledError:
+                # Registration must not release its lock while inspection
+                # still owns a blocking transport. Never persist on cancellation.
+                await drain_tasks((inspection,))
+                raise
             async with self.lock(identity):
+                if self.stopping:
+                    raise DeviceError("busy")
                 current = self.active(identity)
                 queued = self.pending(identity)
                 if current and expected is None:
@@ -275,6 +286,8 @@ class Devices:
             self.viewing.pop(identity, None)
 
     async def refresh(self, identity):
+        if self.stopping:
+            raise DeviceError("busy")
         # Single flight per device, independent of executor completion timing.
         # The task owns the I/O and lock; callers only await its result.
         task = self.refresh_tasks.get(identity)
@@ -301,8 +314,13 @@ class Devices:
     async def drain_refreshes(self):
         # Stop request producers before calling this during service shutdown.
         # Wait for detached I/O before closing SQLite; do not cancel the tasks.
-        if self.refresh_tasks:
-            await asyncio.gather(*self.refresh_tasks.values(), return_exceptions=True)
+        await drain_tasks(self.refresh_tasks.values())
+
+    async def drain_operations(self):
+        """Fence new work and drain admitted commands and reads before closing SQLite."""
+        self.stopping = True
+        tasks = (*self.commanding.values(), *self.refresh_tasks.values())
+        await drain_tasks(tasks)
 
     async def _refresh_once(self, identity):
         if self.active(identity) is None:
@@ -393,22 +411,40 @@ class Devices:
                 await asyncio.sleep(1)
         finally:
             tasks = list(active.values()) + ([pending_task] if pending_task is not None else [])
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            await cancel_tasks(tasks)
 
     async def command(self, identity, field, value):
+        if self.stopping:
+            return command_outcome("busy")
         self.entry(identity)
         prop = FIELDS.get(field)
         if not prop or not prop.writable or not prop.valid(value):
             return command_outcome("unsupported")
         if identity in self.commanding:
             return command_outcome("busy")
-        self.commanding.add(identity)
+        abandoned = asyncio.Event()
+        task = asyncio.create_task(self._command(identity, field, value, abandoned),
+                                   name=f"aircare:command:{identity}")
+        self.commanding[identity] = task
+        task.add_done_callback(lambda done: self._command_finished(identity, done))
         try:
-            return await self._command(identity, field, value)
-        finally:
-            self.commanding.discard(identity)
+            # The operation, not the HTTP request, owns the transport and lock.
+            # Cancellation before dispatch suppresses the write; after dispatch
+            # the owner must finish its readback and close the socket safely.
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            abandoned.set()
+            raise
+
+    def _command_finished(self, identity, task):
+        if self.commanding.get(identity) is task:
+            del self.commanding[identity]
+        if not task.cancelled():
+            error = task.exception()
+            if error is not None and not isinstance(error, DeviceError):
+                task.get_loop().call_exception_handler({
+                    "message": "AirCare command failed", "exception": error, "task": task,
+                })
 
     def record_readback(self, identity, fields, observed):
         reading = self.readings.get(identity)
@@ -421,8 +457,10 @@ class Devices:
                                       "lastMode": observed.get("mode", reading.get("lastMode"))}
         self.last_poll.pop(identity, None)
 
-    async def _command(self, identity, field, value):
+    async def _command(self, identity, field, value, abandoned):
         async with self.lock(identity):
+            if self.stopping or abandoned.is_set():
+                return command_outcome("canceled")
             row = self.entry(identity)
             token = self.vault.get(row["credential"])
             if token is None:
@@ -438,6 +476,8 @@ class Devices:
                 self.unavailable(identity, "offline")
                 return command_outcome("offline")
             try:
+                if self.stopping or abandoned.is_set():
+                    return command_outcome("canceled")
                 fields = list(MODE_FIELDS) if field in MODE_FIELDS else [field]
                 required_mode = REQUIRED_MODE.get(field)
 
@@ -461,6 +501,8 @@ class Devices:
                 if before.get(field) == value:
                     self.record_readback(identity, fields, before)
                     return command_outcome("verified")
+                if self.stopping or abandoned.is_set():
+                    return command_outcome("canceled")
                 attempt = CommandAttempt()
                 async def write():
                     await asyncio.to_thread(peer.write, field, value)

@@ -2,8 +2,11 @@ import asyncio
 import logging
 import os
 from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic, time
+
+from .task_lifecycle import cancel_tasks
 
 
 LOG = logging.getLogger(__name__)
@@ -28,8 +31,18 @@ async def serve_managed(server):
             await watcher
 
 
+@dataclass
+class _HeartbeatLease:
+    active: bool = True
+    healthy_since: float | None = None
+
+
 class Worker:
+    """Own exactly one background attempt, including its cleanup and heartbeat."""
+
     def __init__(self, name, factory, timeout, changed):
+        if timeout <= 0:
+            raise ValueError("Worker heartbeat timeout must be positive")
         self.name, self.factory, self.timeout, self.changed = name, factory, timeout, changed
         self.state = "starting"
         self.failures = 0
@@ -37,45 +50,74 @@ class Worker:
         self.deadline = None
         self.task = asyncio.create_task(self.run(), name=f"supervise:{name}")
 
-    def beat(self):
-        self.last_progress = time()
-        self.deadline = monotonic() + self.timeout
-        if self.state != "running":
-            self.state = "running"
+    def notify(self):
+        try:
             self.changed()
+        except Exception:
+            LOG.exception("Background worker %s health notification failed", self.name)
 
     def health(self):
         stale = self.deadline is not None and monotonic() >= self.deadline
-        state = "stopped" if self.task.done() else "stalled" if stale and self.state == "running" else self.state
+        state = ("stopped" if self.task.done() else "stalled"
+                 if stale and self.state in {"starting", "running"} else self.state)
         return {"state": state, "last_progress": self.last_progress, "failures": self.failures}
 
     async def run(self):
         delay = 1
         while True:
+            self.state = "starting"
             self.deadline = monotonic() + self.timeout
-            task = asyncio.create_task(self.factory(self.beat), name=self.name)
-            healthy_since = monotonic()
+            lease = _HeartbeatLease()
+
+            def beat(lease=lease):
+                if not lease.active:
+                    return
+                now = monotonic()
+                self.last_progress = time()
+                self.deadline = now + self.timeout
+                if self.state != "running":
+                    lease.healthy_since = now
+                    self.state = "running"
+                    self.notify()
+
+            async def attempt(heartbeat):
+                # Factory failures are handled by the same restart policy.
+                await self.factory(heartbeat)
+
+            # Each callback closes over its own validity token (not the next attempt).
+            task = asyncio.create_task(attempt(beat), name=self.name)
+            self.notify()
             try:
                 while not task.done():
                     remaining = self.deadline - monotonic()
                     if remaining <= 0:
                         raise TimeoutError(f"{self.name} missed its heartbeat")
                     await asyncio.wait({task}, timeout=remaining)
+                if task.cancelled():
+                    raise RuntimeError(f"{self.name} canceled unexpectedly")
                 task.result()
                 raise RuntimeError(f"{self.name} stopped unexpectedly")
             except Exception:
-                if monotonic() - healthy_since >= self.timeout and self.state == "running":
+                healthy_since = lease.healthy_since
+                if healthy_since is not None and monotonic() - healthy_since >= self.timeout:
                     delay = 1
                     self.failures = 0
                 self.failures += 1
                 self.state = "retrying"
-                self.changed()
+                lease.active = False
+                self.deadline = None
+                self.notify()
                 LOG.exception("Background worker %s failed; retry in %ss", self.name, delay)
             finally:
-                task.cancel()
-                await asyncio.gather(task, return_exceptions=True)
+                lease.active = False
+                await cancel_tasks((task,))
             await asyncio.sleep(delay)
             delay = min(delay * 2, 30)
+
+
+async def stop_workers(workers):
+    """Cancel all producers first, then wait for their owned work to settle."""
+    await cancel_tasks(worker.task for worker in workers)
 
 
 def service_health(store, workers):
