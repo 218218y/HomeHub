@@ -97,3 +97,123 @@ test('an enabled Lighting pilot retries a pending claim in its window and never 
   assert.equal(reserved, false);
   await assert.rejects(fs.access(file), { code: 'ENOENT' });
 });
+
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+async function pilotFixture(t) {
+  const temp = await fs.mkdtemp(join(tmpdir(), 'homehub-pilot-lifecycle-'));
+  t.after(() => fs.rm(temp, { force: true, recursive: true }));
+  const deviceId = randomUUID(), home = randomUUID(), node = randomUUID();
+  const address = '192.168.0.112', vendorRef = '0x23';
+  const credentials = { origin: 'https://abcdefghijklmnopqrst.supabase.co', home, node,
+    publishableKey: 'sb_publishable_fixture', accessToken: 'head.' + Buffer.from(JSON.stringify({ role: 'authenticated', sub: randomUUID() })).toString('base64url') + '.signature' };
+  const context = { device: { vendorRef, revision: 7 }, credentials,
+    plan: { catalog: { cursor: 7 }, definitions: { adapter: 'lighting', cursor: 12 } } };
+  const clock = { now: Date.parse('2026-01-01T10:00:00Z') };
+  const occurrenceUtc = new Date(clock.now).toISOString();
+  const operations = [{ deviceId, occurrenceUtc, dispatchDeadlineUtc: new Date(clock.now + 55000).toISOString(),
+    startGraceSeconds: 12, action: { main_power: true }, members: [] }];
+  t.mock.method(Date, 'now', () => clock.now);
+  t.mock.method(globalThis, 'fetch', async () => Response.json('ready'));
+  let active = false, closes = 0, dispatches = 0;
+  const worker = { get active() { return active; }, async inspect() { return false; },
+    async dispatch() { dispatches++; return { outcome: 'verified', occurrenceUtc }; },
+    async close() { closes++; active = false; } };
+  const tools = { async open() { active = true; return worker; }, async preview() { return { operations }; } };
+  const runtime = async () => ({ buildId: 'current', executable: async () => 'fixture' });
+  const pilot = new LightingPilot(join(temp, 'pilot.json'), { lightingContext: () => context }, runtime, tools);
+  t.after(() => pilot.close());
+  await pilot.enable(deviceId, address);
+  return { pilot, context, clock, tools, worker, occurrenceUtc, closes: () => closes, dispatches: () => dispatches };
+}
+
+test('pilot readiness is tied to the current plan and clock, not just a live worker', async t => {
+  const f = await pilotFixture(t);
+  await f.pilot.tick();
+  assert.equal(f.pilot.status().writeReady, true);
+  f.context.plan.definitions.cursor++;
+  assert.equal(f.pilot.status().writeReady, false);
+  await f.pilot.tick();
+  assert.equal(f.pilot.status().writeReady, true);
+  f.clock.now += 2000;
+  assert.equal(f.pilot.status().writeReady, false);
+});
+
+test('pilot shutdown drains an issued dispatch before releasing the worker', async t => {
+  const f = await pilotFixture(t);
+  const entered = deferred(), finish = deferred();
+  f.worker.dispatch = async () => { entered.resolve(); await finish.promise; return { outcome: 'verified', occurrenceUtc: f.occurrenceUtc }; };
+  const tick = f.pilot.tick();
+  await entered.promise;
+  const closing = f.pilot.close();
+  try {
+    assert.equal(f.closes(), 0);
+    assert.equal(f.pilot.status().writeReady, false);
+  } finally { finish.resolve(); await Promise.all([tick, closing]); }
+  assert.equal(f.closes(), 1);
+  assert.equal(f.pilot.status().lastResult.outcome, 'verified');
+  await f.pilot.close();
+  assert.equal(f.closes(), 1);
+});
+
+test('pilot refuses to dispatch a plan produced across a wall clock jump', async t => {
+  const f = await pilotFixture(t);
+  const preview = f.tools.preview;
+  f.tools.preview = async () => { f.clock.now += 2000; return preview(); };
+  await f.pilot.tick();
+  assert.equal(f.dispatches(), 0);
+  assert.equal(f.pilot.status().writeReady, false);
+  f.tools.preview = preview;
+  await f.pilot.tick();
+  assert.equal(f.dispatches(), 1);
+});
+
+test('pilot does not retry an unconfirmed dispatch in the same occurrence after replanning', async t => {
+  const f = await pilotFixture(t);
+  let calls = 0;
+  f.worker.dispatch = async () => { calls++; throw new Error('reply lost'); };
+  await f.pilot.tick();
+  assert.equal(f.pilot.status().state, 'uncertain');
+  f.context.plan.definitions.cursor++;
+  await f.pilot.tick();
+  assert.equal(calls, 1);
+});
+
+
+test('pilot shutdown during planning fences new dispatches and concurrent ticks', async t => {
+  const f = await pilotFixture(t);
+  const entered = deferred(), finish = deferred();
+  const preview = f.tools.preview;
+  let previews = 0;
+  f.tools.preview = async () => { previews++; entered.resolve(); await finish.promise; return preview(); };
+  const tick = f.pilot.tick();
+  await entered.promise;
+  try {
+    await f.pilot.tick();
+    assert.equal(previews, 1);
+    await assert.rejects(f.pilot.disable(), /closing or busy/);
+    const closing = f.pilot.close();
+    finish.resolve();
+    await Promise.all([tick, closing]);
+    assert.equal(f.dispatches(), 0);
+    assert.equal(f.closes(), 1);
+    await f.pilot.tick();
+    assert.equal(previews, 1);
+  } finally { finish.resolve(); await tick; }
+});
+
+test('pilot rejects publication of a plan when the definition revision changes during preview', async t => {
+  const f = await pilotFixture(t);
+  const preview = f.tools.preview;
+  f.tools.preview = async () => { f.context.plan.definitions.cursor++; return preview(); };
+  await f.pilot.tick();
+  assert.equal(f.dispatches(), 0);
+  assert.equal(f.pilot.status().writeReady, false);
+  f.tools.preview = preview;
+  await f.pilot.tick();
+  assert.equal(f.dispatches(), 1);
+});

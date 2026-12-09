@@ -11,7 +11,12 @@ import { schedulePreview } from './schedule-preview.mts';
 type Scope = { format: 1; origin: string; home: string; node: string; deviceId: string;
   vendorRef: string; revision: number; address: string };
 type Start = { stamp: number; occurrenceUtc: string; power: boolean };
-type Plan = { key: string; through: number; due: Start[]; settled: Set<number> };
+type Plan = { key: string; through: number; due: Start[] };
+const dispatchWindow = 12000;
+const clockTolerance = 1000;
+const occurrenceMinute = (stamp: number) => Math.floor(stamp / 60000);
+const planKey = (plan: { catalog: { cursor: number }; definitions: { cursor: number } }) =>
+  plan.catalog.cursor + '/' + plan.definitions.cursor;
 type Runtime = { buildId: string; executable: () => Promise<string> };
 type Outcome = 'disabled' | 'configurationError' | 'waitingForSync' | 'waitingForApproval' |
   'checkingDevice' | 'deviceUnavailable' | 'maintenance' | 'ready' | 'uncertain';
@@ -56,6 +61,10 @@ export class LightingPilot {
   #plan: Plan | null = null;
   #clockOffset: number | null = null;
   #closing = false;
+  #work: Promise<unknown> | null = null;
+  #closeWork: Promise<void> | null = null;
+  // The authority keys execution by device and UTC minute, independent of plan revision.
+  #settled = new Map<number, number>();
 
   constructor(file: string, agent: Pick<ShadowAgent, 'lightingContext'>, runtime: () => Promise<Runtime | null>, tools = hardware) {
     this.#file = file;
@@ -74,14 +83,26 @@ export class LightingPilot {
     return context;
   }
 
+  #one<T>(task: () => Promise<T>): Promise<T> {
+    if (this.#closing || this.#work) return Promise.reject(new Error('Lighting pilot is closing or busy'));
+    const work = Promise.resolve().then(task).finally(() => { this.#work = null; });
+    this.#work = work;
+    return work;
+  }
+
+  #clockMatches() {
+    return this.#clockOffset !== null && Math.abs(Date.now() - performance.now() - this.#clockOffset) < clockTolerance;
+  }
+
   status(maintenance = false) {
     const scope = this.#scope;
     const context = scope && this.#context(scope);
-    const state = scope && maintenance ? 'maintenance' : scope && !context ? 'waitingForSync' : this.#state;
+    const state = scope && (maintenance || this.#closing) ? 'maintenance' : scope && !context ? 'waitingForSync' : this.#state;
     return { state, deviceId: scope?.deviceId ?? null,
       lastResult: this.#lastResult,
       writeReady: Boolean(scope && this.#plan && state === 'ready' && this.#worker?.active &&
-        context && context.device.revision === this.#checkedRevision && performance.now() <= this.#checkAfter) };
+        context && this.#plan.key === planKey(context.plan) && Date.now() < this.#plan.through &&
+        this.#clockMatches() && context.device.revision === this.#checkedRevision && performance.now() < this.#checkAfter) };
   }
 
   async load() {
@@ -94,7 +115,11 @@ export class LightingPilot {
     } catch { this.#state = 'configurationError'; }
   }
 
-  async enable(deviceId: string, address: string) {
+  enable(deviceId: string, address: string) {
+    return this.#one(() => this.#enable(deviceId, address));
+  }
+
+  async #enable(deviceId: string, address: string) {
     if (this.#scope || this.#closing) throw new Error('Disable the current Lighting pilot first');
     const runtime = await this.#runtime();
     if (!runtime) throw new Error('Lighting recovery must finish before enabling the pilot');
@@ -114,6 +139,7 @@ export class LightingPilot {
       if (readiness === 'unapproved' || this.#context(scope)?.device.revision !== scope.revision) {
         throw new Error('Lighting approval changed during preflight');
       }
+      if (this.#closing) throw new Error('Lighting pilot is closing');
       await write(this.#file, scope);
     } catch (error) {
       await worker.close();
@@ -128,18 +154,27 @@ export class LightingPilot {
     return this.status();
   }
 
-  async disable() {
-    await fs.rm(this.#file, { force: true });
-    this.#scope = null;
-    this.#state = 'disabled';
-    this.#lastResult = null;
-    await this.#releaseWorker();
+  disable() {
+    return this.#one(async () => {
+      await fs.rm(this.#file, { force: true });
+      this.#scope = null;
+      this.#state = 'disabled';
+      this.#lastResult = null;
+      this.#settled.clear();
+      await this.#releaseWorker();
+    });
   }
 
-  async close() {
+  close() {
     this.#closing = true;
-    this.#workerSignal.abort();
-    await this.#releaseWorker();
+    // Do not kill a worker while it is confirming an issued physical write.
+    // The worker exchange already has a hard timeout; the coordinator ledger
+    // remains authoritative if the process is interrupted or a receipt is lost.
+    return this.#closeWork ??= (async () => {
+      await this.#work?.catch(() => {});
+      this.#workerSignal.abort();
+      await this.#releaseWorker();
+    })();
   }
 
   async #releaseWorker() {
@@ -155,19 +190,26 @@ export class LightingPilot {
   inspect(deviceId: string, address: string) {
     const scope = this.#scope;
     if (!scope || deviceId !== scope.deviceId || !this.#worker?.active || !this.#context(scope)) return null;
-    return this.#worker.inspect({ ...scope, address });
+    const worker = this.#worker;
+    return this.#one(() => worker.inspect({ ...scope, address }));
   }
 
   async tick() {
+    if (this.#closing || this.#work || !this.#scope) return;
+    await this.#one(() => this.#tick());
+  }
+
+  async #tick() {
     const scope = this.#scope;
     if (!scope || this.#closing) return;
     const runtime = await this.#runtime().catch(() => null);
+    if (this.#closing) return;
     if (!runtime) {
       this.#state = 'maintenance';
       await this.#releaseWorker();
       return;
     }
-    if (this.#worker && this.#workerBuild !== runtime.buildId) await this.#releaseWorker();
+    if (this.#worker && (!this.#worker.active || this.#workerBuild !== runtime.buildId)) await this.#releaseWorker();
     const context = this.#context(scope);
     if (!context) {
       this.#state = 'waitingForSync';
@@ -177,7 +219,8 @@ export class LightingPilot {
     const now = Date.now();
     const mono = performance.now();
     const offset = now - mono;
-    if (this.#clockOffset !== null && Math.abs(offset - this.#clockOffset) >= 1000) this.#plan = null;
+    if (!this.#clockMatches()) this.#plan = null;
+    for (const [minute, until] of this.#settled) if (mono >= until) this.#settled.delete(minute);
     this.#clockOffset = offset;
     try {
       const revision = context.device.revision;
@@ -186,7 +229,7 @@ export class LightingPilot {
         this.#checkAfter = 0;
         const api = new ControlPlane(context.credentials);
         const readiness = await api.lightingPowerReadiness(scope.node, scope.deviceId, revision);
-        if (this.#context(scope)?.device.revision !== revision || readiness === 'unapproved') return;
+        if (this.#closing || this.#context(scope)?.device.revision !== revision || readiness === 'unapproved') return;
         if (readiness === 'uncertain') {
           this.#state = 'uncertain';
           return;
@@ -196,8 +239,9 @@ export class LightingPilot {
           await this.#hardware.open(await runtime.executable(), this.#workerSignal.signal);
         this.#workerBuild = runtime.buildId;
         await this.#worker.inspect(scope);
-        if (this.#context(scope)?.device.revision !== revision) return;
+        if (this.#closing || this.#context(scope)?.device.revision !== revision) return;
         const observed = await api.lightingPowerReadiness(scope.node, scope.deviceId, revision, true);
+        if (this.#closing || this.#context(scope)?.device.revision !== revision) return;
         if (observed !== 'ready') {
           this.#state = observed === 'uncertain' ? 'uncertain' : 'waitingForApproval';
           return;
@@ -206,30 +250,41 @@ export class LightingPilot {
         this.#checkAfter = performance.now() + 15000;
       }
       this.#state = 'ready';
-      const key = context.plan.catalog.cursor + '/' + context.plan.definitions.cursor;
+      const key = planKey(context.plan);
       if (this.#plan?.key !== key || now >= this.#plan.through - 5000) {
         const through = now + 300000;
         const plan = await this.#hardware.preview(await runtime.executable(), {
-          ...context.plan, afterUtc: new Date(now - 12001).toISOString(), throughUtc: new Date(through).toISOString(),
+          ...context.plan, afterUtc: new Date(now - dispatchWindow - 1).toISOString(), throughUtc: new Date(through).toISOString(),
         });
-        const settled = this.#plan?.key === key ? [...this.#plan.settled].filter(start => now - start <= 12000) : [];
-        this.#plan = { key, through, due: lightingStarts(plan.operations, scope.deviceId), settled: new Set(settled) };
+        this.#plan = { key, through, due: lightingStarts(plan.operations, scope.deviceId) };
       }
       const current = this.#context(scope);
-      if (!current || current.plan.catalog.cursor !== context.plan.catalog.cursor ||
-          current.plan.definitions.cursor !== context.plan.definitions.cursor ||
+      if (!current || planKey(current.plan) !== key ||
           current.device.revision !== this.#checkedRevision || this.#closing) return;
+      if (!this.#clockMatches()) { this.#plan = null; return; }
       const wallNow = Date.now();
-      const settled = this.#plan.settled;
-      const start = this.#plan.due.find(({ stamp }) => wallNow >= stamp && wallNow - stamp < 12000 && !settled.has(stamp));
+      const start = this.#plan.due.find(({ stamp }) => wallNow >= stamp && wallNow - stamp < dispatchWindow &&
+        !this.#settled.has(occurrenceMinute(stamp)));
       if (!start || performance.now() >= this.#checkAfter) return;
-      const receipt = await this.#worker.dispatch(scope, current.credentials, {
-        occurrenceUtc: start.occurrenceUtc, power: start.power,
-        deviceRevision: current.device.revision, definitionRevision: current.plan.definitions.cursor,
-      });
+      let receipt: LightingExecutionReceipt;
+      const settle = () => this.#settled.set(occurrenceMinute(start.stamp), performance.now() + 120000);
+      try {
+        receipt = await this.#worker.dispatch(scope, current.credentials, {
+          occurrenceUtc: start.occurrenceUtc, power: start.power,
+          deviceRevision: current.device.revision, definitionRevision: current.plan.definitions.cursor,
+        });
+      } catch {
+        // An exchange failure is not evidence that the hardware write did not happen.
+        // Recheck authority readiness, but never blindly repeat this minute locally.
+        settle();
+        this.#lastResult = null;
+        this.#state = 'uncertain';
+        this.#checkAfter = 0;
+        return;
+      }
       const { outcome, occurrenceUtc } = receipt;
       if ((outcome === 'verified' || outcome === 'uncertain') && occurrenceUtc) {
-        settled.add(start.stamp);
+        settle();
         this.#lastResult = receipt;
       }
       if (outcome === 'uncertain') {

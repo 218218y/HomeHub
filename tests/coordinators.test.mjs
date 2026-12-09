@@ -340,3 +340,21 @@ test('restore resume failures leave the durable recovery resolved and other comp
   assert.equal(restore.report.status, 'clear');
   assert.deepEqual(restore.resumeFailures, ['hub']);
 });
+
+test('shutdown drain deadline uses elapsed time even if the wall clock is frozen', async t => {
+  const coordinator = new OperationCoordinator(() => false);
+  const active = Promise.withResolvers();
+  const running = coordinator.run(['lighting'], 'reconcile', () => active.promise);
+  coordinator.beginShutdown();
+  t.mock.method(Date, 'now', () => 0);
+  // A watchdog releases the fixture even if the implementation uses the frozen clock.
+  const watchdog = setTimeout(active.resolve, 350);
+  try {
+    await assert.rejects(coordinator.waitForIdle(20), /Timed out waiting/);
+  } finally {
+    clearTimeout(watchdog);
+    active.resolve();
+    await running;
+  }
+  await coordinator.waitForIdle(20);
+});

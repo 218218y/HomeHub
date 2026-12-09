@@ -56,7 +56,8 @@ foreach ($id in $targets) {
                     "$root/tests/port-reader.test.mjs", "$root/tests/lighting-preparation.test.mjs", "$root/tests/release-store.test.mjs", "$root/tests/build-evidence.test.mjs",
                     "$root/tests/registry.test.mjs", "$root/tests/cluster/agent.test.mjs", "$root/tests/cluster/catalog.test.mjs",
                     "$root/tests/cluster/definitions.test.mjs", "$root/tests/cluster/shadow-agent.test.mjs", "$root/tests/cluster/owner.test.mjs",
-                    "$root/tests/cluster/lighting-dispatch.test.mjs", "$root/tests/cluster/lighting-pilot.test.mjs")
+                    "$root/tests/cluster/lighting-dispatch.test.mjs", "$root/tests/cluster/lighting-pilot.test.mjs",
+                    "$root/tests/cluster/lighting-wire.test.mjs")
                 Invoke-HomeHubNodeTests $NodeBinary ($nodeReport + $testFiles)
                 if ($LASTEXITCODE) { throw 'Platform behavior tests failed.' }
             }

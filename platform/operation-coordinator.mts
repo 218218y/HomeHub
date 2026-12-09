@@ -59,8 +59,8 @@ export class OperationCoordinator {
     if (components.some(component => this.#owners.has(component))) {
       for (const component of components) this.#waiting.add(component);
       try {
-        const deadline = Date.now() + 32000;
-        while (!this.#closing && !components.some(this.#held) && Date.now() < deadline &&
+        const deadline = performance.now() + 32000;
+        while (!this.#closing && !components.some(this.#held) && performance.now() < deadline &&
             components.some(component => this.#owners.has(component))) await delay(100);
       } finally {
         for (const component of components) this.#waiting.delete(component);
@@ -83,8 +83,8 @@ export class OperationCoordinator {
   cancelShutdown(): void { this.#closing = false; }
 
   async waitForIdle(timeout = 45000): Promise<void> {
-    const deadline = Date.now() + timeout;
-    while ((this.#owners.size || this.#waiting.size) && Date.now() < deadline) await delay(100);
+    const deadline = performance.now() + timeout;
+    while ((this.#owners.size || this.#waiting.size) && performance.now() < deadline) await delay(100);
     if (this.#owners.size || this.#waiting.size) throw rejected('Timed out waiting for component operations to finish.');
   }
 }
