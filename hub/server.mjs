@@ -138,8 +138,10 @@ const server = createServer(async (req, res) => {
       `data-presentation="hub" data-shortcut-ports="${Object.entries(shortcutPorts).map(([id, value]) => id + ':' + value).join(',')}" data-theme-ports="${[port, ...Object.keys(registry.apps).filter(id => id !== 'hub').map(id => id === 'camera' ? new URL(cameraOrigin).port : appPorts[id])].map(Number).filter(p => Number.isInteger(p) && p > 0 && p <= 65535).join(',')}"`) : asset;
     res.end(req.method === 'HEAD' ? undefined : body);
   } catch (error) {
-    if (error.status === 409 && /^[a-f0-9]{32}$/.test(error.errorId ?? '') && /^[a-zA-Z]+$/.test(error.errorCode ?? '')) {
-      return json(res, 409, { error: 'operationFailed', errorCode: error.errorCode, errorId: error.errorId });
+    const reference = /^[a-f0-9]{32}$/.test(error?.errorId ?? '') ? error.errorId : undefined;
+    const outcomeUnavailable = ['responseUnavailable', 'diagnosticsUnavailable'].includes(error?.errorCode);
+    if (error?.status === 409 && (outcomeUnavailable || (reference && /^[a-zA-Z]+$/.test(error.errorCode ?? '')))) {
+      return json(res, 409, { error: 'operationFailed', errorCode: error.errorCode, ...(reference && { errorId: reference }) });
     }
     return json(res, 503, { error: 'unavailable' });
   }

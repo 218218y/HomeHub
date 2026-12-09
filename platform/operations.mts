@@ -1,9 +1,10 @@
 import { join } from 'node:path';
 import { optional, safeId, write } from './paths.mjs';
+import { safelyReportFailure } from './rpc.mts';
+import type { Failure } from './rpc.mts';
 
 const statuses = ['queued', 'running', 'completed', 'failed', 'interrupted'] as const;
 type Status = typeof statuses[number];
-type Failure = { error: string; errorId?: string };
 type Entry = Partial<Failure> & {
   id: string;
   action: string;
@@ -29,7 +30,7 @@ function validEntry(value: unknown): value is Entry {
   return safeId(item.id) && typeof item.action === 'string' && Array.isArray(item.args) &&
     item.args.every(arg => typeof arg === 'string') && statuses.some(status => status === item.status) &&
     (item.clientRequest === undefined || typeof item.clientRequest === 'boolean') &&
-    ['queuedAt', 'startedAt', 'endedAt', 'error', 'errorId'].every(key =>
+    ['queuedAt', 'startedAt', 'endedAt', 'error', 'errorId', 'errorCode'].every(key =>
       item[key] === undefined || typeof item[key] === 'string');
 }
 
@@ -118,9 +119,7 @@ export async function operations(
     try {
       outcome = { status: 'completed', result: await run(entry.action, entry.args) };
     } catch (error) {
-      let failure;
-      try { failure = await reportFailure(error, entry.action, entry.args[0], entry.id); }
-      catch { failure = { error: 'Operation failed. Diagnostics are unavailable.' }; }
+      const failure = await safelyReportFailure(() => reportFailure(error, entry.action, entry.args[0], entry.id));
       outcome = { status: 'failed', ...failure };
     }
     await set(entry.id, { ...outcome, endedAt: new Date().toISOString() }, true);

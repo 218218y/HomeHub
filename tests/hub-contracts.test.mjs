@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { newOperationId, readClusterConfiguration, readOperation, readStatus, submitOperation, operationResult } from '../hub/frontend/system-client.ts';
+import { newOperationId, readClusterConfiguration, readOperation, readStatus, submitOperation, operationResult, operationFailure } from '../hub/frontend/system-client.ts';
 import { operations } from '../platform/operations.mts';
 import { rpcServer } from '../platform/rpc.mts';
 import { allowedWebCommand, maintenanceRequest } from '../platform/supervisor-policy.mts';
@@ -79,8 +79,10 @@ test('Hub keeps ordinary maintenance compatible and will not send a hardened ret
   let modern = false;
   let executions = 0;
   let legacyKeyed = 0;
+  let responseUnavailable = false;
   const journal = await operations(directory, async () => ({ executed: ++executions }));
   const server = rpcServer('test-operator-token', secret, (command, args) => {
+    if (command === 'status' && responseUnavailable) return undefined;
     if (command === 'status') return { apiVersion: 1, apps: [], ...(modern ? { operationClock: 1 } : { operationRequests: 1 }) };
     if (command === 'cluster-configuration') return { apiVersion: 1, data: null };
     if (command === 'operations') return journal.get(args[0]);
@@ -137,4 +139,12 @@ test('Hub keeps ordinary maintenance compatible and will not send a hardened ret
   assert.equal((await fetch(origin + '/api/v1/system/operations/' + request).then(reply => reply.json())).status, 'completed');
   assert.equal(legacyKeyed, 0);
   assert.equal(executions, 2);
+  responseUnavailable = true;
+  const uncertain = await fetch(origin + '/api/v1/system/status');
+  assert.equal(uncertain.status, 409);
+  assert.deepEqual(await uncertain.json(), { error: 'operationFailed', errorCode: 'responseUnavailable' });
+  assert.match(operationFailure({ errorCode: 'responseUnavailable' }), /ייתכן שהפעולה בוצעה/);
+  assert.match(operationFailure({ errorCode: 'diagnosticsUnavailable' }), /לפני ניסיון נוסף/);
+  responseUnavailable = false;
+  assert.equal((await fetch(origin + '/api/v1/system/status')).status, 200);
 });

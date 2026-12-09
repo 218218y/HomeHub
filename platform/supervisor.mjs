@@ -1,25 +1,26 @@
-import { transferComponents } from './transfer-data.mjs';
 import { promises as fs } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { codeDir, data, exists, generation, install, local, optional, pipe, read, registry as loadRegistry, runtime, safeId, stateDir, write } from './paths.mjs';
 import { trustedRelease as verifyRelease } from './release-trust.mjs';
 import { alive, assertFree, closePortReader, enablePortReader, health, listeners, recoverCameraEngine, startGroup, stopGroup, verifyStable, waitHealthy } from './processes.mts';
 import { rpcServer } from './rpc.mts';
-import { allowedWebCommand, maintenanceRequest } from './supervisor-policy.mts';
+import { maintenanceRequest } from './supervisor-policy.mts';
+import { createSupervisorDispatcher } from './supervisor-dispatch.mts';
+import { backupCommands, lifecycleCommands } from './supervisor-maintenance.mts';
+import { clusterCommands } from './cluster/supervisor-commands.mts';
 import { gatewayAccess, gatewaySettings, gatewayTls } from './gateway-access.mjs';
 import { listenGateway } from './gateway.mts';
 import { gatewayHost } from './gateway-host.mjs';
 import { lanPage } from './gateway-policy.mts';
 import { operations } from './operations.mts';
 import { automaticBackups, backupPolicy, freeMiB } from './backup-policy.mjs';
-import { backupRoot, listBackups, manageBackups, recoveryCopies } from './backup-store.mts';
+import { backupRoot, manageBackups } from './backup-store.mts';
 import { requireDataSchema, requireGeneration } from './data-schema.mts';
 import { createLifecycle, startupReason } from './lifecycle.mts';
 import { dreameShortcuts } from './dreame-maintenance.mjs';
 import { recoverDirectory } from './directory-replacement.mjs';
 import { recoverRestore, restoreRecord } from './restore-journal.mjs';
-import { restoreBackup } from './restore-service.mts';
 import { processEvents } from './diagnostics.mjs';
 import { fault, faults, publicFault, recordFault } from './faults.mjs';
 import { HealthMonitor, portOwnership, recoveryDecision } from './health-monitor.mts';
@@ -30,11 +31,8 @@ import { RestoreCoordinator } from './restore-coordinator.mts';
 import { TransactionManager } from './transaction-manager.mts';
 import { event, eventJournal, events } from './events.mjs';
 import { beginTransaction, endTransaction, init, metadata, readTransaction, state, token } from './state.mts';
-import { ShadowAgent, shadowConfiguration } from './cluster/agent.mts';
-import { inspectLightingPower, observationAddress, observeDevice } from './cluster/device-observation.mts';
-import { isUuid } from './cluster/control-plane.mts';
+import { ShadowAgent } from './cluster/agent.mts';
 import { LightingPilot } from './cluster/lighting-pilot.mts';
-import { previewWindow, schedulePreview } from './cluster/schedule-preview.mts';
 
 const registry = await loadRegistry();
 enablePortReader();
@@ -111,7 +109,8 @@ async function reportFailure(error, action, component, id) {
   try { await recordFault(record); }
   catch {
     await event('system', 'diagnostics', 'faultJournalUnavailable').catch(() => {});
-    result.error = (error.expose ? error.message + ' ' : 'Operation failed. ') + 'The diagnostics journal is unavailable.';
+    result.error = (error?.expose === true ? error.message + ' ' : 'Operation failed. ') + 'The diagnostics journal is unavailable.';
+    result.errorCode = 'diagnosticsUnavailable';
     delete result.errorId;
   }
   return result;
@@ -372,13 +371,6 @@ async function scheduleBackup() {
   } finally { automaticRunning = false; }
 }
 
-async function restore(id, backupId, portable = false, disaster = false, transfer = false) {
-  if (!safeId(backupId)) throw rejected('Invalid backup ID');
-  if (id !== 'all') validate(id);
-  return runMaintenance(id === 'all' ? ids : [id], 'restore', () => manageBackups(backups =>
-    restoreBackup(registry, backups, { id, backupId, portable, disaster, transfer }, lifecycle, restoreState)));
-}
-
 async function clusterComponent(id, capability, version = 1, expectedBuildId) {
   const active = (await state(id))?.active;
   if (!active) throw rejected('The device component is not installed.');
@@ -408,223 +400,106 @@ async function lightingPilotRuntime() {
   return { buildId: active.buildId, executable: () => clusterComponent('lighting', 'clusterPowerWorker', 4, active.buildId) };
 }
 
-async function dispatch(command, args, mode) {
-  const [id, value, third, fourth] = args;
-  if (mode === 'web' && !allowedWebCommand(command, id)) throw rejected('Forbidden');
-  if (await platformIsTrial() && !['ping', 'status', 'support', 'lan-status', 'shutdown'].includes(command)) {
-    throw rejected('Platform activation is being verified');
+async function ensureEnrollmentReady() {
+  if (maintenance?.pending() || restoreState.report.status !== 'clear' || lightingPreparation.held || await exists(join(install, 'platform.transaction'))) {
+    throw rejected('Finish existing HomeHub maintenance before joining in shadow mode.');
   }
-  if (agent.shadow && (['restore','restore-portable','restore-disaster','transfer-apply','migrate','dreame-shortcuts','lan-account','dev-lighting-prepare'].includes(command) ||
-      (['install','update','repair','start','restart','rollback'].includes(command) && id !== 'hub'))) {
-    throw rejected('The operation is unavailable in shadow mode.');
+  for (const app of ids.filter(component => component !== 'hub')) {
+    if ((await state(app))?.desired === 'running' || groups.has(app)) {
+      throw rejected('Stop all managed hardware components before enabling shadow mode.');
+    }
   }
-  switch (command) {
-    case 'ping': return { supervisor: true };
-    case 'status': return status();
-    case 'support': return support();
-    case 'cluster-status': return { ...agent.status(), lightingPilot: lightingPilotStatus() };
-    case 'cluster-configuration': return { apiVersion: 1, data: agent.configuration() };
-    case 'cluster-shadow': {
-      if (args.length !== 4) throw rejected('Use cluster-shadow PROJECT_URL HOME_ID PUBLISHABLE_KEY COMPUTER_NAME.');
-      let settings;
-      try { settings = shadowConfiguration(id, value, third, fourth); }
-      catch { throw rejected('Invalid shadow project, home, publishable key or computer name.'); }
-      if (agent.shadow) throw rejected('This installation is already in shadow mode.');
-      return runMaintenance(ids, 'cluster-shadow', async () => {
-        if (maintenance?.pending() || restoreState.report.status !== 'clear' || lightingPreparation.held || await exists(join(install, 'platform.transaction'))) {
-          throw rejected('Finish existing HomeHub maintenance before joining in shadow mode.');
-        }
-        for (const app of ids.filter(component => component !== 'hub')) {
-          if ((await state(app))?.desired === 'running' || groups.has(app)) {
-            throw rejected('Stop all managed hardware components before enabling shadow mode.');
-          }
-        }
-        const rows = await listeners().catch(() => null);
-        const hardwarePorts = Object.entries(registry.ports).filter(([component]) => component !== 'hub').map(([, port]) => port);
-        if (!rows || rows.some(row => hardwarePorts.includes(row.port))) {
-          throw rejected('Hardware ports are in use or their ownership could not be verified.');
-        }
-        await agent.configure(settings);
-        lan.shutdown();
-        return agent.status();
-      });
-    }
-    case 'cluster-pair':
-      if (args.length !== 2 || !agent.shadow) throw rejected('Enable shadow mode before signing in a node.');
-      try { return await agent.pair(id, value); }
-      catch { throw rejected('Pairing failed. Check the assigned node account, project and home, or try again after synchronization.'); }
-    case 'cluster-sign-out':
-      if (args.length || !agent.shadow) throw rejected('Shadow mode is required.');
-      return runMaintenance(['lighting'], command, async () => {
-        await agent.signOut();
-        return agent.status();
-      });
-    case 'cluster-lighting-pilot': {
-      if (!agent.shadow || !(id === 'disable' && args.length === 1 || id === 'enable' && args.length === 3 && isUuid(value))) {
-        throw rejected('Use cluster-lighting-pilot enable CATALOG_DEVICE_ID PRIVATE_IPV4 or cluster-lighting-pilot disable.');
-      }
-      return runMaintenance(['lighting'], command, async () => {
-        if (id === 'disable') await lightingPilot.disable();
-        else {
-          try { await lightingPilot.enable(value, observationAddress(third)); }
-          catch { throw rejected('Lighting pilot readiness failed. Check sync, owner approval, the sealed component and the verified LAN device.'); }
-        }
-        return lightingPilot.status();
-      });
-    }
-    case 'cluster-observe':
-    case 'cluster-power-preflight': {
-      const powerPreflight = command === 'cluster-power-preflight';
-      if (args.length !== 3 || !(powerPreflight ? ['lighting'] : ['climate','lighting']).includes(id) || !isUuid(value)) {
-        throw rejected(powerPreflight ? 'Use cluster-power-preflight lighting CATALOG_DEVICE_ID PRIVATE_IPV4.' :
-          'Use cluster-observe climate|lighting CATALOG_DEVICE_ID PRIVATE_IPV4.');
-      }
-      let address;
-      try { address = observationAddress(third); }
-      catch { throw rejected('Select a private IPv4 address.'); }
-      return runMaintenance([id], command, async () => {
-        const binding = agent.shadowDevice(id, value);
-        if (!binding) throw rejected('Synchronize an approved shadow installation before observing a catalog device.');
-        const pilotRead = powerPreflight ? lightingPilot.inspect(value, address) : null;
-        const executable = pilotRead ? null : await clusterComponent(id, powerPreflight ? 'clusterPowerPreflight' : 'clusterObservation');
-        const observation = powerPreflight ? { mainPower: await (pilotRead ?? inspectLightingPower(executable, binding.vendorRef, address)) }
-          : { capabilities: await observeDevice(executable, binding.vendorRef, address) };
-        if (agent.shadowDevice(id, value)?.revision !== binding.revision) throw rejected('The catalog changed during observation.');
-        return { deviceId: value, vendorRef: binding.vendorRef, catalogRevision: binding.revision,
-          observedAt: new Date().toISOString(), ...observation, writeReady: false };
-      });
-    }
-    case 'cluster-plan': {
-      if (![1, 3].includes(args.length) || !['climate','lighting'].includes(id)) {
-        throw rejected('Use cluster-plan climate|lighting [AFTER_UTC THROUGH_UTC].');
-      }
-      let window;
-      try { window = previewWindow(value, third); }
-      catch (error) { throw rejected(error.message); }
-      return runMaintenance([id], 'cluster-plan', async () => {
-        const input = agent.planInput(id);
-        if (!input) throw rejected('Synchronize an approved shadow installation before previewing schedules.');
-        const executable = await clusterComponent(id, 'clusterSchedulePreview');
-        let result;
-        try { result = await schedulePreview(executable, { ...input, ...window }); }
-        catch (error) { throw rejected(error.message); }
-        const current = agent.planInput(id);
-        if (!current || current.catalog.cursor !== input.catalog.cursor || current.definitions.cursor !== input.definitions.cursor) {
-          throw rejected('The shared configuration changed during the preview. Run it again.');
-        }
-        return result;
-      });
-    }
-    case 'lan-status': return lan.status();
-    case 'lan-account':
-      if (!lanAccess) throw rejected('LAN account storage is unavailable');
-      try { return await lanAccess.update(id, value, third, fourth); }
-      catch (error) {
-        throw rejected(/^(Use lan-account|Invalid LAN role|LAN account not found)/.test(error.message) ?
-          error.message : 'LAN account operation failed');
-      }
-    case 'events': return events();
-    case 'operations':
-      if (!maintenance) throw rejected('Maintenance operations journal is unavailable');
-      if (id && !safeId(id)) throw rejected('Invalid operation ID');
-      return maintenance.get(id);
-    case 'dev-lighting-status':
-      if (args.length) throw rejected('Use dev-lighting-status without arguments.');
-      return lightingPreparation.report;
-    case 'dev-lighting-prepare':
-    case 'dev-lighting-release': {
-      if (id !== 'lighting' || !safeId(value) || args.length !== 2) {
-        throw rejected('Use a Lighting component and a valid preparation ID.');
-      }
-      validate(id);
-      return runMaintenance([id], command, async () => {
-        if (command === 'dev-lighting-prepare') {
-          if (maintenance?.pending() || restoreState.active || await exists(join(install, 'platform.transaction'))) {
-            throw rejected('Platform or component maintenance is in progress.');
-          }
-          const result = await lightingPreparation.prepare(value);
-          await event(id, 'dev-lighting-prepare', 'quiesced').catch(() => {});
-          return result;
-        }
-        const result = await lightingPreparation.release(value);
-        healthState.clearFailure(id);
-        await event(id, 'dev-lighting-release', 'released').catch(() => {});
-        return result;
-      });
-    }
-    case 'queue-operation':
-    case 'queue-operation-keyed':
-    case 'queue-operation-clock': {
-      if (!maintenance || coordinator.closing) throw rejected('Maintenance operations are unavailable');
-      const request = maintenanceRequest(args, command !== 'queue-operation');
-      if (agent.shadow && !['backup','stop'].includes(request.action)) throw rejected('The operation is unavailable in shadow mode.');
-      if (request.args[0] !== 'all') validate(request.args[0]);
-      if (lightingPreparation.held && ['all', 'lighting'].includes(request.args[0])) {
-        throw rejected('Release the Lighting DEV preparation before maintenance.');
-      }
-      return maintenance.enqueue(request.action, request.args, request.requestId);
-    }
-    case 'backups': return listBackups();
-    case 'recovery-copies': return recoveryCopies();
-    case 'restore-recovery':
-      if (!args.length && restoreState.report.status !== 'clear') await restoreState.check();
-      return restoreState.report;
-    case 'dreame-shortcuts': return dreameShortcuts(id, runMaintenance, lifecycle.transition);
-    case 'shutdown':
-      if (lightingPreparation.held) throw rejected('Release the Lighting DEV preparation before shutting down Platform.');
-      if (maintenance?.pending() || restoreState.active) throw rejected('Component is busy');
-      coordinator.beginShutdown();
-      try {
-        await lightingPilot.close();
-        await coordinator.waitForIdle();
-      }
-      catch (error) { coordinator.cancelShutdown(); throw error; }
-      lan.shutdown();
-      await agent.close();
-      await Promise.allSettled(ids.map(stop));
-      closePortReader();
-      const eventsPending = await eventJournal.drain();
-      if (eventsPending) process.stderr.write(`HomeHub shutdown: ${eventsPending} events could not be saved.\n`);
-      setTimeout(() => process.exit(0), 120);
-      return { supervisor: false, ...(eventsPending && { eventsPending }) };
-    case 'backup':
-    case 'backup-portable':
-      if (id !== 'all') validate(id);
-      {
-        const targets = id === 'all' ? ids : [id];
-        return runMaintenance(targets, 'backup', () => manageBackups(backups => backups.create(registry, targets, command === 'backup-portable')));
-      }
-    case 'transfer-create': {
-      if (args.length !== 1 || (id !== 'all' && !transferComponents.includes(id))) throw rejected('Use transfer-create all or a supported device component.');
-      const targets = id === 'all' ? ids.filter(name => transferComponents.includes(name)) : [id];
-      return runMaintenance(targets, 'backup', () => manageBackups(backups => backups.create(registry, targets, false, false, true)));
-    }
-    case 'transfer-apply':
-      if (args.length !== 3 || third !== 'replace' || (id !== 'all' && !transferComponents.includes(id))) {
-        throw rejected('Use transfer-apply COMPONENT BACKUP_ID replace. This replaces the selected device data and leaves the component stopped.');
-      }
-      return restore(id, value, false, false, true);
-    case 'restore': return restore(id, value);
-    case 'restore-portable': return restore(id, value, true);
-    case 'restore-disaster':
-      if (third !== 'preserve-original' || (fourth !== undefined && fourth !== 'portable')) {
-        throw rejected('Use restore-disaster COMPONENT BACKUP_ID preserve-original [portable].');
-      }
-      return restore(id, value, fourth === 'portable', true);
-    default: validate(id);
-  }
-  switch (command) {
-    case 'install':
-    case 'update': return lifecycle.update(id, resolve(value), command === 'update');
-    case 'repair': return lifecycle.repair(id, resolve(value));
-    case 'start':
-    case 'stop':
-    case 'restart': return lifecycle.change(id, command);
-    case 'rollback': return lifecycle.rollback(id, mode === 'operator' ? value : undefined);
-    case 'migrate': return lifecycle.migrate(id, resolve(value), third, fourth);
-    default: throw rejected('Unknown operation');
+  const rows = await listeners().catch(() => null);
+  const hardwarePorts = Object.entries(registry.ports).filter(([component]) => component !== 'hub').map(([, port]) => port);
+  if (!rows || rows.some(row => hardwarePorts.includes(row.port))) {
+    throw rejected('Hardware ports are in use or their ownership could not be verified.');
   }
 }
+
+async function lanAccount(args) {
+  if (!lanAccess) throw rejected('LAN account storage is unavailable');
+  try { return await lanAccess.update(...args); }
+  catch (error) {
+    throw rejected(/^(Use lan-account|Invalid LAN role|LAN account not found)/.test(error.message) ?
+      error.message : 'LAN account operation failed');
+  }
+}
+
+function getOperations([id]) {
+  if (!maintenance) throw rejected('Maintenance operations journal is unavailable');
+  if (id && !safeId(id)) throw rejected('Invalid operation ID');
+  return maintenance.get(id);
+}
+
+function enqueueOperation(args, keyed) {
+  if (!maintenance || coordinator.closing) throw rejected('Maintenance operations are unavailable');
+  const request = maintenanceRequest(args, keyed);
+  if (agent.shadow && !['backup','stop'].includes(request.action)) throw rejected('The operation is unavailable in shadow mode.');
+  if (request.args[0] !== 'all') validate(request.args[0]);
+  if (lightingPreparation.held && ['all', 'lighting'].includes(request.args[0])) {
+    throw rejected('Release the Lighting DEV preparation before maintenance.');
+  }
+  return maintenance.enqueue(request.action, request.args, request.requestId);
+}
+
+function changeLightingPreparation(command, [id, value]) {
+  if (id !== 'lighting' || !safeId(value)) throw rejected('Use a Lighting component and a valid preparation ID.');
+  validate(id);
+  return runMaintenance([id], command, async () => {
+    if (command === 'dev-lighting-prepare') {
+      if (maintenance?.pending() || restoreState.active || await exists(join(install, 'platform.transaction'))) {
+        throw rejected('Platform or component maintenance is in progress.');
+      }
+      const result = await lightingPreparation.prepare(value);
+      await event(id, 'dev-lighting-prepare', 'quiesced').catch(() => {});
+      return result;
+    }
+    const result = await lightingPreparation.release(value);
+    healthState.clearFailure(id);
+    await event(id, 'dev-lighting-release', 'released').catch(() => {});
+    return result;
+  });
+}
+
+async function shutdown() {
+  if (lightingPreparation.held) throw rejected('Release the Lighting DEV preparation before shutting down Platform.');
+  if (maintenance?.pending() || restoreState.active) throw rejected('Component is busy');
+  coordinator.beginShutdown();
+  try {
+    await lightingPilot.close();
+    await coordinator.waitForIdle();
+  }
+  catch (error) { coordinator.cancelShutdown(); throw error; }
+  lan.shutdown();
+  await agent.close();
+  await Promise.allSettled(ids.map(stop));
+  closePortReader();
+  const eventsPending = await eventJournal.drain();
+  if (eventsPending) process.stderr.write(`HomeHub shutdown: ${eventsPending} events could not be saved.\n`);
+  setTimeout(() => process.exit(0), 120);
+  return { supervisor: false, ...(eventsPending && { eventsPending }) };
+}
+
+const dispatch = createSupervisorDispatcher({
+  ping: () => ({ supervisor: true }),
+  status,
+  support,
+  events: () => events(),
+  ...clusterCommands({ agent, pilot: lightingPilot, pilotStatus: lightingPilotStatus, ids, runMaintenance,
+    ensureEnrollmentReady, shutdownGateway: () => lan.shutdown(), executable: clusterComponent }),
+  'lan-status': () => lan.status(),
+  'lan-account': lanAccount,
+  operations: getOperations,
+  'queue-operation': args => enqueueOperation(args, false),
+  'queue-operation-keyed': args => enqueueOperation(args, true),
+  'queue-operation-clock': args => enqueueOperation(args, true),
+  'dreame-shortcuts': ([id]) => dreameShortcuts(id, runMaintenance, lifecycle.transition),
+  'dev-lighting-status': () => lightingPreparation.report,
+  'dev-lighting-prepare': args => changeLightingPreparation('dev-lighting-prepare', args),
+  'dev-lighting-release': args => changeLightingPreparation('dev-lighting-release', args),
+  ...backupCommands({ registry, runMaintenance, lifecycle, recovery: restoreState }),
+  ...lifecycleCommands(registry, lifecycle, shutdown),
+}, async () => ({ trial: await platformIsTrial(), shadow: agent.shadow }));
 
 async function checkMaintenanceJournal() {
   if (maintenance) return maintenance.flush();

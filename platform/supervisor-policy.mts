@@ -1,26 +1,116 @@
 import { stateId } from './component-state.mts';
 import { rejected } from './operation-coordinator.mts';
 import { isComponentId } from './runtime-contract.mts';
+import type { Access } from './rpc.mts';
 
 const actions = ['start', 'stop', 'restart', 'backup', 'rollback', 'restore'] as const;
-const queueCommands = ['queue-operation', 'queue-operation-keyed', 'queue-operation-clock'];
-const queries = ['status', 'events', 'backups', 'operations', 'support', 'cluster-configuration', ...queueCommands];
+type Action = typeof actions[number];
+type Group = 'query' | 'cluster' | 'gateway' | 'maintenance' | 'lifecycle' | 'backup' | 'dev';
+type Policy = {
+  group: Group;
+  arity: readonly number[];
+  web?: 'allowed' | 'action';
+  trial?: true;
+  shadow?: 'deny' | 'hub';
+};
 
-function webAction(value: unknown): value is typeof actions[number] {
+// One explicit, deny-by-default command inventory. Operator permissions do not
+// imply web permissions; component registration does not grant new commands.
+// The wire envelope remains v1 ({command,args}); semantic validation stays
+// with the owning service where it depends on device or persisted state.
+export const commandPolicies = {
+  ping: { group: 'query', arity: [0], trial: true },
+  status: { group: 'query', arity: [0], web: 'allowed', trial: true },
+  support: { group: 'query', arity: [0], web: 'allowed', trial: true },
+  events: { group: 'query', arity: [0], web: 'allowed' },
+  'cluster-status': { group: 'cluster', arity: [0] },
+  'cluster-configuration': { group: 'cluster', arity: [0], web: 'allowed' },
+  'cluster-shadow': { group: 'cluster', arity: [4] },
+  'cluster-pair': { group: 'cluster', arity: [2] },
+  'cluster-sign-out': { group: 'cluster', arity: [0] },
+  'cluster-lighting-pilot': { group: 'cluster', arity: [1, 3] },
+  'cluster-observe': { group: 'cluster', arity: [3] },
+  'cluster-power-preflight': { group: 'cluster', arity: [3] },
+  'cluster-plan': { group: 'cluster', arity: [1, 3] },
+  'lan-status': { group: 'gateway', arity: [0], trial: true },
+  'lan-account': { group: 'gateway', arity: [1, 2, 3, 4], shadow: 'deny' },
+  operations: { group: 'maintenance', arity: [0, 1], web: 'allowed' },
+  'queue-operation': { group: 'maintenance', arity: [2, 3], web: 'allowed' },
+  'queue-operation-keyed': { group: 'maintenance', arity: [3, 4], web: 'allowed' },
+  'queue-operation-clock': { group: 'maintenance', arity: [3, 4], web: 'allowed' },
+  'dev-lighting-status': { group: 'dev', arity: [0] },
+  'dev-lighting-prepare': { group: 'dev', arity: [2], shadow: 'deny' },
+  'dev-lighting-release': { group: 'dev', arity: [2] },
+  backups: { group: 'backup', arity: [0], web: 'allowed' },
+  'recovery-copies': { group: 'backup', arity: [0] },
+  'restore-recovery': { group: 'backup', arity: [0] },
+  'dreame-shortcuts': { group: 'maintenance', arity: [0, 1], shadow: 'deny' },
+  shutdown: { group: 'lifecycle', arity: [0], trial: true },
+  backup: { group: 'backup', arity: [1], web: 'action' },
+  'backup-portable': { group: 'backup', arity: [1] },
+  'transfer-create': { group: 'backup', arity: [1] },
+  'transfer-apply': { group: 'backup', arity: [3], shadow: 'deny' },
+  restore: { group: 'backup', arity: [2], web: 'action', shadow: 'deny' },
+  'restore-portable': { group: 'backup', arity: [2], shadow: 'deny' },
+  'restore-disaster': { group: 'backup', arity: [3, 4], shadow: 'deny' },
+  install: { group: 'lifecycle', arity: [2], shadow: 'hub' },
+  update: { group: 'lifecycle', arity: [2], shadow: 'hub' },
+  repair: { group: 'lifecycle', arity: [2], shadow: 'hub' },
+  start: { group: 'lifecycle', arity: [1], web: 'action', shadow: 'hub' },
+  stop: { group: 'lifecycle', arity: [1], web: 'action' },
+  restart: { group: 'lifecycle', arity: [1], web: 'action', shadow: 'hub' },
+  rollback: { group: 'lifecycle', arity: [1, 2], web: 'action', shadow: 'hub' },
+  migrate: { group: 'lifecycle', arity: [2, 3, 4], shadow: 'deny' },
+} as const satisfies Record<string, Policy>;
+export type Command = keyof typeof commandPolicies;
+export type CommandGroup = Group;
+export type GroupCommand<G extends Group> = { [C in Command]: typeof commandPolicies[C]['group'] extends G ? C : never }[Command];
+export function isCommand(command: unknown): command is Command {
+  return typeof command === 'string' && Object.hasOwn(commandPolicies, command);
+}
+function webAction(value: unknown): value is Action {
   return actions.some(action => action === value);
 }
-function webAllowed(action: unknown, target: unknown): action is typeof actions[number] {
-  return webAction(action) && (target !== 'hub' || action === 'backup') && (target !== 'all' || action === 'backup');
+function webAllowed(action: unknown, target: unknown): action is Action {
+  return webAction(action) && (target === 'all' ? action === 'backup' :
+    isComponentId(target) && (target !== 'hub' || action === 'backup'));
 }
 export function allowedWebCommand(command: string, target: string | undefined) {
-  return queries.includes(command) || webAllowed(command, target);
+  if (!isCommand(command)) return false;
+  const policy: Policy = commandPolicies[command];
+  return policy.web === 'allowed' || (policy.web === 'action' && webAllowed(command, target));
 }
 export function maintenanceRequest(args: string[], keyed: boolean) {
   const [action, target, backupId] = args;
   const size = action === 'restore' ? 3 : 2;
   const requestId = keyed ? args[size] : undefined;
-  if (!webAllowed(action, target) || (!isComponentId(target) && target !== 'all') ||
-      (action === 'restore' && !stateId(backupId)) || args.length !== size + Number(keyed) ||
-      (keyed && !stateId(requestId))) throw rejected('Invalid maintenance operation');
+  if (!webAllowed(action, target) || (action === 'restore' && !stateId(backupId)) ||
+      args.length !== size + Number(keyed) || (keyed && !stateId(requestId))) throw rejected('Invalid maintenance operation');
   return { action, args: args.slice(1, size), requestId };
+}
+
+export function requireCommand(command: string, args: string[], mode: Access): Command {
+  if (mode === 'web' && !allowedWebCommand(command, args[0])) throw rejected('Forbidden');
+  if (!isCommand(command)) throw rejected('Unknown operation');
+  const policy: Policy = commandPolicies[command];
+  if (!policy.arity.includes(args.length) || (mode === 'web' && command === 'rollback' && args.length !== 1)) {
+    throw rejected('Invalid command arguments');
+  }
+  if (policy.web === 'action' && mode === 'web') maintenanceRequest([command, ...args], false);
+  if (command === 'lan-account') {
+    const [action] = args;
+    if (!((action === 'list' && args.length === 1) || (action === 'revoke' && args.length === 2) ||
+      (action === 'grant' && args.length === 3) || (action === 'set' && args.length === 4))) {
+      throw rejected('Use lan-account list, set NAME ROLE APPS, grant NAME APP, or revoke NAME');
+    }
+  }
+  return command;
+}
+
+export function requireCommandAvailability(command: Command, args: string[], trial: boolean, shadow: boolean) {
+  const policy: Policy = commandPolicies[command];
+  if (trial && !policy.trial) throw rejected('Platform activation is being verified');
+  if (shadow && (policy.shadow === 'deny' || (policy.shadow === 'hub' && args[0] !== 'hub'))) {
+    throw rejected('The operation is unavailable in shadow mode.');
+  }
 }

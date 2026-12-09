@@ -126,6 +126,14 @@ jobs:
         run: |
           set -o pipefail
           node --experimental-strip-types --test scripts/dev/fixtures.test.mjs | tee -a "$RUNNER_TEMP/homehub-streams.log"
+      - name: Supervisor RPC and command dispatch contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LOCALAPPDATA="$RUNNER_TEMP/homehub-rpc-local"
+          export HOMEHUB_INSTALL="$RUNNER_TEMP/homehub-rpc-install"
+          export HOMEHUB_DATA="$RUNNER_TEMP/homehub-rpc-data"
+          node --experimental-strip-types --test tests/supervisor-{rpc,dispatch}.test.mjs | tee -a "$RUNNER_TEMP/homehub-streams.log"
       - name: Python dependency lock generator contracts
         if: matrix.node == '24.22.3'
         shell: bash

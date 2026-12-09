@@ -27,6 +27,8 @@ export function operationFailure(issue: unknown) {
     accessDenied: 'לא ניתן לגשת לקובץ הנדרש.', fileMissing: 'קובץ נדרש חסר.',
     resourceBusy: 'משאב נדרש נמצא בשימוש.', diskFull: 'אין מספיק מקום פנוי.',
     databaseFailed: 'מסד הנתונים לא השלים את הפעולה.', ioFailed: 'אירעה שגיאה בגישה לאחסון.',
+    responseUnavailable: 'תשובת הפעולה אינה זמינה. ייתכן שהפעולה בוצעה; בדקו את מצבה לפני ניסיון נוסף.',
+    diagnosticsUnavailable: 'לא ניתן לקבל את פרטי התקלה. בדקו את מצב הפעולה לפני ניסיון נוסף.',
   };
   const message = typeof errorCode === 'string' && Object.hasOwn(messages, errorCode)
     ? messages[errorCode]! : 'הפעולה נכשלה. אפשר לבדוק את יומן הפעולות.';
