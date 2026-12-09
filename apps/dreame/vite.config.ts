@@ -5,6 +5,7 @@ import { presentationAssets } from '../../shared/ui/vite-presentation.mjs';
 
 export default defineConfig({
   root: 'apps/web',
+  base: './', // Keep generated JS, CSS and font URLs inside the gateway mount as well as standalone.
   resolve: { dedupe: ['react', 'react-dom'] },
   build: { outDir: '../../dist', emptyOutDir: true },
   server: {

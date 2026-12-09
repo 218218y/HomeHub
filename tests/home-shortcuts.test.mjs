@@ -146,3 +146,36 @@ test('packing spans include minimum spacing and track actual growth and shrinkag
   }
   assert.ok(shortcutRows(350)>shortcutRows(180));
 });
+
+
+test('gateway shortcut preferences are isolated by application on a single HTTPS port', () => {
+  browser();
+  const store = new Map();
+  globalThis.localStorage = { getItem: key => store.get(key), setItem: (key, value) => store.set(key, value) };
+  Object.assign(location, { protocol: 'https:', hostname: 'lan.example.test', port: '38739', origin: 'https://lan.example.test:38739', pathname: '/apps/climate/' });
+  const foreign = {};
+  Object.defineProperty(foreign, 'location', { get() { throw new Error('cross origin'); } });
+  window.parent = foreign;
+  assert.equal(localShortcutSettings(), true);
+  assert.equal(setShortcut(location.port, 'ac-1', true), true);
+  assert.deepEqual(readShortcuts(), ['ac-1']);
+  assert.equal(setShortcut('dreame', 'robot-1', true), false);
+  location.pathname = '/apps/dreame/';
+  assert.deepEqual(readShortcuts(), []);
+  assert.equal(setShortcut(location.port, 'robot-1', true), true);
+  location.search = '?homeShortcut=robot-1&shortcutParent=' + encodeURIComponent(location.origin);
+  assert.equal(shortcutMode(), undefined);
+  window.parent = { location: { origin: location.origin, pathname: '/' } };
+  assert.equal(shortcutMode(), 'robot-1');
+  assert.equal(localShortcutSettings(), false);
+  assert.equal(shortcutParentOrigin(location.origin), location.origin);
+  window.parent.location.pathname = '/apps/climate/';
+  assert.equal(shortcutMode(), undefined);
+  location.pathname = '/';
+  assert.deepEqual(readShortcuts('climate'), ['ac-1']);
+  assert.deepEqual(readShortcuts('dreame'), ['robot-1']);
+  assert.equal(setShortcut('climate', 'ac-1', false), true);
+  assert.deepEqual(readShortcuts('climate'), []);
+  assert.deepEqual(readShortcuts('dreame'), ['robot-1']);
+  delete globalThis.localStorage;
+});

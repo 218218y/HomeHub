@@ -15,8 +15,9 @@ function readPorts(): Record<string, number> {
   }
   return result;
 }
+const gatewayHome = () => document.documentElement.dataset.presentation === 'portal';
 const entries = () => Object.entries(readPorts()).flatMap(([app, port]) =>
-  readShortcuts(port).map(id => ({ app, port, id })));
+  readShortcuts(gatewayHome() ? app : port).map(id => ({ app, port, id })));
 type Entry = ShortcutEntry;
 function storedOrder() {
   try { return readShortcutOrder(window.localStorage); } catch { return undefined; }
@@ -76,7 +77,7 @@ function floatingPreview(card: HTMLElement) {
   return { preview, bounds, targetIndicator };
 }
 
-export function HomeDevices({ statuses }: { statuses?: readonly AppStatus[] }) {
+export function HomeDevices({ statuses }: { statuses?: readonly (Pick<AppStatus, 'id' | 'status' | 'port'> & { available?: boolean; url?: string })[] }) {
   const [items, setItems] = useState(() => currentItems());
   const [error, setError] = useState('');
   const sortable = items.length > 1;
@@ -143,7 +144,7 @@ export function HomeDevices({ statuses }: { statuses?: readonly AppStatus[] }) {
     }
   }
   function remove(item: Entry) {
-    if (!setShortcut(item.port, item.id, false)) {
+    if (!setShortcut(gatewayHome() ? item.app : item.port, item.id, false)) {
       setError('לא ניתן להסיר את הקיצור. בדקו את הגדרות האחסון.');
       return;
     }
@@ -158,17 +159,19 @@ export function HomeDevices({ statuses }: { statuses?: readonly AppStatus[] }) {
       const app = apps[item.app];
       if (!app) return null;
       const key = shortcutKey(item);
-      const url = new URL(app.page, `http://127.0.0.1:${item.port}`);
+      const gateway = gatewayHome();
+      const path = gateway ? '/apps/' + item.app + app.page : app.page;
+      const url = new URL(path, gateway ? location.origin : `http://127.0.0.1:${item.port}`);
       url.searchParams.set('homeShortcut', item.id);
       url.searchParams.set('shortcutParent', location.origin);
       const status = statuses?.find(row => row.id === item.app);
-      const available = status && ['ready', 'degraded'].includes(status.status) && status.port === item.port;
+      const available = status && ['ready', 'degraded'].includes(status.status) && status.port === item.port && (!gateway || status.available === true);
       return <ShortcutTile item={item} label={app.label} key={key}>
         <header title={sortable ? 'לחיצה ארוכה וגרירה לסידור' : undefined}><span role={sortable ? 'group' : undefined} tabIndex={sortable ? 0 : undefined}
           aria-keyshortcuts={sortable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
           aria-label={sortable ? app.label + ' · לסידור באמצעות המקלדת: Alt וחץ למעלה או למטה' : undefined}
           onKeyDown={event => keyboardOrder(event, key)}>{app.label}</span><div>
-          <a href={item.app === 'camera' ? app.page : '/apps/' + item.app} aria-label={'פתיחת ' + app.label} title="פתיחת האפליקציה"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5H19V16M19 5 5 19"/></svg></a>
+          <a href={gateway ? (status?.available ? path : undefined) : item.app === 'camera' ? app.page : '/apps/' + item.app} aria-label={'פתיחת ' + app.label} title="פתיחת האפליקציה"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5H19V16M19 5 5 19"/></svg></a>
           <button type="button" onClick={() => remove(item)} aria-label={'הסרת קיצור של ' + app.label} title="הסרת הקיצור בלבד"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div></header>
         {available ? <DeviceFrame url={url} item={item} label={app.label} /> :
           <p className="home-shortcut-unavailable" role="status">{status ? labels[status.status] : 'בודק זמינות השירות…'}</p>}

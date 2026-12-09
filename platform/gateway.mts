@@ -30,10 +30,17 @@ interface Resources {
   status(ids: readonly LanApp[]): unknown;
 }
 
-const portalPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const portalPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const errors = { 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 413: 'Payload Too Large',
   429: 'Too Many Requests', 502: 'Bad Gateway', 503: 'Service Unavailable' };
 const assets = new Map<string, [string, string]>([['/', ['text/html', page]], ['/portal.css', ['text/css', style]], ['/portal.js', ['text/javascript', script]]]);
+const dashboardAssets = new Map<string, [string, string, string?]>([
+  ['/assets/gateway-home.js', ['gateway-home.js', 'text/javascript']],
+  ['/assets/base.css', ['gateway-base.css', 'text/css', '../shared/ui/base.css']],
+  ['/assets/style.css', ['gateway-style.css', 'text/css', '../hub/frontend/style.css']],
+  ['/assets/icons.svg', ['gateway-icons.svg', 'image/svg+xml', '../shared/ui/icons.svg']],
+  ['/assets/presentation.css', ['gateway-presentation.css', 'text/css', '../shared/ui/presentation.css']],
+]);
 const safe = (method: IncomingMessage['method']) => method === 'GET' || method === 'HEAD';
 
 type FailureCode = keyof typeof errors;
@@ -126,6 +133,18 @@ export async function listenGateway(settings: Settings, directory: string, acces
         return res.end(req.method === 'HEAD' ? undefined : installAsset.body);
       }
       const session = access.current(req);
+      const dashboard = dashboardAssets.get(url.pathname);
+      if (safe(req.method) && dashboard) {
+        const [name, type, source] = dashboard;
+        if (name === 'gateway-home.js' && !session) return fail(401);
+        const body = await readFile(new URL('./' + name, import.meta.url)).catch(error => {
+          if (error.code !== 'ENOENT' || !source) throw error;
+          return readFile(new URL(source, import.meta.url));
+        }).catch(() => null);
+        if (!body) return fail(503);
+        res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Content-Length': body.length });
+        return res.end(req.method === 'HEAD' ? undefined : body);
+      }
       if (req.method === 'POST' && url.pathname === '/session' && req.headers['x-homehub-lan'] === 'portal') {
         const peer = req.socket.remoteAddress;
         const now = Date.now();

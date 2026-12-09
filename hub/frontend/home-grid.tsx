@@ -7,13 +7,16 @@ const components: Record<string, HomeApp> = registry.apps;
 const cards = Object.entries(components).flatMap(([id, app]) => app.home ?
   [{ id, label: app.label, path: id === 'camera' ? app.page : '/apps/' + id, ...app.home }] : []);
 
-export function HomeCardGrid({ status, fallback = 'בודק מצב…', stale = false, cameraTheme }: {
-  status?: ReadonlyMap<string, string | undefined>; fallback?: string; stale?: boolean; cameraTheme?: 'light' | 'dark';
+export function HomeCardGrid({ status, fallback = 'בודק מצב…', stale = false, cameraTheme, gateway }: {
+  status?: ReadonlyMap<string, string | undefined>; fallback?: string; stale?: boolean; cameraTheme?: 'light' | 'dark'; gateway?: ReadonlyMap<string, { url: string; available: boolean }>;
 }) {
-  return cards.map(card => {
+  return cards.filter(card => !gateway || gateway.has(card.id)).map(card => {
+    const target = gateway?.get(card.id);
+    const path = target ? target.url : card.path;
+    const href = target && !target.available ? undefined : card.id === 'camera' && cameraTheme ? path + '#homehub-theme=' + cameraTheme : path;
     const state = status?.get(card.id);
     return (
-      <a key={card.id} href={card.id === 'camera' && cameraTheme ? card.path + '#homehub-theme=' + cameraTheme : card.path}
+      <a key={card.id} href={href} aria-disabled={target && !target.available ? true : undefined}
         data-app={card.id} data-state={state} data-stale={stale || undefined} className={'app-card' + (card.art ? ' app-' + card.art : '')}>
         <div className="app-visual" aria-hidden="true">
           {card.art && <div className="app-art">
@@ -29,7 +32,7 @@ export function HomeCardGrid({ status, fallback = 'בודק מצב…', stale = 
           <div className="app-copy">
             <h2 dir={card.ltr ? 'ltr' : undefined}>{card.label}</h2>
             <p>{card.summary}</p>
-            <span className="home-status"><span className="app-status-label">{(state && labels[state]) || (status ? 'מצב לא ידוע' : fallback)}</span>
+            <span className="home-status"><span className="app-status-label">{target && !target.available && state === 'ready' ? 'נדרש עדכון רכיב' : (state && labels[state]) || (status ? 'מצב לא ידוע' : fallback)}</span>
               {stale && <small>מצב אחרון</small>}</span>
           </div>
           <span className="app-arrow"><Icon name={card.id === 'camera' ? 'arrow' : 'external'} /></span>

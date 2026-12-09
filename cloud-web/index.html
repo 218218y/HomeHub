@@ -13,7 +13,7 @@
   <script src="/site.js" type="module"></script>
 </head>
 <body>
-  <header><h1><img src="/favicon.svg" width="36" height="36" alt="">HomeHub</h1><div class="actions"><button id="connect" disabled>התחברות לבית</button><a id="direct" hidden target="_blank" rel="noopener" referrerpolicy="origin">פתיחת שער מקומי (אבחון)</a></div></header>
+  <header id="connection-header"><h1><img src="/favicon.svg" width="36" height="36" alt="">HomeHub</h1><div class="actions"><button id="connect" disabled>התחברות לבית</button><a id="direct" hidden target="_blank" rel="noopener" referrerpolicy="origin">פתיחת שער מקומי (אבחון)</a></div></header>
   <main>
     <section id="welcome" aria-labelledby="welcome-title">
       <h2 id="welcome-title">מרכז השליטה בבית</h2>
@@ -21,7 +21,7 @@
       <p id="status" role="status" aria-live="polite">טוען הגדרות…</p>
       <p>אם הדפדפן מבקש גישה לרשת המקומית, יש לאשר אותה עבור אתר זה בלבד. אין להזין מפתחות גישה בדף הקלאוד עצמו.</p>
     </section>
-    <iframe id="gateway" title="HomeHub – ממשק המכשירים המקומי" hidden referrerpolicy="origin" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads" allowfullscreen></iframe>
+    <iframe id="gateway" title="HomeHub – ממשק המכשירים המקומי" hidden referrerpolicy="origin" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"></iframe>
   </main>
 </body>
 </html>

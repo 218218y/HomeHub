@@ -46,7 +46,11 @@ foreach ($id in $targets) {
                 $compiler = Join-Path $root 'node_modules/typescript/bin/tsc'
                 & $NodeBinary $compiler --project "$root/tsconfig.platform.json"
                 if ($LASTEXITCODE) { throw 'Platform strict type check failed.' }
-                $testFiles = @("$root/tests/gateway.test.mjs", "$root/tests/maintenance.test.mjs",
+                & $NodeBinary $compiler --project "$root/hub/tsconfig.json"
+                if ($LASTEXITCODE) { throw 'Gateway dashboard type check failed.' }
+                & $NodeBinary "$root/hub/build-gateway.mjs" --check
+                if ($LASTEXITCODE) { throw 'Gateway dashboard build check failed.' }
+                $testFiles = @("$root/tests/gateway.test.mjs", "$root/tests/home-shortcuts.test.mjs", "$root/tests/maintenance.test.mjs",
                     "$root/tests/workspace-storage.test.mjs", "$root/tests/updater-source.test.mjs", "$root/tests/distribution-trust.test.mjs",
                     "$root/tests/coordinators.test.mjs", "$root/tests/lighting-preparation.test.mjs", "$root/tests/release-store.test.mjs", "$root/tests/build-evidence.test.mjs",
                     "$root/tests/registry.test.mjs", "$root/tests/cluster/agent.test.mjs", "$root/tests/cluster/catalog.test.mjs",

@@ -13,7 +13,25 @@ export function parseShortcuts(value) {
     return [...new Set(ids)];
   } catch { return []; }
 }
-export function readShortcuts(port = location.port) {
+// Gateway applications share a port and origin. Use a separate per-app storage key;
+// the loopback HTTP cookie contract remains unchanged.
+function mountedApp() {
+  if (location.protocol !== 'https:') return undefined;
+  const id = /^\/apps\/([a-z]+)\//.exec(location.pathname)?.[1];
+  return shortcutApps.includes(id) ? id : undefined;
+}
+function gatewayKey(scope) {
+  if (location.protocol !== 'https:' || !shortcutApps.includes(scope)) return undefined;
+  if (location.pathname !== '/' && mountedApp() !== scope) return undefined;
+  return 'homehub.gateway.shortcuts.v1.' + scope;
+}
+function scopeOf(port) { return port === undefined || String(port) === location.port ? mountedApp() ?? (port ?? location.port) : port; }
+export function readShortcuts(port) {
+  port = scopeOf(port);
+  const key = gatewayKey(port);
+  if (key) {
+    try { return parseShortcuts(localStorage.getItem(key)); } catch { return []; }
+  }
   if (!validPort(port)) return [];
   try {
     const prefix = cookieKey(port) + '=';
@@ -21,28 +39,41 @@ export function readShortcuts(port = location.port) {
   } catch { return []; }
 }
 export function setShortcut(port, id, selected) {
-  if (!validPort(port) || !validShortcutId(id) || typeof selected !== 'boolean' || location.hostname !== '127.0.0.1') return false;
+  port = scopeOf(port);
+  const key = gatewayKey(port);
+  if ((!key && (!validPort(port) || location.hostname !== '127.0.0.1')) || !validShortcutId(id) || typeof selected !== 'boolean') return false;
   try {
     const current = readShortcuts(port);
     const ids = selected ? [...new Set([...current, id])] : current.filter(item => item !== id);
     if (ids.length > shortcutLimit) return false;
-    document.cookie = `${cookieKey(port)}=${encodeURIComponent(JSON.stringify(ids))}; Path=/; Max-Age=34560000; SameSite=Strict`;
+    if (key) localStorage.setItem(key, encodeURIComponent(JSON.stringify(ids)));
+    else document.cookie = `${cookieKey(port)}=${encodeURIComponent(JSON.stringify(ids))}; Path=/; Max-Age=34560000; SameSite=Strict`;
     return readShortcuts(port).join('\n') === ids.join('\n');
   } catch { return false; }
 }
 export function shortcutMode() {
-  if (typeof window === 'undefined' || window.parent === window || location.hostname !== '127.0.0.1' || location.pathname.startsWith('/apps/')) return undefined;
+  if (typeof window === 'undefined' || window.parent === window) return undefined;
+  if (mountedApp()) {
+    // Only a real nested device card, not the cloud site's outer application frame.
+    try {
+      if (window.parent.location.origin !== location.origin || window.parent.location.pathname !== '/' ||
+          new URLSearchParams(location.search).get('shortcutParent') !== location.origin) return undefined;
+    } catch { return undefined; }
+  } else if (location.hostname !== '127.0.0.1' || location.pathname.startsWith('/apps/')) return undefined;
   const params = new URLSearchParams(location.search);
   const id = params.get('homeShortcut');
   return params.getAll('homeShortcut').length === 1 && validShortcutId(id) ? id : undefined;
 }
 export function localShortcutSettings() {
-  return typeof window !== 'undefined' && window.parent === window && location.hostname === '127.0.0.1' && !location.pathname.startsWith('/apps/');
+  if (typeof window === 'undefined') return false;
+  if (mountedApp()) return !shortcutMode();
+  return window.parent === window && location.hostname === '127.0.0.1' && !location.pathname.startsWith('/apps/');
 }
 
 // Presentation-only message; no device state or command data crosses origins.
 export const shortcutSizeMessage = 'homehub:shortcut-size:v1';
 export function shortcutParentOrigin(value) {
+  if (mountedApp() && value === location.origin) return value;
   if (typeof value !== 'string' || !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(value)) return undefined;
   const port = value.split(':').at(-1);
   return validPort(port) ? new URL(value).origin : undefined;

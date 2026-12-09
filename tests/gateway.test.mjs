@@ -106,7 +106,7 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   const ca = await testCertificate(directory);
   access = await gatewayAccess(directory);
   const viewer = await access.update('set', 'viewer', 'view', 'camera,switcher,climate');
-  const operator = await access.update('set', 'operator', 'control', 'switcher');
+  const operator = await access.update('set', 'operator', 'control', 'switcher,dreame');
   const calls = [];
   upstream = createServer((req, res) => {
     calls.push({ method: req.method, url: req.url, headers: req.headers });
@@ -180,6 +180,14 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   assert.equal(portal.headers['x-frame-options'], 'DENY');
   assert.match(portal.headers['content-security-policy'], /frame-ancestors 'none'/);
   assert.match(portal.body, /src="\/portal-presentation.js"/);
+  assert.match(portal.body, /class="home-page"/);
+  assert.match(portal.body, /id="home-shortcuts"/);
+  assert.match(portal.headers['content-security-policy'], /frame-src 'self'/);
+  assert.equal((await send('/assets/gateway-home.js')).status, 401);
+  for (const path of ['/assets/base.css', '/assets/style.css', '/assets/icons.svg', '/assets/presentation.css']) {
+    assert.equal((await send(path)).status, 200);
+  }
+  assert.equal((await send('/assets/manage.js')).status, 401);
   const presentation = await send('/portal-presentation.js');
   assert.equal(presentation.status, 200);
   assert.match(presentation.headers['content-type'], /^text\/javascript/);
@@ -203,6 +211,23 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   assert.equal((await send('/apps/switcher/api/devices/%252e%252e/state', { headers: withSession(session) })).status, 403);
   assert.equal((await send(app, { method: 'POST', headers: withSession(session), body: '{}' })).status, 403);
   const control = await login(operator);
+  // Selection changes the engine's active worker and persisted device. Only
+  // control accounts with Dreame access may select an existing device.
+  const selection = '/apps/dreame/api/v1/device';
+  const body = JSON.stringify({ id: 'a8ca7f58-93e9-40af-b467-995639bba9b8' });
+  const readOnly = await login(await access.update('set', 'dreame-view', 'view', 'dreame'));
+  assert.equal((await send(selection, { method: 'POST', headers: withSession(readOnly), body })).status, 403);
+  assert.equal((await send(selection, { method: 'POST', headers: { ...withSession(control), Origin: 'https://other.local' }, body })).status, 403);
+  assert.equal((await send(selection, { method: 'GET', headers: withSession(control) })).status, 403);
+  for (const path of ['/apps/dreame/api/v1/login', '/apps/dreame/api/v1/logout', '/apps/dreame/api/v1/device/extra']) {
+    assert.equal((await send(path, { method: 'POST', headers: withSession(control), body })).status, 403);
+  }
+  assert.equal((await send(selection, { method: 'POST', headers: { ...withSession(control), 'X-Dreame-CSRF': 'csrf-proof' }, body })).status, 200);
+  assert.equal(calls.at(-1).url, '/api/v1/device');
+  assert.equal(calls.at(-1).method, 'POST');
+  assert.equal(calls.at(-1).headers['x-dreame-csrf'], 'csrf-proof');
+  assert.equal((await send('/apps/dreame/assets/heebo-hebrew-wght-normal-BPH8bhzJ.woff2', { headers: withSession(control) })).status, 200);
+  calls.length = 0;
   assert.equal((await send(app, { method: 'POST', headers: { ...withSession(control), Origin: 'https://other.local' }, body: '{}' })).status, 403);
   assert.equal(calls.length, 0);
   upstreamAvailable = false;
@@ -326,7 +351,7 @@ test('Cloud client accepts readiness only from its active gateway frame and hand
   const code = await fs.readFile(new URL('../cloud-web/site.js', import.meta.url), 'utf8');
   const origin = 'https://homehub.example.test';
   const gateway = 'https://lan.example.test:38739';
-  const elements = Object.fromEntries(['connect','gateway','direct','welcome','status'].map(id => [id, {
+  const elements = Object.fromEntries(['connect','gateway','direct','welcome','status','connection-header'].map(id => [id, {
     hidden: false, disabled: true, contentWindow: {},
     setAttribute(name,value) { this[name] = value; }, removeAttribute(name) { delete this[name]; },
     addEventListener(name,fn) { this[name] = fn; },
@@ -339,19 +364,23 @@ test('Cloud client accepts readiness only from its active gateway frame and hand
     setTimeout: fn => { pending = fn; return 1; }, clearTimeout: () => { pending = undefined; },
   });
   assert.equal(connect.disabled,false);
-  connect.click();
   assert.equal(frame.src,gateway+'/');
+  assert.equal(frame.hidden,true);
   const ready = {origin:gateway,source:frame.contentWindow,data:{type:'homehub:gateway-ready',version:1}};
   window.message({...ready,origin:'https://evil.example.test'});
   window.message({...ready,source:{}});
   window.message({...ready,data:{...ready.data,version:2}});
   assert.equal(welcome.hidden,false);
+  assert.equal(elements['connection-header'].hidden,false);
   window.message(ready);
   assert.equal(welcome.hidden,true);
+  assert.equal(elements['connection-header'].hidden,true);
+  assert.equal(frame.hidden,false);
   assert.equal(pending,undefined);
   connect.click();
   assert.equal(frame.src,undefined);
   assert.equal(welcome.hidden,false);
+  assert.equal(elements['connection-header'].hidden,false);
   window.message(ready);
   assert.equal(welcome.hidden,false);
   connect.click();
@@ -527,7 +556,9 @@ test('Cloud build keeps apps in a sandboxed frame and delegates only the configu
   const html = await fs.readFile(join(output,'index.html'),'utf8');
   const sandbox = /sandbox="([^"]+)"/.exec(html)[1].split(' ');
   assert.deepEqual(sandbox,['allow-scripts','allow-same-origin','allow-forms','allow-downloads']);
-  assert.match(html,/allowfullscreen/);
+  assert.doesNotMatch(html,/allowfullscreen/);
+  assert.match(html,/id="connection-header"/);
+  assert.match(await fs.readFile(join(output,'site.css'),'utf8'),/iframe\{position:fixed;inset:0;.*height:100dvh/);
   const headers = await fs.readFile(join(output,'_headers'),'utf8');
   assert.match(headers,/loopback-network=\(self "https:\/\/lan\.example\.test:38739"\)/);
   const cameraPage = '<a href="/">Home</a><a href="/cameras/recordings/">Recordings</a><script src="/assets/cameras.js"></script><use href="/assets/icons.svg#play"></use>';

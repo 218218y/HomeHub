@@ -89,10 +89,16 @@ export function forwardHttp(req, res, target, settings, access, session, fail) {
     try {
       const headers = responseHeaders(response.headers, target, settings);
       const html = /^text\/html\b/i.test(headers['content-type'] || '');
-      if (html && settings.cloudOrigin) {
+      const query = new URLSearchParams(target.search);
+      const compact = html && req.headers['sec-fetch-dest'] === 'iframe' && req.headers['sec-fetch-site'] === 'same-origin' &&
+        query.getAll('homeShortcut').length === 1 && /^[A-Za-z0-9_:-]{1,96}$/.test(query.get('homeShortcut') || '') &&
+        query.getAll('shortcutParent').length === 1 && query.get('shortcutParent') === settings.origin;
+      if (html && (settings.cloudOrigin || compact)) {
         delete headers['x-frame-options'];
         if (headers['content-security-policy']) headers['content-security-policy'] =
-          cloudFramePolicy(headers['content-security-policy'], settings.cloudOrigin);
+          cloudFramePolicy(headers['content-security-policy'], settings.cloudOrigin, compact);
+        else if (compact && !settings.cloudOrigin) res.setHeader('Content-Security-Policy', cloudFramePolicy(String(res.getHeader('Content-Security-Policy')), undefined, true));
+        res.removeHeader('X-Frame-Options');
         // If upstream has no CSP, retain the gateway's already-set policy.
       }
       delete headers['content-length'];

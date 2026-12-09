@@ -17,9 +17,9 @@ export function cloudOrigins(cloud, gateway) {
       !parent(site.hostname).includes('.')) throw new Error('Use distinct HTTPS sibling hostnames under your own domain');
   return { cloudOrigin: site.origin, gatewayOrigin: local.origin };
 }
-export function cloudFramePolicy(policy, cloudOrigin) {
-  if (!cloudOrigin) return policy;
+export function cloudFramePolicy(policy, cloudOrigin, sameOriginFrame = false) {
+  if (!cloudOrigin && !sameOriginFrame) return policy;
   // The gateway is authoritative for embedding; retain every other upstream CSP directive.
   const directives = policy.split(';').map(value => value.trim()).filter(value => value && !/^frame-ancestors(?:\s|$)/i.test(value));
-  return [...directives, "frame-ancestors 'self' " + cloudOrigin].join('; ');
+  return [...directives, "frame-ancestors 'self'" + (cloudOrigin ? " " + cloudOrigin : "")].join('; ');
 }
