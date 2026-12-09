@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
@@ -535,4 +535,48 @@ test('Saved presentation and home links are available with application scripts h
     }
     assert.deepEqual(attempts, []);
   });
+});
+
+
+// A provider/browser can insert its own frame, with its own layout. HomeHub
+// must never resize it when the local gateway goes full viewport.
+test('Cloud shell full-screen layout is isolated from independently inserted frames', { timeout: 30000 }, async t => {
+  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+  t.after(() => browser.close());
+  const html = await readFile(new URL('../cloud-web/index.html', import.meta.url), 'utf8');
+  const css = await readFile(new URL('../cloud-web/site.css', import.meta.url), 'utf8');
+  for (const viewport of [{width:1200,height:800}, {width:390,height:844}]) {
+    const page = await browser.newPage({ viewport });
+    try {
+      // Test the actual static shell without any external network requests or
+      // real provider code. The separate gateway readiness test covers JS.
+      await page.setContent(html.replace(/<link\b[^>]*>/g, '').replace(/<script\b[^>]*><\/script>/g, ''));
+      await page.addStyleTag({ content: css });
+      await page.evaluate(() => {
+        const external = document.createElement('iframe');
+        external.id = 'fixture-external-toolbar';
+        external.style.cssText = 'position:absolute;right:0;top:20px;';
+        external.width = '40';
+        external.height = '90';
+        document.body.append(external);
+      });
+      const dimensions = id => page.locator(id).evaluate(e => {
+        const rect = e.getBoundingClientRect();
+        return { width:rect.width, height:rect.height, position:getComputedStyle(e).position };
+      });
+      const toolbar = await dimensions('#fixture-external-toolbar');
+      assert.ok(toolbar.width < 100 && toolbar.height < 150, 'External frame must keep its own dimensions');
+      assert.equal(toolbar.position, 'absolute');
+      assert.equal(await page.locator('#gateway').isHidden(), true);
+      await page.evaluate(() => {
+        document.querySelector('#gateway').hidden = false;
+        document.querySelector('#connection-header').hidden = true;
+        document.querySelector('#welcome').hidden = true;
+      });
+      assert.deepEqual(await dimensions('#gateway'), { ...viewport, position:'fixed' });
+      assert.deepEqual(await dimensions('#fixture-external-toolbar'), toolbar);
+      assert.equal(await page.locator('#connection-header').isHidden(), true);
+    } finally { await page.close(); }
+  }
 });

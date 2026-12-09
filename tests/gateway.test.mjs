@@ -558,7 +558,12 @@ test('Cloud build keeps apps in a sandboxed frame and delegates only the configu
   assert.deepEqual(sandbox,['allow-scripts','allow-same-origin','allow-forms','allow-downloads']);
   assert.doesNotMatch(html,/allowfullscreen/);
   assert.match(html,/id="connection-header"/);
-  assert.match(await fs.readFile(join(output,'site.css'),'utf8'),/iframe\{position:fixed;inset:0;.*height:100dvh/);
+  const css = await fs.readFile(join(output,'site.css'),'utf8');
+  assert.match(html,/id="homehub-shell"/);
+  assert.match(html,/id="homehub-content"/);
+  assert.match(css,/#homehub-content > #gateway\s*\{[^}]*position:\s*fixed;[^}]*inset:\s*0;[^}]*height:\s*100dvh/);
+  assert.doesNotMatch(css,/(?:^|[},])\s*iframe\s*\{/m);
+  assert.doesNotMatch(css,/(?:^|[},])\s*\[hidden\]\s*\{/m);
   const headers = await fs.readFile(join(output,'_headers'),'utf8');
   assert.match(headers,/loopback-network=\(self "https:\/\/lan\.example\.test:38739"\)/);
   const cameraPage = '<a href="/">Home</a><a href="/cameras/recordings/">Recordings</a><script src="/assets/cameras.js"></script><use href="/assets/icons.svg#play"></use>';

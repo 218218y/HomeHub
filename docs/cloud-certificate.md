@@ -36,12 +36,24 @@ Prepare-CloudCertificate.bat -PackageDirectory "%USERPROFILE%\Downloads"
 התפריטים באנגלית, מספרי האפשרויות משתנים בהתאם לתוספים ולמחשב; בחרו לפי השמות, לא לפי מספר משוער:
 
 1. `M` – Create certificate (full options), לא ברירת המחדל של IIS. אם כבר נוצר renewal בשם זה, בחרו Manage renewals ובדקו אותו במקום להנפיק כפילות.
-2. `Manual input` – Host: `home-lan.bargig-furniture.com` בלבד. ללא `https://`, ללא `:38739` וללא wildcard. Friendly name אפשר להשאיר כברירת המחדל; אם מוצגת אפשרות order, בחרו תעודה אחת.
-3. Validation: DNS, `Cloudflare` / `Create verification records in Cloudflare DNS` (לא HTTP-01 או TLS-ALPN). הזינו את טוקן ה־DNS בממשק האשף. הוא ייצור וימחק את רשומת ה־TXT של האימות. אם מוצע לשמור ב־vault, שמרו דרך המנגנון המובנה. אין להעביר את הטוקן לשורת פקודה.
-4. CSR: RSA (אפשר גם EC, HomeHub תומך בשניהם).
-5. Store: `PEM encoded files (Apache, nginx, etc.)`. נתיב ברירת המחדל שהסקריפט מכין ומציג הוא `C:\Program Files\HomeHub-ACME\certificates\home-lan.bargig-furniture.com` (או Program Files בפועל). השאירו את שם הקבצים לפי שם ה־host. ללא סיסמת הצפנה נפרדת ל־PEM key: HomeHub משתמש בקובץ המוגן באמצעות ACL, לא בסיסמת PEM. בחרו No additional store.
-6. Installation: `No (additional) installation steps` / None. אין IIS, אין סקריפט חידוש ואין צורך ליצור משימה המפעילה קוד HomeHub.
-7. אם מתבקשים כתובת דוא״ל ותנאי Let's Encrypt, הזינו דוא״ל שלכם וקראו ואשרו את התנאים. אשרו יצירת scheduled task אוטומטי עם ברירת המחדל של win-acme (SYSTEM); אין לשנות את זהות המשימה למשתמש אחר ללא תכנון. ודאו שההנפקה הצליחה ושהמשימה נוצרה. סיימו באמצעות `Q`. הקיצור יוודא שנוצרו שני קובצי ה־PEM הדרושים ושמשימת חידוש פעילה מפנה אל win-acme הייעודי ו־Let's Encrypt בהרשאת SYSTEM. עצם קיום הקבצים והמשימה אינו הוכחה לחידוש או לתקינות; בדקו את השלבים הבאים.
+2. `Manual input` – Host: `home-lan.bargig-furniture.com` בלבד. ללא `https://`, ללא `:38739` וללא wildcard.
+3. Friendly name: לחצו Enter להשארת `[Manual] home-lan.bargig-furniture.com`.
+4. `Would you like to split this source into multiple certificates?` – `4: Single certificate`.
+5. `How would you like prove ownership for the domain(s)?` – `6` היה המספר של Cloudflare DNS במחשב הראשון; ודאו את השם `Create verification records in Cloudflare DNS`. לא HTTP-01 או TLS-ALPN.
+6. `API Token for Cloudflare` – `1: Type/paste in console`, הזינו את טוקן ה־DNS בממשק האשף. לא הטוקן של Wrangler, לא מפתח HomeHub. הקליטה מוסתרת.
+7. `Save to vault for future reuse?` – `y`. בשאלה `Please provide a unique name to reference this secret` הזינו `HomeHub-Cloudflare-DNS` (שם מקומי, לא הטוקן). אם השם כבר קיים, בדקו את ההגדרה הקיימת.
+8. `What kind of private key should be used for the certificate?` – RSA (במחשב הראשון `2`; ודאו את השם).
+9. `How would you like to store the certificate?` – `4: Create PEM encoded files (for Apache, nginx, etc.)`.
+10. `File path` – Enter רק אם ברירת המחדל היא `C:\Program Files\HomeHub-ACME\certificates\home-lan.bargig-furniture.com` (או Program Files בפועל); אחרת הזינו את הנתיב שהסקריפט הציג.
+11. `Password to set for the private key .pem file` – `1: None`. הקובץ מוגן ב־ACL; HomeHub אינו קורא PEM מוצפן בסיסמה.
+12. `Would you like to store it in another way too?` – `6: No (additional) store steps`.
+13. `Which installation step should run first?` – `3: No (additional) installation steps`. אין IIS ואין סקריפט חידוש.
+14. `Certificate profile to use` – `2: classic` (כמו במחשב הראשון). לא shortlived או tlsserver בשלב זה. תוקף הפרופילים עשוי להשתנות.
+15. `Terms of service / Open in default application?` – `y` לפתיחת התנאים לקריאה; אשרו את התנאים רק אם מסכימים להם. הזינו כתובת דוא״ל פעילה אם מתבקשת.
+16. ודאו שהאימות DNS וההנפקה הצליחו. אם מוצעת יצירת scheduled task, אשרו. בשאלה `Do you want to specify the user the task will run as?` בחרו `n` – SYSTEM (ברירת המחדל בגרסה זו).
+17. חזרתם לתפריט הראשי? הקלידו `Q`. הקיצור יוודא שנוצרו שני קובצי ה־PEM הדרושים ושמשימת חידוש פעילה מפנה אל win-acme הייעודי ו־Let's Encrypt בהרשאת SYSTEM. עצם קיום הקבצים והמשימה אינו הוכחה לחידוש או לתקינות; בדקו את השלבים הבאים.
+
+**למחשבים נוספים:** במצב `this-pc` כל מחשב הוא שרת HTTPS עצמאי: התקינו את HomeHub, השתמשו בעותק נקי של המקור וב־Node.js (הקיצורים עדיין אינם חלק מהמתקין), הריצו את Prepare, Setup ו־Test לפי הסדר, וצרו חשבון HomeHub מקומי רק אם חסר. מומלץ טוקן DNS נפרד לכל שרת כך שניתן לבטל אותו בנפרד; אין להעתיק את תיקיית ACME, כספת הסודות או המפתח הפרטי מהמחשב הראשון. אין צורך ב־CA חדש במאגר האמון, בהעלאה חוזרת לקלאוד או ביצירת אתר חדש. אפשר לבחור אותו שם חשבון בכל מחשב אבל המפתחות המקומיים עשויים להיות שונים. שימו לב למגבלת Let's Encrypt של עד חמש הנפקות חדשות לאותה קבוצת שמות בשבעה ימים (https://letsencrypt.org/docs/rate-limits/); אל תנפיקו מחדש בכל עדכון. במצב שער מרכזי רק השרת זקוק לתעודה ומפתח; שאר הלקוחות זקוקים ל־DNS פנימי שמפנה אליו, להרשאה ולגישה ברשת, אך אינם זקוקים להתקנת win-acme. זה מסלול נפרד, לא Setup במצב this-pc.
 
 אם Cloudflare אינו מופיע באשף, בדקו ש־`wacs.exe` רץ מתוך התיקייה הייעודית של v2.4.1, ושהתוסף באותה גרסה חולץ. אפשר לבדוק טעינת תוספים באמצעות `wacs.exe --baseuri https://acme-v02.api.letsencrypt.org/ --verbose`, ללא הדפסת טוקנים. אין להריץ שוב ושוב הנפקה כפויה אם מתקבלת שגיאה — קיימות מגבלות קצב של Let's Encrypt.
 
