@@ -1,0 +1,152 @@
+// Runtime boundary for the v1 bridge JSON. Rust serializes absent Option fields
+// as null; optional() normalizes those to undefined, nullable() preserves null.
+// Decode only known fields so no unchecked value is published to application state.
+import type { Bounds, CameraDiagnostic, Device, History, HistoryMap, MapData, MapPreference,
+  Point, Receipt, ReceiptRecord, RoomProfilesReport, ScheduleList, Snapshot, ObstaclePhoto } from './index.ts';
+import { receiptRecordStatuses, receiptStatuses, vaultIssues } from './index.ts';
+
+export type Decoder<T> = (input: unknown) => T;
+export class InvalidBridgePayload extends Error {
+  constructor() { super('invalid bridge response'); this.name = 'InvalidBridgePayload'; }
+}
+function invalid(): never { throw new InvalidBridgePayload(); }
+function record(value: unknown): Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return invalid();
+  return value as Record<string, unknown>;
+}
+function shape<S extends Record<string, Decoder<unknown>>>(fields: S): Decoder<{ [K in keyof S]: ReturnType<S[K]> }> {
+  return input => {
+    const source = record(input);
+    const result: Record<string, unknown> = {};
+    for (const [key, parse] of Object.entries(fields)) {
+      const value = parse(Object.hasOwn(source, key) ? source[key] : undefined);
+      if (value !== undefined) result[key] = value;
+    }
+    // Every declared field has been decoded by its corresponding parser.
+    return result as { [K in keyof S]: ReturnType<S[K]> };
+  };
+}
+const string: Decoder<string> = input => typeof input === 'string' ? input : invalid();
+const nonempty: Decoder<string> = input => { const value = string(input); return value.trim() ? value : invalid(); };
+const number: Decoder<number> = input => typeof input === 'number' && Number.isFinite(input) ? input : invalid();
+const integer: Decoder<number> = input => { const value = number(input); return Number.isSafeInteger(value) ? value : invalid(); };
+const boolean: Decoder<boolean> = input => typeof input === 'boolean' ? input : invalid();
+function optional<T>(parse: Decoder<T>): Decoder<T | undefined> { return input => input == null ? undefined : parse(input); }
+function nullable<T>(parse: Decoder<T>): Decoder<T | null> { return input => input === null ? null : parse(input); }
+function list<T>(parse: Decoder<T>): Decoder<T[]> { return input => Array.isArray(input) ? Array.from(input, parse) : invalid(); }
+function choice<const T extends readonly string[]>(...values: T): Decoder<T[number]> {
+  return input => values.find(value => value === input) ?? invalid();
+}
+function checked<T>(parse: Decoder<T>, valid: (value: T) => boolean): Decoder<T> {
+  return input => { const value = parse(input); return valid(value) ? value : invalid(); };
+}
+function unique<T, K>(parse: Decoder<T[]>, key: (value: T) => K): Decoder<T[]> {
+  return checked(parse, values => new Set(values.map(key)).size === values.length);
+}
+const point: Decoder<Point> = input => {
+  if (!Array.isArray(input) || input.length !== 2) return invalid();
+  return [number(input[0]), number(input[1])];
+};
+const tuple4: Decoder<Bounds> = input => {
+  if (!Array.isArray(input) || input.length !== 4) return invalid();
+  return [number(input[0]), number(input[1]), number(input[2]), number(input[3])];
+};
+const rectangle = checked(tuple4, ([x0, y0, x1, y1]) => x0 < x1 && y0 < y1 && Number.isFinite(x1 - x0) && Number.isFinite(y1 - y0));
+const pose = shape({ x: number, y: number, angle: number });
+const coverage = shape({ sweep: string, mop: string });
+const floor = shape({ id: nonempty, name: string, revision: optional(nonempty) });
+export const decodeDevice: Decoder<Device> = shape({ id: nonempty, name: string, model: string, firmware: string });
+export const decodeDevices = unique(list(decodeDevice), device => device.id);
+const room = shape({ id: integer, name: string, type: optional(integer), nameIndex: optional(integer),
+  center: point, order: optional(integer), neighbours: optional(list(integer)) });
+export const decodeMap: Decoder<MapData> = shape({ id: nonempty, name: string, revision: optional(nonempty),
+  rotation: number, bounds: rectangle, rooms: unique(list(room), value => value.id),
+  contentBounds: optional(tuple4), gridSize: optional(checked(number, n => n > 0)),
+  shapes: list(shape({ id: integer, d: string })), carpet: list(tuple4), noGo: list(tuple4),
+  noMop: optional(list(tuple4)), walls: list(tuple4), dock: optional(pose), savedRobot: optional(pose) });
+const live = shape({ id: nonempty, robot: optional(pose), path: optional(string), coverage: optional(coverage),
+  activeRooms: list(integer), activeZones: optional(list(rectangle)) });
+const mode = choice('sweep', 'mop', 'both', 'sweepThenMop');
+const suction = choice('quiet', 'standard', 'strong', 'turbo', 'max');
+const water = choice('low', 'medium', 'high');
+const route = choice('quick', 'standard', 'intensive', 'slow');
+const station = choice('wash', 'dry', 'empty', 'stopWash', 'stopDry');
+const phase = choice('idle', 'docked', 'cleaning', 'paused', 'returning', 'error', 'stationBusy', 'unknown');
+const timestamp = checked(integer, n => n >= 0 && n <= 8_640_000_000_000_000);
+const percent = checked(number, n => n >= 0 && n <= 100);
+function maybeNull<T>(parse: Decoder<T>): Decoder<T | null | undefined> {
+  return input => input === undefined ? undefined : nullable(parse)(input);
+}
+const optionalNullNumber = maybeNull(number);
+// Keep explicitly nullable fields as null, but normalize absent Option fields
+// whose domain type is non-nullable. Non-null malformed values always fail.
+const settings = shape({ volume: optionalNullNumber, childLock: maybeNull(boolean), carpetBoost: maybeNull(boolean),
+  resumeCleaning: maybeNull(boolean), customizedCleaning: maybeNull(boolean), selfClean: maybeNull(boolean) });
+export const decodeSnapshot: Decoder<Snapshot> = shape({
+  vaultIssue: optional(choice(...vaultIssues)),
+  connection: choice('signedOut', 'selectDevice', 'connecting', 'online', 'stale', 'reconnecting', 'reauthRequired'),
+  recovery: optional(shape({ reason: choice('network', 'cloud'), nextAttemptAt: timestamp })),
+  freshness: optional(shape({ http: string, mqtt: string, httpAt: optional(timestamp), mqttAt: optional(timestamp),
+    robotAt: optional(timestamp), geometryAt: optional(timestamp), progressAt: maybeNull(timestamp), capabilities: optional(boolean),
+    robot: optional(string), httpData: optional(string), mqttData: optional(string), geometry: optional(string),
+    progress: optional(string), stationSettingsStale: optional(boolean) })),
+  device: optional(decodeDevice), devices: optional(decodeDevices), phase, battery: optional(percent), charging: optional(boolean),
+  area: optional(number), minutes: optional(number), updatedAt: optional(timestamp), warning: maybeNull(integer),
+  faults: optional(list(shape({ code: integer, meaning: integer }))),
+  mode: optional(mode), modes: list(mode), suction: optional(suction), suctionLevels: list(suction),
+  cleanGenius: maybeNull(shape({ level: choice('off', 'routine', 'deep'), mode: maybeNull(choice('both', 'sweepThenMop')) })),
+  water: maybeNull(water), waterLevels: optional(list(water)), wetness: optionalNullNumber, route: optional(route), routes: list(route),
+  maps: unique(list(floor), value => value.id), activeMap: maybeNull(nonempty), navigationMap: maybeNull(nonempty), live: optional(live),
+  station: list(station), stationAfterCancel: optional(list(station)), workActive: optional(boolean), canCancel: optional(boolean),
+  cleaningJob: optional(boolean), cleaningScope: maybeNull(choice('all', 'rooms', 'zone')), stationStatus: optional(string),
+  supplies: optional(list(shape({ name: string, state: string }))), deviceSettings: optional(settings),
+  consumables: list(shape({ id: integer, name: string, percent: maybeNull(percent), hours: optionalNullNumber, canReset: boolean })),
+  autoEmptyFrequency: optionalNullNumber,
+});
+export type Bootstrap = { csrf: string; snapshot: Snapshot; devices: Device[]; engineVersion?: string; apiVersion?: number };
+export const decodeBootstrap: Decoder<Bootstrap> = shape({ csrf: nonempty, snapshot: decodeSnapshot, devices: decodeDevices,
+  engineVersion: optional(string), apiVersion: optional(checked(integer, n => n === 1)) });
+export const decodeLogout = shape({ disconnected: checked(boolean, value => value), vaultIssue: optional(choice(...vaultIssues)) });
+export const decodeReceipt: Decoder<Receipt> = shape({ id: nonempty, status: choice(...receiptStatuses) });
+export const decodeReceiptRecord: Decoder<ReceiptRecord> = shape({ id: nonempty, status: choice(...receiptRecordStatuses),
+  kind: maybeNull(string), issuedAt: optional(timestamp), reviewed: optional(boolean), scheduleBlocked: optional(boolean),
+  scheduleRevision: optional(string), observation: optional(choice('matches', 'differs', 'unavailable')) });
+export const decodeReceiptRecords = list(decodeReceiptRecord);
+export const decodeHistory: Decoder<History[]> = list(shape({ id: nonempty, started: optional(checked(number, n => Math.abs(n) <= 8_640_000_000_000)),
+  minutes: optional(number), area: optional(number), outcome: choice('complete', 'error', 'interrupted') }));
+export const decodeHistoryMap: Decoder<HistoryMap | null> = nullable(shape({ map: decodeMap, path: string, coverage: optional(coverage) }));
+export const decodeSchedules: Decoder<ScheduleList> = shape({ supported: boolean, blocked: optional(boolean), revision: optional(string),
+  items: list(shape({ id: integer, time: string, days: checked(list(boolean), days => days.length === 7), weekly: boolean,
+    enabled: boolean, rooms: nullable(list(integer)) })) });
+export const decodePhotos: Decoder<ObstaclePhoto[]> = list(shape({ id: nonempty, pet: boolean }));
+export const decodeProfiles: Decoder<RoomProfilesReport> = shape({ profileRevision: optional(string), waterMin: optional(integer),
+  waterMax: optional(integer), profiles: unique(list(shape({ roomId: integer, suction: checked(integer, n => n >= 0 && n <= 3), water: integer,
+    passes: checked(integer, n => n >= 1 && n <= 3), route: optional(integer), routes: list(integer) })), value => value.roomId) });
+export const decodeView: Decoder<MapPreference> = shape({ zoom: checked(number, n => n >= .65 && n <= 4),
+  offset: checked(point, p => p.every(n => Math.abs(n) <= 2)), rotation: checked(integer, n => [0, 90, 180, 270].includes(n)),
+  changedAt: optional(timestamp) });
+export const decodeOptionalView = nullable(decodeView);
+export type Shortcut = { id: string; name: string; revision: string; rooms: number[]; passes: number; signature?: string | null };
+export const decodeShortcuts: Decoder<Shortcut[]> = checked(unique(list(shape({ id: nonempty, name: checked(nonempty, s => [...s].length <= 40),
+  revision: string, rooms: checked(unique(list(integer), n => n), rooms => rooms.length > 0 && rooms.length <= 63 && rooms.every(n => n > 0)),
+  passes: checked(integer, n => n >= 0 && n <= 3), signature: maybeNull(checked(string, s => /^[0-9a-f]{64}$/i.test(s))) })), value => value.id), values => values.length <= 12);
+export const decodeDriveStatus = shape({ available: boolean, stopUncertain: boolean, reverseAvailable: optional(boolean),
+  goToAvailable: optional(boolean), navigationPending: optional(boolean) });
+export const decodeDriveLease = shape({ lease: nonempty });
+export const decodeDriveHold = shape({ accepted: boolean });
+export const decodeDriveStop = shape({ state: choice('stopAcknowledged', 'noMovement', 'uncertain') });
+export const decodeDriveRecovery = shape({ state: choice('recovered') });
+export const decodeHealth = shape({ service: string, supervised: boolean });
+export const decodeCameraDiagnostic: Decoder<CameraDiagnostic> = shape({ model: string, firmware: string,
+  provider: nullable(choice('alibaba', 'agora', 'tencent')), candidateProvider: optional(choice('alibaba')),
+  providerSource: nullable(choice('robot', 'cloudCache')), providerReadCode: nullable(number), providerInitialized: nullable(boolean),
+  cameraStatusReadable: boolean, cameraStatusCode: optionalNullNumber, vendorValueShape: optional(string), cacheValueShape: optional(string),
+  robotProbe: optional(choice('replied', 'unavailable', 'timeout')), cacheProbe: optional(choice('replied', 'unavailable', 'timeout')), knownModelFlags: optional(boolean) });
+export const probeFields = ['cleanRoute', 'cleanType', 'cleaningModeGroup', 'mopEffectSwitch', 'mopEffectState', 'waterVolume', 'wetness'] as const;
+export type Probe = { model: string; firmware: string; engineVersion: string; mode?: string; phase: string;
+  battery?: number; cleanGenius?: number; suction?: number; observedAt: number; readMillis: number;
+  routeProbe: Partial<Record<typeof probeFields[number], number | null>> };
+export const decodeProbe: Decoder<Probe> = shape({ model: string, firmware: string, engineVersion: string, mode: optional(string), phase,
+  battery: optional(percent), cleanGenius: optional(number), suction: optional(number), observedAt: timestamp, readMillis: number,
+  routeProbe: shape({ cleanRoute: optionalNullNumber, cleanType: optionalNullNumber, cleaningModeGroup: optionalNullNumber,
+    mopEffectSwitch: optionalNullNumber, mopEffectState: optionalNullNumber, waterVolume: optionalNullNumber, wetness: optionalNullNumber }) });

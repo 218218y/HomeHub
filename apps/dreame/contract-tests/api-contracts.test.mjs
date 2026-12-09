@@ -1,0 +1,134 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as d from '../packages/api-contracts/decode.ts';
+import { emptySnapshot } from '../packages/api-contracts/index.ts';
+
+const device = { id: 'robot', name: 'Robot', model: 'L20', firmware: '1' };
+const map = { id: '1', name: 'Floor', revision: 'rev', rotation: 0, bounds: [0, 0, 100, 100],
+  rooms: [{ id: 1, name: 'Room', center: [20, 20], order: null, type: null, nameIndex: null }],
+  shapes: [{ id: 1, d: 'M0 0L20 20Z' }], carpet: [], noGo: [], walls: [], dock: null, contentBounds: null, savedRobot: null };
+const snapshot = { ...emptySnapshot, device, devices: [device], connection: 'online', phase: 'docked', battery: null,
+  charging: null, mode: null, route: null, suction: null, water: null, activeMap: '1', navigationMap: null,
+  maps: [{ id: '1', name: 'Floor', revision: 'rev' }], freshness: { http: 'online', mqtt: 'offline', progressAt: null },
+  live: { id: '1', robot: null, path: '', activeRooms: [], activeZones: [], coverage: { sweep: '', mop: '' } },
+  deviceSettings: { childLock: null, volume: 0 }, consumables: [{ id: 1, name: 'filter', percent: 0, hours: null, canReset: false }] };
+function rejects(parse, values) {
+  for (const value of values) assert.throws(() => parse(value), d.InvalidBridgePayload, JSON.stringify(value));
+}
+test('v1 snapshot normalizes Rust Option nulls, keeps explicit nulls and preserves zero and false', () => {
+  const parsed = d.decodeSnapshot(snapshot);
+  assert.equal(parsed.battery, undefined);
+  assert.equal(parsed.live.robot, undefined);
+  assert.equal(parsed.water, null);
+  assert.equal(parsed.navigationMap, null);
+  assert.equal(parsed.freshness.progressAt, null);
+  assert.equal(parsed.deviceSettings.childLock, null);
+  assert.equal(parsed.deviceSettings.volume, 0);
+  assert.equal(parsed.consumables[0].percent, 0);
+  assert.equal(parsed.consumables[0].canReset, false);
+  assert.deepEqual(d.decodeSnapshot(emptySnapshot), emptySnapshot);
+});
+test('snapshot rejects malformed nested state and unknown capability enums before UI publication', () => {
+  rejects(d.decodeSnapshot, [null, [], { ...snapshot, connection: 'other' }, { ...snapshot, battery: '80' },
+    { ...snapshot, modes: ['invalid'] }, { ...snapshot, station: [null] }, { ...snapshot, device: { id: 'a' } },
+    { ...snapshot, devices: [device, device] }, { ...snapshot, live: { ...snapshot.live, activeZones: [[0, 0, 0, 4]] } },
+    { ...snapshot, live: { ...snapshot.live, robot: { x: 1, y: 2, angle: '0' } } },
+    { ...snapshot, consumables: [{ id: 1, name: 'filter', canReset: 'false' }] }, { ...snapshot, freshness: { http: 'online' } }]);
+});
+test('bootstrap validates protocol version, csrf and all devices', () => {
+  const value = { csrf: 'token', devices: [device], snapshot, apiVersion: 1, engineVersion: 'test' };
+  assert.equal(d.decodeBootstrap(value).snapshot.device.id, device.id);
+  rejects(d.decodeBootstrap, [{ ...value, apiVersion: 2 }, { ...value, csrf: '' }, { ...value, devices: [null] }]);
+  assert.equal(d.decodeBootstrap({ ...value, apiVersion: undefined }).apiVersion, undefined);
+});
+test('map geometry validates finite ordered bounds, room identities and all nested coordinates', () => {
+  const parsed = d.decodeMap(map);
+  assert.equal(parsed.dock, undefined);
+  assert.equal(parsed.rooms[0].order, undefined);
+  assert.deepEqual(parsed.bounds, map.bounds);
+  rejects(d.decodeMap, [{ ...map, bounds: [1, 2] }, { ...map, bounds: [10, 10, 0, 20] },
+    { ...map, bounds: [0, 0, Infinity, 5] }, { ...map, rooms: [map.rooms[0], map.rooms[0]] },
+    { ...map, rooms: [{ ...map.rooms[0], center: ['1', 2] }] }, { ...map, walls: [[0, 0, 1]] },
+    { ...map, shapes: [{ id: 1, d: {} }] }, { ...map, dock: { x: 0, y: 0 } }]);
+  assert.deepEqual(d.decodeMap({ ...map, walls: [[3, 4, 0, 0]] }).walls, [[3, 4, 0, 0]]);
+});
+test('history accepts an absent map but rejects a corrupt historical geometry or timestamp', () => {
+  assert.equal(d.decodeHistoryMap(null), null);
+  assert.equal(d.decodeHistoryMap({ map, path: '' }).map.id, '1');
+  assert.equal(d.decodeHistory([{ id: 'x', started: null, minutes: 0, area: 0, outcome: 'complete' }])[0].started, undefined);
+  rejects(d.decodeHistoryMap, [{ map: { ...map, rooms: null }, path: '' }]);
+  rejects(d.decodeHistory, [[{ id: 'x', started: '2024', outcome: 'complete' }]]);
+});
+test('schedule and profile decoders reject malformed arrays and nonnumeric settings', () => {
+  const schedule = { id: 2, time: '08:00', days: Array(7).fill(true), weekly: true, enabled: false, rooms: null };
+  assert.deepEqual(d.decodeSchedules({ supported: true, items: [schedule] }).items, [schedule]);
+  rejects(d.decodeSchedules, [{ supported: true, items: [{ ...schedule, days: [true] }] }, { supported: 'true', items: [] }]);
+  const profile = { roomId: 1, suction: 0, water: 18, passes: 1, route: null, routes: [] };
+  assert.equal(d.decodeProfiles({ profiles: [profile] }).profiles[0].route, undefined);
+  rejects(d.decodeProfiles, [{ profiles: [{ ...profile, passes: 0 }] }, { profiles: [{ ...profile, water: '18' }] }]);
+});
+test('view preferences match bridge bounds and reject corrupt conflict data', () => {
+  const view = { zoom: 1, offset: [-2, 2], rotation: 270, changedAt: 1 };
+  assert.deepEqual(d.decodeView(view), view);
+  assert.equal(d.decodeOptionalView(null), null);
+  rejects(d.decodeView, [{ ...view, zoom: '1' }, { ...view, rotation: 45 }, { ...view, offset: [0, 3] }, { ...view, changedAt: -1 }]);
+});
+test('room shortcuts reject duplicates, unknown rooms shape and invalid signatures', () => {
+  const shortcut = { id: 'shortcut', name: 'Room', revision: 'r', rooms: [1, 2], passes: 0, signature: null };
+  assert.deepEqual(d.decodeShortcuts([shortcut]), [shortcut]);
+  rejects(d.decodeShortcuts, [[shortcut, shortcut], [{ ...shortcut, rooms: [1, 1] }], [{ ...shortcut, signature: 'broken' }], [{ ...shortcut, passes: 4 }]]);
+});
+test('drive and receipt decoders distinguish acknowledgement from invalid or uncertain state', () => {
+  assert.deepEqual(d.decodeDriveStop({ state: 'uncertain' }), { state: 'uncertain' });
+  assert.equal(d.decodeDriveHold({ accepted: false }).accepted, false);
+  assert.equal(d.decodeReceiptRecord({ id: 'cmd', status: 'pending', reviewed: false }).reviewed, false);
+  rejects(d.decodeDriveLease, [{ lease: '' }, { lease: 7 }]);
+  rejects(d.decodeDriveHold, [{ accepted: 'true' }]);
+  rejects(d.decodeDriveStatus, [{ available: true, stopUncertain: 'false' }, { available: true }]);
+  rejects(d.decodeDriveStop, [{ state: 'recovered' }]);
+  rejects(d.decodeDriveRecovery, [{ state: 'stopAcknowledged' }]);
+  rejects(d.decodeReceipt, [{ id: 'cmd', status: 'pending' }, { id: 'cmd', status: 'unexpected' }]);
+  rejects(d.decodeReceiptRecord, [{ id: 'cmd', status: 'verified', reviewed: 'false' }]);
+});
+test('read-only diagnostics validate nested probe and photo data without exposing unknown fields', () => {
+  const probe = { model: 'L20', firmware: '1', engineVersion: '1', phase: 'docked', observedAt: 1, readMillis: 0,
+    routeProbe: { cleanRoute: null, wetness: 0 }, secret: 'not a contract field' };
+  assert.deepEqual(d.decodeProbe(probe).routeProbe, probe.routeProbe);
+  assert.equal(Object.hasOwn(d.decodeProbe(probe), 'secret'), false);
+  rejects(d.decodeProbe, [{ ...probe, routeProbe: null }, { ...probe, routeProbe: { wetness: '20' } }]);
+  rejects(d.decodePhotos, [[{ id: 'photo', pet: 'false' }]]);
+});
+
+test('real browser API boundary rejects malformed successful JSON and never repeats a write', async t => {
+  const previous = globalThis.location;
+  globalThis.location = { pathname: '/apps/dreame/' };
+  t.after(() => { if (previous === undefined) delete globalThis.location; else globalThis.location = previous; });
+  const api = await import('../apps/web/src/api.ts');
+  const calls = [];
+  const responses = [new Response(JSON.stringify({ accepted: 'true' })), new Response(JSON.stringify({ accepted: true })),
+    new Response('', { status: 429 }), new Response(JSON.stringify({ id: 'other', status: 'verified' })),
+    new Response(JSON.stringify({ zoom: 900, rotation: 0, offset: [0, 0] }), { status: 409 })];
+  t.mock.method(globalThis, 'fetch', async (url, options) => { calls.push({ url, options }); return responses.shift(); });
+  await assert.rejects(api.read('/drive', d.decodeDriveHold, 'POST', { action: 'hold' }, 'csrf'), d.InvalidBridgePayload);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, '/apps/dreame/api/v1/drive');
+  assert.equal(calls[0].options.headers['X-Dreame-CSRF'], 'csrf');
+  assert.deepEqual(await api.read('/drive', d.decodeDriveHold, 'POST', { action: 'hold' }, 'csrf'), { accepted: true });
+  await assert.rejects(api.read('/drive', d.decodeDriveStatus), error => error instanceof api.ApiError && error.status === 429);
+  await assert.rejects(api.readReceipt('expected'), /invalid command receipt/);
+  await assert.rejects(api.saveMapPreference('/view', { zoom: 1, rotation: 0, offset: [0, 0] }, 'csrf'), d.InvalidBridgePayload);
+  assert.equal(calls.length, 5);
+});
+
+test('logout and map preference success require a confirmed result rather than a status code alone', async t => {
+  rejects(d.decodeLogout, [{ disconnected: false }, { disconnected: 'true' }, {}]);
+  assert.equal(d.decodeLogout({ disconnected: true }).disconnected, true);
+  const api = await import('../apps/web/src/api.ts');
+  const view = { zoom: 1, rotation: 90, offset: [0, 0], changedAt: 20 };
+  const responses = [new Response(JSON.stringify({ ...view, changedAt: 10 })), new Response('{}'), new Response(JSON.stringify(view))];
+  const fetch = t.mock.method(globalThis, 'fetch', async () => responses.shift());
+  await assert.rejects(api.saveMapPreference('/view', view, 'csrf'), /not confirmed/);
+  await assert.rejects(api.saveMapPreference('/view', view, 'csrf'), d.InvalidBridgePayload);
+  assert.equal(await api.saveMapPreference('/view', view, 'csrf'), undefined);
+  assert.equal(fetch.mock.callCount(), 3);
+});

@@ -852,7 +852,7 @@ test('hardware validation captures separate read-only comparisons and exports ob
   let reads = 0;
   await page.route('**/api/v1/diagnostics/hardware', route => {
     expect(route.request().method()).toBe('GET');
-    return route.fulfill({ json: { model: 'L20', firmware: 'test', phase: 'docked',
+    return route.fulfill({ json: { model: 'L20', firmware: 'test', phase: 'docked', engineVersion: 'test', observedAt: 1700000000000, readMillis: 5,
       routeProbe: { cleanRoute: ++reads, wetness: 24 } } });
   });
   await page.route('**/api/v1/commands', route => {

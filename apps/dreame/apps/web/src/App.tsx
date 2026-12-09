@@ -1,3 +1,4 @@
+import { decodeBootstrap, decodeSnapshot, decodeDevices, decodeLogout, decodeMap, decodeHistory, decodeHistoryMap, decodeSchedules, decodePhotos, decodeReceipt, decodeHealth, type Bootstrap } from '../../../packages/api-contracts/decode';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { HomeShortcutSettings, ShortcutCard } from '../../../../../shared/ui/react/HomeShortcuts';
 import { shortcutMode } from '../../../../../shared/ui/home-shortcuts.js';
@@ -7,8 +8,8 @@ import {
   Globe2, House, Moon, Sun, Layers3, LayoutGrid, ListOrdered, LogIn, PanelLeftClose, Pause, Play, Plug, Repeat2, ScanLine, Settings2,
   Sparkles, Square, Waves, Wind, X,
 } from 'lucide-react';
-import type { Bounds, Command, Device, History, HistoryMap, MapData, MapEdit, ObstaclePhoto, Receipt, Route,
-  ScheduleList, Snapshot, StationAction } from '../../../packages/api-contracts';
+import type { Bounds, Command, Device, History, HistoryMap, MapEdit, Receipt, Route,
+  Snapshot, StationAction } from '../../../packages/api-contracts';
 import { emptySnapshot } from '../../../packages/api-contracts';
 import { translations } from '../../../packages/i18n';
 import type { Language, TextKey } from '../../../packages/i18n';
@@ -25,8 +26,9 @@ import { CleaningLevels } from './CleaningLevels';
 import { Schedules } from './Schedules';
 import { ObstaclePhotos } from './ObstaclePhotos';
 import { useLiveMap } from './useLiveMap';
+import { MapRepository } from './map-repository';
 import { selectMaps, driveTargetMap } from './mapSelection';
-import { ApiError, isReceipt, isSnapshot, mount, prefix, read, readReceipt } from './api';
+import { ApiError, isReceipt, mount, prefix, read, readReceipt } from './api';
 import { CommandJournal } from './CommandJournal';
 import { CameraDiagnostics } from './CameraDiagnostics';
 import { ManualDrive } from './ManualDrive';
@@ -38,7 +40,6 @@ import { resolvedTheme, subscribePresentation } from '../../../../../shared/ui/r
 import { FloatingNotice, NoticeStack } from '../../../../../shared/ui/react/FloatingNotice';
 
 type Page = 'control' | 'station' | 'history' | 'schedules' | 'photos' | 'settings';
-type Bootstrap = { csrf: string; snapshot: Snapshot; devices: Device[]; engineVersion?: string; apiVersion?: number };
 type Translator = (key: TextKey) => string;
 type Confirmation =
   | { kind: 'command'; data: Command; deviceId?: string; interrupt: boolean }
@@ -70,12 +71,12 @@ const initialDemo = savedMode !== undefined && savedMode !== 'live';
 const transientNotices: ReadonlySet<TextKey> = new Set(['accepted', 'verified', 'submitted', 'editSaved', 'editAccepted']);
 
 const loadHistoryMap = (id: string, signal: AbortSignal) =>
-  read<HistoryMap | null>(`/history/${encodeURIComponent(id)}/map`, 'GET', undefined, undefined, signal);
+  read(`/history/${encodeURIComponent(id)}/map`, decodeHistoryMap, 'GET', undefined, undefined, signal);
 const loadDemoHistoryMap = async (id: string) => demoHistoryMaps[id as keyof typeof demoHistoryMaps] ?? null;
-const loadSchedules = (signal: AbortSignal) => read<ScheduleList>('/schedules', 'GET', undefined, undefined, signal);
+const loadSchedules = (signal: AbortSignal) => read('/schedules', decodeSchedules, 'GET', undefined, undefined, signal);
 const loadScheduleFloor = (id: string, signal: AbortSignal) =>
-  read<MapData>(`/maps/${encodeURIComponent(id)}`, 'GET', undefined, undefined, signal);
-const loadPhotos = (signal: AbortSignal) => read<ObstaclePhoto[]>('/obstacles', 'GET', undefined, undefined, signal);
+  read(`/maps/${encodeURIComponent(id)}`, decodeMap, 'GET', undefined, undefined, signal);
+const loadPhotos = (signal: AbortSignal) => read('/obstacles', decodePhotos, 'GET', undefined, undefined, signal);
 const noDemoPhotos = async () => [];
 
 function RobotMark() {
@@ -105,7 +106,7 @@ export function App() {
     const refresh = async () => {
       try {
         const response = await fetch(mount + '/health', { cache: 'no-store', signal: AbortSignal.any([abort.signal, AbortSignal.timeout(3000)]) });
-        const health = await response.json();
+        const health = decodeHealth(await response.json());
         if (!abort.signal.aborted && response.ok && health.service === 'dreame-bridge') setSupervised(health.supervised);
       } catch { /* The service connection has its own status indicator. */ }
     };
@@ -154,14 +155,15 @@ export function App() {
     scopeContext.current++;
     return () => { scopeContext.current++; };
   }, [deviceId, demo]);
-  const mapResource = useLiveMap(demo || shortcut ? undefined : deviceId, mapId, revision, loadScheduleFloor);
+  const [mapRepository] = useState(() => new MapRepository(loadScheduleFloor));
+  const mapResource = useLiveMap(mapRepository, demo || shortcut ? undefined : deviceId, mapId, revision);
   const map = demo ? demoGeometry[mapId] : mapResource.map;
   const mapCurrent = demo || mapResource.current;
   // Point navigation uses the floor resolved by the bridge (including an
   // unambiguous single-floor catalog), independently of room-edit authority.
   const driveMapId = selectedMaps.drive?.id ?? '';
   const driveRevision = selectedMaps.drive?.revision ?? '';
-  const driveMapResource = useLiveMap(!demo && !shortcut && driveMapId !== mapId ? deviceId : undefined, driveMapId, driveRevision, loadScheduleFloor);
+  const driveMapResource = useLiveMap(mapRepository, !demo && !shortcut && driveMapId !== mapId ? deviceId : undefined, driveMapId, driveRevision);
   const driveGeometry = driveMapId === mapId ? mapResource : driveMapResource;
   const driveLive = selectedMaps.navigation && driveGeometry.current && snapshot.live?.id === driveMapId ? snapshot.live : undefined;
   const driveTarget = driveTargetMap(selectedMaps.navigation, driveGeometry);
@@ -217,7 +219,7 @@ export function App() {
     }
     async function attach() {
       try {
-        const body = await read<Bootstrap>('/session', 'GET', undefined, undefined, controller.signal);
+        const body = await read('/session', decodeBootstrap, 'GET', undefined, undefined, controller.signal);
         if (controller.signal.aborted) return;
         applySession(body);
         const connection = new EventSource(prefix + '/events');
@@ -229,8 +231,7 @@ export function App() {
         connection.onmessage = event => {
           if (stream !== connection) return;
           try {
-            const next: unknown = JSON.parse(event.data);
-            if (!isSnapshot(next)) throw new Error('invalid event payload');
+            const next = decodeSnapshot(JSON.parse(event.data));
             setRealState(next);
             if (next.devices) setDevices(next.devices);
             setStreamLost(false);
@@ -259,7 +260,7 @@ export function App() {
     if (page !== 'history' || demo || !deviceId) return;
     const controller = new AbortController();
     setHistory(undefined);
-    read<History[]>('/history', 'GET', undefined, undefined, controller.signal)
+    read('/history', decodeHistory, 'GET', undefined, undefined, controller.signal)
       .then(records => { if (!controller.signal.aborted) setHistory({ deviceId, records }); })
       .catch(() => { if (!controller.signal.aborted) setHistory({ deviceId, failed: true }); });
     return () => controller.abort();
@@ -281,8 +282,6 @@ export function App() {
     setPage(nextPage);
   }
   function applySession(session: Bootstrap) {
-    if (session.apiVersion !== undefined && session.apiVersion !== 1) throw new Error('unsupported bridge API version');
-    if (typeof session.csrf !== 'string' || !isSnapshot(session.snapshot) || !Array.isArray(session.devices)) throw new Error('invalid session');
     setCsrf(session.csrf);
     setEngineVersion(session.engineVersion);
     setRealState(session.snapshot);
@@ -299,7 +298,7 @@ export function App() {
     if (realState.connection !== 'selectDevice' || devices.length) return;
     setAuthBusy(true);
     try {
-      const current = await read<Bootstrap>('/session');
+      const current = await read('/session', decodeBootstrap);
       applySession(current);
       if (current.snapshot.device) {
         changeMode(false);
@@ -318,13 +317,13 @@ export function App() {
     setDialogError(undefined); setAuthBusy(true);
     const data = new FormData(event.currentTarget);
     try {
-      const found = await read<Device[]>('/login', 'POST', Object.fromEntries(data), csrf);
+      const found = await read('/login', decodeDevices, 'POST', Object.fromEntries(data), csrf);
       setDevices(found);
       if (!found.length) setDialogError('noDevices');
     } catch (error) {
       if (error instanceof Error && error.message === 'conflict') {
         try {
-          const current = await read<Bootstrap>('/session');
+          const current = await read('/session', decodeBootstrap);
           applySession(current);
           if (current.snapshot.device) {
             changeMode(false);
@@ -344,7 +343,7 @@ export function App() {
     if (authBusy || pending || stopping || !csrf) return;
     setAuthBusy(true); setDialogError(undefined);
     try {
-      const result = await read<Snapshot>('/device', 'POST', { id }, csrf);
+      const result = await read('/device', decodeSnapshot, 'POST', { id }, csrf);
       setRealState(current => current.device?.id === result.device?.id && current.connection === 'online' ? current : result);
       changeMode(false, fromSettings ? 'settings' : 'control'); setDialog(false);
     } catch (error) {
@@ -357,8 +356,8 @@ export function App() {
   async function disconnect() {
     if (!window.confirm(t('logoutPrompt'))) return;
     try {
-      const result = await read<{ vaultIssue?: unknown }>('/logout', 'POST', {}, csrf);
-      setDevices([]); setRealState(emptySnapshot); mapResource.clear(); driveMapResource.clear(); changeMode(true);
+      const result = await read('/logout', decodeLogout, 'POST', {}, csrf);
+      setDevices([]); setRealState(emptySnapshot); mapRepository.clear(); changeMode(true);
       if (result.vaultIssue === 'cleanupPending') setNotice('vaultCleanupPending');
     } catch { setNotice('unavailable'); }
   }
@@ -383,7 +382,7 @@ export function App() {
       return receipt;
     };
     try {
-      const receipt = await read<unknown>('/commands', 'POST', {
+      const receipt = await read('/commands', decodeReceipt, 'POST', {
         id, deviceId, issuedAt: Date.now(), command: data, ...(interrupt ? { interrupt } : {}),
       }, csrf);
       if (!isReceipt(receipt, id)) throw new Error('invalid command receipt');

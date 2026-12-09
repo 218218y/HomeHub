@@ -1,3 +1,4 @@
+import { decodeProbe, probeFields as fields, type Probe } from '../../../packages/api-contracts/decode';
 import { useState } from 'react';
 import type { Device } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
@@ -8,14 +9,8 @@ const checks = ['hardwareRead', 'start', 'pause', 'resume', 'cancelWork', 'dock'
   'hardwareMultiRoom', 'zone', 'replaceWorkTitle', 'hardwareRoute', 'hardwareProfiles',
   'schedules', 'wash', 'stopWash', 'dry', 'stopDry', 'empty', 'consumables',
   'hardwareStation', 'history', 'photos', 'hardwareMap'] as const;
-const fields = ['cleanRoute', 'cleanType', 'cleaningModeGroup', 'mopEffectSwitch', 'mopEffectState', 'waterVolume', 'wetness'] as const;
 type Check = typeof checks[number];
 type Result = 'passed' | 'failed' | 'skipped';
-type Probe = {
-  model: string; firmware: string; engineVersion: string; mode?: string; phase: string;
-  battery?: number; cleanGenius?: number; suction?: number; observedAt: number; readMillis: number;
-  routeProbe: Partial<Record<typeof fields[number], number | null>>;
-};
 type Run = { probe?: Probe; minutes?: number; area?: number };
 type Report = { checks: Partial<Record<Check, Result>>; runs: [Run, Run] };
 
@@ -50,7 +45,7 @@ export function HardwareValidation({ device, enabled, t }: {
     setFailed(false);
     try {
       const { model, firmware, engineVersion, mode, phase, battery, cleanGenius, suction, observedAt, readMillis, routeProbe } =
-        await read<Probe>('/diagnostics/hardware');
+        await read('/diagnostics/hardware', decodeProbe);
       if (model !== device.model || firmware !== device.firmware || !routeProbe) throw new Error('unexpected hardware probe');
       const route = Object.fromEntries(fields.map(field => [field, typeof routeProbe[field] === 'number' ? routeProbe[field] : null]));
       setRun(index, { probe: { model, firmware, engineVersion, mode, phase, battery, cleanGenius, suction, observedAt, readMillis, routeProbe: route } });

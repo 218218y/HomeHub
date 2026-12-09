@@ -59,6 +59,8 @@ try {
             if (Test-Path -LiteralPath $edge) { $env:DREAME_TEST_BROWSER = $edge }
         }
         $env:HOMEHUB_DREAME_ISOLATED_TEST = '1'
+        npm.cmd run test:contracts
+        if ($LASTEXITCODE) { throw 'Dreame API contract tests failed.' }
         npm.cmd test
         if ($LASTEXITCODE) { throw 'Dreame browser tests failed.' }
         & $cargo test --release --locked --target $target

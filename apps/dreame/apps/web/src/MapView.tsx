@@ -1,3 +1,4 @@
+import { decodeOptionalView } from '../../../packages/api-contracts/decode';
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointer, ReactNode } from 'react';
 import type { Receipt } from '../../../packages/api-contracts';
@@ -217,7 +218,7 @@ export function MapView(props: Props) {
       viewWrite.current = { path: viewPath, key: mapKey, token, view: view, csrf: props.csrf,
         timer: setTimeout(() => flushView(viewPath), 0) };
       setLoadedView(viewPath);
-    } else read<View | null>(viewPath, 'GET', undefined, undefined, AbortSignal.any([controller.signal, AbortSignal.timeout(1500)])).then(remote => {
+    } else read(viewPath, decodeOptionalView, 'GET', undefined, undefined, AbortSignal.any([controller.signal, AbortSignal.timeout(1500)])).then(remote => {
       if (!validView(remote) || controller.signal.aborted || version !== viewChanges.current ||
           (remote.changedAt ?? 0) < (view.changedAt ?? 0)) return;
       if (view.changedAt === undefined) setSavedView({ key: mapKey, value: remote });

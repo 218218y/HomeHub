@@ -1,3 +1,4 @@
+import { decodeDriveStatus, decodeDriveLease, decodeDriveHold, decodeDriveStop, decodeDriveRecovery } from '../../../packages/api-contracts/decode';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -138,7 +139,7 @@ export function ManualDrive({ device, csrf, online, lang, map, host, targetMap, 
       signal: AbortSignal.timeout(6500), headers: { 'Content-Type': 'application/json', 'X-Dreame-CSRF': csrf },
       body: JSON.stringify({ action: 'stop', lease }) });
     if (!response.ok) throw new Error('drive stop unconfirmed');
-    return (await response.json()).state as string;
+    return decodeDriveStop(await response.json()).state;
   }, [csrf]);
 
   // One arm/stop transaction at a time, including a release during an in-flight arm.
@@ -174,7 +175,7 @@ export function ManualDrive({ device, csrf, online, lang, map, host, targetMap, 
     const controller = new AbortController();
     let retry: number | undefined;
     const sequence = navSequence.current;
-    const check = () => void read<{ available: boolean; reverseAvailable?: boolean; stopUncertain: boolean; goToAvailable?: boolean; navigationPending?: boolean }>('/drive', 'GET', undefined, undefined, controller.signal)
+    const check = () => void read('/drive', decodeDriveStatus, 'GET', undefined, undefined, controller.signal)
       .then(value => {
         if (controller.signal.aborted) return;
         setAvailable(value.available === true);
@@ -189,7 +190,11 @@ export function ManualDrive({ device, csrf, online, lang, map, host, targetMap, 
           setState('uncertain');
         } else if (!value.available || (current.current?.direction === 'reverse' && !value.reverseAvailable)) stop();
       }, () => {
-        if (!controller.signal.aborted && online) retry = window.setTimeout(check, 3000);
+        if (controller.signal.aborted) return;
+        // An unreadable status cannot authorize a new drive or renew old intent.
+        setAvailable(false); setReverseAvailable(false); setGoToAvailable(false);
+        setPicking(false); stop();
+        if (online) retry = window.setTimeout(check, 3000);
       });
     check();
     return () => { controller.abort(); window.clearTimeout(retry); };
@@ -246,7 +251,7 @@ export function ManualDrive({ device, csrf, online, lang, map, host, targetMap, 
     }
     setState('arming');
     try {
-      hold.arm = read<{ lease: string }>('/drive', 'POST', { action: 'arm', device }, csrf, AbortSignal.timeout(6000));
+      hold.arm = read('/drive', decodeDriveLease, 'POST', { action: 'arm', device }, csrf, AbortSignal.timeout(6000));
       const { lease } = await hold.arm;
       if (current.current !== hold) return; // stop() owns cleanup of this arm.
       hold.lease = lease;
@@ -258,7 +263,7 @@ export function ManualDrive({ device, csrf, online, lang, map, host, targetMap, 
         const started = performance.now();
         const sentDirection = hold.direction;
         try {
-          const result = await read<{ accepted: boolean }>('/drive', 'POST', { action: 'hold', lease, direction: sentDirection, sequence: ++hold.sequence }, csrf, AbortSignal.timeout(500));
+          const result = await read('/drive', decodeDriveHold, 'POST', { action: 'hold', lease, direction: sentDirection, sequence: ++hold.sequence }, csrf, AbortSignal.timeout(500));
           if (result.accepted !== true) throw new Error('hold not accepted');
           if (current.current !== hold) return;
           setState('holding');
@@ -277,7 +282,7 @@ export function ManualDrive({ device, csrf, online, lang, map, host, targetMap, 
         current.current = undefined;
         setPressed(undefined);
         setState(unavailable.current ? 'uncertain' : 'blocked');
-        void read<{ stopUncertain: boolean }>('/drive', 'GET', undefined, undefined, AbortSignal.timeout(1500))
+        void read('/drive', decodeDriveStatus, 'GET', undefined, undefined, AbortSignal.timeout(1500))
           .then(value => { if (value.stopUncertain) { unavailable.current = true; stop(); setState('uncertain'); } }, () => {});
       }
     }
@@ -288,7 +293,7 @@ export function ManualDrive({ device, csrf, online, lang, map, host, targetMap, 
     setConfirmation(null);
     setRecovery('checking');
     try {
-      const result = await read<{ state: string }>('/drive', 'POST', { action: 'recover', device, dockedAndStopped: true },
+      const result = await read('/drive', decodeDriveRecovery, 'POST', { action: 'recover', device, dockedAndStopped: true },
         csrf, AbortSignal.timeout(6000));
       if (result.state !== 'recovered') throw new Error('drive recovery unconfirmed');
       unavailable.current = false;

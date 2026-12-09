@@ -1,3 +1,4 @@
+import { decodeProfiles } from '../../../packages/api-contracts/decode';
 import { useEffect, useState } from 'react';
 import { SlidersHorizontal } from 'lucide-react';
 import type { Receipt, MapData, MapEdit, RoomProfilesReport } from '../../../packages/api-contracts';
@@ -24,7 +25,7 @@ export function RoomProfiles({ map, device, disabled, selected, save, t }: {
     if (!open) return;
     const controller = new AbortController();
     const query = new URLSearchParams({ deviceId: device, revision: map.revision ?? '' });
-    read<RoomProfilesReport>(`/maps/${encodeURIComponent(map.id)}/profiles?${query}`, 'GET', undefined, undefined, controller.signal)
+    read(`/maps/${encodeURIComponent(map.id)}/profiles?${query}`, decodeProfiles, 'GET', undefined, undefined, controller.signal)
       .then(data => {
         if (controller.signal.aborted) return;
         setReport(data);

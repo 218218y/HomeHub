@@ -1,7 +1,8 @@
+import { decodeReceiptRecord, decodeReceiptRecords } from '../../../packages/api-contracts/decode';
 import { useEffect, useState } from 'react';
 import type { ReceiptRecord } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
-import { isReceiptRecord, read, readReceipt } from './api';
+import { read, readReceipt } from './api';
 import { Modal } from './Modal';
 
 const labels: Record<string, TextKey> = {
@@ -33,8 +34,7 @@ export function CommandJournal({ busy, csrf, dateFormat, t }: {
     if (busy) return;
     const abort = new AbortController();
     setFailure(false);
-    read<unknown>('/commands', 'GET', undefined, undefined, abort.signal).then(value => {
-      if (!Array.isArray(value) || !value.every(isReceiptRecord)) throw new Error('invalid journal');
+    read('/commands', decodeReceiptRecords, 'GET', undefined, undefined, abort.signal).then(value => {
       if (!abort.signal.aborted) setRecords(value);
     }).catch(() => { if (!abort.signal.aborted) setFailure(true); });
     return () => abort.abort();
@@ -44,8 +44,8 @@ export function CommandJournal({ busy, csrf, dateFormat, t }: {
     setChecking(id);
     setFailure(false);
     try {
-      const next = review ? await read<unknown>('/commands/' + encodeURIComponent(id), 'POST', review, csrf) : await readReceipt(id);
-      if (!isReceiptRecord(next) || next.id !== id) throw new Error('invalid receipt');
+      const next = review ? await read('/commands/' + encodeURIComponent(id), decodeReceiptRecord, 'POST', review, csrf) : await readReceipt(id);
+      if (next.id !== id) throw new Error('invalid receipt');
       setRecords(current => current?.map(record => record.id === id ? next : record));
     } catch { setFailure(true); }
     finally { setChecking(undefined); }

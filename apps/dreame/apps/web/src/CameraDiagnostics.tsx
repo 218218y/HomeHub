@@ -1,3 +1,4 @@
+import { decodeCameraDiagnostic } from '../../../packages/api-contracts/decode';
 import { useEffect, useState } from 'react';
 import { Camera } from 'lucide-react';
 import type { CameraDiagnostic } from '../../../packages/api-contracts';
@@ -14,7 +15,7 @@ export function CameraDiagnostics({ t }: { t: (key: TextKey) => string }) {
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
-    read<CameraDiagnostic>('/diagnostics/camera', 'GET', undefined, undefined, controller.signal)
+    read('/diagnostics/camera', decodeCameraDiagnostic, 'GET', undefined, undefined, controller.signal)
       .then(report => { if (!controller.signal.aborted) setResult(report); })
       .catch(() => { if (!controller.signal.aborted) setResult(null); });
     return () => controller.abort();

@@ -1,3 +1,4 @@
+import { decodeShortcuts, type Shortcut } from '../../../packages/api-contracts/decode';
 import { useEffect, useState } from 'react';
 import type { MapData } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
@@ -5,7 +6,6 @@ import { localizedRoom } from './MapView';
 import { Modal } from './Modal';
 import { read } from './api';
 
-type Shortcut = { id: string; name: string; revision: string; rooms: number[]; passes: number; signature?: string | null };
 type Change = { kind: 'save' | 'import'; shortcut: Shortcut } | { kind: 'remove'; id: string };
 
 function stored(key: string): Shortcut[] {
@@ -100,11 +100,11 @@ export function RoomShortcuts({ device, csrf, map, rooms, passes, demo, disabled
         setSaved(result);
         localStorage.setItem(storageKey, JSON.stringify(result));
       } else {
-        let result = await read<Shortcut[]>(path);
+        let result = await read(path, decodeShortcuts);
         for (const shortcut of imports) {
           if (result.length >= 12) break;
           if (!result.some(entry => entry.name === shortcut.name)) {
-            result = await read<Shortcut[]>(path, 'POST', { kind: 'import', shortcut }, csrf);
+            result = await read(path, decodeShortcuts, 'POST', { kind: 'import', shortcut }, csrf);
           }
         }
         setSaved(result);
@@ -116,7 +116,7 @@ export function RoomShortcuts({ device, csrf, map, rooms, passes, demo, disabled
 
   async function update(change: Change) {
     if (!demo) {
-      setSaved(await read<Shortcut[]>(path, 'POST', change, csrf));
+      setSaved(await read(path, decodeShortcuts, 'POST', change, csrf));
       return;
     }
     const next = change.kind === 'remove' ? saved.filter(item => item.id !== change.id) :
