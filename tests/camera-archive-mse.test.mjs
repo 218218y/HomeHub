@@ -110,72 +110,133 @@ test('Edge independently identifies 50 sought fixture pictures and three decoded
   server.listen(0, '127.0.0.1');
   t.after(() => server.close());
   await once(server, 'listening');
+  let lastPhase = 'load Playwright';
+  let completed = false;
+  const browserErrors = [];
+  t.after(() => {
+    if (!completed) t.diagnostic(`Last fixture phase: ${lastPhase}; browser errors: ${JSON.stringify(browserErrors)}`);
+  });
   const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
+  lastPhase = 'launch browser';
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH, args: ['--autoplay-policy=no-user-gesture-required'] });
   t.after(() => browser.close());
+  lastPhase = 'create page';
   const page = await browser.newPage();
+  page.on('console', message => {
+    const text = message.text();
+    if (text.startsWith('fixture-measurement: ')) lastPhase = text;
+  });
+  page.on('pageerror', error => browserErrors.push(error.message));
+  lastPhase = 'navigate';
   await page.goto('http://127.0.0.1:' + server.address().port);
   const avc = asset.indexOf('avcC');
   assert.ok(avc > 0);
   const codec = 'avc1.' + asset.subarray(avc + 5, avc + 8).toString('hex');
   const evidence = await page.evaluate(async codec => {
+    // One budget for the complete measurement, not a new timeout per frame.
+    // Every asynchronous operation (including AudioContext and compositor
+    // waits) participates; report the precise phase rather than only a runner
+    // timeout. This does not change the fixture or acceptance assertions.
     const bounded = AbortSignal.timeout(17000);
-    const wait = (target, name) => new Promise((resolve, reject) => {
-      target.addEventListener(name, resolve, { once: true, signal: bounded });
-      bounded.addEventListener('abort', () => reject(bounded.reason), { once: true });
-    });
     const video = document.querySelector('video');
     const source = new MediaSource();
-    const opened = wait(source, 'sourceopen');
-    video.src = URL.createObjectURL(source);
-    await opened;
-    const buffer = source.addSourceBuffer('video/mp4; codecs="' + codec + ',mp4a.40.2"');
-    const bytes = await (await fetch('/measurement.mp4', { signal: bounded })).arrayBuffer();
-    const appended = wait(buffer, 'updateend');
-    buffer.appendBuffer(bytes);
-    await appended;
-    source.endOfStream();
-    const canvas = document.createElement('canvas');
-    canvas.width = 96;
-    canvas.height = 64;
-    const pixels = canvas.getContext('2d', { willReadFrequently: true });
-    const pulseContextTimes = [];
-    const sound = new AudioContext();
-    await sound.audioWorklet.addModule('/pulse-worklet.js');
-    const graph = new AudioWorkletNode(sound, 'measure-audio');
-    // The worklet recognizes the decoded signal and produces silence at the endpoint.
-    sound.createMediaElementSource(video).connect(graph).connect(sound.destination);
-    graph.port.onmessage = event => pulseContextTimes.push(event.data);
-    await sound.resume();
-    const ended = wait(video, 'ended');
-    function pictureId() {
-      pixels.drawImage(video, 0, 0, 96, 64);
-      const line = pixels.getImageData(0, 25, 96, 1).data;
-      let id = 0;
-      for (let bit = 0; bit < 8; bit++) if (line[(bit * 12 + 6) * 4] > 128) id |= 1 << bit;
-      return id;
+    const objectURL = URL.createObjectURL(source);
+    let sound;
+    async function phase(name, operation) {
+      const state = () => `time=${video.currentTime}, ready=${video.readyState}, seeking=${video.seeking}, audio=${sound?.state ?? 'none'}`;
+      console.debug(`fixture-measurement: ${name} (${state()})`);
+      let abort;
+      const timeout = new Promise((_, reject) => {
+        abort = () => reject(bounded.reason);
+        bounded.addEventListener('abort', abort, { once: true });
+        if (bounded.aborted) abort();
+      });
+      try {
+        return await Promise.race([Promise.resolve().then(() => {
+          bounded.throwIfAborted();
+          return operation();
+        }), timeout]);
+      } catch (error) {
+        throw new Error(`${name}: ${error?.message ?? error} (${state()})`, { cause: error });
+      } finally {
+        bounded.removeEventListener('abort', abort);
+      }
     }
-    await video.play();
-    await ended;
-    await new Promise(resolve => setTimeout(resolve, 25));
-    await sound.close();
-    const frames = [];
-    for (let index = 0; index < 50; index++) {
-      // Midpoint of the frame after the AAC primer that shifts this fMP4
-      // video track by 1024 / 48000 seconds.
-      const target = (index + 0.5) / 25 + 1024 / 48000;
-      const seeked = wait(video, 'seeked');
-      video.currentTime = target;
-      await seeked;
-      // A seeked event can precede the compositor update by one paint.
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      frames.push(pictureId());
+    // Register before starting the action and remove on failure/cancellation.
+    async function eventDuring(target, name, action) {
+      let listener;
+      let abort;
+      const event = new Promise((resolve, reject) => {
+        listener = resolve;
+        abort = () => reject(bounded.reason);
+        target.addEventListener(name, listener, { once: true });
+        bounded.addEventListener('abort', abort, { once: true });
+        if (bounded.aborted) abort();
+      });
+      try {
+        await Promise.all([event, Promise.resolve().then(action)]);
+      } finally {
+        target.removeEventListener(name, listener);
+        bounded.removeEventListener('abort', abort);
+      }
     }
-    return { frames, pulseSpacingMs: pulseContextTimes.slice(1)
-      .map((time, index) => Math.round((time - pulseContextTimes[index]) * 1000)) };
+    try {
+      await phase('open media source', () => eventDuring(source, 'sourceopen', () => { video.src = objectURL; }));
+      const buffer = source.addSourceBuffer('video/mp4; codecs="' + codec + ',mp4a.40.2"');
+      const bytes = await phase('fetch fixture', async () => {
+        const response = await fetch('/measurement.mp4', { signal: bounded });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.arrayBuffer();
+      });
+      await phase('append fixture', () => eventDuring(buffer, 'updateend', () => buffer.appendBuffer(bytes)));
+      source.endOfStream();
+      const canvas = document.createElement('canvas');
+      canvas.width = 96;
+      canvas.height = 64;
+      const pixels = canvas.getContext('2d', { willReadFrequently: true });
+      const pulseContextTimes = [];
+      sound = new AudioContext();
+      await phase('load audio worklet', () => sound.audioWorklet.addModule('/pulse-worklet.js'));
+      const graph = new AudioWorkletNode(sound, 'measure-audio');
+      // The worklet recognizes the decoded signal and produces silence at the endpoint.
+      sound.createMediaElementSource(video).connect(graph).connect(sound.destination);
+      graph.port.onmessage = event => pulseContextTimes.push(event.data);
+      await phase('resume audio', () => sound.resume());
+      function pictureId() {
+        pixels.drawImage(video, 0, 0, 96, 64);
+        const line = pixels.getImageData(0, 25, 96, 1).data;
+        let id = 0;
+        for (let bit = 0; bit < 8; bit++) if (line[(bit * 12 + 6) * 4] > 128) id |= 1 << bit;
+        return id;
+      }
+      await phase('play audio and video to end', () => eventDuring(video, 'ended', () => video.play()));
+      await phase('receive decoded audio messages', () => new Promise(resolve => setTimeout(resolve, 25)));
+      await phase('close audio', () => sound.close());
+      const frames = [];
+      for (let index = 0; index < 50; index++) {
+        // Midpoint of the frame after the AAC primer that shifts this fMP4
+        // video track by 1024 / 48000 seconds.
+        const target = (index + 0.5) / 25 + 1024 / 48000;
+        await phase(`seek picture ${index + 1}/50`, () => eventDuring(video, 'seeked', () => { video.currentTime = target; }));
+        // A seeked event can precede the compositor update by one paint.
+        await phase(`paint picture ${index + 1}/50`, () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        frames.push(pictureId());
+      }
+      return { frames, pulseSpacingMs: pulseContextTimes.slice(1)
+        .map((time, index) => Math.round((time - pulseContextTimes[index]) * 1000)) };
+    } finally {
+      // Do not let a stuck AudioContext extend the measurement's deadline.
+      // Closing the page/browser is the final owner of outstanding resources.
+      if (sound && sound.state !== 'closed') void sound.close().catch(() => {});
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+      URL.revokeObjectURL(objectURL);
+    }
   }, codec);
   assert.deepEqual(evidence.frames, Array.from({ length: 50 }, (_, i) => i + 1));
   assert.deepEqual(evidence.pulseSpacingMs, [700, 700]);
+  completed = true;
 });
 
 test('Camera archive decodes rolling fMP4 and stops stitching at failed boundary checks', { timeout: 105000 }, async t => {

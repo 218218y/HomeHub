@@ -256,7 +256,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:PLAYWRIGHT_PATH = (Resolve-Path 'apps/dreame/node_modules/playwright/index.mjs').Path
           $env:BROWSER_PATH = Join-Path ${env:ProgramFiles(x86)} 'Microsoft/Edge/Application/msedge.exe'
-          node --test tests/device-ui.test.mjs tests/camera-archive-mse.test.mjs | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-browser.log"
+          # These suites each launch Edge and measure media/browser behavior.
+          # Do not compete for the same runner CPU, decoder and audio resources.
+          node --test --test-concurrency=1 tests/device-ui.test.mjs tests/camera-archive-mse.test.mjs | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-browser.log"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:HOMEHUB_DISPLAY_REPORT = "$env:RUNNER_TEMP/homehub-display"
           node --test tests/display-stability.test.mjs | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-browser.log" -Append

@@ -7,6 +7,20 @@ import { components, root } from './config.mjs';
 import { startComponent } from './server.mjs';
 const selected=Object.keys(components);
 const expected={hub:'/home-client.tsx',camera:'/client.tsx',aircare:'/main.tsx',lighting:'/main.tsx',switcher:'/main.tsx',climate:'/main.tsx',dreame:'/src/main.tsx'};
+async function assertPresentation(c, html) {
+  assert.doesNotMatch(html, /<!-- homehub-presentation -->/);
+  for (const [attribute, name, mime, accept] of [
+    ['src', 'presentation.js', /javascript/, '*/*'], ['href', 'presentation.css', /css/, 'text/css,*/*;q=0.1'],
+  ]) {
+    const urls = [...html.matchAll(new RegExp(`${attribute}="([^" ]*/${name.replace('.', '\\.')}(?:\\?[^" ]*)?)"`, 'g'))];
+    assert.equal(urls.length, 1, `${c.id}: exactly one ${name}`);
+    const asset = await fetch(new URL(urls[0][1], c.origin), { headers: { Accept: accept } });
+    assert.equal(asset.status, 200, `${c.id}: ${name}`);
+    assert.match(asset.headers.get('content-type'), mime);
+    assert.ok((await asset.text()).length > 0);
+  }
+}
+
 test('All real source pages and entry modules are served by Vite', {timeout:180000}, async t=>{
   for(const id of selected) {
     await t.test(id, async()=>{
@@ -15,6 +29,7 @@ test('All real source pages and entry modules are served by Vite', {timeout:1800
         const page=await fetch(c.origin+c.page);
         assert.equal(page.status,200); const html=await page.text();
         assert.ok(html.includes('DEV MOCK ·')); assert.match(page.headers.get('content-security-policy'), /script-src 'self' 'nonce-/); assert.ok(html.includes(expected[id]),html.slice(0,500));
+        await assertPresentation(c, html);
         const module=await fetch(c.origin+expected[id]); assert.equal(module.status,200); assert.match(module.headers.get('content-type'),/javascript/);
         const hmr=await fetch(c.origin+'/@vite/client'); assert.equal(hmr.status,200);
         const foreign=await fetch(c.origin+'/health',{headers:{Origin:'https://foreign.invalid'}}); assert.equal(foreign.status,403);
@@ -26,11 +41,11 @@ test('All real source pages and entry modules are served by Vite', {timeout:1800
           const bridge = await fetch(c.origin + '/camera-browser-state');
           assert.ok(bridge.headers.get('content-security-policy').includes('frame-ancestors ' + components.camera.origin));
           assert.ok((await bridge.text()).includes('/assets/camera-browser-state.js'));
-          const manage=await fetch(c.origin+'/manage/'); assert.equal(manage.status,200); assert.match(await manage.text(),/\/manage-client\.tsx/);
+          const manage=await fetch(c.origin+'/manage/'); assert.equal(manage.status,200); const manageHtml=await manage.text(); assert.match(manageHtml,/\/manage-client\.tsx/); await assertPresentation(c, manageHtml);
           const link=await fetch(c.origin+'/apps/aircare',{redirect:'manual'}); assert.equal(link.headers.get('location'),components.aircare.origin+'/');
         }
         if(id==='camera') {
-          const recordings=await fetch(c.origin+'/cameras/recordings/'); assert.equal(recordings.status,200); assert.match(await recordings.text(),/review-camera/);
+          const recordings=await fetch(c.origin+'/cameras/recordings/'); assert.equal(recordings.status,200); const recordingsHtml=await recordings.text(); assert.match(recordingsHtml,/review-camera/); await assertPresentation(c, recordingsHtml);
           const script=await fetch(c.origin+'/assets/cameras.js'); assert.equal(script.status,200); assert.match(await script.text(),/refreshCatalog/);
         }
         if(id==='aircare') {

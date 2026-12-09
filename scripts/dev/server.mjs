@@ -7,7 +7,7 @@ import { viteCache } from './control.mjs';
 import { components, root } from './config.mjs';
 import { createFixtures } from './fixtures.mjs';
 import { eventTransport } from './events.mjs';
-import { presentationAssets } from '../../shared/ui/vite-presentation.mjs';
+import { usesServerRenderedPages, sourcePresentationPlugins } from './presentation.mjs';
 import { catalogShell } from '../../apps/camera/catalog-html.mjs';
 import { cameraPublicAssets } from '../../apps/camera/camera-public-assets.mjs';
 
@@ -158,11 +158,11 @@ export async function startComponent(c, selected, map = components, { sharedDire
   };
   const packageRoot = c.packageRoot;
   const server = await createServer({
-    root:c.source, configFile:false, base:'/', publicDir:['hub','camera'].includes(c.id) ? false : undefined,
+    root:c.source, configFile:false, base:'/', publicDir:usesServerRenderedPages(c.id) ? false : undefined,
     cacheDir:await viteCache(c.id), clearScreen:false, html:{ cspNonce:nonce },
     resolve:{ dedupe:['react','react-dom'] },
     optimizeDeps:{ entries:c.id === 'hub' ? ['home-client.tsx','manage-client.tsx'] : c.id === 'camera' ? ['client.tsx','shell.tsx'] : ['index.html'] },
-    plugins:[plugin, react(), presentationAssets({ brandIcon: c.id === 'switcher', versioned: c.id === 'dreame' })],
+    plugins:[plugin, react(), ...sourcePresentationPlugins(c.id)],
     server:{ host:'127.0.0.1', port:c.port, strictPort:true, cors:false, open:false, proxy:sandbox?.proxy,
       watch:{ awaitWriteFinish:{ stabilityThreshold:120, pollInterval:30 } },
       fs:{ strict:true, allow:[c.source,sharedDirectory,...(c.id === 'camera' ? [cameraPublic] : []),join(root,'node_modules'),join(packageRoot,'node_modules'),join(root,'config/apps.json'), ...(c.id === 'dreame' ? [join(packageRoot,'packages')] : [])] } },

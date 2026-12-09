@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { presentationAssets } from '../shared/ui/vite-presentation.mjs';
+import { sourcePresentationPlugins, usesServerRenderedPages } from '../scripts/dev/presentation.mjs';
 
 const html = '<html><head><!-- homehub-presentation --></head></html>';
 
@@ -36,4 +37,37 @@ test('presentation build rejects a missing or duplicated bootstrap marker', () =
   assert.throws(() => transform('<html><head></head></html>'), /exactly one/);
   assert.throws(() => transform(html.replace('</head>', '<!-- homehub-presentation --></head>')), /exactly one/);
   assert.match(transform(html), /presentation\.js/);
+});
+
+
+test('DEV uses the presentation transform only for marker-based source templates', () => {
+  for (const name of ['index', 'manage']) {
+    const source = readFileSync(new URL(`../hub/frontend/${name}.html`, import.meta.url), 'utf8');
+    assert.equal(usesServerRenderedPages('hub'), true);
+    assert.deepEqual(sourcePresentationPlugins('hub'), []);
+    assert.doesNotMatch(source, /<!-- homehub-presentation -->/);
+    assert.equal((source.match(/src="\/assets\/presentation\.js"/g) ?? []).length, 1);
+    assert.equal((source.match(/href="\/assets\/presentation\.css"/g) ?? []).length, 1);
+  }
+  assert.equal(usesServerRenderedPages('camera'), true);
+  assert.deepEqual(sourcePresentationPlugins('camera'), []);
+  const shell = readFileSync(new URL('../apps/camera/web/shell.tsx', import.meta.url), 'utf8');
+  assert.match(shell, /src="\/assets\/presentation\.js"/);
+  assert.match(shell, /href="\/assets\/presentation\.css"/);
+  for (const [id, file] of Object.entries({
+    aircare:'apps/aircare/web/index.html', lighting:'apps/lighting/web/index.html',
+    switcher:'apps/switcher/web/index.html', climate:'apps/climate/frontend/index.html',
+    dreame:'apps/dreame/apps/web/index.html',
+  })) {
+    assert.equal(usesServerRenderedPages(id), false, id);
+    const plugins = sourcePresentationPlugins(id);
+    assert.equal(plugins.length, 1, id);
+    const template = readFileSync(new URL('../' + file, import.meta.url), 'utf8');
+    const transformed = plugins[0].transformIndexHtml.handler(template);
+    assert.doesNotMatch(transformed, /<!-- homehub-presentation -->/);
+    assert.equal((transformed.match(/src="\/assets\/presentation\.js(?:\?[^" ]*)?"/g) ?? []).length, 1, id);
+    assert.equal((transformed.match(/href="\/assets\/presentation\.css(?:\?[^" ]*)?"/g) ?? []).length, 1, id);
+    assert.throws(() => plugins[0].transformIndexHtml.handler('<html/>'), /exactly one/);
+    if (id === 'dreame') assert.match(transformed, /presentation\.js\?v=[a-f0-9]{24}/);
+  }
 });
