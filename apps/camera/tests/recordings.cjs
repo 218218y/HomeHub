@@ -316,6 +316,7 @@ async function startFixture() {
     await exerciseReviewRefresh(browser);
     await exerciseContinuous(browser);
     await exerciseRecordingControl(browser);
+    await exerciseRecordingControl(browser, '/apps/camera');
     await exerciseAutomaticCatalogue(browser);
     console.log('Shared recording time, gesture zoom, fullscreen and missing recordings passed');
   } finally {
@@ -609,20 +610,36 @@ async function exerciseAutomaticCatalogue(browser) {
   } finally { await context.close(); }
 }
 
-async function exerciseRecordingControl(browser) {
+async function exerciseRecordingControl(browser, mount = '') {
   const { installMockLiveTransport } = await import('../../../tests/camera-playback-fixture.mjs');
   const context = await browser.newContext({ viewport: { width: 1000, height: 700 } });
   try {
     const page = await context.newPage();
     const id = 'c'.repeat(24);
     const generation = '50f46d38-633f-4a3b-9bf0-360395cccdd6';
-    await installMockLiveTransport(page, '', { generation, audio: true });
+    let role = 'control';
+    if (mount) {
+      const { mountedHtml } = await import('../../../platform/gateway-proxy.mjs');
+      await page.route(url => url.pathname.startsWith(mount + '/'), async route => {
+        const url = new URL(route.request().url());
+        url.pathname = url.pathname.slice(mount.length);
+        const response = await route.fetch({ url: url.href });
+        if (/^text\/html\b/.test(response.headers()['content-type'] || '')) {
+          const body = mountedHtml(await response.text(), 'camera', '').replace('</head>',
+            '<meta name="homehub-gateway-role" content="' + role + '"></head>');
+          return route.fulfill({ response, body });
+        }
+        return route.fulfill({ response });
+      });
+    }
+    await installMockLiveTransport(page, mount, { generation, audio: true });
     await page.route('**/api/cameras', route => route.fulfill({ json: {
       inventoryAvailable: true, go2rtcAvailable: true, cameras: [{ id, name: 'מצלמת בדיקה',
-        features: { direct: true, liveRecording: true, liveQuality: true, originalHighProfile: true, talk: true, group: id }, go2rtcAvailable: true }],
+        features: { direct: true, liveRecording: true, liveQuality: true, originalHighProfile: true, talk: true, power: true, group: id }, go2rtcAvailable: true }],
     } }));
     const qualityCommands = [];
     await page.route('**/api/devices/' + id + '/quality', route => {
+      assert.equal(new URL(route.request().url()).pathname, mount + '/api/devices/' + id + '/quality');
       const body = route.request().postDataJSON();
       assert.equal(route.request().headers()['x-camera-action'], 'quality');
       assert.match(body.view, /^[a-f0-9-]{36}$/);
@@ -632,7 +649,9 @@ async function exerciseRecordingControl(browser) {
     });
     let request, saved = false, tickets = 0;
     await page.route('**/api/live-recordings/**', route => {
-      const action = new URL(route.request().url()).pathname.split('/').at(-1);
+      const path = new URL(route.request().url()).pathname;
+      assert.ok(path.startsWith(mount + '/api/live-recordings/'));
+      const action = path.split('/').at(-1);
       if (route.request().method() === 'GET' && action === generation) {
         return route.fulfill({ contentType: 'video/mp4', body: 'fixture',
           headers: { 'Content-Disposition': 'attachment; filename="fixture.mp4"' } });
@@ -647,7 +666,20 @@ async function exerciseRecordingControl(browser) {
       return route.fulfill({ json: { id: data.id, audio: true, durationMs: 1000,
         state: saved ? 'ready' : 'recording', ...(saved && { filename: 'fixture.mp4' }) } });
     });
-    await page.goto(origin + '/cameras/');
+    let powered = true;
+    const powerCommands = [];
+    await page.route('**/api/devices/' + id + '/power', route => {
+      assert.equal(new URL(route.request().url()).pathname, mount + '/api/devices/' + id + '/power');
+      if (route.request().method() === 'POST') {
+        assert.equal(route.request().headers()['x-camera-action'], 'power');
+        const { on, expected } = route.request().postDataJSON();
+        assert.equal(expected, powered);
+        powerCommands.push(on);
+        powered = on;
+      }
+      return route.fulfill({ json: { on: powered } });
+    });
+    await page.goto(origin + mount + '/cameras/');
     const tile = page.locator('.camera-card[data-id="' + id + '"]');
     const record = tile.getByRole('button', { name: 'הקלט שידור חי' });
     await record.waitFor();
@@ -655,6 +687,7 @@ async function exerciseRecordingControl(browser) {
     assert.equal(await record.evaluate(button => button.nextElementSibling.dataset.action), 'talk');
     await tile.locator('[data-action=play]').click();
     await page.waitForFunction(() => document.querySelector('[data-action=record]')?.getAttribute('aria-disabled') === 'false');
+    assert.equal(await tile.locator('[data-action=talk]').isVisible(), true);
     assert.equal(await tile.locator('video').evaluate(video => video.muted), false);
     const screen = tile.locator('.tile-screen');
     const quality = tile.locator('.tile-quality-choice');
@@ -712,6 +745,30 @@ async function exerciseRecordingControl(browser) {
     assert.equal(saved, true);
     assert.equal(request.audio, true);
     assert.equal(tickets, 1);
+    const power = tile.locator('[data-action=power]');
+    await clickTransient(page, power);
+    await page.locator('#camera-power-confirm[open] button[value=cancel]').click();
+    await power.waitFor();
+    await page.waitForFunction(() => !document.querySelector('[data-action=power]').disabled);
+    assert.deepEqual(powerCommands, []);
+    for (const expected of [false, true]) {
+      await clickTransient(page, power);
+      await page.locator('#camera-power-confirm[open] button[value=confirm]').click();
+      await page.waitForFunction(expected => {
+        const button = document.querySelector('[data-action=power]');
+        return !button.disabled && button.hasAttribute('data-off') === !expected;
+      }, expected);
+    }
+    assert.deepEqual(powerCommands, [false, true]);
+    if (mount) {
+      role = 'view';
+      await page.reload();
+      await tile.waitFor();
+      await page.waitForFunction(() => document.querySelector('[data-action=power]').hidden &&
+        document.querySelector('[data-action=talk]').hidden && document.querySelector('[data-action=record]').hidden &&
+        document.querySelector('.tile-quality-choice').hidden && document.querySelector('.quality-setting').hidden);
+      assert.equal(await page.locator('.quality-setting').evaluate(node => node.hidden), true);
+    }
   } finally { await context.close(); }
 }
 

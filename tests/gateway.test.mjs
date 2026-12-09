@@ -113,10 +113,13 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   const ca = await testCertificate(directory);
   access = await gatewayAccess(directory);
   const viewer = await access.update('set', 'viewer', 'view', 'camera,switcher,climate');
-  const operator = await access.update('set', 'operator', 'control', 'switcher,dreame');
+  const operator = await access.update('set', 'operator', 'control', 'switcher,dreame,camera');
   const calls = [];
   upstream = createServer((req, res) => {
     calls.push({ method: req.method, url: req.url, headers: req.headers });
+    if (req.url === '/cameras/') {
+      return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<html><head></head><body>Camera</body></html>');
+    }
     if (req.url === '/') {
       res.writeHead(200, { 'Content-Type': 'text/html', 'Set-Cookie': ['tadiran_climate_session=abc_123; Path=/', 'alien=token'] });
       return res.end('<a href="/assets/app.js">Go</a>');
@@ -252,6 +255,42 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   assert.equal((await send('/apps/switcher/api/devices/%252e%252e/state', { headers: withSession(session) })).status, 403);
   assert.equal((await send(app, { method: 'POST', headers: withSession(session), body: '{}' })).status, 403);
   const control = await login(operator);
+  // Camera parity must not turn a view-only account into a controller.
+  for (const [cookie, role] of [[session, 'view'], [control, 'control']]) {
+    const cameraPage = await send('/apps/camera/cameras/', { headers: withSession(cookie) });
+    assert.equal(cameraPage.status, 200);
+    assert.match(cameraPage.body, new RegExp('name="homehub-gateway-role" content="' + role + '"'));
+  }
+  const cameraMount = '/apps/camera';
+  const cameraApi = '/api/devices/' + 'a'.repeat(24);
+  const recordingApi = '/api/live-recordings/' + 'a'.repeat(24);
+  const downloadPath = '/api/live-recordings/download/12345678-1234-1234-1234-123456789abc';
+  for (const [path, method, action] of [
+    [cameraApi + '/quality', 'POST', 'quality'], [cameraApi + '/talk', 'POST', 'talk'],
+    [cameraApi + '/power', 'GET'], [cameraApi + '/power', 'POST', 'power'],
+    ...['start', 'stop', 'status', 'ticket'].map(verb => [recordingApi + '/' + verb, 'POST', 'live-recording']),
+    [downloadPath, 'GET'],
+  ]) {
+    const headers = cookie => ({ ...withSession(cookie), ...(action && { 'X-Camera-Action': action }) });
+    const body = method === 'POST' ? '{}' : undefined;
+    const before = calls.length;
+    assert.equal((await send(cameraMount + path, { method, headers: headers(session), body })).status, 403, path);
+    assert.equal((await send(cameraMount + path, { method, headers: { ...headers(control), Origin: 'https://other.local' }, body })).status, 403, path);
+    assert.equal((await send(cameraMount + path, { method, body })).status, method === 'POST' ? 403 : 401, path);
+    assert.equal(calls.length, before);
+    assert.equal((await send(cameraMount + path, { method, headers: headers(control), body })).status, 200, path);
+    assert.equal(calls.at(-1).url, path);
+    assert.equal(calls.at(-1).method, method);
+    assert.equal(calls.at(-1).headers['x-camera-action'], action);
+    assert.equal(calls.at(-1).headers.origin, local);
+  }
+  for (const [path, method] of [[cameraApi + '/talk', 'GET'], [cameraApi + '/quality', 'GET'],
+    [cameraApi + '/power/1', 'POST'], [recordingApi + '/release', 'POST'],
+    [downloadPath + '/extra', 'GET'], ['/api/xiaomi-account/signin', 'POST'], ['/api/devices/not-an-id/power', 'POST']]) {
+    const before = calls.length;
+    assert.equal((await send(cameraMount + path, { method, headers: withSession(control), body: method === 'POST' ? '{}' : undefined })).status, 403, path);
+    assert.equal(calls.length, before);
+  }
   // Selection changes the engine's active worker and persisted device. Only
   // control accounts with Dreame access may select an existing device.
   const selection = '/apps/dreame/api/v1/device';
@@ -503,6 +542,8 @@ test('Cloud client accepts readiness only from its active gateway frame and hand
   });
   assert.equal(connect.disabled,false);
   assert.equal(frame.src,gateway+'/');
+  assert.ok(frame.allow.split('; ').includes('microphone ' + gateway));
+  assert.doesNotMatch(frame.allow, /microphone \*/);
   assert.equal(frame.hidden,true);
   const ready = {origin:gateway,source:frame.contentWindow,data:{type:'homehub:gateway-ready',version:1}};
   window.message({...ready,origin:'https://evil.example.test'});
@@ -703,6 +744,7 @@ test('Cloud build keeps apps in a sandboxed frame and delegates only the configu
   assert.doesNotMatch(css,/(?:^|[},])\s*iframe\s*\{/m);
   assert.doesNotMatch(css,/(?:^|[},])\s*\[hidden\]\s*\{/m);
   const headers = await fs.readFile(join(output,'_headers'),'utf8');
+  assert.match(headers,/microphone=\(self "https:\/\/lan\.example\.test:38739"\)/);
   assert.match(headers,/loopback-network=\(self "https:\/\/lan\.example\.test:38739"\)/);
   const cameraPage = '<a href="/">Home</a><a href="/cameras/recordings/">Recordings</a><script src="/assets/cameras.js"></script><use href="/assets/icons.svg#play"></use>';
   const mounted = mountedHtml(cameraPage,'camera','http://127.0.0.1:38732');

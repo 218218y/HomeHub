@@ -23,17 +23,17 @@ function elapsed(milliseconds) {
     .map(part => String(part).padStart(2, '0')).join(':');
 }
 
-export function bindLiveRecording(camera, tab, { source, includeAudio, unavailable }) {
+export function bindLiveRecording(camera, tab, { source, includeAudio, unavailable, mount = '' }) {
   return bindMediaRecording(camera.buttons.record, camera.card.querySelector('.live-recording'), tab, {
     source() {
       const live = source();
       return live && { ...live, camera: camera.id, view: camera.owner };
     },
-    includeAudio, unavailable, label: 'הקלט שידור חי',
+    includeAudio, unavailable, mount, label: 'הקלט שידור חי',
   });
 }
 
-export function bindMediaRecording(button, panel, tab, { source, includeAudio = () => true, unavailable, label, signal }) {
+export function bindMediaRecording(button, panel, tab, { source, includeAudio = () => true, unavailable, label, signal, mount = '' }) {
   const status = panel.querySelector('.live-recording-status');
   const clock = panel.querySelector('.live-recording-time');
   const download = panel.querySelector('button');
@@ -41,7 +41,7 @@ export function bindMediaRecording(button, panel, tab, { source, includeAudio = 
 
   async function call(action, request, keepalive = false) {
     const { camera, ...body } = request;
-    const response = await fetch('/api/live-recordings/' + camera + '/' + action, {
+    const response = await fetch(mount + '/api/live-recordings/' + camera + '/' + action, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'live-recording' },
       body: JSON.stringify(body), keepalive, signal: AbortSignal.timeout(4500),
     });
@@ -63,7 +63,7 @@ export function bindMediaRecording(button, panel, tab, { source, includeAudio = 
       const { ticket } = await call('ticket', request);
       if (closed) return;
       const link = document.createElement('a');
-      link.href = '/api/live-recordings/download/' + ticket;
+      link.href = mount + '/api/live-recordings/download/' + ticket;
       link.download = filename;
       document.body.append(link);
       link.click();

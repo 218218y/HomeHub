@@ -70,6 +70,8 @@ function fixture(t, capture, respond = () => Response.json({ accepted: true }), 
   const audio = { time: 0, encoded: [], closed: 0 };
   const status = {};
   const requests = [];
+  const paths = [];
+  const modules = [];
   const listening = [];
   const microphone = { requests: 0, stopped: 0 };
   const track = Object.assign(new EventTarget(), { stop: () => microphone.stopped++ });
@@ -83,7 +85,7 @@ function fixture(t, capture, respond = () => Response.json({ accepted: true }), 
     AudioContext: class {
       sampleRate = 48000;
       get currentTime() { return audio.time; }
-      audioWorklet = { addModule: async () => {} };
+      audioWorklet = { addModule: async path => { modules.push(path); } };
       async resume() {}
       async close() {}
       createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
@@ -99,7 +101,8 @@ function fixture(t, capture, respond = () => Response.json({ accepted: true }), 
       configure() {}
       close() { this.state = 'closed'; }
     },
-    fetch: async (_url, input) => {
+    fetch: async (url, input) => {
+      paths.push(url);
       const request = JSON.parse(input.body);
       requests.push(request);
       return respond(request);
@@ -112,8 +115,8 @@ function fixture(t, capture, respond = () => Response.json({ accepted: true }), 
   }
   const camera = { id: 'a'.repeat(24), owner: crypto.randomUUID(), buttons: { talk: button }, player: {} };
   const reconnects = [];
-  const call = bindLiveTalk(camera, status, value => listening.push(value), () => reconnects.push(camera.player), () => true, options.coordinator, options.lab);
-  return { call, button, attributes, requests, listening, microphone, camera, reconnects, status, buffer, credits, audio };
+  const call = bindLiveTalk(camera, status, value => listening.push(value), () => reconnects.push(camera.player), () => true, options.coordinator, options.lab, options.mount);
+  return { call, button, attributes, requests, listening, microphone, camera, reconnects, status, buffer, credits, audio, paths, modules };
 }
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -157,9 +160,11 @@ test('an unavailable speaker requires a fresh live player before another capture
 });
 
 test('one click opens both audio directions, release leaves them open, and the next click closes them', async t => {
-  const { button, attributes, requests, listening, microphone } = fixture(t);
+  const { button, attributes, requests, listening, microphone, paths, modules } = fixture(t, null, undefined, { mount: '/apps/camera' });
   button.dispatchEvent(new Event('click'));
   await settle();
+  assert.deepEqual(paths, ['/apps/camera/api/devices/' + 'a'.repeat(24) + '/talk']);
+  assert.deepEqual(modules, ['/apps/camera/assets/talk-capture.js']);
   assert.deepEqual(requests.map(request => request.action), ['start']);
   assert.deepEqual(listening, [true]);
   assert.equal(attributes.get('aria-pressed'), 'true');

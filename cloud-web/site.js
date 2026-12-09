@@ -23,7 +23,7 @@ if (location.origin !== cloudOrigin) {
 } else {
   direct.href = gatewayOrigin + '/';
   direct.hidden = false;
-  frame.setAttribute('allow', `fullscreen ${gatewayOrigin}; local-network ${gatewayOrigin}; local-network-access ${gatewayOrigin}; loopback-network ${gatewayOrigin}`);
+  frame.setAttribute('allow', `microphone ${gatewayOrigin}; fullscreen ${gatewayOrigin}; local-network ${gatewayOrigin}; local-network-access ${gatewayOrigin}; loopback-network ${gatewayOrigin}`);
   connect.disabled = false;
   status.textContent = 'בודק את השירות המקומי…';
   window.addEventListener('message', event => {

@@ -11,7 +11,7 @@ export function cloudGeneratedFiles({ cloudOrigin, gatewayOrigin }) {
   const csp = `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; frame-src ${gatewayOrigin}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'`;
   return {
     'site-config.js': `export const cloudOrigin = ${JSON.stringify(cloudOrigin)};\nexport const gatewayOrigin = ${JSON.stringify(gatewayOrigin)};\n`,
-    '_headers': `/*\n  Content-Security-Policy: ${csp}\n  X-Frame-Options: DENY\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: origin\n  Permissions-Policy: fullscreen=(self "${gatewayOrigin}"), local-network=(self "${gatewayOrigin}"), local-network-access=(self "${gatewayOrigin}"), loopback-network=(self "${gatewayOrigin}")\n  Cache-Control: no-store\n`,
+    '_headers': `/*\n  Content-Security-Policy: ${csp}\n  X-Frame-Options: DENY\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: origin\n  Permissions-Policy: microphone=(self "${gatewayOrigin}"), fullscreen=(self "${gatewayOrigin}"), local-network=(self "${gatewayOrigin}"), local-network-access=(self "${gatewayOrigin}"), loopback-network=(self "${gatewayOrigin}")\n  Cache-Control: no-store\n`,
   };
 }
 

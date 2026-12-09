@@ -174,6 +174,16 @@ export function LiveWorkspace() {
       </div>
     </form>
   </dialog>
+  <dialog className="camera-edit" id="camera-power-confirm" aria-labelledby="camera-power-heading" aria-describedby="camera-power-message">
+    <form method="dialog">
+      <h2 id="camera-power-heading">שינוי מצב המצלמה</h2>
+      <p id="camera-power-message" />
+      <div className="camera-edit-actions">
+        <button type="submit" className="button primary" value="confirm">אישור</button>
+        <button type="submit" className="button" value="cancel">ביטול</button>
+      </div>
+    </form>
+  </dialog>
   <dialog className="archive-dialog" id="camera-archive" aria-labelledby="archive-title">
     <header className="archive-header">
       <span className="archive-icon"><svg aria-hidden="true"><use href="/assets/icons.svg#sd-card" /></svg></span>

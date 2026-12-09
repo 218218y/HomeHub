@@ -115,9 +115,9 @@ export function forwardHttp(req, res, target, settings, session, fail) {
       if (!html && !css && response.headers['content-length']) headers['content-length'] = response.headers['content-length'];
       if (html && req.method !== 'HEAD') {
         let body = mountedHtml(await readText(response, 384 * 1024), target.id, settings.homeOrigin);
-        // AirCare management stays local. Its mounted UI gets only a non-secret
-        // role hint; the server-side allowlist remains the security boundary.
-        if (target.id === 'aircare') body = body.replace('</head>', '<meta name="homehub-gateway-role" content="' +
+        // Mounted controls receive a non-secret role hint. The server-side
+        // allowlist remains the security boundary for every request.
+        if (target.id === 'aircare' || target.id === 'camera') body = body.replace('</head>', '<meta name="homehub-gateway-role" content="' +
           (session.account.role === 'control' ? 'control' : 'view') + '"></head>');
         res.writeHead(response.statusCode, headers).end(body);
       } else if (css && req.method !== 'HEAD') {

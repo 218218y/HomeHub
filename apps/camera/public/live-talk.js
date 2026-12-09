@@ -79,9 +79,9 @@ export function playerAudioState(player) {
   } catch { return undefined; } // a disposed video must not interrupt speaker cleanup
 }
 
-export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => true, coordinator = createTalkCoordinator(), lab = {}) {
+export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => true, coordinator = createTalkCoordinator(), lab = {}, mount = '') {
   const button = camera.buttons.talk;
-  const address = '/api/devices/' + camera.id + '/talk';
+  const address = mount + '/api/devices/' + camera.id + '/talk';
   let current;
   let stopping;
   let generation = 0;
@@ -239,7 +239,7 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
       turn.captureSettings = Object.fromEntries(['echoCancellation', 'noiseSuppression', 'autoGainControl', 'channelCount', 'sampleRate'].filter(key => typeof settings[key] === 'boolean' || typeof settings[key] === 'number').map(key => [key, settings[key]]));
       turn.tracks.forEach(track => track.addEventListener('ended', () => failed(turn), { once: true }));
       await resume;
-      await turn.context.audioWorklet.addModule('/assets/talk-capture.js');
+      await turn.context.audioWorklet.addModule(mount + '/assets/talk-capture.js');
       if (turn.cancel.signal.aborted) return;
       turn.encoder = new AudioEncoder({
         output(chunk) {
