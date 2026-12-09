@@ -1,5 +1,5 @@
 import { createMsePlayer, observeLiveFrames } from './mse-player.js';
-import { canAutoLocate, exclusiveLens, groupLocationInProgress, liveEngine, liveSound, nativeBusy, recoverNative, savedDualView, savedLiveEngine, savedStreamPolicy, suspendLive } from './live-policy.js';
+import { canAutoLocate, canVerifyRejectedAddress, verifiedAddressRetry, exclusiveLens, groupLocationInProgress, liveEngine, liveSound, nativeBusy, recoverNative, savedDualView, savedLiveEngine, savedStreamPolicy, suspendLive } from './live-policy.js';
 import { attachZoom } from './video-zoom.js';
 import { bindPlaybackActivity, bindLiveQuality } from './playback-controls.js';
 import { createLiveQualityPreference, bindDefaultLiveQuality, liveQualityKey } from './live-quality-preference.js';
@@ -652,12 +652,16 @@ function recoverPlayback(camera, player, failure) {
     return;
   }
   const checkNetwork = failure === 'transport';
+  const authRejected = failure === 'deviceAuthentication';
+  const canVerifyAddress = authRejected && !mount && camera.features?.locate && canStartPlayback(camera) &&
+    canVerifyRejectedAddress(camera, [...devices.values()], Date.now());
   const canLocate = checkNetwork && !mount && Date.now() >= (camera.nextLocateAt ?? 0) && canStartPlayback(camera) &&
     canAutoLocate(camera, [...devices.values()]);
   if (camera.native) {
     const retries = camera.nativeRetries ?? 0;
     const action = recoverNative(failure, retries);
     clearPlayback(camera, true);
+    camera.authAddressBlocked = authRejected;
     const message = nativeFailureMessages[failure];
     if (action === 'retry') {
       camera.nativeRetries = retries + 1;
@@ -676,6 +680,7 @@ function recoverPlayback(camera, player, failure) {
       camera.recoveryBlocked = true;
       camera.error = nativeBusy(failure) ? 'המצלמה בשימוש בחיבור אחר. אפשר לנסות שוב לאחר שחרור החיבור.'
         : message ?? 'החיבור הישיר נכשל. אפשר לנסות שוב.';
+      if (canVerifyAddress) void locateCamera(camera, false, true);
     }
     updateTile(camera);
     reconcile();
@@ -707,7 +712,7 @@ function recoverPlayback(camera, player, failure) {
   reconcile();
 }
 
-async function locateCamera(camera, checkNetwork) {
+async function locateCamera(camera, checkNetwork, authRejected = false) {
   const controller = camera.locating = new AbortController();
   camera.nextLocateAt = Date.now() + 120000;
   controller.checkingNetwork = checkNetwork;
@@ -715,6 +720,7 @@ async function locateCamera(camera, checkNetwork) {
   let settingsError;
   let message = checkNetwork ? transportError : disconnected;
   let changed = false;
+  let addressChanged = false;
   try {
     if (checkNetwork) {
       const issue = await fetch(mount + '/api/cameras/' + camera.id + '/live-network', {
@@ -735,13 +741,27 @@ async function locateCamera(camera, checkNetwork) {
       method: 'POST', headers: { 'X-Camera-Action': 'locate' },
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(22000)]),
     }));
-    ({ changed } = await response.json());
+    ({ changed, addressChanged } = await response.json());
   } catch (failure) {
     if (['profileSignIn', 'addressSettingsInvalid', 'addressSettingsUnreadable'].includes(failure.code)) settingsError = failure.message;
   } finally {
     if (camera.locating === controller) {
       camera.locating = undefined;
-      if (changed) {
+      if (authRejected) {
+        // Only an actual, verified address change can reopen a rejected
+        // camera. A failed/unchanged lookup keeps both lenses fenced.
+        for (const item of verifiedAddressRetry(camera, [...devices.values()], addressChanged)) {
+          item.authAddressBlocked = false;
+          item.recoveryBlocked = false;
+          item.nativeFailed = false;
+          item.nativeRetries = 0;
+          item.retries = 0;
+          item.error = undefined;
+          item.networkWarning = undefined;
+          updateTile(item);
+        }
+        if (settingsError) camera.error = settingsError;
+      } else if (changed) {
         camera.retries = 0;
         camera.nativeFailed = false;
         camera.useWebRTC = false;
@@ -1025,6 +1045,7 @@ function setWanted(camera, wanted, retry = false) {
     camera.retries = 0;
     camera.nativeRetries = 0;
     camera.nativeFailed = false;
+    camera.authAddressBlocked = false;
     camera.useWebRTC = false;
     camera.recoveryBlocked = false;
     camera.networkWarning = undefined;
@@ -1089,6 +1110,7 @@ function syncPresentation() {
       clearTimeout(camera.retryTimer);
       camera.retryTimer = undefined;
       camera.recoveryBlocked = false;
+      camera.authAddressBlocked = false;
       camera.retries = 0;
       camera.nativeRetries = 0;
       camera.error = undefined;

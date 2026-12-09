@@ -1143,13 +1143,13 @@ export function createDeviceService({ readEngineStreams, updateSource, cameraId,
           const moved = host !== (target.connect || target.host);
           if (!currentSources || target.unprojected) {
             if (moved) await addresses.save(target, host);
-            return { changed: moved };
+            return { changed: moved, addressChanged: moved };
           }
           try {
             const updated = await applyCameraAddress(configured, currentSources, target, host, target.connect, updateSource, streams,
               moved ? () => addresses.save(target, host) : undefined,
               recovery.transaction(target, host, target.connect ?? target.host));
-            return { changed: moved || updated };
+            return { changed: moved || updated, addressChanged: moved };
           } catch { throw await addressFailure(target); }
         });
         json(result);

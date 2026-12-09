@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { backgroundConnectionRecovery } from '../connection-recovery.mjs';
-import { canAutoLocate, groupLocationInProgress } from '../public/live-policy.js';
+import { canAutoLocate, canVerifyRejectedAddress, verifiedAddressRetry, groupLocationInProgress } from '../public/live-policy.js';
 
 test('background authentication cooldown covers both lenses but not other cameras or accounts', () => {
   let time = 1000;
@@ -45,4 +45,19 @@ test('automatic address discovery never competes with an active or opening sibli
   assert.equal(groupLocationInProgress(camera, [camera, { ...peer, wanted: true }]), false);
   assert.equal(groupLocationInProgress(camera, [camera, { features: { group: 'other' }, locating: true }]), false);
   assert.equal(canAutoLocate(camera, [camera, { features: { group: 'other' }, wanted: true }]), true);
+});
+
+
+test('a rejected camera can verify its address once without reopening an unchanged address or active sibling', () => {
+  const camera = { features: { group: 'dual' }, authAddressBlocked: true, wanted: true };
+  const peer = { features: { group: 'dual' }, authAddressBlocked: true, wanted: true };
+  const other = { features: { group: 'other' }, authAddressBlocked: true, wanted: true };
+  assert.equal(canVerifyRejectedAddress(camera, [camera, peer, other], 100), true);
+  assert.equal(canVerifyRejectedAddress(camera, [camera, { ...peer, player: {} }], 100), false);
+  assert.equal(canVerifyRejectedAddress(camera, [camera, { ...peer, mounting: true }], 100), false);
+  assert.equal(canVerifyRejectedAddress(camera, [camera, { ...peer, nextLocateAt: 200 }], 100), false);
+  assert.deepEqual(verifiedAddressRetry(camera, [camera, peer, other], false), []);
+  assert.deepEqual(verifiedAddressRetry(camera, [camera, peer, other], undefined), []);
+  assert.deepEqual(verifiedAddressRetry(camera, [camera, peer, other], true), [camera, peer]);
+  assert.deepEqual(verifiedAddressRetry(camera, [camera, { ...peer, authAddressBlocked: false }, other], true), [camera]);
 });

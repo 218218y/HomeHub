@@ -158,7 +158,7 @@ func openingIssue(ctx context.Context, err error, fallback string) string {
 		return "cameraCancelled"
 	}
 	var dial *cs2.DialError
-	if errors.As(err, &dial) {
+	if errors.As(err, &dial) || errors.Is(err, cs2.ErrPeerClosed) {
 		return "transport"
 	}
 	if errors.Is(err, miss.ErrAuthentication) {
@@ -471,9 +471,8 @@ func main() {
 		DevicePublic: keys.DevicePublic, ClientPublic: keys.ClientPublic,
 		ClientPrivate: keys.ClientPrivate, Sign: keys.Sign,
 	}
-	// A rejection can be temporary or tied to the cloud-issued proof. Retry
-	// once on the same verified target and within the existing deadline, never
-	// changing the stored account, address, transport or requested channel.
+	// Every retry obtains fresh proof from the same account and DID under
+	// the existing deadline. Only the HLC7 live policy may select UDP.
 	refreshBase := func() (miss.Config, error) {
 		call, cancel := context.WithTimeout(opening, 6*time.Second)
 		defer cancel()
@@ -583,8 +582,16 @@ func main() {
 		if !slices.Contains([]string{"session", "sharedLive", "catalog"}, req.Operation) {
 			return open(p)
 		}
-		return openWithFreshAuthentication(opening, miss.ErrAuthentication, func(refresh bool) (*stream.Session, error) {
+		transport := p.Transport
+		return openWithFreshProof(opening, func(err error) bool {
+			var dial *cs2.DialError
+			var retry bool
+			transport, retry = retryMediaTransport(req.Model, req.Operation, req.Review, req.Talk, p.Transport,
+				errors.Is(err, miss.ErrAuthentication), errors.As(err, &dial) || errors.Is(err, cs2.ErrPeerClosed))
+			return retry
+		}, func(refresh bool) (*stream.Session, error) {
 			cfg := p
+			cfg.Transport = transport
 			if refresh {
 				fresh, err := refreshBase()
 				if err != nil {

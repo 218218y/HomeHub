@@ -1,0 +1,265 @@
+diff --git a/bridge/internal/miss/authentication.go b/bridge/internal/miss/authentication.go
+index a54de45..f06e1c3 100644
+--- a/bridge/internal/miss/authentication.go
++++ b/bridge/internal/miss/authentication.go
+@@ -6,11 +6,25 @@ import (
+ 	"errors"
+ )
+ 
++const (
++	cmdAuthReq = 0x100
++	cmdAuthRes = 0x101
++)
++
+ var (
+ 	ErrAuthentication         = errors.New("miss: authentication rejected")
+ 	ErrAuthenticationResponse = errors.New("miss: invalid authentication response")
+ )
+ 
++// Validate the response command before interpreting its result. A status
++// from another command is not an authentication rejection or approval.
++func authenticationReply(cmd uint32, data []byte) error {
++	if cmd != cmdAuthRes {
++		return ErrAuthenticationResponse
++	}
++	return authenticationResult(data)
++}
++
+ // The firmware may vary JSON formatting and append NUL padding. Accept only
+ // a top-level, nonempty string result, not a substring of arbitrary data.
+ // Never include the response body in an error: it may contain private data.
+diff --git a/bridge/internal/miss/authentication_test.go b/bridge/internal/miss/authentication_test.go
+index 3f3b312..e7bdb6f 100644
+--- a/bridge/internal/miss/authentication_test.go
++++ b/bridge/internal/miss/authentication_test.go
+@@ -33,3 +33,19 @@ func TestAuthenticationResult(t *testing.T) {
+ 		})
+ 	}
+ }
++
++func TestAuthenticationReplyIsBoundToResponseCommand(t *testing.T) {
++	for _, cmd := range []uint32{cmdAuthReq, 0x1001, 0x10a, 0x112} {
++		for _, body := range []string{`{"result":"success"}`, `{"result":"fail"}`} {
++			if err := authenticationReply(cmd, []byte(body)); !errors.Is(err, ErrAuthenticationResponse) {
++				t.Fatalf("unrelated command %#x: %v", cmd, err)
++			}
++		}
++	}
++	if err := authenticationReply(cmdAuthRes, []byte(`{"result":"success"}`)); err != nil {
++		t.Fatal(err)
++	}
++	if err := authenticationReply(cmdAuthRes, []byte(`{"result":"fail"}`)); !errors.Is(err, ErrAuthentication) {
++		t.Fatal(err)
++	}
++}
+diff --git a/bridge/internal/miss/client.go b/bridge/internal/miss/client.go
+index a302b0f..3959a04 100644
+--- a/bridge/internal/miss/client.go
++++ b/bridge/internal/miss/client.go
+@@ -15,6 +15,7 @@ import (
+ 	"bytes"
+ 	"context"
+ 	"encoding/binary"
++	"encoding/json"
+ 	"fmt"
+ 	"net"
+ 	"time"
+@@ -42,8 +43,6 @@ const (
+ 
+ // Command ids.
+ const (
+-	cmdAuthReq           = 0x100
+-	cmdAuthRes           = 0x101
+ 	cmdVideoStart        = 0x102
+ 	cmdVideoStop         = 0x103
+ 	cmdAudioStart        = 0x104
+@@ -129,7 +128,7 @@ func DialContext(ctx context.Context, cfg Config) (*Client, error) {
+ 
+ 	auth, cancelAuth := context.WithTimeout(ctx, 3500*time.Millisecond)
+ 	defer cancelAuth()
+-	if err = conn.Until(auth, func() error { return login(conn, cfg.ClientPublic, cfg.Sign) }); err != nil {
++	if err = conn.Until(auth, func() error { return login(auth, conn, cfg.ClientPublic, cfg.Sign) }); err != nil {
+ 		_ = conn.Close()
+ 		return nil, err
+ 	}
+@@ -138,18 +137,26 @@ func DialContext(ctx context.Context, cfg Config) (*Client, error) {
+ }
+ 
+ // login proves to the camera that the cloud vouched for our ephemeral key.
+-func login(conn *cs2.Conn, clientPublic, sign string) error {
+-	s := fmt.Sprintf(`{"public_key":"%s","sign":"%s","uuid":"","support_encrypt":0}`, clientPublic, sign)
+-	if err := conn.WriteCommand(cmdAuthReq, []byte(s)); err != nil {
++func login(ctx context.Context, conn *cs2.Conn, clientPublic, sign string) error {
++	body, err := json.Marshal(struct {
++		PublicKey      string `json:"public_key"`
++		Sign           string `json:"sign"`
++		UUID           string `json:"uuid"`
++		SupportEncrypt int    `json:"support_encrypt"`
++	}{PublicKey: clientPublic, Sign: sign})
++	if err != nil {
++		return err
++	}
++	if err := conn.WriteCommandContext(ctx, cmdAuthReq, body); err != nil {
+ 		return err
+ 	}
+ 
+-	_, data, err := conn.ReadCommand()
++	cmd, data, err := conn.ReadCommand()
+ 	if err != nil {
+ 		return err
+ 	}
+ 
+-	return authenticationResult(data)
++	return authenticationReply(cmd, data)
+ }
+ 
+ func (c *Client) Protocol() string     { return c.conn.Protocol() }
+diff --git a/bridge/internal/miss/cs2/conn.go b/bridge/internal/miss/cs2/conn.go
+index 17d2086..24031ee 100644
+--- a/bridge/internal/miss/cs2/conn.go
++++ b/bridge/internal/miss/cs2/conn.go
+@@ -26,6 +26,9 @@ import (
+ 	"github.com/spec8472/xiaomi-viewer/bridge/internal/lan"
+ )
+ 
++// ErrPeerClosed indicates a terminal CS2 close notification from the camera.
++var ErrPeerClosed = errors.New("cs2: peer closed session")
++
+ // DialError denotes failure before the MISS authentication exchange.
+ type DialError struct{ Err error }
+ 
+@@ -56,7 +59,7 @@ func startConn(conn net.Conn, isTCP bool) *Conn {
+ 		// media packets. Channels 1 and 3 are unused here (3 is the speaker
+ 		// backchannel, which this bridge does not implement).
+ 		channels: [4]*dataChannel{
+-			newDataChannel(0, 10), nil, newDataChannel(250, 100), nil,
++			newDataChannel(250, 10), nil, newDataChannel(250, 100), nil,
+ 		},
+ 		closed:        make(chan struct{}),
+ 		stopKeepalive: make(chan struct{}),
+@@ -102,6 +105,7 @@ type Conn struct {
+ 	closed        chan struct{}
+ 	stopKeepalive chan struct{}
+ 	keepaliveDone chan struct{}
++	peerClosed    atomic.Bool
+ 	closeOnce     sync.Once
+ 	closeErr      error
+ }
+@@ -413,7 +417,13 @@ func (c *Conn) worker() {
+ 
+ 		case msgPing:
+ 			_, _ = c.writeFrame([]byte{magic, msgPong, 0, 0})
+-		case msgPong, msgP2PRdyUDP, msgP2PRdyTCP, msgClose, msgCloseAck:
++		case msgClose:
++			// A peer close is terminal even on UDP, where the socket itself
++			// does not signal EOF. Release both readers immediately.
++			c.setError(ErrPeerClosed)
++			c.peerClosed.Store(true)
++			return
++		case msgPong, msgP2PRdyUDP, msgP2PRdyTCP, msgCloseAck:
+ 			// nothing to do
+ 		case msgDrwAck: // UDP only
+ 			c.acknowledgeCommand(buf[:n])
+@@ -526,6 +536,9 @@ func (c *Conn) Until(ctx context.Context, run func() error) error {
+ func (c *Conn) writeFrame(frame []byte) (int, error) {
+ 	c.wireMu.Lock()
+ 	defer c.wireMu.Unlock()
++	if c.peerClosed.Load() {
++		return 0, ErrPeerClosed
++	}
+ 	select {
+ 	case <-c.stopKeepalive:
+ 		return 0, net.ErrClosed
+@@ -547,7 +560,9 @@ func (c *Conn) Close() error {
+ 		<-c.keepaliveDone
+ 		if deadlineErr == nil {
+ 			c.wireMu.Lock()
+-			_, notifyErr = c.Conn.Write([]byte{magic, msgClose, 0, 0})
++			if !c.peerClosed.Load() {
++				_, notifyErr = c.Conn.Write([]byte{magic, msgClose, 0, 0})
++			}
+ 			socketErr = c.Conn.Close()
+ 			c.wireMu.Unlock()
+ 		}
+diff --git a/bridge/internal/miss/cs2/reconnect_test.go b/bridge/internal/miss/cs2/reconnect_test.go
+new file mode 100644
+index 0000000..78f1d2a
+--- /dev/null
++++ b/bridge/internal/miss/cs2/reconnect_test.go
+@@ -0,0 +1,76 @@
++package cs2
++
++import (
++	"bytes"
++	"encoding/binary"
++	"errors"
++	"io"
++	"net"
++	"testing"
++	"time"
++)
++
++func TestPeerCloseImmediatelyReleasesBothReaders(t *testing.T) {
++	for _, tcp := range []bool{true, false} {
++		local, peer := net.Pipe()
++		_ = peer.SetDeadline(time.Now().Add(2 * time.Second))
++		c := startConn(local, tcp)
++		command, media := make(chan error, 1), make(chan error, 1)
++		go func() { _, _, err := c.ReadCommand(); command <- err }()
++		go func() { _, _, err := c.ReadPacket(); media <- err }()
++		if _, err := peer.Write([]byte{magic, msgClose, 0, 0}); err != nil {
++			t.Fatal(err)
++		}
++		for _, result := range []chan error{command, media} {
++			select {
++			case err := <-result:
++				if !errors.Is(err, ErrPeerClosed) {
++					t.Fatal(err)
++				}
++			case <-time.After(time.Second):
++				_ = peer.Close()
++				_ = c.Close()
++				t.Fatal("peer close did not release reader")
++			}
++		}
++		if err := c.WriteChannel(1, []byte{1}); !errors.Is(err, ErrPeerClosed) {
++			t.Fatal(err)
++		}
++		if err := c.Close(); err != nil {
++			t.Fatal(err)
++		}
++		if _, err := peer.Read(make([]byte, 4)); !errors.Is(err, io.EOF) {
++			t.Fatal("unexpected second close notification", err)
++		}
++		_ = peer.Close()
++	}
++}
++
++func TestCommandChannelReassemblesOutOfOrderUDP(t *testing.T) {
++	local, peer := net.Pipe()
++	defer peer.Close()
++	c := startConn(local, false)
++	defer c.Close()
++	// The same channel configuration used by a real connection must retain an
++	// early continuation so an authentication or control message can finish.
++	ch := c.channels[0]
++	body := binary.BigEndian.AppendUint32(nil, 0x101)
++	body = append(body, []byte(`{"result":"success"}`)...)
++	framed := binary.BigEndian.AppendUint32(nil, uint32(len(body)))
++	framed = append(framed, body...)
++	if n, err := ch.PushSeq(1, framed[9:]); err != nil || n != 0 {
++		t.Fatalf("early part: %d %v", n, err)
++	}
++	if n, err := ch.PushSeq(0, framed[:9]); err != nil || n != 2 {
++		t.Fatalf("first part: %d %v", n, err)
++	}
++	select {
++	case got := <-ch.popBuf:
++		if !bytes.Equal(got, body) {
++			t.Fatal("command changed")
++		}
++	default:
++		t.Fatal("command not assembled")
++	}
++	_ = peer.Close()
++}

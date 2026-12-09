@@ -67,6 +67,22 @@ export function canAutoLocate(camera, peers) {
     (other.player || other.mounting || other.locating));
 }
 
+// A rejected MISS proof may have been presented to an obsolete address.
+// Verify the account's reported address only when the whole device is idle;
+// a rejection is never permission to weaken authentication or blindly retry.
+export function canVerifyRejectedAddress(camera, peers, now) {
+  const group = camera.features?.group;
+  const groupPeers = peers.filter(other => other === camera || group && other.features?.group === group);
+  return canAutoLocate(camera, peers) && groupPeers.every(other => now >= (other.nextLocateAt ?? 0));
+}
+
+export function verifiedAddressRetry(camera, peers, addressChanged) {
+  if (addressChanged !== true) return [];
+  const group = camera.features?.group;
+  return peers.filter(other => (other === camera || group && other.features?.group === group) &&
+    other.authAddressBlocked && other.wanted && !other.player && !other.mounting);
+}
+
 export function groupLocationInProgress(camera, peers) {
   const group = camera.features?.group;
   return Boolean(group && peers.some(other => other !== camera && other.features?.group === group && other.locating));

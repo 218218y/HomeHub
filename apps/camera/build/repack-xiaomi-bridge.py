@@ -30,6 +30,7 @@ PATCHES = (
     ("xiaomi-talk-receive.patch", ("stream/stream.go",)),
     ("xiaomi-live-quality.patch", ("miss/client.go",)),
     ("xiaomi-authentication-response.patch", ("miss/client.go",)),
+    ("xiaomi-reconnect-protocol.patch", ()),
 )
 
 
