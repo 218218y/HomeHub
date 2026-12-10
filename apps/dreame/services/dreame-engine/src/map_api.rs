@@ -1,4 +1,4 @@
-use crate::{Api, App, maps, robot_context, views};
+use crate::{Api, App, Live, maps, robot_context, views};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -8,44 +8,54 @@ use serde_json::Value;
 use std::time::Duration;
 use uuid::Uuid;
 
-pub(super) async fn get_map(State(app): State<App>, Path(id): Path<i64>) -> Api<Value> {
-    app.live
-        .read()
-        .unwrap()
-        .geometry
-        .get(&id)
-        .cloned()
-        .map(Json)
-        .ok_or(StatusCode::NOT_FOUND)
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct ProfileQuery {
+pub(super) struct MapQuery {
     device_id: Uuid,
     revision: String,
+}
+
+impl MapQuery {
+    fn geometry<'a>(&self, live: &'a Live, id: i64) -> Result<&'a Value, StatusCode> {
+        if self.revision.is_empty() {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        if live.selected_device() != Some(self.device_id) {
+            return Err(StatusCode::CONFLICT);
+        }
+        let map = live.geometry.get(&id).ok_or(StatusCode::NOT_FOUND)?;
+        if map["revision"].as_str() != Some(self.revision.as_str()) {
+            return Err(StatusCode::CONFLICT);
+        }
+        Ok(map)
+    }
+
+    fn check_active(&self, live: &Live, id: i64, epoch: u64) -> Result<(), StatusCode> {
+        if live.epoch != epoch || live.snapshot["activeMap"].as_str() != Some(id.to_string().as_str()) {
+            return Err(StatusCode::CONFLICT);
+        }
+        self.geometry(live, id).map(|_| ())
+    }
+}
+
+pub(super) async fn get_map(
+    State(app): State<App>,
+    Path(id): Path<i64>,
+    Query(query): Query<MapQuery>,
+) -> Api<Value> {
+    let live = app.live.read().unwrap();
+    let mut map = query.geometry(&live, id)?.clone();
+    map["deviceId"] = serde_json::json!(query.device_id);
+    Ok(Json(map))
 }
 
 pub(super) async fn get_room_profiles(
     State(app): State<App>,
     Path(id): Path<i64>,
-    Query(query): Query<ProfileQuery>,
+    Query(query): Query<MapQuery>,
 ) -> Api<Value> {
     let (robot, epoch) = robot_context(&app)?;
-    {
-        let live = app.live.read().unwrap();
-        if live.epoch != epoch
-            || live.selected_device() != Some(query.device_id)
-            || live.snapshot["activeMap"].as_str() != Some(id.to_string().as_str())
-            || live
-                .geometry
-                .get(&id)
-                .and_then(|map| map["revision"].as_str())
-                != Some(&query.revision)
-        {
-            return Err(StatusCode::CONFLICT);
-        }
-    }
+    query.check_active(&app.live.read().unwrap(), id, epoch)?;
     let profiles = tokio::time::timeout(
         Duration::from_secs(12),
         maps::room_profiles(&robot, id, &query.revision),
@@ -53,9 +63,7 @@ pub(super) async fn get_room_profiles(
     .await
     .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
     .map_err(|_| StatusCode::BAD_GATEWAY)?;
-    if app.live.read().unwrap().epoch != epoch {
-        return Err(StatusCode::CONFLICT);
-    }
+    query.check_active(&app.live.read().unwrap(), id, epoch)?;
     Ok(Json(profiles))
 }
 

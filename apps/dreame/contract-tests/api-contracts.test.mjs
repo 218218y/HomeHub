@@ -52,6 +52,12 @@ test('map geometry validates finite ordered bounds, room identities and all nest
     { ...map, shapes: [{ id: 1, d: {} }] }, { ...map, dock: { x: 0, y: 0 } }]);
   assert.deepEqual(d.decodeMap({ ...map, walls: [[3, 4, 0, 0]] }).walls, [[3, 4, 0, 0]]);
 });
+test('live map responses require a device and revision while historical geometry keeps its own contract', () => {
+  const live = { ...map, deviceId: device.id };
+  assert.equal(d.decodeLiveMap(live).deviceId, device.id);
+  rejects(d.decodeLiveMap, [map, { ...live, deviceId: '' }, { ...live, revision: undefined }]);
+  assert.equal(d.decodeHistoryMap({ map, path: '' }).map.id, map.id);
+});
 test('history accepts an absent map but rejects a corrupt historical geometry or timestamp', () => {
   assert.equal(d.decodeHistoryMap(null), null);
   assert.equal(d.decodeHistoryMap({ map, path: '' }).map.id, '1');

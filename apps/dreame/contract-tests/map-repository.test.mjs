@@ -4,12 +4,12 @@ import { MapRepository, mapResource } from '../apps/web/src/map-repository.ts';
 import { driveTargetMap, selectMaps } from '../apps/web/src/mapSelection.ts';
 
 const req = (device = 'robot', id = '1', revision = 'v1') => ({ device, id, revision });
-const geometry = ({ id, revision }, name = 'Floor') => ({ id, revision, name, rotation: 0, bounds: [0, 0, 100, 100],
+const geometry = ({ device: deviceId, id, revision }, name = 'Floor') => ({ deviceId, id, revision, name, rotation: 0, bounds: [0, 0, 100, 100],
   rooms: [], shapes: [], carpet: [], noGo: [], walls: [] });
 const flush = () => new Promise(resolve => setImmediate(resolve));
 function harness() {
   const calls = [];
-  const store = new MapRepository((id, signal) => new Promise((resolve, reject) => calls.push({ id, signal, resolve, reject })));
+  const store = new MapRepository((request, signal) => new Promise((resolve, reject) => calls.push({ request, signal, resolve, reject })));
   const read = request => mapResource(store.getSnapshot(), request.device, request.id, request.revision);
   return { store, calls, read };
 }
@@ -20,6 +20,7 @@ test('dashboard and drive share one in-flight read and the same exact map object
   const releaseA = store.watch(request);
   const releaseB = store.watch(request);
   assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].request, request);
   releaseA();
   assert.equal(calls[0].signal.aborted, false);
   const map = geometry(request);
@@ -105,7 +106,11 @@ test('cached geometry and failures never cross robot identities or map identitie
   assert.equal(read(req('other')).map, undefined);
   assert.equal(read(req('robot', '2')).map, undefined);
   const releaseOther = store.watch(req('other'));
-  calls[1].reject(new Error('unavailable')); await flush();
+  assert.deepEqual(calls[1].request, req('other'));
+  // The floor ID and revision can be identical on two robots.
+  calls[1].resolve(geometry(request)); await flush();
+  assert.equal(read(req('other')).map, undefined);
+  assert.equal(read(req('other')).current, false);
   assert.equal(read(req('other')).error, true);
   assert.equal(read(request).error, false);
   releaseOther();
@@ -113,7 +118,7 @@ test('cached geometry and failures never cross robot identities or map identitie
 });
 
 test('bounded cache pins active geometry and removes old inactive entries', async () => {
-  const store = new MapRepository(async id => geometry(req('robot', id)));
+  const store = new MapRepository(async request => geometry(request));
   const pin = store.watch(req());
   await flush();
   for (let id = 2; id <= 20; id++) {

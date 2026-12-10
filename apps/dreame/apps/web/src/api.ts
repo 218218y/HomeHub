@@ -3,7 +3,8 @@ import { receiptStatuses } from '../../../packages/api-contracts/index.ts';
 import type { TextKey } from '../../../packages/i18n';
 import { appMount } from '../../../../../shared/ui/react/device-client.ts';
 
-import { decodeReceiptRecord, decodeView, type Decoder } from '../../../packages/api-contracts/decode.ts';
+import { decodeLiveMap, decodeReceiptRecord, decodeView, type Decoder } from '../../../packages/api-contracts/decode.ts';
+import type { MapRequest } from './map-repository.ts';
 
 export const mount = appMount('dreame');
 export const prefix = mount + '/api/v1';
@@ -28,6 +29,11 @@ export async function read<T>(path: string, decode: Decoder<T>, method = 'GET', 
   }
   const value: unknown = await response.json();
   return decode(value);
+}
+
+export function loadLiveMap({ device, id, revision }: MapRequest, signal: AbortSignal) {
+  const query = new URLSearchParams({ deviceId: device, revision });
+  return read(`/maps/${encodeURIComponent(id)}?${query}`, decodeLiveMap, 'GET', undefined, undefined, signal);
 }
 
 export function mapPreferencePath(device: string, id: string) {

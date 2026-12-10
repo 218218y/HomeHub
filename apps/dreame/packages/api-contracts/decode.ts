@@ -59,11 +59,13 @@ export const decodeDevice: Decoder<Device> = shape({ id: nonempty, name: string,
 export const decodeDevices = unique(list(decodeDevice), device => device.id);
 const room = shape({ id: integer, name: string, type: optional(integer), nameIndex: optional(integer),
   center: point, order: optional(integer), neighbours: optional(list(integer)) });
-export const decodeMap: Decoder<MapData> = shape({ id: nonempty, name: string, revision: optional(nonempty),
+const mapFields = { id: nonempty, name: string, revision: optional(nonempty),
   rotation: number, bounds: rectangle, rooms: unique(list(room), value => value.id),
   contentBounds: optional(tuple4), gridSize: optional(checked(number, n => n > 0)),
   shapes: list(shape({ id: integer, d: string })), carpet: list(tuple4), noGo: list(tuple4),
-  noMop: optional(list(tuple4)), walls: list(tuple4), dock: optional(pose), savedRobot: optional(pose) });
+  noMop: optional(list(tuple4)), walls: list(tuple4), dock: optional(pose), savedRobot: optional(pose) };
+export const decodeMap: Decoder<MapData> = shape(mapFields);
+export const decodeLiveMap = shape({ ...mapFields, deviceId: nonempty, revision: nonempty });
 const live = shape({ id: nonempty, robot: optional(pose), path: optional(string), coverage: optional(coverage),
   activeRooms: list(integer), activeZones: optional(list(rectangle)) });
 const mode = choice('sweep', 'mop', 'both', 'sweepThenMop');

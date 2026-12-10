@@ -1,11 +1,11 @@
 import type { MapData } from '../../../packages/api-contracts/index.ts';
 
-export type LoadMap = (id: string, signal: AbortSignal) => Promise<MapData>;
-type Request = { device: string; id: string; revision: string };
-type Entry = Request & { map: MapData };
-type Job = { request: Request; users: number; failures: number; controller?: AbortController; timer?: ReturnType<typeof setTimeout> };
+export type MapRequest = Readonly<{ device: string; id: string; revision: string }>;
+type LoadMap = (request: MapRequest, signal: AbortSignal) => Promise<MapData & { deviceId: string; revision: string }>;
+type Entry = MapRequest & { map: MapData };
+type Job = { request: MapRequest; users: number; failures: number; controller?: AbortController; timer?: ReturnType<typeof setTimeout> };
 type State = { entries: ReadonlyMap<string, Entry>; errors: ReadonlySet<string>; generation: number };
-const keyOf = ({ device, id, revision }: Request) => JSON.stringify([device, id, revision]);
+const keyOf = ({ device, id, revision }: MapRequest) => JSON.stringify([device, id, revision]);
 const cacheLimit = 12;
 
 // One repository per application, shared by dashboard and manual-drive views.
@@ -25,7 +25,7 @@ export class MapRepository {
     for (const listener of this.listeners) listener();
   }
 
-  watch(request: Request) {
+  watch(request: MapRequest) {
     const key = keyOf(request);
     let job = this.jobs.get(key);
     if (!job) {
@@ -47,7 +47,7 @@ export class MapRepository {
     };
   }
 
-  retry(request: Request) {
+  retry(request: MapRequest) {
     const key = keyOf(request);
     const job = this.jobs.get(key);
     if (!job || this.state.entries.has(key)) return;
@@ -102,10 +102,11 @@ export class MapRepository {
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
     const owns = () => this.jobs.get(key) === job && job.controller === controller && !controller.signal.aborted;
     try {
-      const map = await this.load(job.request.id, signal);
+      const map = await this.load(job.request, signal);
       if (!owns()) return;
       signal.throwIfAborted();
-      if (map.id !== job.request.id || (map.revision ?? '') !== job.request.revision) throw new Error('map revision mismatch');
+      const { device, id, revision } = job.request;
+      if (map.deviceId !== device || map.id !== id || map.revision !== revision) throw new Error('map identity mismatch');
       const entries = new Map(this.state.entries);
       entries.delete(key);
       entries.set(key, { ...job.request, map });
