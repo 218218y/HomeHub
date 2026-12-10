@@ -56,6 +56,25 @@ test('All seven source interfaces run in Edge and navigation stays in DEV', { ti
       await page.locator(ready[id]).first().waitFor();
     });
   }
+  await page.goto(map.hub.origin);
+  await page.evaluate(entries => {
+    for (const [port, id] of entries) document.cookie = `homehub_shortcuts_v1_${port}=${encodeURIComponent(JSON.stringify([id]))}; Path=/; SameSite=Strict`;
+    window.dispatchEvent(new Event('homehub:shortcuts-changed'));
+  }, [[map.lighting.port, 'demo-lamp'], [map.aircare.port, '386af412'], [map.switcher.port, '000000000000000000000001'], [map.climate.port, 'demo-climate']]);
+  for (const [app, label, path, check] of [
+    ['lighting','תאורה ראשית · כיבוי','/api/lighting/overview', data => data.state.main_power === false],
+    ['aircare','כיבוי','/api/devices', data => data.devices[0].values.power === false],
+    ['switcher','הפעלה','/api/devices', data => data.devices[0].state === 'on'],
+    ['climate','העלאת טמפרטורה','/api/overview', data => data.devices[0].state.temperature === 25],
+  ]) {
+    const card = page.locator(`#home-shortcuts .home-shortcut[data-app="${app}"]`);
+    await card.locator('.native-shortcut').waitFor();
+    assert.equal(await card.locator('iframe').count(), 0);
+    await card.getByRole('button', { name: label, exact:true }).click();
+    await card.getByText('הפעולה אומתה מול המכשיר.', {exact:true}).waitFor();
+    const response = await fetch(map[app].origin + path);
+    assert.ok(check(await response.json()), app);
+  }
   await page.goto(map.hub.origin + '/manage/');
   await page.locator('#services').waitFor();
   await page.goto(map.camera.origin + '/cameras/recordings/');

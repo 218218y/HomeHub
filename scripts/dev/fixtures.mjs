@@ -78,6 +78,7 @@ export function createFixtures(id, selected = Object.keys(components), map = com
       return missing();
     }
     if (id === 'switcher') {
+      if (method === 'GET' && p[0] === 'devices' && p.length === 1) return reply(switcher);
       if (method === 'GET' && p[0] === 'summary') return reply({ ...success(), ...switcher });
       if (method === 'GET' && p[0] === 'history') return reply([]);
       if (p[0] === 'devices' && p[1] === switchDevice.id) {

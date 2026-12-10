@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { commandPlan, commandVerified, decodeCard, readPath } from '../hub/frontend/native-shortcut-contract.mts';
+import { handleShortcut } from '../hub/shortcut-http.mjs';
+import { createFixtures } from '../scripts/dev/fixtures.mjs';
+import { appPolicy } from '../platform/gateway-policy.mts';
+
+const lamp = { app: 'lighting', id: 'demo-lamp' };
+const air = { app: 'aircare', id: '01234567' };
+const climate = { app: 'climate', id: 'demo-climate' };
+const sw = { app: 'switcher', id: 'switch_1' };
+
+test('native shortcuts project exact enrolled identities and preserve control capabilities', () => {
+  const data = { name: 'Lamp', device: { id: lamp.id }, online: true, pending: false,
+    state: { main_power: true, main_brightness: 53, ambient_power: false, ambient_brightness: 21 } };
+  const card = decodeCard(lamp, data);
+  assert.deepEqual(card.ranges.map(x => [x.field, x.value]), [['main_brightness', 53]]);
+  assert.deepEqual(card.controls.map(x => [x.field, x.value]), [['main_power', false], ['ambient_power', true]]);
+  assert.equal(decodeCard({ ...lamp, id: 'different' }, data), null);
+  assert.throws(() => decodeCard(lamp, { ...data, pending: 'false' }));
+  assert.throws(() => decodeCard(lamp, { ...data, state: { main_power: 'true' } }));
+  const a = { id: air.id, name: 'Air', availability: 'online', values: { power: true, mode: 1, pm25: 12 }, controls: ['mode'] };
+  const projected = decodeCard(air, { devices: [a] });
+  assert.equal(projected.controls.length, 4);
+  assert.equal(projected.controls.filter(x => x.selected).length, 1);
+  assert.equal(decodeCard(air, { devices: [{ ...a, availability: 'stale' }] }).online, false);
+  assert.throws(() => decodeCard(air, { devices: [a, a] }));
+  const s = { id: sw.id, name: 'Switch', alias: '', online: true, busy: false, auth_required: true, power: true, state: 'off' };
+  assert.equal(decodeCard(sw, { devices: [s] }).controls.length, 0);
+  assert.equal(decodeCard(sw, { devices: [{ ...s, auth_required: false }] }).controls[0].value, true);
+  const c = { id: climate.id, name:'AC', online:true, capabilities:['power','temperature'], state:{power:1,temperature:24} };
+  assert.deepEqual(decodeCard(climate,{devices:[c]}).controls.map(x=>x.value), [0,23,25]);
+  assert.equal(decodeCard(climate,{devices:[{...c,state:{...c.state,fahrenheit:1}}]}).controls.length,1);
+});
+
+test('native shortcut routes use existing gateway permissions and accept only explicit typed commands', () => {
+  const cases = [[lamp, { field: 'ambient_brightness', value: 47 }], [air, { field: 'mode', value: 3 }], [sw, { field: 'power', value: true }], [climate, {field:'temperature',value:24}]];
+  for (const [target, action] of cases) {
+    const account = { apps: [target.app], role: 'control' };
+    const { path, method } = commandPlan(target, action);
+    assert.ok(appPolicy(`/apps/${target.app}${path}`, method, account));
+    assert.equal(appPolicy(`/apps/${target.app}${path}`, method, { ...account, role: 'view' }), null);
+    assert.ok(appPolicy(`/apps/${target.app}${readPath(target).split('?')[0]}`, 'GET', { ...account, role: 'view' }));
+    assert.equal(appPolicy(`/apps/${target.app}${path}`, method, { apps: [], role: 'control' }), null);
+  }
+  for (const [target, action] of [[lamp, { field: 'main_power', value: 1 }], [lamp, { field: 'main_brightness', value: 0 }], [air, { field: 'mode', value: 4 }], [sw, { field: 'power', value: true, minutes: 10 }], [{...sw, id:'../x'}, {field:'power',value:true}]]) assert.throws(() => commandPlan(target, action));
+  assert.equal(commandVerified({ outcome: { state: 'uncertain', code: 'lost', retryable: false } }), false);
+  assert.equal(commandVerified({ status: 'verified' }), true);
+  assert.throws(() => commandVerified({ outcome: { state: 'verified', code: 'ok', retryable: true } }));
+});
+
+async function listen(t, handler) {
+  const server = createServer(handler);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  return server.address().port;
+}
+const json = (res, code, value) => res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(value));
+
+test('local shortcut relay scopes cookies and commands, refuses redirects and never retries a write', async t => {
+  let token = 'first', writes = 0, mode = 'normal', calls = 0;
+  const upstream = await listen(t, async (req, res) => {
+    calls++;
+    assert.equal(req.headers['authorization'], undefined);
+    if (req.url === '/') {
+      res.setHeader('Set-Cookie', ['unrelated=bad; Path=/', `homehub_aircare=${token}; HttpOnly`]);
+      return res.end('page');
+    }
+    assert.equal(req.headers.cookie, 'homehub_aircare=' + token);
+    assert.equal(req.headers['x-aircare-client'], 'web');
+    assert.equal(req.headers['sec-fetch-site'], 'same-origin');
+    if (req.method === 'GET') {
+      assert.equal(req.url, '/api/devices?viewing=01234567');
+      if (mode === 'redirect') return res.writeHead(302, { Location: '/private' }).end();
+      if (mode === 'oversize') return res.writeHead(200, {'Content-Type':'application/json'}).end(' '.repeat(1024*1024+1));
+      return json(res, 200, { devices: [{ id: air.id, name:'Air', availability:'online', values:{power:true}, controls:['power'] }] });
+    }
+    writes++;
+    assert.equal(req.method, 'POST');
+    assert.equal(req.url, '/api/devices/01234567/command');
+    assert.equal(req.headers.origin, 'http://127.0.0.1:' + upstream);
+    const chunks = []; for await (const c of req) chunks.push(c);
+    assert.deepEqual(JSON.parse(Buffer.concat(chunks)), { field:'power', value:false });
+    if (mode === 'lost') return req.socket.destroy();
+    return json(res, 200, { outcome:{state:'verified',code:'ok',retryable:false} });
+  });
+  const hub = await listen(t, (req, res) => handleShortcut(req, res, new URL(req.url, origin), origin, { aircare: upstream }, json));
+  const origin = 'http://127.0.0.1:' + hub;
+  const endpoint = origin + '/api/v1/shortcuts/aircare/01234567';
+  const headers = {'X-HomeHub-Client':'shortcut'};
+  const read = () => fetch(endpoint, {headers:{...headers, authorization:'ignored', cookie:'unrelated=secret'}});
+  const write = (action, extra = {}) => fetch(endpoint, {method:'POST', headers:{...headers, Origin:origin, 'Content-Type':'application/json', ...extra}, body:JSON.stringify(action)});
+  const initial = await read(); assert.equal(initial.status, 200); assert.equal(initial.headers.get('Set-Cookie'), null);
+  assert.equal(decodeCard(air, await initial.json()).controls.length, 1);
+  token = 'replacement'; assert.equal((await read()).status, 200);
+  const before = calls;
+  assert.equal((await write({field:'power',value:false}, {Origin:'https://example.invalid'})).status, 403);
+  assert.equal((await write({field:'power',value:false}, {'Sec-Fetch-Site':'cross-site'})).status, 403);
+  assert.equal((await write({field:'token',value:1})).status, 400);
+  assert.equal((await fetch(endpoint)).status, 403);
+  assert.equal((await fetch(endpoint+'?path=/admin',{headers})).status, 404);
+  assert.equal(calls, before);
+  assert.equal((await write({field:'power',value:false})).status, 200);
+  mode = 'lost'; assert.equal((await write({field:'power',value:false})).status, 503); assert.equal(writes, 2);
+  mode = 'redirect'; assert.equal((await read()).status, 503);
+  mode = 'oversize'; assert.equal((await read()).status, 503);
+});
+
+test('native shortcut contracts accept actual DEV fixture replies and mutate through the existing APIs', () => {
+  for (const target of [lamp, air, sw, climate]) {
+    const fixture = createFixtures(target.app);
+    const result = fixture.handle('GET', new URL(readPath(target), 'http://127.0.0.1'));
+    const id = target.app === 'lighting' ? result.body.device.id : result.body.devices[0].id;
+    const selected = {...target, id};
+    const card = decodeCard(selected, result.body);
+    assert.ok(card.online && card.controls.length);
+    const action = card.controls[0];
+    const plan = commandPlan(selected, {field:action.field,value:action.value});
+    const updated = fixture.handle(plan.method, new URL(plan.path, 'http://127.0.0.1'), plan.body);
+    assert.equal(updated.status, 200);
+    assert.equal(commandVerified(updated.body), true);
+  }
+});

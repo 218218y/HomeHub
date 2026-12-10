@@ -40,7 +40,7 @@ foreach ($id in $targets) {
                 $hubDestination = if ($HubOutputDirectory) { (Resolve-Path -LiteralPath $HubOutputDirectory).Path } else { '--check' }
                 & $NodeBinary "$root/hub/build.mjs" $hubDestination
                 if ($LASTEXITCODE) { throw 'Hub frontend build check failed.' }
-                & $NodeBinary --test "$root/tests/hub-contracts.test.mjs" "$root/tests/presentation-theme.test.mjs" "$root/tests/presentation-assets.test.mjs"
+                & $NodeBinary --test "$root/tests/hub-contracts.test.mjs" "$root/tests/native-shortcuts.test.mjs" "$root/tests/presentation-theme.test.mjs" "$root/tests/presentation-assets.test.mjs"
                 if ($LASTEXITCODE) { throw 'Hub system contracts failed.' }
             }
             if ($id -eq 'platform') {
@@ -55,7 +55,7 @@ foreach ($id in $targets) {
                 $gatewayDestination = if ($GatewayOutputDirectory) { (Resolve-Path -LiteralPath $GatewayOutputDirectory).Path } else { '--check' }
                 & $NodeBinary "$root/hub/build-gateway.mjs" $gatewayDestination
                 if ($LASTEXITCODE) { throw 'Gateway dashboard build check failed.' }
-                $testFiles = @("$root/tests/gateway.test.mjs", "$root/tests/presentation-assets.test.mjs", "$root/tests/home-shortcuts.test.mjs", "$root/tests/maintenance.test.mjs",
+                $testFiles = @("$root/tests/gateway.test.mjs", "$root/tests/presentation-assets.test.mjs", "$root/tests/home-shortcuts.test.mjs", "$root/tests/native-shortcuts.test.mjs", "$root/tests/maintenance.test.mjs",
                     "$root/tests/workspace-storage.test.mjs", "$root/tests/updater-source.test.mjs", "$root/tests/distribution-trust.test.mjs",
                     "$root/tests/coordinators.test.mjs", "$root/tests/supervisor-rpc.test.mjs", "$root/tests/supervisor-dispatch.test.mjs",
                     "$root/tests/port-reader.test.mjs", "$root/tests/lighting-preparation.test.mjs", "$root/tests/release-store.test.mjs", "$root/tests/build-evidence.test.mjs",

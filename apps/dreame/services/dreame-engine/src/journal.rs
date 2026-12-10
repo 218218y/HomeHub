@@ -1,8 +1,9 @@
 use crate::commands::{Check, Outcome};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -40,34 +41,64 @@ impl Entry {
     }
 }
 
-pub struct Journal(PathBuf);
+// Keep the established receipt size and format; enforce the bound on both
+// reads and writes. One lock serializes publication, scans and retention.
+const MAX_RECEIPT_BYTES: usize = 1024;
+const RETENTION: Duration = Duration::from_secs(7 * 86_400);
+
+pub struct Journal(PathBuf, Mutex<()>);
 
 impl Journal {
     pub fn new(data_dir: &Path) -> Self {
-        Self(data_dir.join("command-receipts"))
+        Self(data_dir.join("command-receipts"), Mutex::new(()))
+    }
+
+    fn lock(&self) -> io::Result<MutexGuard<'_, ()>> {
+        self.1.lock().map_err(|_| io::Error::other("command journal unavailable"))
     }
 
     fn path(&self, id: Uuid) -> PathBuf {
         self.0.join(format!("{id}.json"))
     }
 
-    pub fn get(&self, id: Uuid) -> io::Result<Option<Entry>> {
-        match fs::read(self.path(id)) {
-            Ok(bytes) if bytes.len() <= 1024 => serde_json::from_slice(&bytes)
-                .map(Some)
-                .map_err(io::Error::other),
-            Ok(_) => Err(io::Error::other("invalid command receipt")),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error),
+    fn read_entry(&self, id: Uuid) -> io::Result<Option<Entry>> {
+        let path = self.path(id);
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        if !metadata.is_file() || metadata.len() > MAX_RECEIPT_BYTES as u64 {
+            return Err(io::Error::other("invalid command receipt"));
         }
+        let mut bytes = Vec::new();
+        let file = fs::File::open(path)?;
+        file.take((MAX_RECEIPT_BYTES + 1) as u64).read_to_end(&mut bytes)?;
+        if bytes.len() > MAX_RECEIPT_BYTES {
+            return Err(io::Error::other("invalid command receipt"));
+        }
+        serde_json::from_slice(&bytes).map(Some).map_err(io::Error::other)
+    }
+
+    pub fn get(&self, id: Uuid) -> io::Result<Option<Entry>> {
+        let _guard = self.lock()?;
+        self.read_entry(id)
     }
 
     pub fn reserve(&self, id: Uuid, entry: &Entry) -> io::Result<()> {
+        let _guard = self.lock()?;
         fs::create_dir_all(&self.0)?;
         write_new(&self.path(id), entry)
     }
 
     pub fn finish(&self, id: Uuid, entry: &Entry) -> io::Result<()> {
+        let _guard = self.lock()?;
+        let previous = self.read_entry(id)?.ok_or_else(|| io::Error::other("missing command receipt"))?;
+        if previous.device_id != entry.device_id || previous.issued_at != entry.issued_at
+            || previous.kind != entry.kind
+            || (previous.dispatched == Some(true) && entry.dispatched != Some(true)) {
+            return Err(io::Error::other("command receipt identity or dispatch stage changed"));
+        }
         let draft = self.0.join(format!("{}.pending", Uuid::new_v4()));
         let result = write_new(&draft, entry).and_then(|()| fs::rename(&draft, self.path(id)));
         if result.is_err() {
@@ -77,60 +108,47 @@ impl Journal {
     }
 
     pub fn prune(&self) {
-        let Ok(files) = fs::read_dir(&self.0) else {
-            return;
-        };
+        let Ok(_guard) = self.lock() else { return; };
+        let Ok(files) = fs::read_dir(&self.0) else { return; };
         for file in files.flatten() {
-            if file
-                .path()
-                .extension()
-                .is_some_and(|ext| ext == "json" || ext == "pending")
-                && file.file_type().is_ok_and(|kind| kind.is_file())
-                && file
-                    .metadata()
-                    .and_then(|meta| meta.modified())
-                    .is_ok_and(|modified| {
-                        modified
-                            .elapsed()
-                            .is_ok_and(|age| age >= Duration::from_secs(7 * 86_400))
-                    })
-                && file
-                    .path()
-                    .file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .and_then(|stem| stem.parse().ok())
-                    .is_none_or(|id| {
-                        self.get(id)
-                            .is_ok_and(|entry| !entry.is_some_and(|entry| entry.blocks_schedule()))
-                    })
-            {
-                let _ = fs::remove_file(file.path());
+            let path = file.path();
+            let Some(ext) = path.extension().and_then(|value| value.to_str()) else { continue; };
+            if !matches!(ext, "json" | "pending") || !file.file_type().is_ok_and(|kind| kind.is_file()) {
+                continue;
+            }
+            let Ok(id) = receipt_id(&path) else { continue; };
+            if !file.metadata().and_then(|meta| meta.modified()).is_ok_and(|modified| {
+                modified.elapsed().is_ok_and(|age| age >= RETENTION)
+            }) { continue; }
+            // An unreadable receipt may be an unresolved schedule dispatch.
+            // Never delete it automatically, nor unrelated files.
+            if ext == "pending" || self.read_entry(id).is_ok_and(|entry| entry.is_some_and(|entry| !entry.blocks_schedule())) {
+                let _ = fs::remove_file(path);
             }
         }
     }
 
     pub fn for_device(&self, device_id: Uuid) -> io::Result<Vec<(Uuid, Entry)>> {
+        let _guard = self.lock()?;
         let files = match fs::read_dir(&self.0) {
             Ok(files) => files,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(error),
         };
         let mut entries = Vec::new();
-        for file in files.flatten() {
-            let path = file.path();
-            if path.extension().is_none_or(|ext| ext != "json") {
+        for file in files {
+            let path = file?.path();
+            if !path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("json")) {
                 continue;
             }
-            let Some(id) = path
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .and_then(|stem| stem.parse().ok())
-            else {
-                continue;
-            };
-            if let Ok(Some(entry)) = self.get(id)
-                && entry.device_id == device_id
-            {
+            let id = receipt_id(&path)?;
+            if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                return Err(io::Error::other("invalid command receipt filename"));
+            }
+            // A corrupt receipt cannot be attributed to a particular device.
+            // Fail the entire scan rather than silently lifting its interlock.
+            let entry = self.read_entry(id)?.ok_or_else(|| io::Error::other("missing command receipt"))?;
+            if entry.device_id == device_id {
                 entries.push((id, entry));
             }
         }
@@ -139,8 +157,21 @@ impl Journal {
     }
 }
 
+fn receipt_id(path: &Path) -> io::Result<Uuid> {
+    let stem = path.file_stem().and_then(|value| value.to_str())
+        .ok_or_else(|| io::Error::other("invalid command receipt filename"))?;
+    let id = Uuid::parse_str(stem).map_err(io::Error::other)?;
+    if stem != id.to_string() {
+        return Err(io::Error::other("invalid command receipt filename"));
+    }
+    Ok(id)
+}
+
 fn write_new(path: &Path, entry: &Entry) -> io::Result<()> {
     let bytes = serde_json::to_vec(entry).map_err(io::Error::other)?;
+    if bytes.len() > MAX_RECEIPT_BYTES {
+        return Err(io::Error::other("command receipt too large"));
+    }
     let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
     file.write_all(&bytes)?;
     file.sync_all()
@@ -149,6 +180,80 @@ fn write_new(path: &Path, entry: &Entry) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn corrupt_receipts_never_disappear_from_schedule_interlock_scans() {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let journal = Journal::new(&dir);
+        let id = Uuid::new_v4();
+        let entry = Entry { device_id: Uuid::new_v4(), dispatched: Some(true),
+            schedule_revision: Some(Uuid::new_v4()), ..Entry::default() };
+        journal.reserve(id, &entry).unwrap();
+        assert!(journal.for_device(entry.device_id).unwrap()[0].1.blocks_schedule());
+        fs::write(journal.path(id), b"{truncated").unwrap();
+        assert!(journal.for_device(entry.device_id).is_err());
+        assert!(journal.for_device(Uuid::new_v4()).is_err());
+        assert!(journal.finish(id, &entry).is_err());
+        assert_eq!(fs::read(journal.path(id)).unwrap(), b"{truncated");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn receipt_size_is_bounded_before_publication_and_during_reads() {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let journal = Journal::new(&dir);
+        let id = Uuid::new_v4();
+        let mut entry = Entry { device_id: Uuid::new_v4(), kind: Some("x".repeat(MAX_RECEIPT_BYTES)), ..Entry::default() };
+        assert!(journal.reserve(id, &entry).is_err());
+        assert!(journal.get(id).unwrap().is_none());
+        entry.kind = Some("start".into());
+        journal.reserve(id, &entry).unwrap();
+        fs::write(journal.path(id), vec![b' '; MAX_RECEIPT_BYTES + 1]).unwrap();
+        assert!(journal.get(id).is_err());
+        assert!(journal.for_device(entry.device_id).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn receipt_updates_require_existing_identity_and_cannot_rewind_dispatch() {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let journal = Journal::new(&dir);
+        let id = Uuid::new_v4();
+        let device_id = Uuid::new_v4();
+        let mut entry = Entry { device_id, kind: Some("start".into()), issued_at: 12, dispatched: Some(false), ..Entry::default() };
+        assert!(journal.finish(id, &entry).is_err());
+        journal.reserve(id, &entry).unwrap();
+        entry.dispatched = Some(true);
+        journal.finish(id, &entry).unwrap();
+        entry.dispatched = Some(false);
+        assert!(journal.finish(id, &entry).is_err());
+        entry.dispatched = Some(true);
+        entry.device_id = Uuid::new_v4();
+        assert!(journal.finish(id, &entry).is_err());
+        entry.device_id = device_id;
+        entry.issued_at += 1;
+        assert!(journal.finish(id, &entry).is_err());
+        let saved = journal.get(id).unwrap().unwrap();
+        assert_eq!(saved.device_id, device_id);
+        assert_eq!(saved.issued_at, 12);
+        assert_eq!(saved.dispatched, Some(true));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn noncanonical_receipt_names_fail_closed_but_navigation_and_drafts_are_ignored() {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let journal = Journal::new(&dir);
+        let id = Uuid::new_v4();
+        let entry = Entry { device_id: Uuid::new_v4(), ..Entry::default() };
+        journal.reserve(id, &entry).unwrap();
+        fs::create_dir(journal.0.join("navigation-interlocks")).unwrap();
+        fs::write(journal.0.join(format!("{}.pending", Uuid::new_v4())), b"incomplete").unwrap();
+        assert_eq!(journal.for_device(entry.device_id).unwrap().len(), 1);
+        fs::write(journal.0.join("not-a-command.json"), b"{}").unwrap();
+        assert!(journal.for_device(entry.device_id).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_new_process_can_lookup_but_cannot_reserve_the_same_command() {

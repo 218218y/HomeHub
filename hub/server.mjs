@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { rpc } from './rpc.mts';
+import { handleShortcut } from './shortcut-http.mjs';
 import { managedShutdown, preflight } from './managed-http.mjs';
 
 const port = Number(process.env.HOMEHUB_PORT || 38732);
@@ -79,6 +80,7 @@ const server = createServer(async (req, res) => {
       });
     }
     if (preflight) return json(res, 403, { error: 'preflight' });
+    if (path.startsWith('/api/v1/shortcuts/')) return await handleShortcut(req, res, url, origin, shortcutPorts, json);
     if (get && path.startsWith('/cameras') && pageRequests.has(path)) {
       const destination = path.startsWith('/cameras/recordings') ? '/cameras/recordings/' : '/cameras/';
       return redirect(res, cameraOrigin + destination + url.search);

@@ -5,6 +5,7 @@ import { createServer, normalizePath } from 'vite';
 import react from '@vitejs/plugin-react';
 import { viteCache } from './control.mjs';
 import { components, root } from './config.mjs';
+import { handleShortcut } from '../../hub/shortcut-http.mjs';
 import { createFixtures } from './fixtures.mjs';
 import { eventTransport } from './events.mjs';
 import { usesServerRenderedPages, sourcePresentationPlugins } from './presentation.mjs';
@@ -91,6 +92,7 @@ export async function startComponent(c, selected, map = components, { sharedDire
           }
           if (path === '/home' || (c.id === 'camera' && path === '/')) return redirect(res,hub.origin + '/');
           if (c.id === 'hub') {
+            if (path.startsWith('/api/v1/shortcuts/')) return await handleShortcut(req, res, url, c.origin, Object.fromEntries(shortcutComponents.map(app => [app.id, app.port])), send, { mock: true });
             const app = /^\/apps\/([a-z]+)\/?$/.exec(path)?.[1] ?? (path.startsWith('/cameras') ? 'camera' : null);
             if (app && Object.hasOwn(map,app)) {
               if (!selected.includes(app)) return send(res,503,`<!doctype html><html lang="he" dir="rtl"><meta charset="utf-8"><title>DEV</title><h1>הרכיב לא הופעל בסביבת הפיתוח</h1><p>הפעל Dev.cmd ${app} לאחר עצירת ההפעלה הנוכחית.</p><a href="/">חזרה</a></html>`,'text/html');

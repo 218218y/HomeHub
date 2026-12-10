@@ -95,8 +95,9 @@ foreach ($id in $components) {
                 Set-Content -LiteralPath (Join-Path $bundle 'node-version.txt') -Value $nodeVersion -Encoding ASCII
             }
             'hub' {
-                Copy-Item -LiteralPath "$root/hub/server.mjs","$root/platform/rpc.mts" -Destination $bundle
+                Copy-Item -LiteralPath "$root/hub/server.mjs","$root/hub/shortcut-http.mjs","$root/platform/rpc.mts" -Destination $bundle
                 $frontend = New-Item -ItemType Directory -Path "$bundle/frontend"
+                Copy-Item -LiteralPath "$root/hub/frontend/native-shortcut-contract.mts" -Destination $frontend.FullName
                 Get-ChildItem -LiteralPath "$root/hub/frontend" -File |
                     Where-Object { $_.Extension -in '.html','.css' -or $_.Name -eq 'camera-browser-state.js' } |
                     Copy-Item -Destination $frontend.FullName

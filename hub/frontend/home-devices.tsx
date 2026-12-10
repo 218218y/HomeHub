@@ -6,6 +6,9 @@ import { labels } from './system-client.ts';
 import registry from '../../config/apps.json';
 import { parseShortcutPorts, scopedShortcuts, shortcutAvailable, type ShortcutPorts, type ShortcutStatus } from './home-shortcut-source.mts';
 
+import { NativeShortcut } from './native-shortcut.tsx';
+import { nativeApp } from './native-shortcut-contract.mts';
+
 const apps = registry.apps as Record<string, { label: string; page: string }>;
 const localPorts = () => parseShortcutPorts(document.documentElement.dataset.shortcutPorts ?? '');
 const entries = (ports: ShortcutPorts, gateway: boolean) => Object.entries(ports).flatMap(([app, port]) =>
@@ -69,8 +72,8 @@ function floatingPreview(card: HTMLElement) {
   return { preview, bounds, targetIndicator };
 }
 
-export function HomeDevices({ statuses, ports: providedPorts, current = true }: {
-  statuses?: readonly ShortcutStatus[]; ports?: ShortcutPorts; current?: boolean;
+export function HomeDevices({ statuses, ports: providedPorts, current = true, control = true }: {
+  statuses?: readonly ShortcutStatus[]; ports?: ShortcutPorts; current?: boolean; control?: boolean;
 }) {
   const gateway = providedPorts !== undefined;
   const [initialPorts] = useState(localPorts);
@@ -175,7 +178,7 @@ export function HomeDevices({ statuses, ports: providedPorts, current = true }: 
           onKeyDown={event => keyboardOrder(event, key)}>{app.label}</span><div>
           <a href={gateway ? (status?.available ? path : undefined) : item.app === 'camera' ? app.page : '/apps/' + item.app} aria-label={'פתיחת ' + app.label} title="פתיחת האפליקציה"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5H19V16M19 5 5 19"/></svg></a>
           <button type="button" onClick={() => remove(item)} aria-label={'הסרת קיצור של ' + app.label} title="הסרת הקיצור בלבד"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div></header>
-        {available ? <DeviceFrame url={url} item={item} label={app.label} /> :
+        {available ? nativeApp(item.app) ? <NativeShortcut target={{ app: item.app, id: item.id }} gateway={gateway} control={control} /> : <DeviceFrame url={url} item={item} label={app.label} /> :
           <p className="home-shortcut-unavailable" role="status">{!current ? 'ממתין למצב שירות עדכני…' : status ? labels[status.status] ?? 'מצב לא ידוע' : 'בודק זמינות השירות…'}</p>}
       </ShortcutTile>;
     })}</div>{error && <p role="alert">{error}</p>}</>;

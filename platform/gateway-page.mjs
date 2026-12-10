@@ -62,7 +62,7 @@ const session = createPortalSession({
   render(view) {
     const authenticated = view.kind === 'authenticated';
     apps.hidden = shortcuts.hidden = !authenticated;
-    dashboard?.renderDashboard(authenticated ? view.status.apps : null);
+    dashboard?.renderDashboard(authenticated ? view.status.apps : null, authenticated ? view.status.role : 'view');
     login.hidden = !(view.kind === 'guest' || (view.kind === 'unavailable' && !view.canLogout) || (view.kind === 'mutating' && view.operation === 'login'));
     login.querySelector('button').disabled = view.kind === 'mutating';
     logout.hidden = !(authenticated || view.kind === 'logoutFailed' || (view.kind === 'unavailable' && view.canLogout) || (view.kind === 'mutating' && view.operation === 'logout'));
