@@ -4,20 +4,20 @@
 
 מסמך זה מחליף את 15 מסמכי `refactor-phase-01.md` עד `refactor-phase-15.md`, שלושת מסמכי `ci-regression-*` ואת `local-update-timeout-20261210.md`. הוא מרכז החלטות תקפות, תיקונים חשובים, ראיות היסטוריות ומגבלות. פרטי ניסוי מלאים, פקודות ישנות וגיבובי ארכיוני ביניים נשמרים בהיסטוריית Git ובארכיוני המקור; אין צורך להעתיקם לתוך כל חבילת הפצה. הוא אינו מחליף את [מדריך התפעול](operations.md), [הארכיטקטורה](architecture.md), [חוזי API](api.md), [מטריצת הקבלה](acceptance.md), [אימותי עבר](verification.md) או מדריכי האפליקציות. לשאר העבודה קיימת תכנית השלמה נפרדת `HomeHub_Remaining_Work_HE.txt` (מסמך להעברה לביצוע).
 
-כל 18 קובצי Refactor 15 קיימים בארכיון זה ותואמים לתיקון לאחר נרמול סופי שורות. הבדיקה הנוכחית היא סקירת מקור ותיעוד בלבד; אין בה הרצת בדיקות חדשה או אימות קומיט GitHub. "מומש" אינו "הוסמך". אין לסכום את תוצאות השלבים השונים כאילו היו בדיקות ייחודיות של אותה גרסה. רוב ההרצות ההיסטוריות של סדרת הרפקטור נעשו ב-Linux, ב-Node 22.16.0 ו-TypeScript 5.8.3, שלא לפי גרסאות הבנייה המוצמדות. גישה ל-npm/Go הייתה לעתים חסומה, Windows/Edge/DPAPI/Rust וחומרה לא נבדקו במלואם. ראיות השחרור חייבות להגיע מתוצר ומהקומיט המדויקים.
+כל 18 קובצי Refactor 15 קיימים בארכיון זה ותואמים לתיקון לאחר נרמול סופי שורות. סקירת הבסיס עסקה במקור ובתיעוד. רוב ההרצות ההיסטוריות נעשו ב-Linux, ב-Node 22.16.0 וב-TypeScript 5.8.3. ראיות השחרור חייבות להגיע מתוצר ומהקומיט המדויקים. עבור `45bc143` עברו [Windows Quality](https://github.com/218218y/HomeHub/actions/runs/48510580134) ו-[Windows Candidate](https://github.com/218218y/HomeHub/actions/runs/48510692768).
 
 ## 1. מצב התחומים
 
 | תחום בתכנית המקורית | מצב קוד | השער הפתוח העיקרי |
 |---|---|---|
-| 0, 11 — אימות וקבלה | תשתית בדיקות וראיות קיימת | baseline, Windows נקי, שחזור, חומרה ו-72 שעות soak |
+| 0, 11 — אימות וקבלה | Windows Quality ו-Windows Candidate עברו עבור `45bc143` | אימות הגרסה שתופץ, שחזור, חומרה ו-72 שעות soak |
 | 1, 2 — אבטחה וחוזים | גבולות רבים הוקשחו | סקירת גבולות שנותרו, correlation, טיפוסים וכלים לכל השפות |
 | 3 — Platform | מרשם פקודות/תיאום/שחזור קיים ומשופר | סגירת אחריות נותרת ואימות התקנה |
-| 4A, 4B — שרת ומדיית מצלמות | קטלוג, leases, חוזים ומנוע משותף | פיצול orchestration נותר, Go וחומרה |
-| 4C — React במצלמות | מודלים מופרדים, תצוגת DOM היברידית | React בעל ה-DOM, parity והסרת legacy |
-| 5 — Dreame | חוזי TS, מאגר מפות, יומן Rust משופרים | Rust commands/maps/identity, build ונהיגה בפועל |
+| 4A, 4B — שרת ומדיית מצלמות | קטלוג, leases, פקודות מתח בבעלות אחת, ויחידות Go למדיה ולהקלטות | פיצול תיאום נוסף ואימות בחומרה |
+| 4C — React במצלמות | React מציג ציר הקלטות ופקדי ניגון והתאוששות בכרטיסי המצלמות | יתר הפקדים, parity והסרת legacy |
+| 5 — Dreame | חוזי TS, זהות מפות מקצה לקצה, יומן Rust והפרדת פקודות ומפות | אימות נהיגה, מפות ופקודות ברובוט פיזי |
 | 6 — Python | שיתוף lifecycle, תזמון, outcomes | הפרדת API/domain/services/vendor והסמכה |
-| 7 — Hub ואתר | 4 כרטיסים native, שניים embedded; routing הוקשח | Camera/Dreame cards, parity, base paths ו-wrapper |
+| 7 — Hub ואתר | 5 סוגי כרטיסים native כולל Dreame, כרטיס Camera מוטמע | כרטיס Camera, parity, base paths ו-wrapper |
 | 8 — Cluster | shadow ופיילוט Lighting main-power | שלושה מחשבים, הרחבה והחלטת offline |
 | 9 — Tailnet | פיילוט חד-מחשב opt-in | תעודה/חומת אש/טלפון, multi-node לאחר Cluster |
 | 10 — אחסון והפצה | seal, evidence, retention, build ו-cloud artifact | מדידות בנייה, חבילה חתומה ותרגיל שחזור |
@@ -40,6 +40,7 @@
 - `camera-events.mts` מפענח metadata, scope/revision, interval/type; image refs opaque, מוגבלים ו-process-local; JPEG בדיקת framing/size בלבד. FIFO מבטל waiters אבל מחזיק capacity עד סיום worker. `native-camera-leases.mts` הוא registry פיזי משותף ל-shared/exclusive native workers; release לפי identity ו-monotonic waits. לא להחליף ב-lease מתחרה; go2rtc interests/control/power/recovery עדיין תחומים נפרדים. drain ממתין לסיום עבודה לפני drop cache.
 - אותו `recordingPlayer`/`archiveController` בשני מסכי ההקלטות. `camera-http.js` מונע שגיאת null/prototype error; `archive-media-lifecycle.js` מנהל open/close משותפים, 25s open budget, ביטול late body ו-event wait; `archive-window.js`/`archive-stream.js` מאמתים receipts/track/timing/fragment/init/UTF-8. gap אינו מכוסה רק משום שהגיעו bytes; לשמר keyframes, clock, buffer והחלמה מהפריים האחרון המאומת. pause/play intent קובע, לא callback ישן. dispose סופי מסיר event listeners, observer, RAF, timers, object URLs ומדיה; close reusable שונה ממנו.
 - `archive-timeline-model.js` הוא מודל זמן ופריסה DOM-independent, יום אמיתי ב-Israel timezone כולל DST hour כפול, coverage union ממיין עותק ושומר פערים. `archive-timeline.js` מנהל מחוות, בחירת יום וקפיצות על אותו מודל. React מציג את סרגל ההקלטות, בחירת היום וסימוני האירועים בשני המסכים. ביטול pointer capture/RAF/wheel commit/resize ב-hide, ו־dispose מפרק גם את עץ התצוגה.
+- React מציג בכרטיס החי ניגון, השהיה, התאוששות, מצב ומעבר מנוע. בקר המצלמה ממשיך לנהל את נגן המדיה ופעולות המצלמה. כלי Go שומר על אותו תהליך ואותו פרוטוקול, עם יחידות נפרדות לעיבוד המדיה ולחלון ההקלטה.
 - `camera-inventory.js` מפענח רשימות, identity, capability, availability ו-revision; deadline 4500ms live / 8000ms recordings; pagehide פוסל לפני abort ו-pageshow ממתין settlement. missing בזמן stale אינו verified removal. orderCameraInventory שומר כל השורות התקפות כולל pending; בחירת recordings עד ארבע, בלי שתי עדשות של אותה מצלמה פיזית. `camera-catalog.mjs` דוחה כפילויות/מזהי פריסה לא תקינים ומבודד מקורות cache. `layout-preference.js` שומר `camera-hub.layout.v1`, fallback/legacy migration והעדפות שמע/מנוע/פריסות. מערך פריסות פגום אינו חוסם migration תקין.
 - `archive-contracts.js` מאמת catalogue/seek/events/export בשלמותם לפני פרסום, תאריכים, timezone, unique/sorted clips, חציית חצות, seek covers instant, event bounds/type, 300 events max. קריאת body כפופה לאותו deadline. export NDJSON מוגבל ל-1 MiB, UTF-8, bounded lines, EOF תקין, terminal יחיד; ready לבדו אינו מספיק, success ואחריו failure אינו גורם הורדה. לשמר typed producer error וקודי התאוששות. הגבול לא נמדד מול SD איטי פיזי.
 - `camera-public-assets.mjs` inventory יחיד ל-DEV ולמוצר; `web/tsconfig.media.json` בודק JS שהופרד ב-Strict/checkJs. React shell אינו הסבה מלאה: `public/cameras.js` ו-`recordings.js` עדיין מנהלים DOM. לא לשנות wire/codecs/credentials/storage formats רק לשם פיצול. [הקלטות](../apps/camera/ARCHIVE-PLAYBACK.md), [התאוששות](../apps/camera/CONNECTION-RECOVERY.md), [בדיקות מצלמות](../apps/camera/VERIFICATION.md), [איכות](../apps/camera/QUALITY-VERIFICATION.md), [דיבור](../apps/camera/TALK-VERIFICATION.md).
@@ -59,8 +60,8 @@
 ### Hub, קיצורים, DEV והאתר (08, 10, 15)
 
 - scope typed לפי הרשאה, current app/port availability בלבד, שינוי scope מסיר cards מיד בלי לאפס את כל העץ. preferences נשמרים בפורמט הקיים; event-based localStorage ב-gateway, local cross-port polling עדיין נדרש. drag/drop, long-press, order/size ו-full app links נשמרים.
-- `hub/frontend/native-shortcut-contract.mts` ו-`native-shortcut.tsx` משרתים Lighting (main/ambient power, brightness Apply), Climate (power/setpoint), AirCare (power/modes/readings), Switcher (power/readings). אין URL או fields שרירותיים. local relay exact Host/Origin + dedicated header, loopback configured ports, fixed path, bounded JSON, redirects/UTF-8/malformed rejected, cookie bootstrap לכל exchange לא forwarded מהדפדפן. Gateway משתמש ב-API והרשאות קיימים; read יכול להתאושש מעוגייה שפגה פעם אחת, mutation לא retry. lost reply => uncertain + read. ארבע שניות polling, 1 MiB local JSON bound, hidden page מפסיק issuing reads; למדוד multi-card load/overhead. Camera/Dreame עדיין embedded; compact legacy נשמר עד parity. תצוגה חדשה לא זהה פיקסל-לפיקסל לישנה, יש לבדוק אובדן יכולות.
-- DEV: marker-based Vite plugin דורש marker יחיד, אך Hub/Camera הם HTML מלא עם presentation assets משלהם ולכן לא מעבירים אותם דרך אותו transform. בדיקות בודקות asset יחיד ו-MIME, שבעת הרכיבים כולל manage/recordings. Mock אינו חומרה; [פיתוח](development.md), [DEV qualification](dev-delivery.md).
+- הכרטיסים של Lighting, Climate, AirCare ו-Switcher משתמשים ב-`native-shortcut-contract.mts` וב-`native-shortcut.tsx`. ה-relay המקומי מאמת Host, Origin וזהות מכשיר, פונה לנתיבים קבועים ב-loopback ומגביל JSON ל-1 MiB. כרטיס Dreame מציג את הרובוט הנבחר ומפעיל התחלה, השהיה, המשך, עצירה וחזרה לעמדה לפי מצבו. הוא משתמש בהרשאות הקיימות ובמזהה הקבלה המקורי אם התשובה אבדה. כרטיס המצלמה עדיין מוטמע ויש למדוד את עומס הרענון במסך מרובה כרטיסים.
+- DEV: marker-based Vite plugin דורש marker יחיד, אך Hub/Camera הם HTML מלא עם presentation assets משלהם ולכן לא מעבירים אותם דרך אותו transform. בדיקות בודקות asset יחיד ו-MIME, שבעת הרכיבים כולל manage/recordings. Mock אינו חומרה. [פיתוח](development.md), [DEV qualification](dev-delivery.md).
 - Cloud: public inventory של 9 קבצים, URLs, manifest, icons, CSP/config, PNG signature/IHDR (לא image decoder או secret scanner כללי). SHA-256 receipt לכל הקבצים אחרי validation; snapshot מבודד לאותה תכולה לפני deploy, receipt לא מפורסם. account/project/domain/production checks נשמרים. Cloudflare wrapper נשאר, מעבר ל-direct gateway הוא החלטה נפרדת. [מדריך אתר](cloud-web.md).
 
 ### Cluster ו-Tailnet (09, 11)

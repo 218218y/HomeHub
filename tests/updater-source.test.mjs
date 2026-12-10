@@ -11,7 +11,7 @@ import { testWorkspace } from './workspace.mjs';
 const run = promisify(execFile);
 
 test('Manage forwards zero-argument status and preserves explicit operator arguments', {
-  skip: process.platform !== 'win32', timeout: 15000,
+  skip: process.platform !== 'win32', timeout: 60000,
 }, async t => {
   const root = await testWorkspace(t, 'manage-arguments');
   const install = join(root, 'install'), runtime = join(install, 'platform');
@@ -20,19 +20,24 @@ test('Manage forwards zero-argument status and preserves explicit operator argum
   await fs.writeFile(join(runtime, 'cli.mjs'), 'console.log(JSON.stringify(process.argv.slice(2)));');
   const script = fileURLToPath(new URL('../scripts/Manage.ps1', import.meta.url));
   const common = fileURLToPath(new URL('../scripts/Common.ps1', import.meta.url));
-  const runScript = async (path, ...args) => {
-    const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-      '-File', path, ...args], { windowsHide: true, cwd: root, env: { ...process.env,
-      HOMEHUB_INSTALL: install, HOMEHUB_DATA: join(root, 'data'), HOMEHUB_TEST_COMMON: common,
-    } });
-    return JSON.parse(stdout);
-  };
-  assert.deepEqual(await runScript(script), ['status']);
-  assert.deepEqual(await runScript(script, 'status'), ['status']);
-  assert.deepEqual(await runScript(script, 'operations', 'fixture-id'), ['operations', 'fixture-id']);
   const probe = join(root, 'probe.ps1');
-  await fs.writeFile(probe, ". $env:HOMEHUB_TEST_COMMON\nInvokeHomeHub 'fixture' @('', 'one two')\n");
-  assert.deepEqual(await runScript(probe), ['fixture', '', 'one two']);
+  // Invoke each real entry point in its own script scope under one Windows
+  // PowerShell process. Concurrent build tests contend with each shell startup.
+  await fs.writeFile(probe, `
+$ErrorActionPreference = 'Stop'
+& $env:HOMEHUB_TEST_MANAGE
+& $env:HOMEHUB_TEST_MANAGE status
+& $env:HOMEHUB_TEST_MANAGE operations fixture-id
+. $env:HOMEHUB_TEST_COMMON
+InvokeHomeHub 'fixture' @('', 'one two')
+`);
+  const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+    '-File', probe], { windowsHide: true, cwd: root, timeout: 45000, signal: t.signal, env: { ...process.env,
+    HOMEHUB_INSTALL: install, HOMEHUB_DATA: join(root, 'data'), HOMEHUB_TEST_MANAGE: script, HOMEHUB_TEST_COMMON: common,
+  } });
+  assert.deepEqual(stdout.trim().split(/\r?\n/).map(line => JSON.parse(line)), [
+    ['status'], ['status'], ['operations', 'fixture-id'], ['fixture', '', 'one two'],
+  ]);
 });
 
 test('nested Windows builds retain the exclusive workspace dependency lock through every script scope', {
