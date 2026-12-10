@@ -1,24 +1,25 @@
 import { useEffect, useState } from 'react';
 import { CalendarPlus, Clock3, RefreshCw, Trash2 } from 'lucide-react';
-import type { MapData, Receipt, ScheduleChange, ScheduleDraft, ScheduleList, Snapshot } from '../../../packages/api-contracts';
+import type { Receipt, ScheduleChange, ScheduleDraft, ScheduleList, Snapshot } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 import { localizedRoom } from './MapView';
 import { Modal } from './Modal';
 import { demoMaps } from './demo';
+import type { MapRepository } from './map-repository';
+import { useLiveMap } from './useLiveMap';
 
 const days = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 const modes = ['sweep', 'mop', 'both'] as const;
 const suction = ['quiet', 'standard', 'suctionTurbo', 'max'] as const;
 
-export function Schedules({ snapshot, demo, t, load, loadFloor, save, openJournal }: {
+export function Schedules({ snapshot, demo, t, load, mapRepository, save, openJournal }: {
   snapshot: Snapshot; demo: boolean; t: (key: TextKey) => string;
   load: (signal: AbortSignal) => Promise<ScheduleList>;
-  loadFloor: (id: string, signal: AbortSignal) => Promise<MapData>;
+  mapRepository: MapRepository;
   save: (change: ScheduleChange, revision: string) => Promise<Receipt | undefined>;
   openJournal: () => void;
 }) {
   const [list, setList] = useState<ScheduleList | undefined>(() => demo ? { supported: true, items: [] } : undefined);
-  const [floor, setFloor] = useState<MapData>();
   const [attempt, setAttempt] = useState(0);
   const [draft, setDraft] = useState<ScheduleDraft>();
   const [deleteId, setDeleteId] = useState<number>();
@@ -39,19 +40,9 @@ export function Schedules({ snapshot, demo, t, load, loadFloor, save, openJourna
     });
     return () => abort.abort();
   }, [load, demo, online, attempt]);
-  useEffect(() => {
-    if (demo || !online || !active) return;
-    const abort = new AbortController();
-    loadFloor(active, abort.signal).then(value => {
-      if (!abort.signal.aborted) setFloor(value);
-    }).catch(() => {
-      if (!abort.signal.aborted) setFloor(undefined);
-    });
-    return () => abort.abort();
-  }, [loadFloor, demo, online, active, revision, attempt]);
-
-  const map = demo ? demoMaps[active ?? ''] : floor;
-  const rooms = map?.id === active && (demo || (Boolean(revision) && map?.revision === revision)) ? map?.rooms ?? [] : [];
+  const floor = useLiveMap(mapRepository, !demo && online ? snapshot.device?.id : undefined, active ?? '', revision ?? '');
+  const map = demo ? demoMaps[active ?? ''] : floor.current ? floor.map : undefined;
+  const rooms = map?.rooms ?? [];
   const names = new Map(rooms.map(room => [room.id, localizedRoom(room, demo, t)]));
   const blocked = Boolean(list?.blocked);
   const canAdd = (demo || (typeof snapshot.wetness === 'number' && snapshot.freshness?.geometry !== 'stale')) && rooms.length > 0;
@@ -59,6 +50,7 @@ export function Schedules({ snapshot, demo, t, load, loadFloor, save, openJourna
     if (demo) return;
     setDraft(undefined); setDeleteId(undefined); setList(undefined);
     setAttempt(value => value + 1);
+    floor.retry();
   }
   async function write(change: ScheduleChange) {
     setBusy(true);

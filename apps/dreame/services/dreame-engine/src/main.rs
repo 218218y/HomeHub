@@ -760,6 +760,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn live_geometry_is_scoped_to_the_selected_robot_and_exact_revision() {
+        let address = "127.0.0.1:38731";
+        let app = Bridge::new(address.into(), PathBuf::new(), std::env::temp_dir());
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        let service = routes(app.clone());
+        let select = |device, name: &str| {
+            let epoch = app.reset(json!({"device": { "id": device }}));
+            assert!(app.update(epoch, |live| {
+                live.geometry.insert(7, json!({"id": "7", "name": name, "revision": "current"}));
+            }));
+        };
+        let read = |uri: String| {
+            service.clone().oneshot(Request::builder()
+                .uri(uri)
+                .header(header::HOST, address)
+                .header(header::COOKIE, format!("dreame_local={}", app.cookie))
+                .body(Body::empty()).unwrap())
+        };
+        let first_map = format!("/api/v1/maps/7?deviceId={first}&revision=current");
+        select(first, "First");
+        for (uri, status) in [
+            ("/api/v1/maps/7".into(), StatusCode::BAD_REQUEST),
+            (format!("{first_map}&revision=duplicate"), StatusCode::BAD_REQUEST),
+            (format!("/api/v1/maps/7?deviceId={first}&revision=old"), StatusCode::CONFLICT),
+            (format!("/api/v1/maps/9?deviceId={first}&revision=current"), StatusCode::NOT_FOUND),
+            (first_map.clone(), StatusCode::OK),
+        ] {
+            assert_eq!(read(uri).await.unwrap().status(), status);
+        }
+        select(second, "Second");
+        assert_eq!(read(first_map).await.unwrap().status(), StatusCode::CONFLICT);
+        let response = read(format!("/api/v1/maps/7?deviceId={second}&revision=current")).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 1024).await.unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body, json!({"deviceId": second, "id": "7", "revision": "current", "name": "Second"}));
+    }
+
+    #[tokio::test]
     async fn local_session_and_command_boundary() {
         let address = "127.0.0.1:38731";
         let origin = format!("http://{address}");

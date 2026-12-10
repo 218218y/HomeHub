@@ -222,10 +222,18 @@ for (const mount of ['', '/apps/dreame']) test('creates an explicitly confirmed 
     csrf: 'test', devices: [device], snapshot: { ...emptySnapshot, connection: 'online', phase: 'docked',
       device, activeMap: '7', maps: [{ id: '7', name: 'Ground floor', revision: 'floor-v1' }], wetness: 20, mode: 'mop' },
   } }));
-  await page.route('**/api/v1/maps/7', route => route.fulfill({ json: {
-    id: '7', name: 'Ground floor', revision: 'floor-v1', rotation: 0, bounds: [0,0,200,200], shapes: [], carpet: [], walls: [], noGo: [],
-    rooms: [{ id: 2, name: 'המטבח', center: [50,50] }],
-  } }));
+  let mapReads = 0;
+  await page.route('**/api/v1/maps/7?*', route => {
+    const url = new URL(route.request().url());
+    expect(url.pathname).toBe(mount + '/api/v1/maps/7');
+    expect(url.searchParams.get('deviceId')).toBe(device.id);
+    expect(url.searchParams.get('revision')).toBe('floor-v1');
+    mapReads++;
+    return route.fulfill({ json: {
+      deviceId: device.id, id: '7', name: 'Ground floor', revision: 'floor-v1', rotation: 0, bounds: [0,0,200,200], shapes: [], carpet: [], walls: [], noGo: [],
+      rooms: [{ id: 2, name: 'המטבח', center: [50,50] }],
+    } });
+  });
   let created = false;
   await page.route('**/api/v1/schedules', route => route.fulfill({ json: {
     supported: true, revision: created ? 'list-v2' : 'list-v1',
@@ -249,6 +257,7 @@ for (const mount of ['', '/apps/dreame']) test('creates an explicitly confirmed 
     });
   });
   await page.goto(mount + '/');
+  await expect(page.locator('.dashboard .map-canvas')).toBeVisible();
   await page.getByRole('button', { name: 'תזמון', exact: true }).click();
   await page.getByRole('button', { name: 'תזמן ניקיון' }).click();
   const dialog = page.getByRole('dialog');
@@ -256,6 +265,7 @@ for (const mount of ['', '/apps/dreame']) test('creates an explicitly confirmed 
   await dialog.getByRole('button', { name: 'המטבח' }).click();
   await dialog.getByRole('button', { name: 'שמירה' }).click();
   await expect(page.locator('.schedule-list')).toContainText('15:20');
+  expect(mapReads).toBe(1);
   await page.getByRole('button', { name: 'תמונות', exact: true }).click();
   await page.getByRole('button', { name: 'תמונת מכשול 1' }).click();
   const photo = page.getByRole('dialog').getByRole('img', { name: 'תמונת מכשול' });
@@ -545,8 +555,8 @@ test('a live map keeps the last revision visible during failed loads and retries
     } as unknown as typeof EventSource;
   });
   await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot: snapshot('a') } }));
-  await page.route('**/api/v1/maps/1', route => working
-    ? route.fulfill({ json: { ...demoMaps.main, id: '1', revision: allowRevision } })
+  await page.route('**/api/v1/maps/1?*', route => working
+    ? route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, id: '1', revision: allowRevision } })
     : route.fulfill({ status: 503 }));
   await page.route('**/api/v1/devices/map-robot/maps/1/view', route => route.fulfill({ json: { zoom: 1.3, rotation: 90, offset: [0, 0] } }));
   await page.goto('/');
@@ -614,7 +624,7 @@ test('live room profiles and topology edits preserve device and map identity', a
       activeMap: floor.id, maps: [{ id: floor.id, revision: floor.revision, name: floor.name }], cleanGenius: { level: 'off', mode: 'both' },
     },
   } }));
-  await page.route('**/api/v1/maps/1', route => route.fulfill({ json: floor }));
+  await page.route('**/api/v1/maps/1?*', route => route.fulfill({ json: { ...floor, deviceId: device.id } }));
   await page.route('**/api/v1/maps/1/profiles?*', route => {
     expect(new URL(route.request().url()).searchParams.get('deviceId')).toBe(device.id);
     profileReads++;
@@ -688,7 +698,7 @@ for (const waterControl of ['numeric', 'preset'] as const) {
       } as unknown as typeof EventSource;
     });
     await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot } }));
-    await page.route('**/api/v1/maps/1', route => route.fulfill({ json: floor }));
+    await page.route('**/api/v1/maps/1?*', route => route.fulfill({ json: { ...floor, deviceId: device.id } }));
     await page.route('**/api/v1/commands', async route => {
       const change = route.request().postDataJSON().command as Command;
       if (change.kind !== 'mode' && change.kind !== 'cleanGenius') throw new Error(`Unexpected command: ${change.kind}`);
@@ -856,7 +866,7 @@ test('external cleaning jobs report scope, targets and settings without submitti
     } as unknown as typeof EventSource;
   });
   await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot } }));
-  await page.route('**/api/v1/maps/1', route => route.fulfill({ json: floor }));
+  await page.route('**/api/v1/maps/1?*', route => route.fulfill({ json: { ...floor, deviceId: device.id } }));
   await page.route('**/api/v1/commands', route => {
     const body = route.request().postDataJSON();
     sent.push(body);

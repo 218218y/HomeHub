@@ -296,11 +296,11 @@ test('releasing during arm serializes cleanup before a new direction, even acros
 });
 
 test('driving map uses the active floor and shows reported position above the controls', async ({ page }) => {
-  await mockBridge(page, { phase: 'idle', activeMap: 'main', maps: [{ id: 'main', name: 'Main floor' }, { id: 'upper', name: 'Upper floor' }],
+  await mockBridge(page, { phase: 'idle', activeMap: 'main', maps: [{ id: 'main', name: 'Main floor', revision: 'v1' }, { id: 'upper', name: 'Upper floor', revision: 'v1' }],
     live: { id: 'main', robot: { x: 378, y: 115, angle: 90 }, activeRooms: [] },
     freshness: { http: 'online', mqtt: 'online', progressAt: Date.now() } });
-  await page.route('**/api/v1/maps/main', route => route.fulfill({ json: demoMaps.main }));
-  await page.route('**/api/v1/maps/upper', route => route.fulfill({ json: demoMaps.upper }));
+  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision: 'v1' } }));
+  await page.route('**/api/v1/maps/upper?*', route => route.fulfill({ json: { ...demoMaps.upper, deviceId: device.id, revision: 'v1' } }));
   await page.route('**/api/v1/devices/test-robot/maps/*/view', route => route.fulfill({ json: null }));
   await page.route('**/api/v1/drive', route => {
     expect(route.request().method()).toBe('GET');
@@ -412,10 +412,13 @@ test('driving map reuses the loaded saved floor while active floor is unknown, t
     activeMap: null, maps: [{ id: 'main', name: 'Main floor', revision }, { id: 'upper', name: 'Upper floor', revision }] };
   await mockBridge(page, snapshot);
   const mapReads: string[] = [];
-  await page.route('**/api/v1/maps/*', route => {
-    const id = route.request().url().split('/').at(-1)!;
+  await page.route('**/api/v1/maps/*?*', route => {
+    const url = new URL(route.request().url());
+    expect(url.searchParams.get('deviceId')).toBe(device.id);
+    expect(url.searchParams.get('revision')).toBe(revision);
+    const id = url.pathname.split('/').at(-1)!;
     mapReads.push(id);
-    return route.fulfill({ json: { ...demoMaps[id], revision } });
+    return route.fulfill({ json: { ...demoMaps[id], deviceId: device.id, revision } });
   });
   await page.route('**/api/v1/devices/test-robot/maps/*/view', route => route.fulfill({ json: null }));
   await page.route('**/api/v1/drive', route => {
@@ -483,8 +486,8 @@ test('driving preview keeps the last geometry of the same floor during revision 
   await mockBridge(page, snapshot);
   let revision = 'v1';
   let fail = false;
-  await page.route('**/api/v1/maps/main', route => fail ? route.fulfill({ status: 503 })
-    : route.fulfill({ json: { ...demoMaps.main, revision } }));
+  await page.route('**/api/v1/maps/main?*', route => fail ? route.fulfill({ status: 503 })
+    : route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision } }));
   await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
   await page.route('**/api/v1/drive', route => {
     expect(route.request().method()).toBe('GET');
@@ -516,7 +519,7 @@ for (const phase of ['idle', 'docked'] as const) for (const singleFloor of [fals
     const revision = 'fixture-map-revision';
     await mockBridge(page, { phase, battery: 80, activeMap: singleFloor ? null : 'main', navigationMap: 'main',
       maps: [{ id: 'main', name: 'Main floor', revision }] });
-    await page.route('**/api/v1/maps/main', route => route.fulfill({ json: { ...demoMaps.main, revision, noGo: [[125, 100, 175, 150]] } }));
+    await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision, noGo: [[125, 100, 175, 150]] } }));
     await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
     let pending = false;
     const commands: { kind: string; mapId?: string; revision?: string; point?: number[] }[] = [];
@@ -602,8 +605,8 @@ test('manual-drive home tool sends the existing dock command without a map and c
 
 test('the new driving console follows the selected palette, including held and stop controls', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
-  await mockBridge(page, { phase: 'idle', activeMap: 'main', maps: [{ id: 'main', name: 'Main floor' }] });
-  await page.route('**/api/v1/maps/main', route => route.fulfill({ json: demoMaps.main }));
+  await mockBridge(page, { phase: 'idle', activeMap: 'main', maps: [{ id: 'main', name: 'Main floor', revision: 'v1' }] });
+  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision: 'v1' } }));
   await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
   await page.route('**/api/v1/drive', route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: { available: true, stopUncertain: false } });
@@ -651,10 +654,10 @@ test('the new driving console follows the selected palette, including held and s
 });
 
 test('a docked robot is drawn on the dock on the active floor only', async ({ page }) => {
-  await mockBridge(page, { phase: 'docked', activeMap: 'main', maps: [{ id: 'main', name: 'Main floor' }, { id: 'upper', name: 'Upper floor' }],
+  await mockBridge(page, { phase: 'docked', activeMap: 'main', maps: [{ id: 'main', name: 'Main floor', revision: 'v1' }, { id: 'upper', name: 'Upper floor', revision: 'v1' }],
     live: { id: 'main', robot: { x: 378, y: 115, angle: 90 }, activeRooms: [] } });
-  await page.route('**/api/v1/maps/main', route => route.fulfill({ json: demoMaps.main }));
-  await page.route('**/api/v1/maps/upper', route => route.fulfill({ json: { ...demoMaps.upper, dock: { x: 500, y: 100, angle: 90 } } }));
+  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision: 'v1' } }));
+  await page.route('**/api/v1/maps/upper?*', route => route.fulfill({ json: { ...demoMaps.upper, deviceId: device.id, revision: 'v1', dock: { x: 500, y: 100, angle: 90 } } }));
   await page.route('**/api/v1/devices/test-robot/maps/*/view', route => route.fulfill({ json: null }));
   await page.goto('/');
   const dock = page.locator('.dock-marker');
@@ -670,8 +673,8 @@ test('a docked robot is drawn on the dock on the active floor only', async ({ pa
 });
 
 test('a saved position is not presented as a live robot location in the drive preview', async ({ page }) => {
-  await mockBridge(page, { phase: 'idle', activeMap: 'main', maps: [{ id: 'main', name: 'Main floor' }] });
-  await page.route('**/api/v1/maps/main', route => route.fulfill({ json: { ...demoMaps.main, savedRobot: { x: 378, y: 115, angle: 90 } } }));
+  await mockBridge(page, { phase: 'idle', activeMap: 'main', maps: [{ id: 'main', name: 'Main floor', revision: 'v1' }] });
+  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision: 'v1', savedRobot: { x: 378, y: 115, angle: 90 } } }));
   await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
   await page.route('**/api/v1/drive', route => route.fulfill({ json: { available: true, stopUncertain: false } }));
   await page.goto('/');
@@ -769,7 +772,7 @@ test('unverified receipts are available after reloading and can be checked', asy
 
 test('failed map preference saves survive a reload and retry the newer rotation', async ({ page }) => {
   await mockBridge(page, { activeMap: '1', maps: [{ id: '1', name: 'Main', revision: 'a' }] });
-  await page.route('**/api/v1/maps/1', route => route.fulfill({ json: { ...demoMaps.main, id: '1', revision: 'a', rotation: 0 } }));
+  await page.route('**/api/v1/maps/1?*', route => route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, id: '1', revision: 'a', rotation: 0 } }));
   let fail = true;
   let remote = { zoom: 1, rotation: 0, offset: [0, 0] };
   await page.route('**/api/v1/devices/test-robot/maps/1/view', route => {
@@ -795,7 +798,7 @@ test('a delayed remote view keeps a measured warm map fixed until explicitly app
   await page.addInitScript(() => {
     localStorage.setItem('dreame.mapView.test-robot.1', JSON.stringify({ rotation: 90, zoom: 1, offset: [0, 0], changedAt: 10 }));
   });
-  await page.route('**/api/v1/maps/1', route => route.fulfill({ json: { ...demoMaps.main, id: '1', revision: 'a', rotation: 0 } }));
+  await page.route('**/api/v1/maps/1?*', route => route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, id: '1', revision: 'a', rotation: 0 } }));
   const remote = { zoom: 1.4, rotation: 180, offset: [.1, .1], changedAt: 20 };
   const delayed = Promise.withResolvers<void>();
   await page.route('**/api/v1/devices/test-robot/maps/1/view', async route => {
@@ -824,7 +827,7 @@ test('a concurrent save keeps the local view visible and offers the server view'
   const snapshot = { activeMap: '1', maps: [{ id: '1', name: 'Main', revision: 'a' }] };
   await mockBridge(page, snapshot);
   await mockBridge(second, snapshot);
-  await context.route('**/api/v1/maps/1', route => route.fulfill({ json: { ...demoMaps.main, id: '1', revision: 'a', rotation: 0 } }));
+  await context.route('**/api/v1/maps/1?*', route => route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, id: '1', revision: 'a', rotation: 0 } }));
   let remote = { zoom: 1, rotation: 0, offset: [0, 0], changedAt: 0 };
   let release!: () => void;
   const delayed = new Promise<void>(resolve => { release = resolve; });
@@ -922,7 +925,7 @@ test('a service-backed shortcut survives a room rename and is blocked when its r
   const map = { ...demoMaps.main, id: '1', revision: 'a', rooms: [...demoMaps.main.rooms] };
   await mockBridge(page);
   await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'test', devices: [device], snapshot } }));
-  await page.route('**/api/v1/maps/1', route => route.fulfill({ json: map }));
+  await page.route('**/api/v1/maps/1?*', route => route.fulfill({ json: { ...map, deviceId: device.id } }));
   let shortcuts: unknown[] = [];
   await page.route('**/api/v1/devices/test-robot/maps/1/shortcuts', route => {
     if (route.request().method() === 'POST') {

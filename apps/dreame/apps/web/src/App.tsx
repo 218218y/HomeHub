@@ -1,4 +1,4 @@
-import { decodeBootstrap, decodeSnapshot, decodeDevices, decodeLogout, decodeMap, decodeHistory, decodeHistoryMap, decodeSchedules, decodePhotos, decodeReceipt, decodeHealth, type Bootstrap } from '../../../packages/api-contracts/decode';
+import { decodeBootstrap, decodeSnapshot, decodeDevices, decodeLogout, decodeHistory, decodeHistoryMap, decodeSchedules, decodePhotos, decodeReceipt, decodeHealth, type Bootstrap } from '../../../packages/api-contracts/decode';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { HomeShortcutSettings, ShortcutCard } from '../../../../../shared/ui/react/HomeShortcuts';
 import { shortcutMode } from '../../../../../shared/ui/home-shortcuts.js';
@@ -28,7 +28,7 @@ import { ObstaclePhotos } from './ObstaclePhotos';
 import { useLiveMap } from './useLiveMap';
 import { MapRepository } from './map-repository';
 import { selectMaps, driveTargetMap } from './mapSelection';
-import { ApiError, isReceipt, mount, prefix, read, readReceipt } from './api';
+import { ApiError, isReceipt, loadLiveMap, mount, prefix, read, readReceipt } from './api';
 import { CommandJournal } from './CommandJournal';
 import { CameraDiagnostics } from './CameraDiagnostics';
 import { ManualDrive } from './ManualDrive';
@@ -74,8 +74,6 @@ const loadHistoryMap = (id: string, signal: AbortSignal) =>
   read(`/history/${encodeURIComponent(id)}/map`, decodeHistoryMap, 'GET', undefined, undefined, signal);
 const loadDemoHistoryMap = async (id: string) => demoHistoryMaps[id as keyof typeof demoHistoryMaps] ?? null;
 const loadSchedules = (signal: AbortSignal) => read('/schedules', decodeSchedules, 'GET', undefined, undefined, signal);
-const loadScheduleFloor = (id: string, signal: AbortSignal) =>
-  read(`/maps/${encodeURIComponent(id)}`, decodeMap, 'GET', undefined, undefined, signal);
 const loadPhotos = (signal: AbortSignal) => read('/obstacles', decodePhotos, 'GET', undefined, undefined, signal);
 const noDemoPhotos = async () => [];
 
@@ -155,7 +153,7 @@ export function App() {
     scopeContext.current++;
     return () => { scopeContext.current++; };
   }, [deviceId, demo]);
-  const [mapRepository] = useState(() => new MapRepository(loadScheduleFloor));
+  const [mapRepository] = useState(() => new MapRepository(loadLiveMap));
   const mapResource = useLiveMap(mapRepository, demo || shortcut ? undefined : deviceId, mapId, revision);
   const map = demo ? demoGeometry[mapId] : mapResource.map;
   const mapCurrent = demo || mapResource.current;
@@ -768,7 +766,7 @@ export function App() {
             failed={!demo && history?.deviceId === deviceId && history?.failed === true} retry={() => retryHistory(value => value + 1)}
             load={demo ? loadDemoHistoryMap : loadHistoryMap} t={t}/>}
           {page === 'schedules' && <Schedules key={deviceId ?? 'none'} snapshot={snapshot} demo={demo} t={t}
-            load={loadSchedules} loadFloor={loadScheduleFloor}
+            load={loadSchedules} mapRepository={mapRepository}
             openJournal={openJournal}
             save={(change, revision) => command({ kind: 'schedule', revision, change })}/>}
           {page === 'photos' && <ObstaclePhotos key={deviceId ?? 'none'} online={demo || canControl}
