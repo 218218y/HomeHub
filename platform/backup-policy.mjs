@@ -44,13 +44,17 @@ export async function pruneAutomatic(root, keep, inUse) {
   const removed = [];
   if (records.length <= keep) return removed;
   const base = await fs.realpath(root);
-  for (const { id } of records.slice(keep)) {
-    if (inUse(id)) continue;
+  let retained = 0;
+  // Invalid recent manifests must not consume the recovery-point quota.
+  // Never delete corrupt or pinned copies; retain at least keep verified copies.
+  for (const { id } of records) {
     const target = join(root, id);
     if (!(await fs.lstat(target)).isDirectory() || dirname(await fs.realpath(target)) !== base) continue;
     const verified = await verify(target, 'backup.json', manifest =>
       isBackupManifest(manifest, id) && manifest.format === 1 && manifest.automatic === true).catch(() => null);
-    if (!verified || inUse(id)) continue;
+    if (!verified) continue;
+    if (retained < keep) { retained++; continue; }
+    if (inUse(id)) continue;
     await fs.rm(target, { recursive: true });
     removed.push(id);
   }

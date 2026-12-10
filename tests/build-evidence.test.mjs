@@ -123,6 +123,13 @@ test('distribution source evidence requires every passing CI lane and report fro
   await assert.rejects(qualityEvidence(file, 'a'.repeat(40)), /release commit/);
   await writeFile(file, JSON.stringify({ ...report, reports: report.reports.slice(1) }));
   await assert.rejects(qualityEvidence(file, commit), /required reports/);
+  await writeFile(file, JSON.stringify({ ...report, reports: report.reports.map(item => ({ ...item, id: 1 })) }));
+  await assert.rejects(qualityEvidence(file, commit), /required reports/);
+  await writeFile(file, JSON.stringify({ ...report, reports: [...report.reports, { ...report.reports[0], id: 100 }] }));
+  await assert.rejects(qualityEvidence(file, commit), /required reports/);
+  // Diagnostic artifacts in the same run are allowed, but cannot replace a required report.
+  await writeFile(file, JSON.stringify({ ...report, reports: [...report.reports, { name: 'diagnostics', id: 100 }] }));
+  assert.equal((await qualityEvidence(file, commit)).headSha, commit);
 });
 
 // The packaging test performs eight sequential, isolated Windows PowerShell
@@ -457,4 +464,27 @@ class Probe {
       await unlink(marker);
     }
   }
+});
+
+test('dirty source evidence rejects content changes that leave Git status unchanged', async t => {
+  const root = await testWorkspace(t, 'dirty-source-race');
+  const git = (...args) => promisify(execFile)('git', ['-C', root, ...args]);
+  await git('init', '--quiet');
+  await writeFile(join(root, 'a.txt'), 'first');
+  await writeFile(join(root, 'b.txt'), 'second');
+  await git('add', '.');
+  await git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '--no-verify', '-m', 'baseline');
+  await writeFile(join(root, 'a.txt'), 'dirty A');
+  const fs = (await import('node:fs')).promises;
+  const stat = fs.lstat.bind(fs);
+  let changed = false;
+  t.mock.method(fs, 'lstat', async (path, ...args) => {
+    if (!changed && path === join(root, 'b.txt')) {
+      changed = true;
+      await writeFile(join(root, 'a.txt'), 'dirty B');
+    }
+    return stat(path, ...args);
+  });
+  await assert.rejects(sourceEvidence(root), /source changed/i);
+  assert.ok(changed);
 });

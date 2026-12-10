@@ -15,11 +15,8 @@ export async function sourceEvidence(directory = root) {
   if (flags.split('\0').some(entry => /^[a-zS] /.test(entry))) {
     throw new Error('Source verification requires a full checkout without hidden tracked changes.');
   }
-  const hash = createHash('sha256');
-  if (!status) {
-    // File modes, names and content identities are independent of checkout line endings.
-    hash.update('homehub-committed-tree-v1\0').update(git('ls-tree', '-rz', '--full-tree', commit));
-  } else {
+  const dirtyDigest = async () => {
+    const hash = createHash('sha256');
     const names = [...new Set(git('ls-files', '-z', '--cached', '--others', '--exclude-standard').split('\0').filter(Boolean))].sort();
     for (const name of names) {
       const path = join(directory, name);
@@ -29,11 +26,24 @@ export async function sourceEvidence(directory = root) {
       const content = !stat ? 'missing' : stat.isSymbolicLink() ? 'link:' + await fs.readlink(path) : await sha256(path);
       hash.update(JSON.stringify([name, content]) + '\n');
     }
+    return hash.digest('hex');
+  };
+  let sourceSha256;
+  if (!status) {
+    // File modes, names and content identities are independent of checkout line endings.
+    sourceSha256 = createHash('sha256').update('homehub-committed-tree-v1\0')
+      .update(git('ls-tree', '-rz', '--full-tree', commit)).digest('hex');
+  } else {
+    // Porcelain only describes *which* paths changed, not their current bytes.
+    // Capture a second inventory/digest so edits within a dirty path cannot
+    // silently produce a mixed source fingerprint while its status stays fixed.
+    sourceSha256 = await dirtyDigest();
+    if (sourceSha256 !== await dirtyDigest()) throw new Error('The source changed while its digest was being captured.');
   }
   if (commit !== git('rev-parse', 'HEAD').trim() || status !== readStatus() || flags !== git('ls-files', '-v', '-z')) {
     throw new Error('The source changed while its digest was being captured.');
   }
-  return { commit, dirty: Boolean(status), sourceSha256: hash.digest('hex') };
+  return { commit, dirty: Boolean(status), sourceSha256 };
 }
 
 const cases = JSON.parse(await fs.readFile(new URL('../scripts/test-suites.json', import.meta.url), 'utf8'));
@@ -67,13 +77,17 @@ export async function qualityEvidence(path, commit) {
   const bytes = await fs.readFile(path);
   const report = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, ''));
   const { headSha, run, conclusion, jobs, reports } = report ?? {};
+  const expectedReports = new Set(Array.from(qualityReports.values(), prefix => prefix + '-' + commit));
+  const requiredReports = Array.isArray(reports) ? reports.filter(item => expectedReports.has(item?.name)) : [];
   if (headSha !== commit || !/^[a-f0-9]{40}$/.test(commit) || conclusion !== 'success' ||
       typeof run !== 'string' || !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+$/.test(run) ||
       !Array.isArray(jobs) || jobs.length !== qualityReports.size || !Array.isArray(reports) ||
       new Set(jobs.map(job => job?.name)).size !== jobs.length ||
       !jobs.every(job => qualityReports.has(job?.name) && job.conclusion === 'success') ||
-      !Array.from(qualityReports.values()).every(prefix =>
-        reports.some(item => item?.name === prefix + '-' + commit && Number.isSafeInteger(item.id) && item.id > 0))) {
+      requiredReports.length !== expectedReports.size ||
+      new Set(requiredReports.map(item => item.name)).size !== expectedReports.size ||
+      new Set(requiredReports.map(item => item.id)).size !== expectedReports.size ||
+      !requiredReports.every(item => Number.isSafeInteger(item.id) && item.id > 0)) {
     throw new Error('Source CI evidence does not match the release commit or required reports.');
   }
   return { headSha, run, sha256: createHash('sha256').update(bytes).digest('hex') };

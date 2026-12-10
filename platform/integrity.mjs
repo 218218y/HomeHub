@@ -1,55 +1,81 @@
 import { createHash } from 'node:crypto';
 import { createReadStream, promises as fs } from 'node:fs';
-import { join, relative, sep } from 'node:path';
-import { read, write } from './paths.mjs';
+import { join } from 'node:path';
+import { write } from './paths.mjs';
 import { isReleaseIdentity } from './release-contract.mts';
+import { storageSegment, uniqueStorageName } from './storage-paths.mts';
 
 export async function sha256(file) {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(file)) hash.update(chunk);
   return hash.digest('hex');
 }
-export async function fileList(root, path = root) {
-  const results = [];
-  for (const file of await fs.readdir(path, { withFileTypes: true })) {
-    const full = join(path, file.name);
-    if (file.name.includes(':') || file.isSymbolicLink()) throw new Error('Package contains an unsupported file');
-    if (file.isDirectory()) results.push(...await fileList(root, full));
-    else if (file.isFile()) results.push(relative(root, full).split(sep).join('/'));
-    else throw new Error('Package contains an unsupported file');
-  }
-  return results.sort();
+
+function metadataNames(manifest) {
+  if (!storageSegment(manifest)) throw new Error('Invalid manifest path');
+  return manifest === 'release.json' ? [manifest, 'release.json.p7s'] : [manifest];
 }
-export async function seal(root, record, manifest = 'release.json') {
-  const files = {};
-  for (const path of await fileList(root)) {
-    if (path !== manifest && !(manifest === 'release.json' && path === 'release.json.p7s')) {
-      files[path] = await sha256(join(root, path));
+
+// All consumers see the same Windows-portable file tree. Do not follow links,
+// including the tree root; do not silently normalize a conflicting filename.
+export async function fileList(root, manifest) {
+  if (!(await fs.lstat(root)).isDirectory()) throw new Error('Invalid package directory');
+  const metadata = manifest === undefined ? [] : metadataNames(manifest);
+  const results = [];
+  async function walk(path, prefix) {
+    const names = new Set();
+    for (const file of await fs.readdir(path, { withFileTypes: true })) {
+      if (!storageSegment(file.name) || file.isSymbolicLink()) throw new Error('Package contains an unsupported file');
+      uniqueStorageName(names, file.name);
+      if (!prefix) {
+        const reserved = metadata.find(name => name.toUpperCase() === file.name.toUpperCase());
+        if (reserved && (file.name !== reserved || !file.isFile())) throw new Error('Invalid manifest path');
+      }
+      const full = join(path, file.name);
+      const name = prefix ? prefix + '/' + file.name : file.name;
+      if (file.isDirectory()) await walk(full, name);
+      else if (file.isFile()) results.push(name);
+      else throw new Error('Package contains an unsupported file');
     }
   }
-  await write(join(root, manifest), { ...record, files });
+  await walk(root, '');
+  return results.sort();
 }
+
+async function payloadFiles(root, manifest) {
+  const metadata = metadataNames(manifest);
+  return (await fileList(root, manifest)).filter(name => !metadata.includes(name));
+}
+
+export async function seal(root, record, manifest = 'release.json') {
+  // Use a dictionary with no inherited properties: __proto__ is a legal name.
+  const files = Object.create(null);
+  for (const path of await payloadFiles(root, manifest)) files[path] = await sha256(join(root, path));
+  const sealed = { ...record, files };
+  await write(join(root, manifest), sealed);
+  // Staged releases and backups must not be reported as sealed until the
+  // published manifest and its payload have survived an independent readback.
+  const expected = JSON.stringify(sealed);
+  await verify(root, manifest, value => JSON.stringify(value) === expected);
+}
+
+function validHashes(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
+    Object.values(value).every(hash => typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash));
+}
+
 export async function verify(root, manifest, check, verifyPublisher) {
-  if (!(await fs.lstat(root)).isDirectory() || !(await fs.lstat(join(root, manifest))).isFile()) {
-    throw new Error('Invalid manifest path');
-  }
+  metadataNames(manifest);
+  if (!(await fs.lstat(root)).isDirectory()) throw new Error('Invalid package directory');
   const path = join(root, manifest);
-  let record;
-  if (verifyPublisher) {
-    const bytes = await fs.readFile(path);
-    const digest = createHash('sha256').update(bytes).digest('hex');
-    await verifyPublisher(path, digest);
-    record = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, ''));
-  } else record = await read(path);
-  if (!check(record) || !record.files || typeof record.files !== 'object') throw new Error('Invalid manifest');
-  const list = (await fileList(root)).filter(name => name !== manifest &&
-    !(manifest === 'release.json' && name === 'release.json.p7s'));
-  if (manifest === 'release.json') {
-    const signature = await fs.lstat(join(root, 'release.json.p7s')).catch(error => {
-      if (error.code !== 'ENOENT') throw error;
-    });
-    if (signature && !signature.isFile()) throw new Error('Invalid release signature path');
-  }
+  if (!(await fs.lstat(path)).isFile()) throw new Error('Invalid manifest path');
+  // Parse the exact bytes that were authenticated, including unsigned development
+  // manifests. Preserve support for the existing UTF-8 BOM convention.
+  const bytes = await fs.readFile(path);
+  if (verifyPublisher) await verifyPublisher(path, createHash('sha256').update(bytes).digest('hex'));
+  const record = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  if (!record || !check(record) || !validHashes(record.files)) throw new Error('Invalid manifest');
+  const list = await payloadFiles(root, manifest);
   if (list.length !== Object.keys(record.files).length) throw new Error('Manifest file count mismatch');
   for (const file of list) {
     if (!Object.hasOwn(record.files, file) || await sha256(join(root, file)) !== record.files[file]) {

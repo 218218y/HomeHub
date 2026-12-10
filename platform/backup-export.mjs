@@ -7,14 +7,12 @@ import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { safeId } from './paths.mjs';
 import { sha256, verify } from './integrity.mjs';
+import { archiveLimit, indexLimit, recordLimit, backupParts as components, validateBackupIndex } from './backup-index.mts';
 import { convertTransferCredentials } from './transfer-data.mjs';
 
 const magic = Buffer.from('HOMEHUB\x01');
 const headerLength = magic.length + 16 + 12;
 const tagLength = 16;
-const archiveLimit = 8 * 1024 ** 3;
-const indexLimit = 4 * 1024 ** 2;
-const recordLimit = 24000;
 const derive = promisify(scrypt);
 const options = { authTagLength: tagLength };
 
@@ -39,15 +37,6 @@ async function key(passphrase, header) {
   return derive(passphrase, header.subarray(magic.length, magic.length + 16), 32, { N: 2 ** 17, r: 8, p: 1, maxmem: 160 * 1024 ** 2 });
 }
 
-function components(name) {
-  if (typeof name !== 'string' || name.length > 512) throw new Error('Invalid backup path');
-  const parts = name.split('/');
-  if (parts.some(part => !part || /[. ]$|[<>:"\\|?*\x00-\x1f]/.test(part) || /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/i.test(part))) {
-    throw new Error('Invalid backup path');
-  }
-  return parts;
-}
-
 async function indexFiles(root, prefix = '', entries = []) {
   for (const entry of await fs.readdir(join(root, prefix), { withFileTypes: true })) {
     const name = prefix ? prefix + '/' + entry.name : entry.name;
@@ -61,26 +50,6 @@ async function indexFiles(root, prefix = '', entries = []) {
     else throw new Error('Backup contains an unsupported entry');
   }
   return entries;
-}
-
-function validateIndex(index) {
-  if (!safeId(index?.id) || !Array.isArray(index.entries) || index.entries.length > recordLimit) throw new Error('Invalid backup index');
-  const names = new Map();
-  let total = 0;
-  for (const item of index.entries) {
-    const parts = components(item?.name);
-    const normalized = item.name.toLowerCase();
-    const parent = parts.slice(0, -1).join('/').toLowerCase();
-    if (names.has(normalized) || (parent && names.get(parent) !== 'directory') || !['file', 'directory'].includes(item.kind)) {
-      throw new Error('Conflicting backup paths');
-    }
-    names.set(normalized, item.kind);
-    if (item.kind === 'file') {
-      if (!Number.isSafeInteger(item.bytes) || item.bytes < 0 || (total += item.bytes) > archiveLimit) throw new Error('Invalid backup size');
-    }
-  }
-  if (names.get('backup.json') !== 'file') throw new Error('Backup manifest is missing');
-  return index;
 }
 
 async function* pack(root, index, metadata) {
@@ -125,7 +94,7 @@ async function unpack(stream, stage, expected) {
   }
   const length = (await read(4)).readUInt32BE();
   if (!length || length > indexLimit) throw new Error('Invalid backup index length');
-  const index = validateIndex(JSON.parse(await read(length)));
+  const index = validateBackupIndex(JSON.parse(await read(length)));
   if (expected && index.id !== expected.id) throw new Error('Exported backup ID differs');
   const missing = new Set(expected && Object.keys(expected.hashes));
   for (const { name, kind, bytes } of index.entries) {
@@ -203,7 +172,7 @@ async function exportArchive(sourceRoot, id, directory, protectedPaths, passphra
   const backup = verified ?? await backupManifest(source, id);
   if (backup.format === 3 && backup.credentialState !== 'portable') throw new Error('Invalid portable transfer state');
   const hash = await sha256(join(source, 'backup.json'));
-  const index = validateIndex({ id, entries: await indexFiles(source) });
+  const index = validateBackupIndex({ id, entries: await indexFiles(source) });
   const metadata = Buffer.from(JSON.stringify(index));
   if (metadata.length > indexLimit) throw new Error('Backup index is too large');
   const target = join(root, id + '.hhbackup');

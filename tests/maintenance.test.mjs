@@ -674,3 +674,40 @@ test('Windows DPAPI protects a real transferred Camera vault in the importing ac
     restored.fill(0);
   } finally { clear.fill(0); password.fill(0); }
 });
+
+test('damaged recent backups never reduce the number of verified recovery points retained', async t => {
+  const root = await testWorkspace(t, 'verified-retention');
+  async function backup(day, damaged = false) {
+    const id = crypto.randomUUID().replaceAll('-', '');
+    const target = join(root, id);
+    await fs.mkdir(target);
+    await fs.writeFile(join(target, 'snapshot.txt'), 'verified');
+    await seal(target, { id, createdAt: new Date(Date.UTC(2025, 1, day)).toISOString(),
+      automatic: true, apps: [{ id: 'hub', buildId: '1'.repeat(32) }], format: 1 }, 'backup.json');
+    if (damaged) await fs.appendFile(join(target, 'snapshot.txt'), 'broken');
+    return id;
+  }
+  const oldest = await backup(1);
+  const kept = [await backup(2), await backup(3), await backup(4, true), await backup(5, true)];
+  assert.deepEqual(await pruneAutomatic(root, 2, () => false), [oldest]);
+  for (const id of kept) await fs.access(join(root, id));
+});
+
+test('backup index validates exact parent spelling and Windows aliases before extraction', async () => {
+  const { validateBackupIndex, archiveLimit } = await import('../platform/backup-index.mts');
+  const id = 'a'.repeat(32);
+  const manifest = { name: 'backup.json', kind: 'file', bytes: 20 };
+  const folder = { name: 'נתונים', kind: 'directory' };
+  const file = { name: 'נתונים/מכשיר.json', kind: 'file', bytes: 30 };
+  const index = entries => validateBackupIndex({ id, entries });
+  assert.deepEqual(index([manifest, folder, file]), { id, entries: [manifest, folder, file] });
+  assert.throws(() => index([{ ...manifest, name: 'Backup.json' }]), /manifest is missing/);
+  assert.throws(() => index([manifest, { name: 'Camera', kind: 'directory' }, { name: 'camera/file', kind: 'file', bytes: 0 }]), /Conflicting backup paths/);
+  assert.throws(() => index([manifest, { ...manifest, name: 'BACKUP.JSON' }]), /Conflicting storage paths/);
+  assert.throws(() => index([manifest, file, folder]), /Conflicting backup paths/);
+  assert.throws(() => index([manifest, { ...file, name: 'backup.json/file' }]), /Conflicting backup paths/);
+  assert.throws(() => index([manifest, { ...file, name: '../file' }]), /Invalid backup path/);
+  assert.throws(() => index([manifest, { ...file, name: 'COM1.txt' }]), /Invalid backup path/);
+  assert.throws(() => index([manifest, folder, { ...file, bytes: archiveLimit }]), /Invalid backup size/);
+  assert.throws(() => index([manifest, folder, { ...file, bytes: -1 }]), /Invalid backup size/);
+});
