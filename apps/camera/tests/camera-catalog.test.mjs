@@ -32,6 +32,11 @@ test('partial and restarted catalogs retain names and layout identities without 
     new Map([[identity, { alias: '"><img src="/secret">', room: 'A & B' }]]));
   assert.match(html, /data-cached-catalog=.*&lt;img/);
   assert.doesNotMatch(html, /<img|internal-secret|ephemeral-group|features|producers/);
+  const scoped = catalogShell('<section id="camera-grid"></section>', cached, new Map(), identity);
+  assert.match(scoped, /native-only/);
+  assert.doesNotMatch(scoped, /engine-only/);
+  assert.equal(catalogShell('<section id="camera-grid"></section>', cached, new Map(), 'device-' + id('absent')),
+    '<section id="camera-grid"></section>');
   const stale = await restarted.update({ streams: null, identities: null });
   assert.deepEqual(stale.sources, { go2rtc: 'stale', xiaomi: 'stale' });
   assert.equal(stale.cameras.size, 2);

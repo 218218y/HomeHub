@@ -96,8 +96,9 @@ foreach ($id in $components) {
             }
             'hub' {
                 Copy-Item -LiteralPath "$root/hub/server.mjs","$root/hub/shortcut-http.mjs","$root/platform/rpc.mts" -Destination $bundle
+                Copy-Item -LiteralPath "$root/platform/upstream-websocket.mjs" -Destination "$bundle/stream-relay.mjs"
                 $frontend = New-Item -ItemType Directory -Path "$bundle/frontend"
-                Copy-Item -LiteralPath "$root/hub/frontend/native-shortcut-contract.mts","$root/hub/frontend/dreame-shortcut-contract.mts" -Destination $frontend.FullName
+                Copy-Item -LiteralPath "$root/hub/frontend/native-shortcut-contract.mts","$root/hub/frontend/dreame-shortcut-contract.mts","$root/hub/frontend/camera-shortcut-contract.mts" -Destination $frontend.FullName
                 Get-ChildItem -LiteralPath "$root/hub/frontend" -File |
                     Where-Object { $_.Extension -in '.html','.css' -or $_.Name -eq 'camera-browser-state.js' } |
                     Copy-Item -Destination $frontend.FullName

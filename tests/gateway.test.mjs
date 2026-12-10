@@ -42,6 +42,8 @@ test('Mounted assets stay inside their application, with one portal manifest', (
   assert.equal(mountedCss(css, 'dreame'), `@font-face{src:url(/apps/dreame/assets/heebo-a.woff2),url("/apps/dreame/assets/heebo-b.woff2?v=1"),url('../assets/heebo-c.woff2');} .x{background:url(https://example.com/assets/x.svg)}`);
   const html = '<link href="/climate.webmanifest" rel="manifest"><link rel="icon" href="/climate-icon.png">';
   assert.equal(mountedHtml(html, 'climate', ''), '<link rel="icon" href="/apps/climate/climate-icon.png">');
+  const relative = '<meta name="homehub-asset-paths" content="relative-v1"><link rel="icon" href="./climate-icon.png">';
+  assert.equal(mountedHtml(relative + '<link href="./climate.webmanifest" rel="manifest">', 'climate', ''), relative);
 });
 
 test('LAN listener retries a busy port and reloads TLS without dropping the listener', { timeout: 30000 }, async t => {
@@ -202,6 +204,7 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   assert.match(portal.body, /class="home-page"/);
   assert.match(portal.body, /id="home-shortcuts"/);
   assert.match(portal.headers['content-security-policy'], /frame-src 'self'/);
+  assert.match(portal.headers['content-security-policy'], /media-src 'self' blob:/);
   assert.equal((await send('/assets/gateway-home.js')).status, 401);
   for (const path of ['/assets/base.css', '/assets/style.css', '/assets/icons.svg', '/assets/presentation.css']) {
     assert.equal((await send(path)).status, 200);
@@ -266,7 +269,7 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   const recordingApi = '/api/live-recordings/' + 'a'.repeat(24);
   const downloadPath = '/api/live-recordings/download/12345678-1234-1234-1234-123456789abc';
   for (const [path, method, action] of [
-    [cameraApi + '/quality', 'POST', 'quality'], [cameraApi + '/talk', 'POST', 'talk'],
+    [cameraApi + '/quality', 'POST', 'quality'], [cameraApi + '/step', 'POST', 'step'], [cameraApi + '/talk', 'POST', 'talk'],
     [cameraApi + '/power', 'GET'], [cameraApi + '/power', 'POST', 'power'],
     ...['start', 'stop', 'status', 'ticket'].map(verb => [recordingApi + '/' + verb, 'POST', 'live-recording']),
     [downloadPath, 'GET'],

@@ -17,7 +17,7 @@
 | 4C — React במצלמות | React מציג ציר הקלטות ופקדי ניגון והתאוששות בכרטיסי המצלמות | יתר הפקדים, parity והסרת legacy |
 | 5 — Dreame | חוזי TS, זהות מפות מקצה לקצה, יומן Rust והפרדת פקודות ומפות | אימות נהיגה, מפות ופקודות ברובוט פיזי |
 | 6 — Python | שיתוף lifecycle, תזמון, outcomes | הפרדת API/domain/services/vendor והסמכה |
-| 7 — Hub ואתר | 5 סוגי כרטיסים native כולל Dreame, כרטיס Camera מוטמע | כרטיס Camera, parity, base paths ו-wrapper |
+| 7 — Hub ואתר | שישה סוגי כרטיסים ישירים, עם תצוגת תאימות ל-Camera בעת הצורך | אימות חומרה, יתר נתיבי בסיס ומעטפת האתר |
 | 8 — Cluster | shadow ופיילוט Lighting main-power | שלושה מחשבים, הרחבה והחלטת offline |
 | 9 — Tailnet | פיילוט חד-מחשב opt-in | תעודה/חומת אש/טלפון, multi-node לאחר Cluster |
 | 10 — אחסון והפצה | seal, evidence, retention, build ו-cloud artifact | מדידות בנייה, חבילה חתומה ותרגיל שחזור |
@@ -61,8 +61,9 @@
 ### Hub, קיצורים, DEV והאתר (08, 10, 15)
 
 - scope typed לפי הרשאה, current app/port availability בלבד, שינוי scope מסיר cards מיד בלי לאפס את כל העץ. preferences נשמרים בפורמט הקיים; event-based localStorage ב-gateway, local cross-port polling עדיין נדרש. drag/drop, long-press, order/size ו-full app links נשמרים.
-- הכרטיסים של Lighting, Climate, AirCare ו-Switcher משתמשים ב-`native-shortcut-contract.mts` וב-`native-shortcut.tsx`. ה-relay המקומי מאמת Host, Origin וזהות מכשיר, פונה לנתיבים קבועים ב-loopback ומגביל JSON ל-1 MiB. כרטיס Dreame מציג את הרובוט הנבחר ומפעיל התחלה, השהיה, המשך, עצירה וחזרה לעמדה לפי מצבו. הוא משתמש בהרשאות הקיימות ובמזהה הקבלה המקורי אם התשובה אבדה. כרטיס המצלמה עדיין מוטמע ויש למדוד את עומס הרענון במסך מרובה כרטיסים.
-- נכסי המעטפת של AirCare, Dreame ו-Switcher משתמשים בנתיבים יחסיים מהכתובת המקומית והכתובת בשער. התאימות לחבילות ותיקות נשמרת. בדיקות Edge של AirCare מכסות את שני המקורות והרשאות צפייה ושליטה בשער.
+- הכרטיסים של Lighting, Climate, AirCare ו-Switcher משתמשים ב-`native-shortcut-contract.mts` וב-`native-shortcut.tsx`. ה-relay המקומי מאמת Host, Origin וזהות מכשיר, פונה לנתיבים קבועים ב-loopback ומגביל JSON ל-1 MiB. כרטיס Dreame מציג את הרובוט הנבחר ומפעיל התחלה, השהיה, המשך, עצירה וחזרה לעמדה לפי מצבו. הוא משתמש בהרשאות הקיימות ובמזהה הקבלה המקורי אם התשובה אבדה.
+- כרטיס Camera משתמש בנגן MSE הקיים ובחיבור המשויך לזהות הפריסה ולזהות המצלמה באותה תצפית. הוא פותח שידור רק לפי בקשה, סוגר אותו כשהכרטיס מוסתר ומעביר פקודות כיוון ואיכות לנתיבים המורשים. נגן התאימות נשמר לדפדפנים ללא MSE ולכשל ניגון. נדרש אימות בשידור פיזי ובמסך מרובה כרטיסים.
+- נכסי המעטפות של AirCare, Climate, Dreame, Lighting ו-Switcher משתמשים בנתיבים יחסיים מהכתובת המקומית והכתובת בשער. השער משמר את המניפסט שלו ואת התאימות לחבילות ותיקות. מסכי המצלמות הישירים וההקלטות עדיין משתמשים בהתאמת נתיבים בשער.
 - DEV: marker-based Vite plugin דורש marker יחיד, אך Hub/Camera הם HTML מלא עם presentation assets משלהם ולכן לא מעבירים אותם דרך אותו transform. בדיקות בודקות asset יחיד ו-MIME, שבעת הרכיבים כולל manage/recordings. Mock אינו חומרה. [פיתוח](development.md), [DEV qualification](dev-delivery.md).
 - Cloud: public inventory של 9 קבצים, URLs, manifest, icons, CSP/config, PNG signature/IHDR (לא image decoder או secret scanner כללי). SHA-256 receipt לכל הקבצים אחרי validation; snapshot מבודד לאותה תכולה לפני deploy, receipt לא מפורסם. account/project/domain/production checks נשמרים. Cloudflare wrapper נשאר, מעבר ל-direct gateway הוא החלטה נפרדת. [מדריך אתר](cloud-web.md).
 

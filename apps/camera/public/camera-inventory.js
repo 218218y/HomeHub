@@ -16,6 +16,8 @@ function text(value) { return typeof value === 'string' && !/[\u0000-\u001f\u007
 function source(value) { return value === 'go2rtc' || value === 'xiaomi'; }
 /** @param {unknown} value @returns {value is SourceState} */
 function sourceState(value) { return value === 'fresh' || value === 'empty' || value === 'stale' || value === 'unavailable'; }
+/** @param {unknown} value @returns {value is string} */
+export function cameraLayoutId(value) { return typeof value === 'string' && /^(?:device-)?[a-f0-9]{24}$/.test(value); }
 /** @type {readonly Capability[]} */
 const capabilities = ['recordings','move','direct','locate','power','powerPending','poweredOff','eventMetadata','liveQuality',
   'originalHighProfile','catalogWarmup','catalogLiveTrial','liveRecording','go2rtcRecording','archiveRecording','sharedLive','talk','missingFromAccount','archiveLocalPilot'];
@@ -60,7 +62,7 @@ function rows(value, preview) {
     if (!record(row) || typeof row.id !== 'string' || !/^[a-f0-9]{24}$/.test(row.id) ||
         typeof row.name !== 'string' || !row.name.length || /[\0\r\n]/.test(row.name) || ids.has(row.id)) throw invalid();
     const layoutId = row.layoutId === undefined ? row.id : row.layoutId;
-    if (typeof layoutId !== 'string' || !/^(?:device-)?[a-f0-9]{24}$/.test(layoutId) || layouts.has(layoutId)) throw invalid();
+    if (!cameraLayoutId(layoutId) || layouts.has(layoutId)) throw invalid();
     ids.add(row.id); layouts.add(layoutId);
     /** @type {CameraRow} */
     const result = { id: row.id, name: row.name, layoutId };
@@ -123,8 +125,10 @@ export function decodeInventory(value) {
 // One read per view. Cancel invalidates publication immediately, but does not
 // release ownership until fetch/body parsing actually settles. A synchronous
 // publisher runs inside the generation check, not after another await.
-/** @param {string} mount @param {typeof fetch} [fetcher] */
-export function createInventoryReader(mount, fetcher = fetch) {
+/** @param {string} mount @param {typeof fetch} [fetcher] @param {string} [shortcut] */
+export function createInventoryReader(mount, fetcher = fetch, shortcut) {
+  if (shortcut !== undefined && !cameraLayoutId(shortcut)) throw invalid();
+  const endpoint = mount + '/api/cameras' + (shortcut ? '?homeShortcut=' + shortcut : '');
   /** @type {AbortController | undefined} */
   let active;
   return {
@@ -138,7 +142,7 @@ export function createInventoryReader(mount, fetcher = fetch) {
       /** @type {Response | undefined} */
       let response;
       try {
-        response = await fetcher(mount + '/api/cameras', { signal });
+        response = await fetcher(endpoint, { signal });
         signal.throwIfAborted();
         await checked(response);
         signal.throwIfAborted();

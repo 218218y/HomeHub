@@ -127,7 +127,8 @@ export function createFixtures(id, selected = Object.keys(components), map = com
     }
     if (id === 'camera') {
       if (method === 'GET' && p[0] === 'cameras' && p.length === 1) return reply({
-        cameras: cameras.map(camera => ({ ...camera, membership: ['go2rtc'] })),
+        cameras: cameras.filter(camera => !url.searchParams.has('homeShortcut') || url.searchParams.get('homeShortcut') === camera.layoutId)
+          .map(camera => ({ ...camera, membership: ['go2rtc'], go2rtcAvailable: true })),
         go2rtcAvailable: true, inventoryAvailable: true, sources: { go2rtc: 'fresh', xiaomi: 'empty' },
       });
       if (method === 'GET' && p[0] === 'device-capabilities') return reply({ inventoryAvailable: true, devices: cameras.map(c => ({ id: c.id, recordings: false, direct: false })) });

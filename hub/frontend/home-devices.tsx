@@ -7,6 +7,8 @@ import registry from '../../config/apps.json';
 import { parseShortcutPorts, scopedShortcuts, shortcutAvailable, type ShortcutPorts, type ShortcutStatus } from './home-shortcut-source.mts';
 
 import { DreameShortcut } from './dreame-shortcut.tsx';
+import { CameraShortcutView, cameraMediaSource } from './camera-shortcut.tsx';
+import { cameraShortcutIdentity } from './camera-shortcut-contract.mts';
 import { NativeShortcut } from './native-shortcut.tsx';
 import { nativeApp } from './native-shortcut-contract.mts';
 
@@ -38,6 +40,12 @@ function DeviceFrame({ url, item, label }: { url: URL; item: Entry; label: strin
   }, [url.origin, item.id]);
   return <iframe ref={frame} loading="lazy" title={'שליטה מהירה · ' + label} src={url.href}
     style={height === undefined ? undefined : { height }} referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin" />;
+}
+
+function CameraTile({ url, item, label, gateway, control }: { url: URL; item: Entry; label: string; gateway: boolean; control: boolean }) {
+  const [useFrame, setUseFrame] = useState(false);
+  if (useFrame || !cameraShortcutIdentity(item.id) || !cameraMediaSource()) return <DeviceFrame url={url} item={item} label={label} />;
+  return <CameraShortcutView id={item.id} gateway={gateway} control={control} fallback={() => setUseFrame(true)} />;
 }
 
 function ShortcutTile({ item, label, children }: { item: Entry; label: string; children: ReactNode }) {
@@ -191,7 +199,10 @@ export function HomeDevices({ statuses, ports: providedPorts, current = true, co
           onKeyDown={event => keyboardOrder(event, key)}>{app.label}</span><div>
           <a href={gateway ? (status?.available ? path : undefined) : item.app === 'camera' ? app.page : '/apps/' + item.app} aria-label={'פתיחת ' + app.label} title="פתיחת האפליקציה"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5H19V16M19 5 5 19"/></svg></a>
           <button type="button" onClick={() => remove(item)} aria-label={'הסרת קיצור של ' + app.label} title="הסרת הקיצור בלבד"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div></header>
-        {available ? item.app === 'dreame' ? <DreameShortcut id={item.id} gateway={gateway} control={control} /> : nativeApp(item.app) ? <NativeShortcut target={{ app: item.app, id: item.id }} gateway={gateway} control={control} /> : <DeviceFrame url={url} item={item} label={app.label} /> :
+        {available ? item.app === 'camera' ? <CameraTile url={url} item={item} label={app.label} gateway={gateway} control={control} />
+          : item.app === 'dreame' ? <DreameShortcut id={item.id} gateway={gateway} control={control} />
+          : nativeApp(item.app) ? <NativeShortcut target={{ app: item.app, id: item.id }} gateway={gateway} control={control} />
+          : <DeviceFrame url={url} item={item} label={app.label} /> :
           <p className="home-shortcut-unavailable" role="status">{!current ? 'ממתין למצב שירות עדכני…' : status ? labels[status.status] ?? 'מצב לא ידוע' : 'בודק זמינות השירות…'}</p>}
       </ShortcutTile>;
     })}</div>{error && <p role="alert">{error}</p>}</>;

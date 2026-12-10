@@ -11,6 +11,7 @@ import { eventTransport } from './events.mjs';
 import { usesServerRenderedPages, sourcePresentationPlugins } from './presentation.mjs';
 import { catalogShell } from '../../apps/camera/catalog-html.mjs';
 import { cameraPublicAssets } from '../../apps/camera/camera-public-assets.mjs';
+import { cameraLayoutId } from '../../apps/camera/public/camera-inventory.js';
 
 const ui = join(root, 'shared/ui');
 const cameraPublic = join(root, 'apps/camera/public');
@@ -142,11 +143,14 @@ export async function startComponent(c, selected, map = components, { sharedDire
           if (c.id === 'camera' && ['/cameras','/cameras/','/cameras/recordings','/cameras/recordings/'].includes(path)) {
             const { renderPage } = await server.ssrLoadModule('/shell.tsx');
             const live = !path.includes('recordings');
+            const choices = url.searchParams.getAll('homeShortcut');
+            const shortcut = live && req.headers['sec-fetch-dest'] === 'iframe' && req.headers['sec-fetch-site'] === 'same-site' &&
+              choices.length === 1 && cameraLayoutId(choices[0]) && url.searchParams.get('shortcutParent') === hub.origin ? choices[0] : undefined;
             let html = renderPage(live ? 'cameras' : 'recordings');
             if (live && fixture) {
               const { body } = fixture.handle('GET', new URL('/api/cameras', c.origin));
               html = catalogShell(html, { cameras: new Map(body.cameras.map(row => [row.id, row])) },
-                new Map(body.cameras.map(({ layoutId, alias, room }) => [layoutId, { alias, room }])));
+                new Map(body.cameras.map(({ layoutId, alias, room }) => [layoutId, { alias, room }])), shortcut);
             }
             // Keep the production camera scripts' relative imports intact.
             const name = live ? 'cameras.js' : 'recordings.js';
@@ -171,7 +175,9 @@ export async function startComponent(c, selected, map = components, { sharedDire
     plugins:[plugin, react(), ...sourcePresentationPlugins(c.id)],
     server:{ host:'127.0.0.1', port:c.port, strictPort:true, cors:false, open:false, proxy:sandbox?.proxy,
       watch:{ awaitWriteFinish:{ stabilityThreshold:120, pollInterval:30 } },
-      fs:{ strict:true, allow:[c.source,sharedDirectory,...(c.id === 'camera' ? [cameraPublic] : []),join(root,'node_modules'),join(packageRoot,'node_modules'),join(root,'config/apps.json'), ...(c.id === 'dreame' ? [join(packageRoot,'packages')] : [])] } },
+      fs:{ strict:true, allow:[c.source,sharedDirectory,...(c.id === 'camera' ? [cameraPublic] : []),
+        ...(c.id === 'hub' ? [join(cameraPublic, 'mse-player.js')] : []),
+        join(root,'node_modules'),join(packageRoot,'node_modules'),join(root,'config/apps.json'), ...(c.id === 'dreame' ? [join(packageRoot,'packages')] : [])] } },
   });
   const resource = { async close() { events?.close(); await server.close(); } };
   register?.(resource);
