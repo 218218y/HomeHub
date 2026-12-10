@@ -152,6 +152,9 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname === `${mount}/api/devices/${id}/step`),
     tile.locator('[data-direction="up"]').click()]);
   assert.equal(moves, 1);
+  await tile.locator('[data-direction="up"]').focus();
+  await tile.locator('[data-direction="up"]').dispatchEvent('keydown', { key: 'ArrowUp', repeat: true });
+  assert.equal(moves, 1, 'holding an arrow does not repeat a movement');
   await page.locator('#leave-focus').click();
   await live(id, 'go2rtc');
   assert.equal(await same(peer, peerVideo), true);
@@ -275,7 +278,7 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   await page.locator('.view-settings > summary').click();
   await screen.hover();
   await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname === `${mount}/api/devices/${id}/step`),
-    tile.locator('[data-direction="up"]').click()]);
+    tile.locator('[data-direction="up"]').press('ArrowUp')]);
   assert.equal(moves, 2);
   const steady = await tile.locator('.video-layer video').elementHandle();
   const frozen = await peer.locator('.video-layer video').elementHandle();

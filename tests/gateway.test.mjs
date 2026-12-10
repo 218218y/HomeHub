@@ -537,13 +537,25 @@ test('Cloud client accepts readiness only from its active gateway frame and hand
     setAttribute(name,value) { this[name] = value; }, removeAttribute(name) { delete this[name]; },
     addEventListener(name,fn) { this[name] = fn; },
   }]));
-  const { connect, gateway: frame, welcome, status } = elements;
+  function frameFrom(allow) {
+    return {
+      hidden: true, allow, contentWindow: {},
+      cloneNode() { return frameFrom(this.allow); },
+      setAttribute(name, value) { this[name] = value; },
+      replaceWith(next) { assert.equal(elements.gateway, this); elements.gateway = next; },
+      focus() { this.focused = true; },
+    };
+  }
+  elements.gateway = frameFrom();
+  const { connect, welcome, status } = elements;
   const window = { addEventListener(name,fn) { this[name] = fn; } };
   let pending;
   runInNewContext(code.replace("import { cloudOrigin, gatewayOrigin } from './site-config.js';", ''), {
-    cloudOrigin: origin, gatewayOrigin: gateway, location: { origin }, document: { querySelector: selector => elements[selector.slice(1)] }, window,
+    cloudOrigin: origin, gatewayOrigin: gateway, location: { origin },
+    document: { activeElement: connect, querySelector: selector => elements[selector.slice(1)] }, window,
     setTimeout: fn => { pending = fn; return 1; }, clearTimeout: () => { pending = undefined; },
   });
+  const frame = elements.gateway;
   assert.equal(connect.disabled,false);
   assert.equal(frame.src,gateway+'/');
   assert.ok(frame.allow.split('; ').includes('microphone ' + gateway));
@@ -555,21 +567,35 @@ test('Cloud client accepts readiness only from its active gateway frame and hand
   window.message({...ready,data:{...ready.data,version:2}});
   assert.equal(welcome.hidden,false);
   assert.equal(elements['connection-header'].hidden,false);
+  const expired = pending;
+  connect.click();
+  assert.equal(elements.gateway.src, undefined);
+  connect.click();
+  assert.notEqual(elements.gateway.contentWindow, ready.source);
   window.message(ready);
+  expired();
+  assert.equal(welcome.hidden, false);
+  assert.equal(elements.gateway.src, gateway + '/');
+  window.message({ ...ready, source: elements.gateway.contentWindow });
   assert.equal(welcome.hidden,true);
   assert.equal(elements['connection-header'].hidden,true);
-  assert.equal(frame.hidden,false);
+  assert.equal(elements.gateway.hidden,false);
+  assert.equal(elements.gateway.focused,true);
   assert.equal(pending,undefined);
   connect.click();
-  assert.equal(frame.src,undefined);
+  assert.equal(elements.gateway.src,undefined);
   assert.equal(welcome.hidden,false);
   assert.equal(elements['connection-header'].hidden,false);
   window.message(ready);
   assert.equal(welcome.hidden,false);
   connect.click();
   pending();
-  assert.equal(frame.src,undefined);
-  assert.match(status.textContent,/לא התקבל אישור/);
+  assert.equal(elements.gateway.src,undefined);
+  assert.match(status.textContent,/השער המקומי לא ענה/);
+  connect.click();
+  window.pagehide();
+  assert.equal(elements.gateway.src,undefined);
+  assert.equal(pending,undefined);
 });
 
 test('Cloud dist rejects unrelated files and concurrent builders without deleting previous output', async t => {

@@ -282,7 +282,7 @@ const server = createServer(async (req, res) => {
       return;
     }
     if (path === '/cameras') {
-      res.writeHead(308, { ...securityHeaders, Location: '/cameras/' }).end();
+      res.writeHead(308, { ...securityHeaders, Location: '/cameras/' + url.search }).end();
       return;
     }
     if (path === '/cameras/recordings') {

@@ -509,6 +509,18 @@ async function exerciseMultipleCameras(browser) {
     await page.setViewportSize({ width: 390, height: 780 });
     assert.ok((await first.boundingBox()).y < (await second.boundingBox()).y);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.locator('#review-time').fill('10:12:30');
+    await page.locator('#review-show').click();
+    await page.getByRole('button', { name: 'השהה הכול' }).click();
+    await page.evaluate(() => {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    });
+    await page.getByRole('button', { name: 'נגן הכול' }).waitFor();
+    await page.waitForFunction(() => {
+      const players = [...document.querySelectorAll('.review-video video')];
+      return players.length === 2 && players.every(video => video.paused);
+    });
   } finally {
     peerMedia.resolve();
     await context.close();
@@ -639,7 +651,7 @@ async function exerciseRecordingControl(browser, mount = '') {
     await installMockLiveTransport(page, mount, { generation, audio: true });
     await page.route('**/api/cameras', route => route.fulfill({ json: {
       inventoryAvailable: true, go2rtcAvailable: true, cameras: [{ id, name: 'מצלמת בדיקה',
-        features: { direct: true, liveRecording: true, liveQuality: true, originalHighProfile: true, talk: true, power: true, group: id }, go2rtcAvailable: true }],
+        features: { direct: true, liveRecording: true, liveQuality: true, originalHighProfile: true, talk: true, power: true, move: true, group: id }, go2rtcAvailable: true }],
     } }));
     const qualityCommands = [];
     await page.route('**/api/devices/' + id + '/quality', route => {
@@ -772,6 +784,7 @@ async function exerciseRecordingControl(browser, mount = '') {
         document.querySelector('[data-action=talk]').hidden && document.querySelector('[data-action=record]').hidden &&
         document.querySelector('.tile-quality-choice').hidden && document.querySelector('.quality-setting').hidden);
       assert.equal(await page.locator('.quality-setting').evaluate(node => node.hidden), true);
+      assert.equal(await tile.locator('.ptz-controls').count(), 0);
     }
   } finally { await context.close(); }
 }
@@ -992,7 +1005,8 @@ async function exerciseContinuous(browser) {
     await assertViewport(review.locator('.archive-screen'));
     assert.equal(await review.locator('.archive-overlay').isVisible(), false);
     assert.equal(await review.locator(':scope > .recording-controls .recording-play').isVisible(), true);
-    assert.equal(await review.locator('.archive-fullscreen use').getAttribute('href'), '/assets/icons.svg#contract-diagonal');
+    const fullscreenIcon = await review.locator('.archive-fullscreen use').getAttribute('href');
+    assert.equal(new URL(fullscreenIcon, page.url()).href, origin + '/assets/icons.svg#contract-diagonal');
     assert.equal(await page.locator('.archive-export').isVisible(), false);
     assert.equal(await video.evaluate((node, prior) => node === prior, original), true);
     await screenshot('recordings-fullscreen');

@@ -9,3 +9,5 @@ if (theme) createRoot(theme).render(<CameraTheme icons={new URL('icons.svg', dir
 
 export { mountArchiveTimeline } from './archive-timeline-view.tsx';
 export { mountLivePlayback } from './live-playback-controls.tsx';
+export { mountLiveQuality } from './live-quality.tsx';
+export { mountReviewControls } from './review-controls.tsx';

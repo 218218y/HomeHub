@@ -5,17 +5,14 @@ import * as runtime from './runtime.js';
 import { bindNativeArchive } from './archive-native.js';
 
 const { mount, nativeArchive } = runtime;
-export function bindMove(camera, allowed) {
-  const pad = camera.pad;
-  const status = pad.querySelector('.ptz-status');
-  const controls = [...pad.querySelectorAll('button')];
+export function cameraMovement(camera, allowed, update) {
   let moving;
 
   async function move(direction) {
-    if (moving || !allowed() || pad.hidden || !camera.native || !camera.live) return;
+    if (moving || !allowed() || !['up', 'down', 'left', 'right'].includes(direction)) return;
     const request = moving = new AbortController();
-    pad.setAttribute('aria-busy', 'true');
-    status.textContent = 'שולח פקודת תנועה…';
+    update({ busy: true, status: 'שולח פקודת תנועה…' });
+    let status = '';
     try {
       const query = '?view=' + camera.owner;
       await checked(fetch(mount + '/api/devices/' + camera.id + '/step' + query, {
@@ -24,26 +21,14 @@ export function bindMove(camera, allowed) {
         body: JSON.stringify({ direction }),
         signal: AbortSignal.any([request.signal, AbortSignal.timeout(13000)]),
       }));
-      status.textContent = '';
     } catch (error) {
-      if (!request.signal.aborted) status.textContent = error.name === 'TimeoutError' ? errors.timedOut : error.message;
+      if (!request.signal.aborted) status = error.name === 'TimeoutError' ? errors.timedOut : error.message;
     } finally {
-      pad.removeAttribute('aria-busy');
       moving = undefined;
+      update({ busy: false, status });
     }
   }
-
-  pad.addEventListener('dblclick', event => event.stopPropagation());
-  for (const button of controls) button.addEventListener('click', event => {
-    if (event.detail <= 1) void move(button.dataset.direction);
-  });
-  pad.addEventListener('keydown', event => {
-    const direction = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' }[event.key];
-    if (!direction) return;
-    event.preventDefault();
-    if (!event.repeat) void move(direction);
-  });
-  return () => moving?.abort();
+  return { move, cancel: () => moving?.abort() };
 }
 
 export function createArchive(dialog, setArchiveCamera, releaseArchiveLive) {

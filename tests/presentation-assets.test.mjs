@@ -52,8 +52,8 @@ test('DEV uses the presentation transform only for marker-based source templates
   assert.equal(usesServerRenderedPages('camera'), true);
   assert.deepEqual(sourcePresentationPlugins('camera'), []);
   const shell = readFileSync(new URL('../apps/camera/web/shell.tsx', import.meta.url), 'utf8');
-  assert.match(shell, /src="\/assets\/presentation\.js"/);
-  assert.match(shell, /href="\/assets\/presentation\.css"/);
+  assert.match(shell, /src=\{prefix \+ 'assets\/presentation\.js'\}\s+blocking="render"/);
+  assert.match(shell, /href=\{prefix \+ 'assets\/presentation\.css'\}/);
   for (const [id, file] of Object.entries({
     aircare:'apps/aircare/web/index.html', lighting:'apps/lighting/web/index.html',
     switcher:'apps/switcher/web/index.html', climate:'apps/climate/frontend/index.html',

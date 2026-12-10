@@ -7,6 +7,8 @@ body.homehub-cloud-page { margin: 0; }
   --bg: light-dark(#f5f3ee, #111417);
   --surface: light-dark(#fffdf9, #181c20);
   --border: light-dark(#d6d0c6, #45505a);
+  --accent: light-dark(#895021, #efc391);
+  --accent-ink: light-dark(#fffaf3, #231a13);
   background: var(--bg);
   color: CanvasText;
   min-height: 100dvh;
@@ -27,11 +29,22 @@ body.homehub-cloud-page { margin: 0; }
 #connection-header > h1 { margin: 0; display: flex; align-items: center; gap: .5rem; font-size: 1.35rem; }
 #connection-header > .actions { display: flex; align-items: center; gap: .7rem; flex-wrap: wrap; }
 #connect, #direct { font: inherit; color: inherit; }
-#connect { border: 1px solid var(--border); background: var(--bg); padding: .55rem .9rem; border-radius: .55rem; cursor: pointer; }
+#connect { border: 1px solid transparent; background: var(--accent); color: var(--accent-ink); min-height: 44px; padding: .55rem .9rem; border-radius: .65rem; cursor: pointer; font-weight: 650; }
+#direct { text-underline-offset: 3px; }
 #connect:disabled { opacity: .6; cursor: default; }
 #homehub-shell > #homehub-content { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-#homehub-content > #welcome { max-width: 42rem; margin: clamp(1.5rem, 6vw, 4rem) auto; padding: 1.5rem; line-height: 1.65; }
+#homehub-content > #welcome {
+  width: min(42rem, calc(100% - 2rem));
+  margin: clamp(1.5rem, 6vw, 4rem) auto;
+  padding: clamp(1rem, 5vw, 2rem);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--surface);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
 #welcome > #welcome-title { margin-top: 0; }
+#welcome > #status { padding-inline-start: .75rem; border-inline-start: 3px solid var(--accent); }
 /* Only the authenticated local gateway occupies the viewport. Do not use
    a generic iframe selector or raise the z-index above external UI. */
 #homehub-content > #gateway {

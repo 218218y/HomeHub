@@ -7,6 +7,8 @@ import test from 'node:test';
 import { components } from '../scripts/dev/config.mjs';
 import { startComponent } from '../scripts/dev/server.mjs';
 import { installMockLiveTransport } from './camera-playback-fixture.mjs';
+import { buildCloudWeb } from '../scripts/build-cloud-web.mjs';
+import { testWorkspace } from './workspace.mjs';
 
 const screens = [
   ['hub', '/', 'camera-hub.theme', 'light', '#f5f3ee'],
@@ -798,4 +800,54 @@ test('Cloud shell full-screen layout is isolated from independently inserted fra
       assert.equal(await page.locator('#connection-header').isHidden(), true);
     } finally { await page.close(); }
   }
+});
+
+test('The built Cloud shell discards stale frame messages and opens only the current gateway', { timeout: 30000 }, async t => {
+  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+  t.after(() => browser.close());
+  const folder = await testWorkspace(t, 'cloud-frame');
+  const config = join(folder, 'config.json');
+  const cloudOrigin = 'https://home.example.test';
+  const gatewayOrigin = 'https://home-lan.example.test:38739';
+  await writeFile(config, JSON.stringify({ cloudOrigin, gatewayOrigin }));
+  const publicFolder = await buildCloudWeb(config, folder);
+  const headers = Object.fromEntries((await readFile(join(publicFolder, '_headers'), 'utf8')).trimEnd().split('\n').slice(1)
+    .map(line => line.trim().match(/^([^:]+): (.*)$/).slice(1)));
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  page.setDefaultTimeout(6500);
+  let loads = 0;
+  await page.route(cloudOrigin + '/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    const names = { '/': 'index.html', '/site.css': 'site.css', '/site.js': 'site.js', '/site-config.js': 'site-config.js', '/favicon.svg': 'favicon.svg' };
+    const assets = names[path];
+    return assets ? route.fulfill({ path: join(publicFolder, assets), headers }) : route.abort();
+  });
+  await page.route(gatewayOrigin + '/', async route => {
+    loads++;
+    await route.fulfill({ contentType: 'text/html', body: '<h1>שער מקומי</h1>',
+      headers: { 'Content-Security-Policy': 'frame-ancestors ' + cloudOrigin } });
+  });
+  await page.goto(cloudOrigin);
+  const iframe = page.locator('#gateway');
+  const connect = page.locator('#connect');
+  await page.waitForFunction(origin => [...document.querySelectorAll('iframe')].some(frame => frame.src === origin + '/'), gatewayOrigin);
+  await page.frameLocator('#gateway').locator('h1').waitFor({ state: 'attached' });
+  await page.evaluate(() => { window.oldGateway = document.querySelector('#gateway').contentWindow; });
+  await connect.click();
+  await page.getByRole('button', { name: 'התחברות לבית' }).waitFor();
+  await connect.click();
+  await page.evaluate(origin => window.dispatchEvent(new MessageEvent('message', {
+    origin, source: window.oldGateway, data: { type: 'homehub:gateway-ready', version: 1 },
+  })), gatewayOrigin);
+  assert.equal(await iframe.isHidden(), true);
+  const current = await (await iframe.elementHandle()).contentFrame();
+  await current.waitForURL(gatewayOrigin + '/');
+  await current.evaluate(origin => parent.postMessage({ type: 'homehub:gateway-ready', version: 1 }, origin), cloudOrigin);
+  await iframe.waitFor();
+  assert.equal(await connect.isHidden(), true);
+  assert.equal(loads, 2);
+  assert.match(await iframe.getAttribute('allow'), /microphone https:\/\/home-lan\.example\.test:38739/);
+  assert.doesNotMatch(await iframe.getAttribute('sandbox'), /allow-top-navigation/);
+  assert.equal(await page.locator('input').count(), 0);
 });

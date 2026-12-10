@@ -1,9 +1,9 @@
 import { createMsePlayer, observeLiveFrames } from './mse-player.js';
 import { shouldLocateAfterTransport, reserveAddressLookup, reserveCatalogConnectionRetry, nativeStablePlaybackMs, canVerifyRejectedAddress, verifiedAddressRetry, exclusiveLens, groupLocationInProgress, liveEngine, liveSound, nativeBusy, recoverNative, suspendLive } from './live-policy.js';
 import { attachZoom } from './video-zoom.js';
-import { bindPlaybackActivity, bindLiveQuality } from './playback-controls.js';
+import { bindPlaybackActivity } from './playback-controls.js';
 import { createLiveQualityPreference, bindDefaultLiveQuality, liveQualityKey } from './live-quality-preference.js';
-import { bindMove, createArchive } from './camera-tools.js';
+import { cameraMovement, createArchive } from './camera-tools.js';
 import { localParts } from './archive-timeline.js';
 import { archiveController } from './archive-controller.js';
 import { bindFullscreen } from './archive-presentation.js';
@@ -18,7 +18,7 @@ import { bindLiveTalk, supportsLiveTalk, createTalkCoordinator } from './live-ta
 import { bindLiveRecording } from './live-recording.js';
 import { bindCameraReorder } from './camera-reorder.js';
 import { bindCameraLayout } from './camera-layout.js';
-import { mountLivePlayback } from './camera-shell.js';
+import { mountLivePlayback, mountLiveQuality } from './camera-shell.js';
 
 const byId = id => document.getElementById(id);
 // A mount is a transport, not a permission. Fail closed for a mounted page
@@ -347,13 +347,7 @@ function updateTile(camera) {
   card.toggleAttribute('data-wanted', wanted);
   const actualEngine = player ? (camera.native ? 'xiaomi' : 'go2rtc') : choice.engine;
   card.dataset.engine = actualEngine;
-  const showPad = Boolean(camera.features?.move && usesNative(camera));
-  if (camera.pad.hidden !== !showPad) {
-    camera.pad.hidden = !showPad;
-    camera.pad.querySelector('.ptz-status').textContent = '';
-  }
-  const disabled = !canUseNativeActions(camera) || !camera.native || !live;
-  for (const direction of camera.pad.querySelectorAll('button')) direction.disabled = disabled;
+  const showPad = canControl && camera.features?.move && usesNative(camera);
   buttons.edit.disabled = camera.catalogPending;
   buttons.fullscreen.disabled = camera.catalogPending && !player && fullscreenId !== camera.id && focusId !== camera.id;
   const retryNative = wantsNative(camera) && camera.nativeFailed;
@@ -377,6 +371,7 @@ function updateTile(camera) {
     sound: !live ? undefined : hasSound ? 'on' : camera.audioBlocked ? 'blocked' : 'off',
     soundDisabled: (camera.catalogPending ? !hasSound : !live) || talkSoundId !== undefined,
     powerLabel, powerBusy: Boolean(power?.busy), poweredOff: off,
+    movement: showPad ? { ...camera.moveState, disabled: !canMoveCamera(camera) } : undefined,
   });
   label(buttons.size, preferences.large.has(camera.layoutId) ? 'הקטן חלון' : 'הגדל חלון', name);
   icon(buttons.size, preferences.large.has(camera.layoutId) ? 'narrow' : 'widen');
@@ -401,6 +396,11 @@ function updateTile(camera) {
 
 function canUseNativeActions(camera) {
   return !camera.catalogPending && inventoryAvailable;
+}
+
+function canMoveCamera(camera) {
+  return canControl && pageActive && !document.hidden && canUseNativeActions(camera) && camera.features?.move &&
+    camera.native && camera.live && !camera.archivePaused && !camera.card.classList.contains('archive-handoff');
 }
 
 function updateToolbar() {
@@ -560,6 +560,7 @@ function addPlaybackTotals(totals, attempt) {
 
 function clearPlayback(camera, preservePreview = false) {
   void camera.recording?.stop();
+  camera.cancelMove();
   if (camera.live) {
     if (!camera.wanted && camera.features?.catalogWarmup) scheduleCatalogueRefresh(3500);
   }
@@ -1438,13 +1439,18 @@ function buildCard(id, name, layoutId, presentation) {
     id, layoutId, sourceName: name.replaceAll('_', ' '), card, wanted: preferences.resumeSelection && preferences.selected.has(layoutId),
     live: false, inView: false, player: null, retries: 0, soundEnabled: preferences.audioByDefault,
     owner: crypto.randomUUID(), desiredNative: false,
-    pad: card.querySelector('.ptz-controls'),
     layer: card.querySelector('.video-layer'),
     timeline: card.querySelector('.archive-timeline-trigger'),
     controlsLifetime: new AbortController(),
+    moveState: { busy: false, status: '' },
     buttons: Object.fromEntries(Array.from(card.querySelectorAll('[data-action]'), button => [button.dataset.action, button])),
   };
   card.dataset.id = id;
+  const movement = cameraMovement(camera, () => canMoveCamera(camera), next => {
+    camera.moveState = next;
+    if (!camera.controlsLifetime.signal.aborted) updateTile(camera);
+  });
+  camera.cancelMove = movement.cancel;
   camera.playbackView = mountLivePlayback(card, {
     toggle: () => togglePlayback(camera),
     retry() {
@@ -1454,6 +1460,7 @@ function buildCard(id, name, layoutId, presentation) {
     },
     switchEngine: () => switchGroupEngine(camera),
     togglePower: () => void toggleCameraPower(camera),
+    move: direction => void movement.move(direction),
     toggleSound() {
       if (talkSoundId !== undefined || (camera.catalogPending && !liveSound(camera, talkSoundId))) return;
       camera.soundEnabled = !liveSound(camera, talkSoundId);
@@ -1462,7 +1469,7 @@ function buildCard(id, name, layoutId, presentation) {
       if (camera.soundEnabled) camera.player?.resume();
     },
   });
-  camera.quality = bindLiveQuality(card.querySelector('.tile-quality'), {
+  camera.quality = mountLiveQuality(card.querySelector('.tile-quality'), {
     initial: liveQualityPreference.valueFor(layoutId), signal: camera.controlsLifetime.signal,
     change(value) {
       liveQualityPreference.setCamera(camera.layoutId, value);
@@ -1545,7 +1552,6 @@ function buildCard(id, name, layoutId, presentation) {
     void requestFocus(id);
   });
   buttons.fullscreen.addEventListener('click', () => void toggleFullscreen(camera));
-  camera.cancelMove = bindMove(camera, () => canUseNativeActions(camera));
   buttons.previous.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) - 1]));
   buttons.next.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) + 1]));
   observer.observe(card);
