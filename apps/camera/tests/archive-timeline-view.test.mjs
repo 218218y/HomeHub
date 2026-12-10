@@ -83,12 +83,22 @@ function environment(t) {
 }
 function railFixture() {
   const root = new Element(); root.hidden = true;
-  for (const name of ['dates', 'track', 'spans', 'ticks', 'marker', 'clock', 'person-previous', 'person-next']) root.fields.set('.day-rail-' + name, new Element(name === 'dates' ? 'SELECT' : 'DIV'));
-  const track = root.querySelector('.day-rail-track'), range = new Element('INPUT'); track.fields.set('input', range);
+  const track = new Element(), range = new Element('INPUT');
   const seeks = [], previews = [], dates = [];
-  const rail = archiveTimeline(root, { onSeek: at => seeks.push(at), onDate: date => dates.push(date), onPerson() {}, onPreview: at => previews.push(at) });
+  let chooseDate, disposed = false;
+  const state = {};
+  const rail = archiveTimeline(root, {
+    createView(_container, _controlsRoot, actions) {
+      chooseDate = actions.chooseDate;
+      return { track, range,
+        update(change) { assert.equal(disposed, false); Object.assign(state, change); },
+        dispose() { disposed = true; },
+      };
+    },
+    onSeek: at => seeks.push(at), onDate: date => dates.push(date), onPerson() {}, onPreview: at => previews.push(at),
+  });
   const show = () => rail.setDay({ date: day, days: [day, '2026-11-23'], clips: [{ start, duration: 100 }] }, start);
-  return { root, track, range, seeks, previews, dates, rail, show };
+  return { root, track, range, seeks, previews, dates, rail, show, state, chooseDate, disposed: () => disposed };
 }
 
 test('hidden timeline cancels pending paint and pointer gesture without seeking; reopen stays usable', t => {
@@ -115,13 +125,15 @@ test('hidden timeline cancels pending paint and pointer gesture without seeking;
 
 test('disposed timeline cannot reopen or react to detached controls or queued resize', t => {
   const { frames, observers } = environment(t);
-  const { root, range, seeks, dates, rail, show } = railFixture();
+  const { root, range, seeks, dates, rail, show, state, chooseDate, disposed } = railFixture();
   show();
   rail.dispose();
   show();
   observers[0].callback();
   event(range, 'change');
-  const select = root.querySelector('.day-rail-dates'); select.value = '2026-11-23'; event(select, 'change');
+  chooseDate('2026-11-23');
+  assert.equal(state.day, '');
+  assert.equal(disposed(), true);
   assert.equal(root.hidden, true);
   assert.equal(frames.size, 0);
   assert.deepEqual(seeks, []);

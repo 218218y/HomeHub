@@ -144,7 +144,7 @@ test('one explicit camera asset allowlist covers source modules and their import
   const directory = new URL('../public/', import.meta.url);
   const files = (await readdir(directory, { withFileTypes: true })).filter(entry => entry.isFile()).map(entry => entry.name).sort();
   assert.deepEqual([...cameraPublicAssets].sort(), files);
-  const available = new Set([...cameraPublicAssets, 'runtime.js', 'presentation.js', 'pointer-reorder.js', 'home-shortcuts.js', 'theme.js']);
+  const available = new Set([...cameraPublicAssets, 'runtime.js', 'camera-shell.js', 'presentation.js', 'pointer-reorder.js', 'home-shortcuts.js', 'theme.js']);
   for (const file of files.filter(name => name.endsWith('.js'))) {
     const source = await readFile(new URL(file, directory), 'utf8');
     for (const match of source.matchAll(/(?:from\s+|import\s+)['"]\.\/([^'"]+)['"]/g)) {

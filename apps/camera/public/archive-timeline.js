@@ -7,44 +7,22 @@ export { archiveHours, localParts, localInstants, localSeconds, dayBounds, cover
 /** @typedef {import('./archive-timeline-model.js').Span} Span */
 /** @typedef {{x: number, y: number}} PointerPosition */
 /** @typedef {{x: number, from: number, width: number, moved: boolean, pinch: boolean}} Gesture */
-/** @template T @param {T | null} value @param {string} selector @returns {T} */
-function required(value, selector) {
-  if (!value) throw new Error('Missing archive timeline element: ' + selector);
-  return value;
-}
+/** @typedef {{hidden: boolean, disabled: boolean, busy: boolean, title: string}} PersonStep */
+/** @typedef {{min: number, max: number, value: number, text: string, markerLeft: number, markerHidden: boolean}} TimelineCursor */
+/** @typedef {{day: string, dates: ReturnType<typeof timelineDates>, clock: string, cursor: TimelineCursor,
+ * projection: ReturnType<typeof timelineProjection>, previous: PersonStep, next: PersonStep}} TimelineViewState */
+/** @typedef {(container: HTMLElement, controlsRoot: HTMLElement, actions: {
+ * chooseDate: (day: string) => void, choosePerson: (direction: number) => void
+ * }) => {track: HTMLElement, range: HTMLInputElement, update: (change: Partial<TimelineViewState>) => void, dispose: () => void}} TimelineViewFactory */
+
 /** @param {HTMLElement} container
- * @param {{onSeek: (at: number) => void, onDate: (date: string, position: number) => void, onPerson: (at: number) => void, onPersonSearch?: (direction: number, reference: number, anchor: number | undefined, day: string | undefined) => void, onPreview?: (at: number | null) => void, controlsRoot?: HTMLElement}} options */
-export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonSearch, onPreview = () => {}, controlsRoot = container }) {
+ * @param {{onSeek: (at: number) => void, onDate: (date: string, position: number) => void, onPerson: (at: number) => void, onPersonSearch?: (direction: number, reference: number, anchor: number | undefined, day: string | undefined) => void, onPreview?: (at: number | null) => void, controlsRoot?: HTMLElement, createView: TimelineViewFactory}} options */
+export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonSearch, onPreview = () => {}, controlsRoot = container, createView }) {
   const lifetime = new AbortController();
   /** @template {keyof HTMLElementEventMap} K @param {HTMLElement} target @param {K} type @param {(event: HTMLElementEventMap[K]) => void} handler @param {AddEventListenerOptions} [options] */
   const listen = (target, type, handler, options = {}) => target.addEventListener(type, handler, { ...options, signal: lifetime.signal });
-  /** @param {string} selector @returns {HTMLElement} */
-  const find = selector => required(container.querySelector(selector), selector);
-  /** @type {HTMLElement} */
-  const dates = required(controlsRoot.querySelector('.day-rail-dates'), '.day-rail-dates');
-  const compactDates = dates.tagName === 'SELECT' ? /** @type {HTMLSelectElement} */ (dates) : undefined;
-  const track = find('.day-rail-track');
-  const spans = find('.day-rail-spans');
-  const ticks = find('.day-rail-ticks');
-  const marker = find('.day-rail-marker');
-  const range = required(track.querySelector('input'), 'input');
-  /** @type {HTMLElement} */
-  const label = required(controlsRoot.querySelector('.day-rail-clock'), '.day-rail-clock');
-  if (compactDates) listen(dates, 'change', () => {
-    const chosen = compactDates.value;
-    if (chosen !== day && day) { compactDates.value = day; cancelGesture(); void onDate(chosen, position); }
-  });
-  if (!compactDates) listen(dates, 'click', event => {
-    if (!(event.target instanceof Element)) return;
-    const button = event.target.closest('button[data-date]');
-    if (!(button instanceof HTMLButtonElement) || !dates.contains(button) || !day || !button.dataset.date || button.dataset.date === day) return;
-    cancelGesture();
-    void onDate(button.dataset.date, position);
-  });
-  /** @type {HTMLButtonElement} */
-  const previousPerson = required(container.querySelector('.day-rail-person-previous'), '.day-rail-person-previous');
-  /** @type {HTMLButtonElement} */
-  const nextPerson = required(container.querySelector('.day-rail-person-next'), '.day-rail-person-next');
+  const view = createView(container, controlsRoot, { chooseDate, choosePerson: jumpToPerson });
+  const { track, range } = view;
   /** @type {Map<number, PointerPosition>} */
   const pointers = new Map();
   let start = NaN, end = NaN, from = NaN, to = NaN, position = NaN;
@@ -70,42 +48,21 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonS
   /** @param {number} at */
   const valid = at => clamp(Math.floor(at), start, end - 1);
   /** @param {number} at */
-  const percent = at => (at - from) * 100 / width() + '%';
+  const percent = at => (at - from) * 100 / width();
 
   /** @param {number} value */
   function place(value) {
     const at = valid(value);
-    range.min = String(start);
-    range.max = String(end - 1);
-    range.value = String(at);
-    marker.hidden = at < from || at >= to;
-    marker.style.left = percent(at);
-    const local = localParts(at);
-    label.textContent = localParts(position).time;
-    range.setAttribute('aria-valuetext', local.time);
+    view.update({
+      clock: localParts(position).time,
+      cursor: { min: start, max: end - 1, value: at, text: localParts(at).time,
+        markerHidden: at < from || at >= to, markerLeft: percent(at) },
+    });
   }
   function paint() {
     frame = undefined;
     if (lifetime.signal.aborted || container.hidden || !Number.isFinite(from)) return;
-    const projection = timelineProjection({ start, from, to, trackWidth: Math.max(1, track.clientWidth), coverage, events, people });
-    spans.replaceChildren(...projection.segments.map(value => {
-      const segment = document.createElement('span');
-      if (value.kind !== 'coverage') segment.className = 'day-rail-' + value.kind;
-      segment.style.left = value.left + '%';
-      if (value.right !== undefined) segment.style.right = value.right + '%';
-      return segment;
-    }));
-    ticks.replaceChildren(...projection.ticks.flatMap(value => {
-      const mark = document.createElement('span');
-      mark.className = 'day-tick-' + value.kind;
-      mark.style.left = value.left + '%';
-      if (!value.caption) return [mark];
-      const caption = document.createElement('span');
-      caption.className = 'day-tick-label';
-      caption.textContent = value.caption.text;
-      caption.style.left = value.caption.leftPx + 'px';
-      return [mark, caption];
-    }));
+    view.update({ projection: timelineProjection({ start, from, to, trackWidth: Math.max(1, track.clientWidth), coverage, events, people }) });
     place(preview ?? position);
   }
   function schedulePaint() { if (!lifetime.signal.aborted && !container.hidden && frame === undefined) frame = requestAnimationFrame(paint); }
@@ -114,20 +71,21 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonS
     return liveReference === undefined ? Math.max(position, personAnchor ?? -Infinity) : clamp(liveReference, start, end);
   }
 
+  /** @param {number} direction @param {number | undefined} local @returns {PersonStep} */
+  function personStep(direction, local) {
+    const remote = day && (!personReady || (direction < 0 ? earlierPersonDay : laterPersonDay));
+    const changingDay = personAnchor !== undefined && (personAnchor < start || personAnchor >= end);
+    const hidden = !personSupported || !day;
+    return { hidden, disabled: hidden || personBusy || changingDay || (local === undefined && !remote),
+      busy: personBusy,
+      title: personBusy ? 'מחפש זיהויי אדם…' : direction < 0 ? 'אירוע האדם הקודם (גם בימים קודמים)' : 'אירוע האדם הבא (גם בימים הבאים)' };
+  }
+
   function updatePersonNavigation() {
     const at = personReference();
     personBefore = people.findLast(time => time < at && time !== personAnchor);
     personAfter = people.find(time => time > at && time !== personAnchor);
-    /** @type {[HTMLButtonElement, number, number | undefined][]} */
-    const navigation = [[previousPerson, -1, personBefore], [nextPerson, 1, personAfter]];
-    for (const [button, direction, local] of navigation) {
-      const remote = day && (!personReady || (direction < 0 ? earlierPersonDay : laterPersonDay));
-      const changingDay = personAnchor !== undefined && (personAnchor < start || personAnchor >= end);
-      button.hidden = !personSupported || !day;
-      button.disabled = button.hidden || personBusy || changingDay || (local === undefined && !remote);
-      button.setAttribute('aria-busy', String(personBusy));
-      button.title = personBusy ? 'מחפש זיהויי אדם…' : direction < 0 ? 'אירוע האדם הקודם (גם בימים קודמים)' : 'אירוע האדם הבא (גם בימים הבאים)';
-    }
+    view.update({ previous: personStep(-1, personBefore), next: personStep(1, personAfter) });
   }
 
   /** @param {readonly number[]} times @param {{ready?: boolean}} [options] */
@@ -140,15 +98,18 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonS
 
   /** @param {number} direction */
   function jumpToPerson(direction) {
-    const button = direction < 0 ? previousPerson : nextPerson;
-    if (button.disabled) return;
     const at = direction < 0 ? personBefore : personAfter;
+    if (lifetime.signal.aborted || personStep(direction, at).disabled) return;
     cancelGesture();
     if (at !== undefined) void onPerson(at);
     else void onPersonSearch?.(direction, personReference(), personAnchor, day);
   }
-  listen(previousPerson, 'click', () => jumpToPerson(-1));
-  listen(nextPerson, 'click', () => jumpToPerson(1));
+  /** @param {string} chosen */
+  function chooseDate(chosen) {
+    if (lifetime.signal.aborted || !day || chosen === day) return;
+    cancelGesture();
+    void onDate(chosen, position);
+  }
   /** @param {number} center */
   function viewport(center, duration = width()) {
     ({ from, to } = timelineViewport(start, end, center, duration));
@@ -284,7 +245,7 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonS
     if (frame !== undefined) cancelAnimationFrame(frame);
     frame = undefined;
     container.hidden = true;
-    if (compactDates) dates.hidden = label.hidden = true;
+    view.update({ day: '', dates: [], clock: '' });
     day = personAnchor = liveReference = undefined;
     setPersonEvents([]);
   }
@@ -294,6 +255,7 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonS
       if (lifetime.signal.aborted) return;
       lifetime.abort();
       hide();
+      view.dispose();
     },
     /** @param {readonly number[]} times @param {{ready?: boolean}} [options] */
     setPersonEvents(times, options) { if (!lifetime.signal.aborted) setPersonEvents(times, options); },
@@ -334,47 +296,22 @@ export function archiveTimeline(container, { onSeek, onDate, onPerson, onPersonS
       } else updatePersonNavigation();
       coverage = mergeCoverage(clips);
       events = mergeCoverage(clips.filter(clip => clip.event));
-      const dayList = timelineDates(day, days);
-      const dateKey = dayList.map(item => item.value).join(',') + ':' + day;
-      if (dates.dataset.key !== dateKey) {
-        dates.dataset.key = dateKey;
-        dates.replaceChildren(...dayList.map(({ value, label, title }) => {
-          if (compactDates) {
-            const option = document.createElement('option');
-            option.value = value;
-            option.textContent = label;
-            option.title = title;
-            return option;
-          }
-          const button = document.createElement('button');
-          button.type = 'button';
-          button.textContent = label;
-          button.title = title;
-          button.setAttribute('aria-label', button.title);
-          button.setAttribute('aria-pressed', String(value === day));
-          button.dataset.date = value;
-          return button;
-        }));
-      }
-      if (compactDates) { compactDates.value = day; dates.title = dayList.find(item => item.value === day)?.title ?? ''; dates.hidden = label.hidden = false; }
+      view.update({ day, dates: timelineDates(day, days) });
       if (container.hidden) resize.observe(track);
       container.hidden = false;
       if (!sameDay) viewport(position, end - start);
       else if (preview === undefined && !pointers.size && (position < from || position >= to)) viewport(position);
       if (frame !== undefined) cancelAnimationFrame(frame);
       paint();
-      /** @type {HTMLElement | null} */
-      const selected = dates.querySelector('[aria-pressed="true"]');
-      if (selected && !sameDay) dates.scrollLeft += selected.getBoundingClientRect().left - dates.getBoundingClientRect().left - (dates.clientWidth - selected.clientWidth) / 2;
     },
     /** @param {number} at */
     position(at) {
       if (lifetime.signal.aborted || container.hidden || !Number.isFinite(at) || at < start || at >= end) return;
       const old = position;
       position = valid(at);
-      updatePersonNavigation();
       if (old === position) return;
-      label.textContent = localParts(position).time;
+      updatePersonNavigation();
+      view.update({ clock: localParts(position).time });
       if (preview !== undefined || pointers.size) return;
       if (old >= from && old < to && (position < from || position >= to)) viewport(position);
       else place(position);

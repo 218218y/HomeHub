@@ -119,6 +119,10 @@ export async function startComponent(c, selected, map = components, { sharedDire
           if (c.id === 'camera' && ['/assets/runtime.js','/runtime.js'].includes(path)) {
             return send(res,200,`export const mount = ''; export const home = ${JSON.stringify(hub.origin)}; export const nativeArchive = null;`,'text/javascript');
           }
+          if (c.id === 'camera' && path === '/assets/camera-shell.js') {
+            req.url = '/client.tsx' + url.search;
+            return next();
+          }
           const file = staticFile(c, path, sharedDirectory);
           if (file && ['GET','HEAD'].includes(req.method)) return send(res,200,req.method === 'HEAD' ? '' : await readFile(file),types[file.split('.').at(-1)]);
           if (c.id === 'hub' && ['/','/manage','/manage/','/manage.html','/camera-browser-state'].includes(path)) {
@@ -138,7 +142,7 @@ export async function startComponent(c, selected, map = components, { sharedDire
           if (c.id === 'camera' && ['/cameras','/cameras/','/cameras/recordings','/cameras/recordings/'].includes(path)) {
             const { renderPage } = await server.ssrLoadModule('/shell.tsx');
             const live = !path.includes('recordings');
-            let html = renderPage(live ? 'cameras' : 'recordings').replace('/assets/camera-shell.js','/client.tsx');
+            let html = renderPage(live ? 'cameras' : 'recordings');
             if (live && fixture) {
               const { body } = fixture.handle('GET', new URL('/api/cameras', c.origin));
               html = catalogShell(html, { cameras: new Map(body.cameras.map(row => [row.id, row])) },
