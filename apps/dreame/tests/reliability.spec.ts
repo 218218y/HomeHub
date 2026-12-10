@@ -307,7 +307,7 @@ test('driving map uses the active floor and shows reported position above the co
     return route.fulfill({ json: { available: true, reverseAvailable: true, stopUncertain: false } });
   });
   await page.goto('/');
-  await page.getByRole('combobox', { name: 'Main floor', revision: 'v1' }).selectOption('upper');
+  await page.getByRole('combobox', { name: 'Main floor' }).selectOption('upper');
   const launcher = page.getByRole('button', { name: 'Manual drive' });
   const dialog = page.getByRole('dialog', { name: 'Manual drive' });
   const root = page.locator('html');
@@ -667,7 +667,7 @@ test('a docked robot is drawn on the dock on the active floor only', async ({ pa
     const pose = await dock.getAttribute('transform');
     return pose !== null && pose === await robot.getAttribute('transform');
   }).toBe(true);
-  await page.getByRole('combobox', { name: 'Main floor', revision: 'v1' }).selectOption('upper');
+  await page.getByRole('combobox', { name: 'Main floor' }).selectOption('upper');
   await expect(dock).toBeVisible();
   await expect(robot).toHaveCount(0);
 });
