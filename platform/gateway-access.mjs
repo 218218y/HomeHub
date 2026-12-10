@@ -4,7 +4,6 @@ import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { createSecureContext, rootCertificates } from 'node:tls';
 import { optional, write } from './paths.mjs';
-import { writeAtomicJson } from '../shared/node/atomic-json.mjs';
 import { isTailnetHostname } from './gateway-network.mts';
 export { gatewaySettings } from './gateway-network.mts';
 import { lanApps } from './gateway-policy.mts';
@@ -110,7 +109,7 @@ export async function publishTailnetCertificate(directory, hostname, certificate
   const certificate = cert.toString('utf8'), privateKey = key.toString('utf8');
   if (/[^\x09\r\n\x20-\x7e]/.test(certificate) || /[^\x09\r\n\x20-\x7e]/.test(privateKey)) throw new Error('Invalid Tailnet certificate encoding');
   const { expiresAt } = certificateContext(hostname, cert, key, true, anchors);
-  await writeAtomicJson(path, { format: 1, certificate, privateKey });
+  await write(path, { format: 1, certificate, privateKey });
   return { path, hostname, expiresAt };
 }
 
