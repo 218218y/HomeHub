@@ -1,0 +1,970 @@
+use super::fresh;
+use crate::{device_settings, maintenance};
+use dreame::Robot;
+use dreame_cloud::{PropId, RawValue};
+use dreame_model::codec::auto_switch::keys;
+use dreame_model::codec::faults::{FaultFilter, Faults};
+use dreame_model::enums::{
+    ChargingStatus, CleanWaterTankStatus, CleaningMode, CodeEnum, DetergentStatus,
+    DirtyWaterTankStatus, DustBagStatus, SelfWashBaseStatus, State, TaskStatus, WaterVolume,
+};
+use dreame_model::{Command, Feature, Status, commands as wire};
+use serde_json::{Value, json};
+use std::collections::HashSet;
+
+pub(super) const STATE: PropId = PropId::new(2, 1);
+pub(super) const SUCTION: PropId = PropId::new(4, 4);
+pub(super) const WATER: PropId = PropId::new(4, 5);
+pub(crate) const MODE: PropId = PropId::new(4, 23);
+pub(crate) const ROUTE: PropId = PropId::new(4, 50);
+pub(crate) const GENIUS_MODE: PropId = PropId::new(28, 5);
+pub(super) const STATION: PropId = PropId::new(4, 25);
+const WATER_TANK: PropId = PropId::new(4, 6);
+const MOP_IN_STATION: PropId = PropId::new(4, 52);
+const MOP_PAD_INSTALLED: PropId = PropId::new(4, 53);
+pub(crate) const DUST_COLLECTION: PropId = PropId::new(15, 3);
+pub(crate) const AUTO_EMPTY_STATUS: PropId = PropId::new(15, 5);
+pub(super) const STATION_READINESS: &[PropId] = &[WATER_TANK, MOP_IN_STATION, MOP_PAD_INSTALLED, DUST_COLLECTION, AUTO_EMPTY_STATUS];
+const TASK: PropId = PropId::new(4, 7);
+pub(super) const CLEANING_PAUSED: PropId = PropId::new(4, 17);
+const CHARGING: PropId = PropId::new(3, 2);
+pub(super) const ACTIVITY: &[PropId] = &[STATE, TASK, CLEANING_PAUSED, CHARGING, STATION];
+pub(crate) const WETNESS: PropId = PropId::new(28, 1);
+
+pub fn phase(s: &Status) -> &'static str {
+    use dreame::phase::Phase;
+    let state = s.state.and_then(|value| value.known());
+    if washing_paused(s)
+        || matches!(
+            station_state(s),
+            Some(
+                SelfWashBaseStatus::Washing
+                    | SelfWashBaseStatus::Drying
+                    | SelfWashBaseStatus::CleanAddWater
+            )
+        )
+    {
+        return "stationBusy";
+    }
+    match dreame::phase::phase(s) {
+        Phase::Idle if state == Some(State::Idle) => "idle",
+        Phase::Docked => "docked",
+        Phase::Paused if state == Some(State::WashingPaused) => "stationBusy",
+        Phase::Paused => "paused",
+        Phase::Returning => "returning",
+        Phase::Cleaning => "cleaning",
+        Phase::Error => "error",
+        Phase::AtStation => "stationBusy",
+        _ => "unknown",
+    }
+}
+
+pub(super) fn station_state(s: &Status) -> Option<SelfWashBaseStatus> {
+    let station = s.station.self_wash_base.and_then(|value| value.known());
+    if station.is_some_and(|value| value != SelfWashBaseStatus::Idle) {
+        return station;
+    }
+    match s.state.and_then(|value| value.known()) {
+        Some(State::Washing) => Some(SelfWashBaseStatus::Washing),
+        Some(State::Drying) => Some(SelfWashBaseStatus::Drying),
+        Some(State::WashingPaused) => Some(SelfWashBaseStatus::Paused),
+        Some(State::CleanAddWater) => Some(SelfWashBaseStatus::CleanAddWater),
+        _ => station,
+    }
+}
+
+pub(super) fn washing_paused(s: &Status) -> bool {
+    match station_state(s) {
+        Some(SelfWashBaseStatus::Paused) => true,
+        Some(
+            SelfWashBaseStatus::Washing
+            | SelfWashBaseStatus::Drying
+            | SelfWashBaseStatus::CleanAddWater,
+        ) => false,
+        _ => s
+            .task_status
+            .and_then(|value| value.known())
+            .is_some_and(|value| {
+                matches!(
+                    value,
+                    TaskStatus::AutoCleaningWashingPaused
+                        | TaskStatus::AreaCleaningWashingPaused
+                        | TaskStatus::CustomCleaningWashingPaused
+                )
+            }),
+    }
+}
+
+pub(super) fn active_work(s: &Status) -> bool {
+    matches!(
+        phase(s),
+        "cleaning" | "paused" | "returning" | "stationBusy"
+    ) || s.task_status.is_some_and(|task| task.code() > 0)
+        || s.raw
+            .get(&CLEANING_PAUSED)
+            .is_some_and(|value| matches!(value, RawValue::Bool(true)) || value.as_i64() == Some(1))
+}
+
+fn cleaning_job(s: &Status) -> bool {
+    matches!(phase(s), "cleaning" | "paused")
+        || s.task_status
+            .and_then(|value| value.known())
+            .is_some_and(|task| {
+                matches!(
+                    task,
+                    TaskStatus::AutoCleaning
+                        | TaskStatus::ZoneCleaning
+                        | TaskStatus::SegmentCleaning
+                        | TaskStatus::SpotCleaning
+                        | TaskStatus::AutoCleaningPaused
+                        | TaskStatus::ZoneCleaningPaused
+                        | TaskStatus::SegmentCleaningPaused
+                        | TaskStatus::SpotCleaningPaused
+                        | TaskStatus::MoppingPaused
+                        | TaskStatus::SegmentMoppingPaused
+                        | TaskStatus::ZoneMoppingPaused
+                        | TaskStatus::AutoMoppingPaused
+                        | TaskStatus::AutoDockingPaused
+                        | TaskStatus::SegmentDockingPaused
+                        | TaskStatus::ZoneDockingPaused
+                        | TaskStatus::AutoCleaningWashingPaused
+                        | TaskStatus::AreaCleaningWashingPaused
+                        | TaskStatus::CustomCleaningWashingPaused
+                        | TaskStatus::ReturningInstallMop
+                        | TaskStatus::ReturningRemoveMop
+                )
+            })
+}
+
+/// Only the robot's task status identifies the cleaning scope. A generic
+/// cleaning/paused state (or an empty room list) does not mean whole-home.
+pub(crate) fn cleaning_scope(s: &Status) -> Option<&'static str> {
+    if !cleaning_job(s) {
+        return None;
+    }
+    match s.task_status?.known()? {
+        TaskStatus::AutoCleaning | TaskStatus::AutoCleaningPaused
+        | TaskStatus::AutoMoppingPaused | TaskStatus::AutoDockingPaused
+        | TaskStatus::AutoCleaningWashingPaused => Some("all"),
+        TaskStatus::SegmentCleaning | TaskStatus::SegmentCleaningPaused
+        | TaskStatus::SegmentMoppingPaused | TaskStatus::SegmentDockingPaused
+        | TaskStatus::CustomCleaningWashingPaused => Some("rooms"),
+        TaskStatus::ZoneCleaning | TaskStatus::ZoneCleaningPaused
+        | TaskStatus::ZoneMoppingPaused | TaskStatus::ZoneDockingPaused
+        | TaskStatus::AreaCleaningWashingPaused => Some("zone"),
+        _ => None,
+    }
+}
+
+pub(super) fn free_for_work(s: &Status) -> bool {
+    matches!(phase(s), "idle" | "docked") && !active_work(s)
+}
+
+pub(super) fn can_cancel(s: &Status) -> bool {
+    active_work(s)
+        && !s
+            .state
+            .and_then(|value| value.known())
+            .is_some_and(|state| {
+                matches!(
+                    state,
+                    State::Draining
+                        | State::AutoWaterDraining
+                        | State::StationReset
+                        | State::WaterCheck
+                )
+            })
+}
+
+fn at_dock(s: &Status) -> bool {
+    s.charging
+        .and_then(|value| value.known())
+        .is_some_and(|value| {
+            matches!(
+                value,
+                ChargingStatus::Charging | ChargingStatus::ChargingCompleted
+            )
+        })
+        || s.state
+            .and_then(|value| value.known())
+            .is_some_and(|value| {
+                matches!(
+                    value,
+                    State::Charging
+                        | State::ChargingCompleted
+                        | State::SmartCharging
+                        | State::Washing
+                        | State::Drying
+                )
+            })
+        || matches!(
+            station_state(s),
+            Some(
+                SelfWashBaseStatus::Washing
+                    | SelfWashBaseStatus::Drying
+                    | SelfWashBaseStatus::CleanAddWater
+            )
+        )
+}
+
+pub(super) fn mode(s: &Status) -> Option<CleaningMode> {
+    s.cleaning_mode?.logical(s.ctx.polarity).known()
+}
+
+pub(super) fn water_level(s: &Status) -> Option<WaterVolume> {
+    if s.ctx.self_wash_base {
+        let group = s.cleaning_mode?;
+        WaterVolume::from_code(i64::from(group.hi))
+    } else {
+        s.water_volume?.known()
+    }
+}
+
+pub(super) fn water_write(status: &Status, value: WaterVolume) -> anyhow::Result<Command> {
+    anyhow::ensure!(water_level(status).is_some(), "water unavailable");
+    if !status.ctx.self_wash_base {
+        return Ok(wire::set_water_volume(value));
+    }
+    let group = status
+        .cleaning_mode
+        .ok_or_else(|| anyhow::anyhow!("unreported cleaning settings"))?;
+    let settings = status.settings.as_ref();
+    anyhow::ensure!(
+        !settings.is_some_and(
+            |s| s.get(keys::MOP_EFFECT_SWITCH) == Some(0) && s.get("MopEffectState").is_some()
+        ),
+        "linked legacy water controls"
+    );
+    anyhow::ensure!(
+        value != WaterVolume::High
+            || group.mid <= 15
+            || settings.is_some_and(|s| s.get(keys::BACK_WASH_TYPE) == Some(2)),
+        "linked wash frequency"
+    );
+    let updated = (group.raw & !(0xff << 16)) | (value.code() << 16);
+    Ok(Command::write(MODE, RawValue::Int(updated)))
+}
+
+pub fn route_probe(s: &Status) -> Value {
+    let value = |key| s.settings.as_ref().and_then(|settings| settings.get(key));
+    json!({
+        "cleanRoute": value(keys::CLEAN_ROUTE), "cleanType": value(keys::CLEAN_TYPE),
+        "mopEffectSwitch": value(keys::MOP_EFFECT_SWITCH), "mopEffectState": value("MopEffectState"),
+        "cleaningModeGroup": s.cleaning_mode.map(|group| group.raw),
+        "waterVolume": s.water_volume.map(|water| water.code()), "wetness": s.wetness,
+    })
+}
+
+pub async fn read_hardware_probe(robot: &Robot) -> anyhow::Result<Value> {
+    let status = fresh(
+        robot,
+        &[
+            STATE,
+            MODE,
+            ROUTE,
+            WATER,
+            WETNESS,
+            SUCTION,
+            PropId::new(3, 1),
+        ],
+    )
+    .await?;
+    anyhow::ensure!(status.state.is_some(), "robot state unreadable");
+    Ok(json!({
+        "phase": phase(&status), "battery": status.battery,
+        "mode": mode(&status).map(mode_key), "cleanGenius": genius(&status),
+        "suction": status.raw.get(&SUCTION).and_then(RawValue::as_i64),
+        "routeProbe": route_probe(&status),
+    }))
+}
+
+pub(super) fn mode_key(mode: CleaningMode) -> &'static str {
+    match mode {
+        CleaningMode::Sweeping => "sweep",
+        CleaningMode::Mopping => "mop",
+        CleaningMode::SweepingAndMopping => "both",
+        CleaningMode::MoppingAfterSweeping => "sweepThenMop",
+    }
+}
+
+fn l20_variant(model: &str) -> Option<&str> {
+    match model.strip_prefix("dreame.vacuum.")? {
+        variant @ ("r2253" | "r2253b" | "r2253c" | "r2253d" | "r2253m" | "r2253t" | "r2253u"
+        | "r2253w") => Some(variant),
+        _ => None,
+    }
+}
+
+fn supports_wetness(model: &str, firmware: &str, discovered: bool) -> bool {
+    // Tasshack's DEVICE_INFO lists numeric wetness on these L20 variants from
+    // builds 1617/1618. The pinned discovery table does not list those models.
+    let listed = l20_variant(model).is_some_and(|variant| {
+        let first_build = if variant == "r2253" { 1617 } else { 1618 };
+        firmware
+            .rsplit_once('_')
+            .and_then(|(_, build)| build.parse::<u32>().ok())
+            .is_some_and(|build| build >= first_build)
+    });
+    discovered || listed
+}
+
+fn supported_wetness(model: &str, firmware: &str, discovered: bool, status: &Status) -> Option<u8> {
+    let level = u8::try_from(status.wetness?).ok()?;
+    (supports_wetness(model, firmware, discovered) && (1..=32).contains(&level)).then_some(level)
+}
+
+pub(crate) fn robot_supports_wetness(robot: &Robot) -> bool {
+    let device = &robot.cloud_link().device;
+    supports_wetness(&device.model, &device.firmware, robot.has(Feature::Wetness) == Some(true))
+}
+
+pub(crate) fn wetness_level(robot: &Robot, status: &Status) -> Option<u8> {
+    let device = &robot.cloud_link().device;
+    supported_wetness(
+        &device.model,
+        &device.firmware,
+        robot.has(Feature::Wetness) == Some(true),
+        status,
+    )
+}
+
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+struct FaultAlert {
+    code: i64,
+    meaning: i64,
+}
+
+fn visible_faults(status: &Status, model: &str, self_wash_base: bool) -> Vec<FaultAlert> {
+    // Upstream 1.8.0 distinguishes a normal post-job 68 from State::Error.
+    // HomeHub also has station-capability evidence outside Status.ctx, and applies
+    // the same rule to both 2.2 and 4.18 while preserving legacy fault filtering.
+    let in_error = status.state.is_some_and(|state| state.is(State::Error));
+    let filter = FaultFilter {
+        legacy_warnings: status.ctx.legacy_warnings
+            || matches!(l20_variant(model), Some(variant) if variant != "r2253"),
+        charging: status
+            .charging
+            .is_some_and(|value| value.is(ChargingStatus::Charging)),
+        self_wash_base: self_wash_base && !in_error,
+        ..FaultFilter::default()
+    };
+    let visible = |code| {
+        let meaning = Faults { codes: vec![code] }.active(&filter).first()?.code();
+        Some(FaultAlert { code, meaning })
+    };
+    let mut seen = HashSet::new();
+    let mut faults: Vec<_> = status
+        .faults
+        .iter()
+        .flat_map(|faults| faults.codes.iter().copied())
+        .filter(|code| *code > 0 && seen.insert(*code))
+        .filter_map(visible)
+        .collect();
+    let primary = status.error.map(|error| error.code()).filter(|code| *code > 0);
+    if let Some(code) = primary {
+        // Normally 2.2 is only a fallback for an empty active fault list. An
+        // explicit error 68 must not disappear behind unrelated 4.18 warnings.
+        if faults.is_empty() || (in_error && code == 68 && !faults.iter().any(|fault| fault.code == code)) {
+            faults.extend(visible(code));
+        }
+    }
+    faults
+}
+
+pub(super) fn modes(robot: &Robot, status: &Status) -> Vec<CleaningMode> {
+    supported_modes(
+        &robot.cloud_link().device.model,
+        robot
+            .capabilities()
+            .is_some_and(|c| c.has_flag("MOPPING_AFTER_SWEEPING")),
+        status,
+    )
+}
+
+fn supported_modes(model: &str, discovered_sequence: bool, status: &Status) -> Vec<CleaningMode> {
+    if mode(status).is_none() || !status.ctx.self_wash_base {
+        return vec![];
+    }
+    let mut modes = vec![CleaningMode::Sweeping, CleaningMode::Mopping];
+    if status.ctx.mop_pad_lifting {
+        modes.push(CleaningMode::SweepingAndMopping);
+        // The pinned Dreame Control table omits R2253. Tasshack's public model
+        // table declares MOPPING_AFTER_SWEEPING from build 1 for these variants.
+        let listed_l20 = l20_variant(model).is_some();
+        if discovered_sequence
+            || listed_l20
+            || mode(status) == Some(CleaningMode::MoppingAfterSweeping)
+        {
+            modes.push(CleaningMode::MoppingAfterSweeping);
+        }
+    }
+    modes
+}
+
+pub(super) struct RouteOptions {
+    pub(super) property_key: &'static str,
+    pub(super) options: &'static [(&'static str, i64)],
+    current: i64,
+}
+
+pub(super) fn route_options(s: &Status) -> Option<RouteOptions> {
+    let settings = s.settings.as_ref()?;
+    let mode = mode(s)?;
+    if mode == CleaningMode::Sweeping {
+        return None;
+    }
+    if let Some(current @ 1..=4) = settings.get(keys::CLEAN_ROUTE) {
+        let options: &[_] = if matches!(
+            mode,
+            CleaningMode::Mopping | CleaningMode::MoppingAfterSweeping
+        ) {
+            &[("standard", 1), ("intensive", 2), ("slow", 3), ("quick", 4)]
+        } else {
+            &[("standard", 1), ("quick", 4)]
+        };
+        return Some(RouteOptions {
+            property_key: keys::CLEAN_ROUTE,
+            options,
+            current,
+        });
+    }
+    // Tasshack enables this legacy mode using additional writes that include water. Limit
+    // the single-key update to robots that already report the mode enabled.
+    if settings.get(keys::MOP_EFFECT_SWITCH) == Some(1)
+        && let Some(current @ 0..=2) = settings.get(keys::CLEAN_TYPE)
+    {
+        return Some(RouteOptions {
+            property_key: keys::CLEAN_TYPE,
+            options: &[("standard", 0), ("intensive", 1), ("slow", 2)],
+            current,
+        });
+    }
+    None
+}
+
+// A direct station command is not a replacement task. Require a reported cleaning
+// task and an idle station; do not infer availability from a generic busy phase.
+fn mid_job_station_options(s: &Status, wash_base: bool, empty_base: bool) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    if !matches!(phase(s), "cleaning" | "paused")
+        || !s.task_status.and_then(|value| value.known()).is_some_and(|task| matches!(task,
+            TaskStatus::AutoCleaning | TaskStatus::ZoneCleaning | TaskStatus::SegmentCleaning | TaskStatus::SpotCleaning
+            | TaskStatus::AutoCleaningPaused | TaskStatus::ZoneCleaningPaused | TaskStatus::SegmentCleaningPaused
+            | TaskStatus::SpotCleaningPaused | TaskStatus::MoppingPaused | TaskStatus::AutoMoppingPaused
+            | TaskStatus::ZoneMoppingPaused | TaskStatus::SegmentMoppingPaused))
+        || s.raw.get(&CLEANING_PAUSED).is_some_and(|value| matches!(value, RawValue::Bool(true)) || value.as_i64() == Some(1))
+        || (wash_base && station_state(s) != Some(SelfWashBaseStatus::Idle))
+    {
+        return out;
+    }
+    let raw = |id| s.raw.get(&id).and_then(RawValue::as_i64);
+    // Tasshack: 15:3 == 1 means dust collection available; 15:5 == 1/3
+    // means emptying/returning. Require a known non-running state for auto-empty docks.
+    if empty_base && !matches!(raw(AUTO_EMPTY_STATUS), Some(0 | 2)) {
+        return out;
+    }
+    // Reported mop/tank presence, or pads waiting in the station (4:52).
+    if wash_base && (matches!(raw(WATER_TANK), Some(1 | 2 | 3 | 10))
+        || raw(MOP_PAD_INSTALLED) == Some(0) || matches!(raw(MOP_IN_STATION), Some(1 | 4))) {
+        out.push("wash");
+    }
+    if empty_base && raw(DUST_COLLECTION) == Some(1) {
+        out.push("empty");
+    }
+    out
+}
+
+pub(super) fn station_options(robot: &Robot, s: &Status, after_cancel: bool) -> Vec<&'static str> {
+    let wash_base = robot.has(Feature::SelfWashBase) == Some(true);
+    let empty_base = robot.has(Feature::AutoEmptyBase) == Some(true);
+    // Only drying may be offered as a replacement. Washing/emptying never
+    // authorize a stop, even from an older client sending interrupt=true.
+    if after_cancel {
+        return if wash_base && at_dock(s) { vec!["dry"] } else { vec![] };
+    }
+    let mut out = Vec::new();
+    if wash_base {
+        match station_state(s) {
+            Some(SelfWashBaseStatus::Washing | SelfWashBaseStatus::CleanAddWater) => return vec!["stopWash"],
+            Some(SelfWashBaseStatus::Drying) => return vec!["stopDry"],
+            _ if washing_paused(s) => return vec!["wash"],
+            _ => {}
+        }
+        if free_for_work(s) && station_state(s) == Some(SelfWashBaseStatus::Idle) {
+            out.push("wash");
+            if at_dock(s) { out.push("dry"); }
+        }
+    }
+    if at_dock(s) && free_for_work(s) && empty_base { out.push("empty"); }
+    out.extend(mid_job_station_options(s, wash_base, empty_base));
+    out
+}
+
+fn station_supplies(s: &Status) -> Vec<Value> {
+    let station = &s.station;
+    let clean = station
+        .clean_water_tank
+        .and_then(|value| value.known())
+        .map(|value| match value {
+            // The dock uses 3 while checking the water level of a fitted tank.
+            // Tasshack groups 0 and 3 together and retains the explicit water and missing codes.
+            CleanWaterTankStatus::Installed | CleanWaterTankStatus::Checking => "installed",
+            CleanWaterTankStatus::NotInstalled => "missing",
+            CleanWaterTankStatus::LowWater => "lowSupply",
+        });
+    let dirty = station
+        .dirty_water_tank
+        .and_then(|value| value.known())
+        .map(|value| match value {
+            DirtyWaterTankStatus::Installed => "installed",
+            DirtyWaterTankStatus::NotInstalledOrFull => "fullOrMissing",
+        });
+    let dust = station
+        .dust_bag
+        .and_then(|value| value.known())
+        .map(|value| match value {
+            DustBagStatus::Installed => "installed",
+            DustBagStatus::NotInstalled => "missing",
+            DustBagStatus::Check => "needsCheck",
+        });
+    let detergent = station
+        .detergent
+        .and_then(|value| value.known())
+        .map(|value| match value {
+            DetergentStatus::Installed => "installed",
+            DetergentStatus::Disabled => "supplyDisabled",
+            DetergentStatus::LowDetergent => "lowSupply",
+        });
+    [
+        ("cleanTank", clean),
+        ("dirtyTank", dirty),
+        ("dustBag", dust),
+        ("detergent", detergent),
+    ]
+    .into_iter()
+    .filter_map(|(name, state)| Some(json!({ "name": name, "state": state? })))
+    .collect()
+}
+
+pub(super) fn genius(status: &Status) -> Option<i64> {
+    status
+        .settings
+        .as_ref()?
+        .get(keys::SMART_HOST)
+        .filter(|code| (0..=2).contains(code))
+}
+
+pub(super) fn genius_mode(status: &Status) -> Option<i64> {
+    status
+        .raw
+        .get(&GENIUS_MODE)?
+        .as_i64()
+        .filter(|code| matches!(code, 2 | 3))
+}
+
+fn genius_key(code: i64) -> &'static str {
+    match code {
+        1 => "routine",
+        2 => "deep",
+        _ => "off",
+    }
+}
+
+pub fn snapshot(robot: &Robot, s: &Status) -> Value {
+    let routes = route_options(s);
+    let current = routes.as_ref().and_then(|r| {
+        r.options
+            .iter()
+            .find(|(_, code)| *code == r.current)
+            .map(|p| p.0)
+    });
+    let levels = if s.suction.is_some() {
+        vec!["quiet", "standard", "strong", "turbo"]
+    } else {
+        vec![]
+    };
+    let wetness = wetness_level(robot, s);
+    let water_levels: Vec<_> = [WaterVolume::Low, WaterVolume::Medium, WaterVolume::High]
+        .into_iter()
+        .filter(|value| wetness.is_none() && water_write(s, *value).is_ok())
+        .map(|value| value.label())
+        .collect();
+    let faults = visible_faults(
+        s,
+        &robot.cloud_link().device.model,
+        robot.has(Feature::SelfWashBase) == Some(true) || s.station.self_wash_base.is_some(),
+    );
+    json!({
+        "phase": phase(s), "battery": s.battery.filter(|n| (0..=100).contains(n)),
+        "charging": s.charging.map(|v| v.known() == Some(ChargingStatus::Charging)),
+        "warning": faults.first().map(|fault| fault.code), "faults": faults,
+        "area": s.cleaned_area_m2, "minutes": s.cleaning_time_min, "updatedAt": crate::timestamp(),
+        "mode": mode(s).map(mode_key), "modes": modes(robot, s).into_iter().map(mode_key).collect::<Vec<_>>(),
+        "suction": s.suction.and_then(|v| v.label()), "suctionLevels": levels,
+        "water": water_level(s).filter(|_| wetness.is_none()).map(|value| value.label()),
+        "waterLevels": water_levels,
+        "wetness": wetness,
+        "route": current, "routes": routes.map(|r| r.options.iter().map(|p| p.0).collect::<Vec<_>>()).unwrap_or_default(),
+        "workActive": active_work(s), "canCancel": can_cancel(s), "cleaningJob": cleaning_job(s),
+        "cleaningScope": cleaning_scope(s),
+        "station": station_options(robot, s, false),
+        "stationAfterCancel": if can_cancel(s) { station_options(robot, s, true) } else { vec![] },
+        "stationStatus": if washing_paused(s) { Some("stationPaused") } else { station_state(s).map(|value| match value {
+            SelfWashBaseStatus::Idle => "stationIdle",
+            SelfWashBaseStatus::Washing => "stationWashing",
+            SelfWashBaseStatus::Drying => "stationDrying",
+            SelfWashBaseStatus::Paused => "stationPaused",
+            SelfWashBaseStatus::CleanAddWater => "stationRinsing",
+            _ => "stationReturning",
+        }) },
+        "supplies": station_supplies(s), "deviceSettings": device_settings::values(s),
+        "cleanGenius": genius(s).filter(|_| s.ctx.self_wash_base).map(|code| json!({
+            "level": genius_key(code),
+            "mode": genius_mode(s).map(|value| if value == 2 { "both" } else { "sweepThenMop" })
+        })),
+        "consumables": maintenance::report(s), "autoEmptyFrequency": device_settings::auto_empty_frequency(s),
+    })
+}
+
+pub(super) fn motion_readiness_properties() -> Vec<PropId> {
+    let mut properties = ACTIVITY.to_vec();
+    properties.extend([PropId::new(2, 2), PropId::new(3, 1)]);
+    properties
+}
+
+// Native navigation is allowed from an explicitly idle dock or from the floor.
+// Do not reuse the manual-drive phase exception for RemoteControl here.
+pub(super) fn navigation_status_safe(status: &Status, model: &str) -> bool {
+    (is_docked_for_drive_recovery(status) || (drive_phase_ready(status, false) && !at_dock(status)))
+        && !active_work(status)
+        && status.battery.is_some_and(|value| value >= 20)
+        && status.task_status.and_then(|v| v.known()) == Some(TaskStatus::Completed)
+        && status.charging.and_then(|v| v.known()).is_some()
+        && status.raw.contains_key(&PropId::new(2, 2))
+        && matches!(status.raw.get(&CLEANING_PAUSED), Some(RawValue::Bool(false) | RawValue::Int(0)))
+        && station_state(status) == Some(SelfWashBaseStatus::Idle)
+        && visible_faults(status, model, true).is_empty()
+}
+
+pub(crate) async fn drive_qualification_status(robot: &Robot, may_resume: bool) -> anyhow::Result<Option<Status>> {
+    let status = fresh(robot, &motion_readiness_properties()).await?;
+    Ok(drive_status_safe(robot, &status, may_resume).then_some(status))
+}
+
+pub(crate) async fn drive_recovery_ready(robot: &Robot) -> anyhow::Result<bool> {
+    Ok(is_docked_for_drive_recovery(&fresh(robot, ACTIVITY).await?))
+}
+
+fn is_docked_for_drive_recovery(status: &Status) -> bool {
+    phase(status) == "docked"
+        && matches!(status.charging.and_then(|value| value.known()),
+            Some(ChargingStatus::Charging | ChargingStatus::ChargingCompleted))
+        && status.task_status.and_then(|value| value.known()) == Some(TaskStatus::Completed)
+        && matches!(status.raw.get(&CLEANING_PAUSED), Some(RawValue::Bool(false) | RawValue::Int(0)))
+        && status.station.self_wash_base.and_then(|value| value.known()) == Some(SelfWashBaseStatus::Idle)
+}
+
+fn drive_phase_ready(status: &Status, may_resume: bool) -> bool {
+    !matches!(status.charging.and_then(|value| value.known()),
+        Some(ChargingStatus::Charging | ChargingStatus::ChargingCompleted))
+        && match phase(status) {
+            "idle" => true,
+            "unknown" => may_resume && status.state.and_then(|state| state.known()) == Some(State::RemoteControl),
+            _ => false,
+        }
+}
+
+pub(crate) fn drive_status_safe(robot: &Robot, status: &Status, may_resume: bool) -> bool {
+    drive_phase_ready(status, may_resume)
+        && !active_work(status)
+        && status.battery.is_some_and(|value| value >= 20)
+        && visible_faults(status, &robot.cloud_link().device.model, true).is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::Request;
+    use dreame_model::DecodeContext;
+
+#[test]
+    fn reported_cleaning_scope_does_not_invent_whole_home() {
+        let mut status = Status::default();
+        status.update(STATE, &RawValue::Int(State::Sweeping.code()));
+        assert_eq!(cleaning_scope(&status), None);
+        for (task, expected) in [
+            (TaskStatus::AutoCleaning, Some("all")),
+            (TaskStatus::AutoMoppingPaused, Some("all")),
+            (TaskStatus::SegmentCleaning, Some("rooms")),
+            (TaskStatus::SegmentDockingPaused, Some("rooms")),
+            (TaskStatus::CustomCleaningWashingPaused, Some("rooms")),
+            (TaskStatus::ZoneCleaning, Some("zone")),
+            (TaskStatus::ZoneCleaningPaused, Some("zone")),
+            (TaskStatus::AreaCleaningWashingPaused, Some("zone")),
+            (TaskStatus::SpotCleaning, None),
+            (TaskStatus::Completed, None),
+        ] {
+            status.update(TASK, &RawValue::Int(task.code()));
+            assert_eq!(cleaning_scope(&status), expected);
+        }
+    }
+
+#[test]
+    fn station_service_during_cleaning_never_requires_cancel() {
+        assert!(!Request::Wash.can_replace_work());
+        assert!(!Request::Empty.can_replace_work());
+        let mut status = Status::default();
+        status.update(STATE, &RawValue::Int(State::Sweeping.code()));
+        status.update(TASK, &RawValue::Int(TaskStatus::AutoCleaning.code()));
+        status.update(STATION, &RawValue::Int(SelfWashBaseStatus::Idle.code()));
+        status.update(WATER_TANK, &RawValue::Int(1));
+        status.update(DUST_COLLECTION, &RawValue::Int(1));
+        status.update(AUTO_EMPTY_STATUS, &RawValue::Int(0));
+        assert_eq!(mid_job_station_options(&status, true, true), vec!["wash", "empty"]);
+        status.update(DUST_COLLECTION, &RawValue::Int(0));
+        assert_eq!(mid_job_station_options(&status, true, true), vec!["wash"]);
+        status.update(AUTO_EMPTY_STATUS, &RawValue::Int(3));
+        assert!(mid_job_station_options(&status, true, true).is_empty());
+        status.update(AUTO_EMPTY_STATUS, &RawValue::Int(0));
+        status.update(STATION, &RawValue::Int(SelfWashBaseStatus::Washing.code()));
+        assert!(mid_job_station_options(&status, true, true).is_empty());
+    }
+
+#[test]
+    fn clean_tank_checking_counts_as_fitted_but_explicit_warnings_remain() {
+        let clean = PropId::new(27, 1);
+        for (raw, expected) in [
+            (0, "installed"),
+            (1, "missing"),
+            (2, "lowSupply"),
+            (3, "installed"),
+        ] {
+            let mut status = Status::default();
+            status.update(clean, &RawValue::Int(raw));
+            assert_eq!(
+                station_supplies(&status),
+                vec![json!({ "name": "cleanTank", "state": expected })]
+            );
+        }
+    }
+
+#[test]
+    fn legacy_route_requires_existing_mop_effect_mode() {
+        let mut s = Status::new(DecodeContext::default());
+        s.update(MODE, &RawValue::Int(1));
+        s.update(
+            ROUTE,
+            &RawValue::Str(r#"[{"k":"CleanType","v":0},{"k":"MopEffectSwitch","v":0}]"#.into()),
+        );
+        assert!(route_options(&s).is_none());
+        s.update(
+            ROUTE,
+            &RawValue::Str(r#"[{"k":"CleanType","v":0},{"k":"MopEffectSwitch","v":1}]"#.into()),
+        );
+        assert_eq!(route_options(&s).unwrap().property_key, "CleanType");
+    }
+
+#[test]
+    fn station_water_updates_only_humidity_bits() {
+        let mut s = Status::new(DecodeContext::default());
+        s.update(MODE, &RawValue::Int(0x02_0a_41));
+        assert_eq!(water_level(&s), Some(WaterVolume::Medium));
+        assert_eq!(
+            water_write(&s, WaterVolume::Low).unwrap(),
+            Command::write(MODE, RawValue::Int(0x01_0a_41))
+        );
+        s.update(MODE, &RawValue::Int(0x02_14_41));
+        assert!(water_write(&s, WaterVolume::High).is_err());
+    }
+
+#[test]
+    fn l20_numeric_wetness_requires_a_supported_build_and_a_reported_level() {
+        let mut status = Status::default();
+        let model = "dreame.vacuum.r2253w";
+        assert_eq!(supported_wetness(model, "4.3.6_1639", false, &status), None);
+        status.update(WETNESS, &RawValue::Int(32));
+        assert_eq!(
+            supported_wetness(model, "4.3.6_1639", false, &status),
+            Some(32)
+        );
+        assert_eq!(supported_wetness(model, "4.3.6_1617", false, &status), None);
+        assert_eq!(
+            supported_wetness("dreame.vacuum.other", "4.3.6_1639", false, &status),
+            None
+        );
+        assert_eq!(
+            supported_wetness("dreame.vacuum.other", "", true, &status),
+            Some(32)
+        );
+        status.update(WETNESS, &RawValue::Int(0));
+        assert_eq!(supported_wetness(model, "4.3.6_1639", false, &status), None);
+    }
+
+#[test]
+    fn drive_can_resume_before_remote_control_mode_expires() {
+        let mut status = Status::new(Default::default());
+        status.update(STATE, &RawValue::Int(State::RemoteControl.code()));
+        assert!(!drive_phase_ready(&status, false));
+        assert!(drive_phase_ready(&status, true));
+        for docked in [ChargingStatus::Charging, ChargingStatus::ChargingCompleted] {
+            status.update(CHARGING, &RawValue::Int(docked.code()));
+            assert!(!drive_phase_ready(&status, true));
+        }
+    }
+
+#[test]
+    fn native_navigation_allows_idle_dock_but_not_busy_or_unknown_dock() {
+        let model = "dreame.vacuum.r2253w";
+        let mut status = Status::default();
+        let error = PropId::new(2, 2);
+        let battery = PropId::new(3, 1);
+        for (id, value) in [
+            (STATE, State::Charging.code()), (CHARGING, ChargingStatus::Charging.code()),
+            (TASK, TaskStatus::Completed.code()), (STATION, SelfWashBaseStatus::Idle.code()),
+            (CLEANING_PAUSED, 0), (error, 0), (battery, 80),
+        ] { status.update(id, &RawValue::Int(value)); }
+        assert!(navigation_status_safe(&status, model));
+        assert!(!drive_phase_ready(&status, false));
+        for property in [STATE, CHARGING, TASK, STATION, CLEANING_PAUSED, error, battery] {
+            let mut partial = Status::default();
+            for (key, value) in status.raw.iter().filter(|(key, _)| **key != property) {
+                partial.update(*key, value);
+            }
+            assert!(!navigation_status_safe(&partial, model), "missing {property:?}");
+        }
+        for (property, unsafe_value, restored) in [
+            (battery, 19, 80), (error, 12, 0), (CLEANING_PAUSED, 1, 0),
+            (STATION, SelfWashBaseStatus::Washing.code(), SelfWashBaseStatus::Idle.code()),
+            (TASK, TaskStatus::AutoCleaning.code(), TaskStatus::Completed.code()),
+        ] {
+            status.update(property, &RawValue::Int(unsafe_value));
+            assert!(!navigation_status_safe(&status, model));
+            status.update(property, &RawValue::Int(restored));
+        }
+        status.update(STATE, &RawValue::Int(State::RemoteControl.code()));
+        assert!(!navigation_status_safe(&status, model));
+    }
+
+#[test]
+    fn drive_recovery_requires_explicit_rest_evidence() {
+        let mut status = Status::default();
+        assert!(!is_docked_for_drive_recovery(&status));
+        status.update(STATE, &RawValue::Int(State::Charging.code()));
+        status.update(TASK, &RawValue::Int(TaskStatus::Completed.code()));
+        status.update(CLEANING_PAUSED, &RawValue::Int(0));
+        status.update(STATION, &RawValue::Int(SelfWashBaseStatus::Idle.code()));
+        assert!(!is_docked_for_drive_recovery(&status));
+        status.update(CHARGING, &RawValue::Int(ChargingStatus::Charging.code()));
+        assert!(is_docked_for_drive_recovery(&status));
+        for property in [STATE, CHARGING, TASK, CLEANING_PAUSED, STATION] {
+            let mut partial = Status::default();
+            for (key, value) in status.raw.iter().filter(|(key, _)| **key != property) {
+                partial.update(*key, value);
+            }
+            assert!(!is_docked_for_drive_recovery(&partial), "missing {property:?}");
+        }
+        for value in [RawValue::Bool(true), RawValue::Int(42)] {
+            status.update(CLEANING_PAUSED, &value);
+            assert!(!is_docked_for_drive_recovery(&status));
+        }
+        status.update(CLEANING_PAUSED, &RawValue::Bool(false));
+        assert!(is_docked_for_drive_recovery(&status));
+        for value in [SelfWashBaseStatus::Washing.code(), 30001] {
+            status.update(STATION, &RawValue::Int(value));
+            assert!(!is_docked_for_drive_recovery(&status));
+        }
+        status.update(STATION, &RawValue::Int(SelfWashBaseStatus::Idle.code()));
+        status.update(STATE, &RawValue::Int(State::RemoteControl.code()));
+        assert!(!is_docked_for_drive_recovery(&status));
+    }
+
+#[test]
+    fn visible_faults_hide_station_mop_removal_and_keep_other_codes() {
+        let mut status = Status::default();
+        let error = PropId::new(2, 2);
+        let faults = PropId::new(4, 18);
+        let model = "dreame.vacuum.r2253w";
+        status.update(error, &RawValue::Int(68));
+        assert!(visible_faults(&status, model, true).is_empty());
+        assert_eq!(
+            visible_faults(&status, model, false),
+            vec![FaultAlert {
+                code: 68,
+                meaning: 68
+            }]
+        );
+        status.update(faults, &RawValue::Str("68,12,999,12,84".into()));
+        assert_eq!(
+            visible_faults(&status, model, true),
+            vec![
+                FaultAlert {
+                    code: 12,
+                    meaning: 12
+                },
+                FaultAlert {
+                    code: 999,
+                    meaning: 999
+                },
+                FaultAlert {
+                    code: 84,
+                    meaning: 85
+                },
+            ]
+        );
+        status.update(faults, &RawValue::Str("20,68".into()));
+        status.update(
+            PropId::new(3, 2),
+            &RawValue::Int(ChargingStatus::Charging.code()),
+        );
+        assert!(visible_faults(&status, model, true).is_empty());
+    }
+
+#[test]
+    fn station_fault_68_remains_visible_in_an_actual_error_state() {
+        let mut status = Status::default();
+        let error = PropId::new(2, 2);
+        let faults = PropId::new(4, 18);
+        let model = "dreame.vacuum.r2253w";
+        status.update(STATE, &RawValue::Int(State::Error.code()));
+        status.update(error, &RawValue::Int(68));
+        let mop = FaultAlert { code: 68, meaning: 68 };
+        assert_eq!(visible_faults(&status, model, true), vec![FaultAlert { code: 68, meaning: 68 }]);
+        status.update(faults, &RawValue::Str("12".into()));
+        assert_eq!(visible_faults(&status, model, true), vec![FaultAlert { code: 12, meaning: 12 }, FaultAlert { code: 68, meaning: 68 }]);
+        status.update(faults, &RawValue::Str("68,68,12".into()));
+        assert_eq!(visible_faults(&status, model, true), vec![mop, FaultAlert { code: 12, meaning: 12 }]);
+        status.update(STATE, &RawValue::Int(State::Charging.code()));
+        assert_eq!(visible_faults(&status, model, true), vec![FaultAlert { code: 12, meaning: 12 }]);
+        status.update(faults, &RawValue::Str("68".into()));
+        assert!(visible_faults(&status, model, true).is_empty());
+        assert_eq!(status.error.map(|e| e.code()), Some(68));
+        assert_eq!(status.faults.as_ref().unwrap().codes, vec![68]);
+        assert_eq!(visible_faults(&status, model, false), vec![FaultAlert { code: 68, meaning: 68 }]);
+    }
+
+#[test]
+    fn l20_offers_native_vacuum_then_mop_and_keeps_wash_settings() {
+        let mut status = Status::new(DecodeContext::default());
+        status.update(MODE, &RawValue::Int(0x02_0a_00));
+        let sequence = CleaningMode::MoppingAfterSweeping;
+        assert!(supported_modes("dreame.vacuum.r2253w", false, &status).contains(&sequence));
+        assert!(!supported_modes("dreame.vacuum.unknown", false, &status).contains(&sequence));
+        assert_eq!(
+            wire::set_mop_mode(
+                &status.cleaning_mode.unwrap(),
+                sequence,
+                status.ctx.polarity
+            )
+            .unwrap(),
+            Command::write(MODE, RawValue::Int(0x02_0a_03)),
+        );
+        status.update(MODE, &RawValue::Int(2563));
+        status.update(
+            ROUTE,
+            &RawValue::Str(r#"[{"k":"CleanRoute","v":2}]"#.into()),
+        );
+        assert!(supported_modes("dreame.vacuum.unknown", false, &status).contains(&sequence));
+        let route = route_options(&status).unwrap();
+        assert!(route.options.contains(&("intensive", 2)));
+    }
+}

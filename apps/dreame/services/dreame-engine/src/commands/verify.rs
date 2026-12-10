@@ -1,0 +1,258 @@
+use super::fresh;
+use super::status::{MODE, ROUTE, STATE, STATION, WATER, WETNESS, genius, phase, station_state};
+use crate::{maintenance, maps};
+use dreame::Robot;
+use dreame_cloud::{PropId, RawValue};
+use dreame_model::Status;
+use dreame_model::codec::consumables::{Consumable, ConsumableLife};
+use dreame_model::enums::SelfWashBaseStatus;
+use serde::Deserialize;
+use std::time::Duration;
+
+pub(super) enum Verify {
+    State(&'static str),
+    Station(SelfWashBaseStatus),
+    Property(PropId, RawValue),
+    Mode {
+        expected: RawValue,
+        genius: Option<i64>,
+        already_set: bool,
+    },
+    Route(&'static str, i64, Status),
+    MapEdit(i64, maps::VerifyEdit),
+    Consumable(Consumable, ConsumableLife),
+    Ack,
+}
+
+#[derive(Deserialize, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Check {
+    Property {
+        siid: u32,
+        piid: u32,
+        expected: i64,
+        manual: bool,
+    },
+    Route {
+        key: String,
+        expected: i64,
+    },
+    Map {
+        id: i64,
+        expected: maps::CheckEdit,
+    },
+}
+
+impl Verify {
+    pub(super) fn check(&self) -> Option<Check> {
+        let (id, value, manual) = match self {
+            Self::Property(id, value) => (*id, value, false),
+            Self::Mode {
+                expected, genius, ..
+            } => (MODE, expected, *genius == Some(0)),
+            Self::Route(key, code, _) => {
+                return Some(Check::Route {
+                    key: (*key).into(),
+                    expected: *code,
+                });
+            }
+            Self::MapEdit(id, edit) => {
+                return edit
+                    .check()
+                    .map(|expected| Check::Map { id: *id, expected });
+            }
+            _ => return None,
+        };
+        Some(Check::Property {
+            siid: id.siid,
+            piid: id.piid,
+            expected: value.as_i64()?,
+            manual,
+        })
+    }
+}
+
+impl Check {
+    pub async fn observe(&self, robot: &Robot) -> anyhow::Result<Option<bool>> {
+        Ok(match self {
+            Self::Property {
+                siid,
+                piid,
+                expected,
+                manual,
+            } => {
+                let id = PropId::new(*siid, *piid);
+                let ids = if *manual { vec![id, ROUTE] } else { vec![id] };
+                let status = fresh(robot, &ids).await?;
+                status
+                    .raw
+                    .get(&id)
+                    .and_then(RawValue::as_i64)
+                    .and_then(|value| {
+                        let mode_matches = if *manual { genius(&status)? == 0 } else { true };
+                        Some(value == *expected && mode_matches)
+                    })
+            }
+            Self::Route { key, expected } => fresh(robot, &[ROUTE])
+                .await?
+                .settings
+                .and_then(|settings| settings.get(key))
+                .map(|value| value == *expected),
+            Self::Map { id, expected } => expected.observe(robot, *id).await?,
+        })
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Verification {
+    Passed,
+    Incomplete,
+    OtherSettingsChanged,
+}
+
+pub(super) async fn verify_after(robot: &Robot, verify: Verify) -> anyhow::Result<Verification> {
+    let verified = match verify {
+        Verify::Ack => false,
+        Verify::Property(id, value) => fresh(robot, &[id])
+            .await?
+            .raw
+            .get(&id)
+            .is_some_and(|actual| actual.as_i64() == value.as_i64()),
+        Verify::Mode {
+            expected,
+            genius: old_genius,
+            ..
+        } => {
+            let status = fresh(robot, &[MODE, ROUTE]).await?;
+            status
+                .raw
+                .get(&MODE)
+                .is_some_and(|actual| actual.as_i64() == expected.as_i64())
+                && (old_genius != Some(0) || genius(&status) == Some(0))
+        }
+        Verify::State(expected) => {
+            let status = fresh(robot, &[STATE]).await?;
+            phase(&status) == expected || expected == "returning" && phase(&status) == "docked"
+        }
+        Verify::Station(expected) => {
+            station_state(&fresh(robot, &[STATION]).await?) == Some(expected)
+        }
+        Verify::Route(key, code, before) => {
+            let after = fresh(robot, &[ROUTE, MODE, WATER, WETNESS]).await?;
+            return Ok(route_verification(key, code, &before, &after));
+        }
+        Verify::MapEdit(id, edit) => {
+            let mut verified = false;
+            for pause in [0, 500, 1000] {
+                tokio::time::sleep(Duration::from_millis(pause)).await;
+                if maps::verify_edit(robot, id, &edit).await.unwrap_or(false) {
+                    verified = true;
+                    break;
+                }
+            }
+            verified
+        }
+        Verify::Consumable(part, before) => {
+            let current = fresh(robot, &[part.percent_prop(), part.time_prop()]).await?;
+            current
+                .consumables
+                .get(&part)
+                .is_some_and(|after| maintenance::counter_refreshed(before, *after))
+        }
+    };
+    Ok(if verified {
+        Verification::Passed
+    } else {
+        Verification::Incomplete
+    })
+}
+
+fn route_verification(key: &str, code: i64, before: &Status, after: &Status) -> Verification {
+    let (Some(before_settings), Some(after_settings)) = (&before.settings, &after.settings) else {
+        return Verification::Incomplete;
+    };
+    if after_settings.get(key) != Some(code) {
+        return Verification::Incomplete;
+    }
+    let mut expected = before_settings.clone();
+    expected.values.insert(key.to_string(), code);
+    let fields = [MODE, WATER, WETNESS].map(|id| {
+        (
+            before.raw.get(&id).and_then(RawValue::as_i64),
+            after.raw.get(&id).and_then(RawValue::as_i64),
+        )
+    });
+    if fields
+        .iter()
+        .any(|(before, after)| matches!((before, after), (Some(a), Some(b)) if a != b))
+        || expected.values.iter().any(|(key, before)| {
+            after_settings
+                .get(key)
+                .is_some_and(|after| after != *before)
+        })
+    {
+        Verification::OtherSettingsChanged
+    } else if &expected == after_settings && fields.iter().all(|(before, after)| before == after) {
+        Verification::Passed
+    } else {
+        Verification::Incomplete
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::status::{genius_mode, route_options, GENIUS_MODE};
+    use dreame_model::DecodeContext;
+    use dreame_model::codec::auto_switch::{AutoSwitchSettings, keys};
+    use serde_json::json;
+
+#[test]
+    fn clean_genius_requires_known_reported_values_and_verifies_the_setting() {
+        let mut before = Status::default();
+        before.update(ROUTE, &RawValue::Str(r#"[{"k":"SmartHost","v":0}]"#.into()));
+        before.update(GENIUS_MODE, &RawValue::Int(3));
+        assert_eq!(genius(&before), Some(0));
+        assert_eq!(genius_mode(&before), Some(3));
+        let mut after = before.clone();
+        after.update(ROUTE, &RawValue::Str(r#"[{"k":"SmartHost","v":2}]"#.into()));
+        assert_eq!(
+            route_verification(keys::SMART_HOST, 2, &before, &after),
+            Verification::Passed
+        );
+        after.update(ROUTE, &RawValue::Str(r#"[{"k":"SmartHost","v":8}]"#.into()));
+        assert_eq!(genius(&after), None);
+    }
+
+#[test]
+    fn route_uses_one_key_and_water_is_part_of_verification() {
+        let mut before = Status::new(DecodeContext::default());
+        before.update(MODE, &RawValue::Int(0x020a01));
+        before.update(WATER, &RawValue::Int(2));
+        before.update(
+            ROUTE,
+            &RawValue::Str(r#"[{"k":"CleanRoute","v":1},{"k":"AutoDry","v":1}]"#.into()),
+        );
+        let choices = route_options(&before).unwrap();
+        assert_eq!(choices.property_key, "CleanRoute");
+        assert_eq!(
+            serde_json::to_value(AutoSwitchSettings::encode_single(choices.property_key, 3))
+                .unwrap(),
+            json!(r#"{"k":"CleanRoute","v":3}"#)
+        );
+        let mut after = before.clone();
+        after.update(
+            ROUTE,
+            &RawValue::Str(r#"[{"k":"CleanRoute","v":3},{"k":"AutoDry","v":1}]"#.into()),
+        );
+        assert_eq!(
+            route_verification("CleanRoute", 3, &before, &after),
+            Verification::Passed
+        );
+        after.update(WATER, &RawValue::Int(3));
+        assert_eq!(
+            route_verification("CleanRoute", 3, &before, &after),
+            Verification::OtherSettingsChanged
+        );
+    }
+}
