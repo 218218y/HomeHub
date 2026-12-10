@@ -1,6 +1,7 @@
 // Run after npm dependencies are restored, with all DEV ports free.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { normalizePath } from 'vite';
 import { components, root } from './config.mjs';
@@ -34,7 +35,10 @@ test('All real source pages and entry modules are served by Vite', {timeout:1800
         const hmr=await fetch(c.origin+'/@vite/client'); assert.equal(hmr.status,200);
         const foreign=await fetch(c.origin+'/health',{headers:{Origin:'https://foreign.invalid'}}); assert.equal(foreign.status,403);
         if(id==='hub') {
-          const unavailable = await fetch(c.origin + '/@fs/' + normalizePath(join(root, '.git/config')));
+          const gitConfig = join(root, '.git/config');
+          // A linked checkout has a .git pointer file instead of a directory.
+          const gitMetadata = existsSync(gitConfig) ? gitConfig : join(root, '.git');
+          const unavailable = await fetch(c.origin + '/@fs/' + normalizePath(gitMetadata));
           assert.equal(unavailable.status, 403);
           const sameSite = await fetch(c.origin + '/health', { headers: { 'Sec-Fetch-Site': 'same-site' } });
           assert.equal(sameSite.status, 403);
@@ -46,7 +50,9 @@ test('All real source pages and entry modules are served by Vite', {timeout:1800
         }
         if(id==='camera') {
           const recordings=await fetch(c.origin+'/cameras/recordings/'); assert.equal(recordings.status,200); const recordingsHtml=await recordings.text(); assert.match(recordingsHtml,/review-camera/); await assertPresentation(c, recordingsHtml);
-          assert.match(await module.text(), /refreshCatalog/);
+          const live = await module.text();
+          assert.match(live, /refreshCatalog/);
+          assert.match(live, /import \{ mountLivePlayback \} from '\.\/camera-shell\.js'/);
           assert.match(recordingsHtml, /src="\/assets\/recordings\.js"/);
           const controller = await fetch(c.origin + '/assets/archive-controller.js');
           assert.equal(controller.status, 200);
@@ -54,7 +60,9 @@ test('All real source pages and entry modules are served by Vite', {timeout:1800
           const shell = await fetch(c.origin + '/assets/camera-shell.js');
           assert.equal(shell.status, 200);
           assert.match(shell.headers.get('content-type'), /javascript/);
-          assert.match(await shell.text(), /mountArchiveTimeline/);
+          const entry = await shell.text();
+          assert.match(entry, /mountArchiveTimeline/);
+          assert.match(entry, /mountLivePlayback/);
         }
         if(id==='aircare') {
           const data=await fetch(c.origin+'/api/devices').then(r=>r.json());

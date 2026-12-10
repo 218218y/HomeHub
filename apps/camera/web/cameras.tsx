@@ -270,16 +270,11 @@ export function LiveWorkspace() {
           <output className="live-recording-time" aria-live="off" dir="ltr" />
           <button className="button" type="button" hidden>הורד קובץ</button>
         </div>
-        <div className="tile-screen-status"><span className="status-text" role="status"></span><span className="engine-label" dir="auto"></span></div>
+        <div className="tile-screen-status" />
         <p className="talk-status" role="status" hidden></p>
         <button type="button" className="tile-button tile-controls open-camera" data-action="focus"><svg aria-hidden="true"><use href="/assets/icons.svg#focus" /></svg></button>
-        <div className="playback">
-          <button type="button" className="tile-button play-control" data-action="play"><svg aria-hidden="true"><use href="/assets/icons.svg#play" /></svg></button>
-        </div>
-        <div className="tile-recovery">
-          <button type="button" className="tile-button" data-action="retry" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#refresh" /></svg></button>
-          <button type="button" className="button group-engine-action" data-action="groupEngine" hidden />
-        </div>
+        <div className="playback" />
+        <div className="tile-recovery" />
         <div role="group" aria-label="כיוון המצלמה" className="ptz-controls tile-controls" data-no-reorder hidden>
           <div className="ptz-arrows" dir="ltr">
             <button className="icon-button" type="button" data-direction="up" aria-label="הזזה למעלה" title="הזזה למעלה"><svg aria-hidden="true"><use href="/assets/icons.svg#up" /></svg></button>
