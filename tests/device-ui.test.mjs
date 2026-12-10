@@ -455,6 +455,14 @@ test('Lighting and Switcher render on loopback and mounted HTTPS and recover fre
           };
         });
         await page.goto(https ? `https://localhost:${securePort}/apps/${app}/` : `http://127.0.0.1:${localPort}/`);
+        if (app === 'switcher') {
+          const path = await page.locator('link[rel=icon]').getAttribute('href');
+          assert.equal(path, './assets/favicon.svg');
+          const icon = await page.request.get(new URL(path, page.url()).href);
+          assert.equal(icon.status(), 200);
+          assert.match(icon.headers()['content-type'], /^image\/svg\+xml/);
+          assert.equal(await page.locator('script[blocking="render"]').getAttribute('src'), './assets/presentation.js');
+        }
         const name = page.getByRole('heading', { name: app === 'lighting' ? lamp.name : plug.name });
         await name.waitFor();
         assert.equal(await page.locator('html').getAttribute('dir'), 'rtl');

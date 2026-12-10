@@ -10,6 +10,7 @@ const outbound = ['content-type', 'content-length', 'content-range', 'accept-ran
   'retry-after', 'x-camera-download', 'x-camera-start-offset', 'x-camera-video-type',
   'x-camera-media-speed', 'x-camera-run-end', 'server-timing', 'content-security-policy', 'x-frame-options'];
 const sessionValue = /^[A-Za-z0-9_-]{1,128}$/;
+const relativeShells = new Set(['aircare', 'dreame', 'switcher']);
 
 function upstreamHeaders(req, target) {
   const headers = { host: new URL(target.origin).host, 'sec-fetch-site': 'same-origin' };
@@ -55,9 +56,9 @@ function responseHeaders(source, target, settings) {
 }
 
 export function mountedHtml(html, id, homeOrigin) {
-  // A current AirCare shell resolves its assets from either canonical entry.
+  // Marked shells resolve their assets from either canonical entry.
   // Older independently installed packages still need the legacy transform.
-  if (id === 'aircare' && html.includes('<meta name="homehub-asset-paths" content="relative-v1">')) return html;
+  if (relativeShells.has(id) && html.includes('<meta name="homehub-asset-paths" content="relative-v1">')) return html;
   // The containing HomeHub portal owns the install manifest. A nested app's
   // manifest fetch omits session cookies by default and its start_url is local.
   const page = html.replace(/<link\b[^>]*\srel\s*=\s*(["'])manifest\1[^>]*>/gi, '');
