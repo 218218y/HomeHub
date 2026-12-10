@@ -1,0 +1,126 @@
+# HomeHub — מצב הרפקטור והחלטות מחייבות
+
+**עודכן:** 10.12.2026, לאחר Refactor 15. **בסיס:** `HomeHub(20261210-074831).zip`, SHA-256 `6786750e5f36de769442afc48020526b3344d36112ce54e3696fbb65abb9edc8`.
+
+מסמך זה מחליף את 15 מסמכי `refactor-phase-01.md` עד `refactor-phase-15.md`, שלושת מסמכי `ci-regression-*` ואת `local-update-timeout-20261210.md`. הוא מרכז החלטות תקפות, תיקונים חשובים, ראיות היסטוריות ומגבלות. פרטי ניסוי מלאים, פקודות ישנות וגיבובי ארכיוני ביניים נשמרים בהיסטוריית Git ובארכיוני המקור; אין צורך להעתיקם לתוך כל חבילת הפצה. הוא אינו מחליף את [מדריך התפעול](operations.md), [הארכיטקטורה](architecture.md), [חוזי API](api.md), [מטריצת הקבלה](acceptance.md), [אימותי עבר](verification.md) או מדריכי האפליקציות. לשאר העבודה קיימת תכנית השלמה נפרדת `HomeHub_Remaining_Work_HE.txt` (מסמך להעברה לביצוע).
+
+כל 18 קובצי Refactor 15 קיימים בארכיון זה ותואמים לתיקון לאחר נרמול סופי שורות. הבדיקה הנוכחית היא סקירת מקור ותיעוד בלבד; אין בה הרצת בדיקות חדשה או אימות קומיט GitHub. "מומש" אינו "הוסמך". אין לסכום את תוצאות השלבים השונים כאילו היו בדיקות ייחודיות של אותה גרסה. רוב ההרצות ההיסטוריות של סדרת הרפקטור נעשו ב-Linux, ב-Node 22.16.0 ו-TypeScript 5.8.3, שלא לפי גרסאות הבנייה המוצמדות. גישה ל-npm/Go הייתה לעתים חסומה, Windows/Edge/DPAPI/Rust וחומרה לא נבדקו במלואם. ראיות השחרור חייבות להגיע מתוצר ומהקומיט המדויקים.
+
+## 1. מצב התחומים
+
+| תחום בתכנית המקורית | מצב קוד | השער הפתוח העיקרי |
+|---|---|---|
+| 0, 11 — אימות וקבלה | תשתית בדיקות וראיות קיימת | baseline, Windows נקי, שחזור, חומרה ו-72 שעות soak |
+| 1, 2 — אבטחה וחוזים | גבולות רבים הוקשחו | סקירת גבולות שנותרו, correlation, טיפוסים וכלים לכל השפות |
+| 3 — Platform | מרשם פקודות/תיאום/שחזור קיים ומשופר | סגירת אחריות נותרת ואימות התקנה |
+| 4A, 4B — שרת ומדיית מצלמות | קטלוג, leases, חוזים ומנוע משותף | פיצול orchestration נותר, Go וחומרה |
+| 4C — React במצלמות | מודלים מופרדים, תצוגת DOM היברידית | React בעל ה-DOM, parity והסרת legacy |
+| 5 — Dreame | חוזי TS, מאגר מפות, יומן Rust משופרים | Rust commands/maps/identity, build ונהיגה בפועל |
+| 6 — Python | שיתוף lifecycle, תזמון, outcomes | הפרדת API/domain/services/vendor והסמכה |
+| 7 — Hub ואתר | 4 כרטיסים native, שניים embedded; routing הוקשח | Camera/Dreame cards, parity, base paths ו-wrapper |
+| 8 — Cluster | shadow ופיילוט Lighting main-power | שלושה מחשבים, הרחבה והחלטת offline |
+| 9 — Tailnet | פיילוט חד-מחשב opt-in | תעודה/חומת אש/טלפון, multi-node לאחר Cluster |
+| 10 — אחסון והפצה | seal, evidence, retention, build ו-cloud artifact | מדידות בנייה, חבילה חתומה ותרגיל שחזור |
+
+## 2. ארכיטקטורה והחלטות שצריך לשמר
+
+### שער, Platform ו-RPC (01–02, 08, 10–12)
+
+- השער רוכש reservation כבר לפני resolution אסינכרוני של upstream; מגבלת 24 חיבורים כוללת pending. revoke/shutdown סוגרים pending ו-active; epoch ו-session authorization נבדקים שוב לאחר await. WebSocket נדרש ל-101, accept מדויק ו-upgrade תקין, ללא subprotocol/extensions לא מבוקשים. אין להגדיל מגבלה ללא מדידה. זיכרון התחברות 30 יום והרשאות קיימות נשמרים. [LAN](lan.md).
+- `supervisor-policy.mts` מגדיר 42 פקודות ידועות, ארגומנטים, web/trial/shadow fences. `supervisor-dispatch.mts` מאמת registry פעם אחת ומשרת RPC ויומן תחזוקה באותו dispatch. wiring ב-`supervisor-maintenance.mts` וב-`cluster/supervisor-commands.mts`; supervisor נותר composition root. אין הרשאה אוטומטית מהוספת רכיב.
+- RPC v1: 16,384 bytes לבקשה, 512,000 לתשובה, UTF-8 תקין, בדיקת מעטפת ו-serialization לפני headers. פלט פגום/גדול או failure reporter כושל לא מפיל handler. `responseUnavailable` = פעולה אולי בוצעה, לא retry signal; `diagnosticsUnavailable` = אין fault reference אמין. אין לחשוף פרטי קלט/סודות בשגיאות. [API](api.md).
+- `portal-session.js` מסנכרן auth mutations, פוסל תוצאות ישנות ב-pagehide/logout, לא פותח מחדש controls בזמן status לא מאומת. 15s לקריאת status כולל import, 20s לפעולת auth. logout לא ודאי משאיר דרך logout מפורשת, לא הרשאה ישנה. הרשאת שרת נשארת סמכות יחידה. תשובת status מאומתת לפי מזהה, תפקיד, route, app, health.
+- polling: `current` מסמיך כתיבה לפי הרשאות וזמינות; `refreshing` שומר מידע קודם של אותו resource לתצוגה בלבד; `stale`/`unavailable` הם כשל ממשי. resource חדש לא מקבל מידע של הקודם. timeout פוסל late result; worker לא חופף לעצמו עד settlement. קורא שאינו מתבטל עלול לעכב מחזור הבא; לא לפתוח workers ללא גבול. התרעות היסטוריות נשמרות עד acknowledgement, בנפרד מהודעת פעולה.
+- canonical app entry redirects הם GET/HEAD לאחר auth/authorization בלבד, עם query; Camera נכנס ל-`/apps/camera/cameras/`, recordings עם trailing slash. לא להרחיב API allowlist. `mountedHtml` ו-`mountedCss` עדיין קיימים; הסרתם מותנית ב-base-path parity.
+- `gateway-network.mts` מפריד LAN/this-pc/tailnet; TLS trust-boundary/source change סוגר listener ישן לפני ניסיון חדש, invalid settings מנקים דיווח ישן, expiry נבדק לפני backoff. שרשרת תקפה עד התפוגה המוקדמת בין התעודות. בהחלפה רגילה באותו trust boundary ניתן לשמור הקשר קודם תקף במהלך mismatch זמני, לא אחרי פקיעה. הגדרות אטומיות וגיבוי באמצעות `gateway-config.mjs`.
+
+### מצלמות (03–05, 13–14)
+
+- `recording-catalog-service.mts` בעל refresh/disk publication, cache advisory בלבד; שיתוף תוצאת native read, לא fallback של הלקוח הראשון. partial refresh שומר complete snapshot אחרון ומדווח deferred/retry deadline אמיתי. cache אינו סמכות playback. queue bounds: 12 catalogue jobs, 2 event jobs, 26 image jobs (2 executing + 24 waiting). אין הצהרת throughput מוכח; לשנות רק לפי מדידה.
+- `camera-events.mts` מפענח metadata, scope/revision, interval/type; image refs opaque, מוגבלים ו-process-local; JPEG בדיקת framing/size בלבד. FIFO מבטל waiters אבל מחזיק capacity עד סיום worker. `native-camera-leases.mts` הוא registry פיזי משותף ל-shared/exclusive native workers; release לפי identity ו-monotonic waits. לא להחליף ב-lease מתחרה; go2rtc interests/control/power/recovery עדיין תחומים נפרדים. drain ממתין לסיום עבודה לפני drop cache.
+- אותו `recordingPlayer`/`archiveController` בשני מסכי ההקלטות. `camera-http.js` מונע שגיאת null/prototype error; `archive-media-lifecycle.js` מנהל open/close משותפים, 25s open budget, ביטול late body ו-event wait; `archive-window.js`/`archive-stream.js` מאמתים receipts/track/timing/fragment/init/UTF-8. gap אינו מכוסה רק משום שהגיעו bytes; לשמר keyframes, clock, buffer והחלמה מהפריים האחרון המאומת. pause/play intent קובע, לא callback ישן. dispose סופי מסיר event listeners, observer, RAF, timers, object URLs ומדיה; close reusable שונה ממנו.
+- `archive-timeline-model.js` הוא מודל זמן ופריסה DOM-independent, יום אמיתי ב-Israel timezone כולל DST hour כפול, coverage union ממיין עותק ושומר פערים. `archive-timeline.js` עדיין DOM adapter יחיד; ביטול pointer capture/RAF/wheel commit/resize ב-hide, cleanup סופי ב-dispose. אותו מודל ישמש React; לא לשתף DOM ownership.
+- `camera-inventory.js` מפענח רשימות, identity, capability, availability ו-revision; deadline 4500ms live / 8000ms recordings; pagehide פוסל לפני abort ו-pageshow ממתין settlement. missing בזמן stale אינו verified removal. orderCameraInventory שומר כל השורות התקפות כולל pending; בחירת recordings עד ארבע, בלי שתי עדשות של אותה מצלמה פיזית. `camera-catalog.mjs` דוחה כפילויות/מזהי פריסה לא תקינים ומבודד מקורות cache. `layout-preference.js` שומר `camera-hub.layout.v1`, fallback/legacy migration והעדפות שמע/מנוע/פריסות. מערך פריסות פגום אינו חוסם migration תקין.
+- `archive-contracts.js` מאמת catalogue/seek/events/export בשלמותם לפני פרסום, תאריכים, timezone, unique/sorted clips, חציית חצות, seek covers instant, event bounds/type, 300 events max. קריאת body כפופה לאותו deadline. export NDJSON מוגבל ל-1 MiB, UTF-8, bounded lines, EOF תקין, terminal יחיד; ready לבדו אינו מספיק, success ואחריו failure אינו גורם הורדה. לשמר typed producer error וקודי התאוששות. הגבול לא נמדד מול SD איטי פיזי.
+- `camera-public-assets.mjs` inventory יחיד ל-DEV ולמוצר; `web/tsconfig.media.json` בודק JS שהופרד ב-Strict/checkJs. React shell אינו הסבה מלאה: `public/cameras.js` ו-`recordings.js` עדיין מנהלים DOM. לא לשנות wire/codecs/credentials/storage formats רק לשם פיצול. [הקלטות](../apps/camera/ARCHIVE-PLAYBACK.md), [התאוששות](../apps/camera/CONNECTION-RECOVERY.md), [בדיקות מצלמות](../apps/camera/VERIFICATION.md), [איכות](../apps/camera/QUALITY-VERIFICATION.md), [דיבור](../apps/camera/TALK-VERIFICATION.md).
+
+### Dreame (06, 15)
+
+- `packages/api-contracts/decode.ts` הוא runtime decoder ל-HTTP/SSE, לא generic cast. `navigationMap: null` שולל navigation authority, שונה משדה חסר. malformed command reply = receipt lookup/uncertain, לא resend. map preferences require matching acknowledgement; drive status failure משבית תנועה חדשה ומשחרר hold לפי stop path.
+- `map-repository.ts` application-owned, מפתח device/map/revision, coalescing, cancel אחרי subscriber אחרון, fence ל-late retry/clear, עד 12 entries עם active pinned, 8s read, 2–30s backoff, useSyncExternalStore. logout clear. geometry ישנה display-only. השרת עדיין דורש השלמת explicit device/revision binding; ה-cache לבדו אינו הוכחה של identity end-to-end.
+- `services/dreame-engine/src/journal.rs`: mutex מקומי, canonical UUID filename, bounded JSON (1024-byte read limit קיים), immutable receipt identity/stage בעת החלפת reserved receipt, אין dispatch stage regression. per-device scan לא מדלג על רשומה פגומה; retention שומר corrupt/unresolved/unrelated. schema נשמר כולל optional legacy fields. רשומה לא אמינה עלולה לחסום schedule API עד בדיקה, לא למחוק אוטומטית. mutex אינו distributed ownership.
+- עדיין פתוח: פיצול commands/maps/main לפי אחריות, explicit server identity, Rust compilation/tests/clippy, robot parity ובטיחות manual drive/deadman/go-to. [ארכיטקטורת Dreame](../apps/dreame/docs/architecture.md), [API](../apps/dreame/docs/api.md), [אימות חומרה](../apps/dreame/docs/verification.md).
+
+### Python ותזמונים (07 ותיקון 6967e0b)
+
+- `shared/python/local_home` הוא מקור משותף; claim, revision, conflict/supersession, manual override, wall window ו-monotonic deadline נשמרים. **החלטה תקפה:** profile edit ב-Lighting משפיע על המופע הבא שנדרש claim. המופע שכבר נתבע מקבל deepcopy של action שנפתרה באותה SQLite transaction כמו receipt/cursor. resolver failure rolls back; אין להשוות פרופיל נוכחי לפרופיל שכבר נתבע. זו החלטה שמחליפה את הכיוון השגוי בשלב 07. schedule revision/deletion/disable עדיין יכולים לבטל. אין שינוי grace/history/schema.
+- `CommandAttempt.send` רושם uncertainty אם cancellation לאחר כניסה ל-write boundary. lifecycle helpers מפרידים request cancellation מהשלמת worker; AirCare מגן על command שנשלחה מפני cancellation של HTTP request ומחזיק ownership עד סיום; Climate/Lighting/AirCare משתמשים ב-worker shutdown משותף. Switcher listener כושל מחייב התאוששות מתועדת. stuck transport לא מוגדר בטעות stopped; timeout וסופרווייזר נשארים הכרחיים. אין write retry עיוור, ואין תזמון מקומי כפול ל-Switcher hardware schedule. לשמור safety guards ו-DST policy (Asia/Jerusalem) עד החלטת migration מפורשת.
+
+### Hub, קיצורים, DEV והאתר (08, 10, 15)
+
+- scope typed לפי הרשאה, current app/port availability בלבד, שינוי scope מסיר cards מיד בלי לאפס את כל העץ. preferences נשמרים בפורמט הקיים; event-based localStorage ב-gateway, local cross-port polling עדיין נדרש. drag/drop, long-press, order/size ו-full app links נשמרים.
+- `hub/frontend/native-shortcut-contract.mts` ו-`native-shortcut.tsx` משרתים Lighting (main/ambient power, brightness Apply), Climate (power/setpoint), AirCare (power/modes/readings), Switcher (power/readings). אין URL או fields שרירותיים. local relay exact Host/Origin + dedicated header, loopback configured ports, fixed path, bounded JSON, redirects/UTF-8/malformed rejected, cookie bootstrap לכל exchange לא forwarded מהדפדפן. Gateway משתמש ב-API והרשאות קיימים; read יכול להתאושש מעוגייה שפגה פעם אחת, mutation לא retry. lost reply => uncertain + read. ארבע שניות polling, 1 MiB local JSON bound, hidden page מפסיק issuing reads; למדוד multi-card load/overhead. Camera/Dreame עדיין embedded; compact legacy נשמר עד parity. תצוגה חדשה לא זהה פיקסל-לפיקסל לישנה, יש לבדוק אובדן יכולות.
+- DEV: marker-based Vite plugin דורש marker יחיד, אך Hub/Camera הם HTML מלא עם presentation assets משלהם ולכן לא מעבירים אותם דרך אותו transform. בדיקות בודקות asset יחיד ו-MIME, שבעת הרכיבים כולל manage/recordings. Mock אינו חומרה; [פיתוח](development.md), [DEV qualification](dev-delivery.md).
+- Cloud: public inventory של 9 קבצים, URLs, manifest, icons, CSP/config, PNG signature/IHDR (לא image decoder או secret scanner כללי). SHA-256 receipt לכל הקבצים אחרי validation; snapshot מבודד לאותה תכולה לפני deploy, receipt לא מפורסם. account/project/domain/production checks נשמרים. Cloudflare wrapper נשאר, מעבר ל-direct gateway הוא החלטה נפרדת. [מדריך אתר](cloud-web.md).
+
+### Cluster ו-Tailnet (09, 11)
+
+- לא משנים schema/roles כדי להפעיל pilot. shadow replica, catalog/definitions revisions ו-binding מאומת לפני readiness. local pilot enable/tick/inspect/disable בבעלות אחת, busy tick skipped, shutdown fences וממתין ל-issued dispatch. wall offset jump של 1s פוסל plan; readiness monotonic, coordinator dispatch window הקיים 12s. suppressed UTC minute למשך 120s לאחר receipt/uncertain/lost reply בלי הוכחת אי-ביצוע; זו הגנה מקומית זמנית בלבד, SQL ledger סמכות. worker framing: 4096 bytes, LF/CRLF, UTF-8, reject truncated/extra/oversize, exact UTC including microseconds, retire failed child. maintenance wait/drain monotonic.
+- Supabase coordinator claim/begin/finish, node auth/RLS/MFA; רק פיילוט Lighting main-power, ללא auto standalone fallback. אין exactly-once פיזי מובטח, אין הוראה חוזרת אוטומטית אחרי begun/uncertain. אין הרחבת כתיבות למכשירים אחרים לפני 3-PC pilot. [מעבדת Cluster](cluster-lab.md).
+- Tailnet: opt-in single HTTPS listener, dedicated public TLS, machine.ts.net canonical, exact /32 peers, selected local IPv4/interface, IPv6-only לא נתמך. אין אמון ב-forwarded headers, אין Cloud embedding במצב זה; כתובות peer אינן תחליף ל-Grants וחומת אש. supervisor בודק interface במחזור רגיל 30s, לא attestation של Tailscale. cookie bindings LAN נשמרים; tailnet קשור למתאם. `Configure-Tailnet.bat --replace-gateway` מאמת/מגבה config, לא מנפיק תעודה ולא משנה firewall/ACL. אין automated certificate renewal, אין simultaneous LAN/tailnet listener, אין multi-host failover. [הגדרה, בדיקה ונסיגה](tailnet.md).
+
+### אחסון, build, הפצה (10, 12 ותיקון timeout)
+
+- Platform מכיל gateway dashboard, לכן שינוי Hub/shared UI מסמן Platform. גם Climate/Dreame מושפעים ממשאבי UI משותפים. כללי affected שמרניים; לא לבטל אותם לשם speed. Build.ps1 משתמש באותו staged gateway bundle שנבדק ולא בונה פעמיים. לא הוכח שיפור זמן מלא; למדוד לפני ביטול קומפילציות אחרות.
+- `storage-paths.mts` Windows-portable lexical contract: Unicode נשמר; invalid segment/reserved names/trailing space-dot/overlength/case aliases נדחים. לא sandbox ולא full NTFS collation. `integrity.mjs` reject linked roots/entries, reserved metadata aliases, invalid hash tables/canonical digests; prototype-free inventory, UTF-8 BOM compatibility, readback מלא לאחר seal. לא atomic snapshot מול arbitrary mutation: exclusive private staging נדרש; empty dirs אינן digest entries. protocol/signature/manifest unchanged.
+- `backup-index.mts` exact parents, canonical backup.json, discriminated file/dir, bounds לפני extract; encrypted format, magic, scrypt/limits נשמרים. retention סופר verified automatic backups, לא manifests בלבד. corrupt/manual/portable/in-use לא נמחקים; בדיקת hash אינה הוכחת restore. extra I/O רק ב-maintenance. [גיבוי ושחזור](operations.md#גיבוי-שחזור-ואבחון).
+- `build-evidence.mjs` שתי inventories/content digests ל-dirty source, clean source stable, release דורש committed clean source. distinct required CI artifact names/IDs; extra diagnostics מותרים. local receipt אינו GitHub cryptographic attestation. אין הקלה ב-required tests או signature checks. עדכון חל רק אחרי שכל החבילות נבנו; rollback לפי signed release ותאימות schema/data, לא לערבב גרסאות המבצעות hardware במקביל.
+
+## 3. רגרסיות ותיקוני תשתית בדיקה — לא לפתוח מחדש
+
+| מזהה | שורש/ממצא | תיקון ומצב הראיות |
+|---|---|---|
+| `6967e0b` Lighting | freeze-on-claim נשבר בשלב 07. `test_claimed_profile_is_frozen_until_next_occurrence` שוחזר | snapshot בזמן transaction; המקורי ושלוש רגרסיות נוספות עברו אחרי תיקון. |
+| `6967e0b` Camera | Edge חיכה ל-frames POST ראשון לפני stop retry; root cause לא מוכח | fixture ממתין AudioContext.resume, cleanup idempotent, diagnostics focus/visibility/state/commands בלי sample bytes. Chromium נחסם לפני בדיקה. אין לשנות מוצר על בסיס timeout בלבד. |
+| `0211767` Platform | CI 152/153, זיהוי test חסר מול inventory; ציפייה ישנה לגבי Platform | לתקן test expected set ולא לבטל invalidation. PowerShell לא רץ בסביבה ההיסטורית. |
+| `0211767` AirCare | selector `.operation-toast` מצא warning ו-pending; refresh שגוי כ-stale | refreshing distinct, scope reset, warning אמיתי נשמר. שתי רגרסיות core שוחזרו; הלוג אינו שולל נתק אמיתי באותו run. |
+| `5958b9d` (שלב 10) | 44 Python pass; `Route is already handled` ב-browser test | ASGI test-only `browser_faults.py`, bounded gates/per-device fault, fake uncertain command ללא dispatch, finally release. 4 tests עברו; היסטוריית אזהרה נשמרת עד אישור. |
+| `6d224bf` DEV | marker plugin הוחל בטעות על HTML מלא; HTTP 500 Hub/Camera/manager | הפרדת owner, marker strict נשמר; actual templates שיחזרו. Vite integration דורש CI. |
+| `6d224bf` Edge | בדיקה עצמאית 50 pictures/3 audio signals בוטלה ב-25s; לא מנוע HomeHub | deadline קיים 17s לכל async phase, cleanup/phase diagnostics, סדרתיות שתי קבוצות Edge. 25s, 50 pictures ודיוק pulse נשמרו. root cause לא הוכח, browser attempt נחסם. |
+| 10.12 local update | Vite הסתיים; 187/188 Platform עברו, 1 cancelled ב-60.466s, 0 assertion failures | `tests/updater-source.test.mjs`, 27 PowerShell processes → 2 batches, 27 cases, full expected sets, fixture cleanup/clean Git, START/RESULT trace, child 45s/total 60s. production selector unchanged. Windows rerun נדרש; `MODULE_TYPELESS_PACKAGE_JSON` אינו הסיבה. |
+
+## 4. ראיות היסטוריות מרוכזות (לא תוצאות הגרסה הנוכחית)
+
+| מסירה | תכולה עיקרית | תוצאה מדווחת במסמך המקורי |
+|---|---|---|
+| 01 | Gateway lifetime, WS handshake, registry case | 82 pass, 0 fail/skip; 2 תרחישי HTTPS לפני/אחרי |
+| 02 | supervisor registry, RPC wire, uncertain outcome | 162 pass / 166, 3 Windows skip, 1 Go download fail; 11 בדיקות חדשות; supervisor smoke |
+| 03 | catalogue/event/leases | 206 pass, 0 fail/skip; 10 חדשות |
+| 04 | archive media lifecycle, window/stream | 223 pass, 0 fail/skip; 10 חדשות |
+| 05 | timeline + ownership cleanup | 232 pass, 0 fail/skip; typechecks; ללא React parity |
+| 06 | Dreame decoders + map repository | 20 contract pass + 232 camera/DEV pass; TS partial, Rust/React build לא נבדקו |
+| 07 | Python lifecycle/scheduler | 87 pass; 14 חדשות; import placeholders לחלק מהתלויות; profile behavior תוקן בהמשך |
+| 6967e0b | Lighting freeze + Camera fixture | 90 pass (24 shared, 29 Climate, 4 Lighting, 4 plan, 29 Camera); exact Lighting regression pass; Edge לא נבדק |
+| 08 | portal lifecycle, polling, shortcuts | 293 pass; 15 חדשות, Strict; React build לא נבדק |
+| 0211767 | affected + refreshing | 62 pass ממוקד; Platform 136/154, 17 skip, 1 Go download fail; 2 core regressions |
+| 09 | pilot plan, lifecycle/wire | 114/116 pass, 2 DPAPI skip; 12 חדשות, 8 before/after |
+| 10 | AirCare fixture + build + site | 332/343 Node pass, 11 skip; 4 Python pass; full Vite/Edge לא נבדקו |
+| 6d224bf | DEV marker + Edge fixture | 296 portable pass (71+225); Vite/Edge full not run |
+| 11 | Tailnet trust boundary | 377/393 pass, 16 skip; 42 Gateway, 8 חדשות; 3 before/after; live Auth/Tailnet לא הוסמכו |
+| 12 | seal, retention, evidence | 411/429 pass, 17 skip, 1 Go download fail; 9 חדשות + 1 expanded, 7 before/after |
+| 13 | camera inventory/layout | 311 pass, 14 חדשות, 3 before/after; server fixture & FFmpeg, Strict |
+| 14 | archive contracts/export | 322 pass, 11 חדשות; widget before/after, Strict |
+| local timeout | PowerShell batching | 33 pass, 11 Windows skip; הבדיקה המדויקת לא הורצה ב-Windows |
+| 15 | 4 native cards + Rust journal | 85 Node pass, 4 חדשות; 4 Rust tests נכתבו אך לא הורצו, no full React/Edge |
+
+כל מספר בטבלה מתייחס להיקף ההרצה המפורט במסמך ההיסטורי שלו. סביבת בדיקה מבודדת/fixture אינה חומרה פיזית; Git snapshot סינתטי אינו commit אמיתי. חסימות registry/Vite/Go, היעדר PowerShell/rustc וחסימת browser navigation הן מגבלות סביבתיות, לא PASS. דוחות CI המצויים ב-GitHub וראיות חבילה הן הסמכות לגרסה חדשה, לא טבלה זו.
+
+## 5. הסמכה וחזרה לאחור
+
+- להשתמש ב-`scripts/Test.ps1`, `scripts/test-suites.json`, `.github/workflows/windows-quality.yml`, `.github/workflows/windows-candidate.yml` וב-[מטריצת הקבלה](acceptance.md). לא לבטל שמות בדיקות נדרשים או להגדיל timeout ללא אבחון. local update regression: `node --test --test-name-pattern="changed updates compare committed source with each installed build" tests/updater-source.test.mjs` ב-Node המוצמד על Windows.
+- השערים הגדולים הפתוחים: Camera React/media parity & Go; Dreame Rust/geometry & real robot; native 6 cards ו-base-paths; Python service boundaries; real three-PC Lighting pilot והרחבה; single-node Tailnet, renewal ומעבר host; חתימת הפצה, restore ו-soak. הפירוט בתכנית ההשלמה. השאירו כל יכולת בלתי מוסמכת כבויה או מוגבלת במפורש.
+- כל שינוי נמסר כיחידה קוהרנטית, עם rollback לפי commit וחבילה קודמת מאומתת, גיבוי תואם ו-recovery של המצב. השינויים המתועדים בסדרת הרפקטור לא הוסיפו migration לסכמות הייצור; שינוי עתידי מחייב schema gate ותרגיל rollback משלו. אין להפעיל release ישן וחדש מול אותה חומרה ללא בעלות מוסמכת.
+
+## 6. מדיניות תחזוקת התיעוד
+
+לעדכן מסמך זה לפי תחום, לא ליצור `refactor-phase-16.md` או מסמך CI לכל תיקון. מידע תפעולי ייכנס למדריך הקיים המתאים, חוזה ל-API/architecture, תרחישי קבלה ל-acceptance, תוצאות היסטוריות עם build ID ל-verification או לדוח CI מקושר. ראיות מפורטות נשמרות כ-artifacts או בהיסטוריית Git. משימה עתידית לא תסומן PASS בלי ראיה. לפני מחיקת המסמכים הישנים יש לוודא שהם שמורים ב-Git או בארכיון המקור, ושאין הפניה חיצונית חדשה אליהם. קובץ ZIP אינו מחיקת קבצים; להשתמש ברשימה המדויקת שבתכנית ההשלמה. אין למחוק מדריכי שימוש, דוחות חומרה בעלי ראיה ייחודית, licenses, upstream attribution או locks.
