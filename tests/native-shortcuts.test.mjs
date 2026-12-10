@@ -124,3 +124,59 @@ test('native shortcut contracts accept actual DEV fixture replies and mutate thr
     assert.equal(commandVerified(updated.body), true);
   }
 });
+
+// Exercise the same enrolled DEV devices as the mixed-layout browser test,
+// through the actual Hub relay rather than replacing the browser's API replies.
+test('mixed dashboard DEV devices read and toggle through the local shortcut relay', async t => {
+  const targets = [
+    { app: 'aircare', id: '386af412' }, { app: 'climate', id: 'demo-climate' },
+    { app: 'switcher', id: '000000000000000000000001' }, { app: 'lighting', id: 'demo-lamp' },
+  ];
+  const ports = {}, upstreamWrites = [];
+  for (const target of targets) {
+    const fixture = createFixtures(target.app);
+    ports[target.app] = await listen(t, async (req, res) => {
+      const url = new URL(req.url, 'http://127.0.0.1');
+      if (url.pathname === '/') return res.end('DEV page');
+      const chunks = []; for await (const chunk of req) chunks.push(chunk);
+      const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : undefined;
+      if (req.method !== 'GET') upstreamWrites.push({ app: target.app, method: req.method, path: req.url, body });
+      const result = fixture.handle(req.method, url, body);
+      return json(res, result.status, result.body);
+    });
+  }
+  const hub = await listen(t, (req, res) => handleShortcut(req, res, new URL(req.url, origin), origin, ports, json, { mock: true }));
+  const origin = 'http://127.0.0.1:' + hub;
+  const headers = { 'X-HomeHub-Client': 'shortcut' };
+  for (const target of targets) {
+    const url = `${origin}/api/v1/shortcuts/${target.app}/${target.id}`;
+    async function readCard() {
+      const result = await fetch(url, { headers });
+      assert.equal(result.status, 200, target.app);
+      const card = decodeCard(target, await result.json());
+      assert.ok(card?.online && card.controls.length, target.app);
+      return card;
+    }
+    const original = await readCard();
+    const field = target.app === 'lighting' ? 'main_power' : 'power';
+    const action = original.controls.find(control => control.field === field);
+    assert.ok(action, target.app);
+    const send = async control => {
+      const payload = { field: control.field, value: control.value };
+      const plan = commandPlan(target, payload);
+      const before = upstreamWrites.length;
+      const result = await fetch(url, { method: 'POST', headers: { ...headers, Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      assert.equal(result.status, 200, target.app);
+      assert.equal(commandVerified(await result.json()), true);
+      assert.deepEqual(upstreamWrites.slice(before), [{ app: target.app, method: plan.method, path: plan.path, body: plan.body }]);
+    };
+    await send(action);
+    const changed = (await readCard()).controls.find(control => control.field === field);
+    assert.notEqual(changed.value, action.value, target.app);
+    assert.equal(changed.selected, !action.selected, target.app);
+    await send(changed);
+    const restored = (await readCard()).controls.find(control => control.field === field);
+    assert.deepEqual(restored, action, target.app);
+  }
+  assert.equal(upstreamWrites.length, targets.length * 2);
+});

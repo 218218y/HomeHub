@@ -363,31 +363,88 @@ test('Saved presentation and home links are available with application scripts h
   await t.test('Home shortcuts pack mixed heights and persist cross-app drag and keyboard ordering', async t => {
     const page = await browser.newPage({ viewport: { width: 1100, height: 1000 }, reducedMotion: 'reduce' });
     t.after(() => page.close());
-    const selected = ['aircare', 'camera', 'climate', 'dreame', 'switcher'].map(app => ({ app, port: components[app].port, id: app + '-fixture' }));
+    // Native cards must point at enrolled DEV devices, not the arbitrary IDs
+    // accepted by the two synthetic embedded documents. Keep this expectation
+    // independent of the production nativeApp predicate to catch regressions.
+    const selected = [
+      ['aircare', '386af412'], ['camera', 'camera-fixture'], ['climate', 'demo-climate'],
+      ['dreame', 'dreame-fixture'], ['switcher', '000000000000000000000001'], ['lighting', 'demo-lamp'],
+    ].map(([app, id]) => ({ app, port: components[app].port, id }));
     const initial = selected.map(({app, port, id}) => `${app}:${port}:${id}`);
+    const native = ['aircare', 'climate', 'switcher', 'lighting'];
+    const heights = { camera: 110, dreame: 125 };
     await page.addInitScript(({ selected, initial, origin }) => {
       if (location.origin !== origin || window !== window.top) return;
       for (const {port,id} of selected) document.cookie = `homehub_shortcuts_v1_${port}=${encodeURIComponent(JSON.stringify([id]))}; Path=/; SameSite=Strict`;
       if (!localStorage.getItem('homehub.shortcut-order.v1')) localStorage.setItem('homehub.shortcut-order.v1', JSON.stringify(initial));
     }, { selected, initial, origin: components.hub.origin });
-    const heights = { aircare: 330, camera: 110, climate: 240, dreame: 125, switcher: 110 };
-    // Use deterministic embedded content, but retain the actual Hub component,
-    // service availability, cross-origin message validation and pointer engine.
+    // Only the remaining media/robot frames need synthetic content. Native
+    // cards read and write through the real Hub relay and DEV service fixtures.
     await page.route(url => url.searchParams.has('homeShortcut'), async route => {
       const url = new URL(route.request().url());
       const id = url.searchParams.get('homeShortcut');
       const app = selected.find(item => item.id === id)?.app;
-      if (!app) return route.continue();
+      if (!Object.hasOwn(heights, app) || url.origin !== components[app].origin) return route.continue();
       await route.fulfill({ contentType: 'text/html', body: `<body style="margin:0"><button onclick="this.dataset.clicked=String(Number(this.dataset.clicked || 0)+1)">Fixture</button><script>
         parent.postMessage(${JSON.stringify({ type: 'homehub:shortcut-size:v1', id, height: heights[app] })}, ${JSON.stringify(components.hub.origin)});
         </script></body>` });
+    });
+    const writes = [];
+    page.on('request', request => {
+      const url = new URL(request.url());
+      if (url.origin === components.hub.origin && url.pathname.startsWith('/api/v1/shortcuts/') && request.method() !== 'GET') {
+        writes.push({ path: url.pathname, method: request.method(), body: request.postDataJSON() });
+      }
     });
     await page.goto(components.hub.origin);
     const tiles = page.locator('.home-shortcut-grid > article');
     const keys = () => tiles.evaluateAll(cards => cards.map(card => card.dataset.id));
     const tile = app => page.locator(`.home-shortcut[data-app="${app}"]`);
-    await page.waitForFunction(() => document.querySelectorAll('.home-shortcut iframe[style*="height"]').length === 5);
+    async function waitForCards() {
+      try {
+        await page.waitForFunction(({ native, heights, count }) => {
+          const card = app => document.querySelector(`.home-shortcut[data-app="${app}"]`);
+          return document.querySelectorAll('.home-shortcut-grid > article').length === count &&
+            native.every(app => card(app)?.querySelector('.native-shortcut [data-online="true"]')) &&
+            Object.entries(heights).every(([app, height]) => card(app)?.querySelector('iframe')?.style.height === `${height}px`);
+        }, { native, heights, count: selected.length });
+      } catch (error) {
+        const observed = await tiles.evaluateAll(cards => cards.map(card => ({
+          app: card.dataset.app, id: card.dataset.id,
+          online: card.querySelector('.native-shortcut [data-online]')?.dataset.online,
+          status: card.querySelector('[role="status"]')?.textContent,
+          frameHeight: card.querySelector('iframe')?.style.height,
+        }))).catch(() => []);
+        t.diagnostic('Mixed dashboard readiness: ' + JSON.stringify(observed));
+        throw error;
+      }
+      for (const app of native) {
+        assert.equal(await tile(app).locator('iframe').count(), 0, `${app} must not load an embedded app`);
+        assert.ok(await tile(app).locator('.native-shortcut-actions button').count() > 0, `${app} must expose native controls`);
+      }
+      assert.equal(await page.locator('.home-shortcut iframe').count(), Object.keys(heights).length);
+    }
+    await waitForCards();
     assert.deepEqual(await keys(), initial);
+    // Check the real mixed layout first. Then establish the tall-card fixture
+    // dimensions that the old packing test supplied through frame messages.
+    // Only content minimum heights are controlled, never the grid, tracks,
+    // measured spans, reorder engine or the native controls themselves.
+    async function assertNoOverlap() {
+      await page.waitForFunction(() => {
+        const cards = [...document.querySelectorAll('.home-shortcut-grid > article')];
+        return cards.every(card => Number(card.style.getPropertyValue('--shortcut-rows')) === Math.ceil((card.getBoundingClientRect().height + 12) / 8));
+      });
+      const boxes = await tiles.evaluateAll(cards => cards.map(card => card.getBoundingClientRect().toJSON()));
+      assert.equal(boxes.length, selected.length);
+      for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i], b = boxes[j];
+        assert.ok(a.right <= b.left + 1 || b.right <= a.left + 1 || a.bottom <= b.top + 1 || b.bottom <= a.top + 1, `cards ${i} and ${j} overlap`);
+      }
+    }
+    await assertNoOverlap();
+    await page.addStyleTag({ content: '.home-shortcut[data-app="aircare"] .native-shortcut { min-height: 330px; } .home-shortcut[data-app="climate"] .native-shortcut { min-height: 240px; }' });
+    await assertNoOverlap();
     const camera = await tile('camera').boundingBox(), vacuum = await tile('dreame').boundingBox(), purifier = await tile('aircare').boundingBox();
     assert.ok(Math.abs(camera.x - vacuum.x) < 2, 'small cards stack in the same column');
     assert.ok(vacuum.y >= camera.y + camera.height && vacuum.y < purifier.y + purifier.height, 'no empty full-height row');
@@ -395,28 +452,55 @@ test('Saved presentation and home links are available with application scripts h
     assert.equal(await page.getByRole('button', { name: 'סידור קיצורים' }).count(), 0);
     assert.equal(await page.locator('.home-shortcut-grip').count(), 0);
     const handle = tile('dreame').locator('header > span');
-    const deviceControl = tile('aircare').frameLocator('iframe').getByRole('button', { name: 'Fixture' });
-    await deviceControl.click();
-    assert.equal(await deviceControl.getAttribute('data-clicked'), '1');
-    await handle.scrollIntoViewIfNeeded();
-    const source = await handle.boundingBox();
-    const target = await tile('aircare').boundingBox();
+    const embeddedControl = tile('camera').frameLocator('iframe').getByRole('button', { name: 'Fixture' });
+    await embeddedControl.click();
+    assert.equal(await embeddedControl.getAttribute('data-clicked'), '1');
+    const airPath = '/api/v1/shortcuts/aircare/386af412';
+    const airEndpoint = components.hub.origin + airPath;
+    async function airPower(value) {
+      const button = tile('aircare').getByRole('button', { name: value ? 'הפעלה' : 'כיבוי', exact: true });
+      const next = tile('aircare').getByRole('button', { name: value ? 'כיבוי' : 'הפעלה', exact: true });
+      const count = writes.length;
+      const [response] = await Promise.all([
+        page.waitForResponse(response => response.url() === airEndpoint && response.request().method() === 'POST'),
+        button.click(),
+      ]);
+      assert.equal(response.status(), 200);
+      assert.equal((await response.json()).outcome.state, 'verified');
+      await next.waitFor();
+      assert.equal(await next.getAttribute('aria-pressed'), String(value));
+      assert.deepEqual(writes.slice(count), [{ path: airPath, method: 'POST', body: { field: 'power', value } }]);
+      const observation = await page.request.get(airEndpoint, { headers: { 'X-HomeHub-Client': 'shortcut' } });
+      assert.equal(observation.status(), 200);
+      assert.equal((await observation.json()).devices.find(device => device.id === '386af412').values.power, value);
+      assert.equal(await page.locator('.home-shortcut.dragging').count(), 0, 'native controls do not start a reorder');
+    }
+    await airPower(false);
     const start = async () => {
+      await handle.scrollIntoViewIfNeeded();
+      const source = await handle.boundingBox();
       await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
       await page.mouse.down();
+      return source;
     };
     await start();
     await page.mouse.up(); // Ordinary click must not enter reorder mode.
     assert.equal(await page.locator('.home-shortcut.dragging').count(), 0);
-    await start();
+    const source = await start();
     await page.mouse.move(source.x + source.width / 2 - 20, source.y + source.height / 2);
     await page.waitForTimeout(450); // Movement before the hold cancels it.
     await page.mouse.up();
     assert.equal(await page.locator('.home-shortcut.dragging').count(), 0);
+    async function assertFramePointers(disabled) {
+      for (const app of Object.keys(heights)) {
+        assert.equal(await tile(app).locator('iframe').evaluate(frame => getComputedStyle(frame).pointerEvents === 'none'), disabled, app);
+      }
+    }
     async function beginDrag() {
       await start();
       await page.locator('.home-shortcut[data-app="dreame"].dragging').waitFor();
-      assert.equal(await tile('aircare').locator('iframe').evaluate(frame => getComputedStyle(frame).pointerEvents), 'none');
+      await assertFramePointers(true);
+      const target = await tile('aircare').boundingBox();
       await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 10 });
       await page.locator('.home-shortcut[data-app="aircare"].reorder-target').waitFor();
       assert.deepEqual(await keys(), initial); // No repacking or frame movement during the hold.
@@ -426,27 +510,32 @@ test('Saved presentation and home links are available with application scripts h
     await page.mouse.up();
     assert.deepEqual(await keys(), initial);
     assert.equal(await page.locator('.home-shortcut-drag-preview, .home-shortcut-indicator').count(), 0);
-    assert.notEqual(await tile('aircare').locator('iframe').evaluate(frame => getComputedStyle(frame).pointerEvents), 'none');
-    await deviceControl.click();
-    assert.equal(await deviceControl.getAttribute('data-clicked'), '2');
+    await assertFramePointers(false);
+    assert.equal(writes.length, 1, 'cancelled drag cannot dispatch native commands');
+    await embeddedControl.click();
+    assert.equal(await embeddedControl.getAttribute('data-clicked'), '2');
+    await airPower(true); // Restore the shared DEV fixture and prove native controls recover.
     await beginDrag();
     await page.mouse.up();
-    const moved = [initial[3], ...initial.slice(0, 3), initial[4]];
+    const moved = [initial[3], ...initial.slice(0, 3), ...initial.slice(4)];
     await page.waitForFunction(expected => JSON.stringify([...document.querySelectorAll('.home-shortcut')].map(card => card.dataset.id)) === JSON.stringify(expected), moved);
     assert.deepEqual(await keys(), moved);
+    await assertFramePointers(false);
     await handle.focus();
     await handle.press('Alt+ArrowDown');
-    const keyboard = [initial[0], initial[3], initial[1], initial[2], initial[4]];
+    const keyboard = [initial[0], initial[3], initial[1], initial[2], ...initial.slice(4)];
     await page.waitForFunction(expected => JSON.stringify([...document.querySelectorAll('.home-shortcut')].map(card => card.dataset.id)) === JSON.stringify(expected), keyboard);
     assert.deepEqual(await keys(), keyboard);
     assert.equal(await handle.evaluate(node => document.activeElement === node), true);
+    assert.equal(writes.length, 2, 'reordering must not dispatch native commands');
     await page.reload();
-    await page.locator('.home-shortcut').first().waitFor();
+    await waitForCards();
     assert.deepEqual(await keys(), keyboard);
+    assert.equal(writes.length, 2, 'reloading must not replay native commands');
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForFunction(() => {
       const cards = [...document.querySelectorAll('.home-shortcut')];
-      return cards.length === 5 && cards.every((card, index) => !index || card.getBoundingClientRect().top >= cards[index - 1].getBoundingClientRect().bottom);
+      return cards.length === 6 && cards.every((card, index) => !index || card.getBoundingClientRect().top >= cards[index - 1].getBoundingClientRect().bottom);
     });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   });
