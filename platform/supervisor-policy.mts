@@ -9,6 +9,7 @@ type Group = 'query' | 'cluster' | 'gateway' | 'maintenance' | 'lifecycle' | 'ba
 type Policy = {
   group: Group;
   arity: readonly number[];
+  argumentHelp?: string;
   web?: 'allowed' | 'action';
   trial?: true;
   shadow?: 'deny' | 'hub';
@@ -49,10 +50,16 @@ export const commandPolicies = {
   backup: { group: 'backup', arity: [1], web: 'action' },
   'backup-portable': { group: 'backup', arity: [1] },
   'transfer-create': { group: 'backup', arity: [1] },
-  'transfer-apply': { group: 'backup', arity: [3], shadow: 'deny' },
+  'transfer-apply': {
+    group: 'backup', arity: [3], shadow: 'deny',
+    argumentHelp: 'Use transfer-apply COMPONENT BACKUP_ID replace. This replaces the selected device data and leaves the component stopped.',
+  },
   restore: { group: 'backup', arity: [2], web: 'action', shadow: 'deny' },
   'restore-portable': { group: 'backup', arity: [2], shadow: 'deny' },
-  'restore-disaster': { group: 'backup', arity: [3, 4], shadow: 'deny' },
+  'restore-disaster': {
+    group: 'backup', arity: [3, 4], shadow: 'deny',
+    argumentHelp: 'Use restore-disaster COMPONENT BACKUP_ID preserve-original [portable].',
+  },
   install: { group: 'lifecycle', arity: [2], shadow: 'hub' },
   update: { group: 'lifecycle', arity: [2], shadow: 'hub' },
   repair: { group: 'lifecycle', arity: [2], shadow: 'hub' },
@@ -94,7 +101,7 @@ export function requireCommand(command: string, args: string[], mode: Access): C
   if (!isCommand(command)) throw rejected('Unknown operation');
   const policy: Policy = commandPolicies[command];
   if (!policy.arity.includes(args.length) || (mode === 'web' && command === 'rollback' && args.length !== 1)) {
-    throw rejected('Invalid command arguments');
+    throw rejected(policy.argumentHelp ?? 'Invalid command arguments');
   }
   if (policy.web === 'action' && mode === 'web') maintenanceRequest([command, ...args], false);
   if (command === 'lan-account') {

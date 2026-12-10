@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { stateId } from './component-state.mts';
 import { rejected } from './operation-coordinator.mts';
 import { argument } from './supervisor-dispatch.mts';
+import { commandPolicies } from './supervisor-policy.mts';
 import type { CommandHandlers } from './supervisor-dispatch.mts';
 import type { createLifecycle } from './lifecycle.mts';
 import type { Registry } from './runtime-contract.mts';
@@ -49,7 +50,7 @@ export function backupCommands({ registry, runMaintenance, lifecycle, recovery }
     'transfer-apply': args => {
       const id = argument(args, 0);
       if (args[2] !== 'replace' || (id !== 'all' && !transferComponents.includes(id))) {
-        throw rejected('Use transfer-apply COMPONENT BACKUP_ID replace. This replaces the selected device data and leaves the component stopped.');
+        throw rejected(commandPolicies['transfer-apply'].argumentHelp);
       }
       return restore(id, argument(args, 1), false, false, true);
     },
@@ -57,7 +58,7 @@ export function backupCommands({ registry, runMaintenance, lifecycle, recovery }
     'restore-portable': args => restore(argument(args, 0), argument(args, 1), true),
     'restore-disaster': args => {
       if (args[2] !== 'preserve-original' || (args[3] !== undefined && args[3] !== 'portable')) {
-        throw rejected('Use restore-disaster COMPONENT BACKUP_ID preserve-original [portable].');
+        throw rejected(commandPolicies['restore-disaster'].argumentHelp);
       }
       return restore(argument(args, 0), argument(args, 1), args[3] === 'portable', true);
     },

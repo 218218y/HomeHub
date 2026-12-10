@@ -63,6 +63,8 @@ test('supervisor validates command shape before availability checks or handler d
     ['rollback', ['camera', 'code-only'], 'web'], ['lan-account', ['revoke', 'family', 'extra'], 'operator'],
     ['cluster-pair', ['mail'], 'operator'], ['start', ['hub'], 'web'], ['toString', [], 'operator'],
   ]) await assert.rejects(dispatch(command, args, mode));
+  await assert.rejects(dispatch('transfer-apply', ['camera', backup], 'operator'), /BACKUP_ID replace/);
+  await assert.rejects(dispatch('restore-disaster', ['camera', backup], 'operator'), /BACKUP_ID preserve-original/);
   assert.equal(reads, 0);
   assert.equal(calls, 0);
   trial = true;
