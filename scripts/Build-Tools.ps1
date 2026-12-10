@@ -29,8 +29,9 @@ function Assert-BuildToolCacheFile([string]$Path) {
     }
 }
 
-function Resolve-PinnedDownload([string]$Name, [string]$Url, [string]$Sha256, [string]$OverrideVariable) {
-    if ($Name -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$' -or $Sha256 -cnotmatch '^[a-fA-F0-9]{64}$' -or $Url -notmatch '^https://') {
+function Resolve-PinnedDownload([string]$Name, [string[]]$Urls, [string]$Sha256, [string]$OverrideVariable) {
+    if ($Name -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$' -or $Sha256 -cnotmatch '^[a-fA-F0-9]{64}$' -or
+        !$Urls.Count -or @($Urls -notmatch '^https://[^/\s]').Count) {
         throw 'Invalid pinned build tool download specification.'
     }
     $cache = Get-BuildToolCache
@@ -41,7 +42,18 @@ function Resolve-PinnedDownload([string]$Name, [string]$Url, [string]$Sha256, [s
         return $destination
     }
 
-    $download = Join-Path $cache ('.tool-' + [guid]::NewGuid().ToString('N') + '.download')
+    $failures = [Collections.Generic.List[string]]::new()
+    foreach ($url in $Urls) {
+        $result = Receive-PinnedDownload $name $url $sha256 $destination
+        if ($result -eq 0) { return $destination }
+        $failures.Add("$url (curl exit $result)")
+    }
+    throw "Could not download pinned $Name from $($failures -join ', '). Set $OverrideVariable to a verified local copy."
+}
+
+function Receive-PinnedDownload([string]$Name, [string]$Url, [string]$Sha256, [string]$Destination) {
+    # Each source owns its partial bytes. A mirror always begins at byte zero.
+    $download = Join-Path (Split-Path -Parent $Destination) ('.tool-' + [guid]::NewGuid().ToString('N') + '.download')
     # In PowerShell 7, handle the native exit code here even if the caller
     # enabled conversion of native failures into terminating errors.
     $PSNativeCommandUseErrorActionPreference = $false
@@ -75,10 +87,10 @@ function Resolve-PinnedDownload([string]$Name, [string]$Url, [string]$Sha256, [s
                         else { [IO.File]::Move($download, $destination) }
                     }
                 } finally { if ($lock) { $lock.Dispose() } }
-                return $destination
+                return 0
             }
             if ($attempt -eq 3) {
-                throw "Could not download pinned $Name from $Url (curl exit $exitCode). Set $OverrideVariable to a verified local copy."
+                return $exitCode
             }
             # Resume only after interruption of a transfer. A rejected Range
             # request (including HTTP 416), or any other failure, starts clean.

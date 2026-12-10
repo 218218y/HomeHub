@@ -184,16 +184,25 @@ $script:attempt = 0
 function Start-Sleep { } # No network or real retry delay in the fixture.
 function curl.exe {
     $script:attempt++
-    if ($args[-1] -ne 'https://example.invalid/fixture.7z') { throw 'Unexpected URL.' }
+    $url = $args[-1]
     $destination = $args[([Array]::IndexOf($args, '--output') + 1)]
     $resume = $args -contains '--continue-at'
+    if ($url -eq 'https://mirror.invalid/fixture.7z') {
+        if ($Mode -ne 'mirror' -or $script:attempt -ne 4 -or $resume -or [IO.File]::Exists($destination)) {
+            throw 'The mirror must start clean after the primary fails.'
+        }
+        [IO.File]::WriteAllText($destination, '${official}')
+        $global:LASTEXITCODE = 0
+        return
+    }
+    if ($url -ne 'https://example.invalid/fixture.7z') { throw 'Unexpected URL.' }
     if ($Mode -eq 'cache') { throw 'A verified cache must not access the network.' }
     if ($Mode -eq 'bad') {
         [IO.File]::WriteAllText($destination, 'invalid fixture')
         $global:LASTEXITCODE = 0
         return
     }
-    if ($Mode -eq 'fail') {
+    if ($Mode -in @('fail', 'mirror')) {
         [IO.File]::WriteAllText($destination, 'partial')
         $global:LASTEXITCODE = 28
         return
@@ -220,7 +229,9 @@ function curl.exe {
 # rendering. Use a UTF-8 file for both results so Unicode paths survive too.
 $report = Join-Path $PSScriptRoot 'download-result.json'
 try {
-    $resolved = Resolve-PinnedDownload 'fixture.7z' 'https://example.invalid/fixture.7z' '${digest}' 'HOMEHUB_FFPROBE_ARCHIVE'
+    $urls = @('https://example.invalid/fixture.7z')
+    if ($Mode -in @('mirror', 'bad')) { $urls += 'https://mirror.invalid/fixture.7z' }
+    $resolved = Resolve-PinnedDownload 'fixture.7z' $urls '${digest}' 'HOMEHUB_FFPROBE_ARCHIVE'
 } catch {
     $result = @{ status = 'error'; message = $_.Exception.Message; attempts = $script:attempt }
     [IO.File]::WriteAllText($report, ($result | ConvertTo-Json -Compress))
@@ -248,7 +259,7 @@ $result = @{ status = 'success'; path = $resolved; attempts = $script:attempt }
       assert.equal(await fs.readFile(cached, 'utf8'), official);
       assert.deepEqual(await fs.readdir(cache), ['fixture.7z']);
     };
-    for (const [mode, attempts] of [['resume', 2], ['range', 3], ['wrong-resume', 3]]) {
+    for (const [mode, attempts] of [['resume', 2], ['range', 3], ['wrong-resume', 3], ['mirror', 4]]) {
       await fs.rm(cached, { force: true });
       await verify(mode, attempts);
       await verify('cache', 0);
