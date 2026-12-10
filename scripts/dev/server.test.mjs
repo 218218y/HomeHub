@@ -6,7 +6,7 @@ import { normalizePath } from 'vite';
 import { components, root } from './config.mjs';
 import { startComponent } from './server.mjs';
 const selected=Object.keys(components);
-const expected={hub:'/home-client.tsx',camera:'/client.tsx',aircare:'/main.tsx',lighting:'/main.tsx',switcher:'/main.tsx',climate:'/main.tsx',dreame:'/src/main.tsx'};
+const expected={hub:'/home-client.tsx',camera:'/assets/cameras.js',aircare:'/main.tsx',lighting:'/main.tsx',switcher:'/main.tsx',climate:'/main.tsx',dreame:'/src/main.tsx'};
 async function assertPresentation(c, html) {
   assert.doesNotMatch(html, /<!-- homehub-presentation -->/);
   for (const [attribute, name, mime, accept] of [
@@ -46,7 +46,15 @@ test('All real source pages and entry modules are served by Vite', {timeout:1800
         }
         if(id==='camera') {
           const recordings=await fetch(c.origin+'/cameras/recordings/'); assert.equal(recordings.status,200); const recordingsHtml=await recordings.text(); assert.match(recordingsHtml,/review-camera/); await assertPresentation(c, recordingsHtml);
-          const script=await fetch(c.origin+'/assets/cameras.js'); assert.equal(script.status,200); assert.match(await script.text(),/refreshCatalog/);
+          assert.match(await module.text(), /refreshCatalog/);
+          assert.match(recordingsHtml, /src="\/assets\/recordings\.js"/);
+          const controller = await fetch(c.origin + '/assets/archive-controller.js');
+          assert.equal(controller.status, 200);
+          assert.match(await controller.text(), /from '\.\/camera-shell\.js'/);
+          const shell = await fetch(c.origin + '/assets/camera-shell.js');
+          assert.equal(shell.status, 200);
+          assert.match(shell.headers.get('content-type'), /javascript/);
+          assert.match(await shell.text(), /mountArchiveTimeline/);
         }
         if(id==='aircare') {
           const data=await fetch(c.origin+'/api/devices').then(r=>r.json());
