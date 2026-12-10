@@ -1,0 +1,150 @@
+use crate::{device_settings::DeviceSetting, maps, schedules};
+use serde::Deserialize;
+use std::time::Duration;
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Request {
+    Start,
+    Pause,
+    Resume,
+    Stop,
+    Dock,
+    Wash,
+    Dry,
+    Empty,
+    StopWash,
+    StopDry,
+    Rooms {
+        map_id: i64_string::Id,
+        revision: String,
+        rooms: Vec<u32>,
+        passes: Option<u32>,
+    },
+    Zone {
+        map_id: i64_string::Id,
+        revision: String,
+        zone: [f64; 4],
+        passes: Option<u32>,
+    },
+    GoTo {
+        map_id: i64_string::Id,
+        revision: String,
+        point: [f64; 2],
+    },
+    Mode {
+        value: String,
+    },
+    Route {
+        value: String,
+    },
+    Suction {
+        value: String,
+    },
+    Water {
+        value: String,
+    },
+    Wetness {
+        value: u8,
+    },
+    CleanGenius {
+        value: String,
+    },
+    CleanGeniusMode {
+        value: String,
+    },
+    Setting {
+        setting: DeviceSetting,
+    },
+    ResetConsumable {
+        id: u32,
+    },
+    EditMap {
+        map_id: i64_string::Id,
+        revision: String,
+        edit: maps::MapEdit,
+    },
+    Schedule {
+        revision: uuid::Uuid,
+        change: schedules::Change,
+    },
+}
+
+impl Request {
+    pub(crate) fn can_initiate_motion(&self) -> bool {
+        matches!(self, Self::Start | Self::Resume | Self::Dock | Self::Wash | Self::Dry |
+            Self::Empty | Self::Rooms { .. } | Self::Zone { .. } | Self::GoTo { .. } | Self::Schedule { .. })
+    }
+
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Pause => "pause",
+            Self::Resume => "resume",
+            Self::Stop => "stop",
+            Self::Dock => "dock",
+            Self::Wash => "wash",
+            Self::Dry => "dry",
+            Self::Empty => "empty",
+            Self::StopWash => "stopWash",
+            Self::StopDry => "stopDry",
+            Self::Rooms { .. } => "rooms",
+            Self::Zone { .. } => "zone",
+            Self::GoTo { .. } => "goTo",
+            Self::Mode { .. } => "mode",
+            Self::Route { .. } => "route",
+            Self::Suction { .. } => "suction",
+            Self::Water { .. } => "water",
+            Self::Wetness { .. } => "wetness",
+            Self::CleanGenius { .. } => "cleanGenius",
+            Self::CleanGeniusMode { .. } => "cleanGeniusMode",
+            Self::Setting { .. } => "setting",
+            Self::ResetConsumable { .. } => "resetConsumable",
+            Self::EditMap { .. } => "editMap",
+            Self::Schedule { change, .. } => change.kind(),
+        }
+    }
+
+    pub fn ttl(&self) -> Duration {
+        Duration::from_secs(match self {
+            Self::Stop => 20,
+            Self::Start | Self::Rooms { .. } | Self::Zone { .. } | Self::Resume => 15,
+            _ => 25,
+        })
+    }
+
+    pub fn can_replace_work(&self) -> bool {
+        matches!(
+            self,
+            Self::Start
+                | Self::Rooms { .. }
+                | Self::Zone { .. }
+                | Self::Dock
+                | Self::Mode { .. }
+                | Self::Route { .. }
+                | Self::Suction { .. }
+                | Self::Water { .. }
+                | Self::Wetness { .. }
+                | Self::Dry
+        )
+    }
+}
+
+mod i64_string {
+    use serde::{Deserialize, Deserializer, de};
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Id(pub i64);
+    impl<'de> Deserialize<'de> for Id {
+        fn deserialize<D: Deserializer<'de>>(value: D) -> Result<Self, D::Error> {
+            String::deserialize(value)?
+                .parse()
+                .map(Self)
+                .map_err(de::Error::custom)
+        }
+    }
+}
