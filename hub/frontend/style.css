@@ -199,12 +199,11 @@
 .app-aircare .app-icon { color: #a5ecd6; background: #263e3d; border-color: #42615c; }
 :root[data-theme='light'] .app-aircare .app-icon { color: #206e5e; background: #dff2eb; border-color: #cee4dc; }
 
-/* Personal dashboard: one frame per device, packed by measured intrinsic height. */
+/* Selected devices are packed by measured intrinsic height. */
 #home-shortcuts { margin-block: 8px 12px; min-width: 0; }
 .home-shortcut-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px; }
 .home-shortcut-heading h2 { font-size:clamp(21px,2.5vw,27px); margin:0; letter-spacing:-.025em; }
 .home-shortcut-heading p { color:var(--muted); font-size:13px; margin:4px 0 0; }
-.home-shortcut-count { color:var(--muted); font-size:12px; border:1px solid var(--edge); border-radius:999px; padding:5px 10px; flex:none; }
 .home-shortcut-empty { border:1px dashed var(--edge); border-radius:20px; padding:20px; color:var(--muted); }
 .home-shortcut-empty strong { color:var(--text); }
 .home-shortcut-empty p { margin:4px 0 0; font-size:14px; }
@@ -213,27 +212,35 @@
    reading order. Eight-pixel tracks approximate intrinsic heights without clipping. */
 .home-shortcut-grid[data-packed] { grid-auto-flow:row dense; grid-auto-rows:8px; row-gap:0; }
 .home-shortcut-grid[data-packed] > .home-shortcut { grid-row-end:span var(--shortcut-rows, 64); }
-.home-shortcut { min-width:0; border:1px solid var(--edge); border-radius:16px; background:var(--surface); box-shadow:0 3px 12px #0000000b; overflow:hidden; }
-.home-shortcut > header { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 10px; font-size:12px; font-weight:650; color:var(--muted); }
-.home-shortcut > header > span { display:flex; align-items:center; gap:7px; }
-.home-shortcut > header > span::before { content:''; width:7px; height:7px; flex:none; border-radius:50%; background:var(--shortcut-accent,var(--accent)); }
-.home-shortcut[data-app="climate"] { --shortcut-accent:#73a388; }
-.home-shortcut[data-app="aircare"] { --shortcut-accent:#84c9b4; }
-.home-shortcut[data-app="lighting"] { --shortcut-accent:#cb986f; }
-.home-shortcut[data-app="switcher"] { --shortcut-accent:#9db775; }
-.home-shortcut[data-app="dreame"] { --shortcut-accent:#648289; }
-.home-shortcut[data-app="camera"] { --shortcut-accent:#b98a60; }
+.home-shortcut {
+  --shortcut-color: var(--shortcut-dark, #f1c18c);
+  --shortcut-ink: #14201d;
+  --shortcut-border: color-mix(in srgb,var(--shortcut-color) 23%,var(--edge));
+  --shortcut-wash: color-mix(in srgb,var(--shortcut-color) 10%,var(--surface));
+  min-width:0; border:1px solid var(--shortcut-border); border-radius:20px; overflow:hidden;
+  background:linear-gradient(155deg,var(--shortcut-wash),var(--surface) 64%);
+  box-shadow:0 6px 18px #00000018;
+}
+.home-shortcut[data-app="climate"] { --shortcut-dark:#a0e6c2; --shortcut-light:#176649; }
+.home-shortcut[data-app="aircare"] { --shortcut-dark:#86eddb; --shortcut-light:#096c62; }
+.home-shortcut[data-app="lighting"] { --shortcut-dark:#ffd295; --shortcut-light:#8e4a18; }
+.home-shortcut[data-app="switcher"] { --shortcut-dark:#c8f29a; --shortcut-light:#3f6229; }
+.home-shortcut[data-app="dreame"] { --shortcut-dark:#afd9f2; --shortcut-light:#2b5e76; }
+:root[data-theme="light"] .home-shortcut { --shortcut-color:var(--shortcut-light,#895021); --shortcut-ink:#fffdf8; --shortcut-wash:color-mix(in srgb,var(--app-tint,#b98a60) 16%,var(--surface)); }
+.home-shortcut > header { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 12px 4px; font-size:13px; font-weight:700; }
+.home-shortcut > header > span { display:flex; align-items:center; gap:9px; min-width:0; overflow-wrap:anywhere; }
+.shortcut-app-icon {
+  display:grid; place-items:center; width:34px; height:34px; flex:none; border-radius:11px;
+  background:var(--shortcut-wash); border:1px solid var(--shortcut-border); color:var(--shortcut-color);
+}
 .home-shortcut > header div { display:flex; align-items:center; gap:4px; }
-.home-shortcut > header :is(a,button) { display:grid; place-items:center; width:36px; height:36px; padding:0; border:1px solid transparent; border-radius:10px; background:transparent; color:var(--muted); cursor:pointer; }
+.home-shortcut > header :is(a,button) { display:grid; place-items:center; width:42px; height:42px; padding:0; border:1px solid transparent; border-radius:11px; background:transparent; color:var(--muted); cursor:pointer; }
 .home-shortcut > header :is(a,button):hover { background:var(--raised); border-color:var(--edge); color:var(--text); }
 .home-shortcut > header :is(a,button):focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
 .home-shortcut > header svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
 .home-shortcut iframe { display:block; width:100%; height:310px; border:0; background:transparent; }
 .home-shortcut[data-app="aircare"] iframe { height:365px; }
 .home-shortcut[data-app="camera"] iframe { height:auto; aspect-ratio:16/10; }
-.camera-shortcut-video { position:relative; width:100%; aspect-ratio:16/10; background:#14191d; border-radius:10px; overflow:hidden; }
-.camera-shortcut-video video { display:block; width:100%; height:100%; object-fit:contain; }
-.camera-shortcut .native-shortcut-actions select { font:inherit; color:inherit; background:var(--raised); border:1px solid var(--edge); border-radius:8px; padding:4px 6px; }
 .home-shortcut[data-app="dreame"] iframe { height:190px; }
 .home-shortcut-unavailable { padding:24px 12px; min-height:90px; text-align:center; color:var(--muted); }
 /* Normal device controls remain interactive. Capture starts only on a held
@@ -250,28 +257,86 @@
 .home-shortcut-indicator { position:fixed; inset:0 auto auto 0; z-index:101; pointer-events:none; border:3px solid var(--accent); border-radius:16px; }
 @media (max-width:560px) { .home-shortcut-heading { flex-wrap:wrap; } }
 
-.home-shortcut > header > span { min-width:0; overflow-wrap:anywhere; }
 @media (max-width:635px) {
   .home-shortcut-grid[data-packed] { grid-auto-flow:row; grid-auto-rows:auto; row-gap:12px; }
   .home-shortcut-grid[data-packed] > .home-shortcut { grid-row-end:auto; }
 }
 
-/* Native shortcuts use the Hub theme and grid, not application CSS. */
-.native-shortcut { padding: 8px 14px 14px; display:grid; gap:10px; }
-.native-shortcut-heading { display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:6px; }
-.native-shortcut-heading h3 { margin:0; font-size:16px; overflow-wrap:anywhere; }
-.native-shortcut-heading span { font-size:12px; color:var(--muted); }
-.native-shortcut-heading span[data-online="true"] { color:var(--text); }
-.native-shortcut-details,.native-shortcut-actions { display:flex; flex-wrap:wrap; gap:6px; }
-.native-shortcut-details span { padding:4px 8px; border-radius:8px; background:var(--raised); font-size:13px; }
-.native-shortcut-actions button { min-height:38px; padding:6px 12px; font:inherit; font-size:13px; border:1px solid var(--edge); border-radius:10px; background:var(--raised); color:var(--text); cursor:pointer; }
-.native-shortcut-actions button[aria-pressed="true"] { border-color:var(--accent); }
-.native-shortcut-actions button:disabled { opacity:.55; cursor:default; }
-.native-shortcut-actions button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-.native-shortcut-notice { margin:0; color:var(--muted); font-size:12px; }
+/* Device readings use the app's palette and the artwork already used on Home. */
+.native-shortcut { padding:6px 14px 14px; min-width:0; display:grid; gap:11px; }
+.native-shortcut-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px 10px; }
+.native-shortcut-heading h3 { margin:0; font-size:19px; letter-spacing:-.025em; overflow-wrap:anywhere; }
+.shortcut-status {
+  display:inline-flex; align-items:center; gap:6px; padding:4px 8px; max-width:100%;
+  border:1px solid var(--edge); border-radius:999px; color:var(--muted); font-size:11px; font-weight:650; overflow-wrap:anywhere;
+}
+.shortcut-status::before { content:""; width:6px; height:6px; flex:none; border-radius:50%; background:currentColor; }
+.shortcut-status[data-online="true"] { background:var(--shortcut-wash); border-color:var(--shortcut-border); color:var(--shortcut-color); }
+.shortcut-reading {
+  display:grid; grid-template-columns:minmax(0, 1fr) minmax(76px, 43%); align-items:stretch;
+  min-height:104px; overflow:hidden; border-radius:15px; border:1px solid var(--shortcut-border);
+  background:linear-gradient(to left,var(--shortcut-wash),color-mix(in srgb,var(--shortcut-color) 24%,var(--surface)));
+}
+.shortcut-reading-copy { grid-column:1; grid-row:1; display:grid; gap:3px; align-content:center; padding:12px 13px 12px 4px; min-width:0; }
+.shortcut-reading-label { font-size:12px; color:var(--muted); font-weight:650; overflow-wrap:anywhere; }
+.shortcut-reading-value {
+  display:flex; flex-wrap:wrap; align-items:baseline; justify-self:start; gap:4px; min-width:0; color:var(--shortcut-color);
+  font-size:clamp(26px,3vw,37px); font-weight:750; line-height:1.12; letter-spacing:-.05em; font-variant-numeric:tabular-nums;
+}
+.shortcut-reading-value bdi { overflow-wrap:anywhere; }
+.shortcut-reading-unit { font-size:.43em; letter-spacing:0; color:var(--text); }
+.shortcut-illustration { grid-column:2; grid-row:1; position:relative; overflow:hidden; }
+.shortcut-illustration .app-art > div { inset-inline-start:0; }
+.shortcut-illustration .vacuum-body { max-height:72px; width:auto; height:65%; }
+.shortcut-illustration .lighting-body { width:73%; max-width:94px; }
+.native-shortcut[data-lit="false"] .shortcut-illustration { filter:saturate(.35) brightness(.8); }
+.shortcut-battery { width:72px; max-width:100%; height:8px; margin-block-start:3px; border:0; }
+.shortcut-battery::-webkit-meter-bar { background:var(--raised); border:0; }
+.shortcut-battery::-webkit-meter-optimum-value { background:var(--shortcut-color); }
+.native-shortcut-details,.native-shortcut-actions { display:flex; flex-wrap:wrap; gap:7px; }
+.native-shortcut-details span { padding:4px 8px; border:1px solid var(--edge); border-radius:8px; background:var(--surface); font-size:12px; color:var(--muted); }
+.native-shortcut :is(button,select) {
+  display:inline-flex; align-items:center; justify-content:center; gap:6px; max-width:100%;
+  min-height:42px; padding:6px 12px; border:1px solid var(--shortcut-border); border-radius:10px;
+  background:var(--control); color:var(--text); font-size:13px; font-weight:650;
+}
+.native-shortcut button svg { width:16px; height:16px; }
+.native-shortcut :is(button,select):hover:not(:disabled) { border-color:var(--shortcut-color); }
+.native-shortcut :is(button,select):focus-visible, .native-shortcut input:focus-visible { outline:2px solid var(--shortcut-color); outline-offset:2px; }
+.native-shortcut :is(button,select):disabled { opacity:.55; cursor:default; }
+.native-shortcut button:is([aria-pressed="true"],[data-tone="selected"]) { color:var(--shortcut-color); border-color:var(--shortcut-color); background:var(--shortcut-wash); }
+.native-shortcut button[data-tone="primary"] { background:var(--shortcut-color); color:var(--shortcut-ink); border-color:var(--shortcut-color); }
+.native-shortcut button[data-tone="danger"] { color:#ffb6a7; border-color:#825447; }
+:root[data-theme="light"] .native-shortcut button[data-tone="danger"] { color:#8a3225; border-color:#dbb4a9; }
+.native-shortcut button[data-action="temperature"] { min-width:44px; font-size:22px; line-height:1; color:var(--shortcut-color); }
+.shortcut-modes { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; }
+.shortcut-modes button { min-width:0; padding-inline:3px; font-size:12px; overflow-wrap:anywhere; }
+.home-shortcut:is([data-app="aircare"],[data-app="switcher"]) button[data-action="power"] { flex:1; }
+.native-shortcut-notice { margin:0; color:var(--muted); font-size:12px; line-height:1.5; }
+.shortcut-light-channel {
+  display:grid; gap:6px; min-width:0; padding:8px; border-radius:12px;
+  border:1px solid var(--shortcut-border); background:var(--shortcut-wash);
+}
+.shortcut-light-channel > .native-shortcut-actions { justify-content:space-between; align-items:center; }
+.shortcut-light-channel strong { font-size:13px; }
+.native-shortcut-range { display:flex; gap:8px; align-items:center; min-width:0; }
+.native-shortcut-range label { display:grid; gap:4px; flex:1; min-width:0; font-size:12px; }
+.native-shortcut-range input { width:100%; margin:0; accent-color:var(--shortcut-color); }
 
-.native-shortcut-range { display:flex; gap:8px; align-items:center; }
-.native-shortcut-range label { display:grid; gap:4px; flex:1; min-width:0; font-size:13px; }
-.native-shortcut-range input { width:100%; accent-color:var(--accent); }
-.native-shortcut-range button { min-height:36px; border:1px solid var(--edge); border-radius:8px; background:var(--raised); color:var(--text); padding:4px 10px; }
-.native-shortcut-range button:disabled { opacity:.55; }
+.camera-shortcut-stage {
+  position:relative; width:100%; aspect-ratio:16/10; overflow:hidden; isolation:isolate;
+  background:#171a20; border-radius:15px; border:1px solid var(--shortcut-border);
+}
+.camera-shortcut-stage .app-art { mask-image:none; }
+.camera-shortcut-stage .camera-scene { inset-inline-start:0; }
+.camera-shortcut-stage .camera-body { width:46%; max-height:46%; }
+.camera-shortcut-video { position:absolute; inset:0; }
+.camera-shortcut-video video { display:block; width:100%; height:100%; object-fit:contain; }
+.camera-shortcut-stage .camera-shortcut-play {
+  position:absolute; inset:auto 50% 12% auto; transform:translateX(50%);
+  background:#211b16ed; border-color:#e6bd8799; color:#fff4e6; border-radius:999px; padding-inline:16px;
+}
+.camera-shortcut-stage[data-playing="true"] .camera-shortcut-play { inset:auto auto 8px 8px; transform:none; }
+.camera-shortcut-stage .camera-shortcut-play:focus-visible { outline-offset:-4px; outline-color:#fff4e6; }
+.camera-shortcut-resolution { position:absolute; inset:8px auto auto 8px; padding:4px 7px; border-radius:7px; font-size:11px; color:#fff; background:#15191edb; }
+.camera-shortcut-status:empty { display:none; }

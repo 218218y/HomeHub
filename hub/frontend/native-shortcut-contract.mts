@@ -4,8 +4,10 @@ export type Target = { app: NativeApp; id: string };
 export type Action = { field: string; value: boolean | number };
 export type Control = Action & { label: string; selected?: boolean };
 export type Range = { field: string; label: string; value: number; min: number; max: number };
-export type Card = { name: string; online: boolean; busy: boolean; details: string[]; controls: Control[]; ranges?: Range[] };
+export type Reading = { label: string; value: string | number; unit?: string };
+export type Card = { name: string; online: boolean; busy: boolean; reading: Reading; details: string[]; controls: Control[]; ranges?: Range[]; lit?: boolean };
 export const nativeApp = (app: string): app is NativeApp => ['lighting', 'aircare', 'switcher', 'climate'].includes(app);
+export const lightingChannels = [['main', 'תאורה ראשית'], ['ambient', 'הילה אחורית']] as const;
 const obj = (x: unknown): x is Record<string, unknown> => x !== null && typeof x === 'object' && !Array.isArray(x);
 const text = (x: unknown): x is string => typeof x === 'string';
 const bool = (x: unknown): x is boolean => typeof x === 'boolean';
@@ -47,7 +49,7 @@ export function decodeCard(target: Target, input: unknown): Card | null {
     const controls: Control[] = [];
     const details: string[] = [];
     const ranges: Range[] = [];
-    for (const [channel, label] of [['main', 'תאורה ראשית'], ['ambient', 'הילה אחורית']]) {
+    for (const [channel, label] of lightingChannels) {
       const on = input.state[channel + '_power'];
       const brightness = input.state[channel + '_brightness'];
       if (on !== undefined && !bool(on) || brightness !== undefined && !integer(brightness, 0, 100)) return invalid();
@@ -57,7 +59,11 @@ export function decodeCard(target: Target, input: unknown): Card | null {
         ranges.push({ field: channel + '_brightness', value: Math.max(1, brightness), min: 1, max: 100, label: label + ' · עוצמה' });
       }
     }
-    return { name: input.name, online: input.online, busy: input.pending, details, controls, ranges };
+    const lit = input.state.main_power === true || input.state.ambient_power === true;
+    const brightness = input.state.main_power === true ? input.state.main_brightness : input.state.ambient_brightness;
+    const reading = lit && integer(brightness, 0, 100) ? { label: 'עוצמת תאורה', value: brightness, unit: '%' }
+      : { label: 'מצב תאורה', value: lit ? 'דולקת' : controls.length ? 'כבויה' : '—' };
+    return { name: input.name, online: input.online, busy: input.pending, reading, details, controls, ranges, lit };
   }
   const row = selected(input.devices, target.id);
   if (!row) return null;
@@ -68,7 +74,7 @@ export function decodeCard(target: Target, input: unknown): Card | null {
     const controls: Control[] = [];
     const details: string[] = [];
     if (integer(state.power, 0, 1) && row.capabilities.includes('power')) controls.push({ field:'power', value: state.power === 1 ? 0 : 1, label: state.power === 1 ? 'כיבוי' : 'הפעלה', selected: state.power === 1 });
-    if (num(state.temperature)) details.push(`טמפרטורת יעד: ${state.temperature}${state.fahrenheit ? '°F' : '°'}`);
+    const reading = { label: 'טמפרטורת יעד', value: num(state.temperature) ? state.temperature : '—', unit: state.fahrenheit ? '°F' : '°C' };
     if (integer(state.temperature, 16, 30) && !state.fahrenheit && row.capabilities.includes('temperature')) {
       if (state.temperature > 16) controls.push({field:'temperature', value:state.temperature-1, label:'הורדת טמפרטורה'});
       if (state.temperature < 30) controls.push({field:'temperature', value:state.temperature+1, label:'העלאת טמפרטורה'});
@@ -77,16 +83,18 @@ export function decodeCard(target: Target, input: unknown): Card | null {
     if (integer(state.mode, 0, 4)) details.push(['אוטומטי','קירור','ייבוש','אוורור','חימום'][state.mode]!);
     if (integer(state.fan, 0, 5)) details.push(`מפוח: ${state.fan || 'אוטומטי'}`);
     if (text(row.area) && row.area) details.push(row.area);
-    return { name: row.name, online: row.online, busy: false, details, controls };
+    return { name: row.name, online: row.online, busy: false, reading, details, controls };
   }
   if (target.app === 'switcher') {
     if (!text(row.alias) || !bool(row.online) || !bool(row.busy) || !bool(row.auth_required) || !bool(row.power) || !(row.state === null || text(row.state))) return invalid();
     const controls = row.power && !row.auth_required && (row.state === 'on' || row.state === 'off') ? [power('power', row.state === 'on')] : [];
-    const details = [row.state === 'on' ? 'פועל' : row.state === 'off' ? 'כבוי' : 'מצב לא ידוע'];
-    if (row.online && num(row.watts)) details.push(`${row.watts} W`);
+    const state = row.state === 'on' ? 'פועל' : row.state === 'off' ? 'כבוי' : 'מצב לא ידוע';
+    const watts = row.online && num(row.watts) ? row.watts : undefined;
+    const reading = watts === undefined ? { label: 'מצב המכשיר', value: state } : { label: 'צריכת חשמל', value: watts, unit: 'W' };
+    const details = watts === undefined ? [] : [state];
     if (row.online && row.state === 'on' && text(row.remaining) && row.remaining !== '00:00:00') details.push('נותרו ' + row.remaining);
     if (row.auth_required) details.push('נדרש מפתח Switcher');
-    return { name: row.alias || row.name, online: row.online, busy: row.busy, details, controls };
+    return { name: row.alias || row.name, online: row.online, busy: row.busy, reading, details, controls };
   }
   if (!text(row.availability) || !obj(row.values) || !Array.isArray(row.controls) || !row.controls.every(text)) return invalid();
   const controls: Control[] = [];
@@ -95,8 +103,9 @@ export function decodeCard(target: Target, input: unknown): Card | null {
   if (bool(v.power) && row.controls.includes('power')) controls.push(power('power', v.power));
   const mode = v.mode ?? row.lastMode;
   if (integer(mode, 0, 3) && row.controls.includes('mode')) ['אוטומטי','שינה','מועדף','דרגות'].forEach((label, value) => controls.push({ field: 'mode', value, label, selected: mode === value }));
-  const details = [['pm25','PM2.5'], ['temperature','°C'], ['humidity','% לחות'], ['filterRemaining','% מסנן']].flatMap(([key, unit]) => key && num(v[key]) ? [`${v[key]} ${unit}`] : []);
-  return { name: row.name, online: row.availability === 'online', busy: false, details, controls };
+  const reading = { label: 'חלקיקים עדינים · PM2.5', value: num(v.pm25) && v.pm25 >= 0 ? v.pm25 : '—', unit: 'µg/m³' };
+  const details = [['temperature','°C'], ['humidity','% לחות'], ['filterRemaining','% מסנן']].flatMap(([key, unit]) => key && num(v[key]) ? [`${v[key]} ${unit}`] : []);
+  return { name: row.name, online: row.availability === 'online', busy: false, reading, details, controls };
 }
 export function commandVerified(input: unknown): boolean {
   if (!obj(input)) return invalid();

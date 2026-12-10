@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Icon } from '../../shared/ui/react/Icon.tsx';
+import { AppArtwork } from './home-grid.tsx';
 import { createMsePlayer, observeLiveFrames } from '../../apps/camera/public/mse-player.js';
 import { usePolling } from '../../shared/ui/react/usePolling.ts';
 import { cameraInventoryPath, cameraMovePath, cameraQualityPath, cameraStreamPath, decodeCameraShortcut, projectCameraShortcut,
@@ -205,16 +207,22 @@ export function CameraShortcutView({ id, gateway, control, fallback }: { id: str
   }
 
   const explanation = camera?.poweredOff ? 'המצלמה כבויה' : !camera ? (current || observation.freshness === 'unavailable' ? 'המצלמה שנבחרה אינה זמינה' : 'בודק את המצלמה…')
-    : !ready ? 'השידור אינו זמין כרגע' : !current ? 'ממתין לאימות המצלמה' : status;
+    : !ready ? 'השידור אינו זמין כרגע' : !current ? 'ממתין לאימות המצלמה' : playing && status === 'בשידור חי' ? '' : status;
+  const pause = !!attempt && !blocked;
 
   return <section className="native-shortcut camera-shortcut" aria-label={camera?.name ?? 'מצלמה'}>
     {camera && <div className="native-shortcut-heading"><h3 dir="auto">{camera.name}</h3>
-      {resolution && <output aria-label="רזולוציית הווידאו המדווחת" dir="ltr">{resolution}</output>}</div>}
-    <div ref={layer} className="camera-shortcut-video" aria-label={camera?.name ?? 'וידאו מהמצלמה'} />
-    <p className="native-shortcut-notice" role="status">{explanation}</p>
+      {playing && <span className="shortcut-status" role="status" data-online="true">בשידור חי</span>}</div>}
+    <div className="camera-shortcut-stage" data-playing={playing}>
+      {!playing && <AppArtwork art="camera" />}
+      <div ref={layer} className="camera-shortcut-video" aria-label={camera?.name ?? 'וידאו מהמצלמה'} />
+      {resolution && <output className="camera-shortcut-resolution" aria-label="רזולוציית הווידאו המדווחת" dir="ltr">{resolution}</output>}
+      <button className="camera-shortcut-play" type="button"
+        disabled={!attempt && (!ready || !current || !visible)} onClick={play}><Icon name={pause ? 'pause' : 'play'} />{pause ? 'השהה' : 'נגן'}</button>
+    </div>
+    <p className="native-shortcut-notice camera-shortcut-status" role="status">{explanation}</p>
     <div className="native-shortcut-actions">
-      <button type="button" disabled={!attempt && (!ready || !current || !visible)} onClick={play}>{attempt && !blocked ? 'השהה' : 'נגן'}</button>
-      <button type="button" disabled={!playing} aria-pressed={sound} onClick={toggleSound}>{sound ? 'השתק' : 'הפעל שמע'}</button>
+      <button type="button" disabled={!playing} aria-pressed={sound} onClick={toggleSound}><Icon name={sound ? 'volume' : 'mute'} />{sound ? 'השתק' : 'הפעל שמע'}</button>
       {camera?.direct && camera.go2rtc && <select aria-label="מנוע שידור" value={selected} disabled={!!attempt}
         onChange={event => setMode(event.currentTarget.value === 'xiaomi' ? 'xiaomi' : 'go2rtc')}>
         <option value="xiaomi">Xiaomi</option><option value="go2rtc">go2rtc</option>

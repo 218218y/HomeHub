@@ -432,6 +432,19 @@ test('Saved presentation and home links are available with application scripts h
     }
     await waitForCards();
     assert.deepEqual(await keys(), initial);
+    const readings = { climate: 'טמפרטורת יעד', aircare: 'חלקיקים עדינים · PM2.5', lighting: 'עוצמת תאורה', switcher: 'צריכת חשמל' };
+    for (const app of native) {
+      const card = tile(app);
+      assert.ok(await card.locator('.shortcut-reading .app-art').isVisible(), `${app} keeps its illustration beside the device reading`);
+      assert.ok(await card.locator('.shortcut-reading-value').isVisible(), `${app} has a primary device reading`);
+      if (readings[app]) assert.ok(await card.getByText(readings[app], { exact: true }).isVisible());
+    }
+    const colors = await tiles.evaluateAll(cards => cards.map(card => getComputedStyle(card).getPropertyValue('--shortcut-color').trim()));
+    assert.equal(new Set(colors).size, selected.length);
+    assert.ok(await tile('dreame').getByRole('meter', { name: 'סוללה' }).isVisible());
+    for (const label of ['הורדת טמפרטורה', 'העלאת טמפרטורה']) {
+      assert.ok(await tile('climate').getByRole('button', { name: label }).isVisible());
+    }
     // Check the real mixed layout first. Then establish the tall-card fixture
     // dimensions that the old packing test supplied through frame messages.
     // Only content minimum heights are controlled, never the grid, tracks,
@@ -569,6 +582,18 @@ test('Saved presentation and home links are available with application scripts h
       await robot.getByText(phase, { exact: true }).waitFor();
     }
     assert.equal(await command('עצירה וביטול').count(), 0);
+    const climatePath = '/api/v1/shortcuts/climate/demo-climate';
+    const thermostat = tile('climate');
+    for (const [name, temperature] of [['העלאת טמפרטורה', 25], ['הורדת טמפרטורה', 24]]) {
+      const count = writes.length;
+      const [response] = await Promise.all([
+        page.waitForResponse(response => new URL(response.url()).pathname === climatePath && response.request().method() === 'POST'),
+        thermostat.getByRole('button', { name }).click(),
+      ]);
+      assert.equal(response.status(), 200);
+      assert.deepEqual(writes.slice(count), [{ path: climatePath, method: 'POST', body: { field: 'temperature', value: temperature } }]);
+      await thermostat.locator('.shortcut-reading-value').getByText(String(temperature), { exact: true }).waitFor();
+    }
     assert.deepEqual(await page.evaluate(() => window.shortcutResizeErrors), [], 'mobile layout and changing controls must settle without a ResizeObserver loop');
   });
 
@@ -582,6 +607,7 @@ test('Saved presentation and home links are available with application scripts h
     await installMockLiveTransport(page, '', undefined, true);
     await page.goto(components.hub.origin);
     const card = page.locator('.home-shortcut[data-app=camera]');
+    await card.locator('.camera-shortcut-stage .app-art').waitFor();
     await card.getByRole('heading', { name: 'כניסה לדוגמה', exact: true }).waitFor();
     assert.equal(await card.locator('iframe').count(), 0);
     assert.equal(await card.locator('video').count(), 0);
