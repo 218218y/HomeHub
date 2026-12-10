@@ -110,10 +110,22 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
   page.setDefaultTimeout(8000);
   const pageErrors = [];
   page.on('pageerror', error => pageErrors.push(error.message));
+  async function checkShellAssets(page, prefix) {
+    const assets = await page.locator('head :is(link[href], script[src])').evaluateAll(nodes => nodes.map(node =>
+      node.getAttribute('href') ?? node.getAttribute('src')));
+    assert.ok(assets.includes('./assets/presentation.js') && assets.includes('./assets/presentation.css'));
+    for (const asset of assets) {
+      assert.ok(asset.startsWith('./assets/'), asset);
+      const url = new URL(asset, page.url());
+      assert.equal(url.pathname, prefix + asset.slice(1));
+      const reply = await page.request.get(url.href);
+      assert.equal(reply.status(), 200, url.pathname);
+      assert.match(reply.headers()['content-type'], /^(?:text\/(?:css|javascript)|image\/svg\+xml)\b/);
+    }
+  }
   await page.goto(base, { waitUntil: 'networkidle' });
   assert.equal(await page.locator('html').getAttribute('dir'), 'rtl');
-  const icon = new URL(await page.locator('link[rel=icon]').getAttribute('href'), base);
-  assert.equal((await page.request.get(icon.href)).status(), 200);
+  await checkShellAssets(page, '');
   await page.getByText('אין מטהרים ברשימה', { exact: true }).waitFor();
   const header = page.locator('.app-header');
   const homeLink = header.getByRole('link', { name: 'דף הבית' });
@@ -452,6 +464,7 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
         assert.equal(loginStatus,200);
         const errors=[]; mounted.on('pageerror',e=>errors.push(e.message));
         await mounted.goto(settings.origin+'/apps/aircare/');
+        await checkShellAssets(mounted, '/apps/aircare');
         await mounted.getByRole('heading',{name:'מטהר ראשון',exact:true}).waitFor();
         assert.equal(await mounted.getByRole('link',{name:'דף הבית'}).getAttribute('href'),'/');
         assert.equal(await mounted.getByRole('button',{name:'הוספת מטהר'}).count(),0);

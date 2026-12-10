@@ -930,9 +930,18 @@ test('AirCare mount forwards only enrolled-device operations, scoped cookie and 
   const viewer = await access.update('set', 'viewer', 'view', 'aircare');
   const excluded = await access.update('set', 'excluded', 'control', 'camera');
   const seen = [];
+  let relativeAssets = false;
   upstream = createServer((req,res) => {
     seen.push({url:req.url,method:req.method,headers:req.headers});
-    if (req.url === '/') return res.writeHead(200, {'Content-Type':'text/html','Set-Cookie':'homehub_aircare=local_session; Path=/; HttpOnly; SameSite=Strict', 'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"}).end('<html><head></head><body><a href="/home">Home</a><script src="/assets/app.js"></script></body></html>');
+    if (req.url === '/') {
+      const body = relativeAssets
+        ? '<html><head><meta name="homehub-asset-paths" content="relative-v1"><link rel="stylesheet" href="./assets/presentation.css"></head><body><script src="./assets/app.js"></script></body></html>'
+        : '<html><head></head><body><a href="/home">Home</a><script src="/assets/app.js"></script></body></html>';
+      return res.writeHead(200, {'Content-Type':'text/html','Set-Cookie':'homehub_aircare=local_session; Path=/; HttpOnly; SameSite=Strict',
+        'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"}).end(body);
+    }
+    if (req.url === '/assets/app.js') return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end('export const ready = true;');
+    if (req.url === '/assets/presentation.css') return res.writeHead(200, { 'Content-Type': 'text/css' }).end('body { margin: 0; }');
     if (req.url.startsWith('/api/') && (req.headers.cookie !== 'homehub_aircare=local_session' || req.headers['x-aircare-client'] !== 'web')) return res.writeHead(401).end();
     if (req.url === '/api/devices?viewing=first') return res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify({devices:[{id:'aabbccdd',availability:'offline',controls:[]}]}));
     if (req.url === '/api/devices/aabbccdd/refresh') return res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify({id:'aabbccdd',availability:'online',controls:['power']}));
@@ -966,6 +975,20 @@ test('AirCare mount forwards only enrolled-device operations, scoped cookie and 
   const viewerPage=await send(mount+'/','GET',view);
   assert.match(viewerPage.body,/content="view"/);
   const vc=view+'; '+viewerPage.headers['set-cookie'][0].split(';')[0];
+  relativeAssets = true;
+  const relativePage = await send(mount + '/', 'GET', view);
+  assert.equal(relativePage.status, 200);
+  assert.match(relativePage.body, /name="homehub-gateway-role" content="view"/);
+  for (const [attribute, path, mime] of [
+    ['src', './assets/app.js', 'text/javascript'], ['href', './assets/presentation.css', 'text/css'],
+  ]) {
+    assert.ok(relativePage.body.includes(`${attribute}="${path}"`));
+    const url = new URL(path, settings.origin + mount + '/');
+    const asset = await send(url.pathname, 'GET', vc);
+    assert.equal(asset.status, 200);
+    assert.equal(asset.headers['content-type'], mime);
+  }
+  assert.equal((await send('/assets/app.js', 'GET', vc)).status, 403);
   for (const route of ['/api/devices?viewing=first','/api/devices/aabbccdd/history']) assert.equal((await send(mount+route,'GET',vc)).status,200);
   for (const route of ['/api/devices/aabbccdd/refresh','/api/devices/aabbccdd/command']) {
     assert.equal((await send(mount+route,'POST',cookie,'{}')).status,200);
