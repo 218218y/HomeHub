@@ -3,8 +3,9 @@ import { test } from 'node:test';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { commandPlan, commandVerified, decodeCard, readPath } from '../hub/frontend/native-shortcut-contract.mts';
+import { decodeDreameShortcut, decodeDreameShortcutReceipt, dreameSessionPath, dreameShortcutActions, readDreameIntent } from '../hub/frontend/dreame-shortcut-contract.mts';
 import { handleShortcut } from '../hub/shortcut-http.mjs';
-import { createFixtures } from '../scripts/dev/fixtures.mjs';
+import { createFixtures, dreameShortcutFixtureId } from '../scripts/dev/fixtures.mjs';
 import { appPolicy } from '../platform/gateway-policy.mts';
 
 const lamp = { app: 'lighting', id: 'demo-lamp' };
@@ -59,6 +60,90 @@ async function listen(t, handler) {
   return server.address().port;
 }
 const json = (res, code, value) => res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(value));
+
+const dreameId = dreameShortcutFixtureId;
+const otherDreame = '00000000-0000-4000-8000-000000000002';
+const commandId = 'b85eda5c-6f17-44de-b28c-a630ad16d890';
+const startDreame = { id: commandId, issuedAt: 1781000000000, kind: 'start' };
+const dreameSession = {
+  apiVersion: 1,
+  csrf: 'a47ef08a-be5e-4fd4-a990-741910196e16',
+  snapshot: { device: { id: dreameId, name: 'Fixture robot' }, connection: 'online', phase: 'idle', battery: 51 },
+};
+
+test('Dreame shortcut binds robot identity and limits controls to the observed phase and role', () => {
+  const selected = decodeDreameShortcut(dreameId, dreameSession);
+  assert.deepEqual(dreameShortcutActions(selected), ['start', 'dock']);
+  assert.deepEqual(dreameShortcutActions({ ...selected, phase: 'docked' }), ['start']);
+  const cleaning = { ...selected, phase: 'cleaning', workActive: true, canCancel: true };
+  assert.deepEqual(dreameShortcutActions(cleaning), ['pause', 'stop']);
+  assert.deepEqual(dreameShortcutActions({ ...cleaning, phase: 'paused' }), ['resume', 'stop']);
+  assert.deepEqual(dreameShortcutActions({ ...cleaning, connection: 'stale' }), ['stop']);
+  assert.deepEqual(dreameShortcutActions({ ...cleaning, connection: 'reconnecting' }), []);
+  assert.deepEqual(dreameShortcutActions({ ...cleaning, phase: 'stationBusy' }), []);
+  assert.equal(decodeDreameShortcut(otherDreame, dreameSession), null);
+  assert.throws(() => decodeDreameShortcut(dreameId, { ...dreameSession, apiVersion: 2 }));
+  assert.throws(() => decodeDreameShortcut(dreameId, { snapshot: { ...dreameSession.snapshot, battery: 101 } }));
+  assert.throws(() => readDreameIntent({ ...startDreame, kind: 'drive' }));
+  assert.throws(() => readDreameIntent({ ...startDreame, deviceId: otherDreame }));
+  assert.throws(() => decodeDreameShortcutReceipt(commandId, { id: otherDreame, status: 'verified' }));
+
+  const app = '/apps/dreame/api/v1/';
+  const view = { apps: ['dreame'], role: 'view' };
+  assert.ok(appPolicy(app + 'session', 'GET', view));
+  assert.ok(appPolicy(app + 'commands/' + commandId, 'GET', view));
+  assert.equal(appPolicy(app + 'commands', 'POST', view), null);
+  assert.ok(appPolicy(app + 'commands', 'POST', { ...view, role: 'control' }));
+  assert.equal(appPolicy(app + 'session', 'GET', { apps: [], role: 'control' }), null);
+});
+
+test('Dreame local shortcut scopes credentials and looks up a lost response without resending the command', async t => {
+  const cookie = 'dreame_local=b73529a8-718a-4d7e-a88a-84983e2fbe0e';
+  const received = [];
+  let phase = 'idle';
+  const upstream = await listen(t, async (req, res) => {
+    if (req.url === dreameSessionPath(dreameId) || req.url === dreameSessionPath(otherDreame)) {
+      assert.equal(req.headers.cookie, undefined);
+      assert.equal(req.headers['x-dreame-csrf'], undefined);
+      res.setHeader('Set-Cookie', ['unrelated=upstream-secret', cookie + '; Path=/; HttpOnly']);
+      return json(res, 200, { ...dreameSession, snapshot: { ...dreameSession.snapshot, phase } });
+    }
+    assert.equal(req.headers.cookie, cookie);
+    received.push(req.method + ' ' + req.url);
+    if (req.method === 'GET') return json(res, 200, { id: commandId, status: 'verified' });
+    assert.equal(req.headers['x-dreame-csrf'], dreameSession.csrf);
+    assert.equal(req.headers.origin, 'http://127.0.0.1:' + upstream);
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    assert.deepEqual(JSON.parse(Buffer.concat(chunks)), {
+      id: commandId, deviceId: dreameId, issuedAt: startDreame.issuedAt, command: { kind: 'start' },
+    });
+    phase = 'cleaning';
+    req.socket.destroy();
+  });
+  const hub = await listen(t, (req, res) => handleShortcut(req, res, new URL(req.url, origin), origin, { dreame: upstream }, json));
+  const origin = 'http://127.0.0.1:' + hub;
+  const base = origin + '/api/v1/shortcuts/dreame/';
+  const endpoint = base + dreameId;
+  const headers = { 'X-HomeHub-Client': 'shortcut', 'X-Dreame-CSRF': 'untrusted', Cookie: 'dreame_local=untrusted' };
+  const post = (url, intent) => fetch(url, {
+    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify(intent),
+  });
+  const read = await fetch(endpoint, { headers });
+  assert.equal(read.status, 200);
+  assert.equal(read.headers.getSetCookie().length, 0);
+  assert.deepEqual(await read.json(), { snapshot: decodeDreameShortcut(dreameId, dreameSession) });
+  assert.deepEqual(await (await fetch(base + otherDreame, { headers })).json(), { snapshot: null });
+  assert.equal((await post(base + otherDreame, startDreame)).status, 409);
+  assert.equal((await post(endpoint, { ...startDreame, kind: 'pause' })).status, 409);
+  assert.deepEqual(received, []);
+  assert.equal((await post(endpoint, startDreame)).status, 503);
+  const receipt = await fetch(endpoint + '/receipts/' + commandId, { headers });
+  assert.equal(receipt.status, 200);
+  assert.deepEqual(await receipt.json(), { id: commandId, status: 'verified' });
+  assert.equal((await fetch(base + otherDreame + '/receipts/' + commandId, { headers })).status, 409);
+  assert.deepEqual(received, ['POST /api/v1/commands', 'GET /api/v1/commands/' + commandId]);
+});
 
 test('local shortcut relay scopes cookies and commands, refuses redirects and never retries a write', async t => {
   let token = 'first', writes = 0, mode = 'normal', calls = 0;

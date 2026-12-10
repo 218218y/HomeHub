@@ -1,6 +1,7 @@
 // Deliberately in-memory demo data. No imports from hardware, storage or production services.
 import { randomUUID } from 'node:crypto';
 import { components } from './config.mjs';
+import { dreameIdentity, dreameShortcutActions, readDreameIntent } from '../../hub/frontend/dreame-shortcut-contract.mts';
 const now = () => Math.floor(Date.now() / 1000);
 const verified = () => ({ state: 'verified', code: 'verified', retryable: false });
 const success = () => ({ status: 'verified', result: 'verified', outcome: verified() });
@@ -11,6 +12,7 @@ const fixtureAir = (id, name, room, pm25) => ({ id, name, room, model: 'zhimi.ai
 const lamp = { main_power: true, main_brightness: 72, main_kelvin: 3500, main_night: false, ambient_power: true, ambient_brightness: 42, ambient_kelvin: 3000, ambient_rgb: 0xffae63, ambient_hue: 35, ambient_saturation: 60, ambient_mode: 2 };
 const switchDevice = { id: '000000000000000000000001', name: 'Switcher Demo', alias: 'מתג לדוגמה', room: 'סלון', model: 'Switcher', favorite: true, online: true, busy: false, auth_required: false, state: 'off', watts: 0, remaining: null, reading_age: 0, source: 'demo', tcp: true, power: true, timer: true, schedules: true, auto_shutdown: true, auto_seconds: 3600, schedule_summary: { active: 0, stale: false, next: null } };
 const climateDevice = { id: 'demo-climate', name: 'מזגן לדוגמה', area: 'סלון', favorite: true, online: true, ip: '192.0.2.30', version: 1, firmware: 'demo', last_seen: now(), capabilities: ['power','mode','temperature','fan','vertical','horizontal','sleep','display','energy'], state: { power: 1, mode: 1, temperature: 24, room: 26, fan: 2, vertical: 0, horizontal: 0, sleep: 0, display: 1, energy: 0 } };
+export const dreameShortcutFixtureId = '00000000-0000-4000-8000-000000000001';
 const ruleDefaults = { kind: 'weekly', time: '08:00', end: null, at: null, days: [0,1,2,3,4], enabled: true, paused_until: null, next: null, skipping: false };
 function collection(items, path, method, body, defaults = {}) {
   const id = path[1];
@@ -30,6 +32,10 @@ export function createFixtures(id, selected = Object.keys(components), map = com
   const cameras = ['כניסה לדוגמה','חצר לדוגמה','מחסן לדוגמה'].map((name, n) => ({ id: String(n+1).padStart(24,'0'), name, alias: '', room: '', layoutId: String(n+1).padStart(24,'0') }));
   let timer = [], preview = null;
   const switchPlans = [];
+  const dreame = { device: { id: dreameShortcutFixtureId, name: 'שואב לדוגמה' }, phase: 'idle', connection: 'online',
+    battery: 83, cleaningScope: null, workActive: false, canCancel: false };
+  const dreameCsrf = randomUUID();
+  const dreameReceipts = new Map();
   const eventSnapshot = () => id === 'lighting' ? lighting : id === 'climate' ? climate : id === 'switcher' ? switcher : null;
   function handle(method, url, body = {}) {
     const path = url.pathname.split('/').filter(Boolean);
@@ -128,7 +134,31 @@ export function createFixtures(id, selected = Object.keys(components), map = com
       if (p[0] === 'cameras' && p[2] === 'presentation' && method === 'PATCH') { const c = cameras.find(c => c.id === p[1]); if (!c) return missing(); for (const key of ['alias','room']) if (typeof body[key] === 'string') c[key] = body[key]; return reply(c); }
       return missing();
     }
-    // Dreame has its own built-in demo. Never forward its login or commands.
+    if (id === 'dreame') {
+      // The full app still has its built-in demo. These requests mutate only the
+      // in-memory robot used by the Hub fixture and never contact a bridge.
+      if (method === 'GET' && p.join('/') === 'v1/session' && url.searchParams.get('homeShortcut') === dreameShortcutFixtureId) {
+        return reply({ apiVersion: 1, snapshot: dreame, csrf: dreameCsrf });
+      }
+      if (p[0] === 'v1' && p[1] === 'commands') {
+        if (method === 'GET' && p.length === 3 && dreameIdentity(p[2])) {
+          return dreameReceipts.has(p[2]) ? reply(dreameReceipts.get(p[2])) : missing();
+        }
+        if (method === 'POST' && p.length === 2 && body?.deviceId === dreameShortcutFixtureId) {
+          try {
+            const intent = readDreameIntent({ id: body.id, issuedAt: body.issuedAt, kind: body.command?.kind });
+            if (!dreameShortcutActions(dreame).includes(intent.kind)) return reply({ detail: 'commandConflict' }, 409);
+            dreame.phase = { start: 'cleaning', pause: 'paused', resume: 'cleaning', dock: 'docked', stop: 'idle' }[intent.kind];
+            dreame.workActive = dreame.canCancel = ['cleaning', 'paused'].includes(dreame.phase);
+            dreame.cleaningScope = dreame.workActive ? 'all' : null;
+            const receipt = { id: intent.id, status: 'verified' };
+            dreameReceipts.set(intent.id, receipt);
+            if (dreameReceipts.size > 32) dreameReceipts.delete(dreameReceipts.keys().next().value);
+            return reply(receipt);
+          } catch { return reply({ detail: 'invalidCommand' }, 400); }
+        }
+      }
+    }
     return missing();
   }
   return { handle, eventSnapshot };

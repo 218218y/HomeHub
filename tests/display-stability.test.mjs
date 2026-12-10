@@ -1,3 +1,4 @@
+import { dreameShortcutFixtureId } from '../scripts/dev/fixtures.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -363,22 +364,20 @@ test('Saved presentation and home links are available with application scripts h
   await t.test('Home shortcuts pack mixed heights and persist cross-app drag and keyboard ordering', async t => {
     const page = await browser.newPage({ viewport: { width: 1100, height: 1000 }, reducedMotion: 'reduce' });
     t.after(() => page.close());
-    // Native cards must point at enrolled DEV devices, not the arbitrary IDs
-    // accepted by the two synthetic embedded documents. Keep this expectation
-    // independent of the production nativeApp predicate to catch regressions.
+    // Keep the native card expectation independent of the production predicate.
     const selected = [
       ['aircare', '386af412'], ['camera', 'camera-fixture'], ['climate', 'demo-climate'],
-      ['dreame', 'dreame-fixture'], ['switcher', '000000000000000000000001'], ['lighting', 'demo-lamp'],
+      ['dreame', dreameShortcutFixtureId], ['switcher', '000000000000000000000001'], ['lighting', 'demo-lamp'],
     ].map(([app, id]) => ({ app, port: components[app].port, id }));
     const initial = selected.map(({app, port, id}) => `${app}:${port}:${id}`);
-    const native = ['aircare', 'climate', 'switcher', 'lighting'];
-    const heights = { camera: 110, dreame: 125 };
+    const native = ['aircare', 'climate', 'dreame', 'switcher', 'lighting'];
+    const heights = { camera: 110 };
     await page.addInitScript(({ selected, initial, origin }) => {
       if (location.origin !== origin || window !== window.top) return;
       for (const {port,id} of selected) document.cookie = `homehub_shortcuts_v1_${port}=${encodeURIComponent(JSON.stringify([id]))}; Path=/; SameSite=Strict`;
       if (!localStorage.getItem('homehub.shortcut-order.v1')) localStorage.setItem('homehub.shortcut-order.v1', JSON.stringify(initial));
     }, { selected, initial, origin: components.hub.origin });
-    // Only the remaining media/robot frames need synthetic content. Native
+    // Only the remaining Camera frame needs synthetic content. Native
     // cards read and write through the real Hub relay and DEV service fixtures.
     await page.route(url => url.searchParams.has('homeShortcut'), async route => {
       const url = new URL(route.request().url());
@@ -538,6 +537,30 @@ test('Saved presentation and home links are available with application scripts h
       return cards.length === 6 && cards.every((card, index) => !index || card.getBoundingClientRect().top >= cards[index - 1].getBoundingClientRect().bottom);
     });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const dreamePath = '/api/v1/shortcuts/dreame/' + dreameShortcutFixtureId;
+    const dreameEndpoint = components.hub.origin + dreamePath;
+    const robot = tile('dreame');
+    const command = name => robot.getByRole('button', { name, exact: true });
+    const attempts = new Set();
+    for (const [name, kind, phase] of [
+      ['התחל ניקיון', 'start', 'מנקה'], ['השהה ניקיון', 'pause', 'ניקיון מושהה'],
+      ['המשך ניקיון', 'resume', 'מנקה'], ['עצירה וביטול', 'stop', 'ממתין'], ['חזרה לעמדה', 'dock', 'בעמדת העגינה'],
+    ]) {
+      const count = writes.length;
+      const [response] = await Promise.all([
+        page.waitForResponse(response => response.url() === dreameEndpoint && response.request().method() === 'POST'),
+        command(name).click(),
+      ]);
+      assert.equal(response.status(), 200);
+      assert.equal(writes.length, count + 1);
+      const { id, issuedAt } = writes[count].body;
+      assert.ok(!attempts.has(id) && Number.isSafeInteger(issuedAt));
+      attempts.add(id);
+      assert.deepEqual(writes[count], { path: dreamePath, method: 'POST', body: { id, issuedAt, kind } });
+      assert.deepEqual(await response.json(), { id, status: 'verified' });
+      await robot.getByText(phase, { exact: true }).waitFor();
+    }
+    assert.equal(await command('עצירה וביטול').count(), 0);
   });
 
   await t.test('Ordinary application links and browser history work with reduced motion', async t => {

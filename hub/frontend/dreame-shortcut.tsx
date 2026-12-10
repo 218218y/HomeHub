@@ -1,0 +1,121 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { usePolling } from '../../shared/ui/react/usePolling.ts';
+import { decodeDreameShortcut, decodeDreameShortcutReceipt, dreameCommandBody, dreameCsrf, dreameIdentity,
+  dreameSessionPath, dreameShortcutActions, type DreameIntent, type DreameKind } from './dreame-shortcut-contract.mts';
+
+const label: Record<DreameKind, string> = {
+  start: 'התחל ניקיון', pause: 'השהה ניקיון', resume: 'המשך ניקיון', dock: 'חזרה לעמדה', stop: 'עצירה וביטול',
+};
+const phaseLabel = {
+  idle: 'ממתין', docked: 'בעמדת העגינה', cleaning: 'מנקה', paused: 'ניקיון מושהה',
+  returning: 'חוזר לעמדה', error: 'תקלה בשואב', stationBusy: 'פעולת תחנה', unknown: 'מצב לא ידוע',
+};
+const scopeLabel = { all: 'כל הבית', rooms: 'ניקיון חדרים', zone: 'ניקיון אזור' };
+const unknown = 'תוצאת הפעולה אינה ידועה. בדקו את מצב השואב לפני ניסיון נוסף.';
+
+class RejectedRequest extends Error {}
+
+async function exchange(url: string, signal: AbortSignal, intent?: { body: object; csrf?: string }) {
+  const response = await fetch(url, {
+    method: intent ? 'POST' : 'GET', cache: 'no-store', redirect: 'error', signal,
+    headers: {
+      'x-homehub-client': 'shortcut',
+      ...(intent && { 'Content-Type': 'application/json' }),
+      ...(intent?.csrf && { 'x-dreame-csrf': intent.csrf }),
+    },
+    body: intent ? JSON.stringify(intent.body) : undefined,
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw response.status < 500 ? new RejectedRequest('Dreame request rejected') : new Error('Dreame unavailable');
+  }
+  const payload: unknown = await response.json();
+  signal.throwIfAborted();
+  return payload;
+}
+
+function receiptNotice(status: ReturnType<typeof decodeDreameShortcutReceipt>['status'], stop: boolean) {
+  if (status === 'verified') return 'הפעולה אומתה מול השואב.';
+  if (status === 'rejected' || status === 'notDispatched') return 'הפקודה נדחתה.';
+  if (status === 'unknown' || status === 'stopUnconfirmed' || stop && ['pending', 'preparing'].includes(status)) {
+    return stop ? 'השואב טרם אישר עצירה. בדקו את מצבו.' : unknown;
+  }
+  return 'התקבלה קבלה. ממתינים לאימות מצב השואב.';
+}
+
+export function DreameShortcut({ id, gateway, control }: { id: string; gateway: boolean; control: boolean }) {
+  const local = '/api/v1/shortcuts/dreame/' + id;
+  const commands = '/apps/dreame/api/v1/commands';
+  const [visible, setVisible] = useState(() => !document.hidden);
+  useEffect(() => {
+    const update = () => setVisible(!document.hidden);
+    document.addEventListener('visibilitychange', update);
+    return () => document.removeEventListener('visibilitychange', update);
+  }, []);
+  const [revision, refresh] = useState(0);
+  const [pending, setPending] = useState({ command: false, stop: false });
+  const [notice, setNotice] = useState('');
+  const dispatch = useRef({ command: false, stop: false, sequence: 0 });
+
+  const read = useCallback(async (signal: AbortSignal) => {
+    if (!visible || !dreameIdentity(id)) throw new Error('Dreame shortcut inactive');
+    const payload = await exchange(gateway ? '/apps/dreame' + dreameSessionPath(id) : local, signal);
+    const snapshot = decodeDreameShortcut(id, payload);
+    return { snapshot, csrf: gateway && control && snapshot ? dreameCsrf(payload) : undefined };
+  }, [id, local, gateway, control, revision, visible]);
+  const observation = usePolling(read, 4000, 9000, id);
+  const snapshot = observation.value?.snapshot;
+  const actions = snapshot ? dreameShortcutActions(snapshot) : [];
+  const current = observation.freshness === 'current';
+
+  async function run(kind: DreameKind) {
+    const stop = kind === 'stop';
+    const channel = stop ? 'stop' : 'command';
+    if (!control || !current || document.hidden || !snapshot || !actions.includes(kind) ||
+        dispatch.current.stop || (!stop && dispatch.current.command)) return;
+    if (gateway && !observation.value?.csrf) return;
+    const attempt: DreameIntent = { id: crypto.randomUUID(), issuedAt: Date.now(), kind };
+    const sequence = ++dispatch.current.sequence;
+    const show = (value: string) => { if (sequence === dispatch.current.sequence) setNotice(value); };
+    dispatch.current[channel] = true;
+    setPending(current => ({ ...current, [channel]: true }));
+    setNotice('');
+    try {
+      const reader = await exchange(gateway ? commands : local, AbortSignal.timeout(55000),
+        { body: gateway ? dreameCommandBody(id, attempt) : attempt, csrf: observation.value?.csrf });
+      show(receiptNotice(decodeDreameShortcutReceipt(attempt.id, reader).status, stop));
+    } catch (error) {
+      if (error instanceof RejectedRequest) show('הפקודה נדחתה.');
+      else {
+        const path = gateway ? commands + '/' + attempt.id : local + '/receipts/' + attempt.id;
+        const receipt = await exchange(path, AbortSignal.timeout(5000))
+          .then(payload => decodeDreameShortcutReceipt(attempt.id, payload)).catch(() => undefined);
+        show(receipt ? receiptNotice(receipt.status, stop) : stop ? 'השואב טרם אישר עצירה. בדקו את מצבו.' : unknown);
+      }
+    } finally {
+      refresh(value => value + 1);
+      setPending(current => ({ ...current, [channel]: false }));
+      dispatch.current[channel] = false;
+    }
+  }
+
+  if (!snapshot) {
+    const message = observation.freshness === 'current' ? 'השואב אינו מחובר כשואב הפעיל'
+      : ['loading', 'refreshing'].includes(observation.freshness) ? 'טוען…' : 'מצב השואב אינו זמין';
+    return <p className="home-shortcut-unavailable" role="status">{message}</p>;
+  }
+  const online = current && snapshot.connection === 'online';
+  return <section className="native-shortcut" aria-label={snapshot.device.name}>
+    <div className="native-shortcut-heading"><h3 dir="auto">{snapshot.device.name}</h3>
+      <span role="status" data-online={online}>{pending.command || pending.stop ? 'מבצע…' : observation.freshness === 'refreshing' ? 'מרענן…' : online ? 'מחובר' : 'מצב אחרון'}</span></div>
+    <div className="native-shortcut-details">
+      <span>{phaseLabel[snapshot.phase]}</span>
+      {snapshot.battery !== undefined && <span>סוללה <bdi>{snapshot.battery}%</bdi></span>}
+      {snapshot.cleaningScope && <span>{scopeLabel[snapshot.cleaningScope]}</span>}
+    </div>
+    {control ? <div className="native-shortcut-actions">{actions.map(kind => <button key={kind} type="button"
+      disabled={!visible || !current || pending.stop || kind !== 'stop' && pending.command} onClick={() => void run(kind)}>{label[kind]}</button>)}</div>
+      : <p className="native-shortcut-notice">הרשאת צפייה בלבד</p>}
+    {notice && <p className="native-shortcut-notice" role="status">{notice}</p>}
+  </section>;
+}
