@@ -18,6 +18,7 @@ import { bindLiveTalk, supportsLiveTalk, createTalkCoordinator } from './live-ta
 import { bindLiveRecording } from './live-recording.js';
 import { bindCameraReorder } from './camera-reorder.js';
 import { bindCameraLayout } from './camera-layout.js';
+import { mountLivePlayback } from './camera-shell.js';
 
 const byId = id => document.getElementById(id);
 // A mount is a transport, not a permission. Fail closed for a mounted page
@@ -343,12 +344,10 @@ function updateTile(camera) {
     : isArchived(camera) && wanted ? 'מושהה לצפייה בהקלטות'
     : groupBlocked ? engineIssue(choice) : pausedLens ? 'בחרו בעדשה זו כדי לעבור אליה' : isSuspended(camera) && wanted ? 'מושהה זמנית'
     : camera.autoplayBlocked ? 'לחצו לנגן כדי להתחיל צפייה' : camera.stalled ? 'ממתין לחידוש הווידאו…' : error || stateLabels[state];
-  if (camera.status.textContent !== status) camera.status.textContent = status;
   card.toggleAttribute('data-interrupted', Boolean(camera.autoplayBlocked || camera.stalled || camera.archivePaused));
   card.toggleAttribute('data-wanted', wanted);
   const actualEngine = player ? (camera.native ? 'xiaomi' : 'go2rtc') : choice.engine;
   card.dataset.engine = actualEngine;
-  camera.engineLabel.textContent = (actualEngine === 'xiaomi' ? 'Xiaomi' : 'go2rtc') + engineNotice(camera);
   const showPad = Boolean(camera.features?.move && usesNative(camera));
   if (camera.pad.hidden !== !showPad) {
     camera.pad.hidden = !showPad;
@@ -356,17 +355,22 @@ function updateTile(camera) {
   }
   const disabled = !canUseNativeActions(camera) || !camera.native || !live;
   for (const direction of camera.pad.querySelectorAll('button')) direction.disabled = disabled;
-  const playing = camera.catalogPending ? wanted : wanted && !camera.autoplayBlocked && !pausedLens && !groupBlocked;
-  buttons.play.disabled = off || !!power?.busy || (camera.catalogPending ? !wanted : groupBlocked);
   buttons.edit.disabled = camera.catalogPending;
   buttons.fullscreen.disabled = camera.catalogPending && !player && fullscreenId !== camera.id && focusId !== camera.id;
-  icon(buttons.play, playing ? 'pause' : 'play');
-  label(buttons.play, playing ? 'השהה' : 'נגן', name);
-  buttons.retry.hidden = camera.catalogPending || !wanted || groupBlocked || pausedLens || (!error && !(wantsNative(camera) && camera.nativeFailed));
-  label(buttons.retry, wantsNative(camera) && camera.nativeFailed ? 'נסה שוב את מנוע שיאומי' : 'נסה לנגן שוב', name);
+  const retryNative = wantsNative(camera) && camera.nativeFailed;
+  const retry = !camera.catalogPending && wanted && !groupBlocked && !pausedLens && (error || retryNative)
+    ? (retryNative ? 'נסה שוב את מנוע שיאומי' : 'נסה לנגן שוב') : undefined;
   const groupOverride = xiaomiGroups.get(camera.features?.group);
-  buttons.groupEngine.hidden = !canUseNativeActions(camera) || groupOverride !== camera.id && !(groupBlocked && camera.features?.direct);
-  buttons.groupEngine.textContent = groupOverride === camera.id ? 'חזור ל־go2rtc' : 'עבור ל־Xiaomi';
+  const groupEngine = canUseNativeActions(camera) && (groupOverride === camera.id || groupBlocked && camera.features?.direct)
+    ? (groupOverride === camera.id ? 'חזור ל־go2rtc' : 'עבור ל־Xiaomi') : undefined;
+  camera.playbackView.update({
+    name,
+    status: camera.catalogPending ? (live ? 'שידור פעיל · הקטלוג לא אומת' : 'ממתין לאימות המצלמה') : status,
+    engine: camera.catalogPending && !live ? '' : (actualEngine === 'xiaomi' ? 'Xiaomi' : 'go2rtc') + engineNotice(camera),
+    playing: camera.catalogPending ? wanted : wanted && !camera.autoplayBlocked && !pausedLens && !groupBlocked,
+    playDisabled: off || !!power?.busy || (camera.catalogPending ? !wanted : groupBlocked),
+    retry, groupEngine,
+  });
   const showTalk = canControl && canUseNativeActions(camera) && supportsLiveTalk() && camera.features?.talk === true;
   buttons.talk.hidden = !showTalk;
   buttons.talk.disabled = !(showTalk && camera.native && live);
@@ -396,10 +400,6 @@ function updateTile(camera) {
   }
   if (camera.catalogPending) {
     card.dataset.state = camera.live ? 'live' : wanted ? 'waiting' : 'idle';
-    camera.status.textContent = camera.live ? 'שידור פעיל · הקטלוג לא אומת' : 'ממתין לאימות המצלמה';
-  }
-  if (camera.catalogPending && !camera.live) {
-    camera.engineLabel.textContent = '';
   }
 }
 
@@ -1392,7 +1392,6 @@ function setPresentation(camera, { alias = '', room = '' }) {
   label(camera.buttons.edit, 'עריכת שם וחדר', camera.name);
   label(camera.buttons.previous, 'הזז לפני המצלמה הקודמת', camera.name);
   label(camera.buttons.next, 'הזז אחרי המצלמה הבאה', camera.name);
-  updateTile(camera);
 }
 
 function editPresentation(camera) {
@@ -1428,6 +1427,7 @@ byId('camera-edit-form').addEventListener('submit', async event => {
       signal: AbortSignal.timeout(5000),
     }));
     setPresentation(camera, await response.json());
+    updateTile(camera);
     renderOrder();
     if (camera === editedCamera) cameraEdit.close();
   } catch (error) {
@@ -1445,12 +1445,19 @@ function buildCard(id, name, layoutId, presentation) {
     pad: card.querySelector('.ptz-controls'),
     layer: card.querySelector('.video-layer'),
     timeline: card.querySelector('.archive-timeline-trigger'),
-    status: card.querySelector('.status-text'),
-    engineLabel: card.querySelector('.engine-label'),
     controlsLifetime: new AbortController(),
     buttons: Object.fromEntries(Array.from(card.querySelectorAll('[data-action]'), button => [button.dataset.action, button])),
   };
   card.dataset.id = id;
+  camera.playbackView = mountLivePlayback(card, {
+    toggle: () => togglePlayback(camera),
+    retry() {
+      if (camera.catalogPending) return;
+      setWanted(camera, true, true);
+      syncPresentation();
+    },
+    switchEngine: () => switchGroupEngine(camera),
+  });
   camera.quality = bindLiveQuality(card.querySelector('.tile-quality'), {
     initial: liveQualityPreference.valueFor(layoutId), signal: camera.controlsLifetime.signal,
     change(value) {
@@ -1513,47 +1520,6 @@ function buildCard(id, name, layoutId, presentation) {
     syncPresentation();
   });
   buttons.edit.addEventListener('click', () => editPresentation(camera));
-  buttons.retry.addEventListener('click', () => {
-    if (camera.catalogPending) return;
-    setWanted(camera, true, true);
-    syncPresentation();
-  });
-  buttons.groupEngine.addEventListener('click', () => {
-    if (!canUseNativeActions(camera)) return;
-    const group = camera.features.group;
-    if (xiaomiGroups.has(group)) xiaomiGroups.delete(group);
-    else {
-      xiaomiGroups.set(group, camera.id);
-      selectedLenses.set(group, camera.id);
-      setWanted(camera, true, true);
-    }
-    syncPresentation();
-  });
-  buttons.play.addEventListener('click', event => {
-    if (event.detail > 1) return;
-    if (camera.catalogPending) {
-      if (!camera.wanted) return;
-      camera.focusAutoplay = false;
-      setWanted(camera, false);
-      if (preferences.resumeSelection) savePreferences();
-      reconcile();
-      return;
-    }
-    if (camera.autoplayBlocked && camera.player) {
-      camera.autoplayBlocked = false;
-      camera.player.resume();
-      updatePlaybackTimer(camera);
-      updateTile(camera);
-      return;
-    }
-    camera.focusAutoplay = false;
-    const play = alternateLens(camera) || !camera.wanted;
-    if (camera.features?.group && usesNative(camera) && !usesShared(camera)) selectedLenses.set(camera.features.group, camera.id);
-    setWanted(camera, play, play);
-    for (const other of devices.values()) if (samePhysical(camera, other)) updateTile(other);
-    if (preferences.resumeSelection) savePreferences();
-    reconcile();
-  });
   const screen = camera.layer.parentElement;
   camera.zoom = attachZoom(screen, camera.layer, () => camera.zoomEnabled && camera.live);
   bindPlaybackActivity(screen, { signal: camera.controlsLifetime.signal });
@@ -1586,9 +1552,45 @@ function buildCard(id, name, layoutId, presentation) {
   camera.cancelMove = bindMove(camera, () => canUseNativeActions(camera));
   buttons.previous.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) - 1]));
   buttons.next.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) + 1]));
-  updateTile(camera);
   observer.observe(card);
   return camera;
+}
+
+function switchGroupEngine(camera) {
+  if (!canUseNativeActions(camera)) return;
+  const group = camera.features.group;
+  if (xiaomiGroups.has(group)) xiaomiGroups.delete(group);
+  else {
+    xiaomiGroups.set(group, camera.id);
+    selectedLenses.set(group, camera.id);
+    setWanted(camera, true, true);
+  }
+  syncPresentation();
+}
+
+function togglePlayback(camera) {
+  if (camera.catalogPending) {
+    if (!camera.wanted) return;
+    camera.focusAutoplay = false;
+    setWanted(camera, false);
+    if (preferences.resumeSelection) savePreferences();
+    reconcile();
+    return;
+  }
+  if (camera.autoplayBlocked && camera.player) {
+    camera.autoplayBlocked = false;
+    camera.player.resume();
+    updatePlaybackTimer(camera);
+    updateTile(camera);
+    return;
+  }
+  camera.focusAutoplay = false;
+  const play = alternateLens(camera) || !camera.wanted;
+  if (camera.features?.group && usesNative(camera) && !usesShared(camera)) selectedLenses.set(camera.features.group, camera.id);
+  setWanted(camera, play, play);
+  for (const other of devices.values()) if (samePhysical(camera, other)) updateTile(other);
+  if (preferences.resumeSelection) savePreferences();
+  reconcile();
 }
 
 const cameraLayout = bindCameraLayout(grid, () => {
@@ -1715,6 +1717,7 @@ function applyCatalogRows(cameras, sources, preview = false) {
     void camera.fullscreen.close(false);
     camera.review?.dispose();
     camera.controlsLifetime.abort();
+    camera.playbackView.dispose();
     camera.card.remove();
     devices.delete(id);
   }

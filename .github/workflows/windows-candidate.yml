@@ -26,6 +26,7 @@ on:
       - 'apps/dreame/rust-toolchain.toml'
       - 'apps/dreame/**/Cargo.toml'
       - 'apps/camera/build/**'
+      - 'apps/camera/device-tool/**'
       - 'apps/camera/Build-DeviceTool.ps1'
       - 'apps/*/Build.ps1'
       - 'apps/*/windows/build.ps1'
@@ -64,6 +65,10 @@ on:
       - 'apps/camera/catalog-html.mjs'
       - 'apps/camera/camera-catalog.mjs'
       - 'apps/camera/server.mjs'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
