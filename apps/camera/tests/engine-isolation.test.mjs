@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { decodeInventory } from '../public/camera-inventory.js';
 
 async function listen(server, port = 0) {
   server.listen(port, '127.0.0.1');
@@ -139,6 +140,7 @@ test('native catalog and device operations survive a stopped engine and refuse a
     return response.json();
   };
   const online = await json('/api/cameras');
+  assert.deepEqual(decodeInventory(online), online);
   const runtime = await fetch(origin + '/assets/runtime.js');
   assert.equal(runtime.status, 200);
   const brokerOrigin = 'http://127.0.0.1:' + brokerPort;
@@ -273,6 +275,7 @@ test('native catalog and device operations survive a stopped engine and refuse a
   await close(engine);
 
   const offline = await json('/api/cameras');
+  assert.deepEqual(decodeInventory(offline), offline);
   assert.equal(offline.go2rtcAvailable, false);
   assert.deepEqual(offline.cameras.map(camera => camera.id), online.cameras.map(camera => camera.id));
   assert.equal(offline.cameras[0].go2rtcAvailable, false);

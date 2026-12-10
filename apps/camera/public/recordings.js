@@ -1,4 +1,5 @@
-import { catalogNotice, checked } from './camera-http.js';
+import { catalogNotice } from './camera-http.js';
+import { createInventoryReader, initialRecordingSelection, recordingSelectionBlock } from './camera-inventory.js';
 import { archiveController } from './archive-controller.js';
 import { archiveHours, localInstants, localParts } from './archive-timeline.js';
 import { claimArchives } from './archive-presence.js';
@@ -25,13 +26,13 @@ const refresh = element('#review-refresh');
 const tiles = new Map();
 const choices = new Map();
 const claims = new Map();
-const maxCameras = 4;
 const firstFrameWaitMs = 8000;
 let instant, lastRequested, lastPresentDay, restoreAt, batch, singlePreferences, inventoryReady = false, editedTime = false;
 let requestRevision = 0, nativeRelease, refreshing = false, inventoryLoading = false;
+let pageActive = true;
+const inventoryReader = createInventoryReader(mount);
 
 const multi = () => tiles.size > 1;
-const physical = camera => camera.features.group ?? camera.id;
 const cameraName = camera => camera.alias || camera.name.replaceAll('_', ' ');
 const validInstant = at => Number.isSafeInteger(at) && at > 0 && at <= 0xffffffff;
 const requestedInstant = () => localInstants(date.value, time.value)[Number(occurrence.value)];
@@ -291,13 +292,13 @@ async function refreshCatalogues() {
 refresh.addEventListener('click', () => void refreshCatalogues());
 
 function updatePicker() {
-  const selectedGroups = new Set([...tiles.values()].map(tile => physical(tile.camera)));
+  const selected = [...tiles.values()].map(tile => tile.camera);
   element('#review-camera-count').textContent = tiles.size ? String(tiles.size) + ' נבחרו' : 'בחרו מצלמות';
   for (const [id, { camera, input, label }] of choices) {
     input.checked = tiles.has(id);
-    const alternate = !input.checked && selectedGroups.has(physical(camera));
-    input.disabled = !input.checked && (alternate || tiles.size >= maxCameras);
-    label.title = alternate ? 'אפשר לצפות בעדשה אחת מכל מצלמה פיזית' : input.disabled ? 'אפשר לבחור עד ארבע מצלמות' : '';
+    const blocked = recordingSelectionBlock(selected, camera);
+    input.disabled = !input.checked && blocked !== undefined;
+    label.title = blocked === 'physical' ? 'אפשר לצפות בעדשה אחת מכל מצלמה פיזית' : blocked === 'limit' ? 'אפשר לבחור עד ארבע מצלמות' : '';
   }
   date.disabled = time.disabled = show.disabled = !tiles.size;
   grid.dataset.multiple = String(multi());
@@ -305,6 +306,11 @@ function updatePicker() {
 }
 
 function changeSelection(camera, checked) {
+  const selected = [...tiles.values()].map(tile => tile.camera);
+  if (!pageActive || (checked ? recordingSelectionBlock(selected, camera) !== undefined : !tiles.has(camera.id))) {
+    updatePicker();
+    return;
+  }
   requestRevision++;
   const before = tiles.values().next().value;
   const wasMulti = multi();
@@ -370,6 +376,8 @@ for (const input of [date, time]) input.addEventListener('input', () => {
 occurrence.addEventListener('change', () => { editedTime = true; });
 
 window.addEventListener('pagehide', () => {
+  pageActive = false;
+  inventoryReader.cancel();
   requestRevision++;
   const first = tiles.values().next().value;
   restoreAt = Math.floor(batchTime() ?? first?.archive.instant);
@@ -381,76 +389,75 @@ window.addEventListener('pagehide', () => {
   }
 });
 window.addEventListener('pageshow', event => {
-  if (!event.persisted || !inventoryReady || !tiles.size) return;
+  pageActive = true;
+  if (!event.persisted) return;
+  if (!inventoryReady) { void load(); return; }
+  if (!tiles.size) return;
   for (const tile of tiles.values()) tile.archive.presentation.open();
   if (validInstant(restoreAt)) seekAll(restoreAt);
   else if (!multi()) void tiles.values().next().value.archive.load();
 });
 
 async function load() {
-  if (inventoryLoading || inventoryReady) return;
+  if (inventoryLoading || inventoryReady || !pageActive) return;
   inventoryLoading = true;
   paintRefresh();
+  let cancelled = false;
   try {
     message.textContent = 'טוען מצלמות…';
-    const catalog = await (await checked(fetch(mount + '/api/cameras', { signal: AbortSignal.timeout(8000) }))).json();
-    if (!catalog.inventoryAvailable) {
-      message.textContent = 'מנוע ההקלטות לא הצליח לקרוא את קטלוג המצלמות. אפשר לבדוק את מצב השירותים במסך המצלמות.';
-      return;
-    }
-    const items = catalog.cameras.filter(item => item.features?.recordings);
-    if (!items.length) { message.textContent = 'אין מצלמות זמינות עם גישה לכרטיס זיכרון.'; return; }
-    const rooms = new Map();
-    for (const camera of items) {
-      const room = camera.room || '';
-      if (!rooms.has(room)) rooms.set(room, []);
-      rooms.get(room).push(camera);
-    }
-    for (const [room, cameras] of rooms) {
-      const fieldset = document.createElement('fieldset');
-      const legend = document.createElement('legend');
-      legend.textContent = room || (rooms.size > 1 ? 'ללא חדר' : 'מצלמות זמינות');
-      fieldset.append(legend);
-      for (const camera of cameras) {
-        const label = document.createElement('label');
-        const input = document.createElement('input');
-        input.type = 'checkbox';
-        input.value = camera.id;
-        const name = document.createElement('span');
-        name.textContent = cameraName(camera);
-        name.dir = 'auto';
-        label.append(input, name);
-        fieldset.append(label);
-        choices.set(camera.id, { camera, input, label });
-        input.addEventListener('change', () => changeSelection(camera, input.checked));
+    cancelled = await inventoryReader.read(8000, catalog => {
+      if (!catalog.inventoryAvailable) {
+        message.textContent = 'מנוע ההקלטות לא הצליח לקרוא את קטלוג המצלמות. אפשר לבדוק את מצב השירותים במסך המצלמות.';
+        return;
       }
-      picker.append(fieldset);
-    }
-    const query = new URLSearchParams(location.search);
-    const groups = new Set();
-    for (const id of query.getAll('camera')) {
-      const camera = choices.get(id)?.camera;
-      if (!camera || groups.has(physical(camera)) || tiles.size >= maxCameras) continue;
-      groups.add(physical(camera));
-      addTile(camera);
-    }
-    if (!tiles.size) addTile(items[0]);
-    for (const tile of tiles.values()) {
-      tile.archive.sharedRate = multi();
-      tile.native.enable(!multi() && tile.camera.features.archiveLocalPilot === true);
-    }
-    const requested = Number(query.get('at'));
-    setInstant(validInstant(requested) ? requested : Math.floor(Date.now() / 1000));
-    updatePicker();
-    inventoryReady = true;
-    message.textContent = '';
-    if (validInstant(requested)) seekAll(requested);
-    else if (!multi()) void tiles.values().next().value.archive.load();
+      const items = catalog.cameras.filter(item => item.features?.recordings);
+      if (!items.length) { message.textContent = 'אין מצלמות זמינות עם גישה לכרטיס זיכרון.'; return; }
+      const rooms = new Map();
+      for (const camera of items) {
+        const room = camera.room || '';
+        if (!rooms.has(room)) rooms.set(room, []);
+        rooms.get(room).push(camera);
+      }
+      for (const [room, cameras] of rooms) {
+        const fieldset = document.createElement('fieldset');
+        const legend = document.createElement('legend');
+        legend.textContent = room || (rooms.size > 1 ? 'ללא חדר' : 'מצלמות זמינות');
+        fieldset.append(legend);
+        for (const camera of cameras) {
+          const label = document.createElement('label');
+          const input = document.createElement('input');
+          input.type = 'checkbox';
+          input.value = camera.id;
+          const name = document.createElement('span');
+          name.textContent = cameraName(camera);
+          name.dir = 'auto';
+          label.append(input, name);
+          fieldset.append(label);
+          choices.set(camera.id, { camera, input, label });
+          input.addEventListener('change', () => changeSelection(camera, input.checked));
+        }
+        picker.append(fieldset);
+      }
+      const query = new URLSearchParams(location.search);
+      for (const camera of initialRecordingSelection(items, query.getAll('camera'))) addTile(camera);
+      for (const tile of tiles.values()) {
+        tile.archive.sharedRate = multi();
+        tile.native.enable(!multi() && tile.camera.features.archiveLocalPilot === true);
+      }
+      const requested = Number(query.get('at'));
+      setInstant(validInstant(requested) ? requested : Math.floor(Date.now() / 1000));
+      updatePicker();
+      inventoryReady = true;
+      message.textContent = '';
+      if (validInstant(requested)) seekAll(requested);
+      else if (!multi()) void tiles.values().next().value.archive.load();
+    }) === 'cancelled';
   } catch (error) {
     message.textContent = error.message;
   } finally {
     inventoryLoading = false;
     paintRefresh();
+    if (cancelled && pageActive) void load();
   }
 }
 void load();

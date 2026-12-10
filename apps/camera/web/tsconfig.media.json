@@ -8,6 +8,8 @@
   },
   "include": [
     "../public/camera-http.js",
+    "../public/camera-inventory.js",
+    "../public/layout-preference.js",
     "../public/archive-media-lifecycle.js",
     "../public/archive-window.js",
     "../public/archive-timeline-model.js",

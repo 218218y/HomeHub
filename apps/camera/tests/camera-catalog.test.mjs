@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -49,4 +49,30 @@ test('partial and restarted catalogs retain names and layout identities without 
   const empty = await restarted.update({ streams: {}, identities: new Map(), features: new Map() });
   assert.deepEqual(empty.sources, { go2rtc: 'empty', xiaomi: 'empty' });
   assert.equal(empty.cameras.size, 0);
+});
+
+
+test('invalid cached native identities never become camera layout identities', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'homehub-camera-catalog-invalid-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const directory = pathToFileURL(folder + sep);
+  const identity = 'device-' + id('lens');
+  const row = { name: 'first', identity, layoutId: identity };
+  for (const native of [[{ ...row, identity: [identity] }], [row, { ...row, name: 'second' }], [row, { ...row, layoutId: id('second') }]]) {
+    await writeFile(new URL('camera-catalog-cache.json', directory), JSON.stringify({ engine: [{ name: 'engine' }], native }));
+    const catalog = await cameraCatalog(directory, id).cached();
+    assert.equal(catalog.sources.xiaomi, 'unavailable');
+    assert.deepEqual([...catalog.cameras.keys()], [id('engine')]);
+  }
+});
+
+test('invalid cached engine names cannot be reported as a complete stale source', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'homehub-camera-catalog-duplicate-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const directory = pathToFileURL(folder + sep);
+  await writeFile(new URL('camera-catalog-cache.json', directory), JSON.stringify({ engine: [{ name: 'engine' }, { name: 'engine' }], native: [] }));
+  const catalog = await cameraCatalog(directory, id).cached();
+  assert.equal(catalog.sources.go2rtc, 'unavailable');
+  assert.equal(catalog.sources.xiaomi, 'stale');
+  assert.equal(catalog.cameras.size, 0);
 });

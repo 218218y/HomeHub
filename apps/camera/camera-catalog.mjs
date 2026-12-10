@@ -7,10 +7,20 @@ const revisionOf = value => createHash('sha256').update(JSON.stringify(value)).d
 
 function readSnapshot(value, native) {
   if (!Array.isArray(value)) return null;
-  const filtered = value.filter(row => row && validName(row.name) &&
-    (!native || (validId.test(row.identity) && validId.test(row.layoutId) &&
-      (row.label === undefined || validName(row.label)))));
-  return filtered.length === value.length ? filtered : null;
+  const names = new Set(), layouts = new Set(), result = [];
+  for (const row of value) {
+    if (!row || typeof row !== 'object' || Array.isArray(row) || !validName(row.name) || names.has(row.name)) return null;
+    names.add(row.name);
+    if (!native) { result.push({ name: row.name }); continue; }
+    if (typeof row.identity !== 'string' || !validId.test(row.identity) ||
+        typeof row.layoutId !== 'string' || !validId.test(row.layoutId) || layouts.has(row.layoutId) ||
+        (row.label !== undefined && !validName(row.label))) return null;
+    layouts.add(row.layoutId);
+    // Cache is derived presentation data. Never carry unknown fields forward.
+    result.push({ name: row.name, identity: row.identity, layoutId: row.layoutId,
+      ...(row.label !== undefined && { label: row.label }) });
+  }
+  return result;
 }
 
 export function cameraCatalog(directory, identify) {

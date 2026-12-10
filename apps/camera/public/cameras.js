@@ -1,5 +1,5 @@
 import { createMsePlayer, observeLiveFrames } from './mse-player.js';
-import { shouldLocateAfterTransport, reserveAddressLookup, reserveCatalogConnectionRetry, nativeStablePlaybackMs, canVerifyRejectedAddress, verifiedAddressRetry, exclusiveLens, groupLocationInProgress, liveEngine, liveSound, nativeBusy, recoverNative, savedDualView, savedLiveEngine, savedStreamPolicy, suspendLive } from './live-policy.js';
+import { shouldLocateAfterTransport, reserveAddressLookup, reserveCatalogConnectionRetry, nativeStablePlaybackMs, canVerifyRejectedAddress, verifiedAddressRetry, exclusiveLens, groupLocationInProgress, liveEngine, liveSound, nativeBusy, recoverNative, suspendLive } from './live-policy.js';
 import { attachZoom } from './video-zoom.js';
 import { bindPlaybackActivity, bindLiveQuality } from './playback-controls.js';
 import { createLiveQualityPreference, bindDefaultLiveQuality, liveQualityKey } from './live-quality-preference.js';
@@ -8,10 +8,11 @@ import { localParts } from './archive-timeline.js';
 import { archiveController } from './archive-controller.js';
 import { bindFullscreen } from './archive-presentation.js';
 import { checked } from './camera-http.js';
+import { createInventoryReader, decodeInventoryPreview, inventoryChanges, orderCameraInventory } from './camera-inventory.js';
 import { claimArchive, watchArchives } from './archive-presence.js';
 import { shortcutMode, localShortcutSettings, readShortcuts, setShortcut, validShortcutId, observeShortcutSize, shortcutLimit } from './home-shortcuts.js';
 import { layoutState } from './browser-state.js';
-import { columns as columnOptions, layoutKey as storageKey, parseLayout, defaultCameraAudio } from './layout-preference.js';
+import { layoutKey as storageKey, layoutLimit, readCameraPreferences, encodeCameraPreferences } from './layout-preference.js';
 import { mount } from './runtime.js';
 import { bindLiveTalk, supportsLiveTalk, createTalkCoordinator } from './live-talk.js';
 import { bindLiveRecording } from './live-recording.js';
@@ -36,12 +37,9 @@ const stalledTimeout = 8000;
 const streamStartInterval = 160;
 const policies = new Set(['balanced', 'keep', 'economy']);
 const engines = new Set(['go2rtc', 'xiaomi']);
-const defaultPreferences = () => ({ columns: 'auto', order: [], large: new Set(), policy: 'keep', engine: 'xiaomi', volume: 100,
-  audioByDefault: true, dualView: savedDualView(), groupRooms: true, resumeSelection: false, selected: new Set(), layouts: [] });
-const layoutLimit = 6;
 const shortcut = shortcutMode();
 await layoutState;
-const preferences = readPreferences();
+const preferences = readCameraPreferences();
 let qualityStorage;
 try { qualityStorage = localStorage; } catch { /* Storage is optional. */ }
 const liveQualityPreference = createLiveQualityPreference(qualityStorage);
@@ -76,6 +74,7 @@ function receiveTalkProbe(probe) {
 let fullscreenId;
 let editing = false;
 let refreshing = false;
+const inventoryReader = createInventoryReader(mount);
 let catalogNeedsRefresh = false;
 let inventoryAvailable = false;
 let catalogRetry;
@@ -99,7 +98,7 @@ let backgroundPaused = false;
 let catalogOrder = [];
 let otherArchives = new Set();
 const archive = createArchive(byId('camera-archive'), camera => {
-  const group = camera?.features.group;
+  const group = camera?.features?.group;
   if (archiveGroup === group) return;
   archiveGroup = group;
   archiveLiveId = camera?.native && camera.live && !camera.sharedNative ? camera.id : undefined;
@@ -231,31 +230,6 @@ function engineIssue({ engine, reason, available }) {
     : 'פרטי השידור הישיר אינם זמינים כרגע.';
 }
 
-function readPreferences() {
-  try {
-    const layout = parseLayout(localStorage.getItem(storageKey));
-    return {
-      columns: columnOptions.has(layout?.columns) ? layout.columns : 'auto',
-      order: Array.isArray(layout?.order) ? layout.order.filter(id => typeof id === 'string') : [],
-      large: new Set(Array.isArray(layout?.large) ? layout.large : []),
-      policy: savedStreamPolicy(layout),
-      engine: savedLiveEngine(layout),
-      audioByDefault: defaultCameraAudio(layout),
-      dualView: savedDualView(layout),
-      groupRooms: layout?.groupRooms !== false,
-      volume: Number.isInteger(layout?.volume) && layout.volume >= 0 && layout.volume <= 100 ? layout.volume : 100,
-      resumeSelection: layout?.resumeSelection === true,
-      selected: new Set(Array.isArray(layout?.selected) ? layout.selected.filter(id => typeof id === 'string') : []),
-      layouts: Array.isArray(layout?.layouts) ? layout.layouts.filter(item =>
-        typeof item?.name === 'string' && item.name.trim().length && item.name.length <= 32 &&
-        columnOptions.has(item.columns) && Array.isArray(item.order) && Array.isArray(item.large) &&
-        item.order.every(id => typeof id === 'string') && item.large.every(id => typeof id === 'string')).slice(0, layoutLimit) : [],
-    };
-  } catch {
-    return defaultPreferences();
-  }
-}
-
 function savePreferences() {
   if (shortcut) return;
   try {
@@ -265,22 +239,8 @@ function savePreferences() {
         else preferences.selected.delete(camera.layoutId);
       }
     }
-    localStorage.setItem(storageKey, JSON.stringify({
-      columns: preferences.columns,
-      order: order.length ? order.map(id => devices.get(id).layoutId) : preferences.order,
-      large: Array.from(preferences.large),
-      policy: preferences.policy,
-      policyVersion: 1,
-      engine: preferences.engine,
-      enginePreferenceVersion: 1,
-      audioByDefault: preferences.audioByDefault,
-      dualView: preferences.dualView,
-      groupRooms: preferences.groupRooms,
-      volume: preferences.volume,
-      resumeSelection: preferences.resumeSelection,
-      selected: Array.from(preferences.selected),
-      layouts: preferences.layouts,
-    }));
+    localStorage.setItem(storageKey, encodeCameraPreferences(preferences,
+      order.length ? order.map(id => devices.get(id).layoutId) : preferences.order));
   } catch {
     // Layout remains usable when browser storage is blocked.
   }
@@ -1738,14 +1698,10 @@ function applyCatalogRows(cameras, sources, preview = false) {
   if (shortcut) cameras = cameras.filter(camera => (camera.layoutId ?? camera.id) === shortcut);
   reorder.cancel();
   const previousOrder = order.length ? order.map(id => devices.get(id).layoutId) : preferences.order;
-  const available = new Set(cameras.map(camera => camera.id));
-  const uncertain = source => sources?.[source] === 'stale' || sources?.[source] === 'unavailable';
-  for (const [id, camera] of devices) {
-    if (available.has(id)) continue;
-    if (camera.membership?.some(uncertain)) {
-      setCatalogPending(camera, true);
-      continue;
-    }
+  const changes = inventoryChanges([...devices.values()], cameras, sources);
+  for (const id of changes.pending) setCatalogPending(devices.get(id), true);
+  for (const id of changes.removed) {
+    const camera = devices.get(id);
     observer.unobserve(camera.card);
     camera.locating?.abort();
     camera.controlOpening?.abort();
@@ -1790,12 +1746,9 @@ function applyCatalogRows(cameras, sources, preview = false) {
         else cameraPower.delete(features.group);
       }
     }
-    setCatalogPending(camera, preview || Boolean(membership?.length && membership.every(uncertain)));
+    setCatalogPending(camera, preview || changes.pendingRows.has(id));
   }
-  const ids = [...available, ...[...devices.keys()].filter(id => !available.has(id))];
-  const byLayout = new Map(ids.map(id => [devices.get(id).layoutId, id]));
-  const ordered = previousOrder.map(key => byLayout.get(key) ?? key).filter(id => devices.has(id));
-  order = Array.from(new Set([...ordered, ...ids]));
+  order = orderCameraInventory([...devices.values()], previousOrder, cameras.map(row => row.id));
   renderOrder();
   renderShortcutSettings();
   byId('empty').hidden = !!order.length;
@@ -1862,41 +1815,41 @@ function reportCatalogIssue(message) {
 }
 
 async function refreshCatalog() {
-  if (refreshing) return;
+  if (refreshing || !pageActive) return;
   clearTimeout(catalogRetry);
   catalogRetry = undefined;
   refreshing = true;
   byId('refresh').disabled = true;
+  let cancelled = false;
   try {
-    const response = await fetch(mount + '/api/cameras', { signal: AbortSignal.timeout(4500) });
-    if (!response.ok) throw new Error('Catalog request failed');
-    const { cameras, presentationIssue, go2rtcAvailable, inventoryAvailable: inventoryReady, sources } = await response.json();
-    catalogReadyMs ??= Math.round(performance.now());
-    const previouslyAvailable = new Set([...devices.values()].filter(camera => engineChoice(camera).available).map(camera => camera.id));
-    inventoryAvailable = inventoryReady;
-    byId('record-source-audio-setting').hidden = !canControl || !inventoryReady ||
-      !cameras.some(camera => camera.features?.liveRecording || camera.features?.go2rtcRecording || camera.features?.archiveRecording);
-    catalogNeedsRefresh = !go2rtcAvailable || !inventoryAvailable;
-    catalogOrder = cameras.map(camera => camera.id);
-    applyCatalogRows(cameras, sources);
-    for (const group of selectedLenses.keys()) if (![...devices.values()].some(camera => camera.features?.group === group)) selectedLenses.delete(group);
-    for (const [group, id] of xiaomiGroups) if (devices.get(id)?.features?.group !== group) xiaomiGroups.delete(group);
-    if (order.length && !catalogNeedsRefresh) savePreferences();
-    for (const camera of devices.values()) {
-      if (!previouslyAvailable.has(camera.id) && engineChoice(camera).available && camera.retryTimer) {
-        clearTimeout(camera.retryTimer);
-        camera.retryTimer = undefined;
+    cancelled = await inventoryReader.read(4500, ({ cameras, presentationIssue, go2rtcAvailable, inventoryAvailable: inventoryReady, sources }) => {
+      catalogReadyMs ??= Math.round(performance.now());
+      const previouslyAvailable = new Set([...devices.values()].filter(camera => engineChoice(camera).available).map(camera => camera.id));
+      inventoryAvailable = inventoryReady;
+      byId('record-source-audio-setting').hidden = !canControl || !inventoryReady ||
+        !cameras.some(camera => camera.features?.liveRecording || camera.features?.go2rtcRecording || camera.features?.archiveRecording);
+      catalogNeedsRefresh = !go2rtcAvailable || !inventoryAvailable;
+      catalogOrder = cameras.map(camera => camera.id);
+      applyCatalogRows(cameras, sources);
+      for (const group of selectedLenses.keys()) if (![...devices.values()].some(camera => camera.features?.group === group)) selectedLenses.delete(group);
+      for (const [group, id] of xiaomiGroups) if (devices.get(id)?.features?.group !== group) xiaomiGroups.delete(group);
+      if (order.length && !catalogNeedsRefresh) savePreferences();
+      for (const camera of devices.values()) {
+        if (!previouslyAvailable.has(camera.id) && engineChoice(camera).available && camera.retryTimer) {
+          clearTimeout(camera.retryTimer);
+          camera.retryTimer = undefined;
+        }
       }
-    }
-    syncCardReviewFullscreen();
-    syncPresentation();
-    reportCatalogIssue(presentationIssue === 'presentationInvalid' ? 'חלק מהגדרות שמות המצלמות והחדרים פגומות. הקובץ המקורי נשמר.'
-      : presentationIssue === 'presentationUnreadable' ? 'קובץ שמות המצלמות והחדרים אינו נגיש.'
-        : !go2rtcAvailable ? 'go2rtc אינו זמין כרגע.' : !inventoryAvailable ? 'פרטי חיבור Xiaomi אינם זמינים כרגע.' : '');
-    if (focusId && !devices.has(focusId)) setFocus(undefined);
-    byId('empty').hidden = !!order.length;
-    byId('empty-title').textContent = catalogNeedsRefresh ? 'רשימת המצלמות אינה זמינה במלואה' : 'אין ערוצים מוגדרים';
-    byId('empty-detail').textContent = catalogNeedsRefresh ? 'נסו לרענן את הרשימה לאחר שהשירותים יהיו זמינים.' : 'לאחר הגדרת מצלמות, רעננו את הרשימה.';
+      syncCardReviewFullscreen();
+      syncPresentation();
+      reportCatalogIssue(presentationIssue === 'presentationInvalid' ? 'חלק מהגדרות שמות המצלמות והחדרים פגומות. הקובץ המקורי נשמר.'
+        : presentationIssue === 'presentationUnreadable' ? 'קובץ שמות המצלמות והחדרים אינו נגיש.'
+          : !go2rtcAvailable ? 'go2rtc אינו זמין כרגע.' : !inventoryAvailable ? 'פרטי חיבור Xiaomi אינם זמינים כרגע.' : '');
+      if (focusId && !devices.has(focusId)) setFocus(undefined);
+      byId('empty').hidden = !!order.length;
+      byId('empty-title').textContent = catalogNeedsRefresh ? 'רשימת המצלמות אינה זמינה במלואה' : 'אין ערוצים מוגדרים';
+      byId('empty-detail').textContent = catalogNeedsRefresh ? 'נסו לרענן את הרשימה לאחר שהשירותים יהיו זמינים.' : 'לאחר הגדרת מצלמות, רעננו את הרשימה.';
+    }) === 'cancelled';
   } catch {
     catalogNeedsRefresh = true;
     inventoryAvailable = false;
@@ -1910,7 +1863,7 @@ async function refreshCatalog() {
   } finally {
     byId('try-again').hidden = false;
     refreshing = false;
-    if (pageActive && !document.hidden) catalogRetry = setTimeout(refreshCatalog, catalogNeedsRefresh ? 15000 : 45000);
+    if (pageActive && !document.hidden) catalogRetry = setTimeout(refreshCatalog, cancelled ? 0 : catalogNeedsRefresh ? 15000 : 45000);
     reconcile();
     scheduleCatalogueRefresh(4000);
   }
@@ -2304,7 +2257,7 @@ byId('reset-layout').addEventListener('click', () => {
   preferences.columns = byId('columns').value = grid.dataset.columns = 'auto';
   preferences.large.clear();
   preferences.groupRooms = groupRooms.checked = true;
-  order = catalogOrder.filter(id => devices.has(id));
+  order = orderCameraInventory([...devices.values()], [], catalogOrder);
   renderOrder();
   for (const camera of devices.values()) updateTile(camera);
   cameraLayout.update();
@@ -2325,9 +2278,7 @@ layoutSelect.addEventListener('change', () => {
   const layout = preferences.layouts.find(item => item.name === layoutSelect.value);
   deleteLayout.disabled = !layout;
   if (!layout) return;
-  const byLayout = new Map([...devices.values()].map(camera => [camera.layoutId, camera.id]));
-  const sorted = layout.order.map(id => byLayout.get(id) ?? id).filter(id => devices.has(id));
-  order = [...new Set([...sorted, ...catalogOrder])];
+  order = orderCameraInventory([...devices.values()], layout.order, catalogOrder);
   preferences.columns = grid.dataset.columns = byId('columns').value = layout.columns;
   preferences.large = new Set(layout.large);
   preferences.groupRooms = groupRooms.checked = layout.groupRooms !== false;
@@ -2532,6 +2483,7 @@ document.addEventListener('keydown', event => {
 });
 window.addEventListener('pagehide', () => {
   pageActive = false;
+  inventoryReader.cancel();
   if (byId('camera-power-confirm').open) byId('camera-power-confirm').close('cancel');
   catalogueWarmup?.controller.abort();
   clearCatalogueWakeup();
@@ -2568,7 +2520,7 @@ window.addEventListener('pageshow', event => {
 });
 if (grid.dataset.cachedCatalog) {
   try {
-    const { cameras } = JSON.parse(grid.dataset.cachedCatalog);
+    const cameras = decodeInventoryPreview(JSON.parse(grid.dataset.cachedCatalog));
     applyCatalogRows(cameras, undefined, true);
   } catch { /* The current catalogue remains authoritative. */ }
   delete grid.dataset.cachedCatalog;

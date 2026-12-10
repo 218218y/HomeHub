@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { defaultCameraAudio, savedCameraAudio, validLayout } from '../public/layout-preference.js';
+import { defaultCameraAudio, savedCameraAudio, validLayout, decodeCameraPreferences, encodeCameraPreferences, readCameraPreferences } from '../public/layout-preference.js';
 import { liveSound } from '../public/live-policy.js';
 
 test('audio defaults on for old and missing layouts; only explicit false disables it', () => {
@@ -47,4 +47,41 @@ test('saved preference survives reload and missing or malformed storage defaults
     if (original) Object.defineProperty(globalThis, 'localStorage', original);
     else delete globalThis.localStorage;
   }
+});
+
+
+test('malformed saved-layout arrays do not prevent migration of camera preferences', () => {
+  assert.equal(validLayout(JSON.stringify({ layouts: [null, { name: 'broken' }] })), false);
+  assert.equal(validLayout(JSON.stringify({ layouts: [] })), true);
+  assert.equal(validLayout(JSON.stringify({ layouts: [null], audioByDefault: false })), true);
+});
+
+test('camera preferences normalize one typed model and preserve versioned choices and saved layouts', () => {
+  const layout = { name: 'תצוגה קודמת', columns: '3', order: ['a','b','a'], large: ['a','a'] };
+  const raw = JSON.stringify({ columns: '2', order: ['a','a',null,'b'], large: [42,'a'], selected: ['b','b'],
+    volume: 45, audioByDefault: false, dualView: false, groupRooms: false, resumeSelection: true,
+    policy: 'balanced', engine: 'go2rtc', layouts: [null, layout, { ...layout, order: ['b'] }] });
+  const prefs = decodeCameraPreferences(raw);
+  assert.equal(prefs.policy, 'keep');
+  assert.equal(prefs.engine, 'xiaomi');
+  assert.deepEqual(prefs.order, ['a','b']);
+  assert.deepEqual([...prefs.large], ['a']);
+  assert.deepEqual([...prefs.selected], ['b']);
+  assert.equal(prefs.volume, 45);
+  assert.equal(prefs.audioByDefault, false);
+  assert.deepEqual(prefs.layouts, [{ ...layout, order: ['a','b'], large: ['a'], groupRooms: true }]);
+  prefs.policy = 'balanced'; prefs.engine = 'go2rtc';
+  const stored = encodeCameraPreferences(prefs, ['b','a','b']);
+  assert.deepEqual(decodeCameraPreferences(stored), { ...prefs, order: ['b','a'] });
+  assert.equal(JSON.parse(stored).policyVersion, 1);
+  assert.equal(JSON.parse(stored).enginePreferenceVersion, 1);
+  assert.equal(decodeCameraPreferences('{"volume":999,"columns":"9"}').volume, 100);
+  assert.equal(decodeCameraPreferences('{"volume":999,"columns":"9"}').columns, 'auto');
+  assert.deepEqual(readCameraPreferences({ getItem() { throw Error('blocked'); } }), decodeCameraPreferences(null));
+});
+
+test('camera preferences never serialize a record larger than the supported reader limit', () => {
+  const prefs = decodeCameraPreferences(null);
+  assert.throws(() => encodeCameraPreferences(prefs, ['a'.repeat(65536)]), RangeError);
+  assert.equal(decodeCameraPreferences(encodeCameraPreferences(prefs, ['a'])).order[0], 'a');
 });
