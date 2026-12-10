@@ -254,7 +254,6 @@ export function LiveWorkspace() {
         <div className="tile-corners tile-controls" role="group" aria-label="גודל תצוגה">
           <button type="button" className="tile-button action-fullscreen" data-action="fullscreen"><svg aria-hidden="true"><use href="/assets/icons.svg#expand-diagonal" /></svg></button>
           <button type="button" className="tile-button action-size" data-action="size"><svg aria-hidden="true"><use href="/assets/icons.svg#widen" /></svg></button>
-          <button type="button" className="tile-button action-power" data-action="power" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#power" /></svg></button>
         </div>
         <div className="order-actions" role="group" aria-label="סידור מצלמה">
           <button type="button" className="tile-button" data-action="previous"><svg aria-hidden="true"><use href="/assets/icons.svg#up" /></svg></button>
@@ -263,7 +262,6 @@ export function LiveWorkspace() {
         <div className="tile-stack tile-controls" role="group" aria-label="הקלטות ושמע">
           <button type="button" className="tile-button action-record" data-action="record" aria-label="הקלט שידור חי" aria-pressed="false" hidden><span className="record-glyph" aria-hidden="true" /></button>
           <button type="button" className="tile-button action-talk" data-action="talk" aria-label="פתח דיבור דו־צדדי" aria-pressed="false" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#microphone" /></svg></button>
-          <button type="button" className="tile-button action-sound" data-action="sound"><svg aria-hidden="true"><use href="/assets/icons.svg#mute" /></svg></button>
         </div>
         <div className="live-recording" hidden>
           <span className="live-recording-status" role="status" />

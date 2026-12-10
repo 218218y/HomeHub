@@ -318,10 +318,9 @@ function updateTile(camera) {
   const power = cameraPower.get(camera.features?.group);
   const off = power?.on === false || (!power && camera.features?.poweredOff === true);
   const powerPending = power?.on === null || (!power && camera.features?.powerPending);
-  buttons.power.hidden = Boolean(!canControl || !canUseNativeActions(camera) || !camera.features?.power);
-  buttons.power.disabled = Boolean(power?.busy);
-  buttons.power.toggleAttribute('data-off', off);
-  label(buttons.power, power?.busy ? 'בודק מצב הפעלה…' : off ? 'הפעל מצלמה' : powerPending ? 'בדוק מצב הפעלה' : 'מצב הפעלת מצלמה', name);
+  const powerLabel = canControl && canUseNativeActions(camera) && camera.features?.power
+    ? (power?.busy ? 'בודק מצב הפעלה…' : off ? 'הפעל מצלמה' : powerPending ? 'בדוק מצב הפעלה' : 'מצב הפעלת מצלמה')
+    : undefined;
   const choice = engineChoice(camera);
   const pausedLens = alternateLens(camera);
   const groupBlocked = choice.reason === 'groupGo2rtc';
@@ -363,6 +362,11 @@ function updateTile(camera) {
   const groupOverride = xiaomiGroups.get(camera.features?.group);
   const groupEngine = canUseNativeActions(camera) && (groupOverride === camera.id || groupBlocked && camera.features?.direct)
     ? (groupOverride === camera.id ? 'חזור ל־go2rtc' : 'עבור ל־Xiaomi') : undefined;
+  const showTalk = canControl && canUseNativeActions(camera) && supportsLiveTalk() && camera.features?.talk === true;
+  buttons.talk.hidden = !showTalk;
+  buttons.talk.disabled = !(showTalk && camera.native && live);
+  if (buttons.talk.disabled) camera.talk.stop();
+  const hasSound = liveSound(camera, talkSoundId);
   camera.playbackView.update({
     name,
     status: camera.catalogPending ? (live ? 'שידור פעיל · הקטלוג לא אומת' : 'ממתין לאימות המצלמה') : status,
@@ -370,18 +374,10 @@ function updateTile(camera) {
     playing: camera.catalogPending ? wanted : wanted && !camera.autoplayBlocked && !pausedLens && !groupBlocked,
     playDisabled: off || !!power?.busy || (camera.catalogPending ? !wanted : groupBlocked),
     retry, groupEngine,
+    sound: !live ? undefined : hasSound ? 'on' : camera.audioBlocked ? 'blocked' : 'off',
+    soundDisabled: (camera.catalogPending ? !hasSound : !live) || talkSoundId !== undefined,
+    powerLabel, powerBusy: Boolean(power?.busy), poweredOff: off,
   });
-  const showTalk = canControl && canUseNativeActions(camera) && supportsLiveTalk() && camera.features?.talk === true;
-  buttons.talk.hidden = !showTalk;
-  buttons.talk.disabled = !(showTalk && camera.native && live);
-  if (buttons.talk.disabled) camera.talk.stop();
-  const hasSound = liveSound(camera, talkSoundId);
-  icon(buttons.sound, hasSound ? 'volume' : 'mute');
-  label(buttons.sound, hasSound ? 'השתק' : 'הפעל שמע', name);
-  if (camera.audioBlocked && !hasSound) buttons.sound.title = 'הדפדפן חסם שמע אוטומטי — לחצו להפעלה';
-  buttons.sound.disabled = (camera.catalogPending ? !hasSound : !live) || talkSoundId !== undefined;
-  buttons.sound.hidden = !live;
-  buttons.sound.setAttribute('aria-pressed', String(hasSound));
   label(buttons.size, preferences.large.has(camera.layoutId) ? 'הקטן חלון' : 'הגדל חלון', name);
   icon(buttons.size, preferences.large.has(camera.layoutId) ? 'narrow' : 'widen');
   buttons.size.setAttribute('aria-pressed', String(preferences.large.has(camera.layoutId)));
@@ -1457,6 +1453,14 @@ function buildCard(id, name, layoutId, presentation) {
       syncPresentation();
     },
     switchEngine: () => switchGroupEngine(camera),
+    togglePower: () => void toggleCameraPower(camera),
+    toggleSound() {
+      if (talkSoundId !== undefined || (camera.catalogPending && !liveSound(camera, talkSoundId))) return;
+      camera.soundEnabled = !liveSound(camera, talkSoundId);
+      camera.audioBlocked = false;
+      updateTile(camera);
+      if (camera.soundEnabled) camera.player?.resume();
+    },
   });
   camera.quality = bindLiveQuality(card.querySelector('.tile-quality'), {
     initial: liveQualityPreference.valueFor(layoutId), signal: camera.controlsLifetime.signal,
@@ -1528,13 +1532,6 @@ function buildCard(id, name, layoutId, presentation) {
     event.preventDefault();
     void toggleFullscreen(camera);
   });
-  buttons.sound.addEventListener('click', () => {
-    if (talkSoundId !== undefined || (camera.catalogPending && !liveSound(camera, talkSoundId))) return;
-    camera.soundEnabled = !liveSound(camera, talkSoundId);
-    camera.audioBlocked = false;
-    updateTile(camera);
-    if (camera.soundEnabled) camera.player?.resume();
-  });
   buttons.size.addEventListener('click', () => {
     reorder.cancel();
     if (preferences.large.has(camera.layoutId)) preferences.large.delete(camera.layoutId);
@@ -1548,7 +1545,6 @@ function buildCard(id, name, layoutId, presentation) {
     void requestFocus(id);
   });
   buttons.fullscreen.addEventListener('click', () => void toggleFullscreen(camera));
-  buttons.power.addEventListener('click', () => void toggleCameraPower(camera));
   camera.cancelMove = bindMove(camera, () => canUseNativeActions(camera));
   buttons.previous.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) - 1]));
   buttons.next.addEventListener('click', () => moveCamera(id, order[order.indexOf(id) + 1]));

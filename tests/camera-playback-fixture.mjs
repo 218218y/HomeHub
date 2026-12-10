@@ -300,9 +300,11 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   assert.equal(await playingSound.evaluate(video => video.muted), false);
   await clickCameraControl(tile, 'sound');
   assert.equal(await steady.evaluate(video => video.muted), true);
+  await tile.locator('[data-action=sound][aria-pressed="false"]').waitFor();
   assert.equal(await playingSound.evaluate(video => video.muted), false);
   await clickCameraControl(tile, 'sound');
   assert.equal(await steady.evaluate(video => video.muted), false);
+  await tile.locator('[data-action=sound][aria-pressed="true"]').waitFor();
   await page.locator('.view-settings > summary').click();
   const audioDefault = page.locator('#audio-by-default');
   assert.equal(await audioDefault.isChecked(), true);
