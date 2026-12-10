@@ -532,6 +532,41 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       assert.equal(await shortcut.locator('.native-shortcut-actions').count(), 0);
       await page.evaluate(() => { localStorage.removeItem('homehub.gateway.shortcuts.v1.climate'); window.dispatchEvent(new Event('homehub:shortcuts-changed')); });
       await shortcut.waitFor({state:'detached'});
+      if (!optional.includes('camera')) {
+        const cameraId = '1'.repeat(24);
+        const catalog = url => url.href === settings.origin + '/apps/camera/api/cameras?homeShortcut=' + cameraId;
+        await page.route(catalog, route => route.fulfill({ json: { inventoryAvailable: true, cameras: [
+          { id: cameraId, layoutId: cameraId, name: 'Mounted camera fixture', features: { direct: true, move: true, liveQuality: true } },
+        ] } }));
+        // Observe the browser opening WSS through the packaged portal without contacting a camera.
+        const opened = Promise.withResolvers();
+        await page.routeWebSocket('**/apps/camera/stream?*', socket => opened.resolve(new URL(socket.url())));
+        await page.evaluate(id => {
+          localStorage.setItem('homehub.gateway.shortcuts.v1.camera', encodeURIComponent(JSON.stringify([id])));
+          window.dispatchEvent(new Event('homehub:shortcuts-changed'));
+        }, cameraId);
+        const camera = page.locator('#home-shortcuts .home-shortcut[data-app="camera"]');
+        await camera.getByRole('heading', { name: 'Mounted camera fixture' }).waitFor();
+        assert.equal(await camera.locator('iframe').count(), 0);
+        assert.equal(await camera.getByRole('group', { name: 'כיוון המצלמה' }).count(), 0);
+        assert.equal(await camera.getByRole('combobox', { name: 'איכות וידאו' }).count(), 0);
+        await camera.getByRole('button', { name: 'נגן', exact: true }).click();
+        const stream = await Promise.race([opened.promise, new Promise((_, reject) => {
+          const deadline = setTimeout(() => reject(new Error('Mounted Camera shortcut did not initiate WSS')), 8000);
+          opened.promise.then(() => clearTimeout(deadline));
+        })]);
+        assert.equal(stream.protocol, 'wss:');
+        assert.equal(stream.searchParams.get('id'), cameraId);
+        assert.equal(stream.searchParams.get('engine'), 'xiaomi');
+        await camera.getByRole('button', { name: 'השהה', exact: true }).click();
+        await camera.locator('video').waitFor({ state: 'detached' });
+        await page.unroute(catalog);
+        await page.evaluate(() => {
+          localStorage.removeItem('homehub.gateway.shortcuts.v1.camera');
+          window.dispatchEvent(new Event('homehub:shortcuts-changed'));
+        });
+        await camera.waitFor({ state: 'detached' });
+      }
       const authorizedGeometry = await recordDisplay(page, 'portal-view', 'header');
       assert.deepEqual(authorizedGeometry.rect, loginGeometry.rect);
       assert.deepEqual(await page.locator('#apps a').evaluateAll(links => links.map(link => link.getAttribute('href'))),

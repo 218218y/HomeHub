@@ -8,7 +8,7 @@ import { localParts } from './archive-timeline.js';
 import { archiveController } from './archive-controller.js';
 import { bindFullscreen } from './archive-presentation.js';
 import { checked } from './camera-http.js';
-import { createInventoryReader, decodeInventoryPreview, inventoryChanges, orderCameraInventory } from './camera-inventory.js';
+import { cameraLayoutId, createInventoryReader, decodeInventoryPreview, inventoryChanges, orderCameraInventory } from './camera-inventory.js';
 import { claimArchive, watchArchives } from './archive-presence.js';
 import { shortcutMode, localShortcutSettings, readShortcuts, setShortcut, validShortcutId, observeShortcutSize, shortcutLimit } from './home-shortcuts.js';
 import { layoutState } from './browser-state.js';
@@ -75,7 +75,7 @@ function receiveTalkProbe(probe) {
 let fullscreenId;
 let editing = false;
 let refreshing = false;
-const inventoryReader = createInventoryReader(mount);
+const inventoryReader = createInventoryReader(mount, undefined, cameraLayoutId(shortcut) ? shortcut : undefined);
 let catalogNeedsRefresh = false;
 let inventoryAvailable = false;
 let catalogRetry;

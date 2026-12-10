@@ -65,9 +65,8 @@ test('DEV uses the presentation transform only for marker-based source templates
     const template = readFileSync(new URL('../' + file, import.meta.url), 'utf8');
     const transformed = plugins[0].transformIndexHtml.handler(template);
     assert.doesNotMatch(transformed, /<!-- homehub-presentation -->/);
-    const assets = ['aircare', 'dreame', 'switcher'].includes(id) ? './assets/' : '/assets/';
     for (const [attribute, file] of [['src', 'presentation.js'], ['href', 'presentation.css']]) {
-      assert.equal(transformed.split(`${attribute}="${assets}${file}`).length - 1, 1, id);
+      assert.equal(transformed.split(`${attribute}="./assets/${file}`).length - 1, 1, id);
     }
     assert.throws(() => plugins[0].transformIndexHtml.handler('<html/>'), /exactly one/);
     if (id === 'dreame') assert.match(transformed, /presentation\.js\?v=[a-f0-9]{24}/);

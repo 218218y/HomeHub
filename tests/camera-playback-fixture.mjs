@@ -6,8 +6,9 @@ export async function clickCameraControl(card, name) {
   await card.locator(`[data-action="${name}"]`).click();
 }
 
-export async function installMockLiveTransport(page, mount = '', recordingSource) {
-  await page.route(url => url.pathname === `${mount}/assets/mse-player.js` && !url.search, route => route.fulfill({
+export async function installMockLiveTransport(page, mount = '', recordingSource, sourceModule = false) {
+  await page.route(url => !url.search && (sourceModule ? url.pathname.endsWith('/apps/camera/public/mse-player.js')
+    : url.pathname === `${mount}/assets/mse-player.js`), route => route.fulfill({
     contentType: 'text/javascript', body: `
       export { observeLiveFrames } from './mse-player.js?real=1';
       export function createMsePlayer(Source, layer, path, visible, failed, direct, initialSound = false) {

@@ -16,6 +16,7 @@ import { liveNetworkCheck } from './live-network.mjs';
 import { cameraPresentation, presentationInput, saveCameraPresentation } from './camera-presentation.mjs';
 import { managedShutdown, preflight } from './managed-http.mjs';
 import { cameraPublicAssets } from './camera-public-assets.mjs';
+import { cameraLayoutId } from './public/camera-inventory.js';
 
 const host = '127.0.0.1';
 const defaultCameraPort = 38737;
@@ -289,12 +290,20 @@ const server = createServer(async (req, res) => {
       return;
     }
     if (path === '/api/cameras') {
+      const [shortcut, ...duplicates] = url.searchParams.getAll('homeShortcut');
+      if (duplicates.length || (shortcut !== undefined && !cameraLayoutId(shortcut))) {
+        return send(res, 400, 'application/json', '{"error":"invalidShortcut"}');
+      }
       const [{ cameras, go2rtcAvailable, inventoryAvailable, revision, sources }, { labels, issue }] =
-        await Promise.all([getCatalog(true), cameraPresentation()]);
+        await Promise.all([getCatalog(shortcut === undefined), cameraPresentation()]);
+      const rows = [];
+      for (const [id, { name, label, layoutId, stream, features, engineConfigured, membership }] of cameras) {
+        if (shortcut && (layoutId ?? id) !== shortcut) continue;
+        rows.push({ id, name: label || name, layoutId, go2rtcAvailable: Boolean(stream),
+          go2rtcConfigured: engineConfigured, membership, features, ...labels.get(layoutId) });
+      }
       return send(res, 200, 'application/json', JSON.stringify({
-        cameras: Array.from(cameras, ([id, { name, label, layoutId, stream, features, engineConfigured, membership }]) =>
-          ({ id, name: label || name, layoutId, go2rtcAvailable: Boolean(stream), go2rtcConfigured: engineConfigured,
-            membership, features, ...labels.get(layoutId) })),
+        cameras: rows,
         go2rtcAvailable, inventoryAvailable, revision, sources,
         presentationIssue: issue,
       }));
@@ -326,7 +335,7 @@ const server = createServer(async (req, res) => {
       const ids = url.searchParams.getAll('homeShortcut');
       const shortcut = req.headers['sec-fetch-dest'] === 'iframe' && req.headers['sec-fetch-site'] === 'same-site' &&
         ids.length === 1 && /^[A-Za-z0-9_:-]{1,96}$/.test(ids[0]);
-      return send(res, 200, type, catalogShell(content.toString('utf8'), cached, labels), shortcut ? {
+      return send(res, 200, type, catalogShell(content.toString('utf8'), cached, labels, shortcut ? ids[0] : undefined), shortcut ? {
         'Content-Security-Policy': securityHeaders['Content-Security-Policy'].replace("frame-ancestors 'none'", 'frame-ancestors ' + home),
       } : {});
     }
