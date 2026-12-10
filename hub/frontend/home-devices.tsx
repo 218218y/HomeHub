@@ -45,14 +45,26 @@ function ShortcutTile({ item, label, children }: { item: Entry; label: string; c
   useLayoutEffect(() => {
     const tile = ref.current;
     if (!tile) return;
+    let frame: number | undefined;
     const measure = () => {
       const value = String(shortcutRows(tile.getBoundingClientRect().height));
       if (tile.style.getPropertyValue('--shortcut-rows') !== value) tile.style.setProperty('--shortcut-rows', value);
     };
     measure();
-    const observer = new ResizeObserver(measure);
+    // Changing a span can resize another tile in this grid. Commit after
+    // observer delivery so those changes belong to the next layout pass.
+    const observer = new ResizeObserver(() => {
+      if (frame !== undefined) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        measure();
+      });
+    });
     observer.observe(tile);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
   }, []);
   return <article ref={ref} className="home-shortcut" data-app={item.app} data-id={shortcutKey(item)} aria-label={'קיצור · ' + label}>{children}</article>;
 }

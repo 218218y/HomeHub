@@ -364,6 +364,12 @@ test('Saved presentation and home links are available with application scripts h
   await t.test('Home shortcuts pack mixed heights and persist cross-app drag and keyboard ordering', async t => {
     const page = await browser.newPage({ viewport: { width: 1100, height: 1000 }, reducedMotion: 'reduce' });
     t.after(() => page.close());
+    await page.addInitScript(() => {
+      window.shortcutResizeErrors = [];
+      window.addEventListener('error', event => {
+        if (event.message?.includes('ResizeObserver loop')) window.shortcutResizeErrors.push(event.message);
+      });
+    });
     // Keep the native card expectation independent of the production predicate.
     const selected = [
       ['aircare', '386af412'], ['camera', 'camera-fixture'], ['climate', 'demo-climate'],
@@ -527,6 +533,7 @@ test('Saved presentation and home links are available with application scripts h
     assert.deepEqual(await keys(), keyboard);
     assert.equal(await handle.evaluate(node => document.activeElement === node), true);
     assert.equal(writes.length, 2, 'reordering must not dispatch native commands');
+    assert.deepEqual(await page.evaluate(() => window.shortcutResizeErrors), [], 'changing shortcut heights must not start a ResizeObserver loop');
     await page.reload();
     await waitForCards();
     assert.deepEqual(await keys(), keyboard);
@@ -561,6 +568,7 @@ test('Saved presentation and home links are available with application scripts h
       await robot.getByText(phase, { exact: true }).waitFor();
     }
     assert.equal(await command('עצירה וביטול').count(), 0);
+    assert.deepEqual(await page.evaluate(() => window.shortcutResizeErrors), [], 'mobile layout and changing controls must settle without a ResizeObserver loop');
   });
 
   await t.test('Ordinary application links and browser history work with reduced motion', async t => {
