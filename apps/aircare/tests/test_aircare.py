@@ -1,11 +1,13 @@
 import json
 import tempfile
 import unittest
+from importlib import import_module
 from unittest.mock import patch
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from application import VERSION
 from devices import Devices, Vault
 from miot import ConnectionFailure, FIELDS, IdentityMismatch, Wire, local_address
 from run import create_app, main
@@ -17,6 +19,11 @@ HEADERS = {"origin": HOST, "x-aircare-client": "web"}
 
 
 class LaunchPathsTest(unittest.TestCase):
+    def test_registered_build_version_matches_service_version(self):
+        registry = Path(__file__).resolve().parents[3] / "config" / "apps.json"
+        spec = json.loads(registry.read_text(encoding="utf-8"))["apps"]["aircare"]["build"]
+        self.assertEqual(import_module(spec["versionModule"]).VERSION, VERSION)
+
     def test_explicit_credentials_do_not_follow_production_data(self):
         with tempfile.TemporaryDirectory() as tmp, patch("run.create_app") as create, \
                 patch("run.uvicorn"), patch("run.serve_managed", new=lambda _server: None), patch("run.asyncio.run"):
