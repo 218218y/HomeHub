@@ -1,4 +1,5 @@
 import { catalogNotice, checked } from './camera-http.js';
+import { decodeArchiveCatalog, decodeArchiveEvents, readArchiveJson } from './archive-contracts.js';
 import { recordingConnection } from './archive-media-lifecycle.js';
 import { recordingPlayer } from './recording-player.js';
 import { archiveTimeline, coveringClip, dayBounds, localInstants, localParts, personPlaybackStart, coveredPersonTimes, findPersonAcrossDays } from './archive-timeline.js';
@@ -137,12 +138,9 @@ export function archiveController(workspace, {
 
   async function lookupCache(target, params, signal) {
     params.set('cacheOnly', '1');
-    const response = await checked(fetch(pathFor(target) + '?' + params, {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
-    }));
-    const result = await response.json();
-    signal.throwIfAborted();
-    return result;
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
+    const response = await checked(fetch(pathFor(target) + '?' + params, { signal: deadline }));
+    return readArchiveJson(response, deadline, value => decodeArchiveCatalog(value, { date: params.get('date') ?? undefined }));
   }
 
   async function lookup(target, params, signal) {
@@ -154,7 +152,7 @@ export function archiveController(workspace, {
       deadline.throwIfAborted();
       if (owner) params.set('view', owner);
       const response = await checked(fetch(pathFor(target) + '?' + params, { signal: deadline }));
-      const result = await response.json();
+      const result = await readArchiveJson(response, deadline, value => decodeArchiveCatalog(value, { date: params.get('date') ?? undefined, at: params.has('at') ? Number(params.get('at')) : undefined }));
       deadline.throwIfAborted();
       return { result, owner };
     };
@@ -277,11 +275,10 @@ export function archiveController(workspace, {
     const until = Math.min(end, Math.floor(Date.now() / 30000) * 30000);
     if (until <= begin) return { events: [], partial: false };
     const query = new URLSearchParams({ begin: String(begin), end: String(until) });
-    const response = await checked(fetch(mount + '/api/devices/' + target.id + '/events?' + query, {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(15500)]),
-    }));
-    const result = await response.json();
-    signal.throwIfAborted();
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(15500)]);
+    const response = await checked(fetch(mount + '/api/devices/' + target.id + '/events?' + query, { signal: deadline }));
+    const result = await readArchiveJson(response, deadline, value => decodeArchiveEvents(value, begin, until));
+    deadline.throwIfAborted();
     const expires = Date.now() + (result.partial ? 45000 : end > Date.now() ? 120000 : 600000);
     eventCache.delete(day);
     eventCache.set(day, { result, expires, until, dayEnd: end });

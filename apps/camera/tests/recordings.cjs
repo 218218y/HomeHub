@@ -89,20 +89,23 @@ async function startFixture() {
     } }));
     await page.route('**/events?*', route => {
       eventRequests++;
+      const query = new URL(route.request().url()).searchParams;
       return route.fulfill({ json: { scope: 'lens', partial: false, events: [
         { atMs: lookup * 1000, kind: 'person' }, { atMs: (lookup + 20) * 1000, kind: 'person' },
         { atMs: (lookup + 90) * 1000, kind: 'person' }, { atMs: (lookup + 100) * 1000, kind: 'motion' },
-      ] } });
+      ].filter(event => event.atMs >= Number(query.get('begin')) && event.atMs < Number(query.get('end'))) } });
     });
-    await page.route(url => url.pathname.endsWith('/archive') && !url.searchParams.has('at'), route =>
-      route.fulfill({ json: { date: dates[0], days: dates, clips: [clip], timeZone: 'Asia/Jerusalem' } }));
+    await page.route(url => url.pathname.endsWith('/archive') && !url.searchParams.has('at'), route => {
+      const date = new URL(route.request().url()).searchParams.get('date') ?? dates[0];
+      return route.fulfill({ json: { date, days: dates, clips: date === dates[0] ? [clip] : [], timeZone: 'Asia/Jerusalem' } });
+    });
     await page.route(/\/archive\?at=\d+/, route => {
       const url = new URL(route.request().url());
       queryTimes.push(Number(url.searchParams.get('at')));
       const first = url.pathname.includes(ids[0]);
       const covered = first && Number(url.searchParams.get('at')) >= clip.start && Number(url.searchParams.get('at')) < clip.start + clip.duration;
       const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date(Number(url.searchParams.get('at')) * 1000));
-      return route.fulfill({ json: { date, timeZone: 'Asia/Jerusalem', match: covered ? clip : null, clips: first ? [clip] : [], days: dates, catalogStatus: 'partial',
+      return route.fulfill({ json: { date, timeZone: 'Asia/Jerusalem', match: covered ? clip : null, clips: first && date === dates[0] ? [clip] : [], days: dates, catalogStatus: 'partial',
         next: Number(url.searchParams.get('at')) < clip.start ? clip : null } });
     });
     await page.route(/\/archive\/\d+/, async route => {
@@ -410,8 +413,9 @@ async function exerciseMultipleCameras(browser) {
       const id = url.pathname.split('/').at(-2);
       const at = Number(url.searchParams.get('at'));
       if (at) requests.push([id, at]);
-      const entries = id === ids[2] ? [] : clips;
-      return route.fulfill({ json: { date: '2026-11-24', days: ['2026-11-24'], clips: entries,
+      const date = url.searchParams.get('date') ?? (at ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date(at * 1000)) : '2026-11-24');
+      const entries = id === ids[2] || date !== '2026-11-24' ? [] : clips;
+      return route.fulfill({ json: { date, days: ['2026-11-24'], clips: entries,
         catalogStatus: 'complete', match: entries.find(clip => clip.start <= at && at < clip.start + clip.duration) ?? null,
       } });
     });
@@ -854,10 +858,10 @@ async function exerciseContinuous(browser) {
     const atMs = Math.max(begin * 1000, Number(query.get('begin')));
     const events = [{ atMs, kind: 'person' }];
     if (atMs === (begin + 2) * 1000) events.push({ atMs: (begin + 9) * 1000, kind: 'person' });
-    return route.fulfill({ json: { scope: 'lens', partial: false, events } });
+    return route.fulfill({ json: { scope: 'lens', partial: false, events: events.filter(event => event.atMs >= Number(query.get('begin')) && event.atMs < Number(query.get('end'))) } });
   });
   await installMockLiveTransport(page);
-  let catalogScope = 'original';
+  const catalogScope = 'a'.repeat(64);
   await page.route(url => url.pathname.endsWith('/archive'), async route => {
     const { searchParams } = new URL(route.request().url());
     if (searchParams.has('cacheOnly')) {
@@ -879,8 +883,8 @@ async function exerciseContinuous(browser) {
     }
     const at = Number(searchParams.get('at'));
     if (at) lookupInstants.push(at);
-    const day = searchParams.get('date') || (at >= begin + 2 ? dates[0] : dates[1]);
-    const dayClips = day === dates[0] ? clips.slice(1) : clips.slice(0, 1);
+    const day = searchParams.get('date') || (at ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date(at * 1000)) : dates[1]);
+    const dayClips = day === dates[0] ? clips.slice(1) : day === dates[1] ? clips.slice(0, 1) : [];
     return route.fulfill({ json: {
       date: day, days: dates, clips: dayClips, checkedAt: new Date().toISOString(), catalogScope,
       catalogStatus: searchParams.has('cacheOnly') ? cacheStatus : 'complete', timeZone: 'Asia/Jerusalem',

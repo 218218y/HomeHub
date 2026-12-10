@@ -1,4 +1,5 @@
 import { cameraErrors, checked } from './camera-http.js';
+import { readExportReceipt } from './archive-contracts.js';
 
 const stamp = new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', dateStyle: 'short', timeStyle: 'medium' });
 const mb = new Intl.NumberFormat('he-IL', { maximumFractionDigits: 1 });
@@ -72,25 +73,12 @@ export function archiveExport(workspace, { play, continuePlayback, reading, susp
         if (owner) url.searchParams.set('view', owner);
       }
       const response = await checked(fetch(url, { method: 'POST', headers: { 'X-Camera-Action': 'download' }, signal }));
-      let unparsed = '';
-      for await (const part of response.body.pipeThrough(new TextDecoderStream())) {
-        signal.throwIfAborted();
-        unparsed += part;
-        const lines = unparsed.split('\n');
-        unparsed = lines.pop();
-        for (const line of lines) {
-          const update = JSON.parse(line);
-          if (update.ready) return;
-          if (typeof update.error === 'string' && update.error) {
-            const message = Object.hasOwn(cameraErrors, update.error) ? cameraErrors[update.error] : cameraErrors.clipIncomplete;
-            throw Object.assign(new Error(message), { code: update.error });
-          }
-          if (update.phase === 'waiting') status.textContent = 'ממתין לגישה לכרטיס הזיכרון…';
-          if (update.phase === 'reading') status.textContent = 'קורא מהכרטיס · ' + mb.format(update.bytes / 1048576) + ' MiB';
-          if (update.phase === 'verifying') status.textContent = 'מאמת את הקובץ…';
-        }
-      }
-      throw new Error(cameraErrors.clipIncomplete);
+      await readExportReceipt(response.body, signal, update => {
+        if (request !== transfer || signal.aborted) return;
+        if (update.phase === 'waiting') status.textContent = 'ממתין לגישה לכרטיס הזיכרון…';
+        if (update.phase === 'reading') status.textContent = 'קורא מהכרטיס · ' + mb.format(update.bytes / 1048576) + ' MiB';
+        if (update.phase === 'verifying') status.textContent = 'מאמת את הקובץ…';
+      });
     }
     try {
       try { await run(false); }

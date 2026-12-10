@@ -190,3 +190,30 @@ test('export disposal cancels scheduled gesture cleanup and disables removed con
   event(progress, 'change');
   assert.deepEqual(played, []);
 });
+
+test('export UI never downloads on a contradictory receipt and downloads once on clean success', async t => {
+  environment(t);
+  const workspace = new Element();
+  for (const name of ['archive-export', 'archive-download', 'archive-download-status', 'archive-export-confirm', 'archive-clip-continue', 'recording-progress input', 'archive-export-stamp', 'archive-export-prepare', 'archive-export-cancel', 'archive-clip-play', 'recording-elapsed', 'recording-total']) workspace.fields.set('.' + name, new Element());
+  const download = workspace.querySelector('.archive-download'); download.fields.set('span', new Element());
+  const status = workspace.querySelector('.archive-download-status');
+  const oldFetch = globalThis.fetch, oldLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  t.after(() => {globalThis.fetch = oldFetch; if (oldLocation) Object.defineProperty(globalThis,'location',oldLocation); else Reflect.deleteProperty(globalThis,'location');});
+  Object.defineProperty(globalThis,'location',{configurable:true,value:{href:'http://localhost/cameras/'}});
+  let clicks = 0;
+  document.createElement = tag => { const node = new Element(tag); node.click = () => { clicks++; }; return node; };
+  let body = '{"ready":true}\n{"error":"archiveUnverified"}\n';
+  globalThis.fetch = async () => new Response(body);
+  const strip = archiveExport(workspace,{reading:()=>true});
+  t.after(()=>strip.dispose());
+  strip.select({start,duration:60},start,{explicit:true,path:'/api/devices/test/archive/'+start});
+  const settle = async () => {
+    for (let i=0;i<100 && download.getAttribute('aria-label') !== 'הורדת קטע';i++) await new Promise(resolve=>setTimeout(resolve,5));
+    assert.equal(download.getAttribute('aria-label'),'הורדת קטע');
+  };
+  event(download,'click'); await settle();
+  assert.equal(clicks,0); assert.match(status.textContent,/חלק/);
+  body = '{"ready":true}\n';
+  event(download,'click'); await settle();
+  assert.equal(clicks,1); assert.match(status.textContent,/אומת/);
+});

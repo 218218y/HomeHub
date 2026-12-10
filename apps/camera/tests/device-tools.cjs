@@ -51,9 +51,9 @@ const motorCamera = Number(process.env.CAMERA_MOTOR_TEST || 0);
         const date = params.get('date') ?? (at
           ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date(at * 1000))
           : '2026-11-24');
-        const clips = ['05:12', '05:14', '05:16'].map((time, i) => ({
+        const clips = ['2026-11-24', '2026-11-23'].includes(date) ? ['05:12', '05:14', '05:16'].map((time, i) => ({
           start: Date.parse(date + 'T' + time + ':00+02:00') / 1000, duration: 60, event: i !== 1,
-        }));
+        })) : [];
         return route.fulfill({ json: {
           timeZone: 'Asia/Jerusalem', date, days: ['2026-11-24', '2026-11-23'], eventDays: ['2026-11-24', '2026-11-23'],
           clips, match: clips.find(clip => clip.start <= at && at < clip.start + clip.duration) ?? null,

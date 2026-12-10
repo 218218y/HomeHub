@@ -2,6 +2,7 @@
 // Generated and shared UI assets remain separate from camera-owned files.
 export const cameraPublicAssets = Object.freeze([
   'archive-controller.js',
+  'archive-contracts.js',
   'archive-coverage.js',
   'archive-event-images.js',
   'archive-export.js',

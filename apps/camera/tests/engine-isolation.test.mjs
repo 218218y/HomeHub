@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { decodeArchiveCatalog, decodeArchiveEvents } from '../public/archive-contracts.js';
 import { decodeInventory } from '../public/camera-inventory.js';
 
 async function listen(server, port = 0) {
@@ -224,7 +225,9 @@ test('native catalog and device operations survive a stopped engine and refuse a
   const cachedResponse = await fetch(cached);
   assert.equal(cachedResponse.status, 200);
   assert.equal(cachedResponse.headers.get('cache-control'), 'no-store');
-  assert.equal((await cachedResponse.json()).catalogStatus, 'miss');
+  const cacheMiss = await cachedResponse.json();
+  assert.equal(decodeArchiveCatalog(cacheMiss).catalogStatus, 'miss');
+  assert.deepEqual(decodeArchiveCatalog(cacheMiss), cacheMiss);
   assert.equal((await fetch(cached + '&refresh=1')).status, 400);
   assert.equal((await fetch(cached, { headers: { Origin: 'https://foreign.invalid' } })).status, 403);
   assert.equal((await json('/health')).device.liveClients, 1);
@@ -242,6 +245,7 @@ test('native catalog and device operations survive a stopped engine and refuse a
   assert.ok(fresh.retryInMs > 290000 && fresh.retryInMs <= 300000);
   const eventPath = '/api/devices/' + native.id + '/events?begin=1700000000000&end=1700000300000';
   const [events, concurrent] = await Promise.all([json(eventPath), json(eventPath)]);
+  assert.deepEqual(decodeArchiveEvents(events, 1700000000000, 1700000300000), events);
   const { checkedAt, ...details } = events;
   assert.ok(Number.isSafeInteger(checkedAt));
   assert.deepEqual(events, concurrent);
@@ -301,6 +305,8 @@ test('native catalog and device operations survive a stopped engine and refuse a
   assert.ok(suppressed.retryInMs > 100000 && suppressed.retryInMs <= 120000, 'an auth rejection must suppress a fresh background open');
   const manual = await fetch(origin + '/api/devices/' + native.id + '/archive?date=2023-11-14');
   assert.equal(manual.status, 200, 'a foreground catalogue request must still be allowed');
+  const catalog = await manual.json();
+  assert.deepEqual(decodeArchiveCatalog(catalog, {date: '2023-11-14'}), catalog);
   assert.equal((await warm()).status, 'fresh');
 
   const locate = () => fetch(origin + '/api/devices/' + native.id + '/locate', { method: 'POST',
