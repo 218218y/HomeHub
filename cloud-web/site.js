@@ -1,18 +1,24 @@
 import { cloudOrigin, gatewayOrigin } from './site-config.js';
 const connect = document.querySelector('#connect');
 const header = document.querySelector('#connection-header');
-const frame = document.querySelector('#gateway');
+let frame = document.querySelector('#gateway');
+const emptyFrame = frame.cloneNode();
 const direct = document.querySelector('#direct');
 const welcome = document.querySelector('#welcome');
 const status = document.querySelector('#status');
-let timer;
-let active = false;
-let ready = false;
-function disconnect(message) {
-  clearTimeout(timer);
-  active = ready = false;
-  frame.hidden = true;
-  frame.removeAttribute('src');
+let attempt;
+
+function replaceFrame() {
+  const next = emptyFrame.cloneNode();
+  frame.replaceWith(next);
+  frame = next;
+}
+
+function disconnect(current, message) {
+  if (attempt !== current) return;
+  clearTimeout(current.timer);
+  attempt = undefined;
+  replaceFrame();
   header.hidden = false;
   welcome.hidden = false;
   connect.textContent = 'התחברות לבית';
@@ -23,32 +29,37 @@ if (location.origin !== cloudOrigin) {
 } else {
   direct.href = gatewayOrigin + '/';
   direct.hidden = false;
-  frame.setAttribute('allow', `microphone ${gatewayOrigin}; fullscreen ${gatewayOrigin}; local-network ${gatewayOrigin}; local-network-access ${gatewayOrigin}; loopback-network ${gatewayOrigin}`);
+  emptyFrame.setAttribute('allow', `microphone ${gatewayOrigin}; fullscreen ${gatewayOrigin}; local-network ${gatewayOrigin}; local-network-access ${gatewayOrigin}; loopback-network ${gatewayOrigin}`);
   connect.disabled = false;
-  status.textContent = 'בודק את השירות המקומי…';
   window.addEventListener('message', event => {
-    if (!active || event.origin !== gatewayOrigin || event.source !== frame.contentWindow ||
+    const current = attempt;
+    if (!current || current.ready || event.origin !== gatewayOrigin || !current.frame.contentWindow || event.source !== current.frame.contentWindow ||
         event.data?.type !== 'homehub:gateway-ready' || event.data.version !== 1) return;
-    clearTimeout(timer);
-    ready = true;
+    clearTimeout(current.timer);
+    current.ready = true;
+    const focusGateway = document.activeElement === connect || document.activeElement === direct;
     welcome.hidden = true;
     header.hidden = true;
-    frame.hidden = false;
-    connect.textContent = 'ניתוק תצוגה';
+    current.frame.hidden = false;
+    if (focusGateway) current.frame.focus();
   });
   function start() {
-    if (active) return disconnect('התצוגה נותקה. יציאה מהחשבון מתבצעת מתוך HomeHub.');
-    active = true;
-    ready = false;
+    if (attempt) return disconnect(attempt, 'החיבור בוטל. אפשר לנסות שוב.');
+    // A navigation in the same iframe retains its WindowProxy. A fresh
+    // browsing context makes messages queued by an earlier attempt obsolete.
+    replaceFrame();
+    const current = attempt = { frame, ready: false, timer: undefined };
     connect.textContent = 'ביטול חיבור';
     status.textContent = 'מתחבר לשירות המקומי…';
-    frame.hidden = true;
     frame.src = gatewayOrigin + '/';
-    timer = setTimeout(() => {
-      if (!ready) disconnect('לא התקבל אישור מהשירות המקומי. לחצו להתחברות מחדש כדי לאשר גישה לרשת המקומית, או בדקו DNS, תעודה והפעלת HomeHub.');
+    current.timer = setTimeout(() => {
+      if (!current.ready) disconnect(current, 'השער המקומי לא ענה. נסו להתחבר שוב או פתחו אותו בלשונית נפרדת לבדיקת החיבור.');
     }, 25000);
   }
   connect.addEventListener('click', start);
+  window.addEventListener('pagehide', () => {
+    if (attempt && !attempt.ready) disconnect(attempt, 'החיבור הופסק במעבר מהדף. אפשר להתחבר שוב.');
+  });
   // Try the local service immediately; the visible retry button remains available
   // if the browser requires a user gesture or the service is offline.
   start();

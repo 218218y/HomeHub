@@ -57,9 +57,9 @@ export async function startComponent(c, selected, map = components, { sharedDire
     "media-src 'self' blob:", "worker-src 'self' blob:", "manifest-src 'self'", "base-uri 'none'",
     "frame-ancestors 'none'", "form-action 'self'",
     ...(c.id === 'camera' ? ['frame-src ' + hub.origin] : c.id === 'hub' && shortcutComponents.length ? ['frame-src ' + shortcutComponents.map(app => app.origin).join(' ')] : [])].join('; ');
-  function useViteCss(html) {
-    return html.replace(/href="(\/assets\/[^"]+\.css)"/g, (match, path) => {
-      const file = staticFile(c, path, sharedDirectory);
+  function useViteCss(html, page) {
+    return html.replace(/href="((?:\/|(?:\.\.\/)+)assets\/[^"]+\.css)"/g, (match, href) => {
+      const file = staticFile(c, new URL(href, c.origin + page).pathname, sharedDirectory);
       return file ? 'href="/@fs/' + normalizePath(file) + '"' : match;
     });
   }
@@ -138,9 +138,10 @@ export async function startComponent(c, selected, map = components, { sharedDire
             const { renderHubPage } = await server.ssrLoadModule('/home-render.tsx');
             html = renderHubPage(name, html).replace('data-presentation="hub"',
               `data-presentation="hub" data-shortcut-ports="${shortcutComponents.map(app => app.id + ':' + app.port).join(',')}" data-theme-ports="${Object.values(map).map(app => app.port).join(',')}"`);
-            return send(res,200,await server.transformIndexHtml(path,useViteCss(html)),'text/html');
+            return send(res,200,await server.transformIndexHtml(path,useViteCss(html, path)),'text/html');
           }
-          if (c.id === 'camera' && ['/cameras','/cameras/','/cameras/recordings','/cameras/recordings/'].includes(path)) {
+          if (c.id === 'camera' && ['/cameras', '/cameras/recordings'].includes(path)) return redirect(res, path + '/' + url.search);
+          if (c.id === 'camera' && ['/cameras/','/cameras/recordings/'].includes(path)) {
             const { renderPage } = await server.ssrLoadModule('/shell.tsx');
             const live = !path.includes('recordings');
             const choices = url.searchParams.getAll('homeShortcut');
@@ -154,8 +155,8 @@ export async function startComponent(c, selected, map = components, { sharedDire
             }
             // Keep the production camera scripts' relative imports intact.
             const name = live ? 'cameras.js' : 'recordings.js';
-            const tag = '<script type="module" src="/assets/' + name + '"></script>';
-            html = await server.transformIndexHtml(path, useViteCss(html.replace(tag, '<!-- camera-entry -->')));
+            const tag = '<script type="module" src="' + (live ? '../' : '../../') + 'assets/' + name + '"></script>';
+            html = await server.transformIndexHtml(path, useViteCss(html.replace(tag, '<!-- camera-entry -->'), path));
             return send(res,200,html.replace('<!-- camera-entry -->', tag),'text/html');
           }
           return next();

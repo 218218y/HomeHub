@@ -1,6 +1,15 @@
 import { createPortal, flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 
+const directions = [
+  ['up', 'up', 'הזזה למעלה', 'ArrowUp'],
+  ['left', 'arrow', 'הזזה שמאלה', 'ArrowLeft'],
+  ['right', 'right', 'הזזה ימינה', 'ArrowRight'],
+  ['down', 'down', 'הזזה למטה', 'ArrowDown'],
+] as const;
+type Direction = typeof directions[number][0];
+type Movement = { disabled: boolean; busy: boolean; status: string };
+
 type PlaybackView = {
   name: string;
   status: string;
@@ -14,6 +23,7 @@ type PlaybackView = {
   powerLabel?: string;
   powerBusy: boolean;
   poweredOff: boolean;
+  movement?: Movement;
 };
 
 type PlaybackActions = {
@@ -22,6 +32,7 @@ type PlaybackActions = {
   switchEngine: () => void;
   toggleSound: () => void;
   togglePower: () => void;
+  move: (direction: Direction) => void;
 };
 
 const icons = new URL('icons.svg', new URL(/* @vite-ignore */ '.', import.meta.url)).href;
@@ -32,17 +43,23 @@ export function mountLivePlayback(card: HTMLElement, actions: PlaybackActions) {
   const recovery = card.querySelector('.tile-recovery');
   const sound = card.querySelector('.tile-stack');
   const corners = card.querySelector('.tile-corners');
-  if (!playback || !status || !recovery || !sound || !corners) throw new Error('Missing live Camera playback controls');
+  const screen = card.querySelector('.tile-screen');
+  if (!playback || !status || !recovery || !sound || !corners || !screen) throw new Error('Missing live Camera playback controls');
   const root = createRoot(playback);
   let view: PlaybackView | undefined;
   let disposed = false;
+  function move(direction: Direction) {
+    if (view?.movement && !view.movement.disabled && !view.movement.busy) actions.move(direction);
+  }
   return {
     update(next: PlaybackView) {
       if (disposed || view && view.name === next.name && view.status === next.status && view.engine === next.engine &&
           view.playing === next.playing && view.playDisabled === next.playDisabled &&
           view.retry === next.retry && view.groupEngine === next.groupEngine &&
           view.sound === next.sound && view.soundDisabled === next.soundDisabled &&
-          view.powerLabel === next.powerLabel && view.powerBusy === next.powerBusy && view.poweredOff === next.poweredOff) return;
+          view.powerLabel === next.powerLabel && view.powerBusy === next.powerBusy && view.poweredOff === next.poweredOff &&
+          view.movement?.disabled === next.movement?.disabled && view.movement?.busy === next.movement?.busy &&
+          view.movement?.status === next.movement?.status) return;
       const initial = !view;
       view = next;
       const play = next.playing ? 'השהה' : 'נגן';
@@ -77,6 +94,20 @@ export function mountLivePlayback(card: HTMLElement, actions: PlaybackActions) {
           disabled={next.powerBusy} data-off={next.poweredOff ? '' : undefined}
           onClick={() => { if (view?.powerLabel && !view.powerBusy) actions.togglePower(); }}>
           <svg aria-hidden="true"><use href={icons + '#power'} /></svg></button>, corners)}
+        {next.movement && createPortal(<div role="group" aria-label="כיוון המצלמה" className="ptz-controls tile-controls"
+          data-no-reorder="" aria-busy={next.movement.busy || undefined} onKeyDown={event => {
+            const direction = directions.find(([, , , key]) => key === event.key)?.[0];
+            if (!direction) return;
+            event.preventDefault();
+            if (!event.repeat) move(direction);
+          }}>
+          <div className="ptz-arrows" dir="ltr">{directions.map(([direction, glyph, label]) =>
+            <button key={direction} className="icon-button" type="button" data-direction={direction} aria-label={label} title={label}
+              disabled={next.movement?.disabled} onClick={event => { if (event.detail <= 1) move(direction); }}>
+              <svg aria-hidden="true"><use href={icons + '#' + glyph} /></svg>
+            </button>)}</div>
+          <span className="ptz-status" role="status">{next.movement.status}</span>
+        </div>, screen)}
       </>;
       // The catalog inserts a complete card. Later observations can batch.
       if (initial) flushSync(() => root.render(controls));

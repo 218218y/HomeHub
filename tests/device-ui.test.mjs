@@ -922,7 +922,9 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   }, { id: deviceId, first: cameras[1].id });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto('http://127.0.0.1:' + port + mount + '/cameras/');
+  await page.goto(cameraPage + '?fixture-role=control');
+  const assetUrl = async selector => page.locator(selector).evaluate(node => new URL(node.getAttribute('href'), document.baseURI).pathname);
+  assert.equal(await assetUrl('link[rel=icon]'), mount + '/favicon.svg');
   await page.getByRole('button', { name: 'מעבר למצב בהיר' }).click();
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
   const cards = page.locator('#camera-grid > [data-id]');
@@ -1000,6 +1002,9 @@ test('the Camera React shell preserves the live workspace, recording navigation 
     new Set([cameras[1].id, cameras[2].id]));
   await page.getByRole('link', { name: 'הקלטות', exact: true }).click();
   await page.getByRole('heading', { name: 'הקלטות מצלמות' }).waitFor();
+  assert.equal(await assetUrl('.sitebar a[href="../"]'), mount + '/cameras/');
+  const reviewEntry = await page.locator('script[type=module]').evaluate(node => new URL(node.src).pathname);
+  assert.equal(reviewEntry, mount + '/assets/recordings.js');
   await page.locator('.review-camera-picker summary').click();
   await page.locator('#review-camera input:checked').waitFor();
   assert.equal(await page.locator('#review-camera input[type="checkbox"]').count(), 11);
