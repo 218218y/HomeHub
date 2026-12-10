@@ -1,3 +1,4 @@
+import { mountArchiveTimeline } from './camera-shell.js';
 import { catalogNotice, checked } from './camera-http.js';
 import { decodeArchiveCatalog, decodeArchiveEvents, readArchiveJson } from './archive-contracts.js';
 import { recordingConnection } from './archive-media-lifecycle.js';
@@ -54,6 +55,7 @@ export function archiveController(workspace, {
     if (start !== undefined) return navigateTo(Math.max(dayBounds(localParts(at).date)[0], start), { resume: true, person: at });
   }
   const rail = archiveTimeline(element('.archive-day-rail'), {
+    createView: mountArchiveTimeline,
     controlsRoot: externalFullscreen ? element('.camera-archive-actions') : element('.archive-day-rail'),
     onSeek: navigateTo,
     onPerson: navigateToPerson,

@@ -1,3 +1,7 @@
+function TimelineDates({ compact }: { compact: boolean }) {
+  return <div data-timeline-dates={compact ? "compact" : "buttons"} style={{ display: "contents" }} />;
+}
+
 function EventPanel({ compact = false }: { compact?: boolean }) {
   return <details className="archive-person-events" data-archive-popover="" hidden>
     <summary aria-label="אירועי אדם ותנועה" title="אירועי אדם ותנועה">{compact ? <svg aria-hidden="true"><use href="/assets/icons.svg#event" /></svg> : 'אירועי אדם ותנועה'}</summary>
@@ -11,8 +15,7 @@ function EventPanel({ compact = false }: { compact?: boolean }) {
 export function ArchiveRail({ embedded = false, review = false }: { embedded?: boolean, review?: boolean }) {
   return <section className="archive-day-rail" aria-label="ציר זמן יומי" hidden>
     <div className="day-rail-header">
-      {!embedded && <>{review ? <select className="day-rail-dates" aria-label="יום הקלטה בציר" title="בחירת יום הקלטה" dir="ltr" hidden /> : <div className="day-rail-dates" role="group" aria-label="ימי הקלטה"></div>}
-      <time className="day-rail-clock" dir="ltr" aria-label="שעת צפייה"></time></>}
+      {!embedded && <TimelineDates compact={review} />}
       <div className="recording-controls" role="group" aria-label="פקדי ניגון" hidden>
         <button className="icon-button recording-play" type="button" aria-label="נגן"><svg aria-hidden="true"><use href="/assets/icons.svg#play" /></svg></button>
         <div className="recording-side-controls">
@@ -27,16 +30,7 @@ export function ArchiveRail({ embedded = false, review = false }: { embedded?: b
       </div>
       {review && <EventPanel compact />}
     </div>
-    <div className="day-rail-navigation" dir="ltr">
-      <button className="icon-button day-rail-person-step day-rail-person-previous" type="button" aria-label="אירוע האדם הקודם" title="אירוע האדם הקודם" hidden disabled><svg aria-hidden="true"><use href="/assets/icons.svg#chevron-left" /></svg></button>
-      <div className="day-rail-track">
-        <div className="day-rail-spans" aria-hidden="true"></div>
-        <div className="day-rail-ticks" aria-hidden="true"></div>
-        <div className="day-rail-marker" aria-hidden="true"></div>
-        <input type="range" min="0" max="1" step="1" aria-label="שעה בציר ההקלטות" title="גלגלת או צביטה לזום · גרירה לניווט · מקלדת: חצים, + ו־−" />
-      </div>
-      <button className="icon-button day-rail-person-step day-rail-person-next" type="button" aria-label="אירוע האדם הבא" title="אירוע האדם הבא" hidden disabled><svg aria-hidden="true"><use href="/assets/icons.svg#chevron-right" /></svg></button>
-    </div>
+    <div data-timeline-view="" style={{ display: "contents" }} />
     {!embedded && !review && <EventPanel />}
   </section>;
 }
@@ -90,8 +84,7 @@ export function ArchiveOverlay({ embedded = false, review = false }: { embedded?
     <div className="camera-archive-actions">
       <button type="button" className="button camera-archive-load" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#refresh" /></svg><span>טען הקלטות</span></button>
       <button type="button" className="button camera-archive-return" aria-label="חזרה לשידור חי" title="חזרה לשידור חי" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#camera" /></svg></button>
-      <select className="day-rail-dates" aria-label="יום הקלטה בציר" title="בחירת יום הקלטה" dir="ltr" hidden />
-      <time className="day-rail-clock" dir="ltr" aria-label="שעת צפייה" hidden />
+      <TimelineDates compact />
       <span className="camera-archive-mode" role="status">חי</span>
       <EventPanel compact />
       <button type="button" className="button archive-gap-next" aria-label="המשך להקלטה הבאה" title="המשך להקלטה הבאה" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#chevron-right" /></svg></button>

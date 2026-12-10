@@ -1,1 +1,1 @@
-{"extends":"../../../hub/tsconfig.json","include":["*.tsx"]}
+{"extends":"../../../hub/tsconfig.json","compilerOptions":{"allowJs":true},"include":["*.tsx"]}

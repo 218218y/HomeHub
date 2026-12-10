@@ -19,7 +19,7 @@ if (app !== 'camera') {
   await build({ ...config, plugins: [presentationAssets({ brandIcon: app === 'switcher' })] });
 } else {
   await build({ ...config, build: { ...config.build, rollupOptions: {
-    input: join(root, 'client.tsx'), output: { entryFileNames: 'camera-shell.js', codeSplitting: false },
+    input: join(root, 'client.tsx'), preserveEntrySignatures: 'strict', output: { entryFileNames: 'camera-shell.js', codeSplitting: false },
   } } });
   await renderWeb(config, join(root, 'shell.tsx'), async ({ renderPage }) => {
     await Promise.all(['cameras', 'recordings'].map(page => writeFile(join(outDir, page + '.html'), renderPage(page))));

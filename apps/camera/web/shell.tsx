@@ -18,7 +18,6 @@ export function renderPage(page: 'cameras' | 'recordings') {
         <link rel="stylesheet" href="/assets/style.css" />
         {live && <link rel="stylesheet" href="/assets/floating-notice.css" />}
         <script type="module" src={live ? '/assets/cameras.js' : '/assets/recordings.js'} />
-        <script type="module" src="/assets/camera-shell.js" />
       </head>
       <body className="cameras-page">
         {live ? <LiveWorkspace /> : <RecordingWorkspace />}
