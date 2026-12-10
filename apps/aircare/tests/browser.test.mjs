@@ -120,7 +120,10 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
       assert.equal(url.pathname, prefix + asset.slice(1));
       const reply = await page.request.get(url.href);
       assert.equal(reply.status(), 200, url.pathname);
-      assert.match(reply.headers()['content-type'], /^(?:text\/(?:css|javascript)|image\/svg\+xml)\b/);
+      const mime = reply.headers()['content-type'].split(';', 1)[0];
+      const extension = url.pathname.split('.').at(-1);
+      const expected = { css: ['text/css'], js: ['text/javascript', 'application/javascript'], svg: ['image/svg+xml'] };
+      assert.ok(expected[extension]?.includes(mime), `${url.pathname} responded with ${mime}`);
     }
   }
   await page.goto(base, { waitUntil: 'networkidle' });
