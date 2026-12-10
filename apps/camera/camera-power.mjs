@@ -1,0 +1,109 @@
+import { cameraPowerKey } from './camera-power-state.mjs';
+import { DeviceError } from './device-protocol.mts';
+
+// These families stopped delivering media while off and recovered after ON.
+const qualifiedPowerModels = new Set(['isa.camera.hlc7', 'chuangmi.camera.046c04', 'chuangmi.camera.061a03',
+  'mxiang.camera.c301', 'mxiang.camera.moc006', 'mxiang.camera.c500os']);
+export const canSwitchPower = target => target?.power && !target.missing && qualifiedPowerModels.has(target.model);
+const liveQualityModels = new Set([...qualifiedPowerModels, 'isa.camera.hlc9a']);
+export const hasLiveQuality = target => liveQualityModels.has(target.model) && !target.missing;
+
+export function createCameraPower({ journal, runTool }) {
+  const observations = new Map();
+  const reads = new Map();
+  const writes = new Set();
+  const retryAt = new Map();
+
+  function assertPowered(target) {
+    if (writes.has(target.group)) throw new DeviceError('cameraBusy', 409);
+    if (!canSwitchPower(target)) return;
+    const saved = journal.get(cameraPowerKey(target));
+    if (saved === 'off') throw new DeviceError('cameraOff', 409);
+    if (saved) throw new DeviceError('powerUnverified', 409);
+  }
+
+  async function getPower(target, signal, options = {}) {
+    const result = JSON.parse(await runTool(target, 'cameraPower', { powerLab: options }, signal));
+    if (typeof result.on !== 'boolean') throw new DeviceError('powerUnverified', 502);
+    const verifiedAt = new Date().toISOString();
+    const state = { on: result.on, verifiedAt };
+    return state;
+  }
+
+  async function rememberPower(key, state) {
+    await journal.set(key, state.on ? undefined : 'off').catch(() => {
+      throw new DeviceError('powerUnverified', 503);
+    });
+    observations.set(key, state);
+    return state;
+  }
+
+  async function readPower(target, signal) {
+    await journal.load();
+    const key = cameraPowerKey(target);
+    if (writes.has(target.group) || reads.has(target.group)) throw new DeviceError('cameraBusy', 409);
+    const saved = observations.get(key);
+    if (saved && Date.now() - Date.parse(saved.verifiedAt) < 5000) return saved;
+    if (reads.size >= 2) throw new DeviceError('cameraBusy', 429);
+    const operation = getPower(target, signal).then(state => rememberPower(key, state));
+    reads.set(target.group, operation);
+    try { return await operation; }
+    finally { reads.delete(target.group); }
+  }
+
+  async function changePower(target, request, signal, prepareChange) {
+    await journal.load();
+    const key = cameraPowerKey(target);
+    if (writes.has(target.group)) throw new DeviceError('cameraBusy', 409);
+    writes.add(target.group);
+    try {
+      await reads.get(target.group)?.catch(() => {});
+      await prepareChange(target, request, signal);
+      signal.throwIfAborted();
+      await journal.set(key, 'verify').catch(() => { throw new DeviceError('powerUnverified', 503); });
+      observations.delete(key);
+      try {
+        // Once the journal has committed, complete observation even if the requesting tab closes.
+        const result = await getPower(target, AbortSignal.timeout(22000), request);
+        if (result.on !== request.on) throw new DeviceError('powerUnverified', 502);
+        return await rememberPower(key, result);
+      } catch (error) {
+        const observed = await getPower(target, AbortSignal.timeout(10000)).catch(() => null);
+        if (observed) await rememberPower(key, observed);
+        if (observed?.on === request.on) return observed;
+        throw error;
+      }
+    } finally { writes.delete(target.group); }
+  }
+
+  function observeBlocked(targets) {
+    const blocked = new Map();
+    for (const target of targets) {
+      if (!canSwitchPower(target)) continue;
+      const key = cameraPowerKey(target);
+      if (journal.get(key) && !writes.has(target.group) && !reads.has(target.group)) blocked.set(key, target);
+    }
+    const availableReads = Math.max(0, 2 - reads.size);
+    const due = [...blocked].filter(([key]) => (retryAt.get(key) ?? 0) <= Date.now())
+      .sort(([left], [right]) => (retryAt.get(left) ?? 0) - (retryAt.get(right) ?? 0)).slice(0, availableReads);
+    for (const [key, target] of due) {
+      retryAt.set(key, Date.now() + 30000);
+      if (retryAt.size > 128) retryAt.delete(retryAt.keys().next().value);
+      void readPower(target, AbortSignal.timeout(10000)).catch(() => {});
+    }
+  }
+
+  function capability(target) {
+    if (!canSwitchPower(target)) return {};
+    const key = cameraPowerKey(target);
+    const saved = journal.get(key);
+    const observed = observations.get(key);
+    return {
+      power: true,
+      powerPending: saved === 'verify',
+      ...(saved === 'off' ? { poweredOff: true } : observed?.on ? { poweredOff: false } : {}),
+    };
+  }
+
+  return { load: journal.load, assertPowered, readPower, changePower, observeBlocked, capability };
+}
