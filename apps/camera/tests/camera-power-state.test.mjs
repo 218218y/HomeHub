@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
+import { createCameraPower } from '../camera-power.mjs';
+import { DeviceError } from '../device-protocol.mts';
 import { cameraPowerKey, cameraPowerState } from '../camera-power-state.mjs';
 
 test('power intent survives a restart and both lenses share it within the same account', async t => {
@@ -25,4 +27,77 @@ test('power intent survives a restart and both lenses share it within the same a
   await reopened.set(second, undefined);
   assert.equal(reopened.get(main), undefined);
   assert.equal(reopened.get(other), 'off');
+});
+
+const camera = { did: 'fixture-camera', group: 'physical', xiaomiAccount: 'fixture-account', model: 'isa.camera.hlc7', power: true };
+const lens = { ...camera, lens: '1' };
+
+async function powerHarness(t, runTool) {
+  const directory = await mkdtemp(join(tmpdir(), 'homehub-power-service-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const root = pathToFileURL(directory + '/');
+  const journal = cameraPowerState(root);
+  const power = createCameraPower({ journal, runTool });
+  await power.load();
+  return { power, journal, root };
+}
+
+test('power-off admission holds both lenses and a denied or cancelled change never reaches the worker', async t => {
+  let calls = 0;
+  const { power, journal } = await powerHarness(t, async () => { calls++; });
+  const entered = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  const signal = new AbortController().signal;
+  const off = { on: false, expected: true };
+  const change = power.changePower(camera, off, signal, async () => {
+    entered.resolve();
+    await gate.promise;
+    throw new DeviceError('cameraInUse', 409);
+  });
+  const rejected = assert.rejects(change, { message: 'cameraInUse', status: 409 });
+  await entered.promise;
+  assert.throws(() => power.assertPowered(lens), { message: 'cameraBusy', status: 409 });
+  await assert.rejects(power.readPower(lens, signal), { message: 'cameraBusy', status: 409 });
+  gate.resolve();
+  await rejected;
+  power.assertPowered(lens);
+  const cancelled = new AbortController();
+  await assert.rejects(power.changePower(camera, off, cancelled.signal, async () => {
+    cancelled.abort();
+  }), { name: 'AbortError' });
+  assert.equal(journal.get(cameraPowerKey(camera)), undefined);
+  assert.equal(calls, 0);
+});
+
+test('power writes persist uncertainty before send and resolve a lost reply by readback without replay', async t => {
+  const calls = [];
+  const sent = Promise.withResolvers();
+  const lost = Promise.withResolvers();
+  const request = new AbortController();
+  const off = { on: false, expected: true };
+  const { power, root } = await powerHarness(t, async (_target, operation, { powerLab }, signal) => {
+    assert.equal(operation, 'cameraPower');
+    calls.push(powerLab);
+    assert.notEqual(signal, request.signal);
+    if (Object.hasOwn(powerLab, 'on')) {
+      const disk = cameraPowerState(root);
+      await disk.load();
+      assert.equal(disk.get(cameraPowerKey(lens)), 'verify');
+      sent.resolve(signal);
+      return lost.promise;
+    }
+    return JSON.stringify({ on: false });
+  });
+  const change = power.changePower(camera, off, request.signal, async () => {});
+  const signal = await Promise.race([sent.promise, change.then(() => { throw new Error('expected a write'); })]);
+  request.abort();
+  assert.equal(signal.aborted, false);
+  lost.reject(new Error('lost reply'));
+  assert.equal((await change).on, false);
+  assert.deepEqual(calls, [off, {}]);
+  assert.deepEqual(power.capability(lens), { power: true, powerPending: false, poweredOff: true });
+  assert.throws(() => power.assertPowered(lens), { message: 'cameraOff', status: 409 });
+  const restarted = cameraPowerState(root);
+  await restarted.load();
+  assert.equal(restarted.get(cameraPowerKey(lens)), 'off');
 });
