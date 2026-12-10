@@ -4,6 +4,7 @@ import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { createSecureContext, rootCertificates } from 'node:tls';
 import { optional, write } from './paths.mjs';
+import { isTailnetHostname } from './gateway-network.mts';
 export { gatewaySettings } from './gateway-network.mts';
 import { lanApps } from './gateway-policy.mts';
 
@@ -51,6 +52,67 @@ export function validateAcmeChain(pem, roots, now = Date.now()) {
   return Math.min(...chain.map(cert => +cert.validToDate));
 }
 
+const maxPemBytes = 256 * 1024;
+async function readCertificateFile(path, maxBytes = maxPemBytes) {
+  const info = await fs.lstat(path);
+  if (!info.isFile() || info.size > maxBytes) throw new Error('Invalid LAN certificate file');
+  const file = await fs.readFile(path);
+  if (file.length > maxBytes) throw new Error('Invalid LAN certificate file');
+  return file;
+}
+
+function tailnetCertificatePath(directory, hostname) {
+  if (!isTailnetHostname(hostname)) throw new Error('Invalid Tailnet certificate hostname');
+  return join(directory, 'tailnet-tls-' + hostname + '.json');
+}
+
+async function readTailnetCertificate(directory, hostname) {
+  const file = await readCertificateFile(tailnetCertificatePath(directory, hostname), 4 * maxPemBytes + 512).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  });
+  if (!file) return null;
+  let pair;
+  try { pair = JSON.parse(file.toString('utf8')); }
+  catch { throw new Error('Invalid published Tailnet certificate'); }
+  if (pair?.format !== 1 || typeof pair.certificate !== 'string' || typeof pair.privateKey !== 'string' ||
+      Buffer.byteLength(pair.certificate) > maxPemBytes || Buffer.byteLength(pair.privateKey) > maxPemBytes) {
+    throw new Error('Invalid published Tailnet certificate');
+  }
+  return [Buffer.from(pair.certificate), Buffer.from(pair.privateKey)];
+}
+
+function certificateContext(hostname, cert, key, publicChain, anchors) {
+  const leaf = new X509Certificate(cert);
+  const now = Date.now();
+  const matches = isIPv4(hostname) ? leaf.checkIP(hostname) : leaf.checkHost(hostname, { subject: 'never', wildcards: false });
+  if (!matches || leaf.ca || now < +leaf.validFromDate || now >= +leaf.validToDate) throw new Error('LAN certificate does not cover the configured host or has expired');
+  const expires = publicChain ? validateAcmeChain(cert, anchors) : +leaf.validToDate;
+  const options = { cert, key, minVersion: /** @type {const} */ ('TLSv1.2') };
+  createSecureContext(options); // Reject a mismatched key before replacing a live context.
+  return { options, expiresAt: new Date(expires).toISOString() };
+}
+
+/**
+ * Publish an already-issued pair in one rename after validating it. The CLI and gateway use Node's bundled public roots.
+ * @param {string} directory
+ * @param {string} hostname
+ * @param {string} certificatePath
+ * @param {string} keyPath
+ * @param {X509Certificate[]} [anchors]
+ */
+export async function publishTailnetCertificate(directory, hostname, certificatePath, keyPath, anchors = undefined) {
+  if (!(await fs.lstat(directory)).isDirectory()) throw new Error('Install HomeHub and use its existing data directory');
+  const path = tailnetCertificatePath(directory, hostname);
+  const [cert, key] = await Promise.all([readCertificateFile(certificatePath), readCertificateFile(keyPath)]);
+  // Store only textual PEM, so the payload used on reload matches the validated bytes.
+  const certificate = cert.toString('utf8'), privateKey = key.toString('utf8');
+  if (/[^\x09\r\n\x20-\x7e]/.test(certificate) || /[^\x09\r\n\x20-\x7e]/.test(privateKey)) throw new Error('Invalid Tailnet certificate encoding');
+  const { expiresAt } = certificateContext(hostname, cert, key, true, anchors);
+  await write(path, { format: 1, certificate, privateKey });
+  return { path, hostname, expiresAt };
+}
+
 /**
  * @param {string} directory
  * @param {string} hostname
@@ -62,21 +124,13 @@ export async function gatewayTls(directory, hostname, tlsSource) {
   const managed = tlsSource === 'acme';
   const tailnet = tlsSource === 'tailscale';
   if (managed) directory = acmePemDirectory(hostname);
-  const readPem = async name => {
-    const file = join(directory, name);
-    const info = await fs.lstat(file);
-    if (!info.isFile() || info.size > 256 * 1024) throw new Error('Invalid LAN certificate file');
-    return fs.readFile(file);
-  };
-  const [cert, key] = await Promise.all([readPem(managed ? hostname + '-chain.pem' : tailnet ? 'tailnet-cert.pem' : 'lan-cert.pem'), readPem(managed ? hostname + '-key.pem' : tailnet ? 'tailnet-key.pem' : 'lan-key.pem')]);
-  const leaf = new X509Certificate(cert);
-  const now = Date.now();
-  const matches = isIPv4(hostname) ? leaf.checkIP(hostname) : leaf.checkHost(hostname, { subject: 'never', wildcards: false });
-  if (!matches || leaf.ca || now < +leaf.validFromDate || now >= +leaf.validToDate) throw new Error('LAN certificate does not cover the configured host or has expired');
-  const expires = managed || tailnet ? validateAcmeChain(cert) : +leaf.validToDate;
-  const options = { cert, key, minVersion: /** @type {const} */ ('TLSv1.2') };
-  createSecureContext(options); // Reject a mismatched key before replacing a live context.
-  return { options, expiresAt: new Date(expires).toISOString() };
+  const stem = managed ? hostname : tailnet ? 'tailnet' : 'lan';
+  const pair = tailnet ? await readTailnetCertificate(directory, hostname) : null;
+  const [cert, key] = pair ?? await Promise.all([
+    readCertificateFile(join(directory, stem + (managed ? '-chain.pem' : '-cert.pem'))),
+    readCertificateFile(join(directory, stem + '-key.pem')),
+  ]);
+  return certificateContext(hostname, cert, key, managed || tailnet);
 }
 
 function validAccount(entry) {

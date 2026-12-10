@@ -24,6 +24,12 @@ export function mseFailureReason(message, direct = false) {
   if (/codec|format/i.test(message)) return 'format';
 }
 
+/**
+ * @param {HTMLVideoElement} video
+ * @param {() => boolean} visible
+ * @param {() => void} presented
+ * @param {(lastPresented: number) => void} stalled
+ */
 export function observeLiveFrames(video, visible, presented, stalled) {
   const frameCallbacks = typeof video.requestVideoFrameCallback === 'function';
   let stopped = false;
@@ -73,6 +79,13 @@ export function observeLiveFrames(video, visible, presented, stalled) {
   };
 }
 
+/**
+ * @param {typeof MediaSource} Source
+ * @param {HTMLElement} layer
+ * @param {string} path
+ * @param {() => boolean} visible
+ * @param {(reason?: string) => void} failed
+ */
 export function createMsePlayer(Source, layer, path, visible, failed, direct = false, initialSound = false) {
   let recordingSource;
   const video = document.createElement('video');

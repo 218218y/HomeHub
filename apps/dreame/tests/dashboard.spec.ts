@@ -212,6 +212,59 @@ test('room passes use stored profiles by default and can cycle through three ove
   }
 });
 
+test('Dreame reconnects to one event stream and discards observations from the closed stream', async ({ page }) => {
+  await page.clock.install();
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    let opened = 0;
+    window.EventSource = class extends EventTarget {
+      onerror: ((event: Event) => void) | undefined;
+      onmessage: ((event: MessageEvent) => void) | undefined;
+      readonly index = ++opened;
+
+      constructor() {
+        super();
+        document.documentElement.dataset.fixtureStreams = String(opened);
+        window.addEventListener('fixture-dreame-event', event => {
+          const { detail } = event as CustomEvent<{ index: number; data?: string }>;
+          if (detail.index !== this.index) return;
+          // Simulate a callback already queued when the connection closed.
+          if (detail.data !== undefined) this.onmessage?.(new MessageEvent('message', { data: detail.data }));
+          else this.onerror?.(new Event('error'));
+        });
+      }
+
+      close() { document.documentElement.dataset.fixtureClosedStream = String(this.index); }
+    } as unknown as typeof EventSource;
+  });
+  const device = { id: 'robot', name: 'Reconnect fixture', model: 'test-model', firmware: '1.0' };
+  const snapshot = { ...emptySnapshot, connection: 'online', phase: 'docked', device, battery: 57 };
+  let reads = 0;
+  await page.route('**/api/v1/session', route => {
+    reads++;
+    return route.fulfill({ json: { csrf: 'test', devices: [device], snapshot } });
+  });
+  const streamEvent = (index: number, data?: string) => page.evaluate(detail =>
+    window.dispatchEvent(new CustomEvent('fixture-dreame-event', { detail })), { index, data });
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveAttribute('data-fixture-streams', '1');
+  const initialReads = reads; // React may abort an initial request when probing effect cleanup in DEV.
+  const start = page.getByRole('button', { name: 'התחל ניקיון', exact: true });
+  await expect(start).toBeEnabled();
+  await streamEvent(1);
+  await expect(page.locator('html')).toHaveAttribute('data-fixture-closed-stream', '1');
+  await expect(start).toBeDisabled();
+  await page.clock.fastForward(2500);
+  await expect(page.locator('html')).toHaveAttribute('data-fixture-streams', '2');
+  expect(reads).toBe(initialReads + 1);
+  await streamEvent(1, JSON.stringify({ ...snapshot, phase: 'cleaning', battery: 99 }));
+  await expect(start).toBeDisabled();
+  await streamEvent(2, JSON.stringify(snapshot));
+  await expect(start).toBeEnabled();
+  await streamEvent(1, JSON.stringify({ ...snapshot, phase: 'cleaning', battery: 99 }));
+  await expect(start).toBeEnabled();
+});
+
 for (const mount of ['', '/apps/dreame']) test('creates an explicitly confirmed room schedule and opens an uploaded obstacle photo' + (mount ? ' through the gateway mount' : ''), async ({ page }) => {
   const device = { id: 'robot', name: 'Robot', model: 'test-model', firmware: '1.0' };
   await page.addInitScript(() => {

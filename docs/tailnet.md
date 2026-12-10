@@ -16,15 +16,17 @@
 
 ## הגדרה מפורשת (דוגמה בלבד, החליפו את כל הערכים)
 
-הפקודה הבאה ב־PowerShell משתמשת בתיקיית הנתונים הקיימת של HomeHub. השתמשו בחשבון Windows המתאים; יש לוודא ACL המגבילה קריאה של המפתח הפרטי לחשבון השירות/המשתמש המורשה ולמנהלים מורשים בלבד. אין לשמור PEM או מפתחות במקור, ב־Git, ב־Cloudflare, ב־Supabase או בתיקיית שיתוף. בדקו את הפלט של כל פקודה לפני המשך.
+השתמשו בחשבון Windows שמפעיל את HomeHub. ודאו שגם תיקיית הנתונים של ההתקנה וגם תיקיית ההנפקה הפרטית מגבילות קריאה לחשבון המורשה ולמנהלי המחשב. אין לשמור את התעודה או את המפתח במקור, ב־Git, ב־Cloudflare, ב־Supabase או בתיקיית שיתוף.
 
 ```powershell
-$data = if ($env:HOMEHUB_DATA) { $env:HOMEHUB_DATA } else { Join-Path $env:LOCALAPPDATA 'HomeHub' }
 $name = 'homehub.example-tailnet.ts.net' # שם Tailscale האמיתי
-if (!(Test-Path -LiteralPath $data -PathType Container)) { throw 'HomeHub data directory missing' }
-if ((Test-Path -LiteralPath (Join-Path $data 'tailnet-cert.pem')) -or (Test-Path -LiteralPath (Join-Path $data 'tailnet-key.pem'))) { throw 'Existing tailnet PEM; inspect before renewal' }
-tailscale cert "--cert-file=$(Join-Path $data 'tailnet-cert.pem')" "--key-file=$(Join-Path $data 'tailnet-key.pem')" $name
+$private = 'C:\Private\Tailnet-Issuance' # תיקייה קיימת עם ACL פרטי
+$cert = Join-Path $private 'certificate.pem'
+$key = Join-Path $private 'private-key.pem'
+tailscale cert "--cert-file=$cert" "--key-file=$key" $name
 if ($LASTEXITCODE -ne 0) { throw 'Certificate issuance failed' }
+.\Configure-Tailnet.bat --publish-certificate $name "$cert" "$key"
+if ($LASTEXITCODE -ne 0) { throw 'Certificate publication failed' }
 ```
 
 מתיקיית המקור (לא פקודה להפעלה אוטומטית):
@@ -39,7 +41,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Certificate issuance failed' }
 
 ## חידוש תעודה ונסיגה
 
-תעודת Tailscale שנכתבת לקבצים דורשת חידוש יזום; השדרוג **לא** מתקין משימת חידוש. בדקו `certificateExpiresAt` ו־`certificateExpiresSoon` ב־`lan-status`. לפני פקיעה יש לחדש באמצעות `tailscale cert` (הנחיות ספק וקצב הנפקה), לתיקייה פרטית עם ACL, לאמת את זוג הקבצים, ולפרסם את הזוג באותם שמות. אם רוצים החלפה בלי חלון ביניים, עצרו את HomeHub במהלך ההחלפה. בעת חידוש חי השער שומר הקשר TLS תקין קודם כאשר זוג הקבצים זמנית בלתי תואם; לא נשמר הקשר שפג תוקפו מעבר למחזור הפיקוח. אם הוחלף מקור התעודה או גבול האמון, השער הקודם נסגר לפני ניסיון פתיחת החדש. אין לדלג על בדיקות TLS או לייבא CA לא מוכר.
+בדקו את `certificateExpiresAt` ואת `certificateExpiresSoon` ב־`lan-status`. לפני התפוגה הריצו שוב את ההנפקה והפרסום שלעיל. `--publish-certificate` מאמת את השם, התוקף, שרשרת האמון הציבורית והתאמת המפתח. הוא מפרסם את הזוג לקובץ יחיד בתיקיית הנתונים באמצעות החלפה אטומית. אפשר לעשות זאת בזמן שהשער פועל. אחרי מחזור הרענון, ודאו שתאריך התפוגה ב־`lan-status` תואם לפלט הפרסום ובדקו חיבור HTTPS חדש מהלקוח.
+
+התקנות קיימות יכולות להמשיך לקרוא את `tailnet-cert.pem` ו־`tailnet-key.pem` עד לפרסום הראשון לאותו שם מארח. מפרסום זה ואילך השער קורא את הקובץ המאוחד. אם פרסום נכשל, העותק שכבר פורסם נשאר בתוקף עד מועד הפקיעה שלו. חידוש והנפקה נשארים פעולות יזומות. אם הוחלף מקור התעודה או גבול האמון, השער הקודם נסגר לפני ניסיון פתיחת החדש.
 
 לחזרה: עצרו HomeHub באופן מסודר, שחזרו את העותק `lan-before-tailnet-*.json` שנוצר לפני ההחלפה (או הגדירו `{"enabled":false}` אם לא היה שער), הסירו את כלל חומת האש/Grant שנוסף לצורך הפיילוט אם לא נדרש, והפעילו מחדש. אמתו את השער הקודם ואת הממשק המקומי. אין צורך להנפיק מחדש תעודת LAN או למחוק את החשבונות. אין לשחזר `lan.json` ממחשב אחר ללא בדיקת כתובות והרשאות. גיבוי HomeHub נייד אינו מעתיק את המפתחות או את הרשאות הגישה לשער.
 

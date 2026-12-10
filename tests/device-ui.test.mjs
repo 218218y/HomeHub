@@ -455,6 +455,12 @@ test('Lighting and Switcher render on loopback and mounted HTTPS and recover fre
           };
         });
         await page.goto(https ? `https://localhost:${securePort}/apps/${app}/` : `http://127.0.0.1:${localPort}/`);
+        const path = await page.locator('link[rel=icon]').getAttribute('href');
+        assert.equal(path, app === 'switcher' ? './assets/favicon.svg' : './lamp.svg');
+        const icon = await page.request.get(new URL(path, page.url()).href);
+        assert.equal(icon.status(), 200);
+        assert.match(icon.headers()['content-type'], /^image\/svg\+xml/);
+        assert.equal(await page.locator('script[blocking="render"]').getAttribute('src'), './assets/presentation.js');
         const name = page.getByRole('heading', { name: app === 'lighting' ? lamp.name : plug.name });
         await name.waitFor();
         assert.equal(await page.locator('html').getAttribute('dir'), 'rtl');
@@ -780,11 +786,12 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   const cameras = [{ id: deviceId, name: 'כניסה', alias: 'שער צפוני', room: 'חוץ' },
     ...Array.from({ length: 10 }, (_, i) => ({ id: (i + 1).toString(16).padStart(24, '0'), name: 'מצלמה ' + (i + 2) }))]
     .map((camera, index) => ({ ...camera, go2rtcAvailable: true, features: { id: camera.id,
-      recordings: true, direct: true, move: index !== 2, locate: true,
+      recordings: true, direct: true, move: index !== 2, locate: true, power: index === 0,
       group: [1, 2].includes(index) ? 'fixture-dual' : 'fixture-' + camera.id } }));
   const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml' };
   const server = createServer((req, res) => {
-    const rawPath = new URL(req.url, 'http://127.0.0.1').pathname;
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const rawPath = url.pathname;
     if (rawPath === '/') return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<h1>HomeHub</h1>');
     const path = rawPath.slice(mount.length);
     if (path === '/api/cameras' && source === 'catalog-down') return res.writeHead(503).end();
@@ -809,14 +816,49 @@ test('the Camera React shell preserves the live workspace, recording navigation 
       ['base.css', 'icons.svg', 'favicon.svg', 'presentation.css', 'presentation.js', 'pointer-reorder.js', 'floating-notice.css', 'home-shortcuts.js'].includes(name) ? 'shared/ui' : 'apps/camera/public';
     void readFile(join(dir, name), 'utf8').then(content => {
       const extension = name.split('.').at(-1);
-      res.writeHead(200, { 'Content-Type': types[extension] })
-        .end(extension === 'html' ? mountedHtml(content, 'camera', '') : content);
+      const body = extension === 'html' ? mountedHtml(content, 'camera', '') : content;
+      const role = extension === 'html' && url.searchParams.get('fixture-role') === 'control'
+        ? '<meta name="homehub-gateway-role" content="control">' : '';
+      res.writeHead(200, { 'Content-Type': types[extension] }).end(role ? body.replace('</head>', role + '</head>') : body);
     }, () => res.writeHead(404).end());
   });
   const port = await listen(server);
   t.after(() => { server.closeAllConnections(); server.close(); });
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
   t.after(() => browser.close());
+  const cameraPage = 'http://127.0.0.1:' + port + mount + '/cameras/';
+  const powerPage = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+  try {
+    const powerWrites = [];
+    let on = true;
+    await powerPage.route(`**${mount}/api/devices/${deviceId}/power`, async route => {
+      const request = route.request();
+      if (request.method() === 'POST') {
+        assert.equal(request.headers()['x-camera-action'], 'power');
+        const body = request.postDataJSON();
+        assert.deepEqual(body, { expected: on, on: !on });
+        powerWrites.push(body.on);
+        on = body.on;
+      }
+      await route.fulfill({ json: { on } });
+    });
+    await powerPage.goto(cameraPage + '?fixture-role=control');
+    const tile = powerPage.locator(`.camera-card[data-id="${deviceId}"]`);
+    const power = tile.locator('[data-action=power]');
+    const confirm = powerPage.getByRole('dialog', { name: 'שינוי מצב המצלמה' });
+    await clickCameraControl(tile, 'power');
+    await confirm.getByRole('button', { name: 'ביטול', exact: true }).click();
+    assert.deepEqual(powerWrites, []);
+    await clickCameraControl(tile, 'power');
+    await confirm.getByRole('button', { name: 'אישור', exact: true }).click();
+    await tile.locator('[data-action=power][data-off]').waitFor();
+    assert.equal(await tile.locator('[data-action=play]').isDisabled(), true);
+    await clickCameraControl(tile, 'power');
+    await confirm.getByRole('button', { name: 'אישור', exact: true }).click();
+    await tile.locator('[data-action=play]:enabled').waitFor();
+    assert.equal(await power.getAttribute('data-off'), null);
+    assert.deepEqual(powerWrites, [false, true]);
+  } finally { await powerPage.close(); }
   const touchContext = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 840 } });
   const touchPage = await touchContext.newPage();
   const touch = await touchContext.newCDPSession(touchPage);
@@ -832,6 +874,7 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   const firstTouchTile = touchCards.first();
   await firstTouchTile.waitFor();
   const touchId = await firstTouchTile.getAttribute('data-id');
+  assert.equal(await touchCards.locator('[data-action=power]:visible').count(), 0);
   const firstBounds = await firstTouchTile.boundingBox();
   const secondBounds = await touchCards.nth(1).boundingBox();
   const touchAt = async (type, box) => touch.send('Input.dispatchTouchEvent', {

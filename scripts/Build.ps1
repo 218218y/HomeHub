@@ -79,6 +79,9 @@ foreach ($id in $components) {
                 Copy-Item -Path "$root/platform/cluster/*.mts" -Exclude 'lab.mts','definition-preview.mts' -Destination $cluster.FullName
                 Copy-Item -LiteralPath "$root/shared/node/atomic-json.mjs" -Destination $bundle -Force
                 Copy-Item -LiteralPath "$root/shared/node/camera-persistence.mts" -Destination "$bundle/camera-data-contract.mts" -Force
+                # Check the mounted gateway against the flattened runtime layout before building the remaining packages.
+                & $bundledNode --input-type=module -e "import { pathToFileURL } from 'node:url'; await import(pathToFileURL(process.argv[1]));" (Join-Path $bundle 'gateway.mts')
+                CheckExit 'Packaged gateway imports'
                 $cameraValidator = Join-Path $bundle 'camera-config.exe'
                 & go -C $cameraBuild build -mod=readonly -trimpath -buildvcs=false -o $cameraValidator ./config-check
                 CheckExit 'Camera configuration validator build'
@@ -96,8 +99,9 @@ foreach ($id in $components) {
             }
             'hub' {
                 Copy-Item -LiteralPath "$root/hub/server.mjs","$root/hub/shortcut-http.mjs","$root/platform/rpc.mts" -Destination $bundle
+                Copy-Item -LiteralPath "$root/platform/upstream-websocket.mjs" -Destination "$bundle/stream-relay.mjs"
                 $frontend = New-Item -ItemType Directory -Path "$bundle/frontend"
-                Copy-Item -LiteralPath "$root/hub/frontend/native-shortcut-contract.mts","$root/hub/frontend/dreame-shortcut-contract.mts" -Destination $frontend.FullName
+                Copy-Item -LiteralPath "$root/hub/frontend/native-shortcut-contract.mts","$root/hub/frontend/dreame-shortcut-contract.mts","$root/hub/frontend/camera-shortcut-contract.mts" -Destination $frontend.FullName
                 Get-ChildItem -LiteralPath "$root/hub/frontend" -File |
                     Where-Object { $_.Extension -in '.html','.css' -or $_.Name -eq 'camera-browser-state.js' } |
                     Copy-Item -Destination $frontend.FullName

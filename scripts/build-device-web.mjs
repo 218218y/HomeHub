@@ -16,7 +16,7 @@ const config = {
   build: { target: 'es2023', outDir, emptyOutDir: app !== 'camera', modulePreload: false, assetsInlineLimit: 0 },
 };
 if (app !== 'camera') {
-  await build({ ...config, plugins: [presentationAssets({ brandIcon: app === 'switcher' })] });
+  await build({ ...config, plugins: [presentationAssets({ brandIcon: app === 'switcher', relative: true })] });
 } else {
   await build({ ...config, build: { ...config.build, rollupOptions: {
     input: join(root, 'client.tsx'), preserveEntrySignatures: 'strict', output: { entryFileNames: 'camera-shell.js', codeSplitting: false },

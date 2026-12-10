@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { rpc } from './rpc.mts';
-import { handleShortcut } from './shortcut-http.mjs';
+import { cameraShortcutStreams, handleShortcut } from './shortcut-http.mjs';
 import { managedShutdown, preflight } from './managed-http.mjs';
 
 const port = Number(process.env.HOMEHUB_PORT || 38732);
@@ -39,7 +39,7 @@ const shortcutOrigins = Object.values(shortcutPorts).map(value => 'http://127.0.
 const manageable = id => id !== 'hub' && Object.hasOwn(registry.apps, id);
 const pageRequests = new Set(['/', '/manage/', '/cameras', '/cameras/', '/cameras/recordings', '/cameras/recordings/']);
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; manifest-src 'self'; " +
-  "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors ";
+  `connect-src 'self' ws://127.0.0.1:${port}; media-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors `;
 const headers = {
   'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': csp + "'none'",
@@ -148,5 +148,6 @@ const server = createServer(async (req, res) => {
     return json(res, 503, { error: 'unavailable' });
   }
 });
+if (!preflight) server.on('upgrade', cameraShortcutStreams(origin, shortcutPorts.camera));
 managedShutdown(server);
 server.listen(port, '127.0.0.1');

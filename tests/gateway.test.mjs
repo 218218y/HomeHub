@@ -6,11 +6,12 @@ import { request } from 'node:https';
 import { connect } from 'node:tls';
 import { promises as fs } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { gatewayAccess, gatewaySettings, gatewayTls, acmePemDirectory, validateAcmeChain, sessionAge } from '../platform/gateway-access.mjs';
+import { gatewayAccess, gatewaySettings, gatewayTls, acmePemDirectory, publishTailnetCertificate, validateAcmeChain, sessionAge } from '../platform/gateway-access.mjs';
 import { gatewayHost } from '../platform/gateway-host.mjs';
 import { cloudOrigins, cloudFramePolicy } from '../platform/cloud-origin.mjs';
 import { buildCloudWeb } from '../scripts/build-cloud-web.mjs';
@@ -42,6 +43,8 @@ test('Mounted assets stay inside their application, with one portal manifest', (
   assert.equal(mountedCss(css, 'dreame'), `@font-face{src:url(/apps/dreame/assets/heebo-a.woff2),url("/apps/dreame/assets/heebo-b.woff2?v=1"),url('../assets/heebo-c.woff2');} .x{background:url(https://example.com/assets/x.svg)}`);
   const html = '<link href="/climate.webmanifest" rel="manifest"><link rel="icon" href="/climate-icon.png">';
   assert.equal(mountedHtml(html, 'climate', ''), '<link rel="icon" href="/apps/climate/climate-icon.png">');
+  const relative = '<meta name="homehub-asset-paths" content="relative-v1"><link rel="icon" href="./climate-icon.png">';
+  assert.equal(mountedHtml(relative + '<link href="./climate.webmanifest" rel="manifest">', 'climate', ''), relative);
 });
 
 test('LAN listener retries a busy port and reloads TLS without dropping the listener', { timeout: 30000 }, async t => {
@@ -202,6 +205,7 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   assert.match(portal.body, /class="home-page"/);
   assert.match(portal.body, /id="home-shortcuts"/);
   assert.match(portal.headers['content-security-policy'], /frame-src 'self'/);
+  assert.match(portal.headers['content-security-policy'], /media-src 'self' blob:/);
   assert.equal((await send('/assets/gateway-home.js')).status, 401);
   for (const path of ['/assets/base.css', '/assets/style.css', '/assets/icons.svg', '/assets/presentation.css']) {
     assert.equal((await send(path)).status, 200);
@@ -266,7 +270,7 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   const recordingApi = '/api/live-recordings/' + 'a'.repeat(24);
   const downloadPath = '/api/live-recordings/download/12345678-1234-1234-1234-123456789abc';
   for (const [path, method, action] of [
-    [cameraApi + '/quality', 'POST', 'quality'], [cameraApi + '/talk', 'POST', 'talk'],
+    [cameraApi + '/quality', 'POST', 'quality'], [cameraApi + '/step', 'POST', 'step'], [cameraApi + '/talk', 'POST', 'talk'],
     [cameraApi + '/power', 'GET'], [cameraApi + '/power', 'POST', 'power'],
     ...['start', 'stop', 'status', 'ticket'].map(verb => [recordingApi + '/' + verb, 'POST', 'live-recording']),
     [downloadPath, 'GET'],
@@ -759,16 +763,11 @@ test('Default cloud site configuration is present in source and matches the depl
 });
 
 
-test('Managed ACME TLS validates the complete chain and never falls back to local PEMs', { timeout: 30000 }, async t => {
-  const folder = await testWorkspace(t, 'acme-chain');
+async function issueTestCertificateChain(dir, host) {
   const run = promisify(execFile);
   const { stdout } = await run('git', ['--exec-path']);
   const bundled = resolve(stdout.trim(), '../../../usr/bin/openssl.exe');
   const openssl = process.env.HOMEHUB_OPENSSL || await fs.access(bundled).then(() => bundled, () => 'openssl');
-  const host = 'home-lan.example.test';
-  const dir = acmePemDirectory(host, folder);
-  assert.equal(dir, join(folder, 'HomeHub-ACME', 'certificates', host));
-  for (const unsafe of ['../secret', '127.0.0.1', 'a/b.example.test', 'x..example.test']) assert.throws(() => acmePemDirectory(unsafe, folder));
   await fs.mkdir(dir, { recursive: true });
   const command = args => run(openssl, args, { cwd: dir, windowsHide: true });
   await command(['req','-x509','-newkey','rsa:2048','-nodes','-days','3','-subj','/CN=Test Root','-addext','basicConstraints=critical,CA:TRUE','-addext','keyUsage=critical,keyCertSign,cRLSign','-keyout','root.key','-out','root.pem']);
@@ -780,6 +779,18 @@ test('Managed ACME TLS validates the complete chain and never falls back to loca
   await command(['x509','-req','-in','leaf.csr','-CA','intermediate.pem','-CAkey','intermediate.key','-CAcreateserial','-days','3','-extfile','leaf.ext','-out','leaf.pem']);
   const [leaf,intermediate,root] = await Promise.all(['leaf.pem','intermediate.pem','root.pem'].map(name=>fs.readFile(join(dir,name))));
   const chain = Buffer.concat([leaf,intermediate]);
+  const certificatePath = join(dir, host + '-chain.pem');
+  await fs.writeFile(certificatePath, chain);
+  return { certificatePath, keyPath: join(dir, host + '-key.pem'), chain, leaf, intermediate, root };
+}
+
+test('Managed ACME TLS validates the complete chain and never falls back to local PEMs', { timeout: 30000 }, async t => {
+  const folder = await testWorkspace(t, 'acme-chain');
+  const host = 'home-lan.example.test';
+  const dir = acmePemDirectory(host, folder);
+  assert.equal(dir, join(folder, 'HomeHub-ACME', 'certificates', host));
+  for (const unsafe of ['../secret', '127.0.0.1', 'a/b.example.test', 'x..example.test']) assert.throws(() => acmePemDirectory(unsafe, folder));
+  const { chain, leaf, intermediate, root } = await issueTestCertificateChain(dir, host);
   const anchors = [new X509Certificate(root)];
   assert.equal(validateAcmeChain(chain,anchors), +new X509Certificate(intermediate).validToDate);
   assert.throws(()=>validateAcmeChain(leaf,anchors),/Incomplete/);
@@ -787,7 +798,6 @@ test('Managed ACME TLS validates the complete chain and never falls back to loca
   assert.throws(()=>validateAcmeChain(Buffer.concat([chain,Buffer.from('partial')]),anchors),/Incomplete/);
   assert.throws(()=>validateAcmeChain(chain,[]),/public root/);
   assert.throws(()=>validateAcmeChain(chain,anchors,Date.now()+4*86400000),/validity/);
-  await fs.writeFile(join(dir,host+'-chain.pem'),chain);
   const previous = process.env.ProgramW6432;
   process.env.ProgramW6432 = folder;
   try {
@@ -930,9 +940,18 @@ test('AirCare mount forwards only enrolled-device operations, scoped cookie and 
   const viewer = await access.update('set', 'viewer', 'view', 'aircare');
   const excluded = await access.update('set', 'excluded', 'control', 'camera');
   const seen = [];
+  let relativeAssets = false;
   upstream = createServer((req,res) => {
     seen.push({url:req.url,method:req.method,headers:req.headers});
-    if (req.url === '/') return res.writeHead(200, {'Content-Type':'text/html','Set-Cookie':'homehub_aircare=local_session; Path=/; HttpOnly; SameSite=Strict', 'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"}).end('<html><head></head><body><a href="/home">Home</a><script src="/assets/app.js"></script></body></html>');
+    if (req.url === '/') {
+      const body = relativeAssets
+        ? '<html><head><meta name="homehub-asset-paths" content="relative-v1"><link rel="stylesheet" href="./assets/presentation.css"></head><body><script src="./assets/app.js"></script></body></html>'
+        : '<html><head></head><body><a href="/home">Home</a><script src="/assets/app.js"></script></body></html>';
+      return res.writeHead(200, {'Content-Type':'text/html','Set-Cookie':'homehub_aircare=local_session; Path=/; HttpOnly; SameSite=Strict',
+        'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'"}).end(body);
+    }
+    if (req.url === '/assets/app.js') return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end('export const ready = true;');
+    if (req.url === '/assets/presentation.css') return res.writeHead(200, { 'Content-Type': 'text/css' }).end('body { margin: 0; }');
     if (req.url.startsWith('/api/') && (req.headers.cookie !== 'homehub_aircare=local_session' || req.headers['x-aircare-client'] !== 'web')) return res.writeHead(401).end();
     if (req.url === '/api/devices?viewing=first') return res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify({devices:[{id:'aabbccdd',availability:'offline',controls:[]}]}));
     if (req.url === '/api/devices/aabbccdd/refresh') return res.writeHead(200, {'Content-Type':'application/json'}).end(JSON.stringify({id:'aabbccdd',availability:'online',controls:['power']}));
@@ -966,6 +985,20 @@ test('AirCare mount forwards only enrolled-device operations, scoped cookie and 
   const viewerPage=await send(mount+'/','GET',view);
   assert.match(viewerPage.body,/content="view"/);
   const vc=view+'; '+viewerPage.headers['set-cookie'][0].split(';')[0];
+  relativeAssets = true;
+  const relativePage = await send(mount + '/', 'GET', view);
+  assert.equal(relativePage.status, 200);
+  assert.match(relativePage.body, /name="homehub-gateway-role" content="view"/);
+  for (const [attribute, path, mime] of [
+    ['src', './assets/app.js', 'text/javascript'], ['href', './assets/presentation.css', 'text/css'],
+  ]) {
+    assert.ok(relativePage.body.includes(`${attribute}="${path}"`));
+    const url = new URL(path, settings.origin + mount + '/');
+    const asset = await send(url.pathname, 'GET', vc);
+    assert.equal(asset.status, 200);
+    assert.equal(asset.headers['content-type'], mime);
+  }
+  assert.equal((await send('/assets/app.js', 'GET', vc)).status, 403);
   for (const route of ['/api/devices?viewing=first','/api/devices/aabbccdd/history']) assert.equal((await send(mount+route,'GET',vc)).status,200);
   for (const route of ['/api/devices/aabbccdd/refresh','/api/devices/aabbccdd/command']) {
     assert.equal((await send(mount+route,'POST',cookie,'{}')).status,200);
@@ -1288,6 +1321,46 @@ test('Tailnet configuration rejects unavailable or untrusted certificates and co
   await assert.rejects(configureTailnet(options), /port or subnets/);
   assert.equal(await fs.readFile(join(folder, 'lan.json'), 'utf8'), old);
   assert.ok(!(await fs.readdir(folder)).some(name => name.startsWith('lan-before-')));
+});
+
+test('Tailnet publishes one validated certificate pair and keeps it on a failed renewal', { timeout: 30000 }, async t => {
+  const folder = await testWorkspace(t, 'tailnet-certificate');
+  const hostname = tailnetConfig.hostname;
+  const [initial, renewed] = await Promise.all([
+    issueTestCertificateChain(join(folder, 'initial'), hostname),
+    issueTestCertificateChain(join(folder, 'renewed'), hostname),
+  ]);
+  const anchors = [new X509Certificate(initial.root), new X509Certificate(renewed.root)];
+  const publish = (pair, keyPath = pair.keyPath) => publishTailnetCertificate(folder, hostname, pair.certificatePath, keyPath, anchors);
+  const { path, expiresAt } = await publish(initial);
+  assert.equal(path, join(folder, 'tailnet-tls-' + hostname + '.json'));
+  assert.equal(expiresAt, new X509Certificate(initial.intermediate).validToDate.toISOString());
+  const first = await fs.readFile(path);
+  await assert.rejects(publish(renewed, initial.keyPath), /key values mismatch/i);
+  await assert.rejects(publishTailnetCertificate(folder, hostname, renewed.certificatePath, renewed.keyPath), /public root/);
+  const script = new URL('../scripts/configure-tailnet.mjs', import.meta.url);
+  await assert.rejects(promisify(execFile)(process.execPath, [fileURLToPath(script),
+    '--publish-certificate', hostname, renewed.certificatePath, renewed.keyPath], {
+    env: { ...process.env, HOMEHUB_DATA: folder }, windowsHide: true,
+  }), error => error.code === 1 && /public root/.test(error.stderr) && !/BEGIN .*PRIVATE KEY/.test(error.stderr) && !error.stdout);
+  await assert.rejects(publishTailnetCertificate(folder, 'new.example-tailnet.ts.net', renewed.certificatePath, renewed.keyPath, anchors), /does not cover/);
+  await assert.rejects(publishTailnetCertificate(folder, '../' + hostname, renewed.certificatePath, renewed.keyPath, anchors), /Invalid Tailnet certificate hostname/);
+  assert.ok(first.equals(await fs.readFile(path)));
+  assert.equal((await publish(renewed)).path, path);
+  const { certificate, privateKey } = JSON.parse(await fs.readFile(path, 'utf8'));
+  assert.ok(Buffer.from(certificate).equals(renewed.chain));
+  assert.ok(Buffer.from(privateKey).equals(await fs.readFile(renewed.keyPath)));
+  assert.equal((await fs.readdir(folder)).filter(name => name.startsWith('tailnet-tls-')).length, 1);
+  if (process.platform !== 'win32') assert.equal((await fs.stat(path)).mode & 0o777, 0o600);
+  await assert.rejects(gatewayTls(folder, hostname, 'tailscale'), /public root/);
+  const legacyCert = join(folder, 'tailnet-cert.pem');
+  const legacyKey = join(folder, 'tailnet-key.pem');
+  await fs.writeFile(legacyCert, initial.leaf);
+  await fs.copyFile(initial.keyPath, legacyKey);
+  await fs.writeFile(path, '{"certificate":"private contents');
+  await assert.rejects(gatewayTls(folder, hostname, 'tailscale'), { message: 'Invalid published Tailnet certificate' });
+  await fs.unlink(path);
+  await assert.rejects(gatewayTls(folder, hostname, 'tailscale'), /Incomplete managed ACME certificate chain/);
 });
 
 test('Gateway expires the previous TLS context during a renewal backoff', async () => {

@@ -7,10 +7,13 @@ import registry from '../../config/apps.json';
 import { parseShortcutPorts, scopedShortcuts, shortcutAvailable, type ShortcutPorts, type ShortcutStatus } from './home-shortcut-source.mts';
 
 import { DreameShortcut } from './dreame-shortcut.tsx';
+import { CameraShortcutView, cameraMediaSource } from './camera-shortcut.tsx';
+import { cameraShortcutIdentity } from './camera-shortcut-contract.mts';
 import { NativeShortcut } from './native-shortcut.tsx';
 import { nativeApp } from './native-shortcut-contract.mts';
+import { Icon } from '../../shared/ui/react/Icon.tsx';
 
-const apps = registry.apps as Record<string, { label: string; page: string }>;
+const apps: Record<string, { label: string; page: string; home?: { icon: string; art: string } }> = registry.apps;
 const localPorts = () => parseShortcutPorts(document.documentElement.dataset.shortcutPorts ?? '');
 const entries = (ports: ShortcutPorts, gateway: boolean) => Object.entries(ports).flatMap(([app, port]) =>
   readShortcuts(gateway ? app : port).map(id => ({ app, port, id })));
@@ -40,21 +43,39 @@ function DeviceFrame({ url, item, label }: { url: URL; item: Entry; label: strin
     style={height === undefined ? undefined : { height }} referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin" />;
 }
 
-function ShortcutTile({ item, label, children }: { item: Entry; label: string; children: ReactNode }) {
+function CameraTile({ url, item, label, gateway, control }: { url: URL; item: Entry; label: string; gateway: boolean; control: boolean }) {
+  const [useFrame, setUseFrame] = useState(false);
+  if (useFrame || !cameraShortcutIdentity(item.id) || !cameraMediaSource()) return <DeviceFrame url={url} item={item} label={label} />;
+  return <CameraShortcutView id={item.id} gateway={gateway} control={control} fallback={() => setUseFrame(true)} />;
+}
+
+function ShortcutTile({ item, label, art, children }: { item: Entry; label: string; art?: string; children: ReactNode }) {
   const ref = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const tile = ref.current;
     if (!tile) return;
+    let frame: number | undefined;
     const measure = () => {
       const value = String(shortcutRows(tile.getBoundingClientRect().height));
       if (tile.style.getPropertyValue('--shortcut-rows') !== value) tile.style.setProperty('--shortcut-rows', value);
     };
     measure();
-    const observer = new ResizeObserver(measure);
+    // Changing a span can resize another tile in this grid. Commit after
+    // observer delivery so those changes belong to the next layout pass.
+    const observer = new ResizeObserver(() => {
+      if (frame !== undefined) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        measure();
+      });
+    });
     observer.observe(tile);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
   }, []);
-  return <article ref={ref} className="home-shortcut" data-app={item.app} data-id={shortcutKey(item)} aria-label={'קיצור · ' + label}>{children}</article>;
+  return <article ref={ref} className={'home-shortcut' + (art ? ' app-' + art : '')} data-app={item.app} data-id={shortcutKey(item)} aria-label={'קיצור · ' + label}>{children}</article>;
 }
 
 function floatingPreview(card: HTMLElement) {
@@ -159,8 +180,7 @@ export function HomeDevices({ statuses, ports: providedPorts, current = true, co
     setItems(next);
     setError(saveOrder(next.map(shortcutKey)) ? '' : 'הקיצור הוסר, אך לא ניתן לעדכן את הסדר השמור.');
   }
-  return <><div className="home-shortcut-heading"><div><h2>המכשירים שלי</h2><p>שליטה מהירה · בלי לעבור בין אפליקציות{sortable && ' · לחיצה ארוכה על כותרת לסידור'}</p></div>
-      {items.length > 0 && <span className="home-shortcut-count">{items.length} קיצורים</span>}</div>
+  return <><div className="home-shortcut-heading"><div><h2>המכשירים שלי</h2>{sortable && <p>לחיצה ארוכה על הכותרת לסידור</p>}</div></div>
     {!items.length && <div className="home-shortcut-empty"><strong>הבית שלכם, בלחיצה אחת</strong><p>פתחו אפליקציה ובחרו בהגדרות שלה את המכשירים שיופיעו כאן.</p></div>}
     <div ref={grid} className="home-shortcut-grid" data-packed="true" data-sortable={sortable || undefined}>{items.map(item => {
       const app = apps[item.app];
@@ -172,14 +192,17 @@ export function HomeDevices({ statuses, ports: providedPorts, current = true, co
       url.searchParams.set('shortcutParent', location.origin);
       const status = statuses?.find(row => row.id === item.app);
       const available = shortcutAvailable(item, status, gateway, current);
-      return <ShortcutTile item={item} label={app.label} key={key}>
+      return <ShortcutTile item={item} label={app.label} art={app.home?.art} key={key}>
         <header title={sortable ? 'לחיצה ארוכה וגרירה לסידור' : undefined}><span role={sortable ? 'group' : undefined} tabIndex={sortable ? 0 : undefined}
           aria-keyshortcuts={sortable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
           aria-label={sortable ? app.label + ' · לסידור באמצעות המקלדת: Alt וחץ למעלה או למטה' : undefined}
-          onKeyDown={event => keyboardOrder(event, key)}>{app.label}</span><div>
+          onKeyDown={event => keyboardOrder(event, key)}>{app.home && <span className="shortcut-app-icon" aria-hidden="true"><Icon name={app.home.icon} /></span>}<bdi>{app.label}</bdi></span><div>
           <a href={gateway ? (status?.available ? path : undefined) : item.app === 'camera' ? app.page : '/apps/' + item.app} aria-label={'פתיחת ' + app.label} title="פתיחת האפליקציה"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5H19V16M19 5 5 19"/></svg></a>
           <button type="button" onClick={() => remove(item)} aria-label={'הסרת קיצור של ' + app.label} title="הסרת הקיצור בלבד"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div></header>
-        {available ? item.app === 'dreame' ? <DreameShortcut id={item.id} gateway={gateway} control={control} /> : nativeApp(item.app) ? <NativeShortcut target={{ app: item.app, id: item.id }} gateway={gateway} control={control} /> : <DeviceFrame url={url} item={item} label={app.label} /> :
+        {available ? item.app === 'camera' ? <CameraTile url={url} item={item} label={app.label} gateway={gateway} control={control} />
+          : item.app === 'dreame' ? <DreameShortcut id={item.id} gateway={gateway} control={control} />
+          : nativeApp(item.app) ? <NativeShortcut target={{ app: item.app, id: item.id }} gateway={gateway} control={control} />
+          : <DeviceFrame url={url} item={item} label={app.label} /> :
           <p className="home-shortcut-unavailable" role="status">{!current ? 'ממתין למצב שירות עדכני…' : status ? labels[status.status] ?? 'מצב לא ידוע' : 'בודק זמינות השירות…'}</p>}
       </ShortcutTile>;
     })}</div>{error && <p role="alert">{error}</p>}</>;

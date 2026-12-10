@@ -184,16 +184,25 @@ $script:attempt = 0
 function Start-Sleep { } # No network or real retry delay in the fixture.
 function curl.exe {
     $script:attempt++
-    if ($args[-1] -ne 'https://example.invalid/fixture.7z') { throw 'Unexpected URL.' }
+    $url = $args[-1]
     $destination = $args[([Array]::IndexOf($args, '--output') + 1)]
     $resume = $args -contains '--continue-at'
+    if ($url -eq 'https://mirror.invalid/fixture.7z') {
+        if ($Mode -ne 'mirror' -or $script:attempt -ne 4 -or $resume -or [IO.File]::Exists($destination)) {
+            throw 'The mirror must start clean after the primary fails.'
+        }
+        [IO.File]::WriteAllText($destination, '${official}')
+        $global:LASTEXITCODE = 0
+        return
+    }
+    if ($url -ne 'https://example.invalid/fixture.7z') { throw 'Unexpected URL.' }
     if ($Mode -eq 'cache') { throw 'A verified cache must not access the network.' }
     if ($Mode -eq 'bad') {
         [IO.File]::WriteAllText($destination, 'invalid fixture')
         $global:LASTEXITCODE = 0
         return
     }
-    if ($Mode -eq 'fail') {
+    if ($Mode -in @('fail', 'mirror')) {
         [IO.File]::WriteAllText($destination, 'partial')
         $global:LASTEXITCODE = 28
         return
@@ -220,7 +229,9 @@ function curl.exe {
 # rendering. Use a UTF-8 file for both results so Unicode paths survive too.
 $report = Join-Path $PSScriptRoot 'download-result.json'
 try {
-    $resolved = Resolve-PinnedDownload 'fixture.7z' 'https://example.invalid/fixture.7z' '${digest}' 'HOMEHUB_FFPROBE_ARCHIVE'
+    $urls = @('https://example.invalid/fixture.7z')
+    if ($Mode -in @('mirror', 'bad')) { $urls += 'https://mirror.invalid/fixture.7z' }
+    $resolved = Resolve-PinnedDownload 'fixture.7z' $urls '${digest}' 'HOMEHUB_FFPROBE_ARCHIVE'
 } catch {
     $result = @{ status = 'error'; message = $_.Exception.Message; attempts = $script:attempt }
     [IO.File]::WriteAllText($report, ($result | ConvertTo-Json -Compress))
@@ -248,7 +259,7 @@ $result = @{ status = 'success'; path = $resolved; attempts = $script:attempt }
       assert.equal(await fs.readFile(cached, 'utf8'), official);
       assert.deepEqual(await fs.readdir(cache), ['fixture.7z']);
     };
-    for (const [mode, attempts] of [['resume', 2], ['range', 3], ['wrong-resume', 3]]) {
+    for (const [mode, attempts] of [['resume', 2], ['range', 3], ['wrong-resume', 3], ['mirror', 4]]) {
       await fs.rm(cached, { force: true });
       await verify(mode, attempts);
       await verify('cache', 0);
@@ -474,10 +485,25 @@ $mode = if ($AgainstInstalled) { 'AgainstInstalled' } else { "Since:$Since" }
 Set-Content -LiteralPath "$PSScriptRoot/../comparison.txt" -Value $mode
 if ($Since -ne 'none') { 'camera' }
 `);
-  await fs.writeFile(join(scripts, 'interactive.ps1'), `param([string]$EncodedSelection, [switch]$PackagesOnly)
-$Selection = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($EncodedSelection))
-function Read-Host([string]$Prompt) { Write-Host ($Prompt + ": " + $Selection); return $Selection }
-& "$PSScriptRoot/Update.ps1" -PackagesOnly:$PackagesOnly
+  await fs.writeFile(join(scripts, 'menu-cases.ps1'), `
+$ErrorActionPreference = 'Stop'
+function Read-Host([string]$Prompt) {
+    Write-Host ($Prompt + ": " + $scenario.selection)
+    [string]$scenario.selection
+}
+$comparisonPath = Join-Path $PSScriptRoot '../comparison.txt'
+$scenarios = Get-Content -LiteralPath "$PSScriptRoot/menu-cases.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+foreach ($scenario in $scenarios) {
+    $parameters = @{ PackagesOnly = [bool]$scenario.packagesOnly }
+    if (!$scenario.interactive) { $parameters.Component = [string]$scenario.selection }
+    if ($null -ne $scenario.since) { $parameters.Since = [string]$scenario.since }
+    $result = @{ stdout = ''; error = $null }
+    try {
+        $result.stdout = (& "$PSScriptRoot/Update.ps1" @parameters 6>&1 | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
+    } catch { $result.error = $_.Exception.Message }
+    if (Test-Path -LiteralPath $comparisonPath) { $result.comparison = (Get-Content -LiteralPath $comparisonPath -Raw).Trim() }
+    ConvertTo-Json -InputObject $result -Compress
+}
 `);
   await fs.writeFile(join(root, 'platform.active'), 'fixture');
   await fs.mkdir(join(root, 'data', 'state'), { recursive: true });
@@ -488,53 +514,72 @@ function Read-Host([string]$Prompt) { Write-Host ($Prompt + ": " + $Selection); 
     await fs.writeFile(join(folder, 'release.json'), '{}');
   }
   for (const id of ['platform', ...ids]) await register(id);
-  const options = { cwd: root, windowsHide: true, timeout: 15000 };
-  const ps = (script, ...args) => run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass',
-    '-File', join(scripts, script + '.ps1'), ...args], options);
-  const update = (...args) => ps('Update', ...args);
-  const interactive = (selection, ...args) => ps('interactive', Buffer.from(selection).toString('base64'), ...args);
-  const selected = ({ stdout }) => JSON.parse(stdout.trim().split(/\r?\n/).at(-1)).components.map(x => {
-    assert.equal(x.result, 'updated');
-    return x.id;
-  });
-  const comparison = async () => (await fs.readFile(join(root, 'comparison.txt'), 'utf8')).trim();
-  const menu = await interactive('3');
+  const options = { cwd: root, windowsHide: true, timeout: 45000, signal: t.signal };
+  async function batch(scenarios) {
+    await fs.writeFile(join(scripts, 'menu-cases.json'), JSON.stringify(scenarios));
+    const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-File', join(scripts, 'menu-cases.ps1')], options);
+    const results = stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
+    assert.equal(results.length, scenarios.length);
+    return results;
+  }
+  function selected({ stdout, error }) {
+    assert.ok(error == null, error);
+    return JSON.parse(stdout.trim().split(/\r?\n/).at(-1)).components.map(x => {
+      assert.equal(x.result, 'updated');
+      return x.id;
+    });
+  }
+  const number = name => String(choices.indexOf(name) + 1);
+  const interactive = (selection, packagesOnly = false) => ({ selection, interactive: true, packagesOnly });
+  const [menu, named, all, platform, installed, revision, numbered, none, ...perApp] = await batch([
+    interactive('3'), interactive('  CAMERA  '), interactive('1'), { selection: number('platform') },
+    interactive(number('changed')), { selection: 'changed', since: 'fixture-revision' },
+    { selection: number('changed'), since: 'fixture-revision' }, { selection: 'changed', since: 'none' },
+    ...ids.map(id => ({ selection: number(id), packagesOnly: true })),
+  ]);
   assert.deepEqual(selected(menu), ['camera']);
   assert.deepEqual([...menu.stdout.matchAll(/^\s*(\d+)\. ([a-z][a-z0-9-]*)\b/gm)].map(m => [Number(m[1]), m[2]]),
     choices.map((name, i) => [i + 1, name]));
-  assert.deepEqual(selected(await interactive('  CAMERA  ')), ['camera']);
-  assert.deepEqual(selected(await interactive('1')), ['platform', ...ids]);
-  for (const id of ids) {
-    assert.deepEqual(selected(await update(String(choices.indexOf(id) + 1), '-PackagesOnly')), [id]);
+  assert.deepEqual(selected(named), ['camera']);
+  assert.deepEqual(selected(all), ['platform', ...ids]);
+  assert.deepEqual(perApp.map(selected), ids.map(id => [id]));
+  assert.deepEqual(selected(platform), ['platform']);
+  assert.deepEqual(selected(installed), ['camera']);
+  assert.equal(installed.comparison, 'AgainstInstalled');
+  for (const result of [revision, numbered]) {
+    assert.deepEqual(selected(result), ['camera']);
+    assert.equal(result.comparison, 'Since:fixture-revision');
   }
-  assert.deepEqual(selected(await update(String(choices.indexOf('platform') + 1))), ['platform']);
-  assert.deepEqual(selected(await interactive(String(choices.length))), ['camera']);
-  assert.equal(await comparison(), 'AgainstInstalled');
-  assert.deepEqual(selected(await update('changed', '-Since', 'fixture-revision')), ['camera']);
-  assert.equal(await comparison(), 'Since:fixture-revision');
-  assert.deepEqual(selected(await update(String(choices.length), '-Since', 'fixture-revision')), ['camera']);
-  assert.equal(await comparison(), 'Since:fixture-revision');
-  assert.match((await update('changed', '-Since', 'none')).stdout, /No affected components\./);
+  assert.equal(none.error, null);
+  assert.match(none.stdout, /No affected components\./);
   assert.deepEqual(selected(await run('cmd.exe', ['/d', '/c', 'Update.cmd', '3'], options)), ['camera']);
   const builds = await fs.readFile(join(root, 'builds.txt'), 'utf8');
-  for (const invalid of ['0', String(choices.length + 1), '999999999999999999999', '-1', '3.5', 'unknown', ' ']) {
-    await assert.rejects(interactive(invalid), /Invalid component number|Unknown component/);
+  const invalid = ['0', String(choices.length + 1), '999999999999999999999', '-1', '3.5', 'unknown', ' '];
+  const rejected = await batch([...invalid.map(value => interactive(value)),
+    { selection: 'changed', packagesOnly: true }, interactive(number('changed'), true),
+  ]);
+  for (const result of rejected.slice(0, invalid.length)) {
+    assert.match(result.error, /Invalid component number|Unknown component/);
   }
-  await assert.rejects(update('changed', '-PackagesOnly'), /requires the development checkout/);
-  await assert.rejects(interactive(String(choices.length), '-PackagesOnly'), /requires the development checkout/);
+  for (const result of rejected.slice(invalid.length)) {
+    assert.match(result.error, /requires the development checkout/);
+  }
   assert.equal(await fs.readFile(join(root, 'builds.txt'), 'utf8'), builds);
   await fs.unlink(join(root, 'data', 'state', 'camera.json'));
-  await assert.rejects(update('3', '-PackagesOnly'), /Install camera before updating it/);
+  const [missing] = await batch([{ selection: '3', packagesOnly: true }]);
+  assert.match(missing.error, /Install camera before updating it/);
   await register('camera');
   const fixture = 'fixture-device';
   registry.apps[fixture] = { ...registry.apps.lighting };
   await fs.writeFile(join(config, 'apps.json'), JSON.stringify(registry));
   await register(fixture);
-  assert.deepEqual(selected(await interactive(String(ids.length + 2))), [fixture]);
-  assert.deepEqual(selected(await interactive(String(choices.length + 1))), ['camera']);
+  const [registered, extendedChanged] = await batch([interactive(String(ids.length + 2)), interactive(String(choices.length + 1))]);
+  assert.deepEqual(selected(registered), [fixture]);
+  assert.deepEqual(selected(extendedChanged), ['camera']);
   await fs.unlink(join(scripts, 'Get-Affected.ps1'));
-  const packagedMenu = await interactive('3');
+  const [packagedMenu, packagedChanged] = await batch([interactive('3'), { selection: String(choices.length + 1) }]);
   assert.match(packagedMenu.stdout, /changed - Unavailable/);
   assert.deepEqual(selected(packagedMenu), ['camera']);
-  await assert.rejects(update(String(choices.length + 1)), /requires the development checkout/);
+  assert.match(packagedChanged.error, /requires the development checkout/);
 });

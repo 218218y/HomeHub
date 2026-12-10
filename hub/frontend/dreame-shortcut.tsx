@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePolling } from '../../shared/ui/react/usePolling.ts';
+import { Icon } from '../../shared/ui/react/Icon.tsx';
+import { ShortcutHeading, ShortcutReading } from './shortcut-presentation.tsx';
 import { decodeDreameShortcut, decodeDreameShortcutReceipt, dreameCommandBody, dreameCsrf, dreameIdentity,
   dreameSessionPath, dreameShortcutActions, type DreameIntent, type DreameKind } from './dreame-shortcut-contract.mts';
 
 const label: Record<DreameKind, string> = {
   start: 'התחל ניקיון', pause: 'השהה ניקיון', resume: 'המשך ניקיון', dock: 'חזרה לעמדה', stop: 'עצירה וביטול',
 };
+const icons: Record<DreameKind, string> = { start: 'play', pause: 'pause', resume: 'play', dock: 'home', stop: 'stop' };
 const phaseLabel = {
   idle: 'ממתין', docked: 'בעמדת העגינה', cleaning: 'מנקה', paused: 'ניקיון מושהה',
   returning: 'חוזר לעמדה', error: 'תקלה בשואב', stationBusy: 'פעולת תחנה', unknown: 'מצב לא ידוע',
@@ -106,15 +109,15 @@ export function DreameShortcut({ id, gateway, control }: { id: string; gateway: 
   }
   const online = current && snapshot.connection === 'online';
   return <section className="native-shortcut" aria-label={snapshot.device.name}>
-    <div className="native-shortcut-heading"><h3 dir="auto">{snapshot.device.name}</h3>
-      <span role="status" data-online={online}>{pending.command || pending.stop ? 'מבצע…' : observation.freshness === 'refreshing' ? 'מרענן…' : online ? 'מחובר' : 'מצב אחרון'}</span></div>
-    <div className="native-shortcut-details">
-      <span>{phaseLabel[snapshot.phase]}</span>
-      {snapshot.battery !== undefined && <span>סוללה <bdi>{snapshot.battery}%</bdi></span>}
-      {snapshot.cleaningScope && <span>{scopeLabel[snapshot.cleaningScope]}</span>}
-    </div>
+    <ShortcutHeading name={snapshot.device.name} online={online}
+      status={pending.command || pending.stop ? 'מבצע…' : observation.freshness === 'refreshing' ? 'מרענן…' : online ? 'מחובר' : 'מצב אחרון'} />
+    <ShortcutReading art="vacuum" label={phaseLabel[snapshot.phase]} value={snapshot.battery ?? '—'} unit={snapshot.battery === undefined ? undefined : '%'}>
+      {snapshot.battery !== undefined && <meter className="shortcut-battery" min={0} max={100} value={snapshot.battery} aria-label="סוללה" />}
+    </ShortcutReading>
+    {snapshot.cleaningScope && <div className="native-shortcut-details"><span>{scopeLabel[snapshot.cleaningScope]}</span></div>}
     {control ? <div className="native-shortcut-actions">{actions.map(kind => <button key={kind} type="button"
-      disabled={!visible || !current || pending.stop || kind !== 'stop' && pending.command} onClick={() => void run(kind)}>{label[kind]}</button>)}</div>
+      data-tone={kind === 'stop' ? 'danger' : kind === 'dock' ? undefined : 'primary'}
+      disabled={!visible || !current || pending.stop || kind !== 'stop' && pending.command} onClick={() => void run(kind)}><Icon name={icons[kind]} />{label[kind]}</button>)}</div>
       : <p className="native-shortcut-notice">הרשאת צפייה בלבד</p>}
     {notice && <p className="native-shortcut-notice" role="status">{notice}</p>}
   </section>;

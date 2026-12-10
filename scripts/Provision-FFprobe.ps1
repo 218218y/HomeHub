@@ -10,6 +10,10 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/Build-Tools.ps1"
 $name = 'ffmpeg-9.0.2-essentials_build'
 $expected = '4705843ccaaf54257c16ad90f3e952ece33c17df964ecf7bfdbb0f49c7171077'
+$sources = @(
+    "https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/$name.7z"
+    "https://www.gyan.dev/ffmpeg/builds/packages/$name.7z"
+)
 $archive = $env:HOMEHUB_FFPROBE_ARCHIVE
 if ($archive) {
     $archive = Find-PinnedFile @($archive) $expected
@@ -21,7 +25,7 @@ if (!$archive -and $LocalToolDirectory) {
         (FileDigest $localArchive) -eq $expected) { $archive = $localArchive }
 }
 if (!$archive) {
-    $archive = Resolve-PinnedDownload "$name.7z" "https://www.gyan.dev/ffmpeg/builds/packages/$name.7z" $expected 'HOMEHUB_FFPROBE_ARCHIVE'
+    $archive = Resolve-PinnedDownload "$name.7z" $sources $expected 'HOMEHUB_FFPROBE_ARCHIVE'
 }
 if ((FileDigest (Resolve-Path -LiteralPath $archive).ProviderPath) -ne $expected) { throw 'FFmpeg archive SHA256 verification failed.' }
 # The camera regression uses the decoder from exactly the same verified
@@ -44,7 +48,8 @@ Copy-Item -LiteralPath "$WorkDirectory/$name/LICENSE" -Destination "$Bundle/ffpr
 Copy-Item -LiteralPath "$WorkDirectory/$name/README.txt" -Destination "$Bundle/ffprobe-README.txt"
 @"
 FFmpeg ffprobe 9.0.2 essentials build by Gyan Doshi, used as a separate executable.
-Binary archive: https://www.gyan.dev/ffmpeg/builds/packages/$name.7z
+Binary archive: $($sources[1])
+Official mirror: $($sources[0])
 SHA256: $expected
 FFmpeg source revision: https://github.com/FFmpeg/FFmpeg/tree/946fcce07b
 Build configuration: run ffprobe.exe -buildconf. See the included upstream license and README.

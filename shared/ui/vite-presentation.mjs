@@ -7,11 +7,11 @@ const assets = {
 };
 const source = name => readFileSync(new URL(name, import.meta.url), 'utf8');
 
-export function presentationAssets({ brandIcon = false, versioned = false } = {}) {
+export function presentationAssets({ brandIcon = false, versioned = false, relative = false } = {}) {
   const files = brandIcon ? { ...assets, 'favicon.svg': 'image/svg+xml' } : assets;
   // Stable asset paths are part of the gateway contract. Version the URL rather
   // than reusing a browser's previously immutable copy after an update.
-  const url = name => '/assets/' + name + (versioned
+  const url = name => (relative ? './assets/' : '/assets/') + name + (versioned
     ? '?v=' + createHash('sha256').update(source(name)).digest('hex').slice(0, 24) : '');
   return {
     name: 'homehub-presentation-assets',

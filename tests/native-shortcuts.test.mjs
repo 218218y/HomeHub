@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createServer } from 'node:http';
+import { connect } from 'node:net';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { commandPlan, commandVerified, decodeCard, readPath } from '../hub/frontend/native-shortcut-contract.mts';
 import { decodeDreameShortcut, decodeDreameShortcutReceipt, dreameSessionPath, dreameShortcutActions, readDreameIntent } from '../hub/frontend/dreame-shortcut-contract.mts';
-import { handleShortcut } from '../hub/shortcut-http.mjs';
+import { cameraShortcutStreams, handleShortcut } from '../hub/shortcut-http.mjs';
 import { createFixtures, dreameShortcutFixtureId } from '../scripts/dev/fixtures.mjs';
 import { appPolicy } from '../platform/gateway-policy.mts';
 
@@ -60,6 +62,92 @@ async function listen(t, handler) {
   return server.address().port;
 }
 const json = (res, code, value) => res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(value));
+
+test('Camera shortcut resolves the selected layout and fences playback and movement by the current camera identity', { timeout: 10000 }, async t => {
+  const layout = 'device-' + '0'.repeat(24);
+  const selected = '1'.repeat(24), replacement = '2'.repeat(24);
+  const tab = 'ae80c8c3-1510-4e17-a75d-dad4da1998df';
+  const owner = 'a7b13aec-dc9c-4e39-a369-5bd683d2a6ac';
+  const query = 'tab=' + tab + '&mode=xiaomi&view=' + owner + '&camera=' + selected;
+  const commands = [], upgrades = [];
+  const closed = Promise.withResolvers();
+  let lens = selected, native = true;
+  const upstream = createServer(async (req, res) => {
+    if (req.url === '/api/cameras?homeShortcut=' + layout) return json(res, 200, {
+      inventoryAvailable: native, go2rtcAvailable: true,
+      cameras: [{ id: lens, name: 'Camera fixture', layoutId: layout, go2rtcAvailable: true,
+        features: { direct: true, move: true, liveQuality: true } }],
+    });
+    assert.equal(req.method, 'POST');
+    assert.equal(req.headers.origin, 'http://127.0.0.1:' + upstream.address().port);
+    const chunks = []; for await (const chunk of req) chunks.push(chunk);
+    commands.push({ path: req.url, body: JSON.parse(Buffer.concat(chunks)), action: req.headers['x-camera-action'] });
+    return json(res, 200, { sent: true });
+  });
+  upstream.on('upgrade', (req, socket) => {
+    socket.once('close', closed.resolve);
+    socket.once('end', () => socket.destroy());
+    assert.equal(req.headers.origin, 'http://127.0.0.1:' + upstream.address().port);
+    upgrades.push(req.url);
+    const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+  });
+  upstream.listen(0, '127.0.0.1');
+  await once(upstream, 'listening');
+  t.after(() => { upstream.closeAllConnections(); upstream.close(); });
+  const ports = { camera: upstream.address().port };
+  const hub = createServer((req, res) => handleShortcut(req, res, new URL(req.url, origin), origin, ports, json));
+  hub.listen(0, '127.0.0.1');
+  await once(hub, 'listening');
+  t.after(() => { hub.closeAllConnections(); hub.close(); });
+  const port = hub.address().port, origin = 'http://127.0.0.1:' + port;
+  hub.on('upgrade', cameraShortcutStreams(origin, ports.camera));
+  const path = '/api/v1/shortcuts/camera/' + layout;
+  const endpoint = origin + path;
+  const headers = { 'X-HomeHub-Client': 'shortcut' };
+  const dispatch = data => fetch(endpoint, { method: 'POST', headers: { ...headers, Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: selected, owner, ...data }) });
+  const move = () => dispatch({ kind: 'step', direction: 'up' });
+  const quality = () => dispatch({ kind: 'quality', tab, quality: 'high' });
+  async function upgrade(search = query, source = origin) {
+    const socket = connect(port, '127.0.0.1');
+    try {
+      socket.write(`GET ${path}/stream?${search} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: ${source}\r\n` +
+        'Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n');
+      let response = '';
+      for await (const chunk of socket) {
+        response += chunk.toString();
+        if (response.includes('\r\n\r\n')) break;
+      }
+      return Number(/^HTTP\/1\.1 (\d{3})/.exec(response)?.[1]);
+    } finally { socket.destroy(); }
+  }
+  assert.equal((await fetch(endpoint, { headers }).then(res => res.json())).camera.id, selected);
+  assert.equal(await upgrade(query, 'http://foreign.invalid'), 403);
+  assert.equal(await upgrade(query + '&control=bad'), 400);
+  assert.equal(await upgrade(query + '&tab=' + tab), 400);
+  assert.equal((await dispatch({ kind: 'power', on: false })).status, 400);
+  native = false;
+  assert.equal(await upgrade(), 409);
+  assert.equal((await move()).status, 409);
+  native = true;
+  lens = replacement;
+  assert.equal(await upgrade(), 409);
+  assert.equal((await move()).status, 409);
+  assert.deepEqual(upgrades, []);
+  assert.equal((await quality()).status, 409);
+  assert.deepEqual(commands, []);
+  lens = selected;
+  assert.equal(await upgrade(), 101);
+  await closed.promise;
+  assert.deepEqual(upgrades, [`/stream?tab=${tab}&id=${selected}&engine=xiaomi&view=${owner}`]);
+  assert.deepEqual(await (await move()).json(), { sent: true });
+  assert.deepEqual(await (await quality()).json(), { sent: true });
+  assert.deepEqual(commands, [
+    { path: `/api/devices/${selected}/step?view=${owner}`, body: { direction: 'up' }, action: 'step' },
+    { path: `/api/devices/${selected}/quality`, body: { view: owner, tab, quality: 'high' }, action: 'quality' },
+  ]);
+});
 
 const dreameId = dreameShortcutFixtureId;
 const otherDreame = '00000000-0000-4000-8000-000000000002';

@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { components } from '../scripts/dev/config.mjs';
 import { startComponent } from '../scripts/dev/server.mjs';
+import { installMockLiveTransport } from './camera-playback-fixture.mjs';
 
 const screens = [
   ['hub', '/', 'camera-hub.theme', 'light', '#f5f3ee'],
@@ -364,6 +365,12 @@ test('Saved presentation and home links are available with application scripts h
   await t.test('Home shortcuts pack mixed heights and persist cross-app drag and keyboard ordering', async t => {
     const page = await browser.newPage({ viewport: { width: 1100, height: 1000 }, reducedMotion: 'reduce' });
     t.after(() => page.close());
+    await page.addInitScript(() => {
+      window.shortcutResizeErrors = [];
+      window.addEventListener('error', event => {
+        if (event.message?.includes('ResizeObserver loop')) window.shortcutResizeErrors.push(event.message);
+      });
+    });
     // Keep the native card expectation independent of the production predicate.
     const selected = [
       ['aircare', '386af412'], ['camera', 'camera-fixture'], ['climate', 'demo-climate'],
@@ -425,6 +432,19 @@ test('Saved presentation and home links are available with application scripts h
     }
     await waitForCards();
     assert.deepEqual(await keys(), initial);
+    const readings = { climate: 'טמפרטורת יעד', aircare: 'חלקיקים עדינים · PM2.5', lighting: 'עוצמת תאורה', switcher: 'צריכת חשמל' };
+    for (const app of native) {
+      const card = tile(app);
+      assert.ok(await card.locator('.shortcut-reading .app-art').isVisible(), `${app} keeps its illustration beside the device reading`);
+      assert.ok(await card.locator('.shortcut-reading-value').isVisible(), `${app} has a primary device reading`);
+      if (readings[app]) assert.ok(await card.getByText(readings[app], { exact: true }).isVisible());
+    }
+    const colors = await tiles.evaluateAll(cards => cards.map(card => getComputedStyle(card).getPropertyValue('--shortcut-color').trim()));
+    assert.equal(new Set(colors).size, selected.length);
+    assert.ok(await tile('dreame').getByRole('meter', { name: 'סוללה' }).isVisible());
+    for (const label of ['הורדת טמפרטורה', 'העלאת טמפרטורה']) {
+      assert.ok(await tile('climate').getByRole('button', { name: label }).isVisible());
+    }
     // Check the real mixed layout first. Then establish the tall-card fixture
     // dimensions that the old packing test supplied through frame messages.
     // Only content minimum heights are controlled, never the grid, tracks,
@@ -527,6 +547,7 @@ test('Saved presentation and home links are available with application scripts h
     assert.deepEqual(await keys(), keyboard);
     assert.equal(await handle.evaluate(node => document.activeElement === node), true);
     assert.equal(writes.length, 2, 'reordering must not dispatch native commands');
+    assert.deepEqual(await page.evaluate(() => window.shortcutResizeErrors), [], 'changing shortcut heights must not start a ResizeObserver loop');
     await page.reload();
     await waitForCards();
     assert.deepEqual(await keys(), keyboard);
@@ -561,6 +582,92 @@ test('Saved presentation and home links are available with application scripts h
       await robot.getByText(phase, { exact: true }).waitFor();
     }
     assert.equal(await command('עצירה וביטול').count(), 0);
+    const climatePath = '/api/v1/shortcuts/climate/demo-climate';
+    const thermostat = tile('climate');
+    for (const [name, temperature] of [['העלאת טמפרטורה', 25], ['הורדת טמפרטורה', 24]]) {
+      const count = writes.length;
+      const [response] = await Promise.all([
+        page.waitForResponse(response => new URL(response.url()).pathname === climatePath && response.request().method() === 'POST'),
+        thermostat.getByRole('button', { name }).click(),
+      ]);
+      assert.equal(response.status(), 200);
+      assert.deepEqual(writes.slice(count), [{ path: climatePath, method: 'POST', body: { field: 'temperature', value: temperature } }]);
+      await thermostat.locator('.shortcut-reading-value').getByText(String(temperature), { exact: true }).waitFor();
+    }
+    assert.deepEqual(await page.evaluate(() => window.shortcutResizeErrors), [], 'mobile layout and changing controls must settle without a ResizeObserver loop');
+  });
+
+  await t.test('The native Camera shortcut plays on demand and tears down the stream when the page is hidden', async t => {
+    const page = await browser.newPage({ viewport: { width: 1100, height: 1080 } });
+    t.after(() => page.close());
+    const cameraId = '1'.padStart(24, '0');
+    await page.addInitScript(({ origin, cameraId, port }) => {
+      if (location.origin === origin) document.cookie = `homehub_shortcuts_v1_${port}=${encodeURIComponent(JSON.stringify([cameraId]))}; Path=/; SameSite=Strict`;
+    }, { origin: components.hub.origin, port: components.camera.port, cameraId });
+    await installMockLiveTransport(page, '', undefined, true);
+    await page.goto(components.hub.origin);
+    const card = page.locator('.home-shortcut[data-app=camera]');
+    await card.locator('.camera-shortcut-stage .app-art').waitFor();
+    await card.getByRole('heading', { name: 'כניסה לדוגמה', exact: true }).waitFor();
+    assert.equal(await card.locator('iframe').count(), 0);
+    assert.equal(await card.locator('video').count(), 0);
+    await card.getByRole('button', { name: 'נגן', exact: true }).click();
+    await card.getByText('בשידור חי', { exact: true }).waitFor();
+    const [session] = await page.evaluate(() => window.fixtureSessions.map(({ path, direct }) => ({ path, direct })));
+    const url = new URL(session.path, page.url());
+    assert.equal(url.pathname, '/api/v1/shortcuts/camera/' + cameraId + '/stream');
+    assert.equal(url.searchParams.get('camera'), cameraId);
+    assert.equal(url.searchParams.get('mode'), 'go2rtc');
+    assert.equal(session.direct, false);
+    const video = card.locator('video');
+    assert.equal(await video.evaluate(node => node.muted), true);
+    await card.getByRole('button', { name: 'הפעל שמע', exact: true }).click();
+    assert.equal(await video.evaluate(node => node.muted), false);
+    await card.getByRole('button', { name: 'השהה', exact: true }).click();
+    await video.waitFor({ state: 'detached' });
+    await card.getByRole('button', { name: 'נגן', exact: true }).click();
+    await card.getByText('בשידור חי', { exact: true }).waitFor();
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })));
+    await video.waitFor({ state: 'detached' });
+    assert.deepEqual(await page.evaluate(() => window.fixtureSessions.map(({ closed }) => closed)), [true, true]);
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    await card.getByRole('button', { name: 'נגן', exact: true }).waitFor();
+    assert.equal(await video.count(), 0);
+    const controls = [];
+    await page.route(components.hub.origin + '/api/v1/shortcuts/camera/' + cameraId, async route => {
+      if (route.request().method() === 'POST') {
+        controls.push(route.request().postDataJSON());
+        return route.fulfill({ json: { sent: true } });
+      }
+      const response = await route.fetch();
+      const { camera } = await response.json();
+      return route.fulfill({ json: { camera: { ...camera, direct: true, move: true, qualities: true } } });
+    });
+    await page.reload();
+    await card.getByRole('button', { name: 'נגן', exact: true }).click();
+    await card.getByText('בשידור חי', { exact: true }).waitFor();
+    const original = await video.elementHandle();
+    const move = card.getByRole('button', { name: 'הזזה למעלה', exact: true });
+    await move.press('ArrowUp');
+    const quality = card.getByRole('combobox', { name: 'איכות וידאו' });
+    await quality.selectOption('high');
+    await quality.locator('option:checked[value=high]').waitFor({ state: 'attached' });
+    const native = new URL(await page.evaluate(() => window.fixtureSessions[0].path), page.url());
+    assert.equal(native.searchParams.get('mode'), 'xiaomi');
+    const owner = native.searchParams.get('view'), tab = native.searchParams.get('tab');
+    assert.ok(owner && tab);
+    assert.deepEqual(controls, [
+      { id: cameraId, owner, kind: 'step', direction: 'up' },
+      { id: cameraId, owner, tab, kind: 'quality', quality: 'high' },
+    ]);
+    assert.equal(await video.evaluate((node, before) => node === before, original), true);
+    await page.evaluate(() => window.fixtureSessions[0].fail('format'));
+    await card.getByRole('button', { name: 'תצוגת תאימות' }).click();
+    const frame = card.frameLocator('iframe');
+    const shown = frame.locator('.camera-card');
+    await shown.first().waitFor();
+    assert.equal(await shown.count(), 1);
+    assert.equal(await shown.first().getAttribute('data-id'), cameraId);
   });
 
   await t.test('Ordinary application links and browser history work with reduced motion', async t => {
