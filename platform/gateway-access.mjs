@@ -4,10 +4,9 @@ import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { createSecureContext, rootCertificates } from 'node:tls';
 import { optional, write } from './paths.mjs';
-import { cloudOrigins } from './cloud-origin.mjs';
+export { gatewaySettings } from './gateway-network.mts';
 import { lanApps } from './gateway-policy.mts';
 
-const privateRanges = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'];
 const namePattern = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const keyPattern = /^[A-Za-z0-9_-]{43}$/;
 const hexPattern = /^[a-f0-9]{64}$/;
@@ -19,48 +18,6 @@ const cookieName = '__Host-homehub-lan';
 const digest = text => createHash('sha256').update(text).digest('hex');
 const secret = () => randomBytes(32).toString('base64url');
 const plain = value => value && typeof value === 'object' && !Array.isArray(value);
-
-function mask(bits) { return (0xffffffff << (32 - bits)) >>> 0; }
-function ipv4(address) {
-  return isIPv4(address) ? address.split('.').reduce((value, octet) => value * 256 + Number(octet), 0) : NaN;
-}
-function subnet(text) {
-  const match = typeof text === 'string' && /^([0-9.]+)\/([1-9]|[12][0-9]|3[0-2])$/.exec(text);
-  if (!match) return null;
-  const address = ipv4(match[1]);
-  const bits = Number(match[2]);
-  const network = (address & mask(bits)) >>> 0;
-  return address === network ? { network, bits } : null;
-}
-function contains(range, address) {
-  return Number.isInteger(address) && ((address & mask(range.bits)) >>> 0) === range.network;
-}
-
-export function gatewaySettings(value, reserved = []) {
-  if (value === null) return null;
-  if (!plain(value) || Object.keys(value).some(key => !['enabled','address','hostname','port','subnets','cloudOrigin','scope','tlsSource'].includes(key)) ||
-      typeof value.enabled !== 'boolean') throw new Error('Invalid LAN gateway settings');
-  if (!value.enabled) return null;
-  const { address, hostname, port, subnets } = value;
-  const privateNetworks = privateRanges.map(subnet);
-  const networks = Array.isArray(subnets) && subnets.length <= 16 && subnets.map(subnet);
-  const hostValid = typeof hostname === 'string' && hostname.length <= 253 &&
-    (/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*$/.test(hostname) || hostname === address);
-  const thisPC = value.scope === 'this-pc';
-  if (value.scope !== undefined && !thisPC) throw new Error('Invalid gateway scope');
-  // Explicit same-PC mode never exposes the listener to the physical LAN.
-  const allowedNetwork = thisPC ? address === '127.0.0.1' && value.cloudOrigin !== undefined &&
-    Array.isArray(subnets) && subnets.length === 1 && subnets[0] === '127.0.0.1/32' :
-    privateNetworks.some(range => contains(range, ipv4(address))) && networks?.length &&
-    networks.every(range => range && privateNetworks.some(parent => range.bits >= parent.bits && contains(parent, range.network)));
-  if (!allowedNetwork || !hostValid ||
-      !Number.isInteger(port) || port < 1024 || port > 65535 || reserved.includes(port)) throw new Error('Invalid LAN gateway address, port or subnets');
-  if (value.tlsSource !== undefined && (value.tlsSource !== 'acme' || isIPv4(hostname))) throw new Error('Invalid LAN TLS source');
-  const origin = 'https://' + hostname + ':' + port;
-  const cloudOrigin = value.cloudOrigin === undefined ? undefined : cloudOrigins(value.cloudOrigin, origin).cloudOrigin;
-  return { address, hostname, port, subnets, origin, cloudOrigin, tlsSource: value.tlsSource === 'acme' ? 'acme' : undefined,
-    accepts: peer => networks.some(range => contains(range, ipv4(peer))) };
-}
 
 // win-acme owns this directory, outside the user-writable application data and
 // outside backups/public website assets. Never execute renewal hooks from source.
@@ -91,6 +48,7 @@ export function validateAcmeChain(pem, roots, now = Date.now()) {
   const anchors = roots ?? (publicRoots ??= rootCertificates.map(pem => new X509Certificate(pem)));
   if (!anchors.some(root => valid(root) && root.ca && (last.fingerprint256 === root.fingerprint256 ||
     (last.checkIssued(root) && last.verify(root.publicKey))))) throw new Error('Managed ACME chain is not anchored in a public root');
+  return Math.min(...chain.map(cert => +cert.validToDate));
 }
 
 /**
@@ -100,8 +58,9 @@ export function validateAcmeChain(pem, roots, now = Date.now()) {
  * @returns {Promise<{options: import('node:https').ServerOptions, expiresAt: string}>}
  */
 export async function gatewayTls(directory, hostname, tlsSource) {
-  if (tlsSource !== undefined && tlsSource !== 'acme') throw new Error('Unknown LAN TLS source');
+  if (tlsSource !== undefined && tlsSource !== 'acme' && tlsSource !== 'tailscale') throw new Error('Unknown LAN TLS source');
   const managed = tlsSource === 'acme';
+  const tailnet = tlsSource === 'tailscale';
   if (managed) directory = acmePemDirectory(hostname);
   const readPem = async name => {
     const file = join(directory, name);
@@ -109,15 +68,15 @@ export async function gatewayTls(directory, hostname, tlsSource) {
     if (!info.isFile() || info.size > 256 * 1024) throw new Error('Invalid LAN certificate file');
     return fs.readFile(file);
   };
-  const [cert, key] = await Promise.all([readPem(managed ? hostname + '-chain.pem' : 'lan-cert.pem'), readPem(managed ? hostname + '-key.pem' : 'lan-key.pem')]);
+  const [cert, key] = await Promise.all([readPem(managed ? hostname + '-chain.pem' : tailnet ? 'tailnet-cert.pem' : 'lan-cert.pem'), readPem(managed ? hostname + '-key.pem' : tailnet ? 'tailnet-key.pem' : 'lan-key.pem')]);
   const leaf = new X509Certificate(cert);
   const now = Date.now();
   const matches = isIPv4(hostname) ? leaf.checkIP(hostname) : leaf.checkHost(hostname, { subject: 'never', wildcards: false });
   if (!matches || leaf.ca || now < +leaf.validFromDate || now >= +leaf.validToDate) throw new Error('LAN certificate does not cover the configured host or has expired');
-  if (managed) validateAcmeChain(cert);
+  const expires = managed || tailnet ? validateAcmeChain(cert) : +leaf.validToDate;
   const options = { cert, key, minVersion: /** @type {const} */ ('TLSv1.2') };
   createSecureContext(options); // Reject a mismatched key before replacing a live context.
-  return { options, expiresAt: leaf.validToDate.toISOString() };
+  return { options, expiresAt: new Date(expires).toISOString() };
 }
 
 function validAccount(entry) {

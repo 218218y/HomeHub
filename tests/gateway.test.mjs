@@ -777,11 +777,11 @@ test('Managed ACME TLS validates the complete chain and never falls back to loca
   await command(['x509','-req','-in','intermediate.csr','-CA','root.pem','-CAkey','root.key','-CAcreateserial','-days','2','-extfile','intermediate.ext','-out','intermediate.pem']);
   await command(['req','-new','-newkey','rsa:2048','-nodes','-subj','/CN='+host,'-keyout',host+'-key.pem','-out','leaf.csr']);
   await fs.writeFile(join(dir,'leaf.ext'),'basicConstraints=critical,CA:FALSE\nsubjectAltName=DNS:'+host+'\nextendedKeyUsage=serverAuth\n');
-  await command(['x509','-req','-in','leaf.csr','-CA','intermediate.pem','-CAkey','intermediate.key','-CAcreateserial','-days','1','-extfile','leaf.ext','-out','leaf.pem']);
+  await command(['x509','-req','-in','leaf.csr','-CA','intermediate.pem','-CAkey','intermediate.key','-CAcreateserial','-days','3','-extfile','leaf.ext','-out','leaf.pem']);
   const [leaf,intermediate,root] = await Promise.all(['leaf.pem','intermediate.pem','root.pem'].map(name=>fs.readFile(join(dir,name))));
   const chain = Buffer.concat([leaf,intermediate]);
   const anchors = [new X509Certificate(root)];
-  assert.doesNotThrow(()=>validateAcmeChain(chain,anchors));
+  assert.equal(validateAcmeChain(chain,anchors), +new X509Certificate(intermediate).validToDate);
   assert.throws(()=>validateAcmeChain(leaf,anchors),/Incomplete/);
   assert.throws(()=>validateAcmeChain(Buffer.concat([leaf,root]),anchors),/Invalid managed ACME certificate chain/);
   assert.throws(()=>validateAcmeChain(Buffer.concat([chain,Buffer.from('partial')]),anchors),/Incomplete/);
@@ -1129,4 +1129,183 @@ test('Cloud upload snapshot refuses changed public bytes even when filenames are
     await snapshotPublicFiles(output, join(folder, 'accepted'), receipt);
     assert.deepEqual(await fs.readFile(join(folder, 'accepted', 'site.js')), original);
   });
+});
+
+test('Gateway closes the old trust boundary before loading a different certificate source', async () => {
+  let config = { address: '192.168.1.20', origin: 'https://hub.example.test:38739', subnets: ['192.168.1.0/24'] };
+  let fail = false, revocations = 0, closed = 0;
+  const listener = () => Object.assign(new EventEmitter(), { listening: true, setSecureContext() {},
+    close() { this.listening = false; closed++; }, closeAllConnections() {} });
+  const host = gatewayHost(enabled => { enabled(true); return config; }, () => {
+    if (fail) throw new Error('invalid new certificate');
+    return { options: {}, expiresAt: new Date(Date.now() + 86400000).toISOString() };
+  }, listener, () => { revocations++; }, () => {});
+  const now = Date.now();
+  await host.tick(now);
+  assert.equal(host.status().listening, true);
+  const before = revocations;
+  config = { ...config, tlsSource: 'acme' };
+  fail = true;
+  await host.tick(now + 31000);
+  assert.equal(host.status().listening, false);
+  assert.equal(host.status().certificateSource, null);
+  assert.equal(host.status().certificateExpiresAt, null);
+  assert.equal(host.status().error, 'lanStartupFailed');
+  assert.equal(revocations, before + 1);
+  assert.equal(closed, 1);
+  host.shutdown();
+});
+
+test('Gateway removes stale certificate status when its configuration becomes invalid', async () => {
+  let invalid = false;
+  const config = { address: '192.168.1.20', origin: 'https://hub.example.test:38739', subnets: ['192.168.1.0/24'] };
+  const host = gatewayHost(enabled => { enabled(true); if (invalid) throw new Error('invalid config'); return config; },
+    () => ({ options: {}, expiresAt: new Date(Date.now() + 86400000).toISOString() }),
+    () => Object.assign(new EventEmitter(), { listening: true, close() { this.listening = false; }, closeAllConnections() {} }), () => {}, () => {});
+  const now = Date.now();
+  await host.tick(now);
+  invalid = true;
+  await host.tick(now + 31000);
+  assert.equal(host.status().enabled, true);
+  assert.equal(host.status().listening, false);
+  assert.equal(host.status().origin, undefined);
+  assert.equal(host.status().certificateSource, null);
+  assert.equal(host.status().certificateExpiresAt, null);
+  host.shutdown();
+});
+
+const tailnetConfig = { enabled: true, scope: 'tailnet', address: '100.80.1.20', hostname: 'hub.example-tailnet.ts.net',
+  port: 38739, subnets: ['100.80.1.21/32', '100.80.1.22/32'], interfaceName: 'Tailscale', tlsSource: 'tailscale' };
+
+test('Tailnet policy is opt-in, permits only exact configured peers and rejects ambiguous network settings', () => {
+  const settings = gatewaySettings(tailnetConfig);
+  assert.equal(settings.origin, 'https://hub.example-tailnet.ts.net:38739');
+  assert.equal(settings.scope, 'tailnet');
+  assert.equal(settings.cloudOrigin, undefined);
+  for (const peer of ['100.80.1.21', '100.80.1.22']) assert.equal(settings.accepts(peer), true);
+  for (const peer of ['100.80.1.20', '100.80.1.23', '192.168.1.21', '127.0.0.1', '::ffff:100.80.1.21', undefined]) assert.equal(settings.accepts(peer), false);
+  for (const edit of [
+    { scope: undefined }, { scope: 'lan' }, { scope: 'this-pc' }, { address: '192.168.1.20' }, { address: '0.0.0.0' },
+    { address: '100.100.100.100' }, { address: '100.100.0.1' }, { address: '100.115.92.1' },
+    { subnets: ['100.64.0.0/10'] }, { subnets: ['100.80.1.0/24'] }, { subnets: ['100.100.100.100/32'] },
+    { subnets: ['192.168.1.21/32'] }, { subnets: [] }, { subnets: ['100.80.1.21/32', '100.80.1.21/32'] },
+    { hostname: 'hub.ts.net' }, { hostname: 'hub.example-tailnet.ts.net.evil.test' }, { hostname: '100.80.1.20' },
+    { hostname: 'hub..ts.net' }, { tlsSource: undefined }, { tlsSource: 'acme' }, { interfaceName: undefined },
+    { interfaceName: 'Tailscale\n' }, { cloudOrigin: 'https://other.example-tailnet.ts.net' },
+  ]) assert.throws(() => gatewaySettings({ ...tailnetConfig, ...edit }));
+  assert.throws(() => gatewaySettings(tailnetConfig, [38739]));
+  assert.throws(() => gatewaySettings({ ...tailnetConfig, scope: 'lan', address: '192.168.1.20', hostname: 'hub.home.arpa', subnets: ['192.168.1.0/24'] }));
+  // Existing LAN and loopback scopes cannot opt into Tailscale TLS.
+  assert.throws(() => gatewaySettings({ enabled:true, address:'192.168.1.20', hostname:'hub.home.arpa', port:38739, subnets:['192.168.1.0/24'], tlsSource:'tailscale' }));
+});
+
+test('Tailnet interface validation fails closed when the selected local address disappears', async () => {
+  const { verifyGatewayInterface } = await import('../platform/gateway-network.mts');
+  const settings = gatewaySettings(tailnetConfig);
+  const info = { address: settings.address, family: 'IPv4', internal: false };
+  assert.doesNotThrow(() => verifyGatewayInterface(settings, { Tailscale: [info] }));
+  for (const interfaces of [{}, { Ethernet: [info] }, { Tailscale: [{ ...info, address: '100.80.1.50' }] },
+    { Tailscale: [{ ...info, internal: true }] }, { Tailscale: [{ ...info, family: 'IPv6' }] }]) {
+    assert.throws(() => verifyGatewayInterface(settings, interfaces), /not assigned/);
+  }
+  let interfaces = { Tailscale: [info] }, closed = 0;
+  const host = gatewayHost(enabled => { enabled(true); verifyGatewayInterface(settings, interfaces); return settings; },
+    () => ({ options: {}, expiresAt: new Date(Date.now() + 86400000).toISOString() }),
+    () => Object.assign(new EventEmitter(), { listening: true, close() { this.listening = false; closed++; }, closeAllConnections() {} }), () => {}, () => {});
+  const now = Date.now();
+  await host.tick(now);
+  assert.equal(host.status().scope, 'tailnet');
+  assert.equal(host.status().listening, true);
+  interfaces = { Ethernet: [info] };
+  await host.tick(now + 31000);
+  assert.equal(host.status().listening, false);
+  assert.equal(closed, 1);
+  assert.equal(host.status().error, 'lanStartupFailed');
+  interfaces = { Tailscale: [info] };
+  await host.tick(now + 35000);
+  assert.equal(host.status().listening, true);
+  host.shutdown();
+});
+
+test('Tailnet session binding preserves legacy LAN cookies but fences other peers and interfaces', async t => {
+  const { gatewayBinding } = await import('../platform/gateway-network.mts');
+  const settings = gatewaySettings(tailnetConfig);
+  const common = [settings.origin, settings.address, null, [...settings.subnets].sort()];
+  assert.equal(gatewayBinding({ ...settings, scope: 'lan' }), JSON.stringify(common));
+  assert.equal(gatewayBinding(settings), gatewayBinding(gatewaySettings({ ...tailnetConfig, subnets: [...tailnetConfig.subnets].reverse() })));
+  assert.notEqual(gatewayBinding(settings), gatewayBinding({ ...settings, interfaceName: 'Ethernet' }));
+  const folder = await testWorkspace(t, 'tailnet-binding');
+  const access = await gatewayAccess(folder);
+  t.after(() => access.shutdown());
+  const account = await access.update('set', 'viewer', 'view', 'camera');
+  const binding = gatewayBinding(settings);
+  const peer = '100.80.1.21';
+  const token = await access.login(account.name, account.accessKey, peer, binding, true);
+  const req = { headers: { cookie: '__Host-homehub-lan=' + token }, socket: { remoteAddress: peer } };
+  assert.ok(access.current(req, binding));
+  assert.equal(access.current(req, JSON.stringify(common)), null);
+  assert.equal(access.current(req, gatewayBinding({ ...settings, interfaceName: 'Ethernet' })), null);
+  assert.equal(access.current({ ...req, socket: { remoteAddress: '100.80.1.22' } }, binding), null);
+  await access.end(access.current(req, binding).id);
+});
+
+test('Tailnet gateway ignores forged forwarding headers and rejects the actual unauthorized TCP peer', { timeout: 30000 }, async t => {
+  let server;
+  const folder = await testWorkspace(t, 'tailnet-headers', () => { server?.closeAllConnections(); server?.close(); });
+  const ca = await testCertificate(folder);
+  const access = await gatewayAccess(folder);
+  const settings = gatewaySettings(tailnetConfig);
+  let targets = 0;
+  // Only substitute the bind address for a portable HTTPS transport test. Keep the actual tailnet peer policy.
+  server = await listenGateway({ ...settings, address: '127.0.0.1', port: 0, homeOrigin: 'http://127.0.0.1:38732' }, folder,
+    access, { target: () => { targets++; return null; }, status: () => [] }, (await gatewayTls(folder, 'localhost')).options);
+  const status = await new Promise((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port: server.address().port, ca, servername: 'localhost', agent: false,
+      headers: { Host: new URL(settings.origin).host, 'X-Forwarded-For': '100.80.1.21', 'X-Forwarded-Host': new URL(settings.origin).host,
+        Forwarded: 'for=100.80.1.21;proto=https', 'Tailscale-User-Login': 'viewer' } }, res => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
+    req.on('error', reject); req.end();
+  });
+  assert.equal(status, 403);
+  assert.equal(targets, 0);
+});
+
+test('Tailnet configuration rejects unavailable or untrusted certificates and conflicting installed ports without changing LAN settings', { timeout: 30000 }, async t => {
+  const { configureTailnet } = await import('../scripts/configure-tailnet.mjs');
+  const folder = await testWorkspace(t, 'tailnet-config');
+  const old = '{"enabled":false}';
+  await fs.writeFile(join(folder,'lan.json'), old);
+  const options = { directory: folder, address: tailnetConfig.address, hostname: tailnetConfig.hostname, port: tailnetConfig.port,
+    interfaceName: tailnetConfig.interfaceName, peers: ['100.80.1.21'], interfaces: { Tailscale: [{ address: tailnetConfig.address, family:'IPv4', internal:false }] } };
+  await assert.rejects(configureTailnet({ ...options, peers: ['100.64.0.0/10'] }), /exact peer/);
+  await assert.rejects(configureTailnet({ ...options, interfaces: {} }), /not assigned/);
+  // A legacy certificate with the right hostname must never act as fallback for a tailnet certificate.
+  await testCertificate(folder, 'DNS:' + options.hostname);
+  await assert.rejects(configureTailnet(options), { code: 'ENOENT' });
+  await fs.copyFile(join(folder, 'lan-cert.pem'), join(folder, 'tailnet-cert.pem'));
+  await fs.copyFile(join(folder, 'lan-key.pem'), join(folder, 'tailnet-key.pem'));
+  await assert.rejects(configureTailnet(options), /Incomplete managed ACME certificate chain/);
+  await fs.writeFile(join(folder, 'homehub.json'), JSON.stringify({ ports: { hub: options.port } }));
+  await assert.rejects(configureTailnet(options), /port or subnets/);
+  assert.equal(await fs.readFile(join(folder, 'lan.json'), 'utf8'), old);
+  assert.ok(!(await fs.readdir(folder)).some(name => name.startsWith('lan-before-')));
+});
+
+test('Gateway expires the previous TLS context during a renewal backoff', async () => {
+  let fail = false;
+  let closed = 0;
+  const now = Date.now();
+  const config = { address:'192.168.1.20', origin:'https://hub.example.test:38739', subnets:['192.168.1.0/24'] };
+  const host = gatewayHost(enabled => { enabled(true); return config; }, () => {
+    if (fail) throw new Error('renewal unavailable');
+    return { options: {}, expiresAt: new Date(now + 31500).toISOString() };
+  }, () => Object.assign(new EventEmitter(), { listening:true, setSecureContext() {}, close() { this.listening = false; closed++; }, closeAllConnections() {} }), () => {}, () => {});
+  await host.tick(now);
+  fail = true;
+  await host.tick(now + 31000);
+  assert.equal(host.status().listening, true);
+  await host.tick(now + 32000); // Before the scheduled retry, but beyond expiry.
+  assert.equal(host.status().listening, false);
+  assert.equal(host.status().certificateExpiresAt, null);
+  assert.equal(closed, 1);
+  host.shutdown();
 });

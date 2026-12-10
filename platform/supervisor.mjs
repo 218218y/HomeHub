@@ -12,6 +12,7 @@ import { clusterCommands } from './cluster/supervisor-commands.mts';
 import { gatewayAccess, gatewaySettings, gatewayTls } from './gateway-access.mjs';
 import { listenGateway } from './gateway.mts';
 import { gatewayHost } from './gateway-host.mjs';
+import { verifyGatewayInterface } from './gateway-network.mts';
 import { lanPage } from './gateway-policy.mts';
 import { operations } from './operations.mts';
 import { automaticBackups, backupPolicy, freeMiB } from './backup-policy.mjs';
@@ -185,7 +186,9 @@ const lan = gatewayHost(async requested => {
   const config = await optional(join(data, 'lan.json'), null);
   requested(config?.enabled === true);
   lanAccess ??= await gatewayAccess(data);
-  return gatewaySettings(config, Object.values(registry.ports));
+  const settings = gatewaySettings(config, Object.values(registry.ports));
+  verifyGatewayInterface(settings);
+  return settings;
 }, settings => gatewayTls(data, settings.hostname, settings.tlsSource), (settings, tls) =>
   listenGateway({ ...settings, homeOrigin: local(registry.ports.hub) }, data, lanAccess, {
     target: async id => (await inspect(id, await listeners().catch(() => null))).target,

@@ -46,3 +46,5 @@
 ## Source development (DEV)
 
 Run `Dev.cmd aircare` (or `Dev.cmd all`) to preview source UI changes with Vite and isolated demo data without building an installer. Run `Dev.cmd lighting --mode sandbox` to use the source Lighting server with an isolated database and simulated lamp. See [development guide](docs/development.md) for commands, scope, safety and verification.
+
+לגישה פרטית מחוץ לבית באמצעות Tailscale במחשב אחד (פיילוט מותנה באימות): [מדריך גישה פרטית](docs/tailnet.md). מצב זה אינו מופעל כברירת מחדל ואינו משנה את האתר הציבורי.

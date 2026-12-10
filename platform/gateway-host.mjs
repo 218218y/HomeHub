@@ -1,3 +1,5 @@
+import { gatewayTrustBoundary } from './gateway-network.mts';
+
 export function gatewayHost(loadSettings, loadTls, listen, revoke, report) {
   let settings;
   let requested = false;
@@ -14,20 +16,24 @@ export function gatewayHost(loadSettings, loadTls, listen, revoke, report) {
     revoke();
     const current = server;
     server = null;
+    expires = null;
+    certificateSource = null;
     current?.close();
     current?.closeAllConnections();
   }
 
   async function tick(now = Date.now()) {
-    if (stopped || checking || now < next) return;
+    if (stopped) return;
+    // An expired active context must not survive a renewal backoff.
+    if (server && expires && Date.parse(expires) <= now) { close(); next = 0; }
+    if (checking || now < next) return;
     checking = true;
     try {
       let config;
       try { config = await loadSettings(enabled => { requested = enabled; }); }
-      catch (error) { close(); throw error; }
+      catch (error) { settings = undefined; close(); throw error; }
       if (stopped) return;
-      if (settings?.origin !== config?.origin || settings?.address !== config?.address || settings?.cloudOrigin !== config?.cloudOrigin ||
-          JSON.stringify(settings?.subnets) !== JSON.stringify(config?.subnets)) close();
+      if (gatewayTrustBoundary(settings) !== gatewayTrustBoundary(config)) close();
       settings = config;
       if (!config) { expires = null; certificateSource = null; }
       else {
@@ -66,7 +72,7 @@ export function gatewayHost(loadSettings, loadTls, listen, revoke, report) {
     return { enabled: requested, listening: Boolean(server?.listening), error,
       nextAttemptAt: failures ? new Date(next).toISOString() : null,
       certificateSource, certificateExpiresAt: expires, certificateExpiresSoon: expires !== null && Date.parse(expires) - Date.now() < 14 * 86400000,
-      ...(settings && { origin: settings.origin, address: settings.address, port: settings.port, subnets: settings.subnets, cloudOrigin: settings.cloudOrigin }) };
+      ...(settings && { origin: settings.origin, address: settings.address, port: settings.port, subnets: settings.subnets, cloudOrigin: settings.cloudOrigin, scope: settings.scope ?? 'lan', interfaceName: settings.interfaceName }) };
   }
   return { tick, status, shutdown: () => { stopped = true; close(); } };
 }

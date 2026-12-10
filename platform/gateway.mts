@@ -5,6 +5,8 @@ import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:
 import type { Duplex } from 'node:stream';
 import type { Account, LanApp } from './gateway-policy.mts';
 import { gatewayTls, sessionCookie, sessionAge } from './gateway-access.mjs';
+import { gatewayBinding } from './gateway-network.mts';
+import type { GatewayScope } from './gateway-network.mts';
 import { appPolicy, canonicalAppPage } from './gateway-policy.mts';
 import { page, style, script } from './gateway-page.mjs';
 import { cloudFramePolicy } from './cloud-origin.mjs';
@@ -18,6 +20,8 @@ interface Settings {
   homeOrigin: string;
   cloudOrigin?: string | undefined;
   tlsSource?: string | undefined;
+  scope?: GatewayScope | undefined;
+  interfaceName?: string | undefined;
   subnets?: readonly string[] | undefined;
   accepts(peer: string | undefined): boolean;
 }
@@ -110,7 +114,7 @@ export async function listenGateway(settings: Settings, directory: string, acces
     return readFile(new URL('../shared/ui/presentation.js', import.meta.url), 'utf8');
   });
   const portalSession = await readFile(new URL('./portal-session.mjs', import.meta.url), 'utf8');
-  const binding = () => JSON.stringify([settings.origin, settings.address, settings.cloudOrigin ?? null, [...(settings.subnets ?? [])].sort()]);
+  const binding = () => gatewayBinding(settings);
   // An asynchronous health/target lookup must never outlive its authorization.
   const stillCurrent = (req: IncomingMessage, session: Session) => {
     const current = access.current(req, binding());

@@ -344,6 +344,12 @@ test('changed updates compare committed source with each installed build', {
   await file(join(root, 'scripts', 'cloud-web-artifact.mjs'), 'export {};');
   assert.deepEqual(await affected('-Since', current), ['platform']);
   await fs.unlink(join(root, 'scripts', 'cloud-web-artifact.mjs'));
+  for (const path of ['scripts/gateway-config.mjs', 'scripts/configure-tailnet.mjs', 'config/lan-tailnet.example.json', 'Configure-Tailnet.bat']) {
+    const candidate = join(root, path);
+    await file(candidate, 'fixture');
+    assert.deepEqual(await affected('-Since', current), ['platform']);
+    await fs.unlink(candidate);
+  }
   await file(join(root, 'scripts', 'build-device-web.mjs'), 'export {};');
   assert.deepEqual(await affected('-Since', current), ['camera', 'lighting', 'switcher', 'aircare']);
   await fs.unlink(join(root, 'scripts', 'build-device-web.mjs'));
