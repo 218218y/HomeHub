@@ -1,4 +1,4 @@
-import { decodeBootstrap, decodeSnapshot, decodeDevices, decodeLogout, decodeHistory, decodeHistoryMap, decodeSchedules, decodePhotos, decodeReceipt, decodeHealth, type Bootstrap } from '../../../packages/api-contracts/decode';
+import { decodeBootstrap, decodeSnapshot, decodeDevices, decodeLogout, decodeHistory, decodeHistoryMap, decodeSchedules, decodePhotos, decodeReceipt, decodeHealth } from '../../../packages/api-contracts/decode';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { HomeShortcutSettings, ShortcutCard } from '../../../../../shared/ui/react/HomeShortcuts';
 import { shortcutMode } from '../../../../../shared/ui/home-shortcuts.js';
@@ -8,8 +8,8 @@ import {
   Globe2, House, Moon, Sun, Layers3, LayoutGrid, ListOrdered, LogIn, PanelLeftClose, Pause, Play, Plug, Repeat2, ScanLine, Settings2,
   Sparkles, Square, Waves, Wind, X,
 } from 'lucide-react';
-import type { Bounds, Command, Device, History, HistoryMap, MapEdit, Receipt, Route,
-  Snapshot, StationAction } from '../../../packages/api-contracts';
+import type { Bounds, Command, History, HistoryMap, MapEdit, Receipt, Route,
+  StationAction } from '../../../packages/api-contracts';
 import { emptySnapshot } from '../../../packages/api-contracts';
 import { translations } from '../../../packages/i18n';
 import type { Language, TextKey } from '../../../packages/i18n';
@@ -26,6 +26,7 @@ import { CleaningLevels } from './CleaningLevels';
 import { Schedules } from './Schedules';
 import { ObstaclePhotos } from './ObstaclePhotos';
 import { useLiveMap } from './useLiveMap';
+import { useDreameSession } from './useDreameSession';
 import { MapRepository } from './map-repository';
 import { selectMaps, driveTargetMap } from './mapSelection';
 import { ApiError, isReceipt, loadLiveMap, mount, prefix, read, readReceipt } from './api';
@@ -90,11 +91,7 @@ export function App() {
   const [demo, setDemo] = useState(() => shortcut ? false : initialDemo);
   const [demoState, setDemoState] = useState(demoSnapshot);
   const [demoGeometry, setDemoGeometry] = useState(demoMaps);
-  const [realState, setRealState] = useState<Snapshot>(emptySnapshot);
-  const [available, setAvailable] = useState(true);
-  const [engineVersion, setEngineVersion] = useState<string>();
-  const [devices, setDevices] = useState<Device[]>([]);
-  const [csrf, setCsrf] = useState('');
+  const { realState, setRealState, available, engineVersion, devices, setDevices, csrf, streamLost, applySession } = useDreameSession();
   const [page, setPage] = useState<Page>('control');
   const [driveHost, setDriveHost] = useState<HTMLDivElement | null>(null);
   const [supervised, setSupervised] = useState<boolean>();
@@ -132,7 +129,6 @@ export function App() {
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const [collapsed, setCollapsed] = useState(() => readPreference('dreame.controls.collapsed') === 'yes');
   const [controlsWidth, setControlsWidth] = useState(readDashboardWidth);
-  const [streamLost, setStreamLost] = useState(false);
   const commandInProgress = useRef(false);
   const stopInProgress = useRef(false);
   const noticeSequence = useRef(0);
@@ -198,57 +194,6 @@ export function App() {
     return () => window.clearInterval(timer);
   }, []);
   useEffect(() => {
-    const controller = new AbortController();
-    let stream: EventSource | undefined;
-    let retry: number | undefined;
-    let watchdog: number | undefined;
-    function reconnect() {
-      if (controller.signal.aborted) return;
-      setStreamLost(true);
-      stream?.close();
-      stream = undefined;
-      window.clearTimeout(watchdog);
-      window.clearTimeout(retry);
-      retry = window.setTimeout(() => void attach(), 2500);
-    }
-    function keepAlive() {
-      window.clearTimeout(watchdog);
-      watchdog = window.setTimeout(reconnect, 36_000);
-    }
-    async function attach() {
-      try {
-        const body = await read('/session', decodeBootstrap, 'GET', undefined, undefined, controller.signal);
-        if (controller.signal.aborted) return;
-        applySession(body);
-        const connection = new EventSource(prefix + '/events');
-        stream = connection;
-        keepAlive();
-        connection.addEventListener?.('heartbeat', () => {
-          if (stream === connection) keepAlive();
-        });
-        connection.onmessage = event => {
-          if (stream !== connection) return;
-          try {
-            const next = decodeSnapshot(JSON.parse(event.data));
-            setRealState(next);
-            if (next.devices) setDevices(next.devices);
-            setStreamLost(false);
-            keepAlive();
-          } catch { reconnect(); }
-        };
-        connection.onerror = () => { if (stream === connection) reconnect(); };
-      } catch {
-        if (controller.signal.aborted) return;
-        setAvailable(false);
-        retry = window.setTimeout(() => void attach(), 5000);
-      }
-    }
-    void attach();
-    return () => {
-      controller.abort(); stream?.close(); window.clearTimeout(retry); window.clearTimeout(watchdog);
-    };
-  }, []);
-  useEffect(() => {
     setRooms([]); setZone(undefined);
   }, [demo, mapId, revision, deviceId]);
   useEffect(() => {
@@ -278,13 +223,6 @@ export function App() {
     savePreference('dreame.mode', enabled ? 'demo' : 'live');
     setDemo(enabled); setFloor(''); setNotice(undefined); setConfirmation(undefined); setScope('all'); setRooms([]); setZone(undefined);
     setPage(nextPage);
-  }
-  function applySession(session: Bootstrap) {
-    setCsrf(session.csrf);
-    setEngineVersion(session.engineVersion);
-    setRealState(session.snapshot);
-    setDevices(session.devices);
-    setAvailable(true);
   }
   async function openConnection() {
     if (demo && !needsLogin && (realState.device || realState.connection === 'connecting' || realState.connection === 'reconnecting')) {
