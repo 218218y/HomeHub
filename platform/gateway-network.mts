@@ -49,6 +49,10 @@ const dnsLabel = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
 const tailnetHostname = new RegExp('^' + dnsLabel + '\\.' + dnsLabel + '\\.ts\\.net$');
 const dnsHostname = new RegExp('^(?:' + dnsLabel + '\\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$');
 
+export function isTailnetHostname(hostname: string) {
+  return tailnetHostname.test(hostname) && hostname.trim() === hostname;
+}
+
 /** The network policy is explicit; a private or CGNAT address alone is not authentication. */
 export function gatewaySettings(value: unknown, reserved: readonly number[] = []): GatewayNetworkSettings | null {
   if (value === null) return null;
@@ -68,7 +72,7 @@ export function gatewaySettings(value: unknown, reserved: readonly number[] = []
   const parsedAddress = ipv4(address);
   if (scope === 'tailnet') {
     // Only explicit IPv4 peers, not the whole carrier-grade NAT block, and no public-site frame.
-    if (!tailnetAddress(parsedAddress) || !tailnetHostname.test(hostname) || tlsSource !== 'tailscale' || value.cloudOrigin !== undefined ||
+    if (!tailnetAddress(parsedAddress) || !isTailnetHostname(hostname) || tlsSource !== 'tailscale' || value.cloudOrigin !== undefined ||
         typeof interfaceName !== 'string' || interfaceName.length < 1 || interfaceName.length > 128 || interfaceName.trim() !== interfaceName ||
         /[\x00-\x1f\x7f]/.test(interfaceName) || !networks.every(range => range !== null && range.bits === 32 && tailnetAddress(range.network))) {
       throw new Error('Invalid tailnet gateway policy');
