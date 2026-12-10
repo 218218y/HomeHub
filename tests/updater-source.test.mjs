@@ -272,7 +272,8 @@ test('changed updates compare committed source with each installed build', {
   const root = await testWorkspace(t, 'maintenance');
   const install = join(root, 'install');
   const data = join(root, 'data');
-  const options = { cwd: root, env: { ...process.env, HOMEHUB_INSTALL: install, HOMEHUB_DATA: data }, windowsHide: true };
+  const options = { cwd: root, env: { ...process.env, HOMEHUB_INSTALL: install, HOMEHUB_DATA: data },
+    windowsHide: true, signal: t.signal, timeout: 45000 };
   const git = async (...args) => (await run('git', args, options)).stdout.trim();
   async function file(path, contents) {
     await fs.mkdir(dirname(path), { recursive: true });
@@ -284,8 +285,8 @@ test('changed updates compare committed source with each installed build', {
     await file(join(root, 'scripts', name), await fs.readFile(new URL(`../scripts/${name}`, import.meta.url)));
   }
   await file(join(root, 'config', 'apps.json'), await fs.readFile(new URL('../config/apps.json', import.meta.url)));
-  const shared = join(root, 'shared', 'python', 'local_home', 'source.py');
-  await file(shared, 'value = 1\n');
+  const shared = 'shared/python/local_home/source.py';
+  await file(join(root, shared), 'value = 1\n');
   const commit = async message => {
     await git('add', '.');
     await git('-c', 'user.name=HomeHub Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false',
@@ -293,7 +294,7 @@ test('changed updates compare committed source with each installed build', {
     return git('rev-parse', 'HEAD');
   };
   const previous = await commit('initial source');
-  await file(shared, 'value = 2\n');
+  await file(join(root, shared), 'value = 2\n');
   const current = await commit('change shared scheduler');
   const buildId = 'a'.repeat(32);
   await file(join(install, 'platform.active'), buildId);
@@ -302,72 +303,109 @@ test('changed updates compare committed source with each installed build', {
     await file(join(data, 'state', id + '.json'), JSON.stringify({ active: { buildId } }));
     await file(join(install, 'releases', id, buildId, 'release.json'), JSON.stringify({ commit: revision, dirty: false }));
   }
-  async function affected(...args) {
-    const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-      '-File', join(root, 'scripts', 'Get-Affected.ps1'), ...args], options);
-    return stdout.trim().split(/\r?\n/).filter(Boolean);
+
+  // Run each scenario through the real entry script in a fresh script scope,
+  // not a fresh PowerShell process. On a desktop the cumulative cost of 27
+  // shell launches can exhaust this test's entire 60-second budget. Keep the
+  // fixture driver and plan under the ignored install directory, so they do
+  // not appear in git's list of changed source files.
+  const driver = join(install, 'affected-scenarios.ps1');
+  const plan = join(install, 'affected-scenarios.json');
+  await file(driver, `
+param([string]$Plan)
+$ErrorActionPreference = 'Stop'
+$fixtureRoot = Split-Path -Parent $PSScriptRoot
+$entry = Join-Path $fixtureRoot 'scripts/Get-Affected.ps1'
+$utf8 = [Text.UTF8Encoding]::new($false)
+$cases = (Get-Content -LiteralPath $Plan -Raw -Encoding UTF8 | ConvertFrom-Json).cases
+foreach ($scenario in $cases) {
+    Write-Output ('START ' + $scenario.name)
+    $restore = [Collections.Generic.List[object]]::new()
+    try {
+        foreach ($change in $scenario.files) {
+            $path = Join-Path $fixtureRoot $change.path
+            $exists = [IO.File]::Exists($path)
+            $bytes = $null
+            if ($exists) { $bytes = [IO.File]::ReadAllBytes($path) }
+            $restore.Add(@{ path = $path; exists = $exists; bytes = $bytes })
+            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path)) | Out-Null
+            [IO.File]::WriteAllText($path, [string]$change.contents, $utf8)
+        }
+        $affected = @(if ($scenario.againstInstalled) { & $entry -AgainstInstalled }
+                      else { & $entry -Since ([string]$scenario.since) })
+    } catch {
+        throw "Affected scenario '$($scenario.name)' failed: $($_.Exception.Message)"
+    } finally {
+        for ($i = $restore.Count - 1; $i -ge 0; $i--) {
+            $saved = $restore[$i]
+            if ($saved.exists) { [IO.File]::WriteAllBytes($saved.path, $saved.bytes) }
+            else { [IO.File]::Delete($saved.path) }
+        }
+    }
+    Write-Output ('RESULT ' + (@{ name = $scenario.name; affected = @($affected) } | ConvertTo-Json -Compress -Depth 4))
+}
+`);
+  async function verifyScenarios(cases) {
+    await file(plan, JSON.stringify({ cases: cases.map(({ expected, ...request }) => request) }));
+    let stdout;
+    try {
+      ({ stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+        '-File', driver, '-Plan', plan], options));
+    } catch (error) {
+      // The last START identifies the scenario still running, even when the
+      // child hits its own process deadline rather than returning a result.
+      throw new Error(`Affected scenario batch failed: ${error.message}\n${error.stdout ?? ''}\n${error.stderr ?? ''}`, { cause: error });
+    }
+    const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
+    assert.equal(lines.length, cases.length * 2, `Incomplete or unexpected scenario output:\n${stdout}`);
+    for (const [index, { name, expected }] of cases.entries()) {
+      assert.equal(lines[index * 2], `START ${name}`);
+      const result = lines[index * 2 + 1];
+      assert.ok(result.startsWith('RESULT '), `Missing result for ${name}: ${result}`);
+      assert.deepEqual(JSON.parse(result.slice(7)), { name, affected: expected }, `Affected components for ${name}`);
+    }
   }
-  assert.deepEqual(await affected('-AgainstInstalled'), ['climate', 'switcher']);
-  assert.deepEqual(await affected('-Since', previous), ['climate', 'lighting', 'switcher', 'aircare']);
-  assert.deepEqual(await affected('-Since', current), []);
-  await file(join(root, 'apps', 'camera', 'build', 'config-check', 'main.go'), 'package main\n');
-  assert.deepEqual(await affected('-Since', current), ['platform', 'camera']);
-  await fs.unlink(join(root, 'apps', 'camera', 'build', 'config-check', 'main.go'));
-  const cameraPackage = join(root, 'apps', 'camera', 'build', 'internal', 'configprofile', 'config.go');
-  await file(cameraPackage, 'package configprofile\n');
-  assert.deepEqual(await affected('-Since', current), ['platform', 'camera']);
-  await fs.unlink(cameraPackage);
-  const goModuleLookup = join(root, 'apps', 'camera', 'build', 'Get-GoModuleDirectory.ps1');
-  await file(goModuleLookup, 'function Get-GoModuleDirectory {}');
-  assert.deepEqual(await affected('-Since', current), ['platform', 'camera']);
-  await fs.unlink(goModuleLookup);
-  const ffprobeCheck = join(root, 'scripts', 'Assert-FFprobe.ps1');
-  await file(ffprobeCheck, '# smoke check');
-  assert.deepEqual(await affected('-Since', current), ['platform']);
-  await fs.unlink(ffprobeCheck);
-  await file(join(root, 'shared', 'node', 'camera-persistence.mts'), 'export {};');
-  assert.deepEqual(await affected('-Since', current), ['platform', 'hub', 'camera']);
-  await fs.unlink(join(root, 'shared', 'node', 'camera-persistence.mts'));
-  await file(join(root, 'shared', 'ui', 'react', 'device-ui.tsx'), 'export {};');
-  assert.deepEqual(await affected('-Since', current), ['platform', 'hub', 'camera', 'lighting', 'switcher', 'aircare']);
-  await fs.unlink(join(root, 'shared', 'ui', 'react', 'device-ui.tsx'));
-  await file(join(root, 'shared', 'ui', 'react', 'device-client.ts'), 'export {};');
-  assert.deepEqual(await affected('-Since', current), ['platform', 'hub', 'camera', 'dreame', 'climate', 'lighting', 'switcher', 'aircare']);
-  await fs.unlink(join(root, 'shared', 'ui', 'react', 'device-client.ts'));
-  for (const sharedUi of ['react/HomeShortcuts.tsx', 'react/home-shortcuts.css', 'react/FloatingNotice.tsx', 'home-shortcuts.js', 'home-shortcuts.d.ts', 'pointer-reorder.js', 'pointer-reorder.d.ts', 'floating-notice.css']) {
-    const sharedPath = join(root, 'shared', 'ui', sharedUi);
-    await file(sharedPath, 'fixture');
-    const affectedApps = await affected('-Since', current);
-    for (const id of ['platform', 'hub', 'camera', 'dreame', 'climate']) assert.ok(affectedApps.includes(id), `${sharedUi} must rebuild ${id}`);
-    await fs.unlink(sharedPath);
-  }
-  await file(join(root, 'scripts', 'cloud-web-artifact.mjs'), 'export {};');
-  assert.deepEqual(await affected('-Since', current), ['platform']);
-  await fs.unlink(join(root, 'scripts', 'cloud-web-artifact.mjs'));
-  for (const path of ['scripts/gateway-config.mjs', 'scripts/configure-tailnet.mjs', 'config/lan-tailnet.example.json', 'Configure-Tailnet.bat']) {
-    const candidate = join(root, path);
-    await file(candidate, 'fixture');
-    assert.deepEqual(await affected('-Since', current), ['platform']);
-    await fs.unlink(candidate);
-  }
-  await file(join(root, 'scripts', 'build-device-web.mjs'), 'export {};');
-  assert.deepEqual(await affected('-Since', current), ['camera', 'lighting', 'switcher', 'aircare']);
-  await fs.unlink(join(root, 'scripts', 'build-device-web.mjs'));
-  // Platform embeds the Gateway dashboard and its shared UI dependencies.
-  const gatewayFrontend = join(root, 'hub', 'frontend', 'gateway-home.tsx');
-  await file(gatewayFrontend, 'export {};');
-  assert.deepEqual(await affected('-Since', current), ['platform', 'hub']);
-  await fs.unlink(gatewayFrontend);
+  const scenario = (name, expected, files = [], since = current) => ({ name, expected, files, since });
+  const change = (path, contents = 'fixture') => ({ path, contents });
+  const changed = (path, expected, contents) => scenario(path, expected, [change(path, contents)]);
+  const all = ['platform', 'hub', 'camera', 'dreame', 'climate', 'lighting', 'switcher', 'aircare'];
+  await verifyScenarios([
+    { name: 'installed revisions', expected: ['climate', 'switcher'], files: [], againstInstalled: true },
+    scenario('previous revision', ['climate', 'lighting', 'switcher', 'aircare'], [], previous),
+    scenario('current revision', []),
+    changed('apps/camera/build/config-check/main.go', ['platform', 'camera'], 'package main\n'),
+    changed('apps/camera/build/internal/configprofile/config.go', ['platform', 'camera'], 'package configprofile\n'),
+    changed('apps/camera/build/Get-GoModuleDirectory.ps1', ['platform', 'camera'], 'function Get-GoModuleDirectory {}'),
+    changed('scripts/Assert-FFprobe.ps1', ['platform'], '# smoke check'),
+    changed('shared/node/camera-persistence.mts', ['platform', 'hub', 'camera'], 'export {};'),
+    changed('shared/ui/react/device-ui.tsx', ['platform', 'hub', 'camera', 'lighting', 'switcher', 'aircare'], 'export {};'),
+    changed('shared/ui/react/device-client.ts', all, 'export {};'),
+    ...['react/HomeShortcuts.tsx', 'react/home-shortcuts.css', 'react/FloatingNotice.tsx', 'home-shortcuts.js',
+      'home-shortcuts.d.ts', 'pointer-reorder.js', 'pointer-reorder.d.ts', 'floating-notice.css']
+      .map(path => changed(`shared/ui/${path}`, all)),
+    changed('scripts/cloud-web-artifact.mjs', ['platform'], 'export {};'),
+    ...['scripts/gateway-config.mjs', 'scripts/configure-tailnet.mjs', 'config/lan-tailnet.example.json', 'Configure-Tailnet.bat']
+      .map(path => changed(path, ['platform'])),
+    changed('scripts/build-device-web.mjs', ['camera', 'lighting', 'switcher', 'aircare'], 'export {};'),
+    // Platform embeds the Gateway dashboard and its shared UI dependencies.
+    changed('hub/frontend/gateway-home.tsx', ['platform', 'hub'], 'export {};'),
+  ]);
+  // Verify cleanup before committing a different registry. Otherwise leftover
+  // fixture files could accidentally become part of the comparison baseline.
+  assert.equal(await git('status', '--porcelain'), '');
   const configPath = join(root, 'config', 'apps.json');
   const registry = JSON.parse(await fs.readFile(configPath, 'utf8'));
   registry.apps['fixture-device'] = { ...registry.apps.lighting };
   registry.ports['fixture-device'] = 40121;
   await file(configPath, JSON.stringify(registry));
   const withFixture = await commit('register a synthetic component');
-  await file(join(root, 'apps', 'fixture-device', 'application.py'), 'VERSION = "1.0.0"\n');
-  assert.deepEqual(await affected('-Since', withFixture), ['fixture-device']);
-  await file(shared, 'value = 3\n');
-  assert.deepEqual(await affected('-Since', withFixture), ['climate', 'lighting', 'switcher', 'aircare', 'fixture-device']);
+  const fixture = change('apps/fixture-device/application.py', 'VERSION = "1.0.0"\n');
+  await verifyScenarios([
+    scenario('registered component', ['fixture-device'], [fixture], withFixture),
+    scenario('registered Python dependency', ['climate', 'lighting', 'switcher', 'aircare', 'fixture-device'],
+      [fixture, change(shared, 'value = 3\n')], withFixture),
+  ]);
+  assert.equal(await git('status', '--porcelain'), '');
 });
 
 test('update menu resolves numbers and names through the same component selection', {
