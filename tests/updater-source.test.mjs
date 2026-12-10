@@ -10,6 +10,31 @@ import { testWorkspace } from './workspace.mjs';
 
 const run = promisify(execFile);
 
+test('Manage forwards zero-argument status and preserves explicit operator arguments', {
+  skip: process.platform !== 'win32', timeout: 15000,
+}, async t => {
+  const root = await testWorkspace(t, 'manage-arguments');
+  const install = join(root, 'install'), runtime = join(install, 'platform');
+  await fs.mkdir(runtime, { recursive: true });
+  await fs.copyFile(process.execPath, join(runtime, 'node.exe'));
+  await fs.writeFile(join(runtime, 'cli.mjs'), 'console.log(JSON.stringify(process.argv.slice(2)));');
+  const script = fileURLToPath(new URL('../scripts/Manage.ps1', import.meta.url));
+  const common = fileURLToPath(new URL('../scripts/Common.ps1', import.meta.url));
+  const runScript = async (path, ...args) => {
+    const { stdout } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-File', path, ...args], { windowsHide: true, cwd: root, env: { ...process.env,
+      HOMEHUB_INSTALL: install, HOMEHUB_DATA: join(root, 'data'), HOMEHUB_TEST_COMMON: common,
+    } });
+    return JSON.parse(stdout);
+  };
+  assert.deepEqual(await runScript(script), ['status']);
+  assert.deepEqual(await runScript(script, 'status'), ['status']);
+  assert.deepEqual(await runScript(script, 'operations', 'fixture-id'), ['operations', 'fixture-id']);
+  const probe = join(root, 'probe.ps1');
+  await fs.writeFile(probe, ". $env:HOMEHUB_TEST_COMMON\nInvokeHomeHub 'fixture' @('', 'one two')\n");
+  assert.deepEqual(await runScript(probe), ['fixture', '', 'one two']);
+});
+
 test('nested Windows builds retain the exclusive workspace dependency lock through every script scope', {
   skip: process.platform !== 'win32', timeout: 45000,
 }, async t => {

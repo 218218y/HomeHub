@@ -437,7 +437,8 @@ function InvokeHomeHub([string]$Verb, [string[]]$Arguments = @(), [string]$Runti
     if ($info.RedirectStandardInput -and $info.PSObject.Properties['StandardInputEncoding']) { $info.StandardInputEncoding = [Text.UTF8Encoding]::new($false) }
     $info.StandardOutputEncoding = [Text.Encoding]::UTF8
     $info.StandardErrorEncoding = [Text.Encoding]::UTF8
-    $items = @('--no-warnings', (Join-Path $Runtime 'cli.mjs'), $Verb) + $Arguments
+    $items = @('--no-warnings', (Join-Path $Runtime 'cli.mjs'), $Verb)
+    if ($null -ne $Arguments) { $items += $Arguments }
     $info.Arguments = ($items | ForEach-Object {
         '"' + [regex]::Replace($_, '(\\*)("|$)', {
             param($match)
