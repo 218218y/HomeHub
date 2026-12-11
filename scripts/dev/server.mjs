@@ -177,7 +177,7 @@ export async function startComponent(c, selected, map = components, { sharedDire
     server:{ host:'127.0.0.1', port:c.port, strictPort:true, cors:false, open:false, proxy:sandbox?.proxy,
       watch:{ awaitWriteFinish:{ stabilityThreshold:120, pollInterval:30 } },
       fs:{ strict:true, allow:[c.source,sharedDirectory,...(c.id === 'camera' ? [cameraPublic] : []),
-        ...(c.id === 'hub' ? [join(root, 'hub/camera-inventory.js'), ...['camera-http.js', 'camera-inventory.js', 'fullscreen.js', 'live-quality-preference.js', 'mse-player.js', 'video-zoom.js'].map(file => join(cameraPublic, file))] : []),
+        ...(c.id === 'hub' ? [join(root, 'hub/camera-inventory.js'), ...['camera-http.js', 'camera-inventory.js', 'fullscreen.js', 'live-quality-preference.js', 'live-session.js', 'mse-player.js', 'video-zoom.js'].map(file => join(cameraPublic, file))] : []),
         join(root,'node_modules'),join(packageRoot,'node_modules'),join(root,'config/apps.json'), ...(c.id === 'dreame' ? [join(packageRoot,'packages')] : [])] } },
   });
   const resource = { async close() { events?.close(); await server.close(); } };

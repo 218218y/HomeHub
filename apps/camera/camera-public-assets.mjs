@@ -27,6 +27,7 @@ export const cameraPublicAssets = Object.freeze([
   'live-policy.js',
   'live-quality-preference.js',
   'live-recording.js',
+  'live-session.js',
   'live-talk.js',
   'mse-player.js',
   'playback-controls.js',

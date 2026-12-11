@@ -368,6 +368,8 @@ test('Saved presentation and home links are available with application scripts h
     const page = await browser.newPage({ viewport: { width: 1100, height: 1000 }, reducedMotion: 'reduce' });
     t.after(() => page.close());
     await page.addInitScript(() => {
+      Object.defineProperty(window, 'MediaSource', { configurable: true, value: undefined });
+      Object.defineProperty(window, 'ManagedMediaSource', { configurable: true, value: undefined });
       window.shortcutResizeErrors = [];
       window.addEventListener('error', event => {
         if (event.message?.includes('ResizeObserver loop')) window.shortcutResizeErrors.push(event.message);
@@ -375,7 +377,7 @@ test('Saved presentation and home links are available with application scripts h
     });
     // Keep the native card expectation independent of the production predicate.
     const selected = [
-      ['aircare', '386af412'], ['camera', 'camera-fixture'], ['climate', 'demo-climate'],
+      ['aircare', '386af412'], ['camera', '1'.padStart(24, '0')], ['climate', 'demo-climate'],
       ['dreame', dreameShortcutFixtureId], ['switcher', '000000000000000000000001'], ['lighting', 'demo-lamp'],
     ].map(([app, id]) => ({ app, port: components[app].port, id }));
     const initial = selected.map(({app, port, id}) => `${app}:${port}:${id}`);
@@ -409,6 +411,12 @@ test('Saved presentation and home links are available with application scripts h
     const keys = () => tiles.evaluateAll(cards => cards.map(card => card.dataset.id));
     const tile = app => page.locator(`.home-shortcut[data-app="${app}"]`);
     async function waitForCards() {
+      const camera = tile('camera');
+      const compatibility = camera.getByRole('button', { name: 'פתיחת תצוגת תאימות' });
+      await compatibility.waitFor();
+      assert.equal(await camera.locator('iframe').count(), 0, 'compatibility requires a fresh choice');
+      assert.equal(await camera.locator('header a').getAttribute('href'), '/cameras/');
+      await compatibility.click();
       try {
         await page.waitForFunction(({ native, heights, count }) => {
           const card = app => document.querySelector(`.home-shortcut[data-app="${app}"]`);

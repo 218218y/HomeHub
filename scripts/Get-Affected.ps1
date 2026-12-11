@@ -16,7 +16,7 @@ function CompareSource([string]$Revision) {
   foreach ($path in $paths + $untracked) {
     switch -Regex ($path) {
         '^apps/([a-z][a-z0-9-]*)/' { if ($Matches[1] -cin $order) { $null = $selected.Add($Matches[1]) } }
-        '^apps/camera/public/(camera-(inventory|http)|fullscreen|mse-player|live-quality-preference|video-zoom)\.js$' { $null = $selected.Add('hub'); $null = $selected.Add('platform') }
+        '^apps/camera/public/(camera-(inventory|http)|fullscreen|mse-player|live-session|live-quality-preference|video-zoom)\.js$' { $null = $selected.Add('hub'); $null = $selected.Add('platform') }
         '^apps/camera/build/(config-check/|internal/configprofile/|go\.(mod|sum)$|Get-GoModuleDirectory\.ps1$)' { $null = $selected.Add('platform') }
         '^shared/node/camera-persistence\.mts$' { $null = $selected.Add('platform') }
         '^(shared/ui/react/|package(-lock)?\.json$|hub/tsconfig\.json$|scripts/(Build-DeviceWeb\.ps1|build-device-web\.mjs)$)' {

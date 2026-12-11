@@ -1,4 +1,5 @@
-import { createMsePlayer, observeLiveFrames } from './mse-player.js';
+import { createMsePlayer } from './mse-player.js';
+import { startLiveSession } from './live-session.js';
 import { shouldLocateAfterTransport, reserveAddressLookup, reserveCatalogConnectionRetry, nativeStablePlaybackMs, canVerifyRejectedAddress, verifiedAddressRetry, exclusiveLens, groupLocationInProgress, liveEngine, liveSound, nativeBusy, recoverNative, suspendLive } from './live-policy.js';
 import { attachZoom } from './video-zoom.js';
 import { bindPlaybackActivity } from './playback-controls.js';
@@ -507,16 +508,11 @@ async function toggleCameraPower(camera) {
 }
 
 function updatePlaybackTimer(camera) {
-  if (!camera.player || camera.live || camera.archivePaused || camera.autoplayBlocked || !isDisplayed(camera)) {
-    clearTimeout(camera.streamTimer);
-    camera.streamTimer = undefined;
-  } else if (!camera.streamTimer) {
-    const player = camera.player;
-    camera.streamTimer = setTimeout(() => {
-      camera.streamTimer = undefined;
-      if (isDisplayed(camera)) recoverPlayback(camera, player, camera.stalled ? 'playbackStalled' : 'initialFrameTimeout');
-    }, camera.stalled ? stalledTimeout : camera.native ? directStreamTimeout : streamTimeout);
-  }
+  const session = camera.session;
+  if (!session) return;
+  if (camera.live || camera.archivePaused || camera.autoplayBlocked || !isDisplayed(camera)) session.setDeadline();
+  else if (camera.stalled) session.setDeadline(stalledTimeout, 'playbackStalled');
+  else session.setDeadline(camera.native ? directStreamTimeout : streamTimeout, 'initialFrameTimeout');
 }
 
 function playbackMetrics(camera) {
@@ -579,20 +575,16 @@ function clearPlayback(camera, preservePreview = false) {
   camera.stalled = false;
   camera.autoplayBlocked = false;
   camera.audioBlocked = false;
-  camera.frameObserver?.stop();
-  camera.frameObserver = undefined;
+  const session = camera.session;
+  camera.session = undefined;
   clearTimeout(camera.stableTimer);
   camera.stableTimer = undefined;
-  updatePlaybackTimer(camera);
   if (!preservePreview) {
     camera.preview?.remove();
     camera.preview = undefined;
   }
-  if (player) {
-    player.ondisconnect();
-    player.remove?.();
-    camera.talk.playerClosed(player);
-  }
+  session?.dispose();
+  if (player) camera.talk.playerClosed(player);
   updateTile(camera);
 }
 
@@ -878,27 +870,9 @@ async function mountPlayback(camera) {
       ? '&engine=xiaomi&view=' + camera.owner + (ticket ? '&control=' + ticket : '') + (dual ? '&dual=1' : '') +
         (quality ? '&quality=' + quality : '')
       : canControl && Mse && camera.features?.go2rtcRecording ? '&view=' + camera.owner : '');
-    const recover = failure => recoverPlayback(camera, player, failure);
-    const player = camera.player = Mse
-      ? createMsePlayer(Mse, camera.layer, url, () => isDisplayed(camera), recover, native, liveSound(camera, talkSoundId))
-      : document.createElement('camera-stream');
     camera.native = native;
     camera.sharedNative = dual;
     camera.desiredNative = native;
-    if (!Mse) {
-      player.mode = 'webrtc';
-      player.pcConfig.iceServers = [];
-      player.visibilityCheck = false;
-      player.DISCONNECT_TIMEOUT = 0;
-      player.resume = () => { if (player.video.paused) player.play(); };
-      camera.layer.append(player);
-      player.video.controls = false;
-      player.video.muted = !liveSound(camera, talkSoundId);
-      player.src = url;
-    }
-    const { video } = player;
-    video.addEventListener('resize', () => { if (camera.player === player) updateQuality(camera); });
-    video.setAttribute('aria-label', camera.name);
     const whenStalled = lastFrame => {
       if (camera.player !== player || !camera.live) return;
       attempt.freezeCount++;
@@ -948,22 +922,48 @@ async function mountPlayback(camera) {
       updateTile(camera);
       updateToolbar();
     };
-    camera.frameObserver = observeLiveFrames(video,
-      () => camera.player === player && !camera.archivePaused && isDisplayed(camera), whenPlaying, whenStalled);
-    video.addEventListener('homehub-auto-muted', () => {
-      if (camera.player !== player || !liveSound(camera, talkSoundId)) return;
-      camera.audioBlocked = true;
-      if (talkSoundId === camera.id) camera.talk.stop('הדפדפן חסם את שמע המצלמה');
-      updateTile(camera);
+    const session = startLiveSession({
+      open(visible, recover) {
+        if (Mse) return createMsePlayer(Mse, camera.layer, url, visible, recover, native, liveSound(camera, talkSoundId));
+        const element = document.createElement('camera-stream');
+        element.mode = 'webrtc';
+        element.pcConfig.iceServers = [];
+        element.visibilityCheck = false;
+        element.DISCONNECT_TIMEOUT = 0;
+        element.resume = () => { if (element.video.paused) element.play(); };
+        camera.layer.append(element);
+        try {
+          element.video.controls = false;
+          element.video.muted = !liveSound(camera, talkSoundId);
+          element.src = url;
+          return element;
+        } catch (error) {
+          try { element.ondisconnect(); }
+          finally { element.remove(); }
+          throw error;
+        }
+      },
+      visible: () => isDisplayed(camera),
+      frameVisible: () => camera.player === player && !camera.archivePaused && isDisplayed(camera),
+      playing: whenPlaying,
+      stalled: whenStalled,
+      failed: failure => recoverPlayback(camera, player, failure),
+      resized: () => updateQuality(camera),
+      autoMuted() {
+        if (!liveSound(camera, talkSoundId)) return;
+        camera.audioBlocked = true;
+        if (talkSoundId === camera.id) camera.talk.stop('הדפדפן חסם את שמע המצלמה');
+        updateTile(camera);
+      },
+      blocked() {
+        camera.autoplayBlocked = true;
+        updatePlaybackTimer(camera);
+        updateTile(camera);
+      },
     });
-    video.addEventListener('homehub-play-blocked', () => {
-      if (camera.player !== player) return;
-      camera.autoplayBlocked = true;
-      updatePlaybackTimer(camera);
-      updateTile(camera);
-    });
-    video.addEventListener('error', () => recover(video.error?.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED ? 'format' :
-      video.error?.code === MediaError.MEDIA_ERR_DECODE ? 'decodeError' : undefined));
+    const player = camera.player = session.player;
+    camera.session = session;
+    player.video.setAttribute('aria-label', camera.name);
     updateTile(camera);
   } catch {
     if (canStartPlayback(camera)) recoverPlayback(camera, camera.player);
@@ -990,7 +990,7 @@ function reconcile() {
         if (camera.stalled && camera.attempt) camera.attempt.stalledSince = performance.now();
         if (camera.live) {
           camera.live = false;
-          camera.frameObserver?.verify();
+          camera.session?.verifyFrame();
           updateTile(camera);
         }
         camera.player?.resume?.();
