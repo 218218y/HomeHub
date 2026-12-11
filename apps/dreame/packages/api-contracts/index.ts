@@ -1,5 +1,7 @@
 export type Point = [number, number];
 export type Bounds = [number, number, number, number];
+// Application limit, not a claim about every firmware's maximum.
+export const maxCleaningZones = 4;
 export type Pose = { x: number; y: number; angle: number };
 export type MapPreference = { zoom: number; offset: Point; rotation: number; changedAt?: number };
 export type CameraDiagnostic = {
@@ -82,7 +84,8 @@ export type Command =
   | { kind: 'start' | 'pause' | 'resume' | 'stop' | 'dock' | 'wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry' }
   | { kind: 'rooms'; mapId: string; revision: string; rooms: number[]; passes?: number }
   | { kind: 'goTo'; mapId: string; revision: string; point: Point }
-  | { kind: 'zone'; mapId: string; revision: string; zone: Bounds; passes?: number }
+  | ({ kind: 'zone'; mapId: string; revision: string; passes?: number } &
+    ({ zones: Bounds[]; zone?: never } | { zone: Bounds; zones?: never }))
   | { kind: 'mode'; value: Mode } | { kind: 'route'; value: Route }
   | { kind: 'suction'; value: Level } | { kind: 'water'; value: Water }
   | { kind: 'wetness'; value: number }

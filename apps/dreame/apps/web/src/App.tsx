@@ -29,6 +29,7 @@ import { useLiveMap } from './useLiveMap';
 import { useDreameSession } from './useDreameSession';
 import { MapRepository } from './map-repository';
 import { selectMaps, driveTargetMap } from './mapSelection';
+import { appendCleaningZone, cleaningZoneCommand } from './cleaningZones';
 import { ApiError, isReceipt, loadLiveMap, mount, prefix, read, readReceipt } from './api';
 import { CommandJournal } from './CommandJournal';
 import { CameraDiagnostics } from './CameraDiagnostics';
@@ -117,7 +118,14 @@ export function App() {
   const toggleRoom = useCallback((id: number) => {
     setRooms(current => current.includes(id) ? current.filter(room => room !== id) : [...current, id]);
   }, []);
-  const [zone, setZone] = useState<Bounds>();
+  const [zones, setZones] = useState<Bounds[]>([]);
+  const addZone = useCallback((bounds: Bounds) => {
+    setZones(current => appendCleaningZone(current, bounds));
+  }, []);
+  const removeZone = useCallback((index: number) => {
+    setZones(current => current.filter((_, i) => i !== index));
+  }, []);
+  const clearZones = useCallback(() => setZones([]), []);
   const [passes, setPasses] = useState(1);
   const [floor, setFloor] = useState('');
   const [history, setHistory] = useState<{ deviceId: string; records?: History[]; failed?: boolean }>();
@@ -193,8 +201,8 @@ export function App() {
     const timer = window.setInterval(() => setClock(Date.now()), 5000);
     return () => window.clearInterval(timer);
   }, []);
-  useEffect(() => {
-    setRooms([]); setZone(undefined);
+  useLayoutEffect(() => {
+    setRooms([]); setZones([]);
   }, [demo, mapId, revision, deviceId]);
   useEffect(() => {
     setFloor(''); setScope('all'); setPasses(1); setNotice(undefined); setConfirmation(undefined); noticeSequence.current++;
@@ -221,7 +229,7 @@ export function App() {
 
   function changeMode(enabled: boolean, nextPage: Page = 'control') {
     savePreference('dreame.mode', enabled ? 'demo' : 'live');
-    setDemo(enabled); setFloor(''); setNotice(undefined); setConfirmation(undefined); setScope('all'); setRooms([]); setZone(undefined);
+    setDemo(enabled); setFloor(''); setNotice(undefined); setConfirmation(undefined); setScope('all'); setRooms([]); setZones([]);
     setPage(nextPage);
   }
   async function openConnection() {
@@ -367,18 +375,18 @@ export function App() {
     return command({ kind: 'editMap', mapId, revision, edit });
   }
 
-  function selectScope(value: Scope) { setScope(value); setZone(undefined); setRooms([]); setPasses(value === 'rooms' ? 0 : 1); }
+  function selectScope(value: Scope) { setScope(value); setZones([]); setRooms([]); setPasses(value === 'rooms' ? 0 : 1); }
   const jobAction = phase === 'cleaning' ? 'pause' : phase === 'paused' ? 'resume' : undefined;
   function startNew() {
     if (scopeLocked) return;
     if (scope === 'rooms') requestChange({ kind: 'rooms', rooms, mapId, revision, passes: passes || undefined });
-    else if (scope === 'zone' && zone) requestChange({ kind: 'zone', zone, mapId, revision, passes: passes || undefined });
+    else if (scope === 'zone' && zones.length) requestChange(cleaningZoneCommand(zones, mapId, revision, passes || undefined));
     else if (scope === 'all') requestChange({ kind: 'start' });
   }
   const startLabel = jobAction ?? (active ? 'startNew' : 'start');
   const genius = snapshot.cleanGenius;
   const geniusActive = Boolean(genius && genius.level !== 'off');
-  const readyScope = scope === 'all' || (!geniusActive && mapCurrent && onActiveMap && !mapIsStale && (scope === 'rooms' ? rooms.length > 0 : Boolean(zone)));
+  const readyScope = scope === 'all' || (!geniusActive && mapCurrent && onActiveMap && !mapIsStale && (scope === 'rooms' ? rooms.length > 0 : zones.length > 0));
   const canStart = Boolean(jobAction) || (!scopeLocked && (inactive || canCancel) && readyScope);
   const disabled = pending || stopping || !canControl;
   const settingsDisabled = disabled || (!inactive && !canCancel);
@@ -483,7 +491,7 @@ export function App() {
     canDock={!disabled && !active && phase === 'idle'} returningToDock={phase === 'returning'} atDock={phase === 'docked'} dock={() => command({ kind: 'dock' })}
     map={({ headerAction, targetSelection }) => <>
       <MapView headerAction={headerAction} driveTarget={targetSelection} map={driveGeometry.map} live={driveLive} deviceId={deviceId} demo={false} scope="all" rooms={[]}
-        toggleRoom={() => {}} setZone={() => {}} maps={[]} mapId={driveMapId} setMapId={() => {}} t={t}
+        toggleRoom={() => {}} maps={[]} mapId={driveMapId} setMapId={() => {}} t={t}
         readOnly drivePreview canEdit={false} canSave={false} saveEdit={async () => undefined}
         mapState={driveGeometry.error ? 'failed' : driveMapId && !driveGeometry.current ? 'loading' : undefined}
         retryMap={driveGeometry.retry}/>
@@ -565,8 +573,8 @@ export function App() {
               dockedOnMap={onActiveMap && mapCurrent && !mapIsStale && snapshot.connection === 'online' && phase === 'docked'}
               deviceId={snapshot.device?.id ?? 'none'} demo={demo} scope={displayedScope ?? 'all'} rooms={displayedRooms} scopeLocked={scopeLocked} activeZones={displayedZones}
               cleaningJob={snapshot.cleaningJob ?? (phase === 'cleaning' || phase === 'paused')}
-              zone={scopeLocked ? undefined : zone} toggleRoom={toggleRoom}
-              setZone={setZone} maps={snapshot.maps} mapId={mapId} setMapId={setFloor} t={t}
+              zones={scopeLocked ? [] : zones} toggleRoom={toggleRoom}
+              addZone={addZone} removeZone={removeZone} clearZones={clearZones} maps={snapshot.maps} mapId={mapId} setMapId={setFloor} t={t}
               connection={connection} updated={mapTime ? timeFormat.format(mapTime) : undefined}
               csrf={csrf}
               mapState={!demo && mapId ? mapResource.error ? 'failed' : !mapCurrent ? 'loading'

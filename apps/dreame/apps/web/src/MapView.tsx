@@ -1,6 +1,7 @@
 import { decodeOptionalView } from '../../../packages/api-contracts/decode';
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointer, ReactNode } from 'react';
+import { maxCleaningZones } from '../../../packages/api-contracts';
 import type { Receipt } from '../../../packages/api-contracts';
 import { Armchair, Bath, BedDouble, ChevronDown, DoorOpen, Laptop, Layers, LocateFixed, Maximize2, Minimize2,
   Map as MapIcon, Minus, PencilLine, Plus, RotateCcw, RotateCw, ScanLine, Soup, Undo2, Utensils } from 'lucide-react';
@@ -16,7 +17,8 @@ export type Scope = 'all' | 'rooms' | 'zone';
 type CanvasEdit = Exclude<MapEdit, { kind: 'roomProfile' }>;
 type Props = {
   map?: MapData; live?: MapLive; dockedOnMap?: boolean; deviceId: string; demo: boolean; scope: Scope; cleaningJob?: boolean; scopeLocked?: boolean; activeZones?: Bounds[];
-  rooms: number[]; zone?: Bounds; toggleRoom: (id: number) => void; setZone: (zone?: Bounds) => void;
+  rooms: number[]; zones?: Bounds[]; toggleRoom: (id: number) => void;
+  addZone?: (bounds: Bounds) => void; removeZone?: (index: number) => void; clearZones?: () => void;
   maps: { id: string; name: string }[]; mapId: string; setMapId: (id: string) => void;
   connection?: TextKey; metrics?: ReactNode; headerAction?: ReactNode; connect?: ReactNode; warning?: ReactNode; updated?: string; readOnly?: boolean; drivePreview?: boolean; driveAction?: ReactNode;
   driveTarget?: DriveTarget;
@@ -261,6 +263,9 @@ export function MapView(props: Props) {
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+  useLayoutEffect(() => {
+    drag.current = null; touches.current.clear(); pinch.current = null; setDraft(undefined);
+  }, [mapKey, map?.revision, scope, props.scopeLocked, props.mapState]);
   useEffect(() => {
     setEditTool(undefined); setConfirm(undefined); setEditMark(undefined);
     setEditRoom(0); setOtherRoom(0); setEditName('');
@@ -273,8 +278,10 @@ export function MapView(props: Props) {
   const place = transform.worldToScreen;
   const inverse = transform.screenToWorld;
   const lineTool = editTool === 'wall' || editTool === 'splitRoom';
+  const selectZones = scope === 'zone' && !props.scopeLocked && !props.readOnly && !props.mapState && Boolean(props.addZone);
+  const zones = !editTool && selectZones ? props.zones ?? [] : [];
   const drawing = editTool === 'wall' || editTool === 'noGo' || editTool === 'noMop'
-    || editTool === 'splitRoom' && editRoom > 0 || !editTool && !props.scopeLocked && scope === 'zone';
+    || editTool === 'splitRoom' && editRoom > 0 || !editTool && selectZones;
   const topological = !props.demo && Boolean(map?.gridSize) && Boolean(map?.rooms.length);
   const neighbours = map?.rooms.filter(room => room.id !== editRoom &&
     map.rooms.some(base => base.id === editRoom && base.neighbours?.includes(room.id))) ?? [];
@@ -417,7 +424,7 @@ export function MapView(props: Props) {
       const shape = selection(current.world, bounded(inverse(next)));
       if (lineTool || shape[2] > shape[0] && shape[3] > shape[1]) {
         if (editTool) setEditMark(shape);
-        else props.setZone(shape);
+        else props.addZone?.(shape);
       }
     } else if (!drawing && moved > 5) {
       updateView({ ...view, offset: panOffset(current.start, next, current.offset) });
@@ -482,7 +489,7 @@ export function MapView(props: Props) {
   const dock = map?.dock;
   const robot = props.dockedOnMap && !props.readOnly && !props.drivePreview && dock
     ? dock : live?.robot ?? (props.drivePreview ? undefined : map?.savedRobot);
-  const area = drawing ? draft ?? (editTool ? editMark : props.zone) : undefined;
+  const area = drawing ? draft ?? (editTool ? editMark : undefined) : undefined;
   const activeRooms = props.scopeLocked ? props.rooms : live?.activeRooms;
   const focused = !editTool && props.cleaningJob && activeRooms?.length ? activeRooms : undefined;
   const selected = editTool ? editRoom ? [editRoom, ...(otherRoom ? [otherRoom] : [])] : noRooms : props.cleaningJob ? noRooms : props.rooms;
@@ -568,6 +575,9 @@ export function MapView(props: Props) {
             {!editTool && props.activeZones?.map((bounds, index) => <rect key={index}
               x={bounds[0]} y={bounds[1]} width={bounds[2] - bounds[0]} height={bounds[3] - bounds[1]}
               className="zone-draft active-zone" pointerEvents="none"/>)}
+            {zones.map((bounds, index) => <rect key={index} x={bounds[0]} y={bounds[1]}
+              width={bounds[2] - bounds[0]} height={bounds[3] - bounds[1]}
+              className="zone-draft selected-zone" pointerEvents="none"/>)}
             {area && (lineTool
               ? <line x1={area[0]} y1={area[1]} x2={area[2]} y2={area[3]} className="wall-draft" pointerEvents="none"/>
               : <rect x={area[0]} y={area[1]} width={area[2] - area[0]} height={area[3] - area[1]} className={
@@ -575,6 +585,10 @@ export function MapView(props: Props) {
               } pointerEvents="none"/>)}
           </g>
           <g pointerEvents="none">
+            {zones.map((bounds, index) => <g key={index} className="zone-number"
+              transform={`translate(${place([(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2]).join(' ')})`}>
+              <circle r="10"/><text textAnchor="middle" y="4">{index + 1}</text>
+            </g>)}
             {map.rooms.map(room => {
               const [x, y] = place(room.center);
               const Icon = roomIcons[(room.id - 1) % roomIcons.length] ?? DoorOpen;
@@ -624,8 +638,16 @@ export function MapView(props: Props) {
         {map && props.mapState && <span className="map-stale" role="status">{t('mapStale')}</span>}
         {map && props.mapState === 'failed' && <button type="button" className="text-button" onClick={props.retryMap}>{t('retry')}</button>}
         {props.updated && <span>{t('lastUpdate')} · <time dir="ltr">{props.updated}</time></span>}
-        {!editTool && !props.scopeLocked && map && scope === 'zone' && !props.zone && <span>{t('draw')}</span>}
-        {!editTool && !props.scopeLocked && scope === 'zone' && props.zone && <button className="text-button" onClick={() => props.setZone(undefined)}>{t('clear')}</button>}
+        {!editTool && selectZones && map && <span>{t(zones.length >= maxCleaningZones ? 'zoneLimit' : 'draw')}</span>}
+        {!editTool && selectZones && zones.length > 0 && <>
+          <span className="zone-selection-count">{zones.length}/{maxCleaningZones} {t('selected')}</span>
+          <div className="zone-selection-list" role="group" aria-label={t('zoneSelected')}>
+            {zones.map((_, index) => <button key={index} type="button" className="zone-remove"
+              aria-label={`${t('removeZone')} ${index + 1}`} title={`${t('removeZone')} ${index + 1}`}
+              onClick={() => props.removeZone?.(index)}>{index + 1} <span aria-hidden="true">×</span></button>)}
+          </div>
+          <button type="button" className="text-button" onClick={props.clearZones}>{t('clear')}</button>
+        </>}
         {!editTool && scope === 'rooms' && props.rooms.length > 0 && <b>{props.rooms.length} {t('selected')}</b>}
       </div>
       <div className="map-footer-actions">

@@ -1002,3 +1002,44 @@ test('a legacy bridge offering station service only after cancellation cannot ca
   await page.goto('/');
   await expect(page.getByRole('button', { name: /Wash pads|Empty dust/ })).toHaveCount(0);
 });
+
+
+test('live area selection sends all retained rectangles in one request', async ({ page }) => {
+  await mockBridge(page, { phase: 'idle', activeMap: '1', maps: [{ id: '1', name: 'Main', revision: 'r1' }] });
+  await page.route('**/api/v1/maps/1?*', route => route.fulfill({ json: { ...demoMaps.main, id: '1', deviceId: device.id, revision: 'r1' } }));
+  await page.route('**/api/v1/devices/test-robot/maps/*/view', route => route.fulfill({ json: null }));
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/commands', route => {
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.goto('/');
+  await expect(page.locator('.map-canvas')).toBeVisible();
+  await page.getByRole('button', { name: 'Area', exact: true }).click();
+  const zones = page.locator('.selected-zone');
+  async function draw(x: number, y: number) {
+    const box = (await page.locator('.map-canvas').boundingBox())!;
+    await page.mouse.move(box.x + box.width*x, box.y + box.height*y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width*(x+.11), box.y + box.height*(y+.13), { steps: 5 });
+    await page.mouse.up();
+  }
+  await draw(.34,.34);
+  await draw(.53,.34);
+  await draw(.42,.55);
+  await expect(zones).toHaveCount(3);
+  await page.getByRole('button', { name: 'Remove area 2', exact: true }).click();
+  await expect(zones).toHaveCount(2);
+  expect(sent).toEqual([]);
+  const bounds = await zones.evaluateAll(rects => rects.map(rect => {
+    const [x,y,w,h] = ['x','y','width','height'].map(attr => Number(rect.getAttribute(attr)));
+    return [x,y,x+w,y+h];
+  }));
+  await page.getByRole('button', { name: 'Start cleaning', exact: true }).click();
+  await expect.poll(() => sent.length).toBe(1);
+  const command = sent[0] as { kind: string; mapId: string; revision: string; passes: number; zones: number[][] };
+  expect(command).toMatchObject({ kind: 'zone', mapId: '1', revision: 'r1', passes: 1 });
+  expect(command.zones).toHaveLength(2);
+  command.zones.forEach((zone, i) => zone.forEach((value, j) => expect(value).toBeCloseTo(bounds[i][j], 7)));
+});

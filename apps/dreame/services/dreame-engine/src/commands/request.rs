@@ -29,7 +29,8 @@ pub enum Request {
     Zone {
         map_id: i64_string::Id,
         revision: String,
-        zone: [f64; 4],
+        zone: Option<[f64; 4]>,
+        zones: Option<Vec<[f64; 4]>>,
         passes: Option<u32>,
     },
     GoTo {

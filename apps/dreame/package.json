@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "playwright test",
-    "test:contracts": "node --experimental-strip-types --test contract-tests/api-contracts.test.mjs contract-tests/map-repository.test.mjs"
+    "test:contracts": "node --experimental-strip-types --test contract-tests/api-contracts.test.mjs contract-tests/map-repository.test.mjs contract-tests/cleaning-zones.test.mjs"
   },
   "dependencies": {
     "@fontsource-variable/heebo": "5.3.0",

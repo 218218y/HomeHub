@@ -12,6 +12,7 @@ use dreame_cloud::{PropId, RawValue};
 use dreame_map::model::{Point, Rect};
 use dreame_model::codec::auto_switch::{AutoSwitchSettings, keys};
 use dreame_model::codec::consumables::Consumable;
+use dreame_model::codec::custom_clean::ZoneClean;
 use dreame_model::codec::station::StationOp;
 use dreame_model::enums::{CleaningMode, CodeEnum, SelfWashBaseStatus, SuctionLevel, WaterVolume};
 use dreame_model::{Command, Status, commands as wire};
@@ -178,7 +179,8 @@ pub(super) async fn prepare(
         Zone {
             map_id,
             revision,
-            zone: [x0, y0, x1, y1],
+            zone,
+            zones,
             passes,
         } => {
             anyhow::ensure!(
@@ -186,22 +188,8 @@ pub(super) async fn prepare(
                 "disable CleanGenius for zone cleaning"
             );
             valid_passes(*passes)?;
-            anyhow::ensure!(
-                [x0, y0, x1, y1]
-                    .iter()
-                    .all(|n| n.is_finite() && n.abs() < 100_000.)
-                    && x1 - x0 >= 100.
-                    && y1 - y0 >= 100.,
-                "invalid area"
-            );
+            let areas = requested_zones(zone.as_ref(), zones.as_deref())?;
             let map = maps::read_target(robot, map_id.0, revision).await?;
-            let rect = Rect::new(*x0, *y0, *x1, *y1);
-            let minimum = 2.0 * map.grid.transform().grid_size;
-            anyhow::ensure!(
-                rect.width() > minimum && rect.height() > minimum,
-                "zone is too small"
-            );
-            anyhow::ensure!(zone_has_floor(&map, rect), "area has no floor");
             let mode = mode(&status).ok_or_else(|| anyhow::anyhow!("cleaning mode unavailable"))?;
             let suction = status.suction.map(|value| value.code());
             let water =
@@ -212,15 +200,7 @@ pub(super) async fn prepare(
                 "zone settings are unsupported on this firmware"
             );
             (
-                control::clean_zone(
-                    &map,
-                    rect,
-                    CleanOptions {
-                        passes: *passes,
-                        suction,
-                        water,
-                    },
-                )?,
+                build_zone_command(&map, areas, CleanOptions { passes: *passes, suction, water })?,
                 Verify::State("cleaning"),
             )
         }
@@ -308,6 +288,44 @@ pub(super) async fn prepare(
     Ok(action)
 }
 
+// Application limit shared with maxCleaningZones in the web contract.
+const MAX_CLEANING_ZONES: usize = 4;
+
+fn requested_zones<'a>(legacy: Option<&'a [f64; 4]>, zones: Option<&'a [[f64; 4]]>) -> anyhow::Result<&'a [[f64; 4]]> {
+    let areas = match (legacy, zones) {
+        (Some(zone), None) => std::slice::from_ref(zone),
+        (None, Some(zones)) => zones,
+        _ => anyhow::bail!("provide either zone or zones"),
+    };
+    anyhow::ensure!(!areas.is_empty() && areas.len() <= MAX_CLEANING_ZONES, "invalid zone count");
+    Ok(areas)
+}
+
+fn build_zone_command(map: &dreame_map::Map, areas: &[[f64; 4]], options: CleanOptions) -> anyhow::Result<Command> {
+    let minimum = 2.0 * map.grid.transform().grid_size;
+    let (passes, suction, water) = control::ZONE_DEFAULTS;
+    let mut targets = Vec::with_capacity(areas.len());
+    let mut seen = HashSet::new();
+    for &[x0, y0, x1, y1] in areas {
+        anyhow::ensure!([x0, y0, x1, y1].iter().all(|n| n.is_finite() && n.abs() < 100_000.)
+            && x1 - x0 >= 100. && y1 - y0 >= 100., "invalid area");
+        // Validate the actual integer wire coordinates as well as the draft.
+        let rect = Rect::new(x0, y0, x1, y1);
+        let quad = rect.to_quad();
+        let [x0, y0, x1, y1] = quad;
+        let rounded = Rect::new(x0 as f64, y0 as f64, x1 as f64, y1 as f64);
+        anyhow::ensure!(rect.width() > minimum && rect.height() > minimum
+            && rounded.width() > minimum && rounded.height() > minimum, "zone is too small");
+        anyhow::ensure!(zone_has_floor(map, rect) && zone_has_floor(map, rounded), "area has no floor");
+        anyhow::ensure!(seen.insert(quad), "duplicate area");
+        targets.push(ZoneClean { x0, y0, x1, y1,
+            repeats: options.passes.unwrap_or(passes),
+            suction: options.suction.unwrap_or(suction), water: options.water.unwrap_or(water) });
+    }
+    // One atomic native action: never start only a subset of the requested zones.
+    Ok(wire::clean_zones(&targets)?)
+}
+
 fn zone_water(status: &Status, wetness: Option<u8>) -> Option<WaterVolume> {
     // The areas payload carries the three-level preset, even on models with
     // a separate numeric wetness property. Match the reported wetness when
@@ -376,6 +394,54 @@ pub(super) fn genius_write(code: i64) -> Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dreame_map::{Frame, Trailer, header::{FrameType, Header, Pose}};
+    use serde_json::json;
+
+    fn zone_test_map() -> dreame_map::Map {
+        dreame_map::Map::from_frame(&Frame {
+            header: Header { map_id: 1, frame_id: 0, frame_type: FrameType::I,
+                robot: Pose::new(0, 0, 0), charger: Pose::new(0, 0, 0),
+                grid_size: 50, width: 20, height: 20, left: 25, top: 25 },
+            pixels: vec![1; 400], aes: None, trailer: Trailer::from_value(json!({})).unwrap(),
+        }, 2, true).unwrap()
+    }
+
+    #[test]
+    fn zone_request_supports_legacy_or_plural_but_not_both() {
+        let a = [100., 100., 300., 300.];
+        let b = [400., 400., 650., 650.];
+        for (payload, expected) in [
+            (json!({"kind":"zone","mapId":"1","revision":"r","zone":a}), vec![a]),
+            (json!({"kind":"zone","mapId":"1","revision":"r","zones":[a,b]}), vec![a,b]),
+        ] {
+            let Request::Zone { zone, zones, .. } = serde_json::from_value::<Request>(payload).unwrap() else { panic!("not zone") };
+            assert_eq!(requested_zones(zone.as_ref(), zones.as_deref()).unwrap(), expected.as_slice());
+        }
+        assert!(requested_zones(None, None).is_err());
+        assert!(requested_zones(Some(&a), Some(&[b])).is_err());
+        assert!(requested_zones(None, Some(&[])).is_err());
+        assert!(requested_zones(None, Some(&[a; MAX_CLEANING_ZONES + 1])).is_err());
+    }
+
+    #[test]
+    fn zone_builder_preserves_order_and_settings_in_one_native_action() {
+        let map = zone_test_map();
+        let a = [100., 100., 300., 300.];
+        let b = [400., 400., 650., 650.];
+        let options = CleanOptions { passes: Some(2), suction: Some(3), water: Some(2) };
+        let cmd = build_zone_command(&map, &[a, b], options).unwrap();
+        let Command::Action { id, input } = cmd else { panic!("not an action") };
+        assert_eq!((id.siid, id.aiid), (4, 1));
+        assert_eq!(input[0], json!({"piid":1,"value":19}));
+        let payload: serde_json::Value = serde_json::from_str(input[1]["value"].as_str().unwrap()).unwrap();
+        assert_eq!(payload, json!({"areas":[[100,100,300,300,2,3,2],[400,400,650,650,2,3,2]]}));
+        // Compare the single-zone wire result to the previously used library builder.
+        assert_eq!(build_zone_command(&map, &[a], options).unwrap(),
+            control::clean_zone(&map, Rect::new(100.,100.,300.,300.), options).unwrap());
+        for invalid in [[400.,400.,450.,450.], [-500.,0.,200.,200.], [650.,650.,400.,400.], [f64::NAN,0.,300.,300.], a] {
+            assert!(build_zone_command(&map, &[a, invalid], options).is_err());
+        }
+    }
 
 #[test]
     fn zone_uses_a_water_preset_for_numeric_wetness() {

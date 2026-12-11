@@ -142,6 +142,40 @@ test('area can be drawn on rotated map and the display resets independently', as
   await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeDisabled();
 });
 
+test('zone selection keeps earlier rectangles, removes any one and clears on floor change', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'אזור', exact: true }).click();
+  const canvas = page.locator('.map-canvas');
+  const zones = page.locator('.selected-zone');
+  async function draw(x: number, y: number) {
+    const box = (await canvas.boundingBox())!;
+    await page.mouse.move(box.x + box.width*x, box.y + box.height*y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width*(x+.12), box.y + box.height*(y+.12), { steps: 5 });
+    await page.mouse.up();
+  }
+  await draw(.35,.35);
+  await expect(zones).toHaveCount(1);
+  const first = await zones.first().getAttribute('x');
+  await draw(.55,.35);
+  await expect(zones).toHaveCount(2);
+  await expect(zones.first()).toHaveAttribute('x', first!);
+  const second = await zones.nth(1).getAttribute('x');
+  await page.getByRole('button', { name: 'הסרת אזור 1', exact: true }).click();
+  await expect(zones).toHaveCount(1);
+  await expect(zones.first()).toHaveAttribute('x', second!);
+  await expect(page.locator('.zone-number')).toHaveText('1');
+  await draw(.37,.55);
+  await expect(zones).toHaveCount(2);
+  await page.getByRole('button', { name: 'ניקוי בחירה', exact: true }).click();
+  await expect(zones).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeDisabled();
+  await draw(.35,.35);
+  await expect(zones).toHaveCount(1);
+  await page.locator('.floor-picker select').selectOption('upper');
+  await expect(zones).toHaveCount(0);
+});
+
 test('mobile layout fits and English switches both direction and labels', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');

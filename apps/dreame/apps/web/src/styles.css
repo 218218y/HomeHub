@@ -232,6 +232,12 @@ select { color: inherit; }
 .wall-draft { stroke: #ad564e; stroke-linecap: round; }
 .virtual-wall { stroke: #ad564e; stroke-width: 2; vector-effect: non-scaling-stroke; }
 .zone-draft { fill: #60b78444; stroke: #367756; }
+.zone-number circle { fill: #367756; stroke: white; stroke-width: 1.5; }
+.zone-number text { fill: white; font-size: 12px; font-weight: 700; }
+.zone-selection-list { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.zone-remove { border: 1px solid #87b39a; border-radius: 7px; background: #e5f2e9; color: #285a40; min-height: 30px; padding: 2px 8px; font: inherit; cursor: pointer; }
+.zone-remove:hover { background: #d0e7d8; }
+.zone-selection-count { font-weight: 650; }
 .active-zone { fill: #60b78455; stroke-dasharray: none; stroke-width: 2; }
 .clean-path { fill: none; stroke: #17634e; stroke-width: 1.5; opacity: .88; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .mop-coverage { fill: none; stroke: #387bab; opacity: .36; stroke-linecap: round; stroke-linejoin: round; }
