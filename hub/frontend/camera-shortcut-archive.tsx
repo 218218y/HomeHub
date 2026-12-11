@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Icon } from '../../shared/ui/react/Icon.tsx';
+import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Icon, IconAsset } from '../../shared/ui/react/Icon.tsx';
 import { checked } from '../../apps/camera/public/camera-http.js';
 import { decodeArchiveCatalog, readArchiveJson } from '../../apps/camera/public/archive-contracts.js';
 import { recordingConnection } from '../../apps/camera/public/archive-media-lifecycle.js';
@@ -19,6 +19,7 @@ function request(path: RequestInfo | URL, init?: RequestInit) {
 }
 
 export function CameraShortcutArchive({ camera, direct, local, mount, gateway, close }: Props) {
+  const iconAsset = useContext(IconAsset);
   const screen = useRef<HTMLDivElement>(null);
   const controls = useRef<HTMLDivElement>(null);
   const status = useRef<HTMLParagraphElement>(null);
@@ -45,7 +46,7 @@ export function CameraShortcutArchive({ camera, direct, local, mount, gateway, c
       },
     });
     const player = recordingPlayer({
-      screen: screen.current, controls: controls.current, status: status.current, fetcher: request, signal: lifetime.signal,
+      screen: screen.current, controls: controls.current, status: status.current, fetcher: request, iconAsset, signal: lifetime.signal,
       onSeek: (at: number) => { if (selected.current) void play(selected.current, at); },
     });
     binding.current = { player, connection };
@@ -55,7 +56,7 @@ export function CameraShortcutArchive({ camera, direct, local, mount, gateway, c
       connection.close();
       binding.current = undefined;
     };
-  }, [camera, gateway, local, mount]);
+  }, [camera, gateway, iconAsset, local, mount]);
 
   async function read(event: FormEvent) {
     event.preventDefault();

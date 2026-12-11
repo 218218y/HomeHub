@@ -11,6 +11,7 @@ import { backupCommands, lifecycleCommands } from './supervisor-maintenance.mts'
 import { clusterCommands } from './cluster/supervisor-commands.mts';
 import { gatewayAccess, gatewaySettings, gatewayTls } from './gateway-access.mjs';
 import { listenGateway } from './gateway.mts';
+import { gatewayWebUi } from './gateway-web-ui.mjs';
 import { gatewayHost } from './gateway-host.mjs';
 import { verifyGatewayInterface } from './gateway-network.mts';
 import { lanPage } from './gateway-policy.mts';
@@ -181,6 +182,7 @@ async function support() {
   };
 }
 
+const webUi = gatewayWebUi(data);
 const lan = gatewayHost(async requested => {
   if (agent.shadow) { requested(false); return null; }
   const config = await optional(join(data, 'lan.json'), null);
@@ -191,6 +193,7 @@ const lan = gatewayHost(async requested => {
   return settings;
 }, settings => gatewayTls(data, settings.hostname, settings.tlsSource), (settings, tls) =>
   listenGateway({ ...settings, homeOrigin: local(registry.ports.hub) }, data, lanAccess, {
+    webUi,
     target: async id => (await inspect(id, await listeners().catch(() => null))).target,
     status: async permitted => {
       const rows = await listeners().catch(() => null);
@@ -474,6 +477,7 @@ async function shutdown() {
   }
   catch (error) { coordinator.cancelShutdown(); throw error; }
   lan.shutdown();
+  await webUi.close();
   await agent.close();
   await Promise.allSettled(ids.map(stop));
   closePortReader();
@@ -492,6 +496,10 @@ const dispatch = createSupervisorDispatcher({
     ensureEnrollmentReady, shutdownGateway: () => lan.shutdown(), executable: clusterComponent }),
   'lan-status': () => lan.status(),
   'lan-account': lanAccount,
+  'web-ui': args => webUi.command(args).catch(error => {
+    if (error?.expose) throw error;
+    throw rejected('Web UI operation failed. Check the configured feed or local release and cache.');
+  }),
   operations: getOperations,
   'queue-operation': args => enqueueOperation(args, false),
   'queue-operation-keyed': args => enqueueOperation(args, true),
@@ -558,6 +566,7 @@ while (true) {
     } else {
       if (!restoreInitialized) await initializeRecovery();
       if (!coordinator.closing) void agent.tick()?.catch(() => {});
+      if (!coordinator.closing && !agent.shadow && lan.status().listening) webUi.tick();
       if (restoreState.report.status === 'clear') void scheduleBackup();
       if (!coordinator.closing) void restoreState.tick();
       await checkMaintenanceJournal();

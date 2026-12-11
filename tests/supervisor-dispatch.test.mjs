@@ -13,11 +13,12 @@ const backup = 'a'.repeat(32);
 const queries = ['status', 'support', 'events', 'cluster-configuration', 'operations', 'queue-operation', 'queue-operation-keyed', 'queue-operation-clock', 'backups'];
 const actions = ['backup', 'restore', 'start', 'stop', 'restart', 'rollback'];
 const trialCommands = ['ping', 'status', 'support', 'lan-status', 'shutdown'];
-const shadowDenied = ['lan-account', 'dev-lighting-prepare', 'dreame-shortcuts', 'transfer-apply', 'restore', 'restore-portable', 'restore-disaster', 'migrate'];
+const shadowDenied = ['lan-account', 'web-ui', 'dev-lighting-prepare', 'dreame-shortcuts', 'transfer-apply', 'restore', 'restore-portable', 'restore-disaster', 'migrate'];
 const shadowHubOnly = ['install', 'update', 'repair', 'start', 'restart', 'rollback'];
 function argsFor(command) {
   switch (command) {
     case 'lan-account': return ['list'];
+    case 'web-ui': return ['status'];
     case 'restore': return ['camera', backup];
     default: return Array(commandPolicies[command].arity[0]).fill('camera');
   }
