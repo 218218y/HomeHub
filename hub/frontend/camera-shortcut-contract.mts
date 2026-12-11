@@ -1,4 +1,5 @@
-const identity = /^(?:device-)?[a-f0-9]{24}$/;
+import { cameraLayoutId, decodeInventory } from '../camera-inventory.js';
+
 const cameraId = /^[a-f0-9]{24}$/;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const directions = ['up', 'left', 'right', 'down'] as const;
@@ -6,12 +7,15 @@ export type CameraDirection = typeof directions[number];
 export type CameraStream = { mode: 'go2rtc' | 'xiaomi'; tab: string; owner?: string; dual?: true; quality?: 'low' | 'high' };
 export type CameraShortcut = {
   id: string; layoutId: string; name: string; go2rtc: boolean; direct: boolean;
-  poweredOff: boolean; move: boolean; shared: boolean; qualities: boolean;
+  group?: string; revision?: string; addressStatus?: 'unknown' | 'recovering' | 'ready';
+  poweredOff: boolean; freshness: 'current' | 'stale' | 'unavailable'; power: 'pending' | 'off' | 'allowed';
+  move: boolean; shared: boolean; qualities: boolean;
+  recordings: boolean; talk: boolean; liveRecording: boolean; go2rtcRecording: boolean; archiveRecording: boolean;
 };
 
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const invalid = (): never => { throw new Error('Invalid Camera shortcut data'); };
-export const cameraShortcutIdentity = (value: unknown): value is string => typeof value === 'string' && identity.test(value);
+export const cameraShortcutIdentity = cameraLayoutId;
 const isUuid = (value: unknown): value is string => typeof value === 'string' && uuid.test(value);
 
 export function cameraInventoryPath(layoutId: string) {
@@ -19,33 +23,54 @@ export function cameraInventoryPath(layoutId: string) {
   return '/api/cameras?homeShortcut=' + layoutId;
 }
 
-export function projectCameraShortcut(layoutId: string, input: unknown): CameraShortcut | null {
-  if (!cameraShortcutIdentity(layoutId) || !object(input) || !Array.isArray(input.cameras) || typeof input.inventoryAvailable !== 'boolean') return invalid();
-  const selected = input.cameras.filter(row => object(row) && (row.layoutId ?? row.id) === layoutId);
-  if (!selected.length) return null;
-  const row = selected[0];
-  if (selected.length !== 1 || !object(row) || typeof row.id !== 'string' || !cameraId.test(row.id) ||
-      typeof row.name !== 'string' || !row.name || (row.alias !== undefined && typeof row.alias !== 'string')) return invalid();
-  if (input.cameras.some(other => other !== row && object(other) && other.id === row.id)) return invalid();
-  const capabilities = row.features;
-  if (capabilities !== undefined && (!object(capabilities) || (capabilities.id !== undefined && capabilities.id !== row.id))) return invalid();
-  const features = input.inventoryAvailable && object(capabilities) ? capabilities : {};
-  const direct = features.direct === true;
-  return { id: row.id, layoutId, name: (row.alias || row.name).replaceAll('_', ' '),
-    go2rtc: input.go2rtcAvailable === true && row.go2rtcAvailable === true,
-    direct, poweredOff: features.poweredOff === true, move: direct && features.move === true,
-    shared: direct && features.sharedLive === true, qualities: direct && features.liveQuality === true };
+const flags = ['go2rtc', 'direct', 'move', 'shared', 'qualities', 'recordings', 'talk', 'liveRecording', 'go2rtcRecording', 'archiveRecording'] as const;
+
+export function projectCameraShortcut(layoutId: string, payload: unknown): CameraShortcut | null {
+  if (!cameraShortcutIdentity(layoutId)) return invalid();
+  const inventory = decodeInventory(payload);
+  const row = inventory.cameras.find(candidate => candidate.layoutId === layoutId);
+  if (!row) return null;
+  const features = row.features;
+  const group = features?.group;
+  const related = group ? inventory.cameras.filter(camera => camera.features?.group === group) : [row];
+  const power = related.some(camera => camera.features?.powerPending === true) ? 'pending'
+    : related.some(camera => camera.features?.poweredOff === true) ? 'off' : 'allowed';
+  const states = row.membership?.map(source => inventory.sources?.[source]);
+  const freshness = states?.every(state => state === 'stale' || state === 'unavailable')
+    ? states.includes('stale') ? 'stale' : 'unavailable'
+    : 'current';
+  const go2rtc = inventory.go2rtcAvailable && row.go2rtcAvailable === true && (!row.membership || row.membership.includes('go2rtc'));
+  const direct = features?.direct === true;
+  return {
+    id: row.id, layoutId, name: row.alias || row.name.replaceAll('_', ' '), group, revision: inventory.revision,
+    addressStatus: features?.addressStatus, freshness, power, poweredOff: power !== 'allowed',
+    go2rtc, direct, move: direct && features?.move === true, shared: direct && features?.sharedLive === true,
+    qualities: direct && features?.liveQuality === true,
+    recordings: features?.recordings === true, talk: direct && features?.talk === true,
+    liveRecording: direct && features?.liveRecording === true, go2rtcRecording: go2rtc && features?.go2rtcRecording === true,
+    archiveRecording: features?.archiveRecording === true,
+  };
 }
 
 export function decodeCameraShortcut(layoutId: string, input: unknown): CameraShortcut | null {
-  if (!object(input)) return invalid();
+  if (!object(input) || !cameraShortcutIdentity(layoutId)) return invalid();
   const row = input.camera;
   if (row === null) return null;
-  if (!object(row) || row.layoutId !== layoutId || typeof row.id !== 'string' || !cameraId.test(row.id) || typeof row.name !== 'string' ||
-      typeof row.go2rtc !== 'boolean' || typeof row.direct !== 'boolean' || typeof row.poweredOff !== 'boolean' ||
-      typeof row.move !== 'boolean' || typeof row.shared !== 'boolean' || typeof row.qualities !== 'boolean') return invalid();
-  return { id: row.id, layoutId, name: row.name, go2rtc: row.go2rtc, direct: row.direct, poweredOff: row.poweredOff,
-    move: row.move, shared: row.shared, qualities: row.qualities };
+  if (!object(row) || row.layoutId !== layoutId || typeof row.id !== 'string' || !cameraId.test(row.id) ||
+      typeof row.name !== 'string' || !row.name || /[\0\r\n]/.test(row.name) ||
+      (row.group !== undefined && (typeof row.group !== 'string' || !row.group || row.group.length > 128 || /[\u0000-\u001f\u007f]/.test(row.group))) ||
+      (row.revision !== undefined && (typeof row.revision !== 'string' || !cameraId.test(row.revision))) ||
+      (row.addressStatus !== undefined && row.addressStatus !== 'unknown' && row.addressStatus !== 'recovering' && row.addressStatus !== 'ready') ||
+      (row.freshness !== 'current' && row.freshness !== 'stale' && row.freshness !== 'unavailable') ||
+      (row.power !== 'pending' && row.power !== 'off' && row.power !== 'allowed') ||
+      !flags.every(key => typeof row[key] === 'boolean') ||
+      (row.direct !== true && (row.move || row.shared || row.qualities || row.talk || row.liveRecording)) ||
+      (row.go2rtc !== true && row.go2rtcRecording)) return invalid();
+  const { id, name, group, revision, addressStatus, freshness, power } = row;
+  return { id, layoutId, name, group, revision, addressStatus, freshness, power, poweredOff: power !== 'allowed',
+    go2rtc: row.go2rtc === true, direct: row.direct === true, move: row.move === true, shared: row.shared === true,
+    qualities: row.qualities === true, recordings: row.recordings === true, talk: row.talk === true,
+    liveRecording: row.liveRecording === true, go2rtcRecording: row.go2rtcRecording === true, archiveRecording: row.archiveRecording === true };
 }
 
 export function cameraStreamOptions(query: URLSearchParams): { id: string; stream: CameraStream } {
@@ -76,7 +101,7 @@ export function cameraStreamPath(camera: CameraShortcut, stream: CameraStream, l
 }
 
 export function cameraStreamAllowed(camera: CameraShortcut, stream: CameraStream) {
-  return !camera.poweredOff && (stream.mode === 'go2rtc' ? camera.go2rtc :
+  return camera.power === 'allowed' && camera.freshness === 'current' && (stream.mode === 'go2rtc' ? camera.go2rtc :
     camera.direct && (!stream.dual || camera.shared) && (!stream.quality || camera.qualities));
 }
 

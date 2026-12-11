@@ -198,6 +198,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./Dev.cmd verify-sandbox | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-dev.log" -Append
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test tests/web-ui-preview.test.mjs | Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-dev.log" -Append
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

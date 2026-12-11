@@ -58,7 +58,7 @@ async function cameraExchange(upstream, id, intent, signal) {
   const camera = await readCameraShortcut(upstream, id, signal);
   if (!intent) return { status: 200, value: { camera } };
   const quality = intent.kind === 'quality';
-  if (!camera || camera.poweredOff || camera.id !== intent.id || (quality ? !camera.qualities : !camera.move)) {
+  if (!camera || camera.power !== 'allowed' || camera.freshness !== 'current' || camera.id !== intent.id || (quality ? !camera.qualities : !camera.move)) {
     return { status: 409, value: { error: 'shortcutUnavailable' } };
   }
   const path = quality ? cameraQualityPath(camera.id) : cameraMovePath(camera.id, intent.owner);

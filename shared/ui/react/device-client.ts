@@ -39,9 +39,11 @@ export function deviceClient(base: string, headers: Record<string, string>, opti
       body: data === undefined ? undefined : JSON.stringify(data), cache: 'no-store',
       signal: signal ? AbortSignal.any([signal, limit]) : limit });
     let response = await send();
-    if (response.status === 401 && options.renew) {
-      // Authentication middleware rejects the request before delivering it to the actuator.
+    if (response.status === 401 && options.renew && (method === 'GET' || method === 'HEAD')) {
+      await response.body?.cancel().catch(() => {});
       await options.renew();
+      signal?.throwIfAborted();
+      limit.throwIfAborted();
       response = await send();
     }
     const value: unknown = await response.json().catch(() => null);

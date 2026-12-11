@@ -11,8 +11,24 @@ import { operations } from '../platform/operations.mts';
 import { rpcServer } from '../platform/rpc.mts';
 import { allowedWebCommand, maintenanceRequest } from '../platform/supervisor-policy.mts';
 import { testWorkspace } from './workspace.mjs';
+import { deviceClient, jsonObject } from '../shared/ui/react/device-client.ts';
 
 const id = 'a'.repeat(32);
+
+test('session renewal only repeats a safe read after an authentication response', async t => {
+  const methods = [];
+  let renewals = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    methods.push(options.method);
+    return renewals ? Response.json({ loaded: true }) : Response.json({}, { status: 401 });
+  });
+  const request = deviceClient('/fixture', {}, { renew: async () => { renewals++; } });
+  await assert.rejects(request('/value', jsonObject, 'POST', { on: true }));
+  assert.equal(renewals, 0);
+  assert.deepEqual(await request('/value', jsonObject), { loaded: true });
+  assert.equal(renewals, 1);
+  assert.deepEqual(methods, ['POST', 'GET', 'GET']);
+});
 const date = '2026-11-28T18:00:00Z';
 const app = { id: 'camera', label: 'מצלמות', url: 'http://127.0.0.1:38737/cameras/',
   port: 38737, status: 'ready', active: { buildId: id, version: '1.0.0' }, previous: null,

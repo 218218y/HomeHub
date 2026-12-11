@@ -96,6 +96,7 @@ export function ArchiveOverlay({ embedded = false, review = false }: { embedded?
           <strong>הקלטות מכרטיס הזיכרון</strong>
           <time className="camera-archive-live-clock" aria-label="שעת השידור החי" dir="ltr" hidden></time>
           <span className="camera-archive-catalog-info"></span>
+          <small className="archive-capture-local-only" hidden>הקלטת הצפייה זמינה בממשק המצלמות המקומי. אפשר עדיין להוריד הקלטות מכרטיס הזיכרון.</small>
           <p className="archive-player-status" role="status"></p>
           <p className="archive-navigation-status" role="status"></p>
           <details className="camera-archive-calendar" hidden>
@@ -109,6 +110,7 @@ export function ArchiveOverlay({ embedded = false, review = false }: { embedded?
     <ArchiveRail embedded={embedded} review={review} />
     {!embedded && <><ExportStrip />
     <div className="archive-media-bar">
+      <small className="archive-capture-local-only" hidden>הקלטת הצפייה זמינה בממשק המצלמות המקומי. אפשר עדיין להוריד הקלטות מכרטיס הזיכרון.</small>
       <p className="archive-player-status" role="status"></p>
       <p className="archive-download-status" role="status"></p>
     </div></>}

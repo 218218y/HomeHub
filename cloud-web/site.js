@@ -31,6 +31,7 @@ if (location.origin !== cloudOrigin) {
   direct.hidden = false;
   emptyFrame.setAttribute('allow', `microphone ${gatewayOrigin}; fullscreen ${gatewayOrigin}; local-network ${gatewayOrigin}; local-network-access ${gatewayOrigin}; loopback-network ${gatewayOrigin}`);
   connect.disabled = false;
+  status.textContent = 'לחצו על התחברות לבית כדי לפתוח את השער המקומי.';
   window.addEventListener('message', event => {
     const current = attempt;
     if (!current || current.ready || event.origin !== gatewayOrigin || !current.frame.contentWindow || event.source !== current.frame.contentWindow ||
@@ -60,7 +61,5 @@ if (location.origin !== cloudOrigin) {
   window.addEventListener('pagehide', () => {
     if (attempt && !attempt.ready) disconnect(attempt, 'החיבור הופסק במעבר מהדף. אפשר להתחבר שוב.');
   });
-  // Try the local service immediately; the visible retry button remains available
-  // if the browser requires a user gesture or the service is offline.
-  start();
+  // Start the first private-network request from the user's click.
 }

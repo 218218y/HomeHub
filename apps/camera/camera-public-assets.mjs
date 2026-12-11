@@ -22,6 +22,7 @@ export const cameraPublicAssets = Object.freeze([
   'camera-reorder.js',
   'camera-tools.js',
   'cameras.js',
+  'fullscreen.js',
   'layout-preference.js',
   'live-policy.js',
   'live-quality-preference.js',
