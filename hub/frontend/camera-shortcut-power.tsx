@@ -32,7 +32,7 @@ export function createCameraGroups() {
   };
 }
 
-type Target = { id: string; group: string; name: string };
+type Target = { id: string; group: string; name: string; off: boolean };
 type Props = { camera: Target; local: string; gateway: boolean; allowed: boolean; blocked: boolean; groups: ReturnType<typeof createCameraGroups> };
 
 async function readPower({ camera, local, gateway }: Props, signal: AbortSignal, change?: { on: boolean; expected: boolean }) {
@@ -73,6 +73,12 @@ export function CameraShortcutPower(props: Props) {
       window.removeEventListener('pagehide', cancel);
     };
   }, []);
+
+  useEffect(() => {
+    if (busy || !message) return;
+    const dismiss = setTimeout(() => setMessage(''), 5000);
+    return () => clearTimeout(dismiss);
+  }, [busy, message]);
 
   async function run() {
     const modal = dialog.current;
@@ -121,7 +127,8 @@ export function CameraShortcutPower(props: Props) {
   }
 
   return <>
-    <button type="button" disabled={!allowed || blocked || busy} onClick={() => void run()}><Icon name="power" />מתח</button>
+    <button type="button" className="tile-button action-power" data-off={camera.off || undefined} aria-label="מתח" title="שינוי מצב המתח"
+      disabled={!allowed || blocked || busy} onClick={() => void run()}><Icon name="power" /></button>
     <dialog ref={dialog} className="camera-shortcut-dialog" aria-label="שינוי מצב המתח" data-no-reorder="">
       <form method="dialog">
         <p>{prompt} <bdi>{camera.name}</bdi></p>
@@ -130,6 +137,6 @@ export function CameraShortcutPower(props: Props) {
         </div>
       </form>
     </dialog>
-    {message && <p className="native-shortcut-notice" role="status">{message}</p>}
+    {message && <p className="camera-shortcut-power-status" role="status">{message}</p>}
   </>;
 }

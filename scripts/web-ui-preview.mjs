@@ -3,7 +3,8 @@ import { lstat, open, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 // Preview protocol v1 allows only the existing compiled Gateway dashboard.
-const assets = Object.freeze(['gateway-base.css', 'gateway-home.js', 'gateway-icons.svg', 'gateway-presentation.css', 'gateway-style.css']);
+export const webUiPreviewAssets = Object.freeze(['gateway-base.css', 'gateway-home.js', 'gateway-icons.svg', 'gateway-presentation.css', 'gateway-style.css']);
+const assets = webUiPreviewAssets;
 const domain = 'HomeHub Web UI preview release v1\0';
 const manifestName = 'web-ui.json';
 const signatureName = 'web-ui.sig';
@@ -47,6 +48,15 @@ async function readBounded(folder, name, max) {
 }
 
 const maxAssetBytes = 2 * 1024 * 1024;
+
+export async function readFactoryWebUi(folder) {
+  await expectFiles(folder, assets);
+  const files = new Map();
+  for (const name of assets) files.set(name, await readBounded(folder, name, maxAssetBytes));
+  const id = sha256(JSON.stringify([...files].map(([name, bytes]) => [name, sha256(bytes)])));
+  return { id, files };
+}
+
 function validate(manifest) {
   if (!exactKeys(manifest, ['schema', 'channel', 'source', 'sequence', 'connectorApi', 'entries', 'files']) ||
       manifest.schema !== 1 || manifest.channel !== 'preview' || typeof manifest.source !== 'string' ||

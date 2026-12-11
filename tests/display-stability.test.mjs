@@ -630,10 +630,12 @@ test('Saved presentation and home links are available with application scripts h
     assert.equal(url.searchParams.get('mode'), 'go2rtc');
     assert.equal(session.direct, false);
     const video = card.locator('video');
+    const picture = card.locator('.camera-shortcut-stage');
+    const pause = card.getByRole('button', { name: 'השהה', exact: true });
     assert.equal(await video.evaluate(node => node.muted), true);
     const initialVideo = await video.elementHandle();
     await page.evaluate(() => { HTMLElement.prototype.requestFullscreen = () => Promise.reject(new Error('fixture denial')); });
-    await video.dblclick();
+    await picture.dblclick({ position: { x: 65, y: 80 } });
     await card.locator('.viewer-fullscreen-fallback').waitFor();
     assert.equal(await video.evaluate((node, prior) => prior === node, initialVideo), true);
     assert.equal(await page.evaluate(() => window.fixtureSessions.length), 1);
@@ -643,7 +645,17 @@ test('Saved presentation and home links are available with application scripts h
     await card.locator('.viewer-fullscreen-fallback').waitFor({ state: 'detached' });
     assert.equal(await card.getByRole('button', { name: 'מסך מלא' }).evaluate(button => button === document.activeElement), true);
     assert.equal(await video.evaluate((node, prior) => prior === node && !node.muted, initialVideo), true);
-    await card.getByRole('button', { name: 'השהה', exact: true }).click();
+    await page.evaluate(() => document.activeElement?.blur());
+    await picture.hover({ position: { x: 65, y: 80 } });
+    await page.waitForFunction(() => document.querySelector('.camera-shortcut-stage').classList.contains('playback-active'));
+    await page.waitForFunction(() => {
+      const playback = document.querySelector('.camera-shortcut-stage .playback');
+      return playback && getComputedStyle(playback).opacity === '0' &&
+        getComputedStyle(playback.querySelector('button')).pointerEvents === 'none';
+    });
+    await picture.hover({ position: { x: 70, y: 84 } });
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.camera-shortcut-stage .playback')).opacity === '1');
+    await pause.click();
     await video.waitFor({ state: 'detached' });
     await card.getByRole('button', { name: 'נגן', exact: true }).click();
     await card.getByText('בשידור חי', { exact: true }).waitFor();
@@ -654,9 +666,11 @@ test('Saved presentation and home links are available with application scripts h
     await card.getByRole('button', { name: 'נגן', exact: true }).waitFor();
     assert.equal(await video.count(), 0);
     const controls = [];
+    let loseMove = false;
     await page.route(components.hub.origin + '/api/v1/shortcuts/camera/' + cameraId, async route => {
       if (route.request().method() === 'POST') {
         controls.push(route.request().postDataJSON());
+        if (loseMove && controls.at(-1).kind === 'step') return route.fulfill({ status: 503 });
         return route.fulfill({ json: { sent: true } });
       }
       const response = await route.fetch();
@@ -664,14 +678,17 @@ test('Saved presentation and home links are available with application scripts h
       return route.fulfill({ json: { camera: { ...camera, direct: true, move: true, qualities: true } } });
     });
     await page.reload();
+    assert.equal(await card.getByRole('combobox', { name: 'מנוע שידור' }).count(), 0);
     await card.getByRole('button', { name: 'נגן', exact: true }).click();
     await card.getByText('בשידור חי', { exact: true }).waitFor();
     const original = await video.elementHandle();
     const move = card.getByRole('button', { name: 'הזזה למעלה', exact: true });
+    assert.match(await card.getByRole('button', { name: 'הזזה שמאלה' }).locator('use').getAttribute('href'), /#arrow$/);
     await move.press('ArrowUp');
-    const quality = card.getByRole('combobox', { name: 'איכות וידאו' });
-    await quality.selectOption('high');
-    await quality.locator('option:checked[value=high]').waitFor({ state: 'attached' });
+    const quality = card.getByRole('button', { name: 'איכות וידאו: אוטומטית' });
+    await quality.click();
+    await card.getByRole('button', { name: /איכות גבוהה/ }).click();
+    await card.getByRole('button', { name: 'איכות וידאו: איכות גבוהה' }).waitFor();
     const native = new URL(await page.evaluate(() => window.fixtureSessions[0].path), page.url());
     assert.equal(native.searchParams.get('mode'), 'xiaomi');
     const owner = native.searchParams.get('view'), tab = native.searchParams.get('tab');
@@ -681,6 +698,12 @@ test('Saved presentation and home links are available with application scripts h
       { id: cameraId, owner, tab, kind: 'quality', quality: 'high' },
     ]);
     assert.equal(await video.evaluate((node, before) => node === before, original), true);
+    assert.equal(await card.locator('.ptz-status').textContent(), '');
+    loseMove = true;
+    await move.press('ArrowUp');
+    await card.getByText('תוצאת פקודת התנועה אינה ידועה.').waitFor();
+    await card.getByText('תוצאת פקודת התנועה אינה ידועה.').waitFor({ state: 'hidden' });
+    assert.equal(controls.length, 3);
     await page.evaluate(() => window.fixtureSessions[0].fail('format'));
     await card.getByRole('button', { name: 'תצוגת תאימות' }).click();
     const frame = card.frameLocator('iframe');
@@ -859,40 +882,59 @@ test('Camera shortcut confirms power, releases the microphone, saves recording a
   await page.goto(components.hub.origin);
   const card = page.locator('.home-shortcut[data-app=camera]');
   await card.getByRole('heading', { name: 'מצלמת בדיקה' }).waitFor();
+  assert.equal(await card.getByRole('checkbox', { name: 'הקלטת שמע' }).count(), 0);
   const power = card.getByRole('button', { name: 'מתח', exact: true });
   const dialog = card.getByRole('dialog', { name: 'שינוי מצב המתח' });
   const live = card.locator('.camera-shortcut-video video');
   const play = card.getByRole('button', { name: 'נגן', exact: true });
+  const picture = card.locator('.camera-shortcut-stage');
+  async function clickControl(button) {
+    await picture.hover({ position: { x: 70, y: 80 } });
+    await picture.hover({ position: { x: 74, y: 83 } });
+    await button.click({ timeout: 5000 });
+  }
   await play.click();
   await card.getByText('בשידור חי', { exact: true }).waitFor();
-  await power.click();
+  await clickControl(power);
   await dialog.getByRole('button', { name: 'ביטול' }).click();
   assert.equal(writes.length, 0);
   assert.equal(await live.count(), 1);
-  await power.click();
+  await clickControl(power);
   await dialog.getByRole('button', { name: 'אישור' }).click();
   await card.getByText('כיבוי המצלמה אומת').waitFor();
   await live.waitFor({ state: 'detached' });
-  await power.click();
+  await clickControl(power);
   await dialog.getByRole('button', { name: 'אישור' }).click();
   await play.click();
   await card.getByText('בשידור חי', { exact: true }).waitFor();
   assert.deepEqual(writes.map(value => [value.on, value.expected]), [[false, true], [true, false]]);
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.waitForFunction(() => {
+    const stage = document.querySelector('.camera-shortcut-stage');
+    const top = stage.querySelector('.tile-corners').getBoundingClientRect();
+    const bottom = stage.querySelector('.tile-stack').getBoundingClientRect();
+    const picture = stage.getBoundingClientRect();
+    return picture.width < 365 && top.bottom <= bottom.top;
+  });
   await Promise.all([
     page.waitForResponse(response => response.url() === endpoint + '/talk' && response.request().postDataJSON().action === 'frames'),
-    card.getByRole('button', { name: 'פתח דיבור דו־צדדי' }).click(),
+    clickControl(card.getByRole('button', { name: 'פתח דיבור דו־צדדי' })),
   ]);
-  await card.getByRole('button', { name: 'סגור דיבור דו־צדדי' }).click();
+  await clickControl(card.getByRole('button', { name: 'סגור דיבור דו־צדדי' }));
   await card.getByRole('button', { name: 'פתח דיבור דו־צדדי' }).waitFor();
   assert.equal(talk.filter(action => action === 'stop').length, 1);
   assert.equal(await page.evaluate(() => window.captureStops), 1);
-  await card.getByRole('button', { name: 'הקלט שידור חי' }).click();
+  await clickControl(card.getByRole('button', { name: 'הקלט שידור חי' }));
   await card.getByText('מקליט', { exact: true }).waitFor();
-  const [download] = await Promise.all([page.waitForEvent('download'), card.getByRole('button', { name: 'עצור הקלטה' }).click()]);
+  const [download] = await Promise.all([page.waitForEvent('download'), clickControl(card.getByRole('button', { name: 'עצור הקלטה' }))])
+    .catch(async error => {
+      t.diagnostic(JSON.stringify({ actions: recordings.map(item => item.action), status: await card.locator('.live-recording-status').textContent() }));
+      throw error;
+    });
   assert.equal(download.suggestedFilename(), 'fixture.mp4');
   assert.equal(recordings.filter(data => data.action === 'start').length, 1);
   assert.ok(recordings.every(data => data.id === recordings[0].id && data.generation === receipt));
-  await card.getByRole('button', { name: 'ארכיון', exact: true }).click();
+  await clickControl(card.getByRole('button', { name: 'ארכיון', exact: true }));
   const archive = card.getByRole('region', { name: 'הקלטות מכרטיס זיכרון' });
   await live.waitFor({ state: 'detached' });
   await archive.getByLabel('תאריך').fill(date);

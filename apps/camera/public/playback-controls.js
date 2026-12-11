@@ -1,6 +1,10 @@
 // A single inactivity policy for controls drawn over live and archived pictures.
 export const playbackControlsDelay = 2500;
 
+/**
+ * @param {HTMLElement} root
+ * @param {{className?: string, signal?: AbortSignal}} [options]
+ */
 export function bindPlaybackActivity(root, { className = 'playback-active', signal } = {}) {
   let timer, lastX, lastY;
   const hide = () => {

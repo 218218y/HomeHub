@@ -41,7 +41,6 @@ export function CameraShortcutMedia(props: Props) {
   const talkStatus = useRef<HTMLParagraphElement>(null);
   const recordButton = useRef<HTMLButtonElement>(null);
   const recordPanel = useRef<HTMLDivElement>(null);
-  const includeAudio = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!talkButton.current || !talkStatus.current || !recordButton.current || !recordPanel.current) return;
@@ -72,7 +71,6 @@ export function CameraShortcutMedia(props: Props) {
     });
     const recorder = bindMediaRecording(recordButton.current, recordPanel.current, tab, {
       mount: gateway ? mount : '', label: 'הקלט שידור חי', signal: lifetime.signal, retryStart: false,
-      includeAudio: () => includeAudio.current?.checked ?? true,
       source() {
         const source = activeSource();
         const recording = source?.player.recordingSource;
@@ -116,12 +114,11 @@ export function CameraShortcutMedia(props: Props) {
   }, [allowed, controls, source?.player, recording, talk, blocked]);
 
   return <>
-    <button ref={talkButton} type="button" hidden={!talk || !supportsLiveTalk()} disabled={!allowed || !source?.direct}
-      aria-label="פתח דיבור דו־צדדי"><Icon name="microphone" />דיבור</button>
-    <button ref={recordButton} type="button" hidden aria-label="הקלט שידור חי"><span className="camera-shortcut-record-dot" />הקלטה</button>
-    {recording && <label className="camera-shortcut-record-audio"><input ref={includeAudio} type="checkbox" defaultChecked />הקלטת שמע</label>}
-    <p ref={talkStatus} hidden className="camera-shortcut-media-note" role="status" />
-    <div ref={recordPanel} hidden className="camera-shortcut-media-note">
+    <button ref={talkButton} type="button" className="tile-button action-talk" hidden={!talk || !supportsLiveTalk()} disabled={!allowed || !source?.direct}
+      title="פתח דיבור דו־צדדי" aria-label="פתח דיבור דו־צדדי"><Icon name="microphone" /></button>
+    <button ref={recordButton} type="button" className="tile-button action-record" hidden aria-label="הקלט שידור חי"><span className="record-glyph" aria-hidden="true" /></button>
+    <p ref={talkStatus} hidden className="talk-status" role="status" />
+    <div ref={recordPanel} hidden className="live-recording">
       <span className="live-recording-status" role="status" /> <output className="live-recording-time" dir="ltr" />
       <button type="button" hidden>הורד הקלטה</button>
     </div>
