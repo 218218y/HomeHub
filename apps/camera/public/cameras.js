@@ -2,7 +2,7 @@ import { createMsePlayer, observeLiveFrames } from './mse-player.js';
 import { shouldLocateAfterTransport, reserveAddressLookup, reserveCatalogConnectionRetry, nativeStablePlaybackMs, canVerifyRejectedAddress, verifiedAddressRetry, exclusiveLens, groupLocationInProgress, liveEngine, liveSound, nativeBusy, recoverNative, suspendLive } from './live-policy.js';
 import { attachZoom } from './video-zoom.js';
 import { bindPlaybackActivity } from './playback-controls.js';
-import { createLiveQualityPreference, bindDefaultLiveQuality, liveQualityKey } from './live-quality-preference.js';
+import { createLiveQualityPreference, liveQualityKey } from './live-quality-preference.js';
 import { cameraMovement, createArchive } from './camera-tools.js';
 import { localParts } from './archive-timeline.js';
 import { archiveController } from './archive-controller.js';
@@ -10,7 +10,7 @@ import { bindFullscreen } from './archive-presentation.js';
 import { checked } from './camera-http.js';
 import { cameraLayoutId, createInventoryReader, decodeInventoryPreview, inventoryChanges, orderCameraInventory } from './camera-inventory.js';
 import { claimArchive, watchArchives } from './archive-presence.js';
-import { shortcutMode, localShortcutSettings, readShortcuts, setShortcut, validShortcutId, observeShortcutSize, shortcutLimit } from './home-shortcuts.js';
+import { shortcutMode, observeShortcutSize } from './home-shortcuts.js';
 import { layoutState } from './browser-state.js';
 import { layoutKey as storageKey, layoutLimit, readCameraPreferences, encodeCameraPreferences } from './layout-preference.js';
 import { mount } from './runtime.js';
@@ -18,7 +18,7 @@ import { bindLiveTalk, supportsLiveTalk, createTalkCoordinator } from './live-ta
 import { bindLiveRecording } from './live-recording.js';
 import { bindCameraReorder } from './camera-reorder.js';
 import { bindCameraLayout } from './camera-layout.js';
-import { mountLivePlayback, mountLiveQuality } from './camera-shell.js';
+import { mountLivePlayback, mountLiveQuality, mountCameraSettings, mountCameraEditor, mountCameraAccount } from './camera-shell.js';
 
 const byId = id => document.getElementById(id);
 // A mount is a transport, not a permission. Fail closed for a mounted page
@@ -26,8 +26,6 @@ const byId = id => document.getElementById(id);
 const canControl = !mount || document.querySelector('meta[name="homehub-gateway-role"]')?.content === 'control';
 const grid = byId('camera-grid');
 const template = byId('camera-template');
-const cameraEdit = byId('camera-edit');
-let editedCamera;
 const devices = new Map();
 const cameraPower = new Map();
 const selectedLenses = new Map();
@@ -60,16 +58,18 @@ let talkSoundId;
 const talkCoordinator = createTalkCoordinator();
 let talkProbe;
 let talkProbeTimer;
+let talkProbeMode = 'off';
+let recordAudio = true;
 function discardTalkProbe() {
   clearTimeout(talkProbeTimer);
   talkProbe = undefined;
-  byId('save-talk-probe').disabled = true;
+  settings.update({ talkProbeAvailable: false });
 }
 function receiveTalkProbe(probe) {
   if (!pageActive) return;
   discardTalkProbe();
   talkProbe = probe;
-  byId('save-talk-probe').disabled = false;
+  settings.update({ talkProbeAvailable: true });
   talkProbeTimer = setTimeout(discardTalkProbe, 120000);
 }
 let fullscreenId;
@@ -348,7 +348,7 @@ function updateTile(camera) {
   const actualEngine = player ? (camera.native ? 'xiaomi' : 'go2rtc') : choice.engine;
   card.dataset.engine = actualEngine;
   const showPad = canControl && camera.features?.move && usesNative(camera);
-  buttons.edit.disabled = camera.catalogPending;
+  buttons.edit.disabled = !canControl || camera.catalogPending;
   buttons.fullscreen.disabled = camera.catalogPending && !player && fullscreenId !== camera.id && focusId !== camera.id;
   const retryNative = wantsNative(camera) && camera.nativeFailed;
   const retry = !camera.catalogPending && wanted && !groupBlocked && !pausedLens && (error || retryNative)
@@ -1386,52 +1386,38 @@ function setPresentation(camera, { alias = '', room = '' }) {
   camera.card.setAttribute('aria-label', camera.name);
   camera.card.dataset.room = room;
   camera.buttons.edit.textContent = camera.name;
-  label(camera.buttons.edit, 'עריכת שם וחדר', camera.name);
+  if (canControl) label(camera.buttons.edit, 'עריכת שם וחדר', camera.name);
   label(camera.buttons.previous, 'הזז לפני המצלמה הקודמת', camera.name);
   label(camera.buttons.next, 'הזז אחרי המצלמה הבאה', camera.name);
 }
 
 function editPresentation(camera) {
-  if (camera.catalogPending) return;
-  editedCamera = camera;
+  if (!editor || camera.catalogPending) return;
   const rooms = [...new Set([...devices.values()].map(item => item.room).filter(Boolean))];
-  byId('camera-rooms').replaceChildren(...rooms.map(room => new Option(room)));
-  const alias = byId('camera-alias');
-  alias.value = camera.alias;
-  alias.placeholder = camera.sourceName;
-  byId('camera-room').value = camera.room;
-  byId('camera-edit-status').textContent = '';
-  cameraEdit.showModal();
+  editor.open({ id: camera.id, alias: camera.alias, name: camera.sourceName, room: camera.room, rooms });
 }
 
-byId('cancel-camera-edit').onclick = () => cameraEdit.close();
-byId('camera-edit-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  const camera = editedCamera;
-  const save = event.currentTarget.querySelector('[type="submit"]');
-  const status = byId('camera-edit-status');
-  if (!camera || camera.catalogPending || devices.get(camera.id) !== camera) {
-    status.textContent = 'לא ניתן לשמור עד לאימות המצלמה.';
-    return;
-  }
-  save.disabled = true;
-  status.textContent = '';
+async function savePresentation(id, fields) {
+  const camera = devices.get(id);
+  if (!camera || camera.catalogPending) return 'לא ניתן לשמור עד לאימות המצלמה.';
   try {
-    const response = await checked(fetch(mount + '/api/cameras/' + camera.id + '/presentation', {
+    const response = await checked(fetch(mount + '/api/cameras/' + id + '/presentation', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'presentation' },
-      body: JSON.stringify({ alias: byId('camera-alias').value.trim(), room: byId('camera-room').value.trim() }),
+      body: JSON.stringify(fields),
       signal: AbortSignal.timeout(5000),
     }));
-    setPresentation(camera, await response.json());
-    updateTile(camera);
-    renderOrder();
-    if (camera === editedCamera) cameraEdit.close();
+    const presentation = await response.json();
+    if (devices.get(id) === camera) {
+      setPresentation(camera, presentation);
+      updateTile(camera);
+      renderOrder();
+      updateShortcutChoices();
+    }
   } catch (error) {
-    if (camera === editedCamera) status.textContent = error.code === 'presentationInvalid'
-      ? 'הגדרות המצלמה פגומות. הקובץ המקורי נשמר.' : 'השמירה נכשלה. נסו שוב.';
-  } finally { save.disabled = false; }
-});
+    return error.code === 'presentationInvalid' ? 'הגדרות המצלמה פגומות. הקובץ המקורי נשמר.' : 'השמירה נכשלה. נסו שוב.';
+  }
+}
 
 function buildCard(id, name, layoutId, presentation) {
   const card = template.content.firstElementChild.cloneNode(true);
@@ -1491,9 +1477,9 @@ function buildCard(id, name, layoutId, presentation) {
     reconcile();
   }, () => canControl && canUseNativeActions(camera), talkCoordinator, {
     consume() {
-      const select = byId('talk-probe-mode');
-      const mode = select.value;
-      select.value = 'off';
+      const mode = talkProbeMode;
+      talkProbeMode = 'off';
+      settings.update({ talkProbe: talkProbeMode });
       discardTalkProbe();
       return mode === '20' ? 20 : mode === '40' ? 40 : undefined;
     },
@@ -1501,6 +1487,7 @@ function buildCard(id, name, layoutId, presentation) {
   }, mount);
   setPresentation(camera, presentation);
   const { buttons } = camera;
+  if (!canControl) buttons.edit.removeAttribute('aria-haspopup');
   const timeline = camera.timeline;
   timeline.addEventListener('pointerenter', event => {
     if (event.pointerType !== 'mouse') return;
@@ -1514,7 +1501,7 @@ function buildCard(id, name, layoutId, presentation) {
   camera.recording = bindLiveRecording(camera, liveTab, {
     mount,
     source: () => canControl && pageActive && camera.live && !camera.archivePaused && camera.player?.recordingSource || undefined,
-    includeAudio: () => byId('record-source-audio')?.checked ?? true,
+    includeAudio: () => recordAudio,
     unavailable() {
       if (!canControl || (!camera.features?.liveRecording && !camera.features?.go2rtcRecording)) return;
       if (!camera.wanted) return 'הפעילו את השידור כדי להקליט';
@@ -1600,12 +1587,13 @@ const cameraLayout = bindCameraLayout(grid, () => {
   return [...preferences.large].map(id => byLayout.get(id));
 });
 const roomHeadings = new Map();
-const groupRooms = byId('group-rooms');
-groupRooms.checked = preferences.groupRooms;
 const reorder = bindCameraReorder(grid, {
   enabled: () => pageActive && !focusId && !fullscreenId && order.length > 1,
   commit(ids, id, grouped) {
-    if (!grouped || editing) preferences.groupRooms = groupRooms.checked = false;
+    if (!grouped || editing) {
+      preferences.groupRooms = false;
+      settings.update({ groupRooms: false });
+    }
     commitOrder(ids, id);
   },
 });
@@ -1659,45 +1647,10 @@ function paintOrder(ids, groupRooms = preferences.groupRooms && !editing) {
   cameraLayout.update();
 }
 
-function renderShortcutSettings() {
-  const panel = byId('home-shortcut-settings');
-  if (!panel) return;
-  panel.hidden = !localShortcutSettings();
-  if (panel.hidden) return;
-  const selected = readShortcuts();
-  const choices = byId('home-shortcut-choices');
-  const count = byId('home-shortcut-count');
-  if (count) count.textContent = `${selected.length}/${shortcutLimit}`;
-  const rows = [...devices.values()].filter(camera => validShortcutId(camera.layoutId));
-  const signature = JSON.stringify([rows.map(camera => [camera.layoutId, camera.name]), selected]);
-  if (choices.dataset.signature === signature) return;
-  choices.dataset.signature = signature;
-  choices.replaceChildren();
-  for (const camera of rows) {
-    const label = document.createElement('label');
-    label.className = 'shortcut-choice';
-    const input = document.createElement('input');
-    input.type = 'checkbox';
-    input.checked = selected.includes(camera.layoutId);
-    const name = document.createElement('bdi');
-    name.textContent = camera.name;
-    input.addEventListener('change', () => {
-      const ok = setShortcut(location.port, camera.layoutId, input.checked);
-      byId('home-shortcut-error').hidden = ok;
-      const updated = readShortcuts();
-      input.checked = updated.includes(camera.layoutId);
-      if (count) count.textContent = `${updated.length}/${shortcutLimit}`;
-      choices.dataset.signature = '';
-    });
-    const mark = document.createElement('span');
-    mark.className = 'shortcut-choice-mark';
-    mark.setAttribute('aria-hidden', 'true');
-    label.append(input, name, mark);
-    choices.append(label);
-  }
+function updateShortcutChoices() {
+  settings.update({ shortcuts: [...devices.values()].map(camera => ({ id: camera.layoutId, name: camera.name })) });
 }
-window.addEventListener('focus', renderShortcutSettings);
-window.addEventListener('pageshow', renderShortcutSettings);
+
 function applyCatalogRows(cameras, sources, preview = false) {
   if (shortcut) cameras = cameras.filter(camera => (camera.layoutId ?? camera.id) === shortcut);
   reorder.cancel();
@@ -1712,7 +1665,7 @@ function applyCatalogRows(cameras, sources, preview = false) {
     camera.cancelMove();
     void releaseControl(camera);
     archive.closeCamera(camera);
-    if (editedCamera === camera && cameraEdit.open) cameraEdit.close();
+    editor?.close(id);
     clearTimeout(camera.retryTimer);
     clearPlayback(camera);
     if (cardReview?.camera === camera) closeCardReview();
@@ -1755,7 +1708,7 @@ function applyCatalogRows(cameras, sources, preview = false) {
   }
   order = orderCameraInventory([...devices.values()], previousOrder, cameras.map(row => row.id));
   renderOrder();
-  renderShortcutSettings();
+  updateShortcutChoices();
   byId('empty').hidden = !!order.length;
 }
 
@@ -1786,7 +1739,8 @@ function moveCamera(id, targetId) {
   const next = order.filter(other => other !== id);
   const destination = order.indexOf(targetId);
   next.splice(destination, 0, id);
-  preferences.groupRooms = groupRooms.checked = false;
+  preferences.groupRooms = false;
+  settings.update({ groupRooms: false });
   commitOrder(next, id);
 }
 
@@ -1831,8 +1785,8 @@ async function refreshCatalog() {
       catalogReadyMs ??= Math.round(performance.now());
       const previouslyAvailable = new Set([...devices.values()].filter(camera => engineChoice(camera).available).map(camera => camera.id));
       inventoryAvailable = inventoryReady;
-      byId('record-source-audio-setting').hidden = !canControl || !inventoryReady ||
-        !cameras.some(camera => camera.features?.liveRecording || camera.features?.go2rtcRecording || camera.features?.archiveRecording);
+      settings.update({ recordAudioAvailable: canControl && inventoryReady &&
+        cameras.some(camera => camera.features?.liveRecording || camera.features?.go2rtcRecording || camera.features?.archiveRecording) });
       catalogNeedsRefresh = !go2rtcAvailable || !inventoryAvailable;
       catalogOrder = cameras.map(camera => camera.id);
       applyCatalogRows(cameras, sources);
@@ -1858,6 +1812,7 @@ async function refreshCatalog() {
   } catch {
     catalogNeedsRefresh = true;
     inventoryAvailable = false;
+    settings.update({ recordAudioAvailable: false });
     focusRequest?.abort();
     reorder.cancel();
     for (const camera of devices.values()) setCatalogPending(camera, true);
@@ -1951,381 +1906,168 @@ async function warmCatalogue() {
   }
 }
 
-const viewSettings = document.querySelector('.view-settings');
-const viewSummary = viewSettings.querySelector(':scope > summary');
-const viewOptions = viewSettings.querySelector('.view-options');
-const accountDialog = byId('xiaomi-account');
-if (!mount && accountDialog) {
-  const open = byId('xiaomi-account-open');
-  const status = byId('xiaomi-account-status');
-  const preview = byId('xiaomi-account-preview');
-  const enroll = byId('xiaomi-account-import');
-  const sync = byId('xiaomi-account-refresh');
-  const savedForm = byId('xiaomi-saved-accounts');
-  const savedStatus = byId('xiaomi-saved-status');
-  const forget = byId('xiaomi-account-remove');
-  const savedSelect = savedForm.elements.account;
-  const buttons = [preview, enroll, sync, forget, savedSelect];
-  let task;
-  const signIn = byId('xiaomi-signin');
-  const confirmation = byId('xiaomi-confirm');
-  const captcha = byId('xiaomi-captcha');
-  let login;
-  let key;
-  let savedAccounts = [];
-  const showSavedState = () => {
-    const account = savedAccounts.find(item => item.id === savedSelect.value);
-    if (!account) { savedStatus.textContent = ''; return; }
-    const states = {
-      complete: 'הרשימה אומתה', partial: 'הרשימה חלקית', authRequired: 'נדרשת כניסה מחדש',
-      timedOut: 'פג הזמן לרענון', unavailable: 'הרענון לא הצליח',
-    };
-    const details = [states[account.state] ?? 'ממתין לרענון מלא'];
-    if (account.lastComplete) details.push('אימות מלא אחרון ' + new Date(account.lastComplete).toLocaleString('he-IL'));
-    if (account.missingChannels) details.push('ערוצים שנשמרו וחסרים ברשימה: ' + account.missingChannels);
-    savedStatus.textContent = details.join(' · ');
-  };
-  savedSelect.addEventListener('change', showSavedState);
-  function cancelSignIn() {
-    login?.abort();
-    if (key) void fetch('/api/xiaomi-account/signin', { method: 'POST', keepalive: true,
-      headers: { 'X-Camera-Action': 'xiaomi-account', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'cancel', key }) }).catch(() => {});
-    key = undefined;
-    signIn.reset();
-    confirmation.reset();
-    signIn.hidden = confirmation.hidden = captcha.hidden = true;
-    captcha.removeAttribute('src');
-  }
-  const showAccount = async () => {
-    const response = await fetch('/api/xiaomi-account', { signal: AbortSignal.timeout(6500) });
-    if (!response.ok) throw new Error('לא ניתן לקרוא כרגע את חשבונות Xiaomi השמורים ב־Windows.');
-    const { accounts, saved = [] } = await response.json();
-    savedAccounts = saved;
-    const selected = savedSelect.value;
-    const regions = new Map(Array.from(signIn.elements.region.options, item => [item.value, item.textContent]));
-    savedSelect.replaceChildren(...saved.map((item, index) => new Option(
-      (regions.get(item.region) ?? item.region) + (item.suffix ? ' · ' + item.suffix : ' · ' + (index + 1)), item.id)));
-    if (saved.some(item => item.id === selected)) savedSelect.value = selected;
-    showSavedState();
-    savedForm.hidden = saved.length === 0;
-    preview.hidden = accounts > 0;
-    enroll.hidden = true;
-    sync.hidden = !accounts;
-    status.textContent = accounts
-      ? 'חשבונות מוגנים: ' + accounts
-      : 'אפשר לבדוק ולייבא את החשבון שכבר הוגדר בשירות Camera.';
-  };
-  open.hidden = false;
-  open.addEventListener('click', async () => {
-    status.textContent = 'בודק את החשבון…';
-    buttons.forEach(button => { button.disabled = true; });
-    viewSettings.open = false;
-    accountDialog.showModal();
-    try { await showAccount(); }
-    catch (error) { status.textContent = error.message; }
-    finally { buttons.forEach(button => { button.disabled = false; }); }
-  });
-  accountDialog.addEventListener('close', () => { task?.abort(); cancelSignIn(); });
-  window.addEventListener('pagehide', cancelSignIn);
-  savedForm.addEventListener('submit', async event => {
-    event.preventDefault();
-    if (task || login || key || !/^[a-f0-9]{64}$/.test(savedSelect.value)) return;
-    const selected = savedSelect.value;
-    const label = savedSelect.selectedOptions[0].textContent;
-    if (!confirm('לנתק את חשבון Xiaomi השמור ב־HomeHub (' + label + ')? השידורים הישירים של החשבון ייסגרו.')) return;
-    const controller = task = new AbortController();
-    buttons.forEach(item => { item.disabled = true; });
-    status.textContent = 'מנתק את החשבון…';
-    try {
-      const response = await fetch('/api/xiaomi-account/saved/' + selected, { method: 'DELETE',
-        headers: { 'X-Camera-Action': 'xiaomi-account' }, signal: controller.signal });
-      if (!response.ok) throw new Error('ניתוק החשבון לא הושלם. אפשר לנסות שוב.');
-      const result = await response.json();
-      await showAccount();
-      void refreshCatalog();
-      if (!controller.signal.aborted) status.textContent = result.removed ? 'החשבון השמור נותק.' : 'החשבון כבר אינו שמור.';
-    } catch (error) {
-      if (!controller.signal.aborted) status.textContent = error.message;
-    } finally {
-      task = undefined;
-      buttons.forEach(item => { item.disabled = false; });
+const editor = canControl ? mountCameraEditor(byId('camera-edit-controls'), savePresentation) : undefined;
+const account = mount ? undefined : mountCameraAccount(byId('camera-account-controls'), () => void refreshCatalog());
+if (!canControl) byId('edit-camera-guide').hidden = true;
+const settings = mountCameraSettings(byId('camera-settings-controls'), byId('camera-columns-controls'), {
+  columns: preferences.columns, engine: preferences.engine, policy: preferences.policy, audioByDefault: preferences.audioByDefault,
+  volume: preferences.volume, dualView: preferences.dualView, resumeSelection: preferences.resumeSelection,
+  groupRooms: preferences.groupRooms, layouts: preferences.layouts, quality: liveQualityPreference.defaultValue,
+  canControl, localAccount: !!account,
+}, {
+  columns(value) {
+    reorder.cancel();
+    preferences.columns = grid.dataset.columns = value;
+    settings.update({ columns: value });
+    cameraLayout.update();
+    savePreferences();
+  },
+  engine(value) {
+    if (!engines.has(value)) return;
+    preferences.engine = value;
+    settings.update({ engine: value });
+    xiaomiGroups.clear();
+    for (const camera of devices.values()) if (camera.wanted) setWanted(camera, true, true);
+    savePreferences();
+    syncPresentation();
+  },
+  quality(value) {
+    if (!canControl) return;
+    const saved = liveQualityPreference.setAll(value);
+    refreshLiveQualityPreferences(saved
+      ? 'הבחירה הוחלה על כל המצלמות.'
+      : 'הבחירה הוחלה בתצוגה זו, אך לא ניתן לשמור אותה בדפדפן.');
+  },
+  dualView(value) {
+    preferences.dualView = value;
+    settings.update({ dualView: value });
+    savePreferences();
+    syncPresentation();
+  },
+  audio(value) {
+    preferences.audioByDefault = value;
+    settings.update({ audioByDefault: value });
+    for (const camera of devices.values()) {
+      camera.soundEnabled = value;
+      camera.audioBlocked = false;
+      updateTile(camera);
+      if (camera.soundEnabled && camera.live && !camera.archivePaused) camera.player?.resume();
     }
-  });
-  byId('xiaomi-signin-open').addEventListener('click', () => {
-    if (!login && !key) {
-      signIn.hidden = false;
-      signIn.elements.username.focus();
+    if (cardReview?.claimed) cardReview.setDefaultAudio(value);
+    savePreferences();
+  },
+  volume(value) {
+    preferences.volume = value;
+    settings.update({ volume: value });
+    for (const item of devices.values()) {
+      item.archiveVolume = undefined;
+      updateTile(item);
     }
-  });
-  for (const [form, action] of [[signIn, 'start'], [confirmation, 'answer']]) {
-    form.addEventListener('submit', async event => {
-      event.preventDefault();
-      if (login || task) return;
-      const fields = Object.fromEntries(new FormData(form));
-      form.reset();
-      const controller = login = new AbortController();
-      form.querySelector('button').disabled = true;
-      buttons.forEach(item => { item.disabled = true; });
-      status.textContent = 'מתחבר ל־Xiaomi…';
-      try {
-        const response = await fetch('/api/xiaomi-account/signin', { method: 'POST',
-          headers: { 'X-Camera-Action': 'xiaomi-account', 'Content-Type': 'application/json' }, signal: controller.signal,
-          body: JSON.stringify({ ...fields, action, key }),
-        });
-        if (!response.ok) throw new Error(response.status === 429
-          ? 'אפשר לנסות שוב בעוד רגע.' : 'Xiaomi לא השלים את האימות. בדקו את הנתונים ונסו שוב.');
-        const result = await response.json();
-        if (controller.signal.aborted) return;
-        key = result.key;
-        signIn.hidden = true;
-        confirmation.hidden = result.state === 'connected';
-        captcha.hidden = result.state !== 'captcha';
-        if (result.state === 'captcha') captcha.src = result.image;
-        else captcha.removeAttribute('src');
-        if (result.state === 'connected') {
-          await showAccount();
-          void refreshCatalog();
-        } else {
-          status.textContent = result.state === 'captcha'
-            ? 'הקלידו את הקוד שבתמונה.' : 'הקלידו את קוד האימות ש־Xiaomi שלחה.';
-          confirmation.elements.code.focus();
-        }
-      } catch (error) {
-        if (!controller.signal.aborted) {
-          cancelSignIn();
-          signIn.hidden = false;
-          status.textContent = error.message;
-        }
-      } finally {
-        login = undefined;
-        form.querySelector('button').disabled = false;
-        buttons.forEach(item => { item.disabled = false; });
-      }
-    });
-  }
-  for (const [button, action] of [[preview, 'preview'], [enroll, 'import'], [sync, 'refresh']]) {
-    button.addEventListener('click', async () => {
-      if (task) return;
-      const selected = savedSelect.value;
-      if (action === 'refresh' && !/^[a-f0-9]{64}$/.test(selected)) return;
-      const controller = task = new AbortController();
-      buttons.forEach(item => { item.disabled = true; });
-      status.textContent = 'קורא את רשימת המצלמות מ־Xiaomi…';
-      try {
-        const path = action === 'refresh' ? 'saved/' + selected + '/refresh' : action;
-        const response = await fetch('/api/xiaomi-account/' + path, { method: 'POST',
-          headers: { 'X-Camera-Action': 'xiaomi-account' }, signal: controller.signal });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error === 'profileSignIn'
-          ? 'Xiaomi לא קיבל את האימות של החשבון.' : 'הפעולה לא הושלמה. אפשר לנסות שוב בעוד רגע.');
-        if (action !== 'preview') {
-          await showAccount();
-          void refreshCatalog();
-        }
-        if (controller.signal.aborted) return;
-        const completed = result.refreshedAccounts > 0;
-        status.textContent = completed
-          ? 'נמצאו ' + result.discoveredDevices + ' מצלמות ו־' + result.matchedChannels + ' ערוצים תואמים. ' +
-            (result.completeness === 'complete'
-              ? 'ערוצים קיימים נשמרו.'
-              : 'ייתכן שרשימת Xiaomi חלקית. ערוצים קיימים נשמרו.')
-          : 'לא התקבלה רשימה מאומתת של מצלמות מהחשבון.';
-        if (action === 'preview') enroll.hidden = !completed || result.refreshedAccounts !== result.configuredAccounts;
-      } catch (error) {
-        if (!controller.signal.aborted) status.textContent = error.message;
-      } finally {
-        task = undefined;
-        buttons.forEach(item => { item.disabled = false; });
-      }
-    });
-  }
-}
-function positionSettings() {
-  const anchor = viewSummary.getBoundingClientRect();
-  const gutter = 12;
-  const width = Math.min(320, innerWidth - gutter * 2);
-  const top = Math.min(anchor.bottom + 8, Math.max(gutter, innerHeight - 140));
-  viewOptions.style.left = Math.max(gutter, Math.min(anchor.left, innerWidth - width - gutter)) + 'px';
-  viewOptions.style.top = top + 'px';
-  viewOptions.style.width = width + 'px';
-  viewOptions.style.maxHeight = Math.max(0, innerHeight - top - gutter) + 'px';
-  viewOptions.dataset.positioned = '';
-}
-// The summary's default action opens details after click dispatch. Set the
-// geometry in that same task, before the first paint of the open panel.
-viewSummary.addEventListener('click', () => { if (!viewSettings.open) positionSettings(); });
-function updateSettingsPosition() {
-  if (viewSettings.open) positionSettings();
-  else delete viewOptions.dataset.positioned;
-}
-viewSettings.addEventListener('toggle', updateSettingsPosition);
-window.addEventListener('resize', updateSettingsPosition);
-window.addEventListener('scroll', updateSettingsPosition, { passive: true });
-updateSettingsPosition();
-document.addEventListener('pointerdown', event => {
-  if (viewSettings.open && !viewSettings.contains(event.target)) viewSettings.open = false;
+  },
+  saveVolume: savePreferences,
+  resume(value) {
+    preferences.resumeSelection = value;
+    settings.update({ resumeSelection: value });
+    if (!value) preferences.selected.clear();
+    savePreferences();
+  },
+  policy(value) {
+    if (!policies.has(value)) return;
+    preferences.policy = value;
+    settings.update({ policy: value });
+    savePreferences();
+    syncVisibility();
+  },
+  groupRooms(value) {
+    preferences.groupRooms = value;
+    settings.update({ groupRooms: value });
+    renderOrder();
+    savePreferences();
+  },
+  resetLayout() {
+    preferences.columns = grid.dataset.columns = 'auto';
+    preferences.large.clear();
+    preferences.groupRooms = true;
+    settings.update({ columns: 'auto', groupRooms: true });
+    order = orderCameraInventory([...devices.values()], [], catalogOrder);
+    renderOrder();
+    for (const camera of devices.values()) updateTile(camera);
+    cameraLayout.update();
+    savePreferences();
+    byId('layout-announcement').textContent = 'הפריסה אופסה';
+  },
+  reorder() {
+    editing = !editing;
+    settings.update({ editing });
+    byId('reorder-hint').hidden = !editing;
+    grid.classList.toggle('is-editing', editing);
+    renderOrder();
+    settings.close(true);
+  },
+  loadLayout(name) {
+    const layout = preferences.layouts.find(item => item.name === name);
+    if (!layout) return;
+    order = orderCameraInventory([...devices.values()], layout.order, catalogOrder);
+    preferences.columns = grid.dataset.columns = layout.columns;
+    preferences.large = new Set(layout.large);
+    preferences.groupRooms = layout.groupRooms !== false;
+    settings.update({ columns: layout.columns, groupRooms: preferences.groupRooms });
+    renderOrder();
+    for (const camera of devices.values()) updateTile(camera);
+    cameraLayout.update();
+    savePreferences();
+    reconcile();
+  },
+  saveLayout(name) {
+    if (!name) return 'הזינו שם לפריסה.';
+    if (!order.length) return 'טענו את תצוגת המצלמות לפני שמירת הפריסה.';
+    if (preferences.layouts.length >= layoutLimit) return 'אפשר לשמור עד שש פריסות. מחקו פריסה כדי לשמור אחת חדשה.';
+    if (preferences.layouts.some(layout => layout.name === name)) return 'כבר קיימת פריסה בשם הזה.';
+    const layout = { name, columns: preferences.columns, order: order.map(id => devices.get(id).layoutId),
+      large: [...preferences.large], groupRooms: preferences.groupRooms };
+    preferences.layouts = [...preferences.layouts, layout];
+    settings.update({ layouts: preferences.layouts });
+    savePreferences();
+    byId('layout-announcement').textContent = 'הפריסה נשמרה';
+  },
+  deleteLayout(name) {
+    preferences.layouts = preferences.layouts.filter(layout => layout.name !== name);
+    settings.update({ layouts: preferences.layouts });
+    savePreferences();
+    byId('layout-announcement').textContent = 'הפריסה השמורה נמחקה';
+  },
+  checkService,
+  playbackReport: savePlaybackReport,
+  openAccount: () => account?.open(),
+  talkProbe: mode => { talkProbeMode = mode; settings.update({ talkProbe: mode }); },
+  saveTalkProbe,
+  recordAudio: value => { recordAudio = value; settings.update({ recordAudio: value }); },
 });
-document.addEventListener('focusin', event => {
-  if (viewSettings.open && !viewSettings.contains(event.target)) viewSettings.open = false;
-});
-document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && viewSettings.open) {
-    event.preventDefault();
-    viewSettings.open = false;
-    viewSummary.focus();
-  }
-});
-
-byId('columns').value = preferences.columns;
 grid.dataset.columns = preferences.columns;
-byId('stream-policy').value = preferences.policy;
-byId('live-engine').value = preferences.engine;
-byId('live-engine').addEventListener('change', event => {
-  if (!engines.has(event.target.value)) return;
-  preferences.engine = event.target.value;
-  xiaomiGroups.clear();
-  for (const camera of devices.values()) if (camera.wanted) setWanted(camera, true, true);
-  savePreferences();
-  syncPresentation();
-});
-function refreshLiveQualityPreferences() {
-  defaultQualityControl.render(liveQualityPreference.defaultValue);
+
+function refreshLiveQualityPreferences(message = '') {
+  settings.update({ quality: liveQualityPreference.defaultValue, qualityMessage: message });
   for (const camera of devices.values()) {
     camera.quality.setValue(liveQualityPreference.valueFor(camera.layoutId));
     updateQuality(camera);
     void applyLiveQuality(camera, true);
   }
 }
-const defaultQualityStatus = byId('default-live-quality-status');
-if (!canControl) byId('default-live-quality').closest('.quality-setting').hidden = true;
-const defaultQualityControl = bindDefaultLiveQuality(byId('default-live-quality'), {
-  initial: liveQualityPreference.defaultValue,
-  change(value) {
-    const saved = liveQualityPreference.setAll(value);
-    refreshLiveQualityPreferences();
-    defaultQualityStatus.textContent = saved
-      ? 'הבחירה הוחלה על כל המצלמות.'
-      : 'הבחירה הוחלה בתצוגה זו, אך לא ניתן לשמור אותה בדפדפן.';
-  },
-});
 window.addEventListener('storage', event => {
   if (event.storageArea !== qualityStorage || (event.key !== liveQualityKey && event.key !== null)) return;
   // Read the latest record rather than an older queued storage event.
   try {
-    if (liveQualityPreference.sync(qualityStorage.getItem(liveQualityKey))) {
-      refreshLiveQualityPreferences();
-      defaultQualityStatus.textContent = '';
-    }
+    if (liveQualityPreference.sync(qualityStorage.getItem(liveQualityKey))) refreshLiveQualityPreferences();
   } catch { /* Keep the current view usable. */ }
 });
-byId('live-dual-view').checked = preferences.dualView;
-byId('live-dual-view').addEventListener('change', event => {
-  preferences.dualView = event.target.checked;
-  savePreferences();
-  syncPresentation();
-});
-byId('audio-by-default').checked = preferences.audioByDefault;
-byId('audio-by-default').addEventListener('change', event => {
-  preferences.audioByDefault = event.target.checked;
-  for (const camera of devices.values()) {
-    camera.soundEnabled = preferences.audioByDefault;
-    camera.audioBlocked = false;
-    updateTile(camera);
-    if (camera.soundEnabled && camera.live && !camera.archivePaused) camera.player?.resume();
-  }
-  if (cardReview?.claimed) cardReview.setDefaultAudio(preferences.audioByDefault);
-  savePreferences();
-});
-byId('live-volume').value = preferences.volume;
-byId('resume-selection').checked = preferences.resumeSelection;
-byId('resume-selection').addEventListener('change', event => {
-  preferences.resumeSelection = event.target.checked;
-  if (!preferences.resumeSelection) preferences.selected.clear();
-  savePreferences();
-});
-byId('stream-policy').addEventListener('change', event => {
-  if (!policies.has(event.target.value)) return;
-  preferences.policy = event.target.value;
-  savePreferences();
-  syncVisibility();
-});
-byId('live-volume').addEventListener('input', event => {
-  preferences.volume = Number(event.target.value);
-  for (const item of devices.values()) {
-    item.archiveVolume = undefined;
-    updateTile(item);
-  }
-});
-byId('live-volume').addEventListener('change', savePreferences);
-byId('reset-layout').addEventListener('click', () => {
-  preferences.columns = byId('columns').value = grid.dataset.columns = 'auto';
-  preferences.large.clear();
-  preferences.groupRooms = groupRooms.checked = true;
-  order = orderCameraInventory([...devices.values()], [], catalogOrder);
-  renderOrder();
-  for (const camera of devices.values()) updateTile(camera);
-  cameraLayout.update();
-  savePreferences();
-  byId('layout-announcement').textContent = 'הפריסה אופסה';
-});
-const layoutSelect = byId('saved-layouts');
-const layoutName = byId('layout-name');
-const deleteLayout = byId('delete-layout');
-function listLayouts(name = '') {
-  layoutSelect.replaceChildren(new Option('בחרו פריסה', ''),
-    ...preferences.layouts.map(layout => new Option(layout.name, layout.name)));
-  layoutSelect.value = name;
-  deleteLayout.disabled = !layoutSelect.value;
-}
-listLayouts();
-layoutSelect.addEventListener('change', () => {
-  const layout = preferences.layouts.find(item => item.name === layoutSelect.value);
-  deleteLayout.disabled = !layout;
-  if (!layout) return;
-  order = orderCameraInventory([...devices.values()], layout.order, catalogOrder);
-  preferences.columns = grid.dataset.columns = byId('columns').value = layout.columns;
-  preferences.large = new Set(layout.large);
-  preferences.groupRooms = groupRooms.checked = layout.groupRooms !== false;
-  renderOrder();
-  for (const camera of devices.values()) updateTile(camera);
-  cameraLayout.update();
-  savePreferences();
-  reconcile();
-});
-byId('save-layout').addEventListener('submit', event => {
-  event.preventDefault();
-  const name = layoutName.value.trim();
-  if (!name || !order.length) return;
-  if (preferences.layouts.length >= layoutLimit) {
-    layoutName.setCustomValidity('אפשר לשמור עד שש פריסות. מחקו פריסה כדי לשמור אחת חדשה.');
-  } else if (preferences.layouts.some(layout => layout.name === name)) {
-    layoutName.setCustomValidity('כבר קיימת פריסה בשם הזה.');
-  }
-  if (!layoutName.reportValidity()) return;
-  preferences.layouts.push({ name, columns: preferences.columns, order: order.map(id => devices.get(id).layoutId),
-    large: [...preferences.large], groupRooms: preferences.groupRooms });
-  layoutName.value = '';
-  listLayouts();
-  savePreferences();
-  byId('layout-announcement').textContent = 'הפריסה נשמרה';
-});
-layoutName.addEventListener('input', () => layoutName.setCustomValidity(''));
-deleteLayout.addEventListener('click', () => {
-  preferences.layouts = preferences.layouts.filter(layout => layout.name !== layoutSelect.value);
-  layoutName.setCustomValidity('');
-  listLayouts();
-  savePreferences();
-  byId('layout-announcement').textContent = 'הפריסה השמורה נמחקה';
-});
-byId('check-service').addEventListener('click', async () => {
-  const status = byId('service-status');
-  const report = byId('save-service-report');
-  report.hidden = true;
-  status.hidden = false;
-  status.textContent = 'בודק שירותים…';
+
+let serviceRequest;
+async function checkService() {
+  if (serviceRequest || !pageActive) return;
+  const request = serviceRequest = new AbortController();
+  settings.update({ serviceStatus: 'בודק שירותים…', serviceBusy: true, serviceReport: false });
   try {
-    const result = await fetch(mount + '/health', { signal: AbortSignal.timeout(4500) });
+    const result = await fetch(mount + '/health', { signal: AbortSignal.any([request.signal, AbortSignal.timeout(4500)]) });
     if (!result.ok) throw new Error('Camera Hub health is unavailable');
     const health = await result.json();
     const engine = !health.go2rtc.available ? 'go2rtc אינו זמין' : !health.go2rtc.streamsReadable
@@ -2346,18 +2088,23 @@ byId('check-service').addEventListener('click', async () => {
       (/^[a-f0-9]{64}$/.test(build.sha256 ?? '') ? ' · בנייה ' + build.sha256.slice(0, 8) : '') +
       (/^\d+\.\d+\.\d+$/.test(build.go2rtcLibrary ?? '') ? ' · go2rtc פנימי ' + build.go2rtcLibrary : '') +
       ' · גיבוב תואם' : '';
-    status.textContent = [engine, bridge, device].filter(Boolean).join(' · ') + ' · ' + health.device.sessions + ' חיבורים ישירים · ' +
+    const serviceStatus = [engine, bridge, device].filter(Boolean).join(' · ') + ' · ' + health.device.sessions + ' חיבורים ישירים · ' +
       health.device.processes + ' תהליכי מצלמות' + (issues[health.device.addressSettingsIssue] ? ' · ' + issues[health.device.addressSettingsIssue] : '') +
       (health.device.addressRecoveryPending ? ' · שחזור כתובות ערוצים ממתין' : '') +
       (health.device.addressRecoveryOrphans ? ' · ' + health.device.addressRecoveryOrphans +
         ' עסקאות מתייחסות לערוצים ששונו או הוסרו. אפשר לחדש את השחזור בהחזרת הגדרת הערוצים.' : '') +
       (health.device.addressRecoveryIssue ? ' · יומן שחזור הכתובות אינו נגיש או פגום' : '');
-    report.hidden = false;
+    if (!request.signal.aborted) settings.update({ serviceStatus, serviceReport: true });
   } catch {
-    status.textContent = 'לא התקבל מענה מהשירות המקומי';
+    if (!request.signal.aborted) settings.update({ serviceStatus: 'לא התקבל מענה מהשירות המקומי' });
+  } finally {
+    if (serviceRequest === request) {
+      serviceRequest = undefined;
+      settings.update({ serviceBusy: false });
+    }
   }
-});
-byId('save-talk-probe').addEventListener('click', () => {
+}
+function saveTalkProbe() {
   if (!talkProbe) return;
   const url = URL.createObjectURL(new Blob([JSON.stringify(talkProbe)], { type: 'application/json' }));
   const link = document.createElement('a');
@@ -2366,9 +2113,10 @@ byId('save-talk-probe').addEventListener('click', () => {
   link.click();
   discardTalkProbe();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
-});
-window.addEventListener('pagehide', discardTalkProbe);
-byId('save-playback-report').addEventListener('click', async event => {
+}
+let playbackRequest;
+async function savePlaybackReport() {
+  if (playbackRequest || !pageActive) return;
   const channels = order.flatMap((id, index) => {
     const camera = devices.get(id);
     const metrics = camera.player ? playbackMetrics(camera) : camera.lastPlayback;
@@ -2378,13 +2126,14 @@ byId('save-playback-report').addEventListener('click', async event => {
     return [{ slot: index + 1, active: Boolean(camera.player), ...metrics, totals, talk: camera.talk.metrics(),
       previousAttempt: camera.player ? camera.lastPlayback ?? null : null }];
   });
-  const button = event.currentTarget;
-  button.disabled = true;
+  const request = playbackRequest = new AbortController();
+  settings.update({ playbackBusy: true });
   try {
-    const go2rtcVersion = await fetch(mount + '/health', { signal: AbortSignal.timeout(4500) })
+    const go2rtcVersion = await fetch(mount + '/health', { signal: AbortSignal.any([request.signal, AbortSignal.timeout(4500)]) })
       .then(response => response.ok ? response.json() : null)
       .then(health => /^v?\d+(?:\.\d+){1,3}$/.test(health?.go2rtc?.version ?? '') ? health.go2rtc.version : null)
       .catch(() => null);
+    if (request.signal.aborted) return;
     const batch = allStreams ? { firstMs: allStreams.firstMs, allMs: allStreams.allMs, requested: allStreams.requested,
       eligible: allStreams.eligible, unavailable: allStreams.requested - allStreams.eligible - allStreams.alternates,
       alternateLenses: allStreams.alternates,
@@ -2397,30 +2146,13 @@ byId('save-playback-report').addEventListener('click', async event => {
     link.download = 'homehub-camera-playback.json';
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 5000);
-  } finally { button.disabled = false; }
-});
-byId('columns').addEventListener('change', event => {
-  reorder.cancel();
-  preferences.columns = event.target.value;
-  grid.dataset.columns = preferences.columns;
-  cameraLayout.update();
-  savePreferences();
-});
-groupRooms.addEventListener('change', () => {
-  preferences.groupRooms = groupRooms.checked;
-  renderOrder();
-  savePreferences();
-});
-byId('reorder').addEventListener('click', event => {
-  editing = !editing;
-  event.currentTarget.setAttribute('aria-pressed', String(editing));
-  event.currentTarget.textContent = editing ? 'סיום עריכת מצלמות' : 'עריכת שמות וסדר מצלמות';
-  byId('reorder-hint').hidden = !editing;
-  grid.classList.toggle('is-editing', editing);
-  renderOrder();
-  viewSettings.open = false;
-  viewSummary.focus({ preventScroll: true });
-});
+  } finally {
+    if (playbackRequest === request) {
+      playbackRequest = undefined;
+      settings.update({ playbackBusy: false });
+    }
+  }
+}
 byId('start-all').addEventListener('click', () => {
   focusRequest?.abort();
   if (focusId) setFocus(undefined);
@@ -2484,10 +2216,19 @@ window.addEventListener('focus', () => {
   }
 });
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !event.defaultPrevented && focusId && !fullscreenId && !archive.active) setFocus(undefined);
+  if (event.key === 'Escape' && !event.defaultPrevented && focusId && !fullscreenId && !archive.active &&
+      !document.querySelector('dialog[open]')) setFocus(undefined);
 });
 window.addEventListener('pagehide', () => {
   pageActive = false;
+  editor?.close();
+  settings.close();
+  if (serviceRequest) settings.update({ serviceStatus: '', serviceBusy: false });
+  serviceRequest?.abort();
+  playbackRequest?.abort();
+  serviceRequest = playbackRequest = undefined;
+  settings.update({ playbackBusy: false });
+  discardTalkProbe();
   inventoryReader.cancel();
   if (byId('camera-power-confirm').open) byId('camera-power-confirm').close('cancel');
   catalogueWarmup?.controller.abort();

@@ -19,6 +19,7 @@
 
 .cameras-main { max-width: 1640px; margin-inline: auto; padding: 24px clamp(14px, 3.9vw, 54px) 44px; }
 .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: flex-end; }
+.settings-slot { display: contents; }
 .layout-select { padding-inline-start: 9px; gap: 4px; }
 .layout-select svg { color: var(--muted); }
 .layout-select select { min-height: 36px; padding-inline: 4px 8px; background: transparent; border: 0; font-size: 13px; }

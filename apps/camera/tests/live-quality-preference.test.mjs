@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createLiveQualityPreference, liveQualityKey, bindDefaultLiveQuality } from '../public/live-quality-preference.js';
+import { createLiveQualityPreference, liveQualityKey } from '../public/live-quality-preference.js';
 
 function storage(entries = []) {
   const values = new Map(entries);
@@ -62,15 +62,4 @@ test('storage synchronization, invalid data and storage failure are safe', () =>
   assert.equal(blocked.valueFor('new'), 'high');
   assert.equal(blocked.setCamera('a', 'low'), false);
   assert.equal(blocked.valueFor('a'), 'low');
-});
-
-test('the selected default can be clicked again to apply it to every camera', () => {
-  const options = ['auto', 'high', 'low'].map(value => Object.assign(new EventTarget(), { value, setAttribute(key, value) { this[key] = value; } }));
-  const changes = [];
-  const picker = bindDefaultLiveQuality({ querySelectorAll: () => options }, { initial: 'auto', change: value => changes.push(value) });
-  options[0].dispatchEvent(new Event('click'));
-  options[1].dispatchEvent(new Event('click'));
-  picker.render('high');
-  assert.deepEqual(changes, ['auto', 'high']);
-  assert.deepEqual(options.map(option => option['aria-pressed']), ['false', 'true', 'false']);
 });

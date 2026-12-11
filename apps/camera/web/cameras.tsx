@@ -1,4 +1,5 @@
 import { ArchiveOverlay, ArchivePlayer, ArchiveSurface, ArchiveTimePreview } from './archive-player.tsx';
+import { CameraColumns, CameraSettings } from './camera-settings.tsx';
 import { ThemeSlot } from './theme.tsx';
 import { CameraIcon } from './page-assets.tsx';
 
@@ -18,91 +19,17 @@ export function LiveWorkspace() {
           <CameraIcon name="stop" /><span>עצור הכול</span>
         </button>
         <span className="toolbar-divider" aria-hidden="true"></span>
-        <label className="layout-select" title="מספר מצלמות בשורה">
-          <CameraIcon name="grid" />
-          <select id="columns" aria-label="מצלמות בשורה">
-            <option value="auto">אוטומטי</option>
-            <option value="1">עמודה אחת</option>
-            <option value="2">2 עמודות</option>
-            <option value="3">3 עמודות</option>
-            <option value="4">4 עמודות</option>
-          </select>
-        </label>
+        <div id="camera-columns-controls" className="settings-slot"><CameraColumns value="auto" /></div>
         <button type="button" className="icon-button toolbar-icon" id="refresh" aria-label="רענון רשימת מצלמות" title="רענון רשימת מצלמות">
           <CameraIcon name="refresh" />
         </button>
-        <details className="view-settings">
-          <summary className="icon-button toolbar-icon" aria-label="הגדרות תצוגה" title="הגדרות תצוגה">
-            <CameraIcon name="settings" />
-          </summary>
-          <div className="view-options">
-            <details id="home-shortcut-settings" className="shortcut-settings" hidden><summary><span className="shortcut-setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><path d="M17.5 14v7M14 17.5h7"/></svg></span><span className="shortcut-setting-copy"><strong>קיצורים במסך הבית</strong><small>גישה מהירה למצלמות שבחרתם</small></span><span id="home-shortcut-count" className="shortcut-setting-count">0/12</span></summary>
-              <small>בחרו מצלמות לצפייה מהירה (עד 12).</small><div id="home-shortcut-choices" className="shortcut-choices" />
-              <p id="home-shortcut-error" role="alert" hidden>לא ניתן לשמור את הקיצור.</p>
-            </details>
-            <label htmlFor="live-engine">מנוע צפייה חיה</label>
-            <select id="live-engine">
-              <option value="go2rtc">go2rtc – צפייה מהירה</option>
-              <option value="xiaomi">Xiaomi – צפייה ושליטה</option>
-            </select>
-            <section className="quality-setting" aria-labelledby="default-live-quality-heading">
-              <div className="quality-setting-heading">
-                <span className="quality-setting-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="3"/><path d="M8 21h8M9 17v4m6-4v4M7 12l3-3 3 3 4-4"/></svg></span>
-                <div><strong id="default-live-quality-heading">איכות וידאו לכל המצלמות</strong><small>ברירת מחדל לצפייה חיה</small></div>
-              </div>
-              <div id="default-live-quality" className="quality-segments" role="group" aria-labelledby="default-live-quality-heading" aria-describedby="default-live-quality-note">
-                <button type="button" value="auto" aria-pressed="true"><span dir="ltr">Auto</span><small>אוטומטית</small></button>
-                <button type="button" value="high" aria-pressed="false"><span dir="ltr">High</span><small>גבוהה</small></button>
-                <button type="button" value="low" aria-pressed="false"><span dir="ltr">Low</span><small>חסכונית</small></button>
-              </div>
-              <small id="default-live-quality-note">לחיצה מחילה את הבחירה על כל המצלמות, גם אם נבחרה להן איכות אחרת. במצלמות Xiaomi נתמכות, האיכות תוחל בחיבור הבא ללא הפסקת שידור.</small>
-              <output id="default-live-quality-status" role="status" />
-            </section>
-            <SettingSwitch inputId="live-dual-view" title="צפייה בשתי עדשות C500os דרך Xiaomi" detail="שידור מקביל במצלמות נתמכות" />
-            <label htmlFor="stream-policy">שידורים ברקע</label>
-            <select id="stream-policy">
-              <option value="keep">שמירה על שידורים פתוחים</option>
-              <option value="balanced">שמירה בהגדלה, חיסכון בהקלטות</option>
-              <option value="economy">חיסכון במיקוד ואחרי דקה ברקע</option>
-            </select>
-            <SettingSwitch inputId="audio-by-default" title="שמע פעיל כברירת מחדל" detail="בכל מצלמה בצפייה חיה ובהקלטות" defaultChecked />
-            <label htmlFor="live-volume">עוצמת שמע חי</label>
-            <input id="live-volume" type="range" min="0" max="100" defaultValue="100" />
-            <SettingSwitch inputId="resume-selection" title="הפעל את המצלמות שבחרתי בפתיחה הבאה" detail="זכור את בחירת המצלמות" />
-            <SettingSwitch inputId="group-rooms" title="קבץ מצלמות לפי חדר" detail="סדר את התצוגה לפי חדרים" />
-            <button type="button" className="button" id="reorder" aria-pressed="false">עריכת שמות וסדר מצלמות</button>
-            <button type="button" className="button" id="reset-layout">איפוס פריסה</button>
-            <label htmlFor="saved-layouts">פריסות שמורות</label>
-            <select id="saved-layouts">
-              <option value="">בחרו פריסה</option>
-            </select>
-            <button type="button" className="button" id="delete-layout" disabled>מחק פריסה שמורה</button>
-            <form id="save-layout" className="save-layout">
-              <input type="text" maxLength={32} id="layout-name" aria-label="שם לפריסה" placeholder="שם לפריסה חדשה" required />
-              <button type="submit" className="button">שמור</button>
-            </form>
-            <button type="button" className="button" id="check-service">בדיקת שירותים</button>
-            <button type="button" className="button" id="xiaomi-account-open" aria-haspopup="dialog" hidden>חשבון Xiaomi</button>
-            <output id="service-status" role="status" hidden></output>
-            <a className="button" id="save-service-report" href="../health" download="camera-hub-health.json" hidden>הורדת דוח אבחון</a>
-            <button type="button" className="button" id="save-playback-report">הורדת מדדי צפייה חיה</button>
-            <label htmlFor="talk-probe-mode">מעבדת שמע – לשיחה הבאה בלבד</label>
-            <select id="talk-probe-mode" aria-describedby="talk-probe-note">
-              <option value="off">כבוי (רגיל)</option>
-              <option value="20">בדיקת שמע גולמי – 20ms</option>
-              <option value="40">ניסוי השוואה – 40ms</option>
-            </select>
-            <small id="talk-probe-note">לצורך בדיקה בהסכמת המשתתפים בלבד: עד 10 שניות קול משני הכיוונים בזיכרון. סיימו את השיחה והורידו בתוך שתי דקות, או שהדגימה תימחק. לא נכלל בדוח הצפייה הרגיל.</small>
-            <button type="button" className="button" id="save-talk-probe" disabled>הורדת דגימת מעבדת שמע</button>
-            <SettingSwitch inputId="record-source-audio" title="כלול את שמע המצלמה בהקלטת וידאו" detail="משפיע על הקובץ הנשמר, לא על השמע בצפייה" defaultChecked id="record-source-audio-setting" hidden />
-          </div>
-        </details>
+        <div id="camera-settings-controls" className="settings-slot"><CameraSettings /></div>
         <ThemeSlot />
       </div>
     </div>
   </header>
   <main className="cameras-main">
-    <div id="reorder-hint" className="workspace-note" hidden>לחצו על שם כדי לערוך אותו. לחצו לחיצה ארוכה על תמונת המצלמה, גררו ושחררו מעל החלונית המסומנת, או שנו את הסדר בעזרת החצים.</div>
+    <div id="reorder-hint" className="workspace-note" hidden><span id="edit-camera-guide">לחצו על שם כדי לערוך אותו. </span>לחצו לחיצה ארוכה על תמונת המצלמה, גררו ושחררו מעל החלונית המסומנת, או שנו את הסדר בעזרת החצים.</div>
     <div id="focus-bar" className="focus-bar" hidden>
       <button type="button" className="button" id="leave-focus">
         <CameraIcon name="grid" />חזרה לכל המצלמות
@@ -130,51 +57,8 @@ export function LiveWorkspace() {
       <button type="button" aria-label="אישור הודעה">אישור</button>
     </div>
   </template>
-  <dialog className="camera-edit" id="xiaomi-account" aria-labelledby="xiaomi-account-heading">
-    <h2 id="xiaomi-account-heading">חשבון Xiaomi</h2>
-    <p id="xiaomi-account-status" role="status"></p>
-    <div className="camera-account-actions">
-      <button type="button" className="button" id="xiaomi-account-preview">בדיקת החשבון שהוגדר ל־Camera</button>
-      <button type="button" className="button" id="xiaomi-account-import" hidden>ייבוא מוגן של החשבון</button>
-      <button type="button" className="button" id="xiaomi-account-refresh" hidden>רענון החשבון שנבחר</button>
-      <button type="button" className="button" id="xiaomi-signin-open">כניסה לחשבון או אימות מחדש</button>
-    </div>
-    <form id="xiaomi-saved-accounts" hidden>
-      <label>חשבון שמור ב־HomeHub<select name="account" required /></label>
-      <p id="xiaomi-saved-status" role="status"></p>
-      <button type="submit" className="button" id="xiaomi-account-remove">נתק חשבון שמור</button>
-    </form>
-    <form id="xiaomi-signin" hidden>
-      <label>אזור בחשבון
-        <select name="region" defaultValue="de">
-          <option value="de">אירופה</option><option value="cn">סין</option><option value="sg">סינגפור</option>
-          <option value="i2">הודו</option><option value="ru">רוסיה</option><option value="us">ארצות הברית</option>
-        </select>
-      </label>
-      <label>משתמש Xiaomi <input name="username" autoComplete="username" maxLength={254} required /></label>
-      <label>סיסמה <input name="password" type="password" autoComplete="current-password" maxLength={256} required /></label>
-      <button type="submit" className="button">התחבר</button>
-    </form>
-    <form id="xiaomi-confirm" hidden>
-      <img id="xiaomi-captcha" alt="תמונת אימות של Xiaomi" hidden />
-      <label>קוד האימות <input name="code" autoComplete="one-time-code" maxLength={16} required /></label>
-      <button type="submit" className="button">אמת</button>
-    </form>
-    <form method="dialog"><button type="submit" className="button">סגור</button></form>
-  </dialog>
-  <dialog className="camera-edit" id="camera-edit" aria-labelledby="edit-camera-heading">
-    <form id="camera-edit-form">
-      <h2 id="edit-camera-heading">שם וחדר</h2>
-      <label>שם המצלמה<input id="camera-alias" maxLength={80} dir="auto" /></label>
-      <label>חדר<input id="camera-room" maxLength={80} dir="auto" list="camera-rooms" placeholder="למשל סלון" /></label>
-      <datalist id="camera-rooms"></datalist>
-      <p id="camera-edit-status" role="status"></p>
-      <div className="camera-edit-actions">
-        <button className="button primary" type="submit">שמירה</button>
-        <button className="button" id="cancel-camera-edit" type="button">ביטול</button>
-      </div>
-    </form>
-  </dialog>
+  <div id="camera-account-controls" />
+  <div id="camera-edit-controls" />
   <dialog className="camera-edit" id="camera-power-confirm" aria-labelledby="camera-power-heading" aria-describedby="camera-power-message">
     <form method="dialog">
       <h2 id="camera-power-heading">שינוי מצב המצלמה</h2>
@@ -268,13 +152,4 @@ export function LiveWorkspace() {
     </article>
   </template>
   </>;
-}
-
-function SettingSwitch({ inputId, title, detail, defaultChecked, id, hidden }: {
-  inputId: string; title: string; detail: string; defaultChecked?: boolean; id?: string; hidden?: boolean;
-}) {
-  return <label className="setting-switch" id={id} hidden={hidden}>
-    <span className="setting-switch-copy"><strong>{title}</strong><small id={inputId + '-detail'}>{detail}</small></span>
-    <input id={inputId} type="checkbox" role="switch" aria-label={title} aria-describedby={inputId + '-detail'} defaultChecked={defaultChecked} />
-  </label>;
 }

@@ -875,6 +875,7 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   await firstTouchTile.waitFor();
   const touchId = await firstTouchTile.getAttribute('data-id');
   assert.equal(await touchCards.locator('[data-action=power]:visible').count(), 0);
+  assert.equal(await firstTouchTile.locator('[data-action=edit]').isDisabled(), true);
   const firstBounds = await firstTouchTile.boundingBox();
   const secondBounds = await touchCards.nth(1).boundingBox();
   const touchAt = async (type, box) => touch.send('Input.dispatchTouchEvent', {
@@ -936,8 +937,8 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   assert.ok(gridGap >= 20 && gridGap <= 28, 'the grid starts just below the toolbar');
   assert.equal(await cards.first().getAttribute('data-id'), cameras[1].id);
   assert.equal(await page.locator('#camera-grid').getAttribute('data-columns'), '2');
-  await page.getByText('שער צפוני', { exact: true }).waitFor();
-  await page.getByRole('button', { name: 'עריכת שם וחדר – שער צפוני' }).click();
+  const editNorthGate = cards.getByRole('button', { name: 'עריכת שם וחדר – שער צפוני' });
+  await editNorthGate.click();
   await page.locator('#camera-edit[open]').waitFor();
   await page.locator('#cancel-camera-edit').click();
   assert.equal(await page.locator('.tile-header, .reorder-grip').count(), 0);
@@ -968,6 +969,8 @@ test('the Camera React shell preserves the live workspace, recording navigation 
   assert.equal(directRequests.length, 0);
   assert.equal(await page.locator('#live-engine').inputValue(), 'xiaomi');
   await page.locator('.view-settings > summary').click();
+  assert.equal(await page.locator('#xiaomi-account-open').isVisible(), false);
+  assert.equal(await page.locator('#xiaomi-account').count(), 0);
   await page.locator('#live-engine').selectOption('go2rtc');
   await page.locator('.view-settings > summary').click();
   await motorTile.scrollIntoViewIfNeeded();
