@@ -21,6 +21,8 @@ export function archiveController(workspace, {
 } = {}) {
   const element = selector => workspace.querySelector(selector);
   const status = element('.archive-navigation-status');
+  const captureNote = element('.archive-capture-local-only');
+  if (captureNote && mount) captureNote.hidden = false;
   const gap = element('.archive-gap-next');
   const eventPanel = element('.archive-person-events');
   const eventSummary = eventPanel?.querySelector('summary');

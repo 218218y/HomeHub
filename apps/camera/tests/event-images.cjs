@@ -5,7 +5,6 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 
 const publicFile = name => readFileSync(join(__dirname, '../public', name), 'utf8');
-const moduleURL = source => 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
 
 async function exerciseEventImages(browser) {
   const page = await browser.newPage({ viewport: { width: 900, height: 650 } });
@@ -14,19 +13,25 @@ async function exerciseEventImages(browser) {
   try {
     const picture = 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="green"/></svg>').toString('base64');
     const rows = Array.from({ length: 24 }, (_, index) => `<li><button class="button" type="button"><span class="archive-event-label"><time>12:00:${String(index).padStart(2, '0')}</time>אדם</span><span class="archive-event-thumbnail"><img alt="" data-url="${index === 1 ? 'data:image/jpeg;base64,AAAA' : picture}"><span class="archive-event-image-fallback">תמונה לא זמינה</span></span></button></li>`).join('');
-    await page.setContent(`<!doctype html><html dir="rtl"><body><main style="width:650px;margin:30px auto" class="review-video"><div class="archive-screen" style="height:390px"><button class="archive-fullscreen"><svg><use></use></svg></button></div><div id="fixture-overlay" class="archive-overlay review-archive-dock"><section class="archive-day-rail"><div class="recording-controls"></div><details class="archive-person-events" data-archive-popover><summary>אירועים</summary><div class="archive-event-content" popover="manual"><p class="archive-events-notice">ענן Xiaomi</p><ul class="archive-person-list">${rows}</ul></div></details></section></div><button class="archive-timeline-trigger"></button><output class="archive-time-preview"></output></main></body></html>`);
+    const origin = 'https://camera-event-images.example.test';
+    const modules = ['archive-event-images.js', 'archive-presentation.js', 'fullscreen.js', 'playback-controls.js'];
+    const html = `<!doctype html><html dir="rtl"><body><main style="width:650px;margin:30px auto" class="review-video"><div class="archive-screen" style="height:390px"><button class="archive-fullscreen"><svg><use></use></svg></button></div><div id="fixture-overlay" class="archive-overlay review-archive-dock"><section class="archive-day-rail"><div class="recording-controls"></div><details class="archive-person-events" data-archive-popover><summary>אירועים</summary><div class="archive-event-content" popover="manual"><p class="archive-events-notice">ענן Xiaomi</p><ul class="archive-person-list">${rows}</ul></div></details></section></div><button class="archive-timeline-trigger"></button><output class="archive-time-preview"></output></main></body></html>`;
+    await page.route(origin + '/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/') return route.fulfill({ contentType: 'text/html', body: html });
+      const name = modules.find(file => path === '/assets/' + file);
+      return name ? route.fulfill({ contentType: 'text/javascript', body: publicFile(name) }) : route.abort();
+    });
+    await page.goto(origin);
     await page.addStyleTag({ content: readFileSync(join(__dirname, '../../../shared/ui/base.css'), 'utf8') });
     await page.addStyleTag({ content: publicFile('style.css') });
-    // Import the real modules; rewrite only the relative dependency so that
-    // the fixture runs without a server (data URLs have no relative base).
-    await page.evaluate(async ({ images, presentation }) => {
-      const { archiveEventImages } = await import(images);
-      const { archivePresentation } = await import(presentation);
+    await page.evaluate(async () => {
+      const { archiveEventImages } = await import('/assets/archive-event-images.js');
+      const { archivePresentation } = await import('/assets/archive-presentation.js');
       const workspace = document.querySelector('main');
       archiveEventImages(workspace.querySelector('details'));
       archivePresentation(workspace);
-    }, { images: moduleURL(publicFile('archive-event-images.js')),
-      presentation: moduleURL(publicFile('archive-presentation.js').replace("'./playback-controls.js'", JSON.stringify(moduleURL(publicFile('playback-controls.js'))))) });
+    });
     assert.equal(await page.locator('img[src]').count(), 0, 'closed panel must not fetch images');
     await page.locator('summary').click();
     const panel = page.locator('.archive-event-content:popover-open');

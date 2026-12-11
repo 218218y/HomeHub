@@ -555,8 +555,11 @@ test('Cloud client accepts readiness only from its active gateway frame and hand
     document: { activeElement: connect, querySelector: selector => elements[selector.slice(1)] }, window,
     setTimeout: fn => { pending = fn; return 1; }, clearTimeout: () => { pending = undefined; },
   });
-  const frame = elements.gateway;
   assert.equal(connect.disabled,false);
+  assert.equal(elements.gateway.src, undefined);
+  assert.equal(pending, undefined);
+  connect.click();
+  const frame = elements.gateway;
   assert.equal(frame.src,gateway+'/');
   assert.ok(frame.allow.split('; ').includes('microphone ' + gateway));
   assert.doesNotMatch(frame.allow, /microphone \*/);

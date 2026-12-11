@@ -7,6 +7,7 @@ import { once } from 'node:events';
 import { commandPlan, commandVerified, decodeCard, readPath } from '../hub/frontend/native-shortcut-contract.mts';
 import { decodeDreameShortcut, decodeDreameShortcutReceipt, dreameSessionPath, dreameShortcutActions, readDreameIntent } from '../hub/frontend/dreame-shortcut-contract.mts';
 import { cameraShortcutStreams, handleShortcut } from '../hub/shortcut-http.mjs';
+import { cameraStreamAllowed, decodeCameraShortcut, projectCameraShortcut } from '../hub/frontend/camera-shortcut-contract.mts';
 import { createFixtures, dreameShortcutFixtureId } from '../scripts/dev/fixtures.mjs';
 import { appPolicy } from '../platform/gateway-policy.mts';
 
@@ -63,6 +64,34 @@ async function listen(t, handler) {
 }
 const json = (res, code, value) => res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(value));
 
+test('Camera shortcut uses canonical inventory, capability and power observations', () => {
+  const id = 'a'.repeat(24), peer = 'b'.repeat(24), layoutId = 'device-' + 'c'.repeat(24), revision = 'd'.repeat(24);
+  const row = { id, layoutId, name: 'Entrance_camera', membership: ['go2rtc', 'xiaomi'], go2rtcAvailable: true,
+    features: { direct: true, group: 'paired', sharedLive: true, move: true, talk: true, liveRecording: true, recordings: true, liveQuality: true } };
+  const input = { cameras: [row], inventoryAvailable: true, go2rtcAvailable: true, revision };
+  const ready = projectCameraShortcut(layoutId, input);
+  assert.equal(ready.name, 'Entrance camera');
+  assert.equal(ready.revision, revision);
+  assert.equal(ready.group, 'paired');
+  assert.equal(ready.talk && ready.liveRecording && ready.recordings, true);
+  assert.deepEqual(decodeCameraShortcut(layoutId, { camera: JSON.parse(JSON.stringify(ready)) }), ready);
+  assert.throws(() => projectCameraShortcut(layoutId, { ...input, cameras: [row, { ...row, id: peer }] }));
+  assert.throws(() => projectCameraShortcut(layoutId, { ...input, cameras: [row, { id: peer, name: 'Peer', features: { move: 'true' } }] }));
+  assert.throws(() => decodeCameraShortcut(layoutId, { camera: { ...ready, direct: false } }));
+  const pending = projectCameraShortcut(layoutId, { ...input, cameras: [row,
+    { id: peer, name: 'Other lens', features: { group: 'paired', powerPending: true } }] });
+  assert.equal(pending.power, 'pending');
+  assert.equal(cameraStreamAllowed(pending, { mode: 'go2rtc', tab: 'fixture' }), false);
+  const stale = projectCameraShortcut(layoutId, { ...input, inventoryAvailable: false, go2rtcAvailable: false,
+    sources: { go2rtc: 'unavailable', xiaomi: 'stale' } });
+  assert.equal(stale.freshness, 'stale');
+  assert.equal(stale.move || stale.talk || stale.liveRecording, false);
+  const legacy = projectCameraShortcut(layoutId, { ...input, inventoryAvailable: false,
+    sources: { go2rtc: 'fresh', xiaomi: 'unavailable' } });
+  assert.equal(legacy.power, 'allowed');
+  assert.equal(cameraStreamAllowed(legacy, { mode: 'go2rtc', tab: 'fixture' }), true);
+});
+
 test('Camera shortcut resolves the selected layout and fences playback and movement by the current camera identity', { timeout: 10000 }, async t => {
   const layout = 'device-' + '0'.repeat(24);
   const selected = '1'.repeat(24), replacement = '2'.repeat(24);
@@ -71,12 +100,12 @@ test('Camera shortcut resolves the selected layout and fences playback and movem
   const query = 'tab=' + tab + '&mode=xiaomi&view=' + owner + '&camera=' + selected;
   const commands = [], upgrades = [];
   const closed = Promise.withResolvers();
-  let lens = selected, native = true;
+  let lens = selected, native = true, pending = false;
   const upstream = createServer(async (req, res) => {
     if (req.url === '/api/cameras?homeShortcut=' + layout) return json(res, 200, {
       inventoryAvailable: native, go2rtcAvailable: true,
       cameras: [{ id: lens, name: 'Camera fixture', layoutId: layout, go2rtcAvailable: true,
-        features: { direct: true, move: true, liveQuality: true } }],
+        features: { direct: true, move: true, liveQuality: true, powerPending: pending } }],
     });
     assert.equal(req.method, 'POST');
     assert.equal(req.headers.origin, 'http://127.0.0.1:' + upstream.address().port);
@@ -127,6 +156,11 @@ test('Camera shortcut resolves the selected layout and fences playback and movem
   assert.equal(await upgrade(query + '&control=bad'), 400);
   assert.equal(await upgrade(query + '&tab=' + tab), 400);
   assert.equal((await dispatch({ kind: 'power', on: false })).status, 400);
+  pending = true;
+  assert.equal((await fetch(endpoint, { headers }).then(res => res.json())).camera.power, 'pending');
+  assert.equal(await upgrade(), 409);
+  assert.equal((await move()).status, 409);
+  pending = false;
   native = false;
   assert.equal(await upgrade(), 409);
   assert.equal((await move()).status, 409);
