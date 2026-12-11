@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from '../../shared/ui/react/Icon.tsx';
 import { AppArtwork } from './home-grid.tsx';
-import { createMsePlayer, observeLiveFrames } from '../../apps/camera/public/mse-player.js';
+import { createMsePlayer } from '../../apps/camera/public/mse-player.js';
+import { startLiveSession } from '../../apps/camera/public/live-session.js';
 import { attachZoom } from '../../apps/camera/public/video-zoom.js';
 import { bindFullscreen } from '../../apps/camera/public/fullscreen.js';
 import { createLiveQualityPreference, liveQualityKey } from '../../apps/camera/public/live-quality-preference.js';
@@ -46,7 +47,7 @@ export function CameraShortcutView({ id, gateway, control, fallback }: { id: str
   const viewer = useRef<ReturnType<typeof bindFullscreen> | undefined>(undefined);
   const lastRole = useRef(control);
   const [expanded, setExpanded] = useState(false);
-  const session = useRef<{ player: Player; signal: AbortSignal; dispose: () => void } | undefined>(undefined);
+  const session = useRef<{ player: Player; signal: AbortSignal; resume: () => void; dispose: () => void } | undefined>(undefined);
   const pending = useRef<{ kind: Control['kind']; abort: AbortController } | undefined>(undefined);
   const [tab] = useState(() => crypto.randomUUID());
   const [visible, setVisible] = useState(false);
@@ -161,49 +162,55 @@ export function CameraShortcutView({ id, gateway, control, fallback }: { id: str
     if (!Source) return;
     setStatus('מתחבר…');
     setActionStatus('');
-    const lifetime = new AbortController();
-    const { signal } = lifetime;
-    function fail() {
-      if (signal.aborted) return;
-      setStatus(fault);
-      setAttempt(undefined);
-    }
-    const player = createMsePlayer(Source, layer.current, attempt.url, () => !document.hidden && !signal.aborted, fail, attempt.stream.mode === 'xiaomi');
-    attachZoom(stage.current, layer.current, () => !signal.aborted && !!player.video.videoWidth, signal);
-    let deadline = window.setTimeout(fail, 25_000);
-    const frames = observeLiveFrames(player.video, () => !document.hidden && !signal.aborted, () => {
-      clearTimeout(deadline);
-      setPlaying(true);
-      setBlocked(false);
-      setStatus('בשידור חי');
-    }, () => {
-      setPlaying(false);
-      setStatus(waiting);
-      clearTimeout(deadline);
-      deadline = window.setTimeout(fail, 8000);
+    const node = layer.current, surface = stage.current;
+    const playback = startLiveSession<Player>({
+      open: (visible, fail) => createMsePlayer(Source, node, attempt.url, visible, fail, attempt.stream.mode === 'xiaomi'),
+      visible: () => !document.hidden,
+      failed() {
+        setStatus(fault);
+        setAttempt(undefined);
+      },
+      playing() {
+        playback.setDeadline();
+        setPlaying(true);
+        setBlocked(false);
+        setStatus('בשידור חי');
+      },
+      stalled() {
+        setPlaying(false);
+        setStatus(waiting);
+        playback.setDeadline(8000, 'playbackStalled');
+      },
+      autoMuted: () => setSound(false),
+      resized: video => {
+        const { videoWidth, videoHeight } = video;
+        setResolution(videoWidth && videoHeight ? `${videoWidth}×${videoHeight}` : '');
+      },
+      blocked() {
+        playback.setDeadline();
+        setBlocked(true);
+        setStatus('לחצו לנגן כדי להתחיל צפייה');
+      },
     });
-    player.video.addEventListener('homehub-auto-muted', () => setSound(false), { signal });
-    player.video.addEventListener('resize', () => {
-      const { videoWidth, videoHeight } = player.video;
-      setResolution(videoWidth && videoHeight ? `${videoWidth}×${videoHeight}` : '');
-    }, { signal });
-    player.video.addEventListener('homehub-play-blocked', () => {
-      clearTimeout(deadline);
-      setBlocked(true);
-      setStatus('לחצו לנגן כדי להתחיל צפייה');
-    }, { signal });
-    function dispose() {
-      if (signal.aborted) return;
-      lifetime.abort();
-      pending.current?.abort.abort();
-      pending.current = undefined;
-      session.current = undefined;
-      clearTimeout(deadline);
-      frames.stop();
-      player.ondisconnect();
-    }
-    session.current = { player, signal, dispose };
-    return dispose;
+    attachZoom(surface, node, () => !playback.signal.aborted && !!playback.player.video.videoWidth, playback.signal);
+    playback.setDeadline(25_000, 'initialFrameTimeout');
+    const activeSession = {
+      player: playback.player,
+      signal: playback.signal,
+      resume() {
+        playback.setDeadline(25_000, 'initialFrameTimeout');
+        playback.player.resume();
+      },
+      dispose() {
+        if (playback.signal.aborted) return;
+        pending.current?.abort.abort();
+        pending.current = undefined;
+        session.current = undefined;
+        playback.dispose();
+      },
+    };
+    session.current = activeSession;
+    return activeSession.dispose;
   }, [attempt, active]);
 
   function preferredProfile(value: Quality) {
@@ -214,7 +221,7 @@ export function CameraShortcutView({ id, gateway, control, fallback }: { id: str
   function play() {
     if (blocked && active && session.current) {
       setBlocked(false);
-      session.current.player.resume();
+      session.current.resume();
       return;
     }
     if (attempt) {

@@ -99,5 +99,5 @@ export async function verifyWebUiPreview(folder, { trustedKey, connectorApi, min
     if (bytes.length !== expected.size || sha256(bytes) !== expected.sha256) throw new Error('Web UI preview integrity check failed');
     files.set(name, bytes);
   }
-  return { release, files };
+  return { release, files, manifest, signature, id: sha256(manifest) };
 }

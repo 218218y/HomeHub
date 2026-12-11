@@ -45,7 +45,12 @@ function DeviceFrame({ url, item, label }: { url: URL; item: Entry; label: strin
 
 function CameraTile({ url, item, label, gateway, control }: { url: URL; item: Entry; label: string; gateway: boolean; control: boolean }) {
   const [useFrame, setUseFrame] = useState(false);
-  if (useFrame || !cameraShortcutIdentity(item.id) || !cameraMediaSource()) return <DeviceFrame url={url} item={item} label={label} />;
+  if (useFrame) return <DeviceFrame url={url} item={item} label={label} />;
+  const legacy = !cameraShortcutIdentity(item.id);
+  if (legacy || !cameraMediaSource()) return <div className="home-shortcut-unavailable">
+    <p role="status">{legacy ? 'הקיצור הזה דורש תצוגת תאימות.' : 'הדפדפן הזה דורש תצוגת תאימות לצפייה בקיצור.'}</p>
+    <button className="button" type="button" onClick={() => setUseFrame(true)}>פתיחת תצוגת תאימות</button>
+  </div>;
   return <CameraShortcutView id={item.id} gateway={gateway} control={control} fallback={() => setUseFrame(true)} />;
 }
 
