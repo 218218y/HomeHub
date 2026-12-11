@@ -77,7 +77,7 @@ export function archiveController(workspace, {
   });
 
   const player = recordingPlayer({
-    screen, controls: element('.recording-controls'), status: element('.archive-player-status'),
+    screen, controls: element('.recording-controls'), status: element('.archive-player-status'), iconBase: mount,
     onSeek: at => void seek(at, { clip: boundedClip, force: true, preservePrecision: true }),
     onFrame, onReady, onTogglePlayback, signal: lifetime.signal,
     onFailure(message) {

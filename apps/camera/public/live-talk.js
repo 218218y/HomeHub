@@ -79,7 +79,9 @@ export function playerAudioState(player) {
   } catch { return undefined; } // a disposed video must not interrupt speaker cleanup
 }
 
-export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => true, coordinator = createTalkCoordinator(), lab = {}, mount = '') {
+/** @param {{request?: typeof fetch, worklet?: string, signal?: AbortSignal}} [options] */
+export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => true, coordinator = createTalkCoordinator(), lab = {}, mount = '', options = {}) {
+  const { request = fetch, worklet = mount + '/assets/talk-capture.js', signal } = options;
   const button = camera.buttons.talk;
   const address = mount + '/api/devices/' + camera.id + '/talk';
   let current;
@@ -90,7 +92,7 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
     status.textContent = text;
     status.hidden = !text;
   };
-  const command = (turn, action, packets) => fetch(address, {
+  const command = (turn, action, packets) => request(address, {
     method: 'POST',
     keepalive: action === 'stop',
     signal: action === 'stop' ? AbortSignal.timeout(3200) : AbortSignal.any([turn.cancel.signal, AbortSignal.timeout(4500)]),
@@ -239,7 +241,7 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
       turn.captureSettings = Object.fromEntries(['echoCancellation', 'noiseSuppression', 'autoGainControl', 'channelCount', 'sampleRate'].filter(key => typeof settings[key] === 'boolean' || typeof settings[key] === 'number').map(key => [key, settings[key]]));
       turn.tracks.forEach(track => track.addEventListener('ended', () => failed(turn), { once: true }));
       await resume;
-      await turn.context.audioWorklet.addModule(mount + '/assets/talk-capture.js');
+      await turn.context.audioWorklet.addModule(worklet);
       if (turn.cancel.signal.aborted) return;
       turn.encoder = new AudioEncoder({
         output(chunk) {
@@ -303,10 +305,10 @@ export function bindLiveTalk(camera, status, listen, reconnect, allowed = () => 
     else if (stopping?.phase === 'retry') stopping.confirmed = confirmStop(stopping);
     else if (stopping?.phase === 'reconnect') reconnect();
     else void start();
-  });
+  }, { signal });
   button.addEventListener('keydown', event => {
     if (event.key === 'Enter' && event.repeat) event.preventDefault();
-  });
+  }, { signal });
   return { stop, async stopAndConfirm() {
     stop();
     await stopping?.confirmed;

@@ -118,8 +118,15 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   const viewer = await access.update('set', 'viewer', 'view', 'camera,switcher,climate');
   const operator = await access.update('set', 'operator', 'control', 'switcher,dreame,camera');
   const calls = [];
+  const archiveSessionReleased = Promise.withResolvers();
   upstream = createServer((req, res) => {
     calls.push({ method: req.method, url: req.url, headers: req.headers });
+    if (/^\/api\/devices\/[a-f0-9]{24}\/session\?/.test(req.url) &&
+        new URL(req.url, 'http://localhost').searchParams.get('mode') === 'archive') {
+      res.once('close', archiveSessionReleased.resolve);
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      return res.flushHeaders();
+    }
     if (req.url === '/cameras/') {
       return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<html><head></head><body>Camera</body></html>');
     }
@@ -173,7 +180,7 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
 
   const send = (path, options = {}) => new Promise((resolve, reject) => {
     const { method = 'GET', body, headers } = options;
-    const req = request(settings.origin + path, { ca, servername: 'localhost', family: 4, agent: false, method, headers: {
+    const req = request(settings.origin + path, { ca, servername: 'localhost', family: 4, agent: false, method, signal: options.signal, headers: {
       ...body && { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) }, ...headers,
     } }, res => {
       if (options.streaming) return resolve(res);
@@ -267,6 +274,11 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   }
   const cameraMount = '/apps/camera';
   const cameraApi = '/api/devices/' + 'a'.repeat(24);
+  const archiveSession = await send(cameraMount + cameraApi + '/session?view=12345678-1234-1234-1234-123456789abc&mode=archive',
+    { headers: withSession(session), streaming: true, signal: AbortSignal.timeout(5000) });
+  assert.equal(archiveSession.statusCode, 200, 'the archive review can read the lease acknowledgement before any media bytes');
+  archiveSession.destroy();
+  await archiveSessionReleased.promise;
   const recordingApi = '/api/live-recordings/' + 'a'.repeat(24);
   const downloadPath = '/api/live-recordings/download/12345678-1234-1234-1234-123456789abc';
   for (const [path, method, action] of [

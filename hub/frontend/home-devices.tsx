@@ -8,6 +8,7 @@ import { parseShortcutPorts, scopedShortcuts, shortcutAvailable, type ShortcutPo
 
 import { DreameShortcut } from './dreame-shortcut.tsx';
 import { CameraShortcutView, cameraMediaSource } from './camera-shortcut.tsx';
+import { createCameraGroups } from './camera-shortcut-power.tsx';
 import { cameraShortcutIdentity } from './camera-shortcut-contract.mts';
 import { NativeShortcut } from './native-shortcut.tsx';
 import { nativeApp } from './native-shortcut-contract.mts';
@@ -43,7 +44,9 @@ function DeviceFrame({ url, item, label }: { url: URL; item: Entry; label: strin
     style={height === undefined ? undefined : { height }} referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin" />;
 }
 
-function CameraTile({ url, item, label, gateway, control }: { url: URL; item: Entry; label: string; gateway: boolean; control: boolean }) {
+function CameraTile({ url, item, label, gateway, control, groups }: {
+  url: URL; item: Entry; label: string; gateway: boolean; control: boolean; groups: ReturnType<typeof createCameraGroups>;
+}) {
   const [useFrame, setUseFrame] = useState(false);
   if (useFrame) return <DeviceFrame url={url} item={item} label={label} />;
   const legacy = !cameraShortcutIdentity(item.id);
@@ -51,7 +54,7 @@ function CameraTile({ url, item, label, gateway, control }: { url: URL; item: En
     <p role="status">{legacy ? 'הקיצור הזה דורש תצוגת תאימות.' : 'הדפדפן הזה דורש תצוגת תאימות לצפייה בקיצור.'}</p>
     <button className="button" type="button" onClick={() => setUseFrame(true)}>פתיחת תצוגת תאימות</button>
   </div>;
-  return <CameraShortcutView id={item.id} gateway={gateway} control={control} fallback={() => setUseFrame(true)} />;
+  return <CameraShortcutView id={item.id} gateway={gateway} control={control} groups={groups} fallback={() => setUseFrame(true)} />;
 }
 
 function ShortcutTile({ item, label, art, children }: { item: Entry; label: string; art?: string; children: ReactNode }) {
@@ -103,6 +106,7 @@ export function HomeDevices({ statuses, ports: providedPorts, current = true, co
   statuses?: readonly ShortcutStatus[]; ports?: ShortcutPorts; current?: boolean; control?: boolean;
 }) {
   const gateway = providedPorts !== undefined;
+  const [cameraGroups] = useState(createCameraGroups);
   const [initialPorts] = useState(localPorts);
   const ports = providedPorts ?? initialPorts;
   const [savedItems, setItems] = useState(() => currentItems(ports, gateway));
@@ -204,7 +208,7 @@ export function HomeDevices({ statuses, ports: providedPorts, current = true, co
           onKeyDown={event => keyboardOrder(event, key)}>{app.home && <span className="shortcut-app-icon" aria-hidden="true"><Icon name={app.home.icon} /></span>}<bdi>{app.label}</bdi></span><div>
           <a href={gateway ? (status?.available ? path : undefined) : item.app === 'camera' ? app.page : '/apps/' + item.app} aria-label={'פתיחת ' + app.label} title="פתיחת האפליקציה"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5H19V16M19 5 5 19"/></svg></a>
           <button type="button" onClick={() => remove(item)} aria-label={'הסרת קיצור של ' + app.label} title="הסרת הקיצור בלבד"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div></header>
-        {available ? item.app === 'camera' ? <CameraTile url={url} item={item} label={app.label} gateway={gateway} control={control} />
+        {available ? item.app === 'camera' ? <CameraTile url={url} item={item} label={app.label} gateway={gateway} control={control} groups={cameraGroups} />
           : item.app === 'dreame' ? <DreameShortcut id={item.id} gateway={gateway} control={control} />
           : nativeApp(item.app) ? <NativeShortcut target={{ app: item.app, id: item.id }} gateway={gateway} control={control} />
           : <DeviceFrame url={url} item={item} label={app.label} /> :

@@ -779,6 +779,132 @@ test('Saved presentation and home links are available with application scripts h
 
 // A provider/browser can insert its own frame, with its own layout. HomeHub
 // must never resize it when the local gateway goes full viewport.
+test('Camera shortcut confirms power, releases the microphone, saves recording and returns from the archive', { timeout: 60000 }, async t => {
+  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+  t.after(() => browser.close());
+  const ids = ['hub', 'camera'];
+  for (const id of ids) {
+    const server = await startComponent(components[id], ids);
+    t.after(() => server.close());
+  }
+  const page = await browser.newPage({ viewport: { width: 1080, height: 940 } });
+  page.setDefaultTimeout(10000);
+  t.after(() => page.close());
+  const id = '1'.padStart(24, '0'), group = 'fixture-group';
+  const receipt = '4aeda77d-b818-4e22-8edf-d594e21a07c1';
+  const endpoint = components.hub.origin + '/api/v1/shortcuts/camera/' + id;
+  const writes = [], talk = [], recordings = [];
+  let on = true;
+  await page.addInitScript(({ origin, port, id }) => {
+    if (location.origin !== origin) return;
+    document.cookie = 'homehub_shortcuts_v1_' + port + '=' + encodeURIComponent(JSON.stringify([id])) + '; Path=/; SameSite=Strict';
+    window.captureStops = 0;
+    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async () => {
+      const context = new AudioContext({ sampleRate: 48000 });
+      const destination = context.createMediaStreamDestination();
+      const source = context.createConstantSource();
+      source.offset.value = 0;
+      source.connect(destination);
+      source.start();
+      const track = destination.stream.getAudioTracks()[0];
+      const stop = track.stop.bind(track);
+      track.stop = () => {
+        if (track.readyState === 'ended') return;
+        window.captureStops++;
+        stop();
+        source.stop();
+        void context.close().catch(() => {});
+      };
+      await context.resume();
+      return destination.stream;
+    } });
+  }, { origin: components.hub.origin, port: components.camera.port, id });
+  await installMockLiveTransport(page, '', { generation: receipt, audio: true }, true);
+  await page.route(endpoint, route => route.fulfill({ json: { camera: {
+    id, layoutId: id, name: 'מצלמת בדיקה', group, direct: true, go2rtc: false, freshness: 'current',
+    power: on ? 'allowed' : 'off', powerControl: true, move: false, shared: false, qualities: false, recordings: true,
+    talk: true, liveRecording: true, go2rtcRecording: false, archiveRecording: false,
+  } } }));
+  await page.route(endpoint + '/power', route => {
+    const value = route.request().postDataJSON();
+    if (value.kind === 'change') { writes.push(value); on = value.on; }
+    return route.fulfill({ json: { on, verifiedAt: new Date().toISOString() } });
+  });
+  await page.route(endpoint + '/talk', route => {
+    talk.push(route.request().postDataJSON().action);
+    return route.fulfill({ json: { accepted: true } });
+  });
+  await page.route(endpoint + '/recording', route => {
+    const data = route.request().postDataJSON();
+    recordings.push(data);
+    if (data.action === 'ticket') return route.fulfill({ json: { ticket: receipt } });
+    return route.fulfill({ json: { id: data.id, audio: true, state: data.action === 'stop' ? 'ready' : 'recording',
+      ...(data.action === 'stop' && { filename: 'fixture.mp4' }) } });
+  });
+  await page.route(endpoint + '/recording/download/' + receipt, route => route.fulfill({ body: 'fixture',
+    contentType: 'video/mp4', headers: { 'Content-Disposition': 'attachment; filename="fixture.mp4"' } }));
+  const date = '2026-11-24', start = Date.parse(date + 'T10:00:00+02:00') / 1000;
+  const archiveFile = await readFile(new URL('fixtures/archive-av-red.mp4', import.meta.url));
+  await page.route(endpoint + '/archive/**', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/session')) return route.fulfill({ contentType: 'text/plain', body: '' });
+    if (url.pathname.endsWith('/catalog')) {
+      assert.equal(url.searchParams.get('date'), date);
+      return route.fulfill({ json: { date, days: [date], clips: [{ start, duration: 4 }], catalogStatus: 'complete' } });
+    }
+    assert.ok(url.pathname.endsWith('/' + start));
+    return route.fulfill({ contentType: 'video/mp4', body: archiveFile });
+  });
+  await page.goto(components.hub.origin);
+  const card = page.locator('.home-shortcut[data-app=camera]');
+  await card.getByRole('heading', { name: 'מצלמת בדיקה' }).waitFor();
+  const power = card.getByRole('button', { name: 'מתח', exact: true });
+  const dialog = card.getByRole('dialog', { name: 'שינוי מצב המתח' });
+  const live = card.locator('.camera-shortcut-video video');
+  const play = card.getByRole('button', { name: 'נגן', exact: true });
+  await play.click();
+  await card.getByText('בשידור חי', { exact: true }).waitFor();
+  await power.click();
+  await dialog.getByRole('button', { name: 'ביטול' }).click();
+  assert.equal(writes.length, 0);
+  assert.equal(await live.count(), 1);
+  await power.click();
+  await dialog.getByRole('button', { name: 'אישור' }).click();
+  await card.getByText('כיבוי המצלמה אומת').waitFor();
+  await live.waitFor({ state: 'detached' });
+  await power.click();
+  await dialog.getByRole('button', { name: 'אישור' }).click();
+  await play.click();
+  await card.getByText('בשידור חי', { exact: true }).waitFor();
+  assert.deepEqual(writes.map(value => [value.on, value.expected]), [[false, true], [true, false]]);
+  await Promise.all([
+    page.waitForResponse(response => response.url() === endpoint + '/talk' && response.request().postDataJSON().action === 'frames'),
+    card.getByRole('button', { name: 'פתח דיבור דו־צדדי' }).click(),
+  ]);
+  await card.getByRole('button', { name: 'סגור דיבור דו־צדדי' }).click();
+  await card.getByRole('button', { name: 'פתח דיבור דו־צדדי' }).waitFor();
+  assert.equal(talk.filter(action => action === 'stop').length, 1);
+  assert.equal(await page.evaluate(() => window.captureStops), 1);
+  await card.getByRole('button', { name: 'הקלט שידור חי' }).click();
+  await card.getByText('מקליט', { exact: true }).waitFor();
+  const [download] = await Promise.all([page.waitForEvent('download'), card.getByRole('button', { name: 'עצור הקלטה' }).click()]);
+  assert.equal(download.suggestedFilename(), 'fixture.mp4');
+  assert.equal(recordings.filter(data => data.action === 'start').length, 1);
+  assert.ok(recordings.every(data => data.id === recordings[0].id && data.generation === receipt));
+  await card.getByRole('button', { name: 'ארכיון', exact: true }).click();
+  const archive = card.getByRole('region', { name: 'הקלטות מכרטיס זיכרון' });
+  await live.waitFor({ state: 'detached' });
+  await archive.getByLabel('תאריך').fill(date);
+  await archive.getByRole('button', { name: 'טען הקלטות' }).click();
+  await archive.getByLabel('תחילת הקטע').selectOption(String(start));
+  await page.waitForFunction(() => document.querySelector('.camera-shortcut-archive video').currentTime > 0);
+  await archive.getByRole('button', { name: 'חזרה לשידור חי' }).click();
+  await archive.waitFor({ state: 'detached' });
+  await card.getByText('בשידור חי', { exact: true }).waitFor();
+  assert.equal(await card.locator('iframe').count(), 0);
+});
+
 test('Cloud shell full-screen layout is isolated from independently inserted frames', { timeout: 30000 }, async t => {
   const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });

@@ -28,6 +28,7 @@ const routes = {
   '/assets/theme.js': ['theme.js', 'text/javascript'],
   '/assets/home.js': ['home.js', 'text/javascript'],
   '/assets/manage.js': ['manage.js', 'text/javascript'],
+  '/assets/talk-capture.js': ['talk-capture.js', 'text/javascript'],
   '/camera-browser-state': ['camera-browser-state.html', 'text/html'],
   '/assets/camera-browser-state.js': ['camera-browser-state.js', 'text/javascript'],
 };
@@ -126,6 +127,7 @@ const server = createServer(async (req, res) => {
     if (!get || !assetRoute) return json(res, 404, { error: 'notFound' });
     const [file, type] = assetRoute;
     const asset = await readFile(new URL('./frontend/' + file, import.meta.url)).catch(error => {
+      if (error.code === 'ENOENT' && file === 'talk-capture.js') return readFile(new URL('../apps/camera/public/talk-capture.js', import.meta.url));
       if (error.code === 'ENOENT' && ['base.css', 'theme.js', 'icons.svg', 'favicon.svg', 'homehub.webmanifest', 'homehub-192.png', 'homehub-512.png', 'presentation.css', 'presentation.js', 'floating-notice.css'].includes(file)) {
         return readFile(new URL('../shared/ui/' + file, import.meta.url));
       }

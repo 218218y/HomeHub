@@ -8,7 +8,7 @@ export type CameraStream = { mode: 'go2rtc' | 'xiaomi'; tab: string; owner?: str
 export type CameraShortcut = {
   id: string; layoutId: string; name: string; go2rtc: boolean; direct: boolean;
   group?: string; revision?: string; addressStatus?: 'unknown' | 'recovering' | 'ready';
-  poweredOff: boolean; freshness: 'current' | 'stale' | 'unavailable'; power: 'pending' | 'off' | 'allowed';
+  poweredOff: boolean; freshness: 'current' | 'stale' | 'unavailable'; power: 'pending' | 'off' | 'allowed'; powerControl: boolean;
   move: boolean; shared: boolean; qualities: boolean;
   recordings: boolean; talk: boolean; liveRecording: boolean; go2rtcRecording: boolean; archiveRecording: boolean;
 };
@@ -44,6 +44,7 @@ export function projectCameraShortcut(layoutId: string, payload: unknown): Camer
   return {
     id: row.id, layoutId, name: row.alias || row.name.replaceAll('_', ' '), group, revision: inventory.revision,
     addressStatus: features?.addressStatus, freshness, power, poweredOff: power !== 'allowed',
+    powerControl: !!group && direct && features?.power === true,
     go2rtc, direct, move: direct && features?.move === true, shared: direct && features?.sharedLive === true,
     qualities: direct && features?.liveQuality === true,
     recordings: features?.recordings === true, talk: direct && features?.talk === true,
@@ -64,10 +65,12 @@ export function decodeCameraShortcut(layoutId: string, input: unknown): CameraSh
       (row.freshness !== 'current' && row.freshness !== 'stale' && row.freshness !== 'unavailable') ||
       (row.power !== 'pending' && row.power !== 'off' && row.power !== 'allowed') ||
       !flags.every(key => typeof row[key] === 'boolean') ||
+      (row.powerControl !== undefined && typeof row.powerControl !== 'boolean') ||
+      (row.powerControl === true && (!row.group || row.direct !== true)) ||
       (row.direct !== true && (row.move || row.shared || row.qualities || row.talk || row.liveRecording)) ||
       (row.go2rtc !== true && row.go2rtcRecording)) return invalid();
   const { id, name, group, revision, addressStatus, freshness, power } = row;
-  return { id, layoutId, name, group, revision, addressStatus, freshness, power, poweredOff: power !== 'allowed',
+  return { id, layoutId, name, group, revision, addressStatus, freshness, power, poweredOff: power !== 'allowed', powerControl: row.powerControl === true,
     go2rtc: row.go2rtc === true, direct: row.direct === true, move: row.move === true, shared: row.shared === true,
     qualities: row.qualities === true, recordings: row.recordings === true, talk: row.talk === true,
     liveRecording: row.liveRecording === true, go2rtcRecording: row.go2rtcRecording === true, archiveRecording: row.archiveRecording === true };
@@ -78,7 +81,9 @@ export function cameraStreamOptions(query: URLSearchParams): { id: string; strea
   const id = query.get('camera');
   const mode = query.get('mode'), tab = query.get('tab'), owner = query.get('view'), dual = query.get('dual'), quality = query.get('quality');
   if (!id || !cameraId.test(id) || !isUuid(tab)) return invalid();
-  if (mode === 'go2rtc' && owner === null && dual === null && quality === null) return { id, stream: { mode, tab } };
+  if (mode === 'go2rtc' && (owner === null || isUuid(owner)) && dual === null && quality === null) {
+    return { id, stream: { mode, tab, ...(owner && { owner }) } };
+  }
   if (mode !== 'xiaomi' || !isUuid(owner) || (dual !== null && dual !== '1') ||
       (quality !== null && quality !== 'low' && quality !== 'high')) return invalid();
   return { id, stream: { mode, tab, owner, ...(dual === '1' && { dual: true }), ...(quality && { quality }) } };
@@ -101,7 +106,7 @@ export function cameraStreamPath(camera: CameraShortcut, stream: CameraStream, l
 }
 
 export function cameraStreamAllowed(camera: CameraShortcut, stream: CameraStream) {
-  return camera.power === 'allowed' && camera.freshness === 'current' && (stream.mode === 'go2rtc' ? camera.go2rtc :
+  return camera.power === 'allowed' && camera.freshness === 'current' && (stream.mode === 'go2rtc' ? camera.go2rtc && (!stream.owner || camera.go2rtcRecording) :
     camera.direct && (!stream.dual || camera.shared) && (!stream.quality || camera.qualities));
 }
 
@@ -120,3 +125,45 @@ export function cameraControlIntent(value: unknown) {
 
 export const cameraMovePath = (id: string, owner: string) => '/api/devices/' + id + '/step?view=' + owner;
 export const cameraQualityPath = (id: string) => '/api/devices/' + id + '/quality';
+
+export function cameraPowerIntent(value: unknown) {
+  if (!object(value) || typeof value.id !== 'string' || !cameraId.test(value.id) ||
+      typeof value.group !== 'string' || !value.group || value.group.length > 128 || /[\u0000-\u001f\u007f]/.test(value.group)) return invalid();
+  const { id, group } = value;
+  if (value.kind === 'read' && Object.keys(value).length === 3) return { id, group, kind: value.kind } as const;
+  if (value.kind === 'change' && Object.keys(value).length === 5 &&
+      typeof value.on === 'boolean' && typeof value.expected === 'boolean' && value.on !== value.expected) {
+    return { id, group, kind: value.kind, on: value.on, expected: value.expected } as const;
+  }
+  return invalid();
+}
+
+export function decodeCameraPower(value: unknown) {
+  if (!object(value) || typeof value.on !== 'boolean' || typeof value.verifiedAt !== 'string' ||
+      !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value.verifiedAt) || !Number.isFinite(Date.parse(value.verifiedAt))) return invalid();
+  return { on: value.on, verifiedAt: value.verifiedAt };
+}
+
+export const cameraPowerPath = (id: string) => '/api/devices/' + id + '/power';
+
+export function cameraTalkIntent(value: unknown) {
+  if (!object(value) || typeof value.id !== 'string' || !cameraId.test(value.id) ||
+      !isUuid(value.view) || !isUuid(value.lease) || typeof value.generation !== 'number' ||
+      !Number.isSafeInteger(value.generation) || value.generation < 1) return invalid();
+  const { id, view, lease, generation, action } = value;
+  if ((action === 'start' || action === 'stop') && Object.keys(value).length === 5) return { id, view, lease, generation, action };
+  const packets = value.packets;
+  if (action !== 'frames' || Object.keys(value).length !== 6 || !Array.isArray(packets) || !packets.length || packets.length > 12 ||
+      packets.some(packet => typeof packet !== 'string' || !packet.length || packet.length > 856 ||
+        !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(packet))) return invalid();
+  return { id, view, lease, generation, action, packets };
+}
+
+export function cameraRecordingIntent(value: unknown) {
+  if (!object(value) || typeof value.camera !== 'string' || !cameraId.test(value.camera) ||
+      !isUuid(value.id) || !isUuid(value.tab) || !isUuid(value.view) || !isUuid(value.generation) ||
+      !['start', 'stop', 'status', 'ticket'].some(action => value.action === action) ||
+      typeof value.audio !== 'boolean' || Object.keys(value).length !== 7) return invalid();
+  const { camera, action, id, tab, view, generation, audio } = value;
+  return { camera, action: action as 'start' | 'stop' | 'status' | 'ticket', id, tab, view, generation, audio };
+}

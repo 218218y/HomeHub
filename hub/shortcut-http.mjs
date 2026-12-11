@@ -1,9 +1,11 @@
 import { clientHeader, cookieNames, commandPlan, readPath, validTarget } from './frontend/native-shortcut-contract.mts';
 import { decodeDreameShortcut, decodeDreameShortcutReceipt, dreameCommandBody, dreameCsrf, dreameIdentity,
   dreameSessionPath, dreameShortcutActions, readDreameIntent } from './frontend/dreame-shortcut-contract.mts';
-import { cameraControlIntent, cameraInventoryPath, cameraMovePath, cameraQualityPath, cameraShortcutIdentity, cameraStreamAllowed,
-  cameraStreamOptions, cameraStreamPath, projectCameraShortcut } from './frontend/camera-shortcut-contract.mts';
+import { cameraControlIntent, cameraInventoryPath, cameraMovePath, cameraPowerIntent, cameraPowerPath, cameraQualityPath, cameraShortcutIdentity, cameraStreamAllowed,
+  cameraRecordingIntent, cameraStreamOptions, cameraStreamPath, cameraTalkIntent, decodeCameraPower, projectCameraShortcut } from './frontend/camera-shortcut-contract.mts';
 import { relayWebSocket } from './stream-relay.mjs';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 
 // Only fixed loopback endpoints. Never forward incoming headers, cookies,
 // redirects or arbitrary URLs. Credentials live only within one exchange.
@@ -24,13 +26,13 @@ async function boundedBody(response, limit) {
     return Buffer.concat(chunks);
   } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
 }
-async function incoming(req) {
-  if (req.headers['content-type'] !== 'application/json' || req.headers['transfer-encoding'] || !/^\d{1,4}$/.test(req.headers['content-length'] ?? '') || Number(req.headers['content-length']) > 1024) throw new Error('Invalid request');
+async function incoming(req, limit = 1024) {
+  if (req.headers['content-type'] !== 'application/json' || req.headers['transfer-encoding'] || !/^\d{1,5}$/.test(req.headers['content-length'] ?? '') || Number(req.headers['content-length']) > limit) throw new Error('Invalid request');
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 1024) throw new Error('Invalid request');
+    if (size > limit) throw new Error('Invalid request');
     chunks.push(chunk);
   }
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -75,6 +77,159 @@ async function cameraExchange(upstream, id, intent, signal) {
   const reply = await upstreamJson(response);
   if (reply?.sent !== true) throw new Error('Unverified Camera shortcut reply');
   return { status: 200, value: { sent: true } };
+}
+
+async function cameraPowerExchange(upstream, id, intent, signal) {
+  const camera = await readCameraShortcut(upstream, id, signal);
+  if (!camera?.powerControl || camera.freshness !== 'current' || camera.id !== intent.id || camera.group !== intent.group) {
+    return { status: 409, value: { error: 'shortcutUnavailable' } };
+  }
+  const change = intent.kind === 'change';
+  signal.throwIfAborted();
+  const response = await fetch(upstream + cameraPowerPath(camera.id), {
+    method: change ? 'POST' : 'GET', redirect: 'error', signal,
+    headers: { origin: upstream, 'sec-fetch-site': 'same-origin',
+      ...(change && { 'content-type': 'application/json', 'x-camera-action': 'power' }) },
+    body: change ? JSON.stringify({ on: intent.on, expected: intent.expected }) : undefined,
+  });
+  if (!response.ok) {
+    const error = (await upstreamJson(response).catch(() => null))?.error;
+    return { status: response.status, value: { error: ['cameraBusy', 'cameraInUse', 'powerUnverified', 'powerChanged'].includes(error) ? error : 'upstreamRejected' } };
+  }
+  return { status: 200, value: decodeCameraPower(await upstreamJson(response)) };
+}
+
+const talkTurns = new Map();
+async function cameraTalkExchange(upstream, layoutId, intent, signal) {
+  const { id, ...body } = intent;
+  const key = JSON.stringify([upstream, layoutId, id, body.view, body.lease, body.generation]);
+  const now = Date.now();
+  prune(talkTurns, now);
+  if (body.action === 'start') {
+    const camera = await readCameraShortcut(upstream, layoutId, signal);
+    if (camera?.id !== id || !camera.talk || camera.power !== 'allowed' || camera.freshness !== 'current') {
+      return { status: 409, value: { error: 'shortcutUnavailable' } };
+    }
+    if (talkTurns.size >= 32 || talkTurns.has(key)) return { status: 429, value: { error: 'cameraBusy' } };
+  } else {
+    const turn = talkTurns.get(key);
+    if (!turn || (turn.stopped && body.action !== 'stop')) return { status: 410, value: { error: 'sessionExpired' } };
+    if (turn.stopped) return { status: 200, value: { accepted: true } };
+  }
+
+  signal.throwIfAborted();
+  const turn = talkTurns.get(key) ?? { stopped: false, expires: now + 30_000 };
+  turn.expires = now + 30_000;
+  talkTurns.set(key, turn);
+  const response = await fetch(upstream + '/api/devices/' + id + '/talk', {
+    method: 'POST', redirect: 'error', signal,
+    headers: { origin: upstream, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'x-camera-action': 'talk' },
+    body: JSON.stringify(body),
+  });
+  const reply = await upstreamJson(response).catch(() => null);
+  if (!response.ok || reply?.accepted !== true) {
+    return { status: response.ok ? 502 : response.status, value: { error: response.status === 410 ? 'sessionExpired' : 'cameraUnavailable' } };
+  }
+  if (body.action === 'stop') turn.stopped = true;
+  return { status: 200, value: { accepted: true } };
+}
+
+const recordings = new Map();
+const downloads = new Map();
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const prune = (map, now) => { for (const [key, entry] of map) if (entry.expires <= now) map.delete(key); };
+async function cameraRecordingExchange(upstream, layoutId, intent, signal) {
+  const { camera: id, action, ...body } = intent;
+  const key = JSON.stringify([upstream, layoutId, id, body.id, body.view, body.tab, body.generation]);
+  const now = Date.now();
+  prune(recordings, now);
+  const existing = recordings.has(key);
+  if (action === 'start' && !existing) {
+    const camera = await readCameraShortcut(upstream, layoutId, signal);
+    if (camera?.id !== id || (!camera.liveRecording && !camera.go2rtcRecording) || camera.power !== 'allowed' || camera.freshness !== 'current') {
+      return { status: 409, value: { error: 'shortcutUnavailable' } };
+    }
+    if (recordings.size >= 128) return { status: 429, value: { error: 'recordingBusy' } };
+  } else if (!existing) return { status: 410, value: { error: 'recordingSourceChanged' } };
+  signal.throwIfAborted();
+  recordings.set(key, { expires: now + 15 * 60_000 });
+  const response = await fetch(upstream + '/api/live-recordings/' + id + '/' + action, {
+    method: 'POST', redirect: 'error', signal,
+    headers: { origin: upstream, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', 'x-camera-action': 'live-recording' },
+    body: JSON.stringify(body),
+  });
+  const reply = await upstreamJson(response);
+  if (!response.ok) return { status: response.status, value: { error: typeof reply?.error === 'string' ? reply.error : 'upstreamRejected' } };
+  if (action === 'ticket') {
+    prune(downloads, now);
+    if (typeof reply?.ticket !== 'string' || !uuid.test(reply.ticket) || downloads.size >= 128) throw new Error('Invalid Camera download ticket');
+    downloads.set(reply.ticket, { layoutId, upstream, expires: now + 15000 });
+  }
+  return { status: 200, value: reply };
+}
+
+async function cameraRecordingDownload(res, upstream, layoutId, ticket, json, signal) {
+  const grant = downloads.get(ticket);
+  if (!grant || grant.expires <= Date.now() || grant.upstream !== upstream || grant.layoutId !== layoutId) return json(res, 404, { error: 'notFound' });
+  downloads.delete(ticket);
+  const response = await fetch(upstream + '/api/live-recordings/download/' + ticket, { redirect: 'error', signal });
+  const type = response.headers.get('content-type');
+  const length = response.headers.get('content-length') ?? '';
+  const disposition = response.headers.get('content-disposition') ?? '';
+  if (!response.ok || !response.body || type !== 'video/mp4' || !/^\d{1,15}$/.test(length) ||
+      !/^attachment; filename="[A-Za-z0-9_.-]{1,120}"$/.test(disposition)) {
+    await response.body?.cancel();
+    return json(res, 503, { error: 'unavailable' });
+  }
+  res.writeHead(200, { 'Content-Type': type, 'Content-Length': length, 'Content-Disposition': disposition,
+    'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  await pipeline(Readable.fromWeb(response.body), res, { signal });
+}
+
+async function cameraArchive(res, upstream, layoutId, endpoint, params, json, signal) {
+  const expected = params.get('camera');
+  const view = params.get('view');
+  const session = endpoint === 'session';
+  const catalog = endpoint === 'catalog';
+  const allowed = session ? ['camera', 'view'] : catalog ? ['camera', 'view', 'date', 'refresh']
+    : ['camera', 'view', 'offset', 'speed', 'stream', 'receipt'];
+  if (!/^[a-f0-9]{24}$/.test(expected ?? '') || (view !== null && !uuid.test(view)) ||
+      [...params.keys()].some(key => params.getAll(key).length !== 1 || !allowed.includes(key)) ||
+      (session && !view) ||
+      (catalog && (!/^\d{4}-\d\d-\d\d$/.test(params.get('date') ?? '') || params.get('refresh') !== '1')) ||
+      (!session && !catalog && (params.get('stream') !== '1' || params.get('receipt') !== '1' ||
+        (params.has('offset') && !/^\d{1,10}$/.test(params.get('offset'))) ||
+        (params.has('speed') && !['4', '16'].includes(params.get('speed')))))) {
+    return json(res, 400, { error: 'invalidRequest' });
+  }
+  const camera = await readCameraShortcut(upstream, layoutId, AbortSignal.any([signal, AbortSignal.timeout(9000)]));
+  if (camera?.id !== expected || !camera.recordings || camera.power !== 'allowed' || camera.freshness !== 'current' ||
+      camera.direct !== Boolean(view)) return json(res, 409, { error: 'shortcutUnavailable' });
+  const query = new URLSearchParams(params);
+  query.delete('camera');
+  if (session) query.set('mode', 'archive');
+  const path = '/api/devices/' + camera.id + (session ? '/session' : catalog ? '/archive' : '/archive/' + endpoint);
+  const response = await fetch(upstream + path + '?' + query, { signal, redirect: 'error' });
+  if (!response.ok) {
+    const value = await upstreamJson(response).catch(() => null);
+    return json(res, response.status, { error: typeof value?.error === 'string' ? value.error : 'upstreamRejected' });
+  }
+  if (catalog) return json(res, 200, await upstreamJson(response));
+  const type = response.headers.get('content-type') ?? '';
+  if (!response.body || !(session ? type === 'text/plain' :
+    /^(?:application\/octet-stream|video\/mp4)(?:;[^\r\n]{1,120})?$/i.test(type))) {
+    await response.body?.cancel();
+    return json(res, 503, { error: 'unavailable' });
+  }
+  const headers = { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+  for (const name of ['x-camera-video-type', 'x-camera-start-offset', 'x-camera-media-speed', 'x-camera-rate-mode',
+    'x-camera-source-clock', 'x-camera-run-end', 'x-camera-next-window']) {
+    const value = response.headers.get(name);
+    if (value !== null) headers[name] = value;
+  }
+  res.writeHead(200, headers);
+  res.flushHeaders();
+  await pipeline(Readable.fromWeb(response.body), res, { signal });
 }
 
 const validPort = (port, origin) => Number.isInteger(port) && port >= 1024 && port <= 65535 && origin !== 'http://127.0.0.1:' + port;
@@ -144,21 +299,31 @@ async function dreameExchange(upstream, id, intent, receiptId, signal, mock) {
 }
 
 export async function handleShortcut(req, res, url, origin, ports, json, { mock = false } = {}) {
-  const match = /^\/api\/v1\/shortcuts\/([a-z]+)\/([A-Za-z0-9_:-]{1,96})(?:\/receipts\/([a-f0-9-]{36}))?$/.exec(url.pathname);
-  if (!match || url.search || !Object.hasOwn(ports, match[1])) return json(res, 404, { error: 'notFound' });
-  const [, app, id, receiptId] = match;
+  const match = /^\/api\/v1\/shortcuts\/([a-z]+)\/([A-Za-z0-9_:-]{1,96})(?:\/receipts\/([a-f0-9-]{36})|\/(power|talk|recording)|\/recording\/download\/([a-f0-9-]{36})|\/archive\/(session|catalog|\d{1,10}))?$/.exec(url.pathname);
+  if (!match || (url.search && !match[6]) || !Object.hasOwn(ports, match[1])) return json(res, 404, { error: 'notFound' });
+  const [, app, id, receiptId, cameraAction, ticket, archive] = match;
   const dreame = app === 'dreame';
   const camera = app === 'camera';
   if (!(camera ? cameraShortcutIdentity(id) : dreame ? dreameIdentity(id) : validTarget(app, id)) ||
-      (receiptId && (!dreame || !dreameIdentity(receiptId) || req.method !== 'GET'))) return json(res, 404, { error: 'notFound' });
-  if (req.headers.host !== new URL(origin).host || (req.headers.origin && req.headers.origin !== origin) || !['GET','POST'].includes(req.method) || req.headers['x-homehub-client'] !== 'shortcut' || (req.method === 'POST' && req.headers.origin !== origin) || ![undefined,'same-origin','none'].includes(req.headers['sec-fetch-site'])) return json(res, 403, { error: 'forbidden' });
+      (receiptId && (!dreame || !dreameIdentity(receiptId) || req.method !== 'GET')) ||
+      (cameraAction && (!camera || req.method !== 'POST')) ||
+      (ticket && (!camera || !uuid.test(ticket) || req.method !== 'GET')) ||
+      (archive && (!camera || req.method !== 'GET'))) return json(res, 404, { error: 'notFound' });
+  if (req.headers.host !== new URL(origin).host || (req.headers.origin && req.headers.origin !== origin) || !['GET','POST'].includes(req.method) ||
+      (!ticket && req.headers['x-homehub-client'] !== 'shortcut') || (req.method === 'POST' && req.headers.origin !== origin) ||
+      ![undefined,'same-origin','none'].includes(req.headers['sec-fetch-site'])) return json(res, 403, { error: 'forbidden' });
   const target = { app: match[1], id: match[2] };
   const port = ports[target.app];
   if (!validPort(port, origin)) return json(res, 503, { error: 'unavailable' });
   let plan, intent;
   try {
     if (camera) {
-      if (req.method === 'POST') intent = cameraControlIntent(await incoming(req));
+      if (req.method === 'POST') {
+        const payload = await incoming(req, cameraAction === 'talk' ? 11000 : 1024);
+        const parse = cameraAction === 'power' ? cameraPowerIntent : cameraAction === 'talk' ? cameraTalkIntent
+          : cameraAction === 'recording' ? cameraRecordingIntent : cameraControlIntent;
+        intent = parse(payload);
+      }
     } else if (dreame) {
       if (req.method === 'POST') intent = readDreameIntent(await incoming(req));
     } else plan = req.method === 'GET' ? { path: readPath(target), method: 'GET' } : commandPlan(target, await incoming(req));
@@ -171,8 +336,12 @@ export async function handleShortcut(req, res, url, origin, ports, json, { mock 
   res.once('close', close);
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(req.method === 'GET' ? 7000 : 40000)]);
   try {
+    if (ticket) return await cameraRecordingDownload(res, upstream, id, ticket, json, controller.signal);
+    if (archive) return await cameraArchive(res, upstream, id, archive, url.searchParams, json, controller.signal);
     if (camera) {
-      const { status, value } = await cameraExchange(upstream, id, intent, signal);
+      const exchange = cameraAction === 'power' ? cameraPowerExchange : cameraAction === 'talk' ? cameraTalkExchange
+        : cameraAction === 'recording' ? cameraRecordingExchange : cameraExchange;
+      const { status, value } = await exchange(upstream, id, intent, signal);
       signal.throwIfAborted();
       return json(res, status, value);
     }
@@ -198,6 +367,9 @@ export async function handleShortcut(req, res, url, origin, ports, json, { mock 
     const value = await upstreamJson(response);
     signal.throwIfAborted();
     return json(res, 200, value);
-  } catch { if (!res.destroyed) return json(res, 503, { error: 'unavailable' }); }
+  } catch {
+    if (res.headersSent) res.destroy();
+    else if (!res.destroyed) return json(res, 503, { error: 'unavailable' });
+  }
   finally { res.removeListener('close', close); }
 }

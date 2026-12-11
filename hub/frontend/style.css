@@ -327,6 +327,7 @@
   position:relative; width:100%; aspect-ratio:16/10; overflow:hidden; isolation:isolate;
   background:#171a20; border-radius:15px; border:1px solid var(--shortcut-border);
 }
+.camera-shortcut-picture { position:absolute; inset:0; min-width:0; min-height:0; }
 .camera-shortcut-stage .app-art { mask-image:none; }
 .camera-shortcut-stage .camera-scene { inset-inline-start:0; }
 .camera-shortcut-stage .camera-body { width:46%; max-height:46%; }
@@ -373,3 +374,34 @@ html.viewer-scroll-lock { overflow:hidden; }
 }
 .camera-shortcut-action { bottom:88px; }
 .camera-shortcut-status:empty, .camera-shortcut-action:empty { display:none; }
+.camera-shortcut-dialog { max-inline-size:min(90vw,420px); border:1px solid var(--edge); border-radius:16px; padding:18px; background:var(--surface); color:var(--text); }
+.camera-shortcut-dialog::backdrop { background:#101417b8; }
+.camera-shortcut-record-dot { width:9px; height:9px; border-radius:50%; background:#ff8e83; }
+.camera-shortcut-controls [aria-pressed="true"] .camera-shortcut-record-dot { box-shadow:0 0 0 3px #ff8e8355; }
+.camera-shortcut-record-audio, .camera-shortcut-media-note, .camera-shortcut-controls > .native-shortcut-notice {
+  margin:0; padding:4px 7px; border-radius:7px; color:#fff; background:#15191edb; font-size:12px;
+}
+.camera-shortcut-record-audio { display:inline-flex; align-items:center; gap:4px; }
+.camera-shortcut-media-note button { margin-inline-start:5px; }
+.camera-shortcut-stage[data-advanced="true"] { aspect-ratio:auto; }
+.camera-shortcut-stage[data-advanced="true"] .camera-shortcut-picture { position:relative; aspect-ratio:16/10; }
+.camera-shortcut-stage[data-advanced="true"] .camera-shortcut-controls {
+  position:relative; inset:auto; padding:8px; border-top:1px solid #ffffff35; background:#171a20; pointer-events:auto;
+}
+.camera-shortcut-stage[data-advanced="true"].viewer-fullscreen { display:grid; grid-template-rows:minmax(0,1fr) auto; }
+.camera-shortcut-stage[data-advanced="true"].viewer-fullscreen .camera-shortcut-picture { aspect-ratio:auto; }
+.camera-shortcut-stage[data-archive="true"] > .camera-shortcut-controls { display:none; }
+.camera-shortcut-stage[data-archive="true"] .camera-shortcut-picture > :is(.camera-shortcut-ptz,.camera-shortcut-play,.camera-shortcut-status,.camera-shortcut-action,.camera-shortcut-resolution) { visibility:hidden; }
+.camera-shortcut-stage[data-archive="true"] .camera-shortcut-fullscreen { z-index:3; }
+.camera-shortcut-archive { position:absolute; inset:0; z-index:2; display:grid; grid-template-rows:minmax(48px,1fr) auto; background:#101417; color:#fff; }
+.camera-shortcut-archive-screen { position:relative; min-height:0; display:grid; place-items:center; overflow:hidden; }
+.camera-shortcut-archive-screen video { width:100%; height:100%; min-height:0; object-fit:contain; }
+.camera-shortcut-archive-screen .archive-placeholder { display:grid; justify-items:center; font-size:13px; }
+.camera-shortcut-archive-screen .archive-placeholder svg { width:20px; height:20px; }
+.camera-shortcut-archive-panel { display:grid; gap:4px; max-height:min(45dvh,155px); overflow:auto; padding:6px 8px; background:#181e25; }
+.camera-shortcut-archive-panel :is(p,label) { margin:0; font-size:12px; }
+.camera-shortcut-archive-panel p:empty { display:none; }
+.camera-shortcut-archive-panel :is(button,select,input) { color:#fff; background:#202730; border:1px solid #ffffff52; border-radius:7px; }
+.camera-shortcut-archive-panel button { min-height:30px; padding:3px 7px; }
+.camera-shortcut-archive-panel label { display:flex; align-items:center; gap:4px; }
+.camera-shortcut-archive-panel .recording-speed-menu { position:fixed; padding:4px; border:1px solid #ffffff52; background:#181e25; }

@@ -44,6 +44,7 @@ function staticFile(c, path, sharedDirectory) {
   if (c.id === 'hub' && hubInstallAssets.includes(name)) return join(sharedDirectory, name);
   if (sharedAssets.includes(name)) return join(sharedDirectory, name);
   if (c.id === 'camera' && cameraPublicAssets.includes(name)) return join(cameraPublic, name);
+  if (c.id === 'hub' && name === 'talk-capture.js') return join(cameraPublic, name);
   if (c.id === 'hub' && ['style.css','manage.css','camera-browser-state.js'].includes(name)) return join(c.source, name);
   return null;
 }
@@ -177,7 +178,11 @@ export async function startComponent(c, selected, map = components, { sharedDire
     server:{ host:'127.0.0.1', port:c.port, strictPort:true, cors:false, open:false, proxy:sandbox?.proxy,
       watch:{ awaitWriteFinish:{ stabilityThreshold:120, pollInterval:30 } },
       fs:{ strict:true, allow:[c.source,sharedDirectory,...(c.id === 'camera' ? [cameraPublic] : []),
-        ...(c.id === 'hub' ? [join(root, 'hub/camera-inventory.js'), ...['camera-http.js', 'camera-inventory.js', 'fullscreen.js', 'live-quality-preference.js', 'live-session.js', 'mse-player.js', 'video-zoom.js'].map(file => join(cameraPublic, file))] : []),
+        ...(c.id === 'hub' ? [join(root, 'hub/camera-inventory.js'), ...[
+          'archive-contracts.js', 'archive-coverage.js', 'archive-media-lifecycle.js', 'archive-scan-buffer.js', 'archive-stream.js',
+          'archive-timeline-model.js', 'archive-window.js', 'camera-http.js', 'camera-inventory.js', 'fullscreen.js', 'layout-preference.js',
+          'live-talk.js', 'live-recording.js', 'live-quality-preference.js', 'live-session.js', 'mse-player.js', 'recording-player.js', 'video-zoom.js',
+        ].map(file => join(cameraPublic, file))] : []),
         join(root,'node_modules'),join(packageRoot,'node_modules'),join(root,'config/apps.json'), ...(c.id === 'dreame' ? [join(packageRoot,'packages')] : [])] } },
   });
   const resource = { async close() { events?.close(); await server.close(); } };

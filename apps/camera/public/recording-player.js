@@ -5,7 +5,6 @@ import { archiveBoundary } from './archive-coverage.js';
 import { needsArchiveRead, scanBufferDecision, archivePrefetchLead, archiveSeekOffset } from './archive-scan-buffer.js';
 import { mediaChunks } from './archive-stream.js';
 import { attachZoom } from './video-zoom.js';
-import { mount } from './runtime.js';
 import { savedCameraAudio } from './layout-preference.js';
 import { bindMediaRecording } from './live-recording.js';
 
@@ -75,7 +74,7 @@ function playbackSpeed(controls, change, signal) {
 }
 
 export function recordingPlayer({ screen, controls, status, onSeek, onPosition = () => {}, onEnded = () => false,
-  onStopped = () => {}, onFrame = () => {}, onReady = () => {}, onFailure = () => {}, onTogglePlayback, signal }) {
+  onStopped = () => {}, onFrame = () => {}, onReady = () => {}, onFailure = () => {}, onTogglePlayback = undefined, signal, iconBase = '', fetcher = fetch }) {
   const lifetime = new AbortController();
   const listen = (target, name, listener) => target.addEventListener(name, listener, { signal: lifetime.signal });
   const video = screen.querySelector('video');
@@ -147,7 +146,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     sound.setAttribute('aria-pressed', String(!video.muted));
     sound.title = sound.disabled ? 'צפייה מהירה ללא שמע' : autoplayMuted ? 'הדפדפן חסם שמע אוטומטי — לחצו להפעלה' : '';
     sound.setAttribute('aria-label', sound.title || (video.muted ? 'הפעל שמע' : 'השתק'));
-    sound.querySelector('use').setAttribute('href', mount + '/assets/icons.svg#' + (video.muted ? 'mute' : 'volume'));
+    sound.querySelector('use').setAttribute('href', iconBase + '/assets/icons.svg#' + (video.muted ? 'mute' : 'volume'));
   }
 
   function setPlaybackRate() {
@@ -190,7 +189,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
     const label = (playing ? 'השהה' : 'נגן') + (sharedPlaying === undefined ? '' : ' הכול');
     if (playPause.getAttribute('aria-label') === label) return;
     playPause.setAttribute('aria-label', label);
-    playPause.querySelector('use').setAttribute('href', mount + '/assets/icons.svg#' + (playing ? 'pause' : 'play'));
+    playPause.querySelector('use').setAttribute('href', iconBase + '/assets/icons.svg#' + (playing ? 'pause' : 'play'));
   }
 
   function update() {
@@ -412,7 +411,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
       const headers = initial && captureCamera && recording && video.requestVideoFrameCallback && Number(speed.value) === 1
         ? { 'X-Camera-Capture-Tab': archiveRecordingTab } : undefined;
       try {
-        return await checked(fetch(windowUrl, { signal, headers }));
+        return await checked(fetcher(windowUrl, { signal, headers }));
       } catch (error) {
         if (error.code !== 'sessionExpired' || !reopen || signal.aborted) throw error;
         status.textContent = 'מחדש את החיבור להקלטות…';
@@ -420,7 +419,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
         signal.throwIfAborted();
         url.searchParams.set('view', owner);
         windowUrl.searchParams.set('view', owner);
-        return checked(fetch(windowUrl, { signal, headers }));
+        return checked(fetcher(windowUrl, { signal, headers }));
       }
     }
 

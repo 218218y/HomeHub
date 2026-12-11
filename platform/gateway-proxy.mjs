@@ -128,6 +128,9 @@ export function forwardHttp(req, res, target, settings, session, fail) {
         res.writeHead(response.statusCode, headers).end(body);
       } else {
         res.writeHead(response.statusCode, headers);
+        // Archive sessions can acknowledge control ownership before sending
+        // any body bytes. Send that acknowledgement without waiting for media.
+        res.flushHeaders();
         await pipeline(response, res);
       }
     } catch { fail(502); }

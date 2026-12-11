@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import { createHash } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { commandPlan, commandVerified, decodeCard, readPath } from '../hub/frontend/native-shortcut-contract.mts';
 import { decodeDreameShortcut, decodeDreameShortcutReceipt, dreameSessionPath, dreameShortcutActions, readDreameIntent } from '../hub/frontend/dreame-shortcut-contract.mts';
@@ -67,13 +68,13 @@ const json = (res, code, value) => res.writeHead(code, { 'Content-Type': 'applic
 test('Camera shortcut uses canonical inventory, capability and power observations', () => {
   const id = 'a'.repeat(24), peer = 'b'.repeat(24), layoutId = 'device-' + 'c'.repeat(24), revision = 'd'.repeat(24);
   const row = { id, layoutId, name: 'Entrance_camera', membership: ['go2rtc', 'xiaomi'], go2rtcAvailable: true,
-    features: { direct: true, group: 'paired', sharedLive: true, move: true, talk: true, liveRecording: true, recordings: true, liveQuality: true } };
+    features: { direct: true, group: 'paired', sharedLive: true, move: true, talk: true, liveRecording: true, recordings: true, liveQuality: true, power: true } };
   const input = { cameras: [row], inventoryAvailable: true, go2rtcAvailable: true, revision };
   const ready = projectCameraShortcut(layoutId, input);
   assert.equal(ready.name, 'Entrance camera');
   assert.equal(ready.revision, revision);
   assert.equal(ready.group, 'paired');
-  assert.equal(ready.talk && ready.liveRecording && ready.recordings, true);
+  assert.equal(ready.talk && ready.liveRecording && ready.recordings && ready.powerControl, true);
   assert.deepEqual(decodeCameraShortcut(layoutId, { camera: JSON.parse(JSON.stringify(ready)) }), ready);
   assert.throws(() => projectCameraShortcut(layoutId, { ...input, cameras: [row, { ...row, id: peer }] }));
   assert.throws(() => projectCameraShortcut(layoutId, { ...input, cameras: [row, { id: peer, name: 'Peer', features: { move: 'true' } }] }));
@@ -181,6 +182,111 @@ test('Camera shortcut resolves the selected layout and fences playback and movem
     { path: `/api/devices/${selected}/step?view=${owner}`, body: { direction: 'up' }, action: 'step' },
     { path: `/api/devices/${selected}/quality`, body: { view: owner, tab, quality: 'high' }, action: 'quality' },
   ]);
+});
+
+test('Camera shortcut relays scoped power, talk, recording tickets and archive streaming', { timeout: 15000 }, async t => {
+  const id = 'a'.repeat(24), layout = 'device-' + 'b'.repeat(24);
+  const view = randomUUID(), tab = randomUUID(), lease = randomUUID(), generation = randomUUID(), ticket = randomUUID();
+  const group = 'fixture-group', verifiedAt = new Date().toISOString();
+  const calls = [];
+  let on = true, powerReplyLost = false, boundId = id, stale = false;
+  const port = await listen(t, async (req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === '/api/cameras') return json(res, 200, {
+      inventoryAvailable: !stale, go2rtcAvailable: false,
+      cameras: [{ id: boundId, name: 'Fixture', layoutId: layout, features: { group, direct: true, power: true, talk: true, recordings: true, liveRecording: true } }],
+    });
+    const parts = [];
+    for await (const part of req) parts.push(part);
+    const body = parts.length ? JSON.parse(Buffer.concat(parts)) : null;
+    calls.push({ path: url.pathname, body, action: req.headers['x-camera-action'] });
+    if (url.pathname.endsWith('/power')) {
+      if (req.method === 'POST') {
+        assert.equal(body.expected, on);
+        on = body.on;
+        if (powerReplyLost) return res.destroy();
+      }
+      return json(res, 200, { on, verifiedAt });
+    }
+    if (url.pathname.endsWith('/talk')) return json(res, 200, { accepted: true });
+    if (url.pathname.endsWith('/ticket')) return json(res, 200, { ticket });
+    if (url.pathname.endsWith('/download/' + ticket)) {
+      return res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': 3, 'Content-Disposition': 'attachment; filename="fixture.mp4"' }).end('mp4');
+    }
+    if (url.pathname.includes('/live-recordings/')) return json(res, 200, { id: body.id, state: 'recording' });
+    if (url.pathname.endsWith('/session')) {
+      assert.deepEqual([...url.searchParams], [['view', view], ['mode', 'archive']]);
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.flushHeaders();
+      return;
+    }
+    if (url.pathname.endsWith('/archive')) {
+      assert.equal(url.searchParams.get('camera'), null);
+      return json(res, 200, { date: url.searchParams.get('date'), days: [], clips: [] });
+    }
+    assert.equal(url.pathname, '/api/devices/' + id + '/archive/1760000000');
+    return res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'X-Camera-Video-Type': 'video/mp4', 'X-Camera-Start-Offset': '4' }).end('window');
+  });
+  let origin;
+  const relay = await listen(t, (req, res) => handleShortcut(req, res, new URL(req.url, origin), origin, { camera: port }, json));
+  origin = 'http://127.0.0.1:' + relay;
+  const endpoint = origin + '/api/v1/shortcuts/camera/' + layout;
+  const header = { 'X-HomeHub-Client': 'shortcut' };
+  const post = (path, value, source = origin) => fetch(endpoint + path, {
+    method: 'POST', headers: { ...header, Origin: source, 'Content-Type': 'application/json' }, body: JSON.stringify(value),
+  });
+  const power = { id, group, kind: 'read' };
+  const change = { ...power, kind: 'change', on: false, expected: true };
+  assert.equal((await post('/power', power, 'https://other.invalid')).status, 403);
+  assert.equal((await post('/power', { ...change, group: 'other' })).status, 409);
+  stale = true;
+  assert.equal((await post('/power', change)).status, 409);
+  stale = false;
+  assert.deepEqual(await (await post('/power', power)).json(), { on: true, verifiedAt });
+  powerReplyLost = true;
+  assert.equal((await post('/power', change)).status, 503);
+  assert.deepEqual(await (await post('/power', power)).json(), { on: false, verifiedAt });
+  assert.equal(calls.filter(call => call.action === 'power').length, 1);
+  on = true;
+  const talk = { id, action: 'start', view, lease, generation: 1 };
+  assert.equal((await post('/talk', { ...talk, action: 'frames', packets: ['+AE='] })).status, 410);
+  assert.equal((await post('/talk', { ...talk, probe: true })).status, 400);
+  assert.equal((await post('/talk', talk)).status, 200);
+  assert.equal((await post('/talk', { ...talk, action: 'frames', packets: ['+AE='] })).status, 200);
+  boundId = 'c'.repeat(24);
+  assert.equal((await post('/talk', { ...talk, action: 'stop' })).status, 200);
+  assert.equal((await post('/talk', { ...talk, action: 'stop' })).status, 200);
+  assert.equal(calls.filter(call => call.body?.action === 'stop').length, 1);
+  assert.equal((await post('/talk', { ...talk, action: 'frames', packets: ['+AE='] })).status, 410);
+
+  const record = { camera: id, id: randomUUID(), view, tab, generation, audio: true, action: 'start' };
+  assert.equal((await post('/recording', record)).status, 409);
+  boundId = id;
+  assert.equal((await post('/recording', record)).status, 200);
+  assert.equal((await post('/recording', { ...record, action: 'ticket', view: randomUUID() })).status, 410);
+  assert.equal((await post('/recording', { ...record, action: 'ticket' })).status, 200);
+  const download = endpoint + '/recording/download/' + ticket;
+  assert.equal((await fetch(download, { headers: { Origin: 'https://other.invalid' } })).status, 403);
+  assert.equal(await (await fetch(download)).text(), 'mp4');
+  assert.equal((await fetch(download)).status, 404);
+
+  const archive = endpoint + '/archive/';
+  const params = '?camera=' + id + '&view=' + view;
+  assert.equal((await fetch(archive + 'session' + params)).status, 403);
+  const abort = new AbortController();
+  const ready = await fetch(archive + 'session' + params, { headers: header, signal: abort.signal });
+  assert.equal(ready.status, 200);
+  abort.abort();
+  assert.equal((await fetch(archive + 'catalog' + params + '&date=2026-11-24&refresh=1', { headers: header })).status, 200);
+  const stream = archive + '1760000000' + params + '&stream=1&receipt=1&offset=4';
+  assert.equal((await fetch(stream + '&download=1', { headers: header })).status, 400);
+  const file = await fetch(stream, { headers: header });
+  assert.equal(file.headers.get('x-camera-start-offset'), '4');
+  assert.equal(await file.text(), 'window');
+  const readonly = { apps: ['camera'], role: 'view' };
+  for (const action of ['power', 'talk']) assert.equal(appPolicy('/apps/camera/api/devices/' + id + '/' + action, 'POST', readonly), null);
+  assert.equal(appPolicy('/apps/camera/api/live-recordings/' + id + '/start', 'POST', readonly), null);
+  assert.ok(appPolicy('/apps/camera/api/devices/' + id + '/archive/1760000000', 'GET', readonly));
 });
 
 const dreameId = dreameShortcutFixtureId;
