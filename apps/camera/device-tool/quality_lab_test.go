@@ -13,10 +13,10 @@ import (
 func TestQualityWindowCompletion(t *testing.T) {
 	inspect := func(*stream.Frame) (string, declaredSize) { return "H265", declaredSize{2304, 1296} }
 	for _, tc := range []struct {
-		name, result string
-		end          error
+		name, result, readIssue string
+		end                     error
 	}{
-		{"complete", "sampled", nil}, {"early EOF", "reader-ended", io.EOF}, {"parent cancellation", "cancelled", context.Canceled},
+		{"complete", "sampled", "", nil}, {"early EOF", "reader-ended", "liveReadEOF", io.EOF}, {"parent cancellation", "cancelled", "", context.Canceled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
@@ -44,7 +44,7 @@ func TestQualityWindowCompletion(t *testing.T) {
 			}
 			var report qualityLabReport
 			err := sampleQuality(ctx, read, inspect, time.Now(), qualityLabOptions{WindowMS: 30}, &report)
-			if !errors.Is(err, tc.end) || report.Result != tc.result || report.VideoFrames != 2 || report.AudioFrames != 0 || report.Keyframes != 1 || report.HEVC.VCL != 2 || report.QuietTailMS == nil {
+			if !errors.Is(err, tc.end) || report.Result != tc.result || report.ReadIssue != tc.readIssue || report.VideoFrames != 2 || report.AudioFrames != 0 || report.Keyframes != 1 || report.HEVC.VCL != 2 || report.QuietTailMS == nil {
 				t.Fatalf("report %+v, error %v", report, err)
 			}
 			if tc.end == nil && report.MeasuredMS < 30 {

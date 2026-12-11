@@ -104,7 +104,7 @@ func inventoryEntries(setup configprofile.Config, vault xiaomiVault) map[string]
 	result := make(map[string]inventoryEntry)
 	for name, camera := range setup.Inventory() {
 		entry := cameraCapabilities(camera)
-		if camera.Model == dualLabModel {
+		if camera.Model == dualLabModel && !dualTalkTrial(camera.Model, camera.DID) {
 			req := request{DID: camera.DID, Model: camera.Model, Host: camera.Host, Lens: camera.Lens}
 			if profile, ok := profileInSources(setup, setup.Streams[name], req); ok {
 				entry.SharedPeer = configuredDualPair(setup, req, profile)
@@ -124,7 +124,7 @@ func inventoryEntries(setup configprofile.Config, vault xiaomiVault) map[string]
 			entry.Unprojected = !exists
 			entry.XiaomiRecord = xiaomiRecord(account.User, account.Region, name, channel.Camera)
 			entry.XiaomiAccount = account.id()
-			if channel.Model == dualLabModel {
+			if channel.Model == dualLabModel && !dualTalkTrial(channel.Model, channel.DID) {
 				for _, peer := range account.Channels {
 					if peer.DID == channel.DID && peer.Model == channel.Model && peer.Host == channel.Host &&
 						peer.Lens == otherDualLens(channel.Lens) {
@@ -142,7 +142,7 @@ func inventoryEntries(setup configprofile.Config, vault xiaomiVault) map[string]
 func cameraCapabilities(camera configprofile.Camera) inventoryEntry {
 	return inventoryEntry{Camera: camera, Direct: supportsNativeMedia(camera.Model, camera.Lens),
 		Recordings: supportsRecordings(camera.Model, camera.Lens), Move: supportsMove(camera.Model, camera.Lens),
-		Talk: supportsTalk(camera.Model, camera.Lens), Power: supportsPower(camera.Model, camera.Lens)}
+		Talk: supportsTalk(camera.Model, camera.Lens, camera.DID), Power: supportsPower(camera.Model, camera.Lens)}
 }
 
 func stop(code string) {
@@ -374,7 +374,7 @@ func main() {
 	case "locate":
 	case "sharedLive":
 		if !req.Managed ||
-			req.Model != dualLabModel || (req.Lens != "0" && req.Lens != "1") || req.Review || req.Single {
+			req.Model != dualLabModel || (req.Lens != "0" && req.Lens != "1") || req.Review || req.Single || dualTalkTrial(req.Model, req.DID) {
 			stop("unsupported")
 		}
 	case "step":
@@ -383,7 +383,7 @@ func main() {
 		}
 	case "session":
 		if !supportsNativeMedia(req.Model, req.Lens) || (req.Review && !supportsRecordings(req.Model, req.Lens)) ||
-			(req.Talk && (!req.Managed || req.Review || req.Single || !supportsTalk(req.Model, req.Lens))) {
+			(req.Talk && (!req.Managed || req.Review || req.Single || !supportsTalk(req.Model, req.Lens, req.DID))) {
 			stop("unsupported")
 		}
 	default:
@@ -536,6 +536,9 @@ func main() {
 	if req.Operation == "session" || req.Operation == "sharedLive" {
 		p.Quality, p.Audio = "hd", true
 	}
+	if req.Talk && dualTalkTrial(req.Model, req.DID) {
+		p.Transport = "" // Compare CS2 negotiation on the exclusive live talk session.
+	}
 	if req.Model == "chuangmi.camera.046c04" {
 		// CS2 transport negotiation works on this C200 in both live and archive modes.
 		p.Transport = ""
@@ -618,7 +621,7 @@ func main() {
 		return
 	}
 	var session *stream.Session
-	if req.Operation == "session" && req.Model == "mxiang.camera.c500os" {
+	if req.Operation == "session" && req.Model == dualLabModel && !req.Talk {
 		// The native viewer restarts the selected dual-lens channel on the same
 		// physical connection after playback-stop.
 		session, err = openStream(func(cfg stream.Config) (*stream.Session, error) {

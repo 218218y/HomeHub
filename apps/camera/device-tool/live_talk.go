@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"time"
 
 	"github.com/AlexxIT/go2rtc/pkg/opus"
@@ -15,13 +16,19 @@ const (
 	talkPrebuffer  = 7 * talkFrameTime
 )
 
-func supportsTalk(model, lens string) bool {
+func dualTalkTrial(model, did string) bool {
+	return model == dualLabModel && did != "" && os.Getenv("CAMERA_DUAL_TALK_TRIAL_DID") == did
+}
+
+func supportsTalk(model, lens, did string) bool {
 	if cameraMediaChannel(lens) != "" {
 		return false
 	}
 	switch model {
-	case "mxiang.camera.moc006", "chuangmi.camera.046c04", "isa.camera.hlc9a":
+	case "mxiang.camera.moc006", "chuangmi.camera.046c04", "isa.camera.hlc9a", "mxiang.camera.c301", "chuangmi.camera.061a03":
 		return true
+	case dualLabModel:
+		return lens == "0" && dualTalkTrial(model, did)
 	default:
 		return false
 	}

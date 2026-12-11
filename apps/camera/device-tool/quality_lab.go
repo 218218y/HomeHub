@@ -9,6 +9,7 @@ import (
 	"github.com/AlexxIT/go2rtc/pkg/h264"
 	"github.com/AlexxIT/go2rtc/pkg/h264/annexb"
 	"github.com/AlexxIT/go2rtc/pkg/h265"
+	"github.com/spec8472/xiaomi-viewer/bridge/internal/miss/cs2"
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/stream"
 )
 
@@ -52,6 +53,7 @@ type declaredSize struct {
 }
 
 type qualityLabReport struct {
+	ReadIssue          string             `json:"readIssue,omitempty"`
 	RawHEVC            *qualityRawCapture `json:"rawHEVC,omitempty"`
 	ReportVersion      int                `json:"reportVersion"`
 	RequestedWindowMS  int                `json:"requestedWindowMs"`
@@ -122,6 +124,7 @@ func sampleQuality(ctx context.Context, read func(context.Context) (*stream.Fram
 			err = nil
 		} else if err != nil {
 			report.Result = "reader-ended"
+			report.ReadIssue = liveReadIssue(err, cs2.ErrPeerClosed)
 		} else if frame == nil {
 			report.Result = "reader-ended"
 			err = errors.New("quality reader returned no frame")

@@ -11,14 +11,32 @@ import (
 )
 
 func TestSpeakerInventoryMatchesQualifiedModels(t *testing.T) {
-	for _, model := range []string{"mxiang.camera.moc006", "chuangmi.camera.046c04", "isa.camera.hlc9a"} {
-		if !cameraCapabilities(configprofile.Camera{Model: model, Lens: "0"}).Talk || supportsTalk(model, "1") {
+	t.Setenv("CAMERA_DUAL_TALK_TRIAL_DID", "")
+	for _, model := range []string{"mxiang.camera.moc006", "chuangmi.camera.046c04", "isa.camera.hlc9a", "mxiang.camera.c301", "chuangmi.camera.061a03"} {
+		if !cameraCapabilities(configprofile.Camera{Model: model, Lens: "0"}).Talk || supportsTalk(model, "1", "101") {
 			t.Fatalf("%s did not expose exactly its supported speaker channel", model)
 		}
 	}
-	for _, model := range []string{"mxiang.camera.c500os", "isa.camera.hlc7", "chuangmi.camera.061a03"} {
-		if cameraCapabilities(configprofile.Camera{Model: model, Lens: "0"}).Talk {
+	for _, model := range []string{"mxiang.camera.c500os", "isa.camera.hlc7"} {
+		if cameraCapabilities(configprofile.Camera{Model: model, Lens: "0", DID: "101"}).Talk {
 			t.Fatalf("%s was not qualified for talk", model)
+		}
+	}
+}
+
+func TestDualTalkTrialIsExclusiveToTheSelectedPrimaryLens(t *testing.T) {
+	t.Setenv("CAMERA_DUAL_TALK_TRIAL_DID", "101")
+	for _, tc := range []struct {
+		model, lens, did string
+		want             bool
+	}{
+		{dualLabModel, "0", "101", true},
+		{dualLabModel, "1", "101", false},
+		{dualLabModel, "0", "102", false},
+		{"isa.camera.hlc7", "0", "101", false},
+	} {
+		if got := supportsTalk(tc.model, tc.lens, tc.did); got != tc.want {
+			t.Errorf("talk for %s lens %s device %s = %t, want %t", tc.model, tc.lens, tc.did, got, tc.want)
 		}
 	}
 }
