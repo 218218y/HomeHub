@@ -7,6 +7,7 @@ import { promisify } from 'node:util';
 import test from 'node:test';
 import { signWebUiPreview, verifyWebUiPreview } from '../scripts/web-ui-preview.mjs';
 import { openWebUiPreviewCache } from '../scripts/web-ui-preview-cache.mjs';
+import { startWebUiPreviewOrigin } from '../scripts/web-ui-preview-origin.mjs';
 import { testWorkspace } from './workspace.mjs';
 
 test('the compiled dashboard is an independently verifiable preview release', { timeout: 45000 }, async t => {
@@ -59,6 +60,11 @@ test('the preview cache activates verified UI, survives interrupted staging and 
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const bundle = join(workspace, 'compiled');
   await promisify(execFile)(process.execPath, ['hub/build-gateway.mjs', bundle], { windowsHide: true });
+  const factory = join(workspace, 'factory');
+  await mkdir(factory);
+  for (const name of ['gateway-base.css', 'gateway-home.js', 'gateway-icons.svg', 'gateway-presentation.css', 'gateway-style.css']) {
+    await writeFile(join(factory, name), await readFile(join(bundle, name)));
+  }
   async function publish(sequence, min = 1) {
     const folder = join(workspace, 'published-' + sequence);
     await mkdir(folder);
@@ -78,7 +84,20 @@ test('the preview cache activates verified UI, survives interrupted staging and 
   const policy = { trustedKey: publicKey, connectorApi: 1, minimumSequence: 1 };
   const cache = await openWebUiPreviewCache(root, policy);
   assert.equal(await cache.snapshot(), null);
+  const preview = await startWebUiPreviewOrigin({ cache, factory });
+  t.after(() => preview.close());
+  async function openedPage() {
+    const page = await fetch(preview.origin + '/');
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get('content-security-policy'), /default-src 'none'.*frame-ancestors 'none'/);
+    assert.match(await page.text(), /src="\.\/preview\.js"/);
+    return page.url;
+  }
+  const factoryPage = await openedPage();
+  assert.doesNotMatch(await (await fetch(new URL('gateway-style.css', factoryPage))).text(), /CSS release/);
   const first = await cache.activate(original);
+  const firstPage = await openedPage();
+  assert.match(firstPage, new RegExp('/' + first + '/$'));
   const runningTab = await cache.snapshot();
   const otherHandle = await openWebUiPreviewCache(root, policy);
   const [second, same] = await Promise.all([cache.activate(update), otherHandle.activate(update)]);
@@ -87,6 +106,15 @@ test('the preview cache activates verified UI, survives interrupted staging and 
   assert.match(runningTab.files.get('gateway-style.css').toString(), /CSS release 1/);
   assert.doesNotMatch(runningTab.files.get('gateway-style.css').toString(), /CSS release 2/);
   assert.match((await cache.snapshot()).files.get('gateway-style.css').toString(), /CSS release 2/);
+  const secondPage = await openedPage();
+  assert.match(secondPage, new RegExp('/' + second + '/$'));
+  assert.match(await (await fetch(new URL('gateway-style.css', firstPage))).text(), /CSS release 1/);
+  assert.match(await (await fetch(new URL('gateway-style.css', secondPage))).text(), /CSS release 2/);
+  assert.match(await (await fetch(new URL('preview.js', secondPage))).text(), /from '\.\/gateway-home\.js'/);
+  for (const path of ['/api/v1/status', '/apps/camera/stream', '/ui/' + second + '/web-ui.sig']) {
+    assert.equal((await fetch(preview.origin + path)).status, 404);
+  }
+  assert.equal((await fetch(preview.origin + '/', { method: 'POST' })).status, 405);
   await assert.rejects(otherHandle.activate(incompatible), /Incompatible/);
   await assert.rejects(otherHandle.activate(tampered), /integrity|size/);
   assert.equal((await cache.snapshot()).id, second);
@@ -103,6 +131,8 @@ test('the preview cache activates verified UI, survives interrupted staging and 
   assert.equal((await restarted.snapshot()).id, first);
   assert.equal(await restarted.rollback(), first);
   assert.equal((await restarted.snapshot()).id, first);
+  assert.equal(await openedPage(), firstPage);
+  assert.match(await (await fetch(new URL('gateway-style.css', secondPage))).text(), /CSS release 2/);
   await assert.rejects(restarted.activate(join(workspace, 'update-offline')), /replay/);
   assert.equal(await (await openWebUiPreviewCache(root, { ...policy, connectorApi: 3 })).snapshot(), null);
   assert.equal(await (await openWebUiPreviewCache(root, { ...policy, trustedKey: generateKeyPairSync('ed25519').publicKey })).snapshot(), null);

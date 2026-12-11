@@ -5,6 +5,9 @@ import { createMsePlayer } from '../../apps/camera/public/mse-player.js';
 import { startLiveSession } from '../../apps/camera/public/live-session.js';
 import { attachZoom } from '../../apps/camera/public/video-zoom.js';
 import { bindFullscreen } from '../../apps/camera/public/fullscreen.js';
+import { bindPlaybackActivity, playbackControlsDelay } from '../../apps/camera/public/playback-controls.js';
+import { LiveQualityControls } from '../../apps/camera/web/live-quality.tsx';
+import { layoutKey, parseLayout, savedDualView, savedLiveEngine } from '../../apps/camera/public/layout-preference.js';
 import { createLiveQualityPreference, liveQualityKey } from '../../apps/camera/public/live-quality-preference.js';
 import { boundedJson } from '../../shared/ui/react/bounded-json.mts';
 import { usePolling } from '../../shared/ui/react/usePolling.ts';
@@ -16,8 +19,8 @@ import { cameraInventoryPath, cameraMovePath, cameraQualityPath, cameraStreamAll
 
 export const cameraMediaSource = () => (window as Window & { ManagedMediaSource?: typeof MediaSource }).ManagedMediaSource ?? window.MediaSource;
 
-const moves: readonly [CameraDirection, string, string][] = [
-  ['left', '←', 'הזזה שמאלה'], ['up', '↑', 'הזזה למעלה'], ['down', '↓', 'הזזה למטה'], ['right', '→', 'הזזה ימינה'],
+const moves: readonly [CameraDirection, string][] = [
+  ['left', 'הזזה שמאלה'], ['up', 'הזזה למעלה'], ['down', 'הזזה למטה'], ['right', 'הזזה ימינה'],
 ];
 const arrow: Partial<Record<string, CameraDirection>> = { ArrowLeft: 'left', ArrowUp: 'up', ArrowDown: 'down', ArrowRight: 'right' };
 const fault = 'השידור הופסק. אפשר לנסות להתחבר שוב.';
@@ -27,6 +30,11 @@ type Quality = 'auto' | 'low' | 'high';
 const asQuality = (value: unknown): Quality => value === 'low' || value === 'high' ? value : 'auto';
 type Control = { kind: 'step'; direction: CameraDirection } | { kind: 'quality'; quality: Exclude<Quality, 'auto'> };
 type Player = ReturnType<typeof createMsePlayer>;
+
+function readLayout(gateway: boolean) {
+  try { return gateway ? parseLayout(localStorage.getItem(layoutKey)) : null; }
+  catch { return null; }
+}
 
 async function request(path: string, signal: AbortSignal, body?: object, action?: Control['kind']) {
   const response = await fetch(path, {
@@ -58,13 +66,15 @@ export function CameraShortcutView({ id, gateway, control, groups, fallback }: {
   const [tab] = useState(() => crypto.randomUUID());
   const [visible, setVisible] = useState(false);
   const [attempt, setAttempt] = useState<Attempt>();
-  const [mode, setMode] = useState<CameraStream['mode']>();
+  const [layout, setLayout] = useState(() => readLayout(gateway));
   const [preference] = useState(() => {
     try { return createLiveQualityPreference(localStorage); }
     catch { return createLiveQualityPreference(undefined); }
   });
   const [quality, setQuality] = useState<Quality>(() => asQuality(preference.valueFor(id)));
   const [actionStatus, setActionStatus] = useState('');
+  const [qualityFailed, setQualityFailed] = useState(false);
+  const [requestedQuality, setRequestedQuality] = useState<'low' | 'high'>();
   const [playing, setPlaying] = useState(false);
   const [sound, setSound] = useState(false);
   const [blocked, setBlocked] = useState(false);
@@ -79,10 +89,26 @@ export function CameraShortcutView({ id, gateway, control, groups, fallback }: {
   useEffect(() => {
     const host = stage.current, button = fullscreen.current;
     if (!host || !button) return;
+    const lifetime = new AbortController();
     const controls = bindFullscreen(host, button, setExpanded);
+    bindPlaybackActivity(host, { signal: lifetime.signal });
     viewer.current = controls;
-    return () => { viewer.current = undefined; void controls.close(false); };
+    return () => { lifetime.abort(); viewer.current = undefined; void controls.close(false); };
   }, []);
+
+  useEffect(() => {
+    if (!gateway) return;
+    const sync = (event: StorageEvent) => {
+      if (event.storageArea === localStorage && (event.key === layoutKey || event.key === null)) setLayout(readLayout(gateway));
+    };
+    const refreshLayout = () => setLayout(readLayout(gateway));
+    window.addEventListener('storage', sync);
+    window.addEventListener('pageshow', refreshLayout);
+    return () => {
+      window.removeEventListener('storage', sync);
+      window.removeEventListener('pageshow', refreshLayout);
+    };
+  }, [gateway]);
 
   useEffect(() => {
     const sync = (event: StorageEvent) => {
@@ -158,7 +184,9 @@ export function CameraShortcutView({ id, gateway, control, groups, fallback }: {
   }, refreshed => {
     if (refreshed === group) setRefresh(value => value + 1);
   }), [groups, group]);
-  const selected = mode ?? (camera?.direct ? 'xiaomi' : 'go2rtc');
+  const preferred = savedLiveEngine(layout);
+  const nextEngine = preferred === 'go2rtc' && camera?.go2rtc ? 'go2rtc' : camera?.direct ? 'xiaomi' : 'go2rtc';
+  const selected = attempt?.stream.mode ?? nextEngine;
   const current = observation.freshness === 'current' && camera?.freshness === 'current';
   const ready = !!camera && camera.freshness === 'current' && camera.power === 'allowed' &&
     (selected === 'xiaomi' ? camera.direct : camera.go2rtc);
@@ -180,6 +208,12 @@ export function CameraShortcutView({ id, gateway, control, groups, fallback }: {
   }, [current, control, camera?.move, camera?.qualities]);
 
   useEffect(() => {
+    if (!actionStatus || busy) return;
+    const dismiss = setTimeout(() => setActionStatus(''), playbackControlsDelay * 2);
+    return () => clearTimeout(dismiss);
+  }, [actionStatus, busy]);
+
+  useEffect(() => {
     if (archive.current && (!visible || !current || !camera?.recordings || camera.power !== 'allowed' ||
         camera.id !== archive.current.id || group !== archive.current.group || lastRole.current !== control)) closeArchive(false);
   }, [camera, control, current, group, visible]);
@@ -189,6 +223,8 @@ export function CameraShortcutView({ id, gateway, control, groups, fallback }: {
     setBlocked(false);
     setSound(false);
     setBusy(false);
+    setQualityFailed(false);
+    setRequestedQuality(attempt?.stream.quality);
     setResolution('');
     if (!attempt || !active || !layer.current || !stage.current) return;
     const Source = cameraMediaSource();
@@ -270,7 +306,7 @@ export function CameraShortcutView({ id, gateway, control, groups, fallback }: {
   function startPlayback() {
     if (!visible || !current || !camera || !ready || groups.blocked(group)) return;
     const stream: CameraStream = selected === 'xiaomi' ? {
-      mode: selected, tab, owner: crypto.randomUUID(), ...(camera.shared && { dual: true }),
+      mode: selected, tab, owner: crypto.randomUUID(), ...(camera.shared && savedDualView(layout) && { dual: true }),
       ...(camera.qualities && { quality: preferredProfile(quality) }),
     } : { mode: selected, tab, ...(control && camera.go2rtcRecording && { owner: crypto.randomUUID() }) };
     const url = gateway ? mount + cameraStreamPath(camera, stream) : cameraStreamPath(camera, stream, local + '/stream');
@@ -329,18 +365,24 @@ export function CameraShortcutView({ id, gateway, control, groups, fallback }: {
     const signal = AbortSignal.any([activePlayer.signal, operation.abort.signal, AbortSignal.timeout(14000)]);
     pending.current = operation;
     setBusy(true);
-    setActionStatus('שולח פקודה…');
+    setActionStatus(action.kind === 'step' ? 'שולח פקודת תנועה…' : '');
+    if (action.kind === 'quality') setQualityFailed(false);
     try {
       const path = action.kind === 'step' ? cameraMovePath(camera.id, owner) : cameraQualityPath(camera.id);
       const body = action.kind === 'step' ? { direction: action.direction } : { view: owner, tab, quality: action.quality };
       const localBody = { ...action, id: attempt.id, owner, ...(action.kind === 'quality' && { tab }) };
       const result = await request(gateway ? mount + path : local, signal, gateway ? body : localBody, action.kind);
       if (!result || typeof result !== 'object' || !('sent' in result) || result.sent !== true) throw new Error('Unverified Camera command');
-      if (session.current === activePlayer) setActionStatus(action.kind === 'step'
-        ? 'פקודת התנועה נשלחה. התנועה טרם אומתה.' : 'שינוי האיכות נשלח. הרזולוציה מוצגת לפי הווידאו שהתקבל.');
+      if (!signal.aborted && session.current === activePlayer) {
+        setActionStatus('');
+        if (action.kind === 'quality') setRequestedQuality(action.quality);
+      }
       return session.current === activePlayer;
     } catch {
-      if (session.current === activePlayer) setActionStatus(action.kind === 'step' ? 'תוצאת פקודת התנועה אינה ידועה.' : 'שינוי איכות הווידאו לא אומת.');
+      if (!operation.abort.signal.aborted && session.current === activePlayer) {
+        if (action.kind === 'step') setActionStatus('תוצאת פקודת התנועה אינה ידועה.');
+        else setQualityFailed(true);
+      } else if (session.current === activePlayer) setActionStatus('');
       return false;
     } finally {
       if (pending.current === operation) { pending.current = undefined; setBusy(false); }
@@ -362,12 +404,11 @@ export function CameraShortcutView({ id, gateway, control, groups, fallback }: {
   const source = active && playing && attempt?.stream.owner && session.current
     ? { player: session.current.player, owner: attempt.stream.owner, direct: attempt.stream.mode === 'xiaomi' }
     : undefined;
-  const advanced = !!(camera?.recordings || (control && camera && (camera.powerControl || camera.talk || camera.liveRecording || camera.go2rtcRecording)));
+  const showQuality = control && !!camera?.qualities && selected === 'xiaomi' && current && !busy && (!attempt || playing);
+  const inArchive = archiveOpen && !!camera;
 
-  return <section className="native-shortcut camera-shortcut" aria-label={camera?.name ?? 'מצלמה'}>
-    {camera && <div className="native-shortcut-heading"><h3 dir="auto">{camera.name}</h3>
-      {playing && <span className="shortcut-status" role="status" data-online="true">בשידור חי</span>}</div>}
-    <div ref={stage} className="camera-shortcut-stage" data-playing={playing} data-archive={archiveOpen} data-advanced={advanced} tabIndex={0} aria-label="תמונת המצלמה"
+  return <section className="camera-card camera-shortcut" data-state={playing ? 'live' : 'idle'} aria-label={camera?.name ?? 'מצלמה'}>
+    <div ref={stage} className="tile-screen camera-shortcut-stage" data-archive={inArchive} tabIndex={0} aria-label="תמונת המצלמה"
       onKeyDown={event => {
         if (event.target !== event.currentTarget || event.key !== 'Enter' || event.repeat) return;
         event.preventDefault();
@@ -377,53 +418,62 @@ export function CameraShortcutView({ id, gateway, control, groups, fallback }: {
         if (!(event.target instanceof Element) || event.target.closest('button, input, select, a, summary, [data-no-reorder]')) return;
         void viewer.current?.toggle();
       }}>
-      <div className="camera-shortcut-picture">
-      <button ref={fullscreen} className="camera-shortcut-fullscreen" type="button" onClick={event => { if (event.detail <= 1) void viewer.current?.toggle(); }}
-        aria-label={expanded ? 'יציאה ממסך מלא' : 'מסך מלא'} aria-pressed={expanded}>
-        <Icon name={expanded ? 'focus' : 'fullscreen'} />
-      </button>
-      {!playing && <AppArtwork art="camera" />}
-      <div ref={layer} className="camera-shortcut-video" aria-label={camera?.name ?? 'וידאו מהמצלמה'} />
-      {archiveOpen && camera && <CameraShortcutArchive key={camera.id} camera={camera.id} direct={camera.direct}
-        local={local} mount={mount} gateway={gateway} close={() => closeArchive(true)} />}
-      {resolution && <output className="camera-shortcut-resolution" aria-label="רזולוציית הווידאו המדווחת" dir="ltr">{resolution}</output>}
-      <button className="camera-shortcut-play" type="button"
-        disabled={!attempt && (!ready || !current || !visible || powerBlocked)} onClick={event => { if (event.detail <= 1) play(); }}><Icon name={pause ? 'pause' : 'play'} />{pause ? 'השהה' : 'נגן'}</button>
-      {control && camera?.move && attempt?.stream.mode === 'xiaomi' && <div className="native-shortcut-actions camera-shortcut-ptz" data-no-reorder="" dir="ltr" role="group" aria-label="כיוון המצלמה"
-        onKeyDown={event => {
-          const direction = arrow[event.key];
-          if (!direction) return;
-          event.preventDefault();
-          if (!event.repeat) void send({ kind: 'step', direction });
-        }}>
-        {moves.map(([direction, symbol, label]) => <button key={direction} type="button" disabled={!current || !playing || busy}
-          aria-label={label} onClick={event => { if (event.detail <= 1) void send({ kind: 'step', direction }); }}>{symbol}</button>)}
-      </div>}
-      <p className="native-shortcut-notice camera-shortcut-status" role="status">{explanation}</p>
-      <p className="native-shortcut-notice camera-shortcut-action" role="status">{actionStatus}</p>
+      <div className="tile-corners tile-controls" data-no-reorder="">
+        <button ref={fullscreen} className="tile-button action-fullscreen" type="button"
+          onClick={event => { if (event.detail <= 1) void viewer.current?.toggle(); }}
+          aria-label={expanded ? 'יציאה ממסך מלא' : 'מסך מלא'} title={expanded ? 'יציאה ממסך מלא' : 'מסך מלא'} aria-pressed={expanded}>
+          <Icon name={expanded ? 'focus' : 'expand-diagonal'} />
+        </button>
+        {camera?.recordings && group && !inArchive && <button className="tile-button action-fullscreen" type="button"
+          aria-label="ארכיון" title="ארכיון" disabled={camera.power !== 'allowed' || !current || powerBlocked}
+          onClick={() => void openArchive()}><Icon name="sd-card" /></button>}
       </div>
-    <div className="native-shortcut-actions camera-shortcut-controls" data-no-reorder="">
-      <button type="button" disabled={!playing} aria-pressed={sound} onClick={event => { if (event.detail <= 1) toggleSound(); }}><Icon name={sound ? 'volume' : 'mute'} />{sound ? 'השתק' : 'הפעל שמע'}</button>
-      {control && camera?.powerControl && group && <CameraShortcutPower key={camera.id + '/' + group}
-        camera={{ id: camera.id, group, name: camera.name }} gateway={gateway} local={local} groups={groups}
-        allowed={visible && current} blocked={powerBlocked} />}
-      {control && camera && <CameraShortcutMedia key={camera.id} camera={camera.id} local={local} mount={mount} gateway={gateway}
-        tab={tab} controls={media} allowed={current && visible} blocked={powerBlocked} source={source}
-        talk={camera.talk && selected === 'xiaomi'} recording={selected === 'xiaomi' ? camera.liveRecording : camera.go2rtcRecording}
-        setSound={setSound} reconnect={() => { session.current?.dispose(); setAttempt(undefined); setStatus(fault); }} />}
-      {camera?.direct && camera.go2rtc && <select aria-label="מנוע שידור" value={selected} disabled={!!attempt}
-        onChange={event => setMode(event.currentTarget.value === 'xiaomi' ? 'xiaomi' : 'go2rtc')}>
-        <option value="xiaomi">Xiaomi</option><option value="go2rtc">go2rtc</option>
-      </select>}
-      {control && camera?.qualities && selected === 'xiaomi' && <select aria-label="איכות וידאו" value={quality}
-        disabled={!current || busy || (!!attempt && !playing)} onChange={event => void changeQuality(asQuality(event.currentTarget.value))}>
-        <option value="auto">אוטומטית</option><option value="low">חסכונית</option><option value="high">איכות גבוהה</option>
-      </select>}
-      {status === fault && <button type="button" onClick={fallback}>תצוגת תאימות</button>}
-      {camera?.recordings && group && <button type="button" disabled={camera.power !== 'allowed' || !current || powerBlocked} onClick={() => void openArchive()}>
-        <Icon name="calendar" />ארכיון
-      </button>}
-    </div>
+      {!playing && !inArchive && <AppArtwork art="camera" />}
+      {camera && <h3 className="tile-name camera-shortcut-name" dir="auto">{camera.name}</h3>}
+      {playing && <span className="camera-shortcut-live-label" role="status">בשידור חי</span>}
+      <div ref={layer} className="video-layer camera-shortcut-video" aria-label={camera?.name ?? 'וידאו מהמצלמה'} />
+      {inArchive && <CameraShortcutArchive key={camera.id} camera={camera.id} direct={camera.direct}
+        local={local} mount={mount} gateway={gateway} close={() => closeArchive(true)} />}
+      <div className="tile-quality" data-no-reorder="" hidden={inArchive || (!showQuality && !resolution)}>
+        <LiveQualityControls value={quality} choose={changeQuality} quality={{
+          dimensions: resolution, available: showQuality, requested: requestedQuality, failed: qualityFailed,
+        }} />
+      </div>
+      <div className="playback" hidden={inArchive} data-no-reorder="">
+        <button className="tile-button play-control camera-shortcut-play" type="button"
+          aria-label={pause ? 'השהה' : 'נגן'} title={pause ? 'השהה' : 'נגן'}
+          disabled={!attempt && (!ready || !current || !visible || powerBlocked)}
+          onClick={event => { if (event.detail <= 1) play(); }}><Icon name={pause ? 'pause' : 'play'} /></button>
+      </div>
+      {control && camera?.move && attempt?.stream.mode === 'xiaomi' && !inArchive &&
+        <div className="ptz-controls tile-controls" data-no-reorder="" dir="ltr" role="group" aria-label="כיוון המצלמה"
+          onKeyDown={event => {
+            const direction = arrow[event.key];
+            if (!direction) return;
+            event.preventDefault();
+            if (!event.repeat) void send({ kind: 'step', direction });
+          }}>
+          <div className="ptz-arrows">
+            {moves.map(([direction, label]) => <button key={direction} type="button" data-direction={direction}
+              disabled={!current || !playing || busy} aria-label={label} title={label}
+              onClick={event => { if (event.detail <= 1) void send({ kind: 'step', direction }); }}><Icon name={direction === 'left' ? 'arrow' : direction} /></button>)}
+          </div>
+          <p className="ptz-status" role="status">{actionStatus}</p>
+        </div>}
+      <div className="tile-stack tile-controls" hidden={inArchive} data-no-reorder="">
+        {playing && <button className="tile-button" type="button" aria-pressed={sound}
+          aria-label={sound ? 'השתק' : 'הפעל שמע'} title={sound ? 'השתק' : 'הפעל שמע'}
+          onClick={event => { if (event.detail <= 1) toggleSound(); }}><Icon name={sound ? 'volume' : 'mute'} /></button>}
+        {control && camera?.powerControl && group && <CameraShortcutPower key={camera.id + '/' + group}
+          camera={{ id: camera.id, group, name: camera.name, off: camera.power === 'off' }} gateway={gateway} local={local} groups={groups}
+          allowed={visible && current} blocked={powerBlocked} />}
+        {control && camera && <CameraShortcutMedia key={camera.id} camera={camera.id} local={local} mount={mount} gateway={gateway}
+          tab={tab} controls={media} allowed={current && visible} blocked={powerBlocked} source={source}
+          talk={camera.talk && selected === 'xiaomi'} recording={selected === 'xiaomi' ? camera.liveRecording : camera.go2rtcRecording}
+          setSound={setSound} reconnect={() => { session.current?.dispose(); setAttempt(undefined); setStatus(fault); }} />}
+      </div>
+      {!inArchive && <p className="camera-shortcut-status" role="status">{explanation || (!camera?.move ? actionStatus : '')}</p>}
+      {status === fault && !inArchive && <button className="button camera-shortcut-compatibility" type="button" onClick={fallback}>תצוגת תאימות</button>}
     </div>
   </section>;
 }

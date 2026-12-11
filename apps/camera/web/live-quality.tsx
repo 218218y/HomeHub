@@ -7,8 +7,8 @@ type Profile = keyof typeof labels;
 type Quality = { dimensions?: string; available?: boolean; original?: boolean; requested?: 'low' | 'high'; pending?: boolean; applying?: boolean; failed?: boolean };
 const isProfile = (value: unknown): value is Profile => typeof value === 'string' && Object.hasOwn(labels, value);
 
-function QualityControls({ panel, quality, value, choose }: {
-  panel: HTMLElement; quality: Quality; value: Profile; choose: (value: Profile) => void;
+export function LiveQualityControls({ quality, value, choose }: {
+  quality: Quality; value: Profile; choose: (value: Profile) => void;
 }) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -45,7 +45,7 @@ function QualityControls({ panel, quality, value, choose }: {
       stopTracking();
       tracking = new AbortController();
       const observer = new ResizeObserver(position);
-      observer.observe(panel);
+      observer.observe(anchor.parentElement ?? anchor);
       observer.observe(popup);
       tracking.signal.addEventListener('abort', () => observer.disconnect(), { once: true });
       window.addEventListener('resize', position, { signal: tracking.signal });
@@ -55,7 +55,7 @@ function QualityControls({ panel, quality, value, choose }: {
       popup.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
     }, { signal: lifetime.signal });
     return () => { lifetime.abort(); stopTracking(); };
-  }, [panel]);
+  }, []);
 
   return <>
     <button ref={trigger} className="tile-quality-choice" type="button" aria-label={'איכות וידאו: ' + descriptions[value]}
@@ -87,7 +87,7 @@ export function mountLiveQuality(panel: HTMLElement, { initial, change, signal }
   }
   function paint() {
     if (signal.aborted) return;
-    root.render(<QualityControls panel={panel} quality={current} value={value} choose={next => {
+    root.render(<LiveQualityControls quality={current} value={value} choose={next => {
       value = next;
       paint();
       change(next);
