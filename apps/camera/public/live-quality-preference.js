@@ -51,16 +51,3 @@ export function createLiveQualityPreference(storage) {
     },
   };
 }
-
-// Buttons deliberately allow reapplying the selected default to clear overrides.
-export function bindDefaultLiveQuality(root, { initial, change }) {
-  const options = [...root.querySelectorAll('button[value]')];
-  function render(value) {
-    for (const option of options) option.setAttribute('aria-pressed', String(option.value === value));
-  }
-  for (const option of options) option.addEventListener('click', () => {
-    if (validLiveQuality(option.value)) change(option.value);
-  });
-  render(initial);
-  return { render };
-}
