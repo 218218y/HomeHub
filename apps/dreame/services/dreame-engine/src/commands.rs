@@ -1,4 +1,5 @@
 mod prepare;
+pub(crate) use prepare::MAX_CLEANING_ZONES;
 mod request;
 mod status;
 mod verify;

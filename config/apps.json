@@ -7,7 +7,7 @@
     "camera": { "label": "מצלמות", "adapter": "node", "entry": "server.mjs", "page": "/cameras/", "health": "/health", "liveness": "/health/live", "service": "camera-hub", "ready": "ready", "dataSchema": 1, "persistent": ["camera-addresses.json", "camera-address-recovery.json", "camera-presentation.json", "camera-xiaomi.dpapi", "go2rtc.yaml"], "requiredPersistent": ["go2rtc.yaml"],
       "gateway": true, "home": { "summary": "צפייה ישירה", "icon": "camera", "art": "camera" } },
     "dreame": { "label": "Dreame", "adapter": "rust", "entry": "DreameBridge.exe", "page": "/", "health": "/health", "service": "dreame-bridge", "dataSchema": 2,
-      "persistent": ["session.dpapi", "session.dpapi.revoked", "device", "command-receipts", "map-views", "maintenance", "room-shortcuts"],
+      "persistent": ["session.dpapi", "session.dpapi.revoked", "device", "command-receipts", "map-views", "maintenance", "room-shortcuts", "living-kitchen"],
       "historicalData": { "1": { "persistent": ["session.dpapi", "device", "command-receipts", "map-views", "maintenance", "room-shortcuts"] } },
       "gateway": true, "home": { "summary": "שליטה בשואב הרובוטי", "icon": "robot", "art": "vacuum", "ltr": true } },
     "climate": { "label": "מזגנים", "adapter": "python", "entry": "TadiranClimate.exe", "page": "/", "health": "/health/homehub", "service": "tadiran-climate", "ready": "running", "dataSchema": 1, "database": "climate.sqlite3",

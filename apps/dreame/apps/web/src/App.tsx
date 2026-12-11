@@ -16,6 +16,7 @@ import type { Language, TextKey } from '../../../packages/i18n';
 import { demoHistory, demoHistoryMaps, demoMaps, demoSnapshot, editDemoMap, runDemo } from './demo';
 import { localizedRoom, MapView } from './MapView';
 import type { Scope } from './MapView';
+import { PlanCalibration } from './PlanCalibration';
 import { Modal } from './Modal';
 import { WorkConfirmation } from './WorkConfirmation';
 import { RobotSettings } from './RobotSettings';
@@ -119,6 +120,7 @@ export function App() {
     setRooms(current => current.includes(id) ? current.filter(room => room !== id) : [...current, id]);
   }, []);
   const [zones, setZones] = useState<Bounds[]>([]);
+  const [showPlanCalibration, setShowPlanCalibration] = useState(false);
   const addZone = useCallback((bounds: Bounds) => {
     setZones(current => appendCleaningZone(current, bounds));
   }, []);
@@ -633,6 +635,16 @@ export function App() {
                     <RoomShortcuts key={`${deviceId}:${mapId}`} device={deviceId} csrf={csrf}
                       map={map} rooms={rooms} passes={passes} demo={demo} disabled={mapIsStale}
                       load={(selected, count) => { setRooms(selected); setPasses(count); }} t={t}/>}
+                  {!demo && deviceId && <section className="control-group plan-card" aria-label={t('planTitle')}>
+                    <h3>{t('planTitle')}</h3>
+                    <p className="info-copy">{t('planSequence')}</p>
+                    <button type="button" className="secondary-button" disabled={!map || !mapCurrent || !onActiveMap || mapIsStale || !csrf}
+                      onClick={() => setShowPlanCalibration(true)}>{t('planConfigure')}</button>
+                    {(!mapCurrent || !onActiveMap || mapIsStale) && <p className="info-copy">{t('planActiveMap')}</p>}
+                    {showPlanCalibration && map && mapCurrent && onActiveMap && !mapIsStale && csrf &&
+                      <PlanCalibration key={`${deviceId}:${mapId}:${revision}`} device={deviceId} map={map}
+                        csrf={csrf} t={t} close={() => setShowPlanCalibration(false)}/>}
+                  </section>}
                   <div className="control-group">
                     <h3>{t('mode')}</h3>
                     <div className="segments mode-segments">

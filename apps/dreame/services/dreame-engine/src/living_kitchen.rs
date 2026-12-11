@@ -1,0 +1,395 @@
+use crate::{Api, App, Live, maps, robot_context, views};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::StatusCode,
+};
+use dreame_map::{
+    Map,
+    grid::{Grid, PixelClass},
+};
+use serde::{Deserialize, Serialize};
+use std::{fmt::Write, time::Duration};
+use uuid::Uuid;
+
+type Bounds = [f64; 4];
+const FORMAT: u8 = 1;
+const ROOMS: [u32; 2] = [1, 6];
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Calibration {
+    revision: String,
+    room_ids: [u32; 2],
+    table_exclusion: Bounds,
+    margin_mm: u16,
+    mop_passes: u8,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Saved {
+    format: u8,
+    id: Uuid,
+    calibration: Calibration,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
+pub(super) enum Change {
+    Preview {
+        calibration: Calibration,
+    },
+    Save {
+        calibration: Calibration,
+        previous: Option<Uuid>,
+    },
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Stage {
+    path: String,
+    minimum_zones: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Preview {
+    exclusion: Bounds,
+    sweep: Stage,
+    mop: Stage,
+    zone_limit: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ResultView {
+    preview: Preview,
+    saved: Option<Saved>,
+}
+
+fn calibration_dir(app: &App, device: Uuid) -> std::path::PathBuf {
+    app.data_dir.join("living-kitchen").join(device.to_string())
+}
+
+fn saved(app: &App, device: Uuid, floor: i64) -> Result<Option<Saved>, StatusCode> {
+    match std::fs::read(calibration_dir(app, device).join(format!("{floor}.json"))) {
+        Ok(bytes) if bytes.len() <= 4096 => {
+            let saved: Saved =
+                serde_json::from_slice(&bytes).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            if saved.format == FORMAT {
+                Ok(Some(saved))
+            } else {
+                Err(StatusCode::CONFLICT)
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        _ => Err(StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
+
+fn active(
+    live: &Live,
+    device: Uuid,
+    floor: i64,
+    revision: Option<&str>,
+    epoch: Option<u64>,
+) -> Result<(), StatusCode> {
+    if live.selected_device() != Some(device)
+        || live.snapshot["activeMap"].as_str() != Some(floor.to_string().as_str())
+        || epoch.is_some_and(|value| live.epoch != value)
+        || !live
+            .geometry
+            .get(&floor)
+            .is_some_and(|map| revision.is_none_or(|value| map["revision"].as_str() == Some(value)))
+    {
+        return Err(StatusCode::CONFLICT);
+    }
+    Ok(())
+}
+
+pub(super) async fn get(
+    State(app): State<App>,
+    Path((device, floor)): Path<(Uuid, i64)>,
+) -> Api<Option<Saved>> {
+    let live = app.live.read().unwrap();
+    active(&live, device, floor, None, None)?;
+    saved(&app, device, floor).map(Json)
+}
+
+pub(super) async fn change(
+    State(app): State<App>,
+    Path((device, floor)): Path<(Uuid, i64)>,
+    Json(change): Json<Change>,
+) -> Api<ResultView> {
+    let calibration = match &change {
+        Change::Preview { calibration } | Change::Save { calibration, .. } => calibration,
+    };
+    let (robot, epoch) = robot_context(&app)?;
+    active(
+        &app.live.read().unwrap(),
+        device,
+        floor,
+        Some(&calibration.revision),
+        Some(epoch),
+    )?;
+    let map = tokio::time::timeout(
+        Duration::from_secs(10),
+        maps::read_target(&robot, floor, &calibration.revision),
+    )
+    .await
+    .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+    .map_err(|_| StatusCode::CONFLICT)?;
+    let preview = preview(&map, calibration).ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+    let _gate = app.map_views.lock().unwrap();
+    let live = app.live.read().unwrap();
+    active(
+        &live,
+        device,
+        floor,
+        Some(&calibration.revision),
+        Some(epoch),
+    )?;
+    let saved = if let Change::Save {
+        calibration,
+        previous,
+    } = change
+    {
+        if saved(&app, device, floor)?.map(|value| value.id) != previous {
+            return Err(StatusCode::CONFLICT);
+        }
+        let value = Saved {
+            format: FORMAT,
+            id: Uuid::new_v4(),
+            calibration,
+        };
+        let dir = calibration_dir(&app, device);
+        std::fs::create_dir_all(&dir)
+            .and_then(|()| views::write_json(&dir, &format!("{floor}.json"), &value))
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        Some(value)
+    } else {
+        None
+    };
+    Ok(Json(ResultView { preview, saved }))
+}
+
+fn overlaps(a: Bounds, b: Bounds) -> bool {
+    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
+fn wall_intersects(cell: Bounds, start: [f64; 2], end: [f64; 2]) -> bool {
+    let (mut enter, mut leave) = (0.0_f64, 1.0_f64);
+    for axis in 0..2 {
+        let delta = end[axis] - start[axis];
+        if delta == 0.0 {
+            if start[axis] < cell[axis] || start[axis] > cell[axis + 2] {
+                return false;
+            }
+        } else {
+            let a = (cell[axis] - start[axis]) / delta;
+            let b = (cell[axis + 2] - start[axis]) / delta;
+            enter = enter.max(a.min(b));
+            leave = leave.min(a.max(b));
+        }
+    }
+    enter <= leave
+}
+
+fn preview(map: &Map, calibration: &Calibration) -> Option<Preview> {
+    let [x0, y0, x1, y1] = calibration.table_exclusion;
+    let grid = &map.grid;
+    let tf = grid.transform();
+    let (left, bottom, right, top) = tf.bounds();
+    let margin = f64::from(calibration.margin_mm);
+    let exclusion = [x0 - margin, y0 - margin, x1 + margin, y1 + margin];
+    if calibration.room_ids != ROOMS
+        || !calibration
+            .room_ids
+            .iter()
+            .all(|room| map.rooms.get(room).is_some_and(|room| !room.hidden))
+        || !matches!(calibration.mop_passes, 1 | 2)
+        || ![x0, y0, x1, y1].iter().all(|value| value.is_finite())
+        || x0 >= x1
+        || y0 >= y1
+        || exclusion[0] < left
+        || exclusion[1] < bottom
+        || exclusion[2] > right
+        || exclusion[3] > top
+    {
+        return None;
+    }
+    let mut table_in_living = false;
+    let mut rooms_have_mop_floor = [false; 2];
+    let mut sweep = vec![false; grid.pixels.len()];
+    let mut mop = sweep.clone();
+    for row in 0..grid.height {
+        for col in 0..grid.width {
+            let PixelClass::Floor(room) = grid.get(col, row).class else {
+                continue;
+            };
+            let Some(index) = calibration
+                .room_ids
+                .iter()
+                .position(|&id| id == u32::from(room))
+            else {
+                continue;
+            };
+            let (x, y) = tf.grid_to_world(col as f64, row as f64);
+            let cell = [x, y, x + tf.grid_size, y + tf.grid_size];
+            if index == 0 && overlaps(cell, calibration.table_exclusion) {
+                table_in_living = true;
+            }
+            if overlaps(cell, exclusion) {
+                if index == 1 {
+                    return None;
+                }
+                continue;
+            }
+            let hits_rect = |rect: &dreame_map::model::Rect| {
+                overlaps(cell, [rect.x0, rect.y0, rect.x1, rect.y1])
+            };
+            if map.restrictions.no_go.iter().any(hits_rect)
+                || map
+                    .restrictions
+                    .virtual_walls
+                    .iter()
+                    .chain(&map.restrictions.impassable_thresholds)
+                    .any(|line| wall_intersects(cell, [line.a.x, line.a.y], [line.b.x, line.b.y]))
+            {
+                continue;
+            }
+            let offset = row * grid.width + col;
+            sweep[offset] = true;
+            if !map.restrictions.no_mop.iter().any(hits_rect) {
+                mop[offset] = true;
+                rooms_have_mop_floor[index] = true;
+            }
+        }
+    }
+    if !table_in_living || !rooms_have_mop_floor.into_iter().all(|usable| usable) {
+        return None;
+    }
+    Some(Preview {
+        exclusion,
+        sweep: stage(grid, &sweep),
+        mop: stage(grid, &mop),
+        zone_limit: crate::commands::MAX_CLEANING_ZONES,
+    })
+}
+
+fn stage(grid: &Grid, cells: &[bool]) -> Stage {
+    let tf = grid.transform();
+    let mut path = String::new();
+    let mut corners = [0; 4];
+    for row in 0..grid.height {
+        let eligible = |col: usize, row: usize| cells[row * grid.width + col];
+        let mut run = None;
+        for col in 0..=grid.width {
+            if col < grid.width && eligible(col, row) {
+                run.get_or_insert(col);
+                let left_edge = col == 0 || !eligible(col - 1, row);
+                let right_edge = col + 1 == grid.width || !eligible(col + 1, row);
+                let near_edge = row == 0 || !eligible(col, row - 1);
+                let far_edge = row + 1 == grid.height || !eligible(col, row + 1);
+                for (counter, corner) in corners.iter_mut().zip([
+                    left_edge && near_edge,
+                    left_edge && far_edge,
+                    right_edge && near_edge,
+                    right_edge && far_edge,
+                ]) {
+                    *counter += usize::from(corner);
+                }
+            } else if let Some(start) = run.take() {
+                let (x, y) = tf.grid_to_world(start as f64, row as f64);
+                let width = (col - start) as f64 * tf.grid_size;
+                let _ = write!(path, "M{x} {y}h{width}v{}h{}Z", tf.grid_size, -width);
+            }
+        }
+    }
+    // An exposed corner cell must be the corresponding corner of any rectangle covering it.
+    // Each rectangle can cover one such cell per orientation, even if overlaps are allowed.
+    Stage {
+        path,
+        minimum_zones: corners.into_iter().max().unwrap_or(0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dreame_map::{
+        Frame, Trailer,
+        grid::Encoding,
+        header::{FrameType, Header, Pose},
+        model::Rect,
+    };
+
+    fn map() -> Map {
+        let bytes = [1, 1, 1, 0, 6, 6, 1, 1, 1, 0, 6, 6, 1, 1, 1, 0, 6, 6];
+        Map::from_frame_with_encoding(
+            &Frame {
+                header: Header {
+                    map_id: 1,
+                    frame_id: 0,
+                    frame_type: FrameType::I,
+                    robot: Pose::new(0, 0, 0),
+                    charger: Pose::new(0, 0, 0),
+                    grid_size: 50,
+                    width: 6,
+                    height: 3,
+                    left: 25,
+                    top: 25,
+                },
+                pixels: bytes.into(),
+                aes: None,
+                trailer: Trailer::from_value(serde_json::json!({})).unwrap(),
+            },
+            2,
+            Encoding::Saved,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn grid_preview_omits_table_and_no_mop_from_the_appropriate_stage() {
+        let mut map = map();
+        map.restrictions.no_mop.push(Rect::new(200., 0., 250., 50.));
+        let mut calibration = Calibration {
+            revision: "r".into(),
+            room_ids: ROOMS,
+            table_exclusion: [60., 60., 90., 90.],
+            margin_mm: 0,
+            mop_passes: 2,
+        };
+        let report = preview(&map, &calibration).unwrap();
+        assert_eq!(
+            report.sweep.path,
+            "M0 0h150v50h-150ZM200 0h100v50h-100ZM0 50h50v50h-50ZM100 50h50v50h-50ZM200 50h100v50h-100ZM0 100h150v50h-150ZM200 100h100v50h-100Z"
+        );
+        assert!(report.mop.path.contains("M250 0h50v50h-50Z"));
+        assert!(!report.mop.path.contains("M200 0h100"));
+        assert_eq!(report.sweep.minimum_zones, 2);
+        calibration.table_exclusion = [60., 60., 220., 90.];
+        assert!(preview(&map, &calibration).is_none());
+        calibration.table_exclusion = [150., 60., 200., 90.];
+        assert!(preview(&map, &calibration).is_none());
+        calibration.table_exclusion = [60., 60., 90., 90.];
+        calibration.room_ids = [1, 5];
+        assert!(preview(&map, &calibration).is_none());
+    }
+
+    #[test]
+    fn corner_bound_can_rule_out_four_rectangles() {
+        let grid = Grid::decode(&[], 9, 1, 0, 0, 50, Encoding::Saved);
+        assert_eq!(
+            stage(
+                &grid,
+                &[true, false, true, false, true, false, true, false, true]
+            )
+            .minimum_zones,
+            5
+        );
+    }
+}

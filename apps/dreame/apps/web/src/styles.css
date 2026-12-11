@@ -503,6 +503,18 @@ button:is([aria-pressed="true"], [aria-current="page"]):disabled {
 .choose-devices .secondary-button small { display: block; color: var(--muted); }
 .choose-devices .secondary-button > span:last-child { margin-inline-start: auto; }
 .modal .dialog-error { color: var(--danger-text); }
+.plan-card { display: grid; justify-items: start; gap: 5px; }
+.plan-calibration { width: min(760px, calc(100vw - 24px)); }
+.plan-calibration .map-stage { min-height: clamp(240px, 43vh, 440px); }
+.plan-calibration .map-footer { display: none; }
+.plan-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 8px; }
+.plan-fields select, .plan-fields input { min-width: 0; }
+.plan-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.plan-actions [aria-pressed="true"] { border-color: var(--text); }
+.plan-calibration label.plan-confirm { display: flex; align-items: center; gap: 8px; }
+.plan-confirm input { min-height: 0; accent-color: #087c64; }
+.plan-coverage { fill: #087c64; fill-opacity: .45; }
+.zone-draft.plan-exclusion { fill: #d82038; fill-opacity: .35; stroke: #d82038; }
 @media (min-width: 741px) {
   .dashboard { min-height: 390px; height: calc(100dvh - 24px); grid-template-rows: minmax(0, 1fr); }
   .dashboard > :is(.map-card, .controls) { align-self: stretch; min-height: 0; }

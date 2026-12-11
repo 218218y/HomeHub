@@ -19,6 +19,7 @@ type Props = {
   map?: MapData; live?: MapLive; dockedOnMap?: boolean; deviceId: string; demo: boolean; scope: Scope; cleaningJob?: boolean; scopeLocked?: boolean; activeZones?: Bounds[];
   rooms: number[]; zones?: Bounds[]; toggleRoom: (id: number) => void;
   addZone?: (bounds: Bounds) => void; removeZone?: (index: number) => void; clearZones?: () => void;
+  planArea?: { exclusion?: Bounds; path?: string };
   maps: { id: string; name: string }[]; mapId: string; setMapId: (id: string) => void;
   connection?: TextKey; metrics?: ReactNode; headerAction?: ReactNode; connect?: ReactNode; warning?: ReactNode; updated?: string; readOnly?: boolean; drivePreview?: boolean; driveAction?: ReactNode;
   driveTarget?: DriveTarget;
@@ -572,6 +573,11 @@ export function MapView(props: Props) {
               {coverage?.sweep && <path d={coverage.sweep} className="clean-path sweep-coverage"/>}
             </g>}
             {!editTool && !typedPath && live?.path && <path d={live.path} className="clean-path" pointerEvents="none"/>}
+            {props.planArea?.path && <path d={props.planArea.path} className="plan-coverage" pointerEvents="none"/>}
+            {props.planArea?.exclusion && <rect x={props.planArea.exclusion[0]} y={props.planArea.exclusion[1]}
+              width={props.planArea.exclusion[2] - props.planArea.exclusion[0]}
+              height={props.planArea.exclusion[3] - props.planArea.exclusion[1]}
+              className="zone-draft plan-exclusion" pointerEvents="none"/>}
             {!editTool && props.activeZones?.map((bounds, index) => <rect key={index}
               x={bounds[0]} y={bounds[1]} width={bounds[2] - bounds[0]} height={bounds[3] - bounds[1]}
               className="zone-draft active-zone" pointerEvents="none"/>)}
@@ -581,7 +587,8 @@ export function MapView(props: Props) {
             {area && (lineTool
               ? <line x1={area[0]} y1={area[1]} x2={area[2]} y2={area[3]} className="wall-draft" pointerEvents="none"/>
               : <rect x={area[0]} y={area[1]} width={area[2] - area[0]} height={area[3] - area[1]} className={
-                editTool === 'noGo' ? 'no-go zone-edit-draft' : editTool === 'noMop' ? 'no-mop zone-edit-draft' : 'zone-draft'
+                editTool === 'noGo' ? 'no-go zone-edit-draft' : editTool === 'noMop' ? 'no-mop zone-edit-draft'
+                  : props.planArea ? 'zone-draft plan-exclusion' : 'zone-draft'
               } pointerEvents="none"/>)}
           </g>
           <g pointerEvents="none">

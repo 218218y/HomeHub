@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { emptySnapshot } from '../packages/api-contracts';
-import type { Snapshot } from '../packages/api-contracts';
+import type { LivingKitchenCalibration, SavedLivingKitchen, Snapshot } from '../packages/api-contracts';
 import { demoMaps } from '../apps/web/src/demo';
 import { selectMaps, driveTargetMap } from '../apps/web/src/mapSelection';
 
@@ -22,6 +22,94 @@ async function mockBridge(page: Page, snapshot: Partial<Snapshot> = {}) {
     csrf: 'test', devices: [device], snapshot: { ...emptySnapshot, connection: 'online', phase: 'docked', device, ...snapshot },
   } }));
 }
+
+test('the plan calibrates only the living room and kitchen, and invalidates a saved exclusion after a map change', async ({ page }) => {
+  const floor = { id: 'main', name: 'Main floor', revision: 'v1' };
+  const snapshot: Partial<Snapshot> = { activeMap: floor.id, maps: [floor] };
+  await mockBridge(page, snapshot);
+  await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: {
+    ...demoMaps.main, revision: floor.revision, deviceId: device.id,
+  } }));
+  await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
+  const posted: string[] = [];
+  const motion: unknown[] = [];
+  let saved: SavedLivingKitchen | null = null;
+  await page.route('**/api/v1/devices/test-robot/maps/main/living-kitchen', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: saved });
+    const { action, calibration, previous } = route.request().postDataJSON() as {
+      action: string; calibration: LivingKitchenCalibration; previous?: string | null;
+    };
+    posted.push(action);
+    expect(calibration).toMatchObject({ revision: 'v1', roomIds: [1, 6], marginMm: 20, mopPasses: 2 });
+    const [x0, y0, x1, y1] = calibration.tableExclusion;
+    expect(x1).toBeGreaterThan(x0);
+    expect(y1).toBeGreaterThan(y0);
+    const sweep = { path: 'M110 72h50v25h-50Z', minimumZones: 6 };
+    const mop = { path: 'M110 72h25v25h-25Z', minimumZones: 7 };
+    if (action === 'save') {
+      expect(previous).toBe(null);
+      saved = { id: 'saved-plan', format: 1, calibration };
+    }
+    return route.fulfill({ json: { preview: { exclusion: [x0 - 20, y0 - 20, x1 + 20, y1 + 20], sweep, mop, zoneLimit: 4 },
+      saved: action === 'save' ? saved : null } });
+  });
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() === 'POST') motion.push(route.request().postDataJSON());
+    return route.fulfill({ json: [] });
+  });
+  await page.goto('/');
+  const open = page.getByRole('button', { name: 'Calibrate cleaning plan', exact: true });
+  await open.click();
+  const dialog = page.getByRole('dialog', { name: 'Living room + kitchen (without the table)' });
+  await expect(dialog.locator('[data-selected="true"]')).toHaveCount(2);
+  for (const id of [1, 6]) {
+    await expect(dialog.locator(`[data-room-shape="${id}"]`)).toHaveAttribute('data-selected', 'true');
+  }
+  await dialog.getByLabel('Mop passes').selectOption('2');
+  await dialog.getByLabel('Extra clearance around the table').fill('20');
+  await dialog.getByRole('button', { name: 'Rotate clockwise' }).click();
+  await dialog.getByRole('button', { name: 'Zoom in' }).click();
+  const draw = dialog.getByRole('button', { name: 'Mark the table' });
+  const previewButton = dialog.getByRole('button', { name: 'Preview cleaning area' });
+  async function mark() {
+    await draw.click();
+    const surface = (await dialog.locator('.map-canvas').boundingBox())!;
+    await page.mouse.move(surface.x + surface.width * .5, surface.y + surface.height * .4);
+    await page.mouse.down();
+    await page.mouse.move(surface.x + surface.width * .58, surface.y + surface.height * .55, { steps: 5 });
+    await page.mouse.up();
+  }
+  await mark();
+  await expect(previewButton).toBeEnabled();
+  await dialog.getByRole('button', { name: 'Clear table marking' }).click();
+  await expect(previewButton).toBeDisabled();
+  await mark();
+  await previewButton.click();
+  await expect(dialog).toContainText('Exact coverage needs at least 7 rectangles');
+  await expect(dialog.locator('.plan-coverage')).toHaveAttribute('d', 'M110 72h50v25h-50Z');
+  await dialog.getByRole('button', { name: 'Mop', exact: true }).click();
+  await expect(dialog.locator('.plan-coverage')).toHaveAttribute('d', 'M110 72h25v25h-25Z');
+  const save = dialog.getByRole('button', { name: 'Save calibration' });
+  await expect(save).toBeDisabled();
+  await dialog.getByRole('checkbox').check();
+  await save.click();
+  await expect(dialog).toContainText('Calibration saved on the bridge');
+  await expect(dialog.getByRole('button', { name: 'Start', exact: true })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.reload();
+  await open.click();
+  await expect(dialog.getByLabel('Mop passes')).toHaveValue('2');
+  await expect(dialog.locator('.plan-exclusion')).toBeVisible();
+  floor.revision = 'v2';
+  await page.reload();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open.click();
+  await expect(dialog).toContainText('The map changed');
+  await expect(dialog.locator('.plan-exclusion')).toHaveCount(0);
+  await expect(previewButton).toBeDisabled();
+  expect(posted).toEqual(['preview', 'save']);
+  expect(motion).toEqual([]);
+});
 
 test('the sign-in dialog explains why the saved Dreame account could not be restored', async ({ page }) => {
   await mockBridge(page, { connection: 'reauthRequired', device: undefined, vaultIssue: 'undecryptable' });

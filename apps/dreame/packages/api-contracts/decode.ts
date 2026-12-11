@@ -1,9 +1,10 @@
 // Runtime boundary for the v1 bridge JSON. Rust serializes absent Option fields
 // as null; optional() normalizes those to undefined, nullable() preserves null.
 // Decode only known fields so no unchecked value is published to application state.
-import type { Bounds, CameraDiagnostic, Device, History, HistoryMap, MapData, MapPreference,
+import type { Bounds, CameraDiagnostic, Device, History, HistoryMap, LivingKitchenCalibration,
+  LivingKitchenPreview, MapData, MapPreference, SavedLivingKitchen,
   Point, Receipt, ReceiptRecord, RoomProfilesReport, ScheduleList, Snapshot, ObstaclePhoto } from './index.ts';
-import { receiptRecordStatuses, receiptStatuses, vaultIssues } from './index.ts';
+import { livingKitchenRooms, receiptRecordStatuses, receiptStatuses, vaultIssues } from './index.ts';
 
 export type Decoder<T> = (input: unknown) => T;
 export class InvalidBridgePayload extends Error {
@@ -51,6 +52,35 @@ const tuple4: Decoder<Bounds> = input => {
   if (!Array.isArray(input) || input.length !== 4) return invalid();
   return [number(input[0]), number(input[1]), number(input[2]), number(input[3])];
 };
+const positiveInteger = checked(integer, n => n > 0);
+const calibratedRooms: Decoder<LivingKitchenCalibration['roomIds']> = input => {
+  if (!Array.isArray(input) || input.length !== 2) return invalid();
+  return livingKitchenRooms.every((value, index) => value === input[index]) ? [...livingKitchenRooms] : invalid();
+};
+const calibration: Decoder<LivingKitchenCalibration> = shape({
+  revision: nonempty,
+  roomIds: calibratedRooms,
+  tableExclusion: tuple4,
+  marginMm: checked(integer, n => n >= 0 && n <= 65535),
+  mopPasses: input => input === 1 || input === 2 ? input : invalid(),
+});
+const savedLivingKitchen: Decoder<SavedLivingKitchen> = shape({
+  format: (input): 1 => input === 1 ? input : invalid(),
+  id: nonempty,
+  calibration,
+});
+export const decodeSavedLivingKitchen = nullable(savedLivingKitchen);
+const livingKitchenStage = shape({ path: nonempty, minimumZones: positiveInteger });
+const livingKitchenPreview: Decoder<LivingKitchenPreview> = shape({
+  exclusion: tuple4,
+  sweep: livingKitchenStage,
+  mop: livingKitchenStage,
+  zoneLimit: positiveInteger,
+});
+export const decodeLivingKitchenPreview = shape({
+  preview: livingKitchenPreview,
+  saved: decodeSavedLivingKitchen,
+});
 const rectangle = checked(tuple4, ([x0, y0, x1, y1]) => x0 < x1 && y0 < y1 && Number.isFinite(x1 - x0) && Number.isFinite(y1 - y0));
 const pose = shape({ x: number, y: number, angle: number });
 const coverage = shape({ sweep: string, mop: string });

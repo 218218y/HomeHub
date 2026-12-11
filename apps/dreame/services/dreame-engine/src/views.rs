@@ -51,7 +51,7 @@ pub fn save(root: &Path, device: Uuid, map: i64, view: &View) -> io::Result<()> 
     write_json(&dir, &format!("{map}.json"), view)
 }
 
-fn write_json(dir: &Path, name: &str, value: &impl Serialize) -> io::Result<()> {
+pub(crate) fn write_json(dir: &Path, name: &str, value: &impl Serialize) -> io::Result<()> {
     let draft = dir.join(format!("{}.pending", Uuid::new_v4()));
     let bytes = serde_json::to_vec(value).map_err(io::Error::other)?;
     let result = fs::write(&draft, bytes).and_then(|()| fs::rename(&draft, dir.join(name)));

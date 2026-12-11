@@ -27,6 +27,22 @@ export type MapData = {
   walls: [number, number, number, number][]; dock?: Pose; savedRobot?: Pose;
 };
 export type Coverage = { sweep: string; mop: string };
+export const livingKitchenRooms = [1, 6] as const;
+export type LivingKitchenCalibration = {
+  revision: string;
+  roomIds: [...typeof livingKitchenRooms];
+  tableExclusion: Bounds;
+  marginMm: number;
+  mopPasses: 1 | 2;
+};
+export type SavedLivingKitchen = { format: 1; id: string; calibration: LivingKitchenCalibration };
+export type LivingKitchenStage = { path: string; minimumZones: number };
+export type LivingKitchenPreview = {
+  exclusion: Bounds;
+  sweep: LivingKitchenStage;
+  mop: LivingKitchenStage;
+  zoneLimit: number;
+};
 export type MapLive = { id: string; robot?: Pose; path?: string; coverage?: Coverage; activeRooms: number[]; activeZones?: Bounds[] };
 export type Phase = 'idle' | 'docked' | 'cleaning' | 'paused' | 'returning' | 'error' | 'stationBusy' | 'unknown';
 export type CleaningScope = 'all' | 'rooms' | 'zone';

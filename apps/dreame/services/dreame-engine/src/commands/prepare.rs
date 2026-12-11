@@ -289,7 +289,7 @@ pub(super) async fn prepare(
 }
 
 // Application limit shared with maxCleaningZones in the web contract.
-const MAX_CLEANING_ZONES: usize = 4;
+pub(crate) const MAX_CLEANING_ZONES: usize = 4;
 
 fn requested_zones<'a>(legacy: Option<&'a [f64; 4]>, zones: Option<&'a [[f64; 4]]>) -> anyhow::Result<&'a [[f64; 4]]> {
     let areas = match (legacy, zones) {
