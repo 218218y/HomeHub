@@ -8,7 +8,8 @@ import { gatewayTls, sessionCookie, sessionAge } from './gateway-access.mjs';
 import { gatewayBinding } from './gateway-network.mts';
 import type { GatewayScope } from './gateway-network.mts';
 import { appPolicy, canonicalAppPage } from './gateway-policy.mts';
-import { page, style, script } from './gateway-page.mjs';
+import { portalPage, style, script } from './gateway-page.mjs';
+import { gatewayDashboardApi } from './web-ui-release.mjs';
 import { cloudFramePolicy } from './cloud-origin.mjs';
 import { forwardHttp, forwardSocket } from './gateway-proxy.mjs';
 
@@ -35,12 +36,16 @@ interface Access {
 interface Resources {
   target(id: LanApp): string | null | Promise<string | null>;
   status(ids: readonly LanApp[]): unknown;
+  webUi?: {
+    selection(): Promise<string | undefined>;
+    asset(id: string, name: string): Promise<Buffer | undefined>;
+  };
 }
 
 const portalPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src 'self'; media-src 'self' blob:; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const errors = { 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 413: 'Payload Too Large',
   429: 'Too Many Requests', 502: 'Bad Gateway', 503: 'Service Unavailable' };
-const assets = new Map<string, [string, string]>([['/', ['text/html', page]], ['/portal.css', ['text/css', style]], ['/portal.js', ['text/javascript', script]]]);
+const assets = new Map<string, [string, string]>([['/portal.css', ['text/css', style]], ['/portal.js', ['text/javascript', script]]]);
 const dashboardAssets = new Map<string, [string, string, string?]>([
   ['/assets/gateway-home.js', ['gateway-home.js', 'text/javascript']],
   ['/assets/base.css', ['gateway-base.css', 'text/css', '../shared/ui/base.css']],
@@ -48,6 +53,7 @@ const dashboardAssets = new Map<string, [string, string, string?]>([
   ['/assets/icons.svg', ['gateway-icons.svg', 'image/svg+xml', '../shared/ui/icons.svg']],
   ['/assets/presentation.css', ['gateway-presentation.css', 'text/css', '../shared/ui/presentation.css']],
 ]);
+const versionedAssets = new Map([...dashboardAssets.values()].map(([name, type]) => [name, type]));
 const safe = (method: IncomingMessage['method']) => method === 'GET' || method === 'HEAD';
 
 type FailureCode = keyof typeof errors;
@@ -133,12 +139,12 @@ export async function listenGateway(settings: Settings, directory: string, acces
     try {
       const url = route(req, settings);
       if (!url) return fail(403);
-      const asset = assets.get(url.pathname);
-      if (safe(req.method) && asset) {
-        const body = url.pathname === '/' && settings.cloudOrigin ?
-          asset[1].replace('</head>', '<meta name="homehub-cloud-origin" content="' + settings.cloudOrigin + '"></head>') : asset[1];
-        return send(res, 200, asset[0], req.method === 'HEAD' ? '' : body);
+      if (safe(req.method) && url.pathname === '/') {
+        const id = await resources.webUi?.selection().catch(() => undefined);
+        return send(res, 200, 'text/html', req.method === 'HEAD' ? '' : portalPage(settings.cloudOrigin, id));
       }
+      const asset = assets.get(url.pathname);
+      if (safe(req.method) && asset) return send(res, 200, asset[0], req.method === 'HEAD' ? '' : asset[1]);
       if (safe(req.method) && url.pathname === '/portal-session.js') return send(res, 200, 'text/javascript', req.method === 'HEAD' ? '' : portalSession);
       if (safe(req.method) && url.pathname === '/portal-presentation.js') return send(res, 200, 'text/javascript', req.method === 'HEAD' ? '' : presentation);
       if (safe(req.method) && url.pathname === '/favicon.svg') return send(res, 200, 'image/svg+xml', req.method === 'HEAD' ? '' : favicon);
@@ -148,6 +154,18 @@ export async function listenGateway(settings: Settings, directory: string, acces
         return res.end(req.method === 'HEAD' ? undefined : installAsset.body);
       }
       const session = access.current(req, binding());
+      if (url.pathname.startsWith('/ui/')) {
+        const match = /^\/ui\/([a-f0-9]{64})\/([a-z.-]+)$/.exec(url.pathname);
+        const name = match?.[2];
+        const type = name && versionedAssets.get(name);
+        if (!safe(req.method) || url.search || !match?.[1] || !name || !type || !resources.webUi) return fail(404);
+        if (name === 'gateway-home.js' && !session) return fail(401);
+        const body = await resources.webUi.asset(match[1], name).catch(() => undefined);
+        if (name === 'gateway-home.js' && session && !stillCurrent(req, session)) return fail(401);
+        if (!body) return fail(404);
+        res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Content-Length': body.length });
+        return res.end(req.method === 'HEAD' ? undefined : body);
+      }
       const dashboard = dashboardAssets.get(url.pathname);
       if (safe(req.method) && dashboard) {
         const [name, type, source] = dashboard;
@@ -182,7 +200,7 @@ export async function listenGateway(settings: Settings, directory: string, acces
       if (safe(req.method) && url.pathname === '/api/v1/status') {
         const apps = await resources.status(session.account.apps);
         if (!stillCurrent(req, session)) return fail(401);
-        const body = JSON.stringify({ apiVersion: 1, role: session.account.role, apps });
+        const body = JSON.stringify({ apiVersion: gatewayDashboardApi, role: session.account.role, apps });
         return send(res, 200, 'application/json', req.method === 'HEAD' ? '' : body);
       }
       const canonical = safe(req.method) ? canonicalAppPage(url.pathname, session.account) : null;

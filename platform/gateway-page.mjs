@@ -1,6 +1,6 @@
 import { rememberedDays } from './gateway-access.mjs';
 
-export const page = '<!doctype html><html lang="he" dir="rtl" data-presentation="portal"><head><meta charset="utf-8">' +
+const page = '<!doctype html><html lang="he" dir="rtl" data-presentation="portal"><head><meta charset="utf-8">' +
   '<meta name="viewport" content="width=device-width,initial-scale=1"><title>מרכז הבית</title>' +
   '<meta name="color-scheme" content="light dark"><meta name="theme-color" content="#111417"><link rel="icon" href="/homehub-192.png" type="image/png" sizes="192x192"><link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any"><link rel="manifest" href="/homehub.webmanifest">' +
   '<link rel="stylesheet" href="/assets/presentation.css"><script src="/portal-presentation.js" blocking="render"></script>' +
@@ -9,6 +9,19 @@ export const page = '<!doctype html><html lang="he" dir="rtl" data-presentation=
   '<p id="notice" role="status">בודק את החיבור…</p><form id="login" hidden><label for="account">חשבון</label><input id="account" name="account" required maxlength="32" autocomplete="username">' +
   '<label for="key">מפתח גישה</label><input id="key" name="key" required type="password" maxlength="43" autocomplete="current-password">' +
   '<label class="remember-device"><input type="checkbox" name="remember" checked> זכור אותי במחשב זה ל־' + rememberedDays + ' ימים</label><button class="button">כניסה</button></form><div id="apps" class="apps" aria-label="אפליקציות" hidden></div><section id="home-shortcuts" aria-label="שליטה מהירה במכשירים" hidden></section></main></body></html>';
+
+export function portalPage(cloudOrigin, releaseId) {
+  let body = page;
+  if (/^[a-f0-9]{64}$/.test(releaseId ?? '')) {
+    const base = '/ui/' + releaseId + '/';
+    for (const name of ['presentation', 'base', 'style']) {
+      body = body.replace('/assets/' + name + '.css', base + 'gateway-' + name + '.css');
+    }
+    body = body.replace('</head>', '<meta name="homehub-dashboard" content="' + base + '"></head>');
+  }
+  if (cloudOrigin) body = body.replace('</head>', '<meta name="homehub-cloud-origin" content="' + cloudOrigin + '"></head>');
+  return body;
+}
 
 export const style = '#login{width:min(100%,24rem);display:grid;gap:.65rem;padding:1.2rem;background:var(--surface);border:1px solid var(--edge);border-radius:16px;margin-inline:auto}' +
   '#login input{font:inherit;color:var(--text);background:var(--raised);padding:.7rem;border:1px solid var(--edge);border-radius:.6rem;min-width:0}' +
@@ -19,6 +32,7 @@ export const style = '#login{width:min(100%,24rem);display:grid;gap:.65rem;paddi
 export const script = `
 import { createPortalSession, decodePortalStatus, waitForPortalTask } from '/portal-session.js';
 const cloudOrigin = document.querySelector('meta[name="homehub-cloud-origin"]')?.content;
+const dashboardBase = document.querySelector('meta[name="homehub-dashboard"]')?.content;
 const presentation = window.homeHubPresentation;
 const theme = document.querySelector('#theme');
 function renderTheme() {
@@ -48,7 +62,8 @@ const session = createPortalSession({
     deadline.throwIfAborted();
     // Import only after the server has authorized the session. The controller
     // also fences the result if logout or pagehide occurs during this import.
-    dashboard ??= await waitForPortalTask(import('/assets/gateway-home.js'), deadline);
+    dashboard ??= await waitForPortalTask(dashboardBase
+      ? import(dashboardBase + 'gateway-home.js') : import('/assets/gateway-home.js'), deadline);
     deadline.throwIfAborted();
     return state;
   },
@@ -62,7 +77,8 @@ const session = createPortalSession({
   render(view) {
     const authenticated = view.kind === 'authenticated';
     apps.hidden = shortcuts.hidden = !authenticated;
-    dashboard?.renderDashboard(authenticated ? view.status.apps : null, authenticated ? view.status.role : 'view');
+    dashboard?.renderDashboard(authenticated ? view.status.apps : null, authenticated ? view.status.role : 'view',
+      dashboardBase ? dashboardBase + 'gateway-icons.svg' : undefined);
     login.hidden = !(view.kind === 'guest' || (view.kind === 'unavailable' && !view.canLogout) || (view.kind === 'mutating' && view.operation === 'login'));
     login.querySelector('button').disabled = view.kind === 'mutating';
     logout.hidden = !(authenticated || view.kind === 'logoutFailed' || (view.kind === 'unavailable' && view.canLogout) || (view.kind === 'mutating' && view.operation === 'logout'));

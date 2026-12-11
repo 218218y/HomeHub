@@ -3,6 +3,7 @@ import { rejected } from './operation-coordinator.mts';
 import { isComponentId } from './runtime-contract.mts';
 import type { Access } from './rpc.mts';
 
+const webUiHelp = 'Use web-ui status, configure SOURCE PUBLIC_KEY MIN_SEQUENCE [MINUTES], refresh, import DIRECTORY, rollback, factory, or disable';
 const actions = ['start', 'stop', 'restart', 'backup', 'rollback', 'restore'] as const;
 type Action = typeof actions[number];
 type Group = 'query' | 'cluster' | 'gateway' | 'maintenance' | 'lifecycle' | 'backup' | 'dev';
@@ -35,6 +36,7 @@ export const commandPolicies = {
   'cluster-plan': { group: 'cluster', arity: [1, 3] },
   'lan-status': { group: 'gateway', arity: [0], trial: true },
   'lan-account': { group: 'gateway', arity: [1, 2, 3, 4], shadow: 'deny' },
+  'web-ui': { group: 'gateway', arity: [1, 2, 4, 5], shadow: 'deny', argumentHelp: webUiHelp },
   operations: { group: 'maintenance', arity: [0, 1], web: 'allowed' },
   'queue-operation': { group: 'maintenance', arity: [2, 3], web: 'allowed' },
   'queue-operation-keyed': { group: 'maintenance', arity: [3, 4], web: 'allowed' },
@@ -110,6 +112,13 @@ export function requireCommand(command: string, args: string[], mode: Access): C
       (action === 'grant' && args.length === 3) || (action === 'set' && args.length === 4))) {
       throw rejected('Use lan-account list, set NAME ROLE APPS, grant NAME APP, or revoke NAME');
     }
+  }
+  if (command === 'web-ui') {
+    const [action, , , floor, interval] = args;
+    const simple = args.length === 1 && ['status', 'refresh', 'rollback', 'factory', 'disable'].includes(action ?? '');
+    const configure = action === 'configure' && args.length >= 4 && /^[1-9]\d{0,15}$/.test(floor ?? '') &&
+      /^(?:0|[1-9]\d{0,3})$/.test(interval ?? '0');
+    if (!simple && !(action === 'import' && args.length === 2) && !configure) throw rejected(webUiHelp);
   }
   return command;
 }
