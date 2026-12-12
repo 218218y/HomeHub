@@ -263,6 +263,7 @@ pub(super) async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
     if tokio::time::Instant::now() >= deadline {
         return Err(StatusCode::REQUEST_TIMEOUT);
     }
+    if !stop && crate::exclusion_run::blocked(&app.data_dir, input.device_id) { return Err(StatusCode::CONFLICT); }
     let navigation_pending = crate::drive::NavigationRecord::blocked(&app.data_dir, input.device_id);
     let navigation = matches!(&input.command, commands::Request::GoTo { .. });
     if input.command.can_initiate_motion() && (navigation_pending || crate::drive::MotionRecord::blocked(&app.data_dir, input.device_id)) {

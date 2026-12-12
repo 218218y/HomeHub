@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { appendCleaningZone, cleaningZoneCommand } from '../apps/web/src/cleaningZones.ts';
 import { livingKitchenCalibration } from '../apps/web/src/livingKitchenPlan.ts';
-import { decodeLivingKitchenPreview } from '../packages/api-contracts/decode.ts';
+import { decodeLivingKitchenPreview, decodeExclusionRun, decodeSavedLivingKitchen } from '../packages/api-contracts/decode.ts';
 import { maxCleaningZones } from '../packages/api-contracts/index.ts';
 
 const a = [-1000, 0, -500, 1000], b = [0, 0, 500, 1000];
@@ -53,4 +53,15 @@ test('preview distinguishes executable exact zones, verified native restriction 
   assert.throws(() => decodeLivingKitchenPreview({...payload,saved:[shortcut,shortcut]}));
   assert.throws(() => decodeLivingKitchenPreview({...payload,saved:[{...shortcut,calibration:{...calibration,roomIds:[1,1]}}]}));
   assert.throws(() => decodeLivingKitchenPreview({...payload,preview:{...payload.preview,sweep:{...stage,zones:[a,a,a,a,a]}}}));
+});
+
+test('saved sequences preserve independent vacuum and mop passes and reject malformed workflow phases', () => {
+  const calibration = livingKitchenCalibration(map,a,30,2,[1,5]);
+  const shortcut = {format:2,id:'sequence',name:'test',mode:'mop',strategy:null,calibration,sweepPasses:1,baseSignature:'sig'};
+  assert.deepEqual(decodeSavedLivingKitchen([shortcut]), [shortcut]);
+  assert.throws(() => decodeSavedLivingKitchen([{...shortcut,sweepPasses:3}]));
+  for (const phase of ['idle','preparing','sweeping','mopping','restoring','recovery','completed','interrupted']) {
+    assert.deepEqual(decodeExclusionRun({phase}),{phase});
+  }
+  assert.throws(() => decodeExclusionRun({phase:'finished'}));
 });

@@ -1,0 +1,324 @@
+//! A device-owned cleaning transaction. No browser timer, no map cloning, no
+//! automatic resumption of motion after a restart. The recovery record precedes
+//! the first map write and remains until the original restriction group is read back.
+use crate::{Api, App, Bridge, commands, journal, living_kitchen::{self, PlanMode}, maps, robot_context, timestamp};
+use axum::{Json, extract::{Path, State}, http::StatusCode};
+use dreame::{Robot, history, mapedit::{self, Edit}};
+use dreame_cloud::{ActionId, PropId, RawValue};
+use dreame_map::{Map, edit::{self, EditCommand}, model::Rect};
+use dreame_model::Command;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{fs, io::Write, path::{Path as FsPath, PathBuf}, sync::Arc, time::Duration};
+use tokio::sync::watch;
+use uuid::Uuid;
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Recovery {
+    floor: i64,
+    plan: Uuid,
+    topology: String,
+    original: Value,
+    added: Option<[i64; 4]>,
+    phase: String,
+    updated: u64,
+}
+
+fn dir(data: &FsPath) -> PathBuf { data.join("command-receipts").join("exclusion-runs") }
+fn path(data: &FsPath, device: Uuid) -> PathBuf { dir(data).join(format!("{device}.json")) }
+pub(crate) fn blocked(data: &FsPath, device: Uuid) -> bool {
+    !matches!(fs::symlink_metadata(path(data, device)), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+fn load(data: &FsPath, device: Uuid) -> anyhow::Result<Option<Recovery>> {
+    match fs::read(path(data, device)) {
+        Ok(bytes) if bytes.len() <= 256 * 1024 => Ok(Some(serde_json::from_slice(&bytes)?)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        _ => anyhow::bail!("invalid exclusion recovery record"),
+    }
+}
+fn persist(app: &Bridge, device: Uuid, record: &Recovery) -> anyhow::Result<()> {
+    let directory = dir(&app.data_dir);
+    fs::create_dir_all(&directory)?;
+    durable_json(&directory, &format!("{device}.json"), record)
+}
+fn durable_json(directory: &FsPath, name: &str, value: &impl Serialize) -> anyhow::Result<()> {
+    let draft = directory.join(format!("{}.pending", Uuid::new_v4()));
+    let bytes = serde_json::to_vec(value)?;
+    anyhow::ensure!(bytes.len() <= 256 * 1024, "exclusion record too large");
+    let result = (|| -> std::io::Result<()> {
+        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&draft)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&draft, directory.join(name))
+    })();
+    if result.is_err() { let _ = fs::remove_file(draft); }
+    Ok(result?)
+}
+fn phase(app: &Bridge, device: Uuid, record: &mut Recovery, phase: &str) -> anyhow::Result<()> {
+    record.phase = phase.into(); record.updated = timestamp(); persist(app, device, record)
+}
+fn group(map: &Map) -> anyhow::Result<Value> { Ok(edit::restrictions(map)?.value()["vw"].clone()) }
+fn topology(map: &Map) -> String {
+    let mut base = map.clone();
+    base.restrictions.no_go.clear(); base.stored_vw = None;
+    maps::map_revision(&base)
+}
+pub(crate) fn signature(map: &Map) -> anyhow::Result<String> {
+    Ok(Uuid::new_v5(&Uuid::NAMESPACE_OID, serde_json::to_string(&(topology(map), group(map)?))?.as_bytes()).to_string())
+}
+
+// Only the one newly added rectangle may differ. Never overwrite concurrent
+// map edits, even when the added rectangle itself is still present.
+#[derive(Debug, PartialEq, Eq)]
+enum Position { Original, Temporary, Conflict }
+fn classify(actual: &Value, original: &Value, added: Option<[i64; 4]>) -> Position {
+    if actual == original { return Position::Original; }
+    let Some(quad) = added else { return Position::Conflict; };
+    let mut copy = actual.clone();
+    let Some(rects) = copy.get_mut("rect").and_then(Value::as_array_mut) else { return Position::Conflict; };
+    let matches: Vec<_> = rects.iter().enumerate().filter(|(_, r)| {
+        r.as_array().is_some_and(|v| v.len() >= 4 && v[..4].iter().zip(quad).all(|(n, q)| n.as_i64() == Some(q)))
+    }).map(|(i, _)| i).collect();
+    if matches.len() != 1 { return Position::Conflict; }
+    rects.remove(matches[0]);
+    if &copy == original { Position::Temporary } else { Position::Conflict }
+}
+async fn current(robot: &Robot, floor: i64) -> anyhow::Result<Map> {
+    let (map, live) = tokio::time::timeout(Duration::from_secs(10), maps::read_active_current(robot, floor)).await??;
+    anyhow::ensure!(live.trailer.vw.as_ref().is_none_or(|v| map.stored_vw.as_ref() == Some(v)), "live restrictions differ from saved map");
+    Ok(map)
+}
+async fn observe(robot: &Robot, record: &Recovery) -> anyhow::Result<(Map, Position)> {
+    let map = current(robot, record.floor).await?;
+    let position = if topology(&map) == record.topology { classify(&group(&map)?, &record.original, record.added) } else { Position::Conflict };
+    Ok((map, position))
+}
+async fn write_group(robot: &Robot, group: Value) -> anyhow::Result<()> {
+    let payload = EditCommand(json!({"vw": group}));
+    let command = Command::Action { id: ActionId::new(6, 2), input: vec![payload.action_in()] };
+    let code = tokio::time::timeout(Duration::from_secs(10), commands::send_once(robot, &command)).await??;
+    anyhow::ensure!(code == Some(0), "map write not acknowledged");
+    Ok(())
+}
+async fn wait_position(robot: &Robot, record: &Recovery, wanted: Position, stop: &watch::Receiver<u64>) -> anyhow::Result<Map> {
+    for _ in 0..20 {
+        stopped(stop)?;
+        if let Ok(Ok((map, actual))) = tokio::time::timeout(Duration::from_secs(10), observe(robot, record)).await {
+            if actual == wanted { return Ok(map); }
+            anyhow::ensure!(actual != Position::Conflict, "map changed outside the shortcut");
+        }
+        let mut signal = stop.clone();
+        tokio::select! { _ = signal.changed() => anyhow::bail!("shortcut cancelled"), _ = tokio::time::sleep(Duration::from_secs(3)) => {} }
+    }
+    anyhow::bail!("map update not verified")
+}
+fn stopped(stop: &watch::Receiver<u64>) -> anyhow::Result<()> {
+    anyhow::ensure!(!stop.has_changed().unwrap_or(true), "shortcut cancelled"); Ok(())
+}
+async fn step(app: &Bridge, device: Uuid, robot: &Robot, request: commands::Request, stop: &watch::Receiver<u64>) -> anyhow::Result<commands::Outcome> {
+    stopped(stop)?;
+    let id = Uuid::new_v4();
+    let mut entry = journal::Entry { device_id: device, kind: Some(request.kind().into()), issued_at: timestamp(), dispatched: Some(false), ..Default::default() };
+    app.journal.reserve(id, &entry)?;
+    let mut dispatch = commands::Dispatch { id, deadline: tokio::time::Instant::now() + Duration::from_secs(45), journal: &app.journal, entry: &mut entry };
+    let result = commands::execute(robot, &request, false, false, stop.clone(), &mut dispatch).await;
+    entry.outcome = result.as_ref().ok().copied(); entry.rejected = result.is_err();
+    app.journal.finish(id, &entry)?;
+    result
+}
+async fn setting(app: &Bridge, device: Uuid, robot: &Robot, request: commands::Request, stop: &watch::Receiver<u64>) -> anyhow::Result<()> {
+    anyhow::ensure!(matches!(step(app, device, robot, request, stop).await?, commands::Outcome::Verified), "cleaning setting not verified"); Ok(())
+}
+async fn ensure_no_schedules(robot: &Robot) -> anyhow::Result<()> {
+    let schedules = tokio::time::timeout(Duration::from_secs(8), crate::schedules::read(robot)).await??.ok_or_else(|| anyhow::anyhow!("schedules unavailable"))?;
+    anyhow::ensure!(!schedules.has_enabled(), "disable scheduled cleaning during the shortcut");
+    Ok(())
+}
+async fn history_jobs(robot: &Robot) -> anyhow::Result<Vec<history::Job>> {
+    Ok(tokio::time::timeout(Duration::from_secs(10), history::jobs(robot.cloud_link(), 20)).await??)
+}
+// A return to the dock alone also happens after cancellations. Require a new
+// successful history record, linked to a freshly observed room-cleaning job.
+async fn wait_completed(robot: &Robot, before: &[history::Job], sent: i64, stop: &watch::Receiver<u64>) -> anyhow::Result<()> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(4 * 3600);
+    let mut seen = false;
+    let mut latest_start = sent + 120;
+    let mut idle_since = None;
+    loop {
+        stopped(stop)?;
+        anyhow::ensure!(tokio::time::Instant::now() < deadline, "cleaning completion timed out");
+        if let Ok(Ok((idle, scope))) = tokio::time::timeout(Duration::from_secs(10), commands::sequence_status(robot)).await {
+            if scope == Some("rooms") && !seen {
+                seen = true; latest_start = (timestamp() / 1000) as i64 + 5;
+            }
+            anyhow::ensure!(scope.is_none_or(|s| s == "rooms"), "another cleaning job intervened");
+            if idle {
+                let since = *idle_since.get_or_insert_with(tokio::time::Instant::now);
+                if let Ok(jobs) = history_jobs(robot).await {
+                    let new: Vec<_> = jobs.iter().filter(|job| !before.contains(job) && job.record.start_time.is_some_and(|t| t >= sent - 2 && t <= latest_start)).collect();
+                    if !new.is_empty() {
+                        anyhow::ensure!(seen && new.len() == 1 && new[0].record.status.and_then(|v| v.known()) == Some(dreame_model::enums::VacuumStatus::SegmentCleaning) && history::outcome(&new[0].record) == "completed", "cleaning completion not attributable or not successful");
+                        return Ok(());
+                    }
+                }
+                anyhow::ensure!(since.elapsed() < Duration::from_secs(180), "no confirmed cleaning completion");
+            } else { idle_since = None; }
+        }
+        let mut signal = stop.clone();
+        tokio::select! { _ = signal.changed() => anyhow::bail!("shortcut cancelled"), _ = tokio::time::sleep(Duration::from_secs(5)) => {} }
+    }
+}
+
+async fn restore(app: &Bridge, device: Uuid, robot: &Robot, record: &mut Recovery, completed: bool, stop: &watch::Receiver<u64>) -> anyhow::Result<()> {
+    stopped(stop)?;
+    anyhow::ensure!(tokio::time::timeout(Duration::from_secs(8), commands::sequence_status(robot)).await??.0, "robot not idle");
+    let (_, position) = observe(robot, record).await?;
+    match position {
+        Position::Conflict => anyhow::bail!("original map changed; manual review required"),
+        Position::Temporary => {
+            phase(app, device, record, "restoring")?;
+            // Write the entire saved group, not a removal by an unstable index.
+            anyhow::ensure!(tokio::time::timeout(Duration::from_secs(8), commands::sequence_status(robot)).await??.0, "robot no longer idle");
+            stopped(stop)?;
+            write_group(robot, record.original.clone()).await?;
+            wait_position(robot, record, Position::Original, stop).await?;
+        }
+        Position::Original => {}
+    }
+    durable_json(&dir(&app.data_dir), &format!("{device}.last.json"), &json!({
+        "phase": if completed { "completed" } else { "interrupted" }, "floor":record.floor.to_string(), "plan":record.plan
+    }))?;
+    fs::remove_file(path(&app.data_dir, device))?;
+    app.map_updates.send_modify(|n| *n += 1);
+    Ok(())
+}
+
+async fn run(app: &App, device: Uuid, robot: &Robot, record: &mut Recovery, plan: living_kitchen::Saved, passes: Option<u8>, stop: &watch::Receiver<u64>) -> anyhow::Result<()> {
+    stopped(stop)?;
+    if let Some(quad) = record.added {
+        let (map, position) = observe(robot, record).await?;
+        anyhow::ensure!(position == Position::Original, "map changed before shortcut");
+        let [a,b,c,d] = quad.map(|n| n as f64);
+        let payload = mapedit::build(&map, &Edit::AddNoGo(Rect::new(a,b,c,d)))?;
+        anyhow::ensure!(tokio::time::timeout(Duration::from_secs(8), commands::sequence_status(robot)).await??.0, "robot no longer idle");
+        stopped(stop)?;
+        write_group(robot, payload.value()["vw"].clone()).await?;
+        wait_position(robot, record, Position::Temporary, stop).await?;
+        app.map_updates.send_modify(|n| *n += 1);
+    }
+    let mut stages = Vec::new();
+    if let Some(n) = plan.sweep_passes { stages.push((PlanMode::Sweep, n)); }
+    stages.push((plan.mode, passes.unwrap_or(plan.calibration.mop_passes)));
+    for (mode, count) in stages {
+        stopped(stop)?;
+        ensure_no_schedules(robot).await?;
+        stopped(stop)?;
+        let label = if mode == PlanMode::Sweep { "sweeping" } else { "mopping" };
+        phase(app, device, record, label)?;
+        let value = if mode == PlanMode::Sweep { "sweep" } else { "mop" };
+        setting(app, device, robot, commands::Request::Mode { value: value.into() }, stop).await?;
+        if mode == PlanMode::Mop {
+            setting(app, device, robot, commands::Request::Route { value: "slow".into() }, stop).await?;
+        }
+        let (map, position) = observe(robot, record).await?;
+        anyhow::ensure!(position == if record.added.is_some() { Position::Temporary } else { Position::Original }, "exclusion not verified");
+        let mut calibration = plan.calibration.clone(); calibration.revision = maps::map_revision(&map); calibration.mop_passes = count;
+        let before = history_jobs(robot).await?;
+        let sent = (timestamp() / 1000) as i64;
+        let result = step(app, device, robot, commands::Request::ExclusionClean { map_id: commands::MapId(record.floor), calibration, mode, native_only: true }, stop).await?;
+        anyhow::ensure!(matches!(result, commands::Outcome::Verified | commands::Outcome::Accepted), "cleaning start not confirmed");
+        wait_completed(robot, &before, sent, stop).await?;
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Start { id: Uuid, passes: Option<u8> }
+pub(super) async fn status(State(app): State<App>, Path((device, _floor)): Path<(Uuid, i64)>) -> Api<Value> {
+    if app.live.read().unwrap().selected_device() != Some(device) { return Err(StatusCode::CONFLICT); }
+    match load(&app.data_dir, device) {
+        Ok(Some(record)) => Ok(Json(json!({"phase": record.phase, "floor": record.floor.to_string(), "plan": record.plan}))),
+        Ok(None) => {
+            let last = fs::read(dir(&app.data_dir).join(format!("{device}.last.json"))).ok()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+            Ok(Json(last.unwrap_or_else(|| json!({"phase":"idle"}))))
+        },
+        Err(_) => Ok(Json(json!({"phase":"recovery"}))),
+    }
+}
+pub(super) async fn start(State(app): State<App>, Path((device, floor)): Path<(Uuid, i64)>, Json(input): Json<Start>) -> Api<Value> {
+    let gate = app.commands.clone().try_lock_owned().map_err(|_| StatusCode::CONFLICT)?;
+    if blocked(&app.data_dir, device) || crate::drive::MotionRecord::blocked(&app.data_dir, device) || crate::drive::NavigationRecord::blocked(&app.data_dir, device) { return Err(StatusCode::CONFLICT); }
+    let (robot, epoch) = robot_context(&app)?;
+    if app.live.read().unwrap().selected_device() != Some(device) { return Err(StatusCode::CONFLICT); }
+    let plan = living_kitchen::saved(&app, device, floor)?.into_iter().find(|p| p.id == input.id).ok_or(StatusCode::NOT_FOUND)?;
+    if plan.format != 2 || input.passes.is_some_and(|n| !matches!(n, 1 | 2)) { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
+    let stop = app.stop.subscribe();
+    let preflight = async {
+        anyhow::ensure!(commands::sequence_status(&robot).await?.0, "robot busy");
+        let settings = commands::fresh(&robot, &[PropId::new(4,26)]).await?;
+        anyhow::ensure!(settings.raw.get(&PropId::new(4,26)).and_then(RawValue::as_i64) == Some(0), "customized cleaning must be off");
+        ensure_no_schedules(&robot).await?;
+        let map = current(&robot, floor).await?;
+        anyhow::ensure!(if let Some(base) = &plan.base_signature { &signature(&map)? == base } else { maps::map_revision(&map) == plan.calibration.revision }, "map changed; review shortcut");
+        let report = living_kitchen::preview(&map, &plan.calibration).ok_or_else(|| anyhow::anyhow!("invalid exclusion"))?;
+        anyhow::ensure!((plan.mode != PlanMode::Mop || report.mop.all_rooms) && (plan.mode != PlanMode::Sweep && plan.sweep_passes.is_none() || report.sweep.all_rooms), "selected room cannot be cleaned");
+        let [a,b,c,d] = report.exclusion;
+        let added = if report.native_rooms { None } else {
+            let rect = Rect::new(a.floor(),b.floor(),c.ceil(),d.ceil());
+            anyhow::ensure!(rect.width() >= 100. && rect.height() >= 100. && map.bounds().contains_rect(&rect), "invalid temporary restriction");
+            mapedit::build(&map, &Edit::AddNoGo(rect))?;
+            Some(rect.to_quad())
+        };
+        Ok::<_, anyhow::Error>(Recovery { floor, plan: plan.id, topology: topology(&map), original: group(&map)?, added, phase: "preparing".into(), updated: timestamp() })
+    };
+    let mut record = tokio::time::timeout(Duration::from_secs(25), preflight).await.map_err(|_| StatusCode::GATEWAY_TIMEOUT)?.map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+    if app.live.read().unwrap().epoch != epoch || stopped(&stop).is_err() { return Err(StatusCode::CONFLICT); }
+    persist(&app, device, &record).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    tokio::spawn(async move {
+        let _gate = gate;
+        let result = run(&app, device, &robot, &mut record, plan, input.passes, &stop).await;
+        // A cancellation must release the command gate for the existing Stop
+        // handler. Recovery waits for confirmed inactivity before any map write.
+        if result.is_ok() && stopped(&stop).is_ok() && restore(&app, device, &robot, &mut record, true, &stop).await.is_ok() { return; }
+        let _ = phase(&app, device, &mut record, "recovery");
+    });
+    Ok(Json(json!({"phase":"preparing"})))
+}
+
+// Called by the device worker, not by the web page. After a restart or an
+// uncertain write, wait for cloud propagation and recover only when idle.
+pub(crate) fn recover_if_needed(app: &App, device: Uuid, epoch: u64, robot: &Arc<Robot>) {
+    if !blocked(&app.data_dir, device) { return; }
+    let Ok(gate) = app.commands.clone().try_lock_owned() else { return; };
+    let Ok(Some(mut record)) = load(&app.data_dir, device) else { return; };
+    if timestamp().saturating_sub(record.updated) < 60_000 { return; }
+    let app = app.clone(); let robot = robot.clone();
+    tokio::spawn(async move {
+        let _gate = gate;
+        if app.live.read().unwrap().epoch != epoch { return; }
+        let stop = app.stop.subscribe();
+        if tokio::time::timeout(Duration::from_secs(280), restore(&app, device, &robot, &mut record, false, &stop)).await.is_ok_and(|r| r.is_ok()) { return; }
+        let _ = phase(&app, device, &mut record, "recovery");
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn recovery_never_overwrites_other_map_edits() {
+        let original = json!({"rect":[[0,0,10,10,0]],"line":[],"mop":[],"vendor":9});
+        let temporary = json!({"rect":[[0,0,10,10,0],[20,20,30,30,0]],"line":[],"mop":[],"vendor":9});
+        let added = Some([20,20,30,30]);
+        assert_eq!(classify(&original,&original,added), Position::Original);
+        assert_eq!(classify(&temporary,&original,added), Position::Temporary);
+        let mut changed = temporary.clone(); changed["vendor"] = json!(10);
+        assert_eq!(classify(&changed,&original,added), Position::Conflict);
+        changed = temporary.clone(); changed["rect"].as_array_mut().unwrap().push(json!([20,20,30,30]));
+        assert_eq!(classify(&changed,&original,added), Position::Conflict);
+    }
+}

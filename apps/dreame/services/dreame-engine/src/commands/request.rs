@@ -37,6 +37,8 @@ pub enum Request {
         map_id: i64_string::Id,
         calibration: crate::living_kitchen::Calibration,
         mode: crate::living_kitchen::PlanMode,
+        #[serde(default)]
+        native_only: bool,
     },
     GoTo {
         map_id: i64_string::Id,
@@ -142,7 +144,7 @@ impl Request {
     }
 }
 
-mod i64_string {
+pub(crate) mod i64_string {
     use serde::{Deserialize, Deserializer, de};
     #[derive(Clone, Debug, PartialEq)]
     pub struct Id(pub i64);

@@ -207,6 +207,16 @@ fn attach_profiles(map: &mut Map, live: &Frame) {
 }
 
 async fn read_active(robot: &Robot, id: i64, revision: &str) -> anyhow::Result<(Map, Frame)> {
+    let (map, live) = read_active_current_impl(robot, id, false).await?;
+    anyhow::ensure!(map_revision(&map) == revision, "map changed");
+    Ok((map, live))
+}
+
+pub(crate) async fn read_active_current(robot: &Robot, id: i64) -> anyhow::Result<(Map, Frame)> {
+    read_active_current_impl(robot, id, true).await
+}
+
+async fn read_active_current_impl(robot: &Robot, id: i64, strict: bool) -> anyhow::Result<(Map, Frame)> {
     let (saved, live) = tokio::try_join!(robot.saved_maps(), live_frame(robot))?;
     let active = live
         .trailer
@@ -223,13 +233,15 @@ async fn read_active(robot: &Robot, id: i64, revision: &str) -> anyhow::Result<(
         .by_id(id)
         .ok_or_else(|| anyhow::anyhow!("map missing"))?;
     let frame = Frame::decode(&entry.envelope, None, None)?;
+    if strict {
+        anyhow::ensure!(!frame.trailer.unparsed.iter().any(|key| key == "vw" || key == "vws") && !live.trailer.unparsed.iter().any(|key| key == "vw" || key == "vws"), "unreadable map restrictions");
+    }
     let mut map = Map::from_frame(&frame, map_version(robot), true)?;
     map.rotation = entry.angle;
-    anyhow::ensure!(map_revision(&map) == revision, "map changed");
     Ok((map, live))
 }
 
-fn map_revision(map: &Map) -> String {
+pub(crate) fn map_revision(map: &Map) -> String {
     let mut hash = DefaultHasher::new();
     (
         map.grid.width,

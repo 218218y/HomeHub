@@ -54,15 +54,19 @@ fn legacy_mode() -> PlanMode {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Saved {
-    format: u8,
-    id: Uuid,
+    pub(crate) format: u8,
+    pub(crate) id: Uuid,
     #[serde(default = "legacy_name")]
-    name: String,
+    pub(crate) name: String,
     #[serde(default = "legacy_mode")]
-    mode: PlanMode,
+    pub(crate) mode: PlanMode,
+    #[serde(default)]
+    pub(crate) sweep_passes: Option<u8>,
+    #[serde(default)]
+    pub(crate) base_signature: Option<String>,
     #[serde(default)]
     strategy: Option<PlanStrategy>,
-    calibration: Calibration,
+    pub(crate) calibration: Calibration,
 }
 
 #[derive(Deserialize)]
@@ -76,6 +80,8 @@ pub(super) enum Change {
         previous: Option<Uuid>,
         name: String,
         mode: PlanMode,
+        #[serde(default, rename = "sweepPasses")]
+        sweep_passes: Option<u8>,
     },
     Remove {
         id: Uuid,
@@ -112,7 +118,7 @@ fn calibration_dir(app: &App, device: Uuid) -> std::path::PathBuf {
     app.data_dir.join("living-kitchen").join(device.to_string())
 }
 
-fn saved(app: &App, device: Uuid, floor: i64) -> Result<Vec<Saved>, StatusCode> {
+pub(crate) fn saved(app: &App, device: Uuid, floor: i64) -> Result<Vec<Saved>, StatusCode> {
     let dir = calibration_dir(app, device);
     let read_error = |_| StatusCode::INTERNAL_SERVER_ERROR;
     let entries = match std::fs::read(dir.join(format!("{floor}.plans.json"))) {
@@ -188,6 +194,8 @@ pub(super) async fn change(
     Path((device, floor)): Path<(Uuid, i64)>,
     Json(change): Json<Change>,
 ) -> Api<ResultView> {
+    let _command_gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+    if crate::exclusion_run::blocked(&app.data_dir, device) { return Err(StatusCode::CONFLICT); }
     if let Change::Remove { id } = &change {
         let _gate = app.map_views.lock().unwrap();
         let live = app.live.read().unwrap();
@@ -240,8 +248,10 @@ pub(super) async fn change(
         previous,
         name,
         mode,
+        sweep_passes,
     } = change
     {
+        if sweep_passes.is_some_and(|n| !matches!(n, 1 | 2) || mode != PlanMode::Mop) { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
         let name = name.trim().to_string();
         if name.is_empty() || name.chars().count() > 40 || name.chars().any(char::is_control) {
             return Err(StatusCode::UNPROCESSABLE_ENTITY);
@@ -260,6 +270,7 @@ pub(super) async fn change(
             PlanMode::Sweep => &report.sweep,
             PlanMode::Mop => &report.mop,
         };
+        if !stage.all_rooms || sweep_passes.is_some() && !report.sweep.all_rooms { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
         let strategy = if stage.all_rooms && stage.zones.is_some() {
             Some(PlanStrategy::Zones)
         } else if stage.all_rooms && report.native_rooms {
@@ -274,6 +285,8 @@ pub(super) async fn change(
                 id: Uuid::new_v4(),
                 name,
                 mode,
+                sweep_passes,
+                base_signature: Some(crate::exclusion_run::signature(&map).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?),
                 strategy,
                 calibration,
             },

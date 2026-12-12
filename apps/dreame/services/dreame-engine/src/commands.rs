@@ -20,6 +20,11 @@ use std::{collections::HashSet, time::Duration};
 
 use prepare::{genius_write, prepare, station_command};
 pub use request::Request;
+pub(crate) use request::i64_string::Id as MapId;
+pub(crate) async fn sequence_status(robot: &Robot) -> anyhow::Result<(bool, Option<&'static str>)> {
+    let s = fresh(robot, status::ACTIVITY).await?;
+    Ok((status::free_for_work(&s), status::cleaning_scope(&s)))
+}
 use status::{ACTIVITY, CLEANING_PAUSED, can_cancel, free_for_work, station_state};
 pub use status::{phase, read_hardware_probe, route_probe, snapshot};
 pub(crate) use status::{

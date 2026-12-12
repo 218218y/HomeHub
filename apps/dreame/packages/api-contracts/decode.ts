@@ -66,6 +66,8 @@ const savedLivingKitchen: Decoder<SavedLivingKitchen> = shape({
   id: nonempty,
   name: checked(nonempty, value => [...value].length <= 40),
   mode: choice('sweep', 'mop'),
+  sweepPasses: optional(input => input === 1 || input === 2 ? input : invalid()),
+  baseSignature: optional(nonempty),
   strategy: nullable(choice('zones', 'rooms')),
   calibration,
 });
@@ -184,3 +186,5 @@ export const decodeProbe: Decoder<Probe> = shape({ model: string, firmware: stri
   battery: optional(percent), cleanGenius: optional(number), suction: optional(number), observedAt: timestamp, readMillis: number,
   routeProbe: shape({ cleanRoute: optionalNullNumber, cleanType: optionalNullNumber, cleaningModeGroup: optionalNullNumber,
     mopEffectSwitch: optionalNullNumber, mopEffectState: optionalNullNumber, waterVolume: optionalNullNumber, wetness: optionalNullNumber }) });
+
+export const decodeExclusionRun = shape({ phase: choice('idle', 'preparing', 'sweeping', 'mopping', 'restoring', 'recovery', 'completed', 'interrupted'), floor: optional(nonempty), plan: optional(nonempty) });

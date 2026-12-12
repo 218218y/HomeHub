@@ -177,7 +177,7 @@ pub(super) async fn prepare(
                 Verify::State("cleaning"),
             )
         }
-        ExclusionClean { map_id, calibration, mode: desired } => {
+        ExclusionClean { map_id, calibration, mode: desired, native_only } => {
             use crate::living_kitchen::{PlanMode, preview};
             anyhow::ensure!(!after_cancel, "exclusion plan cannot replace work");
             let (map, restrictions_verified) = maps::read_exclusion_target(robot, map_id.0, &calibration.revision).await?;
@@ -200,7 +200,7 @@ pub(super) async fn prepare(
             anyhow::ensure!((expected == CleaningMode::Mopping || suction.is_some()) &&
                 (expected == CleaningMode::Sweeping || water.is_some()), "cleaning settings unavailable");
             let options = CleanOptions { passes, suction, water };
-            if let Some(areas) = &stage.zones {
+            if let Some(areas) = stage.zones.as_ref().filter(|_| !*native_only) {
                 (build_zone_command(&map, areas, options)?, Verify::State("cleaning"))
             } else {
                 anyhow::ensure!(restrictions_verified && report.native_rooms && stage.minimum_zones > 0, "no verified exclusion coverage");

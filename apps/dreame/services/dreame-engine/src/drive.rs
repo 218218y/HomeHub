@@ -349,7 +349,7 @@ async fn arm(app: App, device: Uuid) -> Api<Value> {
     {
         return Err(StatusCode::FORBIDDEN);
     }
-    if MotionRecord::blocked(&app.data_dir, device) || NavigationRecord::blocked(&app.data_dir, device) {
+    if crate::exclusion_run::blocked(&app.data_dir, device) || MotionRecord::blocked(&app.data_dir, device) || NavigationRecord::blocked(&app.data_dir, device) {
         return Err(StatusCode::CONFLICT);
     }
     let may_resume = app.drive.last_confirmed_stop.lock().unwrap().as_ref()

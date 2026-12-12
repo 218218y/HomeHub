@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { emptySnapshot } from '../packages/api-contracts';
-import type { Bounds, LivingKitchenCalibration, SavedLivingKitchen, Snapshot } from '../packages/api-contracts';
+import type { LivingKitchenCalibration, SavedLivingKitchen, Snapshot } from '../packages/api-contracts';
 import { demoMaps } from '../apps/web/src/demo';
 import { selectMaps, driveTargetMap } from '../apps/web/src/mapSelection';
 
@@ -23,120 +23,85 @@ async function mockBridge(page: Page, snapshot: Partial<Snapshot> = {}) {
   } }));
 }
 
-test('exclusion shortcuts choose arbitrary rooms, preserve no-go fallback and reject stale maps', async ({ page }) => {
+test('exclusion sequence saves a marking without a permanent edit and starts with selected passes', async ({ page }) => {
   const floor = { id: 'main', name: 'Main floor', revision: 'v1' };
   const snapshot: Partial<Snapshot> = { activeMap: floor.id, maps: [floor], mode: 'mop',
     modes: ['sweep', 'mop'], route: 'slow', routes: ['slow'], deviceSettings: { customizedCleaning: false } };
   await mockBridge(page, snapshot);
-  const noGo: Bounds[] = [];
   await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: {
-    ...demoMaps.main, revision: floor.revision, deviceId: device.id, noGo,
+    ...demoMaps.main, revision: floor.revision, deviceId: device.id, noGo: [],
   } }));
   await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
   const posted: string[] = [];
   const motion: unknown[] = [];
+  const starts: unknown[] = [];
   let saved: SavedLivingKitchen[] = [];
-  let nativeRooms = false;
+  let phase = 'idle';
   await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-plans', route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: saved });
-    const { action, calibration, previous, name, mode } = route.request().postDataJSON() as {
-      action: string; calibration: LivingKitchenCalibration; previous?: string | null; name: string; mode: 'mop';
+    const { action, calibration, previous, name, mode, sweepPasses } = route.request().postDataJSON() as {
+      action: string; calibration: LivingKitchenCalibration; previous?: string | null; name: string; mode: 'mop'; sweepPasses: 1 | 2;
     };
     posted.push(action);
     expect(calibration).toMatchObject({ revision: floor.revision, roomIds: [1, 5], marginMm: 20, mopPasses: 2 });
     const [x0, y0, x1, y1] = calibration.tableExclusion;
-    expect(x1).toBeGreaterThan(x0);
-    expect(y1).toBeGreaterThan(y0);
-    const sweep = { path: 'M110 72h50v25h-50Z', minimumZones: 61, zones: null };
-    const mop = { path: 'M110 72h25v25h-25Z', minimumZones: 61, zones: null };
+    expect(x1).toBeGreaterThan(x0); expect(y1).toBeGreaterThan(y0);
+    const stage = { path: 'M110 72h25v25h-25Z', minimumZones: 61, zones: null, allRooms: true };
     if (action === 'save') {
-      expect(previous).toBe(null);
-      expect(name).toBe('Rooms minus table');
-      expect(mode).toBe('mop');
-      saved = [{ id: 'saved-plan', format: 2, name, mode, strategy: 'rooms', calibration }];
+      expect(previous).toBe(null); expect(name).toBe('Rooms minus table'); expect(mode).toBe('mop'); expect(sweepPasses).toBe(1);
+      saved = [{ id: 'saved-plan', format: 2, name, mode, sweepPasses, baseSignature: 'sig', strategy: null, calibration }];
     }
-    return route.fulfill({ json: { preview: { exclusion: [x0 - 20, y0 - 20, x1 + 20, y1 + 20], sweep, mop, zoneLimit: 4, nativeRooms }, saved } });
+    return route.fulfill({ json: { preview: { exclusion: [x0 - 20, y0 - 20, x1 + 20, y1 + 20], sweep: stage, mop: stage, zoneLimit: 4, nativeRooms: false }, saved } });
+  });
+  await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-run', route => {
+    if (route.request().method() === 'POST') { starts.push(route.request().postDataJSON()); phase = 'preparing'; }
+    return route.fulfill({ json: { phase } });
   });
   await page.route('**/api/v1/commands', route => {
     if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
-    const body = route.request().postDataJSON();
-    motion.push(body.command);
+    const body = route.request().postDataJSON(); motion.push(body.command);
     return route.fulfill({ json: { id: body.id, status: 'verified' } });
   });
   await page.goto('/');
   const open = page.getByRole('button', { name: 'Exclusion cleaning plans and shortcuts', exact: true });
   await open.click();
   const dialog = page.getByRole('dialog', { name: 'Room cleaning with exclusion' });
-  await expect(dialog.getByRole('button', { name: 'Preview cleaning area' })).toBeDisabled();
-  await dialog.getByLabel('Living room (#1)').check();
-  await dialog.getByLabel('Study (#5)').check();
-  await expect(dialog.locator('[data-room-shape="1"]')).toHaveAttribute('data-selected', 'true');
-  await expect(dialog.locator('[data-room-shape="5"]')).toHaveAttribute('data-selected', 'true');
+  const preview = dialog.getByRole('button', { name: 'Preview cleaning area' });
+  await expect(preview).toBeDisabled();
+  await dialog.getByLabel('Living room (#1)').check(); await dialog.getByLabel('Study (#5)').check();
   await dialog.getByLabel('Shortcut name').fill('Rooms minus table');
-  await dialog.getByLabel('Cleaning mode', { exact: true }).selectOption('mop');
-  await dialog.getByLabel('Passes', { exact: true }).selectOption('2');
+  await dialog.getByLabel('Vacuum passes').selectOption('1');
+  await dialog.getByLabel('Mop passes').selectOption('2');
   await dialog.getByLabel('Extra clearance around exclusion (mm)').fill('20');
   await dialog.getByRole('button', { name: 'Rotate clockwise' }).click();
   await dialog.getByRole('button', { name: 'Zoom in' }).click();
   const draw = dialog.getByRole('button', { name: 'Mark excluded area' });
-  const previewButton = dialog.getByRole('button', { name: 'Preview cleaning area' });
-  async function mark() {
-    await draw.click();
-    const surface = (await dialog.locator('.map-canvas').boundingBox())!;
-    await page.mouse.move(surface.x + surface.width * .5, surface.y + surface.height * .4);
-    await page.mouse.down();
-    await page.mouse.move(surface.x + surface.width * .58, surface.y + surface.height * .55, { steps: 5 });
-    await page.mouse.up();
-  }
-  await mark();
-  await expect(previewButton).toBeEnabled();
-  await dialog.getByRole('button', { name: 'Clear marking' }).click();
-  await expect(previewButton).toBeDisabled();
-  await mark();
-  await previewButton.click();
-  await expect(dialog).toContainText('No exact single-command cover was found');
-  await expect(dialog.locator('.plan-coverage')).toHaveAttribute('d', 'M110 72h25v25h-25Z');
-  const start = dialog.getByRole('button', { name: 'Start cleaning', exact: true });
+  await draw.click();
+  const surface = (await dialog.locator('.map-canvas').boundingBox())!;
+  await page.mouse.move(surface.x + surface.width * .5, surface.y + surface.height * .4); await page.mouse.down();
+  await page.mouse.move(surface.x + surface.width * .58, surface.y + surface.height * .55, { steps: 5 }); await page.mouse.up();
+  await expect(preview).toBeEnabled();
+  await dialog.getByRole('button', { name: 'Clear marking' }).click(); await expect(preview).toBeDisabled();
+  await draw.click();
+  await page.mouse.click(surface.x + surface.width * .5, surface.y + surface.height * .4);
+  await page.mouse.click(surface.x + surface.width * .58, surface.y + surface.height * .55);
+  await expect(preview).toBeEnabled(); await preview.click();
+  await expect(dialog).toContainText('Native room cleaning with a temporary exclusion');
   await dialog.getByLabel('I checked the rooms, exclusion and clearance.').check();
-  await expect(start).toBeDisabled();
-  expect(motion).toEqual([]);
-  page.once('dialog', confirm => void confirm.accept());
-  await dialog.getByRole('button', { name: 'Add a no-go zone to the map' }).click();
-  await expect(dialog).toContainText('Waiting for the updated map');
-  expect(motion).toHaveLength(1);
-  const edit = motion[0] as { kind: string; revision: string; edit: { kind: string; bounds: Bounds } };
-  expect(edit).toMatchObject({ kind: 'editMap', revision: 'v1', edit: { kind: 'noGo' } });
-  expect(edit.edit.bounds.every(Number.isInteger)).toBe(true);
-  noGo.push(edit.edit.bounds);
-  floor.revision = 'v2';
-  nativeRooms = true;
-  await page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
-    data: JSON.stringify(value),
-  })), { ...emptySnapshot, connection: 'online', phase: 'docked', device, ...snapshot });
-  await expect(dialog).toContainText('The no-go zone was added to the map');
-  await expect(dialog.getByLabel('Shortcut name')).toHaveValue('Rooms minus table');
-  await expect(dialog.getByLabel('Study (#5)')).toBeChecked();
-  await previewButton.click();
-  await expect(dialog).toContainText('A verified no-go zone covers the exclusion');
-  await dialog.getByLabel('I checked the rooms, exclusion and clearance.').check();
-  await expect(start).toBeEnabled();
   await dialog.getByRole('button', { name: 'Save shortcut', exact: true }).click();
-  await expect(dialog).toContainText('Shortcut saved on the bridge');
-  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-  await page.reload();
-  await page.getByRole('button', { name: /Rooms minus table.*Mop/ }).click();
   await expect(dialog).not.toBeVisible();
-  await expect.poll(() => motion[1]).toEqual({ kind: 'exclusionClean', mapId: 'main', calibration: saved[0].calibration, mode: 'mop' });
-  floor.revision = 'v3';
+  expect(motion).toEqual([]); expect(posted).toEqual(['preview', 'save']);
   await page.reload();
-  await page.setViewportSize({ width: 390, height: 844 });
-  await open.click();
-  await expect(dialog).toContainText('The map changed');
-  await expect(dialog.getByRole('button', { name: 'Start cleaning', exact: true })).toBeDisabled();
-  await dialog.getByRole('button', { name: 'Edit / preview' }).click();
-  await expect(dialog.locator('.plan-exclusion')).toHaveCount(0);
-  await expect(previewButton).toBeDisabled();
-  expect(posted).toEqual(['preview', 'preview', 'save']);
+  const tile = page.locator('.plan-shortcut-tile').filter({hasText:'Rooms minus table'});
+  await tile.getByRole('button', {name:'×1', exact:true}).click();
+  await tile.getByRole('button', {name:'Start cleaning', exact:true}).click();
+  await expect.poll(() => starts).toEqual([{id:'saved-plan',passes:1}]);
+  await expect(tile.getByRole('button', {name:'Start cleaning', exact:true})).toBeDisabled();
+  phase = 'sweeping'; await expect(page.locator('.plan-run-status')).toContainText('Vacuuming stage');
+  phase = 'mopping'; await expect(page.locator('.plan-run-status')).toContainText('Thorough slow mopping stage');
+  phase = 'completed'; await expect(page.locator('.plan-run-status')).toContainText('Cleaning completed and map restored');
+  await expect(tile.getByRole('button', {name:'Start cleaning', exact:true})).toBeEnabled();
+  expect(motion).toEqual([]);
 });
 
 test('the sign-in dialog explains why the saved Dreame account could not be restored', async ({ page }) => {

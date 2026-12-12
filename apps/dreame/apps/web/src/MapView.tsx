@@ -19,7 +19,7 @@ type Props = {
   map?: MapData; live?: MapLive; dockedOnMap?: boolean; deviceId: string; demo: boolean; scope: Scope; cleaningJob?: boolean; scopeLocked?: boolean; activeZones?: Bounds[];
   rooms: number[]; zones?: Bounds[]; toggleRoom: (id: number) => void;
   addZone?: (bounds: Bounds) => void; removeZone?: (index: number) => void; clearZones?: () => void;
-  planArea?: { exclusion?: Bounds; path?: string };
+  planArea?: { exclusion?: Bounds; path?: string; onMark?: (bounds: Bounds) => void };
   maps: { id: string; name: string }[]; mapId: string; setMapId: (id: string) => void;
   connection?: TextKey; metrics?: ReactNode; headerAction?: ReactNode; connect?: ReactNode; warning?: ReactNode; updated?: string; readOnly?: boolean; drivePreview?: boolean; driveAction?: ReactNode;
   driveTarget?: DriveTarget;
@@ -139,6 +139,8 @@ export function MapView(props: Props) {
   const viewPending = viewPath !== undefined && viewPath !== loadedView && view.changedAt === undefined;
   const { zoom, rotation, offset } = view;
   const [draft, setDraft] = useState<Bounds>();
+  const [markAnchor, setMarkAnchor] = useState<Point>();
+  const selectExclusion = Boolean(props.planArea?.onMark) && !props.scopeLocked && !props.readOnly && !props.mapState;
   const [editTool, setEditTool] = useState<CanvasEdit['kind']>();
   const selectRooms = scope === 'rooms' && !props.scopeLocked && !editTool && !props.readOnly && !props.mapState;
   const roomNames = useMemo(() => selectRooms && map
@@ -265,8 +267,8 @@ export function MapView(props: Props) {
     return () => observer.disconnect();
   }, []);
   useLayoutEffect(() => {
-    drag.current = null; touches.current.clear(); pinch.current = null; setDraft(undefined);
-  }, [mapKey, map?.revision, scope, props.scopeLocked, props.mapState]);
+    drag.current = null; touches.current.clear(); pinch.current = null; setDraft(undefined); setMarkAnchor(undefined);
+  }, [mapKey, map?.revision, scope, props.scopeLocked, props.mapState, selectExclusion]);
   useEffect(() => {
     setEditTool(undefined); setConfirm(undefined); setEditMark(undefined);
     setEditRoom(0); setOtherRoom(0); setEditName('');
@@ -282,7 +284,7 @@ export function MapView(props: Props) {
   const selectZones = scope === 'zone' && !props.scopeLocked && !props.readOnly && !props.mapState && Boolean(props.addZone);
   const zones = !editTool && selectZones ? props.zones ?? [] : [];
   const drawing = editTool === 'wall' || editTool === 'noGo' || editTool === 'noMop'
-    || editTool === 'splitRoom' && editRoom > 0 || !editTool && selectZones;
+    || editTool === 'splitRoom' && editRoom > 0 || !editTool && (selectZones || selectExclusion);
   const topological = !props.demo && Boolean(map?.gridSize) && Boolean(map?.rooms.length);
   const neighbours = map?.rooms.filter(room => room.id !== editRoom &&
     map.rooms.some(base => base.id === editRoom && base.neighbours?.includes(room.id))) ?? [];
@@ -414,6 +416,13 @@ export function MapView(props: Props) {
     drag.current = null; setDraft(undefined);
     const next = cursor(event);
     const moved = Math.hypot(next[0] - current.start[0], next[1] - current.start[1]);
+    if (selectExclusion && !editTool) {
+      const point = bounded(inverse(next));
+      if (moved <= 8 && !markAnchor) { setMarkAnchor(point); return; }
+      const shape = selection(moved > 8 ? current.world : markAnchor!, point);
+      if (shape[2] > shape[0] && shape[3] > shape[1]) { setMarkAnchor(undefined); props.planArea?.onMark?.(shape); }
+      return;
+    }
     if (!drawing && moved <= 5 && props.driveTarget?.selecting) {
       const point = inverse(next).map(Math.round) as Point;
       const restricted = map?.noGo.some(([x0, y0, x1, y1]) => point[0] >= Math.min(x0, x1) && point[0] <= Math.max(x0, x1)
@@ -573,6 +582,7 @@ export function MapView(props: Props) {
               {coverage?.sweep && <path d={coverage.sweep} className="clean-path sweep-coverage"/>}
             </g>}
             {!editTool && !typedPath && live?.path && <path d={live.path} className="clean-path" pointerEvents="none"/>}
+            {selectExclusion && markAnchor && <circle cx={markAnchor[0]} cy={markAnchor[1]} r={map.gridSize ?? 50} fill="#ef4444" stroke="white" strokeWidth={12} pointerEvents="none"/>}
             {props.planArea?.path && <path d={props.planArea.path} className="plan-coverage" pointerEvents="none"/>}
             {props.planArea?.exclusion && <rect x={props.planArea.exclusion[0]} y={props.planArea.exclusion[1]}
               width={props.planArea.exclusion[2] - props.planArea.exclusion[0]}

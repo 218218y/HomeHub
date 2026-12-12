@@ -122,6 +122,7 @@ pub struct ScheduleList {
 }
 
 impl ScheduleList {
+    pub(crate) fn has_enabled(&self) -> bool { self.slots.iter().any(|slot| slot.enabled()) }
     pub fn value(&self) -> Value {
         json!({"revision": self.revision(), "items": self.slots.iter().filter(|s| !s.invalid()).map(|s| json!({
             "id": s.id, "time": s.time.to_string(), "days": s.days(), "weekly": !s.once(),

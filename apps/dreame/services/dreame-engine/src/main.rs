@@ -10,6 +10,7 @@ mod device_settings;
 mod history_api;
 mod journal;
 mod living_kitchen;
+mod exclusion_run;
 mod maintenance;
 mod map_api;
 mod maps;
@@ -637,6 +638,7 @@ fn routes(app: App) -> Router {
         .route("/api/v1/devices/{device}/maps/{id}/view", get(map_api::get_view).post(map_api::save_view))
         .route("/api/v1/devices/{device}/maps/{id}/shortcuts", get(map_api::get_shortcuts).post(map_api::save_shortcuts))
         .route("/api/v1/devices/{device}/maps/{id}/exclusion-plans", get(living_kitchen::get).post(living_kitchen::change))
+        .route("/api/v1/devices/{device}/maps/{id}/exclusion-run", get(exclusion_run::status).post(exclusion_run::start))
         .route("/api/v1/history", get(history_api::get_history))
         .route("/api/v1/history/{id}/map", get(history_api::get_history_map))
         .route(

@@ -642,8 +642,7 @@ export function App() {
                   {!demo && deviceId && onActiveMap && map && csrf &&
                     <PlanCalibration key={`exclusion:${deviceId}:${mapId}`} device={deviceId} map={map} csrf={csrf} t={t}
                       open={showPlanCalibration} setOpen={setShowPlanCalibration}
-                      snapshot={snapshot} mapReady={mapCurrent && !mapIsStale} canStart={inactive && canControl && !pending && !stopping}
-                      run={data => command(data)} saveMapEdit={saveMapEdit}/>}
+                      snapshot={snapshot} mapReady={mapCurrent && !mapIsStale} canStart={inactive && canControl && !pending && !stopping} canStop={canStop && !stopping} cancel={() => command({kind: 'stop'})}/>}
                   <div className="control-group">
                     <h3>{t('mode')}</h3>
                     <div className="segments mode-segments">

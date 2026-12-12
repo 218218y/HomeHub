@@ -114,7 +114,10 @@ pub(super) async fn run_worker(
         if !current_job || current_scope.is_some() { job_scope = current_scope; }
         cleaning_job = current_job;
         tokio::select! {
-            _ = freshness_tick.tick() => { app.update(epoch, update_freshness); }
+            _ = freshness_tick.tick() => {
+                app.update(epoch, update_freshness);
+                crate::exclusion_run::recover_if_needed(app, id, epoch, &robot);
+            }
             Ok(()) = requested_maps.changed() => {
                 map_refresh_pending = true;
                 maps_tick.reset_immediately();

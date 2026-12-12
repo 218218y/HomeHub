@@ -714,3 +714,22 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 .shortcut-vacuum-actions button svg { flex:none; }
 .shortcut-vacuum-actions .cancel-work { grid-column:1/-1; }
 @media (max-width:230px) { .shortcut-vacuum-actions { grid-template-columns:minmax(0,1fr); } }
+
+/* Compact, keyboard-accessible cleaning routines. */
+.plan-card-heading > .icon-button { margin-inline-start: auto; }
+.plan-shortcut-tile { display:grid; gap:8px; padding:12px; border:1px solid var(--control-line); border-radius:14px; background:var(--surface-raised); }
+.plan-tile-title { display:flex; align-items:center; gap:5px; }
+.plan-tile-title strong { flex:1; min-width:0; overflow-wrap:anywhere; }
+.plan-shortcut-tile small { color:var(--muted); }
+.plan-stage-line { display:flex; align-items:center; flex-wrap:wrap; gap:6px; font-size:.85rem; }
+.plan-segment { display:inline-flex; border:1px solid var(--control-line); border-radius:9px; overflow:hidden; margin-inline-start:auto; }
+.plan-segment button { min-width:38px; min-height:32px; background:transparent; color:var(--text); border:0; }
+.plan-segment button[aria-pressed=true] { background:#087c64; color:white; font-weight:700; }
+.plan-run-button { width:100%; justify-content:center; min-height:40px; }
+.plan-run-status { border-inline-start:3px solid #087c64; padding:8px 10px; background:var(--surface-raised); border-radius:8px; }
+.plan-calibration form { display:grid; gap:12px; }
+.plan-calibration .plan-room-picker label { padding:7px 10px; border-radius:9px; border:1px solid var(--control-line); cursor:pointer; }
+.plan-calibration .plan-room-picker label[data-selected=true] { border-color:#087c64; background:#087c6417; }
+.plan-calibration .map-stage { height:clamp(260px,45vh,450px); flex:none; }
+.plan-calibration .map-canvas { touch-action:none; }
+.plan-calibration .plan-actions button[aria-pressed=true] { background:#087c64; color:white; }
