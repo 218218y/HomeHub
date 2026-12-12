@@ -183,6 +183,7 @@ pub(super) async fn prepare(
             let (map, restrictions_verified) = maps::read_exclusion_target(robot, map_id.0, &calibration.revision).await?;
             let report = preview(&map, calibration).ok_or_else(|| anyhow::anyhow!("invalid exclusion plan"))?;
             let stage = match desired { PlanMode::Sweep => &report.sweep, PlanMode::Mop => &report.mop };
+            anyhow::ensure!(stage.all_rooms, "a selected room has no cleanable floor in this mode");
             // Map reads may be slow. Re-read settings and readiness just before building
             // the motion command, not from the UI or from the initial preflight.
             let status = fresh(robot, &[ACTIVITY, extras].concat()).await?;

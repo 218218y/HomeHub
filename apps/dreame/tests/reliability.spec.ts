@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { emptySnapshot } from '../packages/api-contracts';
-import type { LivingKitchenCalibration, SavedLivingKitchen, Snapshot } from '../packages/api-contracts';
+import type { Bounds, LivingKitchenCalibration, SavedLivingKitchen, Snapshot } from '../packages/api-contracts';
 import { demoMaps } from '../apps/web/src/demo';
 import { selectMaps, driveTargetMap } from '../apps/web/src/mapSelection';
 
@@ -28,8 +28,9 @@ test('exclusion shortcuts choose arbitrary rooms, preserve no-go fallback and re
   const snapshot: Partial<Snapshot> = { activeMap: floor.id, maps: [floor], mode: 'mop',
     modes: ['sweep', 'mop'], route: 'slow', routes: ['slow'], deviceSettings: { customizedCleaning: false } };
   await mockBridge(page, snapshot);
+  const noGo: Bounds[] = [];
   await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: {
-    ...demoMaps.main, revision: floor.revision, deviceId: device.id,
+    ...demoMaps.main, revision: floor.revision, deviceId: device.id, noGo,
   } }));
   await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
   const posted: string[] = [];
@@ -42,7 +43,7 @@ test('exclusion shortcuts choose arbitrary rooms, preserve no-go fallback and re
       action: string; calibration: LivingKitchenCalibration; previous?: string | null; name: string; mode: 'mop';
     };
     posted.push(action);
-    expect(calibration).toMatchObject({ revision: 'v1', roomIds: [1, 5], marginMm: 20, mopPasses: 2 });
+    expect(calibration).toMatchObject({ revision: floor.revision, roomIds: [1, 5], marginMm: 20, mopPasses: 2 });
     const [x0, y0, x1, y1] = calibration.tableExclusion;
     expect(x1).toBeGreaterThan(x0);
     expect(y1).toBeGreaterThan(y0);
@@ -99,7 +100,22 @@ test('exclusion shortcuts choose arbitrary rooms, preserve no-go fallback and re
   await dialog.getByLabel('I checked the rooms, exclusion and clearance.').check();
   await expect(start).toBeDisabled();
   expect(motion).toEqual([]);
+  page.once('dialog', confirm => void confirm.accept());
+  await dialog.getByRole('button', { name: 'Add a no-go zone to the map' }).click();
+  await expect(dialog).toContainText('Waiting for the updated map');
+  expect(motion).toHaveLength(1);
+  const edit = motion[0] as { kind: string; revision: string; edit: { kind: string; bounds: Bounds } };
+  expect(edit).toMatchObject({ kind: 'editMap', revision: 'v1', edit: { kind: 'noGo' } });
+  expect(edit.edit.bounds.every(Number.isInteger)).toBe(true);
+  noGo.push(edit.edit.bounds);
+  floor.revision = 'v2';
   nativeRooms = true;
+  await page.evaluate(value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', {
+    data: JSON.stringify(value),
+  })), { ...emptySnapshot, connection: 'online', phase: 'docked', device, ...snapshot });
+  await expect(dialog).toContainText('The no-go zone was added to the map');
+  await expect(dialog.getByLabel('Shortcut name')).toHaveValue('Rooms minus table');
+  await expect(dialog.getByLabel('Study (#5)')).toBeChecked();
   await previewButton.click();
   await expect(dialog).toContainText('A verified no-go zone covers the exclusion');
   await dialog.getByLabel('I checked the rooms, exclusion and clearance.').check();
@@ -108,12 +124,10 @@ test('exclusion shortcuts choose arbitrary rooms, preserve no-go fallback and re
   await expect(dialog).toContainText('Shortcut saved on the bridge');
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await page.reload();
-  await open.click();
-  await expect(dialog).toContainText('Rooms minus table');
-  await dialog.getByRole('button', { name: 'Start cleaning', exact: true }).click();
+  await page.getByRole('button', { name: /Rooms minus table.*Mop/ }).click();
   await expect(dialog).not.toBeVisible();
-  expect(motion).toEqual([{ kind: 'exclusionClean', mapId: 'main', calibration: saved[0].calibration, mode: 'mop' }]);
-  floor.revision = 'v2';
+  await expect.poll(() => motion[1]).toEqual({ kind: 'exclusionClean', mapId: 'main', calibration: saved[0].calibration, mode: 'mop' });
+  floor.revision = 'v3';
   await page.reload();
   await page.setViewportSize({ width: 390, height: 844 });
   await open.click();

@@ -36,7 +36,7 @@ export type LivingKitchenCalibration = {
 };
 export type ExclusionMode = 'sweep' | 'mop';
 export type SavedLivingKitchen = { format: 1 | 2; id: string; name: string; mode: ExclusionMode; strategy: 'zones' | 'rooms' | null; calibration: LivingKitchenCalibration };
-export type LivingKitchenStage = { path: string; minimumZones: number; zones: Bounds[] | null };
+export type LivingKitchenStage = { path: string; minimumZones: number; zones: Bounds[] | null; allRooms?: boolean };
 export type LivingKitchenPreview = {
   exclusion: Bounds;
   sweep: LivingKitchenStage;

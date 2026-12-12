@@ -503,13 +503,25 @@ button:is([aria-pressed="true"], [aria-current="page"]):disabled {
 .choose-devices .secondary-button small { display: block; color: var(--muted); }
 .choose-devices .secondary-button > span:last-child { margin-inline-start: auto; }
 .modal .dialog-error { color: var(--danger-text); }
-.plan-card { display: grid; justify-items: start; gap: 5px; }
+.plan-card { display: grid; gap: 8px; padding: 11px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-raised); }
+.plan-card-heading { display: flex; align-items: center; gap: 7px; }
+.plan-card .plan-card-heading h3 { margin: 0; }
+.plan-card > .secondary-button { justify-self: start; }
+.plan-quick-list { display: grid; gap: 6px; }
+.plan-quick { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 6px 9px;
+  text-align: start; color: var(--text); background: var(--surface); border: 1px solid var(--control-line); border-radius: 8px; }
+.plan-quick span { display: grid; gap: 2px; min-width: 0; }
+.plan-quick strong { overflow-wrap: anywhere; }
+.plan-quick small { color: var(--muted); }
+.plan-quick svg { flex: none; }
+.plan-report { padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-raised); }
+.plan-report[data-ready="true"] { border-inline-start: 3px solid #087c64; }
 .plan-calibration { width: min(760px, calc(100vw - 24px)); }
 .plan-calibration .map-stage { min-height: clamp(240px, 43vh, 440px); }
 .plan-calibration .map-footer { display: none; }
 .plan-room-picker { display: flex; flex-wrap: wrap; gap: 8px 14px; min-width: 0; border: 1px solid var(--control-line); border-radius: 8px; padding: 8px; }
 .plan-calibration .plan-room-picker label { display: flex; align-items: center; gap: 6px; }
-.plan-room-picker input { min-height: 0; accent-color: #087c64; }
+.plan-calibration .plan-room-picker input { width: auto; min-height: 0; accent-color: #087c64; }
 .plan-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 8px; }
 .plan-fields select, .plan-fields input { min-width: 0; }
 .plan-actions { display: flex; gap: 8px; flex-wrap: wrap; }

@@ -70,7 +70,7 @@ const savedLivingKitchen: Decoder<SavedLivingKitchen> = shape({
   calibration,
 });
 export const decodeSavedLivingKitchen = checked(unique(list(savedLivingKitchen), entry => entry.id), entries => entries.length <= 12);
-const livingKitchenStage = shape({ path: string, minimumZones: checked(integer, n => n >= 0),
+const livingKitchenStage = shape({ path: string, minimumZones: checked(integer, n => n >= 0), allRooms: optional(boolean),
   zones: nullable(checked(list(checked(tuple4, ([a,b,c,d]) => a < c && b < d)), values => values.length > 0 && values.length <= 4)) });
 const livingKitchenPreview: Decoder<LivingKitchenPreview> = shape({
   exclusion: tuple4,

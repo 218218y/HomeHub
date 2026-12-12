@@ -635,18 +635,15 @@ export function App() {
                     <RoomShortcuts key={`${deviceId}:${mapId}`} device={deviceId} csrf={csrf}
                       map={map} rooms={rooms} passes={passes} demo={demo} disabled={mapIsStale}
                       load={(selected, count) => { setRooms(selected); setPasses(count); }} t={t}/>}
-                  {!demo && deviceId && <section className="control-group plan-card" aria-label={t('planTitle')}>
+                  {!demo && deviceId && (!onActiveMap || !map || !csrf) && <section className="control-group plan-card" aria-label={t('planTitle')}>
                     <h3>{t('planTitle')}</h3>
-                    <p className="info-copy">{t('planSequence')}</p>
-                    <button type="button" className="secondary-button" disabled={!map || !mapCurrent || !onActiveMap || mapIsStale || !csrf}
-                      onClick={() => setShowPlanCalibration(true)}>{t('planConfigure')}</button>
-                    {(!mapCurrent || !onActiveMap || mapIsStale) && <p className="info-copy">{t('planActiveMap')}</p>}
-                    {showPlanCalibration && map && mapCurrent && onActiveMap && !mapIsStale && csrf &&
-                      <PlanCalibration key={`${deviceId}:${mapId}:${revision}`} device={deviceId} map={map}
-                        csrf={csrf} t={t} close={() => setShowPlanCalibration(false)}
-                        snapshot={snapshot} canStart={inactive && canControl && !pending && !stopping}
-                        run={data => command(data)} saveMapEdit={saveMapEdit}/>}
+                    <p className="info-copy">{t('planActiveMap')}</p>
                   </section>}
+                  {!demo && deviceId && onActiveMap && map && csrf &&
+                    <PlanCalibration key={`${deviceId}:${mapId}`} device={deviceId} map={map} csrf={csrf} t={t}
+                      open={showPlanCalibration} setOpen={setShowPlanCalibration}
+                      snapshot={snapshot} mapReady={mapCurrent && !mapIsStale} canStart={inactive && canControl && !pending && !stopping}
+                      run={data => command(data)} saveMapEdit={saveMapEdit}/>}
                   <div className="control-group">
                     <h3>{t('mode')}</h3>
                     <div className="segments mode-segments">

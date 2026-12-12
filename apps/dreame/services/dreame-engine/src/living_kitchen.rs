@@ -9,7 +9,11 @@ use dreame_map::{
     grid::{Grid, PixelClass},
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::{BTreeMap, HashSet}, fmt::Write, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fmt::Write,
+    time::Duration,
+};
 use uuid::Uuid;
 
 type Bounds = [f64; 4];
@@ -28,14 +32,24 @@ pub(crate) struct Calibration {
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum PlanMode { Sweep, Mop }
+pub(crate) enum PlanMode {
+    Sweep,
+    Mop,
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-enum PlanStrategy { Zones, Rooms }
+enum PlanStrategy {
+    Zones,
+    Rooms,
+}
 
-fn legacy_name() -> String { "סלון + מטבח".into() }
-fn legacy_mode() -> PlanMode { PlanMode::Mop }
+fn legacy_name() -> String {
+    "סלון + מטבח".into()
+}
+fn legacy_mode() -> PlanMode {
+    PlanMode::Mop
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -63,7 +77,9 @@ pub(super) enum Change {
         name: String,
         mode: PlanMode,
     },
-    Remove { id: Uuid },
+    Remove {
+        id: Uuid,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -72,6 +88,7 @@ pub(crate) struct Stage {
     path: String,
     pub(crate) minimum_zones: usize,
     pub(crate) zones: Option<Vec<Bounds>>,
+    pub(crate) all_rooms: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -99,19 +116,32 @@ fn saved(app: &App, device: Uuid, floor: i64) -> Result<Vec<Saved>, StatusCode> 
     let dir = calibration_dir(app, device);
     let read_error = |_| StatusCode::INTERNAL_SERVER_ERROR;
     let entries = match std::fs::read(dir.join(format!("{floor}.plans.json"))) {
-        Ok(bytes) if bytes.len() <= 65536 => serde_json::from_slice::<Vec<Saved>>(&bytes).map_err(read_error)?,
+        Ok(bytes) if bytes.len() <= 65536 => {
+            serde_json::from_slice::<Vec<Saved>>(&bytes).map_err(read_error)?
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             // Preserve the original single calibration; never overwrite or silently rebind it.
             match std::fs::read(dir.join(format!("{floor}.json"))) {
-                Ok(bytes) if bytes.len() <= 4096 => vec![serde_json::from_slice::<Saved>(&bytes).map_err(read_error)?],
+                Ok(bytes) if bytes.len() <= 4096 => {
+                    vec![serde_json::from_slice::<Saved>(&bytes).map_err(read_error)?]
+                }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
                 _ => return Err(StatusCode::INTERNAL_SERVER_ERROR),
             }
         }
         _ => return Err(StatusCode::INTERNAL_SERVER_ERROR),
     };
-    if entries.len() > MAX_PLANS || entries.iter().any(|entry| !matches!(entry.format, 1 | FORMAT))
-        || entries.iter().map(|entry| entry.id).collect::<HashSet<_>>().len() != entries.len() {
+    if entries.len() > MAX_PLANS
+        || entries
+            .iter()
+            .any(|entry| !matches!(entry.format, 1 | FORMAT))
+        || entries
+            .iter()
+            .map(|entry| entry.id)
+            .collect::<HashSet<_>>()
+            .len()
+            != entries.len()
+    {
         return Err(StatusCode::CONFLICT);
     }
     Ok(entries)
@@ -165,44 +195,95 @@ pub(super) async fn change(
         let mut entries = saved(&app, device, floor)?;
         let before = entries.len();
         entries.retain(|entry| entry.id != *id);
-        if before == entries.len() { return Err(StatusCode::CONFLICT); }
+        if before == entries.len() {
+            return Err(StatusCode::CONFLICT);
+        }
         persist(&app, device, floor, &entries)?;
-        return Ok(Json(ResultView { preview: None, saved: entries }));
+        return Ok(Json(ResultView {
+            preview: None,
+            saved: entries,
+        }));
     }
     let calibration = match &change {
         Change::Preview { calibration } | Change::Save { calibration, .. } => calibration,
         Change::Remove { .. } => unreachable!(),
     };
     let (robot, epoch) = robot_context(&app)?;
-    active(&app.live.read().unwrap(), device, floor, Some(&calibration.revision), Some(epoch))?;
-    let (map, restrictions_verified) = tokio::time::timeout(Duration::from_secs(10), maps::read_exclusion_target(&robot, floor, &calibration.revision))
-        .await.map_err(|_| StatusCode::GATEWAY_TIMEOUT)?.map_err(|_| StatusCode::CONFLICT)?;
+    active(
+        &app.live.read().unwrap(),
+        device,
+        floor,
+        Some(&calibration.revision),
+        Some(epoch),
+    )?;
+    let (map, restrictions_verified) = tokio::time::timeout(
+        Duration::from_secs(10),
+        maps::read_exclusion_target(&robot, floor, &calibration.revision),
+    )
+    .await
+    .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+    .map_err(|_| StatusCode::CONFLICT)?;
     let mut report = preview(&map, calibration).ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
     report.native_rooms &= restrictions_verified;
     let _gate = app.map_views.lock().unwrap();
     let live = app.live.read().unwrap();
-    active(&live, device, floor, Some(&calibration.revision), Some(epoch))?;
+    active(
+        &live,
+        device,
+        floor,
+        Some(&calibration.revision),
+        Some(epoch),
+    )?;
     let mut entries = saved(&app, device, floor)?;
-    if let Change::Save { calibration, previous, name, mode } = change {
+    if let Change::Save {
+        calibration,
+        previous,
+        name,
+        mode,
+    } = change
+    {
         let name = name.trim().to_string();
         if name.is_empty() || name.chars().count() > 40 || name.chars().any(char::is_control) {
             return Err(StatusCode::UNPROCESSABLE_ENTITY);
         }
         if let Some(previous) = previous {
-            let index = entries.iter().position(|entry| entry.id == previous).ok_or(StatusCode::CONFLICT)?;
+            let index = entries
+                .iter()
+                .position(|entry| entry.id == previous)
+                .ok_or(StatusCode::CONFLICT)?;
             entries.remove(index);
         }
         if entries.len() >= MAX_PLANS || entries.iter().any(|entry| entry.name == name) {
             return Err(StatusCode::CONFLICT);
         }
-        let stage = match mode { PlanMode::Sweep => &report.sweep, PlanMode::Mop => &report.mop };
-        let strategy = if stage.zones.is_some() { Some(PlanStrategy::Zones) }
-            else if report.native_rooms && stage.minimum_zones > 0 { Some(PlanStrategy::Rooms) }
-            else { None };
-        entries.insert(0, Saved { format: FORMAT, id: Uuid::new_v4(), name, mode, strategy, calibration });
+        let stage = match mode {
+            PlanMode::Sweep => &report.sweep,
+            PlanMode::Mop => &report.mop,
+        };
+        let strategy = if stage.all_rooms && stage.zones.is_some() {
+            Some(PlanStrategy::Zones)
+        } else if stage.all_rooms && report.native_rooms {
+            Some(PlanStrategy::Rooms)
+        } else {
+            None
+        };
+        entries.insert(
+            0,
+            Saved {
+                format: FORMAT,
+                id: Uuid::new_v4(),
+                name,
+                mode,
+                strategy,
+                calibration,
+            },
+        );
         persist(&app, device, floor, &entries)?;
     }
-    Ok(Json(ResultView { preview: Some(report), saved: entries }))
+    Ok(Json(ResultView {
+        preview: Some(report),
+        saved: entries,
+    }))
 }
 
 fn overlaps(a: Bounds, b: Bounds) -> bool {
@@ -236,8 +317,12 @@ pub(crate) fn preview(map: &Map, calibration: &Calibration) -> Option<Preview> {
     let exclusion = [x0 - margin, y0 - margin, x1 + margin, y1 + margin];
     if !(1..=63).contains(&calibration.room_ids.len())
         || calibration.room_ids.iter().collect::<HashSet<_>>().len() != calibration.room_ids.len()
-        || calibration.room_ids.iter().any(|&id| !(1..=63).contains(&id))
-        || calibration.revision.is_empty() || calibration.revision.len() > 80
+        || calibration
+            .room_ids
+            .iter()
+            .any(|&id| !(1..=63).contains(&id))
+        || calibration.revision.is_empty()
+        || calibration.revision.len() > 80
         || !calibration
             .room_ids
             .iter()
@@ -255,6 +340,7 @@ pub(crate) fn preview(map: &Map, calibration: &Calibration) -> Option<Preview> {
     }
     let mut intersects_selection = false;
     let mut rooms_have_sweep_floor = vec![false; calibration.room_ids.len()];
+    let mut rooms_have_mop_floor = rooms_have_sweep_floor.clone();
     let mut sweep = vec![false; grid.pixels.len()];
     let mut mop = sweep.clone();
     for row in 0..grid.height {
@@ -271,8 +357,12 @@ pub(crate) fn preview(map: &Map, calibration: &Calibration) -> Option<Preview> {
             };
             let (x, y) = tf.grid_to_world(col as f64, row as f64);
             let cell = [x, y, x + tf.grid_size, y + tf.grid_size];
-            if overlaps(cell, calibration.table_exclusion) { intersects_selection = true; }
-            if overlaps(cell, exclusion) { continue; }
+            if overlaps(cell, calibration.table_exclusion) {
+                intersects_selection = true;
+            }
+            if overlaps(cell, exclusion) {
+                continue;
+            }
             let hits_rect = |rect: &dreame_map::model::Rect| {
                 overlaps(cell, [rect.x0, rect.y0, rect.x1, rect.y1])
             };
@@ -291,6 +381,7 @@ pub(crate) fn preview(map: &Map, calibration: &Calibration) -> Option<Preview> {
             rooms_have_sweep_floor[index] = true;
             if !map.restrictions.no_mop.iter().any(hits_rect) {
                 mop[offset] = true;
+                rooms_have_mop_floor[index] = true;
             }
         }
     }
@@ -299,16 +390,23 @@ pub(crate) fn preview(map: &Map, calibration: &Calibration) -> Option<Preview> {
     }
     Some(Preview {
         exclusion,
-        sweep: stage(grid, &sweep),
-        mop: stage(grid, &mop),
-        native_rooms: map.restrictions.no_go.iter().any(|rect|
-            rect.x0 <= exclusion[0] && rect.y0 <= exclusion[1]
-                && rect.x1 >= exclusion[2] && rect.y1 >= exclusion[3]),
+        sweep: stage(grid, &sweep, true),
+        mop: stage(
+            grid,
+            &mop,
+            rooms_have_mop_floor.into_iter().all(|usable| usable),
+        ),
+        native_rooms: map.restrictions.no_go.iter().any(|rect| {
+            rect.x0 <= exclusion[0]
+                && rect.y0 <= exclusion[1]
+                && rect.x1 >= exclusion[2]
+                && rect.y1 >= exclusion[3]
+        }),
         zone_limit: crate::commands::MAX_CLEANING_ZONES,
     })
 }
 
-fn stage(grid: &Grid, cells: &[bool]) -> Stage {
+fn stage(grid: &Grid, cells: &[bool], all_rooms: bool) -> Stage {
     let tf = grid.transform();
     let mut path = String::new();
     let mut corners = [0; 4];
@@ -339,10 +437,14 @@ fn stage(grid: &Grid, cells: &[bool]) -> Stage {
     }
     // An exposed corner cell must be the corresponding corner of any rectangle covering it.
     // Each rectangle can cover one such cell per orientation, even if overlaps are allowed.
+    let minimum_zones = corners.into_iter().max().unwrap_or(0);
     Stage {
         path,
-        minimum_zones: corners.into_iter().max().unwrap_or(0),
-        zones: exact_zones(grid, cells),
+        minimum_zones,
+        zones: (all_rooms && minimum_zones <= crate::commands::MAX_CLEANING_ZONES)
+            .then(|| exact_zones(grid, cells))
+            .flatten(),
+        all_rooms,
     }
 }
 
@@ -350,35 +452,63 @@ fn stage(grid: &Grid, cells: &[bool]) -> Stage {
 // cover with integer wire boundaries and the existing bridge size limits.
 // A failed tiling is not a proof that no other tiling exists.
 fn exact_zones(grid: &Grid, cells: &[bool]) -> Option<Vec<Bounds>> {
+    zones_along(grid, cells, false).or_else(|| zones_along(grid, cells, true))
+}
+
+fn zones_along(grid: &Grid, cells: &[bool], transpose: bool) -> Option<Vec<Bounds>> {
     let tf = grid.transform();
+    let (width, height) = if transpose {
+        (grid.height, grid.width)
+    } else {
+        (grid.width, grid.height)
+    };
+    let coordinates = |col, row| if transpose { (row, col) } else { (col, row) };
     let mut open = BTreeMap::<(usize, usize), usize>::new();
     let mut result = Vec::new();
     let mut finish = |start: usize, end: usize, row: usize, last: usize| -> Option<()> {
-        let (x0, y0) = tf.grid_to_world(start as f64, row as f64);
-        let (x1, y1) = tf.grid_to_world(end as f64, last as f64);
+        let (a, b) = coordinates(start, row);
+        let (c, d) = coordinates(end, last);
+        let (x0, y0) = tf.grid_to_world(a as f64, b as f64);
+        let (x1, y1) = tf.grid_to_world(c as f64, d as f64);
         let bounds = [x0, y0, x1, y1];
         if result.len() >= crate::commands::MAX_CLEANING_ZONES
-            || bounds.iter().any(|n| !n.is_finite() || n.fract() != 0. || n.abs() >= 100_000.)
-            || x1-x0 < 100. || y1-y0 < 100.
-            || x1-x0 <= 2.*tf.grid_size || y1-y0 <= 2.*tf.grid_size { return None; }
+            || bounds
+                .iter()
+                .any(|n| !n.is_finite() || n.fract() != 0. || n.abs() >= 100_000.)
+            || x1 - x0 < 100.
+            || y1 - y0 < 100.
+            || x1 - x0 <= 2. * tf.grid_size
+            || y1 - y0 <= 2. * tf.grid_size
+        {
+            return None;
+        }
         result.push(bounds);
         Some(())
     };
-    for row in 0..=grid.height {
+    for row in 0..=height {
         let mut next = BTreeMap::new();
         let mut run = None;
-        for col in 0..=grid.width {
-            if row < grid.height && col < grid.width && cells[row*grid.width+col] {
+        for col in 0..=width {
+            let (x, y) = coordinates(col, row);
+            if row < height && col < width && cells[y * grid.width + x] {
                 run.get_or_insert(col);
             } else if let Some(start) = run.take() {
-                next.insert((start, col), open.remove(&(start,col)).unwrap_or(row));
+                next.insert((start, col), open.remove(&(start, col)).unwrap_or(row));
             }
         }
-        for ((start,end), first) in open { finish(start,end,first,row)?; }
+        for ((start, end), first) in open {
+            finish(start, end, first, row)?;
+        }
         open = next;
-        if open.len() > crate::commands::MAX_CLEANING_ZONES { return None; }
+        if open.len() > crate::commands::MAX_CLEANING_ZONES {
+            return None;
+        }
     }
-    if result.is_empty() { None } else { Some(result) }
+    if result.is_empty() {
+        None
+    } else {
+        Some(result)
+    }
 }
 
 #[cfg(test)]
@@ -449,8 +579,11 @@ mod tests {
     fn native_no_go_covers_exclusion_even_when_exact_zone_cover_is_unavailable() {
         let mut map = map();
         let mut calibration = Calibration {
-            revision: "r".into(), room_ids: vec![1, 6],
-            table_exclusion: [60., 60., 90., 90.], margin_mm: 5, mop_passes: 2,
+            revision: "r".into(),
+            room_ids: vec![1, 6],
+            table_exclusion: [60., 60., 90., 90.],
+            margin_mm: 5,
+            mop_passes: 2,
         };
         map.restrictions.no_mop.push(Rect::new(55., 55., 95., 95.));
         let report = preview(&map, &calibration).unwrap();
@@ -469,14 +602,21 @@ mod tests {
     #[test]
     fn four_rectangles_cover_a_hole_exactly_without_overlap() {
         let grid = Grid::decode(&[], 12, 12, 25, 25, 50, Encoding::Saved);
-        let cells: Vec<_> = (0..144).map(|i| !(4..8).contains(&(i / 12)) || !(4..8).contains(&(i % 12))).collect();
+        let cells: Vec<_> = (0..144)
+            .map(|i| !(4..8).contains(&(i / 12)) || !(4..8).contains(&(i % 12)))
+            .collect();
         let zones = exact_zones(&grid, &cells).unwrap();
         assert_eq!(zones.len(), 4);
-        for row in 0..12 { for col in 0..12 {
-            let (x,y) = grid.transform().cell_center(col, row);
-            let count = zones.iter().filter(|b| b[0] <= x && x < b[2] && b[1] <= y && y < b[3]).count();
-            assert_eq!(count, usize::from(cells[row*12+col]));
-        } }
+        for row in 0..12 {
+            for col in 0..12 {
+                let (x, y) = grid.transform().cell_center(col, row);
+                let count = zones
+                    .iter()
+                    .filter(|b| b[0] <= x && x < b[2] && b[1] <= y && y < b[3])
+                    .count();
+                assert_eq!(count, usize::from(cells[row * 12 + col]));
+            }
+        }
         let grid = Grid::decode(&[], 12, 12, 25, 25, 50, Encoding::Saved);
         let cells: Vec<_> = (0..144).map(|i| i % 2 == 0).collect();
         assert!(exact_zones(&grid, &cells).is_none());
@@ -500,10 +640,24 @@ mod tests {
         assert_eq!(
             stage(
                 &grid,
-                &[true, false, true, false, true, false, true, false, true]
+                &[true, false, true, false, true, false, true, false, true],
+                true,
             )
             .minimum_zones,
             5
+        );
+    }
+
+    #[test]
+    fn perpendicular_runs_recover_two_valid_rectangles() {
+        let grid = Grid::decode(&[], 6, 9, 25, 25, 50, Encoding::Saved);
+        let cells: Vec<_> = (0..9)
+            .flat_map(|row| (0..6).map(move |col| col < 3 || (1..7).contains(&row)))
+            .collect();
+        assert!(zones_along(&grid, &cells, false).is_none());
+        assert_eq!(
+            exact_zones(&grid, &cells).unwrap(),
+            vec![[0., 0., 150., 450.], [150., 50., 300., 350.]]
         );
     }
 }
