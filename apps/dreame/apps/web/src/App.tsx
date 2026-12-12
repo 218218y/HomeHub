@@ -640,7 +640,7 @@ export function App() {
                     <p className="info-copy">{t('planActiveMap')}</p>
                   </section>}
                   {!demo && deviceId && onActiveMap && map && csrf &&
-                    <PlanCalibration key={`${deviceId}:${mapId}`} device={deviceId} map={map} csrf={csrf} t={t}
+                    <PlanCalibration key={`exclusion:${deviceId}:${mapId}`} device={deviceId} map={map} csrf={csrf} t={t}
                       open={showPlanCalibration} setOpen={setShowPlanCalibration}
                       snapshot={snapshot} mapReady={mapCurrent && !mapIsStale} canStart={inactive && canControl && !pending && !stopping}
                       run={data => command(data)} saveMapEdit={saveMapEdit}/>}
