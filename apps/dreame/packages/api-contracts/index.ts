@@ -27,21 +27,22 @@ export type MapData = {
   walls: [number, number, number, number][]; dock?: Pose; savedRobot?: Pose;
 };
 export type Coverage = { sweep: string; mop: string };
-export const livingKitchenRooms = [1, 6] as const;
 export type LivingKitchenCalibration = {
   revision: string;
-  roomIds: [...typeof livingKitchenRooms];
+  roomIds: number[];
   tableExclusion: Bounds;
   marginMm: number;
   mopPasses: 1 | 2;
 };
-export type SavedLivingKitchen = { format: 1; id: string; calibration: LivingKitchenCalibration };
-export type LivingKitchenStage = { path: string; minimumZones: number };
+export type ExclusionMode = 'sweep' | 'mop';
+export type SavedLivingKitchen = { format: 1 | 2; id: string; name: string; mode: ExclusionMode; strategy: 'zones' | 'rooms' | null; calibration: LivingKitchenCalibration };
+export type LivingKitchenStage = { path: string; minimumZones: number; zones: Bounds[] | null };
 export type LivingKitchenPreview = {
   exclusion: Bounds;
   sweep: LivingKitchenStage;
   mop: LivingKitchenStage;
   zoneLimit: number;
+  nativeRooms: boolean;
 };
 export type MapLive = { id: string; robot?: Pose; path?: string; coverage?: Coverage; activeRooms: number[]; activeZones?: Bounds[] };
 export type Phase = 'idle' | 'docked' | 'cleaning' | 'paused' | 'returning' | 'error' | 'stationBusy' | 'unknown';
@@ -99,6 +100,7 @@ export type Snapshot = {
 export type Command =
   | { kind: 'start' | 'pause' | 'resume' | 'stop' | 'dock' | 'wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry' }
   | { kind: 'rooms'; mapId: string; revision: string; rooms: number[]; passes?: number }
+  | { kind: 'exclusionClean'; mapId: string; calibration: LivingKitchenCalibration; mode: ExclusionMode }
   | { kind: 'goTo'; mapId: string; revision: string; point: Point }
   | ({ kind: 'zone'; mapId: string; revision: string; passes?: number } &
     ({ zones: Bounds[]; zone?: never } | { zone: Bounds; zones?: never }))

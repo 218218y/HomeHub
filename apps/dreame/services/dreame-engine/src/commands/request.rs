@@ -33,6 +33,11 @@ pub enum Request {
         zones: Option<Vec<[f64; 4]>>,
         passes: Option<u32>,
     },
+    ExclusionClean {
+        map_id: i64_string::Id,
+        calibration: crate::living_kitchen::Calibration,
+        mode: crate::living_kitchen::PlanMode,
+    },
     GoTo {
         map_id: i64_string::Id,
         revision: String,
@@ -79,7 +84,7 @@ pub enum Request {
 impl Request {
     pub(crate) fn can_initiate_motion(&self) -> bool {
         matches!(self, Self::Start | Self::Resume | Self::Dock | Self::Wash | Self::Dry |
-            Self::Empty | Self::Rooms { .. } | Self::Zone { .. } | Self::GoTo { .. } | Self::Schedule { .. })
+            Self::Empty | Self::Rooms { .. } | Self::Zone { .. } | Self::ExclusionClean { .. } | Self::GoTo { .. } | Self::Schedule { .. })
     }
 
     pub fn kind(&self) -> &'static str {
@@ -97,6 +102,7 @@ impl Request {
             Self::Rooms { .. } => "rooms",
             Self::Zone { .. } => "zone",
             Self::GoTo { .. } => "goTo",
+            Self::ExclusionClean { .. } => "exclusionClean",
             Self::Mode { .. } => "mode",
             Self::Route { .. } => "route",
             Self::Suction { .. } => "suction",

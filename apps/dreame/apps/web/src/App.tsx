@@ -643,7 +643,9 @@ export function App() {
                     {(!mapCurrent || !onActiveMap || mapIsStale) && <p className="info-copy">{t('planActiveMap')}</p>}
                     {showPlanCalibration && map && mapCurrent && onActiveMap && !mapIsStale && csrf &&
                       <PlanCalibration key={`${deviceId}:${mapId}:${revision}`} device={deviceId} map={map}
-                        csrf={csrf} t={t} close={() => setShowPlanCalibration(false)}/>}
+                        csrf={csrf} t={t} close={() => setShowPlanCalibration(false)}
+                        snapshot={snapshot} canStart={inactive && canControl && !pending && !stopping}
+                        run={data => command(data)} saveMapEdit={saveMapEdit}/>}
                   </section>}
                   <div className="control-group">
                     <h3>{t('mode')}</h3>

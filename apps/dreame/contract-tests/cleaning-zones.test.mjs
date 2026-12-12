@@ -23,26 +23,34 @@ test('command contains all retained areas and preserves the legacy single-zone f
   assert.deepEqual(cleaningZoneCommand([a,b], '5', 'r1', 2), { kind:'zone', mapId:'5', revision:'r1', passes:2, zones:[a,b] });
   assert.deepEqual(cleaningZoneCommand([b], '5', 'r1', 2), { kind:'zone', mapId:'5', revision:'r1', passes:2, zone:b });
 });
-const map = { id:'5', revision:'r1', bounds:[-2000,-2000,2000,2000], rooms:[{id:1},{id:6}] };
-test('a draft binds the chosen rooms, exclusion, clearance and mop passes to the current revision', () => {
+const map = { id:'5', revision:'r1', bounds:[-2000,-2000,2000,2000], rooms:[{id:1},{id:5},{id:6}] };
+test('a draft binds arbitrary unique selected rooms, clearance, passes and revision', () => {
   for (const passes of [1,2]) {
-    const plan = livingKitchenCalibration(map,a,30,passes);
-    assert.deepEqual(plan.roomIds,[1,6]);
+    const plan = livingKitchenCalibration(map,a,30,passes,[1,5]);
+    assert.deepEqual(plan.roomIds,[1,5]);
     assert.deepEqual(plan.tableExclusion,a);
     assert.notEqual(plan.tableExclusion,a);
     assert.equal(plan.mopPasses,passes);
     assert.equal(plan.marginMm,30);
     assert.equal(plan.revision,'r1');
   }
-  assert.equal(livingKitchenCalibration({...map,revision:undefined},a,0,1),undefined);
-  assert.equal(livingKitchenCalibration({...map,rooms:[{id:1},{id:5}]},a,0,1),undefined);
-  assert.equal(livingKitchenCalibration(map,a,1001,1),undefined);
-  assert.equal(livingKitchenCalibration(map,a,-1,1),undefined);
+  assert.ok(livingKitchenCalibration(map,a,0,1,[6]));
+  for (const rooms of [[],[1,1],[7],[0]]) assert.equal(livingKitchenCalibration(map,a,0,1,rooms),undefined);
+  assert.equal(livingKitchenCalibration({...map,revision:undefined},a,0,1,[1]),undefined);
+  assert.equal(livingKitchenCalibration(map,a,1001,1,[1]),undefined);
+  assert.equal(livingKitchenCalibration(map,a,-1,1,[1]),undefined);
+  assert.equal(livingKitchenCalibration(map,a,0,3,[1]),undefined);
 });
-test('the bridge preview carries separate coverage and has no action to start a task', () => {
-  const stage = { path:'M0 0h100v50h-100Z',minimumZones:5 };
-  const payload = { preview:{exclusion:a,sweep:stage,mop:stage,zoneLimit:4}, saved:null };
+test('preview distinguishes executable exact zones, verified native restriction and blocked coverage', () => {
+  const stage = { path:'M0 0h100v50h-100Z',minimumZones:61,zones:null };
+  const calibration = livingKitchenCalibration(map,a,30,2,[1,5]);
+  const shortcut = {format:2,id:'x',name:'test',mode:'mop',strategy:'rooms',calibration};
+  const payload = { preview:{exclusion:a,sweep:stage,mop:stage,zoneLimit:4,nativeRooms:true}, saved:[shortcut] };
   assert.deepEqual(decodeLivingKitchenPreview(payload), payload);
+  assert.deepEqual(decodeLivingKitchenPreview({...payload,preview:null}), {...payload,preview:null});
   assert.throws(() => decodeLivingKitchenPreview({...payload,preview:{...payload.preview,zoneLimit:0}}));
-  assert.throws(() => decodeLivingKitchenPreview({...payload,saved:{format:3,id:'x',calibration:{}}}));
+  assert.throws(() => decodeLivingKitchenPreview({...payload,saved:[{...shortcut,format:3}]}));
+  assert.throws(() => decodeLivingKitchenPreview({...payload,saved:[shortcut,shortcut]}));
+  assert.throws(() => decodeLivingKitchenPreview({...payload,saved:[{...shortcut,calibration:{...calibration,roomIds:[1,1]}}]}));
+  assert.throws(() => decodeLivingKitchenPreview({...payload,preview:{...payload.preview,sweep:{...stage,zones:[a,a,a,a,a]}}}));
 });

@@ -4,7 +4,7 @@
 import type { Bounds, CameraDiagnostic, Device, History, HistoryMap, LivingKitchenCalibration,
   LivingKitchenPreview, MapData, MapPreference, SavedLivingKitchen,
   Point, Receipt, ReceiptRecord, RoomProfilesReport, ScheduleList, Snapshot, ObstaclePhoto } from './index.ts';
-import { livingKitchenRooms, receiptRecordStatuses, receiptStatuses, vaultIssues } from './index.ts';
+import { receiptRecordStatuses, receiptStatuses, vaultIssues } from './index.ts';
 
 export type Decoder<T> = (input: unknown) => T;
 export class InvalidBridgePayload extends Error {
@@ -53,10 +53,7 @@ const tuple4: Decoder<Bounds> = input => {
   return [number(input[0]), number(input[1]), number(input[2]), number(input[3])];
 };
 const positiveInteger = checked(integer, n => n > 0);
-const calibratedRooms: Decoder<LivingKitchenCalibration['roomIds']> = input => {
-  if (!Array.isArray(input) || input.length !== 2) return invalid();
-  return livingKitchenRooms.every((value, index) => value === input[index]) ? [...livingKitchenRooms] : invalid();
-};
+const calibratedRooms = checked(unique(list(positiveInteger), id => id), ids => ids.length > 0 && ids.length <= 63 && ids.every(id => id <= 63));
 const calibration: Decoder<LivingKitchenCalibration> = shape({
   revision: nonempty,
   roomIds: calibratedRooms,
@@ -65,20 +62,25 @@ const calibration: Decoder<LivingKitchenCalibration> = shape({
   mopPasses: input => input === 1 || input === 2 ? input : invalid(),
 });
 const savedLivingKitchen: Decoder<SavedLivingKitchen> = shape({
-  format: (input): 1 => input === 1 ? input : invalid(),
+  format: (input): 1 | 2 => input === 1 || input === 2 ? input : invalid(),
   id: nonempty,
+  name: checked(nonempty, value => [...value].length <= 40),
+  mode: choice('sweep', 'mop'),
+  strategy: nullable(choice('zones', 'rooms')),
   calibration,
 });
-export const decodeSavedLivingKitchen = nullable(savedLivingKitchen);
-const livingKitchenStage = shape({ path: nonempty, minimumZones: positiveInteger });
+export const decodeSavedLivingKitchen = checked(unique(list(savedLivingKitchen), entry => entry.id), entries => entries.length <= 12);
+const livingKitchenStage = shape({ path: string, minimumZones: checked(integer, n => n >= 0),
+  zones: nullable(checked(list(checked(tuple4, ([a,b,c,d]) => a < c && b < d)), values => values.length > 0 && values.length <= 4)) });
 const livingKitchenPreview: Decoder<LivingKitchenPreview> = shape({
   exclusion: tuple4,
   sweep: livingKitchenStage,
   mop: livingKitchenStage,
   zoneLimit: positiveInteger,
+  nativeRooms: boolean,
 });
 export const decodeLivingKitchenPreview = shape({
-  preview: livingKitchenPreview,
+  preview: nullable(livingKitchenPreview),
   saved: decodeSavedLivingKitchen,
 });
 const rectangle = checked(tuple4, ([x0, y0, x1, y1]) => x0 < x1 && y0 < y1 && Number.isFinite(x1 - x0) && Number.isFinite(y1 - y0));

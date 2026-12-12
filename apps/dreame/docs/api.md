@@ -14,7 +14,7 @@
 | `GET /maps/{id}/profiles?deviceId=…&revision=…` | פרופילי ניקיון שדווחו במפה הפעילה, טווח מים או רטיבות וגרסת הפרופילים |
 | `GET/POST /devices/{device}/maps/{id}/view` | קריאה או שמירה של `zoom`, `rotation`, `offset` וחותמת עריכה `changedAt` במיקרו־שניות. קריאה בהיעדר העדפה מחזירה `null`. שינוי מיושן מחזיר 409 ואת התצוגה העדכנית |
 | `GET/POST /devices/{device}/maps/{id}/shortcuts` | רשימת קיצורים מקומית לפי שואב ומפה. כתיבה באמצעות `{kind:"save",shortcut}`, ייבוא באמצעות `{kind:"import",shortcut}`, ומחיקה באמצעות `{kind:"remove",id}` |
-| `GET/POST /devices/{device}/maps/{id}/living-kitchen` | כיול השולחן בחדר 1 לתוכנית לחדרים 1 ו־6. קריאה מחזירה כיול שמור או `null`. כתיבה מחזירה תצוגת יעד לשאיבה ולשטיפה לפי הגריד וההגבלות הפעילות. |
+| `GET/POST /devices/{device}/maps/{id}/exclusion-plans` | קריאה מחזירה עד 12 קיצורי ניקוי למכשיר ולקומה הפעילים. POST `preview`, `save`, `remove` מחזיר תצוגה (`null` במחיקה) ורשימת קיצורים. ראה `exclusion-cleaning.md`. |
 | `GET /history` | עד 40 רשומות מהשואב. תאריך התחלה בשניות Unix |
 | `GET /history/{id}/map` | המפה והמסלול לפי מזהה הרשומה. מחזיר `null` כשלא נשמרה מפה |
 | `GET /schedules` | קורא `supported`, `items`, `revision` ו־`blocked` אם השואב מדווח על תמיכה |

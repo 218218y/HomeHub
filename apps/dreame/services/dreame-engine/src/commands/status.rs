@@ -404,7 +404,7 @@ fn supported_modes(model: &str, discovered_sequence: bool, status: &Status) -> V
 pub(super) struct RouteOptions {
     pub(super) property_key: &'static str,
     pub(super) options: &'static [(&'static str, i64)],
-    current: i64,
+    pub(super) current: i64,
 }
 
 pub(super) fn route_options(s: &Status) -> Option<RouteOptions> {

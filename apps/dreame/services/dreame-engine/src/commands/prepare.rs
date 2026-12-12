@@ -49,6 +49,7 @@ pub(super) async fn prepare(
     let extras: &[PropId] = match request {
         Mode { .. } | Route { .. } => &[MODE, ROUTE, WATER, WETNESS],
         Zone { .. } => &[MODE, SUCTION, WATER, WETNESS, ROUTE],
+        ExclusionClean { .. } => &[MODE, SUCTION, WATER, WETNESS, ROUTE, PropId::new(4, 26)],
         Rooms { .. } => &[ROUTE],
         CleanGenius { .. } => &[ROUTE, MODE, WATER, WETNESS],
         CleanGeniusMode { .. } => &[ROUTE, GENIUS_MODE],
@@ -175,6 +176,38 @@ pub(super) async fn prepare(
                 )?,
                 Verify::State("cleaning"),
             )
+        }
+        ExclusionClean { map_id, calibration, mode: desired } => {
+            use crate::living_kitchen::{PlanMode, preview};
+            anyhow::ensure!(!after_cancel, "exclusion plan cannot replace work");
+            let (map, restrictions_verified) = maps::read_exclusion_target(robot, map_id.0, &calibration.revision).await?;
+            let report = preview(&map, calibration).ok_or_else(|| anyhow::anyhow!("invalid exclusion plan"))?;
+            let stage = match desired { PlanMode::Sweep => &report.sweep, PlanMode::Mop => &report.mop };
+            // Map reads may be slow. Re-read settings and readiness just before building
+            // the motion command, not from the UI or from the initial preflight.
+            let status = fresh(robot, &[ACTIVITY, extras].concat()).await?;
+            anyhow::ensure!(free_for_work(&status) && genius(&status).is_none_or(|code| code == 0),
+                "robot busy or CleanGenius enabled");
+            let expected = match desired { PlanMode::Sweep => CleaningMode::Sweeping, PlanMode::Mop => CleaningMode::Mopping };
+            anyhow::ensure!(mode(&status) == Some(expected), "select the plan cleaning mode first");
+            if matches!(desired, PlanMode::Mop) {
+                anyhow::ensure!(route_options(&status).is_some_and(|r| r.options.iter().any(|(key, code)| *key == "slow" && *code == r.current)), "select slow mopping first");
+            }
+            let passes = Some(u32::from(calibration.mop_passes));
+            let suction = status.suction.map(|value| value.code());
+            let water = zone_water(&status, wetness_level(robot, &status)).map(|value| value.code());
+            anyhow::ensure!((expected == CleaningMode::Mopping || suction.is_some()) &&
+                (expected == CleaningMode::Sweeping || water.is_some()), "cleaning settings unavailable");
+            let options = CleanOptions { passes, suction, water };
+            if let Some(areas) = &stage.zones {
+                (build_zone_command(&map, areas, options)?, Verify::State("cleaning"))
+            } else {
+                anyhow::ensure!(restrictions_verified && report.native_rooms && stage.minimum_zones > 0, "no verified exclusion coverage");
+                // A customized room mode can override the requested global mode/route.
+                anyhow::ensure!(status.raw.get(&PropId::new(4, 26)).and_then(RawValue::as_i64) == Some(0), "disable customized cleaning first");
+                anyhow::ensure!(calibration.room_ids.iter().all(|id| map.rooms.get(id).and_then(|r| r.settings.as_ref()).is_some_and(|s| s.len() >= 3)), "missing room settings");
+                (control::clean_rooms(&map, &calibration.room_ids, options)?, Verify::State("cleaning"))
+            }
         }
         Zone {
             map_id,

@@ -636,7 +636,7 @@ fn routes(app: App) -> Router {
         .route("/api/v1/maps/{id}/profiles", get(map_api::get_room_profiles))
         .route("/api/v1/devices/{device}/maps/{id}/view", get(map_api::get_view).post(map_api::save_view))
         .route("/api/v1/devices/{device}/maps/{id}/shortcuts", get(map_api::get_shortcuts).post(map_api::save_shortcuts))
-        .route("/api/v1/devices/{device}/maps/{id}/living-kitchen", get(living_kitchen::get).post(living_kitchen::change))
+        .route("/api/v1/devices/{device}/maps/{id}/exclusion-plans", get(living_kitchen::get).post(living_kitchen::change))
         .route("/api/v1/history", get(history_api::get_history))
         .route("/api/v1/history/{id}/map", get(history_api::get_history_map))
         .route(

@@ -507,6 +507,9 @@ button:is([aria-pressed="true"], [aria-current="page"]):disabled {
 .plan-calibration { width: min(760px, calc(100vw - 24px)); }
 .plan-calibration .map-stage { min-height: clamp(240px, 43vh, 440px); }
 .plan-calibration .map-footer { display: none; }
+.plan-room-picker { display: flex; flex-wrap: wrap; gap: 8px 14px; min-width: 0; border: 1px solid var(--control-line); border-radius: 8px; padding: 8px; }
+.plan-calibration .plan-room-picker label { display: flex; align-items: center; gap: 6px; }
+.plan-room-picker input { min-height: 0; accent-color: #087c64; }
 .plan-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 8px; }
 .plan-fields select, .plan-fields input { min-width: 0; }
 .plan-actions { display: flex; gap: 8px; flex-wrap: wrap; }

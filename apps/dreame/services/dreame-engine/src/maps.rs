@@ -163,6 +163,17 @@ pub async fn read_target(robot: &Robot, id: i64, revision: &str) -> anyhow::Resu
     Ok(map)
 }
 
+/// Read saved geometry, room profiles and live restriction evidence together.
+/// The freshly fetched saved map is the restriction source (as for map-edit
+/// verification). An explicitly contradictory live group always blocks native cleaning.
+pub(crate) async fn read_exclusion_target(robot: &Robot, id: i64, revision: &str) -> anyhow::Result<(Map, bool)> {
+    let (mut map, live) = read_active(robot, id, revision).await?;
+    let restrictions_verified = map.stored_vw.is_some() && live.trailer.vw.as_ref()
+        .is_none_or(|walls| map.stored_vw.as_ref() == Some(walls));
+    attach_profiles(&mut map, &live);
+    Ok((map, restrictions_verified))
+}
+
 /// Point navigation uses saved world coordinates, not the live robot pose
 /// or room cleaning profiles. Re-read the complete catalog at dispatch, even
 /// if the UI already has the map. An unavailable live frame is not a reason
