@@ -764,9 +764,17 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 .plan-held-indicator { color:#087c64; }
 .plan-compact-status { color:var(--muted); font-size:.8rem; }
 .plan-resize-hint { font-size:.85rem; color:var(--muted); margin:0; }
-.plan-resize-outline { fill:#d82038; fill-opacity:.15; stroke:#d82038; stroke-width:2; stroke-dasharray:5 3; }
-.plan-resize-handle rect { fill:#d82038; stroke:white; stroke-width:1.5; }
-.plan-resize-handle:hover rect, .plan-resize-handle:focus-visible rect { fill:#991b1b; stroke-width:2.5; }
+.rectangle-body { cursor:move; outline:none; }
+.rectangle-body:focus-visible polygon { stroke:#1d4ed8; stroke-width:2; stroke-dasharray:4 3; }
+.rectangle-controls { --area-color:#367756; --area-hover:#20553c; }
+.rectangle-controls[data-kind="exclusion"] { --area-color:#d82038; --area-hover:#991b1b; }
+.rectangle-outline { fill:var(--area-color); fill-opacity:.10; stroke:var(--area-color); stroke-width:2; stroke-dasharray:5 3; }
+.rectangle-handle rect { fill:var(--area-color); stroke:white; stroke-width:1.5; }
+.rectangle-handle:hover rect, .rectangle-handle:focus-visible rect { fill:var(--area-hover); stroke-width:2.5; }
+.rectangle-delete { cursor:pointer; color:white; }
+.rectangle-delete circle { fill:var(--area-color); stroke:white; stroke-width:1.5; }
+.rectangle-delete:hover circle, .rectangle-delete:focus-visible circle { fill:var(--area-hover); stroke-width:2.5; }
+.rectangle-handle:focus-visible, .rectangle-delete:focus-visible { outline:2px solid #1d4ed8; outline-offset:2px; }
 @media(prefers-reduced-motion:reduce) { .plan-chevron { transition:none; } }
 
 /* Per-run shortcut controls: use the dashboard's icons, without issuing live settings commands. */

@@ -176,6 +176,54 @@ test('zone selection keeps earlier rectangles, removes any one and clears on flo
   await expect(zones).toHaveCount(0);
 });
 
+test('selected cleaning areas can be moved, resized and deleted on the map', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'אזור', exact: true }).click();
+  const canvas = page.locator('.map-canvas');
+  const box = (await canvas.boundingBox())!;
+  async function draw(x: number, y: number) {
+    await page.mouse.move(box.x + box.width*x, box.y + box.height*y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width*(x+.13), box.y + box.height*(y+.15), {steps:5});
+    await page.mouse.up();
+  }
+  await draw(.34,.34); await draw(.58,.34);
+  const zones = canvas.locator('.selected-zone');
+  await expect(zones).toHaveCount(2);
+  await expect(canvas.locator('[data-area-delete]')).toHaveCount(2);
+  const first = canvas.locator('[data-area-body="zone-0"]');
+  const secondBefore = await zones.nth(1).evaluate(node => ['x','y','width','height'].map(key => node.getAttribute(key)));
+  const start = (await first.boundingBox())!;
+  await page.mouse.move(start.x+start.width/2,start.y+start.height/2);
+  await page.mouse.down(); await page.mouse.move(start.x+start.width/2+12,start.y+start.height/2+12,{steps:5}); await page.mouse.up();
+  await expect(first).toHaveAttribute('aria-pressed','true');
+  const moved = (await first.boundingBox())!;
+  expect(moved.x).toBeGreaterThan(start.x); expect(moved.y).toBeGreaterThan(start.y);
+  expect(moved.width).toBeCloseTo(start.width,1); expect(moved.height).toBeCloseTo(start.height,1);
+  await expect(canvas.locator('[data-resize-edge]')).toHaveCount(4);
+  await page.getByRole('button', {name:'סיבוב ימינה'}).click();
+  const beforeKey = (await first.boundingBox())!;
+  await first.focus(); await first.press('ArrowLeft');
+  const afterKey = (await first.boundingBox())!;
+  expect(afterKey.x).toBeLessThan(beforeKey.x);
+  expect(afterKey.y).toBeCloseTo(beforeKey.y,1);
+  const handle = canvas.getByRole('button', {name:'שינוי הקצה הימני',exact:true});
+  await handle.press('ArrowRight');
+  const expanded = (await first.boundingBox())!;
+  expect(expanded.width).toBeGreaterThan(afterKey.width);
+  const handleBox = (await handle.boundingBox())!;
+  await page.mouse.move(handleBox.x+handleBox.width/2,handleBox.y+handleBox.height/2);
+  await page.mouse.down(); await page.mouse.move(handleBox.x+handleBox.width/2-8,handleBox.y+handleBox.height/2,{steps:4}); await page.mouse.up();
+  expect((await first.boundingBox())!.width).toBeLessThan(expanded.width);
+  expect(await zones.nth(1).evaluate(node => ['x','y','width','height'].map(key => node.getAttribute(key)))).toEqual(secondBefore);
+  await canvas.locator('[data-area-delete="zone-0"]').click();
+  await expect(zones).toHaveCount(1);
+  expect(await zones.first().evaluate(node => ['x','y','width','height'].map(key => node.getAttribute(key)))).toEqual(secondBefore);
+  await canvas.locator('[data-area-body="zone-0"]').press('Delete');
+  await expect(zones).toHaveCount(0);
+  await expect(page.getByRole('button', {name:'התחל ניקיון'})).toBeDisabled();
+});
+
 test('mobile layout fits and English switches both direction and labels', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');

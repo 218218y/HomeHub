@@ -31,7 +31,7 @@ import { useLiveMap } from './useLiveMap';
 import { useDreameSession } from './useDreameSession';
 import { MapRepository } from './map-repository';
 import { selectMaps, driveTargetMap } from './mapSelection';
-import { appendCleaningZone, cleaningZoneCommand } from './cleaningZones';
+import { appendCleaningZone, cleaningZoneCommand, replaceCleaningZone } from './cleaningZones';
 import { ApiError, isReceipt, loadLiveMap, mount, prefix, read, readReceipt } from './api';
 import { CommandJournal } from './CommandJournal';
 import { CameraDiagnostics } from './CameraDiagnostics';
@@ -118,6 +118,9 @@ export function App() {
   const [showPlanCalibration, setShowPlanCalibration] = useState(false);
   const addZone = useCallback((bounds: Bounds) => {
     setZones(current => appendCleaningZone(current, bounds));
+  }, []);
+  const updateZone = useCallback((index: number, expected: Bounds, next: Bounds) => {
+    setZones(current => replaceCleaningZone(current, index, expected, next));
   }, []);
   const removeZone = useCallback((index: number) => {
     setZones(current => current.filter((_, i) => i !== index));
@@ -571,7 +574,7 @@ export function App() {
               deviceId={snapshot.device?.id ?? 'none'} demo={demo} scope={displayedScope ?? 'all'} rooms={displayedRooms} scopeLocked={scopeLocked} activeZones={displayedZones}
               cleaningJob={snapshot.cleaningJob ?? (phase === 'cleaning' || phase === 'paused')}
               zones={scopeLocked ? [] : zones} toggleRoom={toggleRoom}
-              addZone={addZone} removeZone={removeZone} clearZones={clearZones} maps={snapshot.maps} mapId={mapId} setMapId={setFloor} t={t}
+              addZone={addZone} updateZone={updateZone} removeZone={removeZone} clearZones={clearZones} maps={snapshot.maps} mapId={mapId} setMapId={setFloor} t={t}
               connection={connection} updated={mapTime ? timeFormat.format(mapTime) : undefined}
               csrf={csrf}
               mapState={!demo && mapId ? mapResource.error ? 'failed' : !mapCurrent ? 'loading'

@@ -12,6 +12,16 @@ export function appendCleaningZone(current: Bounds[], bounds: Bounds): Bounds[] 
   return [...current, bounds];
 }
 
+// Replace exactly one selected area; preserve order and the other rectangles.
+// The expected geometry prevents an obsolete pointer gesture from editing a
+// different area after selection state changed.
+export function replaceCleaningZone(current: Bounds[], index: number, expected: Bounds, next: Bounds): Bounds[] {
+  if (!current[index] || !current[index].every((value, i) => value === expected[i]) || !validBounds(next) ||
+      current.some((zone, i) => i !== index && zone.every((value, j) => value === next[j])) ||
+      expected.every((value, i) => value === next[i])) return current;
+  return current.map((zone, i) => i === index ? next : zone);
+}
+
 export function cleaningZoneCommand(zones: Bounds[], mapId: string, revision: string, passes?: number): Extract<Command, { kind: 'zone' }> {
   // Keep single-zone requests compatible with previously installed bridges.
   return { kind: 'zone', mapId, revision, passes,

@@ -95,6 +95,7 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
   }, [runEndpoint]);
   useEffect(() => { setPreview(undefined); setReviewed(false); setDrawing(false); }, [map.revision]);
 
+  function clearMark() { setBounds(undefined); setDrawing(false); resetReview(); }
   function resetReview() { setReviewed(false); setPreview(undefined); setProblem(undefined); setNotice(undefined); }
   function choose(entry?: SavedLivingKitchen) {
     resetReview(); setDrawing(false); setDraftRevision(map.revision); setEditing(entry?.id); setName(entry?.name ?? '');
@@ -231,13 +232,13 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
         <p className="plan-map-hint"><strong>{t('planTapRooms')}</strong><span>{rooms.length} {t('selected')}{rooms.length ? ` · ${roomNames(rooms)}` : ''}</span></p>
         <div className="plan-fields"><label>{t('planMargin')}<input type="number" min={0} max={65535} step={1} value={margin} disabled={locked} onChange={e => {setMargin(e.target.value); resetReview();}}/></label></div>
         <div className="plan-actions"><button type="button" className="secondary-button" disabled={locked || mapChanged} aria-pressed={drawing} onClick={() => {setDrawing(!drawing); resetReview();}}>{t('planDraw')}</button>
-          {bounds && <button type="button" className="secondary-button" disabled={locked} onClick={() => {setBounds(undefined); setDrawing(false); resetReview();}}>{t('planClear')}</button>}
+          {bounds && <button type="button" className="secondary-button" disabled={locked} onClick={clearMark}>{t('planClear')}</button>}
           <button type="submit" className="primary-button" disabled={!draft || locked || drawing}>{t('planPreview')}</button></div>
         {drawing && <p role="status">{t('planDrawHint')}</p>}
         {!drawing && bounds && <p className="plan-resize-hint">{t('planResizeHint')}</p>}
         <MapView map={map} deviceId={`plan-${device}`} demo={false} scope={drawing ? 'zone' : 'rooms'} scopeLocked={locked || mapChanged} rooms={rooms} toggleRoom={toggleRoom} maps={[]} mapId={map.id} setMapId={() => undefined}
           canEdit={false} canSave={false} saveEdit={async () => undefined} t={t}
-          planArea={{exclusion: preview?.exclusion ?? bounds, resize: !locked && !drawing && !mapChanged && bounds && resizeLimits ? { bounds, limits: resizeLimits, onChange: area => {setBounds(area); resetReview();} } : undefined, path: preview?.[mode].path, onMark: !locked && drawing && !mapChanged ? area => {setBounds(area); setDrawing(false); resetReview();} : undefined}}/>
+          planArea={{exclusion: preview?.exclusion ?? bounds, resize: !locked && !drawing && !mapChanged && bounds ? { bounds, limits: resizeLimits ?? map.bounds, onChange: area => {setBounds(area); resetReview();}, onRemove: clearMark } : undefined, path: preview?.[mode].path, onMark: !locked && drawing && !mapChanged ? area => {setBounds(area); setDrawing(false); resetReview();} : undefined}}/>
         {preview && <><p>{t('planPreviewLegend')}</p><p className="plan-report" data-ready={validPreview}>{t(validPreview ? 'planTemporaryReady' : 'planEmptyRoom')}</p>
           <label className="plan-confirm"><input type="checkbox" checked={reviewed} disabled={locked} onChange={e => setReviewed(e.target.checked)}/>{t('planConfirm')}</label>
           <button type="button" className="primary-button" disabled={locked || !reviewed || !validPreview || !draft || !name.trim()} onClick={() => void submit('save')}>{t('planSave')}</button></>}

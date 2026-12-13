@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appendCleaningZone, cleaningZoneCommand } from '../apps/web/src/cleaningZones.ts';
-import { edgeCenter, resizeExclusion } from '../apps/web/src/exclusionResize.ts';
+import { appendCleaningZone, cleaningZoneCommand, replaceCleaningZone } from '../apps/web/src/cleaningZones.ts';
+import { edgeCenter, resizeRectangle, moveRectangle, editRectangle, rectangleKeyDelta } from '../apps/web/src/exclusionResize.ts';
 import { mapTransform } from '../packages/map-renderer/transform.ts';
 import { livingKitchenCalibration } from '../apps/web/src/livingKitchenPlan.ts';
 import { decodeLivingKitchenPreview, decodeExclusionRun, decodeSavedLivingKitchen } from '../packages/api-contracts/decode.ts';
@@ -89,14 +89,14 @@ test('exclusion settings preserve explicit levels, default legacy fields and ver
 
 test('exclusion resize changes only one edge, clamps at the floor and never inverts', () => {
   const bounds = [-500,-400,500,400], limits = [-900,-800,900,800];
-  assert.deepEqual(resizeExclusion(bounds,0,[-200,200],limits),[-700,-400,500,400]);
-  assert.deepEqual(resizeExclusion(bounds,1,[200,-200],limits),[-500,-600,500,400]);
-  assert.deepEqual(resizeExclusion(bounds,2,[-200,200],limits),[-500,-400,300,400]);
-  assert.deepEqual(resizeExclusion(bounds,3,[200,200],limits),[-500,-400,500,600]);
-  assert.deepEqual(resizeExclusion(bounds,0,[2000,0],limits),[400,-400,500,400]);
-  assert.deepEqual(resizeExclusion(bounds,3,[0,2000],limits),[-500,-400,500,800]);
-  assert.equal(resizeExclusion(bounds,2,[0,200],limits),bounds);
-  assert.equal(resizeExclusion(bounds,2,[NaN,0],limits),bounds);
+  assert.deepEqual(resizeRectangle(bounds,0,[-200,200],limits),[-700,-400,500,400]);
+  assert.deepEqual(resizeRectangle(bounds,1,[200,-200],limits),[-500,-600,500,400]);
+  assert.deepEqual(resizeRectangle(bounds,2,[-200,200],limits),[-500,-400,300,400]);
+  assert.deepEqual(resizeRectangle(bounds,3,[200,200],limits),[-500,-400,500,600]);
+  assert.deepEqual(resizeRectangle(bounds,0,[2000,0],limits),[400,-400,500,400]);
+  assert.deepEqual(resizeRectangle(bounds,3,[0,2000],limits),[-500,-400,500,800]);
+  assert.equal(resizeRectangle(bounds,2,[0,200],limits),bounds);
+  assert.equal(resizeRectangle(bounds,2,[NaN,0],limits),bounds);
   assert.deepEqual(bounds,[-500,-400,500,400]);
 });
 test('each handle follows the same world edge after rotation, zoom and pan', () => {
@@ -108,7 +108,7 @@ test('each handle follows the same world edge after rotation, zoom and pan', () 
       const delta = edge % 2 ? [0,120] : [120,0];
       const end = tf.worldToScreen([a[0]+delta[0],a[1]+delta[1]]);
       const startWorld = tf.screenToWorld(screen), endWorld = tf.screenToWorld(end);
-      assert.deepEqual(resizeExclusion(bounds,edge,[endWorld[0]-startWorld[0],endWorld[1]-startWorld[1]],limits),resizeExclusion(bounds,edge,delta,limits));
+      assert.deepEqual(resizeRectangle(bounds,edge,[endWorld[0]-startWorld[0],endWorld[1]-startWorld[1]],limits),resizeRectangle(bounds,edge,delta,limits));
     }
   }
 });
@@ -138,4 +138,58 @@ test('shortcut-level override support requires an explicit boolean capability', 
   assert.equal(decodeExclusionRun({...status,levelOverrides:true}).levelOverrides,true);
   assert.equal(decodeExclusionRun({...status,levelOverrides:false}).levelOverrides,false);
   assert.throws(() => decodeExclusionRun({...status,levelOverrides:'true'}));
+});
+
+
+test('moving a rectangle clamps the translation and preserves its dimensions', () => {
+  const area = [-500,-400,500,400], limits = [-900,-800,900,800];
+  assert.deepEqual(moveRectangle(area,[100,-150],limits),[-400,-550,600,250]);
+  assert.deepEqual(moveRectangle(area,[2000,-2000],limits),[-100,-800,900,0]);
+  assert.deepEqual(moveRectangle(area,[-2000,2000],limits),[-900,0,100,800]);
+  assert.equal(moveRectangle(area,[0,0],limits),area);
+  assert.equal(moveRectangle(area,[NaN,0],limits),area);
+  assert.equal(moveRectangle(area,[100,100],[-100,-100,100,100]),area);
+  assert.deepEqual(area,[-500,-400,500,400]);
+});
+test('pointer and keyboard movement follow screen directions on rotated maps', () => {
+  const area = [-500,-400,500,400], limits = [-900,-800,900,800];
+  for (const angle of [0,90,180,270]) for (const zoom of [.65,1,2.5]) {
+    const tf = mapTransform(limits,angle,[640,480],zoom,[35,-20]);
+    const center = rect => tf.worldToScreen([(rect[0]+rect[2])/2,(rect[1]+rect[3])/2]);
+    const origin = center(area);
+    for (const [key,direction] of Object.entries({ArrowRight:[1,0],ArrowLeft:[-1,0],ArrowUp:[0,-1],ArrowDown:[0,1]})) {
+      for (const shift of [false,true]) {
+        const delta = rectangleKeyDelta(key,shift,50,tf.scale,tf.screenToWorld);
+        const moved = editRectangle(area,'move',delta,limits);
+        const result = center(moved);
+        const distance = (shift?250:50)*tf.scale;
+        assert.ok(Math.abs(result[0]-origin[0]-direction[0]*distance)<1e-6);
+        assert.ok(Math.abs(result[1]-origin[1]-direction[1]*distance)<1e-6);
+      }
+    }
+    const end = [origin[0]+100*tf.scale,origin[1]-100*tf.scale];
+    const worldStart = tf.screenToWorld(origin), worldEnd = tf.screenToWorld(end);
+    const result = center(moveRectangle(area,[worldEnd[0]-worldStart[0],worldEnd[1]-worldStart[1]],limits));
+    assert.ok(Math.hypot(result[0]-end[0],result[1]-end[1])<1e-6);
+    assert.equal(rectangleKeyDelta('Enter',false,50,tf.scale,tf.screenToWorld),undefined);
+  }
+});
+test('zone edit preserves order, rejects duplicates and stale edits, and reaches the command', () => {
+  const zones = [a,b], changed = [-900,100,-400,1100];
+  const next = replaceCleaningZone(zones,0,a,changed);
+  assert.deepEqual(next,[changed,b]);
+  assert.deepEqual(zones,[a,b]);
+  assert.equal(next[1],b);
+  assert.equal(replaceCleaningZone(zones,0,a,b),zones);
+  assert.equal(replaceCleaningZone(zones,0,b,changed),zones);
+  assert.equal(replaceCleaningZone(zones,2,a,changed),zones);
+  assert.equal(replaceCleaningZone(zones,0,a,[0,0,0,10]),zones);
+  assert.equal(replaceCleaningZone(zones,0,a,[...a]),zones);
+  assert.deepEqual(cleaningZoneCommand(next,'5','r1').zones,[changed,b]);
+});
+
+
+test('resize respects the editor minimum for both small demo and physical map units', () => {
+  assert.deepEqual(resizeRectangle([0,0,50,50],2,[-100,0],[-200,-200,200,200],12),[0,0,12,50]);
+  assert.deepEqual(resizeRectangle([0,0,300,300],2,[-1000,0],[-500,-500,500,500],102),[0,0,102,300]);
 });
