@@ -25,45 +25,64 @@ export function attachZoom(surface, picture, ready, signal) {
   surface.append(resetButton);
   surface.setAttribute('data-video-zoom-surface', '');
   picture.setAttribute('data-video-zoom-picture', '');
+  // Translation is expressed as a fraction of the unscaled picture size.
+  // The selected point survives viewport changes, including a temporarily
+  // zero-sized/hidden player. CSS resolves the percentages at composition.
   let scale = 1, x = 0, y = 0, mode = 'page', enabled = false;
-  let frame, bounds, paintedScale = 1;
+  let frame, bounds, size, paintedScale = 1, paintedX = 0, paintedY = 0;
   const viewport = window.visualViewport;
   const listen = (target, type, handler, options = {}) => target.addEventListener(type, handler, { ...options, signal });
 
-  function geometry() { return bounds ??= surface.getBoundingClientRect(); }
-  function clamp(box) {
-    const limitX = (scale - 1) * box.width / 2;
-    const limitY = (scale - 1) * box.height / 2;
-    x = Math.min(limitX, Math.max(-limitX, x));
-    y = Math.min(limitY, Math.max(-limitY, y));
+  function dimensions() {
+    if (size) return size;
+    const width = surface.clientWidth, height = surface.clientHeight;
+    if (width && height) size = { width, height };
+    return size;
+  }
+  function geometry() {
+    if (bounds) return bounds;
+    const box = surface.getBoundingClientRect();
+    // Picture layers fill the surface's inner box (exclude the archive border).
+    size = undefined;
+    const inner = dimensions();
+    if (!inner || !box.width || !box.height) return;
+    bounds = { left: box.left + surface.clientLeft, top: box.top + surface.clientTop, ...inner };
+    // One measurement per input frame. Layout changes alone never repaint or
+    // mutate the zoom state, and no layout reads are needed during painting.
+    schedule();
+    return bounds;
+  }
+  function clamp() {
+    const limit = (scale - 1) / 2;
+    x = Math.min(limit, Math.max(-limit, x));
+    y = Math.min(limit, Math.max(-limit, y));
   }
   function paint() {
-    frame = undefined;
-    if (scale > 1) clamp(geometry());
-    bounds = undefined;
-    picture.style.transform = scale === 1 ? '' : `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
-    const label = Math.round(scale * 100) + '%';
-    if (resetButton.textContent !== label) {
-      resetButton.textContent = label;
-      resetButton.setAttribute('aria-label', 'איפוס זום, ' + label);
+    frame = bounds = undefined;
+    if (scale !== paintedScale || x !== paintedX || y !== paintedY) {
+      picture.style.transform = scale === 1 ? '' : `translate3d(${x * 100}%, ${y * 100}%, 0) scale(${scale})`;
+    }
+    if (scale !== paintedScale || !resetButton.textContent) {
+      const label = Math.round(scale * 100) + '%';
+      if (resetButton.textContent !== label) {
+        resetButton.textContent = label;
+        resetButton.setAttribute('aria-label', 'איפוס זום, ' + label);
+      }
     }
     if ((paintedScale > 1) !== (scale > 1)) {
       resetButton.hidden = scale === 1;
       surface.classList.toggle('is-zoomed', scale > 1);
     }
-    paintedScale = scale;
+    paintedScale = scale; paintedX = x; paintedY = y;
   }
   function schedule() { if (frame === undefined) frame = requestAnimationFrame(paint); }
-  function invalidate() {
-    if (!enabled) return;
-    bounds = undefined;
-    if (scale > 1) schedule();
-  }
+  function invalidateOrigin() { bounds = undefined; }
+  function invalidate() { bounds = size = undefined; }
   function reset() {
     for (const id of pointers.keys()) if (surface.hasPointerCapture(id)) surface.releasePointerCapture(id);
     pointers.clear();
     if (frame !== undefined) cancelAnimationFrame(frame);
-    scale = 1; x = y = 0; bounds = undefined;
+    scale = 1; x = y = 0; invalidate();
     paint();
   }
   function syncMode() {
@@ -83,14 +102,22 @@ export function attachZoom(surface, picture, ready, signal) {
   }
   function zoomBy(factor, at, dx = 0, dy = 0) {
     const next = Math.max(1, Math.min(maxVideoZoom, scale * factor));
+    // At the zoom limit, stationary wheel/pinch events are pure no-ops.
+    if (next === scale && !dx && !dy) return;
+    if (next === 1) {
+      if (scale === 1) return;
+      scale = 1; x = y = 0;
+      schedule();
+      return;
+    }
     const box = geometry();
-    const cx = at.clientX - box.left - box.width / 2;
-    const cy = at.clientY - box.top - box.height / 2;
-    x = cx - (cx - x) * next / scale + dx;
-    y = cy - (cy - y) * next / scale + dy;
+    if (!box) return;
+    const cx = (at.clientX - box.left) / box.width - .5;
+    const cy = (at.clientY - box.top) / box.height - .5;
+    x = cx - (cx - x) * next / scale + dx / box.width;
+    y = cy - (cy - y) * next / scale + dy / box.height;
     scale = next;
-    clamp(box);
-    schedule();
+    clamp();
   }
   function gesture() {
     const [a, b] = pointers.values();
@@ -111,21 +138,32 @@ export function attachZoom(surface, picture, ready, signal) {
   listen(surface, 'pointerdown', event => {
     if (!enabled || !ready() || !owns(event) || pointers.size >= 2 ||
         (event.pointerType === 'mouse' && (event.button !== 0 || scale === 1))) return;
-    pointers.set(event.pointerId, event);
+    if (!pointers.size) invalidate();
+    pointers.set(event.pointerId, { clientX: event.clientX, clientY: event.clientY });
     surface.setPointerCapture(event.pointerId);
   });
   listen(surface, 'pointermove', event => {
-    if (!pointers.has(event.pointerId) || !enabled || !ready()) return;
+    if (!pointers.has(event.pointerId) || !enabled) return;
     const before = gesture();
-    pointers.set(event.pointerId, event);
+    pointers.set(event.pointerId, { clientX: event.clientX, clientY: event.clientY });
+    // Keep the gesture baseline current during buffering/reconnection; do not
+    // apply accumulated movement when video becomes ready again.
+    if (!ready()) return;
     const after = gesture();
     if (before.distance > 0 && after.distance > 0) {
       zoomBy(after.distance / before.distance, before, after.clientX - before.clientX, after.clientY - before.clientY);
     } else if (scale > 1) {
-      x += after.clientX - before.clientX;
-      y += after.clientY - before.clientY;
-      clamp(geometry());
-      schedule();
+      const dx = after.clientX - before.clientX, dy = after.clientY - before.clientY;
+      if (!dx && !dy) return;
+      // A drag only needs the inner size, not the viewport origin. Reuse the
+      // size across frames until ResizeObserver invalidates it.
+      const box = dimensions();
+      if (!box) return;
+      const oldX = x, oldY = y;
+      x += dx / box.width;
+      y += dy / box.height;
+      clamp();
+      if (x !== oldX || y !== oldY) schedule();
     }
   });
   for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
@@ -134,10 +172,11 @@ export function attachZoom(surface, picture, ready, signal) {
   listen(resetButton, 'click', reset);
   listen(resetButton, 'dblclick', event => event.stopPropagation());
   const observer = new ResizeObserver(invalidate);
-  listen(window, 'scroll', invalidate, { capture: true, passive: true });
+  listen(window, 'scroll', invalidateOrigin, { capture: true, passive: true });
+  listen(window, 'resize', invalidate, { passive: true });
   if (viewport) {
     listen(viewport, 'resize', () => { syncMode(); invalidate(); });
-    listen(viewport, 'scroll', invalidate, { passive: true });
+    listen(viewport, 'scroll', invalidateOrigin, { passive: true });
   }
   signal?.addEventListener('abort', () => {
     observer.disconnect();
