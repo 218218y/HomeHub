@@ -88,7 +88,39 @@ $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $source).Hash
 
 Use the `stagedSha256` returned by staging. If the push times out, retry with the same staged file and hash to recover its original receipt. For a `conflict` receipt, retrieve the current definition, review the change and stage a fresh file with the latest revision. For an intentional deletion, pass `delete -` in place of the source and its hash and supply the revision being deleted. Keep the home, device and floor identifiers consistent across computers.
 
-The view command decrypts definitions locally and prints the shortcut data to the terminal. It leaves the engine's active shortcuts alone. Publishing and retrieval are explicit owner operations. The database supports approved-node delta reads for background replication. Dreame's own cloud shortcuts, robot execution and LAN takeover use separate mechanisms.
+The view command decrypts definitions locally and prints the shortcut data to the terminal. It leaves the engine's active shortcuts alone. Dreame's own cloud shortcuts and robot execution use separate mechanisms.
+
+### Synchronize Dreame shortcuts between Windows installations
+
+Install a Platform and Dreame build containing the replica endpoint on each target PC. Use one of the project's separate node accounts per PC. Use the same home UUID, shared device UUID, floor ID and 32-byte sync key at every installation. The local device UUID comes from its own Dreame data folder and can differ between PCs. The shared device UUID is usually taken from the installation that originally saved the shortcuts. For a floor with no published data, configure the original PC first.
+
+```powershell
+.\Manage.cmd cluster-dreame-sync production HOME_UUID PUBLISHABLE_KEY SHARED_DEVICE_UUID LOCAL_DEVICE_UUID FLOOR edit
+.\Manage.cmd cluster-pair NODE_EMAIL
+```
+
+Use `pull` on a PC that follows the cloud. Enter the existing Dreame sync key when prompted. For each PC, verify the pairing details and approve the node on the same project as described in the shadow enrollment instructions. For an `edit` installation, the owner must also delegate writes to the exact device and floor.
+
+```powershell
+.\Manage.cmd cluster-owner dreame-writer production HOME_UUID PUBLISHABLE_KEY OWNER_EMAIL SHARED_DEVICE_UUID FLOOR NODE_UUID allow
+.\Manage.cmd cluster-status
+```
+
+Use `revoke` to withdraw editing permission for that scope. To pair a PC after a lost session, use its same node account. The replica uses Windows DPAPI under the account that runs HomeHub. If a filter restricts request paths, include `/rest/v1/rpc/homehub_shadow_snapshot`, `/rest/v1/rpc/homehub_request_pairing`, `/rest/v1/rpc/homehub_approve_node` and `/rest/v1/rpc/homehub_dreame_writer` for enrollment and editing authorization.
+
+Check `dreameReplica` in cluster status. `projected: true` means the local Dreame service was available. On a shadow installation or while the service is stopped, the supervisor can cache a verified encrypted snapshot. When a paired installation has the Dreame service running and the cloud is reachable, it automatically picks up changes made during downtime. A conflict preserves the local copy. To keep a different local version, save it with a different shortcut UUID and name, then make the original shortcut match the desired cloud definition. The owner view shows its current value and revision. Maintain the same device and floor binding when restoring a PC.
+
+### Exercise Dreame handoff with simulated stages
+
+Use the dedicated LAN coordinator and two approved shadow installations from the LAN qualification procedure. Apply the handoff migration on that coordinator. Generate a synthetic device UUID and grant both nodes access on the **LAN** project. The hosted production project is used for shortcuts. The simulation accepts only a dedicated `.home.arpa` coordinator and has no adapter for robot commands.
+
+```powershell
+.\Manage.cmd cluster-owner dreame-lan-node https://coordinator.home.arpa LAN_HOME_UUID LAN_PUBLISHABLE_KEY OWNER_EMAIL SYNTHETIC_DEVICE_UUID NODE_UUID allow
+.\Manage.cmd cluster-dreame-handoff prepare SYNTHETIC_DEVICE_UUID 2
+.\Manage.cmd cluster-dreame-handoff release SYNTHETIC_DEVICE_UUID
+```
+
+On the second installation, run `cluster-dreame-handoff claim SYNTHETIC_DEVICE_UUID` followed by `step SYNTHETIC_DEVICE_UUID`. To simulate loss of a response on the second stage, run `lose-ack SYNTHETIC_DEVICE_UUID`. After the 15-second lease expires, the first installation can claim again. It should report `review` at the same stage and refuse `step`. Use a distinct synthetic UUID for each rehearsal. The real Dreame executor continues to use its local recovery journal. Hardware qualification needs uniquely attributable vendor job evidence, independent sessions on the participating PCs and verification of the coordinated write path.
 
 ### Review and apply a shared definition edit
 

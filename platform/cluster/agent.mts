@@ -7,6 +7,8 @@ import { protect, readNodeIdentity } from './identity.mts';
 import { AuthRejected, NodeAuth, refreshCredential } from './node-auth.mts';
 import { shadowSnapshot } from './shadow-snapshot.mts';
 import type { ShadowRevisions } from './shadow-snapshot.mts';
+import type { DreameScope } from './dreame-sync.mts';
+import { localAuthorityHost } from './project-transport.mts';
 
 type Config = { format: 1; origin: string; home: string; publishableKey: string; name: string };
 type StoredSession = { actor: string; refreshToken: string };
@@ -33,6 +35,8 @@ function errorStatus(error: unknown) {
 export class ShadowAgent {
   #folder: string;
   #marker: string;
+  #replicaMarker: string;
+  #replicaOnly = false;
   #enrollment: string[];
   #settings: Config | null = null;
   #session: Session | null = null;
@@ -50,13 +54,15 @@ export class ShadowAgent {
   constructor(stateDirectory: string, installDirectory: string) {
     this.#folder = join(stateDirectory, 'cluster');
     this.#marker = join(stateDirectory, 'cluster-shadow.json');
+    this.#replicaMarker = join(stateDirectory, 'cluster-replica.json');
     this.#enrollment = [join(stateDirectory, 'cluster-enrollment.json'), join(installDirectory, 'cluster-enrollment.json')];
   }
 
-  get shadow() { return this.#state !== 'standalone'; }
+  get shadow() { return this.#state !== 'standalone' && !this.#replicaOnly; }
+  get configured() { return this.#settings !== null; }
 
   status() {
-    return { mode: this.shadow ? 'shadow' : 'standalone', state: this.#state, name: this.#settings?.name ?? null,
+    return { mode: this.shadow ? 'shadow' : this.#replicaOnly ? 'replica' : 'standalone', state: this.#state, name: this.#settings?.name ?? null,
       nodeId: this.#identity?.nodeId ?? null, lastSync: this.#lastSync, revisions: this.#revisions, writeReady: false };
   }
 
@@ -96,6 +102,22 @@ export class ShadowAgent {
       publishableKey: settings.publishableKey, accessToken: session.accessToken } };
   }
 
+  dreameApi(scope: DreameScope) {
+    const settings = this.#settings;
+    const session = this.#session;
+    if (!settings || !session || !this.#freshSnapshot() || this.#closing ||
+        performance.now() >= session.refreshAt || settings.origin !== scope.origin || settings.home !== scope.home) return null;
+    return new ControlPlane({ ...settings, accessToken: session.accessToken });
+  }
+
+  dreameLanApi() {
+    const settings = this.#settings;
+    const session = this.#session;
+    if (!this.shadow || !settings || !session || !this.#freshSnapshot() || this.#closing ||
+        performance.now() >= session.refreshAt || !localAuthorityHost.test(new URL(settings.origin).hostname)) return null;
+    return new ControlPlane({ ...settings, accessToken: session.accessToken });
+  }
+
   planInput(adapter: 'climate' | 'lighting') {
     const snapshot = this.#freshSnapshot();
     const revisions = this.#revisions;
@@ -110,7 +132,14 @@ export class ShadowAgent {
     try {
       const data = await optional(this.#marker, undefined);
       const guards = await Promise.all(this.#enrollment.map(path => optional(path, undefined)));
-      if (data === undefined && guards.every(guard => guard === undefined)) return;
+      if (data === undefined && guards.every(guard => guard === undefined)) {
+        this.#replicaOnly = true;
+        const replica = await optional(this.#replicaMarker, undefined);
+        if (replica === undefined) { this.#replicaOnly = false; return; }
+        this.#settings = config(replica);
+        this.#state = 'signInRequired';
+        return;
+      }
       const settings = config(data);
       await this.#recordEnrollment(settings, guards);
       this.#settings = settings;
@@ -133,10 +162,23 @@ export class ShadowAgent {
   }
 
   async configure(settings: Config) {
-    if (this.shadow || this.#closing) throw new Error('Shadow installation already configured');
+    if (this.shadow || this.#settings || this.#closing) throw new Error('Cluster installation already configured');
     this.#state = 'configurationError';
     await this.#recordEnrollment(settings, await Promise.all(this.#enrollment.map(path => optional(path, undefined))));
     await write(this.#marker, settings);
+    this.#settings = settings;
+    this.#state = 'signInRequired';
+  }
+
+  async configureReplica(settings: Config) {
+    if (this.#settings) {
+      if (this.#settings.origin !== settings.origin || this.#settings.home !== settings.home ||
+          this.#settings.publishableKey !== settings.publishableKey) throw new Error('Dreame replica must use the enrolled project and home');
+      return;
+    }
+    if (this.shadow || this.#closing) throw new Error('Cluster enrollment is unavailable');
+    await write(this.#replicaMarker, settings);
+    this.#replicaOnly = true;
     this.#settings = settings;
     this.#state = 'signInRequired';
   }

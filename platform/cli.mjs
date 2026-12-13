@@ -134,6 +134,11 @@ try {
     const password = await operatorSecret(1);
     try { output = await rpc(pipe, await token(), command, [...args, password.toString('utf8')], 90000); }
     finally { password.fill(0); }
+  } else if (command === 'cluster-dreame-sync') {
+    if (args.length !== 7) throw new Error('Invalid Dreame sync setup');
+    const input = await operatorSecret(1);
+    try { output = await rpc(pipe, await token(), command, [...args, input.toString('utf8')], 90000); }
+    finally { input.fill(0); }
   } else if (command === 'cluster-dreame-stage') {
     const { stageDreame } = await import('./cluster/dreame-sync.mts');
     const input = await operatorSecret(1);

@@ -12,6 +12,7 @@ const hexDigest = (value: unknown): value is string => typeof value === 'string'
 
 export type DreameScope = { origin: string; home: string; device: string; floor: string };
 type Envelope = { v: 1; keyId: string; nonce: string; tag: string; ciphertext: string };
+export type DreameRow = { id: string; revision: number; value: Envelope };
 export type DreameMutation = { id: string; mutationId: string; expectedRevision: number; value: Envelope | null };
 
 export function dreameOrigin(origin: unknown): string {
@@ -37,7 +38,7 @@ export function dreameKey(value: unknown): Buffer {
   return Buffer.from(value, 'base64url');
 }
 
-function envelope(input: unknown): Envelope {
+export function dreameEnvelope(input: unknown): Envelope {
   const { v, keyId, nonce, tag, ciphertext } = document(input, ['v', 'keyId', 'nonce', 'tag', 'ciphertext']);
   if (v !== 1 || !encoded(keyId, 32) || !encoded(nonce, 12) || !encoded(tag, 16) || !encoded(ciphertext, 1, documentLimit)) {
     throw new Error('Invalid encrypted Dreame shortcut');
@@ -48,7 +49,7 @@ function envelope(input: unknown): Envelope {
 const optionalLevel = (value: unknown, options: string[]) =>
   value === null || (typeof value === 'string' && options.includes(value));
 
-function shortcut(input: unknown, id: string) {
+export function dreameShortcut(input: unknown, id: string) {
   const saved = document(input, ['format', 'id', 'name', 'mode', 'sweepPasses', 'settings', 'baseSignature', 'strategy', 'calibration']);
   const { name, mode, sweepPasses, baseSignature, strategy } = saved;
   const settings = document(saved.settings, ['suction', 'route', 'water', 'wetness']);
@@ -81,8 +82,8 @@ function keyIdentifier(scope: DreameScope, key: Buffer): string {
   return createHmac('sha256', key).update(scopeData(scope)).digest('base64url');
 }
 
-function seal(scope: DreameScope, id: string, value: unknown, key: Buffer): Envelope {
-  const saved = shortcut(value, id);
+export function sealDreame(scope: DreameScope, id: string, value: unknown, key: Buffer): Envelope {
+  const saved = dreameShortcut(value, id);
   const nonce = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', key, nonce, { authTagLength: 16 });
   cipher.setAAD(scopeData(scope, id));
@@ -95,7 +96,7 @@ function seal(scope: DreameScope, id: string, value: unknown, key: Buffer): Enve
   } finally { input.fill(0); }
 }
 
-function open(scope: DreameScope, id: string, encrypted: Envelope, key: Buffer) {
+export function openDreame(scope: DreameScope, id: string, encrypted: Envelope, key: Buffer) {
   if (encrypted.keyId !== keyIdentifier(scope, key)) throw new Error('Dreame sync key does not match this floor');
   const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(encrypted.nonce, 'base64url'), { authTagLength: 16 });
   decipher.setAAD(scopeData(scope, id));
@@ -104,7 +105,7 @@ function open(scope: DreameScope, id: string, encrypted: Envelope, key: Buffer) 
   try {
     const last = decipher.final();
     const plaintext = Buffer.concat([first, last]);
-    try { return shortcut(JSON.parse(plaintext.toString('utf8')), id); }
+    try { return dreameShortcut(JSON.parse(plaintext.toString('utf8')), id); }
     finally { last.fill(0); plaintext.fill(0); }
   } catch {
     throw new Error('Dreame shortcut failed authentication or validation');
@@ -127,7 +128,7 @@ export async function stageDreame(args: string[], input: unknown) {
       const reviewed = await reviewedJson(source, sourceHash, 'Dreame shortcut', 65536);
       const saved = Array.isArray(reviewed) ? reviewed.filter(item => jsonObject(item).id === id) : [reviewed];
       if (saved.length !== 1) throw new Error('Select exactly one saved Dreame shortcut with the requested ID');
-      value = seal(scope, id, saved[0], key);
+      value = sealDreame(scope, id, saved[0], key);
     }
     const mutation = { id, mutationId: randomUUID(), expectedRevision, value };
     const file = JSON.stringify({ format: 1, ...scope, mutation });
@@ -143,28 +144,35 @@ export async function reviewedDreame(path: unknown, digest: unknown, key: Buffer
   const { id, mutationId, expectedRevision, value } = document(file.mutation, ['id', 'mutationId', 'expectedRevision', 'value']);
   if (file.format !== 1 || file.origin !== scope.origin || !isUuid(id) || !isUuid(mutationId) || !validInteger(expectedRevision, 0) ||
       (value === null && expectedRevision === 0)) throw new Error('Invalid staged Dreame mutation');
-  const encrypted = value === null ? null : envelope(value);
-  if (encrypted) open(scope, id, encrypted, key);
+  const encrypted = value === null ? null : dreameEnvelope(value);
+  if (encrypted) openDreame(scope, id, encrypted, key);
   return { scope, mutation: { id, mutationId, expectedRevision, value: encrypted } };
 }
 
-export function dreameSnapshot(input: unknown, scope: DreameScope, key: Buffer) {
-  const { cursor, head, items } = document(input, ['cursor', 'head', 'items']);
-  if (!validInteger(cursor, 0) || head !== cursor || !Array.isArray(items) || items.length > 12) {
-    throw new Error('Invalid Dreame shortcut snapshot');
-  }
+export function dreameRows(items: unknown, cursor = Number.MAX_SAFE_INTEGER, max = 12): DreameRow[] {
+  if (!Array.isArray(items) || items.length > max) throw new Error('Invalid Dreame shortcut records');
   let previous = 0;
   const ids = new Set<string>();
-  const shortcuts = items.map(item => {
+  return items.map(item => {
     const { id, revision, value } = document(item, ['id', 'revision', 'value']);
     if (!isUuid(id) || ids.has(id) || !validInteger(revision, previous + 1, cursor)) {
       throw new Error('Invalid Dreame shortcut revision');
     }
     ids.add(id);
     previous = revision;
-    return { id, revision, value: open(scope, id, envelope(value), key) };
+    return { id, revision, value: dreameEnvelope(value) };
   });
-  return { format: 1, ...scope, cursor, shortcuts };
+}
+
+export function dreameCloudSnapshot(input: unknown) {
+  const { cursor, head, items } = document(input, ['cursor', 'head', 'items']);
+  if (!validInteger(cursor, 0) || head !== cursor) throw new Error('Invalid Dreame shortcut snapshot');
+  return { cursor, items: dreameRows(items, cursor) };
+}
+
+export function dreameSnapshot(input: unknown, scope: DreameScope, key: Buffer) {
+  const { cursor, items } = dreameCloudSnapshot(input);
+  return { format: 1, ...scope, cursor, shortcuts: items.map(row => ({ ...row, value: openDreame(scope, row.id, row.value, key) })) };
 }
 
 export function dreameReceipt(input: unknown) {

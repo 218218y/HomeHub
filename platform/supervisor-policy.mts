@@ -28,6 +28,8 @@ export const commandPolicies = {
   'cluster-status': { group: 'cluster', arity: [0] },
   'cluster-configuration': { group: 'cluster', arity: [0], web: 'allowed' },
   'cluster-shadow': { group: 'cluster', arity: [4] },
+  'cluster-dreame-sync': { group: 'cluster', arity: [8] },
+  'cluster-dreame-handoff': { group: 'cluster', arity: [2, 3] },
   'cluster-pair': { group: 'cluster', arity: [2] },
   'cluster-sign-out': { group: 'cluster', arity: [0] },
   'cluster-lighting-pilot': { group: 'cluster', arity: [1, 3] },

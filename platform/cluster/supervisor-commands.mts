@@ -4,12 +4,17 @@ import type { LightingPilot } from './lighting-pilot.mts';
 import { inspectLightingPower, observationAddress, observeDevice } from './device-observation.mts';
 import { previewWindow, schedulePreview } from './schedule-preview.mts';
 import { isUuid } from './control-plane.mts';
+import { dreameKey, dreameScope } from './dreame-sync.mts';
+import type { DreameReplica } from './dreame-replica.mts';
+import { hostname } from 'node:os';
+import { simulateDreameHandoff } from './dreame-lan.mts';
 import { rejected } from '../operation-coordinator.mts';
 import { argument } from '../supervisor-dispatch.mts';
 import type { CommandHandlers } from '../supervisor-dispatch.mts';
 
 type Services = {
   agent: ShadowAgent;
+  dreame: DreameReplica;
   pilot: LightingPilot;
   pilotStatus: () => ReturnType<LightingPilot['status']>;
   ids: string[];
@@ -19,7 +24,7 @@ type Services = {
   executable: (id: string, capability: 'clusterPowerPreflight' | 'clusterObservation' | 'clusterSchedulePreview') => Promise<string>;
 };
 
-export function clusterCommands({ agent, pilot, pilotStatus, ids, runMaintenance, ensureEnrollmentReady, shutdownGateway, executable }: Services): CommandHandlers<'cluster'> {
+export function clusterCommands({ agent, dreame, pilot, pilotStatus, ids, runMaintenance, ensureEnrollmentReady, shutdownGateway, executable }: Services): CommandHandlers<'cluster'> {
   async function observe(args: string[], powerPreflight: boolean) {
     const [id, value] = args;
     const command = powerPreflight ? 'cluster-power-preflight' : 'cluster-observe';
@@ -43,13 +48,13 @@ export function clusterCommands({ agent, pilot, pilotStatus, ids, runMaintenance
     });
   }
   return {
-    'cluster-status': () => ({ ...agent.status(), lightingPilot: pilotStatus() }),
+    'cluster-status': () => ({ ...agent.status(), lightingPilot: pilotStatus(), dreameReplica: dreame.status() }),
     'cluster-configuration': () => ({ apiVersion: 1, data: agent.configuration() }),
     'cluster-shadow': args => {
       let settings;
       try { settings = shadowConfiguration(argument(args, 0), argument(args, 1), argument(args, 2), argument(args, 3)); }
       catch { throw rejected('Invalid shadow project, home, publishable key or computer name.'); }
-      if (agent.shadow) throw rejected('This installation is already in shadow mode.');
+      if (agent.shadow || agent.configured) throw rejected('This installation already has a cluster enrollment.');
       return runMaintenance(ids, 'cluster-shadow', async () => {
         await ensureEnrollmentReady();
         await agent.configure(settings);
@@ -57,13 +62,33 @@ export function clusterCommands({ agent, pilot, pilotStatus, ids, runMaintenance
         return agent.status();
       });
     },
+    'cluster-dreame-sync': args => {
+      const [origin, home, publishableKey, sharedDevice, localDevice, floor, mode, secret] = args;
+      return runMaintenance(['dreame'], 'cluster-dreame-sync', async () => {
+        try {
+          const scope = dreameScope(origin, home, sharedDevice, floor);
+          if (!publishableKey || !isUuid(localDevice) || (mode !== 'pull' && mode !== 'edit') || !secret) throw new Error();
+          dreameKey(secret).fill(0);
+          await agent.configureReplica(shadowConfiguration(scope.origin, scope.home, publishableKey, hostname()));
+          await dreame.configure({ ...scope, localDevice, publish: mode === 'edit' }, secret);
+          return dreame.status();
+        } catch { throw rejected('Dreame sync setup failed. Check the installation, project, scope and sync key.'); }
+      });
+    },
+    'cluster-dreame-handoff': async args => {
+      const [operation, device, total] = args;
+      const api = agent.dreameLanApi();
+      if (!api || !isUuid(device)) throw rejected('Dreame handoff simulation requires an approved LAN shadow installation and a synthetic device ID.');
+      try { return await simulateDreameHandoff(api, device, operation, total); }
+      catch { throw rejected('Dreame LAN handoff simulation could not advance. Check the binding and current run state.'); }
+    },
     'cluster-pair': async args => {
-      if (!agent.shadow) throw rejected('Enable shadow mode before signing in a node.');
+      if (!agent.configured) throw rejected('Configure a cluster installation before signing in a node.');
       try { return await agent.pair(argument(args, 0), argument(args, 1)); }
       catch { throw rejected('Pairing failed. Check the assigned node account, project and home, or try again after synchronization.'); }
     },
     'cluster-sign-out': () => {
-      if (!agent.shadow) throw rejected('Shadow mode is required.');
+      if (!agent.configured) throw rejected('Cluster enrollment is required.');
       return runMaintenance(['lighting'], 'cluster-sign-out', async () => {
         await agent.signOut();
         return agent.status();

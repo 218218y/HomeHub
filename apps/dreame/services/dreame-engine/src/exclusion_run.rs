@@ -104,7 +104,7 @@ fn persist(app: &Bridge, device: Uuid, record: &Recovery) -> anyhow::Result<()> 
     publish_lock(app, device);
     Ok(())
 }
-fn durable_json(directory: &FsPath, name: &str, value: &impl Serialize) -> anyhow::Result<()> {
+pub(crate) fn durable_json(directory: &FsPath, name: &str, value: &impl Serialize) -> anyhow::Result<()> {
     let draft = directory.join(format!("{}.pending", Uuid::new_v4()));
     let bytes = serde_json::to_vec(value)?;
     anyhow::ensure!(bytes.len() <= 256 * 1024, "exclusion record too large");

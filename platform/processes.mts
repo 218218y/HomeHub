@@ -43,6 +43,7 @@ type Group = {
   release: ReleaseIdentity;
   offline: boolean;
   stopFile?: string;
+  dreameReplicaToken?: string;
 };
 
 export function listeners() {
@@ -149,6 +150,7 @@ export async function startGroup(id: ComponentId, registry: Registry, release: R
   delete env.HOMEHUB_TOKEN;
   delete env.HOMEHUB_STOP_FILE;
   delete env.HOMEHUB_PREFLIGHT;
+  delete env.HOMEHUB_DREAME_REPLICA_TOKEN;
   delete env.HOMEHUB_SWITCHER_TEST;
   if (group.offline) env.HOMEHUB_PREFLIGHT = '1';
   if (release.gracefulStop === 1 && id !== 'switcher') {
@@ -183,6 +185,10 @@ export async function startGroup(id: ComponentId, registry: Registry, release: R
     await attemptCameraEngine(group, preflight);
   } else if (id === 'dreame') {
     Object.assign(env, { DREAME_PORT: port, DREAME_DATA_DIR: dataDir, DREAME_WEB_DIR: join(directory, 'dist') });
+    if (!preflight) {
+      group.dreameReplicaToken = crypto.randomUUID().replaceAll('-', '') + crypto.randomUUID().replaceAll('-', '');
+      env.HOMEHUB_DREAME_REPLICA_TOKEN = group.dreameReplicaToken;
+    }
   } else if (id === 'hub') {
     Object.assign(env, {
       HOMEHUB_PORT: port, HOMEHUB_CAMERA_PORT: String(ports.camera), HOMEHUB_PIPE: pipe,

@@ -9,8 +9,11 @@ if ($CustomInstallRoot) { $env:HOMEHUB_INSTALL = $CustomInstallRoot }
 if ($CustomDataRoot) { $env:HOMEHUB_DATA = $CustomDataRoot }
 . "$PSScriptRoot/Common.ps1"
 
-if ($Operation -eq 'cluster-dreame-stage') {
-    if (@($Arguments).Count -ne 9) {
+if ($Operation -in 'cluster-dreame-stage','cluster-dreame-sync') {
+    if ($Operation -eq 'cluster-dreame-sync' -and @($Arguments).Count -ne 7) {
+        throw 'Use cluster-dreame-sync PROJECT HOME_UUID PUBLISHABLE_KEY SHARED_DEVICE_UUID LOCAL_DEVICE_UUID FLOOR pull|edit.'
+    }
+    if ($Operation -eq 'cluster-dreame-stage' -and @($Arguments).Count -ne 9) {
         throw 'Use cluster-dreame-stage PROJECT HOME_UUID DEVICE_UUID FLOOR SHORTCUT_UUID REVISION SOURCE SHA256 STAGED_FILE.'
     }
     $secret = Read-Host 'Dreame sync key' -AsSecureString
@@ -25,6 +28,8 @@ if ($Operation -eq 'cluster-owner') {
         'list' { 5 } 'revoke' { 6 } 'approve' { 7 } 'import' { 7 }
         'definitions-view' { 6 } 'definitions-apply' { 7 }
         'dreame-view' { 7 } 'dreame-push' { 7 }
+        'dreame-writer' { 9 }
+        'dreame-lan-node' { 8 }
         'enroll-mfa' { 5 } 'verify-mfa' { 6 } 'cancel-mfa' { 6 }
         'lighting-review-queue' { 5 } 'lighting-review' { 7 } 'lighting-bind' { 8 } 'lighting-unbind' { 7 }
         'lighting-order' { 5; 6; 7; 8 }
@@ -44,7 +49,7 @@ if ($Operation -eq 'cluster-owner') {
     return
 }
 
-if ($Operation -in 'cluster-shadow','cluster-pair','cluster-status','cluster-sign-out','cluster-observe','cluster-plan','cluster-power-preflight','cluster-lighting-pilot') {
+if ($Operation -in 'cluster-shadow','cluster-pair','cluster-status','cluster-sign-out','cluster-observe','cluster-plan','cluster-power-preflight','cluster-lighting-pilot','cluster-dreame-handoff') {
     if ($Operation -eq 'cluster-pair') {
         if (@($Arguments).Count -ne 1) { throw 'Use cluster-pair EMAIL.' }
         $secret = Read-Host 'Supabase node password' -AsSecureString
