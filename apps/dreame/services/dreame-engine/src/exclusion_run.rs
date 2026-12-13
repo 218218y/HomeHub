@@ -1012,8 +1012,15 @@ pub(super) async fn cleanup_coordinated(
             .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
             .map_err(|_| StatusCode::CONFLICT)
     };
-    idle().await?;
-    let map = current(&robot, floor).await.map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let read_map = || async {
+        interruptible_read(&stop, current(&robot, floor)).await.map_err(|_| StatusCode::CONFLICT)?
+            .map_err(|_| StatusCode::BAD_GATEWAY)
+    };
+    // Check the idle state and the exact restriction group together under
+    // the command gate. The permit only covers the imminent device write.
+    let (idle_status, map) = tokio::join!(idle(), read_map());
+    if idle_status.is_err() { return Ok(Json(json!({"state": "idleUnconfirmed"}))); }
+    let Ok(map) = map else { return Ok(Json(json!({"state": "mapReadPending"}))); };
     let actual = group(&map).map_err(|_| StatusCode::BAD_GATEWAY)?;
     if topology(&map) != snapshot.topology { return Ok(Json(json!({"state": "conflict"}))); }
     match classify_snapshot(&actual, &snapshot.original_proof, snapshot.added).map_err(|_| StatusCode::BAD_GATEWAY)? {
@@ -1021,14 +1028,9 @@ pub(super) async fn cleanup_coordinated(
         Position::Original => {},
         Position::Temporary => {
             let original = snapshot.added.and_then(|quad| without_added(&actual, quad)).ok_or(StatusCode::CONFLICT)?;
-            idle().await?;
-            let latest = current(&robot, floor).await.map_err(|_| StatusCode::BAD_GATEWAY)?;
-            if topology(&latest) != snapshot.topology || group(&latest).map_err(|_| StatusCode::BAD_GATEWAY)? != actual {
-                return Ok(Json(json!({"state": "conflict"})));
-            }
-            authorize().map_err(|_| StatusCode::CONFLICT)?;
-            write_group(&robot, original).await.map_err(|_| StatusCode::BAD_GATEWAY)?;
-            let latest = current(&robot, floor).await.map_err(|_| StatusCode::BAD_GATEWAY)?;
+            if authorize().is_err() { return Ok(Json(json!({"state": "permitExpired"}))); }
+            if write_group(&robot, original).await.is_err() { return Ok(Json(json!({"state": "writeUnconfirmed"}))); }
+            let Ok(latest) = read_map().await else { return Ok(Json(json!({"state": "mapReadPending"}))); };
             if topology(&latest) != snapshot.topology || classify_snapshot(
                 &group(&latest).map_err(|_| StatusCode::BAD_GATEWAY)?, &snapshot.original_proof, snapshot.added,
             ).map_err(|_| StatusCode::BAD_GATEWAY)? != Position::Original {

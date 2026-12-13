@@ -511,8 +511,12 @@ export class DreameHistoryWorker {
     if (budget < 1500 || budget > 9000) return;
     const result = jsonObject(await context.bridge.cleanup(snapshot.snapshot, permitted.cleanupPermit, Date.now() + budget));
     if (result.state !== 'restored') {
-      this.#state = result.state === 'settingsPending' ? 'customizationRecoveryPending'
-        : result.state === 'conflict' ? 'reviewMapConflict' : 'cleanupPending';
+      const reason = new Map([
+        ['settingsPending', 'customizationRecoveryPending'], ['conflict', 'reviewMapConflict'],
+        ['permitExpired', 'cleanupPermitExpired'], ['idleUnconfirmed', 'cleanupIdleUnconfirmed'],
+        ['mapReadPending', 'cleanupMapReadPending'], ['writeUnconfirmed', 'cleanupWriteUnconfirmed'],
+      ]);
+      this.#state = typeof result.state === 'string' ? reason.get(result.state) ?? 'cleanupPending' : 'cleanupPending';
       return;
     }
     this.#run = await this.#rpc(context, { ...move, ...output, operation: 'cleanup_done', permit: permitted.cleanupPermit });
@@ -523,7 +527,8 @@ export class DreameHistoryWorker {
     const previous = this.#run?.runId ?? this.#last;
     this.#run = found ?? (previous ? await this.#rpc(context, { operation: 'read', runId: previous }) : null);
     if (found && !this.#pending && this.#last !== found.runId) await this.#saveQueue(null, found.runId);
-    if (!(this.#run?.state === 'review' && this.#state.startsWith('reviewMap'))) this.#state = this.#run?.state ?? 'ready';
+    const sameReview = this.#run?.runId === previous && this.#run?.state === 'review';
+    if (!sameReview || !/^(reviewMap|cleanup|customizationRecovery)/.test(this.#state)) this.#state = this.#run?.state ?? 'ready';
     return this.#run;
   }
 
