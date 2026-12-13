@@ -202,6 +202,18 @@ export class ControlPlane {
     await this.#rpc('dreame_set_executor_priority', { p_device: device, p_nodes: nodes });
   }
 
+  dreameClaimManualControl(device: string, request: string) {
+    this.#requireDreameHistoryTarget(device);
+    if (!isUuid(request)) throw new Error('Invalid Dreame manual command ID');
+    return this.#rpc('dreame_claim_manual_control', { p_device: device, p_request: request }, true);
+  }
+
+  dreameRunningControl(device: string, operation: 'enqueue' | 'take' | 'finish', request?: string, value?: string) {
+    this.#requireDreameHistoryTarget(device);
+    return this.#rpc('dreame_running_control', { p_device: device, p_op: operation,
+      p_request: request ?? null, p_value: value ?? null }, true);
+  }
+
   dreameHistoryRun(device: string, transition: import('./dreame-history-run.mts').HistoryTransition) {
     this.#requireDreameHistoryTarget(device);
     if (transition.operation === 'requeue_unstarted') {

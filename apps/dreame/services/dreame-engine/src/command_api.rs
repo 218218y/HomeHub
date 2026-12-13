@@ -49,7 +49,7 @@ pub(super) async fn issue(
         let status = crate::exclusion_run::request_shortcut_control(&app, input).await?;
         return Ok(Json(Receipt { id, status }));
     }
-    if coordinated { return Err(StatusCode::CONFLICT); }
+    let stop_drying = matches!(input.command, commands::Request::StopDry) && !input.interrupt;
     {
         let receipts = app.receipts.lock().unwrap();
         if let Some(entry) = receipts.iter().find(|item| item.id == input.id) {
@@ -70,9 +70,19 @@ pub(super) async fn issue(
     {
         return Err(StatusCode::CONFLICT);
     }
+    let permit = if coordinated && !stop_drying {
+        if app.live.read().unwrap().selected_device() != Some(input.device_id) { return Err(StatusCode::CONFLICT); }
+        let action = (!input.interrupt).then_some(input.command.kind())
+            .filter(|kind| matches!(*kind, "pause" | "resume" | "stop"));
+        match app.manual_control.request(input.device_id, input.id, action).await? {
+            crate::manual_control::DecisionResult::Manual(permit) => Some(permit),
+            crate::manual_control::DecisionResult::Controlled(status) => return Ok(Json(Receipt { id: input.id, status })),
+            crate::manual_control::DecisionResult::Denied => return Err(StatusCode::CONFLICT),
+        }
+    } else { None };
     let guard = Arc::clone(&app);
     // Keep processing even if the initiating tab closed after the request was dispatched.
-    tokio::spawn(async move { execute(&guard, input).await })
+    tokio::spawn(async move { execute_with_permit(&guard, input, permit.as_ref()).await })
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
 }
@@ -246,13 +256,18 @@ pub(super) async fn recent_receipts(State(app): State<App>) -> Api<Vec<Value>> {
 }
 
 pub(super) async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
+    execute_with_permit(app, input, None).await
+}
+
+async fn execute_with_permit(app: &App, input: CommandRequest, permit: Option<&crate::manual_control::Permit>) -> Api<Receipt> {
     let now = timestamp();
     let age = Duration::from_millis(now.saturating_sub(input.issued_at));
     let ttl = input.command.ttl();
     if input.issued_at > now.saturating_add(3_000) || age >= ttl {
         return Err(StatusCode::REQUEST_TIMEOUT);
     }
-    let deadline = tokio::time::Instant::now() + (ttl - age);
+    let mut deadline = tokio::time::Instant::now() + (ttl - age);
+    if let Some(permit) = permit { deadline = deadline.min(permit.deadline().into()); }
     let stop = matches!(input.command, commands::Request::Stop);
     let stop_signal = app.stop.subscribe();
     let _gate = if stop {
@@ -386,8 +401,9 @@ pub(super) async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
             time: Instant::now(),
         });
     }
+    let authorize = || permit.map_or(Ok(()), crate::manual_control::Permit::check);
     let mut dispatch = commands::Dispatch {
-        authorize: None,
+        authorize: permit.map(|_| &authorize as &(dyn Fn() -> anyhow::Result<()> + Sync)),
         id: input.id,
         deadline,
         journal: &app.journal,

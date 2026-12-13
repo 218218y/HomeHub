@@ -142,7 +142,11 @@ impl<'a> LiveShortcutStage<'a> {
         } else {
             let selection = tokio::time::timeout(Duration::from_secs(10), observed_stage(robot, self.recovery.floor, self.rooms, self.mode));
             if matches!(interruptible_read(stop, selection).await, Ok(Ok(Ok(true)))) && timestamp().saturating_sub(input.issued_at) < ttl {
-                step(self.app, self.device, robot, input.id, input.command, stop, self.recovery.coordinated.as_ref()).await
+                let authorize = || {
+                    anyhow::ensure!(timestamp().saturating_sub(input.issued_at) < ttl, "Dreame pause or resume expired");
+                    check_lease(self.app, self.device, self.recovery.coordinated.as_ref())
+                };
+                authorized_step(self.app, self.device, robot, input.id, input.command, stop, &authorize).await
                     .map_err(|_| StatusCode::CONFLICT)
             } else {
                 Err(StatusCode::CONFLICT)
@@ -1012,6 +1016,40 @@ pub(super) async fn read_coordinated(
         return Err(StatusCode::CONFLICT);
     }
     coordinated_receipt(&app, device, floor).map(Json).map_err(|_| StatusCode::CONFLICT)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RemoteControl {
+    request: Uuid,
+    run: Uuid,
+    stage: usize,
+    epoch: u64,
+    action: String,
+    expires: u64,
+}
+
+pub(super) async fn remote_control(State(app): State<App>, Path((device, floor)): Path<(Uuid, i64)>, Json(input): Json<RemoteControl>) -> Api<Value> {
+    let remaining = input.expires.saturating_sub(timestamp());
+    if !(1000..=24_000).contains(&remaining) { return Err(StatusCode::REQUEST_TIMEOUT); }
+    let command = match input.action.as_str() {
+        "pause" => commands::Request::Pause,
+        "resume" => commands::Request::Resume,
+        _ => return Err(StatusCode::UNPROCESSABLE_ENTITY),
+    };
+    let record = load(&app.data_dir, device).map_err(|_| StatusCode::CONFLICT)?.ok_or(StatusCode::CONFLICT)?;
+    let link = record.coordinated.as_ref().ok_or(StatusCode::CONFLICT)?;
+    if record.floor != floor || link.run != input.run || link.stage != input.stage || link.epoch != input.epoch {
+        return Err(StatusCode::CONFLICT);
+    }
+    check_lease(&app, device, Some(link)).map_err(|_| StatusCode::CONFLICT)?;
+    let now = timestamp();
+    let ttl = command.ttl().as_millis() as u64;
+    let issued_at = now.saturating_sub(ttl.saturating_sub(remaining));
+    let status = request_shortcut_control(&app, crate::command_api::CommandRequest {
+        id: input.request, device_id: device, issued_at, interrupt: false, command,
+    }).await?;
+    Ok(Json(json!({"status":status})))
 }
 
 #[derive(Deserialize)]

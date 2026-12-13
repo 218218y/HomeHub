@@ -150,6 +150,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [] } = {}) {
     } };
     const bridge = {
       generation: randomUUID(),
+      async pendingManual() { return null; },
       async readiness() { return { ready: true, engine }; },
       async arm() { return { armed: true }; },
       async disarm() {
@@ -408,4 +409,54 @@ test('an operator can queue a run while a background read is in progress', async
   await polling;
   assert.equal((await started).run.id, id);
   assert.equal(fixture.prepares.length, 1);
+});
+
+test('a controller receives the verified pause receipt from the computer running the stage', async t => {
+  const fixture = await scenario(t);
+  const controller = await fixture.makeNode('controller');
+  const executor = await fixture.makeNode('executor');
+  const submitted = await controller.worker.command(controller.context, 'start', plan.id, executor.node);
+  await ticks(executor, 4);
+  const request = randomUUID();
+  const queued = Promise.withResolvers();
+  const settled = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  let state = 'queued';
+  controller.context.bridge.pendingManual = async () => ({ request, action: 'pause' });
+  controller.context.bridge.decideManual = async (...args) => response.resolve(args);
+  controller.context.api.dreameRunningControl = async (deviceId, operation, id, action) => {
+    assert.deepEqual([deviceId, operation, id, action], [device, 'enqueue', request, 'pause']);
+    queued.resolve();
+    return state;
+  };
+  let delivered = 0;
+  executor.context.api.dreameRunningControl = async (deviceId, operation, id, outcome) => {
+    assert.equal(deviceId, device);
+    if (operation === 'take' && state === 'queued') {
+      state = 'claimed';
+      return { request, action: 'pause', run: submitted.run.id, epoch: 2, stage: 0,
+        expiresAt: deadline(true), serverNow: new Date().toISOString() };
+    }
+    if (operation === 'finish') {
+      assert.deepEqual([id, outcome], [request, 'verified']);
+      state = outcome;
+      settled.resolve();
+    }
+    return null;
+  };
+  executor.context.bridge.remoteControl = async command => {
+    assert.deepEqual([command.request, command.action, command.run, command.epoch, command.stage], [request, 'pause', submitted.run.id, 2, 0]);
+    assert.ok(command.expires > Date.now());
+    delivered++;
+    return { status: 'verified' };
+  };
+  await controller.tick();
+  await queued.promise;
+  await executor.tick();
+  await settled.promise;
+  await controller.tick();
+  assert.deepEqual(await response.promise, [request, null, 'verified']);
+  await executor.tick();
+  assert.equal(delivered, 1);
+  assert.equal(fixture.motion.length, 1);
 });
