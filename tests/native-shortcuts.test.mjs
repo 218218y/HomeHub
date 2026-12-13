@@ -323,6 +323,11 @@ test('Dreame shortcut binds robot identity and limits controls to the observed p
   assert.equal(appPolicy(app + 'commands', 'POST', view), null);
   assert.ok(appPolicy(app + 'commands', 'POST', { ...view, role: 'control' }));
   assert.equal(appPolicy(app + 'session', 'GET', { apps: [], role: 'control' }), null);
+  const native = app + 'devices/' + commandId + '/native-shortcuts';
+  assert.ok(appPolicy(native, 'GET', view));
+  assert.ok(appPolicy(native + '/32', 'GET', view));
+  assert.equal(appPolicy(native + '/32', 'POST', { ...view, role: 'control' }), null);
+  assert.equal(appPolicy(native + '/4294967296', 'GET', view), null);
 });
 
 test('Dreame local shortcut scopes credentials and looks up a lost response without resending the command', async t => {

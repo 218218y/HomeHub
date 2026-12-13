@@ -32,6 +32,13 @@ pub(super) async fn prepare(
     after_cancel: bool,
 ) -> anyhow::Result<(Command, Verify)> {
     use Request::*;
+    if let StartNativeShortcut { shortcut_id, revision, map_id, map_revision } = request {
+        anyhow::ensure!(!after_cancel, "native shortcut cannot replace work");
+        let command = crate::native_shortcuts::prepare_start(robot, *shortcut_id, map_id.0, map_revision, revision).await?;
+        let status = fresh(robot, &motion_readiness_properties()).await?;
+        anyhow::ensure!(navigation_status_safe(&status, &robot.cloud_link().device.model), "robot is not ready");
+        return Ok((command, Verify::NativeShortcut(*shortcut_id)));
+    }
     // Native point navigation is distinct from cleaning a zone. Validate the
     // current active map and fresh robot readiness before constructing it.
     if let GoTo { map_id, revision, point } = request {
@@ -324,7 +331,7 @@ pub(super) async fn prepare(
             };
             (cmd, verify)
         }
-        Stop | ResetConsumable { .. } | Schedule { .. } | GoTo { .. } => unreachable!(),
+        Stop | ResetConsumable { .. } | Schedule { .. } | GoTo { .. } | StartNativeShortcut { .. } => unreachable!(),
     };
     Ok(action)
 }

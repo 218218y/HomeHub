@@ -297,6 +297,16 @@ pub(super) async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
             return Err(StatusCode::FORBIDDEN);
         }
     }
+    if matches!(input.command, commands::Request::StartNativeShortcut { .. }) {
+        if !crate::native_shortcuts::trial_enabled(&robot, input.device_id) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        if app.journal.for_device(input.device_id).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+            .iter().any(|(id, entry)| *id != input.id && entry.blocks_native_shortcut())
+        {
+            return Err(StatusCode::CONFLICT);
+        }
+    }
     let mut entry = journal::Entry {
         device_id: input.device_id,
         outcome: None,

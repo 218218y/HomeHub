@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { emptySnapshot } from '../packages/api-contracts';
-import type { LivingKitchenCalibration, SavedLivingKitchen, Snapshot } from '../packages/api-contracts';
+import type { LivingKitchenCalibration, NativeShortcutDetail, SavedLivingKitchen, Snapshot } from '../packages/api-contracts';
 import { demoMaps } from '../apps/web/src/demo';
 import { selectMaps, driveTargetMap } from '../apps/web/src/mapSelection';
 
@@ -22,6 +22,46 @@ async function mockBridge(page: Page, snapshot: Partial<Snapshot> = {}, engineVe
     csrf: 'test', engineVersion, devices: [device], snapshot: { ...emptySnapshot, connection: 'online', phase: 'docked', device, ...snapshot },
   } }));
 }
+
+test('native shortcuts display the cloud sequence and refresh app-side edits without dispatching', async ({ page }) => {
+  const floor = { id: '7', name: 'Main floor', revision: 'native-map' };
+  await mockBridge(page, { activeMap: floor.id, maps: [floor] });
+  await page.route('**/api/v1/maps/7?*', route => route.fulfill({ json: {
+    ...demoMaps.main, id: floor.id, revision: floor.revision, deviceId: device.id,
+  } }));
+  let detail: NativeShortcutDetail = {
+    shortcut: { id: 32, name: 'TRY', activity: 'idle' }, mapId: '7', revision: 'a'.repeat(64), trialStart: false,
+    tasks: [
+      [{ roomId: 1, mode: 'sweep', passes: 1, suction: 'standard', wetness: null, route: null }],
+      [{ roomId: 2, mode: 'mop', passes: 2, suction: 'standard', wetness: 32, route: 'slow' }],
+    ],
+  };
+  const writes: string[] = [];
+  page.on('request', request => { if (request.method() !== 'GET') writes.push(request.method()); });
+  await page.route('**/api/v1/devices/test-robot/native-shortcuts', route => route.fulfill({ json: {
+    status: 'online', shortcuts: [detail.shortcut],
+  } }));
+  let detailUnavailable = false;
+  await page.route('**/api/v1/devices/test-robot/native-shortcuts/32', route =>
+    detailUnavailable ? route.fulfill({ status: 503 }) : route.fulfill({ json: detail }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Native Dreame shortcuts' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Native Dreame shortcuts' });
+  await dialog.getByRole('button', { name: 'TRY' }).click();
+  await expect(dialog.locator('.native-shortcut-stages')).toContainText('Vacuum · ×1');
+  await expect(dialog.locator('.native-shortcut-stages')).toContainText('Mop · ×2');
+  await expect(dialog.getByRole('button', { name: 'Start supervised trial' })).toHaveCount(0);
+  detail = { ...detail, shortcut: { ...detail.shortcut, name: 'Edited in app' },
+    tasks: [[{ ...detail.tasks![0][0], roomId: 3 }]], revision: 'b'.repeat(64) };
+  await dialog.getByRole('button', { name: 'Refresh shortcuts' }).click();
+  await expect(dialog.getByRole('heading', { name: 'Edited in app' })).toBeVisible();
+  await expect(dialog.locator('.native-shortcut-stages')).toContainText('Dining room');
+  detailUnavailable = true;
+  await dialog.getByRole('button', { name: 'Refresh shortcuts' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('may be stale');
+  await expect(dialog.getByRole('heading', { name: 'Edited in app' })).toBeVisible();
+  expect(writes).toEqual([]);
+});
 
 test('exclusion sequence saves a marking without a permanent edit and starts with selected passes', async ({ page }) => {
   const floor = { id: 'main', name: 'Main floor', revision: 'v1' };

@@ -22,6 +22,7 @@ pub(super) enum Verify {
     MapEdit(i64, maps::VerifyEdit),
     Consumable(Consumable, ConsumableLife),
     Ack,
+    NativeShortcut(u32),
 }
 
 #[derive(Deserialize, serde::Serialize)]
@@ -113,6 +114,7 @@ pub(super) enum Verification {
 pub(super) async fn verify_after(robot: &Robot, verify: Verify) -> anyhow::Result<Verification> {
     let verified = match verify {
         Verify::Ack => false,
+        Verify::NativeShortcut(id) => crate::native_shortcuts::running(robot, id).await?,
         Verify::Property(id, value) => fresh(robot, &[id])
             .await?
             .raw
