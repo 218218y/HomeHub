@@ -32,6 +32,7 @@ if ($Operation -eq 'cluster-owner') {
         'dreame-lan-node' { 8 }
         'dreame-cloud-pilot-node' { 7; 8 }
         'dreame-history-node' { 8 }
+        'dreame-history-order' { 7..14 }
         'enroll-mfa' { 5 } 'verify-mfa' { 6 } 'cancel-mfa' { 6 }
         'lighting-review-queue' { 5 } 'lighting-review' { 7 } 'lighting-bind' { 8 } 'lighting-unbind' { 7 }
         'lighting-order' { 5; 6; 7; 8 }

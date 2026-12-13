@@ -11,7 +11,7 @@ import type { DreameScope } from './dreame-sync.mts';
 
 export type HistoryTransition = Omit<LanTransition, 'operation' | 'evidence'> & {
   operation: 'read' | 'prepare' | 'presence' | 'unavailable' | 'claim' | 'renew' | 'begin' | 'checkpoint' |
-    'observe_completion' | 'witness' | 'late_witness' | 'confirm' | 'abandon' | 'release' | 'cancel' | 'stopped' | 'cleanup' | 'cleanup_done' | 'requeue_unstarted';
+    'observe_completion' | 'observe_late_completion' | 'witness' | 'late_witness' | 'confirm' | 'abandon' | 'release' | 'cancel' | 'stopped' | 'cleanup' | 'cleanup_done' | 'requeue_unstarted';
   executor?: string;
   event?: string;
   generation?: string;
@@ -323,11 +323,13 @@ export class DreameHistoryWorker {
           if (value !== null) {
             const receipt = jsonObject(value);
             const link = jsonObject(receipt.link);
-            if (link.run === run.runId && link.stage === run.stage && isUuid(link.permit) &&
-                receipt.phase === 'completed' && proof(receipt.evidence) &&
+            const restored = receipt.phase === 'completed';
+            const event = restored ? receipt.evidence : receipt.observedEnd;
+            if ((restored || !run.observedEnd) && proof(event) && link.run === run.runId &&
+                link.stage === run.stage && isUuid(link.permit) &&
                 await context.bridge.identity(run.runId) === selected.deviceProof) {
-              this.#run = await this.#rpc(context, { ...dreameRunFence(run), operation: 'late_witness',
-                permit: link.permit, event: receipt.evidence });
+              this.#run = await this.#rpc(context, { ...dreameRunFence(run), operation: restored ? 'late_witness' : 'observe_late_completion',
+                permit: link.permit, event });
               return;
             }
           }

@@ -153,6 +153,7 @@ begin
         'an attempt without a durable checkpoint can requeue without advancing');
     step := public.homehub_dreame_history_run_v2(h,1,device,unstarted_job,'begin',3,5,null,null,null,null,null,b_engine,null);
     perform test.check(step->>'permit' <> permit::text,'the replacement receives a different permit');
+    permit := (step->>'permit')::uuid;
     perform public.homehub_dreame_history_run_v2(h,1,device,unstarted_job,'checkpoint',3,6,null,null,null,
         (step->>'permit')::uuid,null,b_engine,snapshot);
     reset role;
@@ -162,6 +163,29 @@ begin
     perform public.homehub_dreame_history_run_v2(h,1,device,unstarted_job,'claim',3,6,null,null,null,null,null,c_engine,null);
     perform test.denied(format('select public.homehub_dreame_requeue_unstarted(%L,1,%L,%L,4,7,%L)',
         h,device,unstarted_job,c_engine),'40001');
+    perform test.denied(format('select public.homehub_dreame_observe_late_completion(%L,1,%L,%L,4,7,%L,%L)',
+        h,device,unstarted_job,permit,completion));
+    perform test.actor(b_user::text);
+    step := public.homehub_dreame_observe_late_completion(h,1,device,unstarted_job,4,7,permit,completion);
+    perform test.check(step->>'state'='review' and step->>'stage'='0' and step->>'observedEnd'=completion,
+        'the original dispatcher can supply durable completion after an outage without advancing');
+
+    perform test.actor(o::text);
+    perform test.denied(format('select public.homehub_dreame_set_executor_priority(%L,1,%L,array[%L,%L]::uuid[])',h,device,b,c));
+    perform test.actor(o::text,'aal2');
+    perform public.homehub_dreame_set_executor_priority(h,1,device,array[b,c]);
+    reset role;
+    perform test.check(homehub_private.dreame_ready_executor(h,device,c,clock_timestamp())=b,
+        'the always-on executor has priority when both machines are ready');
+    update homehub_private.dreame_executor_readiness set observed_at=clock_timestamp()-interval '1 minute' where node_id=b;
+    perform test.check(homehub_private.dreame_ready_executor(h,device,b,clock_timestamp())=c,
+        'the standby takes over when the preferred machine is offline');
+    update homehub_private.dreame_executor_readiness set observed_at=clock_timestamp()-interval '1 minute' where node_id=c;
+    perform test.check(homehub_private.dreame_ready_executor(h,device,b,clock_timestamp()) is null,
+        'all machines offline provides no dispatch candidate');
+    update homehub_private.dreame_executor_readiness set observed_at=clock_timestamp() where node_id=c;
+    perform test.check(homehub_private.dreame_ready_executor(h,device,b,clock_timestamp())=c,
+        'the first eligible machine returning from an outage can claim');
 end;
 $$;
 rollback;
