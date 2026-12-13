@@ -96,8 +96,8 @@ begin
     perform public.homehub_dreame_history_run_v2(h,1,device,cancelled_job,'cancel',2,3,null,null,null,null,null,null,null);
     perform test.actor(b_user::text);
     perform public.homehub_dreame_history_run_v2(h,1,device,cancelled_job,'claim',2,4,null,null,null,null,null,b_engine,null);
-    perform test.denied(format('select public.homehub_dreame_history_run_v2(%L,1,%L,%L,%L,3,5,null,null,null,null,null,%L,null)',
-        h,device,cancelled_job,'cleanup',b_engine),'40001');
+    step := public.homehub_dreame_history_run_v2(h,1,device,cancelled_job,'cleanup',3,5,null,null,null,null,null,b_engine,null);
+    perform test.check(step is null,'quiet window reports no cleanup permit');
     reset role;
     update homehub_private.dreame_stage_recovery set safe_after=clock_timestamp()-interval '1 second' where run_id=cancelled_job;
     set local role authenticated;
@@ -106,6 +106,8 @@ begin
     cleanup := (step->>'cleanupPermit')::uuid;
     perform test.check(cleanup is not null and cleanup<>permit and step->>'state'='cancel_review',
         'backup receives a separate cleanup permit without a motion permit');
+    step := public.homehub_dreame_history_run_v2(h,1,device,cancelled_job,'cleanup',3,5,null,null,null,null,null,b_engine,null);
+    perform test.check(step is null,'a live cleanup permit prevents a duplicate write authorization');
     perform test.denied(format('select public.homehub_dreame_history_run_v2(%L,1,%L,%L,%L,3,5,null,null,null,%L,null,%L,null)',
         h,device,cancelled_job,'cleanup_done',permit,b_engine),'40001');
     step := public.homehub_dreame_history_run_v2(h,1,device,cancelled_job,'cleanup_done',3,5,null,null,null,cleanup,null,b_engine,null);
@@ -125,8 +127,8 @@ begin
     set local role authenticated;
     perform test.actor(b_user::text);
     perform public.homehub_dreame_history_run_v2(h,1,device,restore_job,'claim',2,3,null,null,null,null,null,b_engine,null);
-    perform test.denied(format('select public.homehub_dreame_history_run_v2(%L,1,%L,%L,%L,3,4,null,null,null,null,%L,%L,null)',
-        h,device,restore_job,'cleanup',repeat('d',64),b_engine),'40001');
+    step := public.homehub_dreame_history_run_v2(h,1,device,restore_job,'cleanup',3,4,null,null,null,null,repeat('d',64),b_engine,null);
+    perform test.check(step is null,'unmatched completion gets no cleanup permit');
     step := public.homehub_dreame_history_run_v2(h,1,device,restore_job,'cleanup',3,4,null,null,null,null,completion,b_engine,null);
     cleanup := (step->>'cleanupPermit')::uuid;
     step := public.homehub_dreame_history_run_v2(h,1,device,restore_job,'cleanup_done',3,4,null,null,null,cleanup,completion,b_engine,null);
