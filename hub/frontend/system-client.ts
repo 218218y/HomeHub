@@ -84,7 +84,7 @@ interface SystemStatus {
   eventJournal?: { status: string; discarded?: number };
   versionRecovery?: { id: string }[];
   restoreRecovery?: { status: string };
-  cluster?: { mode: 'standalone' | 'shadow'; state: string; name: string | null; lastSync: string | null; writeReady: false;
+  cluster?: { mode: 'standalone' | 'shadow' | 'replica'; state: string; name: string | null; lastSync: string | null; writeReady: false;
     lightingPilot?: { state: string; deviceId: string | null; writeReady: boolean;
       lastResult?: { outcome: string; evidence?: string } | null } };
 }
@@ -141,7 +141,7 @@ function status(value: unknown): SystemStatus {
     optional(value.eventJournal, item => record(item) && text(item.status) && optional(item.discarded, integer)) &&
     optional(value.versionRecovery, item => Array.isArray(item) && item.every(row => record(row) && appId(row.id))) &&
     optional(value.restoreRecovery, item => record(item) && text(item.status)) &&
-    optional(value.cluster, item => record(item) && (item.mode === 'standalone' || item.mode === 'shadow') &&
+    optional(value.cluster, item => record(item) && (item.mode === 'standalone' || item.mode === 'shadow' || item.mode === 'replica') &&
       text(item.state) && nullable(item.name, text) && nullable(item.lastSync, date) && item.writeReady === false));
 }
 

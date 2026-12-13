@@ -37,11 +37,20 @@ const app = { id: 'camera', label: 'מצלמות', url: 'http://127.0.0.1:38737/
 
 test('Hub accepts complete local status and rejects unsafe or incomplete status data', async t => {
   let item = app;
-  t.mock.method(globalThis, 'fetch', async () => Response.json({ apiVersion: 1, apps: [item] }));
-  assert.deepEqual((await readStatus(new AbortController().signal)).apps, [app]);
+  let cluster;
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ apiVersion: 1, apps: [item], cluster }));
+  const signal = new AbortController().signal;
+  assert.deepEqual((await readStatus(signal)).apps, [app]);
+  for (const mode of ['standalone', 'shadow', 'replica']) {
+    cluster = { mode, state: 'synced', name: 'Test PC', lastSync: date, writeReady: false };
+    assert.deepEqual(await readStatus(signal), { apiVersion: 1, apps: [app], cluster });
+  }
+  cluster = { ...cluster, mode: 'unknown' };
+  await assert.rejects(readStatus(signal), /אינה תקינה/);
+  cluster = undefined;
   for (const invalid of [{ ...app, url: 'javascript:alert(1)' }, { ...app, checkedAt: 'yesterday' }, { id: app.id, status: 'ready' }]) {
     item = invalid;
-    await assert.rejects(readStatus(new AbortController().signal), /אינה תקינה/);
+    await assert.rejects(readStatus(signal), /אינה תקינה/);
   }
 });
 
