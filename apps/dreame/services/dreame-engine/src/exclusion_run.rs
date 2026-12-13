@@ -271,6 +271,14 @@ fn classify_snapshot(actual: &Value, original_proof: &str, added: Option<[i64; 4
     }
     Ok(Position::Conflict)
 }
+
+fn recovery_position(map: &Map, floor: i64, snapshot: &RecoverySnapshot) -> anyhow::Result<Position> {
+    anyhow::ensure!(i64::from(map.map_id) == floor, "Dreame recovery floor changed");
+    // Cleaning can refresh the occupancy grid. The exact recorded rectangle
+    // and original restriction digest identify the edit on the verified floor.
+    // Requiring an unchanged grid here can strand an otherwise provable edit.
+    classify_snapshot(&group(map)?, &snapshot.original_proof, snapshot.added)
+}
 async fn current(robot: &Robot, floor: i64) -> anyhow::Result<Map> {
     let (map, live) = tokio::time::timeout(Duration::from_secs(10), maps::read_active_current(robot, floor)).await??;
     anyhow::ensure!(live.trailer.vw.as_ref().is_none_or(|v| map.stored_vw.as_ref() == Some(v)), "live restrictions differ from saved map");
@@ -649,11 +657,15 @@ pub(super) async fn status(State(app): State<App>, Path((device, _floor)): Path<
     }
 }
 
-async fn prepare_record(robot: &Robot, floor: i64, plan: &living_kitchen::Saved) -> anyhow::Result<Recovery> {
+async fn prepare_record(robot: &Robot, floor: i64, plan: &living_kitchen::Saved, recovered_map: Option<&str>) -> anyhow::Result<Recovery> {
     anyhow::ensure!(commands::sequence_status(robot).await?.0, "robot busy");
     ensure_no_schedules(robot).await?;
     let map = current(robot, floor).await?;
-    anyhow::ensure!(if let Some(base) = &plan.base_signature { &signature(&map)? == base } else { maps::map_revision(&map) == plan.calibration.revision }, "map changed; review shortcut");
+    let current_signature = signature(&map)?;
+    let saved_map = plan.base_signature.as_ref().map_or_else(
+        || maps::map_revision(&map) == plan.calibration.revision, |base| &current_signature == base,
+    );
+    anyhow::ensure!(saved_map || recovered_map == Some(current_signature.as_str()), "map changed; review shortcut");
     let report = living_kitchen::preview(&map, &plan.calibration).ok_or_else(|| anyhow::anyhow!("invalid exclusion"))?;
     anyhow::ensure!((plan.mode != PlanMode::Mop || report.mop.all_rooms) && (plan.mode != PlanMode::Sweep && plan.sweep_passes.is_none() || report.sweep.all_rooms), "selected room cannot be cleaned");
     let [a,b,c,d] = report.exclusion;
@@ -686,7 +698,7 @@ pub(super) async fn start(State(app): State<App>, Path((device, floor)): Path<(U
             anyhow::ensure!(position != Position::Conflict, "map changed outside the shortcut");
             Ok(record)
         } else {
-            prepare_record(&robot, floor, &plan).await
+            prepare_record(&robot, floor, &plan, None).await
         }
     };
     let mut record = interruptible_read(&stop, tokio::time::timeout(Duration::from_secs(35), preflight)).await
@@ -867,6 +879,14 @@ fn replaceable_checkpoint(record: &Recovery, floor: i64, next: &StageLink) -> bo
     })
 }
 
+fn recovered_map_for_stage(prior: &Value, floor: i64, next: &StageLink) -> Option<String> {
+    if prior["phase"] != "restored" || prior["floor"] != floor.to_string() { return None; }
+    let restored: StageLink = serde_json::from_value(prior.get("link")?.clone()).ok()?;
+    if restored.run != next.run || restored.stage.checked_add(1) != Some(next.stage) { return None; }
+    let signature = Uuid::parse_str(prior["nextMapSignature"].as_str()?).ok()?;
+    Some(signature.to_string())
+}
+
 pub(super) async fn start_coordinated(
     State(app): State<App>, Path((device, floor)): Path<(Uuid, i64)>, Json(input): Json<CoordinatedStart>,
 ) -> Api<Value> {
@@ -883,6 +903,7 @@ pub(super) async fn start_coordinated(
         return Err(StatusCode::CONFLICT);
     }
     let prior = coordinated_receipt(&app, device, floor).map_err(|_| StatusCode::CONFLICT)?;
+    let recovered_map = recovered_map_for_stage(&prior, floor, &input.link);
     if !replacing && prior.get("link").cloned().and_then(|value| serde_json::from_value::<StageLink>(value).ok())
         .is_some_and(|old| old.run == input.link.run && old.stage >= input.link.stage)
     {
@@ -900,7 +921,7 @@ pub(super) async fn start_coordinated(
     tokio::spawn(async move {
         let _gate = gate;
         let preparation = async {
-            let (record, custom) = tokio::try_join!(prepare_record(&robot, floor, &plan), customized_cleaning(&robot))?;
+            let (record, custom) = tokio::try_join!(prepare_record(&robot, floor, &plan, recovered_map.as_deref()), customized_cleaning(&robot))?;
             Ok::<_, anyhow::Error>((record, custom, snapshot_proof(&plan)?))
         };
         let Ok(Ok(Ok((mut record, custom, plan_proof)))) = interruptible_read(
@@ -964,12 +985,8 @@ pub(super) async fn classify_coordinated(
         return Err(StatusCode::CONFLICT);
     }
     let map = current(&robot, floor).await.map_err(|_| StatusCode::BAD_GATEWAY)?;
-    let observed = group(&map).map_err(|_| StatusCode::BAD_GATEWAY)?;
     if app.live.read().unwrap().epoch != epoch { return Err(StatusCode::CONFLICT); }
-    let same_topology = topology(&map) == snapshot.topology;
-    let position = if same_topology {
-        classify_snapshot(&observed, &snapshot.original_proof, snapshot.added).map_err(|_| StatusCode::BAD_GATEWAY)?
-    } else { Position::Conflict };
+    let position = recovery_position(&map, floor, &snapshot).map_err(|_| StatusCode::BAD_GATEWAY)?;
     let name = match position { Position::Original => "original", Position::Temporary => "temporary", Position::Conflict => "conflict" };
     Ok(Json(json!({"position": name})))
 }
@@ -1021,24 +1038,22 @@ pub(super) async fn cleanup_coordinated(
     let (idle_status, map) = tokio::join!(idle(), read_map());
     if idle_status.is_err() { return Ok(Json(json!({"state": "idleUnconfirmed"}))); }
     let Ok(map) = map else { return Ok(Json(json!({"state": "mapReadPending"}))); };
-    let actual = group(&map).map_err(|_| StatusCode::BAD_GATEWAY)?;
-    if topology(&map) != snapshot.topology { return Ok(Json(json!({"state": "conflict"}))); }
-    match classify_snapshot(&actual, &snapshot.original_proof, snapshot.added).map_err(|_| StatusCode::BAD_GATEWAY)? {
+    let verified_map = match recovery_position(&map, floor, &snapshot).map_err(|_| StatusCode::BAD_GATEWAY)? {
         Position::Conflict => return Ok(Json(json!({"state": "conflict"}))),
-        Position::Original => {},
+        Position::Original => map,
         Position::Temporary => {
+            let actual = group(&map).map_err(|_| StatusCode::BAD_GATEWAY)?;
             let original = snapshot.added.and_then(|quad| without_added(&actual, quad)).ok_or(StatusCode::CONFLICT)?;
             if authorize().is_err() { return Ok(Json(json!({"state": "permitExpired"}))); }
             if write_group(&robot, original).await.is_err() { return Ok(Json(json!({"state": "writeUnconfirmed"}))); }
             let Ok(latest) = read_map().await else { return Ok(Json(json!({"state": "mapReadPending"}))); };
-            if topology(&latest) != snapshot.topology || classify_snapshot(
-                &group(&latest).map_err(|_| StatusCode::BAD_GATEWAY)?, &snapshot.original_proof, snapshot.added,
-            ).map_err(|_| StatusCode::BAD_GATEWAY)? != Position::Original {
+            if recovery_position(&latest, floor, &snapshot).map_err(|_| StatusCode::BAD_GATEWAY)? != Position::Original {
                 return Ok(Json(json!({"state": "pending"})));
             }
             app.map_updates.send_modify(|n| *n += 1);
+            latest
         },
-    }
+    };
     let customized = customized_cleaning(&robot).await.map_err(|_| StatusCode::BAD_GATEWAY)?;
     if customized != snapshot.restore_customized {
         if !snapshot.restore_customized {
@@ -1053,10 +1068,13 @@ pub(super) async fn cleanup_coordinated(
         }
     }
     if app.live.read().unwrap().epoch != epoch { return Err(StatusCode::CONFLICT); }
-    if let Some(record) = local {
-        durable_json(&dir(&app.data_dir), &format!("{device}.last.json"),
-            &json!({"phase": "restored", "floor": floor.to_string(), "link": record.coordinated}))
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let next_signature = signature(&verified_map).map_err(|_| StatusCode::BAD_GATEWAY)?;
+    let directory = dir(&app.data_dir);
+    fs::create_dir_all(&directory).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    durable_json(&directory, &format!("{device}.last.json"), &json!({
+        "phase": "restored", "floor": floor.to_string(), "link": snapshot.link, "nextMapSignature": next_signature,
+    })).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    if local.is_some() {
         fs::remove_file(path(&app.data_dir, device)).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         publish_lock(&app, device);
     }
@@ -1185,6 +1203,40 @@ mod tests {
         assert_eq!(classify_snapshot(&changed, &expected, Some(added)).unwrap(), Position::Conflict);
         temporary["rect"].as_array_mut().unwrap().push(json!(added));
         assert_eq!(classify_snapshot(&temporary, &expected, Some(added)).unwrap(), Position::Conflict);
+    }
+
+    #[test]
+    fn recovery_survives_a_refreshed_grid_on_the_verified_floor() {
+        use dreame_map::{Frame, Trailer, grid::Encoding, header::{FrameType, Header, Pose}};
+        let mut map = Map::from_frame_with_encoding(&Frame {
+            header: Header { map_id: 7, frame_id: 0, frame_type: FrameType::I,
+                robot: Pose::new(0, 0, 0), charger: Pose::new(0, 0, 0),
+                grid_size: 50, width: 6, height: 6, left: 25, top: 25 },
+            pixels: vec![1; 36].into(), aes: None, trailer: Trailer::from_value(json!({})).unwrap(),
+        }, 2, Encoding::Saved).unwrap();
+        let mut record = recovery_fixture();
+        record.original = group(&map).unwrap();
+        record.topology = topology(&map);
+        record.added = Some([50, 50, 150, 150]);
+        record.coordinated = Some(StageLink { run: Uuid::new_v4(), epoch: 2, stage: 0, permit: Uuid::new_v4() });
+        record.plan_proof = Some("plan".into());
+        let snapshot = record.snapshot().unwrap();
+
+        map.grid.pixels[0].carpet = !map.grid.pixels[0].carpet;
+        map.restrictions.no_go.push(Rect::new(50., 50., 150., 150.));
+        assert_ne!(topology(&map), record.topology);
+        assert_eq!(recovery_position(&map, 7, &snapshot).unwrap(), Position::Temporary);
+        assert!(recovery_position(&map, 8, &snapshot).is_err());
+        map.restrictions.no_go.push(Rect::new(150., 150., 250., 250.));
+        assert_eq!(recovery_position(&map, 7, &snapshot).unwrap(), Position::Conflict);
+
+        let next = StageLink { stage: 1, ..snapshot.link.clone() };
+        let signature = Uuid::new_v4().to_string();
+        let prior = json!({"phase": "restored", "floor": "7", "link": snapshot.link, "nextMapSignature": signature});
+        assert_eq!(recovered_map_for_stage(&prior, 7, &next), Some(signature));
+        assert!(recovered_map_for_stage(&prior, 8, &next).is_none());
+        assert!(recovered_map_for_stage(&prior, 7, &StageLink { stage: 2, ..next.clone() }).is_none());
+        assert!(recovered_map_for_stage(&prior, 7, &StageLink { run: Uuid::new_v4(), ..next }).is_none());
     }
 
     #[test]
