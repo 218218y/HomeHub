@@ -804,6 +804,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn exclusion_run_advertises_level_overrides_on_the_real_route() {
+        let address = "127.0.0.1:38731";
+        let dir = std::env::temp_dir().join(format!("dreame-exclusion-capability-{}", Uuid::new_v4()));
+        let records = dir.join("command-receipts").join("exclusion-runs");
+        std::fs::create_dir_all(&records).unwrap();
+        let app = Bridge::new(address.into(), PathBuf::new(), dir.clone());
+        let device = Uuid::new_v4();
+        app.reset(json!({"device": {"id": device}}));
+        let service = routes(app.clone());
+        let read = || service.clone().oneshot(Request::builder()
+            .uri(format!("/api/v1/devices/{device}/maps/7/exclusion-run"))
+            .header(header::HOST, address)
+            .header(header::COOKIE, format!("dreame_local={}", app.cookie))
+            .body(Body::empty()).unwrap());
+        for (phase, restriction) in [("idle", "inactive"), ("completed", "inactive"), ("recovery", "unknown")] {
+            if phase == "completed" {
+                std::fs::write(records.join(format!("{device}.last.json")),
+                    json!({"phase":"completed","levelOverrides":false}).to_string()).unwrap();
+            } else if phase == "recovery" {
+                std::fs::write(records.join(format!("{device}.json")), "invalid journal").unwrap();
+            }
+            let response = read().await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+            let body: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(body["phase"], phase);
+            assert_eq!(body["restriction"], restriction);
+            assert_eq!(body["levelOverrides"], true);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
     async fn local_session_and_command_boundary() {
         let address = "127.0.0.1:38731";
         let origin = format!("http://{address}");

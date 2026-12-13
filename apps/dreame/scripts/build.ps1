@@ -71,6 +71,15 @@ try {
     if ($LASTEXITCODE) { throw 'Rust build failed' }
     $cargoTarget = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path (Get-Location) 'target' }
     $engine = Join-Path $cargoTarget "$target/release/DreameBridge.exe"
+    # The managed HomeHub build also consumes this executable directly (without
+    # calling package.ps1). Reject mismatched web/engine outputs before copying.
+    $expectedVersion = (Get-Content -LiteralPath 'package.json' -Raw -Encoding UTF8 | ConvertFrom-Json).version
+    $webManifest = Get-Content -LiteralPath 'dist/version.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+    $engineVersion = & $engine --version
+    if ($LASTEXITCODE -ne 0 -or $engineVersion -cne $expectedVersion -or
+        $webManifest.version -cne $expectedVersion -or $webManifest.apiVersion -ne 1) {
+        throw "Dreame build mismatch: source=$expectedVersion, web=$($webManifest.version), engine=$engineVersion."
+    }
     $dependencies = & link.exe /dump /dependents $engine
     if ($LASTEXITCODE -or ($dependencies -match '^\s*(?:vcruntime|msvcp)\w*\.dll\s*$')) {
         throw 'Dreame still depends on a separately installed Visual C++ runtime.'

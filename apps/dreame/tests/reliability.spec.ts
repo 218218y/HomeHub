@@ -7,7 +7,7 @@ import { selectMaps, driveTargetMap } from '../apps/web/src/mapSelection';
 
 const device = { id: 'test-robot', name: 'Test robot', model: 'L20', firmware: 'test' };
 
-async function mockBridge(page: Page, snapshot: Partial<Snapshot> = {}) {
+async function mockBridge(page: Page, snapshot: Partial<Snapshot> = {}, engineVersion?: string) {
   await page.addInitScript(() => {
     localStorage.setItem('dreame.mode', 'live');
     localStorage.setItem('dreame.lang', 'en');
@@ -19,7 +19,7 @@ async function mockBridge(page: Page, snapshot: Partial<Snapshot> = {}) {
     } as unknown as typeof EventSource;
   });
   await page.route('**/api/v1/session', route => route.fulfill({ json: {
-    csrf: 'test', devices: [device], snapshot: { ...emptySnapshot, connection: 'online', phase: 'docked', device, ...snapshot },
+    csrf: 'test', engineVersion, devices: [device], snapshot: { ...emptySnapshot, connection: 'online', phase: 'docked', device, ...snapshot },
   } }));
 }
 
@@ -27,7 +27,7 @@ test('exclusion sequence saves a marking without a permanent edit and starts wit
   const floor = { id: 'main', name: 'Main floor', revision: 'v1' };
   const snapshot: Partial<Snapshot> = { activeMap: floor.id, maps: [floor], mode: 'sweep',
     modes: ['sweep', 'mop'], suction: 'standard', suctionLevels: ['quiet','standard','strong','turbo'], wetness: 16, routes: [], deviceSettings: { customizedCleaning: true } };
-  await mockBridge(page, snapshot);
+  await mockBridge(page, snapshot, '0.2.5');
   await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: {
     ...demoMaps.main, revision: floor.revision, deviceId: device.id, noGo: [],
   } }));
@@ -156,9 +156,13 @@ test('exclusion sequence saves a marking without a permanent edit and starts wit
   await expect(suction.getByRole('button')).toHaveCount(4);
   await expect(routes.getByRole('button')).toHaveCount(4);
   await expect(suction.getByRole('button', {name:'Quiet', exact:true})).toBeDisabled();
-  await expect(tile).toContainText('Update the Dreame bridge to change levels directly from the shortcut.');
+  await expect(tile).toContainText('The running Dreame bridge has not reported support for shortcut level changes.');
+  await expect(tile).toContainText('0.2.5');
+  // The actual advertised capability, not the reused historical version number,
+  // remains authoritative for sending new fields to a running bridge.
   levelSupport = true;
   await expect(suction.getByRole('button', {name:'Quiet', exact:true})).toBeEnabled();
+  await expect(tile).not.toContainText('The running Dreame bridge has not reported support');
   await expect(suction.getByRole('button', {name:'Turbo', exact:true})).toHaveAttribute('aria-pressed','true');
   await expect(routes.getByRole('button', {name:'Intensive & slow', exact:true})).toHaveAttribute('aria-pressed','true');
   await suction.getByRole('button', {name:'Quiet', exact:true}).click();

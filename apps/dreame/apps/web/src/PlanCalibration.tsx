@@ -16,9 +16,10 @@ type RunState = ReturnType<typeof decodeExclusionRun>;
 type RunPhase = RunState['phase'];
 const runLabels: Record<RunPhase, TextKey> = { idle: 'planIdle', preparing: 'planPreparing', sweeping: 'planSweeping', mopping: 'planMopping', restoring: 'planRestoring', recovery: 'planRecovery', completed: 'planCompleted', interrupted: 'planInterrupted', held: 'planHeld' };
 
-export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot, mapReady, canStart, canStop, cancel }: {
+export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot, mapReady, canStart, canStop, cancel, engineVersion }: {
   device: string; map: MapData; csrf: string; t: (key: TextKey) => string;
   open: boolean; setOpen: (isOpen: boolean) => void; mapReady: boolean; snapshot: Snapshot; canStart: boolean; canStop: boolean; cancel: () => Promise<unknown>;
+  engineVersion?: string;
 }) {
   const base = `/devices/${encodeURIComponent(device)}/maps/${encodeURIComponent(map.id)}`;
   const endpoint = `${base}/exclusion-plans`;
@@ -188,7 +189,7 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
         <ShortcutLevelControls entry={entry} levels={snapshot.suctionLevels} override={levelOverrides[entry.id]}
           disabled={!canUse || !supportsLevels} t={t} reset={() => resetLevels(entry.id)}
           change={patch => setLevelOverrides(old => ({...old, [entry.id]: {...old[entry.id], ...patch}}))}/>
-        {!supportsLevels && compatible && <small>{t('planLevelsBridgeUpdate')}</small>}
+        {!supportsLevels && compatible && <small>{t('planLevelsBridgeUpdate')}{engineVersion && <> · {t('engineVersion')}: <bdi>{engineVersion}</bdi></>}</small>}
         <div className="plan-stage-line"><span>{t(entry.mode === 'mop' ? 'planMopPasses' : 'planSweepPasses')}</span>
           <div className="plan-segment" role="group" aria-label={`${entry.name} ${t('passes')}`}>{([1,2] as const).map(n => <button type="button" key={n} disabled={unavailable || held && !owns} aria-pressed={count === n} onClick={() => setOverride(prev => ({...prev,[entry.id]:n}))}>×{n}</button>)}</div>
         </div>

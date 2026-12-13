@@ -639,7 +639,7 @@ export function App() {
                   </section>}
                   {!demo && deviceId && onActiveMap && map && csrf &&
                     <PlanCalibration key={`exclusion:${deviceId}:${mapId}`} device={deviceId} map={map} csrf={csrf} t={t}
-                      open={showPlanCalibration} setOpen={setShowPlanCalibration}
+                      open={showPlanCalibration} setOpen={setShowPlanCalibration} engineVersion={engineVersion}
                       snapshot={snapshot} mapReady={mapCurrent && !mapIsStale} canStart={inactive && canControl && !pending && !stopping} canStop={canStop && !stopping} cancel={() => command({kind: 'stop'})}/>}
                   <div className="control-group">
                     <h3>{t('mode')}</h3>
