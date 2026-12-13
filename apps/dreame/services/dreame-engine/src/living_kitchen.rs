@@ -51,6 +51,27 @@ fn legacy_mode() -> PlanMode {
     PlanMode::Mop
 }
 
+// Optional levels preserve the behaviour of existing shortcuts. A missing level
+// means use the reported device level; route defaults to thorough/slow.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct PlanSettings {
+    pub(crate) suction: Option<String>,
+    pub(crate) route: Option<String>,
+    pub(crate) water: Option<String>,
+    pub(crate) wetness: Option<u8>,
+}
+impl PlanSettings {
+    pub(crate) fn valid(&self) -> bool {
+        self.suction.as_deref().is_none_or(|v| matches!(v, "quiet" | "standard" | "strong" | "turbo" | "max"))
+            && self.route.as_deref().is_none_or(|v| matches!(v, "quick" | "standard" | "intensive" | "slow"))
+            && self.water.as_deref().is_none_or(|v| matches!(v, "low" | "medium" | "high"))
+            && self.wetness.is_none_or(|n| (1..=32).contains(&n))
+            && !(self.water.is_some() && self.wetness.is_some())
+    }
+    pub(crate) fn route(&self) -> &str { self.route.as_deref().unwrap_or("slow") }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Saved {
@@ -62,6 +83,8 @@ pub(super) struct Saved {
     pub(crate) mode: PlanMode,
     #[serde(default)]
     pub(crate) sweep_passes: Option<u8>,
+    #[serde(default)]
+    pub(crate) settings: PlanSettings,
     #[serde(default)]
     pub(crate) base_signature: Option<String>,
     #[serde(default)]
@@ -82,6 +105,8 @@ pub(super) enum Change {
         mode: PlanMode,
         #[serde(default, rename = "sweepPasses")]
         sweep_passes: Option<u8>,
+        #[serde(default)]
+        settings: PlanSettings,
     },
     Remove {
         id: Uuid,
@@ -249,8 +274,10 @@ pub(super) async fn change(
         name,
         mode,
         sweep_passes,
+        settings,
     } = change
     {
+        if !settings.valid() { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
         if sweep_passes.is_some_and(|n| !matches!(n, 1 | 2) || mode != PlanMode::Mop) { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
         let name = name.trim().to_string();
         if name.is_empty() || name.chars().count() > 40 || name.chars().any(char::is_control) {
@@ -282,10 +309,11 @@ pub(super) async fn change(
             0,
             Saved {
                 format: FORMAT,
-                id: Uuid::new_v4(),
+                id: previous.unwrap_or_else(Uuid::new_v4),
                 name,
                 mode,
                 sweep_passes,
+                settings,
                 base_signature: Some(crate::exclusion_run::signature(&map).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?),
                 strategy,
                 calibration,

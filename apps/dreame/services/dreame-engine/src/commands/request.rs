@@ -39,6 +39,8 @@ pub enum Request {
         mode: crate::living_kitchen::PlanMode,
         #[serde(default)]
         native_only: bool,
+        #[serde(default)]
+        settings: crate::living_kitchen::PlanSettings,
     },
     GoTo {
         map_id: i64_string::Id,

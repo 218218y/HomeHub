@@ -177,7 +177,7 @@ pub(super) async fn prepare(
                 Verify::State("cleaning"),
             )
         }
-        ExclusionClean { map_id, calibration, mode: desired, native_only } => {
+        ExclusionClean { map_id, calibration, mode: desired, native_only, settings } => {
             use crate::living_kitchen::{PlanMode, preview};
             anyhow::ensure!(!after_cancel, "exclusion plan cannot replace work");
             let (map, restrictions_verified) = maps::read_exclusion_target(robot, map_id.0, &calibration.revision).await?;
@@ -189,10 +189,17 @@ pub(super) async fn prepare(
             let status = fresh(robot, &[ACTIVITY, extras].concat()).await?;
             anyhow::ensure!(free_for_work(&status) && genius(&status).is_none_or(|code| code == 0),
                 "robot busy or CleanGenius enabled");
+            anyhow::ensure!(settings.valid(), "invalid shortcut settings");
             let expected = match desired { PlanMode::Sweep => CleaningMode::Sweeping, PlanMode::Mop => CleaningMode::Mopping };
             anyhow::ensure!(mode(&status) == Some(expected), "select the plan cleaning mode first");
             if matches!(desired, PlanMode::Mop) {
-                anyhow::ensure!(route_options(&status).is_some_and(|r| r.options.iter().any(|(key, code)| *key == "slow" && *code == r.current)), "select slow mopping first");
+                anyhow::ensure!(route_options(&status).is_some_and(|r| r.options.iter().any(|(key, code)| *key == settings.route() && *code == r.current)), "requested mopping route not verified");
+            }
+            if expected == CleaningMode::Sweeping {
+                anyhow::ensure!(settings.suction.as_deref().is_none_or(|v| status.suction.and_then(|level| level.label()) == Some(v)), "requested suction not verified");
+            } else {
+                anyhow::ensure!(settings.water.as_deref().is_none_or(|v| water_level(&status).is_some_and(|level| level.label() == v)), "requested water level not verified");
+                anyhow::ensure!(settings.wetness.is_none_or(|v| wetness_level(robot, &status) == Some(v)), "requested wetness not verified");
             }
             let passes = Some(u32::from(calibration.mop_passes));
             let suction = status.suction.map(|value| value.code());

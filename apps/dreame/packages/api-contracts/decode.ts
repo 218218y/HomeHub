@@ -61,16 +61,22 @@ const calibration: Decoder<LivingKitchenCalibration> = shape({
   marginMm: checked(integer, n => n >= 0 && n <= 65535),
   mopPasses: input => input === 1 || input === 2 ? input : invalid(),
 });
-const savedLivingKitchen: Decoder<SavedLivingKitchen> = shape({
+const savedLivingKitchen: Decoder<SavedLivingKitchen> = checked(shape({
   format: (input): 1 | 2 => input === 1 || input === 2 ? input : invalid(),
   id: nonempty,
   name: checked(nonempty, value => [...value].length <= 40),
   mode: choice('sweep', 'mop'),
   sweepPasses: optional(input => input === 1 || input === 2 ? input : invalid()),
+  settings: optional(checked(shape({
+    suction: optional(choice('quiet', 'standard', 'strong', 'turbo', 'max')),
+    route: optional(choice('quick', 'standard', 'intensive', 'slow')),
+    water: optional(choice('low', 'medium', 'high')),
+    wetness: optional(checked(integer, n => n >= 1 && n <= 32)),
+  }), value => !(value.water && value.wetness !== undefined))),
   baseSignature: optional(nonempty),
   strategy: nullable(choice('zones', 'rooms')),
   calibration,
-});
+}), entry => entry.sweepPasses === undefined || entry.mode === 'mop');
 export const decodeSavedLivingKitchen = checked(unique(list(savedLivingKitchen), entry => entry.id), entries => entries.length <= 12);
 const livingKitchenStage = shape({ path: string, minimumZones: checked(integer, n => n >= 0), allRooms: optional(boolean),
   zones: nullable(checked(list(checked(tuple4, ([a,b,c,d]) => a < c && b < d)), values => values.length > 0 && values.length <= 4)) });
@@ -187,4 +193,4 @@ export const decodeProbe: Decoder<Probe> = shape({ model: string, firmware: stri
   routeProbe: shape({ cleanRoute: optionalNullNumber, cleanType: optionalNullNumber, cleaningModeGroup: optionalNullNumber,
     mopEffectSwitch: optionalNullNumber, mopEffectState: optionalNullNumber, waterVolume: optionalNullNumber, wetness: optionalNullNumber }) });
 
-export const decodeExclusionRun = shape({ phase: choice('idle', 'preparing', 'sweeping', 'mopping', 'restoring', 'recovery', 'completed', 'interrupted'), floor: optional(nonempty), plan: optional(nonempty) });
+export const decodeExclusionRun = checked(shape({ phase: choice('idle', 'preparing', 'sweeping', 'mopping', 'restoring', 'recovery', 'completed', 'interrupted', 'held'), floor: optional(nonempty), plan: optional(nonempty), restriction: optional(choice('inactive', 'active', 'unknown', 'permanent')) }), value => value.phase !== 'held' || (!!value.plan && !!value.floor && value.restriction !== undefined));

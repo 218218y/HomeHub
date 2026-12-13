@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { MapPinOff, Play, Plus, PencilLine, Trash2 } from 'lucide-react';
-import type { Bounds, ExclusionMode, LivingKitchenPreview, MapData, SavedLivingKitchen, Snapshot } from '../../../packages/api-contracts';
+import { MapPinOff, Play, Plus, PencilLine, Trash2, Wind, Droplets, ShieldCheck, ShieldOff } from 'lucide-react';
+import type { Bounds, ExclusionMode, ExclusionSettings, Level, Route, Water, LivingKitchenPreview, MapData, SavedLivingKitchen, Snapshot } from '../../../packages/api-contracts';
 import { decodeExclusionRun, decodeLivingKitchenPreview, decodeSavedLivingKitchen } from '../../../packages/api-contracts/decode';
 import type { TextKey } from '../../../packages/i18n';
 import { ApiError, read } from './api';
-import { livingKitchenCalibration } from './livingKitchenPlan';
+import { containsExclusion, livingKitchenCalibration } from './livingKitchenPlan';
 import { localizedRoom, MapView } from './MapView';
 import { Modal } from './Modal';
 
 type Operation = ExclusionMode | 'sequence';
-type RunPhase = ReturnType<typeof decodeExclusionRun>['phase'];
-const runLabels: Record<RunPhase, TextKey> = { idle: 'planIdle', preparing: 'planPreparing', sweeping: 'planSweeping', mopping: 'planMopping', restoring: 'planRestoring', recovery: 'planRecovery', completed: 'planCompleted', interrupted: 'planInterrupted' };
+type RunState = ReturnType<typeof decodeExclusionRun>;
+type RunPhase = RunState['phase'];
+const runLabels: Record<RunPhase, TextKey> = { idle: 'planIdle', preparing: 'planPreparing', sweeping: 'planSweeping', mopping: 'planMopping', restoring: 'planRestoring', recovery: 'planRecovery', completed: 'planCompleted', interrupted: 'planInterrupted', held: 'planHeld' };
 
 export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot, mapReady, canStart, canStop, cancel }: {
   device: string; map: MapData; csrf: string; t: (key: TextKey) => string;
@@ -25,24 +26,38 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
   const [rooms, setRooms] = useState<number[]>([]);
   const [bounds, setBounds] = useState<Bounds>();
   const [margin, setMargin] = useState('0');
-  const [passes, setPasses] = useState<1 | 2>(1);
+  const [passes, setPasses] = useState<1 | 2>(2);
   const [sweepPasses, setSweepPasses] = useState<1 | 2>(1);
   const [operation, setOperation] = useState<Operation>('sequence');
+  const [settings, setSettings] = useState<ExclusionSettings>({ route: 'slow' });
   const [drawing, setDrawing] = useState(false);
   const [preview, setPreview] = useState<LivingKitchenPreview>();
   const [reviewed, setReviewed] = useState(false);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const generation = useRef(0);
-  const [runPhase, setRunPhase] = useState<RunPhase>();
+  const [runState, setRunState] = useState<RunState>();
+  const runPhase = runState?.phase;
   const [override, setOverride] = useState<Record<string, 1 | 2>>({});
   const [problem, setProblem] = useState<TextKey>();
   const [notice, setNotice] = useState<TextKey>();
   const [draftRevision, setDraftRevision] = useState(map.revision);
-  const active = !runPhase || !['idle', 'completed', 'interrupted'].includes(runPhase);
-  const locked = busy || active || !mapReady || saved === undefined;
+  const held = runPhase === 'held';
+  const active = !runPhase || !['idle', 'completed', 'interrupted', 'held'].includes(runPhase);
+  // Do not send the new settings to an older bridge which cannot manage them.
+  const compatible = runState?.restriction !== undefined;
+  const unavailable = busy || !compatible || active || !mapReady || saved === undefined;
+  const locked = unavailable || held;
+  const hasSweep = operation !== 'mop';
+  const hasMop = operation !== 'sweep';
+  const owner = (entry: SavedLivingKitchen) => runState?.plan === entry.id && runState?.floor === map.id;
+  const permanent = (entry: SavedLivingKitchen) => {
+    const [a,b,c,d] = entry.calibration.tableExclusion;
+    const m = entry.calibration.marginMm;
+    return map.noGo.some(rect => containsExclusion(rect, [a-m,b-m,c+m,d+m]));
+  };
   const mapChanged = draftRevision !== map.revision;
-  const draft = !mapChanged ? livingKitchenCalibration(map, bounds, margin === '' ? NaN : Number(margin), passes, rooms) : undefined;
+  const draft = !mapChanged ? livingKitchenCalibration(map, bounds, margin === '' ? NaN : Number(margin), operation === 'sweep' ? sweepPasses : passes, rooms) : undefined;
   const mode: ExclusionMode = operation === 'sweep' ? 'sweep' : 'mop';
   const validPreview = !!preview && (operation !== 'mop' ? preview.sweep.allRooms !== false : true) && (operation !== 'sweep' ? preview.mop.allRooms !== false : true);
   const roomNames = (ids: number[]) => ids.map(id => { const room = map.rooms.find(r => r.id === id); return room ? localizedRoom(room, false, t) : `#${id}`; }).join(' · ');
@@ -61,8 +76,8 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
       const requestGeneration = generation.current;
       try {
         const result = await read(runEndpoint, decodeExclusionRun, 'GET', undefined, undefined, controller.signal);
-        if (!controller.signal.aborted && requestGeneration === generation.current) setRunPhase(result.phase);
-      } catch { if (!controller.signal.aborted && requestGeneration === generation.current) setRunPhase(undefined); }
+        if (!controller.signal.aborted && requestGeneration === generation.current) setRunState(result);
+      } catch { if (!controller.signal.aborted && requestGeneration === generation.current) setRunState(undefined); }
       if (!controller.signal.aborted) timer = setTimeout(poll, 3000);
     }
     void poll();
@@ -73,8 +88,12 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
   function resetReview() { setReviewed(false); setPreview(undefined); setProblem(undefined); setNotice(undefined); }
   function choose(entry?: SavedLivingKitchen) {
     resetReview(); setDrawing(false); setDraftRevision(map.revision); setEditing(entry?.id); setName(entry?.name ?? '');
-    setOperation(entry?.sweepPasses ? 'sequence' : entry?.mode ?? 'sequence'); setPasses(entry?.calibration.mopPasses ?? 1);
-    setSweepPasses(entry?.sweepPasses ?? 1);
+    setOperation(entry?.sweepPasses ? 'sequence' : entry?.mode ?? 'sequence'); setPasses(entry?.mode === 'mop' ? entry.calibration.mopPasses : 2);
+    setSweepPasses(entry?.mode === 'sweep' ? entry.calibration.mopPasses : entry?.sweepPasses ?? 1);
+    setSettings(entry ? { ...entry.settings, route: entry.settings?.route ?? 'slow' } : {
+      route: 'slow', suction: snapshot.suctionLevels.includes('standard') ? 'standard' : snapshot.suction,
+      ...(typeof snapshot.wetness === 'number' ? { wetness: snapshot.wetness } : { water: snapshot.water ?? undefined }),
+    });
     if (entry && (entry.calibration.revision === map.revision || entry.baseSignature) && entry.calibration.roomIds.every(id => map.rooms.some(room => room.id === id))) {
       setRooms([...entry.calibration.roomIds]); setBounds([...entry.calibration.tableExclusion]); setMargin(String(entry.calibration.marginMm));
     } else {
@@ -92,10 +111,10 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
     inFlight.current = true; setBusy(true); setProblem(undefined); setNotice(undefined);
     try {
       const result = await read(endpoint, decodeLivingKitchenPreview, 'POST', { action, calibration: draft,
-        ...(action === 'save' && { previous: editing ?? null, name: name.trim(), mode, sweepPasses: operation === 'sequence' ? sweepPasses : null }),
+        ...(action === 'save' && { previous: editing ?? null, name: name.trim(), mode, sweepPasses: operation === 'sequence' ? sweepPasses : null, settings }),
       }, csrf);
       setSaved(result.saved); setPreview(result.preview ?? undefined); setReviewed(false);
-      if (action === 'save') { setEditing(result.saved.find(entry => entry.name === name.trim())?.id); setNotice('planSaved'); setOpen(false); }
+      if (action === 'save') { if (editing) setOverride(old => { const next = {...old}; delete next[editing]; return next; }); setEditing(result.saved.find(entry => entry.name === name.trim())?.id); setNotice('planSaved'); setOpen(false); }
     } catch (error) { setProblem(error instanceof ApiError && error.status === 422 ? 'planInvalidTable' : error instanceof ApiError && error.status === 409 ? 'planConflict' : 'planLoadFailed'); }
     finally { inFlight.current = false; setBusy(false); }
   }
@@ -105,32 +124,59 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
     try { const result = await read(endpoint, decodeLivingKitchenPreview, 'POST', { action: 'remove', id: entry.id }, csrf); setSaved(result.saved); }
     catch { setProblem('planConflict'); } finally { inFlight.current = false; setBusy(false); }
   }
-  async function start(entry: SavedLivingKitchen) {
-    if (locked || !canStart || inFlight.current || entry.format !== 2 || snapshot.deviceSettings?.customizedCleaning !== false) return;
+  function changeStage(stage: 'sweep' | 'mop') {
+    const next = operation === 'sequence' ? (stage === 'sweep' ? 'mop' : 'sweep') : operation === stage ? operation : 'sequence';
+    setOperation(next); resetReview();
+  }
+  async function perform(entry: SavedLivingKitchen, action: 'start' | 'apply' | 'remove') {
+    if (unavailable || !canStart || inFlight.current || entry.format !== 2 || (held && !owner(entry)) ||
+        (action === 'apply' && held) || (action === 'remove' && !held)) return;
     inFlight.current = true; setBusy(true); setProblem(undefined); setNotice(undefined);
     generation.current++;
     try {
-      const result = await read(runEndpoint, decodeExclusionRun, 'POST', { id: entry.id, passes: override[entry.id] ?? entry.calibration.mopPasses }, csrf);
-      generation.current++; setRunPhase(result.phase); setOpen(false);
-    } catch { generation.current++; setProblem('planRunRejected'); setRunPhase(undefined); }
-    finally { inFlight.current = false; setBusy(false); }
+      const result = await read(runEndpoint, decodeExclusionRun, 'POST', { id: entry.id, action,
+        ...(action === 'start' ? { passes: override[entry.id] ?? entry.calibration.mopPasses } : {}) }, csrf);
+      generation.current++; setRunState(result); setOpen(false);
+    } catch {
+      generation.current++; setProblem(action === 'start' ? 'planRunRejected' : 'planManualFailed');
+      // The bridge may have accepted an operation even if the response was lost.
+      setRunState(undefined);
+    } finally { inFlight.current = false; setBusy(false); }
   }
+  const suctionLevels = Array.from(new Set([...snapshot.suctionLevels, ...(settings.suction ? [settings.suction] : [])]));
+  // Mopping routes are mode-dependent in the live snapshot (empty during vacuum).
+  // Offer the documented mopping routes; the bridge verifies capability after switching.
+  const routes: Route[] = ['slow', 'intensive', 'standard', 'quick'];
+  const waterLevels = Array.from(new Set([...(snapshot.waterLevels ?? []), ...(settings.water ? [settings.water] : [])]));
+  const patchSettings = (patch: Partial<ExclusionSettings>) => { setSettings(old => ({ ...old, ...patch })); resetReview(); };
   return <section className="control-group plan-card" aria-label={t('planTitle')}>
     <div className="plan-card-heading"><MapPinOff size={19} aria-hidden="true"/><h3>{t('planTitle')}</h3><button className="icon-button" type="button" disabled={locked} aria-label={t('planNew')} onClick={() => choose()}><Plus size={19}/></button></div>
     {runPhase && runPhase !== 'idle' && <p className="plan-run-status" role="status">{t(runLabels[runPhase])}</p>}
     {runPhase && active && <button type="button" className="secondary-button" disabled={!canStop} onClick={() => void cancel()}>{t('cancelWork')}</button>}
     {!runPhase && <p className="info-copy">{t('planRunUnavailable')}</p>}
-    {snapshot.deviceSettings?.customizedCleaning !== false && <p className="info-copy">{t('planCustomRequired')}</p>}
+    {runPhase && !compatible && <p role="alert" className="dialog-error">{t('planBridgeUpdate')}</p>}
+    {held && runState?.floor !== map.id && <p role="status">{t('planHeldOtherFloor')}</p>}
     {saved?.length ? <div className="plan-quick-list">{saved.map(entry => {
       const count = override[entry.id] ?? entry.calibration.mopPasses;
-      const current = entry.format === 2 && (!!entry.baseSignature || entry.calibration.revision === map.revision);
+      const owns = owner(entry);
+      const current = entry.format === 2 && (!!entry.baseSignature || entry.calibration.revision === map.revision || held && owns);
+      const restriction = !runState || !mapReady ? 'unknown' : owns && (active || held) ? runState.restriction ?? 'unknown' : (active || held) ? 'unknown' : permanent(entry) ? 'permanent' : 'inactive';
+      const canUse = !unavailable && canStart && current && (!held || owns);
+      const restrictionLabel: Record<string, TextKey> = { inactive: 'planRestrictionOff', active: 'planRestrictionOn', permanent: 'planRestrictionPermanent', unknown: 'planRestrictionUnknown' };
       return <article key={entry.id} className="plan-shortcut-tile">
         <div className="plan-tile-title"><strong dir="auto">{entry.name}</strong><button type="button" className="icon-button" disabled={locked} aria-label={`${t('planEdit')} ${entry.name}`} onClick={() => choose(entry)}><PencilLine size={15}/></button><button type="button" className="icon-button" disabled={locked} aria-label={`${t('removeShortcut')} ${entry.name}`} onClick={() => void remove(entry)}><Trash2 size={15}/></button></div>
         <small>{roomNames(entry.calibration.roomIds)}</small>
-        <div className="plan-stage-line">{entry.sweepPasses && <span>{t('sweep')} ×{entry.sweepPasses} → </span>}<span>{t(entry.mode)}{entry.mode === 'mop' ? ` · ${t('slow')}` : ''}</span>
-          <div className="plan-segment" role="group" aria-label={`${entry.name} ${t('passes')}`}>{([1,2] as const).map(n => <button type="button" key={n} disabled={locked} aria-pressed={count === n} onClick={() => setOverride(prev => ({...prev,[entry.id]:n}))}>×{n}</button>)}</div>
+        {(entry.sweepPasses || entry.mode === 'sweep') && <div className="plan-stage-line"><Wind size={17}/><span>{t('sweep')} · {entry.settings?.suction ? t(entry.settings.suction) : t('planDeviceLevel')}</span>{entry.sweepPasses && <b>×{entry.sweepPasses}</b>}</div>}
+        {entry.mode === 'mop' && <div className="plan-stage-line"><Droplets size={17}/><span>{t('mop')} · {t(entry.settings?.route ?? 'slow')}{entry.settings?.water ? ` · ${t(entry.settings.water)}` : entry.settings?.wetness ? ` · ${entry.settings.wetness}/32` : ''}</span></div>}
+        <div className="plan-stage-line"><span>{t(entry.mode === 'mop' ? 'planMopPasses' : 'planSweepPasses')}</span>
+          <div className="plan-segment" role="group" aria-label={`${entry.name} ${t('passes')}`}>{([1,2] as const).map(n => <button type="button" key={n} disabled={unavailable || held && !owns} aria-pressed={count === n} onClick={() => setOverride(prev => ({...prev,[entry.id]:n}))}>×{n}</button>)}</div>
         </div>
-        <button type="button" className="primary-button plan-run-button" disabled={locked || !canStart || !current || snapshot.deviceSettings?.customizedCleaning !== false} onClick={() => void start(entry)}><Play size={15}/>{t('start')}</button>
+        <div className="plan-restriction-state" data-state={restriction} role="status"><MapPinOff size={16}/>{t(restrictionLabel[restriction])}</div>
+        <button type="button" className="primary-button plan-run-button" disabled={!canUse} onClick={() => void perform(entry, 'start')}><Play size={15}/>{t('start')}</button>
+        <div className="plan-manual-actions">
+          <button type="button" className="secondary-button" disabled={!canUse || held || restriction !== 'inactive'} onClick={() => void perform(entry, 'apply')}><ShieldCheck size={16}/>{t('planManualApply')}</button>
+          <button type="button" className="secondary-button" disabled={!canUse || !held || !owns} onClick={() => void perform(entry, 'remove')}><ShieldOff size={16}/>{t('planManualRemove')}</button>
+        </div>
         {!current && <small>{t('planReview')}</small>}
       </article>;
     })}</div> : <p className="info-copy">{t('planSequence')}</p>}
@@ -143,17 +189,29 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
       {mapChanged && <div role="alert"><p>{t('planMapChanged')}</p><button className="secondary-button" type="button" onClick={() => choose(saved?.find(entry => entry.id === editing))}>{t('planCheckAgain')}</button></div>}
       <form onSubmit={event => { event.preventDefault(); void submit('preview'); }}>
         <div className="plan-fields"><label>{t('planName')}<input maxLength={40} value={name} disabled={locked} onChange={event => setName(event.target.value)}/></label>
-          <label>{t('mode')}<select value={operation} disabled={locked} onChange={event => { setOperation(event.target.value as Operation); resetReview(); }}><option value="sequence">{t('planSweepMop')}</option><option value="sweep">{t('sweep')}</option><option value="mop">{t('mop')} · {t('slow')}</option></select></label>
-          {operation === 'sequence' && <label>{t('planSweepPasses')}<select value={sweepPasses} disabled={locked} onChange={e => {setSweepPasses(e.target.value === '2' ? 2 : 1); resetReview();}}><option value="1">1</option><option value="2">2</option></select></label>}
-          <label>{operation === 'sweep' ? t('planSweepPasses') : t('planMopPasses')}<select value={passes} disabled={locked} onChange={e => {setPasses(e.target.value === '2' ? 2 : 1); resetReview();}}><option value="1">1</option><option value="2">2</option></select></label>
         </div>
-        <fieldset disabled={locked || drawing || mapChanged} className="plan-room-picker"><legend>{t('planSelectRooms')}</legend>{map.rooms.map(room => <label key={room.id} data-selected={rooms.includes(room.id)}><input type="checkbox" checked={rooms.includes(room.id)} onChange={() => toggleRoom(room.id)}/>{localizedRoom(room, false, t)} (#{room.id})</label>)}</fieldset>
+        <div className="plan-stage-picker" aria-label={t('mode')}>
+          <div className="plan-stage-config" data-enabled={hasSweep}>
+            <label className="plan-stage-toggle"><Wind size={20}/><strong>{t('sweep')}</strong><input type="checkbox" checked={hasSweep} disabled={locked || !hasMop} onChange={() => changeStage('sweep')}/></label>
+            {hasSweep && <div className="plan-fields"><label>{t('planSweepPasses')}<select value={sweepPasses} disabled={locked} onChange={e => { const n = e.target.value === '2' ? 2 : 1; setSweepPasses(n); resetReview(); }}><option value="1">1</option><option value="2">2</option></select></label>
+              <label>{t('suction')}<select value={settings.suction ?? ''} disabled={locked} onChange={e => patchSettings({suction: (e.target.value || undefined) as Level | undefined})}><option value="">{t('planDeviceLevel')}</option>{suctionLevels.map(level => <option key={level} value={level}>{t(level)}</option>)}</select></label></div>}
+          </div>
+          <div className="plan-stage-config" data-enabled={hasMop}>
+            <label className="plan-stage-toggle"><Droplets size={20}/><strong>{t('mop')}</strong><input type="checkbox" checked={hasMop} disabled={locked || !hasSweep} onChange={() => changeStage('mop')}/></label>
+            {hasMop && <div className="plan-fields"><label>{t('planMopPasses')}<select value={passes} disabled={locked} onChange={e => {setPasses(e.target.value === '2' ? 2 : 1); resetReview();}}><option value="1">1</option><option value="2">2</option></select></label>
+              <label>{t('planMopRoute')}<select value={settings.route ?? 'slow'} disabled={locked} onChange={e => patchSettings({route: e.target.value as Route})}>{routes.map(route => <option key={route} value={route}>{t(route)}</option>)}</select></label>
+              {typeof snapshot.wetness === 'number' || settings.wetness !== undefined ? <label>{t('wetness')}<select value={settings.wetness ?? ''} disabled={locked} onChange={e => patchSettings({wetness: e.target.value === '' ? undefined : Number(e.target.value), water: undefined})}><option value="">{t('planDeviceLevel')}</option>{Array.from({length:32}, (_,i) => i+1).map(n => <option key={n} value={n}>{n}/32</option>)}</select></label> : <label>{t('water')}<select value={settings.water ?? ''} disabled={locked} onChange={e => patchSettings({water: (e.target.value || undefined) as Water | undefined, wetness: undefined})}><option value="">{t('planDeviceLevel')}</option>{waterLevels.map(level => <option key={level} value={level}>{t(level)}</option>)}</select></label>}
+            </div>}
+          </div>
+        </div>
+        {hasSweep && hasMop && <p className="plan-flow-hint"><Wind size={16}/> {t('sweep')} → <Droplets size={16}/> {t('mop')} · {t('planAutoSettings')}</p>}
+        <p className="plan-map-hint"><strong>{t('planTapRooms')}</strong><span>{rooms.length} {t('selected')}{rooms.length ? ` · ${roomNames(rooms)}` : ''}</span></p>
         <div className="plan-fields"><label>{t('planMargin')}<input type="number" min={0} max={65535} step={1} value={margin} disabled={locked} onChange={e => {setMargin(e.target.value); resetReview();}}/></label></div>
         <div className="plan-actions"><button type="button" className="secondary-button" disabled={locked || mapChanged} aria-pressed={drawing} onClick={() => {setDrawing(!drawing); resetReview();}}>{t('planDraw')}</button>
           {bounds && <button type="button" className="secondary-button" disabled={locked} onClick={() => {setBounds(undefined); setDrawing(false); resetReview();}}>{t('planClear')}</button>}
           <button type="submit" className="primary-button" disabled={!draft || locked || drawing}>{t('planPreview')}</button></div>
         {drawing && <p role="status">{t('planDrawHint')}</p>}
-        <MapView map={map} deviceId={`plan-${device}`} demo={false} scope={drawing ? 'zone' : 'rooms'} rooms={rooms} toggleRoom={toggleRoom} maps={[]} mapId={map.id} setMapId={() => undefined}
+        <MapView map={map} deviceId={`plan-${device}`} demo={false} scope={drawing ? 'zone' : 'rooms'} scopeLocked={locked || mapChanged} rooms={rooms} toggleRoom={toggleRoom} maps={[]} mapId={map.id} setMapId={() => undefined}
           canEdit={false} canSave={false} saveEdit={async () => undefined} t={t}
           planArea={{exclusion: preview?.exclusion ?? bounds, path: preview?.[mode].path, onMark: !locked && drawing && !mapChanged ? area => {setBounds(area); setDrawing(false); resetReview();} : undefined}}/>
         {preview && <><p>{t('planPreviewLegend')}</p><p className="plan-report" data-ready={validPreview}>{t(validPreview ? 'planTemporaryReady' : 'planEmptyRoom')}</p>

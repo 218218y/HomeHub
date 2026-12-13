@@ -25,8 +25,8 @@ async function mockBridge(page: Page, snapshot: Partial<Snapshot> = {}) {
 
 test('exclusion sequence saves a marking without a permanent edit and starts with selected passes', async ({ page }) => {
   const floor = { id: 'main', name: 'Main floor', revision: 'v1' };
-  const snapshot: Partial<Snapshot> = { activeMap: floor.id, maps: [floor], mode: 'mop',
-    modes: ['sweep', 'mop'], route: 'slow', routes: ['slow'], deviceSettings: { customizedCleaning: false } };
+  const snapshot: Partial<Snapshot> = { activeMap: floor.id, maps: [floor], mode: 'sweep',
+    modes: ['sweep', 'mop'], suction: 'standard', suctionLevels: ['quiet','standard','strong','turbo'], wetness: 16, routes: [], deviceSettings: { customizedCleaning: true } };
   await mockBridge(page, snapshot);
   await page.route('**/api/v1/maps/main?*', route => route.fulfill({ json: {
     ...demoMaps.main, revision: floor.revision, deviceId: device.id, noGo: [],
@@ -37,10 +37,11 @@ test('exclusion sequence saves a marking without a permanent edit and starts wit
   const starts: unknown[] = [];
   let saved: SavedLivingKitchen[] = [];
   let phase = 'idle';
+  let restriction = 'inactive';
   await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-plans', route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: saved });
-    const { action, calibration, previous, name, mode, sweepPasses } = route.request().postDataJSON() as {
-      action: string; calibration: LivingKitchenCalibration; previous?: string | null; name: string; mode: 'mop'; sweepPasses: 1 | 2;
+    const { action, calibration, previous, name, mode, sweepPasses, settings } = route.request().postDataJSON() as {
+      action: string; calibration: LivingKitchenCalibration; previous?: string | null; name: string; mode: 'mop'; sweepPasses: 1 | 2; settings: SavedLivingKitchen['settings'];
     };
     posted.push(action);
     expect(calibration).toMatchObject({ revision: floor.revision, roomIds: [1, 5], marginMm: 20, mopPasses: 2 });
@@ -49,13 +50,19 @@ test('exclusion sequence saves a marking without a permanent edit and starts wit
     const stage = { path: 'M110 72h25v25h-25Z', minimumZones: 61, zones: null, allRooms: true };
     if (action === 'save') {
       expect(previous).toBe(null); expect(name).toBe('Rooms minus table'); expect(mode).toBe('mop'); expect(sweepPasses).toBe(1);
-      saved = [{ id: 'saved-plan', format: 2, name, mode, sweepPasses, baseSignature: 'sig', strategy: null, calibration }];
+      expect(settings).toEqual({suction:'strong',route:'slow',wetness:24});
+      saved = [{ id: 'saved-plan', format: 2, name, mode, sweepPasses, settings, baseSignature: 'sig', strategy: null, calibration }];
     }
     return route.fulfill({ json: { preview: { exclusion: [x0 - 20, y0 - 20, x1 + 20, y1 + 20], sweep: stage, mop: stage, zoneLimit: 4, nativeRooms: false }, saved } });
   });
   await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-run', route => {
-    if (route.request().method() === 'POST') { starts.push(route.request().postDataJSON()); phase = 'preparing'; }
-    return route.fulfill({ json: { phase } });
+    if (route.request().method() === 'POST') {
+      const body = route.request().postDataJSON(); starts.push(body);
+      if (body.action === 'apply') { phase = 'held'; restriction = 'active'; }
+      else if (body.action === 'remove') { phase = 'idle'; restriction = 'inactive'; }
+      else { phase = 'preparing'; restriction = 'unknown'; }
+    }
+    return route.fulfill({ json: { phase, restriction, floor:'main', plan:'saved-plan' } });
   });
   await page.route('**/api/v1/commands', route => {
     if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
@@ -68,10 +75,17 @@ test('exclusion sequence saves a marking without a permanent edit and starts wit
   const dialog = page.getByRole('dialog', { name: 'Room cleaning with exclusion' });
   const preview = dialog.getByRole('button', { name: 'Preview cleaning area' });
   await expect(preview).toBeDisabled();
-  await dialog.getByLabel('Living room (#1)').check(); await dialog.getByLabel('Study (#5)').check();
+  await expect(dialog.locator('.plan-room-picker')).toHaveCount(0);
+  await dialog.getByRole('button', {name:'Living room', exact:true}).click();
+  await dialog.getByRole('button', {name:'Study', exact:true}).click();
+  await expect(dialog.getByRole('button', {name:'Living room', exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(dialog.getByRole('button', {name:'Study', exact:true})).toHaveAttribute('aria-pressed','true');
   await dialog.getByLabel('Shortcut name').fill('Rooms minus table');
   await dialog.getByLabel('Vacuum passes').selectOption('1');
   await dialog.getByLabel('Mop passes').selectOption('2');
+  await dialog.getByLabel('Suction power').selectOption('strong');
+  await dialog.getByLabel('Mop wetness').selectOption('24');
+  await expect(dialog.getByLabel('Mopping route')).toHaveValue('slow');
   await dialog.getByLabel('Extra clearance around exclusion (mm)').fill('20');
   await dialog.getByRole('button', { name: 'Rotate clockwise' }).click();
   await dialog.getByRole('button', { name: 'Zoom in' }).click();
@@ -93,13 +107,21 @@ test('exclusion sequence saves a marking without a permanent edit and starts wit
   expect(motion).toEqual([]); expect(posted).toEqual(['preview', 'save']);
   await page.reload();
   const tile = page.locator('.plan-shortcut-tile').filter({hasText:'Rooms minus table'});
+  await expect(tile).toContainText('Temporary exclusion inactive');
+  await tile.getByRole('button', {name:'Add temporary no-go'}).click();
+  await expect(tile).toContainText('Temporary exclusion active');
+  await tile.getByRole('button', {name:'Remove temporary no-go'}).click();
+  await expect(tile).toContainText('Temporary exclusion inactive');
+  // Starting an already-held shortcut must not require a second map edit.
+  await tile.getByRole('button', {name:'Add temporary no-go'}).click();
+  await expect(tile).toContainText('Temporary exclusion active');
   await tile.getByRole('button', {name:'×1', exact:true}).click();
   await tile.getByRole('button', {name:'Start cleaning', exact:true}).click();
-  await expect.poll(() => starts).toEqual([{id:'saved-plan',passes:1}]);
+  await expect.poll(() => starts).toEqual([{id:'saved-plan',action:'apply'},{id:'saved-plan',action:'remove'},{id:'saved-plan',action:'apply'},{id:'saved-plan',action:'start',passes:1}]);
   await expect(tile.getByRole('button', {name:'Start cleaning', exact:true})).toBeDisabled();
-  phase = 'sweeping'; await expect(page.locator('.plan-run-status')).toContainText('Vacuuming stage');
-  phase = 'mopping'; await expect(page.locator('.plan-run-status')).toContainText('Thorough slow mopping stage');
-  phase = 'completed'; await expect(page.locator('.plan-run-status')).toContainText('Cleaning completed and map restored');
+  phase = 'sweeping'; restriction = 'active'; await expect(page.locator('.plan-run-status')).toContainText('Vacuuming stage');
+  phase = 'mopping'; await expect(page.locator('.plan-run-status')).toContainText('Mopping stage');
+  phase = 'completed'; restriction = 'inactive'; await expect(page.locator('.plan-run-status')).toContainText('Cleaning completed and map restored');
   await expect(tile.getByRole('button', {name:'Start cleaning', exact:true})).toBeEnabled();
   expect(motion).toEqual([]);
 });

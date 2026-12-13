@@ -65,3 +65,20 @@ test('saved sequences preserve independent vacuum and mop passes and reject malf
   }
   assert.throws(() => decodeExclusionRun({phase:'finished'}));
 });
+
+
+test('exclusion settings preserve explicit levels, default legacy fields and verified manual state', () => {
+  const calibration = livingKitchenCalibration(map,a,30,2,[1,5]);
+  const shortcut = {format:2,id:'sequence',name:'test',mode:'mop',strategy:null,calibration,sweepPasses:1,baseSignature:'sig'};
+  const settings = {suction:'strong',route:'slow',wetness:24};
+  assert.deepEqual(decodeSavedLivingKitchen([{...shortcut,settings}]),[{...shortcut,settings}]);
+  assert.deepEqual(decodeSavedLivingKitchen([{...shortcut,settings:{suction:null,route:null,water:'medium',wetness:null}}])[0].settings,{water:'medium'});
+  for (const invalid of [{suction:'unknown'},{route:'unknown'},{wetness:0},{wetness:33},{wetness:1.5},{water:'high',wetness:20}]) {
+    assert.throws(() => decodeSavedLivingKitchen([{...shortcut,settings:invalid}]));
+  }
+  const held = {phase:'held',floor:'5',plan:'sequence',restriction:'active'};
+  assert.deepEqual(decodeExclusionRun(held),held);
+  assert.throws(() => decodeExclusionRun({...held,restriction:'maybe'}));
+  assert.throws(() => decodeExclusionRun({phase:'held',restriction:'active'}));
+  assert.throws(() => decodeSavedLivingKitchen([{...shortcut,mode:'sweep'}]));
+});
