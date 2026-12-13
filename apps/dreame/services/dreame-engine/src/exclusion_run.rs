@@ -1197,7 +1197,6 @@ pub(super) async fn stop_coordinated(
     if app.live.read().unwrap().selected_device() != Some(device) {
         return Err(StatusCode::CONFLICT);
     }
-    *app.dreame_run_lease.lock().unwrap() = None;
     let last = coordinated_receipt(&app, device, floor).map_err(|_| StatusCode::CONFLICT)?;
     if last["link"]["run"] != run_id.to_string() || last["link"]["stage"].as_u64() != Some(stage as u64) {
         return Err(StatusCode::CONFLICT);
@@ -1206,6 +1205,7 @@ pub(super) async fn stop_coordinated(
         return Ok(Json(json!({"resolved": true})));
     }
     if !coordination_armed(&app.data_dir) { return Err(StatusCode::CONFLICT); }
+    *app.dreame_run_lease.lock().unwrap() = None;
     if last["phase"] == "checkpoint" {
         let _gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
         let Some(record) = load(&app.data_dir, device).map_err(|_| StatusCode::CONFLICT)? else {
@@ -1222,8 +1222,8 @@ pub(super) async fn stop_coordinated(
         return Ok(Json(json!({"resolved": true})));
     }
     let _ = crate::command_api::execute(&app, crate::command_api::CommandRequest {
-        id: Uuid::new_v5(&run_id, format!("homehub-coordinated-stop-{stage}").as_bytes()), device_id: device,
-        issued_at: timestamp(), interrupt: true, command: commands::Request::Stop,
+        id: Uuid::new_v5(&run_id, format!("homehub-coordinated-stop-v2-{stage}").as_bytes()), device_id: device,
+        issued_at: timestamp(), interrupt: false, command: commands::Request::Stop,
     }).await?;
     let _gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
     let (robot, _) = robot_context(&app)?;

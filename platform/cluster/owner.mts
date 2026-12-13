@@ -56,13 +56,17 @@ export async function manageOwner(args: string[], input: unknown) {
   const dreameLan = action === 'dreame-lan-node';
   const cloudPilot = action === 'dreame-cloud-pilot-node';
   const dreameHistory = action === 'dreame-history-node';
+  const dreameOrder = action === 'dreame-history-order';
+  const dreameNodes = args.slice(6);
+  const orderedNodes = dreameNodes.length === 1 && dreameNodes[0] === 'clear' ? [] : dreameNodes;
   const editingOrder = action === 'lighting-order';
   const requestedOrder = args.slice(5);
   const order = requestedOrder.length === 0 ? null :
     requestedOrder.length === 1 && requestedOrder[0] === 'clear' ? [] : requestedOrder;
   const validOrder = order === null || (order.length <= 3 && order.every(isUuid) && new Set(order).size === order.length);
   const revisionNumber = revision !== undefined && /^[1-9]\d{0,15}$/.test(revision) ? Number(revision) : NaN;
-  const validCount = editingOrder ? validOrder : args.length === count ||
+  const validCount = dreameOrder ? dreameNodes.length >= 1 && orderedNodes.length <= 8 && orderedNodes.every(isUuid)
+    && new Set(orderedNodes).size === orderedNodes.length : editingOrder ? validOrder : args.length === count ||
     (cloudPilot && args.length === 8 && isUuid(revision) && revision !== target);
   if (!validCount || !address || !isUuid(home) || !key || !email ||
       ((action === 'approve' || action === 'revoke') && !isUuid(target)) ||
@@ -73,6 +77,7 @@ export async function manageOwner(args: string[], input: unknown) {
       (dreameLan && (!isUuid(target) || !isUuid(proof) || (revision !== 'allow' && revision !== 'revoke'))) ||
       (cloudPilot && (!isUuid(target) || (proof !== 'allow' && proof !== 'revoke'))) ||
       (dreameHistory && (!isUuid(target) || !isUuid(proof) || !revision || !['controller', 'executor', 'revoke'].includes(revision))) ||
+      (dreameOrder && !isUuid(target)) ||
       (action === 'lighting-bind' && !Number.isSafeInteger(revisionNumber)) ||
       (action === 'lighting-review' && (!isUuid(target) || (proof !== 'on' && proof !== 'off')))) {
     throw new Error('Invalid cluster-owner command or arguments. See the installed cluster pilot guide.');
@@ -84,7 +89,7 @@ export async function manageOwner(args: string[], input: unknown) {
   }
 
   const scope = action === 'dreame-view' || dreameWriter ? dreameScope(address, home, target, proof) : null;
-  const origin = dreame || dreameWriter || cloudPilot || dreameHistory ? dreameOrigin(address) : projectOrigin(address);
+  const origin = dreame || dreameWriter || cloudPilot || dreameHistory || dreameOrder ? dreameOrigin(address) : projectOrigin(address);
   if (cloudPilot && origin !== productionDreamePilotOrigin) throw new Error('The cloud pilot requires HomeHub Production');
   const publishableKey = clientKey(key);
   const seed = action === 'import' && target && proof ? await reviewedInitialImport(target, proof, { origin, home }) : null;
@@ -136,6 +141,10 @@ export async function manageOwner(args: string[], input: unknown) {
     if (dreameHistory && isUuid(target) && isUuid(proof) && revision) {
       await api.dreameHistoryBind(target, proof, revision);
       return { device: target, node: proof, capability: revision };
+    }
+    if (dreameOrder && isUuid(target)) {
+      await api.dreameSetExecutorPriority(target, orderedNodes);
+      return { device: target, nodeOrder: orderedNodes };
     }
     if (action === 'lighting-review-queue') return await api.lightingPowerReviewQueue();
     if (action === 'lighting-review' && isUuid(target)) {

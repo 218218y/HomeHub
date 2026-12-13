@@ -196,11 +196,21 @@ export class ControlPlane {
       p_version: null, p_total: null, p_checkpoint: null, p_executor: null, p_permit: null, p_event: null }, true);
   }
 
+  async dreameSetExecutorPriority(device: string, nodes: string[]) {
+    this.#requireDreameHistoryTarget(device);
+    if (nodes.length > 8 || !nodes.every(isUuid) || new Set(nodes).size !== nodes.length) throw new Error('Invalid Dreame executor order');
+    await this.#rpc('dreame_set_executor_priority', { p_device: device, p_nodes: nodes });
+  }
+
   dreameHistoryRun(device: string, transition: import('./dreame-history-run.mts').HistoryTransition) {
     this.#requireDreameHistoryTarget(device);
     if (transition.operation === 'requeue_unstarted') {
       return this.#rpc('dreame_requeue_unstarted', { p_device: device, p_run: transition.runId,
         p_epoch: transition.epoch, p_version: transition.version, p_generation: transition.generation }, true);
+    }
+    if (transition.operation === 'observe_late_completion') {
+      return this.#rpc('dreame_observe_late_completion', { p_device: device, p_run: transition.runId,
+        p_epoch: transition.epoch, p_version: transition.version, p_permit: transition.permit, p_event: transition.event }, true);
     }
     return this.#rpc('dreame_history_run_v2', { p_device: device, p_run: transition.runId ?? null, p_op: transition.operation,
       p_epoch: transition.epoch ?? null, p_version: transition.version ?? null, p_total: transition.total ?? null,

@@ -91,6 +91,13 @@ async function scenario(t, { canRestore = false, cleanupReplies = [] } = {}) {
           assert.ok(history.has(event));
           row.observedEnd = event;
           return state();
+        case 'observe_late_completion':
+          assert.equal(node, row.dispatcher);
+          assert.equal(permit, row.permit);
+          assert.equal(row.state, 'review');
+          assert.ok(row.recovery && history.has(event));
+          row.observedEnd = event;
+          return state();
         case 'witness':
         case 'late_witness':
           assert.equal(node, row.dispatcher);
@@ -186,6 +193,7 @@ async function scenario(t, { canRestore = false, cleanupReplies = [] } = {}) {
       worker, context, node, file, tick: () => worker.tick(context),
       close: async () => { ready.delete(node); await worker.close(); },
       finish(event) { history.add(event); local = { ...local, phase: 'completed', evidence: event }; },
+      finishWithoutRestore(event) { history.add(event); local = { ...local, phase: 'recovery', observedEnd: event }; },
     };
   };
   return { makeNode, begins, motion, history, stops, prepares, cleanups, losePrepare: () => { losePrepare = true; },
@@ -296,6 +304,29 @@ test('a successor requeues an unstarted stage under a new permit without repeati
   await ticks(b, 5);
   assert.deepEqual(begins, [{ node: a.node, stage: 0 }, { node: b.node, stage: 0 }]);
   assert.deepEqual(motion, [{ node: b.node, stage: 0 }]);
+});
+
+test('the original executor reports durable completion after all executors reconnect', async t => {
+  const { makeNode, motion, expire } = await scenario(t, { canRestore: true });
+  const a = await makeNode('executor');
+  const b = await makeNode('executor');
+  await a.worker.command(a.context, 'start', plan.id, a.node);
+  await ticks(a, 4);
+  await a.close();
+  await b.close();
+  expire();
+  a.finishWithoutRestore('f'.repeat(64));
+
+  const resumed = new DreameHistoryWorker(a.file);
+  t.after(() => resumed.close());
+  await resumed.load();
+  await resumed.tick(a.context);
+  assert.equal(resumed.status().run.state, 'review');
+  await resumed.tick(a.context);
+  assert.equal(resumed.status().run.completionRecorded, true);
+  assert.deepEqual(motion, [{ node: a.node, stage: 0 }]);
+  await resumed.tick(a.context);
+  assert.equal(resumed.status().run.stage, 1);
 });
 
 test('the real ControlPlane decodes prepare and begin receipts from the versioned RPC', async t => {
