@@ -757,7 +757,8 @@ fn effective_settings(mode: PlanMode, sweep: Option<u8>, saved: &living_kitchen:
 }
 
 fn record_view(record: &Recovery, restriction: &str) -> Value {
-    let mut view = json!({"phase": record.phase, "floor": record.floor.to_string(), "plan": record.plan, "restriction": restriction, "levelOverrides": true});
+    let phase = if record.phase == "checkpoint" { "preparing" } else { &record.phase };
+    let mut view = json!({"phase": phase, "floor": record.floor.to_string(), "plan": record.plan, "restriction": restriction, "levelOverrides": true});
     if let Some(progress) = &record.progress { view["progress"] = progress.view(); }
     if let Some(dust) = record.dust_service { view["dustService"] = json!(dust); }
     view
@@ -791,6 +792,11 @@ pub(super) async fn status(State(app): State<App>, Path((device, _floor)): Path<
             let last = fs::read(dir(&app.data_dir).join(format!("{device}.last.json"))).ok()
                 .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
             let mut value = last.unwrap_or_else(|| json!({"phase":"idle"}));
+            match value["phase"].as_str() {
+                Some("restored") => value["phase"] = json!("idle"),
+                Some("cancelled") => value["phase"] = json!("interrupted"),
+                _ => {},
+            }
             value["restriction"] = json!("inactive");
             value["levelOverrides"] = json!(true);
             Ok(Json(value))
@@ -1192,7 +1198,6 @@ pub(super) async fn cleanup_coordinated(
             if recovery_position(&latest, floor, &snapshot).map_err(|_| StatusCode::BAD_GATEWAY)? != Position::Original {
                 return Ok(Json(json!({"state": "pending"})));
             }
-            app.map_updates.send_modify(|n| *n += 1);
             latest
         },
     };
@@ -1220,6 +1225,7 @@ pub(super) async fn cleanup_coordinated(
         fs::remove_file(path(&app.data_dir, device)).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         publish_lock(&app, device);
     }
+    app.map_updates.send_modify(|n| *n += 1);
     Ok(Json(json!({"state": "restored"})))
 }
 
