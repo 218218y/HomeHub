@@ -15,7 +15,7 @@ const plan = {
 };
 const deadline = future => new Date(Date.now() + (future ? 15000 : -1)).toISOString();
 
-async function scenario(t, { canRestore = false } = {}) {
+async function scenario(t, { canRestore = false, cleanupReplies = [] } = {}) {
   const folder = await testWorkspace(t, 'dreame-history-run');
   const scope = { origin: 'https://fixture.invalid', home: randomUUID(), device, floor: '5' };
   const syncKey = randomBytes(32);
@@ -173,7 +173,7 @@ async function scenario(t, { canRestore = false } = {}) {
         assert.equal(snapshot.link.permit, row.permit);
         assert.ok(expires > Date.now() && expires <= Date.now() + 9000);
         cleanups.push({ node, snapshot });
-        return { state: 'restored' };
+        return { state: cleanupReplies.shift() ?? 'restored' };
       },
       async receipt() { return local; },
       async verify(run, hash) { return run === row.runId && history.has(hash); },
@@ -254,7 +254,9 @@ test('an interrupted stage with no witness stays in review and cancellation stay
 });
 
 test('a successor restores the temporary restriction and settles only a verified completed stage', async t => {
-  const { makeNode, motion, expire, cleanups } = await scenario(t, { canRestore: true });
+  const { makeNode, motion, expire, cleanups } = await scenario(t, {
+    canRestore: true, cleanupReplies: ['mapReadPending'],
+  });
   const a = await makeNode('executor');
   const b = await makeNode('executor');
   await a.worker.command(a.context, 'start', plan.id, a.node);
@@ -270,6 +272,10 @@ test('a successor restores the temporary restriction and settles only a verified
   assert.equal(cleanups[0].node, b.node);
   assert.deepEqual(cleanups[0].snapshot.added, [5, 10, 15, 20]);
   assert.equal(cleanups[0].snapshot.originalProof, 'e'.repeat(64));
+  assert.equal(b.worker.status().state, 'cleanupMapReadPending');
+  assert.equal(b.worker.status().run.stage, 0);
+  assert.deepEqual(motion, [{ node: a.node, stage: 0 }]);
+  await b.tick();
   assert.equal(b.worker.status().run.stage, 1);
   assert.deepEqual(motion, [{ node: a.node, stage: 0 }]);
   await ticks(b, 3);
