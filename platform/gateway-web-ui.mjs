@@ -7,7 +7,6 @@ import { gatewayDashboardApi, manifestName, readBounded, signatureName, verifyWe
 const configName = 'web-ui-gateway.json';
 const channel = 'gateway';
 const maximumConfig = 8192;
-const pinnedLimit = 4;
 const minute = 60000;
 
 function httpsSource(value) {
@@ -71,7 +70,6 @@ export function gatewayWebUi(directory, { request = fetch } = {}) {
   let current, issue, operation, nextRefresh = 0;
   let managed = Promise.resolve();
   const shutdown = new AbortController();
-  const pinned = new Map();
 
   function serialize(task) {
     const result = managed.then(task);
@@ -94,7 +92,6 @@ export function gatewayWebUi(directory, { request = fetch } = {}) {
     const descriptor = config?.value.enabled && JSON.stringify(config.value);
     if (descriptor && current?.descriptor === descriptor) return current;
     current = undefined;
-    pinned.clear();
     if (!descriptor) return;
     const policy = { channel, connectorApi: gatewayDashboardApi, trustedKey: config.trustedKey, minimumSequence: config.value.minimumSequence };
     const entry = { descriptor, policy, config, ready: openWebUiCache(join(directory, 'web-ui-gateway'), policy) };
@@ -107,17 +104,13 @@ export function gatewayWebUi(directory, { request = fetch } = {}) {
     return current === entry ? entry : undefined;
   }
 
-  async function pin(id) {
+  async function snapshot(id) {
     const entry = await openPolicy().catch(() => undefined);
-    if (!entry) return null;
-    if (current !== entry || shutdown.signal.aborted) return null;
-    if (id !== undefined && pinned.has(id)) return pinned.get(id);
-    const snapshot = await (await entry.ready).snapshot(id);
-    if (!snapshot || current !== entry || shutdown.signal.aborted) return null;
-    pinned.delete(snapshot.id);
-    pinned.set(snapshot.id, snapshot);
-    if (pinned.size > pinnedLimit) pinned.delete(pinned.keys().next().value);
-    return snapshot;
+    if (!entry || current !== entry || shutdown.signal.aborted) return null;
+    const verified = await (await entry.ready).snapshot(id);
+    // Recheck the trust policy after the disk read, including key revocation.
+    if (!verified || (await openPolicy().catch(() => undefined)) !== entry || shutdown.signal.aborted) return null;
+    return verified;
   }
 
   async function status() {
@@ -182,10 +175,12 @@ export function gatewayWebUi(directory, { request = fetch } = {}) {
       const entry = await openPolicy();
       if (!entry) throw new WebUiReleaseError('Configure Web UI trust first');
       const cache = await entry.ready;
-      if (action === 'refresh') await refresh(entry);
-      else if (action === 'import') {
+      if (action === 'refresh') {
+        try { await refresh(entry); }
+        catch (error) { issue = 'refreshFailed'; throw error; }
+      } else if (action === 'import') {
         if (!isAbsolute(source ?? '')) throw new WebUiReleaseError('Provide the absolute directory of a signed Web UI release');
-        await cache.activate(source);
+        await cache.activate(source, { recover: true });
       } else if (action === 'rollback') await cache.rollback();
       else if (action === 'factory') await cache.rollback({ factory: true });
       else throw new WebUiReleaseError('Unknown Web UI operation');
@@ -195,8 +190,8 @@ export function gatewayWebUi(directory, { request = fetch } = {}) {
   }
 
   return {
-    async selection() { return (await pin())?.id; },
-    async asset(id, name) { return (await pin(id))?.files.get(name); },
+    async selection() { return (await snapshot())?.id; },
+    async asset(id, name) { return (await snapshot(id))?.files.get(name); },
     command: args => serialize(() => {
       if (shutdown.signal.aborted) throw new WebUiReleaseError('The gateway is shutting down');
       return operate(args);
@@ -212,6 +207,6 @@ export function gatewayWebUi(directory, { request = fetch } = {}) {
       }).catch(() => { issue = 'refreshFailed'; nextRefresh = now + 5 * minute; })
         .finally(() => { operation = undefined; });
     },
-    async close() { shutdown.abort(); pinned.clear(); await managed; },
+    async close() { shutdown.abort(); await managed; },
   };
 }

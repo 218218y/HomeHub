@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
-import { appendFile, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { request as httpsRequest } from 'node:https';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 import { gatewayAccess } from '../platform/gateway-access.mjs';
 import { gatewayWebUi } from '../platform/gateway-web-ui.mjs';
 import { listenGateway } from '../platform/gateway.mts';
-import { signWebUi } from '../platform/web-ui-release.mjs';
+import { signWebUi, webUiAssets } from '../platform/web-ui-release.mjs';
 import { publishGatewayWebUi } from '../scripts/publish-web-ui.mjs';
 import { testCertificate } from './tls-fixture.mjs';
 import { testWorkspace } from './workspace.mjs';
@@ -108,6 +108,7 @@ test('installed HTTPS gateway activates authenticated, compatible signed dashboa
   missing = 'gateway-icons.svg';
   await assert.rejects(controller.command(['refresh']), /unavailable/);
   assert.equal(await page(), initial);
+  assert.equal((await controller.command(['status'])).issue, 'refreshFailed');
   missing = undefined;
   assert.equal((await controller.command(['refresh'])).current.sequence, 2);
   assert.ok((await page()).includes(base(second)));
@@ -164,4 +165,104 @@ test('installed HTTPS gateway activates authenticated, compatible signed dashboa
   assert.equal((await controller.command(['status'])).issue, 'cacheUnavailable');
   assert.doesNotMatch(await page(), /homehub-dashboard/);
   await assert.rejects(controller.command(['import', fifth.release]));
+});
+
+// Signed synthetic bundles exercise the installed controller independently of Vite.
+test('gateway retains a bounded signed release window across restart and withdraws retired versions', async t => {
+  let controller;
+  const directory = await testWorkspace(t, 'gateway-retention', () => controller?.close());
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const pem = join(directory, 'trusted.pem');
+  await writeFile(pem, publicKey.export({ type: 'spki', format: 'pem' }));
+  const bundle = join(directory, 'bundle');
+  await mkdir(bundle);
+  const published = [];
+  for (let sequence = 1; sequence <= 7; sequence++) {
+    for (const name of webUiAssets) await writeFile(join(bundle, name), `${name} sequence ${sequence}`);
+    const dir = join(directory, 'published-' + sequence);
+    const id = await publishGatewayWebUi(bundle, dir, { source: 'b'.repeat(40), sequence, connectorApi: { min: 1, max: 1 }, privateKey });
+    published.push({ id, path: join(dir, 'releases', id) });
+  }
+  controller = gatewayWebUi(directory);
+  await controller.command(['configure', 'local', pem, '1']);
+  for (const release of published.slice(0, 6)) {
+    await controller.command(['import', release.path]);
+    assert.equal(await controller.selection(), release.id);
+  }
+  await controller.close();
+  controller = gatewayWebUi(directory);
+  for (const [index, release] of published.slice(0, 6).entries()) {
+    assert.equal((await controller.asset(release.id, 'gateway-home.js'))?.toString(), `gateway-home.js sequence ${index + 1}`);
+  }
+  await controller.command(['import', published[6].path]);
+  assert.equal(await controller.asset(published[0].id, 'gateway-home.js'), undefined);
+  assert.equal((await controller.asset(published[1].id, 'gateway-home.js'))?.toString(), 'gateway-home.js sequence 2');
+  const cache = join(directory, 'web-ui-gateway');
+  assert.equal((await readdir(join(cache, 'releases'))).length, 6);
+  const replies = await Promise.all(webUiAssets.map(name => controller.asset(published[1].id, name)));
+  assert.deepEqual(replies.map(bytes => bytes?.toString()), webUiAssets.map(name => `${name} sequence 2`));
+  await controller.command(['disable']);
+  assert.equal(await controller.asset(published[1].id, 'gateway-home.js'), undefined);
+  const replacement = join(directory, 'replacement.pem');
+  await writeFile(replacement, generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'pem' }));
+  await controller.command(['configure', 'local', replacement, '1']);
+  assert.equal(await controller.asset(published[1].id, 'gateway-home.js'), undefined);
+  assert.equal(await controller.selection(), undefined);
+  await controller.command(['configure', 'local', pem, '7']);
+  assert.equal(await controller.asset(published[1].id, 'gateway-home.js'), undefined);
+  await controller.command(['configure', 'local', pem, '1']);
+  assert.equal((await controller.asset(published[1].id, 'gateway-home.js'))?.toString(), 'gateway-home.js sequence 2');
+  // No verified-in-memory bypass when a retained file is corrupted.
+  await appendFile(join(cache, 'releases', published[1].id, 'gateway-style.css'), 'corrupt');
+  assert.equal(await controller.asset(published[1].id, 'gateway-home.js'), undefined);
+  assert.equal((await controller.command(['rollback'])).highest, 7);
+  assert.equal(await controller.asset(published[6].id, 'gateway-home.js'), undefined);
+  assert.equal(await controller.selection(), published[5].id);
+  await controller.command(['factory']);
+  assert.equal(await controller.selection(), undefined);
+  assert.equal(await controller.asset(published[5].id, 'gateway-home.js'), undefined);
+  assert.equal((await readdir(join(cache, 'releases'))).length, 0);
+});
+
+test('gateway does not reset the signed release high-water mark after selection loss or stale restore', async t => {
+  let controller;
+  const directory = await testWorkspace(t, 'gateway-history', () => controller?.close());
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const pem = join(directory, 'trusted.pem');
+  await writeFile(pem, publicKey.export({ type: 'spki', format: 'pem' }));
+  const bundle = join(directory, 'bundle');
+  await mkdir(bundle);
+  for (const name of webUiAssets) await writeFile(join(bundle, name), name);
+  const releases = [];
+  for (const sequence of [1, 2, 3]) {
+    const dir = join(directory, 'published-' + sequence);
+    const id = await publishGatewayWebUi(bundle, dir, { source: 'c'.repeat(40), sequence, connectorApi: { min: 1, max: 1 }, privateKey });
+    releases.push(join(dir, 'releases', id));
+  }
+  controller = gatewayWebUi(directory);
+  await controller.command(['configure', 'local', pem, '1']);
+  await controller.command(['import', releases[0]]);
+  const pointer = join(directory, 'web-ui-gateway', 'selection.json');
+  const stale = await readFile(pointer);
+  await controller.command(['import', releases[1]]);
+  await controller.command(['factory']);
+  await unlink(pointer);
+  await controller.close();
+  controller = gatewayWebUi(directory);
+  assert.equal((await controller.command(['status'])).issue, 'cacheUnavailable');
+  assert.equal(await controller.selection(), undefined);
+  await assert.rejects(controller.command(['import', releases[0]]), /replay/);
+  await writeFile(pointer, stale);
+  assert.equal((await controller.command(['status'])).issue, 'cacheUnavailable');
+  await assert.rejects(controller.command(['import', releases[1]]), /replay/);
+  // Recovery is explicit, signed, and strictly newer than the surviving floor.
+  assert.equal((await controller.command(['import', releases[2]])).highest, 3);
+  await controller.command(['configure', 'https://feed.example.test/', pem, '1']);
+  await controller.close();
+  controller = gatewayWebUi(directory, { request: async () => new Response(null, { status: 503 }) });
+  await assert.rejects(controller.command(['refresh']), /unavailable/);
+  const failed = await controller.command(['status']);
+  assert.equal(failed.issue, 'refreshFailed');
+  assert.equal(failed.highest, 3);
+  assert.equal(failed.current.sequence, 3);
 });

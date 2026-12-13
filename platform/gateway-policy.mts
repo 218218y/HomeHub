@@ -2,9 +2,19 @@ import type { Registry } from './runtime-contract.mts';
 
 const segment = '[A-Za-z0-9_.:%-]+';
 const cameraId = '[a-f0-9]{24}';
-type Route = readonly [RegExp, readonly string[]];
+// Exclusion endpoints use Axum Path<(Uuid, i64)>. Unlike legacy routes,
+// accept only canonical UUIDs and signed 64-bit decimal floor IDs.
+const dreameExclusion = '/api/v1/devices/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/maps/(0|-?[1-9][0-9]{0,18})/exclusion-(?:plans|run)';
+const dreameFloor = (match: RegExpExecArray) => {
+  const floor = BigInt(match[1]!); // the route already matched the decimal capture
+  return floor >= -(1n << 63n) && floor < (1n << 63n);
+};
+type Route = readonly [RegExp, readonly string[], ((match: RegExpExecArray) => boolean)?];
 type AppPolicy = { page: string; read: Route[]; control: Route[]; headers: string[]; cookie?: string; socket?: string };
-const route = (pattern: string, methods = 'GET HEAD'): Route => [new RegExp('^(?:' + pattern + ')$'), methods.split(' ')];
+const route = (pattern: string, methods = 'GET HEAD', validate?: (match: RegExpExecArray) => boolean): Route => {
+  const expression = new RegExp('^(?:' + pattern + ')$');
+  return validate ? [expression, methods.split(' '), validate] : [expression, methods.split(' ')];
+};
 const file = '/assets/[A-Za-z0-9_.-]+';
 
 const policy = {
@@ -24,8 +34,8 @@ const policy = {
   dreame: {
     page: '/', cookie: 'dreame_local', headers: ['x-dreame-csrf'],
     read: [route('/|/health|/favicon\\.svg|' + file),
-      route('/api/v1/(?:session|events|drive|history|history/' + segment + '/map|schedules|obstacles|obstacles/' + segment + '/photo|commands(?:/' + segment + ')?|maps/' + segment + '(?:/profiles)?|devices/' + segment + '/maps/' + segment + '/(?:view|shortcuts))')],
-    control: [route('/api/v1/(?:device|drive|commands(?:/' + segment + ')?|devices/' + segment + '/maps/' + segment + '/(?:view|shortcuts))', 'POST')],
+      route('/api/v1/(?:session|events|drive|history|history/' + segment + '/map|schedules|obstacles|obstacles/' + segment + '/photo|commands(?:/' + segment + ')?|maps/' + segment + '(?:/profiles)?|devices/' + segment + '/maps/' + segment + '/(?:view|shortcuts))'), route(dreameExclusion, 'GET HEAD', dreameFloor)],
+    control: [route('/api/v1/(?:device|drive|commands(?:/' + segment + ')?|devices/' + segment + '/maps/' + segment + '/(?:view|shortcuts))', 'POST'), route(dreameExclusion, 'POST', dreameFloor)],
   },
   climate: {
     page: '/', cookie: 'tadiran_climate_session', socket: '/api/events', headers: ['x-climate-client'],
@@ -84,6 +94,10 @@ export function appPolicy(path: string, method: string | undefined, account: Acc
   const spec: AppPolicy = policy[id];
   const allowed = upgrade ? method === 'GET' && spec.socket === upstream :
     [...spec.read, ...(account.role === 'control' ? spec.control : [])]
-      .some(([pattern, methods]) => methods.includes(method) && pattern.test(upstream));
+      .some(([pattern, methods, validate]) => {
+        if (!methods.includes(method)) return false;
+        const parsed = pattern.exec(upstream);
+        return parsed !== null && (!validate || validate(parsed));
+      });
   return allowed ? { id, upstream, spec } : null;
 }

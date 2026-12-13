@@ -51,19 +51,27 @@ const logout = document.querySelector('#logout');
 const notice = document.querySelector('#notice');
 const apps = document.querySelector('#apps');
 const shortcuts = document.querySelector('#home-shortcuts');
-let dashboard;
+let dashboard, dashboardLoadFailed = false;
 const session = createPortalSession({
   async read(signal) {
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
     const response = await fetch('/api/v1/status', { cache: 'no-store', signal: deadline });
-    if (response.status === 401) return null;
+    if (response.status === 401) { dashboardLoadFailed = false; return null; }
     if (!response.ok) throw new Error('Status unavailable');
     const state = decodePortalStatus(await response.json());
     deadline.throwIfAborted();
     // Import only after the server has authorized the session. The controller
     // also fences the result if logout or pagehide occurs during this import.
-    dashboard ??= await waitForPortalTask(dashboardBase
-      ? import(dashboardBase + 'gateway-home.js') : import('/assets/gateway-home.js'), deadline);
+    try {
+      dashboard ??= await waitForPortalTask(dashboardBase
+        ? import(dashboardBase + 'gateway-home.js') : import('/assets/gateway-home.js'), deadline);
+      dashboardLoadFailed = false;
+    } catch (error) {
+      // Retired or unavailable release: never mix assets from another release
+      // or automatically reload a document. A manual reload obtains a new ID.
+      if (dashboardBase && !deadline.aborted) dashboardLoadFailed = true;
+      throw error;
+    }
     deadline.throwIfAborted();
     return state;
   },
@@ -83,7 +91,8 @@ const session = createPortalSession({
     login.querySelector('button').disabled = view.kind === 'mutating';
     logout.hidden = !(authenticated || view.kind === 'logoutFailed' || (view.kind === 'unavailable' && view.canLogout) || (view.kind === 'mutating' && view.operation === 'logout'));
     logout.disabled = view.kind === 'mutating';
-    notice.textContent = authenticated ? (view.status.apps.length ? '' : 'אין אפליקציות זמינות לחשבון זה.') : view.message;
+    notice.textContent = authenticated ? (view.status.apps.length ? '' : 'אין אפליקציות זמינות לחשבון זה.') :
+      view.kind === 'unavailable' && dashboardLoadFailed ? 'לא ניתן לטעון את גרסת הממשק של לשונית זו. רעננו את הדף ידנית כדי לטעון את הגרסה הזמינה.' : view.message;
   },
 });
 login.addEventListener('submit', event => {

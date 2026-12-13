@@ -138,6 +138,13 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
       const body = '@font-face{src:url(/assets/heebo-hebrew-wght-normal-BPH8bhzJ.woff2)}';
       return res.writeHead(200, { 'Content-Type': 'text/css', 'Content-Length': Buffer.byteLength(body) }).end(body);
     }
+    if (/^\/api\/v1\/devices\/a8ca7f58-93e9-40af-b467-995639bba9b8\/maps\/7\/exclusion-(plans|run)$/.test(req.url)) {
+      if (req.method === 'POST' && req.headers['x-dreame-csrf'] !== 'csrf-proof') return res.writeHead(403).end();
+      const run = req.url.endsWith('exclusion-run');
+      const payload = run ? { phase: req.method === 'POST' ? 'preparing' : 'idle', restriction: req.method === 'POST' ? 'unknown' : 'inactive', levelOverrides: true }
+        : req.method === 'POST' ? { saved: [], preview: null } : [];
+      return res.writeHead(200, { 'Content-Type': 'application/json' }).end(req.method === 'HEAD' ? undefined : JSON.stringify(payload));
+    }
     if (req.url === '/api/v1/obstacles/a8ca7f58-93e9-40af-b467-995639bba9b8/photo') {
       return res.writeHead(200, { 'Content-Type': 'image/jpeg' }).end('fixture-photo');
     }
@@ -322,6 +329,48 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   assert.equal(calls.at(-1).url, '/api/v1/device');
   assert.equal(calls.at(-1).method, 'POST');
   assert.equal(calls.at(-1).headers['x-dreame-csrf'], 'csrf-proof');
+  // Match the two Rust routes, not an unrestricted device/map subtree.
+  const mapBase = '/apps/dreame/api/v1/devices/a8ca7f58-93e9-40af-b467-995639bba9b8/maps/7/';
+  for (const endpoint of ['exclusion-plans', 'exclusion-run']) {
+    const path = mapBase + endpoint;
+    const before = calls.length;
+    assert.equal((await send(path)).status, 401);
+    assert.equal((await send(path, { headers: withSession(session) })).status, 403);
+    assert.equal((await send(path, { method: 'POST', headers: withSession(readOnly), body: '{}' })).status, 403);
+    assert.equal((await send(path, { method: 'POST', headers: { ...withSession(control), Origin: 'https://other.local' }, body: '{}' })).status, 403);
+    for (const method of ['PUT', 'PATCH', 'DELETE']) {
+      assert.equal((await send(path, { method, headers: withSession(control), body: '{}' })).status, 403);
+    }
+    for (const invalid of [path + '/extra', path.replace('a8ca7f58-93e9-40af-b467-995639bba9b8', 'invalid'),
+      path.replace('/maps/7/', '/maps/not-a-floor/'), path.replace('/maps/7/', '/maps/12345678901234567890/'), path.replace('/maps/7/', '/maps/9223372036854775808/'),
+      path.replace('/maps/7/', '/maps/-9223372036854775809/')]) {
+      assert.equal((await send(invalid, { headers: withSession(control) })).status, 403);
+    }
+    assert.equal(calls.length, before);
+    for (const cookie of [readOnly, control]) {
+      const response = await send(path, { headers: withSession(cookie) });
+      assert.equal(response.status, 200);
+      assert.equal(calls.at(-1).url, path.slice('/apps/dreame'.length));
+      assert.equal(calls.at(-1).method, 'GET');
+      assert.deepEqual(JSON.parse(response.body), endpoint === 'exclusion-run' ? { phase: 'idle', restriction: 'inactive', levelOverrides: true } : []);
+    }
+    assert.equal((await send(path, { method: 'HEAD', headers: withSession(readOnly) })).status, 200);
+    assert.equal((await send(path, { method: 'POST', headers: withSession(control), body: '{}' })).status, 403);
+    assert.equal(calls.at(-1).url, path.slice('/apps/dreame'.length));
+    const posted = await send(path, { method: 'POST', headers: { ...withSession(control), 'X-Dreame-CSRF': 'csrf-proof', Cookie: control + '; __Secure-hh-dreame_local=fixture_session' }, body: '{}' });
+    assert.equal(posted.status, 200);
+    assert.deepEqual(JSON.parse(posted.body), endpoint === 'exclusion-run' ? { phase: 'preparing', restriction: 'unknown', levelOverrides: true } : { saved: [], preview: null });
+    assert.equal(calls.at(-1).headers.cookie, 'dreame_local=fixture_session');
+    assert.equal(calls.at(-1).method, 'POST');
+    assert.equal(calls.at(-1).headers['x-dreame-csrf'], 'csrf-proof');
+    assert.equal(calls.at(-1).headers.origin, local);
+  }
+  // Voice installation intentionally remains host-local, including status.
+  const voice = mapBase.split('/maps/')[0] + '/voice';
+  assert.equal((await send(voice, { headers: withSession(control) })).status, 403);
+  for (const action of ['official', 'custom']) {
+    assert.equal((await send(voice + '/' + action, { method: 'POST', headers: withSession(control), body: '{}' })).status, 403);
+  }
   assert.equal((await send('/apps/dreame/assets/heebo-hebrew-wght-normal-BPH8bhzJ.woff2', { headers: withSession(control) })).status, 200);
   const css = await send('/apps/dreame/assets/dreame.css', { headers: withSession(readOnly) });
   assert.equal(css.status, 200);
@@ -335,6 +384,8 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   assert.equal((await send('/apps/dreame' + photoPath, { headers: withSession(session) })).status, 403);
   assert.equal((await send('/apps/dreame' + photoPath)).status, 401);
   assert.equal((await send(photoPath, { headers: withSession(control) })).status, 403);
+  await access.update('revoke', 'dreame-view');
+  assert.equal((await send(mapBase + 'exclusion-run', { headers: withSession(readOnly) })).status, 401);
   assert.equal((await send('/apps/climate/api/diagnostics', { headers: withSession(session) })).status, 403);
   calls.length = 0;
   assert.equal((await send(app, { method: 'POST', headers: { ...withSession(control), Origin: 'https://other.local' }, body: '{}' })).status, 403);
@@ -1160,6 +1211,30 @@ test('portal page wiring does not publish a login completed after pagehide until
   assert.equal(reads,2); assert.equal(nodes.get('#apps').hidden,false); assert.deepEqual(renderings.at(-1),validPortalStatus().apps);
 });
 
+
+test('portal reports a failed signed dashboard load without switching versions or reloading', async () => {
+  const { script } = await import('../platform/gateway-page.mjs');
+  const portal = await import('../platform/portal-session.mjs');
+  const nodes = new Map(['#theme', '#login', '#logout', '#notice', '#apps', '#home-shortcuts'].map(id => [id, {
+    hidden: true, disabled: false, addEventListener() {},
+  }]));
+  nodes.get('#login').querySelector = () => ({ disabled: false });
+  const base = '/ui/' + 'a'.repeat(64) + '/';
+  const window = { addEventListener() {} }; window.parent = window;
+  const attempted = [];
+  const document = { querySelector: id => id === 'meta[name="homehub-dashboard"]' ? { content: base } : nodes.get(id), addEventListener() {}, hidden: false };
+  const context = { ...portal, window, document, AbortSignal, setInterval: () => 0,
+    loadDashboard: async path => { attempted.push(path); throw new Error('retired release'); },
+    fetch: async () => ({ status: 200, ok: true, json: async () => validPortalStatus() }),
+  };
+  runInNewContext(script.replace(/^import .*portal-session\.js';$/m, '')
+    .replace("import(dashboardBase + 'gateway-home.js')", "loadDashboard(dashboardBase + 'gateway-home.js')")
+    .replace("import('/assets/gateway-home.js')", "loadDashboard('/assets/gateway-home.js')"), context);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(attempted, [base + 'gateway-home.js']);
+  assert.equal(nodes.get('#apps').hidden, true);
+  assert.match(nodes.get('#notice').textContent, /רעננו את הדף ידנית/);
+});
 
 test('Cloud artifact verifies actual navigation paths, manifest icons and generated configuration', async t => {
   const { verifyCloudArtifact } = await import('../scripts/cloud-web-artifact.mjs');
