@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { reconcileDreame } from '../../platform/cluster/dreame-replica.mts';
+import { DreameReplica, reconcileDreame } from '../../platform/cluster/dreame-replica.mts';
 import { dreamePassScope, dreameScope, openDreame, sealDreame } from '../../platform/cluster/dreame-sync.mts';
 import { testWorkspace } from '../workspace.mjs';
 
@@ -120,4 +120,59 @@ test('Dreame pass presets preserve asymmetric passes and stay isolated from excl
   assert.equal((await reconcileDreame(folder, passScope, key, cloud, local, false, 'passes')).count, 1);
   assert.deepEqual(plans, [value]);
   assert.ok(!(await readFile(join(folder, 'cloud.json'), 'utf8')).includes(value.name));
+});
+
+test('switching an approved Dreame replica to edit preserves the baseline and a pending edit across restart', {
+  skip: process.platform !== 'win32',
+}, async t => {
+  const folder = await testWorkspace(t, 'dreame-sync-mode');
+  const scope = dreameScope('production', randomUUID(), randomUUID(), '5');
+  const id = randomUUID();
+  const key = randomBytes(32);
+  const preset = { format: 1, id, name: 'First copy', mode: 'sweepThenMop', sweepPasses: 1, mopPasses: 2,
+    mapRevision: 'verified-map', target: { scope: 'all' } };
+  const passes = dreamePassScope(scope);
+  let plans = [];
+  let writes = 0;
+  const local = {
+    generation: 'af'.repeat(16),
+    async read() { return structuredClone(plans); },
+    async replace(expected, next) { assert.deepEqual(expected, plans); plans = next; },
+  };
+  const cloud = {
+    async readDreameShortcuts(requested) {
+      if (requested.device !== passes.device) return { cursor: 0, head: 0, items: [] };
+      return { cursor: 1, head: 1, items: [{ id, revision: 1, value: initial }] };
+    },
+    async mutateDreameShortcut(requested, pending) {
+      assert.deepEqual(requested, passes);
+      assert.equal(pending.expectedRevision, 1);
+      assert.equal(openDreame(passes, id, pending.value, key, 'passes').name, 'Edited copy');
+      writes++;
+      return { status: 'applied', revision: 2 };
+    },
+  };
+  const initial = sealDreame(passes, id, preset, key, 'passes');
+  const endpoint = (_device, _map, collection) => collection === 'passes' ? local : null;
+  const first = new DreameReplica(folder);
+  await first.configure({ ...scope, localDevice: scope.device, publish: false }, key.toString('base64url'));
+  await first.tick(() => cloud, endpoint);
+  assert.deepEqual(plans, [preset]);
+  plans = [{ ...preset, name: 'Edited copy' }];
+  await first.setMode('edit');
+  await first.tick(() => cloud, endpoint);
+  assert.equal(first.status().mode, 'edit');
+  assert.equal(first.status().passes.pending, true);
+  assert.equal(writes, 0);
+  await first.setMode('pull');
+  await first.close();
+  const restarted = new DreameReplica(folder);
+  await restarted.load();
+  assert.equal(restarted.status().mode, 'pull');
+  await restarted.tick(() => cloud, endpoint);
+  assert.equal(writes, 0);
+  await restarted.setMode('edit');
+  await restarted.tick(() => cloud, endpoint);
+  assert.equal(writes, 1);
+  await restarted.close();
 });

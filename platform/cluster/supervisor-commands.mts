@@ -75,6 +75,14 @@ export function clusterCommands({ agent, dreame, pilot, pilotStatus, ids, runMai
         } catch { throw rejected('Dreame sync setup failed. Check the installation, project, scope and sync key.'); }
       });
     },
+    'cluster-dreame-sync-mode': args => {
+      const mode = argument(args, 0);
+      if (mode !== 'edit' && mode !== 'pull') throw rejected('Use cluster-dreame-sync-mode edit|pull.');
+      return runMaintenance(['dreame'], 'cluster-dreame-sync-mode', async () => {
+        try { return await dreame.setMode(mode); }
+        catch { throw rejected('Configure the Dreame replica before changing its sync mode.'); }
+      });
+    },
     'cluster-dreame-handoff': async args => {
       const [operation, device, total] = args;
       const api = agent.dreameLanApi();
