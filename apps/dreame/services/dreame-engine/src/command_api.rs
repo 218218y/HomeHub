@@ -378,6 +378,7 @@ pub(super) async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
         });
     }
     let mut dispatch = commands::Dispatch {
+        authorize: None,
         id: input.id,
         deadline,
         journal: &app.journal,

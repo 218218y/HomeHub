@@ -72,6 +72,7 @@ pub struct Dispatch<'a> {
     pub deadline: tokio::time::Instant,
     pub journal: &'a Journal,
     pub entry: &'a mut Entry,
+    pub authorize: Option<&'a (dyn Fn() -> anyhow::Result<()> + Sync)>,
 }
 
 impl Dispatch<'_> {
@@ -81,6 +82,9 @@ impl Dispatch<'_> {
         }
         if stop.is_some_and(|signal| signal.has_changed().unwrap_or(true)) {
             return Err(Failure(StatusCode::CONFLICT).into());
+        }
+        if let Some(authorize) = self.authorize {
+            authorize()?;
         }
         Ok(())
     }
@@ -495,6 +499,7 @@ mod tests {
             false,
             stop,
             &mut Dispatch {
+                authorize: None,
                 id,
                 journal: &journal,
                 entry: &mut entry,

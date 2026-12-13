@@ -120,6 +120,21 @@ For Dreame 0.2.10 regular cleaning presets, the owner grants edit access to the 
 
 Check `dreameReplica` in cluster status. `projected: true` means the local Dreame service was available. On a shadow installation or while the service is stopped, the supervisor can cache a verified encrypted snapshot. When a paired installation has the Dreame service running and the cloud is reachable, it automatically picks up changes made during downtime. A conflict preserves the local copy. To keep a different local version, save it with a different shortcut UUID and name, then make the original shortcut match the desired cloud definition. The owner view shows its current value and revision. Maintain the same device and floor binding when restoring a PC.
 
+### Coordinate a saved Dreame exclusion shortcut
+
+The hosted opt-in path uses migration `20261213001800_dreame_run_history.sql` after 016 and 017. Install the matching Platform and Dreame builds on both replica PCs and verify both can read the selected robot. The replica key encrypts the plan snapshot. Owner approval for shortcut sync and the synthetic pilot grants no executor permission.
+
+Only after hardware qualification, grant `controller` to a submitting node and `executor` to the always-on node. Use the same shared device UUID from the existing Dreame replica binding.
+
+```powershell
+.\Manage.cmd cluster-owner dreame-history-node production HOME_UUID PUBLISHABLE_KEY OWNER_EMAIL SHARED_DEVICE_UUID FIRST_NODE_UUID controller
+.\Manage.cmd cluster-owner dreame-history-node production HOME_UUID PUBLISHABLE_KEY OWNER_EMAIL SHARED_DEVICE_UUID ALWAYS_ON_NODE_UUID executor
+```
+
+Enable `cluster-dreame-run enable controller` on the first PC and `cluster-dreame-run enable executor` on the second. Armed installations keep ordinary local device writes blocked and continue to permit saved shortcut edits. Submit with `cluster-dreame-run start SHORTCUT_UUID ALWAYS_ON_NODE_UUID`. The confirmed queue response is the point at which the first PC can sleep. The first stage is assigned to the chosen executor, even if the submitting PC remains online. Run `cluster-dreame-run status` on either PC and use `cluster-dreame-run cancel RUN_UUID` to cancel. When the journal is idle and local recovery is clear, `cluster-dreame-run disable` restores ordinary local controls.
+
+The dispatcher renews its lease and keeps a short-lived local authorization for each device write. A completed stage records the exact Dreame end-event proof after the map and temporary settings have been restored. The receiving executor verifies the event against the robot history before settlement or the next dispatch. A lost response never recreates a permit. A dispatch with unknown completion is quarantined. Only its original dispatcher can publish a late proof from the matching local receipt. An expired permit cannot prevent a packet that has already passed the device boundary. If the dispatcher is unavailable during cancellation or the map still needs recovery, the run remains in review.
+
 ### Exercise Dreame handoff with simulated stages
 
 For HomeHub Production, apply the 016 ledger migration and the 017 fencing migration in order through the [Supabase migration API](https://supabase.com/docs/reference/api/v1-apply-a-migration). Check [migration history](https://supabase.com/docs/reference/api/v1-list-migration-history) by name. Hosted migration timestamps are assigned by the Management API. If 016 is already installed and 017 is pending, first check that there are no active or review runs.

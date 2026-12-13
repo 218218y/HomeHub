@@ -7,6 +7,7 @@ import { isUuid } from './control-plane.mts';
 import { dreameKey, dreameScope } from './dreame-sync.mts';
 import type { DreameReplica } from './dreame-replica.mts';
 import type { DreameCloudPilot } from './dreame-cloud-pilot.mts';
+import type { DreameHistoryWorker } from './dreame-history-run.mts';
 import { hostname } from 'node:os';
 import { simulateDreameHandoff } from './dreame-lan.mts';
 import { rejected } from '../operation-coordinator.mts';
@@ -17,6 +18,8 @@ type Services = {
   agent: ShadowAgent;
   dreame: DreameReplica;
   dreamePilot: DreameCloudPilot;
+  dreameHistory: DreameHistoryWorker;
+  historyContext: () => Parameters<DreameHistoryWorker['command']>[0];
   pilot: LightingPilot;
   pilotStatus: () => ReturnType<LightingPilot['status']>;
   ids: string[];
@@ -26,7 +29,7 @@ type Services = {
   executable: (id: string, capability: 'clusterPowerPreflight' | 'clusterObservation' | 'clusterSchedulePreview') => Promise<string>;
 };
 
-export function clusterCommands({ agent, dreame, dreamePilot, pilot, pilotStatus, ids, runMaintenance, ensureEnrollmentReady, shutdownGateway, executable }: Services): CommandHandlers<'cluster'> {
+export function clusterCommands({ agent, dreame, dreamePilot, dreameHistory, historyContext, pilot, pilotStatus, ids, runMaintenance, ensureEnrollmentReady, shutdownGateway, executable }: Services): CommandHandlers<'cluster'> {
   async function observe(args: string[], powerPreflight: boolean) {
     const [id, value] = args;
     const command = powerPreflight ? 'cluster-power-preflight' : 'cluster-observe';
@@ -95,6 +98,10 @@ export function clusterCommands({ agent, dreame, dreamePilot, pilot, pilotStatus
     'cluster-dreame-cloud-pilot': async args => {
       try { return await dreamePilot.command(agent.dreameCloudPilotContext(), args[0], args[1]); }
       catch { throw rejected('Dreame cloud simulation could not advance. Check the migration, node grant, pilot role and current state.'); }
+    },
+    'cluster-dreame-run': async args => {
+      try { return await dreameHistory.command(historyContext(), args[0], args[1], args[2]); }
+      catch { throw rejected('Dreame coordinated run requires an approved history binding, a connected device and a valid command. Use status to check the current run.'); }
     },
     'cluster-pair': async args => {
       if (!agent.configured) throw rejected('Configure a cluster installation before signing in a node.');

@@ -59,6 +59,7 @@ struct Bridge {
     live: RwLock<Live>,
     publish: watch::Sender<Arc<String>>,
     commands: Arc<tokio::sync::Mutex<()>>,
+    dreame_run_lease: Mutex<Option<exclusion_run::LocalLease>>,
     shortcut_reads: tokio::sync::Semaphore,
     drive: drive::Drive,
     receipts: Mutex<VecDeque<Recorded>>,
@@ -121,6 +122,7 @@ impl Bridge {
             }),
             publish,
             commands: Default::default(),
+            dreame_run_lease: Default::default(),
             shortcut_reads: tokio::sync::Semaphore::new(2),
             drive: Default::default(),
             receipts: Default::default(),
@@ -225,6 +227,12 @@ async fn protected(State(app): State<App>, req: Request, next: Next) -> Response
         });
         if !authenticated {
             return StatusCode::UNAUTHORIZED.into_response();
+        }
+        let local_plan = ["/shortcuts", "/pass-presets", "/exclusion-plans"]
+            .iter().any(|suffix| req.uri().path().starts_with("/api/v1/devices/") && req.uri().path().ends_with(suffix));
+        if req.method() != Method::GET && req.method() != Method::HEAD && !local_plan
+            && exclusion_run::coordination_armed(&app.data_dir) {
+            return StatusCode::CONFLICT.into_response();
         }
         if req.method() != Method::GET
             && (origin != Some(&expected_origin)
@@ -658,6 +666,14 @@ fn routes(app: App) -> Router {
             .put(living_kitchen::replica_replace).layer(DefaultBodyLimit::max(128 * 1024)))
         .route("/internal/dreame/pass-presets/{device}/{id}", get(pass_presets::replica_get)
             .put(pass_presets::replica_put).layer(DefaultBodyLimit::max(128 * 1024)))
+        .route("/internal/dreame/run-arm/{device}", post(exclusion_run::arm_coordinated))
+        .route("/internal/dreame/run-disarm/{device}", post(exclusion_run::disarm_coordinated))
+        .route("/internal/dreame/run-lease/{device}", post(exclusion_run::grant_coordinated))
+        .route("/internal/dreame/run-stage/{device}/{id}", get(exclusion_run::read_coordinated)
+            .post(exclusion_run::start_coordinated).layer(DefaultBodyLimit::max(32 * 1024)))
+        .route("/internal/dreame/run-proof/{device}/{run}/{proof}", get(exclusion_run::verify_coordinated))
+        .route("/internal/dreame/run-identity/{device}/{run}", get(exclusion_run::coordinated_identity))
+        .route("/internal/dreame/run-stop/{device}/{id}/{run}/{stage}", post(exclusion_run::stop_coordinated))
         .route("/api/v1/devices/{device}/maps/{id}/pass-presets", get(pass_presets::list).post(pass_presets::change))
         .route("/api/v1/devices/{device}/maps/{id}/exclusion-run", get(exclusion_run::status).post(exclusion_run::start))
         .route("/api/v1/devices/{device}/native-shortcuts", get(native_shortcuts::list))

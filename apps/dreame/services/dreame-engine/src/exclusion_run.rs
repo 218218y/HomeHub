@@ -6,11 +6,11 @@ use axum::{Json, extract::{Path, State}, http::StatusCode};
 use dreame::{Robot, history, mapedit::{self, Edit}};
 use dreame_cloud::{ActionId, PropId, RawValue};
 use dreame_map::{Map, edit::{self, EditCommand}, model::Rect};
-use dreame_model::Command;
+use dreame_model::{Command, enums::CleaningMode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{fs, io::Write, path::{Path as FsPath, PathBuf}, sync::Arc, time::Duration};
+use std::{fs, io::Write, path::{Path as FsPath, PathBuf}, sync::Arc, time::{Duration, Instant}};
 use tokio::sync::watch;
 use uuid::Uuid;
 
@@ -35,6 +35,26 @@ struct Recovery {
     retry_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     progress: Option<RunProgress>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    coordinated: Option<StageLink>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    history_evidence: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StageLink {
+    run: Uuid,
+    epoch: u64,
+    stage: usize,
+    permit: Uuid,
+}
+
+pub(crate) struct LocalLease {
+    device: Uuid,
+    link: StageLink,
+    wall_deadline: u64,
+    monotonic_deadline: Instant,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -78,6 +98,21 @@ impl RunProgress {
 
 fn dir(data: &FsPath) -> PathBuf { data.join("command-receipts").join("exclusion-runs") }
 fn path(data: &FsPath, device: Uuid) -> PathBuf { dir(data).join(format!("{device}.json")) }
+
+fn arm_file(data: &FsPath) -> PathBuf { data.join("command-receipts").join("coordinated.lock") }
+pub(crate) fn coordination_armed(data: &FsPath) -> bool {
+    arm_file(data).try_exists().unwrap_or(true)
+}
+
+fn check_lease(app: &Bridge, device: Uuid, link: Option<&StageLink>) -> anyhow::Result<()> {
+    if let Some(link) = link {
+        let state = app.dreame_run_lease.lock().unwrap();
+        anyhow::ensure!(state.as_ref().is_some_and(|lease| lease.device == device && &lease.link == link
+            && timestamp() < lease.wall_deadline && Instant::now() < lease.monotonic_deadline),
+            "coordinated stage lease expired");
+    }
+    Ok(())
+}
 pub(crate) fn blocked(data: &FsPath, device: Uuid) -> bool {
     !matches!(fs::symlink_metadata(path(data, device)), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
@@ -231,18 +266,20 @@ async fn interruptible_read<T>(stop: &watch::Receiver<u64>, read: impl std::futu
         result = read => Ok(result),
     }
 }
-async fn step(app: &Bridge, device: Uuid, robot: &Robot, id: Uuid, request: commands::Request, stop: &watch::Receiver<u64>) -> anyhow::Result<commands::Outcome> {
+async fn step(app: &Bridge, device: Uuid, robot: &Robot, id: Uuid, request: commands::Request, stop: &watch::Receiver<u64>, link: Option<&StageLink>) -> anyhow::Result<commands::Outcome> {
     stopped(stop)?;
+    let authorize = || check_lease(app, device, link);
+    authorize()?;
     let mut entry = journal::Entry { device_id: device, kind: Some(request.kind().into()), issued_at: timestamp(), dispatched: Some(false), ..Default::default() };
     app.journal.reserve(id, &entry)?;
-    let mut dispatch = commands::Dispatch { id, deadline: tokio::time::Instant::now() + Duration::from_secs(45), journal: &app.journal, entry: &mut entry };
+    let mut dispatch = commands::Dispatch { id, deadline: tokio::time::Instant::now() + Duration::from_secs(45), journal: &app.journal, entry: &mut entry, authorize: Some(&authorize) };
     let result = commands::execute(robot, &request, false, false, stop.clone(), &mut dispatch).await;
     entry.outcome = result.as_ref().ok().copied(); entry.rejected = result.is_err();
     app.journal.finish(id, &entry)?;
     result
 }
-async fn setting(app: &Bridge, device: Uuid, robot: &Robot, request: commands::Request, stop: &watch::Receiver<u64>) -> anyhow::Result<()> {
-    anyhow::ensure!(matches!(step(app, device, robot, Uuid::new_v4(), request, stop).await?, commands::Outcome::Verified), "cleaning setting not verified"); Ok(())
+async fn setting(app: &Bridge, device: Uuid, robot: &Robot, request: commands::Request, stop: &watch::Receiver<u64>, link: Option<&StageLink>) -> anyhow::Result<()> {
+    anyhow::ensure!(matches!(step(app, device, robot, Uuid::new_v4(), request, stop, link).await?, commands::Outcome::Verified), "cleaning setting not verified"); Ok(())
 }
 async fn ensure_no_schedules(robot: &Robot) -> anyhow::Result<()> {
     let schedules = tokio::time::timeout(Duration::from_secs(8), crate::schedules::read(robot)).await??.ok_or_else(|| anyhow::anyhow!("schedules unavailable"))?;
@@ -263,7 +300,22 @@ fn history_fingerprint(job: &history::Job) -> String {
 }
 // A return to the dock alone also happens after cancellations. Require a new
 // successful history record, linked to a freshly observed room-cleaning job.
-async fn wait_completed(robot: &Robot, before: &[String], sent: i64, stop: &watch::Receiver<u64>) -> anyhow::Result<String> {
+fn same_rooms(active: &[Vec<i64>], expected: &[u32]) -> bool {
+    let active = active.iter().map(|room| room.first().and_then(|id| u32::try_from(*id).ok()))
+        .collect::<Option<std::collections::BTreeSet<_>>>();
+    active.is_some_and(|ids| ids == expected.iter().copied().collect())
+}
+
+async fn observed_stage(robot: &Robot, floor: i64, rooms: &[u32], mode: PlanMode) -> anyhow::Result<bool> {
+    let (_, frame) = maps::read_active_current(robot, floor).await?;
+    let target = if mode == PlanMode::Sweep { CleaningMode::Sweeping } else { CleaningMode::Mopping };
+    let status = commands::fresh(robot, &[commands::MODE]).await?;
+    Ok(frame.trailer.sa.as_ref().is_some_and(|reported| same_rooms(reported, rooms))
+        && status.logical_cleaning_mode().and_then(|value| value.known()) == Some(target))
+}
+
+async fn wait_completed(robot: &Robot, before: &[String], sent: i64, stop: &watch::Receiver<u64>,
+    selection: Option<(i64, &[u32], PlanMode)>) -> anyhow::Result<String> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(4 * 3600);
     let mut seen = false;
     let mut latest_start = sent + 120;
@@ -273,7 +325,12 @@ async fn wait_completed(robot: &Robot, before: &[String], sent: i64, stop: &watc
         anyhow::ensure!(tokio::time::Instant::now() < deadline, "cleaning completion timed out");
         if let Ok(Ok((idle, scope))) = interruptible_read(stop, tokio::time::timeout(Duration::from_secs(10), commands::sequence_status(robot))).await? {
             if scope == Some("rooms") && !seen {
-                seen = true; latest_start = (timestamp() / 1000) as i64 + 5;
+                seen = if let Some((floor, rooms, mode)) = selection {
+                    matches!(interruptible_read(stop, tokio::time::timeout(
+                        Duration::from_secs(10), observed_stage(robot, floor, rooms, mode)
+                    )).await?, Ok(Ok(true)))
+                } else { true };
+                if seen { latest_start = (timestamp() / 1000) as i64 + 5; }
             }
             anyhow::ensure!(scope.is_none_or(|s| s == "rooms"), "another cleaning job intervened");
             if idle {
@@ -308,6 +365,7 @@ async fn confirm_idle(app: &Bridge, robot: &Robot) -> anyhow::Result<()> {
     Ok(())
 }
 async fn restore(app: &Bridge, device: Uuid, robot: &Robot, record: &mut Recovery, final_phase: &str, stop: &watch::Receiver<u64>) -> anyhow::Result<()> {
+    let restore_link = record.coordinated.clone().filter(|_| final_phase != "cancelled");
     stopped(stop)?;
     interruptible_read(stop, confirm_idle(app, robot)).await??;
     let (_, position) = interruptible_read(stop, observe(robot, record)).await??;
@@ -319,6 +377,7 @@ async fn restore(app: &Bridge, device: Uuid, robot: &Robot, record: &mut Recover
             stopped(stop)?;
             record.writes_settled = false;
             phase(app, device, record, "restoring")?;
+            check_lease(app, device, restore_link.as_ref())?;
             write_group(robot, record.original.clone()).await?;
             wait_position(robot, record, Position::Original, stop).await?;
             app.map_updates.send_modify(|n| *n += 1);
@@ -335,7 +394,7 @@ async fn restore(app: &Bridge, device: Uuid, robot: &Robot, record: &mut Recover
             Some(0) => {
                 record.writes_settled = false;
                 phase(app, device, record, "restoring")?;
-                setting(app, device, robot, commands::Request::Setting { setting: crate::device_settings::DeviceSetting::CustomizedCleaning { value: true } }, stop).await?;
+                setting(app, device, robot, commands::Request::Setting { setting: crate::device_settings::DeviceSetting::CustomizedCleaning { value: true } }, stop, restore_link.as_ref()).await?;
             },
             _ => anyhow::bail!("customized cleaning restoration unavailable"),
         }
@@ -344,6 +403,11 @@ async fn restore(app: &Bridge, device: Uuid, robot: &Robot, record: &mut Recover
         "phase": final_phase, "floor":record.floor.to_string(), "plan":record.plan
     });
     if let Some(progress) = &record.progress { receipt["progress"] = progress.view(); }
+    if let Some(link) = &record.coordinated {
+        check_lease(app, device, restore_link.as_ref())?;
+        receipt["link"] = json!(link);
+        receipt["evidence"] = json!(record.history_evidence);
+    }
     durable_json(&dir(&app.data_dir), &format!("{device}.last.json"), &receipt)?;
     fs::remove_file(path(&app.data_dir, device))?;
     publish_lock(app, device);
@@ -351,7 +415,7 @@ async fn restore(app: &Bridge, device: Uuid, robot: &Robot, record: &mut Recover
     Ok(())
 }
 
-async fn apply_exclusion(app: &Bridge, robot: &Robot, record: &Recovery, stop: &watch::Receiver<u64>) -> anyhow::Result<()> {
+async fn apply_exclusion(app: &Bridge, device: Uuid, robot: &Robot, record: &Recovery, stop: &watch::Receiver<u64>) -> anyhow::Result<()> {
     stopped(stop)?;
     if let Some(quad) = record.added {
         let (map, position) = interruptible_read(stop, observe(robot, record)).await??;
@@ -361,6 +425,7 @@ async fn apply_exclusion(app: &Bridge, robot: &Robot, record: &Recovery, stop: &
         let payload = mapedit::build(&map, &Edit::AddNoGo(Rect::new(a,b,c,d)))?;
         anyhow::ensure!(interruptible_read(stop, tokio::time::timeout(Duration::from_secs(8), commands::sequence_status(robot))).await???.0, "robot no longer idle");
         stopped(stop)?;
+        check_lease(app, device, record.coordinated.as_ref())?;
         write_group(robot, payload.value()["vw"].clone()).await?;
         wait_position(robot, record, Position::Temporary, stop).await?;
         app.map_updates.send_modify(|n| *n += 1);
@@ -406,9 +471,9 @@ async fn run(app: &App, device: Uuid, robot: &Robot, record: &mut Recovery, plan
         record.restore_customized = true;
         persist(app, device, record)?; // durable before the first settings write
     }
-    apply_exclusion(app, robot, record, stop).await?;
+    apply_exclusion(app, device, robot, record, stop).await?;
     if custom_enabled {
-        setting(app, device, robot, commands::Request::Setting { setting: crate::device_settings::DeviceSetting::CustomizedCleaning { value: false } }, stop).await?;
+        setting(app, device, robot, commands::Request::Setting { setting: crate::device_settings::DeviceSetting::CustomizedCleaning { value: false } }, stop, record.coordinated.as_ref()).await?;
     }
     // Map restriction and temporary room-profile settings are now verified.
     // A later confirmed Stop can bypass the crash/uncertain-write grace period.
@@ -421,7 +486,7 @@ async fn run(app: &App, device: Uuid, robot: &Robot, record: &mut Recovery, plan
         let label = if mode == PlanMode::Sweep { "sweeping" } else { "mopping" };
         phase(app, device, record, label)?;
         for request in stage_settings(mode, &plan.settings) {
-            setting(app, device, robot, request, stop).await?;
+            setting(app, device, robot, request, stop, record.coordinated.as_ref()).await?;
         }
         let (map, position) = interruptible_read(stop, observe(robot, record)).await??;
         anyhow::ensure!(position == if record.added.is_some() { Position::Temporary } else { Position::Original }, "exclusion not verified");
@@ -429,14 +494,21 @@ async fn run(app: &App, device: Uuid, robot: &Robot, record: &mut Recovery, plan
         let history = interruptible_read(stop, history_jobs(robot)).await??;
         let before: Vec<_> = history.iter().map(history_fingerprint).collect();
         let sent = (timestamp() / 1000) as i64;
-        let command_id = Uuid::new_v4();
+        let command_id = record.coordinated.as_ref().map(|link| link.permit).unwrap_or_else(Uuid::new_v4);
+        let selection = record.coordinated.as_ref().map(|_| (record.floor, plan.calibration.room_ids.as_slice(), mode));
         record.progress.as_mut().ok_or_else(|| anyhow::anyhow!("missing cleaning progress"))?
             .begin(StageIntent { command_id, sent_at_secs: sent, history_before: before.clone() })?;
         record.updated = timestamp();
         persist(app, device, record)?;
-        let result = step(app, device, robot, command_id, commands::Request::ExclusionClean { map_id: commands::MapId(record.floor), calibration, mode, native_only: true, settings: plan.settings.clone() }, stop).await?;
+        let result = step(app, device, robot, command_id, commands::Request::ExclusionClean { map_id: commands::MapId(record.floor), calibration, mode, native_only: true, settings: plan.settings.clone() }, stop, record.coordinated.as_ref()).await?;
         anyhow::ensure!(matches!(result, commands::Outcome::Verified | commands::Outcome::Accepted), "cleaning start not confirmed");
-        let proof = wait_completed(robot, &before, sent, stop).await?;
+        let proof = wait_completed(robot, &before, sent, stop, selection).await?;
+        if let Some(link) = &record.coordinated {
+            let matched = interruptible_read(stop, crate::history_api::completion_proofs(robot, link.run,
+                |job| history_fingerprint(job) == proof)).await??;
+            anyhow::ensure!(matched.len() == 1, "no unique cloud completion event");
+            record.history_evidence = matched.into_iter().next();
+        }
         record.progress.as_mut().ok_or_else(|| anyhow::anyhow!("missing cleaning progress"))?.settle(command_id, proof)?;
         record.updated = timestamp();
         persist(app, device, record)?;
@@ -528,7 +600,7 @@ async fn prepare_record(robot: &Robot, floor: i64, plan: &living_kitchen::Saved)
         mapedit::build(&map, &Edit::AddNoGo(rect))?;
         Some(rect.to_quad())
     };
-    Ok(Recovery { floor, plan: plan.id, topology: topology(&map), original: group(&map)?, added, phase: "preparing".into(), updated: timestamp(), restore_customized: false, writes_settled: false, retry_at: None, progress: None })
+    Ok(Recovery { floor, plan: plan.id, topology: topology(&map), original: group(&map)?, added, phase: "preparing".into(), updated: timestamp(), restore_customized: false, writes_settled: false, retry_at: None, progress: None, coordinated: None, history_evidence: None })
 }
 
 pub(super) async fn start(State(app): State<App>, Path((device, floor)): Path<(Uuid, i64)>, Json(input): Json<Start>) -> Api<Value> {
@@ -576,7 +648,7 @@ pub(super) async fn start(State(app): State<App>, Path((device, floor)): Path<(U
         let _gate = gate;
         match input.action {
             Operation::Apply => {
-                if apply_exclusion(&app, &robot, &record, &stop).await.is_ok() && stopped(&stop).is_ok()
+                if apply_exclusion(&app, device, &robot, &record, &stop).await.is_ok() && stopped(&stop).is_ok()
                     && phase(&app, device, &mut record, "held").is_ok() { return; }
             },
             Operation::Remove => {
@@ -598,6 +670,7 @@ pub(crate) fn recover_if_needed(app: &App, device: Uuid, epoch: u64, robot: &Arc
     if !blocked(&app.data_dir, device) { return; }
     let Ok(gate) = app.commands.clone().try_lock_owned() else { return; };
     let Ok(Some(mut record)) = load(&app.data_dir, device) else { return; };
+    if record.coordinated.is_some() { return; }
     if !recovery_due(&record, timestamp()) { return; }
     let app = app.clone(); let robot = robot.clone();
     tokio::spawn(async move {
@@ -620,11 +693,211 @@ fn recovery_due(record: &Recovery, now: u64) -> bool {
         .unwrap_or_else(|| record.updated.saturating_add(60_000))
 }
 
+pub(super) async fn arm_coordinated(State(app): State<App>, Path(device): Path<Uuid>) -> Api<Value> {
+    let _gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+    if app.live.read().unwrap().selected_device() != Some(device)
+        || blocked(&app.data_dir, device)
+        || crate::drive::MotionRecord::blocked(&app.data_dir, device)
+        || crate::drive::NavigationRecord::blocked(&app.data_dir, device)
+    {
+        return Err(StatusCode::CONFLICT);
+    }
+    let receipts = app.data_dir.join("command-receipts");
+    fs::create_dir_all(&receipts).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    durable_json(&receipts, "coordinated.lock", &json!({"device": device}))
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    Ok(Json(json!({"armed": true})))
+}
+
+pub(super) async fn disarm_coordinated(State(app): State<App>, Path(device): Path<Uuid>) -> Api<Value> {
+    let _gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+    if app.live.read().unwrap().selected_device() != Some(device) || blocked(&app.data_dir, device) {
+        return Err(StatusCode::CONFLICT);
+    }
+    *app.dreame_run_lease.lock().unwrap() = None;
+    match fs::remove_file(arm_file(&app.data_dir)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err(StatusCode::SERVICE_UNAVAILABLE),
+    }
+    Ok(Json(json!({"armed": false})))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Grant {
+    link: StageLink,
+    expires: u64,
+}
+
+pub(super) async fn grant_coordinated(
+    State(app): State<App>, Path(device): Path<Uuid>, Json(grant): Json<Option<Grant>>,
+) -> Api<Value> {
+    if !coordination_armed(&app.data_dir) || app.live.read().unwrap().selected_device() != Some(device) {
+        return Err(StatusCode::CONFLICT);
+    }
+    let mut current = app.dreame_run_lease.lock().unwrap();
+    let Some(grant) = grant else {
+        *current = None;
+        return Ok(Json(json!({"granted": false})));
+    };
+    let now = timestamp();
+    let remaining = grant.expires.saturating_sub(now);
+    if remaining == 0 || remaining > 6_000 || grant.link.stage >= 8 || grant.link.epoch == 0
+        || current.as_ref().is_some_and(|old| {
+            old.link.run == grant.link.run && (old.link.epoch, old.link.stage) > (grant.link.epoch, grant.link.stage)
+        }) {
+        return Err(StatusCode::CONFLICT);
+    }
+    *current = Some(LocalLease {
+        device, link: grant.link, wall_deadline: grant.expires,
+        monotonic_deadline: Instant::now() + Duration::from_millis(remaining),
+    });
+    Ok(Json(json!({"granted": true})))
+}
+
+fn coordinated_receipt(app: &Bridge, device: Uuid, floor: i64) -> anyhow::Result<Value> {
+    if let Some(record) = load(&app.data_dir, device)? {
+        if record.floor == floor && record.coordinated.is_some() {
+            return Ok(json!({"phase": record.phase, "link": record.coordinated}));
+        }
+        return Ok(Value::Null);
+    }
+    let file = dir(&app.data_dir).join(format!("{device}.last.json"));
+    let bytes = match fs::read(file) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Value::Null),
+        Err(error) => return Err(error.into()),
+    };
+    let receipt: Value = serde_json::from_slice(&bytes)?;
+    Ok(if receipt["floor"] == floor.to_string() && receipt.get("link").is_some() {
+        receipt
+    } else { Value::Null })
+}
+
+pub(super) async fn read_coordinated(
+    State(app): State<App>, Path((device, floor)): Path<(Uuid, i64)>,
+) -> Api<Value> {
+    if app.live.read().unwrap().selected_device() != Some(device) {
+        return Err(StatusCode::CONFLICT);
+    }
+    coordinated_receipt(&app, device, floor).map(Json).map_err(|_| StatusCode::CONFLICT)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct CoordinatedStart {
+    link: StageLink,
+    plan: living_kitchen::Saved,
+}
+
+pub(super) async fn start_coordinated(
+    State(app): State<App>, Path((device, floor)): Path<(Uuid, i64)>, Json(input): Json<CoordinatedStart>,
+) -> Api<Value> {
+    let gate = app.commands.clone().try_lock_owned().map_err(|_| StatusCode::CONFLICT)?;
+    let (robot, epoch) = robot_context(&app)?;
+    if !coordination_armed(&app.data_dir) || app.live.read().unwrap().selected_device() != Some(device)
+        || blocked(&app.data_dir, device)
+        || crate::drive::MotionRecord::blocked(&app.data_dir, device)
+        || crate::drive::NavigationRecord::blocked(&app.data_dir, device)
+        || check_lease(&app, device, Some(&input.link)).is_err()
+    {
+        return Err(StatusCode::CONFLICT);
+    }
+    let prior = coordinated_receipt(&app, device, floor).map_err(|_| StatusCode::CONFLICT)?;
+    if prior.get("link").cloned().and_then(|value| serde_json::from_value::<StageLink>(value).ok())
+        .is_some_and(|old| old.run == input.link.run && old.stage >= input.link.stage)
+    {
+        return Err(StatusCode::CONFLICT);
+    }
+    let plan = input.plan;
+    if plan.format != 2 || !plan.settings.valid() || !matches!(plan.calibration.mop_passes, 1 | 2)
+        || plan.sweep_passes.is_some_and(|n| !matches!(n, 1 | 2) || plan.mode != PlanMode::Mop)
+    {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let selected = *stages(plan.mode, plan.sweep_passes, plan.calibration.mop_passes, None)
+        .get(input.link.stage).ok_or(StatusCode::UNPROCESSABLE_ENTITY)?;
+    let stop = app.stop.subscribe();
+    tokio::spawn(async move {
+        let _gate = gate;
+        let Ok(Ok(Ok(mut record))) = interruptible_read(
+            &stop, tokio::time::timeout(Duration::from_secs(35), prepare_record(&robot, floor, &plan))
+        ).await else { return; };
+        if app.live.read().unwrap().epoch != epoch || check_lease(&app, device, Some(&input.link)).is_err() { return; }
+        record.progress = Some(RunProgress { run_id: input.link.run, stages: vec![selected], intent: None, completed: Vec::new() });
+        record.coordinated = Some(input.link);
+        if persist(&app, device, &record).is_err() { return; }
+        if run(&app, device, &robot, &mut record, plan, &stop).await.is_ok()
+            && restore(&app, device, &robot, &mut record, "completed", &stop).await.is_ok() { return; }
+        let _ = phase(&app, device, &mut record, "recovery");
+    });
+    Ok(Json(json!({"accepted": true})))
+}
+
+pub(super) async fn verify_coordinated(
+    State(app): State<App>, Path((device, run, proof)): Path<(Uuid, Uuid, String)>,
+) -> Api<Value> {
+    if proof.len() != 64 || !proof.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || app.live.read().unwrap().selected_device() != Some(device)
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let (robot, epoch) = robot_context(&app)?;
+    let events = crate::history_api::completion_proofs(&robot, run, |_| true)
+        .await.map_err(|_| StatusCode::BAD_GATEWAY)?;
+    if app.live.read().unwrap().epoch != epoch { return Err(StatusCode::CONFLICT); }
+    Ok(Json(json!({"verified": events.contains(&proof)})))
+}
+
+pub(super) async fn coordinated_identity(
+    State(app): State<App>, Path((device, run)): Path<(Uuid, Uuid)>,
+) -> Api<Value> {
+    if app.live.read().unwrap().selected_device() != Some(device) {
+        return Err(StatusCode::CONFLICT);
+    }
+    let (robot, _) = robot_context(&app)?;
+    Ok(Json(json!({"deviceProof": crate::history_api::device_proof(&robot, run)})))
+}
+
+pub(super) async fn stop_coordinated(
+    State(app): State<App>, Path((device, floor, run_id, stage)): Path<(Uuid, i64, Uuid, usize)>,
+) -> Api<Value> {
+    if app.live.read().unwrap().selected_device() != Some(device) {
+        return Err(StatusCode::CONFLICT);
+    }
+    *app.dreame_run_lease.lock().unwrap() = None;
+    let last = coordinated_receipt(&app, device, floor).map_err(|_| StatusCode::CONFLICT)?;
+    if last["link"]["run"] != run_id.to_string() || last["link"]["stage"].as_u64() != Some(stage as u64) {
+        return Err(StatusCode::CONFLICT);
+    }
+    if matches!(last["phase"].as_str(), Some("completed" | "cancelled")) {
+        return Ok(Json(json!({"resolved": true})));
+    }
+    if !coordination_armed(&app.data_dir) { return Err(StatusCode::CONFLICT); }
+    let _ = crate::command_api::execute(&app, crate::command_api::CommandRequest {
+        id: Uuid::new_v5(&run_id, format!("homehub-coordinated-stop-{stage}").as_bytes()), device_id: device,
+        issued_at: timestamp(), interrupt: true, command: commands::Request::Stop,
+    }).await?;
+    let _gate = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+    let (robot, _) = robot_context(&app)?;
+    let Some(mut record) = load(&app.data_dir, device).map_err(|_| StatusCode::CONFLICT)?
+        else { return Err(StatusCode::CONFLICT); };
+    if record.floor != floor || record.coordinated.as_ref().is_none_or(|link| link.run != run_id || link.stage != stage) {
+        return Err(StatusCode::CONFLICT);
+    }
+    let stop = app.stop.subscribe();
+    restore(&app, device, &robot, &mut record, "cancelled", &stop).await
+        .map_err(|_| StatusCode::CONFLICT)?;
+    Ok(Json(json!({"resolved": true})))
+}
+
 // Called under the same command gate as the verified Stop. The cancelled
 // worker has already exited, so it cannot dispatch another cleaning stage.
 // Do not accelerate old records or unverified map/profile writes.
 pub(crate) fn expedite_verified_stop(app: &Bridge, device: Uuid) -> anyhow::Result<bool> {
     let Some(mut record) = load(&app.data_dir, device)? else { return Ok(false); };
+    if record.coordinated.is_some() { return Ok(false); }
     if record.phase != "recovery" || !record.writes_settled { return Ok(false); }
     record.phase = "restoring".into();
     record.updated = timestamp();
@@ -637,10 +910,42 @@ pub(crate) fn expedite_verified_stop(app: &Bridge, device: Uuid) -> anyhow::Resu
 mod tests {
     use super::*;
 
+    #[test]
+    fn coordinated_stage_requires_the_observed_room_selection() {
+        assert!(same_rooms(&[vec![6, 100], vec![1]], &[1, 6]));
+        assert!(!same_rooms(&[vec![1]], &[1, 6]));
+        assert!(!same_rooms(&[vec![1], vec![6], vec![7]], &[1, 6]));
+        assert!(!same_rooms(&[vec![1], vec![]], &[1, 6]));
+    }
+
+    #[test]
+    fn coordinated_dispatch_requires_its_device_stage_and_both_lease_clocks() {
+        let app = Bridge::new("127.0.0.1:38731".into(), PathBuf::new(), std::env::temp_dir());
+        let device = Uuid::new_v4();
+        let link = StageLink { run: Uuid::new_v4(), epoch: 2, stage: 1, permit: Uuid::new_v4() };
+        assert!(check_lease(&app, device, Some(&link)).is_err());
+        *app.dreame_run_lease.lock().unwrap() = Some(LocalLease {
+            device, link: link.clone(), wall_deadline: timestamp() + 6000,
+            monotonic_deadline: Instant::now() + Duration::from_secs(6),
+        });
+        assert!(check_lease(&app, device, Some(&link)).is_ok());
+        assert!(check_lease(&app, Uuid::new_v4(), Some(&link)).is_err());
+        assert!(check_lease(&app, device, Some(&StageLink { stage: 0, ..link.clone() })).is_err());
+        app.dreame_run_lease.lock().unwrap().as_mut().unwrap().wall_deadline = 0;
+        assert!(check_lease(&app, device, Some(&link)).is_err());
+        {
+            let mut guard = app.dreame_run_lease.lock().unwrap();
+            let lease = guard.as_mut().unwrap();
+            lease.wall_deadline = timestamp() + 6000;
+            lease.monotonic_deadline = Instant::now();
+        }
+        assert!(check_lease(&app, device, Some(&link)).is_err());
+    }
+
     fn recovery_fixture() -> Recovery {
         Recovery { floor: 7, plan: Uuid::nil(), topology: "test".into(), original: json!({"rect":[],"line":[],"mop":[]}),
             added: Some([0,0,100,100]), phase: "recovery".into(), updated: 100_000,
-            restore_customized: false, writes_settled: true, retry_at: None, progress: None }
+            restore_customized: false, writes_settled: true, retry_at: None, progress: None, coordinated: None, history_evidence: None }
     }
 
     #[test]

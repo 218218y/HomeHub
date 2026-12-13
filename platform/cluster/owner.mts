@@ -46,6 +46,7 @@ export async function manageOwner(args: string[], input: unknown) {
     ['dreame-writer', 9], ['dreame-pass-writer', 9], ['dreame-replica-writer', 9],
     ['dreame-lan-node', 8],
     ['dreame-cloud-pilot-node', 7],
+    ['dreame-history-node', 8],
     ['lighting-review-queue', 5], ['lighting-review', 7], ['lighting-bind', 8], ['lighting-unbind', 7],
   ]);
   const count = counts.get(action ?? '');
@@ -54,6 +55,7 @@ export async function manageOwner(args: string[], input: unknown) {
   const dreameWriter = action === 'dreame-writer' || action === 'dreame-pass-writer' || action === 'dreame-replica-writer';
   const dreameLan = action === 'dreame-lan-node';
   const cloudPilot = action === 'dreame-cloud-pilot-node';
+  const dreameHistory = action === 'dreame-history-node';
   const editingOrder = action === 'lighting-order';
   const requestedOrder = args.slice(5);
   const order = requestedOrder.length === 0 ? null :
@@ -70,6 +72,7 @@ export async function manageOwner(args: string[], input: unknown) {
       (dreameWriter && (!isUuid(revision) || (permission !== 'allow' && permission !== 'revoke'))) ||
       (dreameLan && (!isUuid(target) || !isUuid(proof) || (revision !== 'allow' && revision !== 'revoke'))) ||
       (cloudPilot && (!isUuid(target) || (proof !== 'allow' && proof !== 'revoke'))) ||
+      (dreameHistory && (!isUuid(target) || !isUuid(proof) || !revision || !['controller', 'executor', 'revoke'].includes(revision))) ||
       (action === 'lighting-bind' && !Number.isSafeInteger(revisionNumber)) ||
       (action === 'lighting-review' && (!isUuid(target) || (proof !== 'on' && proof !== 'off')))) {
     throw new Error('Invalid cluster-owner command or arguments. See the installed cluster pilot guide.');
@@ -81,7 +84,7 @@ export async function manageOwner(args: string[], input: unknown) {
   }
 
   const scope = action === 'dreame-view' || dreameWriter ? dreameScope(address, home, target, proof) : null;
-  const origin = dreame || dreameWriter || cloudPilot ? dreameOrigin(address) : projectOrigin(address);
+  const origin = dreame || dreameWriter || cloudPilot || dreameHistory ? dreameOrigin(address) : projectOrigin(address);
   if (cloudPilot && origin !== productionDreamePilotOrigin) throw new Error('The cloud pilot requires HomeHub Production');
   const publishableKey = clientKey(key);
   const seed = action === 'import' && target && proof ? await reviewedInitialImport(target, proof, { origin, home }) : null;
@@ -129,6 +132,10 @@ export async function manageOwner(args: string[], input: unknown) {
       const nodes = isUuid(revision) ? [target, revision] : [target];
       for (const node of nodes) await api.dreameLanBind(productionDreamePilotDevice, node, allow);
       return { simulation: true, nodes, allowed: allow };
+    }
+    if (dreameHistory && isUuid(target) && isUuid(proof) && revision) {
+      await api.dreameHistoryBind(target, proof, revision);
+      return { device: target, node: proof, capability: revision };
     }
     if (action === 'lighting-review-queue') return await api.lightingPowerReviewQueue();
     if (action === 'lighting-review' && isUuid(target)) {
