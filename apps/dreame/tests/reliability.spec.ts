@@ -33,6 +33,7 @@ test('exclusion sequence saves a marking without a permanent edit and starts wit
   } }));
   await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
   const posted: string[] = [];
+  const previewed: LivingKitchenCalibration[] = [];
   const motion: unknown[] = [];
   const starts: unknown[] = [];
   let saved: SavedLivingKitchen[] = [];
@@ -49,7 +50,10 @@ test('exclusion sequence saves a marking without a permanent edit and starts wit
     const [x0, y0, x1, y1] = calibration.tableExclusion;
     expect(x1).toBeGreaterThan(x0); expect(y1).toBeGreaterThan(y0);
     const stage = { path: 'M110 72h25v25h-25Z', minimumZones: 61, zones: null, allRooms: true };
+    if (action === 'preview') previewed.push(calibration);
     if (action === 'save') {
+      expect(previewed).toHaveLength(2);
+      expect(calibration).toEqual(previewed[1]);
       expect(previous).toBe(null); expect(name).toBe('Rooms minus table'); expect(mode).toBe('mop'); expect(sweepPasses).toBe(1);
       expect(settings).toEqual({suction:'strong',route:'slow',wetness:24});
       saved = [{ id: 'saved-plan', format: 2, name, mode, sweepPasses, settings, baseSignature: 'sig', strategy: null, calibration }];
@@ -126,15 +130,19 @@ test('exclusion sequence saves a marking without a permanent edit and starts wit
   expect(after.x).toBeGreaterThan(before.x);
   await preview.click();
   await expect(dialog).toContainText('Native room cleaning with a temporary exclusion');
+  expect(posted).toEqual(['preview']);
   await dialog.getByLabel('I checked the rooms, exclusion and clearance.').check();
   await excluded.press('ArrowRight');
   await expect(dialog.getByRole('button', { name: 'Save shortcut', exact: true })).toHaveCount(0);
   await preview.click();
   await expect(dialog.getByLabel('I checked the rooms, exclusion and clearance.')).not.toBeChecked();
+  expect(posted).toEqual(['preview','preview']);
+  expect(previewed[1].tableExclusion).not.toEqual(previewed[0].tableExclusion);
   await dialog.getByLabel('I checked the rooms, exclusion and clearance.').check();
   await dialog.getByRole('button', { name: 'Save shortcut', exact: true }).click();
   await expect(dialog).not.toBeVisible();
-  expect(motion).toEqual([]); expect(posted).toEqual(['preview', 'preview', 'save']);
+  const expectedPosts = ['preview', 'preview', 'save'];
+  expect(motion).toEqual([]); expect(posted).toEqual(expectedPosts);
   await page.reload();
   const tile = page.locator('.plan-shortcut-tile').filter({hasText:'Rooms minus table'});
   await expect(tile).not.toBeVisible();
@@ -161,7 +169,7 @@ test('exclusion sequence saves a marking without a permanent edit and starts wit
   await expect(routes.getByRole('button', {name:'Intensive & slow', exact:true})).toHaveAttribute('aria-pressed','true');
   await suction.getByRole('button', {name:'Quiet', exact:true}).click();
   await routes.getByRole('button', {name:'Quick', exact:true}).click();
-  expect(starts).toEqual([]); expect(motion).toEqual([]); expect(posted).toEqual(['preview','save']);
+  expect(starts).toEqual([]); expect(motion).toEqual([]); expect(posted).toEqual(expectedPosts);
   await tile.getByRole('button', {name:'Add temporary no-go'}).click();
   await expect(tile).toContainText('Temporary exclusion active');
   await expect(page.locator('.plan-run-status')).toContainText('Regular cleaning can use it');
@@ -184,6 +192,7 @@ test('exclusion sequence saves a marking without a permanent edit and starts wit
   await expect(suction.getByRole('button', {name:'Turbo', exact:true})).toHaveAttribute('aria-pressed','true');
   await expect(routes.getByRole('button', {name:'Intensive & slow', exact:true})).toHaveAttribute('aria-pressed','true');
   expect(saved[0].settings).toEqual({suction:'strong',route:'slow',wetness:24});
+  expect(posted).toEqual(expectedPosts);
   expect(motion).toEqual([]);
 });
 

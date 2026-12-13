@@ -202,19 +202,51 @@ test('selected cleaning areas can be moved, resized and deleted on the map', asy
   expect(moved.width).toBeCloseTo(start.width,1); expect(moved.height).toBeCloseTo(start.height,1);
   await expect(canvas.locator('[data-resize-edge]')).toHaveCount(4);
   await page.getByRole('button', {name:'סיבוב ימינה'}).click();
-  const beforeKey = (await first.boundingBox())!;
-  await first.focus(); await first.press('ArrowLeft');
-  const afterKey = (await first.boundingBox())!;
+  await expect(page.locator('.orientation b')).toHaveText('90°');
+  // The overlay polygon is already in SVG screen coordinates. Unlike a
+  // Playwright viewport bounding box, getBBox is independent of page scroll
+  // when focus moves from the toolbar to the keyboard-accessible SVG control.
+  const screenRect = () => first.locator('polygon').evaluate(node => {
+    const {x, y, width, height} = (node as SVGPolygonElement).getBBox();
+    return {x, y, width, height};
+  });
+  const worldRect = () => zones.first().evaluate(node =>
+    ['x','y','width','height'].map(key => Number(node.getAttribute(key))));
+  // Geometry from pointer drawing may have fractional world coordinates.
+  // Keep the assertion precise without depending on floating-point subtraction.
+  const expectWorldRect = async (expected: number[]) => {
+    await expect.poll(async () => Math.max(...(await worldRect()).map((value, i) =>
+      Math.abs(value - expected[i])))).toBeLessThan(1e-6);
+  };
+  const grid = demoMaps.main.gridSize!;
+  await first.focus();
+  await expect(first).toBeFocused();
+  const beforeKey = await screenRect();
+  const [x, y, width, height] = await worldRect();
+  await page.keyboard.press('ArrowLeft');
+  // At 90 degrees screen-left is negative world Y; exactly one grid step.
+  await expectWorldRect([x, y-grid, width, height]);
+  const afterKey = await screenRect();
   expect(afterKey.x).toBeLessThan(beforeKey.x);
   expect(afterKey.y).toBeCloseTo(beforeKey.y,1);
+  expect(afterKey.width).toBeCloseTo(beforeKey.width,1);
+  expect(afterKey.height).toBeCloseTo(beforeKey.height,1);
   const handle = canvas.getByRole('button', {name:'שינוי הקצה הימני',exact:true});
-  await handle.press('ArrowRight');
-  const expanded = (await first.boundingBox())!;
+  await handle.focus();
+  await expect(handle).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  // Resizing rounds the moved edge to the nearest whole world unit.
+  const rightEdge = Math.round(y + height);
+  await expectWorldRect([x, y-grid, width, rightEdge-(y-grid)]);
+  const expanded = await screenRect();
   expect(expanded.width).toBeGreaterThan(afterKey.width);
+  expect(expanded.x).toBeCloseTo(afterKey.x,1);
+  expect(expanded.y).toBeCloseTo(afterKey.y,1);
+  expect(expanded.height).toBeCloseTo(afterKey.height,1);
   const handleBox = (await handle.boundingBox())!;
   await page.mouse.move(handleBox.x+handleBox.width/2,handleBox.y+handleBox.height/2);
   await page.mouse.down(); await page.mouse.move(handleBox.x+handleBox.width/2-8,handleBox.y+handleBox.height/2,{steps:4}); await page.mouse.up();
-  expect((await first.boundingBox())!.width).toBeLessThan(expanded.width);
+  expect((await screenRect()).width).toBeLessThan(expanded.width);
   expect(await zones.nth(1).evaluate(node => ['x','y','width','height'].map(key => node.getAttribute(key)))).toEqual(secondBefore);
   await canvas.locator('[data-area-delete="zone-0"]').click();
   await expect(zones).toHaveCount(1);
