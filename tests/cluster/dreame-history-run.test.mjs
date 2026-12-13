@@ -352,3 +352,23 @@ test('a lost prepare response survives controller restart without submitting a s
   assert.equal(resumed.status().run.id, id);
   assert.equal(fixture.prepares.length, 1);
 });
+
+test('an operator can queue a run while a background read is in progress', async t => {
+  const fixture = await scenario(t);
+  const a = await fixture.makeNode('controller');
+  const b = await fixture.makeNode('executor');
+  const { promise, resolve } = Promise.withResolvers();
+  const read = a.context.api.dreameHistoryRun;
+  t.mock.method(a.context.api, 'dreameHistoryRun', async (device, input) => {
+    if (input.operation === 'read') await promise;
+    return read(device, input);
+  });
+  const polling = a.tick();
+  const id = randomUUID();
+  const started = a.worker.command(a.context, 'start', plan.id, b.node, id);
+  assert.equal(fixture.prepares.length, 0);
+  resolve();
+  await polling;
+  assert.equal((await started).run.id, id);
+  assert.equal(fixture.prepares.length, 1);
+});

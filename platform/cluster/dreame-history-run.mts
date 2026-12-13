@@ -155,6 +155,7 @@ export class DreameHistoryWorker {
   #last: string | null = null;
   #reviewed: string | null = null;
   #work: Promise<unknown> | null = null;
+  #operator: Promise<unknown> | null = null;
   #closed = false;
   #state = 'disabled';
   #file: string;
@@ -193,7 +194,7 @@ export class DreameHistoryWorker {
   async command(context: Context | null, action?: string, arg?: string, executor?: string, request?: string) {
     if (action === 'status' && arg === undefined && executor === undefined) return this.status();
     if (!context) throw new Error('An approved Dreame connection and replica binding are required');
-    return this.#serial(async () => {
+    return this.#operatorCommand(async () => {
       if (action === 'enable' && (arg === 'controller' || arg === 'executor') && executor === undefined) {
         await this.#changeRole(context, arg);
       } else if (action === 'disable' && arg === undefined && executor === undefined) {
@@ -209,6 +210,15 @@ export class DreameHistoryWorker {
       } else throw new Error('Use status, enable controller|executor, disable, start SHORTCUT_UUID EXECUTOR_NODE_UUID [REQUEST_UUID], or cancel RUN_UUID');
       return this.status();
     });
+  }
+
+  async #operatorCommand<T>(task: () => Promise<T>): Promise<T> {
+    if (this.#closed || this.#operator) throw new Error('Dreame history worker is busy');
+    const command = this.#operator = (async () => {
+      await this.#work?.catch(() => {});
+      return this.#serial(task);
+    })();
+    try { return await command; } finally { this.#operator = null; }
   }
 
   async #changeRole(context: Context, target: Role | null) {
@@ -282,7 +292,7 @@ export class DreameHistoryWorker {
   tick(context: Context | null) {
     if ((!this.#role && !this.#roleChange) || this.#closed) return;
     if (this.#roleChange) {
-      if (!context || this.#work) return;
+      if (!context || this.#work || this.#operator) return;
       const target = this.#roleChange.target;
       return this.#serial(() => this.#changeRole(context, target)).catch(() => { this.#state = 'roleChangePending'; });
     }
@@ -291,7 +301,7 @@ export class DreameHistoryWorker {
       this.#heartbeat = this.#pulse(context).catch(() => { this.#health = null; })
         .finally(() => { this.#heartbeat = null; });
     }
-    if (this.#work) return this.#heartbeat;
+    if (this.#work || this.#operator) return this.#heartbeat;
     return this.#serial(async () => {
       try {
         if (this.#pending) await this.#submit(context);
@@ -530,7 +540,7 @@ export class DreameHistoryWorker {
     try { return await work; } finally { this.#work = null; }
   }
 
-  async close() { this.#closed = true; await Promise.allSettled([this.#work, this.#heartbeat]); }
+  async close() { this.#closed = true; await Promise.allSettled([this.#work, this.#heartbeat, this.#operator]); }
 }
 
 type Pending = { id: string; shortcut: string; executor: string; scope: DreameScope; total: number; checkpoint: Envelope };
