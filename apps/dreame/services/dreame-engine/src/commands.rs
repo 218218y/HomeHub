@@ -25,6 +25,21 @@ pub(crate) async fn sequence_status(robot: &Robot) -> anyhow::Result<(bool, Opti
     let s = fresh(robot, status::ACTIVITY).await?;
     Ok((status::free_for_work(&s), status::cleaning_scope(&s)))
 }
+
+pub(crate) struct SequenceObservation {
+    pub idle: bool,
+    pub scope: Option<&'static str>,
+    pub phase: &'static str,
+    pub dust: Option<dreame_model::enums::AutoEmptyStatus>,
+}
+
+pub(crate) async fn sequence_observation(robot: &Robot, observe_dust: bool) -> anyhow::Result<SequenceObservation> {
+    let mut properties = ACTIVITY.to_vec();
+    if observe_dust { properties.push(AUTO_EMPTY_STATUS); }
+    let s = fresh(robot, &properties).await?;
+    Ok(SequenceObservation { idle: free_for_work(&s), scope: status::cleaning_scope(&s), phase: status::phase(&s),
+        dust: s.station.auto_empty.and_then(|value| value.known()) })
+}
 // A fresh idle observation is also valid away from the charging dock.
 pub(crate) async fn idle_observation(robot: &Robot) -> anyhow::Result<Status> {
     let status = fresh(robot, ACTIVITY).await?;
