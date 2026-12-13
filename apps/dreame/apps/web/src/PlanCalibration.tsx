@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { MapPinOff, Play, Plus, PencilLine, Trash2, Wind, Droplets, ShieldCheck, ShieldOff } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { MapPinOff, ChevronDown, ListChecks, Play, Plus, PencilLine, Trash2, Wind, Droplets, ShieldCheck, ShieldOff } from 'lucide-react';
 import type { Bounds, ExclusionMode, ExclusionSettings, Level, Route, Water, LivingKitchenPreview, MapData, SavedLivingKitchen, Snapshot } from '../../../packages/api-contracts';
 import { decodeExclusionRun, decodeLivingKitchenPreview, decodeSavedLivingKitchen } from '../../../packages/api-contracts/decode';
 import type { TextKey } from '../../../packages/i18n';
@@ -20,6 +20,8 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
   const base = `/devices/${encodeURIComponent(device)}/maps/${encodeURIComponent(map.id)}`;
   const endpoint = `${base}/exclusion-plans`;
   const runEndpoint = `${base}/exclusion-run`;
+  const [expanded, setExpanded] = useState(false);
+  const shortcutPanel = useId();
   const [saved, setSaved] = useState<SavedLivingKitchen[]>();
   const [editing, setEditing] = useState<string>();
   const [name, setName] = useState('');
@@ -48,6 +50,8 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
   const compatible = runState?.restriction !== undefined;
   const unavailable = busy || !compatible || active || !mapReady || saved === undefined;
   const locked = unavailable || held;
+  const resizeLimits: Bounds | undefined = bounds && Number.isInteger(Number(margin)) && Number(margin) >= 0
+    ? [map.bounds[0] + Number(margin), map.bounds[1] + Number(margin), map.bounds[2] - Number(margin), map.bounds[3] - Number(margin)] : undefined;
   const hasSweep = operation !== 'mop';
   const hasMop = operation !== 'sweep';
   const owner = (entry: SavedLivingKitchen) => runState?.plan === entry.id && runState?.floor === map.id;
@@ -100,7 +104,7 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
       setRooms([]); setBounds(undefined); setMargin('0');
       if (entry) setNotice('planMapChanged');
     }
-    setOpen(true);
+    setExpanded(true); setOpen(true);
   }
   function toggleRoom(id: number) {
     if (locked || drawing || mapChanged) return;
@@ -150,8 +154,13 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
   const waterLevels = Array.from(new Set([...(snapshot.waterLevels ?? []), ...(settings.water ? [settings.water] : [])]));
   const patchSettings = (patch: Partial<ExclusionSettings>) => { setSettings(old => ({ ...old, ...patch })); resetReview(); };
   return <section className="control-group plan-card" aria-label={t('planTitle')}>
-    <div className="plan-card-heading"><MapPinOff size={19} aria-hidden="true"/><h3>{t('planTitle')}</h3><button className="icon-button" type="button" disabled={locked} aria-label={t('planNew')} onClick={() => choose()}><Plus size={19}/></button></div>
-    {runPhase && runPhase !== 'idle' && <p className="plan-run-status" role="status">{t(runLabels[runPhase])}</p>}
+    <button type="button" className="plan-disclosure" aria-expanded={expanded} aria-controls={shortcutPanel} onClick={() => setExpanded(value => !value)}>
+      <ListChecks size={21} aria-hidden="true"/><span>{t('planShortcuts')}</span>{saved !== undefined && <b className="plan-count" aria-hidden="true">{saved.length}</b>}
+      {held && <MapPinOff className="plan-held-indicator" size={17} aria-hidden="true" />}
+      <ChevronDown className="plan-chevron" size={19} aria-hidden="true"/>
+    </button>
+    <div className="plan-disclosure-content" id={shortcutPanel} hidden={!expanded}>
+    {runPhase && runPhase !== 'idle' && <p className="plan-run-status" role="status">{t(held && runState?.restriction !== 'active' ? 'planHeldUnverified' : runLabels[runPhase])}</p>}
     {runPhase && active && <button type="button" className="secondary-button" disabled={!canStop} onClick={() => void cancel()}>{t('cancelWork')}</button>}
     {!runPhase && <p className="info-copy">{t('planRunUnavailable')}</p>}
     {runPhase && !compatible && <p role="alert" className="dialog-error">{t('planBridgeUpdate')}</p>}
@@ -180,10 +189,13 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
         {!current && <small>{t('planReview')}</small>}
       </article>;
     })}</div> : <p className="info-copy">{t('planSequence')}</p>}
-    <button type="button" className="secondary-button" disabled={locked} onClick={() => choose()}><Plus size={15}/>{t('planConfigure')}</button>
+    <button type="button" className="secondary-button" disabled={locked} onClick={() => choose()}><Plus size={15}/>{t('planNew')}</button>
     {!mapReady && <p className="info-copy">{t('planActiveMap')}</p>}
     {!open && problem && <p role="alert" className="dialog-error">{t(problem)}</p>}
     {!open && notice && <p role="status">{t(notice)}</p>}
+    </div>
+    {!expanded && (held || (active && runPhase) || problem) && <div className="plan-compact-status" role={problem ? 'alert' : 'status'}>{t(problem ?? (held ? (runState?.restriction === 'active' ? 'planRestrictionOn' : 'planHeldUnverified') : runLabels[runPhase!]))}</div>}
+    {!expanded && runPhase && active && <button type="button" className="secondary-button" disabled={!canStop} onClick={() => void cancel()}>{t('cancelWork')}</button>}
     {open && <Modal title={t('planTitle')} closeLabel={t('close')} close={() => setOpen(false)} className="plan-calibration">
       <p className="info-copy">{t('planSequence')}</p>
       {mapChanged && <div role="alert"><p>{t('planMapChanged')}</p><button className="secondary-button" type="button" onClick={() => choose(saved?.find(entry => entry.id === editing))}>{t('planCheckAgain')}</button></div>}
@@ -211,9 +223,10 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
           {bounds && <button type="button" className="secondary-button" disabled={locked} onClick={() => {setBounds(undefined); setDrawing(false); resetReview();}}>{t('planClear')}</button>}
           <button type="submit" className="primary-button" disabled={!draft || locked || drawing}>{t('planPreview')}</button></div>
         {drawing && <p role="status">{t('planDrawHint')}</p>}
+        {!drawing && bounds && <p className="plan-resize-hint">{t('planResizeHint')}</p>}
         <MapView map={map} deviceId={`plan-${device}`} demo={false} scope={drawing ? 'zone' : 'rooms'} scopeLocked={locked || mapChanged} rooms={rooms} toggleRoom={toggleRoom} maps={[]} mapId={map.id} setMapId={() => undefined}
           canEdit={false} canSave={false} saveEdit={async () => undefined} t={t}
-          planArea={{exclusion: preview?.exclusion ?? bounds, path: preview?.[mode].path, onMark: !locked && drawing && !mapChanged ? area => {setBounds(area); setDrawing(false); resetReview();} : undefined}}/>
+          planArea={{exclusion: preview?.exclusion ?? bounds, resize: !locked && !drawing && !mapChanged && bounds && resizeLimits ? { bounds, limits: resizeLimits, onChange: area => {setBounds(area); resetReview();} } : undefined, path: preview?.[mode].path, onMark: !locked && drawing && !mapChanged ? area => {setBounds(area); setDrawing(false); resetReview();} : undefined}}/>
         {preview && <><p>{t('planPreviewLegend')}</p><p className="plan-report" data-ready={validPreview}>{t(validPreview ? 'planTemporaryReady' : 'planEmptyRoom')}</p>
           <label className="plan-confirm"><input type="checkbox" checked={reviewed} disabled={locked} onChange={e => setReviewed(e.target.checked)}/>{t('planConfirm')}</label>
           <button type="button" className="primary-button" disabled={locked || !reviewed || !validPreview || !draft || !name.trim()} onClick={() => void submit('save')}>{t('planSave')}</button></>}

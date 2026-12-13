@@ -10,6 +10,8 @@ import type { TextKey } from '../../../packages/i18n';
 import { mapTransform, normalize, orderedBounds } from '../../../packages/map-renderer/transform';
 import { demoRoomKeys } from './demo';
 import { Modal } from './Modal';
+import { edgeCenter, resizeEdges, resizeExclusion } from './exclusionResize';
+import type { ResizeEdge } from './exclusionResize';
 import { mapPreferencePath, read, saveMapPreference } from './api';
 
 export type DriveTarget = { selecting: boolean; point?: Point; onPick: (point?: Point) => void };
@@ -19,7 +21,7 @@ type Props = {
   map?: MapData; live?: MapLive; dockedOnMap?: boolean; deviceId: string; demo: boolean; scope: Scope; cleaningJob?: boolean; scopeLocked?: boolean; activeZones?: Bounds[];
   rooms: number[]; zones?: Bounds[]; toggleRoom: (id: number) => void;
   addZone?: (bounds: Bounds) => void; removeZone?: (index: number) => void; clearZones?: () => void;
-  planArea?: { exclusion?: Bounds; path?: string; onMark?: (bounds: Bounds) => void };
+  planArea?: { exclusion?: Bounds; path?: string; onMark?: (bounds: Bounds) => void; resize?: { bounds: Bounds; limits: Bounds; onChange: (bounds: Bounds) => void } };
   maps: { id: string; name: string }[]; mapId: string; setMapId: (id: string) => void;
   connection?: TextKey; metrics?: ReactNode; headerAction?: ReactNode; connect?: ReactNode; warning?: ReactNode; updated?: string; readOnly?: boolean; drivePreview?: boolean; driveAction?: ReactNode;
   driveTarget?: DriveTarget;
@@ -139,6 +141,9 @@ export function MapView(props: Props) {
   const viewPending = viewPath !== undefined && viewPath !== loadedView && view.changedAt === undefined;
   const { zoom, rotation, offset } = view;
   const [draft, setDraft] = useState<Bounds>();
+  const [resizeDraft, setResizeDraft] = useState<Bounds>();
+  const resize = !props.scopeLocked && !props.readOnly && !props.mapState ? props.planArea?.resize : undefined;
+  const canResize = Boolean(resize);
   const [markAnchor, setMarkAnchor] = useState<Point>();
   const selectExclusion = Boolean(props.planArea?.onMark) && !props.scopeLocked && !props.readOnly && !props.mapState;
   const [editTool, setEditTool] = useState<CanvasEdit['kind']>();
@@ -152,7 +157,7 @@ export function MapView(props: Props) {
   const [editMark, setEditMark] = useState<Bounds>();
   const [confirm, setConfirm] = useState<CanvasEdit>();
   const [saving, setSaving] = useState(false);
-  const drag = useRef<{ start: Point; world: Point; offset: Point; room?: number; id: number }>(null);
+  const drag = useRef<{ start: Point; world: Point; offset: Point; room?: number; id: number; resize?: { edge: ResizeEdge; original: Bounds; limits: Bounds; startWorld: Point } }>(null);
   const touches = useRef(new Map<number, Point>());
   const pinch = useRef<{ center: Point; span: number; initial: View; latest: View }>(null);
   const viewChanges = useRef(0);
@@ -267,8 +272,8 @@ export function MapView(props: Props) {
     return () => observer.disconnect();
   }, []);
   useLayoutEffect(() => {
-    drag.current = null; touches.current.clear(); pinch.current = null; setDraft(undefined); setMarkAnchor(undefined);
-  }, [mapKey, map?.revision, scope, props.scopeLocked, props.mapState, selectExclusion]);
+    drag.current = null; touches.current.clear(); pinch.current = null; setDraft(undefined); setResizeDraft(undefined); setMarkAnchor(undefined);
+  }, [mapKey, map?.revision, scope, props.scopeLocked, props.mapState, selectExclusion, canResize]);
   useEffect(() => {
     setEditTool(undefined); setConfirm(undefined); setEditMark(undefined);
     setEditRoom(0); setOtherRoom(0); setEditName('');
@@ -331,6 +336,7 @@ export function MapView(props: Props) {
     if (!svg) return;
     const handleWheel = (event: WheelEvent) => {
       event.preventDefault();
+      if (drag.current?.resize) return;
       const rect = svg.getBoundingClientRect();
       zoomAt(zoom * Math.exp(-event.deltaY * (event.deltaMode === 1 ? .035 : event.deltaMode === 2 ? .35 : .0015)),
         [event.clientX - rect.left, event.clientY - rect.top]);
@@ -379,7 +385,7 @@ export function MapView(props: Props) {
         const { center, span } = touchGeometry();
         pinch.current = { center, span, initial: view, latest: view };
         drag.current = null;
-        setDraft(undefined);
+        setDraft(undefined); setResizeDraft(undefined);
         event.currentTarget.setPointerCapture(event.pointerId);
         return;
       }
@@ -387,7 +393,11 @@ export function MapView(props: Props) {
     if (!event.isPrimary) return;
     const target = event.target as SVGElement;
     const room = Number(target.closest('[data-room-shape]')?.getAttribute('data-room-shape'));
-    drag.current = { start, world: bounded(inverse(start)), offset, room, id: event.pointerId };
+    const handle = target.closest('[data-resize-edge]')?.getAttribute('data-resize-edge');
+    const edge = handle == null ? undefined : resizeEdges.find(value => String(value) === handle);
+    drag.current = { start, world: bounded(inverse(start)), offset, room, id: event.pointerId,
+      resize: resize && edge !== undefined ? { edge, original: resize.bounds, limits: resize.limits, startWorld: inverse(start) } : undefined };
+    if (drag.current.resize) { event.preventDefault(); setResizeDraft(drag.current.resize.original); }
     event.currentTarget.setPointerCapture(event.pointerId);
   }
   function pointerMove(event: ReactPointer<SVGSVGElement>) {
@@ -404,7 +414,11 @@ export function MapView(props: Props) {
     const current = drag.current;
     if (current?.id !== event.pointerId) return;
     const next = cursor(event);
-    if (drawing) setDraft(selection(current.world, bounded(inverse(next))));
+    if (current.resize) {
+      const { edge, original, limits, startWorld } = current.resize;
+      const world = inverse(next);
+      setResizeDraft(resizeExclusion(original, edge, [world[0]-startWorld[0], world[1]-startWorld[1]], limits));
+    } else if (drawing) setDraft(selection(current.world, bounded(inverse(next))));
     else if (Math.hypot(next[0] - current.start[0], next[1] - current.start[1]) > (props.driveTarget?.selecting ? 5 : 3)) {
       updateView({ ...view, offset: panOffset(current.start, next, current.offset) }, false);
     }
@@ -413,8 +427,15 @@ export function MapView(props: Props) {
     if (finishTouch(event.pointerId)) return;
     const current = drag.current;
     if (current?.id !== event.pointerId) return;
-    drag.current = null; setDraft(undefined);
+    drag.current = null; setDraft(undefined); setResizeDraft(undefined);
     const next = cursor(event);
+    if (current.resize) {
+      const { edge, original, limits, startWorld } = current.resize;
+      const world = inverse(next);
+      const result = resizeExclusion(original, edge, [world[0]-startWorld[0], world[1]-startWorld[1]], limits);
+      if (resize && result.some((value,index) => value !== original[index])) resize.onChange(result);
+      return;
+    }
     const moved = Math.hypot(next[0] - current.start[0], next[1] - current.start[1]);
     if (selectExclusion && !editTool) {
       const point = bounded(inverse(next));
@@ -499,6 +520,7 @@ export function MapView(props: Props) {
   const dock = map?.dock;
   const robot = props.dockedOnMap && !props.readOnly && !props.drivePreview && dock
     ? dock : live?.robot ?? (props.drivePreview ? undefined : map?.savedRobot);
+  const resizingBounds = resizeDraft ?? resize?.bounds;
   const area = drawing ? draft ?? (editTool ? editMark : undefined) : undefined;
   const activeRooms = props.scopeLocked ? props.rooms : live?.activeRooms;
   const focused = !editTool && props.cleaningJob && activeRooms?.length ? activeRooms : undefined;
@@ -565,7 +587,8 @@ export function MapView(props: Props) {
           onClick={() => updateView({ ...view, rotation: 0 })}><span>↑</span><b>{angle}°</b></button>
         <svg ref={surface} className="map-canvas" role={selectRooms ? 'group' : 'img'} aria-label={t(heading)} direction="ltr"
           onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd}
-          onPointerCancel={event => { finishTouch(event.pointerId); drag.current = null; setDraft(undefined); }}>
+          onPointerCancel={event => { finishTouch(event.pointerId); drag.current = null; setDraft(undefined); setResizeDraft(undefined); }}
+          onLostPointerCapture={event => { if (drag.current?.id === event.pointerId) { drag.current = null; touches.current.delete(event.pointerId); setDraft(undefined); setResizeDraft(undefined); } }}>
           <g transform={transform.svg}>
             <BaseMap map={map} selected={selected} focused={focused} demo={demo}
               roomNames={roomNames} rooms={selectRooms ? props.rooms : undefined} toggleRoom={props.toggleRoom}/>
@@ -583,8 +606,8 @@ export function MapView(props: Props) {
             </g>}
             {!editTool && !typedPath && live?.path && <path d={live.path} className="clean-path" pointerEvents="none"/>}
             {selectExclusion && markAnchor && <circle cx={markAnchor[0]} cy={markAnchor[1]} r={map.gridSize ?? 50} fill="#ef4444" stroke="white" strokeWidth={12} pointerEvents="none"/>}
-            {props.planArea?.path && <path d={props.planArea.path} className="plan-coverage" pointerEvents="none"/>}
-            {props.planArea?.exclusion && <rect x={props.planArea.exclusion[0]} y={props.planArea.exclusion[1]}
+            {!resizeDraft && props.planArea?.path && <path d={props.planArea.path} className="plan-coverage" pointerEvents="none"/>}
+            {!resizeDraft && props.planArea?.exclusion && <rect x={props.planArea.exclusion[0]} y={props.planArea.exclusion[1]}
               width={props.planArea.exclusion[2] - props.planArea.exclusion[0]}
               height={props.planArea.exclusion[3] - props.planArea.exclusion[1]}
               className="zone-draft plan-exclusion" pointerEvents="none"/>}
@@ -625,6 +648,26 @@ export function MapView(props: Props) {
             </g>}
             {robot && <g transform={`translate(${place([robot.x, robot.y]).join(' ')}) rotate(${angle + 90 - robot.angle})`} className="robot-marker"><circle r="11"/><circle r="7"/><path d="M0 -8L-2.5 -4H2.5Z"/></g>}
           </g>
+          {resize && resizingBounds && <g className="plan-resize-overlay">
+            <polygon points={([[resizingBounds[0],resizingBounds[1]], [resizingBounds[2],resizingBounds[1]], [resizingBounds[2],resizingBounds[3]], [resizingBounds[0],resizingBounds[3]]] as Point[]).map(p => place(p).join(',')).join(' ')} className="plan-resize-outline" pointerEvents="none"/>
+            {resizeEdges.map(edge => {
+              const [x,y] = place(edgeCenter(resizingBounds, edge));
+              const [cx,cy] = place(edgeCenter(resizingBounds, ((edge+2)%4) as ResizeEdge));
+              const horizontal = Math.abs(x-cx) > Math.abs(y-cy);
+              const label = t(horizontal ? (x < cx ? 'planResizeLeft' : 'planResizeRight') : (y < cy ? 'planResizeTop' : 'planResizeBottom'));
+              return <g key={edge} data-resize-edge={edge} transform={`translate(${x} ${y})`} className="plan-resize-handle" style={{cursor:horizontal ? 'ew-resize' : 'ns-resize'}}
+                role="button" tabIndex={0} aria-label={label} onKeyDown={event => {
+                  const offsets: Record<string,Point> = { ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,-1], ArrowDown:[0,1] };
+                  const direction = offsets[event.key];
+                  if (!direction || (horizontal ? !direction[0] : !direction[1])) return;
+                  event.preventDefault(); event.stopPropagation();
+                  const step = (event.shiftKey ? 5 : 1) * Math.max(map.gridSize ?? 50, 1) * transform.scale;
+                  const a = inverse([x,y]); const b = inverse([x+direction[0]*step,y+direction[1]*step]);
+                  const next = resizeExclusion(resize.bounds, edge, [b[0]-a[0],b[1]-a[1]], resize.limits);
+                  if (next.some((value,index) => value !== resize.bounds[index])) resize.onChange(next);
+                }}><title>{label}</title><circle r="14" fill="transparent"/><rect x={horizontal ? -4 : -9} y={horizontal ? -9 : -4} width={horizontal ? 8 : 18} height={horizontal ? 18 : 8} rx="3"/></g>;
+            })}
+          </g>}
         </svg>
         <div className="map-tools" aria-label={t('floorControls')} dir="ltr">
           <div>{tool('zoomIn', Plus, () => zoomAt(zoom * 1.24, [size[0] / 2, size[1] / 2]))}

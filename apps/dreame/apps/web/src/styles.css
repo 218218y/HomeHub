@@ -749,3 +749,22 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 .plan-restriction-state[data-state="permanent"], .plan-restriction-state[data-state="unknown"] { border-inline-start:3px solid #bd8127; }
 .plan-manual-actions { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,128px),1fr)); gap:6px; }
 .plan-manual-actions button { justify-content:center; min-height:40px; font-size:.82rem; white-space:normal; }
+
+/* Shortcut disclosure stays compact while its live status remains visible. */
+.plan-disclosure { display:flex; align-items:center; gap:9px; width:100%; min-height:44px; padding:9px 11px; color:var(--text); background:var(--surface); border:1px solid var(--control-line); border-radius:10px; text-align:start; font-weight:700; cursor:pointer; }
+.plan-disclosure:hover, .plan-disclosure[aria-expanded=true] { border-color:#087c64; }
+.plan-disclosure > span { flex:1; min-width:0; }
+.plan-disclosure > svg { flex:none; }
+.plan-disclosure > svg:first-child { color:#087c64; }
+.plan-count { display:grid; place-items:center; min-width:24px; min-height:24px; border-radius:99px; background:var(--surface-raised); font-size:.8rem; }
+.plan-chevron { transition:transform .16s ease; }
+.plan-disclosure[aria-expanded=true] .plan-chevron { transform:rotate(180deg); }
+.plan-disclosure-content:not([hidden]) { display:grid; gap:8px; }
+.plan-disclosure-content[hidden] { display:none; }
+.plan-held-indicator { color:#087c64; }
+.plan-compact-status { color:var(--muted); font-size:.8rem; }
+.plan-resize-hint { font-size:.85rem; color:var(--muted); margin:0; }
+.plan-resize-outline { fill:#d82038; fill-opacity:.15; stroke:#d82038; stroke-width:2; stroke-dasharray:5 3; }
+.plan-resize-handle rect { fill:#d82038; stroke:white; stroke-width:1.5; }
+.plan-resize-handle:hover rect, .plan-resize-handle:focus-visible rect { fill:#991b1b; stroke-width:2.5; }
+@media(prefers-reduced-motion:reduce) { .plan-chevron { transition:none; } }

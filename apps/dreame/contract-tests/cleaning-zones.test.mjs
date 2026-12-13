@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { appendCleaningZone, cleaningZoneCommand } from '../apps/web/src/cleaningZones.ts';
+import { edgeCenter, resizeExclusion } from '../apps/web/src/exclusionResize.ts';
+import { mapTransform } from '../packages/map-renderer/transform.ts';
 import { livingKitchenCalibration } from '../apps/web/src/livingKitchenPlan.ts';
 import { decodeLivingKitchenPreview, decodeExclusionRun, decodeSavedLivingKitchen } from '../packages/api-contracts/decode.ts';
 import { maxCleaningZones } from '../packages/api-contracts/index.ts';
@@ -81,4 +83,31 @@ test('exclusion settings preserve explicit levels, default legacy fields and ver
   assert.throws(() => decodeExclusionRun({...held,restriction:'maybe'}));
   assert.throws(() => decodeExclusionRun({phase:'held',restriction:'active'}));
   assert.throws(() => decodeSavedLivingKitchen([{...shortcut,mode:'sweep'}]));
+});
+
+
+test('exclusion resize changes only one edge, clamps at the floor and never inverts', () => {
+  const bounds = [-500,-400,500,400], limits = [-900,-800,900,800];
+  assert.deepEqual(resizeExclusion(bounds,0,[-200,200],limits),[-700,-400,500,400]);
+  assert.deepEqual(resizeExclusion(bounds,1,[200,-200],limits),[-500,-600,500,400]);
+  assert.deepEqual(resizeExclusion(bounds,2,[-200,200],limits),[-500,-400,300,400]);
+  assert.deepEqual(resizeExclusion(bounds,3,[200,200],limits),[-500,-400,500,600]);
+  assert.deepEqual(resizeExclusion(bounds,0,[2000,0],limits),[400,-400,500,400]);
+  assert.deepEqual(resizeExclusion(bounds,3,[0,2000],limits),[-500,-400,500,800]);
+  assert.equal(resizeExclusion(bounds,2,[0,200],limits),bounds);
+  assert.equal(resizeExclusion(bounds,2,[NaN,0],limits),bounds);
+  assert.deepEqual(bounds,[-500,-400,500,400]);
+});
+test('each handle follows the same world edge after rotation, zoom and pan', () => {
+  const bounds = [-500,-400,500,400], limits = [-900,-800,900,800];
+  for (const angle of [0,90,180,270]) for (const zoom of [1,2.5]) {
+    const tf = mapTransform(limits,angle,[640,480],zoom,[35,-20]);
+    for (const edge of [0,1,2,3]) {
+      const a = edgeCenter(bounds,edge), screen = tf.worldToScreen(a);
+      const delta = edge % 2 ? [0,120] : [120,0];
+      const end = tf.worldToScreen([a[0]+delta[0],a[1]+delta[1]]);
+      const startWorld = tf.screenToWorld(screen), endWorld = tf.screenToWorld(end);
+      assert.deepEqual(resizeExclusion(bounds,edge,[endWorld[0]-startWorld[0],endWorld[1]-startWorld[1]],limits),resizeExclusion(bounds,edge,delta,limits));
+    }
+  }
 });

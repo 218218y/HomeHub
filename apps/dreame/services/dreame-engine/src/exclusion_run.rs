@@ -39,6 +39,39 @@ fn load(data: &FsPath, device: Uuid) -> anyhow::Result<Option<Recovery>> {
         _ => anyhow::bail!("invalid exclusion recovery record"),
     }
 }
+// Manual holds reserve ownership of a map edit, not the whole robot. The
+// caller holds the command gate throughout authorization and dispatch. Other
+// phases (including uncertain recovery) retain the original exclusive lock.
+#[derive(Debug, PartialEq, Eq)]
+enum HeldAccess { Allow, VerifyMap, Deny }
+fn held_access(request: &commands::Request) -> HeldAccess {
+    use commands::Request::*;
+    match request {
+        Start | Resume | Rooms { .. } | Zone { .. } => HeldAccess::VerifyMap,
+        EditMap { .. } | Schedule { .. } | GoTo { .. } | ExclusionClean { .. } => HeldAccess::Deny,
+        Pause | Stop | Dock | Wash | Dry | Empty | StopWash | StopDry |
+        Mode { .. } | Route { .. } | Suction { .. } | Water { .. } | Wetness { .. } |
+        CleanGenius { .. } | CleanGeniusMode { .. } | Setting { .. } | ResetConsumable { .. } => HeldAccess::Allow,
+    }
+}
+pub(crate) async fn authorize_command(data: &FsPath, device: Uuid, robot: &Robot, request: &commands::Request) -> anyhow::Result<()> {
+    if !blocked(data, device) { return Ok(()); }
+    let record = load(data, device)?.ok_or_else(|| anyhow::anyhow!("missing recovery record"))?;
+    anyhow::ensure!(record.phase == "held", "cleaning transaction owns the command gate");
+    match held_access(request) {
+        HeldAccess::Allow => Ok(()),
+        HeldAccess::Deny => anyhow::bail!("command would conflict with manual exclusion ownership"),
+        HeldAccess::VerifyMap => {
+            use commands::Request::*;
+            if let Rooms { map_id, .. } | Zone { map_id, .. } = request {
+                anyhow::ensure!(map_id.0 == record.floor, "manual exclusion belongs to another floor");
+            }
+            let (_, position) = observe(robot, &record).await?;
+            anyhow::ensure!(position == Position::Temporary, "manual exclusion not verified");
+            Ok(())
+        }
+    }
+}
 fn persist(app: &Bridge, device: Uuid, record: &Recovery) -> anyhow::Result<()> {
     let directory = dir(&app.data_dir);
     fs::create_dir_all(&directory)?;
@@ -435,6 +468,18 @@ mod tests {
         assert_eq!(stage_settings(PlanMode::Mop, &Default::default()), vec![Request::Mode{value:"mop".into()}, Request::Route{value:"slow".into()}]);
         assert!(settings.valid());
         let mut invalid = settings.clone(); invalid.water = Some("high".into()); assert!(!invalid.valid());
+    }
+    #[test]
+    fn manual_hold_allows_normal_cleaning_but_preserves_map_ownership() {
+        use commands::Request;
+        assert_eq!(held_access(&Request::Start), HeldAccess::VerifyMap);
+        assert_eq!(held_access(&Request::Resume), HeldAccess::VerifyMap);
+        assert_eq!(held_access(&Request::Rooms { map_id: commands::MapId(1), revision: "r".into(), rooms: vec![1], passes: Some(1) }), HeldAccess::VerifyMap);
+        assert_eq!(held_access(&Request::Zone { map_id: commands::MapId(1), revision: "r".into(), zone: Some([0.,0.,100.,100.]), zones: None, passes: Some(1) }), HeldAccess::VerifyMap);
+        assert_eq!(held_access(&Request::Pause), HeldAccess::Allow);
+        assert_eq!(held_access(&Request::Dock), HeldAccess::Allow);
+        assert_eq!(held_access(&Request::Mode { value: "mop".into() }), HeldAccess::Allow);
+        assert_eq!(held_access(&Request::GoTo { map_id: commands::MapId(1), revision: "r".into(), point: [0.,0.] }), HeldAccess::Deny);
     }
     #[test]
     fn recovery_never_overwrites_other_map_edits() {

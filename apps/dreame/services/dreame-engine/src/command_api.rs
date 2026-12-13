@@ -263,7 +263,6 @@ pub(super) async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
     if tokio::time::Instant::now() >= deadline {
         return Err(StatusCode::REQUEST_TIMEOUT);
     }
-    if !stop && crate::exclusion_run::blocked(&app.data_dir, input.device_id) { return Err(StatusCode::CONFLICT); }
     let navigation_pending = crate::drive::NavigationRecord::blocked(&app.data_dir, input.device_id);
     let navigation = matches!(&input.command, commands::Request::GoTo { .. });
     if input.command.can_initiate_motion() && (navigation_pending || crate::drive::MotionRecord::blocked(&app.data_dir, input.device_id)) {
@@ -284,6 +283,14 @@ pub(super) async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
             live.epoch,
         )
     };
+    if !stop {
+        tokio::time::timeout_at(deadline, crate::exclusion_run::authorize_command(&app.data_dir, input.device_id, &robot, &input.command))
+            .await.map_err(|_| StatusCode::REQUEST_TIMEOUT)?.map_err(|_| StatusCode::CONFLICT)?;
+        // Map readback can take time. Do not dispatch a now-expired command
+        // or a command overtaken by Stop/device selection during verification.
+        if tokio::time::Instant::now() >= deadline { return Err(StatusCode::REQUEST_TIMEOUT); }
+        if stop_signal.has_changed().unwrap_or(true) || app.live.read().unwrap().epoch != epoch { return Err(StatusCode::CONFLICT); }
+    }
     if navigation {
         let attached = &robot.cloud_link().device;
         if !crate::drive::go_to_enabled(input.device_id, &attached.model, &attached.firmware) {

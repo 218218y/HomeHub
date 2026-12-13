@@ -1,5 +1,9 @@
 const he = {
-  planHeld: 'החרגה ידנית ממתינה להסרה. אפשר להפעיל את הקיצור הזה או להסיר את ההחרגה; ניקיון רגיל דרך HomeHub חסום בינתיים.',
+  planShortcuts: 'קיצורי דרך לניקוי',
+  planHeldUnverified: 'מצב ההחרגה הידנית אינו מאומת. בדקו את המפה או הסירו את ההחרגה לפני ניקוי חדש.',
+  planResizeHint: 'גררו אחת מארבע הידיות האדומות כדי לשנות את גודל האזור. אפשר גם להשתמש בחצים במקלדת. לאחר שינוי, בדקו ושמרו מחדש.',
+  planResizeLeft: 'שינוי הקצה השמאלי', planResizeRight: 'שינוי הקצה הימני', planResizeTop: 'שינוי הקצה העליון', planResizeBottom: 'שינוי הקצה התחתון',
+  planHeld: 'החרגה ידנית פעילה. ניקוי רגיל אפשרי עם ההחרגה; היא נשארת עד להסרתה או לסיום הקיצור.',
   planHeldOtherFloor: 'יש החרגה ידנית בקומה אחרת. חזרו למפה שלה כדי להסיר אותה.',
   planRestrictionOff: 'החרגה זמנית לא פעילה',
   planRestrictionOn: 'החרגה זמנית פעילה (אומתה במפה)',
@@ -249,7 +253,11 @@ const he = {
   refreshList: 'רענון',
 };
 const en: Record<keyof typeof he, string> = {
-  planHeld: 'Manual exclusion is held. Start this shortcut or remove the exclusion; regular cleaning through HomeHub is locked meanwhile.',
+  planShortcuts: 'Cleaning shortcuts',
+  planHeldUnverified: 'Manual exclusion is not verified. Check the map or remove the exclusion before starting new cleaning.',
+  planResizeHint: 'Drag any of the four red handles to resize the area, or use the arrow keys. Preview and save again after changes.',
+  planResizeLeft: 'Resize left edge', planResizeRight: 'Resize right edge', planResizeTop: 'Resize top edge', planResizeBottom: 'Resize bottom edge',
+  planHeld: 'Manual exclusion is active. Regular cleaning can use it; it stays until removed or until the shortcut finishes.',
   planHeldOtherFloor: 'A manual exclusion belongs to another floor. Return to that map to remove it.',
   planRestrictionOff: 'Temporary exclusion inactive',
   planRestrictionOn: 'Temporary exclusion active (verified on map)',
