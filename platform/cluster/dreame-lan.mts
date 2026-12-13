@@ -25,7 +25,7 @@ function run(input: unknown) {
     document(input, ['runId', 'owner', 'epoch', 'version', 'leaseUntil', 'state', 'stage', 'total', 'checkpoint', 'permit']);
   if (!isUuid(runId) || !isUuid(owner) || !integer(epoch, 1) || !integer(version, epoch) ||
       typeof leaseUntil !== 'string' || !Number.isFinite(Date.parse(leaseUntil)) ||
-      (state !== 'ready' && state !== 'dispatching' && state !== 'review' && state !== 'complete' && state !== 'cancelled') ||
+      (state !== 'ready' && state !== 'dispatching' && state !== 'review' && state !== 'cancel_review' && state !== 'complete' && state !== 'cancelled') ||
       !integer(total, 1, 8) || !integer(stage, 0, total) || (state === 'complete') !== (stage === total) ||
       (permit !== null && (!isUuid(permit) || state !== 'dispatching'))) throw new Error('Invalid Dreame LAN run');
   dreameEnvelope(checkpoint);
@@ -62,9 +62,12 @@ export async function simulateDreameHandoff(api: LanApi, device: string, operati
   if (operation === 'claim' || operation === 'release' || operation === 'cancel' || operation === 'renew') {
     return { simulation: true, run: run(await api.dreameLanRun(device, { ...fence, operation })) };
   }
+  // The read path never authorizes dispatch; cancelled or uncertain stages
+  // require reconciliation, even if a stale caller attempts to step again.
+  if (current.state !== 'ready' || current.permit !== null) throw new Error('Dreame LAN stage is not ready');
   const started = performance.now();
   const prepared = run(await api.dreameLanRun(device, { ...fence, operation: 'begin' }));
-  if (!prepared?.permit || prepared.runId !== current.runId || prepared.epoch !== current.epoch || prepared.owner !== current.owner ||
+  if (!prepared?.permit || prepared.state !== 'dispatching' || prepared.total !== current.total || prepared.runId !== current.runId || prepared.epoch !== current.epoch || prepared.owner !== current.owner ||
       prepared.stage !== current.stage || prepared.version !== current.version + 1 || performance.now() - started > 2000) {
     throw new Error('No fresh Dreame stage permit; read current run');
   }

@@ -74,6 +74,27 @@ begin
         h,device,job,'recover',repeat('a',64)), '22023');
     step := public.homehub_dreame_lan_run(h,1,device,job,'recover',3,7,null,null,null,repeat('b',64));
     perform test.check(step->>'state' = 'complete' and step->>'stage' = '2', 'new verified evidence resolves without dispatching again');
+    -- Cancellation after dispatch retains the exclusive slot until the
+    -- uncertain physical outcome is resolved, and never advances the plan.
+    step := public.homehub_dreame_lan_run(h,1,device,second_job,'prepare',null,null,2,envelope,null,null);
+    step := public.homehub_dreame_lan_run(h,1,device,second_job,'begin',1,1,null,null,null,null);
+    perform test.actor(b_user::text);
+    step := public.homehub_dreame_lan_run(h,1,device,second_job,'cancel',1,2,null,null,null,null);
+    perform test.check(step->>'state' = 'cancel_review' and step->>'permit' is null, 'cancelled dispatch remains quarantined');
+    perform test.denied(format('select public.homehub_dreame_lan_run(%L,1,%L,%L,%L,null,null,2,%L,null,null)',
+        h,device,gen_random_uuid(),'prepare',envelope), '23505');
+    step := public.homehub_dreame_lan_run(h,1,device,second_job,'claim',1,3,null,null,null,null);
+    perform test.check(step->>'state' = 'cancel_review', 'handoff cannot clear cancellation');
+    perform test.denied(format('select public.homehub_dreame_lan_run(%L,1,%L,%L,%L,2,4,null,null,null,null)',
+        h,device,second_job,'begin'), '40001');
+    step := public.homehub_dreame_lan_run(h,1,device,second_job,'recover',2,4,null,null,null,null);
+    perform test.check(step->>'state' = 'cancel_review', 'missing evidence does not release the slot');
+    step := public.homehub_dreame_lan_run(h,1,device,second_job,'recover',2,5,null,null,null,repeat('c',64));
+    perform test.check(step->>'state' = 'cancelled' and step->>'stage' = '0', 'resolved cancellation is terminal without advancing stages');
+    perform test.denied(format('select public.homehub_dreame_lan_run(%L,1,%L,%L,%L,2,6,null,null,null,null)',
+        h,device,second_job,'begin'), '40001');
+    step := public.homehub_dreame_lan_run(h,1,device,gen_random_uuid(),'prepare',null,null,1,envelope,null,null);
+    perform test.check(step->>'state' = 'ready', 'resolved cancellation releases the exclusive slot');
     perform test.actor(owner_user::text,'aal2');
     perform public.homehub_revoke_node(h,1,a);
     perform test.actor(a_user::text);

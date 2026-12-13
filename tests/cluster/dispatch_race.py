@@ -1,6 +1,10 @@
 """Race three synthetic installations on independent PostgreSQL connections."""
 
 import subprocess
+import os
+import time
+import json
+import select
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
@@ -70,5 +74,75 @@ def run():
     print("Three competing connections produced 100 single-dispatch mock results.")
 
 
+def dreame_race():
+    """Hold a committed-to-be transition open and submit the same stale fence.
+
+    The second session must actually wait on a database lock before the first
+    commits; this exercises the race instead of relying on a scheduling guess.
+    """
+    home, device, job, actor, node = (uuid4() for _ in range(5))
+    envelope = json.dumps(dict(v=1, keyId="A" * 43, nonce="B" * 16, tag="A" * 22, ciphertext="abcd"))
+    claims = json.dumps(dict(sub=str(actor), aal="aal1", role="authenticated"))
+    auth = f"SET LOCAL ROLE authenticated; SET LOCAL request.jwt.claims = '{claims}';"
+    args = f"'{home}',1,'{device}','{job}'"
+    psql(f"""
+        BEGIN;
+        INSERT INTO auth.users(id) VALUES ('{actor}');
+        INSERT INTO homehub_private.homes(id) VALUES ('{home}');
+        INSERT INTO homehub_private.principals(home_id,user_id,role) VALUES ('{home}','{actor}','node');
+        INSERT INTO homehub_private.nodes(home_id,node_id,principal_id,public_key,approved_at)
+            VALUES ('{home}','{node}','{actor}',decode(repeat('0a',32),'hex'),clock_timestamp());
+        INSERT INTO homehub_private.dreame_lan_nodes VALUES ('{home}','{device}','{node}');
+        {auth}
+        SELECT public.homehub_dreame_lan_run({args},'prepare',null,null,2,'{envelope}',null,null);
+        COMMIT;
+    """)
+    app = f"dreame-race-{uuid4()}"
+    command = f"SELECT public.homehub_dreame_lan_run({args},'begin',1,1,null,null,null,null);"
+    # Session one obtains its permit, but keeps the transaction open.
+    first = subprocess.Popen(["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    second = None
+    try:
+        first.stdin.write(f"BEGIN; SET LOCAL statement_timeout = '20s'; {auth} {command}\n")
+        first.stdin.flush()
+        if not select.select([first.stdout], [], [], 10)[0]:
+            raise AssertionError("first Dreame transition did not return a permit")
+        result = json.loads(first.stdout.readline())
+        assert result["permit"] and result["state"] == "dispatching"
+        second = subprocess.Popen(["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=verbose", "-c",
+            f"BEGIN; SET LOCAL statement_timeout = '15s'; {auth} {command} COMMIT;"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env={**os.environ, "PGAPPNAME": app})
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if psql(f"SELECT count(*) FROM pg_stat_activity WHERE application_name='{app}' AND wait_event_type='Lock';") == "1":
+                break
+            if second.poll() is not None:
+                raise AssertionError("competing request did not wait for the first transaction")
+            time.sleep(0.05)
+        else:
+            raise AssertionError("competing Dreame request never reached the held row")
+        first.stdin.write("COMMIT;\n\\q\n")
+        first.stdin.flush()
+        first.wait(timeout=10)
+        assert first.returncode == 0, first.stderr.read()
+        output, error = second.communicate(timeout=15)
+        assert second.returncode != 0 and "40001" in error, (output, error)
+        assert psql(f"SELECT state || ':' || version FROM homehub_private.dreame_lan_runs WHERE run_id='{job}';") == "dispatching:2"
+        print("Concurrent Dreame begin: exactly one permit; stale fence rejected after lock.")
+    finally:
+        for process in (first, second):
+            if process is not None and process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+        psql(f"""DELETE FROM homehub_private.dreame_lan_runs WHERE home_id='{home}';
+            DELETE FROM homehub_private.dreame_lan_nodes WHERE home_id='{home}';
+            DELETE FROM homehub_private.nodes WHERE home_id='{home}';
+            DELETE FROM homehub_private.principals WHERE home_id='{home}';
+            DELETE FROM homehub_private.homes WHERE id='{home}';
+            DELETE FROM auth.users WHERE id='{actor}';""")
+
+
 if __name__ == "__main__":
     run()
+    dreame_race()

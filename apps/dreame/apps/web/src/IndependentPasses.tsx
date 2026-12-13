@@ -116,7 +116,7 @@ export function IndependentPasses({ mode, scope, map, rooms, device, demo, canSt
       {([{ label: 'planSweepPasses', value: sweep, change: setSweep, Icon: Wind },
         { label: 'planMopPasses', value: mop, change: setMop, Icon: Droplet }] as const).map(({label, value, change, Icon}) =>
         <label key={label}><span><Icon size={16}/>{t(label)}</span>
-          <select value={value} disabled={!editable} onChange={event => { const n = Number(event.target.value); if (passCount(n)) change(n); }}>
+          <select aria-label={t(label)} value={value} disabled={!editable} onChange={event => { const n = Number(event.target.value); if (passCount(n)) change(n); }}>
             {[1, 2, 3].map(n => <option key={n} value={n}>×{n}</option>)}
           </select>
         </label>)}
