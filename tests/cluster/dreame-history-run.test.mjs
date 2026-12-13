@@ -21,6 +21,8 @@ async function scenario(t, { canRestore = false } = {}) {
   const syncKey = randomBytes(32);
   const begins = [], motion = [], history = new Set(), stops = [], prepares = [], cleanups = [], ready = new Map();
   let row = null;
+  let legacyActive = false;
+  let loseDisarm = false;
   let losePrepare = false;
   let cleanupPermit = null;
   const state = (withPermit = false) => ({
@@ -35,7 +37,10 @@ async function scenario(t, { canRestore = false } = {}) {
     const engine = randomUUID();
     let local = null;
     let grant = null;
-    const api = { async dreameHistoryRun(id, input) {
+    const api = { async dreameActiveRun(id) {
+      assert.equal(id, device);
+      return legacyActive || (row && !['complete', 'cancelled'].includes(row.state)) ? { state: 'ready' } : null;
+    }, async dreameHistoryRun(id, input) {
       assert.equal(id, device);
       const { operation, runId, epoch, version, checkpoint, total, executor, permit, event, generation, recovery } = input;
       if (operation === 'presence') { ready.set(node, generation); return null; }
@@ -132,6 +137,10 @@ async function scenario(t, { canRestore = false } = {}) {
       generation: randomUUID(),
       async readiness() { return { ready: true, engine }; },
       async arm() { return { armed: true }; },
+      async disarm() {
+        if (loseDisarm) { loseDisarm = false; throw new Error('lost disarm response'); }
+        return { armed: false };
+      },
       async plans() { return [plan]; },
       async identity() { return unit; },
       async grant(link) { grant = link; },
@@ -172,6 +181,7 @@ async function scenario(t, { canRestore = false } = {}) {
     };
   };
   return { makeNode, begins, motion, history, stops, prepares, cleanups, losePrepare: () => { losePrepare = true; },
+    legacy: active => { legacyActive = active; }, loseDisarm: () => { loseDisarm = true; },
     expire: () => { row.leaseUntil = deadline(false); } };
 }
 
@@ -271,6 +281,31 @@ test('the real ControlPlane decodes prepare and begin receipts from the versione
   assert.deepEqual(await api.dreameHistoryRun(device, { operation: 'prepare', runId }), { permit });
   assert.deepEqual(await api.dreameHistoryRun(device, { operation: 'begin', runId, epoch: 2, version: 2 }), { permit });
   assert.ok(calls.every(([url, body]) => url.endsWith('/homehub_dreame_history_run_v2') && body.p_run === runId));
+  await api.dreameActiveRun(device);
+  assert.ok(calls[2][0].endsWith('/homehub_dreame_history_run'));
+  assert.equal(calls[2][1].p_op, 'read');
+});
+
+test('a role change respects legacy runs and reconciles a lost engine response after restart', async t => {
+  const fixture = await scenario(t);
+  const a = await fixture.makeNode('controller');
+  fixture.legacy(true);
+  await assert.rejects(a.worker.command(a.context, 'disable'), /coordinated run is still active/);
+  assert.equal(a.worker.status().role, 'controller');
+
+  fixture.legacy(false);
+  fixture.loseDisarm();
+  await assert.rejects(a.worker.command(a.context, 'disable'), /lost disarm response/);
+  assert.equal(a.worker.status().state, 'roleChangePending');
+  await a.close();
+
+  const resumed = new DreameHistoryWorker(a.file);
+  t.after(() => resumed.close());
+  await resumed.load();
+  assert.equal(resumed.status().state, 'roleChangePending');
+  await resumed.tick(a.context);
+  assert.equal(resumed.status().role, null);
+  assert.equal(resumed.status().state, 'disabled');
 });
 
 test('a lost prepare response survives controller restart without submitting a second run', async t => {

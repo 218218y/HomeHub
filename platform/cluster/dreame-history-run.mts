@@ -28,7 +28,7 @@ export type RunAccess = {
   sealRecovery(run: string, stage: number, value: Snapshot): Envelope;
   openRecovery(run: string, stage: number, envelope: Envelope): Snapshot;
 };
-type Api = Pick<ControlPlane, 'dreameHistoryRun'>;
+type Api = Pick<ControlPlane, 'dreameActiveRun' | 'dreameHistoryRun'>;
 type Endpoint = ReturnType<typeof dreameRunEndpoint>;
 type Context = { api: Api; node: string; access: RunAccess; bridge: Endpoint };
 const proof = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -151,6 +151,7 @@ export class DreameHistoryWorker {
   #health: { engine: string; until: number } | null = null;
   #heartbeat: Promise<void> | null = null;
   #pending: Pending | null = null;
+  #roleChange: { target: Role | null } | null = null;
   #last: string | null = null;
   #reviewed: string | null = null;
   #work: Promise<unknown> | null = null;
@@ -163,6 +164,12 @@ export class DreameHistoryWorker {
   async load() {
     try {
       const role = await optional(this.#file, null);
+      const change = await optional(this.#file + '.role-change', null);
+      if (change !== null) {
+        const { target } = jsonObject(change);
+        if (target !== null && target !== 'controller' && target !== 'executor') throw new Error('Invalid Dreame role change');
+        this.#roleChange = { target };
+      }
       const queue = jsonObject(await optional(this.#file + '.queue', { pending: null, last: null }));
       this.#pending = queue.pending === null ? null : queued(queue.pending);
       if (queue.last !== null && !isUuid(queue.last)) throw new Error('Invalid Dreame run cursor');
@@ -171,7 +178,8 @@ export class DreameHistoryWorker {
         this.#role = role;
         this.#state = 'waiting';
       } else if (role !== null) this.#state = 'configurationError';
-    } catch { this.#state = 'configurationError'; this.#role = null; }
+      if (this.#roleChange) this.#state = 'roleChangePending';
+    } catch { this.#state = 'configurationError'; this.#role = null; this.#roleChange = null; }
   }
 
   status() {
@@ -187,21 +195,10 @@ export class DreameHistoryWorker {
     if (!context) throw new Error('An approved Dreame connection and replica binding are required');
     return this.#serial(async () => {
       if (action === 'enable' && (arg === 'controller' || arg === 'executor') && executor === undefined) {
-        const current = await this.#read(context);
-        if (current && current.state !== 'complete' && current.state !== 'cancelled') throw new Error('A coordinated run is still active');
-        await context.bridge.arm();
-        await write(this.#file, arg);
-        this.#role = arg;
-        this.#state = 'waiting';
+        await this.#changeRole(context, arg);
       } else if (action === 'disable' && arg === undefined && executor === undefined) {
-        if (this.#pending) throw new Error('A Dreame submission still awaits confirmation');
-        const current = await this.#read(context);
-        if (current && current.state !== 'complete' && current.state !== 'cancelled') throw new Error('A coordinated run is still active');
-        await context.bridge.disarm();
-        await write(this.#file, null);
-        this.#role = null;
-        this.#state = 'disabled';
-      } else if (this.#role && action === 'start' && isUuid(arg) && isUuid(executor)) {
+        await this.#changeRole(context, null);
+      } else if (this.#role && !this.#roleChange && action === 'start' && isUuid(arg) && isUuid(executor)) {
         if (request !== undefined && !isUuid(request)) throw new Error('Invalid Dreame request ID');
         await this.#start(context, arg, executor, request);
       } else if (this.#role && action === 'cancel' && isUuid(arg) && executor === undefined) {
@@ -212,6 +209,24 @@ export class DreameHistoryWorker {
       } else throw new Error('Use status, enable controller|executor, disable, start SHORTCUT_UUID EXECUTOR_NODE_UUID [REQUEST_UUID], or cancel RUN_UUID');
       return this.status();
     });
+  }
+
+  async #changeRole(context: Context, target: Role | null) {
+    if (this.#pending) throw new Error('A Dreame submission still awaits confirmation');
+    await this.#read(context);
+    if (await context.api.dreameActiveRun(context.access.scope.device) !== null)
+      throw new Error('A coordinated run is still active');
+    const change = { target };
+    if (!this.#roleChange || this.#roleChange.target !== target) await write(this.#file + '.role-change', change);
+    this.#roleChange = change;
+    this.#state = 'roleChangePending';
+    const receipt = jsonObject(await (target ? context.bridge.arm() : context.bridge.disarm()));
+    if (receipt.armed !== (target !== null)) throw new Error('Dreame engine did not confirm the role change');
+    await write(this.#file, target);
+    await write(this.#file + '.role-change', null);
+    this.#role = target;
+    this.#roleChange = null;
+    this.#state = target ? 'waiting' : 'disabled';
   }
 
   async #saveQueue(pending: Pending | null, last: string | null) {
@@ -265,7 +280,12 @@ export class DreameHistoryWorker {
   }
 
   tick(context: Context | null) {
-    if (!this.#role || this.#closed) return;
+    if ((!this.#role && !this.#roleChange) || this.#closed) return;
+    if (this.#roleChange) {
+      if (!context || this.#work) return;
+      const target = this.#roleChange.target;
+      return this.#serial(() => this.#changeRole(context, target)).catch(() => { this.#state = 'roleChangePending'; });
+    }
     if (!context) { this.#state = this.#pending ? 'submissionPending' : 'waiting'; this.#health = null; return; }
     if (this.#role === 'executor' && !this.#heartbeat) {
       this.#heartbeat = this.#pulse(context).catch(() => { this.#health = null; })

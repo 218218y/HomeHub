@@ -190,6 +190,12 @@ export class ControlPlane {
     await this.#rpc('dreame_history_bind', { p_device: device, p_node: node, p_capability: capability });
   }
 
+  dreameActiveRun(device: string) {
+    this.#requireDreameHistoryTarget(device);
+    return this.#rpc('dreame_history_run', { p_device: device, p_run: null, p_op: 'read', p_epoch: null,
+      p_version: null, p_total: null, p_checkpoint: null, p_executor: null, p_permit: null, p_event: null }, true);
+  }
+
   dreameHistoryRun(device: string, transition: import('./dreame-history-run.mts').HistoryTransition) {
     this.#requireDreameHistoryTarget(device);
     return this.#rpc('dreame_history_run_v2', { p_device: device, p_run: transition.runId ?? null, p_op: transition.operation,
