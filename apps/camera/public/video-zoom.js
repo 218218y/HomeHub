@@ -27,7 +27,7 @@ export function attachZoom(surface, picture, ready, signal) {
   picture.setAttribute('data-video-zoom-picture', '');
   // Translation is expressed as a fraction of the unscaled picture size.
   // The selected point survives viewport changes, including a temporarily
-  // zero-sized/hidden player. CSS resolves the percentages at composition.
+  // zero-sized/hidden player. CSS resolves the percentages against the unscaled picture.
   let scale = 1, x = 0, y = 0, mode = 'page', enabled = false;
   let frame, bounds, size, paintedScale = 1, paintedX = 0, paintedY = 0;
   const viewport = window.visualViewport;
@@ -60,7 +60,7 @@ export function attachZoom(surface, picture, ready, signal) {
   function paint() {
     frame = bounds = undefined;
     if (scale !== paintedScale || x !== paintedX || y !== paintedY) {
-      picture.style.transform = scale === 1 ? '' : `translate3d(${x * 100}%, ${y * 100}%, 0) scale(${scale})`;
+      picture.style.transform = scale === 1 ? '' : `translate(${x * 100}%, ${y * 100}%) scale(${scale})`;
     }
     if (scale !== paintedScale || !resetButton.textContent) {
       const label = Math.round(scale * 100) + '%';
@@ -78,12 +78,22 @@ export function attachZoom(surface, picture, ready, signal) {
   function schedule() { if (frame === undefined) frame = requestAnimationFrame(paint); }
   function invalidateOrigin() { bounds = undefined; }
   function invalidate() { bounds = size = undefined; }
+  // Keep the ordinary overflow:hidden video path, but never let focus or
+  // browser scroll anchoring become a second, independent pan mechanism.
+  function restoreOrigin() {
+    if (surface.scrollLeft || surface.scrollTop) {
+      surface.scrollLeft = 0;
+      surface.scrollTop = 0;
+      invalidateOrigin();
+    }
+  }
   function reset() {
     for (const id of pointers.keys()) if (surface.hasPointerCapture(id)) surface.releasePointerCapture(id);
     pointers.clear();
     if (frame !== undefined) cancelAnimationFrame(frame);
     scale = 1; x = y = 0; invalidate();
     paint();
+    restoreOrigin();
   }
   function syncMode() {
     const next = mode === 'fullscreen' || (mode === 'focus' && !(viewport?.scale > 1.001));
@@ -91,7 +101,7 @@ export function attachZoom(surface, picture, ready, signal) {
     enabled = next;
     surface.classList.toggle('zoom-enabled', enabled);
     if (!enabled) { observer.disconnect(); reset(); }
-    else { observer.observe(surface); invalidate(); }
+    else { restoreOrigin(); observer.observe(surface); invalidate(); }
   }
   /** @param {'page' | 'focus' | 'fullscreen'} next */
   function setMode(next) {
@@ -172,6 +182,7 @@ export function attachZoom(surface, picture, ready, signal) {
   listen(resetButton, 'click', reset);
   listen(resetButton, 'dblclick', event => event.stopPropagation());
   const observer = new ResizeObserver(invalidate);
+  listen(surface, 'scroll', () => { if (enabled) restoreOrigin(); }, { passive: true });
   listen(window, 'scroll', invalidateOrigin, { capture: true, passive: true });
   listen(window, 'resize', invalidate, { passive: true });
   if (viewport) {

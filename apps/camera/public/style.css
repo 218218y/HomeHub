@@ -230,6 +230,7 @@
   .archive-export-actions .recording-progress { flex-basis: 100%; order: -1; }
 }
 /* One timeline shared by inline and fullscreen playback. */
+[data-timeline-dates], [data-timeline-view] { display: contents; }
 .archive-day-rail { --person-marker: #64d6fa; margin-block-start: 8px; padding: 9px 12px; min-width: 0; border-radius: 10px; border: 1px solid var(--edge); background: var(--raised); }
 .day-rail-dates { display: flex; direction: ltr; justify-content: safe flex-end; gap: 5px; overflow-x: auto; scrollbar-width: thin; min-width: 0; padding: 2px 2px 4px; }
 .day-rail-dates button { flex: none; color: var(--muted); min-height: 44px; min-width: 48px; padding-inline: 8px; border: 1px solid var(--edge); border-radius: 7px; background: var(--surface); font: 13px ui-monospace, monospace; direction: ltr; }

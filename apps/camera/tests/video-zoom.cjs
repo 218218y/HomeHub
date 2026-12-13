@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
+const { createHash } = require('node:crypto');
 
 // Use the production gesture module and styles in a small real Chromium page.
 // This isolates input and painting from network, video decoding and cameras.
@@ -49,6 +50,7 @@ async function exerciseVideoZoom(browser) {
     await touch('touchEnd');
     await page.waitForFunction(() => visualViewport.offsetTop > 10 || scrollY > 10);
     await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 1 });
+    await page.waitForFunction(() => visualViewport.scale === 1);
     await page.evaluate(() => {
       scrollTo(0, 0);
       window.liveZoom.setMode('fullscreen');
@@ -81,9 +83,17 @@ async function exerciseVideoZoom(browser) {
     await page.evaluate(() => { window.archiveZoom.setMode('page'); window.liveZoom.setMode('page'); });
     assert.equal(await page.locator('#recording').evaluate(node => node.style.transform), '');
     assert.equal(await page.locator('#archive').evaluate(node => getComputedStyle(node).touchAction), 'auto');
-    await page.evaluate(() => { window.archiveZoom.setMode('fullscreen'); window.liveZoom.setMode('fullscreen'); });
-    await touch('touchStart', [[130, 120], [230, 120]]);
-    for (let i = 1; i <= 7; i++) await touch('touchMove', [[130 - i * 5, 120], [230 + i * 5, 120]]);
+    await page.evaluate(async () => {
+      window.archiveZoom.setMode('fullscreen'); window.liveZoom.setMode('fullscreen');
+      scrollTo(0, 0);
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    await page.waitForFunction(() => visualViewport.scale === 1);
+    const touchBox = await page.locator('#archive').boundingBox();
+    assert.ok(touchBox && touchBox.y >= -100 && touchBox.y + touchBox.height > 120);
+    const touchY = Math.max(50, Math.min(220, touchBox.y + touchBox.height / 2));
+    await touch('touchStart', [[130, touchY], [230, touchY]]);
+    for (let i = 1; i <= 7; i++) await touch('touchMove', [[130 - i * 5, touchY], [230 + i * 5, touchY]]);
     await touch('touchEnd');
     await page.waitForFunction(() => recording.style.transform.includes('scale('));
     assert.equal(await page.evaluate(() => visualViewport.scale), 1);
@@ -92,6 +102,7 @@ async function exerciseVideoZoom(browser) {
     assert.equal(await page.locator('#recording').evaluate(node => node.style.transform), '');
   } finally { await page.close(); }
   await exerciseStableZoom(browser);
+  await exercisePlayingZoom(browser);
 }
 
 // A fullscreen picture must not drift when its viewport changes or when
@@ -143,7 +154,7 @@ async function exerciseStableZoom(browser) {
         mutation.observe(image, { attributes: true, attributeFilter: ['style'] });
         node.getBoundingClientRect = function () { reads++; return original.call(this); };
         try {
-          // Previously overflow:hidden was programmatically scrollable in RTL.
+          // Native scrolling must be restored to zero even in RTL.
           node.scrollLeft = -300;
           node.scrollTop = 200;
           await settle();
@@ -166,7 +177,7 @@ async function exerciseStableZoom(browser) {
           return { before, resized, scroll, reads, writes, unchanged: transform === image.style.transform };
         } finally { mutation.disconnect(); node.getBoundingClientRect = original; }
       }, pictureSelector);
-      assert.deepEqual(result.scroll, [0, 0], 'the zoom surface cannot scroll internally');
+      assert.deepEqual(result.scroll, [0, 0], 'the zoom surface restores its origin after browser scrolling');
       assert.ok(result.before.every((value, axis) => Math.abs(value - result.resized[axis]) < 1e-6), 'relative focal point survives viewport resize');
       assert.ok(result.unchanged, 'temporary zero size must not reset the transform');
       assert.equal(result.reads, 0, 'idle resize and capped zoom perform no geometry reads');
@@ -202,6 +213,85 @@ async function exerciseStableZoom(browser) {
       assert.equal(await surface.evaluate(node => getComputedStyle(node).overflow), 'hidden');
     }
   } finally { await page.close(); }
+}
+
+// Exercise the painted pixels of a continuously playing video, not just the
+// transform of an empty layer. A strict CSP also checks CSSOM zoom updates and
+// the timeline slots (server markup must not carry an inline style).
+async function exercisePlayingZoom(browser) {
+  const read = path => readFileSync(join(__dirname, path), 'utf8').replace(/\r\n/g, '\n');
+  const archiveMarkup = read('../web/archive-player.tsx');
+  assert.doesNotMatch(archiveMarkup, /style=\{\{ display: "contents" \}\}/);
+  const hash = source => `'sha256-${createHash('sha256').update(source).digest('base64')}'`;
+  const css = read('../../../shared/ui/base.css') + '\n' + read('../public/style.css') +
+    '\nbody { margin: 0; } #surface { width: 100vw; height: 100vh; max-height: none; aspect-ratio: auto; border: 0; }';
+  for (const archive of [false, true]) {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+    try {
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      const script = `
+          ${read('../public/video-zoom.js')}
+          ${read('../public/playback-controls.js')}
+          const surface = document.getElementById('surface');
+          const video = surface.querySelector('video');
+          const picture = ${archive} ? video : surface.querySelector('.video-layer');
+          window.violations = [];
+          document.addEventListener('securitypolicyviolation', event => violations.push(event.violatedDirective));
+          const canvas = document.createElement('canvas');
+          canvas.width = 1280; canvas.height = 720;
+          const ctx = canvas.getContext('2d');
+          let tick = 0;
+          function draw() {
+            ctx.fillStyle = '#dc3020'; ctx.fillRect(0, 0, 1280, 720);
+            ctx.fillStyle = '#20cc30'; ctx.fillRect(0, 0, 1280, 30 + tick++ % 60);
+          }
+          draw(); setInterval(draw, 50);
+          video.srcObject = canvas.captureStream(20);
+          window.zoomFrameCount = 0;
+          function frame() { window.zoomFrameCount++; video.requestVideoFrameCallback(frame); }
+          video.requestVideoFrameCallback(frame);
+          await video.play();
+          bindPlaybackActivity(surface);
+          const zoom = attachZoom(surface, picture, () => video.readyState >= 2);
+          zoom.setMode('fullscreen');
+          window.fixtureReady = true;
+        `;
+      // Hashes authorize only the fixture's exact stylesheet and script, not
+      // inline style attributes. Production continues to use external assets.
+      await page.setContent(`<!doctype html><html dir="rtl"><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${hash(script)}; style-src 'self' ${hash(css)}; media-src 'self' blob:"><style>${css}</style></head><body><div class="camera-card viewer-fullscreen" data-state="live"><div id="surface" class="${archive ? 'archive-screen' : 'tile-screen'}">${archive ? '<video muted playsinline></video>' : '<div class="video-layer"><video muted playsinline></video></div>'}</div></div><div data-timeline-dates="buttons"></div><div data-timeline-view=""></div><script type="module">${script}</script></body></html>`);
+      await page.waitForFunction(() => window.fixtureReady && window.zoomFrameCount > 2, undefined, { timeout: 7000 });
+      await page.evaluate(() => {
+        const node = document.getElementById('surface');
+        for (let i = 0; i < 8; i++) node.dispatchEvent(new WheelEvent('wheel', {
+          bubbles: true, cancelable: true, ctrlKey: true, deltaY: -160, clientX: 720, clientY: 380,
+        }));
+      });
+      const picture = page.locator(archive ? '#surface video' : '#surface .video-layer');
+      await page.waitForFunction(archive => document.querySelector(archive ? '#surface video' : '#surface .video-layer').style.transform.includes('scale(10)'), archive);
+      const before = await picture.evaluate(node => node.style.transform);
+      const firstFrames = await page.evaluate(() => window.zoomFrameCount);
+      // Wait across control auto-hide and several watchdog-sized intervals.
+      for (let sample = 0; sample < 5; sample++) {
+        await page.waitForTimeout(1500);
+        const screenshot = await page.screenshot({ clip: { x: 636, y: 356, width: 8, height: 8 } });
+        const pixel = await page.evaluate(async bytes => {
+          const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))], { type: 'image/png' }));
+          const canvas = document.createElement('canvas'); canvas.width = bitmap.width; canvas.height = bitmap.height;
+          const ctx = canvas.getContext('2d'); ctx.drawImage(bitmap, 0, 0); bitmap.close();
+          return [...ctx.getImageData(4, 4, 1, 1).data];
+        }, screenshot.toString('base64'));
+        assert.ok(pixel[0] > 150 && pixel[1] < 100 && pixel[2] < 100, `painted video must stay visible at 10x: ${pixel}`);
+        assert.equal(await picture.evaluate(node => node.style.transform), before, 'idle playback must preserve zoom');
+      }
+      assert.ok(await page.evaluate(() => window.zoomFrameCount) > firstFrames + 10, 'real video frames must continue to be presented');
+      assert.deepEqual(await page.evaluate(() => window.violations), [], 'strict CSP must allow the zoom CSSOM updates');
+      assert.equal(await page.locator('[data-timeline-dates]').evaluate(node => getComputedStyle(node).display), 'contents');
+      assert.equal(await page.locator('[data-timeline-view]').evaluate(node => getComputedStyle(node).display), 'contents');
+      assert.equal(await picture.evaluate(node => getComputedStyle(node).willChange), 'auto');
+      assert.deepEqual(errors, []);
+    } finally { await page.close(); }
+  }
 }
 
 module.exports = { exerciseVideoZoom };

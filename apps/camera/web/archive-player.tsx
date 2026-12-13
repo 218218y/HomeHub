@@ -1,7 +1,7 @@
 import { CameraIcon } from './page-assets.tsx';
 
 function TimelineDates({ compact }: { compact: boolean }) {
-  return <div data-timeline-dates={compact ? "compact" : "buttons"} style={{ display: "contents" }} />;
+  return <div data-timeline-dates={compact ? "compact" : "buttons"} />;
 }
 
 function EventPanel({ compact = false }: { compact?: boolean }) {
@@ -32,7 +32,7 @@ export function ArchiveRail({ embedded = false, review = false }: { embedded?: b
       </div>
       {review && <EventPanel compact />}
     </div>
-    <div data-timeline-view="" style={{ display: "contents" }} />
+    <div data-timeline-view="" />
     {!embedded && !review && <EventPanel />}
   </section>;
 }
