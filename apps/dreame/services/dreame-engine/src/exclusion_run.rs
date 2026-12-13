@@ -861,13 +861,21 @@ pub(super) struct CoordinatedStart {
     plan: living_kitchen::Saved,
 }
 
+fn replaceable_checkpoint(record: &Recovery, floor: i64, next: &StageLink) -> bool {
+    record.floor == floor && record.phase == "checkpoint" && record.coordinated.as_ref().is_some_and(|old| {
+        old.run != next.run || old.stage < next.stage || (old.stage == next.stage && old.epoch < next.epoch)
+    })
+}
+
 pub(super) async fn start_coordinated(
     State(app): State<App>, Path((device, floor)): Path<(Uuid, i64)>, Json(input): Json<CoordinatedStart>,
 ) -> Api<Value> {
     let gate = app.commands.clone().try_lock_owned().map_err(|_| StatusCode::CONFLICT)?;
     let (robot, epoch) = robot_context(&app)?;
+    let local = load(&app.data_dir, device).map_err(|_| StatusCode::CONFLICT)?;
+    let replacing = local.as_ref().is_some_and(|record| replaceable_checkpoint(record, floor, &input.link));
     if !coordination_armed(&app.data_dir) || app.live.read().unwrap().selected_device() != Some(device)
-        || blocked(&app.data_dir, device)
+        || (blocked(&app.data_dir, device) && !replacing)
         || crate::drive::MotionRecord::blocked(&app.data_dir, device)
         || crate::drive::NavigationRecord::blocked(&app.data_dir, device)
         || check_lease(&app, device, Some(&input.link)).is_err()
@@ -875,7 +883,7 @@ pub(super) async fn start_coordinated(
         return Err(StatusCode::CONFLICT);
     }
     let prior = coordinated_receipt(&app, device, floor).map_err(|_| StatusCode::CONFLICT)?;
-    if prior.get("link").cloned().and_then(|value| serde_json::from_value::<StageLink>(value).ok())
+    if !replacing && prior.get("link").cloned().and_then(|value| serde_json::from_value::<StageLink>(value).ok())
         .is_some_and(|old| old.run == input.link.run && old.stage >= input.link.stage)
     {
         return Err(StatusCode::CONFLICT);

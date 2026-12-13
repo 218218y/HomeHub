@@ -198,6 +198,10 @@ export class ControlPlane {
 
   dreameHistoryRun(device: string, transition: import('./dreame-history-run.mts').HistoryTransition) {
     this.#requireDreameHistoryTarget(device);
+    if (transition.operation === 'requeue_unstarted') {
+      return this.#rpc('dreame_requeue_unstarted', { p_device: device, p_run: transition.runId,
+        p_epoch: transition.epoch, p_version: transition.version, p_generation: transition.generation }, true);
+    }
     return this.#rpc('dreame_history_run_v2', { p_device: device, p_run: transition.runId ?? null, p_op: transition.operation,
       p_epoch: transition.epoch ?? null, p_version: transition.version ?? null, p_total: transition.total ?? null,
       p_checkpoint: transition.checkpoint ?? null, p_executor: transition.executor ?? null,

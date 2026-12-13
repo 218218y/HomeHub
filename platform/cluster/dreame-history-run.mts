@@ -11,7 +11,7 @@ import type { DreameScope } from './dreame-sync.mts';
 
 export type HistoryTransition = Omit<LanTransition, 'operation' | 'evidence'> & {
   operation: 'read' | 'prepare' | 'presence' | 'unavailable' | 'claim' | 'renew' | 'begin' | 'checkpoint' |
-    'observe_completion' | 'witness' | 'late_witness' | 'confirm' | 'abandon' | 'release' | 'cancel' | 'stopped' | 'cleanup' | 'cleanup_done';
+    'observe_completion' | 'witness' | 'late_witness' | 'confirm' | 'abandon' | 'release' | 'cancel' | 'stopped' | 'cleanup' | 'cleanup_done' | 'requeue_unstarted';
   executor?: string;
   event?: string;
   generation?: string;
@@ -299,7 +299,7 @@ export class DreameHistoryWorker {
         const run = await this.#read(context);
         if (!run || this.#role !== 'executor' || ['complete', 'cancelled'].includes(run.state)) return;
         const selected = context.access.open(run.runId, run.checkpoint);
-        if (run.state === 'cancel_review') {
+        if (run.state === 'cancel_review' && run.recovery !== null) {
           if (run.dispatcher === context.node && await context.bridge.identity(run.runId) === selected.deviceProof &&
               await context.bridge.stop(run.runId, run.stage).catch(() => false)) {
             this.#run = await this.#rpc(context, { ...dreameRunFence(run), operation: 'stopped' });
@@ -308,7 +308,7 @@ export class DreameHistoryWorker {
           }
           this.#active = null;
         }
-        if (run.state === 'review' && !run.pendingHistory && run.dispatcher === context.node) {
+        if (run.state === 'review' && run.recovery !== null && !run.pendingHistory && run.dispatcher === context.node) {
           const value = await context.bridge.receipt();
           if (value !== null) {
             const receipt = jsonObject(value);
@@ -334,17 +334,24 @@ export class DreameHistoryWorker {
         }
         const engine = this.#readyEngine();
         if (!engine) return;
+        const review = run.state === 'review' || run.state === 'cancel_review';
+        const unstarted = review && run.recovery === null && run.dispatcher !== null;
         const recoverable = run.recovery !== null && (run.state === 'cancel_review' || (run.state === 'review' && run.observedEnd !== null));
         const expired = Date.parse(run.leaseUntil) <= Date.parse(run.serverNow);
         if (expired) {
           if (run.candidate === context.node &&
-              (!['review', 'cancel_review'].includes(run.state) || run.pendingHistory !== null || recoverable)) {
+              (!review || unstarted || run.pendingHistory !== null || recoverable)) {
             this.#run = await this.#rpc(context, { ...dreameRunFence(run), operation: 'claim' });
           }
           this.#active = null;
           return;
         }
         if (run.owner !== context.node) return;
+        if (unstarted) {
+          if (await context.bridge.identity(run.runId) === selected.deviceProof)
+            this.#run = await this.#rpc(context, { ...dreameRunFence(run), operation: 'requeue_unstarted' });
+          return;
+        }
         if (recoverable && (run.state === 'cancel_review' || !run.pendingHistory)) {
           await this.#cleanup(context, run, selected);
           return;

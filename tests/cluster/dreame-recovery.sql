@@ -15,6 +15,7 @@ declare
     job uuid := gen_random_uuid();
     cancelled_job uuid := gen_random_uuid();
     restore_job uuid := gen_random_uuid();
+    unstarted_job uuid := gen_random_uuid();
     envelope jsonb := jsonb_build_object('v',1,'keyId',repeat('A',43),'nonce',repeat('B',16),'tag',repeat('A',22),'ciphertext','abcd');
     snapshot jsonb := jsonb_set(envelope,'{ciphertext}','"efgh"');
     step jsonb;
@@ -131,6 +132,34 @@ begin
     step := public.homehub_dreame_history_run_v2(h,1,device,restore_job,'cleanup_done',3,4,null,null,null,cleanup,completion,b_engine,null);
     perform test.check(step->>'state'='ready' and step->>'stage'='1' and step->>'lastHistory'=completion,
         'successor settles the verified completion after cleanup and can start the next stage');
+    perform test.denied(format('select public.homehub_dreame_requeue_unstarted(%L,1,%L,%L,3,4,%L)',
+        h,device,restore_job,b_engine),'40001');
+    perform test.actor(a_user::text);
+    perform public.homehub_dreame_history_run_v2(h,1,device,restore_job,'cancel',3,5,null,null,null,null,null,null,null);
+    perform public.homehub_dreame_history_run_v2(h,1,device,unstarted_job,'prepare',null,null,2,envelope,c,null,null,null,null);
+    perform test.actor(c_user::text);
+    perform public.homehub_dreame_history_run_v2(h,1,device,unstarted_job,'claim',1,1,null,null,null,null,null,c_engine,null);
+    step := public.homehub_dreame_history_run_v2(h,1,device,unstarted_job,'begin',2,2,null,null,null,null,null,c_engine,null);
+    permit := (step->>'permit')::uuid;
+    reset role;
+    update homehub_private.dreame_lan_runs set lease_until=clock_timestamp()-interval '1 second' where run_id=unstarted_job;
+    set local role authenticated;
+    perform test.actor(b_user::text);
+    perform public.homehub_dreame_history_run_v2(h,1,device,unstarted_job,'claim',2,3,null,null,null,null,null,b_engine,null);
+    step := public.homehub_dreame_requeue_unstarted(h,1,device,unstarted_job,3,4,b_engine);
+    perform test.check(step->>'state'='ready' and step->>'stage'='0' and step->>'dispatcher' is null,
+        'an attempt without a durable checkpoint can requeue without advancing');
+    step := public.homehub_dreame_history_run_v2(h,1,device,unstarted_job,'begin',3,5,null,null,null,null,null,b_engine,null);
+    perform test.check(step->>'permit' <> permit::text,'the replacement receives a different permit');
+    perform public.homehub_dreame_history_run_v2(h,1,device,unstarted_job,'checkpoint',3,6,null,null,null,
+        (step->>'permit')::uuid,null,b_engine,snapshot);
+    reset role;
+    update homehub_private.dreame_lan_runs set lease_until=clock_timestamp()-interval '1 second' where run_id=unstarted_job;
+    set local role authenticated;
+    perform test.actor(c_user::text);
+    perform public.homehub_dreame_history_run_v2(h,1,device,unstarted_job,'claim',3,6,null,null,null,null,null,c_engine,null);
+    perform test.denied(format('select public.homehub_dreame_requeue_unstarted(%L,1,%L,%L,4,7,%L)',
+        h,device,unstarted_job,c_engine),'40001');
 end;
 $$;
 rollback;
