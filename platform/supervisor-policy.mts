@@ -31,6 +31,7 @@ export const commandPolicies = {
   'cluster-dreame-sync': { group: 'cluster', arity: [8] },
   'cluster-dreame-sync-mode': { group: 'cluster', arity: [1] },
   'cluster-dreame-handoff': { group: 'cluster', arity: [2, 3] },
+  'cluster-dreame-cloud-pilot': { group: 'cluster', arity: [1, 2] },
   'cluster-pair': { group: 'cluster', arity: [2] },
   'cluster-sign-out': { group: 'cluster', arity: [0] },
   'cluster-lighting-pilot': { group: 'cluster', arity: [1, 3] },
