@@ -10,12 +10,27 @@ export function projectRequest(origin: string, path: string, { method, headers, 
   const url = new URL(origin + path);
   if (url.origin !== origin) throw new Error('Invalid cluster request destination');
   const signal = AbortSignal.timeout(5000);
-  if (!localAuthorityHost.test(url.hostname)) {
-    return fetch(url.href, { method, headers, ...(body !== undefined && { body }),
+  const lan = localAuthorityHost.test(url.hostname);
+  const windowsCloud = process.platform === 'win32' && url.protocol === 'https:' &&
+    /^[a-z0-9]{20}\.supabase\.co$/.test(url.hostname);
+  if (!lan) {
+    const response = fetch(url.href, { method, headers, ...(body !== undefined && { body }),
       signal, cache: 'no-store', redirect: 'error' });
+    if (!windowsCloud) return response;
+    return response.catch((error: unknown) => {
+      // An untrusted issuer aborts the TLS handshake before an HTTP request is sent.
+      const cause = error instanceof Error ? error.cause : null;
+      if (!cause || typeof cause !== 'object' || !('code' in cause) ||
+          !['UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'SELF_SIGNED_CERT_IN_CHAIN'].includes(String(cause.code))) throw error;
+      return httpsProjectRequest(url, { method, headers, ...(body !== undefined && { body }) }, signal,
+        [...tls.getCACertificates('default'), ...tls.getCACertificates('system')]);
+    });
   }
+  return httpsProjectRequest(url, { method, headers, ...(body !== undefined && { body }) }, signal, tls.getCACertificates('system'));
+}
 
-  // Only the dedicated LAN coordinator uses the Windows certificate store.
+function httpsProjectRequest(url: URL, { method, headers, body }: ProjectRequest,
+  signal: AbortSignal, trusted: string[]): Promise<Response> {
   const payload = body === undefined ? undefined : Buffer.from(body);
   const fields = new Headers(headers);
   fields.set('cache-control', 'no-store');
@@ -23,7 +38,7 @@ export function projectRequest(origin: string, path: string, { method, headers, 
   return new Promise((resolve, reject) => {
     const request = https.request(url, {
       method, headers: Object.fromEntries(fields), signal, agent: false,
-      ca: tls.getCACertificates('system'), rejectUnauthorized: true,
+      ca: trusted, rejectUnauthorized: true,
     }, reply => {
       const status = reply.statusCode ?? 0;
       if (status < 200 || status > 599 || (status >= 300 && status < 400)) {

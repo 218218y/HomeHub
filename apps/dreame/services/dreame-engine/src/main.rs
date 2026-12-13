@@ -15,6 +15,7 @@ mod maintenance;
 mod map_api;
 mod maps;
 mod native_shortcuts;
+mod pass_presets;
 mod recovery;
 mod schedules;
 mod telemetry;
@@ -655,6 +656,9 @@ fn routes(app: App) -> Router {
         .route("/api/v1/devices/{device}/maps/{id}/exclusion-plans", get(living_kitchen::get).post(living_kitchen::change))
         .route("/internal/dreame/replica/{device}/{id}", get(living_kitchen::replica_get)
             .put(living_kitchen::replica_replace).layer(DefaultBodyLimit::max(128 * 1024)))
+        .route("/internal/dreame/pass-presets/{device}/{id}", get(pass_presets::replica_get)
+            .put(pass_presets::replica_put).layer(DefaultBodyLimit::max(128 * 1024)))
+        .route("/api/v1/devices/{device}/maps/{id}/pass-presets", get(pass_presets::list).post(pass_presets::change))
         .route("/api/v1/devices/{device}/maps/{id}/exclusion-run", get(exclusion_run::status).post(exclusion_run::start))
         .route("/api/v1/devices/{device}/native-shortcuts", get(native_shortcuts::list))
         .route("/api/v1/devices/{device}/native-shortcuts/{id}", get(native_shortcuts::detail))
@@ -758,6 +762,45 @@ mod tests {
         assert_eq!(service.oneshot(replace(&token)).await.unwrap().status(), StatusCode::CONFLICT);
         assert_eq!(living_kitchen::saved(&app, device, 1).unwrap()[0].id, id);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn regular_pass_presets_save_and_replicate_without_a_robot() {
+        let address = "127.0.0.1:38731";
+        let data = std::env::temp_dir().join(format!("dreame-preset-test-{}", Uuid::new_v4()));
+        let token = "c".repeat(64);
+        let mut app = Bridge::new(address.into(), PathBuf::new(), data.clone());
+        Arc::get_mut(&mut app).unwrap().replica_token = Some(token.clone());
+        let device = Uuid::new_v4();
+        {
+            let mut live = app.live.write().unwrap();
+            live.snapshot["device"] = json!({"id":device});
+            live.snapshot["activeMap"] = json!("5");
+            live.geometry.insert(5,json!({"revision":"test-map"}));
+        }
+        let local = format!("/api/v1/devices/{device}/maps/5/pass-presets");
+        let replica = format!("/internal/dreame/pass-presets/{device}/5");
+        let service = routes(app.clone());
+        let plan = json!({"format":1,"id":Uuid::new_v4(),"name":"חדרים","mode":"sweepThenMop",
+            "sweepPasses":1,"mopPasses":3,"mapRevision":"test-map","target":{"scope":"rooms","rooms":[6,1]}});
+        let request = |plan: &Value, expected: &Value| Request::builder().method(Method::POST).uri(&local)
+            .header(header::HOST,address).header(header::ORIGIN,format!("http://{address}"))
+            .header(header::COOKIE,format!("dreame_local={}",app.cookie))
+            .header("x-dreame-csrf",&app.csrf).header(header::CONTENT_TYPE,"application/json")
+            .body(Body::from(json!({"action":"save","preset":plan,"expected":expected}).to_string())).unwrap();
+        assert_eq!(service.clone().oneshot(request(&plan,&Value::Null)).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(service.clone().oneshot(request(&plan,&Value::Null)).await.unwrap().status(), StatusCode::CONFLICT);
+        let mut stale = plan.clone();
+        stale["mapRevision"] = json!("old-map");
+        assert_eq!(service.clone().oneshot(request(&stale,&plan)).await.unwrap().status(), StatusCode::CONFLICT);
+        let read = Request::builder().uri(replica).header(header::HOST,address).header("x-homehub-replica",token)
+            .body(Body::empty()).unwrap();
+        let result = service.oneshot(read).await.unwrap();
+        assert_eq!(result.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(result.into_body(), 65536).await.unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(),json!([plan]));
+        assert!(app.live.read().unwrap().robot.is_none());
+        std::fs::remove_dir_all(data).unwrap();
     }
 
     #[tokio::test]

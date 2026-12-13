@@ -4,7 +4,7 @@ const segment = '[A-Za-z0-9_.:%-]+';
 const cameraId = '[a-f0-9]{24}';
 // Exclusion endpoints use Axum Path<(Uuid, i64)>. Unlike legacy routes,
 // accept only canonical UUIDs and signed 64-bit decimal floor IDs.
-const dreameExclusion = '/api/v1/devices/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/maps/(0|-?[1-9][0-9]{0,18})/exclusion-(?:plans|run)';
+const dreamePlans = '/api/v1/devices/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/maps/(0|-?[1-9][0-9]{0,18})/(?:exclusion-(?:plans|run)|pass-presets)';
 const dreameNativeShortcuts = '/api/v1/devices/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/native-shortcuts(?:/([1-9][0-9]{0,9}))?';
 const dreameFloor = (match: RegExpExecArray) => {
   const floor = BigInt(match[1]!); // the route already matched the decimal capture
@@ -35,9 +35,9 @@ const policy = {
   dreame: {
     page: '/', cookie: 'dreame_local', headers: ['x-dreame-csrf'],
     read: [route('/|/health|/favicon\\.svg|' + file),
-      route('/api/v1/(?:session|events|drive|history|history/' + segment + '/map|schedules|obstacles|obstacles/' + segment + '/photo|commands(?:/' + segment + ')?|maps/' + segment + '(?:/profiles)?|devices/' + segment + '/maps/' + segment + '/(?:view|shortcuts))'), route(dreameExclusion, 'GET HEAD', dreameFloor),
+      route('/api/v1/(?:session|events|drive|history|history/' + segment + '/map|schedules|obstacles|obstacles/' + segment + '/photo|commands(?:/' + segment + ')?|maps/' + segment + '(?:/profiles)?|devices/' + segment + '/maps/' + segment + '/(?:view|shortcuts))'), route(dreamePlans, 'GET HEAD', dreameFloor),
       route(dreameNativeShortcuts, 'GET HEAD', match => !match[1] || Number(match[1]) <= 0xffffffff)],
-    control: [route('/api/v1/(?:device|drive|commands(?:/' + segment + ')?|devices/' + segment + '/maps/' + segment + '/(?:view|shortcuts))', 'POST'), route(dreameExclusion, 'POST', dreameFloor)],
+    control: [route('/api/v1/(?:device|drive|commands(?:/' + segment + ')?|devices/' + segment + '/maps/' + segment + '/(?:view|shortcuts))', 'POST'), route(dreamePlans, 'POST', dreameFloor)],
   },
   climate: {
     page: '/', cookie: 'tadiran_climate_session', socket: '/api/events', headers: ['x-climate-client'],

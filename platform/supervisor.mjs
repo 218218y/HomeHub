@@ -571,10 +571,10 @@ while (true) {
       if (!restoreInitialized) await initializeRecovery();
       if (!coordinator.closing) void agent.tick()?.catch(() => {});
       if (!coordinator.closing && coordinator.canReconcile('dreame')) void coordinator.run(['dreame'], 'reconcile', () =>
-        dreameReplica.tick(scope => agent.dreameApi(scope), (device, floor) => {
+        dreameReplica.tick(scope => agent.dreameApi(scope), (device, floor, collection) => {
           const group = groups.get('dreame');
           return alive(group?.app) && group.dreameReplicaToken && group.active
-            ? dreameReplicaEndpoint(registry.ports.dreame, group.dreameReplicaToken, group.active.generation, device, floor)
+            ? dreameReplicaEndpoint(registry.ports.dreame, group.dreameReplicaToken, group.active.generation, device, floor, collection)
             : null;
         })).catch(() => {});
       if (!coordinator.closing && !agent.shadow && lan.status().listening) webUi.tick();

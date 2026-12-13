@@ -108,6 +108,12 @@ Use `pull` on a PC that follows the cloud. Enter the existing Dreame sync key wh
 
 Use `revoke` to withdraw editing permission for that scope. To pair a PC after a lost session, use its same node account. The replica uses Windows DPAPI under the account that runs HomeHub. If a filter restricts request paths, include `/rest/v1/rpc/homehub_shadow_snapshot`, `/rest/v1/rpc/homehub_request_pairing`, `/rest/v1/rpc/homehub_approve_node` and `/rest/v1/rpc/homehub_dreame_writer` for enrollment and editing authorization.
 
+For Dreame 0.2.10 regular cleaning presets, the owner grants edit access to the preset collection separately. Use the same shared vacuum UUID and floor as the shortcut binding. Configure the PC for `edit` if it should publish changes. The `dreameReplica.passes` object reports the current preset sync state.
+
+```powershell
+.\Manage.cmd cluster-owner dreame-pass-writer production HOME_UUID PUBLISHABLE_KEY OWNER_EMAIL SHARED_DEVICE_UUID FLOOR NODE_UUID allow
+```
+
 Check `dreameReplica` in cluster status. `projected: true` means the local Dreame service was available. On a shadow installation or while the service is stopped, the supervisor can cache a verified encrypted snapshot. When a paired installation has the Dreame service running and the cloud is reachable, it automatically picks up changes made during downtime. A conflict preserves the local copy. To keep a different local version, save it with a different shortcut UUID and name, then make the original shortcut match the desired cloud definition. The owner view shows its current value and revision. Maintain the same device and floor binding when restoring a PC.
 
 ### Exercise Dreame handoff with simulated stages

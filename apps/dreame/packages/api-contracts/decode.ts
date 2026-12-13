@@ -3,8 +3,8 @@
 // Decode only known fields so no unchecked value is published to application state.
 import type { Bounds, CameraDiagnostic, Device, History, HistoryMap, LivingKitchenCalibration,
   LivingKitchenPreview, MapData, MapPreference, NativeShortcutDetail, NativeShortcutList, SavedLivingKitchen,
-  Point, Receipt, ReceiptRecord, RoomProfilesReport, ScheduleList, Snapshot, ObstaclePhoto } from './index.ts';
-import { receiptRecordStatuses, receiptStatuses, vaultIssues } from './index.ts';
+  PassPreset, PassTarget, Point, Receipt, ReceiptRecord, RoomProfilesReport, ScheduleList, Snapshot, ObstaclePhoto } from './index.ts';
+import { maxCleaningZones, receiptRecordStatuses, receiptStatuses, vaultIssues } from './index.ts';
 
 export type Decoder<T> = (input: unknown) => T;
 export class InvalidBridgePayload extends Error {
@@ -75,6 +75,26 @@ export const decodeNativeShortcut: Decoder<NativeShortcutDetail> = shape({
   trialStart: boolean,
 });
 const calibratedRooms = checked(unique(list(positiveInteger), id => id), ids => ids.length > 0 && ids.length <= 63 && ids.every(id => id <= 63));
+const passTarget: Decoder<PassTarget> = input => {
+  const target = record(input);
+  if (target.scope === 'all') return { scope: 'all' };
+  if (target.scope === 'rooms') return { scope: 'rooms', rooms: calibratedRooms(target.rooms) };
+  if (target.scope !== 'zone') return invalid();
+  const zones = checked(unique(list(checked(tuple4, ([left, bottom, right, top]) =>
+    left < right && bottom < top && [left, bottom, right, top].every(value => Math.abs(value) < 100_000))),
+  zone => JSON.stringify(zone)), items => items.length > 0 && items.length <= maxCleaningZones)(target.zones);
+  return { scope: 'zone', zones };
+};
+const presetPasses: Decoder<1 | 2 | 3> = input => input === 1 || input === 2 || input === 3 ? input : invalid();
+const passPreset: Decoder<PassPreset> = shape({
+  format: (input): 1 => input === 1 ? input : invalid(),
+  id: checked(string, id => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)),
+  name: checked(nonempty, name => name === name.trim() && [...name].length <= 40 && !/\p{Cc}/u.test(name)),
+  mode: choice('both', 'sweepThenMop'), sweepPasses: presetPasses, mopPasses: presetPasses,
+  mapRevision: checked(nonempty, revision => new TextEncoder().encode(revision).length <= 80), target: passTarget,
+});
+export const decodePassPresets = checked(unique(unique(list(passPreset), item => item.id), item => item.name),
+  items => items.length <= 12);
 const calibration: Decoder<LivingKitchenCalibration> = shape({
   revision: nonempty,
   roomIds: calibratedRooms,

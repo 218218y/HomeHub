@@ -233,7 +233,7 @@ fn valid_replica_plan(item: &Saved) -> bool {
         matches!(plan.mop_passes, 1 | 2) && plan.table_exclusion.iter().all(|n| n.is_finite()) && left < right && bottom < top
 }
 
-fn active(
+pub(super) fn active(
     live: &Live,
     device: Uuid,
     floor: i64,

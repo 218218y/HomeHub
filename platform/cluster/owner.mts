@@ -1,6 +1,6 @@
 import { clientKey, ControlPlane, isPublicKey, isUuid, projectOrigin } from './control-plane.mts';
 import { definitionAdapter, definitionMutation, definitionPage, definitionReceipt, document } from './definition-contract.mts';
-import { dreameKey, dreameOrigin, dreameReceipt, dreameScope, dreameSnapshot, reviewedDreame } from './dreame-sync.mts';
+import { dreameKey, dreameOrigin, dreamePassScope, dreameReceipt, dreameScope, dreameSnapshot, reviewedDreame } from './dreame-sync.mts';
 import { initialImportReceipt, reviewedInitialImport } from './initial-import.mts';
 import { AuthRejected, NodeAuth } from './node-auth.mts';
 import { reviewedJson } from './reviewed-json.mts';
@@ -43,14 +43,14 @@ export async function manageOwner(args: string[], input: unknown) {
     ['list', 5], ['revoke', 6], ['approve', 7], ['import', 7],
     ['definitions-view', 6], ['definitions-apply', 7],
     ['dreame-view', 7], ['dreame-push', 7],
-    ['dreame-writer', 9],
+    ['dreame-writer', 9], ['dreame-pass-writer', 9],
     ['dreame-lan-node', 8],
     ['lighting-review-queue', 5], ['lighting-review', 7], ['lighting-bind', 8], ['lighting-unbind', 7],
   ]);
   const count = counts.get(action ?? '');
   const binding = action === 'lighting-bind' || action === 'lighting-unbind';
   const dreame = action === 'dreame-view' || action === 'dreame-push';
-  const dreameWriter = action === 'dreame-writer';
+  const dreameWriter = action === 'dreame-writer' || action === 'dreame-pass-writer';
   const dreameLan = action === 'dreame-lan-node';
   const editingOrder = action === 'lighting-order';
   const requestedOrder = args.slice(5);
@@ -109,7 +109,7 @@ export async function manageOwner(args: string[], input: unknown) {
     if (scope && syncKey) return dreameSnapshot(await api.readDreameShortcuts(scope, null), scope, syncKey);
     if (scope && dreameWriter && isUuid(revision)) {
       const allow = permission === 'allow';
-      await api.dreameWriter(scope, revision, allow);
+      await api.dreameWriter(action === 'dreame-pass-writer' ? dreamePassScope(scope) : scope, revision, allow);
       return { device: scope.device, floor: scope.floor, nodeId: revision, canEdit: allow };
     }
     if (dreameLan && isUuid(target) && isUuid(proof)) {

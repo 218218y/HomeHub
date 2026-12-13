@@ -4,9 +4,9 @@ import subprocess
 import os
 import time
 import json
-import select
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from queue import Empty, Queue
 from uuid import uuid4
 
 
@@ -102,13 +102,19 @@ def dreame_race():
     # Session one obtains its permit, but keeps the transaction open.
     first = subprocess.Popen(["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    replies = Queue(maxsize=1)
+    reader = threading.Thread(target=lambda: replies.put(first.stdout.readline()), daemon=True)
+    reader.start()
     second = None
     try:
         first.stdin.write(f"BEGIN; SET LOCAL statement_timeout = '20s'; {auth} {command}\n")
         first.stdin.flush()
-        if not select.select([first.stdout], [], [], 10)[0]:
-            raise AssertionError("first Dreame transition did not return a permit")
-        result = json.loads(first.stdout.readline())
+        try:
+            reply = replies.get(timeout=10)
+        except Empty as error:
+            raise AssertionError("first Dreame transition did not return a permit") from error
+        assert reply, "first Dreame transition closed its response without a permit"
+        result = json.loads(reply)
         assert result["permit"] and result["state"] == "dispatching"
         second = subprocess.Popen(["psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-v", "VERBOSITY=verbose", "-c",
             f"BEGIN; SET LOCAL statement_timeout = '15s'; {auth} {command} COMMIT;"],
@@ -135,6 +141,7 @@ def dreame_race():
             if process is not None and process.poll() is None:
                 process.kill()
                 process.wait(timeout=5)
+        reader.join(timeout=5)
         psql(f"""DELETE FROM homehub_private.dreame_lan_runs WHERE home_id='{home}';
             DELETE FROM homehub_private.dreame_lan_nodes WHERE home_id='{home}';
             DELETE FROM homehub_private.nodes WHERE home_id='{home}';
