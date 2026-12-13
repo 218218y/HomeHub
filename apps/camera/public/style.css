@@ -99,7 +99,6 @@
 }
 .video-layer, .video-layer camera-stream, .video-layer video { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .video-layer video { object-fit: contain; pointer-events: none; }
-.zoom-enabled, .archive-screen { touch-action: none; }
 .archive-screen video { pointer-events: none; }
 .tile-screen.is-zoomed, .archive-screen.is-zoomed { cursor: grab; }
 .tile-screen.is-zoomed:active, .archive-screen.is-zoomed:active { cursor: grabbing; }

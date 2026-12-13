@@ -58,6 +58,7 @@ export function CameraShortcutView({ id, gateway, control, groups, fallback }: {
   const stage = useRef<HTMLDivElement>(null);
   const fullscreen = useRef<HTMLButtonElement>(null);
   const viewer = useRef<ReturnType<typeof bindFullscreen> | undefined>(undefined);
+  const zoom = useRef<ReturnType<typeof attachZoom> | undefined>(undefined);
   const lastRole = useRef(control);
   const [expanded, setExpanded] = useState(false);
   const session = useRef<{ player: Player; signal: AbortSignal; resume: () => void; dispose: () => void } | undefined>(undefined);
@@ -90,7 +91,10 @@ export function CameraShortcutView({ id, gateway, control, groups, fallback }: {
     const host = stage.current, button = fullscreen.current;
     if (!host || !button) return;
     const lifetime = new AbortController();
-    const controls = bindFullscreen(host, button, setExpanded);
+    const controls = bindFullscreen(host, button, full => {
+      zoom.current?.setMode(full ? 'fullscreen' : 'page');
+      setExpanded(full);
+    });
     bindPlaybackActivity(host, { signal: lifetime.signal });
     viewer.current = controls;
     return () => { lifetime.abort(); viewer.current = undefined; void controls.close(false); };
@@ -261,7 +265,12 @@ export function CameraShortcutView({ id, gateway, control, groups, fallback }: {
         setStatus('לחצו לנגן כדי להתחיל צפייה');
       },
     });
-    attachZoom(surface, node, () => !playback.signal.aborted && !!playback.player.video.videoWidth, playback.signal);
+    const pictureZoom = attachZoom(surface, node, () => !playback.signal.aborted && !!playback.player.video.videoWidth, playback.signal);
+    zoom.current = pictureZoom;
+    pictureZoom.setMode(viewer.current?.active ? 'fullscreen' : 'page');
+    playback.signal.addEventListener('abort', () => {
+      if (zoom.current === pictureZoom) zoom.current = undefined;
+    }, { once: true });
     playback.setDeadline(25_000, 'initialFrameTimeout');
     const activeSession = {
       player: playback.player,
@@ -432,7 +441,7 @@ export function CameraShortcutView({ id, gateway, control, groups, fallback }: {
       {camera && <h3 className="tile-name camera-shortcut-name" dir="auto">{camera.name}</h3>}
       {playing && <span className="camera-shortcut-live-label" role="status">בשידור חי</span>}
       <div ref={layer} className="video-layer camera-shortcut-video" aria-label={camera?.name ?? 'וידאו מהמצלמה'} />
-      {inArchive && <CameraShortcutArchive key={camera.id} camera={camera.id} direct={camera.direct}
+      {inArchive && <CameraShortcutArchive key={camera.id} camera={camera.id} direct={camera.direct} expanded={expanded}
         local={local} mount={mount} gateway={gateway} close={() => closeArchive(true)} />}
       <div className="tile-quality" data-no-reorder="" hidden={inArchive || (!showQuality && !resolution)}>
         <LiveQualityControls value={quality} choose={changeQuality} quality={{

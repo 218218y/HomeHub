@@ -10,6 +10,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
 const { exerciseEventImages } = require('./event-images.cjs');
 const { exerciseCameraSettings } = require('./camera-settings.cjs');
+const { exerciseVideoZoom } = require('./video-zoom.cjs');
 
 let origin = 'http://127.0.0.1:' + (process.env.CAMERA_HUB_PORT || 38737);
 const executablePath = process.env.BROWSER_PATH || [
@@ -81,6 +82,7 @@ async function startFixture() {
   let browser;
   try {
     browser = await chromium.launch({ executablePath, headless: true });
+    await exerciseVideoZoom(browser);
     await exerciseEventImages(browser);
     await exerciseCameraSettings(browser, origin);
     const page = await browser.newPage({ viewport: { width: 390, height: 780 } });
@@ -1247,6 +1249,7 @@ async function exerciseContinuous(browser) {
       throw error;
     });
     assert.equal(await tile.locator('.camera-archive-mode').textContent(), 'הקלטות');
+    assert.equal(await tile.locator('.archive-screen').evaluate(node => getComputedStyle(node).touchAction), 'none');
     const cardSpeed = tile.locator('.recording-speed');
     assert.equal(await cardSpeed.evaluate(control => {
       const audio = control.parentElement.querySelector('.recording-audio');
@@ -1307,6 +1310,11 @@ async function exerciseContinuous(browser) {
     await track.evaluate((input, at) => { input.value = at; input.dispatchEvent(new Event('change')); }, begin);
     await archivePicture.waitFor();
     await page.waitForFunction(video => !video.paused && video.currentTime > 0, await archivePicture.elementHandle());
+    assert.equal(await tile.locator('.archive-screen').evaluate(node => {
+      const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -120 });
+      node.dispatchEvent(event);
+      return !event.defaultPrevented && getComputedStyle(node).touchAction === 'auto' && !node.querySelector('video').style.transform;
+    }), true, 'compact archive must leave scroll and page gestures to the browser');
     assert.equal(await dock.evaluate(overlay => {
       const { top, bottom } = overlay.getBoundingClientRect();
       const labels = [...overlay.querySelectorAll('.day-tick-label')].map(label => label.getBoundingClientRect());

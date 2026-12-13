@@ -8,7 +8,7 @@ import { recordingPlayer } from '../../apps/camera/public/recording-player.js';
 
 type Catalog = ReturnType<typeof decodeArchiveCatalog>;
 type Clip = Catalog['clips'][number];
-type Props = { camera: string; direct: boolean; local: string; mount: string; gateway: boolean; close: () => void };
+type Props = { camera: string; direct: boolean; expanded: boolean; local: string; mount: string; gateway: boolean; close: () => void };
 const clock = new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'short' });
 const pageSize = 50;
 
@@ -18,7 +18,7 @@ function request(path: RequestInfo | URL, init?: RequestInit) {
   return fetch(path, { ...init, headers, cache: 'no-store', redirect: 'error' });
 }
 
-export function CameraShortcutArchive({ camera, direct, local, mount, gateway, close }: Props) {
+export function CameraShortcutArchive({ camera, direct, expanded, local, mount, gateway, close }: Props) {
   const iconAsset = useContext(IconAsset);
   const screen = useRef<HTMLDivElement>(null);
   const controls = useRef<HTMLDivElement>(null);
@@ -57,6 +57,8 @@ export function CameraShortcutArchive({ camera, direct, local, mount, gateway, c
       binding.current = undefined;
     };
   }, [camera, gateway, iconAsset, local, mount]);
+
+  useEffect(() => { binding.current?.player.setZoomMode(expanded ? 'fullscreen' : 'page'); }, [expanded, camera, gateway, iconAsset, local, mount]);
 
   async function read(event: FormEvent) {
     event.preventDefault();

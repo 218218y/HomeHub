@@ -106,7 +106,7 @@ function archiveMenus(overlay) {
 }
 
 // The timeline is independent of activity on the image or its playback controls.
-export function archivePresentation(workspace, { initiallyActive = true, externalFullscreen, onTimelineVisibility } = {}) {
+export function archivePresentation(workspace, { initiallyActive = true, externalFullscreen, onTimelineVisibility, onFullscreenChange } = {}) {
   const lifetime = new AbortController();
   const listen = (target, type, handler, options = {}) => target.addEventListener(type, handler, { ...options, signal: lifetime.signal });
   const screen = workspace.querySelector('.archive-screen');
@@ -170,6 +170,7 @@ export function archivePresentation(workspace, { initiallyActive = true, externa
     }
     focused?.focus({ preventScroll: true });
     if (active) activity?.reveal();
+    onFullscreenChange?.(full);
   }
 
   const withinTimeline = target => target instanceof Node &&

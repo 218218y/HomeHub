@@ -327,10 +327,9 @@ function updateTile(camera) {
   const groupBlocked = choice.reason === 'groupGo2rtc';
   const error = camera.error || (wanted && !player && !pausedLens && !groupBlocked ? engineIssue(choice) : '');
   if (camera.zoom) {
-    const expanded = camera.id === (fullscreenId || focusId);
-    if (!expanded && camera.zoomEnabled) camera.zoom.reset();
-    camera.zoomEnabled = expanded;
-    camera.layer.parentElement.classList.toggle('zoom-enabled', expanded);
+    const mode = camera.id === fullscreenId ? 'fullscreen' : !fullscreenId && camera.id === focusId ? 'focus' : 'page';
+    camera.zoom.setMode(mode);
+    camera.review?.setZoomMode(mode);
   }
   const state = off ? 'off' : error ? 'error' : live ? 'live' : groupBlocked || pausedLens ? 'idle'
     : player || camera.retryTimer || camera.locating ? 'loading' : wanted ? 'waiting' : 'idle';
@@ -1157,6 +1156,7 @@ function bindCardReview(camera) {
   const controller = archiveController(camera.card, {
     active: false,
     externalFullscreen: true,
+    zoomMode: () => camera.id === fullscreenId ? 'fullscreen' : !fullscreenId && camera.id === focusId ? 'focus' : 'page',
     async beforeRead(signal, purpose) {
       setPhase(purpose === 'catalog' ? 'catalog' : 'opening');
       if (ownerGroup !== undefined) return;
@@ -1325,6 +1325,7 @@ function bindCardReview(camera) {
 
   return {
     camera, get claimed() { return ownerGroup !== undefined; }, get engaged() { return phase !== 'live'; }, updateLive, setFullscreen,
+    setZoomMode: controller.setZoomMode,
     setDefaultAudio(enabled) { controller.sound = { ...controller.sound, enabled }; },
     get timelineVisible() { return controller.presentation.timelineVisible; },
     revealTimeline: controller.presentation.revealTimeline,
@@ -1519,7 +1520,7 @@ function buildCard(id, name, layoutId, presentation) {
   });
   buttons.edit.addEventListener('click', () => editPresentation(camera));
   const screen = camera.layer.parentElement;
-  camera.zoom = attachZoom(screen, camera.layer, () => camera.zoomEnabled && camera.live);
+  camera.zoom = attachZoom(screen, camera.layer, () => camera.live, camera.controlsLifetime.signal);
   bindPlaybackActivity(screen, { signal: camera.controlsLifetime.signal });
   screen.addEventListener('dblclick', event => {
     if (event.target.closest('button, .ptz-controls, .tile-quality, .archive-overlay')) return;
@@ -1588,7 +1589,7 @@ const cameraLayout = bindCameraLayout(grid, () => {
 });
 const roomHeadings = new Map();
 const reorder = bindCameraReorder(grid, {
-  enabled: () => pageActive && !focusId && !fullscreenId && order.length > 1,
+  enabled: () => pageActive && !focusId && !fullscreenId && order.length > 1 && (window.visualViewport?.scale ?? 1) <= 1.001,
   commit(ids, id, grouped) {
     if (!grouped || editing) {
       preferences.groupRooms = false;

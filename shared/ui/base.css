@@ -82,11 +82,15 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
   --tile-surface: #202932d9;
   position: relative; isolation: isolate; container-type: inline-size;
   aspect-ratio: 16 / 9; overflow: hidden; cursor: pointer;
-  user-select: none; -webkit-touch-callout: none; touch-action: pan-y pinch-zoom;
+  user-select: none; -webkit-touch-callout: none; touch-action: auto;
   background: radial-gradient(ellipse at 50% 43%, #273540, #11191f 57%, #0c1116);
 }
 .camera-card[data-state="live"] .tile-screen { background: #080b0e; }
 
+/* Normal picture surfaces preserve native page gestures. Only an expanded
+   player owns video gestures; promote its picture, not every grid tile. */
+[data-video-zoom-surface].zoom-enabled { touch-action: none; }
+[data-video-zoom-surface].zoom-enabled > [data-video-zoom-picture] { will-change: transform; }
 .zoom-reset { position: absolute; z-index: 4; inset: 10px auto auto 50%; transform: translateX(-50%); min-height: 30px; padding-inline: 8px; border: 1px solid #e9e5dc70; border-radius: 999px; background: #10171ddf; color: #fff; font-size: 12px; font-variant-numeric: tabular-nums; }
 
 .tile-button {

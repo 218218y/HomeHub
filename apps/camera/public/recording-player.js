@@ -1083,6 +1083,7 @@ export function recordingPlayer({ screen, controls, status, onSeek, onPosition =
   else signal?.addEventListener('abort', dispose, { once: true });
   return {
     play, prepareSeek, reset, seekBuffered, dispose,
+    setZoomMode: zoom.setMode,
     hold(value) {
       if (held === value) return;
       held = value;

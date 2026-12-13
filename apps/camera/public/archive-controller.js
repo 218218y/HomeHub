@@ -14,7 +14,7 @@ const validTime = at => Number.isFinite(at) && at >= 1 && at <= 0xffffffff;
 const sameClip = (left, right) => left?.start === right?.start && left?.duration === right?.duration;
 
 export function archiveController(workspace, {
-  active = true, externalFullscreen, claim, liveOwner, releaseLive, beforeRead,
+  active = true, externalFullscreen, zoomMode, claim, liveOwner, releaseLive, beforeRead,
   blocked = () => false, onCatalog = () => {}, onRequest = () => {}, onPosition = () => {},
   onFrame = () => {}, onReady, onUnavailable = () => {}, onReadOutcome, onNavigate, onTogglePlayback,
   emptyMessage = 'אין הקלטה בשעה שנבחרה.',
@@ -35,7 +35,9 @@ export function archiveController(workspace, {
   const lifetime = new AbortController();
   const eventImages = archiveEventImages(eventPanel);
   let timelineVisible = active && !externalFullscreen;
+  let player;
   const presentation = archivePresentation(workspace, {
+    onFullscreenChange: full => player?.setZoomMode(zoomMode?.() ?? (full ? 'fullscreen' : 'page')),
     initiallyActive: active, externalFullscreen, onTimelineVisibility: visible => {
       timelineVisible = visible;
       if (visible) scheduleEvents();
@@ -76,7 +78,7 @@ export function archiveController(workspace, {
     },
   });
 
-  const player = recordingPlayer({
+  player = recordingPlayer({
     screen, controls: element('.recording-controls'), status: element('.archive-player-status'), iconBase: mount,
     onSeek: at => void seek(at, { clip: boundedClip, force: true, preservePrecision: true }),
     onFrame, onReady, onTogglePlayback, signal: lifetime.signal,
@@ -114,6 +116,8 @@ export function archiveController(workspace, {
       return true;
     },
   });
+
+  player.setZoomMode(zoomMode?.() ?? (presentation.fullscreen ? 'fullscreen' : 'page'));
 
   const exportStrip = element('.archive-export') && archiveExport(workspace, {
     play: (clip, at) => void seek(at, { clip }),
@@ -649,6 +653,7 @@ export function archiveController(workspace, {
 
   return {
     presentation, seek, load, readCached, stop, release, suspendForNative,
+    setZoomMode: player.setZoomMode,
     setLiveEventTime: rail.setLiveReference,
     hold: player.hold, catchUp: player.catchUp,
     set sharedRate(value) { player.sharedRate = value; },

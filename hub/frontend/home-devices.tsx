@@ -162,7 +162,8 @@ export function HomeDevices({ statuses, ports: providedPorts, current = true, co
       cardSelector: '.home-shortcut',
       // The shared engine excludes interactive controls. A normal press in an
       // embedded frame belongs to that device, not to the parent dashboard.
-      enabled: (_card, origin) => !origin.closest('iframe'),
+      enabled: (_card, origin) => !origin.closest('iframe, .viewer-fullscreen') &&
+        !(origin.closest('.camera-shortcut-stage') && (window.visualViewport?.scale ?? 1) > 1.001),
       floatingPreview,
       deferPreview: true,
       commit: order => applyOrder(order),
