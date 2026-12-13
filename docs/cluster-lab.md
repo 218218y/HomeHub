@@ -67,6 +67,29 @@ Enter the owner password at the prompt. In your authenticator app, add a time-ba
 
 Enter the password and the current six-digit code. Once the command reports `verified`, a fresh code can authorize pairing and import. If enrollment was interrupted before the key was saved in the authenticator, run `cancel-mfa` with the same arguments as `verify-mfa` and enroll again. The setup commands accept one pending authenticator at a time and leave active factors intact. [Supabase TOTP authentication](https://supabase.com/docs/guides/auth/auth-mfa/totp)
 
+### Back up and retrieve Dreame shortcuts
+
+HomeHub Production uses `https://mcwljfwxfrlxxixssaid.supabase.co` over HTTPS TCP 443. A network filter can allow `/auth/v1/*`, `/rest/v1/rpc/homehub_dreame_shortcuts_read` and `/rest/v1/rpc/homehub_dreame_shortcut_mutate` on that host. Use the project's publishable key from the Supabase dashboard and a home owner with verified TOTP. The alias `production` selects this origin for the Dreame commands below. A different Supabase project uses its full HTTPS origin.
+
+Generate a random 32-byte base64url sync key in a private terminal and store it in a password manager. Keep the key available for retrieval. Each floor accepts the same key used for its first publication.
+
+```powershell
+node -p "require('node:crypto').randomBytes(32).toString('base64url')"
+```
+
+Save the shortcut in HomeHub and review its current format-2 entry in the Dreame engine data directory under `living-kitchen/DEVICE_UUID/FLOOR.plans.json`. The filename gives the map floor ID. The file contains private layout data. The stage command selects just the requested shortcut ID from the file, verifies the source hash and writes an encrypted mutation to a new file. Use revision `0` for a new shortcut or its current **cloud** revision for an edit.
+
+```powershell
+$digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $source).Hash
+.\Manage.cmd cluster-dreame-stage production HOME_UUID DEVICE_UUID FLOOR SHORTCUT_UUID REVISION "$source" $digest "$pending"
+.\Manage.cmd cluster-owner dreame-push production HOME_UUID PUBLISHABLE_KEY OWNER_EMAIL "$pending" STAGED_SHA256
+.\Manage.cmd cluster-owner dreame-view production HOME_UUID PUBLISHABLE_KEY OWNER_EMAIL DEVICE_UUID FLOOR
+```
+
+Use the `stagedSha256` returned by staging. If the push times out, retry with the same staged file and hash to recover its original receipt. For a `conflict` receipt, retrieve the current definition, review the change and stage a fresh file with the latest revision. For an intentional deletion, pass `delete -` in place of the source and its hash and supply the revision being deleted. Keep the home, device and floor identifiers consistent across computers.
+
+The view command decrypts definitions locally and prints the shortcut data to the terminal. It leaves the engine's active shortcuts alone. Publishing and retrieval are explicit owner operations. The database supports approved-node delta reads for background replication. Dreame's own cloud shortcuts, robot execution and LAN takeover use separate mechanisms.
+
 ### Review and apply a shared definition edit
 
 Use `Manage.cmd cluster-owner definitions-view PROJECT_URL HOME_UUID PUBLISHABLE_KEY OWNER_EMAIL lighting` to read the Lighting definitions and their current `cursor`. Use `climate` for Climate. Prepare a UTF-8 JSON change file with the same `origin` and `home`, and use that cursor as the expected revision. For an update, copy the complete `value` from the snapshot and edit the needed fields. Reuse the existing record UUID and kind. Use a new record UUID when adding a definition. Use `null` as the value only for an intentional deletion.

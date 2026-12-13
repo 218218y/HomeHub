@@ -9,11 +9,22 @@ if ($CustomInstallRoot) { $env:HOMEHUB_INSTALL = $CustomInstallRoot }
 if ($CustomDataRoot) { $env:HOMEHUB_DATA = $CustomDataRoot }
 . "$PSScriptRoot/Common.ps1"
 
+if ($Operation -eq 'cluster-dreame-stage') {
+    if (@($Arguments).Count -ne 9) {
+        throw 'Use cluster-dreame-stage PROJECT HOME_UUID DEVICE_UUID FLOOR SHORTCUT_UUID REVISION SOURCE SHA256 STAGED_FILE.'
+    }
+    $secret = Read-Host 'Dreame sync key' -AsSecureString
+    try { InvokeHomeHub $Operation $Arguments -InputSecret $secret }
+    finally { $secret.Dispose() }
+    return
+}
+
 if ($Operation -eq 'cluster-owner') {
     $action = $Arguments[0]
     $expected = switch ($action) {
         'list' { 5 } 'revoke' { 6 } 'approve' { 7 } 'import' { 7 }
         'definitions-view' { 6 } 'definitions-apply' { 7 }
+        'dreame-view' { 7 } 'dreame-push' { 7 }
         'enroll-mfa' { 5 } 'verify-mfa' { 6 } 'cancel-mfa' { 6 }
         'lighting-review-queue' { 5 } 'lighting-review' { 7 } 'lighting-bind' { 8 } 'lighting-unbind' { 7 }
         'lighting-order' { 5; 6; 7; 8 }
@@ -27,6 +38,7 @@ if ($Operation -eq 'cluster-owner') {
         $secrets += Read-Host 'Supabase owner password' -AsSecureString
         if ($action -notin 'enroll-mfa','cancel-mfa') { $secrets += Read-Host 'Owner authenticator code' -AsSecureString }
         if ($action -eq 'approve') { $secrets += Read-Host 'Pairing code from the node' -AsSecureString }
+        if ($action -in 'dreame-view','dreame-push') { $secrets += Read-Host 'Dreame sync key' -AsSecureString }
         InvokeHomeHub $Operation $Arguments -InputSecrets $secrets
     } finally { foreach ($secret in $secrets) { $secret.Dispose() } }
     return
