@@ -940,12 +940,16 @@ mod tests {
             .header(header::HOST, address)
             .header(header::COOKIE, format!("dreame_local={}", app.cookie))
             .body(Body::empty()).unwrap());
-        for (phase, restriction) in [("idle", "inactive"), ("completed", "inactive"), ("recovery", "unknown")] {
-            if phase == "completed" {
-                std::fs::write(records.join(format!("{device}.last.json")),
-                    json!({"phase":"completed","levelOverrides":false}).to_string()).unwrap();
-            } else if phase == "recovery" {
+        for (stored, phase, restriction) in [
+            (None, "idle", "inactive"), (Some("completed"), "completed", "inactive"),
+            (Some("restored"), "idle", "inactive"), (Some("cancelled"), "interrupted", "inactive"),
+            (Some("malformed"), "recovery", "unknown"),
+        ] {
+            if stored == Some("malformed") {
                 std::fs::write(records.join(format!("{device}.json")), "invalid journal").unwrap();
+            } else if let Some(stored) = stored {
+                std::fs::write(records.join(format!("{device}.last.json")),
+                    json!({"phase":stored,"levelOverrides":false}).to_string()).unwrap();
             }
             let response = read().await.unwrap();
             assert_eq!(response.status(), StatusCode::OK);
