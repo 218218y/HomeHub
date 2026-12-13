@@ -43,14 +43,14 @@ export async function manageOwner(args: string[], input: unknown) {
     ['list', 5], ['revoke', 6], ['approve', 7], ['import', 7],
     ['definitions-view', 6], ['definitions-apply', 7],
     ['dreame-view', 7], ['dreame-push', 7],
-    ['dreame-writer', 9], ['dreame-pass-writer', 9],
+    ['dreame-writer', 9], ['dreame-pass-writer', 9], ['dreame-replica-writer', 9],
     ['dreame-lan-node', 8],
     ['lighting-review-queue', 5], ['lighting-review', 7], ['lighting-bind', 8], ['lighting-unbind', 7],
   ]);
   const count = counts.get(action ?? '');
   const binding = action === 'lighting-bind' || action === 'lighting-unbind';
   const dreame = action === 'dreame-view' || action === 'dreame-push';
-  const dreameWriter = action === 'dreame-writer' || action === 'dreame-pass-writer';
+  const dreameWriter = action === 'dreame-writer' || action === 'dreame-pass-writer' || action === 'dreame-replica-writer';
   const dreameLan = action === 'dreame-lan-node';
   const editingOrder = action === 'lighting-order';
   const requestedOrder = args.slice(5);
@@ -109,7 +109,8 @@ export async function manageOwner(args: string[], input: unknown) {
     if (scope && syncKey) return dreameSnapshot(await api.readDreameShortcuts(scope, null), scope, syncKey);
     if (scope && dreameWriter && isUuid(revision)) {
       const allow = permission === 'allow';
-      await api.dreameWriter(action === 'dreame-pass-writer' ? dreamePassScope(scope) : scope, revision, allow);
+      if (action !== 'dreame-pass-writer') await api.dreameWriter(scope, revision, allow);
+      if (action !== 'dreame-writer') await api.dreameWriter(dreamePassScope(scope), revision, allow);
       return { device: scope.device, floor: scope.floor, nodeId: revision, canEdit: allow };
     }
     if (dreameLan && isUuid(target) && isUuid(proof)) {

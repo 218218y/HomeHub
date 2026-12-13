@@ -108,6 +108,10 @@ Use `pull` on a PC that follows the cloud. Enter the existing Dreame sync key wh
 
 Use `revoke` to withdraw editing permission for that scope. To pair a PC after a lost session, use its same node account. The replica uses Windows DPAPI under the account that runs HomeHub. If a filter restricts request paths, include `/rest/v1/rpc/homehub_shadow_snapshot`, `/rest/v1/rpc/homehub_request_pairing`, `/rest/v1/rpc/homehub_approve_node` and `/rest/v1/rpc/homehub_dreame_writer` for enrollment and editing authorization.
 
+On an already paired PC, run `Manage.cmd cluster-dreame-sync-mode edit` to publish or `Manage.cmd cluster-dreame-sync-mode pull` to follow the cloud. This preserves the sync key, the downloaded definitions, revisions and any pending mutation. The owner's writer grants still apply to each collection. Set the PC to `pull` before withdrawing those grants.
+
+To authorize both collections for one node in a single owner session, run `Manage.cmd cluster-owner dreame-replica-writer production HOME_UUID PUBLISHABLE_KEY OWNER_EMAIL SHARED_DEVICE_UUID FLOOR NODE_UUID allow`. If a request times out, retry the same action. Both grants are idempotent.
+
 For Dreame 0.2.10 regular cleaning presets, the owner grants edit access to the preset collection separately. Use the same shared vacuum UUID and floor as the shortcut binding. Configure the PC for `edit` if it should publish changes. The `dreameReplica.passes` object reports the current preset sync state.
 
 ```powershell

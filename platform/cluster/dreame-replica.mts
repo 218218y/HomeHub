@@ -13,7 +13,7 @@ import type { DreameCollection, DreameMutation, DreameRow, DreameScope } from '.
 type Plan = Record<string, unknown>;
 type Local = { generation: string; read(): Promise<unknown>; replace(expected: Plan[], desired: Plan[]): Promise<void> };
 type Cloud = Pick<ControlPlane, 'readDreameShortcuts' | 'mutateDreameShortcut'>;
-type Binding = { scope: DreameScope; localDevice: string; publish: boolean };
+type Binding = { scope: DreameScope; localDevice: string; publish: boolean; mode: 'edit' | 'pull' };
 type Pending = DreameMutation & { fingerprint: string };
 type Projection = { base: DreameRow[]; pending: Pending | null; rejected: Record<string, string> };
 
@@ -51,9 +51,11 @@ function decodeProjection(input: unknown): Projection {
 }
 
 function binding(value: unknown): Binding {
-  const { origin, home, device, floor, localDevice, publish } = jsonObject(value);
-  if (!isUuid(localDevice) || typeof publish !== 'boolean') throw new Error('Invalid Dreame replica binding');
-  return { scope: dreameScope(origin, home, device, floor), localDevice, publish };
+  const { origin, home, device, floor, localDevice, publish, mode = publish === true ? 'edit' : 'pull' } = jsonObject(value);
+  if (!isUuid(localDevice) || typeof publish !== 'boolean' || (mode !== 'edit' && mode !== 'pull')) {
+    throw new Error('Invalid Dreame replica binding');
+  }
+  return { scope: dreameScope(origin, home, device, floor), localDevice, publish, mode };
 }
 
 export function dreameReplicaEndpoint(port: number, token: string, generation: string, device: string, floor: string,
@@ -175,7 +177,10 @@ export class DreameReplica {
 
   constructor(path: string) { this.#root = path; }
 
-  status() { return { state: this.#state, ...this.#result, passes: { state: this.#passState, ...this.#passResult } }; }
+  status() {
+    return { state: this.#state, mode: this.#binding?.mode ?? null, ...this.#result,
+      passes: { state: this.#passState, ...this.#passResult } };
+  }
 
   async load() {
     try {
@@ -199,19 +204,30 @@ export class DreameReplica {
     if (this.#binding || this.#work || this.#closed) throw new Error('A Dreame replica is already configured');
     const selected = binding(value);
     const key = dreameKey(secret);
-    const work = this.#work = (async () => {
-      const clear = Buffer.from(JSON.stringify({ settings: value, key: secret }));
-      try {
-        const ciphertext = await protect('Protect', clear);
-        await fs.mkdir(this.#root, { recursive: true });
-        await write(join(this.#root, 'replica.json'), { settings: value, ciphertext: ciphertext.toString('base64') });
-        this.#key = key;
-        this.#binding = selected;
-        this.#state = 'waitingForApproval';
-      } catch (error) { key.fill(0); throw error; }
-      finally { clear.fill(0); }
+    try { await this.#saveBinding(selected, key); }
+    catch (error) { key.fill(0); throw error; }
+  }
+
+  async setMode(mode: Binding['mode']) {
+    if (!this.#binding || !this.#key || this.#work || this.#closed) throw new Error('The Dreame replica is not ready for configuration');
+    if (this.#binding.mode !== mode) await this.#saveBinding({ ...this.#binding, mode }, this.#key);
+    return this.status();
+  }
+
+  async #saveBinding(selected: Binding, key: Buffer) {
+    const settings = { ...selected.scope, localDevice: selected.localDevice, publish: selected.publish, mode: selected.mode };
+    const clear = Buffer.from(JSON.stringify({ settings, key: key.toString('base64url') }));
+    this.#work = (async () => {
+      const ciphertext = await protect('Protect', clear);
+      await fs.mkdir(this.#root, { recursive: true });
+      await write(join(this.#root, 'replica.json'), { settings, ciphertext: ciphertext.toString('base64') });
+      this.#key = key;
+      this.#binding = selected;
+      this.#next = 0;
+      this.#state = this.#passState = 'waitingForApprovalOrConnection';
     })();
-    try { await work; } finally { this.#work = null; }
+    try { await this.#work; }
+    finally { clear.fill(0); this.#work = null; }
   }
 
   tick(context: (scope: DreameScope) => Cloud | null, local: (device: string, floor: string, collection: DreameCollection) => Local | null) {
@@ -220,7 +236,11 @@ export class DreameReplica {
     if (!selected || !key || this.#closed || this.#work || performance.now() < this.#next) return;
     const cloud = context(selected.scope);
     if (!cloud) { this.#state = this.#passState = 'waitingForApprovalOrConnection'; return; }
-    const identity = createHash('sha256').update(JSON.stringify(selected)).digest('hex');
+    // Keep the original on-disk namespace, even when the operator temporarily
+    // withdraws editing. Receipts and the reconciliation baseline live there.
+    const identity = createHash('sha256').update(JSON.stringify({
+      scope: selected.scope, localDevice: selected.localDevice, publish: selected.publish,
+    })).digest('hex');
     const folder = join(this.#root, identity);
     const sync = async (collection: DreameCollection) => {
       try {
@@ -228,7 +248,7 @@ export class DreameReplica {
         const scope = collection === 'passes' ? dreamePassScope(selected.scope) : selected.scope;
         await fs.mkdir(directory, { recursive: true });
         const result = await reconcileDreame(directory, scope, key, cloud,
-          local(selected.localDevice, selected.scope.floor, collection), selected.publish, collection);
+          local(selected.localDevice, selected.scope.floor, collection), selected.mode === 'edit', collection);
         const state = result.conflicts.length ? 'conflict' : result.pending ? 'pending' : 'synced';
         return { state, result };
       } catch (error) {

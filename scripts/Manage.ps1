@@ -28,7 +28,7 @@ if ($Operation -eq 'cluster-owner') {
         'list' { 5 } 'revoke' { 6 } 'approve' { 7 } 'import' { 7 }
         'definitions-view' { 6 } 'definitions-apply' { 7 }
         'dreame-view' { 7 } 'dreame-push' { 7 }
-        'dreame-writer' { 9 } 'dreame-pass-writer' { 9 }
+        'dreame-writer' { 9 } 'dreame-pass-writer' { 9 } 'dreame-replica-writer' { 9 }
         'dreame-lan-node' { 8 }
         'enroll-mfa' { 5 } 'verify-mfa' { 6 } 'cancel-mfa' { 6 }
         'lighting-review-queue' { 5 } 'lighting-review' { 7 } 'lighting-bind' { 8 } 'lighting-unbind' { 7 }
@@ -49,7 +49,7 @@ if ($Operation -eq 'cluster-owner') {
     return
 }
 
-if ($Operation -in 'cluster-shadow','cluster-pair','cluster-status','cluster-sign-out','cluster-observe','cluster-plan','cluster-power-preflight','cluster-lighting-pilot','cluster-dreame-handoff') {
+if ($Operation -in 'cluster-shadow','cluster-pair','cluster-status','cluster-sign-out','cluster-observe','cluster-plan','cluster-power-preflight','cluster-lighting-pilot','cluster-dreame-handoff','cluster-dreame-sync-mode') {
     if ($Operation -eq 'cluster-pair') {
         if (@($Arguments).Count -ne 1) { throw 'Use cluster-pair EMAIL.' }
         $secret = Read-Host 'Supabase node password' -AsSecureString

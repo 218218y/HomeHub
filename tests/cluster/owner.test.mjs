@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { manageOwner } from '../../platform/cluster/owner.mts';
-import { stageDreame } from '../../platform/cluster/dreame-sync.mts';
+import { dreamePassScope, stageDreame } from '../../platform/cluster/dreame-sync.mts';
 import { testWorkspace } from '../workspace.mjs';
 
 test('the owner command uses a disposable AAL2 session and never makes an approval with AAL1', async t => {
@@ -21,6 +21,7 @@ test('the owner command uses a disposable AAL2 session and never makes an approv
   const jwt = aal => 'fixture.' + Buffer.from(JSON.stringify({ role: 'authenticated', sub: actor, aal })).toString('base64url') + '.signature';
   const routes = [];
   const failures = [];
+  const writerTargets = [];
   const dreameDevice = randomUUID();
   const dreameShortcut = randomUUID();
   const floor = '-9223372036854775808';
@@ -72,6 +73,12 @@ test('the owner command uses a disposable AAL2 session and never makes an approv
           assert.deepEqual(body, { p_home: home, p_protocol: 1, p_device: dreameDevice, p_floor: floor,
             p_shortcut: dreameShortcut, p_mutation: encrypted.mutationId, p_expected: 0, p_value: encrypted.value });
           return send({ status: 'applied', revision: 1 });
+        case '/rest/v1/rpc/homehub_dreame_writer':
+          assert.equal(req.headers.authorization, `Bearer ${jwt('aal2')}`);
+          assert.deepEqual({ ...body, p_device: undefined }, { p_home: home, p_protocol: 1, p_device: undefined,
+            p_floor: floor, p_node: proof.node, p_allow: true });
+          writerTargets.push(body.p_device);
+          return res.writeHead(204).end();
         case '/rest/v1/rpc/homehub_dreame_shortcuts_read':
           assert.equal(req.headers.authorization, `Bearer ${jwt('aal2')}`);
           assert.deepEqual(body, { p_home: home, p_protocol: 1, p_device: dreameDevice, p_floor: floor, p_after: null });
@@ -150,5 +157,9 @@ test('the owner command uses a disposable AAL2 session and never makes an approv
   await assert.rejects(manageOwner([...push.slice(0, -1), createHash('sha256').update(swapped).digest('hex')], credentials),
     /failed authentication/);
   assert.equal(routes.length, beforeWrongKey);
+  const writer = ['dreame-replica-writer', ...args.slice(1, 5), dreameDevice, floor, proof.node, 'allow'];
+  const granted = await manageOwner(writer, ['pass', '987654']);
+  assert.deepEqual(granted, { device: dreameDevice, floor, nodeId: proof.node, canEdit: true });
+  assert.deepEqual(writerTargets, [dreameDevice, dreamePassScope({ origin: args[1], home, device: dreameDevice, floor }).device]);
   assert.deepEqual(failures, []);
 });

@@ -92,11 +92,33 @@ try {
     }
     if ($Package) { & (Join-Path $PSScriptRoot 'package.ps1') }
 } finally {
-    foreach ($name in [Environment]::GetEnvironmentVariables('Process').Keys) {
+    $currentEnvironment = [Environment]::GetEnvironmentVariables('Process')
+    foreach ($name in $currentEnvironment.Keys) {
         if (!$originalEnvironment.Contains($name)) { [Environment]::SetEnvironmentVariable($name, $null, 'Process') }
     }
     foreach ($name in $originalEnvironment.Keys) {
-        [Environment]::SetEnvironmentVariable($name, $originalEnvironment[$name], 'Process')
+        $value = [string]$originalEnvironment[$name]
+        if ($currentEnvironment.Contains($name) -and [string]::Equals($value, $currentEnvironment[$name], 'Ordinal')) { continue }
+        if ($value.Length) {
+            [Environment]::SetEnvironmentVariable($name, $value, 'Process')
+            continue
+        }
+        # Windows PowerShell's .NET Framework removes an empty value. Git
+        # treats a missing indexed config value differently from an empty one.
+        if (!('HomeHubDreameBuildEnvironment' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+public static class HomeHubDreameBuildEnvironment
+{
+    [DllImport("kernel32.dll", EntryPoint = "SetEnvironmentVariableW", ExactSpelling = true,
+        CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool SetEnvironmentVariable(string name, string value);
+}
+'@
+        }
+        if (![HomeHubDreameBuildEnvironment]::SetEnvironmentVariable($name, '')) {
+            throw "Could not restore the empty process variable $name."
+        }
     }
     Pop-Location
 }
