@@ -122,7 +122,7 @@ Check `dreameReplica` in cluster status. `projected: true` means the local Dream
 
 ### Coordinate a saved Dreame exclusion shortcut
 
-The versioned hosted path adds `20261213001900_dreame_recovery_checkpoints.sql` after migrations 016–018. Qualify the migration and matching Platform and Dreame builds on an isolated project before applying 019 to the hosted project. Verify both replicas can read the selected robot. The replica key encrypts the saved plan and recovery record. Shortcut sync and the synthetic pilot have separate owner approvals from the executor.
+The versioned hosted path uses recovery checkpoint migration 019 and unstarted requeue migration 020 after migrations 016–018. Qualify the migrations and matching Platform and Dreame builds on an isolated project. Verify both replicas can read the selected robot. The replica key encrypts the saved plan and recovery record. Shortcut sync and the synthetic pilot have separate owner approvals from the executor.
 
 Only after hardware qualification, grant `controller` to a submitting node and `executor` to the always-on node. Use the same shared device UUID from the existing Dreame replica binding.
 
@@ -134,6 +134,8 @@ Only after hardware qualification, grant `controller` to a submitting node and `
 Enable `cluster-dreame-run enable controller` on the first PC and `cluster-dreame-run enable executor` on the second. Armed installations keep ordinary local device writes blocked and continue to permit saved shortcut edits. Submit with `cluster-dreame-run start SHORTCUT_UUID ALWAYS_ON_NODE_UUID [REQUEST_UUID]`. Once the queue confirms the request, the first PC can sleep. A retry with the same request UUID reports the existing request. The preferred executor gets the first opportunity to claim the run. If unavailable, another approved executor with fresh device readiness can claim it. Run `cluster-dreame-run status` on either PC and use `cluster-dreame-run cancel RUN_UUID` to cancel. When the journal is idle and local recovery is clear, `cluster-dreame-run disable` restores ordinary local controls.
 
 The dispatcher renews its lease separately from stage observation. Before changing the robot, it stores the exact additional no-go rectangle, a digest of the original restriction group and map topology, and the original customization flag. Supabase holds the encrypted record. The original map and complete restriction list stay off Supabase.
+
+If the dispatcher drops out before that encrypted recovery record exists, the replacement can return the same stage to the queue under a new lease. The device cannot have received a write through that attempt. Cancellation at this point closes the run without sending Stop to the robot. If the recovery record exists, the evidence and cleanup rules below apply.
 
 The dispatcher records the exact Dreame end-event proof as soon as it can tie the event to the stage. If the dispatcher drops out before cleanup, an authorized replacement can verify that proof against Dreame history and restore the temporary restriction before advancing. After cancellation, a replacement can clean up once the robot is verifiably idle and the previous write window has closed. The engine checks the live restriction group and removes only the recorded rectangle. Conflicting changes stay in review. An expired permit cannot revoke a command already sent to the robot. If the stage has no attributable completion evidence, it stays in review and the original dispatcher can still submit a matching local receipt when it returns.
 

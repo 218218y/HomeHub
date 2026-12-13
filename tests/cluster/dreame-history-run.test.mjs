@@ -113,6 +113,14 @@ async function scenario(t, { canRestore = false } = {}) {
           assert.equal(row.state, 'cancel_review');
           row.state = 'cancelled';
           break;
+        case 'requeue_unstarted':
+          assert.equal(node, row.owner);
+          assert.ok(['review', 'cancel_review'].includes(row.state));
+          assert.equal(row.recovery, null);
+          row.state = row.state === 'cancel_review' ? 'cancelled' : 'ready';
+          row.permit = null;
+          row.dispatcher = null;
+          break;
         case 'cleanup':
           assert.equal(row.owner, node);
           assert.ok(row.recovery);
@@ -268,6 +276,22 @@ test('a successor restores the temporary restriction and settles only a verified
   assert.deepEqual(motion, [{ node: a.node, stage: 0 }, { node: b.node, stage: 1 }]);
 });
 
+test('a successor requeues an unstarted stage under a new permit without repeating motion', async t => {
+  const { makeNode, begins, motion, expire } = await scenario(t);
+  const a = await makeNode('executor');
+  const b = await makeNode('executor');
+  await a.worker.command(a.context, 'start', plan.id, a.node);
+  await ticks(a, 2);
+  assert.deepEqual(begins, [{ node: a.node, stage: 0 }]);
+  assert.deepEqual(motion, []);
+  await a.close();
+  expire();
+
+  await ticks(b, 5);
+  assert.deepEqual(begins, [{ node: a.node, stage: 0 }, { node: b.node, stage: 0 }]);
+  assert.deepEqual(motion, [{ node: b.node, stage: 0 }]);
+});
+
 test('the real ControlPlane decodes prepare and begin receipts from the versioned RPC', async t => {
   const permit = randomUUID();
   const calls = [];
@@ -284,6 +308,9 @@ test('the real ControlPlane decodes prepare and begin receipts from the versione
   await api.dreameActiveRun(device);
   assert.ok(calls[2][0].endsWith('/homehub_dreame_history_run'));
   assert.equal(calls[2][1].p_op, 'read');
+  await api.dreameHistoryRun(device, { operation: 'requeue_unstarted', runId, epoch: 3, version: 4, generation: runId });
+  assert.ok(calls[3][0].endsWith('/homehub_dreame_requeue_unstarted'));
+  assert.equal(calls[3][1].p_generation, runId);
 });
 
 test('a role change respects legacy runs and reconciles a lost engine response after restart', async t => {
