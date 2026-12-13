@@ -189,6 +189,7 @@ export function App() {
     (Boolean(snapshot.cleaningJob) && (progressTime == null || clock - progressTime > 90_000)));
   const onActiveMap = !!selectedMaps.active && selectedMaps.active.id === mapId;
   const exclusionBusy = !demo && snapshot.exclusionBusy === true;
+  const shortcutCanPause = exclusionBusy && snapshot.exclusionCanPause === true;
   const canControl = !authBusy && (demo || (available && !streamLost)) && snapshot.connection === 'online';
   const canStop = !authBusy && (demo || (available && Boolean(csrf && deviceId)))
     && (snapshot.connection === 'online' || snapshot.connection === 'stale');
@@ -317,7 +318,8 @@ export function App() {
   }
   async function command(data: Command, interrupt = false): Promise<Receipt | undefined> {
     const stop = data.kind === 'stop';
-    if (!(stop ? canStop : canControl && !exclusionBusy) || stopInProgress.current || (commandInProgress.current && !stop)) return;
+    const shortcutControl = shortcutCanPause && !interrupt && (data.kind === 'pause' || data.kind === 'resume');
+    if (!(stop ? canStop : canControl && (!exclusionBusy || shortcutControl)) || stopInProgress.current || (commandInProgress.current && !stop)) return;
     setNotice(stop ? 'stopRequested' : undefined);
     const id = crypto.randomUUID();
     if (demo) {
@@ -421,6 +423,7 @@ export function App() {
   }) : undefined;
   const canStart = Boolean(jobAction) || (!scopeLocked && (independent ? Boolean(directPassCommand) && inactive : inactive || canCancel) && readyScope);
   const disabled = pending || stopping || exclusionBusy || !canControl;
+  const jobDisabled = pending || stopping || !canControl || (exclusionBusy && !shortcutCanPause);
   const settingsDisabled = disabled || (!inactive && !canCancel);
   const stopPending = !canStop || stopping;
   const scopeNeedsStop = scopeLocked || (demo && Boolean(jobAction));
@@ -494,14 +497,14 @@ export function App() {
     statusAction ? Play : Activity;
   const statusControl = linked && <div className="map-status">
     <span className="map-status-caption">{t('robotState')}</span>
-    {statusAction ? <button type="button" className="control-state" data-phase={phase} disabled={disabled}
+    {statusAction ? <button type="button" className="control-state" data-phase={phase} disabled={jobAction ? jobDisabled : disabled}
       aria-label={`${scopeStatus} · ${t(statusAction)}`} title={t(statusAction)}
       onClick={() => void command({ kind: statusAction === 'resumeWash' ? 'wash' : statusAction })}>
       <StatusIcon size={15} aria-hidden="true"/><span>{scopeStatus}</span>
     </button> : <span className="control-state" data-phase={phase}><StatusIcon size={15} aria-hidden="true"/>{scopeStatus}</span>}
   </div>;
   const actions = <div className="action-group">
-    <button className="primary-button" disabled={linked ? disabled || !canStart : !available}
+    <button className="primary-button" disabled={linked ? (jobAction ? jobDisabled : disabled) || !canStart : !available}
       onClick={linked ? jobAction ? () => void command({ kind: jobAction }) : startNew : openConnection}>
       {!linked ? <LogIn size={19}/> : phase === 'cleaning' ? <Pause size={19}/> : <Play size={19}/>}
       {t(linked ? startLabel : connectionAction)}</button>
@@ -564,7 +567,7 @@ export function App() {
       <div className="shortcut-vacuum-status"><Metric label={t('battery')} value={snapshot.battery == null ? undefined : `${snapshot.battery}%`} icon={<BatteryCharging size={19}/>}/>
         <div className="shortcut-vacuum-scope">{scopeStatus}</div></div>
       <div className="shortcut-vacuum-actions">
-        <button className="primary-button" disabled={disabled || (!jobAction && !inactive)} onClick={() => void command({ kind: jobAction ?? 'start' })}>{jobAction === 'pause' ? <Pause size={17}/> : <Play size={17}/>} {t(jobAction ?? 'start')}</button>
+        <button className="primary-button" disabled={jobAction ? jobDisabled : disabled || !inactive} onClick={() => void command({ kind: jobAction ?? 'start' })}>{jobAction === 'pause' ? <Pause size={17}/> : <Play size={17}/>} {t(jobAction ?? 'start')}</button>
         <button className="secondary-button" disabled={disabled || !inactive || phase === 'docked'} onClick={() => void command({ kind: 'dock' })}><House size={17}/>{t('dock')}</button>
         {(exclusionBusy || canCancel) && phase !== 'stationBusy' && <button className="secondary-button cancel-work" disabled={stopPending} onClick={() => void command({ kind: 'stop' })}><Square size={16}/>{t('cancelWork')}</button>}
       </div>

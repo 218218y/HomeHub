@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Write, path::{Path as FsPath, PathBuf}, sync::Arc, time::{Duration, Instant}};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, oneshot, watch};
 use uuid::Uuid;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -89,6 +89,75 @@ pub(crate) struct LocalLease {
     link: StageLink,
     wall_deadline: u64,
     monotonic_deadline: Instant,
+}
+
+struct ShortcutCommand {
+    input: crate::command_api::CommandRequest,
+    result: oneshot::Sender<Result<commands::Outcome, StatusCode>>,
+}
+
+pub(crate) struct ShortcutControl {
+    device: Uuid,
+    sender: mpsc::Sender<ShortcutCommand>,
+}
+
+pub(super) async fn request_shortcut_control(app: &Bridge, input: crate::command_api::CommandRequest) -> Result<commands::Outcome, StatusCode> {
+    if input.interrupt || !matches!(input.command, commands::Request::Pause | commands::Request::Resume) {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let (result, receive) = oneshot::channel();
+    {
+        let control = app.shortcut_control.lock().unwrap();
+        let control = control.as_ref().filter(|active| active.device == input.device_id).ok_or(StatusCode::CONFLICT)?;
+        control.sender.try_send(ShortcutCommand { input, result }).map_err(|_| StatusCode::CONFLICT)?;
+    }
+    tokio::time::timeout(Duration::from_secs(22), receive).await.map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+        .map_err(|_| StatusCode::CONFLICT)?
+}
+
+struct LiveShortcutStage<'a> {
+    app: &'a Bridge,
+    device: Uuid,
+    recovery: &'a Recovery,
+    rooms: &'a [u32],
+    mode: PlanMode,
+    controls: mpsc::Receiver<ShortcutCommand>,
+}
+
+impl<'a> LiveShortcutStage<'a> {
+    fn open(app: &'a Bridge, device: Uuid, recovery: &'a Recovery, rooms: &'a [u32], mode: PlanMode) -> Self {
+        let (sender, controls) = mpsc::channel(1);
+        *app.shortcut_control.lock().unwrap() = Some(ShortcutControl { device, sender });
+        let epoch = app.live.read().unwrap().epoch;
+        app.update(epoch, |live| live.snapshot["exclusionCanPause"] = json!(true));
+        Self { app, device, recovery, rooms, mode, controls }
+    }
+
+    async fn control(&self, robot: &Robot, stop: &watch::Receiver<u64>, message: ShortcutCommand) {
+        let ShortcutCommand { input, result } = message;
+        let now = timestamp();
+        let ttl = input.command.ttl().as_millis() as u64;
+        let outcome = if input.issued_at > now.saturating_add(3000) || now.saturating_sub(input.issued_at) >= ttl {
+            Err(StatusCode::REQUEST_TIMEOUT)
+        } else {
+            let selection = tokio::time::timeout(Duration::from_secs(10), observed_stage(robot, self.recovery.floor, self.rooms, self.mode));
+            if matches!(interruptible_read(stop, selection).await, Ok(Ok(Ok(true)))) && timestamp().saturating_sub(input.issued_at) < ttl {
+                step(self.app, self.device, robot, input.id, input.command, stop, self.recovery.coordinated.as_ref()).await
+                    .map_err(|_| StatusCode::CONFLICT)
+            } else {
+                Err(StatusCode::CONFLICT)
+            }
+        };
+        let _ = result.send(outcome);
+    }
+}
+
+impl Drop for LiveShortcutStage<'_> {
+    fn drop(&mut self) {
+        *self.app.shortcut_control.lock().unwrap() = None;
+        let epoch = self.app.live.read().unwrap().epoch;
+        self.app.update(epoch, |live| live.snapshot["exclusionCanPause"] = json!(false));
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -394,7 +463,7 @@ impl DustService {
 }
 
 async fn wait_completed(robot: &Robot, before: &[String], sent: i64, stop: &watch::Receiver<u64>,
-    selection: Option<(i64, &[u32], PlanMode)>, observe_dust: bool) -> anyhow::Result<(String, DustService)> {
+    selection: Option<(i64, &[u32], PlanMode)>, observe_dust: bool, mut stage: LiveShortcutStage<'_>) -> anyhow::Result<(String, DustService)> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(4 * 3600);
     let mut seen = false;
     let mut latest_start = sent + 120;
@@ -438,7 +507,12 @@ async fn wait_completed(robot: &Robot, before: &[String], sent: i64, stop: &watc
             } else { idle_since = None; }
         }
         let mut signal = stop.clone();
-        tokio::select! { _ = signal.changed() => anyhow::bail!("shortcut cancelled"), _ = tokio::time::sleep(Duration::from_secs(5)) => {} }
+        tokio::select! {
+            biased;
+            _ = signal.changed() => anyhow::bail!("shortcut cancelled"),
+            Some(command) = stage.controls.recv() => stage.control(robot, stop, command).await,
+            _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+        }
     }
 }
 
@@ -636,7 +710,8 @@ async fn run(app: &App, device: Uuid, robot: &Robot, record: &mut Recovery, plan
         let result = step(app, device, robot, command_id, commands::Request::ExclusionClean { map_id: commands::MapId(record.floor), calibration, mode, native_only: true, settings: plan.settings.clone() }, stop, record.coordinated.as_ref()).await?;
         anyhow::ensure!(matches!(result, commands::Outcome::Verified | commands::Outcome::Accepted), "cleaning start not confirmed");
         let needs_empty = mode == PlanMode::Sweep && plan.sweep_passes.is_some() && robot.has(Feature::AutoEmptyBase) == Some(true);
-        let (proof, dust) = wait_completed(robot, &before, sent, stop, selection, needs_empty).await?;
+        let stage = LiveShortcutStage::open(app, device, record, &plan.calibration.room_ids, mode);
+        let (proof, dust) = wait_completed(robot, &before, sent, stop, selection, needs_empty, stage).await?;
         let mut event = None;
         if let Some(link) = &record.coordinated {
             let matched = interruptible_read(stop, crate::history_api::completion_proofs(robot, link.run,
@@ -1091,7 +1166,7 @@ pub(super) async fn cleanup_coordinated(
         stopped(&stop)
     };
     let idle = || async {
-        interruptible_read(&stop, tokio::time::timeout(Duration::from_secs(6), confirm_idle(&app, &robot)))
+        interruptible_read(&stop, tokio::time::timeout(Duration::from_secs(6), commands::recovered_map_observation(&robot)))
             .await.map_err(|_| StatusCode::CONFLICT)?
             .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
             .map_err(|_| StatusCode::CONFLICT)
@@ -1153,10 +1228,12 @@ pub(super) async fn readiness(State(app): State<App>, Path((device, floor)): Pat
     let selected = live.snapshot["activeMap"].as_str().is_some_and(|id| id == floor.to_string())
         || live.snapshot["activeMap"].as_i64() == Some(floor);
     let local = load(&app.data_dir, device).map_err(|_| StatusCode::CONFLICT)?;
+    let station_drying = live.snapshot["stationStatus"] == "stationDrying" && live.snapshot["charging"] == true
+        && live.snapshot["cleaningJob"] == false;
     let available = local.as_ref().map_or_else(
         || live.snapshot["workActive"] == false,
         |record| record.floor == floor && record.coordinated.is_some() &&
-            (record.phase != "recovery" || live.snapshot["workActive"] == false),
+            (record.phase != "recovery" || live.snapshot["workActive"] == false || station_drying),
     );
     let ready = coordination_armed(&app.data_dir) && live.selected_device() == Some(device)
         && live.robot.is_some() && live.snapshot["connection"] == "online"
@@ -1220,6 +1297,16 @@ pub(super) async fn stop_coordinated(
         fs::remove_file(path(&app.data_dir, device)).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         publish_lock(&app, device);
         return Ok(Json(json!({"resolved": true})));
+    }
+    let drying = {
+        let live = app.live.read().unwrap();
+        live.snapshot["stationStatus"] == "stationDrying" && live.snapshot["charging"] == true
+            && live.snapshot["cleaningJob"] == false
+    };
+    if drying {
+        // The recovery-only permit will verify that the robot is parked and
+        // restore the restriction without stopping the dock's drying cycle.
+        return Ok(Json(json!({"resolved": false})));
     }
     let _ = crate::command_api::execute(&app, crate::command_api::CommandRequest {
         id: Uuid::new_v5(&run_id, format!("homehub-coordinated-stop-v2-{stage}").as_bytes()), device_id: device,

@@ -60,6 +60,7 @@ struct Bridge {
     publish: watch::Sender<Arc<String>>,
     commands: Arc<tokio::sync::Mutex<()>>,
     dreame_run_lease: Mutex<Option<exclusion_run::LocalLease>>,
+    shortcut_control: Mutex<Option<exclusion_run::ShortcutControl>>,
     dreame_boot: Uuid,
     shortcut_reads: tokio::sync::Semaphore,
     drive: drive::Drive,
@@ -124,6 +125,7 @@ impl Bridge {
             publish,
             commands: Default::default(),
             dreame_run_lease: Default::default(),
+            shortcut_control: Default::default(),
             dreame_boot: Uuid::new_v4(),
             shortcut_reads: tokio::sync::Semaphore::new(2),
             drive: Default::default(),
@@ -233,6 +235,7 @@ async fn protected(State(app): State<App>, req: Request, next: Next) -> Response
         let local_plan = ["/shortcuts", "/pass-presets", "/exclusion-plans"]
             .iter().any(|suffix| req.uri().path().starts_with("/api/v1/devices/") && req.uri().path().ends_with(suffix));
         if req.method() != Method::GET && req.method() != Method::HEAD && !local_plan
+            && req.uri().path() != "/api/v1/commands"
             && exclusion_run::coordination_armed(&app.data_dir) {
             return StatusCode::CONFLICT.into_response();
         }

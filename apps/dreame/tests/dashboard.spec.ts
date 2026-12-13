@@ -1010,6 +1010,41 @@ test('maintenance resets only the confirmed counter and history shows each job p
 });
 
 
+test('a local exclusion shortcut can pause and resume the same cleaning stage', async ({ page }) => {
+  const device = { id: 'shortcut-executor', name: 'Robot', model: 'fixture', firmware: '1' };
+  let snapshot: Snapshot = { ...emptySnapshot, connection: 'online', device, phase: 'cleaning',
+    cleaningJob: true, cleaningScope: 'rooms', workActive: true, canCancel: true,
+    exclusionBusy: true, exclusionCanPause: true };
+  const sent: string[] = [];
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    window.EventSource = class {
+      onmessage?: (event: MessageEvent) => void;
+      forward = (event: Event) => this.onmessage?.(event as MessageEvent);
+      constructor() { window.addEventListener('shortcut-stage', this.forward); }
+      close() { window.removeEventListener('shortcut-stage', this.forward); }
+    } as unknown as typeof EventSource;
+  });
+  await page.route('**/api/v1/session', route => route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot } }));
+  await page.route('**/api/v1/commands', async route => {
+    const body = route.request().postDataJSON();
+    sent.push(body.command.kind);
+    snapshot = { ...snapshot, phase: body.command.kind === 'pause' ? 'paused' : 'cleaning' };
+    await route.fulfill({ json: { id: body.id, status: 'verified' } });
+    await page.evaluate(value => window.dispatchEvent(new MessageEvent('shortcut-stage', { data: JSON.stringify(value) })), snapshot);
+  });
+  await page.goto('/');
+  const mainAction = page.locator('.action-group > .primary-button');
+  await expect(mainAction).toBeEnabled();
+  await mainAction.click();
+  await expect(mainAction).toContainText('המשך');
+  await mainAction.click();
+  await expect.poll(() => [...sent]).toEqual(['pause', 'resume']);
+  snapshot = { ...snapshot, exclusionCanPause: false };
+  await page.evaluate(value => window.dispatchEvent(new MessageEvent('shortcut-stage', { data: JSON.stringify(value) })), snapshot);
+  await expect(mainAction).toBeDisabled();
+});
+
 test('external cleaning jobs report scope, targets and settings without submitting a new plan', async ({ page }) => {
   const device = { id: 'external-robot', name: 'Robot', model: 'fixture', firmware: '1' };
   const floor = { ...demoMaps.main, id: '1', revision: 'a' };
