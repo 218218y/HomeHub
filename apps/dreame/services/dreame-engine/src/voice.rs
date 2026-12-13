@@ -124,7 +124,7 @@ pub async fn status(State(app): State<App>, Path(device): Path<Uuid>) -> Api<Val
     let status = observe(&robot).await?;
     if app.live.read().unwrap().epoch != epoch { return Err(StatusCode::CONFLICT); }
     let current = property(&status, PACK);
-    let busy = recent_attempt(app, device);
+    let busy = recent_attempt(&app, device);
     Ok(Json(json!({"current": current, "progress": progress(&status), "available": current.is_string() && status.raw.contains_key(&PROGRESS), "cooldown": busy,
         "model": profile.model, "catalog": catalog(profile).iter().map(|p| json!({"id":p.id,"name":p.name})).collect::<Vec<_>>() })))
 }
@@ -189,6 +189,23 @@ pub async fn custom(State(app): State<App>, Path(device): Path<Uuid>, Query(inpu
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recent_voice_attempt_is_device_scoped_and_expires() {
+        let data = std::env::temp_dir().join(format!("dreame-voice-cooldown-{}", Uuid::new_v4()));
+        let app = crate::Bridge::new("127.0.0.1:38731".into(), Default::default(), data);
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        assert!(!recent_attempt(&app, first));
+        app.voice_attempt.lock().unwrap().insert(first, Instant::now());
+        assert!(recent_attempt(&app, first));
+        assert!(!recent_attempt(&app, second));
+        let expired = Instant::now().checked_sub(Duration::from_secs(91)).unwrap();
+        app.voice_attempt.lock().unwrap().insert(first, expired);
+        app.voice_attempt.lock().unwrap().insert(second, Instant::now());
+        assert!(!recent_attempt(&app, first));
+        assert!(recent_attempt(&app, second));
+        assert!(!app.voice_attempt.lock().unwrap().contains_key(&first));
+    }
     #[test] fn profiles_are_exact_and_separate() {
         assert_eq!(profile_for(L20.model), Some(L20));
         assert_eq!(profile_for(X40.model), Some(X40));
@@ -268,7 +285,8 @@ mod route_tests {
     #[tokio::test]
     async fn upload_limit_is_scoped_and_authentication_remains_required() {
         let addr = "127.0.0.1:38731";
-        let app = crate::Bridge::new(addr.into(), Default::default(), std::env::temp_dir());
+        let data = std::env::temp_dir().join(format!("dreame-voice-routes-{}", Uuid::new_v4()));
+        let app = crate::Bridge::new(addr.into(), Default::default(), data);
         let router = crate::routes(app.clone());
         let path = format!("/api/v1/devices/{}/voice/custom?id=CUSTOM&address=192.168.1.10", Uuid::new_v4());
         for (authenticated, size, expected) in [
