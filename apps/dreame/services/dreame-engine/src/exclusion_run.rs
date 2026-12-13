@@ -6,7 +6,7 @@ use axum::{Json, extract::{Path, State}, http::StatusCode};
 use dreame::{Robot, history, mapedit::{self, Edit}};
 use dreame_cloud::{ActionId, PropId, RawValue};
 use dreame_map::{Map, edit::{self, EditCommand}, model::Rect};
-use dreame_model::{Command, enums::CleaningMode};
+use dreame_model::{Command, Feature, enums::{AutoEmptyStatus, CleaningMode}};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -39,6 +39,8 @@ struct Recovery {
     coordinated: Option<StageLink>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     history_evidence: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dust_service: Option<DustService>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     plan_proof: Option<String>,
 }
@@ -376,16 +378,35 @@ async fn observed_stage(robot: &Robot, floor: i64, rooms: &[u32], mode: PlanMode
         && status.logical_cleaning_mode().and_then(|value| value.known()) == Some(target))
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum DustService { #[default] Waiting, Emptying, Complete }
+
+impl DustService {
+    fn observe(self, status: Option<AutoEmptyStatus>) -> Self {
+        match (self, status) {
+            (_, Some(AutoEmptyStatus::Active)) => Self::Emptying,
+            (Self::Emptying, Some(AutoEmptyStatus::Idle)) => Self::Complete,
+            (Self::Emptying, Some(AutoEmptyStatus::NotPerformed)) => Self::Waiting,
+            _ => self,
+        }
+    }
+}
+
 async fn wait_completed(robot: &Robot, before: &[String], sent: i64, stop: &watch::Receiver<u64>,
-    selection: Option<(i64, &[u32], PlanMode)>) -> anyhow::Result<String> {
+    selection: Option<(i64, &[u32], PlanMode)>, observe_dust: bool) -> anyhow::Result<(String, DustService)> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(4 * 3600);
     let mut seen = false;
     let mut latest_start = sent + 120;
     let mut idle_since = None;
+    let mut dust = DustService::Waiting;
     loop {
         stopped(stop)?;
         anyhow::ensure!(tokio::time::Instant::now() < deadline, "cleaning completion timed out");
-        if let Ok(Ok((idle, scope))) = interruptible_read(stop, tokio::time::timeout(Duration::from_secs(10), commands::sequence_status(robot))).await? {
+        if let Ok(Ok(observation)) = interruptible_read(stop, tokio::time::timeout(
+            Duration::from_secs(10), commands::sequence_observation(robot, observe_dust),
+        )).await? {
+            let commands::SequenceObservation { idle, scope, phase, dust: empty } = observation;
             if scope == Some("rooms") && !seen {
                 seen = if let Some((floor, rooms, mode)) = selection {
                     matches!(interruptible_read(stop, tokio::time::timeout(
@@ -395,6 +416,8 @@ async fn wait_completed(robot: &Robot, before: &[String], sent: i64, stop: &watc
                 if seen { latest_start = (timestamp() / 1000) as i64 + 5; }
             }
             anyhow::ensure!(scope.is_none_or(|s| s == "rooms"), "another cleaning job intervened");
+            if phase == "cleaning" { dust = DustService::Waiting; }
+            if seen && matches!(phase, "docked" | "returning") { dust = dust.observe(empty); }
             if idle {
                 let since = *idle_since.get_or_insert_with(tokio::time::Instant::now);
                 if let Ok(jobs) = interruptible_read(stop, history_jobs(robot)).await? {
@@ -406,7 +429,7 @@ async fn wait_completed(robot: &Robot, before: &[String], sent: i64, stop: &watc
                     match new.as_slice() {
                         [(job, proof)] if seen &&
                             job.record.status.and_then(|v| v.known()) == Some(dreame_model::enums::VacuumStatus::SegmentCleaning) &&
-                            history::outcome(&job.record) == "completed" => return Ok(proof.clone()),
+                            history::outcome(&job.record) == "completed" => return Ok((proof.clone(), dust)),
                         [] => {},
                         _ => anyhow::bail!("cleaning completion not attributable or not successful"),
                     }
@@ -417,6 +440,47 @@ async fn wait_completed(robot: &Robot, before: &[String], sent: i64, stop: &watc
         let mut signal = stop.clone();
         tokio::select! { _ = signal.changed() => anyhow::bail!("shortcut cancelled"), _ = tokio::time::sleep(Duration::from_secs(5)) => {} }
     }
+}
+
+async fn empty_after_sweep(app: &Bridge, device: Uuid, robot: &Robot, record: &mut Recovery,
+    command_id: Uuid, mut dust: DustService, stop: &watch::Receiver<u64>) -> anyhow::Result<()> {
+    record.dust_service = Some(dust);
+    persist(app, device, record)?;
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let mut docked_since = None;
+    let mut dispatched = false;
+    while Instant::now() < deadline {
+        stopped(stop)?;
+        check_lease(app, device, record.coordinated.as_ref())?;
+        if let Ok(Ok(observation)) = interruptible_read(stop, tokio::time::timeout(
+            Duration::from_secs(6), commands::sequence_observation(robot, true),
+        )).await? {
+            let previous = dust;
+            dust = dust.observe(observation.dust);
+            if previous != dust {
+                record.dust_service = Some(dust);
+                persist(app, device, record)?;
+            }
+            if observation.phase == "docked" && observation.idle {
+                if dust == DustService::Complete { return Ok(()); }
+                let waiting_at_dock = dust == DustService::Waiting && matches!(observation.dust,
+                    Some(AutoEmptyStatus::Idle | AutoEmptyStatus::NotPerformed));
+                if waiting_at_dock && !dispatched {
+                    let since = *docked_since.get_or_insert_with(Instant::now);
+                    if since.elapsed() >= Duration::from_secs(6) {
+                        dispatched = true;
+                        let id = Uuid::new_v5(&command_id, b"empty-after-sweep");
+                        let receipt = step(app, device, robot, id, commands::Request::Empty, stop, record.coordinated.as_ref()).await?;
+                        anyhow::ensure!(matches!(receipt, commands::Outcome::Verified | commands::Outcome::Accepted | commands::Outcome::Unknown),
+                            "dust emptying was rejected");
+                    }
+                } else { docked_since = None; }
+            } else { docked_since = None; }
+        }
+        let mut signal = stop.clone();
+        tokio::select! { _ = signal.changed() => anyhow::bail!("shortcut cancelled"), _ = tokio::time::sleep(Duration::from_secs(2)) => {} }
+    }
+    anyhow::bail!("dust emptying was not confirmed")
 }
 
 async fn confirm_idle(app: &Bridge, robot: &Robot) -> anyhow::Result<()> {
@@ -571,16 +635,18 @@ async fn run(app: &App, device: Uuid, robot: &Robot, record: &mut Recovery, plan
         persist(app, device, record)?;
         let result = step(app, device, robot, command_id, commands::Request::ExclusionClean { map_id: commands::MapId(record.floor), calibration, mode, native_only: true, settings: plan.settings.clone() }, stop, record.coordinated.as_ref()).await?;
         anyhow::ensure!(matches!(result, commands::Outcome::Verified | commands::Outcome::Accepted), "cleaning start not confirmed");
-        let proof = wait_completed(robot, &before, sent, stop, selection).await?;
+        let needs_empty = mode == PlanMode::Sweep && plan.sweep_passes.is_some() && robot.has(Feature::AutoEmptyBase) == Some(true);
+        let (proof, dust) = wait_completed(robot, &before, sent, stop, selection, needs_empty).await?;
+        let mut event = None;
         if let Some(link) = &record.coordinated {
             let matched = interruptible_read(stop, crate::history_api::completion_proofs(robot, link.run,
                 |job| history_fingerprint(job) == proof)).await??;
             anyhow::ensure!(matched.len() == 1, "no unique cloud completion event");
-            record.history_evidence = matched.into_iter().next();
-            record.updated = timestamp();
-            persist(app, device, record)?;
+            event = matched.into_iter().next();
         }
         record.progress.as_mut().ok_or_else(|| anyhow::anyhow!("missing cleaning progress"))?.settle(command_id, proof)?;
+        if needs_empty { empty_after_sweep(app, device, robot, record, command_id, dust, stop).await?; }
+        record.history_evidence = event;
         record.updated = timestamp();
         persist(app, device, record)?;
     }
@@ -618,6 +684,7 @@ fn effective_settings(mode: PlanMode, sweep: Option<u8>, saved: &living_kitchen:
 fn record_view(record: &Recovery, restriction: &str) -> Value {
     let mut view = json!({"phase": record.phase, "floor": record.floor.to_string(), "plan": record.plan, "restriction": restriction, "levelOverrides": true});
     if let Some(progress) = &record.progress { view["progress"] = progress.view(); }
+    if let Some(dust) = record.dust_service { view["dustService"] = json!(dust); }
     view
 }
 pub(super) async fn status(State(app): State<App>, Path((device, _floor)): Path<(Uuid, i64)>) -> Api<Value> {
@@ -675,7 +742,7 @@ async fn prepare_record(robot: &Robot, floor: i64, plan: &living_kitchen::Saved,
         mapedit::build(&map, &Edit::AddNoGo(rect))?;
         Some(rect.to_quad())
     };
-    Ok(Recovery { floor, plan: plan.id, topology: topology(&map), original: group(&map)?, added, phase: "preparing".into(), updated: timestamp(), restore_customized: false, writes_settled: false, retry_at: None, progress: None, coordinated: None, history_evidence: None, plan_proof: None })
+    Ok(Recovery { floor, plan: plan.id, topology: topology(&map), original: group(&map)?, added, phase: "preparing".into(), updated: timestamp(), restore_customized: false, writes_settled: false, retry_at: None, progress: None, coordinated: None, history_evidence: None, dust_service: None, plan_proof: None })
 }
 
 pub(super) async fn start(State(app): State<App>, Path((device, floor)): Path<(Uuid, i64)>, Json(input): Json<Start>) -> Api<Value> {
@@ -1190,6 +1257,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dust_emptying_requires_activity_followed_by_idle() {
+        let waiting = DustService::Waiting;
+        assert_eq!(waiting.observe(Some(AutoEmptyStatus::Idle)), waiting);
+        assert_eq!(waiting.observe(Some(AutoEmptyStatus::Returning)), waiting);
+        let active = waiting.observe(Some(AutoEmptyStatus::Active));
+        assert_eq!(active, DustService::Emptying);
+        assert_eq!(active.observe(None), active);
+        assert_eq!(active.observe(Some(AutoEmptyStatus::NotPerformed)), waiting);
+        assert_eq!(active.observe(Some(AutoEmptyStatus::Idle)), DustService::Complete);
+    }
+
+    #[test]
     fn recovery_digest_removes_only_the_single_owned_rectangle() {
         let original = json!({"rect": [[1,2,3,4]], "line": [[5,6,7,8]], "mop": []});
         let added = [10,20,30,40];
@@ -1274,7 +1353,7 @@ mod tests {
     fn recovery_fixture() -> Recovery {
         Recovery { floor: 7, plan: Uuid::nil(), topology: "test".into(), original: json!({"rect":[],"line":[],"mop":[]}),
             added: Some([0,0,100,100]), phase: "recovery".into(), updated: 100_000,
-            restore_customized: false, writes_settled: true, retry_at: None, progress: None, coordinated: None, history_evidence: None, plan_proof: None }
+            restore_customized: false, writes_settled: true, retry_at: None, progress: None, coordinated: None, history_evidence: None, dust_service: None, plan_proof: None }
     }
 
     #[test]
