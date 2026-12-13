@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { optional, write } from '../paths.mjs';
 import { protect } from '../dpapi.mts';
+import { dreameRunAccess } from './dreame-history-run.mts';
 import { boundedJson, isUuid, jsonObject } from './control-plane.mts';
 import type { ControlPlane } from './control-plane.mts';
 import { dreameCloudSnapshot, dreameEnvelope, dreameKey, dreameReceipt, dreameRows, dreameScope,
@@ -180,6 +181,11 @@ export class DreameReplica {
   status() {
     return { state: this.#state, mode: this.#binding?.mode ?? null, ...this.#result,
       passes: { state: this.#passState, ...this.#passResult } };
+  }
+
+  runAccess() {
+    const binding = this.#binding;
+    return !this.#closed && binding && this.#key ? dreameRunAccess(binding.scope, binding.localDevice, this.#key) : null;
   }
 
   async load() {

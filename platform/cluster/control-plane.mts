@@ -184,6 +184,26 @@ export class ControlPlane {
       p_checkpoint: transition.checkpoint ?? null, p_permit: transition.permit ?? null, p_evidence: transition.evidence ?? null }, true);
   }
 
+  async dreameHistoryBind(device: string, node: string, capability: string) {
+    this.#requireDreameHistoryTarget(device);
+    if (!isUuid(node) || !['controller', 'executor', 'revoke'].includes(capability)) throw new Error('Invalid Dreame history binding');
+    await this.#rpc('dreame_history_bind', { p_device: device, p_node: node, p_capability: capability });
+  }
+
+  dreameHistoryRun(device: string, transition: import('./dreame-history-run.mts').HistoryTransition) {
+    this.#requireDreameHistoryTarget(device);
+    return this.#rpc('dreame_history_run', { p_device: device, p_run: transition.runId ?? null, p_op: transition.operation,
+      p_epoch: transition.epoch ?? null, p_version: transition.version ?? null, p_total: transition.total ?? null,
+      p_checkpoint: transition.checkpoint ?? null, p_executor: transition.executor ?? null,
+      p_permit: transition.permit ?? null, p_event: transition.event ?? null }, transition.operation === 'read');
+  }
+
+  #requireDreameHistoryTarget(device: string) {
+    if (this.origin !== productionDreamePilotOrigin || !isUuid(device) || device[14] !== '5') {
+      throw new Error('Dreame history run target is unavailable on this project');
+    }
+  }
+
   #requireDreameRunTarget(device: string) {
     const lan = localAuthorityHost.test(new URL(this.origin).hostname) && isUuid(device);
     const cloudFixture = this.origin === productionDreamePilotOrigin && device === productionDreamePilotDevice;

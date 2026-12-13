@@ -102,6 +102,30 @@ fn history_proof(label: &[u8], challenge: Uuid, did: &str, data: &[u8]) -> Strin
     format!("{:x}", hash.finalize())
 }
 
+pub(crate) fn device_proof(robot: &dreame::Robot, run: Uuid) -> String {
+    history_proof(b"device", run, &robot.cloud_link().device.did, b"")
+}
+
+pub(crate) async fn completion_proofs(
+    robot: &dreame::Robot,
+    run: Uuid,
+    matches: impl Fn(&history::Job) -> bool,
+) -> anyhow::Result<Vec<String>> {
+    let cloud = robot.cloud_link();
+    let did = &cloud.device.did;
+    let since = (crate::timestamp() / 1000) as i64 - 90 * 24 * 3600;
+    let entries = tokio::time::timeout(
+        Duration::from_secs(10), cloud.client.event_history(did, 4, 1, since, 40)
+    ).await??;
+    let report = handoff_report(run, did, &entries, None);
+    Ok(report.records.into_iter().filter(|record| record.outcome == "completed")
+        .filter(|record| entries.iter().any(|entry| {
+            event_id(entry).is_some_and(|id| history_proof(b"end", run, did, id.as_bytes()) == record.event_proof)
+                && history::job_from_entry(entry).is_ok_and(|job| matches(&job))
+        }))
+        .map(|record| record.event_proof).collect())
+}
+
 fn handoff_report(
     challenge: Uuid,
     did: &str,

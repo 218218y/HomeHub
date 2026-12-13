@@ -37,6 +37,7 @@ import { ShadowAgent } from './cluster/agent.mts';
 import { LightingPilot } from './cluster/lighting-pilot.mts';
 import { DreameReplica, dreameReplicaEndpoint } from './cluster/dreame-replica.mts';
 import { DreameCloudPilot } from './cluster/dreame-cloud-pilot.mts';
+import { DreameHistoryWorker, dreameRunEndpoint } from './cluster/dreame-history-run.mts';
 
 const registry = await loadRegistry();
 enablePortReader();
@@ -44,6 +45,7 @@ const ids = Object.keys(registry.apps);
 const agent = new ShadowAgent(stateDir, install);
 const dreameReplica = new DreameReplica(join(stateDir, 'dreame-replica'));
 const dreamePilot = new DreameCloudPilot(join(stateDir, 'dreame-cloud-pilot.json'));
+const dreameHistory = new DreameHistoryWorker(join(stateDir, 'dreame-history-run.json'));
 const lightingPilot = new LightingPilot(join(stateDir, 'cluster-lighting-pilot.json'), agent, lightingPilotRuntime);
 const platformBuildId = basename(runtime);
 let trial = process.env.HOMEHUB_PLATFORM_TRIAL === platformBuildId;
@@ -91,6 +93,16 @@ const restoreState = new RestoreCoordinator(ids, {
   },
 });
 const coordinator = new OperationCoordinator(id => restoreState.holds(id), id => id === 'lighting' && lightingPreparation.held);
+function historyContext() {
+  if (trial || agent.shadow || coordinator.closing || !coordinator.canReconcile('dreame')) return null;
+  const connection = agent.dreameCloudPilotContext();
+  const access = dreameReplica.runAccess();
+  const group = groups.get('dreame');
+  if (!access || !connection || connection.api.origin !== access.scope.origin || connection.api.home !== access.scope.home ||
+      !alive(group?.app) || !group.dreameReplicaToken || !group.active) return null;
+  return { ...connection, access, bridge: dreameRunEndpoint(registry.ports.dreame, group.dreameReplicaToken,
+    group.active.generation, access.localDevice, access.scope.floor) };
+}
 function runMaintenance(targets, action, task) {
   return coordinator.run(targets, action, async () => {
     for (const id of targets) {
@@ -482,6 +494,7 @@ async function shutdown() {
   catch (error) { coordinator.cancelShutdown(); throw error; }
   lan.shutdown();
   await webUi.close();
+  await dreameHistory.close();
   await dreameReplica.close();
   await dreamePilot.close();
   await agent.close();
@@ -498,7 +511,7 @@ const dispatch = createSupervisorDispatcher({
   status,
   support,
   events: () => events(),
-  ...clusterCommands({ agent, dreame: dreameReplica, dreamePilot, pilot: lightingPilot, pilotStatus: lightingPilotStatus, ids, runMaintenance,
+  ...clusterCommands({ agent, dreame: dreameReplica, dreamePilot, dreameHistory, historyContext, pilot: lightingPilot, pilotStatus: lightingPilotStatus, ids, runMaintenance,
     ensureEnrollmentReady, shutdownGateway: () => lan.shutdown(), executable: clusterComponent }),
   'lan-status': () => lan.status(),
   'lan-account': lanAccount,
@@ -536,6 +549,7 @@ await init();
 await agent.load();
 await dreameReplica.load();
 await dreamePilot.load();
+await dreameHistory.load();
 await lightingPilot.load();
 await lightingPreparation.load();
 await events();
@@ -575,6 +589,7 @@ while (true) {
       if (!restoreInitialized) await initializeRecovery();
       if (!coordinator.closing) void agent.tick()?.catch(() => {});
       if (!coordinator.closing) void dreamePilot.tick(() => agent.dreameCloudPilotContext())?.catch(() => {});
+      if (!coordinator.closing) void dreameHistory.tick(historyContext())?.catch(() => {});
       if (!coordinator.closing && coordinator.canReconcile('dreame')) void coordinator.run(['dreame'], 'reconcile', () =>
         dreameReplica.tick(scope => agent.dreameApi(scope), (device, floor, collection) => {
           const group = groups.get('dreame');
