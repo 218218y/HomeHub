@@ -15,7 +15,7 @@
 | `GET/POST /devices/{device}/maps/{id}/view` | קריאה או שמירה של `zoom`, `rotation`, `offset` וחותמת עריכה `changedAt` במיקרו־שניות. קריאה בהיעדר העדפה מחזירה `null`. שינוי מיושן מחזיר 409 ואת התצוגה העדכנית |
 | `GET/POST /devices/{device}/maps/{id}/shortcuts` | רשימת קיצורים מקומית לפי שואב ומפה. כתיבה באמצעות `{kind:"save",shortcut}`, ייבוא באמצעות `{kind:"import",shortcut}`, ומחיקה באמצעות `{kind:"remove",id}` |
 | `GET/POST /devices/{device}/maps/{id}/exclusion-plans` | קריאה מחזירה עד 12 קיצורי ניקוי למכשיר ולקומה הפעילים. POST `preview`, `save`, `remove` מחזיר תצוגה (`null` במחיקה) ורשימת קיצורים. `save` מקבל גם `sweepPasses` ו־`settings` עבור עוצמת שאיבה, מסלול, מים או רטיבות. ראה `exclusion-cleaning.md`. |
-| `GET/POST /devices/{device}/maps/{id}/exclusion-run` | GET מחזיר `phase`, `restriction` ובעלות `floor/plan`. POST עם `{id,action:"start",passes?}` מפעיל רצף; `apply`/`remove` מחילים ומסירים החרגה ידנית בבעלות הקיצור. אימות סיום ושחזור הגבלות מבוצעים בשירות. |
+| `GET/POST /devices/{device}/maps/{id}/exclusion-run` | GET מחזיר `phase`, `restriction`, `levelOverrides:true` ובעלות `floor/plan`. POST עם `{id,action:"start",passes?,suction?,route?}` מפעיל רצף; העוצמה והמסלול חלים רק על הריצה הזאת ואינם נכתבים לקיצור השמור; `apply`/`remove` מחילים ומסירים החרגה ידנית בבעלות הקיצור. אימות סיום ושחזור הגבלות מבוצעים בשירות. |
 | `GET /history` | עד 40 רשומות מהשואב. תאריך התחלה בשניות Unix |
 | `GET /history/{id}/map` | המפה והמסלול לפי מזהה הרשומה. מחזיר `null` כשלא נשמרה מפה |
 | `GET /schedules` | קורא `supported`, `items`, `revision` ו־`blocked` אם השואב מדווח על תמיכה |

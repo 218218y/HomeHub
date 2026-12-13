@@ -8,7 +8,7 @@ import {
   Globe2, House, Moon, Sun, Layers3, LayoutGrid, ListOrdered, LogIn, PanelLeftClose, Pause, Play, Plug, Repeat2, ScanLine, Settings2,
   Sparkles, Square, Waves, Wind, X,
 } from 'lucide-react';
-import type { Bounds, Command, History, HistoryMap, MapEdit, Receipt, Route,
+import type { Bounds, Command, History, HistoryMap, MapEdit, Receipt,
   StationAction } from '../../../packages/api-contracts';
 import { emptySnapshot } from '../../../packages/api-contracts';
 import { translations } from '../../../packages/i18n';
@@ -17,6 +17,7 @@ import { demoHistory, demoHistoryMaps, demoMaps, demoSnapshot, editDemoMap, runD
 import { localizedRoom, MapView } from './MapView';
 import type { Scope } from './MapView';
 import { PlanCalibration } from './PlanCalibration';
+import { RouteIcon } from './CleaningChoiceIcons';
 import { Modal } from './Modal';
 import { WorkConfirmation } from './WorkConfirmation';
 import { RobotSettings } from './RobotSettings';
@@ -56,12 +57,6 @@ const accountRegions = [
   ['us', 'regionAmericas'], ['eu', 'regionEurope'], ['sg', 'regionAsiaPacific'], ['cn', 'regionChina'],
   ['ru', 'regionRussia'], ['kr', 'regionKorea'], ['by', 'regionBelarus'],
 ] as const satisfies readonly (readonly [string, TextKey])[];
-const routePaths: Record<Route, string> = {
-  quick: 'M4 6h17q3 0 3 3t-3 3H4 M4 23h20',
-  standard: 'M4 6h17q3 0 3 3t-3 3H7q-3 0-3 3t3 3h17',
-  intensive: 'M4 5h17q3 0 3 2.5T21 10H7q-3 0-3 2.5T7 15h14q3 0 3 2.5T21 20H4',
-  slow: 'M4 4h18a2 2 0 0 1 0 4H6a2 2 0 0 0 0 4h16a2 2 0 0 1 0 4H6a2 2 0 0 0 0 4h18',
-};
 function readPreference(key: string) {
   try { return localStorage.getItem(key); } catch { return undefined; }
 }
@@ -683,7 +678,7 @@ export function App() {
                       {snapshot.routes.length ? <div className="route-choices">
                         {snapshot.routes.map(value => <button key={value} disabled={settingsDisabled || snapshot.mode === 'sweep'}
                           aria-pressed={snapshot.route === value} onClick={() => { if (snapshot.route !== value) requestChange({ kind: 'route', value }); }}>
-                          <svg viewBox="0 0 28 24" width="28" height="24" aria-hidden="true"><path d={routePaths[value]}/></svg>{t(value)}
+                          <RouteIcon value={value}/>{t(value)}
                         </button>)}
                       </div> : <p className="info-copy">{t('routeUnavailable')}</p>}
                     </div>

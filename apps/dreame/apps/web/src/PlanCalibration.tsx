@@ -7,6 +7,9 @@ import { ApiError, read } from './api';
 import { containsExclusion, livingKitchenCalibration } from './livingKitchenPlan';
 import { localizedRoom, MapView } from './MapView';
 import { Modal } from './Modal';
+import { ShortcutLevelControls } from './ShortcutLevelControls';
+import { suctionLabel } from './CleaningChoiceIcons';
+import { shortcutStartLevels, type ShortcutLevels } from './shortcutLevels';
 
 type Operation = ExclusionMode | 'sequence';
 type RunState = ReturnType<typeof decodeExclusionRun>;
@@ -41,6 +44,9 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
   const [runState, setRunState] = useState<RunState>();
   const runPhase = runState?.phase;
   const [override, setOverride] = useState<Record<string, 1 | 2>>({});
+  const [levelOverrides, setLevelOverrides] = useState<Record<string, ShortcutLevels>>({});
+  const supportsLevels = runState?.levelOverrides === true;
+  function resetLevels(id: string) { setLevelOverrides(old => { const next = {...old}; delete next[id]; return next; }); }
   const [problem, setProblem] = useState<TextKey>();
   const [notice, setNotice] = useState<TextKey>();
   const [draftRevision, setDraftRevision] = useState(map.revision);
@@ -118,14 +124,14 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
         ...(action === 'save' && { previous: editing ?? null, name: name.trim(), mode, sweepPasses: operation === 'sequence' ? sweepPasses : null, settings }),
       }, csrf);
       setSaved(result.saved); setPreview(result.preview ?? undefined); setReviewed(false);
-      if (action === 'save') { if (editing) setOverride(old => { const next = {...old}; delete next[editing]; return next; }); setEditing(result.saved.find(entry => entry.name === name.trim())?.id); setNotice('planSaved'); setOpen(false); }
+      if (action === 'save') { if (editing) { setOverride(old => { const next = {...old}; delete next[editing]; return next; }); resetLevels(editing); } setEditing(result.saved.find(entry => entry.name === name.trim())?.id); setNotice('planSaved'); setOpen(false); }
     } catch (error) { setProblem(error instanceof ApiError && error.status === 422 ? 'planInvalidTable' : error instanceof ApiError && error.status === 409 ? 'planConflict' : 'planLoadFailed'); }
     finally { inFlight.current = false; setBusy(false); }
   }
   async function remove(entry: SavedLivingKitchen) {
     if (locked || inFlight.current || !window.confirm(`${t('removeShortcut')} ${entry.name}?`)) return;
     inFlight.current = true; setBusy(true); setProblem(undefined);
-    try { const result = await read(endpoint, decodeLivingKitchenPreview, 'POST', { action: 'remove', id: entry.id }, csrf); setSaved(result.saved); }
+    try { const result = await read(endpoint, decodeLivingKitchenPreview, 'POST', { action: 'remove', id: entry.id }, csrf); setSaved(result.saved); resetLevels(entry.id); }
     catch { setProblem('planConflict'); } finally { inFlight.current = false; setBusy(false); }
   }
   function changeStage(stage: 'sweep' | 'mop') {
@@ -135,12 +141,15 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
   async function perform(entry: SavedLivingKitchen, action: 'start' | 'apply' | 'remove') {
     if (unavailable || !canStart || inFlight.current || entry.format !== 2 || (held && !owner(entry)) ||
         (action === 'apply' && held) || (action === 'remove' && !held)) return;
+    const levels = shortcutStartLevels(entry, levelOverrides[entry.id]);
+    if (action === 'start' && Object.keys(levels).length && !supportsLevels) { setProblem('planBridgeUpdate'); return; }
     inFlight.current = true; setBusy(true); setProblem(undefined); setNotice(undefined);
     generation.current++;
     try {
       const result = await read(runEndpoint, decodeExclusionRun, 'POST', { id: entry.id, action,
-        ...(action === 'start' ? { passes: override[entry.id] ?? entry.calibration.mopPasses } : {}) }, csrf);
+        ...(action === 'start' ? { passes: override[entry.id] ?? entry.calibration.mopPasses, ...levels } : {}) }, csrf);
       generation.current++; setRunState(result); setOpen(false);
+      if (action === 'start') resetLevels(entry.id);
     } catch {
       generation.current++; setProblem(action === 'start' ? 'planRunRejected' : 'planManualFailed');
       // The bridge may have accepted an operation even if the response was lost.
@@ -175,8 +184,10 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
       return <article key={entry.id} className="plan-shortcut-tile">
         <div className="plan-tile-title"><strong dir="auto">{entry.name}</strong><button type="button" className="icon-button" disabled={locked} aria-label={`${t('planEdit')} ${entry.name}`} onClick={() => choose(entry)}><PencilLine size={15}/></button><button type="button" className="icon-button" disabled={locked} aria-label={`${t('removeShortcut')} ${entry.name}`} onClick={() => void remove(entry)}><Trash2 size={15}/></button></div>
         <small>{roomNames(entry.calibration.roomIds)}</small>
-        {(entry.sweepPasses || entry.mode === 'sweep') && <div className="plan-stage-line"><Wind size={17}/><span>{t('sweep')} · {entry.settings?.suction ? t(entry.settings.suction) : t('planDeviceLevel')}</span>{entry.sweepPasses && <b>×{entry.sweepPasses}</b>}</div>}
-        {entry.mode === 'mop' && <div className="plan-stage-line"><Droplets size={17}/><span>{t('mop')} · {t(entry.settings?.route ?? 'slow')}{entry.settings?.water ? ` · ${t(entry.settings.water)}` : entry.settings?.wetness ? ` · ${entry.settings.wetness}/32` : ''}</span></div>}
+        <ShortcutLevelControls entry={entry} levels={snapshot.suctionLevels} override={levelOverrides[entry.id]}
+          disabled={!canUse || !supportsLevels} t={t} reset={() => resetLevels(entry.id)}
+          change={patch => setLevelOverrides(old => ({...old, [entry.id]: {...old[entry.id], ...patch}}))}/>
+        {!supportsLevels && compatible && <small>{t('planLevelsBridgeUpdate')}</small>}
         <div className="plan-stage-line"><span>{t(entry.mode === 'mop' ? 'planMopPasses' : 'planSweepPasses')}</span>
           <div className="plan-segment" role="group" aria-label={`${entry.name} ${t('passes')}`}>{([1,2] as const).map(n => <button type="button" key={n} disabled={unavailable || held && !owns} aria-pressed={count === n} onClick={() => setOverride(prev => ({...prev,[entry.id]:n}))}>×{n}</button>)}</div>
         </div>
@@ -206,7 +217,7 @@ export function PlanCalibration({ device, map, csrf, t, open, setOpen, snapshot,
           <div className="plan-stage-config" data-enabled={hasSweep}>
             <label className="plan-stage-toggle"><Wind size={20}/><strong>{t('sweep')}</strong><input type="checkbox" checked={hasSweep} disabled={locked || !hasMop} onChange={() => changeStage('sweep')}/></label>
             {hasSweep && <div className="plan-fields"><label>{t('planSweepPasses')}<select value={sweepPasses} disabled={locked} onChange={e => { const n = e.target.value === '2' ? 2 : 1; setSweepPasses(n); resetReview(); }}><option value="1">1</option><option value="2">2</option></select></label>
-              <label>{t('suction')}<select value={settings.suction ?? ''} disabled={locked} onChange={e => patchSettings({suction: (e.target.value || undefined) as Level | undefined})}><option value="">{t('planDeviceLevel')}</option>{suctionLevels.map(level => <option key={level} value={level}>{t(level)}</option>)}</select></label></div>}
+              <label>{t('suction')}<select value={settings.suction ?? ''} disabled={locked} onChange={e => patchSettings({suction: (e.target.value || undefined) as Level | undefined})}><option value="">{t('planDeviceLevel')}</option>{suctionLevels.map(level => <option key={level} value={level}>{t(suctionLabel(level, suctionLevels))}</option>)}</select></label></div>}
           </div>
           <div className="plan-stage-config" data-enabled={hasMop}>
             <label className="plan-stage-toggle"><Droplets size={20}/><strong>{t('mop')}</strong><input type="checkbox" checked={hasMop} disabled={locked || !hasSweep} onChange={() => changeStage('mop')}/></label>

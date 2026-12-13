@@ -38,6 +38,7 @@ test('exclusion sequence saves a marking without a permanent edit and starts wit
   let saved: SavedLivingKitchen[] = [];
   let phase = 'idle';
   let restriction = 'inactive';
+  let levelSupport = false;
   await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-plans', route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: saved });
     const { action, calibration, previous, name, mode, sweepPasses, settings } = route.request().postDataJSON() as {
@@ -62,7 +63,7 @@ test('exclusion sequence saves a marking without a permanent edit and starts wit
       else if (body.action === 'remove') { phase = 'idle'; restriction = 'inactive'; }
       else { phase = 'preparing'; restriction = 'unknown'; }
     }
-    return route.fulfill({ json: { phase, restriction, floor:'main', plan:'saved-plan' } });
+    return route.fulfill({ json: { phase, restriction, floor:'main', plan:'saved-plan', ...(levelSupport ? {levelOverrides:true} : {}) } });
   });
   await page.route('**/api/v1/commands', route => {
     if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
@@ -125,6 +126,25 @@ test('exclusion sequence saves a marking without a permanent edit and starts wit
   await open.click(); await expect(tile).not.toBeVisible();
   await open.click();
   await expect(tile).toContainText('Temporary exclusion inactive');
+  const suction = tile.getByRole('group', {name:'Rooms minus table · Suction power'});
+  const routes = tile.getByRole('group', {name:'Rooms minus table · Mopping route'});
+  await expect(suction.getByRole('button')).toHaveCount(4);
+  await expect(routes.getByRole('button')).toHaveCount(4);
+  await expect(suction.getByRole('button', {name:'Quiet', exact:true})).toBeDisabled();
+  await expect(tile).toContainText('Update the Dreame bridge to change levels directly from the shortcut.');
+  levelSupport = true;
+  await expect(suction.getByRole('button', {name:'Quiet', exact:true})).toBeEnabled();
+  await expect(suction.getByRole('button', {name:'Turbo', exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(routes.getByRole('button', {name:'Intensive & slow', exact:true})).toHaveAttribute('aria-pressed','true');
+  await suction.getByRole('button', {name:'Quiet', exact:true}).click();
+  await routes.getByRole('button', {name:'Quick', exact:true}).click();
+  await expect(tile).toContainText('Changes apply to the next run only');
+  await tile.getByRole('button', {name:'Reset to saved defaults'}).click();
+  await expect(suction.getByRole('button', {name:'Turbo', exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(routes.getByRole('button', {name:'Intensive & slow', exact:true})).toHaveAttribute('aria-pressed','true');
+  await suction.getByRole('button', {name:'Quiet', exact:true}).click();
+  await routes.getByRole('button', {name:'Quick', exact:true}).click();
+  expect(starts).toEqual([]); expect(motion).toEqual([]); expect(posted).toEqual(['preview','save']);
   await tile.getByRole('button', {name:'Add temporary no-go'}).click();
   await expect(tile).toContainText('Temporary exclusion active');
   await expect(page.locator('.plan-run-status')).toContainText('Regular cleaning can use it');
@@ -138,12 +158,15 @@ test('exclusion sequence saves a marking without a permanent edit and starts wit
   await expect(tile).toContainText('Temporary exclusion active');
   await tile.getByRole('button', {name:'×1', exact:true}).click();
   await tile.getByRole('button', {name:'Start cleaning', exact:true}).click();
-  await expect.poll(() => starts).toEqual([{id:'saved-plan',action:'apply'},{id:'saved-plan',action:'remove'},{id:'saved-plan',action:'apply'},{id:'saved-plan',action:'start',passes:1}]);
+  await expect.poll(() => starts).toEqual([{id:'saved-plan',action:'apply'},{id:'saved-plan',action:'remove'},{id:'saved-plan',action:'apply'},{id:'saved-plan',action:'start',passes:1,suction:'quiet',route:'quick'}]);
   await expect(tile.getByRole('button', {name:'Start cleaning', exact:true})).toBeDisabled();
   phase = 'sweeping'; restriction = 'active'; await expect(page.locator('.plan-run-status')).toContainText('Vacuuming stage');
   phase = 'mopping'; await expect(page.locator('.plan-run-status')).toContainText('Mopping stage');
   phase = 'completed'; restriction = 'inactive'; await expect(page.locator('.plan-run-status')).toContainText('Cleaning completed and map restored');
   await expect(tile.getByRole('button', {name:'Start cleaning', exact:true})).toBeEnabled();
+  await expect(suction.getByRole('button', {name:'Turbo', exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(routes.getByRole('button', {name:'Intensive & slow', exact:true})).toHaveAttribute('aria-pressed','true');
+  expect(saved[0].settings).toEqual({suction:'strong',route:'slow',wetness:24});
   expect(motion).toEqual([]);
 });
 

@@ -1,5 +1,8 @@
 const he = {
   planShortcuts: 'קיצורי דרך לניקוי',
+  planNextRunLevels: 'השינוי להפעלה הקרובה בלבד',
+  planResetLevels: 'חזרה לברירת המחדל',
+  planLevelsBridgeUpdate: 'עדכנו את מנוע Dreame כדי לשנות עוצמות מתוך הקיצור.',
   planHeldUnverified: 'מצב ההחרגה הידנית אינו מאומת. בדקו את המפה או הסירו את ההחרגה לפני ניקוי חדש.',
   planResizeHint: 'גררו אחת מארבע הידיות האדומות כדי לשנות את גודל האזור. אפשר גם להשתמש בחצים במקלדת. לאחר שינוי, בדקו ושמרו מחדש.',
   planResizeLeft: 'שינוי הקצה השמאלי', planResizeRight: 'שינוי הקצה הימני', planResizeTop: 'שינוי הקצה העליון', planResizeBottom: 'שינוי הקצה התחתון',
@@ -254,6 +257,9 @@ const he = {
 };
 const en: Record<keyof typeof he, string> = {
   planShortcuts: 'Cleaning shortcuts',
+  planNextRunLevels: 'Changes apply to the next run only',
+  planResetLevels: 'Reset to saved defaults',
+  planLevelsBridgeUpdate: 'Update the Dreame bridge to change levels directly from the shortcut.',
   planHeldUnverified: 'Manual exclusion is not verified. Check the map or remove the exclusion before starting new cleaning.',
   planResizeHint: 'Drag any of the four red handles to resize the area, or use the arrow keys. Preview and save again after changes.',
   planResizeLeft: 'Resize left edge', planResizeRight: 'Resize right edge', planResizeTop: 'Resize top edge', planResizeBottom: 'Resize bottom edge',

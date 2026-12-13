@@ -1,10 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Droplet, Fan, Gauge, Moon, Wind } from 'lucide-react';
-import type { Command, Level, Snapshot } from '../../../packages/api-contracts';
+import { Droplet } from 'lucide-react';
+import type { Command, Snapshot } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
-
-const suctionIcons = { quiet: Moon, standard: Wind, strong: Fan, turbo: Gauge, max: Gauge };
-const suctionLabel: Record<Level, TextKey> = { quiet: 'quiet', standard: 'standard', strong: 'suctionTurbo', turbo: 'max', max: 'max' };
+import { SuctionIcon, suctionLabel } from './CleaningChoiceIcons';
 
 export function CleaningLevels({ snapshot, disabled, change, t }: {
   snapshot: Snapshot; disabled: boolean; change: (command: Command) => void; t: (key: TextKey) => string;
@@ -18,12 +16,10 @@ export function CleaningLevels({ snapshot, disabled, change, t }: {
       <h3>{t('suction')}</h3>
       <div className="suction-choices" role="group" aria-label={t('suction')}>
         {snapshot.suctionLevels.map(level => {
-          const Icon = suctionIcons[level];
-          const label = snapshot.suctionLevels.includes('max') && level === 'turbo' ? 'suctionTurbo' :
-            snapshot.suctionLevels.includes('max') && level === 'strong' ? 'strong' : suctionLabel[level];
+          const label = suctionLabel(level, snapshot.suctionLevels);
           return <button type="button" key={level} disabled={disabled} aria-pressed={snapshot.suction === level}
             onClick={() => { if (snapshot.suction !== level) change({ kind: 'suction', value: level }); }}>
-            <span><Icon size={18} aria-hidden="true"/></span>{t(label)}
+            <span><SuctionIcon value={level}/></span>{t(label)}
           </button>;
         })}
       </div>

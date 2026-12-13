@@ -326,10 +326,31 @@ async fn run(app: &App, device: Uuid, robot: &Robot, record: &mut Recovery, plan
 enum Operation { #[default] Start, Apply, Remove }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct Start { id: Uuid, passes: Option<u8>, #[serde(default)] action: Operation }
+pub(super) struct Start {
+    id: Uuid,
+    passes: Option<u8>,
+    suction: Option<String>,
+    route: Option<String>,
+    #[serde(default)] action: Operation,
+}
+
+// Apply overrides to the in-memory execution plan only, never to saved plans.
+fn effective_settings(mode: PlanMode, sweep: Option<u8>, saved: &living_kitchen::PlanSettings, input: &Start) -> Result<living_kitchen::PlanSettings, StatusCode> {
+    if input.action != Operation::Start && (input.passes.is_some() || input.suction.is_some() || input.route.is_some())
+        || input.passes.is_some_and(|n| !matches!(n, 1 | 2))
+        || input.suction.is_some() && mode != PlanMode::Sweep && sweep.is_none()
+        || input.route.is_some() && mode != PlanMode::Mop {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let mut settings = saved.clone();
+    if let Some(value) = &input.suction { settings.suction = Some(value.clone()); }
+    if let Some(value) = &input.route { settings.route = Some(value.clone()); }
+    if !settings.valid() { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
+    Ok(settings)
+}
 
 fn record_view(record: &Recovery, restriction: &str) -> Value {
-    json!({"phase": record.phase, "floor": record.floor.to_string(), "plan": record.plan, "restriction": restriction})
+    json!({"phase": record.phase, "floor": record.floor.to_string(), "plan": record.plan, "restriction": restriction, "levelOverrides": true})
 }
 pub(super) async fn status(State(app): State<App>, Path((device, _floor)): Path<(Uuid, i64)>) -> Api<Value> {
     if app.live.read().unwrap().selected_device() != Some(device) { return Err(StatusCode::CONFLICT); }
@@ -361,9 +382,10 @@ pub(super) async fn status(State(app): State<App>, Path((device, _floor)): Path<
                 .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
             let mut value = last.unwrap_or_else(|| json!({"phase":"idle"}));
             value["restriction"] = json!("inactive");
+            value["levelOverrides"] = json!(true);
             Ok(Json(value))
         },
-        Err(_) => Ok(Json(json!({"phase":"recovery", "restriction":"unknown"}))),
+        Err(_) => Ok(Json(json!({"phase":"recovery", "restriction":"unknown", "levelOverrides":true}))),
     }
 }
 
@@ -392,9 +414,9 @@ pub(super) async fn start(State(app): State<App>, Path((device, floor)): Path<(U
     let existing = load(&app.data_dir, device).map_err(|_| StatusCode::CONFLICT)?;
     if existing.as_ref().is_some_and(|r| r.phase != "held" || r.floor != floor || r.plan != input.id) { return Err(StatusCode::CONFLICT); }
     if input.action == Operation::Remove && existing.is_none() || input.action == Operation::Apply && existing.is_some() { return Err(StatusCode::CONFLICT); }
-    if input.action != Operation::Start && input.passes.is_some() || input.passes.is_some_and(|n| !matches!(n, 1 | 2)) { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
-    let plan = living_kitchen::saved(&app, device, floor)?.into_iter().find(|p| p.id == input.id).ok_or(StatusCode::NOT_FOUND)?;
+    let mut plan = living_kitchen::saved(&app, device, floor)?.into_iter().find(|p| p.id == input.id).ok_or(StatusCode::NOT_FOUND)?;
     if plan.format != 2 || !plan.settings.valid() || !matches!(plan.calibration.mop_passes, 1 | 2) || plan.sweep_passes.is_some_and(|n| !matches!(n, 1 | 2) || plan.mode != PlanMode::Mop) { return Err(StatusCode::UNPROCESSABLE_ENTITY); }
+    plan.settings = effective_settings(plan.mode, plan.sweep_passes, &plan.settings, &input)?;
     let stop = app.stop.subscribe();
     let preflight = async {
         if let Some(record) = existing {
@@ -468,6 +490,28 @@ mod tests {
         assert_eq!(stage_settings(PlanMode::Mop, &Default::default()), vec![Request::Mode{value:"mop".into()}, Request::Route{value:"slow".into()}]);
         assert!(settings.valid());
         let mut invalid = settings.clone(); invalid.water = Some("high".into()); assert!(!invalid.valid());
+    }
+    #[test]
+    fn run_levels_override_only_requested_stages_without_mutating_saved_defaults() {
+        let saved = living_kitchen::PlanSettings { suction: Some("strong".into()), route: Some("slow".into()), water: None, wetness: Some(24) };
+        let request = |fields: Value| {
+            let mut fields = fields;
+            fields["id"] = json!(Uuid::nil());
+            serde_json::from_value::<Start>(fields).unwrap()
+        };
+        let input = request(json!({"suction":"quiet", "route":"quick", "passes":1}));
+        let actual = effective_settings(PlanMode::Mop, Some(1), &saved, &input).unwrap();
+        assert_eq!(actual.suction.as_deref(), Some("quiet"));
+        assert_eq!(actual.route(), "quick");
+        assert_eq!(actual.wetness, Some(24));
+        assert_eq!(saved.suction.as_deref(), Some("strong"));
+        assert_eq!(saved.route(), "slow");
+        assert_eq!(effective_settings(PlanMode::Mop, Some(1), &saved, &request(json!({}))).unwrap(), saved);
+        assert!(effective_settings(PlanMode::Mop, None, &saved, &input).is_err());
+        assert!(effective_settings(PlanMode::Sweep, None, &saved, &input).is_err());
+        for fields in [json!({"suction":"bad"}), json!({"route":"bad"}), json!({"passes":3}), json!({"action":"apply","suction":"quiet"}), json!({"action":"remove","route":"quick"})] {
+            assert!(effective_settings(PlanMode::Mop, Some(1), &saved, &request(fields)).is_err());
+        }
     }
     #[test]
     fn manual_hold_allows_normal_cleaning_but_preserves_map_ownership() {
