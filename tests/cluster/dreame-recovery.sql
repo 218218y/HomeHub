@@ -1,0 +1,136 @@
+begin;
+do $$
+declare
+    h uuid := gen_random_uuid();
+    o uuid := gen_random_uuid();
+    a_user uuid := gen_random_uuid();
+    b_user uuid := gen_random_uuid();
+    c_user uuid := gen_random_uuid();
+    a uuid := gen_random_uuid();
+    b uuid := gen_random_uuid();
+    c uuid := gen_random_uuid();
+    b_engine text := gen_random_uuid()::text;
+    c_engine text := gen_random_uuid()::text;
+    device uuid := '00000000-0000-5000-8000-000000000019';
+    job uuid := gen_random_uuid();
+    cancelled_job uuid := gen_random_uuid();
+    restore_job uuid := gen_random_uuid();
+    envelope jsonb := jsonb_build_object('v',1,'keyId',repeat('A',43),'nonce',repeat('B',16),'tag',repeat('A',22),'ciphertext','abcd');
+    snapshot jsonb := jsonb_set(envelope,'{ciphertext}','"efgh"');
+    step jsonb;
+    permit uuid;
+    cleanup uuid;
+    completion text := repeat('c',64);
+begin
+    insert into auth.users(id) values(o),(a_user),(b_user),(c_user);
+    insert into homehub_private.homes(id) values(h);
+    insert into homehub_private.principals(home_id,user_id,role) values
+        (h,o,'owner'),(h,a_user,'node'),(h,b_user,'node'),(h,c_user,'node');
+    insert into homehub_private.nodes(home_id,node_id,principal_id,public_key,approved_at) values
+        (h,a,a_user,decode(repeat('0a',32),'hex'),clock_timestamp()),
+        (h,b,b_user,decode(repeat('0b',32),'hex'),clock_timestamp()),
+        (h,c,c_user,decode(repeat('0c',32),'hex'),clock_timestamp());
+    set local role authenticated;
+    perform test.actor(o::text,'aal2');
+    perform public.homehub_dreame_history_bind(h,1,device,a,'controller');
+    perform public.homehub_dreame_history_bind(h,1,device,b,'executor');
+    perform public.homehub_dreame_history_bind(h,1,device,c,'executor');
+    perform test.actor(a_user::text);
+    perform public.homehub_dreame_history_run_v2(h,1,device,job,'prepare',null,null,1,envelope,b,null,null,null,null);
+    step := public.homehub_dreame_history_run_v2(h,1,device,job,'prepare',null,null,1,envelope,b,null,null,null,null);
+    perform test.check(step->>'runId'=job::text and step->>'version'='1','enqueue retry preserves the exact run');
+    perform test.denied(format('select public.homehub_dreame_history_run(%L,1,%L,%L,%L,null,null,1,%L,%L,null,null)',
+        h,device,gen_random_uuid(),'prepare',envelope,b));
+    perform test.actor(c_user::text);
+    perform public.homehub_dreame_history_run_v2(h,1,device,null,'presence',null,null,null,null,null,null,null,c_engine,null);
+    perform test.denied(format('select public.homehub_dreame_history_run_v2(%L,1,%L,%L,%L,1,1,null,null,null,null,null,%L,null)',
+        h,device,job,'claim',c_engine),'40001');
+    reset role;
+    update homehub_private.dreame_lan_runs set created_at=clock_timestamp()-interval '5 seconds' where run_id=job;
+    set local role authenticated;
+    perform test.actor(c_user::text);
+    step := public.homehub_dreame_history_run_v2(h,1,device,job,'claim',1,1,null,null,null,null,null,c_engine,null);
+    perform test.check(step->>'owner'=c::text and step->>'stage'='0','available backup can acquire stage zero');
+    perform test.actor(b_user::text);
+    perform public.homehub_dreame_history_run_v2(h,1,device,null,'presence',null,null,null,null,null,null,null,b_engine,null);
+    perform test.denied(format('select public.homehub_dreame_history_run_v2(%L,1,%L,%L,%L,2,2,null,null,null,null,null,%L,null)',
+        h,device,job,'claim',b_engine),'40001');
+    perform test.actor(c_user::text);
+    perform test.denied(format('select public.homehub_dreame_history_run(%L,1,%L,%L,%L,2,2,null,null,null,null,null)',h,device,job,'begin'));
+    step := public.homehub_dreame_history_run_v2(h,1,device,job,'begin',2,2,null,null,null,null,null,c_engine,null);
+    permit := (step->>'permit')::uuid;
+    perform test.denied(format('select public.homehub_dreame_history_run_v2(%L,1,%L,%L,%L,2,3,null,null,null,%L,%L,%L,null)',
+        h,device,job,'witness',permit,completion,c_engine),'40001');
+    step := public.homehub_dreame_history_run_v2(h,1,device,job,'checkpoint',2,3,null,null,null,permit,null,c_engine,snapshot);
+    perform test.check(step->'recovery'=snapshot and step->>'stage'='0','pre-write recovery envelope is durable');
+    perform test.denied(format('select public.homehub_dreame_history_run_v2(%L,1,%L,%L,%L,2,3,null,null,null,%L,null,%L,%L)',
+        h,device,job,'checkpoint',permit,c_engine,envelope),'22023');
+    perform public.homehub_dreame_history_run_v2(h,1,device,job,'observe_completion',2,3,null,null,null,permit,completion,c_engine,null);
+    perform test.denied(format('select public.homehub_dreame_history_run_v2(%L,1,%L,%L,%L,2,3,null,null,null,null,%L,%L,null)',
+        h,device,job,'confirm',completion,c_engine),'40001');
+    reset role;
+    update homehub_private.dreame_lan_runs set lease_until=clock_timestamp()-interval '1 second' where run_id=job;
+    set local role authenticated;
+    perform test.actor(b_user::text);
+    step := public.homehub_dreame_history_run_v2(h,1,device,job,'claim',2,3,null,null,null,null,null,b_engine,null);
+    perform test.check(step->>'state'='review' and step->'recovery'=snapshot
+        and step->>'observedEnd'=completion and step->>'pendingHistory' is null,
+        'successor has map recovery and observation but cannot advance before cleanup witness');
+    perform test.actor(c_user::text);
+    perform public.homehub_dreame_history_run_v2(h,1,device,job,'late_witness',3,4,null,null,null,permit,completion,c_engine,null);
+    perform test.actor(b_user::text);
+    step := public.homehub_dreame_history_run_v2(h,1,device,job,'confirm',3,5,null,null,null,null,completion,b_engine,null);
+    perform test.check(step->>'state'='complete' and step->>'stage'='1','exact read-backed stage witness permits completion');
+    perform test.actor(a_user::text);
+    step := public.homehub_dreame_history_run_v2(h,1,device,job,'prepare',null,null,1,envelope,b,null,null,null,null);
+    perform test.check(step->>'state'='complete' and step->>'runId'=job::text,'enqueue retry after completion cannot create another run');
+
+    perform public.homehub_dreame_history_run_v2(h,1,device,cancelled_job,'prepare',null,null,1,envelope,c,null,null,null,null);
+    perform test.actor(c_user::text);
+    perform public.homehub_dreame_history_run_v2(h,1,device,cancelled_job,'claim',1,1,null,null,null,null,null,c_engine,null);
+    step := public.homehub_dreame_history_run_v2(h,1,device,cancelled_job,'begin',2,2,null,null,null,null,null,c_engine,null);
+    permit := (step->>'permit')::uuid;
+    perform public.homehub_dreame_history_run_v2(h,1,device,cancelled_job,'checkpoint',2,3,null,null,null,permit,null,c_engine,snapshot);
+    perform test.actor(a_user::text);
+    perform public.homehub_dreame_history_run_v2(h,1,device,cancelled_job,'cancel',2,3,null,null,null,null,null,null,null);
+    perform test.actor(b_user::text);
+    perform public.homehub_dreame_history_run_v2(h,1,device,cancelled_job,'claim',2,4,null,null,null,null,null,b_engine,null);
+    perform test.denied(format('select public.homehub_dreame_history_run_v2(%L,1,%L,%L,%L,3,5,null,null,null,null,null,%L,null)',
+        h,device,cancelled_job,'cleanup',b_engine),'40001');
+    reset role;
+    update homehub_private.dreame_stage_recovery set safe_after=clock_timestamp()-interval '1 second' where run_id=cancelled_job;
+    set local role authenticated;
+    perform test.actor(b_user::text);
+    step := public.homehub_dreame_history_run_v2(h,1,device,cancelled_job,'cleanup',3,5,null,null,null,null,null,b_engine,null);
+    cleanup := (step->>'cleanupPermit')::uuid;
+    perform test.check(cleanup is not null and cleanup<>permit and step->>'state'='cancel_review',
+        'backup receives a separate cleanup permit without a motion permit');
+    perform test.denied(format('select public.homehub_dreame_history_run_v2(%L,1,%L,%L,%L,3,5,null,null,null,%L,null,%L,null)',
+        h,device,cancelled_job,'cleanup_done',permit,b_engine),'40001');
+    step := public.homehub_dreame_history_run_v2(h,1,device,cancelled_job,'cleanup_done',3,5,null,null,null,cleanup,null,b_engine,null);
+    perform test.check(step->>'state'='cancelled' and step->>'stage'='0','cleanup from the successor completes cancellation without replay');
+
+    perform test.actor(a_user::text);
+    perform public.homehub_dreame_history_run_v2(h,1,device,restore_job,'prepare',null,null,2,envelope,c,null,null,null,null);
+    perform test.actor(c_user::text);
+    perform public.homehub_dreame_history_run_v2(h,1,device,restore_job,'claim',1,1,null,null,null,null,null,c_engine,null);
+    step := public.homehub_dreame_history_run_v2(h,1,device,restore_job,'begin',2,2,null,null,null,null,null,c_engine,null);
+    permit := (step->>'permit')::uuid;
+    perform public.homehub_dreame_history_run_v2(h,1,device,restore_job,'checkpoint',2,3,null,null,null,permit,null,c_engine,snapshot);
+    perform public.homehub_dreame_history_run_v2(h,1,device,restore_job,'observe_completion',2,3,null,null,null,permit,completion,c_engine,null);
+    reset role;
+    update homehub_private.dreame_lan_runs set lease_until=clock_timestamp()-interval '1 second' where run_id=restore_job;
+    update homehub_private.dreame_stage_recovery set safe_after=clock_timestamp()-interval '1 second' where run_id=restore_job;
+    set local role authenticated;
+    perform test.actor(b_user::text);
+    perform public.homehub_dreame_history_run_v2(h,1,device,restore_job,'claim',2,3,null,null,null,null,null,b_engine,null);
+    perform test.denied(format('select public.homehub_dreame_history_run_v2(%L,1,%L,%L,%L,3,4,null,null,null,null,%L,%L,null)',
+        h,device,restore_job,'cleanup',repeat('d',64),b_engine),'40001');
+    step := public.homehub_dreame_history_run_v2(h,1,device,restore_job,'cleanup',3,4,null,null,null,null,completion,b_engine,null);
+    cleanup := (step->>'cleanupPermit')::uuid;
+    step := public.homehub_dreame_history_run_v2(h,1,device,restore_job,'cleanup_done',3,4,null,null,null,cleanup,completion,b_engine,null);
+    perform test.check(step->>'state'='ready' and step->>'stage'='1' and step->>'lastHistory'=completion,
+        'successor settles the verified completion after cleanup and can start the next stage');
+end;
+$$;
+rollback;
