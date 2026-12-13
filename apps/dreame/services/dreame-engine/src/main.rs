@@ -60,6 +60,7 @@ struct Bridge {
     publish: watch::Sender<Arc<String>>,
     commands: Arc<tokio::sync::Mutex<()>>,
     dreame_run_lease: Mutex<Option<exclusion_run::LocalLease>>,
+    dreame_boot: Uuid,
     shortcut_reads: tokio::sync::Semaphore,
     drive: drive::Drive,
     receipts: Mutex<VecDeque<Recorded>>,
@@ -123,6 +124,7 @@ impl Bridge {
             publish,
             commands: Default::default(),
             dreame_run_lease: Default::default(),
+            dreame_boot: Uuid::new_v4(),
             shortcut_reads: tokio::sync::Semaphore::new(2),
             drive: Default::default(),
             receipts: Default::default(),
@@ -671,6 +673,10 @@ fn routes(app: App) -> Router {
         .route("/internal/dreame/run-lease/{device}", post(exclusion_run::grant_coordinated))
         .route("/internal/dreame/run-stage/{device}/{id}", get(exclusion_run::read_coordinated)
             .post(exclusion_run::start_coordinated).layer(DefaultBodyLimit::max(32 * 1024)))
+        .route("/internal/dreame/run-commit/{device}/{id}", post(exclusion_run::commit_coordinated).layer(DefaultBodyLimit::max(32 * 1024)))
+        .route("/internal/dreame/run-readiness/{device}/{id}", get(exclusion_run::readiness))
+        .route("/internal/dreame/run-classify/{device}/{id}", post(exclusion_run::classify_coordinated).layer(DefaultBodyLimit::max(32 * 1024)))
+        .route("/internal/dreame/run-cleanup/{device}/{id}", post(exclusion_run::cleanup_coordinated).layer(DefaultBodyLimit::max(32 * 1024)))
         .route("/internal/dreame/run-proof/{device}/{run}/{proof}", get(exclusion_run::verify_coordinated))
         .route("/internal/dreame/run-identity/{device}/{run}", get(exclusion_run::coordinated_identity))
         .route("/internal/dreame/run-stop/{device}/{id}/{run}/{stage}", post(exclusion_run::stop_coordinated))

@@ -53,7 +53,7 @@ export function clusterCommands({ agent, dreame, dreamePilot, dreameHistory, his
     });
   }
   return {
-    'cluster-status': () => ({ ...agent.status(), lightingPilot: pilotStatus(), dreameReplica: dreame.status() }),
+    'cluster-status': () => ({ ...agent.status(), lightingPilot: pilotStatus(), dreameReplica: dreame.status(), dreameHistory: dreameHistory.status() }),
     'cluster-configuration': () => ({ apiVersion: 1, data: agent.configuration() }),
     'cluster-shadow': args => {
       let settings;
@@ -100,7 +100,7 @@ export function clusterCommands({ agent, dreame, dreamePilot, dreameHistory, his
       catch { throw rejected('Dreame cloud simulation could not advance. Check the migration, node grant, pilot role and current state.'); }
     },
     'cluster-dreame-run': async args => {
-      try { return await dreameHistory.command(historyContext(), args[0], args[1], args[2]); }
+      try { return await dreameHistory.command(historyContext(), args[0], args[1], args[2], args[3]); }
       catch { throw rejected('Dreame coordinated run requires an approved history binding, a connected device and a valid command. Use status to check the current run.'); }
     },
     'cluster-pair': async args => {

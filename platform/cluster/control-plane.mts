@@ -192,10 +192,11 @@ export class ControlPlane {
 
   dreameHistoryRun(device: string, transition: import('./dreame-history-run.mts').HistoryTransition) {
     this.#requireDreameHistoryTarget(device);
-    return this.#rpc('dreame_history_run', { p_device: device, p_run: transition.runId ?? null, p_op: transition.operation,
+    return this.#rpc('dreame_history_run_v2', { p_device: device, p_run: transition.runId ?? null, p_op: transition.operation,
       p_epoch: transition.epoch ?? null, p_version: transition.version ?? null, p_total: transition.total ?? null,
       p_checkpoint: transition.checkpoint ?? null, p_executor: transition.executor ?? null,
-      p_permit: transition.permit ?? null, p_event: transition.event ?? null }, transition.operation === 'read');
+      p_permit: transition.permit ?? null, p_event: transition.event ?? null,
+      p_generation: transition.generation ?? null, p_recovery: transition.recovery ?? null }, true);
   }
 
   #requireDreameHistoryTarget(device: string) {

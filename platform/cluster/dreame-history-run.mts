@@ -1,23 +1,33 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { optional, write } from '../paths.mjs';
 import { boundedJson, isUuid, jsonObject } from './control-plane.mts';
 import type { ControlPlane } from './control-plane.mts';
 import { decodeDreameRun, dreameRunFence } from './dreame-lan.mts';
+import { document } from './definition-contract.mts';
 import type { LanTransition } from './dreame-lan.mts';
 import { dreameEnvelope, dreameShortcut } from './dreame-sync.mts';
 import type { DreameScope } from './dreame-sync.mts';
 
 export type HistoryTransition = Omit<LanTransition, 'operation' | 'evidence'> & {
-  operation: 'read' | 'prepare' | 'claim' | 'renew' | 'begin' | 'witness' | 'late_witness' | 'confirm' | 'abandon' | 'release' | 'cancel' | 'stopped';
+  operation: 'read' | 'prepare' | 'presence' | 'unavailable' | 'claim' | 'renew' | 'begin' | 'checkpoint' |
+    'observe_completion' | 'witness' | 'late_witness' | 'confirm' | 'abandon' | 'release' | 'cancel' | 'stopped' | 'cleanup' | 'cleanup_done';
   executor?: string;
   event?: string;
+  generation?: string;
+  recovery?: Envelope;
 };
 
 type Role = 'controller' | 'executor';
 type Link = { run: string; epoch: number; stage: number; permit: string };
 type Plan = { plan: ReturnType<typeof dreameShortcut>; deviceProof: string };
 type Envelope = ReturnType<typeof dreameEnvelope>;
-export type RunAccess = { scope: DreameScope; localDevice: string; seal(id: string, plan: Plan): Envelope; open(id: string, envelope: Envelope): Plan };
+type Snapshot = { snapshot: Record<string, unknown>; digest: string };
+export type RunAccess = {
+  scope: DreameScope; localDevice: string; seal(id: string, plan: Plan): Envelope; open(id: string, envelope: Envelope): Plan;
+  sealRecovery(run: string, stage: number, value: Snapshot): Envelope;
+  openRecovery(run: string, stage: number, envelope: Envelope): Snapshot;
+};
 type Api = Pick<ControlPlane, 'dreameHistoryRun'>;
 type Endpoint = ReturnType<typeof dreameRunEndpoint>;
 type Context = { api: Api; node: string; access: RunAccess; bridge: Endpoint };
@@ -31,46 +41,74 @@ function plan(input: unknown): Plan {
 }
 
 export function dreameRunAccess(scope: DreameScope, localDevice: string, key: Buffer): RunAccess {
-  const data = (run?: string) => Buffer.from(JSON.stringify(['HomeHub Dreame history plan v1', scope.origin, scope.home,
-    scope.device, scope.floor, run ?? null]));
-  const keyId = createHmac('sha256', key).update(data()).digest('base64url');
+  const data = (run: string | null, stage?: number) => Buffer.from(JSON.stringify([
+    stage === undefined ? 'HomeHub Dreame history plan v1' : 'HomeHub Dreame recovery v2',
+    scope.origin, scope.home, scope.device, scope.floor, run, ...(stage === undefined ? [] : [stage]),
+  ]));
+  const keyId = createHmac('sha256', key).update(data(null)).digest('base64url');
+  function seal(aad: Buffer, value: unknown) {
+    const nonce = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', key, nonce, { authTagLength: 16 });
+    cipher.setAAD(aad);
+    const clear = Buffer.from(JSON.stringify(value));
+    try {
+      const ciphertext = Buffer.concat([cipher.update(clear), cipher.final()]);
+      return dreameEnvelope({ v: 1, keyId, nonce: nonce.toString('base64url'),
+        tag: cipher.getAuthTag().toString('base64url'), ciphertext: ciphertext.toString('base64url') });
+    } finally { clear.fill(0); }
+  }
+  function open(aad: Buffer, sealed: Envelope): unknown {
+    if (sealed.keyId !== keyId) throw new Error('Dreame coordinated plan key mismatch');
+    const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(sealed.nonce, 'base64url'), { authTagLength: 16 });
+    decipher.setAAD(aad);
+    decipher.setAuthTag(Buffer.from(sealed.tag, 'base64url'));
+    const first = decipher.update(Buffer.from(sealed.ciphertext, 'base64url'));
+    try {
+      const last = decipher.final();
+      const clear = Buffer.concat([first, last]);
+      try { return JSON.parse(clear.toString('utf8')); }
+      finally { clear.fill(0); last.fill(0); }
+    } finally { first.fill(0); }
+  }
   return {
     scope, localDevice,
-    seal(id, value) {
-      const nonce = randomBytes(12);
-      const cipher = createCipheriv('aes-256-gcm', key, nonce, { authTagLength: 16 });
-      cipher.setAAD(data(id));
-      const clear = Buffer.from(JSON.stringify(plan(value)));
-      try {
-        const ciphertext = Buffer.concat([cipher.update(clear), cipher.final()]);
-        return dreameEnvelope({ v: 1, keyId, nonce: nonce.toString('base64url'), tag: cipher.getAuthTag().toString('base64url'),
-          ciphertext: ciphertext.toString('base64url') });
-      } finally { clear.fill(0); }
-    },
-    open(id, sealed) {
-      if (sealed.keyId !== keyId) throw new Error('Dreame coordinated plan key mismatch');
-      const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(sealed.nonce, 'base64url'), { authTagLength: 16 });
-      decipher.setAAD(data(id));
-      decipher.setAuthTag(Buffer.from(sealed.tag, 'base64url'));
-      const first = decipher.update(Buffer.from(sealed.ciphertext, 'base64url'));
-      try {
-        const last = decipher.final();
-        const clear = Buffer.concat([first, last]);
-        try { return plan(JSON.parse(clear.toString('utf8'))); }
-        finally { clear.fill(0); last.fill(0); }
-      } finally { first.fill(0); }
+    seal: (id, value) => seal(data(id), plan(value)),
+    open: (id, sealed) => plan(open(data(id), sealed)),
+    sealRecovery(id, stage, value) { return seal(data(id, stage), checkedSnapshot(value, id, stage, scope.floor)); },
+    openRecovery(id, stage, sealed) {
+      return checkedSnapshot(open(data(id, stage), sealed), id, stage, scope.floor);
     },
   };
 }
 
+function checkedSnapshot(value: unknown, run: string, stage: number, floor: string): Snapshot {
+  const { snapshot, digest } = jsonObject(value);
+  const record = document(snapshot, ['schema', 'link', 'floor', 'plan', 'planProof', 'topology', 'originalProof', 'added', 'restoreCustomized']);
+  const link = document(record.link, ['run', 'epoch', 'stage', 'permit']);
+  if (record.schema !== 1 || record.floor !== floor || !proof(record.originalProof) || !proof(record.planProof) ||
+      !isUuid(record.plan) || typeof record.topology !== 'string' || record.topology.length > 128 ||
+      typeof record.restoreCustomized !== 'boolean' ||
+      (record.added !== null && (!Array.isArray(record.added) || record.added.length !== 4 ||
+        !record.added.every(Number.isSafeInteger))) ||
+      link.run !== run || !Number.isSafeInteger(link.epoch) || link.stage !== stage || !isUuid(link.permit) || !proof(digest))
+    throw new Error('Dreame recovery snapshot scope changed');
+  return { snapshot: record, digest };
+}
+
 function decode(input: unknown) {
   if (input === null) return null;
-  const { preferred, dispatcher, pendingHistory, lastHistory, ...legacy } = jsonObject(input);
+  const { preferred, dispatcher, pendingHistory, lastHistory, candidate, serverNow, generation, recovery, observedEnd,
+    cleanupPermit, cleanupUntil, ...legacy } = jsonObject(input);
   const run = decodeDreameRun(legacy)!;
   if (!isUuid(preferred) || (dispatcher !== null && !isUuid(dispatcher)) ||
       (pendingHistory !== null && !proof(pendingHistory)) || (lastHistory !== null && !proof(lastHistory)) ||
-      (run.stage === 0) !== (lastHistory === null)) throw new Error('Invalid Dreame history ledger');
-  return { ...run, preferred, dispatcher, pendingHistory, lastHistory, checkpoint: dreameEnvelope(legacy.checkpoint) };
+      (run.stage === 0) !== (lastHistory === null) || (candidate !== null && !isUuid(candidate)) ||
+      (generation !== null && !isUuid(generation)) || (observedEnd !== null && !proof(observedEnd)) ||
+      (cleanupPermit !== null && !isUuid(cleanupPermit)) || (cleanupUntil !== null &&
+        (typeof cleanupUntil !== 'string' || !Number.isFinite(Date.parse(cleanupUntil)))) ||
+      typeof serverNow !== 'string' || !Number.isFinite(Date.parse(serverNow))) throw new Error('Invalid Dreame history ledger');
+  return { ...run, preferred, dispatcher, pendingHistory, lastHistory, candidate, generation, observedEnd, serverNow,
+    cleanupPermit, cleanupUntil, recovery: recovery === null ? null : dreameEnvelope(recovery), checkpoint: dreameEnvelope(legacy.checkpoint) };
 }
 type Run = NonNullable<ReturnType<typeof decode>>;
 
@@ -93,6 +131,12 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
     plans: () => call(`replica/${device}/${floor}`),
     identity: async (run: string) => jsonObject(await call(`run-identity/${device}/${run}`)).deviceProof,
     stage: (link: Link, value: Plan['plan']) => call(`run-stage/${device}/${floor}`, { link, plan: value }),
+    commit: (link: Link, value: Plan['plan'], snapshotProof: string) =>
+      call(`run-commit/${device}/${floor}`, { link, plan: value, snapshotProof }),
+    readiness: () => call(`run-readiness/${device}/${floor}`),
+    classify: (snapshot: Snapshot['snapshot']) => call(`run-classify/${device}/${floor}`, snapshot, 13000),
+    cleanup: (snapshot: Snapshot['snapshot'], permit: string, expires: number) =>
+      call(`run-cleanup/${device}/${floor}`, { snapshot, permit, expires }, 35000),
     grant: (link: Link | null, expires = 0) => call(`run-lease/${device}`, link && { link, expires }),
     receipt: () => call(`run-stage/${device}/${floor}`),
     verify: async (run: string, hash: string) => jsonObject(await call(`run-proof/${device}/${run}/${hash}`, undefined, 13000)).verified === true,
@@ -103,7 +147,12 @@ export function dreameRunEndpoint(port: number, token: string, generation: strin
 export class DreameHistoryWorker {
   #role: Role | null = null;
   #run: Run | null = null;
-  #active: { link: Link; generation: string; until: number } | null = null;
+  #active: { link: Link; engine: string; phase: string; until: number } | null = null;
+  #health: { engine: string; until: number } | null = null;
+  #heartbeat: Promise<void> | null = null;
+  #pending: Pending | null = null;
+  #last: string | null = null;
+  #reviewed: string | null = null;
   #work: Promise<unknown> | null = null;
   #closed = false;
   #state = 'disabled';
@@ -114,21 +163,26 @@ export class DreameHistoryWorker {
   async load() {
     try {
       const role = await optional(this.#file, null);
+      const queue = jsonObject(await optional(this.#file + '.queue', { pending: null, last: null }));
+      this.#pending = queue.pending === null ? null : queued(queue.pending);
+      if (queue.last !== null && !isUuid(queue.last)) throw new Error('Invalid Dreame run cursor');
+      this.#last = queue.last;
       if (role === 'controller' || role === 'executor') {
         this.#role = role;
         this.#state = 'waiting';
       } else if (role !== null) this.#state = 'configurationError';
-    } catch { this.#state = 'configurationError'; }
+    } catch { this.#state = 'configurationError'; this.#role = null; }
   }
 
   status() {
     const run = this.#run;
-    return { role: this.#role, state: this.#state, run: run && { id: run.runId,
+    return { role: this.#role, state: this.#state, pending: this.#pending?.id ?? null, run: run && { id: run.runId,
       state: run.state, stage: run.stage, total: run.total, owner: run.owner, preferred: run.preferred,
-      completionRecorded: run.pendingHistory !== null } };
+      candidate: run.candidate, recoveryRecorded: run.recovery !== null,
+      completionRecorded: run.pendingHistory !== null || run.observedEnd !== null } };
   }
 
-  async command(context: Context | null, action?: string, arg?: string, executor?: string) {
+  async command(context: Context | null, action?: string, arg?: string, executor?: string, request?: string) {
     if (action === 'status' && arg === undefined && executor === undefined) return this.status();
     if (!context) throw new Error('An approved Dreame connection and replica binding are required');
     return this.#serial(async () => {
@@ -140,6 +194,7 @@ export class DreameHistoryWorker {
         this.#role = arg;
         this.#state = 'waiting';
       } else if (action === 'disable' && arg === undefined && executor === undefined) {
+        if (this.#pending) throw new Error('A Dreame submission still awaits confirmation');
         const current = await this.#read(context);
         if (current && current.state !== 'complete' && current.state !== 'cancelled') throw new Error('A coordinated run is still active');
         await context.bridge.disarm();
@@ -147,37 +202,91 @@ export class DreameHistoryWorker {
         this.#role = null;
         this.#state = 'disabled';
       } else if (this.#role && action === 'start' && isUuid(arg) && isUuid(executor)) {
-        const saved = await context.bridge.plans();
-        if (!Array.isArray(saved)) throw new Error('Dreame shortcut list is unavailable');
-        const chosen = saved.find(row => jsonObject(row).id === arg);
-        const id = randomUUID();
-        const selected = plan({ plan: chosen, deviceProof: await context.bridge.identity(id) });
-        this.#run = await this.#rpc(context, { operation: 'prepare', runId: id, executor,
-          total: selected.plan.sweepPasses == null ? 1 : 2, checkpoint: context.access.seal(id, selected) });
-        this.#state = 'queued';
+        if (request !== undefined && !isUuid(request)) throw new Error('Invalid Dreame request ID');
+        await this.#start(context, arg, executor, request);
       } else if (this.#role && action === 'cancel' && isUuid(arg) && executor === undefined) {
         const run = await this.#rpc(context, { operation: 'read', runId: arg });
         if (!run) throw new Error('Dreame coordinated run is unavailable');
         this.#run = await this.#rpc(context, { ...dreameRunFence(run), operation: 'cancel' });
         this.#state = 'cancelling';
-      } else throw new Error('Use status, enable controller|executor, disable, start SHORTCUT_UUID EXECUTOR_NODE_UUID, or cancel RUN_UUID');
+      } else throw new Error('Use status, enable controller|executor, disable, start SHORTCUT_UUID EXECUTOR_NODE_UUID [REQUEST_UUID], or cancel RUN_UUID');
       return this.status();
     });
   }
 
+  async #saveQueue(pending: Pending | null, last: string | null) {
+    await write(this.#file + '.queue', { pending, last });
+    this.#pending = pending;
+    this.#last = last;
+  }
+
+  async #start(context: Context, shortcut: string, executor: string, request?: string) {
+    if (this.#pending) {
+      if (this.#pending.shortcut !== shortcut || this.#pending.executor !== executor ||
+          (request !== undefined && request !== this.#pending.id)) throw new Error('A Dreame submission still awaits confirmation');
+    } else {
+      const id = request ?? randomUUID();
+      const existing = request ? await this.#rpc(context, { operation: 'read', runId: id }) : null;
+      if (existing) {
+        if (existing.preferred !== executor || context.access.open(id, existing.checkpoint).plan.id !== shortcut)
+          throw new Error('Dreame request ID was already used for another plan');
+        await this.#saveQueue(null, id);
+        this.#run = existing;
+        this.#state = existing.state;
+        return;
+      }
+      const saved = await context.bridge.plans();
+      if (!Array.isArray(saved)) throw new Error('Dreame shortcut list is unavailable');
+      const chosen = saved.find(row => jsonObject(row).id === shortcut);
+      const selected = plan({ plan: chosen, deviceProof: await context.bridge.identity(id) });
+      await this.#saveQueue({ id, shortcut, executor, scope: context.access.scope,
+        total: selected.plan.sweepPasses == null ? 1 : 2, checkpoint: context.access.seal(id, selected) }, id);
+    }
+    await this.#submit(context);
+  }
+
+  async #submit(context: Context) {
+    const entry = this.#pending;
+    if (!entry) return;
+    if (!isDeepStrictEqual(entry.scope, context.access.scope)) throw new Error('Pending Dreame run targets another binding');
+    this.#state = 'submissionPending';
+    // Keep the same server request ID and ciphertext after a lost response.
+    // A read also resolves completed runs that no longer have the active slot.
+    const prior = await this.#rpc(context, { operation: 'read', runId: entry.id });
+    const result = prior ?? await this.#rpc(context, { operation: 'prepare', runId: entry.id,
+      executor: entry.executor, total: entry.total, checkpoint: entry.checkpoint });
+    if (!result || result.runId !== entry.id || result.preferred !== entry.executor ||
+        result.total !== entry.total || !isDeepStrictEqual(result.checkpoint, entry.checkpoint)) {
+      throw new Error('Dreame submission has not been confirmed');
+    }
+    await this.#saveQueue(null, entry.id);
+    this.#run = result;
+    this.#state = result.state === 'ready' ? 'queued' : result.state;
+  }
+
   tick(context: Context | null) {
-    if (!this.#role || this.#closed || this.#work) return;
-    if (!context) { this.#state = 'waiting'; return; }
+    if (!this.#role || this.#closed) return;
+    if (!context) { this.#state = this.#pending ? 'submissionPending' : 'waiting'; this.#health = null; return; }
+    if (this.#role === 'executor' && !this.#heartbeat) {
+      this.#heartbeat = this.#pulse(context).catch(() => { this.#health = null; })
+        .finally(() => { this.#heartbeat = null; });
+    }
+    if (this.#work) return this.#heartbeat;
     return this.#serial(async () => {
       try {
+        if (this.#pending) await this.#submit(context);
+        if (this.#role === 'executor' && !this.#health) await this.#heartbeat;
         const run = await this.#read(context);
         if (!run || this.#role !== 'executor' || ['complete', 'cancelled'].includes(run.state)) return;
+        const selected = context.access.open(run.runId, run.checkpoint);
         if (run.state === 'cancel_review') {
-          if (run.dispatcher === context.node && await context.bridge.stop(run.runId, run.stage)) {
+          if (run.dispatcher === context.node && await context.bridge.identity(run.runId) === selected.deviceProof &&
+              await context.bridge.stop(run.runId, run.stage).catch(() => false)) {
             this.#run = await this.#rpc(context, { ...dreameRunFence(run), operation: 'stopped' });
+            this.#active = null;
+            return;
           }
           this.#active = null;
-          return;
         }
         if (run.state === 'review' && !run.pendingHistory && run.dispatcher === context.node) {
           const value = await context.bridge.receipt();
@@ -185,32 +294,52 @@ export class DreameHistoryWorker {
             const receipt = jsonObject(value);
             const link = jsonObject(receipt.link);
             if (link.run === run.runId && link.stage === run.stage && isUuid(link.permit) &&
-                receipt.phase === 'completed' && proof(receipt.evidence)) {
+                receipt.phase === 'completed' && proof(receipt.evidence) &&
+                await context.bridge.identity(run.runId) === selected.deviceProof) {
               this.#run = await this.#rpc(context, { ...dreameRunFence(run), operation: 'late_witness',
                 permit: link.permit, event: receipt.evidence });
+              return;
             }
           }
-          return;
         }
-        const expired = Date.parse(run.leaseUntil) <= Date.now();
+        if (run.state === 'review' && run.recovery && this.#reviewed !== run.runId + ':' + run.version) {
+          if (await context.bridge.identity(run.runId) === selected.deviceProof) {
+            const recovery = context.access.openRecovery(run.runId, run.stage, run.recovery);
+            const observation = jsonObject(await context.bridge.classify(recovery.snapshot)).position;
+            if (observation === 'original' || observation === 'temporary' || observation === 'conflict') {
+              this.#reviewed = run.runId + ':' + run.version;
+              this.#state = 'reviewMap' + observation[0]!.toUpperCase() + observation.slice(1);
+            }
+          }
+        }
+        const engine = this.#readyEngine();
+        if (!engine) return;
+        const recoverable = run.recovery !== null && (run.state === 'cancel_review' || (run.state === 'review' && run.observedEnd !== null));
+        const expired = Date.parse(run.leaseUntil) <= Date.parse(run.serverNow);
         if (expired) {
-          if ((run.stage !== 0 || run.state !== 'ready' || run.preferred === context.node) &&
-              (run.state !== 'review' || run.pendingHistory !== null)) {
+          if (run.candidate === context.node &&
+              (!['review', 'cancel_review'].includes(run.state) || run.pendingHistory !== null || recoverable)) {
             this.#run = await this.#rpc(context, { ...dreameRunFence(run), operation: 'claim' });
           }
           this.#active = null;
           return;
         }
         if (run.owner !== context.node) return;
+        if (recoverable && (run.state === 'cancel_review' || !run.pendingHistory)) {
+          await this.#cleanup(context, run, selected);
+          return;
+        }
+        if (run.state === 'cancel_review') return;
         if (run.pendingHistory) {
-          if (await context.bridge.verify(run.runId, run.pendingHistory)) {
+          if (await context.bridge.identity(run.runId) === selected.deviceProof &&
+              await context.bridge.verify(run.runId, run.pendingHistory)) {
             this.#run = await this.#rpc(context, { ...dreameRunFence(run), operation: 'confirm', event: run.pendingHistory });
             this.#active = null;
           }
           return;
         }
         if (run.state === 'dispatching') {
-          await this.#observe(context, run);
+          await this.#observe(context, run, selected);
           return;
         }
         if (run.state !== 'ready') return;
@@ -218,7 +347,6 @@ export class DreameHistoryWorker {
           this.#state = 'historyUnavailable';
           return;
         }
-        const selected = context.access.open(run.runId, run.checkpoint);
         if (await context.bridge.identity(run.runId) !== selected.deviceProof ||
             run.total !== (selected.plan.sweepPasses == null ? 1 : 2)) throw new Error('Dreame run plan or physical device changed');
         if (this.#closed) return;
@@ -228,57 +356,145 @@ export class DreameHistoryWorker {
             next.owner !== context.node || next.epoch !== run.epoch || next.version !== run.version + 1 ||
             performance.now() - started > 2000) throw new Error('Dreame stage permit was not freshly confirmed');
         const link = { run: next.runId, epoch: next.epoch, stage: next.stage, permit: next.permit };
-        this.#active = { link, generation: context.bridge.generation, until: performance.now() + 45000 };
+        this.#active = { link, engine, phase: 'awaitingSnapshot', until: performance.now() + 55000 };
         if (this.#closed) return;
-        await context.bridge.grant(link, Date.now() + 5000);
+        await this.#grant(context, next, link, started);
         await context.bridge.stage(link, selected.plan);
       } catch {
-        this.#state = 'waiting';
+        this.#state = this.#pending ? 'submissionPending' : 'waiting';
       }
     });
   }
 
-  async #observe(context: Context, run: Run) {
+  #readyEngine() {
+    return this.#health && this.#health.until > performance.now() ? this.#health.engine : null;
+  }
+
+  async #pulse(context: Context) {
+    const status = jsonObject(await context.bridge.readiness());
+    const engine = status.engine;
+    if (!isUuid(engine)) throw new Error('Dreame recovery bridge is unavailable');
+    if (status.ready !== true) {
+      this.#health = null;
+      await this.#rpc(context, { operation: 'unavailable', generation: engine });
+      return;
+    }
+    await this.#rpc(context, { operation: 'presence', generation: engine });
+    this.#health = { engine, until: performance.now() + 6500 };
+    const run = this.#run;
     const active = this.#active;
-    const link = active?.link;
-    if (!link || active.generation !== context.bridge.generation || link.run !== run.runId ||
-        link.epoch !== run.epoch || link.stage !== run.stage) return;
+    if (!run || this.#closed || run.owner !== context.node || run.generation !== engine ||
+        (run.state === 'dispatching' && (!active || active.engine !== engine || active.link.run !== run.runId ||
+          active.link.epoch !== run.epoch || active.link.stage !== run.stage)) ||
+        (run.state !== 'ready' && run.state !== 'dispatching' &&
+            !(['review', 'cancel_review'].includes(run.state) && (run.pendingHistory || run.recovery)))) return;
     const started = performance.now();
     const renewed = await this.#rpc(context, { ...dreameRunFence(run), operation: 'renew' });
-    if (!renewed || renewed.state !== 'dispatching' || renewed.owner !== context.node ||
-        renewed.runId !== link.run || renewed.epoch !== link.epoch || renewed.stage !== link.stage ||
-        renewed.version !== run.version || performance.now() - started > 2000) return;
-    if (this.#closed) return;
-    await context.bridge.grant(link, Date.now() + 5000);
+    if (!renewed || this.#closed || renewed.owner !== context.node || renewed.runId !== run.runId ||
+        renewed.epoch !== run.epoch || renewed.stage !== run.stage || renewed.version !== run.version ||
+        renewed.state !== run.state || this.#readyEngine() !== engine) return;
+    if (active && run.state === 'dispatching' && this.#run?.version === run.version && this.#run?.state === run.state)
+      await this.#grant(context, renewed, active.link, started);
+  }
+
+  async #grant(context: Context, run: Run, link: Link, sent: number) {
+    const remaining = Math.min(5000, Date.parse(run.leaseUntil) - Date.parse(run.serverNow) - (performance.now() - sent) - 1000);
+    if (remaining < 1500 || this.#closed || run.generation !== this.#readyEngine()) throw new Error('Dreame cloud lease expired');
+    await context.bridge.grant(link, Date.now() + Math.floor(remaining));
+  }
+
+  async #observe(context: Context, run: Run, selected: Plan) {
+    const engine = this.#readyEngine();
+    if (!engine || run.generation !== engine || run.dispatcher !== context.node) return;
     const payload = await context.bridge.receipt();
     const receipt = payload === null ? null : jsonObject(payload);
-    if (receipt) {
-      const persisted = jsonObject(receipt.link);
-      if (persisted.run === link.run && persisted.epoch === link.epoch && persisted.stage === link.stage && persisted.permit === link.permit) {
-        active.until = Infinity;
-        if (receipt.phase === 'completed' && proof(receipt.evidence)) {
-          this.#run = await this.#rpc(context, { ...dreameRunFence(renewed), operation: 'witness', permit: link.permit, event: receipt.evidence });
-          return;
-        }
-        if (receipt.phase === 'recovery') active.until = 0;
+    const saved = receipt ? jsonObject(receipt.link) : null;
+    const same = saved && saved.run === run.runId && saved.epoch === run.epoch && saved.stage === run.stage && isUuid(saved.permit);
+    if (same && typeof receipt?.phase === 'string') {
+      const phase = receipt.phase;
+      if (!this.#active || this.#active.link.permit !== saved.permit || this.#active.phase !== phase) {
+        const duration = phase === 'sweeping' || phase === 'mopping' ? 4 * 3600000 + 120000 : 240000;
+        this.#active = { link: { run: run.runId, epoch: run.epoch, stage: run.stage, permit: saved.permit as string },
+          engine, phase, until: performance.now() + duration };
       }
+    }
+    const active = this.#active;
+    if (!active || active.engine !== engine || active.link.run !== run.runId ||
+        active.link.epoch !== run.epoch || active.link.stage !== run.stage) return;
+    const link = active.link;
+    const move = dreameRunFence(run);
+    if (same && receipt?.phase === 'checkpoint' && !this.#closed && performance.now() < active.until) {
+      const snapshot = checkedSnapshot({ snapshot: receipt.snapshot, digest: receipt.snapshotProof }, run.runId, run.stage, context.access.scope.floor);
+      if (!run.recovery) {
+        this.#run = await this.#rpc(context, { ...move, operation: 'checkpoint', permit: link.permit,
+          recovery: context.access.sealRecovery(run.runId, run.stage, snapshot) });
+      } else {
+        const persisted = context.access.openRecovery(run.runId, run.stage, run.recovery);
+        if (!isDeepStrictEqual(persisted, snapshot)) throw new Error('Dreame recovery checkpoint changed');
+        await context.bridge.commit(link, selected.plan, persisted.digest);
+      }
+      return;
+    }
+    if (same && receipt) {
+      const event = receipt.phase === 'completed' ? receipt.evidence : receipt.observedEnd;
+      if (proof(event) && !run.observedEnd) {
+        this.#run = await this.#rpc(context, { ...move, operation: 'observe_completion', permit: link.permit, event });
+        return;
+      }
+      if (receipt.phase === 'completed' && proof(event) && run.observedEnd === event) {
+        this.#run = await this.#rpc(context, { ...move, operation: 'witness', permit: link.permit, event });
+        return;
+      }
+      if (receipt.phase === 'recovery') active.until = 0;
     }
     if (performance.now() >= active.until) {
       await context.bridge.grant(null);
-      this.#run = await this.#rpc(context, { ...dreameRunFence(renewed), operation: 'abandon', permit: link.permit });
+      this.#run = await this.#rpc(context, { ...move, operation: 'abandon', permit: link.permit });
       this.#active = null;
     }
   }
 
+  async #cleanup(context: Context, run: Run, selected: Plan) {
+    if (!run.recovery || this.#closed || await context.bridge.identity(run.runId) !== selected.deviceProof) return;
+    const event = run.state === 'cancel_review' ? undefined : run.observedEnd ?? undefined;
+    if (run.state !== 'cancel_review' && (!event || !await context.bridge.verify(run.runId, event))) return;
+    const snapshot = context.access.openRecovery(run.runId, run.stage, run.recovery);
+    const move = dreameRunFence(run);
+    const output = event ? { event } : {};
+    const started = performance.now();
+    const permitted = await this.#rpc(context, { ...move, ...output, operation: 'cleanup' }).catch(error => {
+      if (typeof error === 'object' && error !== null && 'status' in error && error.status === 400) return null;
+      throw error;
+    });
+    if (!permitted?.cleanupPermit || !permitted.cleanupUntil || permitted.runId !== run.runId ||
+        permitted.epoch !== run.epoch || permitted.version !== run.version || permitted.stage !== run.stage ||
+        permitted.owner !== context.node || this.#closed) return;
+    const budget = Math.floor(Date.parse(permitted.cleanupUntil) - Date.parse(permitted.serverNow) -
+      (performance.now() - started) - 500);
+    if (budget < 1500 || budget > 9000) return;
+    const result = jsonObject(await context.bridge.cleanup(snapshot.snapshot, permitted.cleanupPermit, Date.now() + budget));
+    if (result.state !== 'restored') {
+      this.#state = result.state === 'settingsPending' ? 'customizationRecoveryPending'
+        : result.state === 'conflict' ? 'reviewMapConflict' : 'cleanupPending';
+      return;
+    }
+    this.#run = await this.#rpc(context, { ...move, ...output, operation: 'cleanup_done', permit: permitted.cleanupPermit });
+  }
+
   async #read(context: Context) {
     const found = await this.#rpc(context, { operation: 'read' });
-    this.#run = found ?? (this.#run && await this.#rpc(context, { operation: 'read', runId: this.#run.runId }));
-    this.#state = this.#run?.state ?? 'ready';
+    const previous = this.#run?.runId ?? this.#last;
+    this.#run = found ?? (previous ? await this.#rpc(context, { operation: 'read', runId: previous }) : null);
+    if (found && !this.#pending && this.#last !== found.runId) await this.#saveQueue(null, found.runId);
+    if (!(this.#run?.state === 'review' && this.#state.startsWith('reviewMap'))) this.#state = this.#run?.state ?? 'ready';
     return this.#run;
   }
 
   #rpc(context: Context, transition: HistoryTransition) {
-    return context.api.dreameHistoryRun(context.access.scope.device, transition).then(decode);
+    const generation = this.#readyEngine();
+    return context.api.dreameHistoryRun(context.access.scope.device, {
+      ...(generation ? { generation } : {}), ...transition,
+    }).then(decode);
   }
 
   async #serial<T>(task: () => Promise<T>): Promise<T> {
@@ -287,5 +503,18 @@ export class DreameHistoryWorker {
     try { return await work; } finally { this.#work = null; }
   }
 
-  async close() { this.#closed = true; await this.#work?.catch(() => {}); }
+  async close() { this.#closed = true; await Promise.allSettled([this.#work, this.#heartbeat]); }
+}
+
+type Pending = { id: string; shortcut: string; executor: string; scope: DreameScope; total: number; checkpoint: Envelope };
+
+function queued(value: unknown): Pending {
+  const { id, shortcut, executor, scope, total, checkpoint } = jsonObject(value);
+  if (!isUuid(id) || !isUuid(shortcut) || !isUuid(executor) || (total !== 1 && total !== 2))
+    throw new Error('Invalid pending Dreame submission');
+  const binding = jsonObject(scope);
+  if (!isUuid(binding.home) || !isUuid(binding.device) || typeof binding.origin !== 'string' || typeof binding.floor !== 'string')
+    throw new Error('Invalid pending Dreame scope');
+  return { id, shortcut, executor, total, checkpoint: dreameEnvelope(checkpoint),
+    scope: { origin: binding.origin, home: binding.home, device: binding.device, floor: binding.floor } };
 }

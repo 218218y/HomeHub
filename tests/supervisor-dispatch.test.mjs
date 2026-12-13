@@ -122,13 +122,13 @@ test('cluster handlers retain shadow and identity checks without invoking hardwa
   const agent = { shadow: false, configured: false, status: () => ({ mode: 'standalone' }),
     configuration: () => null, dreameLanApi: () => null };
   const dreame = { status: () => ({ state: 'disabled' }) };
-  const handlers = clusterCommands({ agent, dreame, dreamePilot: {}, pilot: {}, pilotStatus: () => ({ enabled: false }), ids: ['hub', 'lighting'],
+  const handlers = clusterCommands({ agent, dreame, dreamePilot: {}, dreameHistory: dreame, pilot: {}, pilotStatus: () => ({ enabled: false }), ids: ['hub', 'lighting'],
     runMaintenance: async () => { assert.fail('Invalid request reached maintenance'); },
     ensureEnrollmentReady: async () => { assert.fail('Enrollment attempted'); }, shutdownGateway: () => { assert.fail('Gateway shutdown attempted'); },
     executable: async () => { assert.fail('Hardware invocation attempted'); } });
   assert.deepEqual(handlers['cluster-configuration']([], 'web'), { apiVersion: 1, data: null });
   assert.deepEqual(handlers['cluster-status']([], 'operator'), { mode: 'standalone', lightingPilot: { enabled: false },
-    dreameReplica: { state: 'disabled' } });
+    dreameReplica: { state: 'disabled' }, dreameHistory: { state: 'disabled' } });
   await assert.rejects(handlers['cluster-pair'](['user', 'password'], 'operator'), /Configure a cluster installation/);
   await assert.rejects(handlers['cluster-dreame-handoff'](['prepare', crypto.randomUUID(), '2'], 'operator'), /approved LAN shadow/);
   assert.throws(() => handlers['cluster-lighting-pilot'](['disable'], 'operator'), /Use cluster-lighting-pilot/);

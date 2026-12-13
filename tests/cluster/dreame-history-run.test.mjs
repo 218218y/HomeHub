@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import test from 'node:test';
 import { DreameHistoryWorker, dreameRunAccess } from '../../platform/cluster/dreame-history-run.mts';
+import { ControlPlane, productionDreamePilotOrigin } from '../../platform/cluster/control-plane.mts';
 import { testWorkspace } from '../workspace.mjs';
 
 const device = '00000000-0000-5000-8000-000000000018';
@@ -14,34 +15,48 @@ const plan = {
 };
 const deadline = future => new Date(Date.now() + (future ? 15000 : -1)).toISOString();
 
-async function scenario(t) {
+async function scenario(t, { canRestore = false } = {}) {
   const folder = await testWorkspace(t, 'dreame-history-run');
   const scope = { origin: 'https://fixture.invalid', home: randomUUID(), device, floor: '5' };
   const syncKey = randomBytes(32);
-  const begins = [], motion = [], history = new Set(), stops = [];
+  const begins = [], motion = [], history = new Set(), stops = [], prepares = [], cleanups = [], ready = new Map();
   let row = null;
+  let losePrepare = false;
+  let cleanupPermit = null;
+  const state = (withPermit = false) => ({
+    cleanupPermit: null, cleanupUntil: null, ...row, permit: withPermit ? row.permit : null, serverNow: new Date().toISOString(),
+    candidate: ready.has(row.preferred) ? row.preferred : [...ready.keys()].sort()[0] ?? null,
+  });
   const makeNode = async role => {
     const node = randomUUID();
-    const worker = new DreameHistoryWorker(join(folder, node + '.json'));
+    const file = join(folder, node + '.json');
+    const worker = new DreameHistoryWorker(file);
     const access = dreameRunAccess(scope, randomUUID(), syncKey);
+    const engine = randomUUID();
     let local = null;
     let grant = null;
     const api = { async dreameHistoryRun(id, input) {
       assert.equal(id, device);
-      const { operation, runId, epoch, version, checkpoint, total, executor, permit, event } = input;
+      const { operation, runId, epoch, version, checkpoint, total, executor, permit, event, generation, recovery } = input;
+      if (operation === 'presence') { ready.set(node, generation); return null; }
+      if (operation === 'unavailable') { ready.delete(node); return null; }
       if (operation === 'read') return row && (runId ? runId === row.runId : !['complete', 'cancelled'].includes(row.state))
-        ? { ...row, permit: null } : null;
+        ? state() : null;
       if (operation === 'prepare') {
         assert.equal(row, null);
+        prepares.push(input);
         row = { runId, checkpoint, total, owner: node, preferred: executor, dispatcher: null, permit: null, stage: 0,
-          epoch: 1, version: 1, leaseUntil: deadline(false), state: 'ready', pendingHistory: null, lastHistory: null };
-        return { ...row };
+          epoch: 1, version: 1, leaseUntil: deadline(false), state: 'ready', pendingHistory: null, lastHistory: null,
+          generation: null, recovery: null, observedEnd: null };
+        if (losePrepare) { losePrepare = false; throw new Error('lost response after prepare committed'); }
+        return state();
       }
       assert.deepEqual([runId, epoch, version], [row.runId, row.epoch, row.version]);
       switch (operation) {
         case 'claim':
           assert.ok(Date.parse(row.leaseUntil) <= Date.now());
           row.owner = node;
+          row.generation = generation;
           row.epoch++;
           row.leaseUntil = deadline(true);
           if (row.state === 'dispatching') row.state = 'review';
@@ -49,20 +64,34 @@ async function scenario(t) {
         case 'renew':
           assert.equal(node, row.owner);
           row.leaseUntil = deadline(true);
-          return { ...row, permit: null };
+          return state();
         case 'begin':
           assert.equal(row.state, 'ready');
           assert.equal(node, row.owner);
           row.state = 'dispatching';
           row.dispatcher = node;
           row.permit = randomUUID();
+          row.leaseUntil = deadline(true);
+          row.recovery = null;
+          row.observedEnd = null;
           begins.push({ node, stage: row.stage });
           break;
+        case 'checkpoint':
+          assert.equal(permit, row.permit);
+          assert.equal(row.owner, node);
+          row.recovery = recovery;
+          return state();
+        case 'observe_completion':
+          assert.ok(row.recovery);
+          assert.ok(history.has(event));
+          row.observedEnd = event;
+          return state();
         case 'witness':
         case 'late_witness':
           assert.equal(node, row.dispatcher);
           assert.equal(permit, row.permit);
           assert.ok(history.has(event));
+          assert.equal(row.observedEnd, event);
           row.pendingHistory = event;
           break;
         case 'confirm':
@@ -79,13 +108,29 @@ async function scenario(t) {
           assert.equal(row.state, 'cancel_review');
           row.state = 'cancelled';
           break;
+        case 'cleanup':
+          assert.equal(row.owner, node);
+          assert.ok(row.recovery);
+          if (!canRestore) return state();
+          cleanupPermit = randomUUID();
+          return { ...state(), cleanupPermit, cleanupUntil: new Date(Date.now() + 9000).toISOString() };
+        case 'cleanup_done':
+          assert.equal(permit, cleanupPermit);
+          if (row.state === 'cancel_review') row.state = 'cancelled';
+          else {
+            assert.equal(event, row.observedEnd);
+            row.lastHistory = event;
+            row.state = ++row.stage === row.total ? 'complete' : 'ready';
+          }
+          break;
         default: assert.fail(`Unexpected operation ${operation}`);
       }
       row.version++;
-      return { ...row, permit: operation === 'begin' ? row.permit : null };
+      return state(operation === 'begin');
     } };
     const bridge = {
       generation: randomUUID(),
+      async readiness() { return { ready: true, engine }; },
       async arm() { return { armed: true }; },
       async plans() { return [plan]; },
       async identity() { return unit; },
@@ -93,8 +138,25 @@ async function scenario(t) {
       async stage(link, saved) {
         assert.deepEqual(link, grant);
         assert.deepEqual(saved, plan);
+        local = { link, phase: 'checkpoint', snapshotProof: 'b'.repeat(64),
+          snapshot: { schema: 1, link, floor: '5', plan: plan.id, planProof: 'f'.repeat(64), topology: 'fixture',
+            originalProof: 'e'.repeat(64), added: [5, 10, 15, 20], restoreCustomized: false } };
+      },
+      async commit(link, saved, digest) {
+        assert.deepEqual(saved, plan);
+        assert.deepEqual(link, local.link);
+        assert.equal(digest, local.snapshotProof);
+        assert.ok(row.recovery, 'Recovery snapshot must be durable before the simulated device write');
         motion.push({ node, stage: link.stage });
         local = { link, phase: 'running' };
+      },
+      async classify() { return { position: 'original' }; },
+      async cleanup(snapshot, permit, expires) {
+        assert.equal(permit, cleanupPermit);
+        assert.equal(snapshot.link.permit, row.permit);
+        assert.ok(expires > Date.now() && expires <= Date.now() + 9000);
+        cleanups.push({ node, snapshot });
+        return { state: 'restored' };
       },
       async receipt() { return local; },
       async verify(run, hash) { return run === row.runId && history.has(hash); },
@@ -104,12 +166,17 @@ async function scenario(t) {
     await worker.command(context, 'enable', role);
     t.after(() => worker.close());
     return {
-      worker, context, node, tick: () => worker.tick(context),
-      close: () => worker.close(),
+      worker, context, node, file, tick: () => worker.tick(context),
+      close: async () => { ready.delete(node); await worker.close(); },
       finish(event) { history.add(event); local = { ...local, phase: 'completed', evidence: event }; },
     };
   };
-  return { makeNode, begins, motion, history, stops, expire: () => { row.leaseUntil = deadline(false); } };
+  return { makeNode, begins, motion, history, stops, prepares, cleanups, losePrepare: () => { losePrepare = true; },
+    expire: () => { row.leaseUntil = deadline(false); } };
+}
+
+async function ticks(node, count) {
+  for (let i = 0; i < count; i++) await node.tick();
 }
 
 test('a sleeping controller is unnecessary after enqueue and the executor follows verified history', async t => {
@@ -118,18 +185,16 @@ test('a sleeping controller is unnecessary after enqueue and the executor follow
   const b = await makeNode('executor');
   await a.worker.command(a.context, 'start', plan.id, b.node);
   await a.close();
-  await b.tick();
-  await b.tick();
+  await ticks(b, 4);
   assert.deepEqual(motion, [{ node: b.node, stage: 0 }]);
   b.finish('a'.repeat(64));
-  await b.tick();
+  await ticks(b, 2);
   assert.equal(b.worker.status().run.completionRecorded, true);
   history.clear();
   await b.tick();
   assert.equal(motion.length, 1);
   history.add('a'.repeat(64));
-  await b.tick();
-  await b.tick();
+  await ticks(b, 4);
   assert.deepEqual(motion, [{ node: b.node, stage: 0 }, { node: b.node, stage: 1 }]);
 });
 
@@ -138,16 +203,14 @@ test('a successor confirms the exact shared witness after a crash and never repe
   const a = await makeNode('executor');
   const b = await makeNode('executor');
   await a.worker.command(a.context, 'start', plan.id, a.node);
-  await a.tick();
-  await a.tick();
+  await ticks(a, 4);
   a.finish('b'.repeat(64));
-  await a.tick();
+  await ticks(a, 2);
   await a.close();
   expire();
   await b.tick();
   assert.equal(b.worker.status().run.state, 'review');
-  await b.tick();
-  await b.tick();
+  await ticks(b, 4);
   assert.deepEqual(motion, [{ node: a.node, stage: 0 }, { node: b.node, stage: 1 }]);
 });
 
@@ -157,8 +220,7 @@ test('an interrupted stage with no witness stays in review and cancellation stay
   const a = await makeNode('executor');
   const b = await makeNode('executor');
   const queued = await controller.worker.command(controller.context, 'start', plan.id, a.node);
-  await a.tick();
-  await a.tick();
+  await ticks(a, 4);
   await a.close();
   expire();
   history.add('c'.repeat(64));
@@ -171,4 +233,60 @@ test('an interrupted stage with no witness stays in review and cancellation stay
   assert.equal(b.worker.status().run.state, 'cancel_review');
   assert.deepEqual(motion, [{ node: a.node, stage: 0 }]);
   assert.deepEqual(stops, []);
+});
+
+test('a successor restores the temporary restriction and settles only a verified completed stage', async t => {
+  const { makeNode, motion, expire, cleanups } = await scenario(t, { canRestore: true });
+  const a = await makeNode('executor');
+  const b = await makeNode('executor');
+  await a.worker.command(a.context, 'start', plan.id, a.node);
+  await ticks(a, 4);
+  a.finish('a'.repeat(64));
+  await a.tick();
+  assert.equal(a.worker.status().run.completionRecorded, true);
+  await a.close();
+  expire();
+
+  await ticks(b, 2);
+  assert.equal(cleanups.length, 1);
+  assert.equal(cleanups[0].node, b.node);
+  assert.deepEqual(cleanups[0].snapshot.added, [5, 10, 15, 20]);
+  assert.equal(cleanups[0].snapshot.originalProof, 'e'.repeat(64));
+  assert.equal(b.worker.status().run.stage, 1);
+  assert.deepEqual(motion, [{ node: a.node, stage: 0 }]);
+  await ticks(b, 3);
+  assert.deepEqual(motion, [{ node: a.node, stage: 0 }, { node: b.node, stage: 1 }]);
+});
+
+test('the real ControlPlane decodes prepare and begin receipts from the versioned RPC', async t => {
+  const permit = randomUUID();
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, request) => {
+    calls.push([String(url), JSON.parse(request.body)]);
+    return Response.json({ permit });
+  });
+  const accessToken = `test.${Buffer.from(JSON.stringify({ role: 'authenticated', sub: randomUUID() })).toString('base64url')}.test`;
+  const api = new ControlPlane({ origin: productionDreamePilotOrigin, home: randomUUID(), publishableKey: 'sb_publishable_fixture', accessToken });
+  const runId = randomUUID();
+  assert.deepEqual(await api.dreameHistoryRun(device, { operation: 'prepare', runId }), { permit });
+  assert.deepEqual(await api.dreameHistoryRun(device, { operation: 'begin', runId, epoch: 2, version: 2 }), { permit });
+  assert.ok(calls.every(([url, body]) => url.endsWith('/homehub_dreame_history_run_v2') && body.p_run === runId));
+});
+
+test('a lost prepare response survives controller restart without submitting a second run', async t => {
+  const fixture = await scenario(t);
+  const a = await fixture.makeNode('controller');
+  const b = await fixture.makeNode('executor');
+  fixture.losePrepare();
+  await assert.rejects(a.worker.command(a.context, 'start', plan.id, b.node), /lost response/);
+  const id = a.worker.status().pending;
+  assert.ok(id);
+  await a.close();
+  const resumed = new DreameHistoryWorker(a.file);
+  t.after(() => resumed.close());
+  await resumed.load();
+  await resumed.tick(a.context);
+  assert.equal(resumed.status().pending, null);
+  assert.equal(resumed.status().run.id, id);
+  assert.equal(fixture.prepares.length, 1);
 });
