@@ -53,6 +53,7 @@ struct Bridge {
     web_dir: PathBuf,
     cookie: String,
     csrf: String,
+    replica_token: Option<String>,
     account: tokio::sync::Mutex<Account>,
     live: RwLock<Live>,
     publish: watch::Sender<Arc<String>>,
@@ -105,6 +106,8 @@ impl Bridge {
             web_dir,
             cookie: Uuid::new_v4().to_string(),
             csrf: Uuid::new_v4().to_string(),
+            replica_token: std::env::var("HOMEHUB_DREAME_REPLICA_TOKEN").ok().filter(|value|
+                value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())),
             account: Default::default(),
             live: RwLock::new(Live {
                 epoch: 0,
@@ -207,6 +210,12 @@ async fn protected(State(app): State<App>, req: Request, next: Next) -> Response
         || site == Some("cross-site")
     {
         return StatusCode::FORBIDDEN.into_response();
+    }
+    if req.uri().path().starts_with("/internal/") {
+        if app.replica_token.as_deref().is_none_or(|token|
+            header_str(headers, axum::http::HeaderName::from_static("x-homehub-replica")) != Some(token)) {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
     }
     if req.uri().path().starts_with("/api/") && req.uri().path() != "/api/v1/session" {
         let authenticated = header_str(headers, header::COOKIE).is_some_and(|cookies| {
@@ -644,6 +653,8 @@ fn routes(app: App) -> Router {
         .route("/api/v1/devices/{device}/maps/{id}/view", get(map_api::get_view).post(map_api::save_view))
         .route("/api/v1/devices/{device}/maps/{id}/shortcuts", get(map_api::get_shortcuts).post(map_api::save_shortcuts))
         .route("/api/v1/devices/{device}/maps/{id}/exclusion-plans", get(living_kitchen::get).post(living_kitchen::change))
+        .route("/internal/dreame/replica/{device}/{id}", get(living_kitchen::replica_get)
+            .put(living_kitchen::replica_replace).layer(DefaultBodyLimit::max(128 * 1024)))
         .route("/api/v1/devices/{device}/maps/{id}/exclusion-run", get(exclusion_run::status).post(exclusion_run::start))
         .route("/api/v1/devices/{device}/native-shortcuts", get(native_shortcuts::list))
         .route("/api/v1/devices/{device}/native-shortcuts/{id}", get(native_shortcuts::detail))
@@ -720,6 +731,34 @@ mod tests {
         );
     }
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn shortcut_replica_requires_supervisor_and_cannot_overwrite_new_local_state() {
+        let address = "127.0.0.1:38731";
+        let dir = std::env::temp_dir().join(format!("dreame-replica-test-{}", Uuid::new_v4()));
+        let mut app = Bridge::new(address.into(), PathBuf::new(), dir.clone());
+        let token = "a".repeat(64);
+        Arc::get_mut(&mut app).unwrap().replica_token = Some(token.clone());
+        let device = Uuid::new_v4();
+        let id = Uuid::new_v4();
+        let url = format!("/internal/dreame/replica/{device}/1");
+        let service = routes(app.clone());
+        let replace = |candidate: &str| {
+            Request::builder().method(Method::PUT).uri(&url).header(header::HOST, address)
+                .header("x-homehub-replica", candidate).header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({"expected": [], "saved": [{
+                    "format": 2, "id": id, "name": "Living room", "mode": "mop",
+                    "baseSignature": Uuid::new_v4(), "strategy": "rooms",
+                    "calibration": {"revision": "map", "roomIds": [1], "tableExclusion": [0,0,100,200],
+                        "marginMm": 20, "mopPasses": 2}
+                }]}).to_string())).unwrap()
+        };
+        assert_eq!(service.clone().oneshot(replace("bad")).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(service.clone().oneshot(replace(&token)).await.unwrap().status(), StatusCode::NO_CONTENT);
+        assert_eq!(service.oneshot(replace(&token)).await.unwrap().status(), StatusCode::CONFLICT);
+        assert_eq!(living_kitchen::saved(&app, device, 1).unwrap()[0].id, id);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[tokio::test]
     async fn shortcut_navigation_only_allows_the_configured_home_origin() {

@@ -119,14 +119,18 @@ test('backup handlers preserve recovery intent and reject invalid inputs before 
 });
 
 test('cluster handlers retain shadow and identity checks without invoking hardware on invalid requests', async () => {
-  const agent = { shadow: false, status: () => ({ mode: 'standalone' }), configuration: () => null };
-  const handlers = clusterCommands({ agent, pilot: {}, pilotStatus: () => ({ enabled: false }), ids: ['hub', 'lighting'],
+  const agent = { shadow: false, configured: false, status: () => ({ mode: 'standalone' }),
+    configuration: () => null, dreameLanApi: () => null };
+  const dreame = { status: () => ({ state: 'disabled' }) };
+  const handlers = clusterCommands({ agent, dreame, pilot: {}, pilotStatus: () => ({ enabled: false }), ids: ['hub', 'lighting'],
     runMaintenance: async () => { assert.fail('Invalid request reached maintenance'); },
     ensureEnrollmentReady: async () => { assert.fail('Enrollment attempted'); }, shutdownGateway: () => { assert.fail('Gateway shutdown attempted'); },
     executable: async () => { assert.fail('Hardware invocation attempted'); } });
   assert.deepEqual(handlers['cluster-configuration']([], 'web'), { apiVersion: 1, data: null });
-  assert.deepEqual(handlers['cluster-status']([], 'operator'), { mode: 'standalone', lightingPilot: { enabled: false } });
-  await assert.rejects(handlers['cluster-pair'](['user', 'password'], 'operator'), /Enable shadow mode/);
+  assert.deepEqual(handlers['cluster-status']([], 'operator'), { mode: 'standalone', lightingPilot: { enabled: false },
+    dreameReplica: { state: 'disabled' } });
+  await assert.rejects(handlers['cluster-pair'](['user', 'password'], 'operator'), /Configure a cluster installation/);
+  await assert.rejects(handlers['cluster-dreame-handoff'](['prepare', crypto.randomUUID(), '2'], 'operator'), /approved LAN shadow/);
   assert.throws(() => handlers['cluster-lighting-pilot'](['disable'], 'operator'), /Use cluster-lighting-pilot/);
   await assert.rejects(handlers['cluster-observe'](['camera', crypto.randomUUID(), '192.168.1.1'], 'operator'), /Use cluster-observe/);
   await assert.rejects(handlers['cluster-power-preflight'](['lighting', crypto.randomUUID(), '8.8.8.8'], 'operator'), /private IPv4/);

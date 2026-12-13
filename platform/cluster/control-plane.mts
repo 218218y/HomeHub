@@ -2,6 +2,7 @@ import type { Adapter, CatalogMutation } from './catalog.mts';
 import type { DefinitionMutation } from './definition-contract.mts';
 import type { initialImport } from './initial-import.mts';
 import type { DreameMutation, DreameScope } from './dreame-sync.mts';
+import type { LanTransition } from './dreame-lan.mts';
 import { localAuthorityHost, projectRequest } from './project-transport.mts';
 
 export const protocol = 1;
@@ -161,6 +162,27 @@ export class ControlPlane {
     if (scope.origin !== this.origin || scope.home !== this.home) throw new Error('Dreame shortcut destination changed');
     return this.#rpc('dreame_shortcut_mutate', { p_device: scope.device, p_floor: scope.floor,
       p_shortcut: mutation.id, p_mutation: mutation.mutationId, p_expected: mutation.expectedRevision, p_value: mutation.value }, true);
+  }
+
+  async dreameWriter(scope: DreameScope, nodeId: string, allow: boolean) {
+    if (scope.origin !== this.origin || scope.home !== this.home || !isUuid(nodeId)) throw new Error('Invalid Dreame writer binding');
+    await this.#rpc('dreame_writer', { p_device: scope.device, p_floor: scope.floor, p_node: nodeId, p_allow: allow });
+  }
+
+  async dreameLanBind(device: string, nodeId: string, allow: boolean) {
+    if (!localAuthorityHost.test(new URL(this.origin).hostname) || !isUuid(device) || !isUuid(nodeId)) {
+      throw new Error('Dreame handoff requires a dedicated LAN authority');
+    }
+    await this.#rpc('dreame_lan_bind', { p_device: device, p_node: nodeId, p_allow: allow });
+  }
+
+  dreameLanRun(device: string, transition: LanTransition) {
+    if (!localAuthorityHost.test(new URL(this.origin).hostname) || !isUuid(device)) {
+      throw new Error('Dreame handoff requires a dedicated LAN authority');
+    }
+    return this.#rpc('dreame_lan_run', { p_device: device, p_run: transition.runId ?? null, p_op: transition.operation,
+      p_epoch: transition.epoch ?? null, p_version: transition.version ?? null, p_total: transition.total ?? null,
+      p_checkpoint: transition.checkpoint ?? null, p_permit: transition.permit ?? null, p_evidence: transition.evidence ?? null }, true);
   }
 
   publishInitialImport(config: ReturnType<typeof initialImport>) {

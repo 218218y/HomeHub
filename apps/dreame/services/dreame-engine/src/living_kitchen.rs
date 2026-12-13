@@ -1,4 +1,4 @@
-use crate::{Api, App, Live, maps, robot_context, views};
+use crate::{Api, App, Live, maps, robot_context};
 use axum::{
     Json,
     extract::{Path, State},
@@ -72,7 +72,7 @@ impl PlanSettings {
     pub(crate) fn route(&self) -> &str { self.route.as_deref().unwrap_or("slow") }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Saved {
     pub(crate) format: u8,
@@ -180,9 +180,57 @@ pub(crate) fn saved(app: &App, device: Uuid, floor: i64) -> Result<Vec<Saved>, S
 
 fn persist(app: &App, device: Uuid, floor: i64, entries: &[Saved]) -> Result<(), StatusCode> {
     let dir = calibration_dir(app, device);
-    std::fs::create_dir_all(&dir)
-        .and_then(|()| views::write_json(&dir, &format!("{floor}.plans.json"), &entries))
+    std::fs::create_dir_all(&dir).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    crate::exclusion_run::durable_json(&dir, &format!("{floor}.plans.json"), &entries)
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ReplicaChange {
+    expected: Vec<Saved>,
+    saved: Vec<Saved>,
+}
+
+pub(super) async fn replica_get(State(app): State<App>, Path((device, floor)): Path<(Uuid, i64)>) -> Api<Vec<Saved>> {
+    let _maps = app.map_views.lock().unwrap();
+    saved(&app, device, floor).map(Json)
+}
+
+pub(super) async fn replica_replace(
+    State(app): State<App>,
+    Path((device, floor)): Path<(Uuid, i64)>,
+    Json(change): Json<ReplicaChange>,
+) -> Result<StatusCode, StatusCode> {
+    let _commands = app.commands.try_lock().map_err(|_| StatusCode::CONFLICT)?;
+    if crate::exclusion_run::blocked(&app.data_dir, device) {
+        return Err(StatusCode::CONFLICT);
+    }
+    let _maps = app.map_views.lock().unwrap();
+    let current = saved(&app, device, floor)?;
+    if current != change.expected { return Err(StatusCode::CONFLICT); }
+    let mut ids = HashSet::new();
+    let mut names = HashSet::new();
+    if change.saved.len() > MAX_PLANS || change.saved.iter().any(|item|
+        !ids.insert(item.id) || !names.insert(&item.name) || (!current.contains(item) && !valid_replica_plan(item))) ||
+        current.iter().any(|item| item.format != FORMAT && !change.saved.contains(item)) {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    persist(&app, device, floor, &change.saved)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn valid_replica_plan(item: &Saved) -> bool {
+    let plan = &item.calibration;
+    let [left, bottom, right, top] = plan.table_exclusion;
+    item.format == FORMAT && item.base_signature.as_ref().is_some_and(|s| Uuid::parse_str(s).is_ok()) &&
+        !item.name.is_empty() && item.name == item.name.trim() && item.name.chars().count() <= 40 &&
+        !item.name.chars().any(char::is_control) && item.settings.valid() &&
+        item.sweep_passes.is_none_or(|n| item.mode == PlanMode::Mop && matches!(n, 1 | 2)) &&
+        !plan.revision.is_empty() && plan.revision.len() <= 80 &&
+        (1..=63).contains(&plan.room_ids.len()) && plan.room_ids.iter().all(|id| (1..=63).contains(id)) &&
+        plan.room_ids.iter().collect::<HashSet<_>>().len() == plan.room_ids.len() &&
+        matches!(plan.mop_passes, 1 | 2) && plan.table_exclusion.iter().all(|n| n.is_finite()) && left < right && bottom < top
 }
 
 fn active(

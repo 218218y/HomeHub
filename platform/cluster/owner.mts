@@ -38,16 +38,20 @@ export async function setupOwnerMfa(args: string[], input: unknown) {
 
 export async function manageOwner(args: string[], input: unknown) {
   if (['enroll-mfa', 'verify-mfa', 'cancel-mfa'].includes(args[0] ?? '')) return setupOwnerMfa(args, input);
-  const [action, address, home, key, email, target, proof, revision] = args;
+  const [action, address, home, key, email, target, proof, revision, permission] = args;
   const counts = new Map([
     ['list', 5], ['revoke', 6], ['approve', 7], ['import', 7],
     ['definitions-view', 6], ['definitions-apply', 7],
     ['dreame-view', 7], ['dreame-push', 7],
+    ['dreame-writer', 9],
+    ['dreame-lan-node', 8],
     ['lighting-review-queue', 5], ['lighting-review', 7], ['lighting-bind', 8], ['lighting-unbind', 7],
   ]);
   const count = counts.get(action ?? '');
   const binding = action === 'lighting-bind' || action === 'lighting-unbind';
   const dreame = action === 'dreame-view' || action === 'dreame-push';
+  const dreameWriter = action === 'dreame-writer';
+  const dreameLan = action === 'dreame-lan-node';
   const editingOrder = action === 'lighting-order';
   const requestedOrder = args.slice(5);
   const order = requestedOrder.length === 0 ? null :
@@ -59,6 +63,8 @@ export async function manageOwner(args: string[], input: unknown) {
       (action === 'approve' && !isPublicKey(proof)) ||
       ((action === 'import' || action === 'definitions-apply') && (!target || !proof || !/^[a-f0-9]{64}$/i.test(proof))) ||
       (binding && (!isUuid(target) || !isUuid(proof))) ||
+      (dreameWriter && (!isUuid(revision) || (permission !== 'allow' && permission !== 'revoke'))) ||
+      (dreameLan && (!isUuid(target) || !isUuid(proof) || (revision !== 'allow' && revision !== 'revoke'))) ||
       (action === 'lighting-bind' && !Number.isSafeInteger(revisionNumber)) ||
       (action === 'lighting-review' && (!isUuid(target) || (proof !== 'on' && proof !== 'off')))) {
     throw new Error('Invalid cluster-owner command or arguments. See the installed cluster pilot guide.');
@@ -69,8 +75,8 @@ export async function manageOwner(args: string[], input: unknown) {
     throw new Error('Invalid owner credentials or pairing code.');
   }
 
-  const scope = action === 'dreame-view' ? dreameScope(address, home, target, proof) : null;
-  const origin = dreame ? dreameOrigin(address) : projectOrigin(address);
+  const scope = action === 'dreame-view' || dreameWriter ? dreameScope(address, home, target, proof) : null;
+  const origin = dreame || dreameWriter ? dreameOrigin(address) : projectOrigin(address);
   const publishableKey = clientKey(key);
   const seed = action === 'import' && target && proof ? await reviewedInitialImport(target, proof, { origin, home }) : null;
   const adapter = action === 'definitions-view' ? definitionAdapter(target) : null;
@@ -101,6 +107,16 @@ export async function manageOwner(args: string[], input: unknown) {
     if (mutation) return definitionReceipt(await api.mutateDefinitions(mutation));
     if (staged) return dreameReceipt(await api.mutateDreameShortcut(staged.scope, staged.mutation));
     if (scope && syncKey) return dreameSnapshot(await api.readDreameShortcuts(scope, null), scope, syncKey);
+    if (scope && dreameWriter && isUuid(revision)) {
+      const allow = permission === 'allow';
+      await api.dreameWriter(scope, revision, allow);
+      return { device: scope.device, floor: scope.floor, nodeId: revision, canEdit: allow };
+    }
+    if (dreameLan && isUuid(target) && isUuid(proof)) {
+      const allow = revision === 'allow';
+      await api.dreameLanBind(target, proof, allow);
+      return { device: target, nodeId: proof, canSimulateHandoff: allow };
+    }
     if (action === 'lighting-review-queue') return await api.lightingPowerReviewQueue();
     if (action === 'lighting-review' && isUuid(target)) {
       const reviewed = await api.reviewLightingPower(target, proof === 'on');

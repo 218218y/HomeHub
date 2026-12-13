@@ -1,0 +1,75 @@
+import { createCipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
+import { isUuid } from './control-plane.mts';
+import type { ControlPlane } from './control-plane.mts';
+import { document } from './definition-contract.mts';
+import { dreameEnvelope } from './dreame-sync.mts';
+
+export type LanTransition = {
+  runId?: string;
+  operation: 'read' | 'prepare' | 'claim' | 'renew' | 'begin' | 'settle' | 'release' | 'cancel' | 'recover';
+  epoch?: number;
+  version?: number;
+  total?: number;
+  checkpoint?: ReturnType<typeof dreameEnvelope>;
+  permit?: string;
+  evidence?: string;
+};
+type LanApi = Pick<ControlPlane, 'dreameLanRun'>;
+
+const integer = (value: unknown, minimum: number, maximum = Number.MAX_SAFE_INTEGER): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum && value <= maximum;
+
+function run(input: unknown) {
+  if (input === null) return null;
+  const { runId, owner, epoch, version, leaseUntil, state, stage, total, checkpoint, permit } =
+    document(input, ['runId', 'owner', 'epoch', 'version', 'leaseUntil', 'state', 'stage', 'total', 'checkpoint', 'permit']);
+  if (!isUuid(runId) || !isUuid(owner) || !integer(epoch, 1) || !integer(version, epoch) ||
+      typeof leaseUntil !== 'string' || !Number.isFinite(Date.parse(leaseUntil)) ||
+      (state !== 'ready' && state !== 'dispatching' && state !== 'review' && state !== 'complete' && state !== 'cancelled') ||
+      !integer(total, 1, 8) || !integer(stage, 0, total) || (state === 'complete') !== (stage === total) ||
+      (permit !== null && (!isUuid(permit) || state !== 'dispatching'))) throw new Error('Invalid Dreame LAN run');
+  dreameEnvelope(checkpoint);
+  return { runId, owner, epoch, version, leaseUntil, state, stage, total, permit };
+}
+
+function syntheticCheckpoint(runId: string) {
+  const key = randomBytes(32);
+  const nonce = randomBytes(12);
+  try {
+    const cipher = createCipheriv('aes-256-gcm', key, nonce, { authTagLength: 16 });
+    const ciphertext = Buffer.concat([cipher.update(JSON.stringify({ simulation: true, runId })), cipher.final()]);
+    return dreameEnvelope({ v: 1, keyId: createHash('sha256').update(key).digest('base64url'),
+      nonce: nonce.toString('base64url'), tag: cipher.getAuthTag().toString('base64url'), ciphertext: ciphertext.toString('base64url') });
+  } finally { key.fill(0); }
+}
+
+// The LAN pilot exercises the real coordinator contract on approved shadow
+// installations. Its only adapter is synthetic and has no Dreame credentials.
+export async function simulateDreameHandoff(api: LanApi, device: string, operation?: string, total?: string) {
+  if (operation === 'prepare') {
+    if (!total || !/^[1-8]$/.test(total)) throw new Error('Select 1 to 8 simulated stages');
+    const runId = randomUUID();
+    const ready = run(await api.dreameLanRun(device, { operation, runId, total: Number(total), checkpoint: syntheticCheckpoint(runId) }));
+    return { simulation: true, run: ready };
+  }
+  if (total !== undefined || !operation || !['status', 'claim', 'release', 'step', 'lose-ack', 'cancel', 'renew'].includes(operation)) {
+    throw new Error('Unknown Dreame LAN simulation operation');
+  }
+  const current = run(await api.dreameLanRun(device, { operation: 'read' }));
+  if (operation === 'status') return { simulation: true, run: current };
+  if (!current) throw new Error('No active simulated run');
+  const fence = { runId: current.runId, epoch: current.epoch, version: current.version };
+  if (operation === 'claim' || operation === 'release' || operation === 'cancel' || operation === 'renew') {
+    return { simulation: true, run: run(await api.dreameLanRun(device, { ...fence, operation })) };
+  }
+  const started = performance.now();
+  const prepared = run(await api.dreameLanRun(device, { ...fence, operation: 'begin' }));
+  if (!prepared?.permit || prepared.runId !== current.runId || prepared.epoch !== current.epoch || prepared.owner !== current.owner ||
+      prepared.stage !== current.stage || prepared.version !== current.version + 1 || performance.now() - started > 2000) {
+    throw new Error('No fresh Dreame stage permit; read current run');
+  }
+  if (operation === 'lose-ack') return { simulation: true, run: { ...prepared, permit: null } };
+  const evidence = createHash('sha256').update(JSON.stringify(['synthetic Dreame receipt', prepared.runId, prepared.stage])).digest('hex');
+  return { simulation: true, run: run(await api.dreameLanRun(device, { ...fence, version: prepared.version,
+    operation: 'settle', permit: prepared.permit, evidence })) };
+}
