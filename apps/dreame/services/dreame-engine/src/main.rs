@@ -665,6 +665,10 @@ fn routes(app: App) -> Router {
         .route("/api/v1/history", get(history_api::get_history))
         .route("/api/v1/history/{id}/map", get(history_api::get_history_map))
         .route(
+            "/api/v1/diagnostics/handoff-history",
+            get(history_api::handoff_history),
+        )
+        .route(
             "/api/v1/schedules",
             get(schedules::get_schedules).post(|| async { StatusCode::PRECONDITION_REQUIRED }),
         )
@@ -980,6 +984,20 @@ mod tests {
         let cookie = session.headers()[header::SET_COOKIE].to_str().unwrap();
         assert!(cookie.contains("HttpOnly") && cookie.contains("SameSite=Strict"));
         let cookie = cookie.split(';').next().unwrap();
+        let history = "/api/v1/diagnostics/handoff-history";
+        let challenge = Uuid::new_v4().to_string();
+        for (with_cookie, probe, expected) in [
+            (false, challenge.as_str(), StatusCode::UNAUTHORIZED),
+            (true, "invalid", StatusCode::BAD_REQUEST),
+            (true, challenge.as_str(), StatusCode::SERVICE_UNAVAILABLE),
+        ] {
+            let mut read = request(history, address).header("x-homehub-history-challenge", probe);
+            if with_cookie {
+                read = read.header(header::COOKIE, cookie);
+            }
+            let reply = service.clone().oneshot(read.body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(reply.status(), expected);
+        }
         let post = || {
             request("/api/v1/commands", address)
                 .method(Method::POST)
