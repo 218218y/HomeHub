@@ -1,0 +1,135 @@
+[
+  {
+    "id": "ZH",
+    "name": "标准普通话版",
+    "url": "https://oss.iot.dreame.tech/dreame-product/resources/cc948b8f62cd0f1f9ce58ad6be98aba1",
+    "md5": "cc948b8f62cd0f1f9ce58ad6be98aba1",
+    "size": 6778449
+  },
+  {
+    "id": "EN",
+    "name": "English",
+    "url": "https://oss.iot.dreame.tech/dreame-product/resources/c03879871ce59c8978d2caa05f0d9253",
+    "md5": "c03879871ce59c8978d2caa05f0d9253",
+    "size": 6357716
+  },
+  {
+    "id": "DE",
+    "name": "Deutsch",
+    "url": "https://oss.iot.dreame.tech/dreame-product/resources/0513367e494ed0cc37570f0954246e25",
+    "md5": "0513367e494ed0cc37570f0954246e25",
+    "size": 8795545
+  },
+  {
+    "id": "RU",
+    "name": "Pусский",
+    "url": "https://oss.iot.dreame.tech/dreame-product/resources/94d43a1e00530bd9ededc161461fe142",
+    "md5": "94d43a1e00530bd9ededc161461fe142",
+    "size": 7753770
+  },
+  {
+    "id": "FR",
+    "name": "Français",
+    "url": "https://oss.iot.dreame.tech/dreame-product/resources/4a9710250312e48114fcd81b7cd3d93c",
+    "md5": "4a9710250312e48114fcd81b7cd3d93c",
+    "size": 7973975
+  },
+  {
+    "id": "KO",
+    "name": "한국어",
+    "url": "https://oss.iot.dreame.tech/dreame-product/resources/808378055bf0cd4901a1d900ee87e190",
+    "md5": "808378055bf0cd4901a1d900ee87e190",
+    "size": 7054324
+  },
+  {
+    "id": "ES",
+    "name": "Español",
+    "url": "https://oss.iot.dreame.tech/dreame-product/resources/54ab11e73910c3689bd6d877fab8e1e7",
+    "md5": "54ab11e73910c3689bd6d877fab8e1e7",
+    "size": 5897614
+  },
+  {
+    "id": "IT",
+    "name": "Italiano",
+    "url": "https://oss.iot.dreame.tech/dreame-product/resources/7e0079826d2d634652c7b7add402e8e8",
+    "md5": "7e0079826d2d634652c7b7add402e8e8",
+    "size": 8676767
+  },
+  {
+    "id": "JA",
+    "name": "日本語",
+    "url": "https://oss.iot.dreame.tech/dreame-product/resources/67f77a634dc2ac115a58cc9dc9f1c398",
+    "md5": "67f77a634dc2ac115a58cc9dc9f1c398",
+    "size": 5613863
+  },
+  {
+    "id": "PL",
+    "name": "Polski",
+    "url": "https://oss.iot.dreame.tech/dreame-product/resources/e16a5994e00c7d45f190842e49a498d2",
+    "md5": "e16a5994e00c7d45f190842e49a498d2",
+    "size": 5370606
+  },
+  {
+    "id": "TR",
+    "name": "Türkçe",
+    "url": "https://oss.iot.dreame.tech/dreame-product/resources/f39be2e70bee23ae27b88f501f698745",
+    "md5": "f39be2e70bee23ae27b88f501f698745",
+    "size": 4990707
+  },
+  {
+    "id": "TH",
+    "name": "ไทย",
+    "url": "https://oss.iot.dreame.tech/dreame-product/resources/ba620dcd01ee883771528aaf9c7a0304",
+    "md5": "ba620dcd01ee883771528aaf9c7a0304",
+    "size": 5052927
+  },
+  {
+    "id": "VI",
+    "name": "Tiếng Việt",
+    "url": "https://oss.iot.dreame.tech/dreame-product/resources/789ee6ab5eb5c04c1c3dc38bdfe83f22",
+    "md5": "789ee6ab5eb5c04c1c3dc38bdfe83f22",
+    "size": 4157255
+  },
+  {
+    "id": "SV",
+    "name": "Svenska",
+    "url": "https://oss.iot.dreame.tech/dreame-product/resources/87b41d2d850426e084540944452b756d",
+    "md5": "87b41d2d850426e084540944452b756d",
+    "size": 3975695
+  },
+  {
+    "id": "NO",
+    "name": "Norsk",
+    "url": "https://oss.iot.dreame.tech/dreame-product/resources/7e377e87fb1c98dfa834ee4c769959f2",
+    "md5": "7e377e87fb1c98dfa834ee4c769959f2",
+    "size": 3780477
+  },
+  {
+    "id": "DK",
+    "name": "Dansk",
+    "url": "https://oss.iot.dreame.tech/dreame-product/resources/ef90b93b13ab3f633a03ef290e75a41c",
+    "md5": "ef90b93b13ab3f633a03ef290e75a41c",
+    "size": 3842496
+  },
+  {
+    "id": "PT",
+    "name": "Português",
+    "url": "https://oss.iot.dreame.tech/dreame-product/resources/d2886a40029422d10f89b2f41bf20e04",
+    "md5": "d2886a40029422d10f89b2f41bf20e04",
+    "size": 5781883
+  },
+  {
+    "id": "UK",
+    "name": "Українська",
+    "url": "https://oss.iot.dreame.tech/dreame-product/resources/a62937ff65beb185a3857c4526fa942e",
+    "md5": "a62937ff65beb185a3857c4526fa942e",
+    "size": 6206957
+  },
+  {
+    "id": "NL",
+    "name": "Nederlands",
+    "url": "https://oss.iot.dreame.tech/dreame-product/resources/32e24708686e4a880847d55b348f2949",
+    "md5": "32e24708686e4a880847d55b348f2949",
+    "size": 5787182
+  }
+]

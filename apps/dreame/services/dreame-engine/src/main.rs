@@ -64,7 +64,7 @@ struct Bridge {
     shortcut_reads: tokio::sync::Semaphore,
     drive: drive::Drive,
     receipts: Mutex<VecDeque<Recorded>>,
-    voice_attempt: Mutex<Option<(Uuid, Instant)>>,
+    voice_attempt: Mutex<HashMap<Uuid, Instant>>,
     journal: journal::Journal,
     stop: watch::Sender<u64>,
     map_updates: watch::Sender<u64>,
