@@ -17,6 +17,7 @@ import { demoHistory, demoHistoryMaps, demoMaps, demoSnapshot, editDemoMap, runD
 import { localizedRoom, MapView } from './MapView';
 import type { Scope } from './MapView';
 import { PlanCalibration } from './PlanCalibration';
+import { NativeShortcuts } from './NativeShortcuts';
 import { RouteIcon } from './CleaningChoiceIcons';
 import { Modal } from './Modal';
 import { WorkConfirmation } from './WorkConfirmation';
@@ -644,6 +645,9 @@ export function App() {
                     <PlanCalibration key={`exclusion:${deviceId}:${mapId}`} device={deviceId} map={map} csrf={csrf} t={t}
                       open={showPlanCalibration} setOpen={setShowPlanCalibration} engineVersion={engineVersion}
                       snapshot={snapshot} mapReady={mapCurrent && !mapIsStale} canStart={inactive && !disabled} canStop={canStop && !stopping} cancel={() => command({kind: 'stop'})}/>}
+                  {!demo && deviceId && <NativeShortcuts key={`native:${deviceId}`} device={deviceId}
+                    map={onActiveMap && mapCurrent && !mapIsStale ? map : undefined}
+                    canStart={inactive && !disabled} run={data => command(data)} t={t}/>}
                   <div className="control-group">
                     <h3>{t('mode')}</h3>
                     <div className="segments mode-segments">

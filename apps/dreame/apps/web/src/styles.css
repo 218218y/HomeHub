@@ -504,6 +504,17 @@ button:is([aria-pressed="true"], [aria-current="page"]):disabled {
 .choose-devices .secondary-button > span:last-child { margin-inline-start: auto; }
 .modal .dialog-error { color: var(--danger-text); }
 .plan-card { display: grid; gap: 8px; padding: 11px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-raised); }
+.native-shortcuts-modal { width: min(640px, calc(100vw - 24px)); }
+.native-shortcuts-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.native-shortcuts-toolbar .info-copy { flex: 1 1 15em; }
+.native-shortcut-list, .native-shortcut-stages, .native-shortcut-stages ul { list-style: none; padding: 0; margin: 8px 0; }
+.native-shortcut-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.native-shortcut-list [aria-pressed="true"] { border-color: var(--text); background: var(--surface-raised); }
+.native-shortcut-detail { padding-top: 8px; border-top: 1px solid var(--line); }
+.native-shortcut-stages { display: grid; gap: 8px; }
+.native-shortcut-stages > li { padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
+.native-shortcut-stages ul > li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; }
+.native-shortcut-stages ul span { color: var(--muted); }
 .plan-card-heading { display: flex; align-items: center; gap: 7px; }
 .plan-card .plan-card-heading h3 { margin: 0; }
 .plan-card > .secondary-button { justify-self: start; }

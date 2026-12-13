@@ -2,7 +2,7 @@
 // as null; optional() normalizes those to undefined, nullable() preserves null.
 // Decode only known fields so no unchecked value is published to application state.
 import type { Bounds, CameraDiagnostic, Device, History, HistoryMap, LivingKitchenCalibration,
-  LivingKitchenPreview, MapData, MapPreference, SavedLivingKitchen,
+  LivingKitchenPreview, MapData, MapPreference, NativeShortcutDetail, NativeShortcutList, SavedLivingKitchen,
   Point, Receipt, ReceiptRecord, RoomProfilesReport, ScheduleList, Snapshot, ObstaclePhoto } from './index.ts';
 import { receiptRecordStatuses, receiptStatuses, vaultIssues } from './index.ts';
 
@@ -53,6 +53,27 @@ const tuple4: Decoder<Bounds> = input => {
   return [number(input[0]), number(input[1]), number(input[2]), number(input[3])];
 };
 const positiveInteger = checked(integer, n => n > 0);
+const nativeShortcut = shape({ id: checked(positiveInteger, id => id <= 0xffffffff),
+  name: checked(nonempty, name => [...name].length <= 100), activity: choice('idle', 'running', 'unknown') });
+export const decodeNativeShortcuts: Decoder<NativeShortcutList> = checked(shape({
+  status: choice('online', 'unsupported'),
+  shortcuts: checked(unique(list(nativeShortcut), item => item.id), entries => entries.length <= 128),
+}), catalogue => catalogue.status === 'online' || catalogue.shortcuts.length === 0);
+const nativeTask = shape({
+  roomId: checked(positiveInteger, id => id <= 63),
+  mode: choice('sweep', 'mop'), passes: checked(positiveInteger, n => n <= 3),
+  suction: choice('quiet', 'standard', 'strong', 'turbo'),
+  wetness: nullable(checked(positiveInteger, n => n <= 32)),
+  route: nullable(choice('standard', 'intensive', 'slow', 'quick')),
+});
+export const decodeNativeShortcut: Decoder<NativeShortcutDetail> = shape({
+  shortcut: nativeShortcut,
+  mapId: nullable(checked(string, value => /^[1-9]\d{0,18}$/.test(value))),
+  revision: checked(string, value => /^[a-f0-9]{64}$/.test(value)),
+  tasks: nullable(checked(list(checked(unique(list(nativeTask), task => task.roomId), rooms => rooms.length > 0 && rooms.length <= 63)),
+    stages => stages.length > 0 && stages.length <= 16)),
+  trialStart: boolean,
+});
 const calibratedRooms = checked(unique(list(positiveInteger), id => id), ids => ids.length > 0 && ids.length <= 63 && ids.every(id => id <= 63));
 const calibration: Decoder<LivingKitchenCalibration> = shape({
   revision: nonempty,

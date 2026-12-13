@@ -10,6 +10,7 @@ path = "services/dreame-engine/src/main.rs"
 [dependencies]
 anyhow = "1"
 axum = "0.8"
+base64 = "0.22"
 futures-util = "0.3"
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
 md-5 = "0.10.6"

@@ -20,6 +20,12 @@ pub enum Request {
     Empty,
     StopWash,
     StopDry,
+    StartNativeShortcut {
+        shortcut_id: u32,
+        revision: String,
+        map_id: i64_string::Id,
+        map_revision: String,
+    },
     Rooms {
         map_id: i64_string::Id,
         revision: String,
@@ -88,12 +94,14 @@ pub enum Request {
 impl Request {
     pub(crate) fn can_initiate_motion(&self) -> bool {
         matches!(self, Self::Start | Self::Resume | Self::Dock | Self::Wash | Self::Dry |
-            Self::Empty | Self::Rooms { .. } | Self::Zone { .. } | Self::ExclusionClean { .. } | Self::GoTo { .. } | Self::Schedule { .. })
+            Self::Empty | Self::Rooms { .. } | Self::Zone { .. } | Self::ExclusionClean { .. } | Self::GoTo { .. } | Self::Schedule { .. }
+                | Self::StartNativeShortcut { .. })
     }
 
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Start => "start",
+            Self::StartNativeShortcut { .. } => "startNativeShortcut",
             Self::Pause => "pause",
             Self::Resume => "resume",
             Self::Stop => "stop",

@@ -27,6 +27,17 @@ export type MapData = {
   walls: [number, number, number, number][]; dock?: Pose; savedRobot?: Pose;
 };
 export type Coverage = { sweep: string; mop: string };
+export type NativeShortcut = { id: number; name: string; activity: 'idle' | 'running' | 'unknown' };
+export type NativeShortcutList = { status: 'online' | 'unsupported'; shortcuts: NativeShortcut[] };
+export type NativeShortcutTask = {
+  roomId: number; mode: 'sweep' | 'mop'; passes: number;
+  suction: 'quiet' | 'standard' | 'strong' | 'turbo';
+  wetness: number | null; route: 'standard' | 'intensive' | 'slow' | 'quick' | null;
+};
+export type NativeShortcutDetail = {
+  shortcut: NativeShortcut; mapId: string | null; revision: string;
+  tasks: NativeShortcutTask[][] | null; trialStart: boolean;
+};
 export type LivingKitchenCalibration = {
   revision: string;
   roomIds: number[];
@@ -101,6 +112,7 @@ export type Snapshot = {
 };
 export type Command =
   | { kind: 'start' | 'pause' | 'resume' | 'stop' | 'dock' | 'wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry' }
+  | { kind: 'startNativeShortcut'; shortcutId: number; revision: string; mapId: string; mapRevision: string }
   | { kind: 'rooms'; mapId: string; revision: string; rooms: number[]; passes?: number }
   | { kind: 'exclusionClean'; mapId: string; calibration: LivingKitchenCalibration; mode: ExclusionMode }
   | { kind: 'goTo'; mapId: string; revision: string; point: Point }

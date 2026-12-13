@@ -14,6 +14,7 @@ mod exclusion_run;
 mod maintenance;
 mod map_api;
 mod maps;
+mod native_shortcuts;
 mod recovery;
 mod schedules;
 mod telemetry;
@@ -56,6 +57,7 @@ struct Bridge {
     live: RwLock<Live>,
     publish: watch::Sender<Arc<String>>,
     commands: Arc<tokio::sync::Mutex<()>>,
+    shortcut_reads: tokio::sync::Semaphore,
     drive: drive::Drive,
     receipts: Mutex<VecDeque<Recorded>>,
     voice_attempt: Mutex<Option<(Uuid, Instant)>>,
@@ -115,6 +117,7 @@ impl Bridge {
             }),
             publish,
             commands: Default::default(),
+            shortcut_reads: tokio::sync::Semaphore::new(2),
             drive: Default::default(),
             receipts: Default::default(),
             voice_attempt: Default::default(),
@@ -642,6 +645,8 @@ fn routes(app: App) -> Router {
         .route("/api/v1/devices/{device}/maps/{id}/shortcuts", get(map_api::get_shortcuts).post(map_api::save_shortcuts))
         .route("/api/v1/devices/{device}/maps/{id}/exclusion-plans", get(living_kitchen::get).post(living_kitchen::change))
         .route("/api/v1/devices/{device}/maps/{id}/exclusion-run", get(exclusion_run::status).post(exclusion_run::start))
+        .route("/api/v1/devices/{device}/native-shortcuts", get(native_shortcuts::list))
+        .route("/api/v1/devices/{device}/native-shortcuts/{id}", get(native_shortcuts::detail))
         .route("/api/v1/history", get(history_api::get_history))
         .route("/api/v1/history/{id}/map", get(history_api::get_history_map))
         .route(

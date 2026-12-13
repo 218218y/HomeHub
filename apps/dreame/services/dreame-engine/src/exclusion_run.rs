@@ -55,7 +55,8 @@ fn held_access(request: &commands::Request) -> HeldAccess {
     use commands::Request::*;
     match request {
         Start | Resume | Rooms { .. } | Zone { .. } => HeldAccess::VerifyMap,
-        EditMap { .. } | Schedule { .. } | GoTo { .. } | ExclusionClean { .. } => HeldAccess::Deny,
+        EditMap { .. } | Schedule { .. } | GoTo { .. } | ExclusionClean { .. } |
+        StartNativeShortcut { .. } => HeldAccess::Deny,
         Pause | Stop | Dock | Wash | Dry | Empty | StopWash | StopDry |
         Mode { .. } | Route { .. } | Suction { .. } | Water { .. } | Wetness { .. } |
         CleanGenius { .. } | CleanGeniusMode { .. } | Setting { .. } | ResetConsumable { .. } => HeldAccess::Allow,

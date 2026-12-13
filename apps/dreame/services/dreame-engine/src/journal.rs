@@ -32,6 +32,12 @@ pub struct Entry {
 }
 
 impl Entry {
+    pub fn blocks_native_shortcut(&self) -> bool {
+        self.kind.as_deref() == Some("startNativeShortcut")
+            && self.dispatched == Some(true) && !self.rejected && !self.reviewed
+            && !matches!(self.outcome, Some(Outcome::Verified))
+    }
+
     pub fn blocks_schedule(&self) -> bool {
         self.schedule_revision.is_some()
             && self.dispatched == Some(true)
@@ -122,7 +128,7 @@ impl Journal {
             }) { continue; }
             // An unreadable receipt may be an unresolved schedule dispatch.
             // Never delete it automatically, nor unrelated files.
-            if ext == "pending" || self.read_entry(id).is_ok_and(|entry| entry.is_some_and(|entry| !entry.blocks_schedule())) {
+            if ext == "pending" || self.read_entry(id).is_ok_and(|entry| entry.is_some_and(|entry| !entry.blocks_schedule() && !entry.blocks_native_shortcut())) {
                 let _ = fs::remove_file(path);
             }
         }
