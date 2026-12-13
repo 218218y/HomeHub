@@ -6,6 +6,7 @@ import { previewWindow, schedulePreview } from './schedule-preview.mts';
 import { isUuid } from './control-plane.mts';
 import { dreameKey, dreameScope } from './dreame-sync.mts';
 import type { DreameReplica } from './dreame-replica.mts';
+import type { DreameCloudPilot } from './dreame-cloud-pilot.mts';
 import { hostname } from 'node:os';
 import { simulateDreameHandoff } from './dreame-lan.mts';
 import { rejected } from '../operation-coordinator.mts';
@@ -15,6 +16,7 @@ import type { CommandHandlers } from '../supervisor-dispatch.mts';
 type Services = {
   agent: ShadowAgent;
   dreame: DreameReplica;
+  dreamePilot: DreameCloudPilot;
   pilot: LightingPilot;
   pilotStatus: () => ReturnType<LightingPilot['status']>;
   ids: string[];
@@ -24,7 +26,7 @@ type Services = {
   executable: (id: string, capability: 'clusterPowerPreflight' | 'clusterObservation' | 'clusterSchedulePreview') => Promise<string>;
 };
 
-export function clusterCommands({ agent, dreame, pilot, pilotStatus, ids, runMaintenance, ensureEnrollmentReady, shutdownGateway, executable }: Services): CommandHandlers<'cluster'> {
+export function clusterCommands({ agent, dreame, dreamePilot, pilot, pilotStatus, ids, runMaintenance, ensureEnrollmentReady, shutdownGateway, executable }: Services): CommandHandlers<'cluster'> {
   async function observe(args: string[], powerPreflight: boolean) {
     const [id, value] = args;
     const command = powerPreflight ? 'cluster-power-preflight' : 'cluster-observe';
@@ -89,6 +91,10 @@ export function clusterCommands({ agent, dreame, pilot, pilotStatus, ids, runMai
       if (!api || !isUuid(device)) throw rejected('Dreame handoff simulation requires an approved LAN shadow installation and a synthetic device ID.');
       try { return await simulateDreameHandoff(api, device, operation, total); }
       catch { throw rejected('Dreame LAN handoff simulation could not advance. Check the binding and current run state.'); }
+    },
+    'cluster-dreame-cloud-pilot': async args => {
+      try { return await dreamePilot.command(agent.dreameCloudPilotContext(), args[0], args[1]); }
+      catch { throw rejected('Dreame cloud simulation could not advance. Check the migration, node grant, pilot role and current state.'); }
     },
     'cluster-pair': async args => {
       if (!agent.configured) throw rejected('Configure a cluster installation before signing in a node.');

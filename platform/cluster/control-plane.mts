@@ -6,6 +6,8 @@ import type { LanTransition } from './dreame-lan.mts';
 import { localAuthorityHost, projectRequest } from './project-transport.mts';
 
 export const protocol = 1;
+export const productionDreamePilotDevice = '00000000-0000-8000-8000-0000000000d1';
+export const productionDreamePilotOrigin = 'https://mcwljfwxfrlxxixssaid.supabase.co';
 
 export const isUuid = (value: unknown): value is string => typeof value === 'string' &&
   /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
@@ -170,19 +172,22 @@ export class ControlPlane {
   }
 
   async dreameLanBind(device: string, nodeId: string, allow: boolean) {
-    if (!localAuthorityHost.test(new URL(this.origin).hostname) || !isUuid(device) || !isUuid(nodeId)) {
-      throw new Error('Dreame handoff requires a dedicated LAN authority');
-    }
+    this.#requireDreameRunTarget(device);
+    if (!isUuid(nodeId)) throw new Error('Invalid Dreame node ID');
     await this.#rpc('dreame_lan_bind', { p_device: device, p_node: nodeId, p_allow: allow });
   }
 
   dreameLanRun(device: string, transition: LanTransition) {
-    if (!localAuthorityHost.test(new URL(this.origin).hostname) || !isUuid(device)) {
-      throw new Error('Dreame handoff requires a dedicated LAN authority');
-    }
+    this.#requireDreameRunTarget(device);
     return this.#rpc('dreame_lan_run', { p_device: device, p_run: transition.runId ?? null, p_op: transition.operation,
       p_epoch: transition.epoch ?? null, p_version: transition.version ?? null, p_total: transition.total ?? null,
       p_checkpoint: transition.checkpoint ?? null, p_permit: transition.permit ?? null, p_evidence: transition.evidence ?? null }, true);
+  }
+
+  #requireDreameRunTarget(device: string) {
+    const lan = localAuthorityHost.test(new URL(this.origin).hostname) && isUuid(device);
+    const cloudFixture = this.origin === productionDreamePilotOrigin && device === productionDreamePilotDevice;
+    if (!lan && !cloudFixture) throw new Error('Dreame run target is unavailable on this project');
   }
 
   publishInitialImport(config: ReturnType<typeof initialImport>) {

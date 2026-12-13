@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { optional, write } from '../paths.mjs';
-import { clientKey, ControlPlane, isUuid, jsonObject, projectOrigin } from './control-plane.mts';
+import { clientKey, ControlPlane, isUuid, jsonObject, productionDreamePilotOrigin, projectOrigin } from './control-plane.mts';
 import { protect, readNodeIdentity } from './identity.mts';
 import { AuthRejected, NodeAuth, refreshCredential } from './node-auth.mts';
 import { shadowSnapshot } from './shadow-snapshot.mts';
@@ -116,6 +116,15 @@ export class ShadowAgent {
     if (!this.shadow || !settings || !session || !this.#freshSnapshot() || this.#closing ||
         performance.now() >= session.refreshAt || !localAuthorityHost.test(new URL(settings.origin).hostname)) return null;
     return new ControlPlane({ ...settings, accessToken: session.accessToken });
+  }
+
+  dreameCloudPilotContext() {
+    const settings = this.#settings;
+    const session = this.#session;
+    const node = this.#identity?.nodeId;
+    if (!node || settings?.origin !== productionDreamePilotOrigin || !session || !this.#freshSnapshot() ||
+        this.#closing || performance.now() >= session.refreshAt) return null;
+    return { node, api: new ControlPlane({ ...settings, accessToken: session.accessToken }) };
   }
 
   planInput(adapter: 'climate' | 'lighting') {

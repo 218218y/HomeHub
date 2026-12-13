@@ -122,7 +122,25 @@ Check `dreameReplica` in cluster status. `projected: true` means the local Dream
 
 ### Exercise Dreame handoff with simulated stages
 
-Use the dedicated LAN coordinator and two approved shadow installations from the LAN qualification procedure. Apply the handoff migration on that coordinator. Generate a synthetic device UUID and grant both nodes access on the **LAN** project. The hosted production project is used for shortcuts. The simulation accepts only a dedicated `.home.arpa` coordinator and has no adapter for robot commands.
+For HomeHub Production, apply the 016 ledger migration and the 017 fencing migration in order through the [Supabase migration API](https://supabase.com/docs/reference/api/v1-apply-a-migration). Check [migration history](https://supabase.com/docs/reference/api/v1-list-migration-history) by name. Hosted migration timestamps are assigned by the Management API. If 016 is already installed and 017 is pending, first check that there are no active or review runs.
+
+The cloud pilot uses one reserved synthetic device per home. It can run on the existing approved replica PCs with the Dreame service stopped. The pilot sends only ledger RPCs and works without a browser. Use owner MFA to grant the fixture to each of the two distinct node UUIDs:
+
+```powershell
+.\Manage.cmd cluster-owner dreame-cloud-pilot-node production HOME_UUID PUBLISHABLE_KEY OWNER_EMAIL PRIMARY_NODE_UUID allow STANDBY_NODE_UUID
+```
+
+On the second PC, run `Manage.cmd cluster-dreame-cloud-pilot enable standby`. On the first PC, run the following:
+
+```powershell
+.\Manage.cmd cluster-dreame-cloud-pilot enable primary
+.\Manage.cmd cluster-dreame-cloud-pilot prepare 3
+.\Manage.cmd cluster-dreame-cloud-pilot status
+```
+
+The first PC confirms stage 1 and releases ownership. The standby claims the next epoch and confirms stages 2 and 3. The status includes the owner UUID and confirmed stage count. To test an interrupted stage, repeat with `enable lose-ack` on the first PC. The standby claims after the 15-second lease expires and displays `review` at the same stage. The pilot refuses to advance a stage in review. Use `disable` on each PC at the end of the rehearsal, and `revoke` in the owner command to withdraw its grant. A fixture intentionally left in review remains reserved.
+
+For a separate, isolated LAN rehearsal, use the dedicated coordinator and two approved shadow installations from the LAN qualification procedure. Apply the same migrations. Generate a synthetic device UUID and grant both nodes access on the **LAN** project. The `cluster-dreame-handoff` manual commands use the dedicated `.home.arpa` coordinator.
 
 ```powershell
 .\Manage.cmd cluster-owner dreame-lan-node https://coordinator.home.arpa LAN_HOME_UUID LAN_PUBLISHABLE_KEY OWNER_EMAIL SYNTHETIC_DEVICE_UUID NODE_UUID allow

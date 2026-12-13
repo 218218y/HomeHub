@@ -50,3 +50,12 @@ test('a synthetic receipt is submitted only for the exact freshly fenced stage',
   assert.equal((await simulateDreameHandoff(lost.api, device, 'lose-ack')).run.permit, null);
   assert.equal(lost.calls.length, 2);
 });
+
+test('a late or inconsistent settle reply does not confirm a simulated stage', async () => {
+  const ready = fixture();
+  const dispatching = { ...ready, state: 'dispatching', version: 2, permit: randomUUID() };
+  const wrong = { ...ready, stage: 0, version: 3 };
+  const request = apiFor([ready, dispatching, wrong]);
+  await assert.rejects(simulateDreameHandoff(request.api, device, 'step'), /not confirmed/);
+  assert.equal(request.calls.filter(call => call.operation === 'begin').length, 1);
+});

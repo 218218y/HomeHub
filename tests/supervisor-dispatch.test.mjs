@@ -122,7 +122,7 @@ test('cluster handlers retain shadow and identity checks without invoking hardwa
   const agent = { shadow: false, configured: false, status: () => ({ mode: 'standalone' }),
     configuration: () => null, dreameLanApi: () => null };
   const dreame = { status: () => ({ state: 'disabled' }) };
-  const handlers = clusterCommands({ agent, dreame, pilot: {}, pilotStatus: () => ({ enabled: false }), ids: ['hub', 'lighting'],
+  const handlers = clusterCommands({ agent, dreame, dreamePilot: {}, pilot: {}, pilotStatus: () => ({ enabled: false }), ids: ['hub', 'lighting'],
     runMaintenance: async () => { assert.fail('Invalid request reached maintenance'); },
     ensureEnrollmentReady: async () => { assert.fail('Enrollment attempted'); }, shutdownGateway: () => { assert.fail('Gateway shutdown attempted'); },
     executable: async () => { assert.fail('Hardware invocation attempted'); } });

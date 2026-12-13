@@ -1,10 +1,9 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
-import { isUuid, jsonObject, projectOrigin } from './control-plane.mts';
+import { isUuid, jsonObject, productionDreamePilotOrigin, projectOrigin } from './control-plane.mts';
 import { document } from './definition-contract.mts';
 import { reviewedJson } from './reviewed-json.mts';
 
-const production = 'https://mcwljfwxfrlxxixssaid.supabase.co';
 const documentLimit = 8192;
 const validInteger = (value: unknown, min: number, max = Number.MAX_SAFE_INTEGER): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max;
@@ -17,7 +16,7 @@ export type DreameRow = { id: string; revision: number; value: Envelope };
 export type DreameMutation = { id: string; mutationId: string; expectedRevision: number; value: Envelope | null };
 
 export function dreameOrigin(origin: unknown): string {
-  return projectOrigin(origin === 'production' ? production : origin);
+  return projectOrigin(origin === 'production' ? productionDreamePilotOrigin : origin);
 }
 
 export function dreameScope(origin: unknown, home: unknown, device: unknown, floor: unknown): DreameScope {

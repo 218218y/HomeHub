@@ -9,6 +9,7 @@ use dreame_map::{Map, edit::{self, EditCommand}, model::Rect};
 use dreame_model::Command;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{fs, io::Write, path::{Path as FsPath, PathBuf}, sync::Arc, time::Duration};
 use tokio::sync::watch;
 use uuid::Uuid;
@@ -32,6 +33,47 @@ struct Recovery {
     writes_settled: bool,
     #[serde(default)]
     retry_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    progress: Option<RunProgress>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StageIntent {
+    command_id: Uuid,
+    sent_at_secs: i64,
+    history_before: Vec<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RunProgress {
+    run_id: Uuid,
+    stages: Vec<(PlanMode, u8)>,
+    intent: Option<StageIntent>,
+    completed: Vec<String>,
+}
+
+impl RunProgress {
+    fn begin(&mut self, intent: StageIntent) -> anyhow::Result<()> {
+        anyhow::ensure!(self.intent.is_none() && self.completed.len() < self.stages.len(), "previous stage is unresolved");
+        self.intent = Some(intent);
+        Ok(())
+    }
+
+    fn settle(&mut self, id: Uuid, proof: String) -> anyhow::Result<()> {
+        let intent = self.intent.as_ref().ok_or_else(|| anyhow::anyhow!("missing stage intent"))?;
+        anyhow::ensure!(intent.command_id == id && !intent.history_before.contains(&proof) &&
+            !self.completed.contains(&proof) && self.completed.len() < self.stages.len(), "cleaning evidence does not match stage");
+        self.completed.push(proof);
+        self.intent = None;
+        Ok(())
+    }
+
+    fn view(&self) -> Value {
+        json!({"runId": self.run_id, "completedStages": self.completed.len(), "totalStages": self.stages.len(),
+            "awaitingEvidence": self.intent.is_some()})
+    }
 }
 
 fn dir(data: &FsPath) -> PathBuf { data.join("command-receipts").join("exclusion-runs") }
@@ -189,9 +231,8 @@ async fn interruptible_read<T>(stop: &watch::Receiver<u64>, read: impl std::futu
         result = read => Ok(result),
     }
 }
-async fn step(app: &Bridge, device: Uuid, robot: &Robot, request: commands::Request, stop: &watch::Receiver<u64>) -> anyhow::Result<commands::Outcome> {
+async fn step(app: &Bridge, device: Uuid, robot: &Robot, id: Uuid, request: commands::Request, stop: &watch::Receiver<u64>) -> anyhow::Result<commands::Outcome> {
     stopped(stop)?;
-    let id = Uuid::new_v4();
     let mut entry = journal::Entry { device_id: device, kind: Some(request.kind().into()), issued_at: timestamp(), dispatched: Some(false), ..Default::default() };
     app.journal.reserve(id, &entry)?;
     let mut dispatch = commands::Dispatch { id, deadline: tokio::time::Instant::now() + Duration::from_secs(45), journal: &app.journal, entry: &mut entry };
@@ -201,7 +242,7 @@ async fn step(app: &Bridge, device: Uuid, robot: &Robot, request: commands::Requ
     result
 }
 async fn setting(app: &Bridge, device: Uuid, robot: &Robot, request: commands::Request, stop: &watch::Receiver<u64>) -> anyhow::Result<()> {
-    anyhow::ensure!(matches!(step(app, device, robot, request, stop).await?, commands::Outcome::Verified), "cleaning setting not verified"); Ok(())
+    anyhow::ensure!(matches!(step(app, device, robot, Uuid::new_v4(), request, stop).await?, commands::Outcome::Verified), "cleaning setting not verified"); Ok(())
 }
 async fn ensure_no_schedules(robot: &Robot) -> anyhow::Result<()> {
     let schedules = tokio::time::timeout(Duration::from_secs(8), crate::schedules::read(robot)).await??.ok_or_else(|| anyhow::anyhow!("schedules unavailable"))?;
@@ -211,9 +252,18 @@ async fn ensure_no_schedules(robot: &Robot) -> anyhow::Result<()> {
 async fn history_jobs(robot: &Robot) -> anyhow::Result<Vec<history::Job>> {
     Ok(tokio::time::timeout(Duration::from_secs(10), history::jobs(robot.cloud_link(), 20)).await??)
 }
+// The local worker observed the command and the reported room-cleaning period
+// directly. This hash deduplicates history entries and carries no vendor IDs.
+// It is not a device-provided dispatch ID and does not authorize remote resume.
+fn history_fingerprint(job: &history::Job) -> String {
+    let record = &job.record;
+    let value = json!([record.start_time, record.cleaning_time_min, record.cleaned_area_m2,
+        record.log_object.as_ref().map(|object| &object.object)]);
+    format!("{:x}", Sha256::digest(value.to_string()))
+}
 // A return to the dock alone also happens after cancellations. Require a new
 // successful history record, linked to a freshly observed room-cleaning job.
-async fn wait_completed(robot: &Robot, before: &[history::Job], sent: i64, stop: &watch::Receiver<u64>) -> anyhow::Result<()> {
+async fn wait_completed(robot: &Robot, before: &[String], sent: i64, stop: &watch::Receiver<u64>) -> anyhow::Result<String> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(4 * 3600);
     let mut seen = false;
     let mut latest_start = sent + 120;
@@ -229,10 +279,17 @@ async fn wait_completed(robot: &Robot, before: &[history::Job], sent: i64, stop:
             if idle {
                 let since = *idle_since.get_or_insert_with(tokio::time::Instant::now);
                 if let Ok(jobs) = interruptible_read(stop, history_jobs(robot)).await? {
-                    let new: Vec<_> = jobs.iter().filter(|job| !before.contains(job) && job.record.start_time.is_some_and(|t| t >= sent - 2 && t <= latest_start)).collect();
-                    if !new.is_empty() {
-                        anyhow::ensure!(seen && new.len() == 1 && new[0].record.status.and_then(|v| v.known()) == Some(dreame_model::enums::VacuumStatus::SegmentCleaning) && history::outcome(&new[0].record) == "completed", "cleaning completion not attributable or not successful");
-                        return Ok(());
+                    let new: Vec<_> = jobs.iter().filter(|job| job.record.start_time.is_some_and(|t| t >= sent - 2 && t <= latest_start))
+                        .filter_map(|job| {
+                            let proof = history_fingerprint(job);
+                            (!before.contains(&proof)).then_some((job, proof))
+                        }).collect();
+                    match new.as_slice() {
+                        [(job, proof)] if seen &&
+                            job.record.status.and_then(|v| v.known()) == Some(dreame_model::enums::VacuumStatus::SegmentCleaning) &&
+                            history::outcome(&job.record) == "completed" => return Ok(proof.clone()),
+                        [] => {},
+                        _ => anyhow::bail!("cleaning completion not attributable or not successful"),
                     }
                 }
                 anyhow::ensure!(since.elapsed() < Duration::from_secs(180), "no confirmed cleaning completion");
@@ -283,9 +340,11 @@ async fn restore(app: &Bridge, device: Uuid, robot: &Robot, record: &mut Recover
             _ => anyhow::bail!("customized cleaning restoration unavailable"),
         }
     }
-    durable_json(&dir(&app.data_dir), &format!("{device}.last.json"), &json!({
+    let mut receipt = json!({
         "phase": final_phase, "floor":record.floor.to_string(), "plan":record.plan
-    }))?;
+    });
+    if let Some(progress) = &record.progress { receipt["progress"] = progress.view(); }
+    durable_json(&dir(&app.data_dir), &format!("{device}.last.json"), &receipt)?;
     fs::remove_file(path(&app.data_dir, device))?;
     publish_lock(app, device);
     app.map_updates.send_modify(|n| *n += 1);
@@ -330,8 +389,9 @@ fn stage_settings(mode: PlanMode, settings: &living_kitchen::PlanSettings) -> Ve
     requests
 }
 
-async fn run(app: &App, device: Uuid, robot: &Robot, record: &mut Recovery, plan: living_kitchen::Saved, passes: Option<u8>, stop: &watch::Receiver<u64>) -> anyhow::Result<()> {
+async fn run(app: &App, device: Uuid, robot: &Robot, record: &mut Recovery, plan: living_kitchen::Saved, stop: &watch::Receiver<u64>) -> anyhow::Result<()> {
     stopped(stop)?;
+    let stages = record.progress.as_ref().ok_or_else(|| anyhow::anyhow!("missing cleaning run record"))?.stages.clone();
     interruptible_read(stop, ensure_no_schedules(robot)).await??;
     // Global settings must take precedence over room-specific profiles. Use
     // the normal typed setting command and require its readback, not a UI toggle.
@@ -354,7 +414,7 @@ async fn run(app: &App, device: Uuid, robot: &Robot, record: &mut Recovery, plan
     // A later confirmed Stop can bypass the crash/uncertain-write grace period.
     record.writes_settled = true;
     persist(app, device, record)?;
-    for (mode, count) in stages(plan.mode, plan.sweep_passes, plan.calibration.mop_passes, passes) {
+    for (mode, count) in stages {
         stopped(stop)?;
         interruptible_read(stop, ensure_no_schedules(robot)).await??;
         stopped(stop)?;
@@ -366,11 +426,20 @@ async fn run(app: &App, device: Uuid, robot: &Robot, record: &mut Recovery, plan
         let (map, position) = interruptible_read(stop, observe(robot, record)).await??;
         anyhow::ensure!(position == if record.added.is_some() { Position::Temporary } else { Position::Original }, "exclusion not verified");
         let mut calibration = plan.calibration.clone(); calibration.revision = maps::map_revision(&map); calibration.mop_passes = count;
-        let before = interruptible_read(stop, history_jobs(robot)).await??;
+        let history = interruptible_read(stop, history_jobs(robot)).await??;
+        let before: Vec<_> = history.iter().map(history_fingerprint).collect();
         let sent = (timestamp() / 1000) as i64;
-        let result = step(app, device, robot, commands::Request::ExclusionClean { map_id: commands::MapId(record.floor), calibration, mode, native_only: true, settings: plan.settings.clone() }, stop).await?;
+        let command_id = Uuid::new_v4();
+        record.progress.as_mut().ok_or_else(|| anyhow::anyhow!("missing cleaning progress"))?
+            .begin(StageIntent { command_id, sent_at_secs: sent, history_before: before.clone() })?;
+        record.updated = timestamp();
+        persist(app, device, record)?;
+        let result = step(app, device, robot, command_id, commands::Request::ExclusionClean { map_id: commands::MapId(record.floor), calibration, mode, native_only: true, settings: plan.settings.clone() }, stop).await?;
         anyhow::ensure!(matches!(result, commands::Outcome::Verified | commands::Outcome::Accepted), "cleaning start not confirmed");
-        wait_completed(robot, &before, sent, stop).await?;
+        let proof = wait_completed(robot, &before, sent, stop).await?;
+        record.progress.as_mut().ok_or_else(|| anyhow::anyhow!("missing cleaning progress"))?.settle(command_id, proof)?;
+        record.updated = timestamp();
+        persist(app, device, record)?;
     }
     Ok(())
 }
@@ -404,7 +473,9 @@ fn effective_settings(mode: PlanMode, sweep: Option<u8>, saved: &living_kitchen:
 }
 
 fn record_view(record: &Recovery, restriction: &str) -> Value {
-    json!({"phase": record.phase, "floor": record.floor.to_string(), "plan": record.plan, "restriction": restriction, "levelOverrides": true})
+    let mut view = json!({"phase": record.phase, "floor": record.floor.to_string(), "plan": record.plan, "restriction": restriction, "levelOverrides": true});
+    if let Some(progress) = &record.progress { view["progress"] = progress.view(); }
+    view
 }
 pub(super) async fn status(State(app): State<App>, Path((device, _floor)): Path<(Uuid, i64)>) -> Api<Value> {
     if app.live.read().unwrap().selected_device() != Some(device) { return Err(StatusCode::CONFLICT); }
@@ -457,7 +528,7 @@ async fn prepare_record(robot: &Robot, floor: i64, plan: &living_kitchen::Saved)
         mapedit::build(&map, &Edit::AddNoGo(rect))?;
         Some(rect.to_quad())
     };
-    Ok(Recovery { floor, plan: plan.id, topology: topology(&map), original: group(&map)?, added, phase: "preparing".into(), updated: timestamp(), restore_customized: false, writes_settled: false, retry_at: None })
+    Ok(Recovery { floor, plan: plan.id, topology: topology(&map), original: group(&map)?, added, phase: "preparing".into(), updated: timestamp(), restore_customized: false, writes_settled: false, retry_at: None, progress: None })
 }
 
 pub(super) async fn start(State(app): State<App>, Path((device, floor)): Path<(Uuid, i64)>, Json(input): Json<Start>) -> Api<Value> {
@@ -493,6 +564,12 @@ pub(super) async fn start(State(app): State<App>, Path((device, floor)): Path<(U
     record.updated = timestamp();
     record.writes_settled = false;
     record.retry_at = None;
+    record.progress = (input.action == Operation::Start).then(|| RunProgress {
+        run_id: Uuid::new_v4(),
+        stages: stages(plan.mode, plan.sweep_passes, plan.calibration.mop_passes, input.passes),
+        intent: None,
+        completed: Vec::new(),
+    });
     persist(&app, device, &record).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let response = record_view(&record, "unknown");
     tokio::spawn(async move {
@@ -506,7 +583,7 @@ pub(super) async fn start(State(app): State<App>, Path((device, floor)): Path<(U
                 if restore(&app, device, &robot, &mut record, "idle", &stop).await.is_ok() { return; }
             },
             Operation::Start => {
-                let result = run(&app, device, &robot, &mut record, plan, input.passes, &stop).await;
+                let result = run(&app, device, &robot, &mut record, plan, &stop).await;
                 if result.is_ok() && stopped(&stop).is_ok() && restore(&app, device, &robot, &mut record, "completed", &stop).await.is_ok() { return; }
             },
         }
@@ -563,7 +640,36 @@ mod tests {
     fn recovery_fixture() -> Recovery {
         Recovery { floor: 7, plan: Uuid::nil(), topology: "test".into(), original: json!({"rect":[],"line":[],"mop":[]}),
             added: Some([0,0,100,100]), phase: "recovery".into(), updated: 100_000,
-            restore_customized: false, writes_settled: true, retry_at: None }
+            restore_customized: false, writes_settled: true, retry_at: None, progress: None }
+    }
+
+    #[test]
+    fn stage_intents_survive_restart_and_require_new_evidence_before_advancing() {
+        let path = std::env::temp_dir().join(format!("dreame-checkpoint-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(dir(&path)).unwrap();
+        let device = Uuid::new_v4();
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        let mut record = recovery_fixture();
+        record.progress = Some(RunProgress {
+            run_id: Uuid::new_v4(), stages: vec![(PlanMode::Sweep, 1), (PlanMode::Mop, 2)],
+            intent: None, completed: Vec::new(),
+        });
+        let intent = StageIntent { command_id: first, sent_at_secs: 10, history_before: vec!["past".into()] };
+        record.progress.as_mut().unwrap().begin(intent.clone()).unwrap();
+        durable_json(&dir(&path), &format!("{device}.json"), &record).unwrap();
+        let mut recovered = load(&path, device).unwrap().unwrap();
+        assert_eq!(record_view(&recovered, "unknown")["progress"]["awaitingEvidence"], true);
+        let progress = recovered.progress.as_mut().unwrap();
+        assert!(progress.begin(intent).is_err());
+        assert!(progress.settle(second, "new".into()).is_err());
+        assert!(progress.settle(first, "past".into()).is_err());
+        progress.settle(first, "new".into()).unwrap();
+        progress.begin(StageIntent { command_id: second, sent_at_secs: 15, history_before: Vec::new() }).unwrap();
+        assert!(progress.settle(second, "new".into()).is_err());
+        assert_eq!(progress.completed.len(), 1);
+        assert!(progress.intent.is_some());
+        fs::remove_dir_all(&path).unwrap();
     }
 
     #[test]
